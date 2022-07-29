@@ -5,6 +5,9 @@ version = 4
 [[package]]
 name = "ymlio"
 version = "1.0.0-dev"
+dependencies = [
+ "ymlio-core",
+]
 
 [[package]]
 name = "ymlio-core"
