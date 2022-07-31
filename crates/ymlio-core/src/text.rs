@@ -159,7 +159,8 @@ pub fn excerpt(text: &str) -> String {
     shown
 }
 
-fn is_dangerous(character: char) -> bool {
+/// Control characters, and characters that turn the direction of a text or cannot be seen.
+pub(crate) fn is_dangerous(character: char) -> bool {
     let turns_direction =
         matches!(character, '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
     character.is_control() || turns_direction || matches!(character, '\u{2028}' | '\u{2029}' | '\u{FEFF}')
