@@ -7,9 +7,11 @@
 #![forbid(unsafe_code)]
 
 mod anchors;
+mod change;
 mod find;
 mod parser;
 mod path;
+mod plan;
 mod problem;
 mod proof;
 pub mod reader;
@@ -19,9 +21,11 @@ mod tree;
 mod value;
 
 pub use anchors::Anchors;
+pub use change::{Action, Change, Changed, Edit, apply};
 pub use find::Found;
 pub use parser::{Options, Templates, parse, parse_with};
 pub use path::{Path, Position, Step};
+pub use plan::{Part, Plan, PlannedFile};
 pub use problem::{Advice, Note, Problem, Result};
 pub use proof::{Proof, same_value};
 pub use text::{Place, Span};
