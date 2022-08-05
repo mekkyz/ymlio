@@ -6,7 +6,7 @@ use crate::text::{Span, offset};
 /// The longest action in which quotes are respected when the end is searched.
 const LONGEST: usize = 1 << 16;
 
-pub(super) fn find_actions(bytes: &[u8]) -> Vec<Span> {
+pub(crate) fn find_actions(bytes: &[u8]) -> Vec<Span> {
     let mut found = Vec::new();
     // the next closing marks of each kind, so that the text is searched only once
     let mut next_closes = [Some(0), Some(0), Some(0)];
