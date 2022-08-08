@@ -160,12 +160,7 @@ impl Tree<'_> {
             .filter(|(key, _)| self.node(*key).kind == Kind::Scalar && self.value(*key) == wanted);
         let first = entries.next();
         if let (Some((first, _)), Some((second, _))) = (first, entries.next()) {
-            let [first, second] = [first, second].map(|key| self.place(self.node(key).span.start));
-            let message = format!(
-                "the key is there twice, on line {} and on line {}",
-                first.line, second.line
-            );
-            return Err(Problem::new("double-key", message, "remove one of them").at(second));
+            return Err(self.double_key_problem("the key", first, second));
         }
         Ok(first)
     }
