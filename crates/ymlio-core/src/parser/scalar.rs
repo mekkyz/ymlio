@@ -38,7 +38,7 @@ impl Parser<'_> {
         Ok((node, matches!(byte, Some(b'"' | b'\''))))
     }
 
-    fn alias_end(&self, properties: Properties, is_flow: bool) -> Parsed<usize> {
+    fn alias_end(&mut self, properties: Properties, is_flow: bool) -> Parsed<usize> {
         let start = self.position;
         let end = self.name_end(start + 1);
         let hint = "put the text in quotes if the * belongs to it";
@@ -61,10 +61,11 @@ impl Parser<'_> {
                 hint,
             );
         }
+        self.note_unusual_name(start, end);
         Ok(end)
     }
 
-    fn check_plain_start(&self, is_flow: bool) -> Parsed {
+    fn check_plain_start(&mut self, is_flow: bool) -> Parsed {
         let at = self.position;
         let Some(byte) = self.byte(at) else { return Ok(()) };
         let next = self.byte(at + 1);
@@ -74,6 +75,10 @@ impl Parser<'_> {
             _ => b",[]}#&*!|>'\"%@`".contains(&byte),
         };
         if !is_wrong {
+            if is_flow && byte == b'?' {
+                let message = "some programs read a ? in brackets as the mark of a key";
+                self.note(at, "question-in-brackets", message, "put the value in quotes");
+            }
             return Ok(());
         }
         let character = char::from(byte);
@@ -250,6 +255,10 @@ impl Parser<'_> {
         });
         let has_action = lines.has_action || self.has_action_between(start, end);
         let solid_end = self.solid_end;
+        if target_indent == 0 && end > start {
+            let message = "some programs want at least one space before the text below | and >";
+            self.note(start, "text-without-indentation", message, "indent the text");
+        }
         let target = &mut self.nodes[node];
         target.indent = u32::try_from(target_indent).unwrap_or(u32::MAX);
         target.has_action = has_action;

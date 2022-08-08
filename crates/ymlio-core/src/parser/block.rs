@@ -51,6 +51,7 @@ impl Parser<'_> {
             may_open &= tab.is_none();
             let byte = self.byte(at);
             let is_before_space = is_space(self.byte(at + 1));
+            let is_colon = byte == Some(b':') && (is_before_space || self.is_before_action_line(at));
             if byte.is_none() || self.is_mark(at) {
                 if is_key {
                     return fault(at, "missing-key", "a name or a tag stands here without a key", "");
@@ -119,7 +120,7 @@ impl Parser<'_> {
                     self.explicit_key(column);
                     Ok(())
                 }
-                Some(b':') if is_before_space => {
+                Some(b':') if is_colon => {
                     let key = self.add_node(Kind::Scalar, Style::Empty, inner, at, at);
                     self.complete_block_node(key, slot)
                 }
@@ -229,6 +230,7 @@ impl Parser<'_> {
                     "remove one of them",
                 );
             }
+            self.note_unusual_name(start, end);
             properties.anchor = Some(Span::new(start, end));
             self.take(TokenKind::Anchor, end);
         } else {
@@ -252,6 +254,20 @@ impl Parser<'_> {
             );
         }
         Ok(())
+    }
+
+    /// Nothing but actions follows on the line.
+    fn is_before_action_line(&self, at: usize) -> bool {
+        self.has(at + 1, b"{{") && self.action_line_end(at + 1).is_some()
+    }
+
+    /// Programs with libyaml end the name of an anchor at the first other character.
+    pub(super) fn note_unusual_name(&mut self, start: usize, end: usize) {
+        let is_usual = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+        if !self.slice(start + 1, end).bytes().all(is_usual) {
+            let message = "some programs allow only English letters, digits, - and _ in the name of an anchor";
+            self.note(start, "unusual-anchor-name", message, "choose a simpler name");
+        }
     }
 
     /// The end of the name of an anchor, an alias or a tag.
@@ -326,8 +342,7 @@ impl Parser<'_> {
     /// A node of a block is read. If a colon follows, it is a key.
     pub(super) fn complete_block_node(&mut self, node: NodeId, slot: Slot) -> Parsed {
         let at = self.skip_blanks(self.position);
-        let is_before_action = || self.has(at + 1, b"{{") && self.action_line_end(at + 1).is_some();
-        let is_key = self.byte(at) == Some(b':') && (is_space(self.byte(at + 1)) || is_before_action());
+        let is_key = self.byte(at) == Some(b':') && (is_space(self.byte(at + 1)) || self.is_before_action_line(at));
         if !is_key {
             return self.complete_value(node, slot, at);
         }

@@ -73,6 +73,8 @@ pub fn parse_with(text: &str, options: Options) -> Tree<'_> {
     Parser::new(text, options, true).parse()
 }
 
+const MOST_REMARKS: usize = 100;
+
 type Parsed<Value = ()> = Result<Value, Box<Fault>>;
 
 /// A problem whose line is not worked out yet.
@@ -329,7 +331,7 @@ impl<'text> Parser<'text> {
                 "split it with another program",
             ));
         }
-        characters::check(self.text, &self.tokens, &mut self.problems);
+        characters::check(self.text, &self.tokens, &mut self.problems, &mut self.remarks);
         let lines = OnceLock::new();
         let placed = |finding: Finding| {
             let place = lines.get_or_init(|| Lines::new(self.text)).place(self.text, finding.at);
@@ -480,14 +482,18 @@ impl<'text> Parser<'text> {
     }
 
     fn remark(&mut self, at: usize, code: &'static str, message: &str, hint: &str) -> Parsed {
-        const MOST_REMARKS: usize = 100;
         if self.options.is_strict {
             return fault(at, code, message, hint);
         }
+        self.note(at, code, message, hint);
+        Ok(())
+    }
+
+    /// A remark on something that YAML 1.2.2 allows, but that older programs read differently.
+    fn note(&mut self, at: usize, code: &'static str, message: &str, hint: &str) {
         if self.remarks.len() < MOST_REMARKS {
             self.remarks.push(Finding::new(at, code, message, hint));
         }
-        Ok(())
     }
 
     /// Skips everything without a meaning. Returns true if a new line was started.
