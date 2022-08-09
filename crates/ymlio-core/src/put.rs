@@ -1,0 +1,625 @@
+//! Putting a value into the place of another one.
+
+use crate::change::{Edit, apply};
+use crate::entries::{Entry, Places};
+use crate::lines::{
+    blanks_before, count_breaks, count_spaces, is_blank_line, is_first_on_line, is_line_start, line_end, lines,
+    move_lines, move_right, next_line, slice, spaces, text_line_start, without_break,
+};
+use crate::problem::{Problem, Result};
+use crate::text::{Span, line_start};
+use crate::tree::{Kind, NodeId, Style, Tree};
+use crate::write::{Braces, double_quoted, ending_of, in_braces, parse_plain};
+use std::borrow::Cow;
+
+/// The ways to write a value into another text, from the nicest to the safest.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Way {
+    AsItIs,
+    /// With another mark after `|`, so that empty lines below do not become a part of it.
+    OtherEnding,
+    QuotedEnd,
+    InBraces,
+}
+
+pub(crate) const WAYS: [Way; 4] = [Way::AsItIs, Way::OtherEnding, Way::QuotedEnd, Way::InBraces];
+
+pub(crate) fn edit(start: usize, end: usize, text: impl Into<String>) -> Edit {
+    Edit {
+        span: Span::new(start, end),
+        text: text.into(),
+    }
+}
+
+/// A way does not fit to this value, another one may.
+pub(crate) fn no_way() -> Problem {
+    Problem::new("no-way", "this value cannot be written here", "")
+}
+
+pub(crate) fn comment_in_brackets() -> Problem {
+    let message = "a comment cannot stand around a value inside { } or [ ]";
+    Problem::new(
+        "comment-in-brackets",
+        message,
+        "leave the comment out, or write the map around it over several lines",
+    )
+}
+
+/// The only value of a text, with the comments around it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Value<'v> {
+    pub(crate) places: &'v Places<'v>,
+    /// `None` if there are only comments or nothing at all.
+    pub(crate) root: Option<NodeId>,
+}
+
+impl<'v> Value<'v> {
+    pub(crate) fn new(places: &'v Places<'v>) -> Value<'v> {
+        let root = places.root(0).filter(|root| !places.is_absent(*root));
+        Value { places, root }
+    }
+
+    fn is(&self, test: impl Fn(&Places<'v>, NodeId) -> bool) -> bool {
+        self.root.is_some_and(|root| test(self.places, root))
+    }
+
+    fn is_block_collection(&self) -> bool {
+        self.is(|places, root| places.is_block_collection(root))
+    }
+
+    fn is_block_text(&self) -> bool {
+        self.is(|places, root| places.is_block_text(root))
+    }
+
+    fn has_properties(&self) -> bool {
+        self.is(|places, root| places.has_properties(root))
+    }
+
+    pub(crate) fn has_block_style(&self) -> bool {
+        self.is_block_collection() || self.is_block_text()
+    }
+
+    /// The value with all its comments, without empty lines around it.
+    pub(crate) fn body(&self) -> (usize, usize) {
+        let range = |id: NodeId| (self.places.start(id), self.places.end_without_break(id));
+        let root = self.root.map(range);
+        let comments = self.places.comments.first().zip(self.places.comments.last());
+        let comments = comments.map(|(first, last)| (first.span.start as usize, last.span.end as usize));
+        match (root, comments) {
+            (Some(root), Some(comments)) => (root.0.min(comments.0), root.1.max(comments.1)),
+            (one, two) => one.or(two).unwrap_or_default(),
+        }
+    }
+
+    fn column(&self) -> usize {
+        let Some(root) = self.root else { return 0 };
+        if self.is_block_collection() {
+            return self.places.node(root).indent as usize;
+        }
+        let start = self.places.start(root);
+        let column = self.places.column(start);
+        if count_spaces(self.places.text, start - column) == column {
+            column
+        } else {
+            0
+        }
+    }
+
+    /// The text of the value in one of the ways. `None` if the way is not possible or not different.
+    fn written(&self, way: Way, is_in_brackets: bool) -> Option<Cow<'v, str>> {
+        let text = self.places.text;
+        let has_block_style = self.has_block_style();
+        let change = match way {
+            Way::AsItIs if is_in_brackets && has_block_style => return None,
+            Way::AsItIs => match self.places.closing(0) {
+                None => return Some(Cow::Borrowed(text)),
+                change => change,
+            },
+            Way::OtherEnding | Way::QuotedEnd if is_in_brackets => return None,
+            Way::OtherEnding => self.other_ending(),
+            Way::QuotedEnd => self.quoted_end(),
+            Way::InBraces if !self.places.comments.is_empty() => return None,
+            Way::InBraces => return in_braces(self.places.tree, self.root?, Braces::Yaml).map(Cow::Owned),
+        };
+        apply(text, &[change?]).ok().map(Cow::Owned)
+    }
+
+    fn other_ending(&self) -> Option<Edit> {
+        let leaf = self.places.last_leaf(self.root?);
+        if !self.places.is_block_text(leaf) {
+            return None;
+        }
+        let ending = ending_of(&self.places.tree.value(leaf));
+        let change = self.places.other_header(leaf, ending)?;
+        Some(change).filter(|change| self.places.text.get(change.span.range()) != Some(&change.text))
+    }
+
+    /// Writes the last value in double quotes, so that nothing after it can become a part of it.
+    fn quoted_end(&self) -> Option<Edit> {
+        let (places, tree) = (self.places, self.places.tree);
+        let leaf = places.last_leaf(self.root?);
+        let node = places.node(leaf);
+        let is_safe =
+            node.kind == Kind::Scalar && tree.tag(leaf).ends_with(":str") && !tree.reading(leaf).needs_quotes();
+        if !is_safe && !places.is_block_text(leaf) {
+            return None;
+        }
+        let mut quoted = double_quoted(&tree.value(leaf));
+        let header = places.comments_between(node.span.start as usize, places.end(leaf));
+        for comment in header {
+            quoted.push(' ');
+            quoted.push_str(places.comment_text(comment));
+        }
+        Some(edit(node.span.start as usize, places.end_without_break(leaf), quoted))
+    }
+}
+
+impl Places<'_> {
+    /// The end of the marks after `|` or `>`.
+    pub(crate) fn header_end(&self, id: NodeId) -> usize {
+        let start = self.node(id).span.start as usize;
+        let marks = slice(self.text, start, self.text.len()).bytes().skip(1);
+        start
+            + 1
+            + marks
+                .take_while(|mark| matches!(mark, b'+' | b'-' | b'1'..=b'9'))
+                .count()
+    }
+
+    /// The marks of a block of text with another one for its end.
+    fn other_header(&self, id: NodeId, ending: &str) -> Option<Edit> {
+        let (start, end) = (self.node(id).span.start as usize, self.header_end(id));
+        let header = slice(self.text, start, end);
+        Some(edit(start, end, header.replace(['+', '-'], "") + ending))
+    }
+
+    /// Turns a last `|` into `|-` if no line break stands at the end, because one that is added would count.
+    pub(crate) fn closing(&self, document: usize) -> Option<Edit> {
+        let leaf = self.last_leaf(self.root(document)?);
+        let is_open =
+            self.is_block_text(leaf) && self.end(leaf) >= self.text.len() && !self.text.ends_with(['\n', '\r']);
+        let ending = slice(self.text, self.node(leaf).span.start as usize, self.header_end(leaf));
+        if !is_open || ending.contains('-') {
+            return None;
+        }
+        self.other_header(leaf, "-")
+    }
+
+    pub(crate) fn step(&self, id: NodeId) -> usize {
+        self.indent_step(self.node(id).document as usize)
+    }
+}
+
+/// A place in a block map or list where a value is written.
+#[derive(Clone, Debug)]
+pub(crate) struct Site<'t> {
+    /// The column of the map or the list around, `None` for a whole document.
+    pub(crate) parent_column: Option<usize>,
+    /// The column for a map or a list that starts on its own line.
+    pub(crate) indent: usize,
+    pub(crate) is_in_list: bool,
+    /// A comment with the blanks before it that stays on the line of the key.
+    pub(crate) key_comment: String,
+    pub(crate) newline: &'t str,
+}
+
+impl Site<'_> {
+    /// The text after the colon or the dash, without a line break at its end.
+    pub(crate) fn render(&self, value: &Value) -> String {
+        let (start, end) = value.body();
+        if start == end && value.root.is_none() {
+            return self.key_comment.clone();
+        }
+        if self.stays_on_key_line(value, start) {
+            let text = self.moved(value, start, end, false);
+            let (first, rest) = text.split_at(line_end(&text, 0));
+            return format!(" {first}{}{rest}", self.key_comment);
+        }
+        let text = value.places.text;
+        let line = text_line_start(text, start);
+        let from = if is_first_on_line(text, start) { line } else { start };
+        let moved = self.moved(value, from, end, true);
+        format!("{}{}{moved}", self.key_comment, self.newline)
+    }
+
+    fn stays_on_key_line(&self, value: &Value, start: usize) -> bool {
+        let Some(root) = value.root else {
+            return self.key_comment.is_empty() && value.places.comments.len() == 1;
+        };
+        let root_start = value.places.start(root);
+        let (is_collection, is_block_text) = (value.is_block_collection(), value.is_block_text());
+        if self.key_comment.is_empty() {
+            return self.is_in_list || start == root_start && (!is_collection || value.has_properties());
+        }
+        if start != root_start || !is_block_text && !(is_collection && value.has_properties()) {
+            return false;
+        }
+        let first_line = line_end(value.places.text, start);
+        let content = value.places.node(root).span.start as usize;
+        value.places.comments_between(start, first_line).is_empty() && (is_block_text || content > first_line)
+    }
+
+    /// Moves the lines of a value to their new column. The lines of `|` and `>` only follow the map around them.
+    fn moved(&self, value: &Value, start: usize, end: usize, moves_first: bool) -> String {
+        let text = value.places.text;
+        let column = value.column();
+        let Some(root) = value.root.filter(|_| value.is_block_text()) else {
+            return move_lines(slice(text, start, end), column, self.indent, moves_first);
+        };
+        let body_start = next_line(text, value.places.node(root).span.start as usize).min(end);
+        let mut moved = move_lines(slice(text, start, body_start), column, self.indent, moves_first);
+        let body = slice(text, body_start, end);
+        let columns = match self.parent_column {
+            Some(_) if starts_at_first_column(body) => self.indent,
+            column => column.unwrap_or(0),
+        };
+        moved.push_str(&move_right(body, columns, true));
+        moved
+    }
+}
+
+pub(crate) fn starts_at_first_column(text: &str) -> bool {
+    let first = lines(text).find(|line| !without_break(line).trim_start_matches(' ').is_empty());
+    first.is_some_and(|line| !line.starts_with([' ', '#']))
+}
+
+/// The edits that put a value where an old one is.
+pub(crate) struct Put<'t> {
+    pub(crate) places: &'t Places<'t>,
+    pub(crate) old: NodeId,
+    /// The comments around the old value are replaced too, up to this place.
+    pub(crate) area_end: Option<usize>,
+}
+
+impl<'t> Put<'t> {
+    pub(crate) fn new(places: &'t Places<'t>, old: NodeId) -> Put<'t> {
+        Put {
+            places,
+            old,
+            area_end: None,
+        }
+    }
+
+    /// Writes the text of a value in one of the ways.
+    pub(crate) fn edits(&self, value: &str, way: Way) -> Result<Vec<Edit>> {
+        let entry = self.places.entry_of(self.old);
+        let is_in_brackets = entry.is_some_and(|entry| self.places.is_flow(entry.owner));
+        let is_key = entry.is_some_and(|entry| entry.key == Some(self.old));
+        with_value(value, way, is_in_brackets || is_key, |value| match entry {
+            Some(_) if is_key => self.as_key(value),
+            Some(entry) if is_in_brackets => self.in_brackets(&entry, value),
+            Some(entry) => Ok(self.in_block(&entry, value)),
+            None => Ok(self.as_document(value)),
+        })
+    }
+
+    fn change(&self, start: usize, end: usize, text: String) -> Vec<Edit> {
+        vec![edit(start, end.max(start), text)]
+    }
+
+    fn as_key(&self, value: &Value) -> Result<Vec<Edit>> {
+        let places = value.places;
+        let Some(root) = value.root.filter(|root| {
+            !places.node(*root).is_collection() && places.comments.is_empty() && !places.is_block_text(*root)
+        }) else {
+            let message = "only a single value can be a key here";
+            return Err(Problem::new("wrong-key", message, ""));
+        };
+        let text = slice(places.text, places.start(root), places.end(root));
+        Ok(self.change(self.places.start(self.old), self.places.end(self.old), text.into()))
+    }
+
+    fn in_brackets(&self, entry: &Entry, value: &Value) -> Result<Vec<Edit>> {
+        let places = self.places;
+        let text = text_in_brackets(value)?;
+        let columns = count_spaces(places.text, line_start(places.text, entry.start));
+        let text = move_right(&text, columns, false);
+        let (start, end) = (places.start(self.old), places.end(self.old));
+        if !places.is_absent(self.old) {
+            return Ok(self.change(start, end, text));
+        }
+        let before = match entry.mark {
+            None if entry.key.is_some_and(|key| places.is_absent(key)) => " : ",
+            None if entry.key.is_some() => ": ",
+            _ => " ",
+        };
+        Ok(self.change(end, end, format!("{before}{text}")))
+    }
+
+    fn as_document(&self, value: &Value) -> Vec<Edit> {
+        let places = self.places;
+        let text = places.text;
+        let region = places.region(places.node(self.old).document as usize);
+        let (value_start, value_end) = value.body();
+        let mut site = Site {
+            parent_column: None,
+            indent: 0,
+            is_in_list: false,
+            key_comment: String::new(),
+            newline: places.newline,
+        };
+        let (mut start, mut end) = (places.start(self.old), places.end_without_break(self.old));
+        if let Some(area_end) = self.area_end {
+            let first = places
+                .comments_between(region.content_start, region.content_end)
+                .first();
+            start = first.map_or(start, |comment| start.min(comment.span.start as usize));
+            end = end.max(area_end);
+        }
+        if places.is_absent(self.old) && start >= end {
+            return vec![place_into_nothing(places, region.content_end, value)];
+        }
+        let blanks = blanks_before(text, start);
+        if is_line_start(text, blanks) && slice(text, blanks, start).contains('\t') {
+            // a tab is fine in front of some values and refused in front of others
+            start = blanks;
+        }
+        let mut before = "";
+        if is_first_on_line(text, start) {
+            site.indent = places.column(start);
+        } else if value.is_block_collection() && !value.has_properties() {
+            before = places.newline;
+        }
+        let moved = site.moved(value, value_start, value_end, false);
+        self.change(start, end, format!("{before}{moved}"))
+    }
+
+    fn in_block(&self, entry: &Entry, value: &Value) -> Vec<Edit> {
+        let (places, old) = (self.places, self.old);
+        let text = places.text;
+        let parent_column = places.node(entry.owner).indent as usize;
+        let mut site = Site {
+            parent_column: Some(parent_column),
+            indent: 0,
+            is_in_list: places.node(entry.owner).kind == Kind::List,
+            key_comment: String::new(),
+            newline: places.newline,
+        };
+        site.indent = self.indent_for(entry, value, &site);
+        let Some(mark) = entry.mark else {
+            // a key with a question mark and without a colon
+            let at = line_end(text, entry.key.map_or(entry.start, |key| places.end(key)));
+            let start = format!("{}{}:", places.newline, spaces(parent_column));
+            return self.change(at, at, start + &site.render(value));
+        };
+        if let Some(area_end) = self.area_end {
+            let end = area_end.max(places.end_without_break(old)).max(mark);
+            return self.change(mark, end, site.render(value));
+        }
+        let (start, end) = (places.start(old), places.end_without_break(old));
+        if !places.comments_between(mark, start).is_empty() {
+            return self.below_comment(value, site);
+        }
+        let mut end = self.with_key_comment(end, value, &mut site);
+        let header = self.header_comment();
+        let is_one_line = !value.has_block_style() && value.places.comments.is_empty();
+        if !header.is_empty() && !is_one_line {
+            site.key_comment = format!(" {header}");
+        }
+        let mut written = site.render(value);
+        if !header.is_empty() && is_one_line {
+            written = format!("{written} {header}");
+        }
+        let gap = slice(text, mark, start);
+        let refuses_tab = gap.contains('\t') && value.is_block_collection();
+        let keeps_gap = !places.is_absent(old) && !refuses_tab && !gap.is_empty() && count_breaks(gap) == 0;
+        end = end.max(mark);
+        match written.strip_prefix(' ').filter(|_| keeps_gap) {
+            Some(written) => self.change(start, end, written.into()),
+            None => self.change(mark, end, written),
+        }
+    }
+
+    /// The comment on the first line of a value that goes on below, such as `| # comment`.
+    fn header_comment(&self) -> &'t str {
+        let (places, old) = (self.places, self.old);
+        let goes_on_below = places.is_block_text(old) || places.is_block_collection(old) && places.has_properties(old);
+        if !goes_on_below {
+            return "";
+        }
+        let start = places.start(old);
+        let end = places.end(old).min(line_end(places.text, start));
+        let comment = places.comments_between(start, end).first();
+        comment.map_or("", |comment| places.comment_text(comment))
+    }
+
+    /// Moves a comment behind the old value to the line of the key if the new value needs more lines.
+    fn with_key_comment(&self, end: usize, value: &Value, site: &mut Site) -> usize {
+        if !value.has_block_style() && value.places.comments.is_empty() {
+            return end;
+        }
+        let text = self.places.text;
+        match self.places.comments_between(end, line_end(text, end)).first() {
+            Some(comment) => {
+                let comment_end = comment.span.end as usize;
+                site.key_comment = slice(text, end, comment_end).to_string();
+                comment_end
+            }
+            None => end,
+        }
+    }
+
+    fn below_comment(&self, value: &Value, mut site: Site) -> Vec<Edit> {
+        let (places, old) = (self.places, self.old);
+        let text = places.text;
+        let start = if is_first_on_line(text, places.start(old)) {
+            text_line_start(text, places.start(old))
+        } else {
+            places.start(old)
+        };
+        let end = self.with_key_comment(places.end_without_break(old), value, &mut site);
+        let (value_start, value_end) = value.body();
+        let indentation = spaces(site.indent);
+        let comment = site.key_comment.trim();
+        let above = if comment.is_empty() {
+            String::new()
+        } else {
+            format!("{indentation}{comment}{}", site.newline)
+        };
+        let moved = site.moved(value, value_start, value_end, false);
+        self.change(start, end, format!("{above}{indentation}{moved}"))
+    }
+
+    /// The column for a value that gets its own lines.
+    fn indent_for(&self, entry: &Entry, value: &Value, site: &Site) -> usize {
+        let (places, old) = (self.places, self.old);
+        let parent_column = site.parent_column.unwrap_or(0);
+        let is_collection = places.is_block_collection(old);
+        if site.is_in_list {
+            let mark = entry.mark.unwrap_or(entry.start);
+            let is_on_dash_line = count_breaks(slice(places.text, mark, places.start(old))) == 0;
+            if is_on_dash_line && is_collection && !places.has_properties(old) {
+                return places.column(places.start(old));
+            }
+            return parent_column + 2;
+        }
+        if is_collection {
+            let column = places.node(old).indent as usize;
+            let is_list = |places: &Places, id: NodeId| {
+                places.node(id).kind == Kind::List && places.node(id).style == Style::Block
+            };
+            let are_both_lists = is_list(places, old) && value.is(is_list);
+            if column > parent_column || are_both_lists {
+                return column;
+            }
+        }
+        parent_column + places.step(old)
+    }
+}
+
+/// Reads a value, writes it in one of the ways and hands the result on.
+pub(crate) fn with_value<Answer>(
+    value: &str,
+    way: Way,
+    is_in_brackets: bool,
+    then: impl FnOnce(&Value) -> Result<Answer>,
+) -> Result<Answer> {
+    let tree = parse_plain(value);
+    let places = Places::new(&tree);
+    let given = Value::new(&places);
+    match given.written(way, is_in_brackets) {
+        None => Err(no_way()),
+        Some(Cow::Borrowed(_)) => then(&given),
+        Some(Cow::Owned(text)) => {
+            let tree: Tree = parse_plain(&text);
+            let places = Places::new(&tree);
+            then(&Value::new(&places))
+        }
+    }
+}
+
+/// The text of a value that stands in brackets.
+pub(crate) fn text_in_brackets(value: &Value) -> Result<String> {
+    let Some(root) = value.root else {
+        return if value.places.comments.is_empty() {
+            Ok("null".into())
+        } else {
+            Err(comment_in_brackets())
+        };
+    };
+    let (start, end) = (value.places.start(root), value.places.end(root));
+    let (body_start, body_end) = value.body();
+    if body_start < start || body_end > end {
+        return Err(comment_in_brackets());
+    }
+    let text = slice(value.places.text, start, end);
+    Ok(
+        if value.places.node(root).style == Style::Empty && value.places.node(root).tag.is_none() {
+            // without any text the item would be gone
+            format!("{text} null")
+        } else {
+            text.into()
+        },
+    )
+}
+
+/// Writes a value into a document that has none.
+pub(crate) fn place_into_nothing(places: &Places, at: usize, value: &Value) -> Edit {
+    let (start, end) = value.body();
+    let text = places.text;
+    let site = Site {
+        parent_column: None,
+        indent: 0,
+        is_in_list: false,
+        key_comment: String::new(),
+        newline: places.newline,
+    };
+    let mut written = site.moved(value, start, end, false);
+    let is_at_line_start = is_line_start(text, at) || at == text_line_start(text, at);
+    if !is_at_line_start {
+        written.insert_str(0, places.newline);
+    }
+    if at < text.len()
+        || !value.places.text.ends_with(['\n', '\r'])
+        || !is_blank_line(&written, written.len())
+        || !written.ends_with(['\n', '\r'])
+    {
+        written.push_str(places.newline);
+    }
+    edit(at, at, written)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse;
+
+    fn put(text: &str, path: &str, value: &str) -> String {
+        let tree = parse(text).valid().unwrap();
+        let places = Places::new(&tree);
+        let old = tree.find(0, &path.parse().unwrap()).unwrap().value;
+        apply(text, &Put::new(&places, old).edits(value, Way::AsItIs).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn values_find_their_place() {
+        for (text, path, value, expected) in [
+            ("a: 1\nb:   2 # two\n", "b", "22", "a: 1\nb:   22 # two\n"),
+            ("a: # c\nb: 1\n", "a", "5", "a: 5 # c\nb: 1\n"),
+            ("-\n- 2\n", "[0]", "1", "- 1\n- 2\n"),
+            ("a:\n  1\nb: 2\n", "a", "5", "a: 5\nb: 2\n"),
+            ("a: # c\n  # d\n  1\nb: 2\n", "a", "5", "a: # c\n  # d\n  5\nb: 2\n"),
+            (
+                "a: 1 # c\nb: 2\n",
+                "a",
+                "x: 1\ny:\n  z: 2",
+                "a: # c\n  x: 1\n  y:\n    z: 2\nb: 2\n",
+            ),
+            ("a:\n  x: 1\n  # below\nb: 2\n", "a", "5", "a: 5\n  # below\nb: 2\n"),
+            ("a:\n- 1\nb: 2\n", "a", "- 3\n- 4", "a:\n- 3\n- 4\nb: 2\n"),
+            ("a:\n    b: 1\nc: 1\n", "c", "d: 1", "a:\n    b: 1\nc:\n    d: 1\n"),
+            (
+                "a: 1 # c\nb: 2\n",
+                "a",
+                "|\n  one\n  two\n",
+                "a: | # c\n  one\n  two\nb: 2\n",
+            ),
+            ("a: | # c\n  one\n  two\nb: 2\n", "a", "5", "a: 5 # c\nb: 2\n"),
+            ("a: 1\nb: 2\n", "a", "|\n  x", "a: |-\n  x\nb: 2\n"),
+            ("a:\n  b: 1\n", "a.b", "|2\n    x\n", "a:\n  b: |2\n      x\n"),
+            (
+                "a: {b: 1, c: [2, 3]} # x\n",
+                "a.c[1]",
+                "4",
+                "a: {b: 1, c: [2, 4]} # x\n",
+            ),
+            ("a: {b, c: , ? d}\n", "a.b", "1", "a: {b: 1, c: , ? d}\n"),
+            ("a: {b, c: , ? d}\n", "a.c", "1", "a: {b, c: 1 , ? d}\n"),
+            ("? a\n? b\n", "a", "1", "? a\n: 1\n? b\n"),
+            ("- a: 1\n  b: 2 # c\n", "[0]", "c: 1\nd: 2", "- # c\n  c: 1\n  d: 2\n"),
+            ("- a: 1\n  b: 2\n", "[0]", "c: 1\nd: 2", "- c: 1\n  d: 2\n"),
+            (
+                "a: &x # c\n  b: 1\nc: 1\n",
+                "a",
+                "&x\nd: 1",
+                "a: &x # c\n  d: 1\nc: 1\n",
+            ),
+            ("a: |+\n  x\n\n\nb: 1\n", "a", "5", "a: 5\nb: 1\n"),
+            ("# c\na: 1\n# d\n", "", "[1]", "# c\n[1]\n# d\n"),
+            ("---\n", "", "a: 1", "---\na: 1\n"),
+            ("a: 1\n", "a", "# new\n5 # five\n", "a:\n  # new\n  5 # five\n"),
+        ] {
+            assert_eq!(put(text, path, value), expected, "{text:?} at {path} becomes {value:?}");
+        }
+    }
+}
