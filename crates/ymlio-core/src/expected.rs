@@ -498,7 +498,7 @@ impl<'a> Iterator for Steps<'a, '_> {
                             || expected.replaced.contains_key(&id)
                             || expected.before.contains_key(&id) && id != *root)
                     {
-                        walk.skip(id);
+                        walk.leave_out(id);
                     }
                     (*tree, *root, *is_copy, visit, stands_for.take())
                 }

@@ -402,7 +402,7 @@ pub struct Walk<'tree, 'text> {
 
 impl Walk<'_, '_> {
     /// Leaves everything out that is in the node that was entered last.
-    pub(crate) fn skip(&mut self, id: NodeId) {
+    pub(crate) fn leave_out(&mut self, id: NodeId) {
         let node = self.tree.node(id);
         self.next = if id == self.root {
             None
