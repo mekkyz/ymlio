@@ -139,7 +139,7 @@ impl Parser<'_> {
         let next = self.byte(at + 1);
         is_space(next)
             || (is_flow && is_flow_mark(next))
-            || (!is_flow && self.has(at + 1, b"{{-") && self.action_line_end(at + 1).is_some())
+            || (!is_flow && at > self.position && self.has(at + 1, b"{{-") && self.action_line_end(at + 1).is_some())
     }
 
     /// The first character of the next line that belongs to a plain text.
