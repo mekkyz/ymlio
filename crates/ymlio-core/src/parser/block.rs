@@ -166,6 +166,7 @@ impl Parser<'_> {
 
     /// Takes the dash of an item and expects its value.
     fn dash(&mut self, column: i64) {
+        self.has_seen_action = false;
         self.take(TokenKind::Dash, self.position + 1);
         self.state = State::Node(Expected {
             column,
@@ -178,6 +179,7 @@ impl Parser<'_> {
 
     /// Takes the question mark and expects the key.
     fn explicit_key(&mut self, column: i64) {
+        self.has_seen_action = false;
         self.take(TokenKind::Question, self.position + 1);
         self.expect_map_value(column, true);
     }
@@ -450,6 +452,9 @@ impl Parser<'_> {
                 "put the whole value in quotes, or start a new line",
             );
         };
+        if self.other_branch(at, margin)? {
+            return Ok(());
+        }
         let byte = self.byte(at).filter(|_| is_space(self.byte(at + 1)));
         loop {
             let frame = self.frame();
