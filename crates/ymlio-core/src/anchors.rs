@@ -64,7 +64,11 @@ impl Anchors {
                     }
                 }
                 if let Some(name) = tree.anchor(id) {
-                    names.insert(name, (id, size));
+                    // the same name inside a map or a list counts from there on
+                    let is_taken = node.is_collection() && names.get(name).is_some_and(|(last, _)| *last != id);
+                    if !is_taken {
+                        names.insert(name, (id, size));
+                    }
                 }
                 if let Some(around) = open.last_mut() {
                     *around = size.saturating_add(*around);
@@ -142,6 +146,13 @@ mod tests {
             .map(|problem| problem.place.unwrap().line)
             .collect();
         assert_eq!(places, [5, 8]);
+    }
+
+    #[test]
+    fn an_anchor_inside_another_one_counts_after_it() {
+        let tree = parse("a: &x\n  b: &x 1\nc: *x\n").valid().unwrap();
+        let target = tree.anchors().target(aliases(&tree)[0]).unwrap();
+        assert_eq!(tree.value(target), "1");
     }
 
     #[test]
