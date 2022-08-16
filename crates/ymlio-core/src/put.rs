@@ -3,8 +3,8 @@
 use crate::change::{Edit, apply};
 use crate::entries::{Entry, Places};
 use crate::lines::{
-    blanks_before, count_breaks, count_spaces, is_blank_line, is_first_on_line, is_line_start, line_end, lines,
-    move_lines, move_right, next_line, slice, spaces, text_line_start, without_break,
+    blanks_before, count_breaks, count_spaces, is_blank_line, is_first_on_line, is_line_start, line_end,
+    line_start_of_text, lines, move_lines, move_right, next_line, slice, spaces, without_break,
 };
 use crate::problem::{Problem, Result};
 use crate::text::{Span, line_start};
@@ -216,7 +216,7 @@ impl Site<'_> {
             return format!(" {first}{}{rest}", self.key_comment);
         }
         let text = value.places.text;
-        let line = text_line_start(text, start);
+        let line = line_start_of_text(text, start);
         let from = if is_first_on_line(text, start) { line } else { start };
         let moved = self.moved(value, from, end, true);
         format!("{}{}{moved}", self.key_comment, self.newline)
@@ -344,7 +344,7 @@ impl<'t> Put<'t> {
                 .comments_between(region.content_start, region.content_end)
                 .first();
             start = first.map_or(start, |comment| start.min(comment.span.start as usize));
-            end = end.max(area_end);
+            end = if area_end > places.end(self.old) { area_end } else { end };
         }
         if places.is_absent(self.old) && start >= end {
             return vec![place_into_nothing(places, region.content_end, value)];
@@ -383,7 +383,8 @@ impl<'t> Put<'t> {
             return self.change(at, at, start + &site.render(value));
         };
         if let Some(area_end) = self.area_end {
-            let end = area_end.max(places.end_without_break(old)).max(mark);
+            let old_end = places.end_without_break(old);
+            let end = if area_end > places.end(old) { area_end } else { old_end }.max(mark);
             return self.change(mark, end, site.render(value));
         }
         let (start, end) = (places.start(old), places.end_without_break(old));
@@ -443,7 +444,7 @@ impl<'t> Put<'t> {
         let (places, old) = (self.places, self.old);
         let text = places.text;
         let start = if is_first_on_line(text, places.start(old)) {
-            text_line_start(text, places.start(old))
+            line_start_of_text(text, places.start(old))
         } else {
             places.start(old)
         };
@@ -545,7 +546,7 @@ pub(crate) fn place_into_nothing(places: &Places, at: usize, value: &Value) -> E
         newline: places.newline,
     };
     let mut written = site.moved(value, start, end, false);
-    let is_at_line_start = is_line_start(text, at) || at == text_line_start(text, at);
+    let is_at_line_start = is_line_start(text, at) || at == line_start_of_text(text, at);
     if !is_at_line_start {
         written.insert_str(0, places.newline);
     }

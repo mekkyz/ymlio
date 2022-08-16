@@ -47,11 +47,11 @@ pub(crate) fn is_blank_line(text: &str, at: usize) -> bool {
 
 /// True if nothing but blanks is before a place on its line.
 pub(crate) fn is_first_on_line(text: &str, at: usize) -> bool {
-    skip_blanks(text, text_line_start(text, at)) >= at
+    skip_blanks(text, line_start_of_text(text, at)) >= at
 }
 
 /// The start of the line around a place, behind a byte order mark.
-pub(crate) fn text_line_start(text: &str, at: usize) -> usize {
+pub(crate) fn line_start_of_text(text: &str, at: usize) -> usize {
     let start = line_start(text, at);
     if start == 0 && text.starts_with(BYTE_ORDER_MARK) {
         BYTE_ORDER_MARK.len().min(at)
@@ -182,7 +182,7 @@ mod tests {
         );
         assert_eq!(with_breaks(text, "\n"), "a\n\nb \n\t c");
         assert_eq!(lines("").count(), 0);
-        assert_eq!(text_line_start("\u{FEFF}a: 1", 4), 3);
+        assert_eq!(line_start_of_text("\u{FEFF}a: 1", 4), 3);
     }
 
     #[test]

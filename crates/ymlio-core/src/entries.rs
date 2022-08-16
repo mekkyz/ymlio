@@ -1,6 +1,6 @@
 //! The entries of maps and lists with everything that belongs to them: marks, comments and the lines around.
 
-use crate::lines::{count_breaks, first_break, is_first_on_line, line_end, slice, text_line_start};
+use crate::lines::{count_breaks, first_break, is_first_on_line, line_end, line_start_of_text, slice};
 use crate::problem::Result;
 use crate::text::Span;
 use crate::tree::{Comment, Kind, Node, NodeId, Style, TokenKind, Tree};
@@ -56,7 +56,7 @@ impl<'text> Places<'text> {
     }
 
     pub(crate) fn column(&self, at: usize) -> usize {
-        at - text_line_start(self.text, at)
+        at - line_start_of_text(self.text, at)
     }
 
     pub(crate) fn start(&self, id: NodeId) -> usize {
@@ -274,7 +274,7 @@ impl<'text> Places<'text> {
     pub(crate) fn region(&self, number: usize) -> Region {
         let documents = self.tree.documents();
         let Some(document) = documents.get(number) else {
-            let whole = Span::new(text_line_start(self.text, self.text.len().min(3)), self.text.len());
+            let whole = Span::new(line_start_of_text(self.text, self.text.len().min(3)), self.text.len());
             return Region {
                 span: whole,
                 content_start: whole.start as usize,
@@ -286,7 +286,7 @@ impl<'text> Places<'text> {
                 return self.text.len();
             };
             let Some(previous) = number.checked_sub(1).and_then(|number| documents.get(number)) else {
-                return text_line_start(self.text, self.text.len().min(3));
+                return line_start_of_text(self.text, self.text.len().min(3));
             };
             if !previous.has_end_mark {
                 return next.span.start as usize;
@@ -353,10 +353,11 @@ impl<'text> Places<'text> {
         is_first_on_line(self.text, entry.start)
     }
 
-    /// The end of a value without the line break that belongs to a block of text.
+    /// The end of a value without the line break that belongs to a block of text at its end.
     pub(crate) fn end_without_break(&self, id: NodeId) -> usize {
         let end = self.end(id);
-        if !self.is_block_text(id) {
+        let leaf = self.last_leaf(id);
+        if !self.is_block_text(leaf) {
             return end;
         }
         let body = slice(self.text, 0, end);
@@ -364,7 +365,7 @@ impl<'text> Places<'text> {
         body.strip_suffix('\r')
             .unwrap_or(body)
             .len()
-            .max(self.node(id).span.start as usize + 1)
+            .max(self.node(leaf).span.start as usize + 1)
     }
 
     /// The last value inside a value that is written by indentation. What follows the value follows this one.
