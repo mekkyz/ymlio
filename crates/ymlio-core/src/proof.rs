@@ -57,6 +57,21 @@ impl Proof {
         })
     }
 
+    /// A comparison with a text that the second parser knows already.
+    pub(crate) fn known(checked: Checked, second_opinion: SecondOpinion) -> Proof {
+        Proof {
+            nodes: checked.nodes,
+            comments: checked.comments,
+            second_opinion,
+        }
+    }
+
+    /// Asks the second parser about one more text.
+    pub(crate) fn with(self, tree: &Tree) -> Result<Proof> {
+        let second_opinion = self.second_opinion.and(second_opinion::ask(tree)?);
+        Ok(Proof { second_opinion, ..self })
+    }
+
     /// How many nodes were compared.
     pub fn nodes(&self) -> usize {
         self.nodes
