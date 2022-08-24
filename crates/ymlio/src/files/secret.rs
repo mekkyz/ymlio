@@ -81,7 +81,12 @@ fn secret_key(piece: &str) -> Option<String> {
         (None, None) => return None,
     };
     let key = key.trim().trim_end_matches(['"', '\'']);
-    (is_secret_key(key) && is_secret_value(value)).then(|| super::name::shown(key))
+    let is_name = key
+        .chars()
+        .all(|letter| letter.is_alphanumeric() || matches!(letter, '_' | '-' | '.'));
+    let is_sentence = value.split(" #").next().unwrap_or_default().trim().contains(' ') && !key.ends_with("phrase");
+    // "reset_password: Reset your password" belongs to a translation
+    (is_name && !is_sentence && is_secret_key(key) && is_secret_value(value)).then(|| super::name::shown(key))
 }
 
 fn is_secret_key(key: &str) -> bool {
@@ -110,7 +115,7 @@ fn words(key: &str) -> Vec<String> {
     words
 }
 
-/// False for nothing, for true and false, and for a hint to the place where the secret really is.
+/// False for nothing, for words that are no secret, and for a hint to the place where the secret really is.
 fn is_secret_value(value: &str) -> bool {
     let value = value
         .split(" #")
@@ -120,7 +125,10 @@ fn is_secret_value(value: &str) -> bool {
         .trim_matches(['"', '\''])
         .trim();
     let is_reference = value.starts_with(['$', '*', '!', '<', '%', '@', '/', '#', '&']);
-    let is_word = ["", "null", "~", "true", "false", "yes", "no", "none"].contains(&value.to_lowercase().as_str());
+    let is_word = [
+        "", "null", "~", "true", "false", "yes", "no", "none", "read", "write", "password", "token", "secret",
+    ]
+    .contains(&value.to_lowercase().as_str());
     !is_reference && !is_word && !value.starts_with("./") && value != "ENC"
 }
 
@@ -150,7 +158,8 @@ mod tests {
             "db:\n  password: hunter2\n",
             "environment:\n  - POSTGRES_PASSWORD=example\n",
             "\"clientSecret\": \"abc\",\n",
-            "login: {user: a, password: 'b c'}\n",
+            "login: {user: a, password: 'bc'}\n",
+            "passphrase: correct horse battery\n",
             "auth_token: 12345 # old\n",
             "api-key: abc\n",
             "AWS_SECRET_ACCESS_KEY: abc\n",
@@ -181,6 +190,9 @@ mod tests {
             "url: https://example.com:8080/a@b\nother: postgres://admin:${PASSWORD}@db\n",
             "kind: SealedSecret\n",
             "time: 12:30:00\n",
+            "reset_password: Reset your password\npassword: Password\n",
+            "permissions:\n  id-token: write\n",
+            "If there is no token: ask for one\n",
         ] {
             assert!(!looks_secret(text), "{text}");
         }
