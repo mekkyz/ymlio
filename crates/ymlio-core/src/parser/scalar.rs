@@ -1,5 +1,6 @@
 //! Single values: plain, quoted and block text, and aliases.
 
+use super::mistakes::quote_hint;
 use super::{Parsed, Parser, Properties, column, fault, is_break, is_flow_mark, is_space};
 use crate::text::{excerpt, offset};
 use crate::tree::{Kind, NodeId, Style, TokenKind};
@@ -97,7 +98,12 @@ impl Parser<'_> {
             ),
             _ => {
                 let message = format!("a value cannot start with {character}");
-                fault(at, "reserved-character", message, "put the whole value in quotes")
+                let hint = if is_flow {
+                    "put the value in quotes".into()
+                } else {
+                    quote_hint(self.rest_of_line(at))
+                };
+                fault(at, "reserved-character", message, hint)
             }
         }
     }
@@ -187,12 +193,13 @@ impl Parser<'_> {
 
     fn unclosed_quote(&self, quote: usize) -> Parsed<usize> {
         let message = format!("the quote {} is never closed", self.slice(quote, quote + 1));
-        fault(
-            quote,
-            "unclosed-quote",
-            message,
-            "add the missing quote at the end of the text",
-        )
+        let mut below = self.slice(quote, self.bytes.len()).lines().skip(1);
+        let hint = if below.any(super::recover::is_like_key) {
+            "add the missing quote at the end of this line"
+        } else {
+            "add the missing quote at the end of the text"
+        };
+        fault(quote, "unclosed-quote", message, hint)
     }
 
     fn single_end(&mut self, around: i64) -> Parsed<usize> {
@@ -291,7 +298,13 @@ impl Parser<'_> {
         let is_comment = at > end && self.byte(at) == Some(b'#');
         let action_end = if at > end { self.action_line_end(at) } else { None };
         if !self.is_at_end(at) && !is_break(self.byte(at)) && !is_comment && action_end.is_none() {
-            let message = format!("nothing may follow {} on its line", excerpt(self.slice(start, end)));
+            let mark = excerpt(self.slice(start, end));
+            if at == end {
+                let message = format!("{mark} may only be followed by + or - and a number from 1 to 9");
+                let hint = "remove the other characters, or use quotes if this is a value on one line";
+                return fault(at, "wrong-block-mark", message, hint);
+            }
+            let message = format!("nothing may follow {mark} on its line");
             let hint = "start the text on the next line, or use quotes";
             return fault(at, "text-after-block-mark", message, hint);
         }

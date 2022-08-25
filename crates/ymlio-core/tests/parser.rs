@@ -96,7 +96,7 @@ fn reading_goes_on_after_a_mistake() {
         .collect();
     assert_eq!(codes, [("reserved-character", 1), ("text-after-value", 2), ("tab", 4)]);
     let keys: Vec<_> = tree.entries(root(&tree)).map(|(key, _)| tree.value(key)).collect();
-    assert_eq!(keys, ["a", "b", "c", "e"]);
+    assert_eq!(keys, ["a", "b", "c", "d", "e"]);
     let many = "a: [\n".repeat(50);
     let few = parse_with(
         &many,

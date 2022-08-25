@@ -1,8 +1,10 @@
 //! Maps and lists in brackets.
 
 use super::{
-    Around, Fault, Frame, Item, Next, Parsed, Parser, Properties, Restart, Slot, State, fault, is_flow_mark, is_space,
+    Around, Fault, Finding, Frame, Item, Next, Parsed, Parser, Properties, Restart, Slot, State, fault, is_flow_mark,
+    is_space,
 };
+use crate::text::excerpt;
 use crate::tree::{Kind, NodeId, Style, TokenKind};
 
 impl Parser<'_> {
@@ -157,8 +159,9 @@ impl Parser<'_> {
             self.change_frame(|frame| frame.item = None);
             if key.line != self.line {
                 let start = self.nodes[key.node].span.start as usize;
-                let message = "a key in a list must be on one line with its colon";
-                return fault(start, "key-over-lines", message, "put braces around the pair");
+                let message = "a key in brackets has to be on the line of its colon";
+                let hint = "put it on one line, or put braces around the pair";
+                return fault(start, "key-over-lines", message, hint);
             }
             self.open_pair(self.nodes[key.node].outer_start as usize, Next::Entry);
             self.attach(key.node);
@@ -183,15 +186,41 @@ impl Parser<'_> {
             return self.wrong_close(at);
         }
         if is_colon {
-            return fault(
-                at,
-                "second-colon",
-                "a second colon belongs to no key",
-                "put the text in quotes",
-            );
+            return Err(self.second_colon_in_brackets(at).into());
+        }
+        let after = self.text_after_value(at);
+        if after.code == "quote-in-quotes" {
+            return Err(after.into());
         }
         let hint = "add a comma, or put the whole text in quotes";
         fault(at, "missing-comma", "a comma is missing between two entries", hint)
+    }
+
+    /// `{a: 1 b: 2}` has no comma before the second key.
+    fn second_colon_in_brackets(&self, at: usize) -> Finding {
+        let before = self.tokens.iter().rev().find(|token| token.kind != TokenKind::Space);
+        let text = before.map_or("", |token| {
+            self.slice(token.span.start as usize, token.span.end as usize)
+        });
+        let is_plain = before.is_some_and(|token| token.kind == TokenKind::Plain);
+        match text.rsplit_once([' ', '\t', '\n']).filter(|_| is_plain) {
+            Some((_, key)) => {
+                let place = at - key.len().min(at);
+                let message = format!("a comma is missing before {}", excerpt(key));
+                Finding::new(
+                    place,
+                    "missing-comma",
+                    message,
+                    "add it, or put the whole text in quotes",
+                )
+            }
+            None => Finding::new(
+                at,
+                "second-colon",
+                "this colon belongs to no key",
+                "put the text in quotes",
+            ),
+        }
     }
 
     fn flow_node(&mut self) -> Parsed {

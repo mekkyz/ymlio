@@ -1,11 +1,12 @@
 //! Maps and lists by indentation.
 
-use super::{Around, Expected, Frame, Next, Parsed, Parser, Properties, Slot, State, fault, is_flow_mark, is_space};
+use super::mistakes::quote_hint;
+use super::{Around, Expected, Next, Parsed, Parser, Properties, Slot, State, fault, is_flow_mark, is_space};
 use crate::text::{Span, excerpt};
 use crate::tree::{Kind, NodeId, Style, TokenKind};
 use crate::value::{expand_tag, handle_length};
 
-const NO_TABS: &str = "use spaces, YAML does not allow tabs here";
+pub(super) const NO_TABS: &str = "use spaces, YAML does not allow tabs here";
 
 impl Parser<'_> {
     /// Closes the innermost block map or list.
@@ -53,7 +54,8 @@ impl Parser<'_> {
             let is_before_space = is_space(self.byte(at + 1));
             if byte.is_none() || self.is_mark(at) {
                 if is_key {
-                    return fault(at, "missing-key", "a name or a tag stands here without a key", "");
+                    let hint = "add the key and its colon, or remove this line";
+                    return fault(at, "missing-key", "a name or a tag stands here without a key", hint);
                 }
                 let properties = self.join_properties(outer, inner)?;
                 return self.finish_empty(properties);
@@ -165,7 +167,7 @@ impl Parser<'_> {
     }
 
     /// Takes the dash of an item and expects its value.
-    fn dash(&mut self, column: i64) {
+    pub(super) fn dash(&mut self, column: i64) {
         self.has_seen_action = false;
         self.take(TokenKind::Dash, self.position + 1);
         self.state = State::Node(Expected {
@@ -184,7 +186,7 @@ impl Parser<'_> {
         self.expect_map_value(column, true);
     }
 
-    fn expect_map_value(&mut self, column: i64, may_open: bool) {
+    pub(super) fn expect_map_value(&mut self, column: i64, may_open: bool) {
         self.state = State::Node(Expected {
             column,
             may_open,
@@ -196,8 +198,9 @@ impl Parser<'_> {
 
     fn may_open(&self, slot: &Slot, at: usize, tab: Option<usize>, what: &str) -> Parsed {
         if slot.expected.is_key {
-            let message = "a list item stands where a key of the map is expected";
-            return fault(at, "unexpected-dash", message, "check the indentation of this line");
+            let message = "this line starts with a dash, but the lines before it are keys of a map";
+            let hint = "use more spaces if it belongs to the key above, or remove the dash";
+            return fault(at, "unexpected-dash", message, hint);
         }
         if slot.expected.may_open {
             return Ok(());
@@ -240,6 +243,15 @@ impl Parser<'_> {
                 return fault(start, "two-tags", "a value can have only one tag", "remove one of them");
             }
             self.check_tag(start, end)?;
+            if self.slice(start, end).contains(['*', '(']) {
+                let message = "the text after a ! is read as a tag and not as a value";
+                self.note(
+                    start,
+                    "text-as-tag",
+                    message,
+                    "put the text in quotes if the ! belongs to it",
+                );
+            }
             properties.tag = Some(Span::new(start, end));
             self.take(TokenKind::Tag, end);
         }
@@ -283,7 +295,13 @@ impl Parser<'_> {
             end += 1;
         }
         if self.byte(end) != Some(b'>') || end == start + 2 {
-            return fault(start, "wrong-tag", "a tag that starts with !< needs a > at its end", "");
+            let hint = "add the >, or put the text in quotes if it is a value";
+            return fault(
+                start,
+                "wrong-tag",
+                "a tag that starts with !< needs a > at its end",
+                hint,
+            );
         }
         Ok(end + 1)
     }
@@ -341,33 +359,35 @@ impl Parser<'_> {
         let is_before_action = || self.has(at + 1, b"{{") && self.action_line_end(at + 1).is_some();
         let is_key = self.byte(at) == Some(b':') && (is_space(self.byte(at + 1)) || is_before_action());
         if !is_key {
-            return self.complete_value(node, slot, at);
+            return self.complete_value(node, slot);
         }
-        let start = self.nodes[node].span.start as usize;
-        let expected = slot.expected;
         if slot.line != self.line {
-            let first = excerpt(self.slice(start, self.line_end(start)));
-            if !expected.is_fresh {
-                let spaces = self.spaces(self.line_start);
-                let message =
-                    format!("this line has {spaces} spaces, so it is read as a part of the value {first} above");
-                let hint = format!("use {} spaces, like the key above", expected.column.max(0));
-                return fault(self.line_start + spaces, "wrong-indentation", message, hint);
-            }
-            let message = format!("{first} has no colon, so it and the next line are read as one key");
-            return fault(
-                start,
-                "key-over-lines",
-                message,
-                "add a colon after it, or put the whole text in quotes",
-            );
+            return self.key_over_lines(node, slot);
         }
+        let expected = slot.expected;
         if !expected.is_key && !expected.may_open {
             if expected.is_fresh {
                 return fault(self.line_start, "tab", "a tab is used for the indentation", NO_TABS);
             }
-            let hint = "put the value in quotes, or start the inner map on the next line";
-            return fault(at, "second-colon", "a second \": \" is on this line", hint);
+            if self.documents.last().is_some_and(|document| document.root.is_none()) {
+                let message = "a map cannot start on the line of the ---";
+                return fault(
+                    slot.start,
+                    "collection-on-key-line",
+                    message,
+                    "start it on the next line",
+                );
+            }
+            let start = self.nodes[node].span.start as usize;
+            let message = format!(
+                "{} has a colon with a space, so it looks like a second key",
+                excerpt(self.rest_of_line(start))
+            );
+            let mut hint = quote_hint(self.rest_of_line(start));
+            if self.slice(start, at).contains(", ") {
+                hint.insert_str(0, "write each key on its own line, or ");
+            }
+            return fault(at, "second-colon", message, hint);
         }
         self.check_key_length(slot.start)?;
         if !expected.is_key {
@@ -382,17 +402,11 @@ impl Parser<'_> {
         Ok(())
     }
 
-    fn complete_value(&mut self, id: NodeId, slot: Slot, after: usize) -> Parsed {
+    pub(super) fn complete_value(&mut self, id: NodeId, slot: Slot) -> Parsed {
         let node = self.nodes[id];
         let start = node.span.start as usize;
         if slot.expected.is_key {
-            let name = excerpt(self.slice(start, self.position));
-            let hint = if self.byte(after) == Some(b':') {
-                "add a space after the colon"
-            } else {
-                "add a colon and a space after the key, or indent the line if it belongs to the value above"
-            };
-            return fault(after, "missing-colon", format!("a colon is missing after {name}"), hint);
+            return self.missing_colon(id, slot);
         }
         let outer_start = node.outer_start as usize;
         let own = Properties {
@@ -441,19 +455,13 @@ impl Parser<'_> {
             return Ok(());
         }
         let Some(margin) = self.margin() else {
-            let message = format!(
-                "{} does not belong to the value before it",
-                excerpt(self.slice(at, self.line_end(at)))
-            );
-            return fault(
-                at,
-                "text-after-value",
-                message,
-                "put the whole value in quotes, or start a new line",
-            );
+            return Err(self.text_after_value(at).into());
         };
         if self.other_branch(at, margin)? {
             return Ok(());
+        }
+        if let Some(tab) = margin.tab {
+            return self.tab(at, tab);
         }
         let byte = self.byte(at).filter(|_| is_space(self.byte(at + 1)));
         loop {
@@ -462,14 +470,15 @@ impl Parser<'_> {
                 return self.text_after_document(at);
             }
             if margin.spaces < frame.column {
+                let outer = self.frames.iter().nth_back(1).map_or(-1, |outer| outer.column);
+                if outer < margin.spaces {
+                    return self.wrong_column(at, margin.spaces);
+                }
                 self.close_block();
                 continue;
             }
-            if let Some(tab) = margin.tab {
-                return fault(tab, "tab", "a tab is used for the indentation", NO_TABS);
-            }
             if margin.spaces > frame.column {
-                return self.too_deep(at, margin.spaces, frame);
+                return self.wrong_column(at, margin.spaces);
             }
             if frame.around == Around::BlockList {
                 if byte == Some(b'-') {
@@ -481,8 +490,7 @@ impl Parser<'_> {
                     self.close_block();
                     continue;
                 }
-                let hint = "add a dash and a space, or change the indentation of this line";
-                return fault(at, "missing-dash", "an item of the list must start with \"- \"", hint);
+                return Err(self.missing_dash(at).into());
             }
             if frame.next == Next::Value {
                 if byte == Some(b':') {
@@ -496,13 +504,7 @@ impl Parser<'_> {
                 self.explicit_key(margin.spaces);
                 return Ok(());
             }
-            self.state = State::Node(Expected {
-                column: margin.spaces,
-                may_open: false,
-                is_fresh: true,
-                may_be_list_below_key: false,
-                is_key: true,
-            });
+            self.expect_key(margin.spaces);
             return Ok(());
         }
     }
@@ -519,19 +521,5 @@ impl Parser<'_> {
             "the document is already complete, but more text follows",
             hint,
         )
-    }
-
-    fn too_deep(&self, at: usize, spaces: i64, frame: Frame) -> Parsed {
-        let what = if frame.around == Around::BlockMap {
-            "keys"
-        } else {
-            "items"
-        };
-        let message = format!(
-            "this line has {spaces} spaces, but the {what} before it have {}",
-            frame.column
-        );
-        let hint = format!("use {} spaces, or check whether a colon is missing above", frame.column);
-        fault(at, "wrong-indentation", message, hint)
     }
 }
