@@ -8,11 +8,14 @@ use super::name::{CONTROL_FILE, halves, new_copy, old_copy, parents, random};
 use super::undo::Kind;
 use super::{Action, Options, Outcome, Problems, explain, stopped};
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{Error, ErrorKind, Result as IoResult, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use ymlio_core::{Note, Problem};
+
+/// So many files may be open and not yet on the disk.
+const MOST_UNSYNCED: usize = 128;
 
 /// What a write means for taking it back.
 #[derive(Default)]
@@ -230,7 +233,7 @@ impl Session<'_> {
                 run.begin().unwrap();
                 changed_files(&entries)
                     .take(steps)
-                    .for_each(|entry| run.copy(entry).unwrap());
+                    .for_each(|entry| run.copy(entry, &mut Vec::new()).unwrap());
             }
             State::Ready => {
                 run.prepare(&entries).unwrap();
@@ -339,12 +342,18 @@ impl Run<'_> {
     /// Writes new and old copies beside the files. The files themselves stay as they are.
     fn prepare(&mut self, entries: &[Entry]) -> Result<(), Problem> {
         self.begin()?;
+        let mut written = Vec::new();
         for entry in changed_files(entries) {
             if self.options.is_stopped() {
                 return Err(stopped());
             }
-            self.copy(entry).map_err(|error| self.explain(&entry.1.name, error))?;
+            self.copy(entry, &mut written)
+                .map_err(|error| self.explain(&entry.1.name, error))?;
+            if written.len() >= MOST_UNSYNCED {
+                sync(&mut written).map_err(|error| self.explain("", error))?;
+            }
         }
+        sync(&mut written).map_err(|error| self.explain("", error))?;
         self.set_state(State::Ready)?;
         self.control.sync().map_err(|error| self.explain(CONTROL_FILE, error))
     }
@@ -364,36 +373,38 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn copy(&self, (number, entry): (usize, &Entry)) -> IoResult<()> {
+    /// The copies come back open, because they are not safely on the disk yet.
+    fn copy(&self, (number, entry): (usize, &Entry), written: &mut Vec<File>) -> IoResult<()> {
         let run = &self.journal.run;
         if let Some(content) = entry.content() {
             let copy = new_copy(&entry.name, run, number);
-            match &entry.before {
-                None => finish(
-                    self.folder.create(&copy, entry.mode.unwrap_or(entry.new_mode))?,
-                    content,
-                )?,
+            written.push(match &entry.before {
+                None => {
+                    let mut file = self.folder.create(&copy, entry.mode.unwrap_or(entry.new_mode))?;
+                    file.write_all(content)?;
+                    file
+                }
                 Some(before) => {
                     let mode = entry.mode.unwrap_or(before.found.mode);
-                    self.replacement(&copy, content, before.found.owner, mode)?;
+                    self.replacement(&copy, content, before.found.owner, mode)?
                 }
-            }
+            });
         }
         let Some(before) = &entry.before else { return Ok(()) };
         let copy = old_copy(&entry.name, run, number);
-        match self.folder.link(&entry.name, &copy) {
-            Ok(()) => Ok(()),
-            // not every disk knows hard links
-            Err(_) => self.replacement(&copy, &before.content, before.found.owner, before.found.mode),
+        // not every disk knows hard links
+        if self.folder.link(&entry.name, &copy).is_err() {
+            written.push(self.replacement(&copy, &before.content, before.found.owner, before.found.mode)?);
         }
+        Ok(())
     }
 
     /// The file is private until it has its owner and its mode.
-    fn replacement(&self, name: &str, content: &[u8], owner: Owner, mode: u32) -> IoResult<()> {
+    fn replacement(&self, name: &str, content: &[u8], owner: Owner, mode: u32) -> IoResult<File> {
         let mut file = self.folder.create(name, 0o600)?;
         file.write_all(content)?;
         set_owner_and_mode(&file, owner, mode)?;
-        file.sync_all()
+        Ok(file)
     }
 
     /// Gives all files their new content. Each single step leaves a whole file.
@@ -483,9 +494,24 @@ fn changed_files(entries: &[Entry]) -> impl Iterator<Item = (usize, &Entry)> {
     entries.iter().enumerate().filter(|(_, entry)| entry.is_changed_file())
 }
 
-fn finish(mut file: fs::File, content: &[u8]) -> IoResult<()> {
-    file.write_all(content)?;
-    file.sync_all()
+/// Waits until all files are on the disk. Several at once are much faster, the disk writes them together.
+fn sync(written: &mut Vec<File>) -> IoResult<()> {
+    const THREADS: usize = 16;
+    let share = written.len().div_ceil(THREADS).max(1);
+    let sync_all = |files: &[File]| files.iter().try_for_each(File::sync_all);
+    let result = match written.as_slice() {
+        files if files.len() < 4 => sync_all(files),
+        files => std::thread::scope(|scope| {
+            let threads: Vec<_> = files
+                .chunks(share)
+                .map(|files| scope.spawn(move || sync_all(files)))
+                .collect();
+            let wait = |thread: std::thread::ScopedJoinHandle<_>| thread.join().unwrap_or(Err(ErrorKind::Other.into()));
+            threads.into_iter().map(wait).fold(Ok(()), IoResult::and)
+        }),
+    };
+    written.clear();
+    result
 }
 
 /// True if the run had only its rests left to remove. Old copies go only after the last file was written.
