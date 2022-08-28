@@ -27,8 +27,8 @@ const NEW: OFlags = OFlags::CREATE
     .union(OFlags::EXCL)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
-/// So many folders stay open, far below the limit of open files.
-const MOST_OPEN: usize = 200;
+/// So many folders stay open, macOS allows 256 open files in all.
+const MOST_OPEN: usize = 100;
 
 pub(crate) struct Folder {
     handle: Rc<OwnedFd>,
@@ -290,6 +290,35 @@ fn raw_mode(mode: u32) -> Mode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_link_is_followed_on_the_way_to_a_name() {
+        let parent = crate::files::tests::TestFolder::new();
+        parent.add("outside/a.yml", "outside");
+        parent.add("target/b.yml", "inside");
+        std::os::unix::fs::symlink("../outside", parent.join("target/link")).unwrap();
+        std::os::unix::fs::symlink("b.yml", parent.join("target/file.yml")).unwrap();
+        let before = parent.snapshot();
+        let folder = Folder::open(&parent.join("target")).unwrap();
+        assert_eq!(folder.look("link").unwrap().unwrap().kind, Kind::Link);
+        assert_eq!(folder.read("b.yml").unwrap(), b"inside");
+        let results = [
+            folder.look("link/a.yml").map(|_| ()),
+            folder.read("link/a.yml").map(|_| ()),
+            folder.read("file.yml").map(|_| ()),
+            folder.open_existing("file.yml").map(|_| ()),
+            folder.create("link/new.yml", 0o644).map(|_| ()),
+            folder.create_folder("link/new"),
+            folder.remove_file("link/a.yml"),
+            folder.rename("link/a.yml", "link/b.yml"),
+            folder.link("link/a.yml", "link/b.yml"),
+            folder.check_writable("link"),
+        ];
+        for (number, result) in results.into_iter().enumerate() {
+            assert!(is_in_the_way(&result.unwrap_err()), "number {number}");
+        }
+        assert_eq!(parent.snapshot(), before);
+    }
 
     #[test]
     fn a_foreign_group_gets_no_new_rights() {
