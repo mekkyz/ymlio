@@ -209,14 +209,27 @@ fn write_with_trace(
     } else {
         folder
     };
-    let entries = check::names(planned, options.new_mode, cfg!(windows))?;
+    let mut entries = check::names(planned, options.new_mode, cfg!(windows))?;
     if entries.is_empty() {
         return Ok(Outcome::default());
     }
     if options.dry_run {
         return dry_run(folder, entries, options);
     }
+    if let Some(outcome) = unchanged(folder, &mut entries, options) {
+        return Ok(outcome);
+    }
     Session::open(folder, options)?.write(entries, trace)
+}
+
+/// Finds out without any trace in the folder if there is nothing to write.
+fn unchanged(path: &Path, entries: &mut [Entry], options: &Options) -> Option<Outcome> {
+    let folder = Folder::open(path).ok()?;
+    if folder.look(name::CONTROL_FILE).ok()?.is_some() {
+        return None;
+    }
+    check::entries(&folder, path, entries, options.force).ok()?;
+    Some(check::outcome(entries, Vec::new())).filter(Outcome::is_unchanged)
 }
 
 fn dry_run(path: &Path, mut entries: Vec<Entry>, options: &Options) -> Result<Outcome, Problems> {
@@ -343,7 +356,8 @@ fn resolve(file: &Path) -> Result<(PathBuf, String), Problem> {
             "choose another name",
         ));
     };
-    Ok((real.parent().unwrap_or(Path::new("")).to_path_buf(), name.into()))
+    let folder = real.parent().filter(|folder| !folder.as_os_str().is_empty());
+    Ok((folder.unwrap_or(Path::new(".")).to_path_buf(), name.into()))
 }
 
 fn stopped() -> Problem {

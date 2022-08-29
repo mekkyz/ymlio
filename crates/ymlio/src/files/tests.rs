@@ -512,6 +512,20 @@ fn somebody_can_stop_at_any_moment() {
     assert_eq!(parent.snapshot(), before);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_file_of_somebody_else_with_the_same_content_stays() {
+    let folder = TestFolder::new();
+    let result = disturb(&folder, vec![file("a.yml", "a"), file("z.yml", "same")], &mut || {
+        folder.add("z.yml", "same");
+    });
+    expect(result, &["z.yml was created in the meantime", "nothing was changed"]);
+    assert_eq!(
+        (folder.names(), folder.text("z.yml")),
+        (vec!["z.yml".into()], "same".into())
+    );
+}
+
 /// Leaves everything as a killed run would, after so many steps.
 fn kill(folder: &Path, planned: Vec<Planned>, state: State, steps: usize) {
     Session::open(folder, &FORCE)
@@ -537,7 +551,10 @@ fn the_next_run_repairs_what_a_killed_one_has_left() {
         (State::Ready, 1),
     ];
     let more = [(State::Ready, 2), (State::Ready, 3), (State::Back, 2), (State::Back, 4)];
-    for (state, steps) in all_states.into_iter().chain(more) {
+    let all: Vec<(State, usize)> = all_states.into_iter().chain(more).collect();
+    for (number, (state, steps)) in all.iter().chain(&all).copied().enumerate() {
+        #[cfg(unix)]
+        super::folder::WITHOUT_LINKS.set(number >= all.len());
         let folder = TestFolder::new();
         folder.add("a.yml", "old a");
         folder.add("c.yml", "old c");
@@ -547,7 +564,11 @@ fn the_next_run_repairs_what_a_killed_one_has_left() {
         assert!(folder.join(CONTROL_FILE).exists());
         assert_eq!(unfinished(&folder).is_some(), state != State::Writing);
         repair(&folder, &FORCE).unwrap();
-        assert_eq!(folder.snapshot(), before, "{state:?} after {steps} steps");
+        assert_eq!(
+            folder.snapshot(),
+            before,
+            "number {number}: {state:?} after {steps} steps"
+        );
         assert_eq!(unfinished(&folder), None);
     }
 }
@@ -939,7 +960,7 @@ mod unix {
         ] {
             expect(
                 write(&folder, vec![file("new.yml", "new"), file(name, "bad")], &FORCE),
-                &["symbolic link"],
+                &["does not write through links"],
             );
             expect(write(&folder, vec![Planned::removal(name)], &FORCE), &["symbolic link"]);
         }
@@ -1252,6 +1273,15 @@ mod unix {
             println!("{}", write(folder, planned, &FORCE).unwrap_err());
             return;
         }
+        if job == "relative names" {
+            std::env::set_current_dir(folder).unwrap();
+            change_file(Path::new("a.yml"), &CAREFUL, |old| Ok([old, b"+"].concat())).unwrap();
+            write_file(Path::new("b.yml"), b"b".to_vec(), None, &CAREFUL).unwrap();
+            write(Path::new(""), vec![file("c.yml", "c")], &CAREFUL).unwrap();
+            write(Path::new("new/deep"), vec![file("d.yml", "d")], &CAREFUL).unwrap();
+            assert_eq!(repair(Path::new("."), &CAREFUL).unwrap(), []);
+            return;
+        }
         if job == "many folders" {
             let planned = || (0..600).map(|number| file(&format!("{number}/a.yml"), "a")).collect();
             write(folder, planned(), &CAREFUL).unwrap();
@@ -1277,6 +1307,55 @@ mod unix {
             "{output:?}"
         );
         assert_eq!(folder.snapshot(), before);
+    }
+
+    #[test]
+    fn relative_names_belong_to_the_current_folder() {
+        let folder = TestFolder::new();
+        folder.add("a.yml", "a");
+        let output = helper("relative names", &folder, "unlimited").output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            folder.names(),
+            ["a.yml", "b.yml", "c.yml", "new", "new/deep", "new/deep/d.yml"]
+        );
+        assert_eq!(folder.text("a.yml"), "a+");
+    }
+
+    #[test]
+    fn a_disk_without_hard_links_is_no_problem() {
+        super::super::folder::WITHOUT_LINKS.set(true);
+        let folder = TestFolder::new();
+        set_mode(&folder.add("a.yml", "old"), 0o600);
+        let planned = || vec![file("a.yml", "new"), file("b/c.yml", "c"), file("z.yml", "z")];
+        let before = folder.snapshot();
+        let result = disturb(&folder, planned(), &mut || {
+            folder.add("z.yml", "somebody");
+        });
+        expect(result, &["z.yml was created in the meantime", "nothing was changed"]);
+        fs::remove_file(folder.join("z.yml")).unwrap();
+        assert_eq!(folder.snapshot(), before);
+        write(&folder, planned(), &FORCE).unwrap();
+        assert_eq!(folder.names(), ["a.yml", "b", "b/c.yml", "z.yml"]);
+        assert_eq!(
+            (folder.text("a.yml"), mode(folder.join("a.yml"))),
+            ("new".into(), 0o600)
+        );
+    }
+
+    #[test]
+    fn nothing_in_the_folder_is_touched_if_nothing_is_different() {
+        let folder = TestFolder::new();
+        folder.add("a.yml", "a");
+        let time = || fs::metadata(&*folder).unwrap().modified().unwrap();
+        let before = time();
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(
+            write(&folder, vec![file("a.yml", "a")], &CAREFUL)
+                .unwrap()
+                .is_unchanged()
+        );
+        assert_eq!(time(), before);
     }
 
     #[test]

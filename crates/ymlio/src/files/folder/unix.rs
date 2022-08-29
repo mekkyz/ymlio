@@ -113,6 +113,15 @@ impl Folder {
         }
     }
 
+    pub(crate) fn is_same_file(&self, first: &str, second: &str) -> Result<bool> {
+        let ((first_folder, first), (second_folder, second)) = (self.at(first)?, self.at(second)?);
+        let first = statat(&*first_folder, first, AtFlags::SYMLINK_NOFOLLOW)?;
+        Ok(is_same(
+            &first,
+            &statat(&*second_folder, second, AtFlags::SYMLINK_NOFOLLOW)?,
+        ))
+    }
+
     pub(crate) fn create_folder(&self, name: &str) -> Result<()> {
         let (folder, last) = self.at(name)?;
         Ok(mkdirat(&*folder, last, raw_mode(0o755))?)
@@ -139,6 +148,10 @@ impl Folder {
 
     /// Gives a file a second name in the same folder, if this name is free.
     pub(crate) fn link(&self, from: &str, to: &str) -> Result<()> {
+        #[cfg(test)]
+        if tests::WITHOUT_LINKS.get() {
+            return Err(ErrorKind::Unsupported.into());
+        }
         let (folder, last) = self.at(from)?;
         Ok(linkat(&*folder, last, &*folder, halves(to).1, AtFlags::empty())?)
     }
@@ -288,8 +301,13 @@ fn raw_mode(mode: u32) -> Mode {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    thread_local! {
+        /// Not every disk knows hard links.
+        pub(crate) static WITHOUT_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
 
     #[test]
     fn no_link_is_followed_on_the_way_to_a_name() {

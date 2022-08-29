@@ -83,6 +83,10 @@ impl<'a> Session<'a> {
             if session.folder.is_at(path) && session.repair()? {
                 return Ok(session);
             }
+            if !may_be_gone {
+                let message = format!("the folder {} is replaced again and again", in_folder(path, ""));
+                return Err(Problem::new("changed", message, "find out which program does that"));
+            }
         }
     }
 
@@ -100,9 +104,7 @@ impl<'a> Session<'a> {
         if entries.iter().any(|entry| entry.action != Action::Unchanged) {
             self.write_changes(&entries, &mut trace)?;
         }
-        let mut notes = self.into_notes();
-        notes.sort_by(|first, second| first.message.cmp(&second.message));
-        Ok(check::outcome(&entries, notes))
+        Ok(check::outcome(&entries, self.into_notes()))
     }
 
     fn write_changes(&mut self, entries: &[Entry], trace: &mut Trace) -> Result<(), Problems> {
@@ -162,14 +164,15 @@ impl<'a> Session<'a> {
         let left = Journal::read(&control.read().map_err(wrong)?);
         let is_mine = control.is_mine(&self.folder).map_err(wrong)?;
         let mut journal = match left {
-            Left::Nothing => return Ok(is_mine),
+            Left::Nothing if is_mine => return Ok(true),
+            Left::Nothing => {
+                self.is_unfinished = true;
+                return self.folder.remove_file(CONTROL_FILE).map(|()| false).map_err(wrong);
+            }
             Left::Run(journal) if is_mine => journal,
             Left::Run(_) => {
                 self.is_unfinished = true;
-                let message = format!("a run of another user was stopped in the middle of writing, see {name}");
-                let hint =
-                    "run ymlio once as this user, or remove this file and all others that start with .ymlio- there";
-                return Err(Problem::new("unfinished", message, hint));
+                return Err(of_another_user(&name));
             }
             Left::Unknown => {
                 self.is_unfinished = true;
@@ -594,6 +597,7 @@ fn take_back(folder: &Folder, path: &Path, journal: &Journal, is_dead: bool) -> 
             let _ = folder.remove_folder(name);
         }
     }
+    notes.reverse();
     (problems, notes)
 }
 
@@ -612,10 +616,15 @@ fn take_back_one(
     let now_there = now(folder, &change.name)?;
     let old_there = now(folder, &old)?;
     // replacing a file uses up its new copy, so the file was never touched as long as that is there
-    let is_untouched = journal.state != State::Back || now(folder, &new)? != Now::Missing;
+    let has_new_copy = now(folder, &new)? != Now::Missing;
+    let is_untouched = journal.state != State::Back || has_new_copy;
+    // somebody else may have written the same content, that is not for us to remove
+    let is_from_this_run = journal.state == State::Back
+        && now_there == Now::of(change.after)
+        && (!has_new_copy || folder.is_same_file(&new, &change.name)?);
     let mut note = None;
     let mut is_old_kept = false;
-    if journal.state == State::Back && now_there == Now::of(change.after) {
+    if is_from_this_run {
         match change.before {
             None => folder.remove_file(&change.name)?,
             Some(_) => folder.rename(&old, &change.name)?,
@@ -652,6 +661,12 @@ fn remove_if_there(folder: &Folder, name: &str) -> IoResult<()> {
         Err(error) if error.kind() == ErrorKind::NotFound || is_in_the_way(&error) => Ok(()),
         result => result,
     }
+}
+
+pub(super) fn of_another_user(control: &str) -> Problem {
+    let message = format!("a run of another user works here or was stopped in the middle of writing, see {control}");
+    let hint = "run ymlio once as this user, or remove this file and all others that start with .ymlio- there";
+    Problem::new("unfinished", message, hint)
 }
 
 /// Adds to a problem whether the folder is as it was before.
