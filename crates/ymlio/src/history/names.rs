@@ -1,0 +1,377 @@
+//! The names of all places in all versions. Each path and each text is kept once and known by a number, so versions can
+//! be compared without comparing texts.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use ymlio_core::{Path, Problem, Result, Step as CoreStep};
+
+/// The number of a text.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub(super) struct TextId(u32);
+
+/// The number of a path.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub(super) struct PathId(u32);
+
+/// The whole file with all its documents.
+pub(super) const WHOLE_FILE: PathId = PathId(0);
+
+/// What an entry of a list is known by.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) enum Field {
+    Name,
+    Id,
+    /// The part before the first `=` of a text such as `PORT=80`.
+    Variable,
+}
+
+/// What a document is known by.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) enum DocumentName {
+    /// The only document of the file.
+    Only,
+    /// Kind and name of a Kubernetes object, such as `Deployment/web`.
+    Object(TextId),
+    /// The first one is 1.
+    Number(u32),
+}
+
+/// One step on the way to a place.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) enum Step {
+    Document(DocumentName),
+    Key(TextId),
+    Entry(Field, TextId),
+    /// An entry of a list without a name, the first one is 0.
+    Number(u32),
+    /// The same key once more in one map, the second one is 2.
+    Again(u32),
+    /// The comments of a place.
+    Comment,
+}
+
+#[derive(Debug)]
+struct Link {
+    parent: PathId,
+    step: Step,
+    depth: u32,
+}
+
+/// All texts and paths that were seen.
+#[derive(Debug)]
+pub(super) struct Names {
+    texts: HashMap<Rc<str>, TextId>,
+    text_list: Vec<Rc<str>>,
+    links: Vec<Link>,
+    children: HashMap<(PathId, Step), PathId>,
+}
+
+fn number(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
+}
+
+impl Names {
+    pub(super) fn new() -> Names {
+        Names {
+            texts: HashMap::new(),
+            text_list: Vec::new(),
+            links: vec![Link {
+                parent: WHOLE_FILE,
+                step: Step::Document(DocumentName::Only),
+                depth: 0,
+            }],
+            children: HashMap::new(),
+        }
+    }
+
+    pub(super) fn add_text(&mut self, text: &str) -> TextId {
+        if let Some(id) = self.texts.get(text) {
+            return *id;
+        }
+        let id = TextId(number(self.text_list.len()));
+        let text: Rc<str> = text.into();
+        self.text_list.push(Rc::clone(&text));
+        self.texts.insert(text, id);
+        id
+    }
+
+    pub(super) fn text(&self, id: TextId) -> &str {
+        self.text_list.get(id.0 as usize).map_or("", |text| text)
+    }
+
+    /// The path one step below another one.
+    pub(super) fn add(&mut self, parent: PathId, step: Step) -> PathId {
+        if let Some(id) = self.children.get(&(parent, step)) {
+            return *id;
+        }
+        let id = PathId(number(self.links.len()));
+        let depth = self.depth(parent) + 1;
+        self.links.push(Link { parent, step, depth });
+        self.children.insert((parent, step), id);
+        id
+    }
+
+    fn link(&self, path: PathId) -> Option<&Link> {
+        self.links.get(path.0 as usize)
+    }
+
+    fn depth(&self, path: PathId) -> u32 {
+        self.link(path).map_or(0, |link| link.depth)
+    }
+
+    /// The last step, `None` for the whole file.
+    pub(super) fn last_step(&self, path: PathId) -> Option<Step> {
+        self.link(path).filter(|link| link.depth > 0).map(|link| link.step)
+    }
+
+    /// The path around, `None` for the whole file.
+    pub(super) fn parent(&self, path: PathId) -> Option<PathId> {
+        self.link(path).filter(|link| link.depth > 0).map(|link| link.parent)
+    }
+
+    /// The path itself and then all paths around it.
+    pub(super) fn upwards(&self, path: PathId) -> impl Iterator<Item = PathId> + '_ {
+        std::iter::successors(Some(path), |path| self.parent(*path))
+    }
+
+    /// True if the second path is the first one or somewhere below it.
+    pub(super) fn contains(&self, around: PathId, inner: PathId) -> bool {
+        let Some(levels) = self.depth(inner).checked_sub(self.depth(around)) else {
+            return false;
+        };
+        self.upwards(inner).nth(levels as usize) == Some(around)
+    }
+
+    /// The steps from one path down to another one that it contains.
+    pub(super) fn steps_between(&self, around: PathId, inner: PathId) -> Vec<Step> {
+        let mut steps: Vec<_> = self
+            .upwards(inner)
+            .take_while(|path| *path != around)
+            .filter_map(|path| self.last_step(path))
+            .collect();
+        steps.reverse();
+        steps
+    }
+
+    /// The place below `to` that is where `path` is below `from`.
+    pub(super) fn transfer(&mut self, path: PathId, from: PathId, to: PathId) -> PathId {
+        let steps = self.steps_between(from, path);
+        steps.into_iter().fold(to, |parent, step| self.add(parent, step))
+    }
+
+    /// A path for people, and its document if the file has several.
+    pub(super) fn show(&self, path: PathId) -> (Option<String>, String) {
+        let mut document = None;
+        let mut shown = String::new();
+        for step in self.steps_between(WHOLE_FILE, path) {
+            match step {
+                Step::Document(DocumentName::Only) => {}
+                Step::Document(DocumentName::Object(name)) => document = Some(self.text(name).to_string()),
+                Step::Document(DocumentName::Number(number)) => document = Some(number.to_string()),
+                Step::Key(key) => shown.push_str(&show_key(self.text(key), shown.is_empty())),
+                Step::Entry(field, name) => shown.push_str(&show_entry(field, self.text(name))),
+                Step::Number(number) => shown.push_str(&format!("[{number}]")),
+                Step::Again(number) => shown.push_str(&format!(" (key number {number})")),
+                Step::Comment => {}
+            }
+        }
+        (document, shown)
+    }
+}
+
+fn show_key(key: &str, is_first: bool) -> String {
+    let key = CoreStep::Key(key.to_string());
+    if is_first {
+        return Path::from_iter([key]).to_string();
+    }
+    // only the first key needs quotes because of a / at its start
+    let path = Path::from_iter([CoreStep::Key("a".into()), key]).to_string();
+    path.strip_prefix('a').unwrap_or(&path).to_string()
+}
+
+fn show_entry(field: Field, name: &str) -> String {
+    let key = match field {
+        Field::Name => "name",
+        Field::Id => "id",
+        Field::Variable => return format!("[{}=]", quote_if_needed(name)),
+    };
+    format!("[{key}={}]", quote_if_needed(name))
+}
+
+fn quote_if_needed(name: &str) -> String {
+    if name.contains(['"', '\\', ']', '[', '=']) || name.chars().any(|character| character.is_control()) {
+        format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        name.to_string()
+    }
+}
+
+/// One step of a path that somebody typed.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum Wanted {
+    Key(String),
+    /// A position in a list.
+    Number(usize),
+    Entry(Field, String),
+}
+
+/// Reads a path such as `spec.containers[name=web].env[PORT=]`.
+pub(super) fn read_path(text: &str) -> Result<Vec<Wanted>> {
+    let mut wanted = Vec::new();
+    let mut rest = text;
+    loop {
+        let next = if text.starts_with('/') { None } else { find_entry(rest)? };
+        let before = rest
+            .get(..next.as_ref().map_or(rest.len(), |next| next.start))
+            .unwrap_or_default();
+        let before = match before.strip_prefix('.') {
+            Some(inner) if !wanted.is_empty() && !inner.is_empty() => inner,
+            _ if !wanted.is_empty() && !before.is_empty() && !before.starts_with('[') => {
+                let message = format!("the path {text} needs a dot after the bracket");
+                return Err(Problem::new("wrong-path", message, "write a dot before each key"));
+            }
+            _ => before,
+        };
+        for step in before.parse::<Path>()?.steps() {
+            wanted.push(match step {
+                CoreStep::Key(key) | CoreStep::Pointer(key) => Wanted::Key(key.clone()),
+                CoreStep::Index(number) => Wanted::Number(*number),
+                CoreStep::NewItem => {
+                    let message = "[+] is a new entry, so it has no history".to_string();
+                    return Err(Problem::new("wrong-path", message, "use a number such as [0]"));
+                }
+            });
+        }
+        let Some(next) = next else {
+            return Ok(wanted);
+        };
+        wanted.push(next.wanted);
+        rest = rest.get(next.end..).unwrap_or_default();
+    }
+}
+
+struct FoundEntry {
+    start: usize,
+    end: usize,
+    wanted: Wanted,
+}
+
+/// The next `[name=...]`, `[id=...]` or `[NAME=]` outside of quotes.
+fn find_entry(text: &str) -> Result<Option<FoundEntry>> {
+    let mut is_quoted = false;
+    let mut characters = text.char_indices();
+    while let Some((start, character)) = characters.next() {
+        match character {
+            '\\' if is_quoted => {
+                characters.next();
+            }
+            '"' => is_quoted = !is_quoted,
+            '[' if !is_quoted => {
+                let inside = text.get(start + 1..).unwrap_or_default();
+                if let Some((wanted, length)) = read_entry(inside) {
+                    return Ok(Some(FoundEntry {
+                        start,
+                        end: start + 1 + length,
+                        wanted,
+                    }));
+                }
+                let has_equals = inside.split(']').next().is_some_and(|inside| inside.contains('='));
+                if has_equals {
+                    let message = format!("the path {text} has brackets that cannot be read");
+                    let hint = "write [name=web] or [id=web], and [PORT=] for a text such as PORT=80";
+                    return Err(Problem::new("wrong-path", message, hint));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// Reads the text behind a bracket up to the closing one.
+fn read_entry(text: &str) -> Option<(Wanted, usize)> {
+    let (first, after_first) = read_word(text, '=')?;
+    let (second, rest) = read_word(after_first, ']')?;
+    let length = text.len() - rest.len();
+    let wanted = match first.as_str() {
+        "" => return None,
+        _ if second.is_empty() => Wanted::Entry(Field::Variable, first),
+        "name" => Wanted::Entry(Field::Name, second),
+        "id" => Wanted::Entry(Field::Id, second),
+        _ => return None,
+    };
+    Some((wanted, length))
+}
+
+/// Reads a word, which may stand in double quotes, and the mark behind it.
+fn read_word(text: &str, end: char) -> Option<(String, &str)> {
+    let Some(quoted) = text.strip_prefix('"') else {
+        let (word, rest) = text.split_once(end)?;
+        return (!word.contains(['[', ']'])).then(|| (word.to_string(), rest));
+    };
+    let mut word = String::new();
+    let mut characters = quoted.chars();
+    loop {
+        match characters.next()? {
+            '"' => return characters.as_str().strip_prefix(end).map(|rest| (word, rest)),
+            '\\' => word.push(characters.next()?),
+            character => word.push(character),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_kept_once_and_shown_as_it_is_typed() {
+        let mut names = Names::new();
+        let document = names.add(WHOLE_FILE, Step::Document(DocumentName::Only));
+        let spec = names.add_text("spec.x");
+        let spec = names.add(document, Step::Key(spec));
+        let web = names.add_text("web");
+        let web = names.add(spec, Step::Entry(Field::Name, web));
+        let port = names.add_text("PORT");
+        let port = names.add(web, Step::Entry(Field::Variable, port));
+        assert_eq!(names.show(port), (None, r#""spec.x"[name=web][PORT=]"#.to_string()));
+        assert_eq!(names.add(document, Step::Key(TextId(0))), spec);
+        assert!(names.contains(spec, port) && names.contains(WHOLE_FILE, spec) && names.contains(web, web));
+        assert!(!names.contains(port, spec));
+        let other = names.add(document, Step::Number(3));
+        let moved = names.transfer(port, spec, other);
+        assert_eq!(names.show(moved).1, "[3][name=web][PORT=]");
+    }
+
+    #[test]
+    fn typed_paths_know_entries_by_name() {
+        let entry = |field, name: &str| Wanted::Entry(field, name.into());
+        let key = |key: &str| Wanted::Key(key.into());
+        for (text, expected) in [
+            ("", vec![]),
+            ("a.b[0]", vec![key("a"), key("b"), Wanted::Number(0)]),
+            ("/a/b~1c", vec![key("a"), key("b/c")]),
+            (
+                "a[name=web].b[0][id=7]",
+                vec![
+                    key("a"),
+                    entry(Field::Name, "web"),
+                    key("b"),
+                    Wanted::Number(0),
+                    entry(Field::Id, "7"),
+                ],
+            ),
+            ("env[PORT=]", vec![key("env"), entry(Field::Variable, "PORT")]),
+            (
+                r#"a[name="x ] \"y\""].b"#,
+                vec![key("a"), entry(Field::Name, "x ] \"y\""), key("b")],
+            ),
+            (r#""a[name=b]".c"#, vec![key("a[name=b]"), key("c")]),
+        ] {
+            assert_eq!(read_path(text).unwrap(), expected, "{text}");
+        }
+        for text in ["a[b=c]", "a[name=b]c", "a[=b]", "a[+]", "a..b", "a[x]"] {
+            assert!(!read_path(text).unwrap_err().hint.is_empty(), "{text}");
+        }
+    }
+}
