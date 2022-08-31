@@ -127,6 +127,8 @@ impl Control {
             created => created?,
         };
         let is_mine = has_same_owner(&own, &self.file);
+        #[cfg(test)]
+        let is_mine = is_mine && !tests::OF_ANOTHER_USER.get();
         drop(own);
         folder.remove_file(OWNER_TEST)?;
         Ok(is_mine)
@@ -204,13 +206,47 @@ fn busy(path: &Path, waited: Duration) -> Problem {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{FORCE, TestFolder, expect, file};
+    use super::super::tests::{FORCE, TestFolder, expect, file, kill};
     use super::super::write;
     use super::*;
 
     thread_local! {
         /// Some network disks know no locks.
         pub(super) static WITHOUT_LOCKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    thread_local! {
+        /// A test cannot create files of another user.
+        pub(super) static OF_ANOTHER_USER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[test]
+    fn the_notes_of_another_user_are_left_alone() {
+        OF_ANOTHER_USER.set(true);
+        let folder = TestFolder::new();
+        folder.add("a.yml", "old");
+        kill(&folder, vec![file("a.yml", "new"), file("b.yml", "b")], State::Ready, 1);
+        let before = folder.snapshot();
+        expect(
+            write(&folder, vec![file("c.yml", "c")], &FORCE),
+            &["a run of another user", CONTROL_FILE],
+        );
+        assert_eq!(folder.snapshot(), before);
+        OF_ANOTHER_USER.set(false);
+        write(&folder, vec![file("c.yml", "c")], &FORCE).unwrap();
+        assert_eq!(
+            (folder.names(), folder.text("a.yml")),
+            (vec!["a.yml".into(), "c.yml".into()], "old".into())
+        );
+    }
+
+    #[test]
+    fn an_empty_lock_file_of_another_user_is_replaced() {
+        OF_ANOTHER_USER.set(true);
+        let folder = TestFolder::new();
+        folder.add(CONTROL_FILE, "");
+        write(&folder, vec![file("a.yml", "a")], &FORCE).unwrap();
+        assert_eq!(folder.names(), ["a.yml"]);
     }
 
     #[test]
