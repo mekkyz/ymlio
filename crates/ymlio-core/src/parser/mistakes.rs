@@ -5,10 +5,13 @@ use crate::find::plural;
 use crate::text::{Span, excerpt, line_start, offset};
 use crate::tree::{Kind, NodeId, Style, TokenKind};
 
+/// Blanks and line breaks. Other characters that Rust calls white belong to the text.
+const WHITE: [char; 4] = [' ', '\t', '\n', '\r'];
+
 /// How to write a value that YAML cannot read without quotes.
 pub(super) fn quote_hint(value: &str) -> String {
     const LONGEST: usize = 50;
-    let value = value.split(" #").next().unwrap_or(value).trim_end();
+    let value = value.split(" #").next().unwrap_or(value).trim_end_matches(WHITE);
     let quote = if !value.contains(['"', '\\']) {
         '"'
     } else if value.contains('\'') {
@@ -172,7 +175,7 @@ impl Parser<'_> {
     /// The line before is an item in the same column.
     fn is_below_item(&self, start: usize) -> bool {
         let line = line_start(self.text, start);
-        let before = line_start(self.text, self.slice(0, line).trim_end().len());
+        let before = line_start(self.text, self.slice(0, line).trim_end_matches(WHITE).len());
         let spaces = self.spaces(before);
         let is_dash = self.byte(before + spaces) == Some(b'-') && is_space(self.byte(before + spaces + 1));
         before < line && spaces == start - line && is_dash
@@ -184,7 +187,7 @@ impl Parser<'_> {
             return false;
         }
         let is_item = |at: usize| self.byte(at) == Some(b'-') && is_space(self.byte(at + 1));
-        let before = self.slice(0, line_start(self.text, start)).trim_end();
+        let before = self.slice(0, line_start(self.text, start)).trim_end_matches(WHITE);
         let before = line_start(self.text, before.len());
         let after = self.next_content(self.line_end(start));
         is_item(before + self.spaces(before)) || after.is_some_and(is_item)
@@ -232,7 +235,7 @@ impl Parser<'_> {
             return self.missing_colon_or(node, slot, Finding::new(start, "key-over-lines", message, hint));
         }
         // the value ends on the line before, then this line is wrong by its indentation
-        let line = self.slice(start, self.line_start).trim_end();
+        let line = self.slice(start, self.line_start).trim_end_matches(WHITE);
         let end = start + line.len();
         self.go_back(start, self.tokens.len().saturating_sub(1));
         self.nodes[node].span.end = offset(end);

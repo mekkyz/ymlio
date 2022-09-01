@@ -205,7 +205,7 @@ impl Parser<'_> {
         let is_plain = before.is_some_and(|token| token.kind == TokenKind::Plain);
         match text.rsplit_once([' ', '\t', '\n']).filter(|_| is_plain) {
             Some((_, key)) => {
-                let place = at - key.len().min(at);
+                let place = before.map_or(at, |token| token.span.end as usize - key.len());
                 let message = format!("a comma is missing before {}", excerpt(key));
                 Finding::new(
                     place,

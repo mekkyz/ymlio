@@ -5,14 +5,17 @@ use ymlio_core::{Options, Templates, parse_with};
 use ymlio_core_fuzz::libyaml;
 
 const OTHER_IN_YAML11: [&str; 4] =
-    ["old-line-break", "unusual-anchor-name", "question-in-brackets", "text-without-indentation"];
+    ["old-line-break", "unusual-anchor-name", "mark-in-brackets", "text-without-indentation"];
 
 fuzz_target!(|data: &[u8]| {
     let Ok(text) = ymlio_core::text::decode(data) else { return };
     let tree = parse_with(text, Options { templates: Templates::Never, ..Options::default() });
     let has_remark = tree.remarks().iter().any(|remark| OTHER_IN_YAML11.contains(&remark.code));
+    // the official test suite wants something else than libyaml for blanks at the very end of a block of text
+    let is_disputed = text.ends_with([' ', '\t']);
     if tree.problems().is_empty()
         && !has_remark
+        && !is_disputed
         && let Some(difference) = libyaml::difference(&tree)
     {
         panic!("{difference}");

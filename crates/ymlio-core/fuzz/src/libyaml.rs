@@ -22,6 +22,7 @@ const LEAVE: Step = Step { kind: None, value: String::new(), style: None, anchor
 /// All documents as libyaml reads them, or `None` if it refuses the text.
 pub fn read(text: &str) -> Option<Vec<Vec<Step>>> {
     let mut documents: Vec<Vec<Step>> = Vec::new();
+    let mark = if text.starts_with('\u{FEFF}') { 3 } else { 0 };
     // Safety: the calls follow the manual of libyaml, and every event is deleted after its texts were copied.
     unsafe {
         let mut parser = MaybeUninit::<yaml::yaml_parser_t>::uninit();
@@ -29,8 +30,9 @@ pub fn read(text: &str) -> Option<Vec<Vec<Step>>> {
             return None;
         }
         let parser = parser.assume_init_mut();
+        // without an encoding it skips the mark at the start, but does not count it
         yaml::yaml_parser_set_input_string(parser, text.as_ptr(), text.len() as u64);
-        yaml::yaml_parser_set_encoding(parser, yaml::YAML_UTF8_ENCODING);
+        
         let mut is_fine = true;
         loop {
             let mut event = MaybeUninit::<yaml::yaml_event_t>::uninit();
@@ -45,7 +47,9 @@ pub fn read(text: &str) -> Option<Vec<Vec<Step>>> {
                 yaml::YAML_STREAM_START_EVENT | yaml::YAML_DOCUMENT_END_EVENT | yaml::YAML_STREAM_END_EVENT => {}
                 _ => {
                     if let Some(document) = documents.last_mut() {
-                        document.push(step(event));
+                        let mut step = step(event);
+                        step.start += mark;
+                        document.push(step);
                     }
                 }
             }

@@ -92,7 +92,7 @@ fn between_quotes(raw: &str) -> &str {
 /// Puts the prefix in place of its short form. `None` if the prefix is not known.
 pub(crate) fn expand_tag(raw: &str, prefixes: &[TagPrefix]) -> Option<String> {
     if let Some(rest) = raw.strip_prefix("!<") {
-        return Some(rest.strip_suffix('>').unwrap_or(rest).to_string());
+        return Some(unescape_percent(rest.strip_suffix('>').unwrap_or(rest)));
     }
     let (handle, suffix) = raw.split_at_checked(handle_length(raw))?;
     if suffix.is_empty() {
@@ -104,7 +104,7 @@ pub(crate) fn expand_tag(raw: &str, prefixes: &[TagPrefix]) -> Option<String> {
         None if handle == "!!" => "tag:yaml.org,2002:",
         None => return None,
     };
-    Some(format!("{prefix}{}", unescape_percent(suffix)))
+    Some(unescape_percent(&format!("{prefix}{suffix}")))
 }
 
 /// The length of `!`, `!!` or `!name!` at the start of a tag.
@@ -311,8 +311,8 @@ fn read_block(body: &str, indent: usize, is_folded: bool, ending: Ending) -> Str
         let end = start + line.len();
         let length = break_length(bytes, end);
         if line.is_empty() {
-            // spaces at the end of the file are no line of their own below a text, the test suite wants one without a text
-            blank_lines += usize::from(length > 0 || !has_text);
+            // blanks at the end of the file are no line of their own, unless they are the only one
+            blank_lines += usize::from(length > 0 || !has_text && blank_lines == 0);
         } else {
             let is_deeper = line.starts_with(BLANKS);
             if !has_text {
@@ -428,11 +428,19 @@ mod tests {
         assert_eq!(value("a: |+\n  one\n\n\n"), "one\n\n\n");
         assert_eq!(value("a: |\n  one\n \n"), "one\n");
         assert_eq!(value("a: |"), "");
+        for (text, expected) in [
+            ("\n\n ", "\n"),
+            ("\n\n\n  \n\n ", "\n\n\n\n"),
+            ("\n  \n\n", "\n\n"),
+            ("\n ", "\n"),
+        ] {
+            assert_eq!(value(&format!("a: |+{text}")), expected, "{text:?}");
+        }
     }
 
     #[test]
     fn tags_are_written_out_and_worked_out() {
-        let text = "%TAG !e! tag:example.com,2000:\n---\n[!e!a%21 x, !!str 1, !own 1, ! 1, 1, on, '1', ~, !<tag:x> y, {}, []]\n";
+        let text = "%TAG !e! tag:ex%61mple.com,2000:\n---\n[!e!a%21 x, !!str 1, !own 1, ! 1, 1, on, '1', ~, !<tag:x%21> y, {}, []]\n";
         let tree = parse(text).valid().unwrap();
         let tags: Vec<_> = tree
             .children(tree.documents()[0].root.unwrap())
@@ -447,7 +455,7 @@ mod tests {
             ":str",
             ":str",
             ":null",
-            "tag:x",
+            "tag:x!",
             ":map",
             ":seq",
         ];

@@ -76,9 +76,12 @@ impl Parser<'_> {
             _ => b",[]}#&*!|>'\"%@`".contains(&byte),
         };
         if !is_wrong {
-            if is_flow && byte == b'?' {
-                let message = "some programs read a ? in brackets as the mark of a key";
-                self.note(at, "question-in-brackets", message, "put the value in quotes");
+            if is_flow && matches!(byte, b'?' | b':') {
+                let message = format!(
+                    "some programs read a {} in brackets as the mark of a key",
+                    char::from(byte)
+                );
+                self.note(at, "mark-in-brackets", &message, "put the value in quotes");
             }
             return Ok(());
         }
