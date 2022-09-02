@@ -233,7 +233,7 @@ fn has_header_comment(places: &Places, old: NodeId) -> bool {
     goes_on_below && !places.comments_between(start, end).is_empty()
 }
 
-fn set(places: &Places, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
+pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
     template::check_new_text(places, value)?;
     let gap = match template::find(places, document, path) {
         Ok(_) => None,

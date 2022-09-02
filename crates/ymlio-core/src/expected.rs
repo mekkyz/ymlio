@@ -186,6 +186,20 @@ impl<'a> Expected<'a> {
         })
     }
 
+    /// Compares only the first document with one value, without comments.
+    pub(crate) fn is_value(&self, after: &Tree, found: NodeId) -> bool {
+        let mut check = Comparison {
+            expected: self,
+            after,
+            partners: HashMap::new(),
+            moved: Vec::new(),
+            nodes: 0,
+        };
+        self.documents
+            .first()
+            .is_some_and(|item| check.document(*item, Some(found)).is_ok())
+    }
+
     fn check_comments(&self, after: &Tree) -> Result<usize> {
         let mut expected = self.comments.clone();
         let mut found: Vec<_> = after
@@ -306,8 +320,10 @@ impl<'a> Expected<'a> {
             }
         }
         for id in self.before.keys() {
-            let start = places.entry_of(*id).map_or(places.start(*id), |entry| entry.start);
-            areas.push(Span::new(start, start));
+            // a new item may stand above the comments of the next one
+            let Some(entry) = places.entry_of(*id) else { continue };
+            let range = places.comment_range(&places.entries(entry.owner), entry.index);
+            areas.push(Span::new((range.start as usize).min(entry.start), entry.start));
         }
         for id in self.added.keys() {
             let end = places.end(*id);

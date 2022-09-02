@@ -451,7 +451,24 @@ fn rewritten<'t>(line: &'t str, start: usize, changes: &[(Span, String)]) -> Cow
     apply(line, &edits).map_or(Cow::Borrowed(line), Cow::Owned)
 }
 
-impl Pieces<'_> {
+impl<'t> Pieces<'t> {
+    /// Adds the lines below `|`. Each one is there as a piece without its indentation.
+    pub(crate) fn add_text_lines(&mut self, places: &Places<'t>, start: usize, end: usize) {
+        let mut at = start;
+        while at < end {
+            let next = next_line(places.text, at);
+            let indent = count_spaces(places.text, at).min(self.column);
+            self.list.push(Piece {
+                source: Span::new(at, next),
+                indent,
+                line: Cow::Borrowed(slice(places.text, at + indent, line_end(places.text, at))),
+                is_loose: false,
+                is_guarded: false,
+            });
+            at = next;
+        }
+    }
+
     /// The lines as one text.
     pub(crate) fn text(&self, places: &Places, ends_open: bool) -> String {
         let mut text = String::new();
@@ -747,6 +764,10 @@ impl<'p, 't> Cutter<'p, 't> {
     /// The text of a value that is written a second time, without its anchors, aliases and comments.
     pub(crate) fn copy(&mut self, id: NodeId) -> Result<String> {
         let places = self.places;
+        if places.node(id).style == Style::Empty && places.node(id).tag.is_none() {
+            // only its anchor was there
+            return Ok(String::new());
+        }
         let text = self.without(id, true);
         let mut expected = Expected::documents(vec![Item::Value(Source {
             tree: places.tree,
@@ -800,7 +821,7 @@ impl<'p, 't> Cutter<'p, 't> {
             };
             let is_alone = places.node(node).outer() == anchor;
             let is_in_brackets = places.tree.parent(node).is_some_and(|parent| places.is_flow(parent));
-            edits.push(if is_alone && (is_in_brackets || node == id) {
+            edits.push(if is_alone && is_in_brackets {
                 // without any text the item would be gone
                 edit(anchor.start as usize, anchor.end as usize, "null")
             } else {
@@ -817,8 +838,8 @@ impl<'p, 't> Cutter<'p, 't> {
             let (from, to) = (change.span.start as usize, change.span.end as usize);
             edit(from.max(start) - start, to.min(end).max(start) - start, change.text)
         };
-        let edits: Vec<_> = edits.into_iter().map(moved).collect();
         let body = slice(text, start, end);
+        let edits = joined_removals(body, edits.into_iter().map(moved).collect());
         let body = apply(body, &edits).unwrap_or_else(|_| body.to_string());
         let column = places.content_column(id, start, false, end);
         let mut first = 0;
@@ -841,6 +862,31 @@ impl<'p, 't> Cutter<'p, 't> {
         }
         moved
     }
+}
+
+/// Joins pieces that go if they touch, and takes the blanks before them too if nothing else is left on the line.
+fn joined_removals(text: &str, mut edits: Vec<Edit>) -> Vec<Edit> {
+    edits.sort_by_key(|edit| edit.span);
+    let mut joined: Vec<Edit> = Vec::new();
+    for next in edits {
+        match joined
+            .last_mut()
+            .filter(|last| last.text.is_empty() && next.text.is_empty())
+        {
+            Some(last) if next.span.start <= last.span.end => last.span.end = last.span.end.max(next.span.end),
+            _ => joined.push(next),
+        }
+    }
+    for removal in joined
+        .iter_mut()
+        .filter(|edit| edit.text.is_empty() && !edit.span.is_empty())
+    {
+        let before = blanks_before(text, removal.span.start as usize);
+        if is_blank_line(text, removal.span.end as usize) && !is_line_start(text, before) {
+            *removal = edit(before, removal.span.end as usize, "");
+        }
+    }
+    joined
 }
 
 fn unknown_part() -> Problem {
@@ -1303,6 +1349,18 @@ mod tests {
                 "a: &a x, y\nb: {c: *a}\n",
                 "b",
                 "{c: \"x, y\"}\n",
+            ),
+            (
+                "comment beside an anchor",
+                "a: &a # why\n  b: &c # too\n    d: 1\ne:\n  f: *a\n",
+                "e",
+                "f:\n  b:\n    d: 1\n",
+            ),
+            (
+                "only an anchor",
+                "a: &a # why\nb:\n  - *a\n  - c: *a\n",
+                "b",
+                "-\n- c:\n",
             ),
             (
                 "words that some programs read",
