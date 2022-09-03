@@ -168,6 +168,10 @@ pub(super) enum Look {
 
 fn lock(file: &File) -> Result<(), TryLockError> {
     #[cfg(test)]
+    if let Some(action) = tests::BEFORE_LOCK.take() {
+        action();
+    }
+    #[cfg(test)]
     if tests::WITHOUT_LOCKS.get() {
         return Err(TryLockError::Error(ErrorKind::Unsupported.into()));
     }
@@ -213,6 +217,38 @@ mod tests {
     thread_local! {
         /// Some network disks know no locks.
         pub(super) static WITHOUT_LOCKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    thread_local! {
+        /// Happens once between opening the file and locking it.
+        pub(super) static BEFORE_LOCK: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn the_lock_of_a_file_that_is_gone_is_worth_nothing() {
+        let folder = TestFolder::new();
+        let control = folder.add(CONTROL_FILE, "");
+        let (path, other) = (control.clone(), std::rc::Rc::new(std::cell::Cell::new(None)));
+        let keep = other.clone();
+        BEFORE_LOCK.set(Some(Box::new(move || {
+            // the run before ends, and another one begins
+            std::fs::remove_file(&path).unwrap();
+            let file = File::create(&path).unwrap();
+            file.try_lock().unwrap();
+            keep.set(Some(file));
+        })));
+        let short = Options {
+            wait: Duration::from_millis(30),
+            ..FORCE
+        };
+        expect(
+            write(&folder, vec![file("a.yml", "a")], &short),
+            &["another run of ymlio works in the folder"],
+        );
+        assert_eq!(folder.names(), [CONTROL_FILE]);
+        drop(other.take());
+        write(&folder, vec![file("a.yml", "a")], &FORCE).unwrap();
+        assert_eq!(folder.names(), ["a.yml"]);
     }
 
     thread_local! {

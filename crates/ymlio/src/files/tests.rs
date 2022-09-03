@@ -793,6 +793,26 @@ fn one_run_waits_for_the_other() {
 }
 
 #[test]
+fn the_lock_belongs_to_one_run_only() {
+    let folder = TestFolder::new();
+    let is_taken = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for _ in 0..300 {
+                    let session = Session::open(&folder, &FORCE).unwrap();
+                    assert!(!is_taken.swap(true, Ordering::SeqCst), "two runs have the lock");
+                    std::thread::yield_now();
+                    is_taken.store(false, Ordering::SeqCst);
+                    drop(session);
+                }
+            });
+        }
+    });
+    assert!(folder.names().is_empty());
+}
+
+#[test]
 fn runs_at_the_same_time_come_one_after_the_other() {
     let parent = TestFolder::new();
     for round in 0..20 {
