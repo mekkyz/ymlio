@@ -85,7 +85,8 @@ impl Tree<'_> {
         self.reading(key).yaml11 == Meaning::Merge || self.tag(key) == Meaning::Merge.tag()
     }
 
-    fn child(&self, collection: NodeId, step: &Step) -> Result<Found> {
+    /// Takes one step from a map or a list that is no alias.
+    pub(crate) fn child(&self, collection: NodeId, step: &Step) -> Result<Found> {
         let node = self.node(collection);
         let problem =
             |code, message: String, hint: &str| Err(Problem::new(code, message, hint).at(self.place(node.span.start)));
