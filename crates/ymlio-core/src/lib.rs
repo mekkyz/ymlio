@@ -8,6 +8,7 @@
 
 mod anchors;
 mod change;
+pub mod compare;
 mod find;
 mod invisible;
 pub mod json;
