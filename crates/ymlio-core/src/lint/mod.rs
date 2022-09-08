@@ -6,6 +6,7 @@ mod hidden;
 mod plain;
 
 pub use format::{Checked, Format};
+pub(crate) use plain::{check as trap_in_word, show_float};
 
 use crate::parser::{Options, Templates, parse_with};
 use crate::problem::{Problem, Result};

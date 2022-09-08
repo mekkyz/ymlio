@@ -26,6 +26,7 @@ pub mod suggest;
 pub mod text;
 mod tree;
 mod value;
+pub mod why;
 
 pub use anchors::Anchors;
 pub use change::{Action, Change, Changed, Edit, apply};
