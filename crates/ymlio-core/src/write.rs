@@ -30,7 +30,7 @@ pub(crate) fn parse_plain(text: &str) -> Tree<'_> {
 
 /// True if a text is the same text for every program without quotes.
 pub(crate) fn can_be_plain(text: &str, spot: Spot) -> bool {
-    let looks_like_mark = text.ends_with(':') || is_mark(text);
+    let looks_like_mark = text.ends_with(':') || text.starts_with('?') || is_mark(text);
     if text.is_empty() || text.contains(['\n', '\r']) || looks_like_mark || read(text).needs_quotes() {
         return false;
     }
@@ -227,6 +227,8 @@ fn flow_scalar(tree: &Tree, id: NodeId) -> String {
         Style::Empty if node.tag.is_some() => String::new(),
         Style::Empty => "null".into(),
         Style::Single | Style::Double if is_one_line => raw.into(),
+        // some programs refuse a word with a question mark at its start in brackets
+        Style::Plain if raw.starts_with('?') => double_quoted(raw),
         Style::Plain if is_one_line && stays_plain_in_brackets(raw) => raw.into(),
         _ => double_quoted(&tree.value(id)),
     }
