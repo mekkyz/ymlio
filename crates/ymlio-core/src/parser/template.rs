@@ -45,6 +45,12 @@ impl Link {
     }
 }
 
+/// True if a text has marks of a template. The `${{ }}` of GitHub is normal YAML.
+pub(super) fn has_marks(text: &str) -> bool {
+    let is_own = |(place, _): (usize, &str)| !text.get(..place).is_some_and(|before| before.ends_with('$'));
+    text.contains("{%") || text.match_indices("{{").any(is_own)
+}
+
 /// True if a text may have a `define` or a `macro`.
 pub(super) fn has_definition(text: &str) -> bool {
     text.contains("define") || text.contains("macro")

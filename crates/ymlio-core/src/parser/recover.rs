@@ -1,6 +1,6 @@
 //! Going on after a mistake, to find more of them in one run.
 
-use super::{Around, Expected, Fault, Finding, Frame, Next, Parser, Restart, State, is_break, is_space};
+use super::{Around, Expected, Fault, Finding, Next, Parser, Restart, State, is_break, is_space};
 use crate::find::plural;
 use crate::text::line_start;
 use crate::tree::TokenKind;
@@ -92,15 +92,21 @@ impl Parser<'_> {
             return is_dash || self.starts_with_key(at);
         }
         let spaces = super::column(spaces);
-        let is_fitting = |frame: &Frame| match frame.around {
+        // the columns only grow, so deep nesting costs no time here
+        let first = self.frames.partition_point(|frame| frame.column < spaces);
+        let mut same = self
+            .frames
+            .iter()
+            .skip(first)
+            .take_while(|frame| frame.column == spaces)
+            .peekable();
+        if same.peek().is_none() {
+            return spaces < self.frame().column && (is_dash || self.starts_with_key(at));
+        }
+        same.take(2).any(|frame| match frame.around {
             Around::BlockList => is_dash,
             _ => !is_dash && self.starts_with_key(at),
-        };
-        let mut same = self.frames.iter().filter(|frame| frame.column == spaces).peekable();
-        if same.peek().is_some() {
-            return same.any(is_fitting);
-        }
-        spaces < self.frame().column && (is_dash || self.starts_with_key(at))
+        })
     }
 
     /// A quote that was forgotten is closed by the next one far below. Then the mistake is shown where the quote was

@@ -89,7 +89,8 @@ impl Tree<'_> {
 
     fn identity(&self, key: NodeId) -> Option<Identity<'_>> {
         let key = self.resolve(key).ok()?;
-        if self.node(key).kind != Kind::Scalar || self.is_merge_key(key) {
+        let node = self.node(key);
+        if node.kind != Kind::Scalar || node.has_action || self.is_merge_key(key) {
             return None;
         }
         let (value, tag) = (self.value(key), self.tag(key));
@@ -166,6 +167,7 @@ mod tests {
 
     #[test]
     fn in_a_template_both_keys_can_be_right() {
+        assert_eq!(doubles("{{- if .x }}\n{{ .y }}: 1\n{{ .y }}: 2\n{{- end }}\n"), [""; 0]);
         let text = "{{- if .x }}\na: 1\n{{- else }}\na: 2\n{{- end }}\n";
         assert_eq!(
             doubles(text),
