@@ -146,8 +146,15 @@ impl Table<'_> {
         let mut rows = Vec::new();
         for change in &self.report.changes {
             let mut what = describe(change);
-            if change.place.path != known.path && change.from.is_none() {
-                what.put_in_front(&full_path(&change.place));
+            if change.place != known && change.from.is_none() {
+                let path = full_path(&change.place);
+                let is_same_file = change.place.file == known.file;
+                what.put_in_front(&if is_same_file {
+                    path
+                } else {
+                    format!("{} {path}", clean(&change.place.file))
+                });
+                known = change.place.clone();
             }
             if let Some(from) = &change.from {
                 known = place_before(&known, &change.place, &from.place);
