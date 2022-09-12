@@ -1,5 +1,10 @@
 //! One small text for each rule of YAML, with the events that the official test suite would write for it.
-#![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    reason = "a test may panic"
+)]
 
 #[path = "../examples/locate/events.rs"]
 mod events;
