@@ -461,6 +461,11 @@ impl<'text> Parser<'text> {
             .count()
     }
 
+    /// The `-` before an item.
+    fn is_dash(&self, at: usize) -> bool {
+        self.byte(at) == Some(b'-') && is_space(self.byte(at + 1))
+    }
+
     /// `---` or `...` at this place, which has to be the start of a line.
     fn is_mark_at(&self, at: usize) -> bool {
         (self.has(at, b"---") || self.has(at, b"...")) && is_space(self.byte(at + 3))

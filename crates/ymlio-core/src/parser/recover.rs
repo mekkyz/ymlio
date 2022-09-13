@@ -1,6 +1,6 @@
 //! Going on after a mistake, to find more of them in one run.
 
-use super::{Around, Expected, Fault, Finding, Next, Parser, Restart, State, is_break, is_space};
+use super::{Around, Expected, Fault, Finding, Next, Parser, Restart, State, is_break};
 use crate::find::plural;
 use crate::text::line_start;
 use crate::tree::TokenKind;
@@ -87,7 +87,7 @@ impl Parser<'_> {
         if is_break(self.byte(at)) || matches!(self.byte(at), Some(b'#' | b'\t')) {
             return false;
         }
-        let is_dash = self.byte(at) == Some(b'-') && is_space(self.byte(at + 1));
+        let is_dash = self.is_dash(at);
         if self.frames.is_empty() {
             return is_dash || self.starts_with_key(at);
         }
@@ -162,7 +162,7 @@ impl Parser<'_> {
         let mut before = self.rest_of_line(start);
         while line <= last && !self.is_at_end(line) {
             let at = line + self.spaces(line);
-            let is_dash = self.byte(at) == Some(b'-') && is_space(self.byte(at + 1));
+            let is_dash = self.is_dash(at);
             let is_outside = super::column(at - line) <= self.flow_column && (is_dash || self.starts_with_key(at));
             if is_outside && !before.ends_with([',', '[', '{', ':']) {
                 let (mark, close) = if self.byte(start) == Some(b'{') {
