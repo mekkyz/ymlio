@@ -425,14 +425,19 @@ fn set_existing(
 /// Says which line needs an anchor that would be gone.
 pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> Problem {
     let span = places.node(old).outer();
-    let is_about_alias = problem.message.contains("would get another value");
+    let is_about = |id: NodeId| {
+        problem
+            .message
+            .contains(&format!("*{} would get another value", places.tree.alias(id)))
+    };
     let users = places
         .tree
         .documents()
         .iter()
         .filter_map(|document| document.root)
         .flat_map(|root| places.tree.below(root));
-    let used = users.filter(|_| is_about_alias).find_map(|id| {
+    let is_alias = |id: &NodeId| places.node(*id).kind == Kind::Alias && is_about(*id);
+    let used = users.filter(is_alias).find_map(|id| {
         let target = places.tree.anchors().target(id)?;
         let is_inside = span.contains(places.node(target).outer()) && !span.contains(places.node(id).outer());
         is_inside.then_some(id)
