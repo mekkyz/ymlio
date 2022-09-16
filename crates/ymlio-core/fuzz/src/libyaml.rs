@@ -128,8 +128,7 @@ pub fn ours(tree: &Tree) -> Vec<Vec<Step>> {
             value: tree.value(id).into_owned(),
             style: Some(if node.style == Style::Empty { Style::Plain } else { node.style }),
             anchor: tree.anchor(id).map(String::from),
-            // a text of C ends at a zero byte, which a tag can only have as %00
-            tag: tree.explicit_tag(id).map(|tag| tag.split('\0').next().unwrap_or_default().into()),
+            tag: tree.explicit_tag(id),
             start: node.outer_start as usize,
         }
     });
