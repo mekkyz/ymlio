@@ -647,13 +647,16 @@ impl<'run> Walk<'run> {
         };
         let mut found = Vec::new();
         while let Some(path) = open.pop() {
-            let may_be_alone = old.is_none() || self.names.parent(path).is_some_and(was_there);
+            // a single value counts below an old key, and at the top of a new file
+            let is_at_top =
+                |names: &Names, path| old.is_none() && names.parent(path).is_some_and(|above| names.is_document(above));
+            let may_be_alone = is_at_top(self.names, path) || self.names.parent(path).is_some_and(was_there);
             if let Some(origin) = search.find(path, may_be_alone, self.names) {
                 found.push(origin);
                 continue;
             }
             for child in new.children(path, self.names).into_iter().rev() {
-                if around.contains(&child.path) && (!child.is_value || old.is_none()) {
+                if around.contains(&child.path) && (!child.is_value || is_at_top(self.names, child.path)) {
                     open.push(child.path);
                 }
             }
@@ -1435,6 +1438,48 @@ fn distance(one: &str, two: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_strands_at_one_commit_become_one() {
+        let mut names = Names::new();
+        let mut path = |name: &str| {
+            let text = names.add_text(name);
+            names.add(WHOLE_FILE, super::super::names::Step::Key(text))
+        };
+        let [a, b, c] = ["a", "b", "c"].map(&mut path);
+        let strand = |choice| Strand {
+            prefix: WHOLE_FILE,
+            choice,
+            is_name_only: false,
+        };
+        let all_but = |paths: &[PathId]| strand(Choice::AllBut(paths.iter().copied().collect()));
+        let only = |paths: &[PathId]| strand(Choice::Only(paths.iter().map(|path| (*path, *path)).collect()));
+        let misses = |strand: &Strand| match &strand.choice {
+            Choice::AllBut(except) => except.iter().copied().collect::<std::collections::BTreeSet<_>>(),
+            Choice::Only(_) => panic!("it follows everything"),
+        };
+        // what one of them leaves out is followed by the other one
+        for (mut one, two, expected) in [
+            (all_but(&[a, b]), all_but(&[b, c]), vec![b]),
+            (all_but(&[a, b]), only(&[a]), vec![b]),
+            (only(&[a]), all_but(&[a, b]), vec![b]),
+            (all_but(&[a]), only(&[b]), vec![a]),
+        ] {
+            assert!(one.join(two, &names).is_none());
+            assert_eq!(misses(&one), expected.into_iter().collect());
+        }
+        let mut one = only(&[a]);
+        assert!(one.join(only(&[b]), &names).is_none());
+        assert_eq!((one.today(a), one.today(b), one.today(c)), (Some(a), Some(b), None));
+        let names_only = Strand {
+            is_name_only: true,
+            ..only(&[c])
+        };
+        assert!(
+            one.join(names_only, &names).is_some(),
+            "new names are followed on their own"
+        );
+    }
 
     #[test]
     fn files_next_to_each_other_are_near() {

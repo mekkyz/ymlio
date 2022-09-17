@@ -27,6 +27,8 @@ const FAINT: &str = "2";
 const DATE: usize = 10;
 const ID: usize = 8;
 const LONGEST_AUTHOR: usize = 12;
+/// A list with one line for each value needs the room for the paths.
+const LONGEST_AUTHOR_IN_OVERVIEW: usize = 8;
 const GAP: &str = "  ";
 
 /// A subject with less room than this says nothing.
@@ -45,10 +47,15 @@ pub fn to_text(report: &Report, layout: &Layout) -> String {
         .filter_map(|change| change.commit.as_ref())
         .map(|commit| width(&clean(&commit.author)))
         .max();
+    let longest = if report.is_overview {
+        LONGEST_AUTHOR_IN_OVERVIEW
+    } else {
+        LONGEST_AUTHOR
+    };
     let table = Table {
         report,
         layout,
-        author: author.unwrap_or(0).min(LONGEST_AUTHOR),
+        author: author.unwrap_or(0).min(longest),
     };
     if report.is_overview {
         table.overview()
@@ -321,10 +328,10 @@ fn push_line(text: &mut String, line: &str) {
 
 fn reason(matching: &Match) -> String {
     match matching.rule {
-        Rule::OnlyValue => "only one value like this went away and only one is new".into(),
-        Rule::AllValues => format!("all {} values are the same", matching.of),
-        Rule::HalfOfTheValues if matching.of == 1 => "its only value is the same".into(),
-        Rule::HalfOfTheValues => format!("{} of {} values are the same", matching.same, matching.of),
+        Rule::OnlyValue => "the value was only there".into(),
+        Rule::AllValues => format!("all {} values match", matching.of),
+        Rule::HalfOfTheValues if matching.of == 1 => "its only value matches".into(),
+        Rule::HalfOfTheValues => format!("{} of {} values match", matching.same, matching.of),
     }
 }
 
@@ -511,14 +518,25 @@ fn shorten_start(text: &str, room: usize) -> String {
     cut(text.chars().rev(), room).into_iter().rev().collect()
 }
 
-/// Cuts the middle of a path: the start says which part it is, and the end which value.
+/// Cuts the middle of a path: the start says which part it is, and the last step which value.
 fn shorten_middle(text: &str, room: usize) -> String {
-    let length = width(text);
-    if length <= room {
+    const DOTS: &str = "...";
+    const SHORTEST_START: usize = 8;
+    if width(text) <= room {
         return text.to_string();
     }
-    let start = room / 3;
-    format!("{}{}", keep(text, start), shorten_start(text, room - start))
+    let last = if text.ends_with(']') {
+        text.rfind('[')
+    } else {
+        text.rfind('.').map(|dot| dot + 1)
+    };
+    let last = last.and_then(|start| text.get(start..)).unwrap_or(text);
+    let left = room.saturating_sub(DOTS.len() + width(last));
+    if left < SHORTEST_START {
+        let start = room / 3;
+        return format!("{}{}", keep(text, start), shorten_start(text, room - start));
+    }
+    format!("{}{DOTS}{last}", keep(text, left))
 }
 
 /// The first columns of a text.
@@ -746,8 +764,17 @@ mod tests {
 
     #[test]
     fn a_long_path_keeps_its_start_and_its_end() {
-        let path = shorten_middle("services.recommendation.environment[OTEL_METRICS_EXPORTER=]", 40);
-        assert_eq!(path, "services.reco...[OTEL_METRICS_EXPORTER=]");
+        let path = "services.currency.environment[OTEL_EXPORTER_OTLP_ENDPOINT=]";
+        assert_eq!(
+            shorten_middle(path, 48),
+            "services.curren...[OTEL_EXPORTER_OTLP_ENDPOINT=]"
+        );
+        assert_eq!(shorten_middle(path, 30), "services.c...R_OTLP_ENDPOINT=]");
+        assert_eq!(
+            shorten_middle("spec.template.spec.replicas", 20),
+            "spec.temp...replicas"
+        );
+        assert_eq!(shorten_middle("short", 20), "short");
     }
 
     #[test]

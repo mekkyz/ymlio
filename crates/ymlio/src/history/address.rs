@@ -1,7 +1,7 @@
 //! Which file and which value somebody means: `FILE`, `FILE:LINE`, `FILE:LINE:COLUMN` and the path.
 
 use super::git::existing_folder;
-use super::names::{DocumentName, Field, Names, PathId, Step, WHOLE_FILE, Wanted};
+use super::names::{Field, Names, PathId, Step, WHOLE_FILE, Wanted};
 use super::snapshot::{Entry, Shape, Snapshot};
 use std::fs::File;
 use std::io::Read;
@@ -163,6 +163,9 @@ pub(super) fn find_path(
     document: Option<&str>,
     names: &mut Names,
 ) -> Result<PathId> {
+    if wanted.is_empty() {
+        return find_document(Some(snapshot), document, names);
+    }
     let places = match document {
         Some(_) => vec![find_document(Some(snapshot), document, names)?],
         None => documents(snapshot, names),
@@ -328,7 +331,7 @@ pub(super) fn find_line(snapshot: &Snapshot, line: usize, column: Option<usize>,
         .entries()
         .iter()
         .filter(written)
-        .filter(|entry| snapshot.line_numbers(entry).0 == line && !is_document(entry.path, names))
+        .filter(|entry| snapshot.line_numbers(entry).0 == line && !names.is_document(entry.path))
         .collect();
     starts.sort_by_key(|entry| entry.span.start);
     if let Some(entry) = starts.last() {
@@ -340,15 +343,6 @@ pub(super) fn find_line(snapshot: &Snapshot, line: usize, column: Option<usize>,
         message,
         "name a line with a key or a value",
     ))
-}
-
-fn is_document(path: PathId, names: &Names) -> bool {
-    matches!(
-        names.last_step(path),
-        Some(Step::Document(
-            DocumentName::Only | DocumentName::Object(_) | DocumentName::Number(_)
-        ))
-    )
 }
 
 #[cfg(test)]

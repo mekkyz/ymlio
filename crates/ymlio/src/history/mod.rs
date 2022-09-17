@@ -346,7 +346,8 @@ impl Builder<'_, '_> {
         let skipped: Vec<_> = skipped
             .map(|((file, commit), reason)| (self.commit(*file, *commit), reason.clone()))
             .collect();
-        let present = events.iter().filter(|event| event.kind == ChangeKind::Present);
+        let is_end = |event: &&&Event| event.kind == ChangeKind::Present && walk.repository.has_end_at(event.commit);
+        let present = events.iter().filter(is_end);
         let mut ends: Vec<Rc<Commit>> = Vec::new();
         for commit in present.filter_map(|event| self.commit_of(event)) {
             if !ends.contains(&commit) {

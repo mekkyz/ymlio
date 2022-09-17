@@ -34,7 +34,7 @@ fn line(change: &Change) -> String {
     }
     let raw = |piece: &Option<ymlio::history::Piece>| {
         let piece = piece.as_ref()?;
-        Some(if piece.value.is_some() {
+        Some(if piece.value.is_some() || piece.type_name == "alias" {
             piece.raw.clone()
         } else {
             format!("{} values", piece.values)
@@ -225,7 +225,7 @@ fn a_renamed_key_is_followed_with_its_rule() {
     let report = ask(&repository, "a.yml", "services.shop.image");
     let text = table(&report);
     assert!(text.contains("services.frontend -> services.shop"), "{text}");
-    assert!(text.contains("guess: 2 of 3 values are the same"), "{text}");
+    assert!(text.contains("guess: 2 of 3 values match"), "{text}");
 }
 
 #[test]
@@ -459,6 +459,38 @@ fn values_that_are_everywhere_say_nothing_about_a_move() {
         "services.search.logging",
         &["Bob added services.search.logging: 3 values"],
     );
+}
+
+#[test]
+fn single_values_at_the_top_go_into_files_of_their_own() {
+    let repository = Repository::new("flat");
+    let text = "title: My shop\nport: 8080\nis_open: true\ndb: {host: localhost, user: shop, pool: five}\n";
+    repository.commit("Alice", "first", &[("config.yml", text)]);
+    repository.delete("config.yml");
+    let parts = [
+        ("port.yml", "port: 8080\n"),
+        ("title.yml", "title: My shop\n"),
+        ("open.yml", "is_open: true\n"),
+    ];
+    repository.commit("Bob", "split", &parts);
+    expect(
+        &repository,
+        "port.yml",
+        "port",
+        &["Bob moved  from config.yml (1 of 1)", "Alice added port: 8080"],
+    );
+    // true is everywhere and says nothing
+    expect(&repository, "open.yml", "is_open", &["Bob added is_open: true"]);
+}
+
+#[test]
+fn two_values_of_four_are_no_move() {
+    let repository = Repository::new("chance");
+    let old = "keep: 1\nold:\n  size: rather-large\n  mode: very-fast\n  one: first\n  two: second\n";
+    let new = "new:\n  size: rather-large\n  mode: very-fast\n  three: third\n  four: fourth\n";
+    repository.commit("Alice", "first", &[("a.yml", old)]);
+    repository.commit("Bob", "replace", &[("a.yml", "keep: 1\n"), ("b.yml", new)]);
+    expect(&repository, "b.yml", "new", &["Bob added new: 4 values"]);
 }
 
 #[test]
@@ -872,6 +904,7 @@ fn a_copy_without_old_contents_says_so_and_gets_nothing() {
     let report = ask(&copy, "a.yml", "a");
     assert_eq!(lines(&report), ["Bob present a: 2"]);
     assert!(report.notes[0].contains("not in this copy"), "{:?}", report.notes);
+    assert!(report.notes.len() == 1 && report.ends.is_empty());
     assert_eq!(copy.list_files(), before);
 }
 
@@ -1076,6 +1109,22 @@ fn values_through_aliases_and_merge_keys() {
 }
 
 #[test]
+fn a_new_merge_key_is_told_once() {
+    let repository = Repository::new("merge-key");
+    let text = "base: &base {restart: always, user: me}\nweb:\n  image: nginx\n";
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    repository.commit("Bob", "merge key", &[("a.yml", &format!("{text}  <<: *base\n"))]);
+    repository.commit("Carol", "no merge key", &[("a.yml", text)]);
+    let all = lines(&ask(&repository, "a.yml", ""));
+    assert_eq!(all[..2], ["Carol removed web.<<: *base", "Bob added web.<<: *base"]);
+    assert_eq!(all.len(), 3);
+    // from inside the map each value that came with it counts
+    let web = lines(&ask(&repository, "a.yml", "web"));
+    assert!(web.contains(&"Bob added web.restart: always".to_string()), "{web:?}");
+    assert!(web.contains(&"Bob added web.user: me".to_string()), "{web:?}");
+}
+
+#[test]
 fn aliases_that_explode_are_not_followed() {
     let repository = Repository::new("bomb");
     let mut text = String::from("a0: &a0 [x, x]\n");
@@ -1135,6 +1184,28 @@ fn documents_are_known_by_their_object() {
 }
 
 #[test]
+fn an_empty_path_is_the_whole_file() {
+    let repository = Repository::new("whole");
+    repository.commit(
+        "Alice",
+        "first",
+        &[("a.yml", "# nothing\n"), ("b.yml", "a: 1\n---\nb: 1\n")],
+    );
+    repository.commit("Bob", "second", &[("a.yml", "a: 1\n"), ("b.yml", "a: 1\n---\nb: 2\n")]);
+    expect(&repository, "a.yml", "", &["Bob added : 1 values"]);
+    let report = ask(&repository, "b.yml", "");
+    assert_eq!(lines(&report)[0], "Bob changed b: 1 -> 2");
+    assert_eq!(report.changes[0].place.document.as_deref(), Some("2"));
+    repository.commit("Carol", "empty", &[("a.yml", "")]);
+    expect(
+        &repository,
+        "a.yml",
+        "",
+        &["Carol removed : 1 values", "Bob added : 1 values"],
+    );
+}
+
+#[test]
 fn number_and_time_limit_the_list() {
     let repository = Repository::new("limits");
     for number in 0..6 {
@@ -1181,6 +1252,16 @@ fn authors_and_dates_are_those_of_git() {
         (commit.author.as_str(), commit.email.as_str()),
         ("Alice Example", "alice@example.org")
     );
+}
+
+#[test]
+fn names_are_read_whatever_encoding_the_repository_wants() {
+    let repository = Repository::new("encoding");
+    repository.git(&["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
+    repository.commit("Jörg", "größer", &[("a.yml", "a: 1\n")]);
+    let report = ask(&repository, "a.yml", "a");
+    let commit = report.changes[0].commit.as_ref().unwrap();
+    assert_eq!((commit.author.as_str(), commit.subject.as_str()), ("Jörg", "größer"));
 }
 
 #[test]
@@ -1447,6 +1528,30 @@ fn a_wrong_clock_does_not_mix_up_the_order() {
         .collect();
     assert_eq!(lines(&report)[..5], expected);
     assert_eq!(report.changes.len(), 6);
+}
+
+/// The first commit has a later date than everything after it.
+#[test]
+fn a_wrong_clock_before_a_merge() {
+    let repository = Repository::new("clock-merge");
+    repository.set_day(30);
+    repository.commit("Alice", "first", &[("a.yml", "a: 1\nb: 1\n")]);
+    repository.set_day(2);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Bob", "side", &[("a.yml", "a: 2\nb: 1\n")]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Carol", "main", &[("a.yml", "a: 1\nb: 2\n")]);
+    repository.merge("Dave", "merge", "side", &[("a.yml", "a: 2\nb: 2\n")]);
+    expect(
+        &repository,
+        "a.yml",
+        "",
+        &[
+            "Carol changed b: 1 -> 2",
+            "Bob changed a: 1 -> 2",
+            "Alice added : 2 values",
+        ],
+    );
 }
 
 /// Everything that a repository can name a program for. Each trap is first shown to work with the usual git.
