@@ -49,11 +49,15 @@ impl Repository {
         folder.to_str().unwrap().to_string()
     }
 
+    /// The build folder can be inside of a repository, so this is in the folder for temporary files.
+    fn outside_folder(&self) -> PathBuf {
+        let name = self.folder.file_name().unwrap().to_str().unwrap();
+        std::env::temp_dir().join(format!("ymlio-history-{}-{name}", std::process::id()))
+    }
+
     /// A file outside of every repository.
     pub(crate) fn outside(&self, name: &str, text: &str) -> String {
-        let file = std::env::temp_dir()
-            .join(format!("ymlio-history-{}", std::process::id()))
-            .join(name);
+        let file = self.outside_folder().join(name);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, text).unwrap();
         file.to_str().unwrap().to_string()
@@ -204,6 +208,12 @@ impl Repository {
     pub(crate) fn hide_ids(&self, text: &str) -> String {
         let ids = self.git(&["log", "--all", "--format=%h", "--abbrev=8"]);
         ids.lines().fold(text.to_string(), |text, id| text.replace(id, "ID"))
+    }
+}
+
+impl Drop for Repository {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.outside_folder());
     }
 }
 
