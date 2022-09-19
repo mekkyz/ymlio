@@ -1,6 +1,13 @@
 //! The promises on difficult texts: every part holds its data, the circle closes, and a change touches only its place.
 //! The expected data comes from a comparison of its own, not from the one that the library uses.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "the helpers of a test may stop at once"
+)]
+
 use std::collections::HashMap;
 use ymlio_core::{Editor, File, Kind, NodeId, Path, PutBackOptions, SplitBy, SplitOptions, Step, Tree, combine, parse};
 

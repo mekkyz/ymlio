@@ -552,7 +552,7 @@ mod tests {
     fn values_are_written_in_lines() {
         let found = written(
             r#"{"a": {"b": [1, "no", {"c": null, "d": []}, [2, {"e": "f: g"}]], "h": {}}, "x": "z"}"#,
-            |tree, id| in_lines(tree, id),
+            in_lines,
         );
         let expected = "a:\n  b:\n    - 1\n    - \"no\"\n    - c: null\n      d: []\n    - - 2\n      - e: \"f: g\"\n  h: {}\nx: z\n";
         assert_eq!(found, expected);

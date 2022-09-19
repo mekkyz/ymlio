@@ -1,20 +1,21 @@
 //! JSON Patch (RFC 6902) on YAML, with every comment and every other line as it was.
 
 use crate::change::{Action, Change};
-use crate::cut::Cutter;
+use crate::cut::{Cutter, Pieces};
+use crate::delete::end_of_top_comment;
 use crate::editor::{
     Done, Editor, NewEntry, SetOptions, entry_text, explain_anchor, first_proven, flow_text, insert, put_value, set,
 };
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
 use crate::find::Found;
-use crate::lines::{is_first_on_line, is_line_start, line_end, line_start_of_text, slice, spaces};
+use crate::lines::{is_first_on_line, is_line_start, line_end, line_start_of_text, lines, slice, spaces};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
 use crate::put::{Site, edit, with_value};
 use crate::reader::Meaning;
 use crate::template;
-use crate::tree::{Kind, NodeId, Tree, Visit};
+use crate::tree::{Kind, NodeId, Tree};
 use crate::write::{Braces, in_braces, in_lines, is_json, parse_plain};
 
 impl Editor<'_> {
@@ -176,11 +177,13 @@ impl Operation<'_> {
         }
         // the comments move too, and aliases stay if they still lead to the same anchors
         let cut = Cutter::new(places).found(document, &found)?;
+        let [with_aliases, text] =
+            [&cut.with_aliases, &cut.text].map(|text| below_top(places, &found, &cut.pieces, text));
         let removed = remove(places, document, from)?;
         let tree = crate::editor::read_again(&removed.text, places.tree.is_template());
         let after = Places::new(&tree);
-        let added = add(&after, document, &self.path, &cut.with_aliases)
-            .or_else(|_| add(&after, document, &self.path, &cut.text));
+        let added =
+            add(&after, document, &self.path, with_aliases).or_else(|_| add(&after, document, &self.path, text));
         // a comment has no place in brackets
         let mut added = match added {
             Err(problem) if problem.code == "comment-in-brackets" => {
@@ -193,6 +196,17 @@ impl Operation<'_> {
         added.notes = removed.notes.into_iter().chain(added.notes).collect();
         Ok(added)
     }
+}
+
+/// The text of a part without the comment at the top of the file, which stays there.
+fn below_top<'c>(places: &Places, found: &Found, pieces: &Pieces, text: &'c str) -> &'c str {
+    let top = places
+        .entry_of(found.value)
+        .and_then(|entry| end_of_top_comment(places, &entry));
+    let is_at_top = |piece: &&crate::cut::Piece| top.is_some_and(|top| (piece.source.start as usize) < top);
+    let count = pieces.list.iter().take_while(is_at_top).count();
+    let length: usize = lines(text).take(count).map(str::len).sum();
+    text.get(length..).unwrap_or(text)
 }
 
 fn unchanged(places: &Places) -> Done {
@@ -419,6 +433,9 @@ fn place_before(places: &Places, entries: &[Entry], next: &Entry) -> usize {
     }
     let from = places.comment_range(entries, next.index).start as usize;
     let mut at = line_start_of_text(text, next.start);
+    if end_of_top_comment(places, next).is_some() {
+        return at;
+    }
     for comment in places.comments_between(from, next.start).iter().rev() {
         let start = comment.span.start as usize;
         if !comment.has_own_line || places.has_blank_line(line_end(text, start), at.max(start)) {
@@ -479,12 +496,6 @@ fn is_same_scalar(one: &Tree, first: NodeId, two: &Tree, second: NodeId) -> bool
     }
 }
 
-/// The number of values in a tree, for tests.
-#[cfg(test)]
-fn size(tree: &Tree, id: NodeId) -> usize {
-    tree.walk(id).filter(|visit| matches!(visit, Visit::Enter(_))).count()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -539,7 +550,7 @@ mod tests {
             ),
             (
                 r#"{"op": "move", "from": "/a", "path": "/map/a"}"#,
-                text.replace("# top\na: 1 # one\n", "") + "  a:\n    # top\n    1 # one\n",
+                text.replace("a: 1 # one\n", "") + "  a: 1 # one\n",
             ),
             (
                 r#"{"op": "move", "from": "/list/1", "path": "/list/0"}"#,
@@ -567,6 +578,10 @@ mod tests {
         assert_eq!(
             patch("{\"a\": 1}", r#"[{"op": "add", "path": "/b", "value": {"c": "d"}}]"#),
             "{\"a\": 1, \"b\": {\"c\": \"d\"}}"
+        );
+        assert_eq!(
+            patch("# top\n- a\n", r#"[{"op": "add", "path": "/0", "value": "b"}]"#),
+            "# top\n- b\n- a\n"
         );
         assert_eq!(
             patch("- - 1\n  - 2\n", r#"[{"op": "add", "path": "/0/0", "value": 0}]"#),
@@ -615,6 +630,5 @@ mod tests {
         let is_same = |one: usize, two: usize| is_equal(&tree, items[one], &tree, items[two]);
         assert!(is_same(0, 1) && is_same(1, 2) && is_same(4, 5) && is_same(7, 8));
         assert!(!is_same(0, 3) && !is_same(0, 6) && !is_same(4, 3));
-        assert_eq!(size(&tree, items[7]), 5);
     }
 }

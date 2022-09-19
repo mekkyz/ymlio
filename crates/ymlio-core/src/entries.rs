@@ -1,7 +1,6 @@
 //! The entries of maps and lists with everything that belongs to them: marks, comments and the lines around.
 
 use crate::lines::{count_breaks, first_break, is_first_on_line, line_end, line_start_of_text, slice, text_start};
-use crate::problem::Result;
 use crate::text::Span;
 use crate::tree::{Comment, Kind, Node, NodeId, Style, TokenKind, Tree};
 
@@ -393,11 +392,6 @@ impl<'text> Places<'text> {
             leaf = last;
         }
         leaf
-    }
-
-    /// Finds an entry by its path, not through an alias.
-    pub(crate) fn find(&self, document: usize, path: &crate::path::Path) -> Result<crate::find::Found> {
-        self.tree.find(document, path)
     }
 }
 

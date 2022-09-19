@@ -11,7 +11,7 @@ use crate::parser::parse;
 use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::proof::{Proof, same_value};
-use crate::put::{Site, Value, WAYS, with_value};
+use crate::put::{Site, WAYS, with_value};
 use crate::split::{RAW_MARK, filled_documents, mark_of};
 use crate::tree::{Kind, NodeId, TokenKind, Tree};
 use crate::write::{double_quoted_lines, literal, parse_plain};
@@ -517,11 +517,6 @@ pub(crate) fn without_blank_ends(text: &str, newline: &str) -> String {
     let candidates = [short, kept.concat()];
     let fits = |candidate: &String| expected.check(&parse_plain(candidate)).is_ok();
     candidates.into_iter().find(fits).unwrap_or_else(|| text.to_string())
-}
-
-/// The value of a text, for messages.
-pub(crate) fn is_empty_value(value: &Value) -> bool {
-    value.root.is_none() && value.places.comments.is_empty()
 }
 
 #[cfg(test)]

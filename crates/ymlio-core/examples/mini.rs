@@ -138,10 +138,8 @@ fn set(file: &str, pairs: &[&str]) -> Answer {
     let content = read(file)?;
     let tree = parse(&content).valid()?;
     let mut editor = Editor::new(&tree)?;
-    for pair in pairs.chunks_exact(2) {
-        if let [path, value] = pair {
-            editor.set(document(&tree, path)?, &path.parse()?, value, SetOptions::default())?;
-        }
+    for [path, value] in pairs.as_chunks::<2>().0 {
+        editor.set(document(&tree, path)?, &path.parse()?, value, SetOptions::default())?;
     }
     let changed = editor.finish()?;
     finish(file, &content, &changed.text, &changed.notes)

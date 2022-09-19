@@ -4,7 +4,6 @@ use crate::change::{Edit, apply};
 use crate::cut::Cut;
 use crate::entries::Places;
 use crate::expected::{Aliases, Expected, Item, Source};
-use crate::find::Found;
 use crate::lines::slice;
 use crate::problem::Result;
 use crate::put::{Put, Way, edit};
@@ -305,9 +304,4 @@ pub(crate) fn connect<'a>(expected: &mut Expected<'a>, part: &'a Tree<'a>, targe
         }
     }
     Ok(())
-}
-
-/// The value of a planned part in the whole text.
-pub(crate) fn value_of(places: &Places, document: usize, path: &crate::path::Path) -> Result<Found> {
-    places.tree.find(document, path)
 }
