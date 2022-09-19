@@ -35,6 +35,10 @@ fn traps_are_found() {
             ],
         ),
         (
+            "off: 1\non: push\njobs: {on: 1, jobs: 1}\n",
+            &["1:1 boolean-word", "3:8 boolean-word"],
+        ),
+        (
             "no: Norway\nswitch:\n  on: 1\n",
             &["1:1 boolean-word", "3:3 boolean-word"],
         ),
@@ -197,6 +201,7 @@ fn hidden_characters_are_found_where_they_do_harm() {
             &["1:6 invisible-character", "2:8 invisible-character"],
         ),
         ("a: x\u{200e}y\n", &["1:5 invisible-character"]),
+        ("a: שלום\u{200f}!\nb: x\u{200f}y\n", &["2:5 invisible-character"]),
         ("a: x\u{e0041}\n", &["1:5 invisible-character"]),
         ("a: 1 # \u{200b}\nb: \u{200b}x\n", &["2:4 invisible-character"]),
         ("a: 1\r\nb: \u{200b}x\r\n", &["2:4 invisible-character"]),
@@ -292,6 +297,11 @@ fn messages_say_what_happens_and_what_helps() {
             "Write \"1e-05\" in quotes if it is a text, or 1.0e-05 if it is a number.",
         ),
         (
+            "a: 12e3\n",
+            "Programs with YAML 1.2 read 12e3 as the number 12000, others read it as text.",
+            "Write \"12e3\" in quotes if it is a text, or 12.0e+3 if it is a number.",
+        ),
+        (
             "a: 1e400\n",
             "Programs with YAML 1.2 read 1e400 as an infinite number, others read it as text.",
             "Write \"1e400\" in quotes.",
@@ -362,11 +372,14 @@ fn templates_are_not_checked_but_broken_workflows_are() {
     assert_eq!(template("{{ if x }}\na: 1\n{{ end }}\nb: c: d\n"), Some(2));
     assert_eq!(template("{% if x %}\na: 1\n{% endif %}\n"), Some(1));
     assert_eq!(template("a: {{ x }}\nb: \"{{ y }}\"\n"), None);
+    assert_eq!(places(&findings("a: \"{{ x }}\"\nb: c: d\n")), ["2:5 syntax"]);
     assert_eq!(places(&findings("if: ${{ contains(x, 'a: b') }}\n")), ["1:23 syntax"]);
     // a program that shows a template can still ask for what is sure
     let tree = parse("{{- if .x }}\na: no\n{{- else }}\na: {{ .no }}\n{{- end }}\n");
     assert!(tree.is_template() && tree.problems().is_empty());
     assert_eq!(places(&check(&tree)), ["2:4 boolean-word"]);
+    let tree = parse("{{- if .x }}\na: {{ .y }} #fff\nb: {{- .y }} #fff\nc:\n  {{- .y }} #fff\n{{- end }}\n");
+    assert!(tree.is_template() && check(&tree).is_empty(), "{:?}", check(&tree));
 }
 
 #[test]
@@ -379,6 +392,7 @@ fn comments_allow_a_rule() {
             &["5:6 boolean-word"],
         ),
         ("# ymlio: ignore boolean-word\n\na: no\n", &["3:4 boolean-word"]),
+        ("# ymlio: ignore boolean-word\n\n# more\na: no\n", &["4:4 boolean-word"]),
         ("a: 1 # ymlio: ignore boolean-word\nb: no\n", &["2:4 boolean-word"]),
         ("a: [no, 1.10] # ymlio: ignore lost-zero\n", &["1:5 boolean-word"]),
         (
@@ -557,6 +571,11 @@ fn sarif_has_places_levels_and_addresses() {
     ] {
         assert!(sarif.contains(part), "{part} is missing in {sarif}");
     }
+    let sarif = Format::Sarif.write(&files("'[x](http://y)': 1\n'[x](http://y)': 2\n", "a.yml"));
+    assert!(
+        sarif.contains("[x] (http://y)") && !sarif.contains("]("),
+        "a key must not become a link"
+    );
     for (name, uri) in [
         ("/tmp/a.yml", "file:///tmp/a.yml"),
         ("C:/a b.yml", "file:///C:/a%20b.yml"),
