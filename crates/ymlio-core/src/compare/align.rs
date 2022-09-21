@@ -203,34 +203,23 @@ impl Comparison<'_> {
         let partners: Vec<_> = alignment.partners.iter().copied().flatten().collect();
         let mut is_in_order = longest_increasing(&partners).into_iter();
         let mut pairs = Vec::with_capacity(old.len());
+        let mut pair = |place: usize| {
+            let new = *alignment.partners.get(place)?;
+            Some(Pair {
+                old: Some(place),
+                new,
+                is_moved: new.is_some() && is_in_order.next() == Some(false),
+            })
+        };
         for (old, new) in gaps {
             let behind = old.end;
-            let mut add_old = |place: usize| {
-                if let Some(partner) = alignment.partners.get(place) {
-                    let is_moved = partner.is_some() && is_in_order.next() == Some(false);
-                    pairs.push(Pair {
-                        old: Some(place),
-                        new: *partner,
-                        is_moved,
-                    });
-                }
-            };
-            old.for_each(&mut add_old);
-            let added = new.filter(|place| alignment.is_free(*place));
-            let added: Vec<_> = added.collect();
-            pairs.extend(added.into_iter().map(|place| Pair {
+            pairs.extend(old.filter_map(&mut pair));
+            pairs.extend(new.filter(|place| alignment.is_free(*place)).map(|place| Pair {
                 old: None,
                 new: Some(place),
                 is_moved: false,
             }));
-            if let Some(partner) = alignment.partners.get(behind) {
-                let is_moved = partner.is_some() && is_in_order.next() == Some(false);
-                pairs.push(Pair {
-                    old: Some(behind),
-                    new: *partner,
-                    is_moved,
-                });
-            }
+            pairs.extend(pair(behind));
         }
         pairs
     }
