@@ -5,9 +5,9 @@ use crate::lint::{Rule, trap_in_word};
 use crate::path::{Path, Step};
 use crate::problem::Result;
 use crate::reader::{Meaning, Reading};
-use crate::text::{Place, visible};
+use crate::text::{Lines, Place, visible};
 use crate::tree::{Kind, NodeId, Style, Tree};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 /// Programs that read a value in the same way.
@@ -315,35 +315,70 @@ fn readers(tree: &Tree, id: NodeId) -> Vec<Reader> {
     vec![reader(one, reading.yaml11), reader(two, reading.yaml12)]
 }
 
-/// The anchors at the value and around it, if other aliases lead to them too.
+/// The anchors at the value and around it, if other aliases bring the value to their places too.
 fn shared(tree: &Tree, document: usize, value: NodeId, taken: &HashSet<NodeId>) -> Vec<Shared> {
-    let around = std::iter::successors(Some(value), |id| tree.parent(*id));
-    let anchored: Vec<_> = around.filter(|id| tree.node(*id).anchor.is_some()).collect();
-    let root = tree.documents().get(document).and_then(|document| document.root);
-    if anchored.is_empty() {
-        return Vec::new();
+    let mut anchored: Vec<Anchored> = Vec::new();
+    let mut below = None;
+    for id in std::iter::successors(Some(value), |id| tree.parent(*id)) {
+        if tree.node(id).anchor.is_some() {
+            let entry = tree.entries(id).find(|(_, value)| Some(*value) == below);
+            anchored.push(Anchored {
+                node: id,
+                entry: entry.map(|(key, value)| (Step::Key(tree.value(key).into_owned()), value)),
+                places: Vec::new(),
+            });
+        }
+        below = Some(id);
     }
-    let mut places: Vec<Vec<Place>> = vec![Vec::new(); anchored.len()];
-    for id in root.iter().flat_map(|root| tree.below(*root)) {
-        let Some(target) = tree.anchors().target(id).filter(|_| !taken.contains(&id)) else {
+    let root = tree.documents().get(document).and_then(|document| document.root);
+    let Some(root) = root.filter(|_| !anchored.is_empty()) else {
+        return Vec::new();
+    };
+    let lines = Lines::new(tree.text());
+    let mut last = lines.place(tree.text(), 0);
+    let mut brings = HashMap::new();
+    // the value of the last merge key with the map around it
+    let mut merge: Option<(NodeId, NodeId)> = None;
+    let mut before = None;
+    for id in tree.below(root) {
+        let parent = tree.parent(id);
+        if let (Some(key), Some(map)) = (before.replace(id), parent)
+            && tree.parent(key) == parent
+            && tree.node(map).kind == Kind::Map
+            && tree.is_merge_key(key)
+        {
+            merge = Some((id, map));
+        }
+        let target = tree.anchors().target(id).filter(|_| !taken.contains(&id));
+        let Some(anchor) = anchored.iter_mut().find(|anchor| Some(anchor.node) == target) else {
             continue;
         };
-        let index = anchored.iter().position(|anchored| *anchored == target);
-        if let Some(places) = index.and_then(|index| places.get_mut(index)) {
-            places.push(place(tree, id));
+        let map = merge.filter(|(value, _)| *value == id || Some(*value) == parent);
+        let is_there = match (map, &anchor.entry) {
+            (Some((_, map)), Some((key, value))) => *brings
+                .entry((map, anchor.node))
+                .or_insert_with(|| tree.child(map, key).is_ok_and(|found| found.value == *value)),
+            _ => true,
+        };
+        if is_there {
+            last = lines.place_behind(tree.text(), last, tree.node(id).span.start as usize);
+            anchor.places.push(last);
         }
     }
-    let shared = anchored
-        .into_iter()
-        .zip(places)
-        .filter(|(_, places)| !places.is_empty());
-    let name = |id| tree.anchor(id).unwrap_or_default().to_string();
-    shared
-        .map(|(id, places)| Shared {
-            anchor: name(id),
-            places,
-        })
-        .collect()
+    let used = anchored.into_iter().filter(|anchor| !anchor.places.is_empty());
+    used.map(|anchor| Shared {
+        anchor: tree.anchor(anchor.node).unwrap_or_default().to_string(),
+        places: anchor.places,
+    })
+    .collect()
+}
+
+/// A value with an anchor around the value that is explained.
+struct Anchored {
+    node: NodeId,
+    /// The entry of this map that leads to the value. A map with its own value there does not take it over.
+    entry: Option<(Step, NodeId)>,
+    places: Vec<Place>,
 }
 
 fn advice(tree: &Tree, value: NodeId, path: &Path, found: &Found) -> Option<(Rule, String)> {

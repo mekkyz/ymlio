@@ -104,6 +104,31 @@ fn the_way_of_a_value_has_lines() {
     let own = ask(SHARED, "web.level");
     assert!(own.way.is_empty());
     assert_eq!(own.hidden.iter().map(|place| place.line).collect::<Vec<_>>(), [3, 4]);
+    let level = ask(SHARED, "x-base.level");
+    assert_eq!(
+        level.shared[0]
+            .places
+            .iter()
+            .map(|place| place.line)
+            .collect::<Vec<_>>(),
+        [9],
+        "web has its own level"
+    );
+    assert!(
+        ask(SHARED, "more.level").shared[0]
+            .places
+            .iter()
+            .all(|place| place.line == 10)
+    );
+    let in_key = ask("base: &base {a: 1}\nl: [<<]\n*base : 1\n", "base.a");
+    assert_eq!(
+        in_key.shared[0]
+            .places
+            .iter()
+            .map(|place| place.line)
+            .collect::<Vec<_>>(),
+        [3]
+    );
     let copied = ask(SHARED, "copy.color");
     assert_eq!(
         (copied.way[0].way, copied.way[0].place.line, copied.way[0].target.line),
@@ -128,6 +153,21 @@ fn the_way_of_a_value_has_lines() {
             "every program: a map with 5 keys"
         ]
     );
+}
+
+#[test]
+fn many_places_are_found_in_one_walk() {
+    let start = std::time::Instant::now();
+    let keys: String = (0..60_000).map(|number| format!("k{number}: *base\n")).collect();
+    let why = ask(
+        &format!(
+            "base: &base {{a: 1}}\n{keys}merged:\n  <<: [{}]\n",
+            "*base, ".repeat(60_000)
+        ),
+        "base.a",
+    );
+    assert_eq!(why.shared[0].places.len(), 120_000);
+    assert!(start.elapsed().as_secs() < 20);
 }
 
 #[test]
