@@ -68,6 +68,7 @@ pub(crate) struct Expected<'a> {
     pub(crate) comments: Vec<&'a str>,
     /// Comments of the old text that go or stand in a new value.
     gone: Vec<Span>,
+    dropped: Vec<&'a str>,
     /// More places where the text may change.
     pub(crate) areas: Vec<Span>,
 }
@@ -101,6 +102,7 @@ impl<'a> Expected<'a> {
             inner_anchors_move: false,
             comments: Vec::new(),
             gone: Vec::new(),
+            dropped: Vec::new(),
             areas: Vec::new(),
         }
     }
@@ -147,9 +149,7 @@ impl<'a> Expected<'a> {
     pub(crate) fn drop_comments(&mut self, places: &Places<'a>, spans: impl IntoIterator<Item = Span>) {
         for span in spans {
             let text = places.tree.raw(span).trim_end_matches([' ', '\t']);
-            if let Some(place) = self.comments.iter().position(|comment| *comment == text) {
-                self.comments.swap_remove(place);
-            }
+            self.dropped.push(text);
             self.gone.push(span);
         }
     }
@@ -219,14 +219,15 @@ impl<'a> Expected<'a> {
 
     fn check_comments(&self, after: &Tree) -> Result<usize> {
         let mut expected = self.comments.clone();
-        let mut found: Vec<_> = after
+        let comments = after
             .comments()
-            .map(|comment| after.raw(comment.span).trim_end_matches([' ', '\t']))
-            .collect();
+            .map(|comment| after.raw(comment.span).trim_end_matches([' ', '\t']));
+        // the ones that go are expected in none of the two
+        let mut found: Vec<_> = comments.chain(self.dropped.iter().copied()).collect();
         expected.sort_unstable();
         found.sort_unstable();
         if expected == found {
-            return Ok(found.len());
+            return Ok(found.len() - self.dropped.len());
         }
         let lost = expected
             .iter()
@@ -296,7 +297,9 @@ impl<'a> Expected<'a> {
         let areas = self.changed_areas(places);
         for edit in edits {
             let edit = trimmed(places.text, edit);
-            let is_inside = areas.iter().any(|area| area.contains(edit.span));
+            // the areas are sorted and do not touch
+            let next = areas.partition_point(|area| area.end < edit.span.end);
+            let is_inside = areas.get(next).is_some_and(|area| area.contains(edit.span));
             if !is_inside && !is_block_header(places.tree, edit.span) && !(edit.span.is_empty() && edit.text.is_empty())
             {
                 let message = "something outside of the change would be different";

@@ -220,6 +220,7 @@ impl<'t> Planner<'_, 't> {
             return Err(nothing_to_take_apart(place, tree.describe(collection)));
         }
         let entries = self.places.entries(collection);
+        self.cutter.check_size(&entries)?;
         let steps = entries
             .iter()
             .map(|entry| step_of(self.places, entry))

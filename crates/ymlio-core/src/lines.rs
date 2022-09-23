@@ -36,7 +36,12 @@ pub(crate) fn next_line(text: &str, at: usize) -> usize {
 
 /// True at the start of the text and after each line break.
 pub(crate) fn is_line_start(text: &str, at: usize) -> bool {
-    at == 0 || at <= text.len() && line_start(text, at) == at && !slice(text, at - 1, at + 1).starts_with("\r\n")
+    let bytes = text.as_bytes();
+    match at.checked_sub(1).map(|before| bytes.get(before)) {
+        None | Some(Some(b'\n')) => true,
+        Some(Some(b'\r')) => bytes.get(at) != Some(&b'\n'),
+        Some(_) => false,
+    }
 }
 
 /// True if nothing but blanks is on the rest of the line.
@@ -47,7 +52,8 @@ pub(crate) fn is_blank_line(text: &str, at: usize) -> bool {
 
 /// True if nothing but blanks is before a place on its line.
 pub(crate) fn is_first_on_line(text: &str, at: usize) -> bool {
-    skip_blanks(text, line_start_of_text(text, at)) >= at
+    let start = blanks_before(text, at);
+    is_line_start(text, start) || start == text_start(text)
 }
 
 /// The start of the line around a place, behind a byte order mark.

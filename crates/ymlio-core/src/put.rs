@@ -7,7 +7,7 @@ use crate::lines::{
     line_start_of_text, lines, move_lines, move_right, next_line, skip_blanks, slice, spaces, without_break,
 };
 use crate::problem::{Problem, Result};
-use crate::text::{Span, line_start};
+use crate::text::Span;
 use crate::tree::{Kind, NodeId, Style, Tree};
 use crate::write::{Braces, double_quoted, ending_of, in_braces, parse_plain};
 use std::borrow::Cow;
@@ -333,7 +333,7 @@ impl<'t> Put<'t> {
     fn in_brackets(&self, entry: &Entry, value: &Value) -> Result<Vec<Edit>> {
         let places = self.places;
         let text = text_in_brackets(value)?;
-        let columns = count_spaces(places.text, line_start(places.text, entry.start));
+        let columns = count_spaces(places.text, places.line_start(entry.start));
         let text = move_right(&text, columns, false);
         let (start, end) = (places.start(self.old), places.end(self.old));
         if !places.is_absent(self.old) {
