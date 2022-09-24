@@ -1,11 +1,11 @@
 //! Why a value is what it is: how programs read it, and where it comes from.
 
 use crate::find::{Found, plural};
-use crate::lint::{Rule, trap_in_word};
+use crate::lint::{Rule, show_float, trap_in_word};
 use crate::path::{Path, Step};
 use crate::problem::Result;
 use crate::reader::{Meaning, Reading};
-use crate::text::{Lines, Place, visible};
+use crate::text::{Lines, Place, Span, excerpt, visible};
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -246,7 +246,7 @@ fn written(tree: &Tree, id: NodeId) -> String {
     if node.is_collection() || node.style == Style::Empty {
         return String::new();
     }
-    let raw = tree.raw(crate::text::Span {
+    let raw = tree.raw(Span {
         start: node.tag.map_or(node.span.start, |tag| tag.start.min(node.span.start)),
         ..node.span
     });
@@ -258,14 +258,14 @@ fn written(tree: &Tree, id: NodeId) -> String {
 
 fn reads(meaning: Meaning, text: &str) -> String {
     match meaning {
-        Meaning::Text => format!("the text {}", crate::text::excerpt(text)),
+        Meaning::Text => format!("the text {}", excerpt(text)),
         Meaning::Null => "nothing (null)".into(),
         Meaning::Boolean(value) => value.to_string(),
         Meaning::Integer(Some(number)) => format!("the number {number}"),
         Meaning::Integer(None) => "a very large number".into(),
         Meaning::Float(number) if number.is_nan() => "not a number (.nan)".into(),
         Meaning::Float(number) if number.is_infinite() => "an infinite number".into(),
-        Meaning::Float(number) => format!("the number {}", crate::lint::show_float(number)),
+        Meaning::Float(number) => format!("the number {}", show_float(number)),
         Meaning::Date => "a date".into(),
         Meaning::Merge => "the mark that takes over the keys of another map".into(),
         Meaning::Default => "a special mark".into(),
@@ -292,10 +292,10 @@ fn readers(tree: &Tree, id: NodeId) -> Vec<Reader> {
     if let Some(tag) = tree.explicit_tag(id).filter(|tag| tag != "!") {
         return match tag.strip_prefix("tag:yaml.org,2002:") {
             Some("str") => same(reads(Meaning::Text, &text)),
-            Some(name) => same(format!("{} as {name}, because of its tag", crate::text::excerpt(&text))),
+            Some(name) => same(format!("{} as {name}, because of its tag", excerpt(&text))),
             None => vec![Reader {
                 programs: "only programs that know its tag",
-                reads: crate::text::excerpt(&text),
+                reads: excerpt(&text),
             }],
         };
     }
