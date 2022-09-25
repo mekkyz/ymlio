@@ -968,13 +968,15 @@ fn below(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way, is
     } else {
         next_line(text, end)
     };
-    let gap = if is_apart && is_comment || has_blank_lines(places, &old) {
-        places.newline
-    } else {
-        ""
-    };
+    let stand_apart = has_blank_lines(places, &old);
     let mut written = String::new();
-    for entry in entries {
+    for (number, entry) in entries.iter().enumerate() {
+        let is_below_comment = number == 0 && is_apart && is_comment;
+        let gap = if is_below_comment || stand_apart {
+            places.newline
+        } else {
+            ""
+        };
         let site = Site {
             parent_column: Some(column),
             indent: column + places.step(collection),

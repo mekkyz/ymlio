@@ -49,6 +49,7 @@ pub(crate) struct Places<'text> {
 struct Known {
     entries: HashMap<NodeId, Rc<[Entry]>>,
     indent_steps: HashMap<usize, usize>,
+    anchors: HashMap<usize, Rc<HashMap<String, Vec<NodeId>>>>,
     line_starts: Rc<[usize]>,
 }
 
@@ -394,6 +395,22 @@ impl<'text> Places<'text> {
     }
 
     // ---- indentation
+
+    /// All anchors of a document by their names, in the order of the text.
+    pub(crate) fn anchors(&self, document: usize) -> Rc<HashMap<String, Vec<NodeId>>> {
+        if let Some(anchors) = self.known.borrow().anchors.get(&document) {
+            return Rc::clone(anchors);
+        }
+        let mut anchors: HashMap<String, Vec<NodeId>> = HashMap::new();
+        for id in self.root(document).into_iter().flat_map(|root| self.tree.below(root)) {
+            if let Some(name) = self.tree.anchor(id) {
+                anchors.entry(name.to_string()).or_default().push(id);
+            }
+        }
+        let anchors = Rc::new(anchors);
+        self.known.borrow_mut().anchors.insert(document, Rc::clone(&anchors));
+        anchors
+    }
 
     /// How many columns the maps of the text are indented.
     pub(crate) fn indent_step(&self, document: usize) -> usize {

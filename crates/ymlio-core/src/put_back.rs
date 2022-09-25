@@ -17,7 +17,7 @@ use crate::proof::Proof;
 use crate::put::{Put, WAYS, comment_in_brackets, edit, no_way};
 use crate::split::{Planned, SplitBy, SplitOptions, filled_documents, path_of_text, plan};
 use crate::text::{Place, Span};
-use crate::tree::{NodeId, Style, Tree};
+use crate::tree::{Kind, NodeId, Style, Tree};
 use crate::write::{double_quoted, double_quoted_lines, literal, parse_plain, single_quoted};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -144,6 +144,8 @@ struct Work<'w> {
 
 /// A part whose file has other content than the text.
 struct ChangedPart<'p, 't> {
+    /// Its number among the files of the plan.
+    index: usize,
     file: &'p PlannedFile,
     old: NodeId,
     cut: Option<&'p Cut<'t>>,
@@ -160,19 +162,25 @@ impl Work<'_> {
 
     fn replace_parts(&mut self, places: &Places, planned: &Planned) -> Result<()> {
         let mut changed = Vec::new();
-        for (file, cut) in planned.plan.files().iter().zip(&planned.cuts) {
+        for (index, (file, cut)) in planned.plan.files().iter().zip(&planned.cuts).enumerate() {
             let Some(given) = self.given.get(&file.name).filter(|given| given.text != file.part.text) else {
                 continue;
             };
-            let part =
-                changed_part(places, file, cut.as_ref(), &given.text).map_err(|problem| in_file(given, problem))?;
+            let part = changed_part(places, index, file, cut.as_ref(), &given.text)
+                .map_err(|problem| in_file(given, problem))?;
             changed.extend(part);
         }
         if changed.is_empty() {
             return Ok(());
         }
+        check_aliases_around(places, &changed)?;
         check_lost_anchors(places, &changed)?;
-        let (text, checked, chosen) = put_all(places, &changed)?;
+        let AllPut {
+            text,
+            checked,
+            edits: chosen,
+            is_exact,
+        } = put_all(places, &changed, &self.options.split)?;
         for (part, edits) in changed.iter().zip(&chosen) {
             let has_effect = edits
                 .iter()
@@ -196,7 +204,7 @@ impl Work<'_> {
         }
         self.text = text;
         self.checked += checked;
-        self.polish()
+        if is_exact { Ok(()) } else { self.polish() }
     }
 
     /// Brings the layout closer to the files, so that a second run finds nothing to do.
@@ -208,18 +216,20 @@ impl Work<'_> {
         };
         let mut changed = Vec::new();
         let replaced: HashSet<&str> = self.parts.iter().map(|part| part.name.as_str()).collect();
-        for (file, cut) in planned.plan.files().iter().zip(&planned.cuts) {
+        for (index, (file, cut)) in planned.plan.files().iter().zip(&planned.cuts).enumerate() {
             let is_replaced = replaced.contains(file.name.as_str());
             let Some(given) = self.given.get(&file.name).filter(|_| is_replaced) else {
                 continue;
             };
-            let part = changed_part(&places, file, cut.as_ref(), &given.text).ok().flatten();
+            let part = changed_part(&places, index, file, cut.as_ref(), &given.text)
+                .ok()
+                .flatten();
             changed.extend(part.filter(|part| part.is_layout_only));
         }
         if changed.is_empty() {
             return Ok(());
         }
-        if let Ok((text, checked, _)) = put_all(&places, &changed) {
+        if let Ok(AllPut { text, checked, .. }) = put_all(&places, &changed, &self.options.split) {
             self.checked += checked;
             self.text = text;
         }
@@ -320,6 +330,9 @@ impl Work<'_> {
             .map(|(name, file)| (name.clone(), *file))
             .collect();
         new.sort_by(|one, two| compare_names(&one.0, &two.0));
+        if self.add_together(&new).is_ok_and(|is_done| is_done) {
+            return Ok(());
+        }
         for (name, file) in new {
             self.add_part(&name, file).map_err(|problem| Problem {
                 message: format!("the new file {name} cannot be added: {}", problem.message),
@@ -327,6 +340,67 @@ impl Work<'_> {
             })?;
         }
         Ok(())
+    }
+
+    /// Adds the new files of each folder in one step. False if they have to go one by one.
+    fn add_together(&mut self, new: &[(String, &File)]) -> Result<bool> {
+        if new.len() < 2 || self.plan.origins().is_by_document {
+            return Ok(false);
+        }
+        let (mut text, mut checked) = (self.text.clone(), Checked::default());
+        let mut folders: Vec<(&Origin, Vec<(usize, NewEntry)>)> = Vec::new();
+        let tree = parse_plain(&self.text);
+        let places = Places::new(&tree);
+        for (index, (name, file)) in new.iter().enumerate() {
+            let value = if file.is_text {
+                raw_value(&file.text)?
+            } else {
+                normal_part(&places, &file.text, false, false)?
+            };
+            let (origin, key) = entry_for(self.plan, name, file.is_text)?;
+            let entry = (index, NewEntry { key, value });
+            match folders.iter_mut().find(|(other, _)| std::ptr::eq(*other, origin)) {
+                Some((_, entries)) => entries.push(entry),
+                None => folders.push((origin, vec![entry])),
+            }
+        }
+        let mut done = Vec::new();
+        for (origin, entries) in folders {
+            let tree = parse_plain(&text);
+            let places = Places::new(&tree);
+            let found = crate::template::target(&places, origin.document, &origin.path)?;
+            let count = tree.children(found.value).count();
+            let (numbers, entries): (Vec<usize>, Vec<NewEntry>) = entries.into_iter().unzip();
+            let (after, compared) = insert(&places, found.value, &entries, true)?;
+            for (offset, (number, entry)) in numbers.into_iter().zip(entries).enumerate() {
+                let step = entry.key.map_or(Step::Index(count + offset), Step::Key);
+                done.push((number, origin.document, origin.path.join(step), entry.value));
+            }
+            text = after;
+            checked += compared;
+        }
+        done.sort_by_key(|(number, ..)| *number);
+        for ((name, _), (_, document, path, value)) in new.iter().zip(done) {
+            self.note_added(name, document, path, value);
+        }
+        self.text = text;
+        self.checked += checked;
+        Ok(true)
+    }
+
+    fn note_added(&mut self, name: &str, document: usize, path: Path, value: String) {
+        self.parts.push(PartChange {
+            name: name.to_string(),
+            action: PartAction::Added,
+            document,
+            path: path.clone(),
+            place: None,
+        });
+        self.changes.push(Change {
+            document,
+            path,
+            action: Action::Add(value),
+        });
     }
 
     fn add_part(&mut self, name: &str, file: &File) -> Result<()> {
@@ -358,18 +432,7 @@ impl Work<'_> {
             let (text, checked) = insert(&places, found.value, &[entry], true)?;
             (origin.document, origin.path.join(step), text, checked)
         };
-        self.parts.push(PartChange {
-            name: name.to_string(),
-            action: PartAction::Added,
-            document,
-            path: path.clone(),
-            place: None,
-        });
-        self.changes.push(Change {
-            document,
-            path,
-            action: Action::Add(value),
-        });
+        self.note_added(name, document, path, value);
         self.text = text;
         self.checked += checked;
         Ok(())
@@ -539,6 +602,7 @@ fn entry_for<'p>(plan: &'p Plan, name: &str, is_text: bool) -> Result<(&'p Origi
 /// Compares a file with the text. `None` if it says the same, also in its layout.
 fn changed_part<'p, 't>(
     places: &Places<'t>,
+    index: usize,
     file: &'p PlannedFile,
     cut: Option<&'p Cut<'t>>,
     given: &str,
@@ -556,6 +620,7 @@ fn changed_part<'p, 't>(
                 targets: Vec::new(),
             };
             return Ok(Some(ChangedPart {
+                index,
                 file,
                 old,
                 cut: None,
@@ -574,7 +639,9 @@ fn changed_part<'p, 't>(
     if wanted == source.text {
         return Ok(None);
     }
-    let old = crate::template::target(places, source.document, &source.path)?.value;
+    let Some(old) = cut.and_then(|cut| cut.value) else {
+        return Err(no_way());
+    };
     let is_layout_only = {
         let (before, after) = (parse_plain(&source.text), parse_plain(&wanted));
         Expected::like(&Places::new(&before)).check(&after).is_ok()
@@ -584,6 +651,7 @@ fn changed_part<'p, 't>(
         None => return Err(no_way()),
     };
     Ok(Some(ChangedPart {
+        index,
         file,
         old,
         cut,
@@ -653,17 +721,39 @@ fn normal_part(places: &Places, text: &str, is_document: bool, keeps_directives:
     Ok(if is_document { value } else { at_first_column(value) })
 }
 
+/// Refuses parts of a map or a list behind an alias, because a change there would change its anchor.
+fn check_aliases_around(places: &Places, changed: &[ChangedPart]) -> Result<()> {
+    let mut known = HashSet::new();
+    for part in changed {
+        let source = &part.file.part;
+        let Some((around, _)) = source.path.split_last() else {
+            continue;
+        };
+        if !known.insert((source.document, around.clone())) {
+            continue;
+        }
+        let found = crate::template::target(places, source.document, &around)?;
+        if places.node(found.value).kind == Kind::Alias {
+            return Err(crate::template::comes_from_alias(places, found.value, &source.path));
+        }
+    }
+    Ok(())
+}
+
 /// Explains which anchor has to stay in a file.
 fn check_lost_anchors(places: &Places, changed: &[ChangedPart]) -> Result<()> {
     let tree = places.tree;
     if tree.anchors().are_unused() {
         return Ok(());
     }
+    // the parts stand in the order of the text
     let part_of = |id: NodeId| {
         let outer = tree.node(id).outer();
-        changed
-            .iter()
-            .find(|part| places.node(part.old).outer().contains(outer) && part.file.mark.is_none())
+        let next = changed.partition_point(|part| places.node(part.old).outer().end < outer.end);
+        let part = changed
+            .get(next)
+            .filter(|part| places.node(part.old).outer().contains(outer));
+        part.filter(|part| part.file.mark.is_none())
     };
     let mut names: HashMap<NodeId, HashSet<String>> = HashMap::new();
     for root in tree.documents().iter().filter_map(|document| document.root) {
@@ -697,11 +787,18 @@ fn check_lost_anchors(places: &Places, changed: &[ChangedPart]) -> Result<()> {
     Ok(())
 }
 
-/// A text, what was compared, and the edits for each part.
-type AllPut = (String, Checked, Vec<Vec<Edit>>);
+/// A text with all changed parts in it.
+struct AllPut {
+    text: String,
+    checked: Checked,
+    /// The edits for each part.
+    edits: Vec<Vec<Edit>>,
+    /// A split would give every file byte for byte.
+    is_exact: bool,
+}
 
 /// Writes all changed parts into the text. First it tries the nicest way for all of them at once.
-fn put_all(places: &Places, changed: &[ChangedPart]) -> Result<AllPut> {
+fn put_all(places: &Places, changed: &[ChangedPart], split: &SplitOptions) -> Result<AllPut> {
     let nicest: Vec<_> = changed
         .iter()
         .map(|part| {
@@ -716,13 +813,18 @@ fn put_all(places: &Places, changed: &[ChangedPart]) -> Result<AllPut> {
     if let Ok((text, checked)) = &first {
         let tree = parse_plain(text);
         let after = Places::new(&tree);
-        let mut cutter = Cutter::new(&after);
-        exact = changed
-            .iter()
-            .map(|part| part.is_exact_in(&after, &mut cutter))
-            .collect();
+        if let Ok(planned) = plan(&after, split) {
+            let files = planned.plan.files();
+            let is_exact = |part: &ChangedPart| files.get(part.index).is_some_and(|file| file.part.text == part.wanted);
+            exact = changed.iter().map(is_exact).collect();
+        }
         if exact.iter().all(|is_exact| *is_exact) {
-            return Ok((text.clone(), *checked, nicest));
+            return Ok(AllPut {
+                text: text.clone(),
+                checked: *checked,
+                edits: nicest,
+                is_exact: true,
+            });
         }
     }
     let mut chosen = Vec::new();
@@ -738,7 +840,12 @@ fn put_all(places: &Places, changed: &[ChangedPart]) -> Result<AllPut> {
     }
     // each part is right alone, together an alias can follow the change of another one
     let (text, checked) = prove_all(places, changed, &all, &chosen)?;
-    Ok((text, checked, chosen))
+    Ok(AllPut {
+        text,
+        checked,
+        edits: chosen,
+        is_exact: false,
+    })
 }
 
 /// Prefers a text whose split gives the file byte for byte, and then one that gives its data.
@@ -1914,6 +2021,13 @@ mod tests {
                 "a: &x {b: 1}\nc: *x\n",
                 SplitOptions { at: Some(&c), ..whole },
                 vec![("b.yml", "2\n")],
+                "change it at the anchor &x on line 1",
+            ),
+            (
+                "folder through an alias",
+                "a: &x {b: 1}\nc/: *x\n",
+                whole,
+                vec![("c/b.yml", "2\n")],
                 "change it at the anchor &x on line 1",
             ),
             (
