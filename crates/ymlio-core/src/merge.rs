@@ -49,7 +49,7 @@ pub(crate) fn differences(old: &[&str], new: &[&str]) -> Vec<Hunk> {
 
 /// The pairs of lines that stay. `None` if the texts are too different for an exact answer.
 fn common_lines(old: &[&str], new: &[&str]) -> Option<Vec<(usize, usize)>> {
-    const MOST_STEPS: usize = 2000;
+    const MOST_STEPS: usize = 600;
     let size = isize::try_from(old.len() + new.len()).ok()?;
     let mut furthest: std::collections::HashMap<isize, usize> = std::collections::HashMap::from([(1, 0)]);
     let mut history = Vec::new();

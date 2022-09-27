@@ -280,7 +280,13 @@ impl<'t> Planner<'_, 't> {
         path: &Path,
         folder: &str,
     ) -> Result<()> {
+        const DEEPEST: usize = 100;
         let tree = self.places.tree;
+        if folder.matches('/').count() > DEEPEST {
+            let place = tree.place(tree.node(entry.value).span.start);
+            let message = format!("the folders are more than {DEEPEST} levels deep");
+            return Err(Problem::new("too-deep", message, "use shorter paths in the keys").at(place));
+        }
         let target = tree.resolve(entry.value)?;
         let node = tree.node(target);
         let range = self.places.comment_range(entries, entry.index);
@@ -799,6 +805,7 @@ mod tests {
         let at = |text: &str| Some(text.parse::<Path>().unwrap());
         let options = SplitOptions::default();
         let failing = |_: &str| Err("gone".to_string());
+        let deep = format!("{}1{}", "{a/: ".repeat(50_000), "}".repeat(50_000));
         for (name, text, path, options, expected) in [
             ("nothing", "# c\n\n", None, options, "nothing to take apart"),
             ("empty", "", None, options, "the text is empty"),
@@ -961,6 +968,13 @@ mod tests {
                 None,
                 options,
                 "stays in one piece",
+            ),
+            (
+                "folders without an end",
+                &deep,
+                None,
+                options,
+                "more than 100 levels deep",
             ),
             ("missing path", "a: 1\n", at("b"), options, "there is nothing at b"),
         ] {
