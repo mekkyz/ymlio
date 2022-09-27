@@ -92,9 +92,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     template::check_new_text(places, &edited)?;
     let tree = parse_plain(&edited);
     let root = check_value(&tree, "")?;
-    if root.is_none_or(|root| tree.node(root).is_collection()) {
-        template::check(places, old, path)?;
-    }
+    template::check_new_value(places, old, path, &edited)?;
     let value_places = Places::new(&tree);
     let mut expected = Expected::like(places);
     expected.inner_anchors_move = true;

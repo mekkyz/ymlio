@@ -1003,7 +1003,7 @@ impl Tree<'_> {
     /// ```
     pub fn get(&self, document: usize, path: &Path) -> Result<Shown> {
         let places = Places::new(self);
-        let found = self.find(document, path)?;
+        let found = crate::template::find(&places, document, path)?;
         crate::template::check(&places, found.value, path)?;
         let target = self.resolve(found.value)?;
         let single = (self.node(target).kind == Kind::Scalar).then(|| self.value(target).into_owned());
