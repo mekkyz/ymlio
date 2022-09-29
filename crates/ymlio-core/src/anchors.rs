@@ -65,6 +65,11 @@ impl Anchors {
         self.largest
     }
 
+    /// True if the text has no alias that leads somewhere.
+    pub(crate) fn are_unused(&self) -> bool {
+        self.targets.is_empty()
+    }
+
     pub(crate) fn find(tree: &Tree) -> Anchors {
         let mut found = Anchors::default();
         for root in tree.documents().iter().filter_map(|document| document.root) {
@@ -319,6 +324,13 @@ mod tests {
             };
             assert_eq!(values(&short), values(&long));
         }
+    }
+
+    #[test]
+    fn an_anchor_inside_another_one_counts_after_it() {
+        let tree = parse("a: &x\n  b: &x 1\nc: *x\n").valid().unwrap();
+        let target = tree.anchors().target(aliases(&tree)[0]).unwrap();
+        assert_eq!(tree.value(target), "1");
     }
 
     #[test]

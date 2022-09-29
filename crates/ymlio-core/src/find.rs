@@ -6,6 +6,8 @@ use crate::reader::Meaning;
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::HashSet;
 
+const THE_KEY: &str = "the key";
+
 /// What is at the end of a path.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Found {
@@ -60,10 +62,11 @@ impl Tree<'_> {
             });
             found = next.map_err(|problem| {
                 let here: Path = path.steps().iter().take(depth + 1).cloned().collect();
-                Problem {
-                    message: format!("there is nothing at {here}: {}", problem.message),
-                    ..problem
-                }
+                let message = match problem.message.strip_prefix(THE_KEY) {
+                    Some(twice) if problem.code == "double-key" => format!("{THE_KEY} {here}{twice}"),
+                    _ => format!("there is nothing at {here}: {}", problem.message),
+                };
+                Problem { message, ..problem }
             })?;
         }
         Ok(found)
@@ -160,7 +163,7 @@ impl Tree<'_> {
             .filter(|(key, _)| self.node(*key).kind == Kind::Scalar && self.value(*key) == wanted);
         let first = entries.next();
         if let (Some((first, _)), Some((second, _))) = (first, entries.next()) {
-            return Err(self.double_key_problem("the key", first, second));
+            return Err(self.double_key_problem(THE_KEY, first, second));
         }
         Ok(first)
     }
@@ -312,7 +315,7 @@ mod tests {
             (
                 "twice",
                 "double-key",
-                "line 9, column 1: there is nothing at twice: the key is there twice, on line 8 and on line 9",
+                "line 9, column 1: the key twice is there twice, on line 8 and on line 9",
             ),
             ("lost.x", "unknown-alias", "the alias *lost has no anchor before it"),
         ] {

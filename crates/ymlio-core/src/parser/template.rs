@@ -151,7 +151,7 @@ fn is_assignment(action: &str) -> bool {
     rest.starts_with(":=") || rest.starts_with('=') && !rest.starts_with("==")
 }
 
-fn find_actions(bytes: &[u8]) -> Vec<Span> {
+pub(crate) fn find_actions(bytes: &[u8]) -> Vec<Span> {
     let mut found = Vec::new();
     // the next closing marks of each kind, so that the text is searched only once
     let mut next_closes = [Some(0), Some(0), Some(0)];

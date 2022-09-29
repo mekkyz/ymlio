@@ -8,7 +8,7 @@ mod flow;
 mod mistakes;
 mod recover;
 mod scalar;
-mod template;
+pub(crate) mod template;
 
 use crate::problem::Problem;
 use crate::text::{Lines, Span, break_length, offset};

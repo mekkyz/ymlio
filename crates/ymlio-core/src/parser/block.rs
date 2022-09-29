@@ -170,6 +170,8 @@ impl Parser<'_> {
     pub(super) fn dash(&mut self, column: i64) {
         self.has_seen_action = false;
         self.take(TokenKind::Dash, self.position + 1);
+        // an action above the dash does not belong to the item
+        self.has_seen_action = false;
         self.state = State::Node(Expected {
             column,
             may_open: true,
