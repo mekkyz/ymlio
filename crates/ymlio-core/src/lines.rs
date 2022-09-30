@@ -1,6 +1,6 @@
 //! Small questions about the lines of a text.
 
-use crate::text::{break_length, line_start};
+use crate::text::{BYTE_ORDER_MARK, break_length, line_start};
 
 /// A piece of a text, empty if it is not inside.
 pub(crate) fn slice(text: &str, start: usize, end: usize) -> &str {
@@ -65,8 +65,6 @@ pub(crate) fn line_start_of_text(text: &str, at: usize) -> usize {
         start
     }
 }
-
-pub(crate) const BYTE_ORDER_MARK: &str = "\u{FEFF}";
 
 /// The start of a text behind its byte order mark.
 pub(crate) fn text_start(text: &str) -> usize {

@@ -46,7 +46,7 @@ impl Link {
 }
 
 /// True if a text has marks of a template. The `${{ }}` of GitHub is normal YAML.
-pub(super) fn has_marks(text: &str) -> bool {
+pub(crate) fn has_marks(text: &str) -> bool {
     let is_own = |(place, _): (usize, &str)| !text.get(..place).is_some_and(|before| before.ends_with('$'));
     text.contains("{%") || text.match_indices("{{").any(is_own)
 }

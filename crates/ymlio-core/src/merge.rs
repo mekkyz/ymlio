@@ -5,6 +5,7 @@ use crate::cut::{Piece, Pieces};
 use crate::entries::Places;
 use crate::lines::{is_line_start, lines, skip_blanks, slice, spaces, without_break};
 use crate::put::edit;
+use crate::sequence::common;
 
 /// A run of lines that became other lines.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -15,101 +16,22 @@ pub(crate) struct Hunk {
     pub(crate) new_end: usize,
 }
 
-/// The runs of lines that are different, as few lines as possible (the algorithm of Myers).
+/// The runs of lines that are different, as few lines as possible.
 pub(crate) fn differences(old: &[&str], new: &[&str]) -> Vec<Hunk> {
-    let same = old.iter().zip(new).take_while(|(one, two)| one == two).count();
-    let (old_rest, new_rest) = (old.get(same..).unwrap_or_default(), new.get(same..).unwrap_or_default());
-    let same_at_end = old_rest
-        .iter()
-        .rev()
-        .zip(new_rest.iter().rev())
-        .take_while(|(one, two)| one == two)
-        .count();
-    let old_rest = old_rest.get(..old_rest.len() - same_at_end).unwrap_or_default();
-    let new_rest = new_rest.get(..new_rest.len() - same_at_end).unwrap_or_default();
-    if old_rest.is_empty() && new_rest.is_empty() {
-        return Vec::new();
-    }
-    let pairs = common_lines(old_rest, new_rest).unwrap_or_default();
     let mut hunks = Vec::new();
     let (mut start, mut new_start) = (0, 0);
-    for (line, new_line) in pairs.into_iter().chain([(old_rest.len(), new_rest.len())]) {
-        if line > start || new_line > new_start {
+    for (end, new_end) in common(old, new).into_iter().chain([(old.len(), new.len())]) {
+        if end > start || new_end > new_start {
             hunks.push(Hunk {
-                start: same + start,
-                end: same + line,
-                new_start: same + new_start,
-                new_end: same + new_line,
+                start,
+                end,
+                new_start,
+                new_end,
             });
         }
-        (start, new_start) = (line + 1, new_line + 1);
+        (start, new_start) = (end + 1, new_end + 1);
     }
     hunks
-}
-
-/// The pairs of lines that stay. `None` if the texts are too different for an exact answer.
-fn common_lines(old: &[&str], new: &[&str]) -> Option<Vec<(usize, usize)>> {
-    const MOST_STEPS: usize = 600;
-    let size = isize::try_from(old.len() + new.len()).ok()?;
-    let mut furthest: std::collections::HashMap<isize, usize> = std::collections::HashMap::from([(1, 0)]);
-    let mut history = Vec::new();
-    for steps in 0..=size.min(MOST_STEPS.cast_signed()) {
-        history.push(furthest.clone());
-        for diagonal in (-steps..=steps).step_by(2) {
-            let at = |diagonal: isize| furthest.get(&diagonal).copied();
-            let goes_down = diagonal == -steps || diagonal != steps && at(diagonal - 1) < at(diagonal + 1);
-            let mut line = if goes_down {
-                at(diagonal + 1)?
-            } else {
-                at(diagonal - 1)? + 1
-            };
-            while let Some(new_line) = line.checked_add_signed(-diagonal) {
-                if line >= old.len() || new_line >= new.len() || old.get(line) != new.get(new_line) {
-                    break;
-                }
-                line += 1;
-            }
-            furthest.insert(diagonal, line);
-            if line >= old.len()
-                && line
-                    .checked_add_signed(-diagonal)
-                    .is_some_and(|new_line| new_line >= new.len())
-            {
-                return Some(way_back(&history, old.len(), new.len()));
-            }
-        }
-        // only the diagonals of the last two steps are needed for the way back
-        furthest.retain(|diagonal, _| diagonal.abs() <= steps + 1);
-    }
-    None
-}
-
-fn way_back(
-    history: &[std::collections::HashMap<isize, usize>],
-    mut line: usize,
-    mut new_line: usize,
-) -> Vec<(usize, usize)> {
-    let mut pairs = Vec::new();
-    for (steps, furthest) in history.iter().enumerate().rev() {
-        let steps = steps.cast_signed();
-        let diagonal = line.cast_signed() - new_line.cast_signed();
-        let at = |diagonal: isize| furthest.get(&diagonal).copied();
-        let goes_down = diagonal == -steps || diagonal != steps && at(diagonal - 1) < at(diagonal + 1);
-        let previous = if goes_down { diagonal + 1 } else { diagonal - 1 };
-        let from = at(previous).unwrap_or(0);
-        let new_from = from.checked_add_signed(-previous).unwrap_or(0);
-        while line > from && new_line > new_from && line > 0 && new_line > 0 {
-            line -= 1;
-            new_line -= 1;
-            pairs.push((line, new_line));
-        }
-        if steps == 0 {
-            break;
-        }
-        (line, new_line) = (from, new_from);
-    }
-    pairs.reverse();
-    pairs
 }
 
 /// The edits that turn a part into a changed one. Lines that are the same in both stay as they are in the text.

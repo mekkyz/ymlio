@@ -1,6 +1,7 @@
 //! Writing single values, and whole values in braces.
 
 use crate::entries::Places;
+use crate::json;
 use crate::lines::{is_mark, lines, move_right};
 use crate::parser::{Options, Templates, parse_with};
 use crate::reader::{Meaning, read};
@@ -316,29 +317,8 @@ fn json_scalar(tree: &Tree, id: NodeId) -> Option<String> {
         Meaning::Null => "null".into(),
         Meaning::Boolean(value) => value.to_string(),
         Meaning::Integer(_) | Meaning::Float(_) => return is_json_number(&value).then(|| value.into_owned()),
-        _ => json_text(&value),
+        _ => json::string_for_file(&value),
     })
-}
-
-/// Writes a text as JSON does it.
-pub(crate) fn json_text(text: &str) -> String {
-    let mut written = String::from("\"");
-    for character in text.chars() {
-        // writing into a String cannot fail
-        let _ = match character {
-            '"' => write!(written, "\\\""),
-            '\\' => write!(written, "\\\\"),
-            '\n' => write!(written, "\\n"),
-            '\r' => write!(written, "\\r"),
-            '\t' => write!(written, "\\t"),
-            '\0'..='\x1F' | '\x7F'..='\u{9F}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}' => {
-                write!(written, "\\u{:04x}", u32::from(character))
-            }
-            character => write!(written, "{character}"),
-        };
-    }
-    written.push('"');
-    written
 }
 
 fn is_json_number(text: &str) -> bool {
@@ -508,7 +488,11 @@ mod tests {
             "\u{FFFE}",
         ];
         for text in texts {
-            for written in [double_quoted(text), double_quoted_lines(text), json_text(text)] {
+            for written in [
+                double_quoted(text),
+                double_quoted_lines(text),
+                json::string_for_file(text),
+            ] {
                 let tree = parse(&written).valid().unwrap();
                 assert_eq!(tree.value(tree.documents()[0].root.unwrap()), text, "{written}");
             }

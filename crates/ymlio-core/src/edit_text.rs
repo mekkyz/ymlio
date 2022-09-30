@@ -6,13 +6,14 @@ use crate::editor::{Done, alias_notes, check_value, explain_anchor, first_proven
 use crate::entries::Places;
 use crate::expected::{Expected, Item};
 use crate::find::Found;
-use crate::lines::{BYTE_ORDER_MARK, with_breaks};
+use crate::lines::with_breaks;
 use crate::merge::merge;
 use crate::parser::template::find_actions;
 use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::put::{Put, Way};
 use crate::template;
+use crate::text::BYTE_ORDER_MARK;
 use crate::tree::Tree;
 use crate::write::parse_plain;
 

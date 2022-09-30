@@ -65,6 +65,11 @@ impl Anchors {
         self.largest
     }
 
+    /// The size of a node with an anchor if every alias in it were written out.
+    pub(crate) fn size(&self, anchor: NodeId) -> Size {
+        self.sizes.get(&anchor).copied().unwrap_or(Size::ENDLESS)
+    }
+
     /// True if the text has no alias that leads somewhere.
     pub(crate) fn are_unused(&self) -> bool {
         self.targets.is_empty()
@@ -105,7 +110,7 @@ impl Anchors {
     /// The size of what an alias stands for.
     fn size_of_alias(&self, tree: &Tree, alias: NodeId) -> Size {
         match self.target(alias) {
-            Some(target) => self.sizes.get(&target).copied().unwrap_or(Size::ENDLESS),
+            Some(target) => self.size(target),
             None => Size {
                 nodes: 1,
                 bytes: tree.node(alias).span.len() as u64,
