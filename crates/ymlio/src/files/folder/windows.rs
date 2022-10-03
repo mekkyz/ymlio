@@ -179,21 +179,6 @@ pub(crate) fn has_same_owner(_first: &File, _second: &File) -> bool {
     true
 }
 
-/// The folder for the state of programs belongs to the person who is logged in.
-pub(crate) fn is_mine(_path: &Path) -> bool {
-    true
-}
-
-/// The folder for the state of programs is private already.
-pub(crate) fn create_private_folder(path: &Path) -> Result<()> {
-    fs::create_dir_all(path)
-}
-
-/// The file gets its rights from the private folder.
-pub(crate) fn create_private_file(path: &Path) -> Result<File> {
-    OpenOptions::new().write(true).create_new(true).open(path)
-}
-
 /// True if a link or a file stands where a folder should be.
 pub(crate) fn is_in_the_way(error: &Error) -> bool {
     error.kind() == ErrorKind::NotADirectory

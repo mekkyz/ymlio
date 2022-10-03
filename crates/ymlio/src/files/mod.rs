@@ -4,7 +4,6 @@
 //!   there meanwhile. A file that the person named is different: there a link is followed.
 //! - One run after the other works in a folder. The lock ends with its process, also if that is killed.
 //! - A killed run leaves notes and copies. The next run in this folder takes its changes back and removes the rests.
-//! - With a [`Store`] every write can be taken back later.
 
 mod check;
 mod control;
@@ -12,19 +11,16 @@ mod folder;
 mod journal;
 mod name;
 mod run;
-mod secret;
 #[cfg(test)]
 mod tests;
-mod undo;
 
 pub use name::is_own;
-pub use undo::{Kind, Limits, Record, Store};
 
 use check::{Entry, What};
 use control::{Control, Look};
 use folder::{Folder, is_in_the_way};
-use journal::{Fingerprint, Journal, Left};
-use run::{Session, Trace};
+use journal::{Journal, Left};
+use run::{Interruption, Session};
 use std::fmt;
 use std::fs;
 use std::io::{Error, ErrorKind};
@@ -50,7 +46,6 @@ enum Expected {
     /// Something else is only overwritten by force.
     Anything,
     Content(Vec<u8>),
-    Print(Option<Fingerprint>),
 }
 
 impl Planned {
@@ -105,8 +100,6 @@ pub struct Options<'a> {
     pub wait: Duration,
     /// Becomes true if the person wants to stop, then everything is as it was before.
     pub stop: Option<&'a AtomicBool>,
-    /// Where the old content is kept so that the write can be taken back.
-    pub undo: Option<&'a Store>,
 }
 
 impl Default for Options<'_> {
@@ -118,7 +111,6 @@ impl Default for Options<'_> {
             new_mode: 0o644,
             wait,
             stop: None,
-            undo: None,
         }
     }
 }
@@ -195,14 +187,14 @@ impl std::error::Error for Problems {}
 
 /// Checks all planned files and then writes them below the folder. After a problem the folder is as it was before.
 pub fn write(folder: &Path, planned: Vec<Planned>, options: &Options) -> Result<Outcome, Problems> {
-    write_with_trace(folder, planned, options, Trace::default())
+    write_or_interrupt(folder, planned, options, None)
 }
 
-fn write_with_trace(
+fn write_or_interrupt(
     folder: &Path,
     planned: Vec<Planned>,
     options: &Options,
-    trace: Trace,
+    interruption: Option<Interruption>,
 ) -> Result<Outcome, Problems> {
     let folder = if folder.as_os_str().is_empty() {
         Path::new(".")
@@ -219,7 +211,7 @@ fn write_with_trace(
     if let Some(outcome) = unchanged(folder, &mut entries, options) {
         return Ok(outcome);
     }
-    Session::open(folder, options)?.write(entries, trace)
+    Session::open(folder, options)?.write(entries, interruption)
 }
 
 /// Finds out without any trace in the folder if there is nothing to write.
@@ -278,7 +270,7 @@ pub fn change_file(
         options.new_mode,
         cfg!(windows),
     )?;
-    session.write(entries, Trace::default())
+    session.write(entries, None)
 }
 
 fn named(name: String, content: Vec<u8>, made_from: Option<Vec<u8>>) -> Planned {

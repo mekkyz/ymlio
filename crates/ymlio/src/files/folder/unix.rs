@@ -9,10 +9,9 @@ use rustix::fs::{
 use rustix::io::Errno;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{Error, ErrorKind, Read, Result};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -232,33 +231,6 @@ fn without_group(mode: u32) -> u32 {
 /// True if both files belong to the same person.
 pub(crate) fn has_same_owner(first: &File, second: &File) -> bool {
     matches!((fstat(first), fstat(second)), (Ok(first), Ok(second)) if first.st_uid == second.st_uid)
-}
-
-/// True if the person who runs the program owns this place.
-pub(crate) fn is_mine(path: &Path) -> bool {
-    stat(path).is_ok_and(|found| found.st_uid == rustix::process::geteuid().as_raw())
-}
-
-/// Creates a folder that only its owner can enter, with all folders above it. An old one becomes private too.
-pub(crate) fn create_private_folder(path: &Path) -> Result<()> {
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
-    let found = fs::metadata(path)?;
-    if !is_mine(path) {
-        return Err(ErrorKind::PermissionDenied.into());
-    }
-    if found.mode() & 0o077 != 0 {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
-}
-
-/// Creates a file that only its owner can read.
-pub(crate) fn create_private_file(path: &Path) -> Result<File> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
 }
 
 /// True if a link or a file stands where a folder should be.
