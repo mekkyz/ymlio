@@ -1,7 +1,7 @@
 //! Cutting a part out of a text, so that it stands as a text of its own.
 
 use crate::change::{Edit, apply};
-use crate::entries::{Entry, Places};
+use crate::entries::{Entry, Places, is_gap};
 use crate::expected::{Aliases, Checked, Expected, Item, Source};
 use crate::find::{Found, plural};
 use crate::lines::{
@@ -12,7 +12,7 @@ use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::put::{Put, WAYS, edit};
 use crate::text::{Span, break_length, excerpt};
-use crate::tree::{Comment, Kind, NodeId, Style, Tree};
+use crate::tree::{Comment, Kind, NodeId, Style, TokenKind, Tree};
 use crate::write::{independent_tag, parse_plain};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -849,11 +849,11 @@ impl<'p, 't> Cutter<'p, 't> {
         } else {
             end + break_length(text.as_bytes(), end)
         };
-        let mut edits: Vec<Edit> = Vec::new();
-        if drops_comments {
-            let comments = places.comments_between(start, end).iter();
-            edits.extend(comments.map(|comment| places.removal(comment.span, start)));
-        }
+        let mut edits = if drops_comments {
+            places.removals_of_comments(start, end)
+        } else {
+            Vec::new()
+        };
         for node in places.tree.below(id) {
             let Some(anchor) = places.node(node).anchor else {
                 continue;
@@ -946,6 +946,36 @@ impl Places<'_> {
             return edit(before, next_line(text, end), "");
         }
         edit(before, end, "")
+    }
+
+    /// Takes all comments out. A comment ends a block of text, so the empty lines below it go too, otherwise they would
+    /// belong to the text.
+    fn removals_of_comments(&self, start: usize, end: usize) -> Vec<Edit> {
+        let tokens = self.tree.tokens();
+        let first = tokens.partition_point(|token| (token.span.start as usize) < start);
+        let mut is_after_text = false;
+        let mut removals = Vec::new();
+        for token in tokens.get(first..).unwrap_or_default() {
+            if token.span.start as usize >= end {
+                break;
+            }
+            if !is_gap(token.kind) {
+                is_after_text = matches!(token.kind, TokenKind::BlockHeader | TokenKind::BlockText);
+            }
+            if token.kind != TokenKind::Comment {
+                continue;
+            }
+            let mut removal = self.removal(token.span, start);
+            let mut below = removal.span.end as usize;
+            if is_after_text && is_line_start(self.text, below) {
+                while below < self.text.len() && is_blank_line(self.text, below) {
+                    below = next_line(self.text, below);
+                }
+                removal.span = Span::new(removal.span.start as usize, below);
+            }
+            removals.push(removal);
+        }
+        removals
     }
 }
 
@@ -1363,6 +1393,18 @@ mod tests {
                 "a: &a # why\nb:\n  - *a\n  - c: *a\n",
                 "b",
                 "-\n- c:\n",
+            ),
+            (
+                "comment that ends a text",
+                "a: &a\n  b: |+\n    x\n\n  # one\n\n # two\n\n\n  c: |+\n\n  # three\n\n  d: 1\ne: *a # four\n",
+                "e",
+                "b: |+\n  x\n\nc: |+\n\nd: 1\n# four\n",
+            ),
+            (
+                "text of empty lines beside a comment",
+                "a: &a |+\n\n\nb: *a # c\n",
+                "b",
+                "|+ # c\n\n\n",
             ),
             (
                 "words that some programs read",
