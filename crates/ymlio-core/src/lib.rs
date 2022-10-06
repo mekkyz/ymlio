@@ -6,6 +6,7 @@
 //! The library touches no file and prints nothing.
 #![forbid(unsafe_code)]
 
+mod address;
 mod anchors;
 mod change;
 mod combine;
@@ -47,6 +48,7 @@ mod value;
 pub mod why;
 mod write;
 
+pub use address::Address;
 pub use anchors::{Anchors, Size};
 pub use change::{Action, Change, Changed, Edit, apply};
 pub use combine::{File, combine, combine_documents, extend};
