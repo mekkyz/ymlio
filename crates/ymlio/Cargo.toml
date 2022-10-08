@@ -13,6 +13,12 @@ categories = ["command-line-utilities"]
 
 [dependencies]
 ymlio-core.workspace = true
+# the words of a command line, their help and their mistakes
+clap = { version = "4.6.10", default-features = false, features = ["std", "help", "usage", "error-context"] }
+# the tab key in bash, zsh, fish and PowerShell; an exact version, because this part of it may still change
+clap_complete = { version = "=4.6.12", features = ["unstable-dynamic"] }
+# after Ctrl-C everything is as it was before; the standard library cannot notice it
+signal-hook = { version = "0.3.18", default-features = false }
 # names that differ only in the form of a letter such as é are one file on macOS
 unicode-normalization = "0.1.26"
 

@@ -1,0 +1,215 @@
+//! `ymlio check`: do a file and its parts still say the same?
+
+use super::parts::{PartFiles, PartOptions, open_folder, parts_of, read_part};
+use super::{Entry, Group, json_format, wants_json, yaml_file};
+use crate::command_line::Call;
+use crate::failure::{Answer, Failure, Result};
+use crate::input::{Source, joined, valid, without_old_header};
+use crate::output::{plural, print_bytes, say};
+use crate::places::Named;
+use clap::{Arg, Command, ValueHint};
+use std::path::Path;
+use ymlio_core::compare::{Data, Difference, MOST_DIFFERENCES, compare};
+use ymlio_core::text::visible;
+use ymlio_core::{PlannedFile, json};
+
+pub(super) const ENTRY: Entry = Entry {
+    name: "check",
+    group: Some(Group::TakeApart),
+    line: "do a file and its parts still say the same?",
+    summary: "Check that a file and its parts say the same",
+    text: "
+Looks whether the parts in a folder are the ones that 'ymlio split' would write.
+Nothing is changed.
+
+YAML parts are compared by meaning, so comments and layout do not count. Other
+texts have to be the same. Without DIR it is this folder. Use the same --at,
+--by and --name as for the split.
+
+  ~ the value in FILE -> the value in the part
+  + only in the part    - only in FILE    > at another place
+
+The exit code is 1 if a part is missing or different, or if a file in DIR has no
+entry in FILE. 'ymlio combine DIR --into FILE' brings FILE to the state of DIR,
+'ymlio split FILE -o DIR --force' does the opposite.",
+    usage: "FILE [DIR] [OPTIONS]",
+    examples: "
+  ymlio check all.yml parts
+  ymlio check compose.yml services --at services",
+    define,
+    run,
+};
+
+fn define(command: Command) -> Command {
+    let command = command.arg(yaml_file()).arg(
+        Arg::new("folder")
+            .value_name("DIR")
+            .value_hint(ValueHint::DirPath)
+            .help("The folder with the parts"),
+    );
+    PartOptions::flags(command).arg(json_format("How to show the answer"))
+}
+
+/// One thing that does not fit.
+enum Misfit {
+    Missing {
+        place: String,
+        is_folder: bool,
+    },
+    OtherText {
+        place: String,
+        line: usize,
+    },
+    Different {
+        place: String,
+        differences: Vec<Difference>,
+        is_complete: bool,
+    },
+    New {
+        place: String,
+    },
+}
+
+fn run(call: &Call) -> Result<Answer> {
+    let word = call.needed("file", "FILE")?;
+    let folder = call.value("folder").unwrap_or_else(|| ".".into());
+    let has_json = wants_json(call)?;
+    let named = Named::read(&word);
+    let options = PartOptions::of(call, &word, &named)?;
+    let mut source = Source::read(call, &named.file)?;
+    source.text = without_old_header(&source.text).to_string();
+    let tree = source.tree()?;
+    let plan = options.plan(call, &source, &tree, &[])?;
+    open_folder(&folder)?;
+    let (mut misfits, mut failures) = (Vec::new(), Vec::new());
+    for file in plan.files() {
+        match compare_part(&folder, file) {
+            Ok(misfit) => misfits.extend(misfit),
+            Err(failure) => failures.push(failure),
+        }
+    }
+    for name in plan.folders() {
+        if !Path::new(&folder).join(name).is_dir() {
+            misfits.push(Misfit::Missing {
+                place: joined(&folder, name),
+                is_folder: true,
+            });
+        }
+    }
+    let different = misfits.len();
+    if failures.is_empty() {
+        let found = PartFiles::read(call, &plan, &source.name, &folder)?;
+        found.say_left_out(&source.name);
+        misfits.extend(found.added.iter().map(|name| Misfit::New {
+            place: joined(&folder, name),
+        }));
+    }
+    let name = source.shown_name();
+    if has_json {
+        print_bytes(as_json(&misfits, plan.files().len() + plan.folders().len()).as_bytes())?;
+    } else {
+        let text: String = misfits.iter().map(|misfit| as_text(misfit, name)).collect();
+        print_bytes(visible(&text).as_bytes())?;
+    }
+    Failure::all(failures)?;
+    let parts = parts_of(&plan);
+    let verb = |count: usize| if count == 1 { "is" } else { "are" };
+    if different > 0 {
+        say(format!(
+            "{name}: {different} of {parts} {} missing or different",
+            verb(different)
+        ));
+    }
+    let added = misfits.len() - different;
+    if added > 0 {
+        say(format!("{} in {folder} {} new", plural(added, "file"), verb(added)));
+    }
+    if !misfits.is_empty() {
+        return Ok(Answer::Different);
+    }
+    say(format!("{name} fits, {parts} checked"));
+    Ok(Answer::Fine)
+}
+
+fn compare_part(folder: &str, file: &PlannedFile) -> Result<Option<Misfit>> {
+    let place = joined(folder, &file.name);
+    let Some(found) = read_part(folder, &file.name)? else {
+        return Ok(Some(Misfit::Missing {
+            place,
+            is_folder: false,
+        }));
+    };
+    let expected = &file.part.text;
+    if *expected == found {
+        return Ok(None);
+    }
+    if file.mark.is_some() {
+        let same = expected
+            .bytes()
+            .zip(found.bytes())
+            .take_while(|(one, two)| one == two)
+            .count();
+        let line = 1 + expected.bytes().take(same).filter(|byte| *byte == b'\n').count();
+        return Ok(Some(Misfit::OtherText { place, line }));
+    }
+    let (old, new) = (ymlio_core::parse(expected), valid(&place, &found)?);
+    let in_part = |problem: ymlio_core::Problem| Failure::from(problem).in_file(&place);
+    let report = compare(&Data::read(&old).map_err(in_part)?, &Data::read(&new).map_err(in_part)?);
+    Ok((!report.differences.is_empty()).then_some(Misfit::Different {
+        place,
+        differences: report.differences,
+        is_complete: report.is_complete,
+    }))
+}
+
+fn as_text(misfit: &Misfit, name: &str) -> String {
+    match misfit {
+        Misfit::Missing { place, is_folder: true } => format!("{place}: the folder is missing\n"),
+        Misfit::Missing { place, .. } => format!("{place}: the file is missing\n"),
+        Misfit::OtherText { place, line } => format!("{place}: the text is different from line {line} on\n"),
+        Misfit::New { place } => format!("{place}: the file has no entry in {name}\n"),
+        Misfit::Different {
+            place,
+            differences,
+            is_complete,
+        } => {
+            if !is_complete {
+                say(format!(
+                    "there are more differences, only the first {MOST_DIFFERENCES} are shown"
+                ));
+            }
+            differences
+                .iter()
+                .map(|difference| format!("{place}: {difference}\n"))
+                .collect()
+        }
+    }
+}
+
+fn as_json(misfits: &[Misfit], parts: usize) -> String {
+    let object = |misfit: &Misfit| {
+        let (place, what, more) = match misfit {
+            Misfit::Missing { place, .. } => (place, "missing", String::new()),
+            Misfit::New { place } => (place, "new", String::new()),
+            Misfit::OtherText { place, line } => (place, "different", format!(",\n      \"line\": {line}")),
+            Misfit::Different { place, differences, .. } => {
+                let list = super::diff::json_list(differences, "        ");
+                (place, "different", format!(",\n      \"differences\": {list}"))
+            }
+        };
+        format!(
+            "    {{\n      \"file\": {},\n      \"problem\": \"{what}\"{more}\n    }}",
+            json::string(place)
+        )
+    };
+    let objects: Vec<_> = misfits.iter().map(object).collect();
+    let list = if objects.is_empty() {
+        "[]".to_string()
+    } else {
+        format!("[\n{}\n  ]", objects.join(",\n"))
+    };
+    format!(
+        "{{\n  \"fits\": {},\n  \"parts\": {parts},\n  \"problems\": {list}\n}}\n",
+        misfits.is_empty()
+    )
+}
