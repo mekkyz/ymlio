@@ -5,7 +5,7 @@ use super::{Entry, Group, dry_run, force, option, put_back, switch};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
-use crate::input::{STANDARD_INPUT, decode, explain, is_same_file, without_old_header};
+use crate::input::{STANDARD_INPUT, broken_one, decode, explain, is_same_file, without_old_header};
 use crate::output::{print_text, say, say_note, say_notes};
 use crate::search::{FoundFile, find_files};
 use crate::writing::{private_mode, say_saved, write_named};
@@ -13,7 +13,7 @@ use clap::{Arg, Command, ValueHint};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
-use ymlio_core::{Changed, File, combine_documents, extend, file_name, is_yaml_name, short_key};
+use ymlio_core::{Changed, File, Problem, combine_documents, extend, file_name, is_yaml_name, short_key};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "combine",
@@ -259,11 +259,16 @@ fn combined(call: &Call, found: &[FoundFile], output: &str, before: Option<&[u8]
             ..File::yaml(&file.name, decode(&file.place, &content)?)
         });
     }
+    let explain_part = |problem: Problem| {
+        let parts = found.iter().zip(&files).filter(|(_, file)| !file.is_text);
+        let broken = broken_one(parts.map(|(found, file)| (found.place.as_str(), file.text.as_str())));
+        broken.unwrap_or_else(|| Failure::from(problem))
+    };
     if has_documents {
-        return Ok(combine_documents(&files)?);
+        return combine_documents(&files).map_err(explain_part);
     }
     if !call.has("extend") {
-        return ymlio_core::combine(&files).map_err(broken_part);
+        return ymlio_core::combine(&files).map_err(explain_part);
     }
     let existing = match before {
         Some(before) => decode(output, before)?,
@@ -273,15 +278,10 @@ fn combined(call: &Call, found: &[FoundFile], output: &str, before: Option<&[u8]
         },
     };
     extend(existing, &files).map_err(|problem| {
-        let mut failure = broken_part(problem);
+        let mut failure = explain_part(problem);
         for message in &mut failure.messages {
             message.text = format!("nothing was added to {output}: {}", message.text);
         }
         failure
     })
-}
-
-/// Says the same about a broken file as the other commands.
-fn broken_part(problem: ymlio_core::Problem) -> Failure {
-    Failure::from(problem)
 }

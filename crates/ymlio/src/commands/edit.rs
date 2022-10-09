@@ -177,7 +177,8 @@ fn save(call: &Call, source: &Source, edited: &[u8], changed: &ymlio_core::Chang
     if let Err(failure) = write_named(name, &changed.text, Some(source.text.as_bytes()), &options) {
         return Err(keep_text(name, edited, failure));
     }
-    say_notes(name, &changed.notes);
+    let tree = ymlio_core::parse(&changed.text);
+    say_notes(name, &super::changes::plain_notes(&tree, changed.notes.clone()));
     say_saved(name, &source.text, &changed.text);
     Ok(Answer::Fine)
 }

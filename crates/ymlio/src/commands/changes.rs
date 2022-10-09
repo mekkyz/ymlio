@@ -9,7 +9,7 @@ use crate::preview::Changes;
 use crate::writing::save;
 use ymlio_core::suggest::typing_mistake;
 use ymlio_core::{
-    Changed, Editor, Kind, NodeId, Path, Problem, ReadAs, SetOptions, Step, Style, Tree, delete_order, parse,
+    Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree, delete_order, parse,
 };
 
 /// What happens to a value.
@@ -40,7 +40,7 @@ pub(super) fn change_file(call: &Call, name: &str, request: &Request) -> Result<
     let source = Source::read(call, name)?;
     let tree = source.tree()?;
     let changed = apply(call, &source, &tree, request)?;
-    say_notes(source.shown_name(), &changed.notes);
+    say_notes(source.shown_name(), &plain_notes(&tree, changed.notes.clone()));
     if request.is_trial {
         Changes::new(&source.text, &changed.text).print(source.shown_name())?;
     } else if name == STANDARD_INPUT {
@@ -49,6 +49,17 @@ pub(super) fn change_file(call: &Call, name: &str, request: &Request) -> Result<
         save(name, &source.text, &changed.text)?;
     }
     Ok(Answer::Fine)
+}
+
+/// The second parser reads no templates at all, so its reason says nothing about this one.
+pub(super) fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
+    for note in notes
+        .iter_mut()
+        .filter(|note| tree.is_template() && note.message.starts_with("the second parser "))
+    {
+        note.message = "this is a template, so only one of the two parsers could check the change".into();
+    }
+    notes
 }
 
 fn apply(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result<Changed> {
@@ -69,6 +80,9 @@ fn apply(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result
                     check_value(call, source, now, (*document, path), wanted, value, request.options)?;
                     let result = editor.set(*document, path, value, request.options).map(drop);
                     result.map_err(|problem| {
+                        if let Some(failure) = broken_value(source, value, &problem) {
+                            return failure;
+                        }
                         explain(call, source, now, request, wanted, (found.len(), *document), problem)
                     })?;
                 }
@@ -130,6 +144,15 @@ fn explain(
         problem
     };
     request.choice.explain(call, source, tree, wanted, problem)
+}
+
+/// Says that the new value itself is broken, and not the file.
+fn broken_value(source: &Source, value: &str, problem: &Problem) -> Option<Failure> {
+    let tree = parse(value);
+    let first = tree.problems().first()?;
+    let is_it = problem.message.ends_with(first.message.as_str());
+    let message = format!("the new value: this is not valid YAML: {first}");
+    is_it.then(|| Failure::new(message).in_file(source.shown_name()).tip(&first.hint))
 }
 
 /// Refuses a new key that looks like a typing mistake, and a single value in place of a whole map.
