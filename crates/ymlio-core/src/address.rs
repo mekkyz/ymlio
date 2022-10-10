@@ -307,12 +307,10 @@ impl Tree<'_> {
             more => format!(" and {more} more"),
         };
         let message = format!("line {line} has {} values: {}{more}", values.len(), shown.join(", "));
-        let first = values.first().map_or(1, |entry| column(entry));
-        Problem::new(
-            "several-values",
-            message,
-            format!("add the column, such as :{line}:{first}, or give the path"),
-        )
+        let first = values.first().map_or(0, |entry| entry.start);
+        let first = self.place(u32::try_from(first).unwrap_or(u32::MAX));
+        let hint = format!("add the column, such as :{line}:{}, or give the path", first.column);
+        Problem::new("several-values", message, hint).at(first)
     }
 
     /// True if a map or a list is the key of the value or of something around it.

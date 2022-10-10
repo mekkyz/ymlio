@@ -76,14 +76,8 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     for change in &changes {
         say_notes(&change.place, &change.notes);
     }
-    for place in count.lacking.iter().take(5) {
-        say_note(format!(
-            "{place} does not have this value and stays as it is, --create adds it"
-        ));
-    }
-    if count.lacking.len() > 5 {
-        say_note(format!("{} more do not have it", count.lacking.len() - 5));
-    }
+    let adds = request.steps.iter().any(|work| matches!(work, Work::Set { .. }));
+    say_lacking(&count.lacking, if adds { ", --create adds it" } else { "" });
     let list = as_list(&changes);
     if request.is_trial {
         print_bytes(list.as_bytes())?;
@@ -93,6 +87,17 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     }
     say(summary(&changes, &count, request));
     Ok(Answer::Fine)
+}
+
+/// Names documents that `--where` chose and that do not have the value.
+fn say_lacking(places: &[String], advice: &str) {
+    const MOST_SHOWN: usize = 5;
+    for place in places.iter().take(MOST_SHOWN) {
+        say_note(format!("{place} does not have this value and stays as it is{advice}"));
+    }
+    if places.len() > MOST_SHOWN {
+        say_note(format!("{} more do not have it", places.len() - MOST_SHOWN));
+    }
 }
 
 /// Works out the new text of one file. `None` if nothing in it is meant.
