@@ -8,7 +8,7 @@ use crate::output::{Colour, Ink, is_person_reading, one_line, print_bytes};
 use crate::places::{Choice, Named, Wanted};
 use clap::Command;
 use ymlio_core::text::visible;
-use ymlio_core::{Kind, NodeId, Path, Step, Tree, Visit};
+use ymlio_core::{Kind, NodeId, Path, Step, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "paths",
@@ -78,61 +78,65 @@ struct Line {
     value: String,
 }
 
+/// What is still to do on the way through a value, the last one comes first.
+enum Task {
+    Value(NodeId),
+    Down(Step),
+    Up,
+}
+
 /// All single values below one, and maps and lists with nothing in them.
 fn lines(tree: &Tree, start: NodeId, path: &Path) -> Vec<Line> {
     let mut found = Vec::new();
     let mut steps = path.steps().to_vec();
-    // the maps and lists around, with the number of entries that are done
-    let mut open: Vec<(NodeId, usize)> = Vec::new();
-    for visit in tree.walk(start) {
-        let id = match visit {
-            Visit::Enter(id) => id,
-            Visit::Leave(_) => {
-                open.pop();
-                if !open.is_empty() {
-                    steps.pop();
-                }
+    let mut tasks = vec![Task::Value(start)];
+    while let Some(task) = tasks.pop() {
+        let id = match task {
+            Task::Value(id) => id,
+            Task::Down(step) => {
+                steps.push(step);
+                continue;
+            }
+            Task::Up => {
+                steps.pop();
                 continue;
             }
         };
-        if let Some((around, count)) = open.last_mut() {
-            *count += 1;
-            if tree.node(*around).kind == Kind::Map {
-                if *count % 2 == 1 {
-                    let name = if tree.node(id).is_collection() {
-                        visible(tree.raw(tree.node(id).span)).into_owned()
-                    } else {
-                        tree.value(id).into_owned()
-                    };
-                    steps.push(Step::Key(name));
-                    if tree.node(id).is_collection() {
-                        open.push((id, 0));
-                        steps.push(Step::NewItem);
-                    }
-                    continue;
-                }
-            } else {
-                steps.push(Step::Index(*count - 1));
-            }
-        }
         let node = tree.node(id);
-        if node.is_collection() && tree.children(id).next().is_some() {
-            open.push((id, 0));
-            continue;
+        let below: Vec<(Step, NodeId)> = match node.kind {
+            Kind::Map => tree
+                .entries(id)
+                .map(|(key, value)| (Step::Key(key_name(tree, key)), value))
+                .collect(),
+            Kind::List => tree
+                .children(id)
+                .enumerate()
+                .map(|(index, item)| (Step::Index(index), item))
+                .collect(),
+            Kind::Scalar | Kind::Alias => Vec::new(),
+        };
+        if below.is_empty() {
+            found.push(Line {
+                number: tree.place(node.outer_start).line,
+                path: visible(&steps.iter().cloned().collect::<Path>().to_string()).into_owned(),
+                value: shown_value(tree, id),
+            });
         }
-        found.push(Line {
-            number: tree.place(node.outer_start).line,
-            path: steps.iter().cloned().collect::<Path>().to_string(),
-            value: shown_value(tree, id),
-        });
-        if node.is_collection() {
-            // its end comes as a visit of its own
-            open.push((id, 0));
-        } else if !open.is_empty() {
-            steps.pop();
+        for (step, value) in below.into_iter().rev() {
+            tasks.extend([Task::Up, Task::Value(value), Task::Down(step)]);
         }
     }
     found
+}
+
+/// A map or a list as a key is shown as it is written. No path leads there.
+fn key_name(tree: &Tree, key: NodeId) -> String {
+    let node = tree.node(key);
+    if node.is_collection() {
+        tree.raw(node.span).to_string()
+    } else {
+        tree.value(key).into_owned()
+    }
 }
 
 fn shown_value(tree: &Tree, id: NodeId) -> String {
@@ -198,12 +202,12 @@ fn for_person(lines: &[Line], ink: Ink) -> String {
     let mut text = String::new();
     for line in lines {
         let number = format!("{:>number_width$}", line.number);
-        let path = visible(&line.path);
+        let path = &line.path;
         let space = " ".repeat(width.saturating_sub(path.chars().count()));
         text.push_str(&format!(
             "{} {}{space} {}\n",
             ink.paint(Colour::Grey, &number),
-            ink.paint(Colour::Cyan, &path),
+            ink.paint(Colour::Cyan, path),
             one_line(&line.value, LONGEST)
         ));
     }
