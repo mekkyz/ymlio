@@ -128,6 +128,21 @@ impl Repository {
         self.commit_all(author, subject);
     }
 
+    /// A commit that git would not make, with these lines for the author and the committer.
+    #[cfg(unix)]
+    pub(crate) fn commit_raw(&self, author: &str, committer: &str, subject: &str, files: &[(&str, &str)]) {
+        for (file, text) in files {
+            self.write(file, text);
+        }
+        self.git(&["add", "-A"]);
+        let [tree, parent] = [&["write-tree"][..], &["rev-parse", "HEAD"]].map(|arguments| self.git(arguments));
+        let (tree, parent) = (tree.trim(), parent.trim());
+        let text = format!("tree {tree}\nparent {parent}\nauthor {author}\ncommitter {committer}\n\n{subject}\n");
+        let file = self.outside("commit", &text);
+        let commit = self.git(&["hash-object", "-t", "commit", "-w", "--literally", &file]);
+        self.git(&["update-ref", "refs/heads/main", commit.trim()]);
+    }
+
     pub(crate) fn commit_bytes(&self, author: &str, subject: &str, file: &str, bytes: &[u8]) {
         self.write_bytes(file, bytes);
         self.commit_all(author, subject);

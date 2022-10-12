@@ -21,7 +21,8 @@ fn ask(repository: &Repository, file: &str, path: &str) -> Report {
 
 /// `AUTHOR KIND PATH OLD -> NEW`, with the place before for a guess.
 fn line(change: &Change) -> String {
-    let author = change.commit.as_ref().map_or("nobody", |commit| commit.author.as_str());
+    let author = change.commit.as_ref().map(|commit| commit.author.as_deref());
+    let author = author.map_or("nobody", |author| author.unwrap_or("unknown"));
     let mut line = format!("{author} {} {}", change.kind.word(), change.place.path);
     if let Some(from) = &change.from {
         let place = format!("{} {}", from.place.file, from.place.path);
@@ -59,9 +60,22 @@ fn expect(repository: &Repository, file: &str, path: &str, expected: &[&str]) {
     assert_eq!(lines(&ask(repository, file, path)), expected, "{file} {path}");
 }
 
+/// Each value of today with its last change, without a path.
+#[track_caller]
+fn overview(repository: &Repository, file: &str) -> Vec<String> {
+    let file = repository.path(file);
+    lines(
+        &history(&Request {
+            file,
+            ..Request::default()
+        })
+        .unwrap(),
+    )
+}
+
 fn table(report: &Report) -> String {
     let layout = Layout {
-        width: 80,
+        width: Some(80),
         has_colour: false,
         has_lines: false,
     };
@@ -170,20 +184,10 @@ fn a_value_is_removed_and_comes_back() {
             "Alice added b: one",
         ],
     );
-    let overview = |repository: &Repository| {
-        let file = repository.path("a.yml");
-        lines(
-            &history(&Request {
-                file,
-                ..Request::default()
-            })
-            .unwrap(),
-        )
-    };
-    assert_eq!(overview(&repository), ["Carol changed a: 1 -> 2"]);
+    assert_eq!(overview(&repository, "a.yml"), ["Carol changed a: 1 -> 2"]);
     repository.commit("Frank", "back again", &[("a.yml", "a: 2\nb: two\nc: 1\n")]);
     assert_eq!(
-        overview(&repository),
+        overview(&repository, "a.yml"),
         ["Frank came back b: two", "Frank added c: 1", "Carol changed a: 1 -> 2"]
     );
 }
@@ -669,14 +673,7 @@ fn a_merge_that_took_over_a_change_is_not_listed() {
         "services",
         &[db, web, "Alice added services: 6 values"],
     );
-    let file = repository.path("a.yml");
-    let overview = lines(
-        &history(&Request {
-            file,
-            ..Request::default()
-        })
-        .unwrap(),
-    );
+    let overview = overview(&repository, "a.yml");
     assert_eq!(overview[..2], [db, web]);
     assert_eq!(overview.len(), 6);
 }
@@ -922,6 +919,56 @@ fn a_copy_without_old_contents_says_so_and_gets_nothing() {
     assert!(report.notes[0].contains("not in this copy"), "{:?}", report.notes);
     assert!(report.notes.len() == 1 && report.ends.is_empty());
     assert_eq!(copy.list_files(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn without_the_content_of_the_last_commit_the_disk_is_used() {
+    let repository = Repository::new("missing-head");
+    repository.commit("Alice", "first", &[("a.yml", "image: nginx:1\n")]);
+    repository.commit("Bob", "second", &[("a.yml", "image: nginx:2\n")]);
+    let missing = repository.git(&["rev-parse", "HEAD:a.yml"]);
+    repository.remove_object(missing.trim());
+    // git gives the same content the same id
+    let expected = ["Bob changed image: nginx:1 -> nginx:2", "Alice added image: nginx:1"];
+    expect(&repository, "a.yml", "image", &expected);
+    assert_eq!(ask(&repository, "a.yml", "image").notes, [""; 0]);
+    repository.write("a.yml", "image: nginx:3\n");
+    let report = ask(&repository, "a.yml", "image");
+    assert_eq!(lines(&report), ["nobody present image: nginx:3"]);
+    assert!(table(&report).starts_with("on the disk "), "{}", table(&report));
+    assert!(report.notes[0].contains("not in this copy"), "{:?}", report.notes);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_commit_without_a_readable_author() {
+    let repository = Repository::new("broken-author");
+    repository.commit("Alice", "first", &[("a.yml", "a: 1\n")]);
+    repository.commit_raw("NoMail", "NoMail", "wrong", &[("a.yml", "a: 2\n")]);
+    repository.commit_raw(
+        "Bob <b@example.org>",
+        "Bob <b@example.org> 1767600000 +0000",
+        "no time",
+        &[("a.yml", "a: 3\n")],
+    );
+    let report = ask(&repository, "a.yml", "a");
+    let expected = ["Bob changed a: 2 -> 3", "unknown changed a: 1 -> 2", "Alice added a: 1"];
+    assert_eq!(lines(&report), expected);
+    let text = table(&report);
+    assert!(
+        text.contains("\nunknown     ") && text.contains("  unknown  changed"),
+        "{text}"
+    );
+    let json = read_json(&to_json(&report));
+    let changes = json.get("changes").list();
+    for key in ["author", "email", "date"] {
+        assert_eq!(changes[1].get(key), &Json::Null, "{key}");
+    }
+    assert_eq!(
+        (changes[0].get("author").text(), changes[0].get("date")),
+        ("Bob", &Json::Null)
+    );
 }
 
 #[test]
@@ -1262,12 +1309,10 @@ fn authors_and_dates_are_those_of_git() {
     let report = ask(&repository, "sub/a.yml", "a");
     let commit = report.changes[0].commit.as_ref().unwrap();
     let expected = repository.git(&["log", "--format=%H|%aN|%aE|%aI|%s", "--", "sub/a.yml"]);
-    let found = [&commit.id, &commit.author, &commit.email, &commit.date, &commit.subject];
-    assert_eq!(found.map(|text| text.as_str()).join("|"), expected.trim());
-    assert_eq!(
-        (commit.author.as_str(), commit.email.as_str()),
-        ("Alice Example", "alice@example.org")
-    );
+    let [author, email, date] = [&commit.author, &commit.email, &commit.date].map(|text| text.as_deref().unwrap());
+    let found = [commit.id.as_str(), author, email, date, &commit.subject];
+    assert_eq!(found.join("|"), expected.trim());
+    assert_eq!((author, email), ("Alice Example", "alice@example.org"));
 }
 
 #[test]
@@ -1277,7 +1322,10 @@ fn names_are_read_whatever_encoding_the_repository_wants() {
     repository.commit("Jörg", "größer", &[("a.yml", "a: 1\n")]);
     let report = ask(&repository, "a.yml", "a");
     let commit = report.changes[0].commit.as_ref().unwrap();
-    assert_eq!((commit.author.as_str(), commit.subject.as_str()), ("Jörg", "größer"));
+    assert_eq!(
+        (commit.author.as_deref(), commit.subject.as_str()),
+        (Some("Jörg"), "größer")
+    );
 }
 
 #[test]
@@ -1306,15 +1354,37 @@ fn the_table_fits_into_80_columns() {
             path: path.map(str::to_string),
             ..Request::default()
         };
-        let text = table(&history(&asked).unwrap());
+        let report = history(&asked).unwrap();
+        let text = table(&report);
         for line in text.lines() {
             let columns: usize = line
                 .chars()
                 .map(|character| if character > '\u{2000}' { 2 } else { 1 })
                 .sum();
-            assert!(columns <= 80, "{columns} columns: {line}");
+            // only a place is never cut
+            let is_place = line.contains(&key) || line.contains(folder);
+            assert!(columns <= 80 || is_place, "{columns} columns: {line}");
         }
-        assert!(text.lines().count() >= 3, "{text}");
+        // who, when and why for each commit, and the whole place of each change
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let commits = report.changes.chunk_by(|one, two| one.commit == two.commit).count();
+        assert_eq!(words.matches(subject).count(), commits, "{text}");
+        assert!(words.contains(author), "{text}");
+        let has_paths = path != Some(key.as_str());
+        assert_eq!(words.contains(&key), has_paths, "{text}");
+        // without a width everything of a change is on its line, and nothing is cut
+        let layout = Layout {
+            width: None,
+            has_colour: false,
+            has_lines: false,
+        };
+        let text = to_text(&report, &layout);
+        assert!(!text.contains("...") || text.contains("word ... (2 lines)"), "{text}");
+        let has_whole_lines = path.is_none_or(|path| path == key);
+        for line in text.lines().filter(|line| has_whole_lines && !line.contains("guess: ")) {
+            assert!(line.starts_with("2026-01-") && line.ends_with(subject), "{line}");
+            assert!(path.is_some() || line.contains("  services.a-service-"), "{line}");
+        }
     }
     let single = history(&request(&repository, folder, &key)).unwrap();
     assert!(
@@ -1322,6 +1392,73 @@ fn the_table_fits_into_80_columns() {
         "the end of both values is shown: {}",
         table(&single)
     );
+}
+
+/// What somebody sees who asks for a value and for the whole file.
+#[test]
+fn a_table_for_a_narrow_terminal_and_one_for_a_pipe() {
+    let repository = Repository::new("two-tables");
+    let text = |name: &str, tag: &str| {
+        let entry = "OTEL_EXPORTER_OTLP_ENDPOINT=http://collector.example.org:4318";
+        format!("services:\n  {name}:\n    image: ad:{tag}\n    memory: 300M\n    environment: [{entry}]\n")
+    };
+    repository.commit(
+        "Alice",
+        "set memory limits for all of the services (#460)",
+        &[("a.yml", &text("adservice", "1"))],
+    );
+    repository.commit(
+        "Bob",
+        "[ad] rename adService to ad (#1832)",
+        &[("a.yml", &text("ad", "1"))],
+    );
+    repository.commit("Carol", "new image", &[("a.yml", &text("ad", "2"))]);
+    let show = |path: Option<&str>, width| {
+        let asked = Request {
+            file: repository.path("a.yml"),
+            path: path.map(str::to_string),
+            ..Request::default()
+        };
+        let layout = Layout {
+            width,
+            has_colour: false,
+            has_lines: false,
+        };
+        repository.hide_ids(&to_text(&history(&asked).unwrap(), &layout))
+    };
+    let memory = Some("services.ad.memory");
+    let expected = "\
+2026-01-03  ID  Bob    renamed  services.adservice -> services.ad
+            [ad] rename adService to ad (#1832)
+            guess: 3 of 3 values match
+2026-01-02  ID  Alice  added    300M
+            set memory limits for all of the services (#460)
+";
+    assert_eq!(show(memory, Some(80)), expected);
+    let expected = "\
+2026-01-03  ID  Bob    renamed  services.adservice -> services.ad  [ad] rename adService to ad (#1832)
+            guess: 3 of 3 values match
+2026-01-02  ID  Alice  added    300M                               set memory limits for all of the services (#460)
+";
+    assert_eq!(show(memory, Some(130)), expected);
+    assert_eq!(show(memory, None), expected);
+    let expected = "\
+2026-01-04  ID  Carol  new image
+  services.ad.image  ad:2
+2026-01-02  ID  Alice
+            set memory limits for all of the
+            services (#460)
+  services.ad.memory  300M
+  services.ad.environment[OTEL_EXPORTER_OTLP_ENDPOINT=]
+    OTEL_EXPORTER_OTLP_ENDPOINT=http://collect...
+";
+    assert_eq!(show(None, Some(49)), expected);
+    let expected = "\
+2026-01-04  ID  Carol  services.ad.image                                      ad:2  new image
+2026-01-02  ID  Alice  services.ad.memory                                     300M  set memory limits for all of the services (#460)
+2026-01-02  ID  Alice  services.ad.environment[OTEL_EXPORTER_OTLP_ENDPOINT=]  OTEL_EXPORTER_OTLP_ENDPOINT=http://collector.example.org:4318  set memory limits for all of the services (#460)
+";
+    assert_eq!(show(None, None), expected);
 }
 
 #[test]
@@ -1337,7 +1474,7 @@ fn the_lines_of_a_change_are_shown() {
     let mut asked = request(&repository, "a.yml", "a");
     asked.has_lines = true;
     let layout = Layout {
-        width: 80,
+        width: Some(80),
         has_colour: false,
         has_lines: true,
     };
@@ -1397,7 +1534,7 @@ fn nothing_from_a_file_reaches_the_terminal_as_it_is() {
         };
         let report = history(&asked).unwrap();
         let layout = Layout {
-            width: 80,
+            width: Some(80),
             has_colour: false,
             has_lines: true,
         };
@@ -1666,6 +1803,46 @@ fn a_hostile_repository_runs_nothing() {
     assert_eq!(repository.list_files(), before, "the repository was changed");
 }
 
+/// The width comes from the terminal and not from a variable, which a shell keeps for itself.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_program_asks_the_terminal_for_its_width() {
+    use std::io::Read;
+    let repository = Repository::new("terminal");
+    let subject = "a reason that needs more than the eighty columns of a terminal, but not more than two hundred";
+    repository.commit("Alice", subject, &[("a.yml", "a: 1\n")]);
+    let run = |columns: u16| {
+        let terminal = rustix::pty::openpt(rustix::pty::OpenptFlags::RDWR | rustix::pty::OpenptFlags::NOCTTY).unwrap();
+        rustix::pty::grantpt(&terminal).unwrap();
+        rustix::pty::unlockpt(&terminal).unwrap();
+        let name = rustix::pty::ptsname(&terminal, Vec::new()).unwrap();
+        let size = rustix::termios::Winsize {
+            ws_row: 24,
+            ws_col: columns,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        rustix::termios::tcsetwinsize(&terminal, size).unwrap();
+        // the other end
+        let inner = std::fs::OpenOptions::new()
+            .write(true)
+            .open(name.to_str().unwrap())
+            .unwrap();
+        let mut command = std::process::Command::new(log_program());
+        command
+            .args(["a.yml", "a", "--color", "never"])
+            .current_dir(repository.path(""));
+        let mut child = command.env("COLUMNS", "40").stdout(inner).spawn().unwrap();
+        // the program and the command held the other end, so there is an end now
+        drop(command);
+        let mut text = Vec::new();
+        let _ = std::fs::File::from(terminal).read_to_end(&mut text);
+        assert!(child.wait().unwrap().success());
+        String::from_utf8(text).unwrap().lines().count()
+    };
+    assert_eq!((run(200), run(80)), (1, 3));
+}
+
 /// Devices and pipes in the place of a file would keep the program waiting.
 #[cfg(unix)]
 #[test]
@@ -1713,6 +1890,11 @@ fn the_program_has_exit_codes_and_colours_only_for_people() {
         notes.starts_with("error: there is no key nothing at the top\n\n  tip: there is a, b"),
         "{notes}"
     );
+    // everything in a pipe is whole and on one line
+    let long = "x".repeat(300);
+    repository.commit("Carol", &long, &[("a.yml", &format!("a: {long}\n"))]);
+    let (_, text, _) = run(&["a.yml", "a", "-n1"]);
+    assert!(text.lines().count() == 1 && text.matches(&long).count() == 2, "{text}");
     for arguments in [
         &[][..],
         &["a.yml", "a", "b"],

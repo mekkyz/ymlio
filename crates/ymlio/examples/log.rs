@@ -103,6 +103,19 @@ fn has_colour() -> bool {
     std::io::stdout().is_terminal() && !is_set("NO_COLOR") && !is_set("CI") && !is_dumb
 }
 
+/// The columns of the terminal. In a pipe or a file there is no limit.
+fn width() -> Option<usize> {
+    const LEAST: usize = 40;
+    const USUAL: usize = 80;
+    let output = std::io::stdout();
+    if !output.is_terminal() {
+        return None;
+    }
+    let asked = terminal_size::terminal_size_of(&output).map(|(width, _)| usize::from(width.0));
+    let named = || std::env::var("COLUMNS").ok()?.parse().ok();
+    Some(asked.or_else(named).unwrap_or(USUAL).max(LEAST))
+}
+
 fn run() -> Result<()> {
     let arguments = std::env::args_os().skip(1);
     let arguments: std::result::Result<Vec<_>, _> = arguments.map(std::ffi::OsString::into_string).collect();
@@ -117,9 +130,8 @@ fn run() -> Result<()> {
         print(&to_json(&report));
         return Ok(());
     }
-    let width = std::env::var("COLUMNS").ok().and_then(|columns| columns.parse().ok());
     let layout = Layout {
-        width: width.unwrap_or(80).max(40),
+        width: width(),
         has_colour: arguments.colour.unwrap_or_else(has_colour),
         has_lines: arguments.request.has_lines,
     };

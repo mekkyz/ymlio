@@ -14,5 +14,13 @@ categories = ["command-line-utilities"]
 [dependencies]
 ymlio-core.workspace = true
 
+[dev-dependencies]
+# The example asks the terminal for its width. The program itself gets this from its interactive view.
+terminal_size = "0.4.4"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# A terminal for the tests, which is there for terminal_size anyway.
+rustix = { version = "1.1.6", default-features = false, features = ["std", "pty", "termios"] }
+
 [lints]
 workspace = true
