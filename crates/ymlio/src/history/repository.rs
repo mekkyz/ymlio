@@ -272,6 +272,13 @@ impl Repository {
         Ok(())
     }
 
+    /// The versions have to be read again, because more is known about the names of their entries.
+    pub(super) fn forget_versions(&mut self) {
+        self.snapshots.clear();
+        self.recent.clear();
+        self.disk = None;
+    }
+
     /// The file on the disk, if its content is the one with this id.
     fn disk_with(&mut self, id: &str) -> Result<Option<Version>> {
         let Some(disk) = &mut self.disk else {
@@ -373,6 +380,21 @@ impl Repository {
             nodes.push((number, Node { commit, parents, order }));
         }
         Ok(nodes)
+    }
+
+    /// The commits of a file that were listed so far, the newest ones first.
+    pub(super) fn known_commits(&self, file: FileId) -> Vec<CommitId> {
+        let nodes = self.history(file).map(|history| &history.nodes);
+        let mut commits: Vec<_> = nodes.into_iter().flatten().collect();
+        commits.sort_by_key(|(_, node)| std::cmp::Reverse(node.order));
+        commits.into_iter().map(|(commit, _)| *commit).collect()
+    }
+
+    /// True if a text such as `PORT=80` can be in the file. This is far quicker than reading the YAML.
+    pub(super) fn has_equals_sign(&mut self, file: FileId, commit: CommitId) -> Result<bool> {
+        let name = format!("{}:{}", self.id(commit), self.name(file));
+        let content = self.objects.read(&name)?.and_then(|object| object.content);
+        Ok(content.is_some_and(|content| content.contains(&b'=')))
     }
 
     /// Reads a file as it was in a commit.

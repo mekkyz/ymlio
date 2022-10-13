@@ -76,6 +76,8 @@ pub(super) struct Snapshot {
     pub(super) objects: Vec<(PathId, TextId)>,
     /// Aliases were not followed, because they would write out far too much.
     pub(super) has_open_aliases: bool,
+    /// Keys whose lists hold texts such as `PORT=80`.
+    pub(super) variable_keys: HashSet<TextId>,
 }
 
 /// How versions are read.
@@ -94,6 +96,7 @@ impl Snapshot {
         };
         let tree = parse(&text).valid()?;
         let mut flat = Flat::new(&tree, names, reading);
+        flat.find_variable_keys();
         flat.read_documents(Care::Usual);
         if flat.has_double_paths() {
             flat.read_documents(Care::DoubleKeys);
@@ -102,12 +105,14 @@ impl Snapshot {
             flat.add_comments();
         }
         let (entries, objects, has_open_aliases) = (flat.entries, flat.objects, !flat.follows_aliases);
+        let variable_keys = flat.variable_keys;
         drop(tree);
         Ok(Snapshot {
             text,
             entries,
             objects,
             has_open_aliases,
+            variable_keys,
         })
     }
 
@@ -118,6 +123,7 @@ impl Snapshot {
             entries: Vec::new(),
             objects: Vec::new(),
             has_open_aliases: false,
+            variable_keys: HashSet::new(),
         }
     }
 
@@ -268,6 +274,8 @@ struct Flat<'run, 'text> {
     follows_aliases: bool,
     /// How many more places may come from aliases.
     budget: usize,
+    /// Keys whose lists hold texts such as `PORT=80` in this version.
+    variable_keys: HashSet<TextId>,
     no_text: TextId,
 }
 
@@ -283,6 +291,61 @@ impl<'run, 'text> Flat<'run, 'text> {
             anchors: HashMap::new(),
             follows_aliases: true,
             budget: 0,
+            variable_keys: HashSet::new(),
+        }
+    }
+
+    /// Lists under the same key are read in the same way. So an entry keeps its name if another one comes or goes.
+    fn find_variable_keys(&mut self) {
+        let tree = self.tree;
+        let mut is_variable_key = self.names.variable_keys().clone();
+        if is_variable_key.is_empty() && !tree.text().contains('=') {
+            return;
+        }
+        let mut lists = HashMap::new();
+        let mut aliases = Vec::new();
+        let roots = tree.documents().iter().filter_map(|document| document.root);
+        let mut open: Vec<_> = roots.map(|root| (root, self.no_text)).collect();
+        while let Some((node, key)) = open.pop() {
+            match tree.node(node).kind {
+                Kind::Map => {
+                    for (key, value) in tree.entries(node) {
+                        if tree.node(value).kind != Kind::Scalar {
+                            open.push((value, self.text_of_key(key)));
+                        }
+                    }
+                }
+                Kind::List => {
+                    lists.insert(node, key);
+                    if tree.children(node).any(|item| self.variable(item).is_some()) {
+                        self.variable_keys.insert(key);
+                    }
+                    let inner = tree.children(node).filter(|item| tree.node(*item).kind != Kind::Scalar);
+                    open.extend(inner.map(|item| (item, key)));
+                }
+                Kind::Alias => aliases.extend(tree.anchors().target(node).map(|target| (target, key))),
+                Kind::Scalar => {}
+            }
+        }
+        // a list that is used under another key has the same names there
+        let pairs = aliases
+            .iter()
+            .filter_map(|(target, key)| Some([*lists.get(target)?, *key]));
+        let mut pairs: Vec<_> = pairs.filter(|[written, used]| written != used).collect();
+        is_variable_key.extend(&self.variable_keys);
+        loop {
+            let count = pairs.len();
+            pairs.retain(|pair| {
+                let is_found = pair.iter().any(|key| is_variable_key.contains(key));
+                if is_found {
+                    is_variable_key.extend(pair);
+                    self.variable_keys.extend(pair);
+                }
+                !is_found
+            });
+            if pairs.len() == count {
+                return;
+            }
         }
     }
 
@@ -343,11 +406,14 @@ impl<'run, 'text> Flat<'run, 'text> {
         Some(self.names.add_text(&format!("{kind}/{name}")))
     }
 
+    /// The value of a key, with or without quotes around the key. The last one counts if it is there twice.
     fn value_of(&self, map: NodeId, wanted: &str) -> Option<NodeId> {
-        let mut entries = self.tree.entries(map);
-        entries
-            .find(|(key, _)| self.tree.raw(self.tree.node(*key).span) == wanted)
-            .map(|(_, value)| value)
+        let is_wanted = |key: NodeId| {
+            let raw = self.tree.raw(self.tree.node(key).span);
+            raw == wanted || raw.starts_with(['"', '\'']) && self.tree.value(key) == wanted
+        };
+        let entries = self.tree.entries(map).filter(|(key, _)| is_wanted(*key));
+        entries.last().map(|(_, value)| value)
     }
 
     /// The text of a single value that is not empty.
@@ -358,7 +424,6 @@ impl<'run, 'text> Flat<'run, 'text> {
     }
 
     fn read_document(&mut self, path: PathId, root: NodeId, care: Care) {
-        let mut seen = HashSet::new();
         let mut open = vec![Open {
             node: root,
             path,
@@ -393,7 +458,7 @@ impl<'run, 'text> Flat<'run, 'text> {
             }
             let first = open.len();
             match node.kind {
-                Kind::Map => self.read_map(next, &mut open, care, &mut seen),
+                Kind::Map => self.read_map(next, &mut open, care),
                 Kind::List => self.read_list(next, &mut open),
                 Kind::Scalar | Kind::Alias => {}
             }
@@ -482,27 +547,36 @@ impl<'run, 'text> Flat<'run, 'text> {
         }
     }
 
-    fn step_of_key(&mut self, key: NodeId) -> Step {
+    fn text_of_key(&mut self, key: NodeId) -> TextId {
         let text = match self.tree.node(key).kind {
             Kind::Scalar => self.tree.value(key),
             _ => self.tree.raw(self.tree.node(key).span).into(),
         };
-        Step::Key(self.names.add_text(&text))
+        self.names.add_text(&text)
     }
 
-    fn read_map(&mut self, map: Open, open: &mut Vec<Open>, care: Care, seen: &mut HashSet<PathId>) {
+    fn step_of_key(&mut self, key: NodeId) -> Step {
+        Step::Key(self.text_of_key(key))
+    }
+
+    fn read_map(&mut self, map: Open, open: &mut Vec<Open>, care: Care) {
         let tree = self.tree;
         let first = open.len();
         let mut merged = Vec::new();
+        // how often each key is still to come, and how often it was there
+        let mut counts: HashMap<Step, (u32, u32)> = HashMap::new();
+        if care == Care::DoubleKeys {
+            for (key, _) in tree.entries(map.node) {
+                counts.entry(self.step_of_key(key)).or_default().0 += 1;
+            }
+        }
         for (position, (key, value)) in tree.entries(map.node).enumerate() {
             let step = self.step_of_key(key);
             let mut path = self.names.add(map.path, step);
-            if care == Care::DoubleKeys {
-                let base = path;
-                let mut number = 2;
-                while !seen.insert(path) {
-                    path = self.names.add(base, Step::Again(number));
-                    number += 1;
+            if let Some((left, number)) = counts.get_mut(&step) {
+                (*left, *number) = (left.saturating_sub(1), *number + 1);
+                if *left > 0 {
+                    path = self.names.add(path, Step::Again(*number));
                 }
             }
             let child = Open {
@@ -600,7 +674,11 @@ impl<'run, 'text> Flat<'run, 'text> {
     fn read_list(&mut self, list: Open, open: &mut Vec<Open>) {
         let tree = self.tree;
         let mut known = HashSet::new();
-        let has_variables = tree.children(list.node).any(|item| self.variable(item).is_some());
+        let key = self.names.key_above(list.path).unwrap_or(self.no_text);
+        let has_variables = self.variable_keys.contains(&key) || self.names.variable_keys().contains(&key);
+        if !has_variables && tree.children(list.node).any(|item| self.lonely_name(item).is_some()) {
+            self.names.add_numbered_key(key);
+        }
         for (number, item) in tree.children(list.node).enumerate() {
             let position = u32::try_from(number).unwrap_or(u32::MAX);
             let named = self.name_of(item, has_variables).filter(|step| known.insert(*step));
@@ -626,19 +704,25 @@ impl<'run, 'text> Flat<'run, 'text> {
                 Some(Step::Entry(field, self.names.add_text(&name)))
             }
             Kind::Scalar if has_variables => {
-                // next to PORT=80 a lonely HOST is a name too, its value comes from outside
-                let name = self.variable(item).or_else(|| {
-                    let value = self.tree.value(item);
-                    let is_mark = |character: char| matches!(character, '_' | '-');
-                    let is_name = value.starts_with(|first: char| first.is_ascii_alphabetic() || is_mark(first))
-                        && value.contains(|character: char| character.is_ascii_alphanumeric())
-                        && !value.contains(|character: char| !character.is_ascii_alphanumeric() && !is_mark(character));
-                    is_name.then_some(value)
-                })?;
+                let name = self.variable(item).or_else(|| self.lonely_name(item))?;
                 Some(Step::Entry(Field::Variable, self.names.add_text(&name)))
             }
             Kind::Scalar | Kind::List | Kind::Alias => None,
         }
+    }
+
+    /// Where `PORT=80` can stand, a lonely `HOST` is a name too: its value comes from outside.
+    fn lonely_name(&self, item: NodeId) -> Option<Cow<'run, str>> {
+        if self.tree.node(item).kind != Kind::Scalar {
+            return None;
+        }
+        let value = self.tree.value(item);
+        let is_option = value.starts_with('-');
+        let is_mark = |character: char| matches!(character, '_' | '-') || is_option && character == '.';
+        let is_name = value.starts_with(|first: char| first.is_ascii_alphabetic() || is_mark(first))
+            && value.contains(|character: char| character.is_ascii_alphanumeric())
+            && !value.contains(|character: char| !character.is_ascii_alphanumeric() && !is_mark(character));
+        is_name.then_some(value)
     }
 
     /// The part before the first `=` of a text such as `PORT=80`.

@@ -25,7 +25,7 @@ mod walk;
 
 use address::Address;
 use names::{Names, PathId, Step};
-use repository::{FileId, NOT_COMMITTED, Repository, Version};
+use repository::{CommitId, FileId, NOT_COMMITTED, Repository, Version};
 use snapshot::{Reading, Snapshot};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::RandomState;
@@ -143,124 +143,201 @@ pub fn history(request: &Request) -> Result<Report> {
     let Some(newest) = repository.newest(file, head)? else {
         return Err(address.unknown_to_git());
     };
-    let disk = address.content()?;
-    let start = if let Some(content) = disk {
-        repository.add_disk(file, content, &mut names, reading)?;
-        NOT_COMMITTED
-    } else {
-        newest
+    let question = Question {
+        request,
+        address: &address,
+        since,
+        file,
+        newest,
+        disk: address.content()?,
     };
-    let is_overview = request.path.is_none() && address.line.is_none();
-    let aim = if is_overview { Aim::LastChange } else { Aim::Everything };
-    let mut walk = Walk::new(&mut repository, &mut names, reading, aim, request.has_lines);
-    if let Some((line, _)) = address.line
-        && let Version::Unreadable(reason) = walk.version(file, start)?
-    {
-        let message = format!("the value in line {line} is not known, because the file has a mistake: {reason}");
-        return Err(Problem::new("unreadable", message, "repair it first, or give a path"));
-    }
-    let (versions, _) = walk.readable(file, vec![start])?;
-    if versions.is_empty() {
-        return Err(no_readable_version(&walk));
-    }
-    let mut is_single = false;
-    let today = versions.iter().find_map(|(_, version)| match version {
-        Version::Readable(snapshot) => Some(Rc::clone(snapshot)),
-        _ => None,
-    });
-    let document = request.document.as_deref();
-    let prefix = match (&request.path, address.line, &today) {
-        (Some(path), _, _) => {
-            let wanted = names::read_path(path)?;
-            let found = match &today {
-                Some(today) => address::find_path(today, &wanted, document, walk.names),
-                None => Err(Problem::new("no-such-key", "the file is deleted", "")),
-            };
-            match found {
-                Ok(path) => path,
-                Err(problem) if problem.code == "several-documents" => return Err(problem),
-                Err(problem) => {
-                    let past = find_in_the_past(&mut walk, file, &versions, &wanted, document)?;
-                    let (path, is_value) = past.ok_or(problem)?;
-                    is_single = is_value;
-                    path
-                }
-            }
+    // an older version can show that the entries of a list have names, then everything is read again with this knowledge
+    for _ in 0..MOST_ATTEMPTS {
+        let answer = question.answer(&mut repository, &mut names, reading);
+        if !names.is_outdated {
+            return answer;
         }
-        (None, Some((line, column)), Some(today)) => address::find_line(today, line, column, walk.names)?,
-        (None, Some((line, _)), None) => {
-            let message = format!("the file is deleted, so line {line} is not known");
-            return Err(Problem::new("no-such-line", message, "give a path"));
-        }
-        (None, None, _) => address::find_document(today.as_deref(), document, walk.names)?,
-    };
-    is_single |= today
-        .as_ref()
-        .and_then(|today| today.get(prefix))
-        .is_some_and(|entry| entry.is_value);
-    let only = match &today {
-        Some(today) if is_overview => Some(values_of(today, prefix, walk.names)),
-        None if is_overview => {
-            let hint = "give the path of a value that was in it";
-            return Err(Problem::new(
-                "deleted-file",
-                "the file is deleted, so it has no values today",
-                hint,
-            ));
-        }
-        _ => None,
-    };
-    let order = only.clone();
-    let mut notes = Vec::new();
-    if let Some(origin) = today.as_ref().and_then(|today| today.get(prefix)?.origin) {
-        let [value, origin] = [prefix, origin].map(|path| walk.names.show(path).1);
-        notes.push(format!(
-            "{value} is written at {origin} and comes from there through an alias"
-        ));
+        names.is_outdated = false;
+        repository.forget_versions();
     }
-    for (commit, _) in &versions {
-        walk.follow(file, *commit, prefix, only.clone());
-    }
-    walk.run()?;
-    let mut report = Builder { walk: &walk, file }.report(prefix, is_overview, notes);
-    report.is_single = is_single && !is_overview;
-    if let Some(order) = order {
-        sort_overview(&mut report.changes, &walk, &order);
-    }
-    if let Some(since) = since {
-        report
-            .changes
-            .retain(|change| change.commit.as_ref().is_none_or(|commit| commit.time >= since));
-    }
-    if let Some(most) = request.most {
-        keep_newest(&mut report.changes, most, is_overview);
-    }
-    report.notes.extend(explain_changes(&report));
-    Ok(report)
+    names.is_last_attempt = true;
+    question.answer(&mut repository, &mut names, reading)
 }
 
-/// The path in the newest version that has it, for a value that is gone today, and whether it is a single value.
-fn find_in_the_past(
-    walk: &mut Walk,
+/// More attempts are only needed for a history that was made for it.
+const MOST_ATTEMPTS: usize = 20;
+
+/// What somebody wants to know, with the place where the search starts.
+struct Question<'all> {
+    request: &'all Request,
+    address: &'all Address,
+    since: Option<i64>,
     file: FileId,
-    versions: &[(repository::CommitId, Version)],
-    wanted: &[names::Wanted],
-    document: Option<&str>,
-) -> Result<Option<(PathId, bool)>> {
+    newest: CommitId,
+    disk: Option<Vec<u8>>,
+}
+
+impl Question<'_> {
+    fn answer(&self, repository: &mut Repository, names: &mut Names, reading: Reading) -> Result<Report> {
+        let Question {
+            request,
+            address,
+            since,
+            file,
+            newest,
+            disk,
+        } = self;
+        let (file, since) = (*file, *since);
+        let start = if let Some(content) = disk {
+            repository.add_disk(file, content.clone(), names, reading)?;
+            NOT_COMMITTED
+        } else {
+            *newest
+        };
+        let is_overview = request.path.is_none() && address.line.is_none();
+        let aim = if is_overview { Aim::LastChange } else { Aim::Everything };
+        let mut walk = Walk::new(repository, names, reading, aim, request.has_lines);
+        if let Some((line, _)) = address.line
+            && let Version::Unreadable(reason) = walk.version(file, start)?
+        {
+            let message = format!("the value in line {line} is not known, because the file has a mistake: {reason}");
+            return Err(Problem::new("unreadable", message, "repair it first, or give a path"));
+        }
+        let (versions, _) = walk.readable(file, vec![start])?;
+        if versions.is_empty() {
+            return Err(no_readable_version(&walk));
+        }
+        let mut is_single = false;
+        let mut notes = Vec::new();
+        let starts: Vec<_> = versions.iter().map(|(commit, _)| *commit).collect();
+        let today = versions.iter().find_map(|(_, version)| match version {
+            Version::Readable(snapshot) => Some(Rc::clone(snapshot)),
+            _ => None,
+        });
+        let document = request.document.as_deref();
+        let wanted = names::read_path(request.path.as_deref().unwrap_or_default())?;
+        let find = |snapshot: &Snapshot, names: &mut Names| address::find_path(snapshot, &wanted, document, names).ok();
+        let prefix = match (&request.path, address.line, &today) {
+            (Some(_), _, _) => {
+                let found = match &today {
+                    Some(today) => address::find_path(today, &wanted, document, walk.names),
+                    None => Err(Problem::new("no-such-key", "the file is deleted", "")),
+                };
+                match found {
+                    Ok(path) => path,
+                    Err(problem) if problem.code == "several-documents" => return Err(problem),
+                    Err(problem) => {
+                        let past = find_in_the_past(&mut walk, file, &starts, &find)?;
+                        let (path, is_value) = past.ok_or(problem)?;
+                        is_single = is_value;
+                        path
+                    }
+                }
+            }
+            (None, Some((line, column)), Some(today)) => address::find_line(today, line, column, walk.names)?,
+            (None, Some((line, _)), None) => {
+                let message = format!("the file is deleted, so line {line} is not known");
+                return Err(Problem::new("no-such-line", message, "give a path"));
+            }
+            (None, None, _) => address::find_document(today.as_deref(), document, walk.names)?,
+        };
+        is_single |= today
+            .as_ref()
+            .and_then(|today| today.get(prefix))
+            .is_some_and(|entry| entry.is_value);
+        let only = match &today {
+            Some(today) if is_overview => Some(values_of(today, prefix, walk.names)),
+            None if is_overview => {
+                let hint = "give the path of a value that was in it";
+                return Err(Problem::new(
+                    "deleted-file",
+                    "the file is deleted, so it has no values today",
+                    hint,
+                ));
+            }
+            _ => None,
+        };
+        let order = only.clone();
+        if let Some(origin) = today.as_ref().and_then(|today| today.get(prefix)?.origin) {
+            let [value, origin] = [prefix, origin].map(|path| walk.names.show(path).1);
+            notes.push(format!(
+                "{value} is written at {origin} and comes from there through an alias"
+            ));
+        }
+        if let Some(today) = &today {
+            notes.extend(explain_double_keys(today, prefix, walk.names));
+        }
+        for start in starts {
+            walk.follow(file, start, prefix, only.clone());
+        }
+        walk.run()?;
+        let mut report = Builder { walk: &walk, file }.report(prefix, is_overview, notes);
+        report.is_single = is_single && !is_overview;
+        if let Some(order) = order {
+            sort_overview(&mut report.changes, &walk, &order);
+        }
+        if let Some(since) = since {
+            report
+                .changes
+                .retain(|change| change.commit.as_ref().is_none_or(|commit| commit.time >= since));
+        }
+        if let Some(most) = request.most {
+            keep_newest(&mut report.changes, most, is_overview);
+        }
+        report.notes.extend(explain_changes(&report));
+        Ok(report)
+    }
+}
+
+/// Finds a path in a version.
+type Find<'all> = &'all dyn Fn(&Snapshot, &mut Names) -> Option<PathId>;
+
+/// The path in the newest version that has it, and whether it is a single value there.
+fn find_in_the_past(walk: &mut Walk, file: FileId, starts: &[CommitId], find: Find) -> Result<Option<(PathId, bool)>> {
     let mut seen = HashSet::new();
-    let mut open: VecDeque<_> = versions.iter().map(|(commit, _)| (file, *commit)).collect();
+    let mut open: VecDeque<_> = starts.iter().map(|commit| (file, *commit)).collect();
     while let Some((file, commit)) = open.pop_front() {
         if !seen.insert((file, commit)) {
             continue;
         }
         if let Version::Readable(snapshot) = walk.version(file, commit)?
-            && let Ok(path) = address::find_path(&snapshot, wanted, document, walk.names)
+            && let Some(path) = find(&snapshot, walk.names)
         {
             return Ok(Some((path, snapshot.get(path).is_some_and(|entry| entry.is_value))));
         }
         open.extend(walk.before_everywhere(file, commit)?);
+        walk.forget(file, commit);
     }
     Ok(None)
+}
+
+/// Says which keys are there twice in what was asked for.
+fn explain_double_keys(today: &Snapshot, prefix: PathId, names: &Names) -> Option<String> {
+    let double = today
+        .entries()
+        .iter()
+        .filter_map(|entry| match names.last_step(entry.path) {
+            Some(Step::Again(_)) => names.parent(entry.path),
+            _ => None,
+        });
+    let asked = double.filter(|path| names.contains(prefix, *path) || names.contains(*path, prefix));
+    let keys: BTreeSet<_> = asked.map(|path| names.show(path).1).collect();
+    let shown = list_some(keys.iter().cloned(), "keys")?;
+    Some(format!(
+        "of a key that is there twice the last one counts, as for most programs: {shown}"
+    ))
+}
+
+/// The first few names, and how many more there are.
+fn list_some(all: impl ExactSizeIterator<Item = String>, word: &str) -> Option<String> {
+    const MOST_SHOWN: usize = 3;
+    let left = all.len().saturating_sub(MOST_SHOWN);
+    let shown = all.take(MOST_SHOWN).collect::<Vec<_>>().join(", ");
+    match (shown.is_empty(), left) {
+        (true, _) => None,
+        (_, 0) => Some(shown),
+        _ => Some(format!("{shown} and {left} more {word}")),
+    }
 }
 
 /// The values of a document that are written there, without what comes through an alias.
@@ -362,9 +439,7 @@ impl Builder<'_, '_> {
                 }
             }
         }
-        if !lists.is_empty() {
-            notes.push(explain_numbers(&lists));
-        }
+        notes.extend(explain_numbers(&lists));
         if walk.has_open_aliases {
             notes.push("the aliases would write out far too much, so they were not followed".into());
         }
@@ -394,22 +469,15 @@ impl Builder<'_, '_> {
     }
 }
 
-fn explain_numbers(lists: &BTreeSet<String>) -> String {
-    const MOST_SHOWN: usize = 3;
-    let name = |list: &String| {
-        if list.is_empty() {
-            "the list at the top".to_string()
-        } else {
-            list.clone()
-        }
+fn explain_numbers(lists: &BTreeSet<String>) -> Option<String> {
+    let name = |list: &String| match list.as_str() {
+        "" => "the list at the top".to_string(),
+        list => list.to_string(),
     };
-    let mut shown = lists.iter().take(MOST_SHOWN).map(name).collect::<Vec<_>>().join(", ");
-    if lists.len() > MOST_SHOWN {
-        shown.push_str(&format!(" and {} more lists", lists.len() - MOST_SHOWN));
-    }
-    format!(
+    let shown = list_some(lists.iter().map(name), "lists")?;
+    Some(format!(
         "entries without name or id are known by their number, so a new entry before them looks like a change: {shown}"
-    )
+    ))
 }
 
 /// Sentences for the changes that are really listed.

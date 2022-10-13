@@ -1,7 +1,7 @@
 //! The names of all places in all versions. Each path and each text is kept once and known by a number, so versions can
 //! be compared without comparing texts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use ymlio_core::{Path, Problem, Result, Step as CoreStep};
 
@@ -44,7 +44,7 @@ pub(super) enum Step {
     Entry(Field, TextId),
     /// An entry of a list without a name, the first one is 0.
     Number(u32),
-    /// The same key once more in one map, the second one is 2.
+    /// The same key again in one map. The last one counts and has no number, the first one is 1.
     Again(u32),
     /// The comments of a place.
     Comment,
@@ -64,6 +64,14 @@ pub(super) struct Names {
     text_list: Vec<Rc<str>>,
     links: Vec<Link>,
     children: HashMap<(PathId, Step), PathId>,
+    /// Keys such as `environment`: an entry of their lists is known by its name in every version, also a lonely `HOST`.
+    variable_keys: HashSet<TextId>,
+    /// Keys whose lists were read with numbers.
+    numbered_keys: HashSet<TextId>,
+    /// Versions that were read already have numbers where names are needed.
+    pub(super) is_outdated: bool,
+    /// Nothing is read again, so the numbers stay.
+    pub(super) is_last_attempt: bool,
 }
 
 fn number(length: usize) -> u32 {
@@ -81,7 +89,32 @@ impl Names {
                 depth: 0,
             }],
             children: HashMap::new(),
+            variable_keys: HashSet::new(),
+            numbered_keys: HashSet::new(),
+            is_outdated: false,
+            is_last_attempt: false,
         }
+    }
+
+    pub(super) fn add_variable_keys(&mut self, keys: &HashSet<TextId>) {
+        for key in keys {
+            let is_late = self.variable_keys.insert(*key) && self.numbered_keys.contains(key);
+            self.is_outdated |= is_late && !self.is_last_attempt;
+        }
+    }
+
+    pub(super) fn variable_keys(&self) -> &HashSet<TextId> {
+        &self.variable_keys
+    }
+
+    pub(super) fn add_numbered_key(&mut self, key: TextId) {
+        self.numbered_keys.insert(key);
+    }
+
+    /// True if the path is in a list that would have names if one of its entries were a text such as `PORT=80`.
+    pub(super) fn has_numbered_key(&self, path: PathId) -> bool {
+        let key = self.key_above(path);
+        key.is_some_and(|key| self.numbered_keys.contains(&key) && !self.variable_keys.contains(&key))
     }
 
     pub(super) fn add_text(&mut self, text: &str) -> TextId {
@@ -127,6 +160,14 @@ impl Names {
     /// The path around, `None` for the whole file.
     pub(super) fn parent(&self, path: PathId) -> Option<PathId> {
         self.link(path).filter(|link| link.depth > 0).map(|link| link.parent)
+    }
+
+    /// The nearest key on the way up.
+    pub(super) fn key_above(&self, path: PathId) -> Option<TextId> {
+        self.upwards(path).find_map(|path| match self.last_step(path) {
+            Some(Step::Key(key)) => Some(key),
+            _ => None,
+        })
     }
 
     pub(super) fn is_document(&self, path: PathId) -> bool {
