@@ -411,6 +411,34 @@ fn a_value_comes_back_after_the_file_got_another_name() {
     expect(&repository, "new.yml", "services.web.restart", &expected);
 }
 
+/// Today's part comes from a side that never had the value.
+#[test]
+fn a_value_went_away_with_its_part_on_a_merged_branch() {
+    let repository = Repository::new("gone-with-its-part");
+    let web = "web:\n  image: nginx:1\n";
+    repository.commit("Alice", "first", &[("a.yml", &format!("{web}x: 1\n"))]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Bob", "other", &[("a.yml", &format!("{web}x: 2\n"))]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Carol", "port", &[("a.yml", &format!("{web}  port: 80\nx: 1\n"))]);
+    repository.commit("Dave", "no web", &[("a.yml", "x: 1\n")]);
+    repository.merge(
+        "Erin",
+        "web from the side",
+        "side",
+        &[("a.yml", &format!("{web}x: 2\n"))],
+    );
+    let report = ask(&repository, "a.yml", "web.port");
+    assert_eq!(
+        lines(&report),
+        ["Dave removed web.port: 80", "Carol added web.port: 80"]
+    );
+    assert!(
+        report.is_single && report.notes[0].contains("only on a branch"),
+        "{report:?}"
+    );
+}
+
 /// The part of today comes from the side that lost the value, so the other side has nothing to say about it.
 #[test]
 fn a_value_is_lost_on_the_side_that_the_merge_took() {
@@ -1015,6 +1043,42 @@ fn a_change_in_the_merge_itself_is_listed() {
             "Alice added a: 1",
         ],
     );
+}
+
+#[test]
+fn a_value_that_was_only_on_a_merged_branch() {
+    let repository = Repository::new("only-on-a-branch");
+    repository.commit("Alice", "first", &[("a.yml", "a: 1\n")]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Bob", "limit", &[("a.yml", "a: 1\nlimit: 5\n")]);
+    repository.commit("Carol", "limit away", &[("a.yml", "a: 1\n")]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Dave", "other", &[("other", "x")]);
+    repository.merge("Erin", "merge side", "side", &[]);
+    let expected = ["Carol removed limit: 5", "Bob added limit: 5"];
+    expect(&repository, "a.yml", "limit", &expected);
+    let note = "this was only on a branch, and it was gone before the branch was merged";
+    assert_eq!(ask(&repository, "a.yml", "limit").notes, [note]);
+    assert_eq!(
+        history(&request(&repository, "a.yml", "limits")).unwrap_err().code,
+        "no-such-key"
+    );
+    // a merge that leaves it out
+    for (branch, main) in [("second", "a: 1\n"), ("third", "a: 2\n")] {
+        repository.git(&["switch", "-qc", branch]);
+        repository.commit("Frank", branch, &[("a.yml", &format!("a: 1\n{branch}: 5\n"))]);
+        repository.git(&["switch", "-q", "main"]);
+        repository.commit("Grace", "main", &[("a.yml", main), ("other", branch)]);
+        repository.merge("Heidi", "merge", branch, &[("a.yml", main)]);
+        let merge = repository.git(&["rev-parse", "--short=8", "HEAD"]);
+        let report = ask(&repository, "a.yml", branch);
+        assert_eq!(lines(&report), [format!("Frank added {branch}: 5")]);
+        let note = format!(
+            "this was only on a branch, and the merge {} did not take it over",
+            merge.trim()
+        );
+        assert_eq!(report.notes, [note]);
+    }
 }
 
 #[test]

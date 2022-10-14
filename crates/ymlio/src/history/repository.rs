@@ -325,6 +325,31 @@ impl Repository {
         Ok(newest)
     }
 
+    /// All commits that changed the file, also on branches of which a merge took nothing. Each one comes with the commits
+    /// before it, and after the ones that follow it.
+    pub(super) fn all_commits(&mut self, file: FileId) -> Result<Vec<(CommitId, Vec<CommitId>)>> {
+        let place = format!(":(top,literal){}", self.name(file));
+        let head = self.id(self.head).to_string();
+        let arguments = [
+            "rev-list",
+            "--topo-order",
+            "--parents",
+            "--full-history",
+            "--simplify-merges",
+            &head,
+            "--",
+            &place,
+        ];
+        let answer = self.git.run(&arguments.map(OsStr::new))?;
+        let answer = String::from_utf8_lossy(&answer);
+        let mut found = Vec::new();
+        for line in answer.lines() {
+            let mut ids = line.split(' ').map(|id| self.add_commit(id));
+            found.extend(ids.next().map(|commit| (commit, ids.collect())));
+        }
+        Ok(found)
+    }
+
     fn list_commits(&mut self, file: FileId, start: CommitId) -> Result<Vec<(CommitId, Node)>> {
         const FORMAT: &str = "--format=%x00%ct%x00%aI%x00%aN%x00%aE%x00%s";
         let name = self.name(file).to_string();
