@@ -52,7 +52,13 @@ pub(super) struct Entry {
 impl Entry {
     pub(super) fn is_same(&self, other: &Entry) -> bool {
         let is_alias = self.content.shape == Shape::Alias && other.content.shape == Shape::Alias;
-        self.content == other.content || is_alias && self.target == other.target
+        let is_same = self.content == other.content || is_alias && self.target == other.target;
+        is_same && !self.is_only_filled(other)
+    }
+
+    /// A list or a map that is empty on one side only.
+    pub(super) fn is_only_filled(&self, other: &Entry) -> bool {
+        self.content == other.content && self.is_value != other.is_value
     }
 
     /// A value that is hardly twice in a file by chance. Others say nothing about where a value came from.

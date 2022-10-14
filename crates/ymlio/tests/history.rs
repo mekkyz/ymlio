@@ -208,6 +208,20 @@ fn a_value_is_removed_and_comes_back() {
 }
 
 #[test]
+fn a_list_that_lost_its_last_entry() {
+    let repository = Repository::new("emptied");
+    repository.commit("Alice", "first", &[("a.yml", "args: [one]\nenv: {a: 1}\n")]);
+    repository.commit("Bob", "empty", &[("a.yml", "args: []\nenv: {}\n")]);
+    let expected = [
+        "Bob changed args: 1 values -> 1 values",
+        "Bob changed env: 1 values -> 1 values",
+    ];
+    assert_eq!(overview(&repository, "a.yml"), expected);
+    let expected = ["Bob removed args[0]: one", "Alice added args: 1 values"];
+    expect(&repository, "a.yml", "args", &expected);
+}
+
+#[test]
 fn a_deleted_file_still_has_a_history() {
     let repository = Repository::new("deleted");
     repository.commit("Alice", "first", &[("x/a.yml", "a: 1\n"), ("b.txt", "x")]);
@@ -278,6 +292,154 @@ fn a_single_key_is_renamed_if_its_value_is_the_only_one() {
         ],
     );
     expect(&repository, "a.yml", "b", &["Bob added b: true"]);
+}
+
+#[test]
+fn two_parts_of_today_come_from_the_same_old_part() {
+    let repository = Repository::new("two-parts");
+    let checkout = "    runs-on: ubuntu-18.04\n    steps:\n      - name: Checkout\n        uses: actions/checkout@v2\n";
+    let step = |name: &str, run: &str| format!("      - name: {name}\n        run: {run}\n");
+    let rest = step("Integration Test", "./test.sh") + &step("Inspect failure", "docker compose logs");
+    repository.commit(
+        "Alice",
+        "first",
+        &[("a.yml", &format!("jobs:\n  test:\n{checkout}{rest}"))],
+    );
+    let unit = step("Unit Tests", "./unit-test.sh");
+    let text = format!("jobs:\n  unit-test:\n{checkout}{unit}  integration-test:\n{checkout}{rest}");
+    repository.commit("Bob", "separate the unit tests", &[("a.yml", &text)]);
+    let expected = [
+        "Bob added jobs.unit-test.steps[name=Unit Tests].name: Unit Tests",
+        "Bob added jobs.unit-test.steps[name=Unit Tests].run: ./unit-test.sh",
+        "Alice added jobs.unit-test.runs-on: ubuntu-18.04",
+        "Alice added jobs.unit-test.steps[name=Checkout].name: Checkout",
+        "Alice added jobs.unit-test.steps[name=Checkout].uses: actions/checkout@v2",
+        "Alice added jobs.integration-test.runs-on: ubuntu-18.04",
+        "Alice added jobs.integration-test.steps[name=Checkout].name: Checkout",
+        "Alice added jobs.integration-test.steps[name=Checkout].uses: actions/checkout@v2",
+        "Alice added jobs.integration-test.steps[name=Integration Test].name: Integration Test",
+        "Alice added jobs.integration-test.steps[name=Integration Test].run: ./test.sh",
+        "Alice added jobs.integration-test.steps[name=Inspect failure].name: Inspect failure",
+        "Alice added jobs.integration-test.steps[name=Inspect failure].run: docker compose logs",
+    ];
+    assert_eq!(overview(&repository, "a.yml"), expected);
+    // both parts meet again in a merge
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Carol", "other system", &[("a.yml", &text.replace("18.04", "20.04"))]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Dave", "other test", &[("a.yml", &text.replace("./unit", "sh ./unit"))]);
+    let both = text.replace("18.04", "20.04").replace("./unit", "sh ./unit");
+    repository.merge("Erin", "merge", "side", &[("a.yml", &both)]);
+    let found = overview(&repository, "a.yml");
+    assert_eq!(found.len(), 12);
+    assert_eq!(found.iter().filter(|line| line.starts_with("Carol changed")).count(), 2);
+}
+
+#[test]
+fn a_value_comes_back_while_the_part_around_it_is_renamed() {
+    let repository = Repository::new("back-and-renamed");
+    let part = |name: &str, port: &str| format!("s:\n  {name}:\n    image: nginx:1\n{port}    host: h.example.com\n");
+    let port = "    port: 8080\n";
+    repository.commit("Alice", "first", &[("a.yml", &part("web", port))]);
+    repository.commit("Bob", "rename, port away", &[("a.yml", &part("front", ""))]);
+    repository.commit("Carol", "rename back, port again", &[("a.yml", &part("web", port))]);
+    let expected = [
+        "Carol came back s.web.port: 8080",
+        "Bob removed s.web.port: 8080",
+        "Alice added s.web.port: 8080",
+    ];
+    expect(&repository, "a.yml", "s.web.port", &expected);
+    let part_of_it = lines(&ask(&repository, "a.yml", "s.web"));
+    assert!(
+        expected[..2].iter().all(|line| part_of_it.contains(&line.to_string())),
+        "{part_of_it:?}"
+    );
+    let last = [
+        "Carol came back s.web.port: 8080",
+        "Alice added s.web.image: nginx:1",
+        "Alice added s.web.host: h.example.com",
+    ];
+    assert_eq!(overview(&repository, "a.yml"), last);
+    // if it comes back under the new name, the new name is told too
+    repository.commit("Dave", "port away", &[("a.yml", &part("web", ""))]);
+    repository.commit("Erin", "rename", &[("a.yml", &part("shop", ""))]);
+    repository.commit("Frank", "port again", &[("a.yml", &part("shop", port))]);
+    let renamed = [
+        "Frank came back s.shop.port: 8080",
+        "Erin renamed s.shop from a.yml s.web (2 of 2)",
+        "Dave removed s.web.port: 8080",
+        expected[0],
+        expected[1],
+        expected[2],
+    ];
+    expect(&repository, "a.yml", "s.shop.port", &renamed);
+    expect_each_value_once(&repository, "a.yml", &["s.shop.image", "s.shop.port", "s.shop.host"]);
+}
+
+#[test]
+fn a_value_that_was_lost_when_the_file_was_split_comes_back() {
+    let repository = split_repository("lost-in-split");
+    repository.delete("compose.yml");
+    let without = WEB.replace("restart: always\n", "");
+    repository.commit("Carol", "split", &[("web.yml", &without)]);
+    repository.commit("Dave", "again", &[("web.yml", WEB)]);
+    let expected = [
+        "Dave came back restart: always",
+        "Carol moved  from compose.yml services.web (2 of 2)",
+        "Carol removed services.web.restart: always",
+        "Alice added services.web.restart: always",
+    ];
+    expect(&repository, "web.yml", "restart", &expected);
+    expect_each_value_once(&repository, "web.yml", &["image", "restart", "ports[0]"]);
+}
+
+#[test]
+fn a_value_comes_back_after_the_file_got_another_name() {
+    let repository = Repository::new("back-in-another-file");
+    repository.commit("Alice", "first", &[("old.yml", COMPOSE)]);
+    let without = COMPOSE.replace("    restart: always\n", "");
+    repository.commit("Bob", "remove", &[("old.yml", &without)]);
+    repository.delete("old.yml");
+    repository.commit("Carol", "other name", &[("new.yml", &without)]);
+    repository.commit("Dave", "again", &[("new.yml", COMPOSE)]);
+    let expected = [
+        "Dave came back services.web.restart: always",
+        "Carol renamed  from old.yml (5 of 5)",
+        "Bob removed services.web.restart: always",
+        "Alice added services.web.restart: always",
+    ];
+    expect(&repository, "new.yml", "services.web.restart", &expected);
+}
+
+/// The part of today comes from the side that lost the value, so the other side has nothing to say about it.
+#[test]
+fn a_value_is_lost_on_the_side_that_the_merge_took() {
+    let repository = Repository::new("lost-on-a-side");
+    let web = "web:\n  image: nginx:1\n  user: shop\n";
+    let first = format!("{web}  restart: always\nx: 1\n");
+    repository.commit("Alice", "first", &[("a.yml", &first)]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Bob", "no restart", &[("a.yml", &format!("{web}x: 1\n"))]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Carol", "no web", &[("a.yml", "x: 1\n")]);
+    repository.merge(
+        "Dave",
+        "web from the side",
+        "side",
+        &[("a.yml", &format!("{web}x: 1\n"))],
+    );
+    let expected = ["Bob removed web.restart: always", "Alice added web.restart: always"];
+    expect(&repository, "a.yml", "web.restart", &expected);
+}
+
+#[test]
+fn a_value_that_is_not_in_a_copy_is_not_the_one_of_the_source() {
+    let repository = Repository::new("not-copied");
+    let text = "image: nginx:1.27\nuser: shop\nmail: a@example.org\n";
+    repository.commit("Alice", "first", &[("base.yml", &format!("{text}port: 80\n"))]);
+    repository.commit("Bob", "copy", &[("web.yml", text)]);
+    repository.commit("Carol", "port", &[("web.yml", &format!("{text}port: 80\n"))]);
+    expect(&repository, "web.yml", "port", &["Carol added port: 80"]);
 }
 
 #[test]
