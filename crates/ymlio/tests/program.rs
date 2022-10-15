@@ -300,3 +300,140 @@ fn an_answer_that_cannot_be_written_is_an_error() {
         assert_eq!(status.code(), Some(2), "{arguments:?}");
     }
 }
+
+/// Runs every example of every help text as it stands there. Other programs are small stand-ins.
+#[cfg(unix)]
+#[test]
+fn every_example_of_the_help_works() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let stand_ins = [
+        (
+            "kubectl",
+            "case \"$*\" in *deployments*) printf 'items:\\n  - {metadata: {name: web}}\\n';; *service*) printf 'metadata: {name: web, uid: 1}\\nspec: {clusterIP: 10.0.0.1}\\nstatus: {}\\n';; *) cat > /dev/null;; esac",
+        ),
+        ("helm", "printf 'a: 1\\n'"),
+        ("git", "cat compose.yml"),
+        ("code", "test \"$1\" = --wait && test -f \"$2\""),
+    ];
+    let files = [
+        ("compose.yml", COMPOSE),
+        ("compose.new.yml", COMPOSE),
+        ("app.yml", "a: 1\n"),
+        ("database.yml", "production: {port: 1}\n"),
+        ("notes.txt", "x\n"),
+        ("new.yml", "n: 1\n"),
+        ("conf/a.yml", "a: 1\n"),
+        ("k8s/pod.yml", "kind: Deployment\nspec: {replicas: 1, x: 1}\n"),
+        ("deployment.yml", "metadata: {name: web}\n"),
+        (
+            "k8s.yml",
+            "kind: Pod\nmetadata: {name: a, namespace: x}\n---\nkind: Pod\nmetadata: {name: b}\n",
+        ),
+        (
+            "all.yml",
+            "app.yml:\n  a: 1\ndatabase.yml:\n  production: {port: 1}\nnotes.txt:\n  __RAW: |\n    x\n",
+        ),
+        ("patch.json", "[{\"op\": \"remove\", \"path\": \"/services/db\"}]"),
+        ("home/.config/fish/completions/x", ""),
+        ("functions/x", ""),
+    ];
+    let tools = Workplace::new(&[]);
+    symlink(env!("CARGO_BIN_EXE_ymlio"), tools.path("ymlio")).unwrap();
+    for (name, script) in stand_ins {
+        tools.write(name, &format!("#!/bin/sh\n{script}\n"));
+        std::fs::set_permissions(tools.path(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", tools.path("").display(), std::env::var("PATH").unwrap());
+    let place = Workplace::new(&[]);
+    let mut count = 0;
+    for name in COMMANDS.iter().chain(&["docs"]) {
+        let help = place.run(&[name, "--help"]).output;
+        for line in help.split("\nExamples:\n").nth(1).unwrap().lines() {
+            // an explanation stands behind at least three spaces
+            let example = line.trim().split("   ").next().unwrap();
+            let place = Workplace::new(&files);
+            place.run(&["split", "all.yml", "-o", "parts"]).expect(0, "", &[]);
+            place
+                .run(&["split", "compose.yml", "--at", "services", "-o", "services"])
+                .expect(0, "", &[]);
+            let ran = std::process::Command::new("bash")
+                .args([
+                    "--norc",
+                    "-c",
+                    &format!("set -o pipefail; fpath=(functions functions); {example}"),
+                ])
+                .current_dir(place.path(""))
+                .env("PATH", &path)
+                .env("HOME", place.path("home"))
+                .env("EDITOR", "true")
+                .env_remove("VISUAL")
+                .output()
+                .unwrap();
+            let is_finding = example.contains("ymlio lint") && ran.status.code() == Some(1);
+            assert!(
+                ran.status.success() || is_finding,
+                "{example}\n{}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+            count += 1;
+        }
+    }
+    assert!(count > 45, "only {count} examples were found");
+}
+
+/// What a person sees at a terminal. Nobody else gets colours or line numbers.
+#[cfg(target_os = "linux")]
+#[test]
+fn only_a_person_at_a_terminal_sees_colours() {
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use std::io::Read;
+    use std::process::Stdio;
+    let place = Workplace::new(&[("compose.yml", COMPOSE), ("trap.yml", "\"a\\e[31mb\": \"\\e[2J\"\n")]);
+    let at_terminal = |arguments: &[&str], variable: Option<&str>| {
+        let main = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        grantpt(&main).unwrap();
+        unlockpt(&main).unwrap();
+        let name = ptsname(&main, Vec::new()).unwrap().into_string().unwrap();
+        let side = || Stdio::from(std::fs::OpenOptions::new().read(true).write(true).open(&name).unwrap());
+        let mut command = place.command(arguments);
+        command
+            .stdin(side())
+            .stdout(side())
+            .stderr(side())
+            .env("TERM", "xterm-256color");
+        command.envs(variable.map(|name| (name, "1")));
+        let mut child = command.spawn().unwrap();
+        // without this the terminal stays open and reading never ends
+        drop(command);
+        let mut terminal = std::fs::File::from(main);
+        let (mut seen, mut piece) = (Vec::new(), [0; 4096]);
+        while let Ok(count @ 1..) = terminal.read(&mut piece) {
+            seen.extend_from_slice(&piece[..count]);
+        }
+        child.wait().unwrap();
+        String::from_utf8_lossy(&seen).replace("\r\n", "\n")
+    };
+    let trial = ["set", "compose.yml", "services.db.image", "mariadb", "-n"];
+    let colours = at_terminal(&trial, None);
+    assert!(colours.contains("\x1b[90m 10\x1b[0m \x1b[1;31m-\x1b[0m"), "{colours:?}");
+    let plain = at_terminal(&trial, Some("NO_COLOR"));
+    assert!(
+        plain.contains(" 10 -     image: postgres\n 10 +     image: mariadb\n") && !plain.contains('\x1b'),
+        "{plain:?}"
+    );
+    assert!(at_terminal(&trial, Some("CI")).starts_with("--- compose.yml\n+++ compose.yml (changed)\n@@"));
+    assert!(at_terminal(&["compose.yml"], Some("CI")).starts_with("services.web.image\tnginx:1.25\n"));
+    assert!(at_terminal(&["compose.yml"], Some("NO_COLOR")).starts_with(" 4 services.web.image"));
+    let lint = at_terminal(&["lint", "compose.yml"], Some("NO_COLOR"));
+    assert!(
+        lint.contains("    8 |       DEBUG: no\n      |              ^^\n1 finding in 1 file\n"),
+        "{lint}"
+    );
+    assert_eq!(
+        at_terminal(&["get", "trap.yml:1"], None),
+        "\\x1b[2J\n",
+        "a value must not change the terminal"
+    );
+    assert!(at_terminal(&["get", "-", "a"], None).contains("nothing comes from standard input"));
+    assert!(at_terminal(&["get", "--help"], None).contains("\x1b[90mUsage:\x1b[0m"));
+}

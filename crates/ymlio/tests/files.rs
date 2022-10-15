@@ -462,3 +462,30 @@ fn a_stopped_split_changes_nothing() {
     }
     panic!("the program was always faster than the signal");
 }
+
+/// Whoever reads a folder first takes back what a killed run has left there.
+#[cfg(unix)]
+#[test]
+fn a_killed_split_is_repaired_before_the_parts_are_read() {
+    use std::process::Stdio;
+    for count in [2000, 8000, 32000, 64000] {
+        let text: String = (0..count).map(|number| format!("key{number}: {number}\n")).collect();
+        let place = Workplace::new(&[("all.yml", &text), ("out/mine.txt", "x\n")]);
+        let mut command = place.command(&["split", "all.yml", "-o", "out"]);
+        let mut child = command.stderr(Stdio::null()).spawn().unwrap();
+        // the first part is there, and many others are not
+        while !place.path("out/key0.yml").exists() && child.try_wait().unwrap().is_none() {
+            std::thread::yield_now();
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        if !place.path("out/.ymlio-unfinished").exists() {
+            continue;
+        }
+        let ran = place.run(&["combine", "out", "--stdout"]);
+        ran.expect(0, "mine.txt:\n  __RAW: |\n    x\n", &["a run of ymlio was stopped"]);
+        assert_eq!(place.names(), ["all.yml", "out/", "out/mine.txt"]);
+        return;
+    }
+    panic!("the program was always faster than the kill");
+}

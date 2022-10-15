@@ -101,7 +101,7 @@ fn definition(entry: &Entry) -> Command {
         .args_override_self(true)
         .disable_version_flag(true)
         .disable_help_flag(true)
-        .after_help(format!("Examples:\n{}", entry.examples.trim_end()))
+        .after_help(format!("Examples:\n{}", entry.examples.trim_matches('\n')))
         .arg(
             clap::Arg::new("help")
                 .long("help")
