@@ -151,6 +151,17 @@ fn a_change_of_many_files_is_never_a_guess() {
             vec!["ymlio set other spec.replicas 1 --where kind=Deployment --create adds it"],
         ),
         (
+            vec!["set", "k8s/*.yml", "spec", "x"],
+            vec![
+                "k8s/shop.yml: spec is a map with 2 keys, and x would replace all of it",
+                "nothing was written",
+            ],
+        ),
+        (
+            vec!["set", "k8s/*.yml:3", "x"],
+            vec!["a line leads to a value of one file only"],
+        ),
+        (
             vec!["set", "k8s/*.x", "a", "1"],
             vec!["no file fits the pattern k8s/*.x"],
         ),
@@ -488,4 +499,18 @@ fn a_killed_split_is_repaired_before_the_parts_are_read() {
         return;
     }
     panic!("the program was always faster than the kill");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_place_of_a_part_does_not_block() {
+    let place = Workplace::new(&[("all.yml", "a: 1\nb: 2\n"), ("parts/b.yml", "2\n")]);
+    let made = std::process::Command::new("mkfifo")
+        .arg(place.path("parts/a.yml"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    place
+        .run(&["check", "all.yml", "parts"])
+        .expect(2, "", &["parts/a.yml cannot be read: this is no normal file"]);
 }

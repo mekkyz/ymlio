@@ -220,6 +220,9 @@ fn several_documents_are_changed_only_if_somebody_asks() {
             "",
             &["no document with kind=Deployment has port", "--create adds it"],
         );
+    let deleted = place.run(&["delete", "k8s.yml", "port", "--where", "kind=Deployment"]);
+    deleted.expect(2, "", &["no document with kind=Deployment has port"]);
+    assert!(!deleted.messages.contains("--create"), "{}", deleted.messages);
     assert_eq!(place.all(), before);
     place
         .run(&["set", "k8s.yml", "spec.replicas", "9", "--where", "metadata.name=web"])
