@@ -70,6 +70,11 @@ pub(super) fn prove(merge: &Merge) -> Result<Proof> {
     Proof::of(Checked { nodes, comments }, &trees)
 }
 
+/// Only counts the lines, for texts whose data nobody can read.
+pub(super) fn prove_lines(merge: &Merge) -> Result<()> {
+    merge.lines()
+}
+
 fn wrong(message: impl Into<String>) -> Problem {
     Problem::new("other-merge", message, MISTAKE)
 }
@@ -227,6 +232,7 @@ impl<'a> Merge<'a> {
         let found = Self::entries_of(self.after, after)?;
         let keys: HashSet<usize> = all.as_ref().into_iter().flat_map(HashMap::keys).copied().collect();
         let mut expected = 0;
+        let mut undecided = HashSet::new();
         for key in keys {
             let entries = all.as_ref().map(|entries| entries.get(&key).copied());
             let new = found.get(&key).map(|(_, value)| *value);
@@ -243,6 +249,9 @@ impl<'a> Merge<'a> {
                 entry.map(place).into_iter().collect::<Vec<_>>()
             };
             let is_undecided = self.is_undecided(self.sources.zip(entries).map(whole));
+            if is_undecided {
+                undecided.insert(key);
+            }
             if let (Some(values), false) = (values.all(), is_undecided) {
                 let new = new.ok_or_else(|| self.lost(key, &all))?;
                 self.values(values, new, depth + 1)?;
@@ -271,7 +280,7 @@ impl<'a> Merge<'a> {
         if expected != found.len() {
             return Err(wrong("an entry comes from none of the two sides"));
         }
-        self.order(maps, after)
+        self.order(maps, after, &undecided)
     }
 
     fn lost(&self, key: usize, all: &Three<HashMap<usize, (NodeId, NodeId)>>) -> Problem {
@@ -284,9 +293,10 @@ impl<'a> Merge<'a> {
     }
 
     /// The keys have to stand in the order of the side that changed it.
-    fn order(&self, maps: Three<NodeId>, after: NodeId) -> Result<()> {
+    fn order(&self, maps: Three<NodeId>, after: NodeId, undecided: &HashSet<usize>) -> Result<()> {
         let keys = |source: &Source, map: NodeId| -> Vec<usize> {
-            source.tree.entries(map).map(|(key, _)| source.meaning(key)).collect()
+            let keys = source.tree.entries(map).map(|(key, _)| source.meaning(key));
+            keys.filter(|key| !undecided.contains(key)).collect()
         };
         let all = self.sources.zip(maps).map(|(source, map)| keys(source, map));
         let new = keys(self.after, after);
@@ -302,7 +312,7 @@ impl<'a> Merge<'a> {
             (false, true) => is_like(&new, &all.theirs),
             (true, true) => is_like(&new, &all.ours) && is_like(&new, &all.theirs),
         };
-        if is_right || !self.claims.undecided.is_empty() && is_like(&new, all.as_ref().of(self.taken())) {
+        if is_right {
             Ok(())
         } else {
             Err(wrong("the entries would stand in another order"))

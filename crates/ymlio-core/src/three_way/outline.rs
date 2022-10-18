@@ -116,7 +116,11 @@ fn add_lines(text: &str, start: usize, end: usize, elements: &mut Vec<Element>) 
 pub(super) fn content_end(source: &Source, entry: &Entry) -> usize {
     let leaf = source.places.last_leaf(entry.value);
     let mark = source.places.entry_of(leaf).and_then(|entry| entry.mark);
-    let end = source.places.end(leaf).max(mark.unwrap_or(0)).max(entry.mark.unwrap_or(0));
+    let end = source
+        .places
+        .end(leaf)
+        .max(mark.unwrap_or(0))
+        .max(entry.mark.unwrap_or(0));
     if source.places.is_block_text(leaf) && is_line_start(source.text, end) {
         end
     } else {
