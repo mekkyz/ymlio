@@ -574,7 +574,7 @@ fn a_broken_file_opens_at_its_mistake_and_is_repaired() {
     let text = "name: shop\nweb:\n  image: x\n  ports:\n    - \"80:80\n    - 443:443\n";
     let mut player = Player::new(text);
     player
-        .has("cannot be read from line 5")
+        .has("mistake in line 5")
         .has("×  5 ┃     - \"80:80")
         .has("▲ ")
         .has("image  x")
@@ -618,6 +618,11 @@ fn the_code_of_a_template_stays() {
     let text = "{{- if .Values.on }}\nkind: Service\nname: {{ .Values.name }}\nport: 80\nlabels:\n  {{- toYaml .x | nindent 2 }}\n{{- end }}\n";
     let mut player = Player::new(text);
     player.has("template").has("name  {{ .Values.name }}");
+    player
+        .press("j")
+        .has("only the template knows this value")
+        .has_not("enter change")
+        .has_not("d delete");
     for key in ["<enter>", "t", "d", "i", "e"] {
         player.press("g").press("j").press(key).has("belongs to the template");
         assert!(matches!(player.view.mode, Mode::Look));
@@ -638,7 +643,7 @@ fn the_code_of_a_template_stays() {
 fn a_key_that_is_there_twice_is_marked_and_one_of_them_goes() {
     let text = "web:\n  image: one\n  port: 80\n  # the second\n  image: two\n";
     let mut player = Player::new(text);
-    player.has("image  twice").has("1 trap");
+    player.has("image  twice").has("1 trap").has("p take apart");
     player
         .press("w")
         .has("trap 1 of 2: image is in line 5 too, programs take only one of them");

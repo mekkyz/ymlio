@@ -291,7 +291,7 @@ impl Page<'_, '_> {
         self.pen.fill(0..self.width, 0, theme.bar);
         let mut right: Vec<(String, Style)> = Vec::new();
         if let Some(line) = session.problem_place() {
-            right.push((format!("cannot be read from line {}", line + 1), theme.error));
+            right.push((format!("mistake in line {}", line + 1), theme.error));
         }
         if session.is_changed() {
             right.push((count(session.difference.lines, "line", "changed"), theme.warning));
@@ -398,7 +398,7 @@ impl Page<'_, '_> {
                 .put_right(0, layout.body.end - 1, right - 1, &text, self.theme.faint);
         }
         if let Some(line) = session.problem_place().filter(|_| next < layout.body.end) {
-            let text = format!("cannot be read from line {}", line + 1);
+            let text = format!("only sure above line {}", line + 1);
             self.pen.put(1, next, right, &text, self.theme.error);
         }
     }
@@ -881,7 +881,7 @@ impl Page<'_, '_> {
     fn about_here(&self) -> (String, Style) {
         let (theme, session, outline) = (self.theme, self.session, &self.session.outline);
         if let Some(line) = session.problem_place() {
-            let text = format!("everything above line {} can be read, i opens the place", line + 1);
+            let text = format!("only what is above line {} is sure, i opens the place", line + 1);
             return (text, theme.warning);
         }
         let Some(here) = session.here else {
@@ -994,26 +994,32 @@ impl Page<'_, '_> {
         let entry = session.here.map(|here| session.outline.entry(here));
         let mut keys = Vec::new();
         if let (Some(here), Some(entry)) = (session.here, entry) {
-            let text = if entry.is_collection() && session.focus == Focus::Tree {
-                if session.is_open(here) { "close" } else { "open" }
-            } else if entry.holds == Holds::Alias {
-                "go there"
-            } else {
-                "change"
+            let is_in_tree = entry.is_collection() && session.focus == Focus::Tree;
+            // what only the template knows, and one of two equal keys, cannot be changed
+            let can_change = !entry.has_action && !entry.is_double;
+            let text = match (is_in_tree, entry.holds) {
+                (true, _) if session.is_open(here) => Some("close"),
+                (true, _) => Some("open"),
+                (false, Holds::Alias) => Some("go there"),
+                _ => can_change.then_some("change"),
             };
-            keys.push(Key::new("enter", text, KeyCode::Enter));
-            if session.trap(here).is_some() && !entry.is_collection() && !entry.is_double {
+            keys.extend(text.map(|text| Key::new("enter", text, KeyCode::Enter)));
+            if can_change && session.trap(here).is_some() && !entry.is_collection() {
                 keys.push(Key::letter("t", "put quotes"));
             }
-            keys.push(Key::letter("i", "edit here").rank(3));
-            keys.push(Key::letter("e", "editor").rank(0));
-        }
-        keys.push(Key::letter("a", "add").rank(4));
-        if let Some(entry) = entry {
-            keys.push(Key::letter("d", "delete").rank(4));
-            if entry.is_collection() && entry.count > 1 {
-                keys.push(Key::letter("p", "take apart").rank(2));
+            if can_change {
+                keys.push(Key::letter("i", "edit here").rank(if is_in_tree { 1 } else { 3 }));
+                keys.push(Key::letter("e", "editor").rank(0));
             }
+            keys.push(Key::letter("a", "add").rank(4));
+            if !entry.has_action {
+                keys.push(Key::letter("d", "delete").rank(4));
+            }
+            if is_in_tree && entry.count > 1 && !session.outline.is_template {
+                keys.push(Key::letter("p", "take apart"));
+            }
+        } else {
+            keys.push(Key::letter("a", "add"));
         }
         keys.push(Key::letter("/", "find"));
         if session.has_steps() {
@@ -1138,6 +1144,7 @@ impl Page<'_, '_> {
             row.saturating_sub(height).max(1)
         };
         let end = x + u16::try_from(size).unwrap_or(0);
+        self.pen.clear(x..self.width, y..y + height);
         self.pen.frame(x..end, y..y + height, &title, theme.accent);
         let room = usize::from(end - x).saturating_sub(5);
         // a long text moves to the left so that the cursor stays visible

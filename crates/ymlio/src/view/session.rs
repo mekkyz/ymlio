@@ -677,7 +677,7 @@ impl Session {
             return Err(Problem::new(
                 "template-action",
                 message,
-                "e on another place or an editor changes it",
+                "an editor outside of this view can change it",
             ));
         }
         let Some(path) = self.outline.path(entry) else {
