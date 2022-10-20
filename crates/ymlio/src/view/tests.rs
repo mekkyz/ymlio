@@ -660,6 +660,13 @@ fn a_key_that_is_there_twice_is_marked_and_one_of_them_goes() {
         .has_not("twice");
     assert_eq!(player.text(), "web:\n  image: one\n  port: 80\n  # the second\n");
     player.press("u").has("image  twice");
+    // in a template only one of them may be written
+    let mut player = Player::new("{{ if .x }}\na: 1\n{{ else }}\na: 2\n{{ end }}\n");
+    player
+        .has("template")
+        .has_not("twice")
+        .press("<enter>")
+        .has("only the template decides");
     let mut player = Player::new("a: {b: 1, b: 2}\n");
     player.press("wd").has("i on a opens its text");
 }
