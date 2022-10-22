@@ -2,8 +2,11 @@
 
 use crate::entries::Places;
 use crate::reader::Form;
-use crate::tree::{Kind, NodeId, Tree, Visit};
+use crate::tree::{Kind, NodeId, Style, Tree, Visit};
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 
 /// One of the two texts that were changed.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -170,6 +173,10 @@ fn single(tree: &Tree, id: NodeId, anchor: Option<String>) -> Shape {
     }
 }
 
+/// What a key means, and how often it was in its map before. Some files have a key twice, and the changes of both sides
+/// must not mix there.
+pub(super) type Key = (usize, usize);
+
 /// One text with its values in numbers.
 #[derive(Debug)]
 pub(super) struct Source<'a> {
@@ -177,6 +184,13 @@ pub(super) struct Source<'a> {
     pub(super) places: Places<'a>,
     pub(super) text: &'a str,
     meanings: HashMap<NodeId, usize>,
+    parts: RefCell<HashMap<NodeId, Rc<[u64]>>>,
+}
+
+fn hash(value: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
 }
 
 impl<'a> Source<'a> {
@@ -186,7 +200,51 @@ impl<'a> Source<'a> {
             places: Places::new(tree),
             text: tree.text(),
             meanings: meanings.read(tree),
+            parts: RefCell::default(),
         }
+    }
+
+    /// The entries of a map with their keys in numbers.
+    pub(super) fn entries(&self, map: NodeId) -> Vec<(Key, NodeId, NodeId)> {
+        let mut seen: HashMap<usize, usize> = HashMap::new();
+        let entry = |(key, value)| {
+            let meaning = self.meaning(key);
+            let number = seen.entry(meaning).and_modify(|number| *number += 1).or_insert(0);
+            ((meaning, *number), key, value)
+        };
+        self.tree.entries(map).map(entry).collect()
+    }
+
+    /// Every single value in an item with its key, and every line of its blocks of text, in a fixed order.
+    pub(super) fn parts(&self, item: NodeId) -> Rc<[u64]> {
+        if let Some(parts) = self.parts.borrow().get(&item) {
+            return Rc::clone(parts);
+        }
+        let mut parts = Vec::new();
+        let mut key = None;
+        for id in self.tree.below(item) {
+            let node = self.tree.node(id);
+            let is_key = key.is_none() && node.parent.is_some_and(|map| self.tree.node(map).kind == Kind::Map);
+            if is_key && id != item {
+                key = Some(self.meaning(id));
+                continue;
+            }
+            let key = key.take();
+            if node.is_collection() {
+                continue;
+            }
+            if node.style == Style::Literal {
+                let value = self.tree.value(id);
+                let lines = value.lines().map(str::trim).filter(|line| !line.is_empty());
+                parts.extend(lines.map(|line| hash((key, line))));
+            } else {
+                parts.push(hash((key, self.meaning(id))));
+            }
+        }
+        parts.sort_unstable();
+        let parts: Rc<[u64]> = parts.into();
+        self.parts.borrow_mut().insert(item, Rc::clone(&parts));
+        parts
     }
 
     pub(super) fn meaning(&self, id: NodeId) -> usize {

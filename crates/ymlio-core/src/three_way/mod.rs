@@ -20,7 +20,7 @@ use crate::parser::parse;
 use crate::problem::{Note, Problem, Result};
 use crate::proof::Proof;
 use crate::sequence::common;
-use crate::text::{BYTE_ORDER_MARK, Span, excerpt};
+use crate::text::{BYTE_ORDER_MARK, excerpt};
 use crate::tree::{TokenKind, Tree};
 use proof::{Merge, prove, prove_lines};
 use side::{Meanings, Source, Three};
@@ -64,8 +64,6 @@ pub struct Labels {
     pub ours: String,
     /// The name of the other file.
     pub theirs: String,
-    /// The name of the base. With it, conflicts show its lines too.
-    pub base: Option<String>,
     /// The length of `<<<<<<<`.
     pub size: usize,
 }
@@ -75,7 +73,6 @@ impl Default for Labels {
         Labels {
             ours: "ours".into(),
             theirs: "theirs".into(),
-            base: None,
             size: 7,
         }
     }
@@ -94,16 +91,23 @@ impl Merged {
         self.pieces.iter().any(|piece| matches!(piece, Piece::Undecided { .. }))
     }
 
-    /// The number of conflicts.
+    /// The result as it stands in the file, piece by piece.
+    fn blocks(&self) -> Vec<Block> {
+        let blocks = self.pieces.iter().map(|piece| match piece {
+            Piece::Undecided { texts, .. } => blocks(&texts.ours, &texts.theirs),
+            other => vec![Block::Same(other.text(Side::Ours).to_string())],
+        });
+        blocks.flatten().collect()
+    }
+
+    /// The number of places with marks in the text.
     pub fn conflicts(&self) -> usize {
-        let conflicts = self
-            .pieces
-            .iter()
-            .filter(|piece| matches!(piece, Piece::Undecided { .. }));
+        let blocks = self.blocks();
+        let conflicts = blocks.iter().filter(|block| matches!(block, Block::Different { .. }));
         conflicts.count()
     }
 
-    /// The result, with marks around each conflict.
+    /// The result, with marks around each difference that a person has to decide.
     pub fn text(&self, labels: &Labels) -> String {
         let mut text = String::new();
         let newline = break_kind(self.pieces.iter().map(|piece| piece.text(Side::Ours))).unwrap_or("\n");
@@ -115,26 +119,23 @@ impl Merged {
             }
             text.push_str(newline);
         };
-        for piece in &self.pieces {
-            let Piece::Undecided { texts, .. } = piece else {
-                text.push_str(piece.text(Side::Ours));
-                continue;
-            };
-            let lines = |text: &mut String, part: &str| {
-                text.push_str(part);
-                if !part.is_empty() && !part.ends_with(['\n', '\r']) {
-                    text.push_str(newline);
-                }
-            };
-            mark(&mut text, '<', &labels.ours);
-            lines(&mut text, &texts.ours);
-            if let Some(base) = &labels.base {
-                mark(&mut text, '|', base);
-                lines(&mut text, &texts.base);
+        let lines = |text: &mut String, part: &str| {
+            text.push_str(part);
+            if !part.is_empty() && !part.ends_with(['\n', '\r']) {
+                text.push_str(newline);
             }
-            mark(&mut text, '=', "");
-            lines(&mut text, &texts.theirs);
-            mark(&mut text, '>', &labels.theirs);
+        };
+        for block in self.blocks() {
+            match block {
+                Block::Same(same) => text.push_str(&same),
+                Block::Different { ours, theirs } => {
+                    mark(&mut text, '<', &labels.ours);
+                    lines(&mut text, &ours);
+                    mark(&mut text, '=', "");
+                    lines(&mut text, &theirs);
+                    mark(&mut text, '>', &labels.theirs);
+                }
+            }
         }
         self.ending.put(text)
     }
@@ -365,43 +366,55 @@ fn check_lines(writer: &Writer, sources: &Three<Source>) -> Result<()> {
     Ok(())
 }
 
-/// Every difference between the two sides as a conflict. What both have stays outside.
+/// Every difference between the two sides as a conflict.
 fn all_differences(texts: &Three<Cow<str>>, newline: &'static str) -> Writer {
-    /// So many equal lines between two conflicts do not divide them.
-    const FEWEST: usize = 3;
-    let [ours, theirs] = [&texts.ours, &texts.theirs].map(|text| lines(text).collect::<Vec<_>>());
     let mut writer = Writer::new(newline);
-    let mut gaps: Vec<(usize, usize, usize, usize)> = Vec::new();
+    writer.push(Piece::Undecided {
+        texts: Three::new(String::new(), texts.ours.to_string(), texts.theirs.to_string()),
+        from: Three::default(),
+    });
+    writer
+}
+
+/// A piece of a conflict: lines that both sides have, or a difference between them.
+enum Block {
+    Same(String),
+    Different { ours: String, theirs: String },
+}
+
+/// Divides a conflict, so that lines that both sides have stand outside of the marks.
+fn blocks(ours: &str, theirs: &str) -> Vec<Block> {
+    /// So many equal lines between two differences do not divide them.
+    const MOST: usize = 2;
+    let [ours, theirs] = [ours, theirs].map(|text| lines(text).collect::<Vec<_>>());
+    let mut gaps: Vec<[usize; 4]> = Vec::new();
     let (mut start, mut other_start) = (0, 0);
     for (end, other_end) in common(&ours, &theirs).into_iter().chain([(ours.len(), theirs.len())]) {
         if end > start || other_end > other_start {
-            match gaps.last_mut().filter(|(_, before, ..)| start - *before < FEWEST) {
-                Some(gap) => (gap.1, gap.3) = (end, other_end),
-                None => gaps.push((start, end, other_start, other_end)),
+            match gaps.last_mut() {
+                Some([_, before, _, other]) if start - *before <= MOST => (*before, *other) = (end, other_end),
+                _ => gaps.push([start, end, other_start, other_end]),
             }
         }
         (start, other_start) = (end + 1, other_end + 1);
     }
     let join = |lines: &[&str], start: usize, end: usize| lines.get(start..end).unwrap_or_default().concat();
+    let mut blocks = Vec::new();
     let mut at = 0;
-    for (start, end, other_start, other_end) in gaps {
+    for [start, end, other_start, other_end] in gaps {
         if start > at {
-            writer.push(Piece::Text(join(&ours, at, start)));
+            blocks.push(Block::Same(join(&ours, at, start)));
         }
-        writer.push(Piece::Undecided {
-            texts: Three::new(
-                String::new(),
-                join(&ours, start, end),
-                join(&theirs, other_start, other_end),
-            ),
-            from: Three::new(Span::default(), Span::default(), Span::default()),
+        blocks.push(Block::Different {
+            ours: join(&ours, start, end),
+            theirs: join(&theirs, other_start, other_end),
         });
         at = end;
     }
     if ours.len() > at {
-        writer.push(Piece::Text(join(&ours, at, ours.len())));
+        blocks.push(Block::Same(join(&ours, at, ours.len())));
     }
-    writer
+    blocks
 }
 
 /// Says where the layout of one side was not kept.
