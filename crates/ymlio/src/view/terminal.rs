@@ -2,7 +2,7 @@
 //! closes it or stops the program.
 
 use super::theme::Rgb;
-use crossterm::cursor::{Hide, MoveTo, Show, position};
+use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode, KeyModifiers,
 };
@@ -38,7 +38,7 @@ impl Screen {
     pub(super) fn open(has_mouse: bool) -> io::Result<Screen> {
         prepare_for_the_end();
         enter(has_mouse)?;
-        match Terminal::new(Painter { waiting: Vec::new() }) {
+        match Terminal::new(Painter::default()) {
             Ok(terminal) => Ok(Screen { terminal, has_mouse }),
             Err(error) => {
                 give_back();
@@ -166,8 +166,10 @@ fn wait_for_signals() {
 // ---- drawing
 
 /// Turns cells into what the terminal understands.
+#[derive(Default)]
 struct Painter {
     waiting: Vec<u8>,
+    cursor: Position,
 }
 
 impl Backend for Painter {
@@ -215,12 +217,13 @@ impl Backend for Painter {
     }
 
     fn get_cursor_position(&mut self) -> io::Result<Position> {
-        position().map(Position::from)
+        // some terminals never answer this question, and nobody else moves the cursor
+        Ok(self.cursor)
     }
 
     fn set_cursor_position<Place: Into<Position>>(&mut self, place: Place) -> io::Result<()> {
-        let Position { x, y } = place.into();
-        queue!(self.waiting, MoveTo(x, y))
+        self.cursor = place.into();
+        queue!(self.waiting, MoveTo(self.cursor.x, self.cursor.y))
     }
 
     fn clear(&mut self) -> io::Result<()> {
@@ -440,7 +443,7 @@ mod tests {
 
     #[test]
     fn cells_become_the_sequences_of_a_terminal() {
-        let mut painter = Painter { waiting: Vec::new() };
+        let mut painter = Painter::default();
         let mut cell = Cell::default();
         cell.set_char('a').set_fg(Color::Rgb(1, 2, 3));
         let bold = {
