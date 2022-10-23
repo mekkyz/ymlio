@@ -44,3 +44,10 @@ path = "fuzz_targets/libyaml.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "repairs"
+path = "fuzz_targets/repairs.rs"
+test = false
+doc = false
+bench = false
