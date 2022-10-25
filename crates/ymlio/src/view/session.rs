@@ -950,7 +950,7 @@ impl Session {
         };
         let (document, path) = self.check_can_change(here)?;
         let text = self.edit_text(document, &path)?;
-        let place = find_place(&self.outline, self.outline.lines_of(here), &text);
+        let place = find_place(&self.outline, here, &text);
         let row = self.line.saturating_sub(place.first);
         let action = Action::Edit {
             before: text.clone(),
@@ -1224,7 +1224,7 @@ impl Session {
 
     /// Makes changes in a text of somebody else. Returns the paths that somebody else has changed too.
     fn make_again(&mut self, before: &Outline, changes: Vec<Change>) -> Result<Vec<String>> {
-        let now = Outline::new(&parse(&self.outline.text.clone()));
+        let now = Outline::new(&parse(&self.outline.text));
         let value = |outline: &Outline, change: &Change| {
             let entry = outline.entry(outline.find(change.document, &change.path)?);
             outline.text.get(entry.value.clone()).map(String::from)

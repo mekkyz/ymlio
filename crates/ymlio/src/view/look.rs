@@ -707,24 +707,22 @@ impl Page<'_, '_> {
             // a long line moves to the left so that the cursor stays visible
             let room = usize::from(right.saturating_sub(x + 1)).max(1);
             let left = (to_cursor + 1).saturating_sub(room);
-            match checked.filter(|outline| outline.line(row) == text) {
-                Some(outline) => {
-                    FileLine {
-                        outline,
-                        line: row,
-                        background: theme.bar,
-                        left,
-                        marked: Vec::new(),
-                    }
-                    .draw(self.pen, theme, x, y, right);
+            let end = match checked.filter(|outline| outline.line(row) == text) {
+                Some(outline) => FileLine {
+                    outline,
+                    line: row,
+                    background: theme.bar,
+                    left,
+                    marked: Vec::new(),
                 }
-                None if left == 0 => {
-                    self.pen.put(x, y, right, text, theme.base.patch(theme.bar));
-                }
+                .draw(self.pen, theme, x, y, right),
                 None => {
                     let rest: String = text.chars().skip(left).collect();
-                    self.pen.put(x, y, right, &rest, theme.base.patch(theme.bar));
+                    self.pen.put(x, y, right, &rest, theme.base.patch(theme.bar))
                 }
+            };
+            if row + 1 == area.line_count() {
+                self.pen.put(end, y, right, &place.behind, theme.faint.patch(theme.bar));
             }
             if row == area.row() {
                 let column = u16::try_from(to_cursor - left.min(to_cursor)).unwrap_or(0);

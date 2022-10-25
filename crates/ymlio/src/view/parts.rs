@@ -403,6 +403,14 @@ fn wish_for(session: &Session) -> Result<(SplitWish, String, String)> {
             "i or e opens the line with the mistake",
         ));
     }
+    if outline.is_template {
+        let message = "this is a template and stays in one piece";
+        return Err(Problem::new(
+            "template",
+            message,
+            "take apart what the template produces",
+        ));
+    }
     let file = Folder::new(&session.name);
     let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     if outline.has_several_documents() {

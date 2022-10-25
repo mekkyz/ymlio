@@ -60,6 +60,8 @@ pub(super) struct Entry {
     pub(super) key: Option<Range<usize>>,
     /// The value without its anchor and its tag.
     pub(super) value: Range<usize>,
+    /// Where the value starts together with its anchor and its tag.
+    pub(super) outer_start: usize,
     /// The value as programs read it, empty for a map and a list.
     pub(super) text: Box<str>,
     pub(super) anchor: Box<str>,
@@ -142,6 +144,10 @@ impl Outline {
         }];
         while let Some(next) = open.pop() {
             let id = self.add_entry(tree, next.key, next.value, next.parent, next.index);
+            if is_code(tree, next.value) {
+                self.is_template = true;
+                continue;
+            }
             let first = open.len();
             let parent = Some(id);
             if tree.node(next.value).kind == Kind::Map {
@@ -188,7 +194,8 @@ impl Outline {
             &name,
         )
             .hash(&mut hasher);
-        let text = if node.has_action {
+        let has_action = node.has_action || is_code(tree, value);
+        let text = if has_action {
             tree.raw(node.span).into()
         } else if node.kind == Kind::Alias {
             format!("*{}", tree.alias(value))
@@ -199,7 +206,11 @@ impl Outline {
             parent,
             document: node.document as usize,
             depth: above.map_or(0, |above| above.depth + 1),
-            holds: what_it_holds(tree, value, &text),
+            holds: if has_action && !node.has_action {
+                Holds::Text
+            } else {
+                what_it_holds(tree, value, &text)
+            },
             index,
             count: 0,
             after: 0,
@@ -208,11 +219,12 @@ impl Outline {
             step,
             key: key.map(|key| tree.node(key).span.range()),
             value: node.span.range(),
+            outer_start: node.outer().range().start,
             text: text.into(),
             anchor: tree.anchor(value).unwrap_or_default().into(),
             is_block_text: matches!(node.style, Style::Literal | Style::Folded),
             is_quoted: matches!(node.style, Style::Single | Style::Double),
-            has_action: node.has_action,
+            has_action,
             is_double: false,
         });
         self.entries.len() - 1
@@ -256,7 +268,13 @@ impl Outline {
                 scalars.push((key.clone(), Class::Key));
             }
             if !entry.is_collection() && !entry.value.is_empty() {
-                scalars.push((entry.value.clone(), Class::Value(entry.holds)));
+                let is_code = entry.has_action && entry.text.starts_with("{{") && entry.text.ends_with("}}");
+                let class = if is_code {
+                    Class::Template
+                } else {
+                    Class::Value(entry.holds)
+                };
+                scalars.push((entry.value.clone(), class));
             }
         }
         let mut scalars = scalars.into_iter().peekable();
@@ -273,6 +291,11 @@ impl Outline {
                         _ => Class::Value(Holds::Text),
                     }
                 }
+                // the braces of code that is valid YAML by accident
+                Token::OpenMap | Token::CloseMap if self.is_template => match scalars.peek() {
+                    Some((place, Class::Template)) if place.contains(&span.start) => Class::Template,
+                    _ => continue,
+                },
                 _ => continue,
             };
             let raw = tree.raw(token.span);
@@ -592,6 +615,14 @@ fn line_starts(text: &str) -> Vec<usize> {
     std::iter::once(0).chain(starts.filter(behind_the_end)).collect()
 }
 
+/// True for code such as `type: {{ .Values.type }}`. It is valid YAML by accident, a map whose key is a map, but nobody
+/// means that.
+fn is_code(tree: &Tree, id: NodeId) -> bool {
+    let is_flow_map = |id| tree.node(id).kind == Kind::Map && tree.node(id).style == Style::Flow;
+    let first = tree.entries(id).next();
+    is_flow_map(id) && first.is_some_and(|(key, _)| is_flow_map(key)) && tree.raw(tree.node(id).span).starts_with("{{")
+}
+
 fn name_of_key(tree: &Tree, key: NodeId) -> (String, Option<Step>) {
     const LONGEST: usize = 40;
     let node = tree.node(key);
@@ -758,6 +789,21 @@ mod tests {
         );
         assert!(outline.entry(find(&outline, "a")).has_action);
         assert!(!outline.entry(find(&outline, "b")).has_action);
+    }
+
+    #[test]
+    fn code_that_is_valid_yaml_by_accident_is_still_code() {
+        let text = "type: {{ .Values.type }}\nlist:\n  - {{ x }}\nmap: {b: {c: 1}}\n";
+        let tree = parse(text);
+        assert!(!tree.is_template());
+        let code = Outline::new(&tree);
+        assert!(code.is_template && !outline("a: \"{{ x }}\"\nb: ${{ x }}\n").is_template);
+        let entry = code.entry(find(&code, "type"));
+        assert!(entry.has_action && entry.count == 0);
+        assert_eq!((&*entry.text, entry.holds), ("{{ .Values.type }}", Holds::Text));
+        assert!(code.entry(find(&code, "list[0]")).has_action);
+        assert!(!code.entry(find(&code, "map.b")).has_action);
+        assert!(code.runs_of_line(0).skip(1).all(|run| run.class == Class::Template));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Editing a text of several lines in its place.
 
 use super::engine::Change;
-use super::outline::Outline;
+use super::outline::{EntryId, Outline};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::ops::Range;
 
@@ -33,6 +33,8 @@ pub(super) struct Place {
     pub(super) covers: usize,
     /// What stands before its first line, such as a key or a dash.
     pub(super) before: String,
+    /// What stands behind its last line, such as the rest of a list in brackets.
+    pub(super) behind: String,
     /// How far all other lines are moved in.
     pub(super) indentation: usize,
 }
@@ -296,20 +298,25 @@ fn lines_of(text: &str) -> Vec<Line> {
     lines
 }
 
-/// Finds the lines of the file that an edited part came from. `first` is the line where its entry starts.
-pub(super) fn find_place(outline: &Outline, (first, last): (usize, usize), part: &str) -> Place {
+/// Finds the lines of the file that an edited part came from.
+pub(super) fn find_place(outline: &Outline, id: EntryId, part: &str) -> Place {
+    let entry = outline.entry(id);
+    let (first, last) = outline.lines_of(id);
     let lines = lines_of(part);
-    let is_same = |start: usize| {
-        lines.iter().enumerate().all(|(number, line)| {
-            let (whole, part) = (outline.line(start + number).trim_end(), line.text.trim_end());
-            match whole.strip_suffix(part) {
-                Some(before) => number == 0 || before.trim_start_matches([' ', '\t']).is_empty(),
-                None => false,
-            }
-        })
-    };
-    // a part starts beside its key or below it
-    let found = (first..=first + 1).find(|start| !lines.is_empty() && is_same(*start));
+    if let [only] = lines.as_slice()
+        && let Some(place) = place_in_line(outline, entry.outer_start, &only.text)
+    {
+        return place;
+    }
+    // comments above the value belong to a part that has nothing beside its first line
+    let is_above = |line: &&Line| line.text.trim().is_empty() || line.text.starts_with('#');
+    let above = lines.iter().take_while(is_above).count();
+    let value = outline.line_of(entry.outer_start);
+    let starts = [value.checked_sub(above), Some(first), Some(first + 1)];
+    let found = starts
+        .into_iter()
+        .flatten()
+        .find(|start| is_at(outline, *start, &lines));
     let Some(start) = found else {
         let first_line = outline.line(first);
         let spaces = first_line.len() - first_line.trim_start().len();
@@ -317,6 +324,7 @@ pub(super) fn find_place(outline: &Outline, (first, last): (usize, usize), part:
             first: first + 1,
             covers: last - first,
             before: " ".repeat(spaces + STEP),
+            behind: String::new(),
             indentation: spaces + STEP,
         };
     };
@@ -328,13 +336,41 @@ pub(super) fn find_place(outline: &Outline, (first, last): (usize, usize), part:
     };
     let others = (1..lines.len()).filter_map(before).map(str::len);
     let first_line = before(0).unwrap_or_default();
-    let indentation = others.min().unwrap_or_else(|| super::pen::width(first_line));
     Place {
         first: start,
         covers: lines.len(),
         before: first_line.into(),
-        indentation,
+        behind: String::new(),
+        indentation: others.min().unwrap_or(first_line.len()),
     }
+}
+
+/// The place of a part that is on one line, with what stands around it there.
+fn place_in_line(outline: &Outline, start: usize, part: &str) -> Option<Place> {
+    let line = outline.line_of(start);
+    let (before, rest) = outline.line(line).split_at_checked(start - outline.line_start(line))?;
+    let behind = rest.strip_prefix(part)?;
+    let indentation = before.len() - before.trim_start_matches(' ').len();
+    Some(Place {
+        first: line,
+        covers: 1,
+        before: before.into(),
+        behind: behind.into(),
+        indentation,
+    })
+}
+
+/// True if a part stands at these lines of the file. Very few of its lines may be written in another way, such as the mark
+/// of a text at the end of a file without a line break.
+fn is_at(outline: &Outline, start: usize, lines: &[Line]) -> bool {
+    let others = lines.iter().enumerate().filter(|(number, line)| {
+        let (whole, part) = (outline.line(start + number).trim_end(), line.text.trim_end());
+        match whole.strip_suffix(part) {
+            Some(before) => *number > 0 && !before.trim_start_matches([' ', '\t']).is_empty(),
+            None => true,
+        }
+    });
+    others.count() <= lines.len() / 10 && !lines.is_empty()
 }
 
 #[cfg(test)]
@@ -421,24 +457,27 @@ mod tests {
 
     #[test]
     fn a_part_is_found_in_its_file() {
-        let text = "a: # beside\n  # above\n  b: 1\nc:\n  - d: 1\n    e: |\n      x\n\nf: [1]\n";
+        let text = "a: # beside\n  # above\n  b: 1\nc:\n  - d: 1\n    e: |\n      x\n\n# g\ng: &x [1, 2]\n";
         let tree = parse(text);
         let outline = Outline::new(&tree);
-        for (path, first, covers, before, indentation) in [
-            ("a", 0, 3, "a: ", 2),
-            ("a.b", 2, 1, "  b: ", 5),
-            ("c", 4, 3, "  ", 2),
-            ("c[0]", 4, 3, "  - ", 4),
-            ("c[0].e", 5, 2, "    e: ", 4),
-            ("f", 8, 1, "f: ", 3),
+        for (path, first, covers, before, behind, indentation) in [
+            ("", 0, 10, "", "", 0),
+            ("a", 0, 3, "a: ", "", 2),
+            ("a.b", 2, 1, "  b: ", "", 2),
+            ("c", 4, 3, "  ", "", 2),
+            ("c[0]", 4, 3, "  - ", "", 4),
+            ("c[0].e", 5, 2, "    e: ", "", 4),
+            ("g", 9, 1, "g: ", "", 0),
+            ("g[0]", 9, 1, "g: &x [", ", 2]", 0),
         ] {
             let id = outline.find(0, &path.parse().unwrap()).unwrap();
             let part = tree.edit_text(0, &path.parse().unwrap()).unwrap();
-            let place = find_place(&outline, outline.lines_of(id), &part);
+            let place = find_place(&outline, id, &part);
             let expected = Place {
                 first,
                 covers,
                 before: before.into(),
+                behind: behind.into(),
                 indentation,
             };
             assert_eq!(place, expected, "{path}: {part:?}");
