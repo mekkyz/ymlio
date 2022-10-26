@@ -408,21 +408,24 @@ impl Outline {
         (first, self.line_of(start + used.saturating_sub(1)).max(first))
     }
 
-    /// The first entry that starts on a line, or the one that goes on there.
+    /// The first entry that starts on a line, or the one that goes on there. Lines above all entries belong to the first one.
     pub(super) fn at_line(&self, line: usize) -> Option<EntryId> {
         let start = self.line_start(line);
         let end = start + self.line(line).len();
         let behind = self.entries.partition_point(|entry| entry.start() <= end);
         let first = self.entries.partition_point(|entry| entry.start() < start);
         let starts_here = (first..behind).find(|id| !self.is_hidden(*id));
-        starts_here.or_else(|| behind.checked_sub(1)).map(|id| self.shown(id))
+        let goes_on = || behind.checked_sub(1).or((!self.entries.is_empty()).then_some(0));
+        starts_here.or_else(goes_on).map(|id| self.shown(id))
     }
 
     /// The innermost entry at a place of the text.
     pub(super) fn at_place(&self, at: usize) -> Option<EntryId> {
         let line = self.line_of(at);
         let behind = self.entries.partition_point(|entry| entry.start() <= at);
-        let last = behind.checked_sub(1)?;
+        let Some(last) = behind.checked_sub(1) else {
+            return self.at_line(line);
+        };
         let around = self.upwards(last).find(|id| self.entry(*id).end() >= at);
         match around.filter(|id| self.lines_of(*id).0 == line || !self.entry(*id).is_collection()) {
             Some(id) => Some(self.shown(id)),
@@ -717,6 +720,8 @@ mod tests {
         ] {
             assert_eq!(path(shop.at_line(line)), expected);
         }
+        let comment = outline("# above\n\na: 1\n");
+        assert_eq!((comment.at_line(0), comment.at_place(3)), (Some(1), Some(1)));
         let at = SHOP.find("no}").unwrap();
         assert_eq!(path(shop.at_place(at)), "services.db.b");
         assert_eq!(path(shop.at_place(SHOP.find("# note").unwrap())), "services.web.image");

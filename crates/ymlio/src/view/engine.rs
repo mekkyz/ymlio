@@ -17,6 +17,8 @@ pub(super) enum Action {
     Set {
         value: String,
         read_as: ReadAs,
+        /// The key is new and looks like a typing mistake, which a command asks about.
+        is_odd_key: bool,
     },
     Delete,
     /// The part was edited as a text. `before` is what it was.
@@ -38,7 +40,7 @@ impl Change {
     pub(super) fn make(&self, editor: &mut Editor) -> Result<()> {
         let Change { document, path, action } = self;
         match action {
-            Action::Set { value, read_as } => {
+            Action::Set { value, read_as, .. } => {
                 let options = SetOptions {
                     read_as: *read_as,
                     creates_path: false,
@@ -415,6 +417,7 @@ mod tests {
             action: Action::Set {
                 value: value.into(),
                 read_as: ReadAs::LikeBefore,
+                is_odd_key: false,
             },
         }
     }

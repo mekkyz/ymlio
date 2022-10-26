@@ -11,6 +11,7 @@ use ratatui_core::backend::TestBackend;
 use ratatui_core::terminal::{Frame, Terminal};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use ymlio_core::{Problem, Result, SetOptions, parse};
 
@@ -741,6 +742,30 @@ fn the_same_commands_give_the_same_text() {
     assert_eq!(run_commands(SHOP, &commands).unwrap(), player.text());
 }
 
+#[test]
+fn a_command_says_that_an_odd_key_is_meant() {
+    let mut player = Player::new("web:\n  image: x\n");
+    player.press("aimgae: y<enter>aport: 80<enter>s");
+    player
+        .has("ymlio set --create shop.yml web.imgae y")
+        .has("ymlio set shop.yml web.port 80");
+}
+
+#[test]
+fn the_view_starts_at_a_line_or_a_place_in_it() {
+    let session = |line, column| {
+        let mut session = Session::new(None, "shop.yml".into(), SHOP.into()).unwrap();
+        session.start_at(line, column);
+        let path = session.outline.path_for_people(session.here.unwrap());
+        (path, session.line)
+    };
+    assert_eq!(session(12, None), ("services.web.ports[0]".into(), 11));
+    assert_eq!(session(6, Some(30)), ("x-logging.options.max-file".into(), 5));
+    assert_eq!(session(6, Some(500)), ("x-logging.options".into(), 5));
+    assert_eq!(session(999, None).0, "volumes");
+    assert_eq!(session(0, Some(0)).1, 0);
+}
+
 /// Does what the commands do, without the program.
 fn run_commands(text: &str, commands: &[String]) -> Result<String> {
     let mut text = text.to_string();
@@ -754,6 +779,8 @@ fn run_commands(text: &str, commands: &[String]) -> Result<String> {
             match option {
                 "--text" => options.read_as = ymlio_core::ReadAs::Text,
                 "--yaml" => options.read_as = ymlio_core::ReadAs::Yaml,
+                "--create" => options.creates_path = true,
+                "--" => break,
                 "--document" => document = words.next().unwrap().parse::<usize>().unwrap() - 1,
                 other => panic!("{other}"),
             }
@@ -1450,36 +1477,185 @@ fn line_by_line_a_broken_and_an_empty_file_say_what_to_do() {
     assert_eq!(written, "name: shop\n");
 }
 
-// ---- real files
+// ---- keys that nobody planned
 
-/// `YMLIO_FILES` names a list of files. Each one is opened, every page of it is drawn, and parts and values go there and
-/// back. Without the variable only the files of these tests are tried.
-#[test]
-fn real_files_are_opened_changed_and_stay_as_they_were() {
-    let list = std::env::var("YMLIO_FILES")
-        .ok()
-        .map(|list| std::fs::read_to_string(list).unwrap());
-    let files: Vec<PathBuf> = list.iter().flat_map(|list| list.lines()).map(PathBuf::from).collect();
-    let mut count = Count::default();
-    check_text(SHOP, Path::new("shop.yml"), &mut count);
-    let next = AtomicUsize::new(0);
-    let counts: Vec<Count> = std::thread::scope(|scope| {
-        let work = || {
-            let mut count = Count::default();
-            while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-                match std::fs::read_to_string(file) {
-                    Ok(text) => check_text(&text, file, &mut count),
-                    Err(_) => count.unreadable += 1,
+/// The same random numbers in every run.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        // the steps of xorshift
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        usize::try_from(self.0 % sides as u64).unwrap()
+    }
+}
+
+/// Hundreds of keys, clicks and pasted texts in any order. Nothing breaks, a file that can be read stays one, and
+/// everything goes back.
+fn play_wildly(text: &str, seed: u64, count: usize) {
+    const KEYS: [&str; 62] = [
+        "j",
+        "k",
+        "<down>",
+        "<up>",
+        "g",
+        "G",
+        "J",
+        "K",
+        "<tab>",
+        "<right>",
+        "<left>",
+        " ",
+        "+",
+        "-",
+        "<enter>",
+        "<enter>",
+        "<enter>",
+        "<esc>",
+        "<esc>",
+        "/",
+        "n",
+        "N",
+        "w",
+        "c",
+        "i",
+        "e",
+        "a",
+        "d",
+        "t",
+        "u",
+        "U",
+        "s",
+        "p",
+        "h",
+        "y",
+        "Y",
+        "?",
+        "<pagedown>",
+        "<pageup>",
+        "<home>",
+        "<end>",
+        "<ctrl-d>",
+        "<ctrl-u>",
+        "<ctrl-s>",
+        "<ctrl-z>",
+        "<ctrl-k>",
+        "<back>",
+        "<delete>",
+        "<backtab>",
+        "x",
+        "o",
+        "f",
+        ":",
+        ": ",
+        "\"",
+        "#",
+        "[",
+        "{",
+        "&a",
+        "*a",
+        "ä",
+        "7",
+    ];
+    let options = Options {
+        history: Some(stand_in),
+        ..Options::default()
+    };
+    let mut player = Player::with(text, (80, 24), options);
+    player.view.surface.editor = |text| Ok(text.replacen('a', "b", 1));
+    // these two are edited as a whole, and that can stay broken
+    let was_broken = player.view.session.outline.problem.is_some() || text.is_empty();
+    let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    for _ in 0..count {
+        match dice.roll(20) {
+            0 => {
+                let (column, row) = (dice.roll(80), dice.roll(24));
+                player.click(u16::try_from(column).unwrap(), u16::try_from(row).unwrap());
+            }
+            1 => player.take(Event::Paste("b: 1\n- c\n".into())),
+            2 => {
+                let (width, height) = (dice.roll(120), dice.roll(50));
+                let terminal = &mut player.view.surface.terminal;
+                let size = (u16::try_from(width + 1).unwrap(), u16::try_from(height + 1).unwrap());
+                terminal.backend_mut().resize(size.0, size.1);
+            }
+            _ => {
+                let key = KEYS[dice.roll(KEYS.len())];
+                // the files of these two pages would be written into the folder of the tests
+                let is_writing = matches!(player.view.mode, Mode::Parts(_)) && ["<enter>", "o"].contains(&key);
+                if !is_writing {
+                    player.press(key);
                 }
             }
-            count
-        };
-        let workers: Vec<_> = (0..4).map(|_| scope.spawn(work)).collect();
-        workers.into_iter().map(|worker| worker.join().unwrap()).collect()
-    });
-    for other in counts {
-        count.add(other);
+        }
+        player.view.is_over = false;
+        let is_broken = player.view.session.outline.problem.is_some();
+        assert!(
+            was_broken || !is_broken,
+            "seed {seed}: the text is broken now:\n{}",
+            player.text()
+        );
     }
+    player.view.mode = Mode::Look;
+    while player.view.session.has_steps() {
+        player.view.session.undo().unwrap();
+    }
+    assert_eq!(player.text(), text, "seed {seed}: not everything goes back");
+}
+
+#[test]
+fn random_keys_break_nothing() {
+    let texts = [
+        SHOP,
+        "",
+        "a: &x {b: 1, b: 2}\nc: *x\n---\n- |\n  text\n-\n- {{ x }}\n",
+        "{{- if .x }}\na: 1\n{{- else }}\na: {{ .b }}\n{{- end }}\nlist:\n  - 1\n",
+        "a: \"x\nb: [1\nc:\td\n",
+        "a: 1\r\nb:\r\n  - x: 日本\r\n    y: no\r\n",
+    ];
+    for (number, text) in texts.iter().enumerate() {
+        for seed in 0..4 {
+            play_wildly(text, number as u64 * 100 + seed + 1, 300);
+        }
+    }
+    with_listed_files(|_, text| play_wildly(text, text.len() as u64 + 1, 150));
+}
+
+// ---- real files
+
+/// Does something with every file of the list that `YMLIO_FILES` names. Without the variable there is none.
+fn with_listed_files(work: impl Fn(&Path, &str) + Sync) {
+    let Ok(list) = std::env::var("YMLIO_FILES") else { return };
+    let list = std::fs::read_to_string(list).unwrap();
+    let files: Vec<&Path> = list.lines().map(Path::new).collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Ok(text) = std::fs::read_to_string(file) {
+                        work(file, &text);
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Each file is opened, every page of it is drawn, and parts and values go there and back.
+#[test]
+fn real_files_are_opened_changed_and_stay_as_they_were() {
+    let count = Mutex::new(Count::default());
+    let check = |file: &Path, text: &str| {
+        let mut own = Count::default();
+        check_text(text, file, &mut own);
+        count.lock().unwrap().add(own);
+    };
+    check(Path::new("shop.yml"), SHOP);
+    with_listed_files(check);
+    let count = count.into_inner().unwrap();
     println!("{count:?}");
     assert!(count.problems.is_empty(), "{:#?}", count.problems);
 }
@@ -1487,7 +1663,6 @@ fn real_files_are_opened_changed_and_stay_as_they_were() {
 #[derive(Default, Debug)]
 struct Count {
     files: usize,
-    unreadable: usize,
     broken: usize,
     templates: usize,
     parts: usize,
@@ -1501,7 +1676,6 @@ struct Count {
 impl Count {
     fn add(&mut self, other: Count) {
         self.files += other.files;
-        self.unreadable += other.unreadable;
         self.broken += other.broken;
         self.templates += other.templates;
         self.parts += other.parts;

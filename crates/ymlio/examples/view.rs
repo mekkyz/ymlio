@@ -2,7 +2,7 @@
 //!
 //! - `view FILE` opens a file, `view -` standard input, and `view` lets you choose one
 //! - `--plain` asks and answers line by line, `--no-mouse` leaves the mouse to the terminal
-//! - `--line NUMBER` starts at a line, `--theme dark|light|terminal` names the colours
+//! - `--line NUMBER` and `--column NUMBER` name the place to start, `--theme dark|light|terminal` names the colours
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -19,6 +19,7 @@ fn read_arguments() -> Result<(Option<PathBuf>, Options)> {
             "--plain" => options.is_plain = true,
             "--no-mouse" => options.without_mouse = true,
             "--line" => options.line = value().parse().ok(),
+            "--column" => options.column = value().parse().ok(),
             "--theme" => {
                 options.colours = match value().as_str() {
                     "dark" => Colours::Dark,
@@ -36,7 +37,7 @@ fn read_arguments() -> Result<(Option<PathBuf>, Options)> {
 
 fn run() -> Result<()> {
     let (file, options) = read_arguments()?;
-    if !has_person() && !options.is_plain {
+    if !has_person() {
         return Err(Problem::new("no-terminal", "the view needs a terminal", ""));
     }
     let file = match file {
