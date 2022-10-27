@@ -1054,7 +1054,10 @@ fn stand_in(question: &PastQuestion) -> Result<Past> {
     Ok(Past {
         changes: vec![
             change("a", Some("nginx:1.26"), "nginx:1.27"),
-            change("b", None, "nginx:1.26"),
+            PastChange {
+                place: Some("web.picture".into()),
+                ..change("b", None, "nginx:1.26")
+            },
         ],
         notes: vec!["the history ends at a shallow copy".into()],
     })
@@ -1076,6 +1079,7 @@ fn older_values_come_from_the_history() {
     player.press("j").press("k");
     player
         .has("2026-12-01  changed  nginx:1.26 → nginx:1.27")
+        .has("added    web.picture  nginx:1.26")
         .has("2 changes")
         .has("commit   aaaaaaaaaaaa  2026-12-01T10:00:00+01:00  Alice")
         .has("the history ends");

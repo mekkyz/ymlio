@@ -340,13 +340,13 @@ pub(super) fn ask_for_colours() -> Option<(Rgb, Rgb)> {
 }
 
 /// True if there is an answer such as `ESC [ ? 6 c`.
-#[cfg_attr(not(unix), expect(dead_code, reason = "only asked where a terminal can answer"))]
+#[cfg(any(unix, test))]
 fn has_last_answer(answers: &[u8]) -> bool {
     let start = answers.windows(3).position(|piece| piece == b"\x1b[?");
     start.is_some_and(|start| answers.iter().skip(start).any(|byte| *byte == b'c'))
 }
 
-#[cfg_attr(not(unix), expect(dead_code, reason = "only asked where a terminal can answer"))]
+#[cfg(any(unix, test))]
 fn read_colours(answers: &[u8]) -> Option<(Rgb, Rgb)> {
     let answers = String::from_utf8_lossy(answers);
     let colour = |number: &str| {
