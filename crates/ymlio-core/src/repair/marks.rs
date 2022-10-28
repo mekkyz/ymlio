@@ -222,9 +222,10 @@ fn missing_colon(attempts: &mut Attempts, number: usize, line: &Line) {
         let is_key = is_word(key) && key.starts_with(char::is_alphabetic) && !key.contains(['/', '(', '.']);
         if is_key && !value.trim().is_empty() && !line.is_item() {
             let message = format!("a colon is missing after {}", excerpt(key));
-            attempts.add_everywhere(number, |line| {
+            let key = key.to_string();
+            attempts.add_everywhere(number, move |line| {
                 let (column, body) = line.body();
-                let behind = body.strip_prefix(key)?;
+                let behind = body.strip_prefix(key.as_str())?;
                 let is_same = line.pair().is_none() && behind.starts_with(' ') && !behind.trim().is_empty();
                 let at = line.start + column + key.len();
                 let attempt = Attempt::new(at, "missing-colon", 115, &message, "write a colon after the key");

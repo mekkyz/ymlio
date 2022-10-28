@@ -314,7 +314,7 @@ fn replace_tabs(attempts: &mut Attempts, number: usize, line: &Line) {
     let message = "a tab is used for the indentation, but YAML allows only spaces there";
     let page = attempts.page;
     let margin = |line: &Line| line.text.len() - line.text.trim_start_matches([' ', '\t']).len();
-    let width = |line: &Line, tab: usize| {
+    let width = move |line: &Line, tab: usize| {
         let before = line.text.get(..margin(line)).unwrap_or_default();
         before
             .bytes()
@@ -323,7 +323,7 @@ fn replace_tabs(attempts: &mut Attempts, number: usize, line: &Line) {
     };
     for (place, tab) in [page.step, 2, 4, 8].into_iter().enumerate() {
         let cost = 60 + 3 * u32::try_from(place).unwrap_or(0);
-        attempts.add_everywhere(number, |line| {
+        attempts.add_everywhere(number, move |line| {
             let attempt = Attempt::new(line.at(), "tab", cost, message, "write spaces and no tab");
             line.has_tab()
                 .then(|| attempt.replace(line.start, line.start + margin(line), spaces(width(line, tab))))
