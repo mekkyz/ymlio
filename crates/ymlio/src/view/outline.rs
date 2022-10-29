@@ -55,8 +55,8 @@ pub(super) struct Entry {
     pub(super) after: EntryId,
     /// The key, empty for an item and for a document.
     pub(super) name: Box<str>,
-    /// `None` for a document, and for a key that no path can name.
-    pub(super) step: Option<Step>,
+    /// The key is a map, a list or an alias, so no path can name it.
+    is_odd_key: bool,
     pub(super) key: Option<Range<usize>>,
     /// The value without its anchor and its tag.
     pub(super) value: Range<usize>,
@@ -78,6 +78,24 @@ pub(super) struct Entry {
 impl Entry {
     pub(super) fn is_collection(&self) -> bool {
         matches!(self.holds, Holds::Map | Holds::List)
+    }
+
+    /// The last step of its path, `None` for a document and for a key that no path can name.
+    fn step(&self) -> Option<Step> {
+        match &self.key {
+            Some(_) if self.is_odd_key => None,
+            Some(_) => Some(Step::Key(self.name.to_string())),
+            None => (!self.is_document()).then_some(Step::Index(self.index)),
+        }
+    }
+
+    /// True if a step of a path leads here.
+    fn is_meant(&self, step: &Step) -> bool {
+        match step {
+            Step::Key(key) => self.key.is_some() && !self.is_odd_key && *self.name == **key,
+            Step::Index(index) => self.key.is_none() && self.index == *index,
+            Step::NewItem | Step::Pointer(_) => false,
+        }
     }
 
     pub(super) fn is_document(&self) -> bool {
@@ -180,11 +198,7 @@ impl Outline {
         index: usize,
     ) -> EntryId {
         let node = tree.node(value);
-        let (name, step) = match (key, parent) {
-            (Some(key), _) => name_of_key(tree, key),
-            (None, Some(_)) => (String::new(), Some(Step::Index(index))),
-            (None, None) => (String::new(), None),
-        };
+        let name = key.map(|key| name_of_key(tree, key)).unwrap_or_default();
         let above = parent.and_then(|parent| self.entries.get(parent));
         let mut hasher = DefaultHasher::new();
         (
@@ -216,7 +230,7 @@ impl Outline {
             after: 0,
             identity: hasher.finish(),
             name: name.into(),
-            step,
+            is_odd_key: key.is_some_and(|key| tree.node(key).kind != Kind::Scalar),
             key: key.map(|key| tree.node(key).span.range()),
             value: node.span.range(),
             outer_start: node.outer().range().start,
@@ -445,7 +459,7 @@ impl Outline {
     /// The path of an entry, `None` if a key on the way is a map or a list.
     pub(super) fn path(&self, id: EntryId) -> Option<Path> {
         let around = self.upwards(id).filter(|id| !self.entry(*id).is_document());
-        let mut steps: Vec<Step> = around.map(|id| self.entry(id).step.clone()).collect::<Option<_>>()?;
+        let mut steps: Vec<Step> = around.map(|id| self.entry(id).step()).collect::<Option<_>>()?;
         steps.reverse();
         Some(steps.into_iter().collect())
     }
@@ -471,8 +485,7 @@ impl Outline {
         let is_root = |entry: &Entry| entry.is_document() && entry.document == document;
         let root = self.entries.iter().position(is_root)?;
         path.steps().iter().try_fold(root, |at, step| {
-            self.children(at)
-                .find(|child| self.entry(*child).step.as_ref() == Some(step))
+            self.children(at).find(|child| self.entry(*child).is_meant(step))
         })
     }
 
@@ -626,14 +639,13 @@ fn is_code(tree: &Tree, id: NodeId) -> bool {
     is_flow_map(id) && first.is_some_and(|(key, _)| is_flow_map(key)) && tree.raw(tree.node(id).span).starts_with("{{")
 }
 
-fn name_of_key(tree: &Tree, key: NodeId) -> (String, Option<Step>) {
+fn name_of_key(tree: &Tree, key: NodeId) -> String {
     const LONGEST: usize = 40;
     let node = tree.node(key);
     if node.kind == Kind::Scalar {
-        let name = tree.value(key).into_owned();
-        return (name.clone(), Some(Step::Key(name)));
+        return tree.value(key).into_owned();
     }
-    (first_line(tree.raw(node.span)).chars().take(LONGEST).collect(), None)
+    first_line(tree.raw(node.span)).chars().take(LONGEST).collect()
 }
 
 /// An item is known by its place, a key by its name. The place of a key may change.
