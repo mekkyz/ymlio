@@ -71,6 +71,50 @@ pub(super) fn divide(
     parts
 }
 
+/// Cuts a gap at every place that is known in both sides. What one side put between two items of the base is a part of
+/// its own there, also if the other one changed an item beside it.
+pub(super) fn divide_fully(
+    gap: &Three<Range<usize>>,
+    ours: &[(usize, usize)],
+    theirs: &[(usize, usize)],
+) -> Vec<Three<Range<usize>>> {
+    // where a side goes on before and behind its own items at a place of the base
+    let borders = |pairs: &[(usize, usize)], range: &Range<usize>, place: usize| -> Option<(usize, usize)> {
+        let partner = |base: usize| {
+            let found = pairs.binary_search_by_key(&base, |(base, _)| *base).ok()?;
+            pairs.get(found).map(|(_, side)| *side)
+        };
+        let before = if place == gap.base.start {
+            Some(range.start)
+        } else {
+            place.checked_sub(1).and_then(partner).map(|side| side + 1)
+        };
+        let after = if place == gap.base.end {
+            Some(range.end)
+        } else {
+            partner(place)
+        };
+        Some((before.or(after)?, after.or(before)?))
+    };
+    let mut parts: Vec<Three<Range<usize>>> = Vec::new();
+    let mut start = gap.clone().map(|range| range.start);
+    let mut cut = |end: Three<usize>| {
+        let part = start.zip(end).map(|(start, end)| start..end);
+        if part.as_ref().into_iter().any(|range| !range.is_empty()) {
+            parts.push(part);
+        }
+        start = end;
+    };
+    for place in gap.base.clone().chain([gap.base.end]) {
+        if let (Some(ours), Some(theirs)) = (borders(ours, &gap.ours, place), borders(theirs, &gap.theirs, place)) {
+            cut(Three::new(place, ours.0, theirs.0));
+            cut(Three::new(place, ours.1, theirs.1));
+        }
+    }
+    cut(gap.clone().map(|range| range.end));
+    parts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,8 +126,10 @@ mod tests {
         (all, ours, theirs)
     }
 
+    type Divide = fn(&Three<Range<usize>>, &[(usize, usize)], &[(usize, usize)]) -> Vec<Three<Range<usize>>>;
+
     /// Shows common items as they are and gaps as `(base|ours|theirs)`.
-    fn show(base: &str, ours: &str, theirs: &str, divides: bool) -> String {
+    fn show(base: &str, ours: &str, theirs: &str, divides: Option<Divide>) -> String {
         let (all, ours, theirs) = three(base, ours, theirs);
         let gap = |gap: &Three<Range<usize>>| {
             let text = all
@@ -96,10 +142,12 @@ mod tests {
         for step in steps(all.as_ref().map(Vec::len), &ours, &theirs) {
             match step {
                 Step::Same(place) => shown.push(all.base[place.base]),
-                Step::Gap(found) if divides => divide(&found, &ours, &theirs)
-                    .iter()
-                    .for_each(|part| shown.push_str(&gap(part))),
-                Step::Gap(found) => shown.push_str(&gap(&found)),
+                Step::Gap(found) => match divides {
+                    Some(divide) => divide(&found, &ours, &theirs)
+                        .iter()
+                        .for_each(|part| shown.push_str(&gap(part))),
+                    None => shown.push_str(&gap(&found)),
+                },
             }
         }
         shown
@@ -118,7 +166,7 @@ mod tests {
             ("abc", "c", "ab", "(abc|c|ab)"),
             ("abc", "abcX", "abcY", "abc(|X|Y)"),
         ] {
-            assert_eq!(show(base, ours, theirs, false), expected, "{base} {ours} {theirs}");
+            assert_eq!(show(base, ours, theirs, None), expected, "{base} {ours} {theirs}");
         }
     }
 
@@ -134,7 +182,30 @@ mod tests {
             ("", "X", "Y", "(|X|Y)"),
             ("abc", "Xc", "aYc", "(ab|X|aY)c"),
         ] {
-            assert_eq!(show(base, ours, theirs, true), expected, "{base} {ours} {theirs}");
+            assert_eq!(
+                show(base, ours, theirs, Some(divide)),
+                expected,
+                "{base} {ours} {theirs}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_stands_between_two_items_is_a_part_of_its_own() {
+        for (base, ours, theirs, expected) in [
+            ("ab", "Xb", "aNb", "(a|X|a)(||N)b"),
+            ("ab", "aNb", "aY", "a(|N|)(b|b|Y)"),
+            ("a", "aN", "X", "(a|a|X)(|N|)"),
+            ("a", "Na", "X", "(|N|)(a|a|X)"),
+            ("a", "aN", "aM", "a(|N|M)"),
+            ("ab", "aNb", "X", "(ab|aNb|X)"),
+            ("ab", "NM", "aXb", "(ab|NM|aXb)"),
+        ] {
+            assert_eq!(
+                show(base, ours, theirs, Some(divide_fully)),
+                expected,
+                "{base} {ours} {theirs}"
+            );
         }
     }
 
@@ -161,7 +232,10 @@ mod tests {
                         assert!(item.are_same());
                         check(place.map(|place| place..place + 1));
                     }
-                    Step::Gap(gap) => divide(&gap, &our_pairs, &their_pairs).into_iter().for_each(&mut check),
+                    Step::Gap(gap) => {
+                        let divide = if numbers.below(2) == 0 { divide } else { divide_fully };
+                        divide(&gap, &our_pairs, &their_pairs).into_iter().for_each(&mut check);
+                    }
                 }
             }
             assert_eq!(seen, all.as_ref().map(Vec::len));

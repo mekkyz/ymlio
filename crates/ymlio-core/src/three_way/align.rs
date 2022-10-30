@@ -3,18 +3,46 @@
 use super::side::Source;
 use super::steps::Pairs;
 use crate::sequence::{common, longest_increasing};
+use crate::text::excerpt;
 use crate::tree::{Kind, NodeId};
 use std::collections::HashMap;
+use std::fmt;
 use std::hash::Hash;
 use std::ops::Range;
 
 /// What people call an item, such as its `name`. Two items of one list should not have the same.
 pub(super) type Name = Vec<String>;
 
+/// What makes an item the same one: its name, or everything in it.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(super) enum Identity {
+    Name(Name),
+    Meaning(usize),
+}
+
+impl fmt::Display for Identity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Identity::Name(name) => {
+                let name = name.last().map(String::as_str).unwrap_or_default();
+                write!(formatter, "the item {}", excerpt(name))
+            }
+            Identity::Meaning(_) => formatter.write_str("an item of a list"),
+        }
+    }
+}
+
 /// An item is compared with so many others at most.
 const MOST_TRIES: usize = 50;
 
 impl Source<'_> {
+    pub(super) fn identity(&self, item: NodeId) -> Identity {
+        match self.name(item) {
+            Some(name) => Identity::Name(name),
+            None => Identity::Meaning(self.meaning(item)),
+        }
+    }
+
     /// The name of an item, `None` if it has none.
     pub(super) fn name(&self, item: NodeId) -> Option<Name> {
         let text = |map: NodeId, key: &str| self.text_of(map, key).unwrap_or_default();

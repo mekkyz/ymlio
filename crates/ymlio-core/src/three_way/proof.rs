@@ -1,9 +1,9 @@
 //! The proof of a merge: the result is the base with exactly the changes of both sides. It reads the four texts again
 //! and knows nothing about how the result was made.
 
-use super::align::{Name, pair_documents, pair_items};
+use super::align::{pair_documents, pair_items};
 use super::side::{Key, Side, Source, Three};
-use super::steps::{Pairs, Step, divide, steps};
+use super::steps::{Pairs, Step, divide_fully, steps};
 use crate::entries::Entry;
 use crate::expected::Checked;
 use crate::lines::{lines, next_line, without_break};
@@ -12,12 +12,13 @@ use crate::proof::{MISTAKE, Proof};
 use crate::sequence::common;
 use crate::text::{Span, excerpt};
 use crate::tree::{Kind, NodeId, Style};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::ops::Range;
 
-/// Values that lie deeper are not compared entry by entry.
-pub(super) const DEEPEST: usize = 200;
+/// Values that lie deeper are not compared entry by entry, because each level needs a piece of the stack.
+pub(super) const DEEPEST: usize = 50;
 
 /// A piece of the result with the places that it stands for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -43,9 +44,45 @@ pub(super) struct Claims {
 
 /// Four texts and what is said about the last one.
 pub(super) struct Merge<'a> {
-    pub(super) sources: Three<&'a Source<'a>>,
-    pub(super) after: &'a Source<'a>,
-    pub(super) claims: &'a Claims,
+    sources: Three<&'a Source<'a>>,
+    after: &'a Source<'a>,
+    claims: &'a Claims,
+    /// The nodes of the three texts with those that stand for them in the result.
+    partners: RefCell<Three<HashMap<NodeId, NodeId>>>,
+}
+
+impl<'a> Merge<'a> {
+    pub(super) fn new(sources: Three<&'a Source<'a>>, after: &'a Source<'a>, claims: &'a Claims) -> Merge<'a> {
+        Merge {
+            sources,
+            after,
+            claims,
+            partners: RefCell::default(),
+        }
+    }
+
+    fn has_aliases(&self) -> bool {
+        let anchors = self.after.tree.anchors();
+        !anchors.are_unused() || !anchors.unknown().is_empty()
+    }
+
+    /// Notes which nodes a value of the result stands for, with everything in it.
+    fn follow(&self, nodes: Three<Option<NodeId>>, after: NodeId) {
+        if !self.has_aliases() {
+            return;
+        }
+        let Three { base, ours, theirs } = &mut *self.partners.borrow_mut();
+        let sources = self.sources;
+        for (found, source, node) in [
+            (base, sources.base, nodes.base),
+            (ours, sources.ours, nodes.ours),
+            (theirs, sources.theirs, nodes.theirs),
+        ] {
+            if let Some(node) = node {
+                pair_up(source, node, self.after, after, found);
+            }
+        }
+    }
 }
 
 /// Compares the result with the base and with both sides. A second parser has to read the same in all of them.
@@ -61,6 +98,7 @@ pub(super) fn prove(merge: &Merge) -> Result<Proof> {
     let pairs = (documents(Side::Ours), documents(Side::Theirs));
     merge.items(merge.sources.map(Source::roots), &pairs, &merge.after.roots(), 0)?;
     merge.aliases()?;
+    merge.anchors()?;
     merge.pieces()?;
     let comments = merge.comments()?;
     merge.owners_of_comments()?;
@@ -79,21 +117,68 @@ fn wrong(message: impl Into<String>) -> Problem {
     Problem::new("other-merge", message, MISTAKE)
 }
 
-/// True if so many of something are right, where the three texts have these numbers of it.
-fn is_right_number(numbers: Three<usize>, after: usize) -> bool {
+/// How often something is in a text, and how often it was removed or added there compared with the base.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+struct Number {
+    now: usize,
+    removed: usize,
+    added: usize,
+}
+
+/// True if so many of something are right, where the three texts have it so often.
+pub(super) fn is_right_sum(numbers: Three<usize>, after: usize) -> bool {
     let Three { base, ours, theirs } = numbers;
-    if ours == base || theirs == base {
-        return after == if ours == base { theirs } else { ours };
-    }
     let both = (ours + theirs).saturating_sub(base);
-    if ours > base && theirs > base {
-        // they can have added the same or something else
+    // they can have added or removed the same or something else
+    if ours == base || theirs == base {
+        after == if ours == base { theirs } else { ours }
+    } else if ours > base && theirs > base {
         (ours.max(theirs)..=both).contains(&after)
     } else if ours < base && theirs < base {
         (both..=ours.min(theirs)).contains(&after)
     } else {
         after == both
     }
+}
+
+/// The same for lines and words, which can be at several places.
+fn is_right_number(numbers: Three<Number>, after: usize) -> bool {
+    let is_right = is_right_sum(numbers.map(|number| number.now), after);
+    let Three { base, ours, theirs } = numbers.map(|number| number.now);
+    // a side can have removed it at one place and added it at another one
+    let (one, two) = (numbers.ours, numbers.theirs);
+    let added = one.added + two.added;
+    let most = (base + added + one.removed.min(two.removed)).checked_sub(one.removed + two.removed);
+    let fewest = (base + added).saturating_sub(one.removed + two.removed + one.added.min(two.added));
+    let is_possible = most.is_some_and(|most| (fewest..=most).contains(&after));
+    is_right || base > 1 && is_possible && (ours.min(theirs)..=ours.max(theirs)).contains(&after)
+}
+
+/// Counts words in their order, with what each side removed and added.
+fn numbers<'w, Word: Eq + Hash + ?Sized>(all: &Three<Vec<&'w Word>>) -> Three<HashMap<&'w Word, Number>> {
+    let side = |words: &[&'w Word], is_base: bool| {
+        let mut found: HashMap<&'w Word, Number> = HashMap::new();
+        for word in words {
+            found.entry(word).or_default().now += 1;
+        }
+        if is_base {
+            return found;
+        }
+        let same = common(&all.base, words);
+        let (mut kept, mut kept_here) = (vec![false; all.base.len()], vec![false; words.len()]);
+        for (one, two) in same {
+            kept.get_mut(one).into_iter().for_each(|kept| *kept = true);
+            kept_here.get_mut(two).into_iter().for_each(|kept| *kept = true);
+        }
+        for (word, _) in all.base.iter().zip(kept).filter(|(_, kept)| !kept) {
+            found.entry(word).or_default().removed += 1;
+        }
+        for (word, _) in words.iter().zip(kept_here).filter(|(_, kept)| !kept) {
+            found.entry(word).or_default().added += 1;
+        }
+        found
+    };
+    Three::new(side(&all.base, true), side(&all.ours, false), side(&all.theirs, false))
 }
 
 fn count<Item: Eq + Hash>(items: impl Iterator<Item = Item>) -> HashMap<Item, usize> {
@@ -156,15 +241,22 @@ impl<'a> Merge<'a> {
     /// Compares one value that all three texts have with the one of the result.
     fn values(&self, nodes: Three<NodeId>, after: NodeId, depth: usize) -> Result<()> {
         let meanings = self.sources.zip(nodes).map(|(source, node)| source.meaning(node));
-        if !self.has_undecided_inside(nodes) {
-            if let Some(side) = meanings.decide() {
-                return self.is_same(side, nodes.of(side), after);
-            }
+        if !self.has_undecided_inside(nodes)
+            && let Some(side) = meanings.decide()
+        {
+            self.follow(nodes.map(Some), after);
+            return self.is_same(side, nodes.of(side), after);
+        }
+        if self.has_aliases() {
+            let Three { base, ours, theirs } = &mut *self.partners.borrow_mut();
+            base.insert(nodes.base, after);
+            ours.insert(nodes.ours, after);
+            theirs.insert(nodes.theirs, after);
         }
         let found = self.sources.zip(nodes).map(|(source, node)| source.tree.node(node));
         let new = self.after.tree.node(after);
         let has_kind = |kind: Kind| new.kind == kind && found.into_iter().all(|node| node.kind == kind);
-        if depth > DEEPEST || !has_kind(new.kind) {
+        if depth > DEEPEST + 2 || !has_kind(new.kind) {
             return Err(self.both_changed(nodes));
         }
         let mark = |source: &Source, node: NodeId| {
@@ -229,6 +321,9 @@ impl<'a> Merge<'a> {
         for key in keys {
             let entries = all.as_ref().map(|entries| entries.get(&key).copied());
             let new = found.get(&key).map(|(_, value)| *value);
+            if let Some((name, _)) = found.get(&key) {
+                self.follow(entries.map(|entry| entry.map(|(key, _)| key)), *name);
+            }
             let values = entries.map(|entry| entry.map(|(_, value)| value));
             let meanings = self
                 .sources
@@ -259,6 +354,7 @@ impl<'a> Merge<'a> {
             };
             match (values.of(side), new) {
                 (Some(value), Some(new)) => {
+                    self.follow(values, new);
                     self.is_same(side, value, new)?;
                     expected += 1;
                 }
@@ -293,6 +389,11 @@ impl<'a> Merge<'a> {
         };
         let all = self.sources.zip(maps).map(|(source, map)| keys(source, map));
         let new = keys(self.after, after);
+        // a key that both added may stand where one of them has it
+        let in_base: HashSet<Key> = all.base.iter().copied().collect();
+        let in_ours: HashSet<Key> = all.ours.iter().copied().collect();
+        let is_own = |key: &&Key| in_base.contains(key) || !in_ours.contains(key);
+        let their_own: Vec<Key> = all.theirs.iter().filter(is_own).copied().collect();
         let is_like = |one: &[Key], two: &[Key]| {
             let [first, second] = [one, two].map(|keys| keys.iter().copied().collect::<HashSet<_>>());
             let one = one.iter().filter(|key| second.contains(key));
@@ -300,10 +401,9 @@ impl<'a> Merge<'a> {
         };
         let changed = Three::new(false, !is_like(&all.ours, &all.base), !is_like(&all.theirs, &all.base));
         let is_right = match (changed.ours, changed.theirs) {
-            (false, false) => is_like(&new, &all.ours) && is_like(&new, &all.theirs),
             (true, false) => is_like(&new, &all.ours),
             (false, true) => is_like(&new, &all.theirs),
-            (true, true) => is_like(&new, &all.ours) && is_like(&new, &all.theirs),
+            (false, false) | (true, true) => is_like(&new, &all.ours) && is_like(&new, &their_own),
         };
         if is_right {
             Ok(())
@@ -321,6 +421,8 @@ impl<'a> Merge<'a> {
     ) -> Result<()> {
         let item = |side: Three<Option<&NodeId>>| side.map(Option::<&NodeId>::copied);
         let mut new = after.iter().copied();
+        let mut gaps: Three<Vec<NodeId>> = Three::default();
+        let mut in_gaps = Vec::new();
         let mut next = || new.next().ok_or_else(|| wrong("an item of a list would be lost"));
         for step in steps(lists.as_ref().map(Vec::len), ours, theirs) {
             let gap = match step {
@@ -329,6 +431,7 @@ impl<'a> Merge<'a> {
                     if let Some(nodes) = nodes.all() {
                         let after = next()?;
                         if self.is_undecided(self.outer(&nodes.map(|node| vec![node]))) {
+                            self.follow(nodes.map(Some), after);
                             self.is_same(self.taken(), nodes.of(self.taken()), after)?;
                         } else {
                             self.values(nodes, after, depth + 1)?;
@@ -338,7 +441,7 @@ impl<'a> Merge<'a> {
                 }
                 Step::Gap(gap) => gap,
             };
-            for part in divide(&gap, ours, theirs) {
+            for part in divide_fully(&gap, ours, theirs) {
                 let items = lists
                     .as_ref()
                     .zip(part)
@@ -347,6 +450,12 @@ impl<'a> Merge<'a> {
                 let meanings =
                     all.map(|(source, items)| items.iter().map(|item| source.meaning(*item)).collect::<Vec<_>>());
                 let is_undecided = self.is_undecided(self.outer(&items.map(<[_]>::to_vec)));
+                if !is_undecided {
+                    let Three { base, ours, theirs } = &mut gaps;
+                    base.extend(items.base);
+                    ours.extend(items.ours);
+                    theirs.extend(items.theirs);
+                }
                 let side = if is_undecided {
                     self.taken()
                 } else {
@@ -354,36 +463,74 @@ impl<'a> Merge<'a> {
                     meanings.decide().ok_or_else(both)?
                 };
                 for item in items.of(side) {
-                    self.is_same(side, *item, next()?)?;
+                    let after = next()?;
+                    if !is_undecided {
+                        in_gaps.push(after);
+                    }
+                    let own = match side {
+                        Side::Ours => Three::new(None, Some(*item), None),
+                        Side::Theirs => Three::new(None, None, Some(*item)),
+                    };
+                    // the other side still has these items as they were in the base
+                    let place = items.of(side).iter().position(|other| other == item).unwrap_or(0);
+                    let others = items.map(|items| items.get(place).copied());
+                    let is_one_by_one = items.map(|items| items.len()).are_same();
+                    self.follow(if is_one_by_one { others } else { own }, after);
+                    self.is_same(side, *item, after)?;
                 }
             }
         }
         if new.next().is_some() {
             return Err(wrong("an item of a list comes from none of the two sides"));
         }
-        self.no_item_twice(&lists, after)
+        self.no_item_twice(&lists, after)?;
+        self.no_item_back(&gaps, &in_gaps)
     }
 
     /// An item that each side has once must not be there twice, such as two containers with the same name.
     fn no_item_twice(&self, lists: &Three<Vec<NodeId>>, after: &[NodeId]) -> Result<()> {
-        let names = |source: &Source, items: &[NodeId]| -> HashMap<Name, usize> {
-            count(items.iter().filter_map(|item| source.name(*item)))
-        };
-        let meanings = |source: &Source, items: &[NodeId]| count(items.iter().map(|item| source.meaning(*item)));
-        let (ours, theirs) = (self.sources.ours, self.sources.theirs);
-        let (our_names, their_names) = (names(ours, &lists.ours), names(theirs, &lists.theirs));
-        for (name, number) in names(self.after, after) {
-            let most = [&our_names, &their_names].map(|names| names.get(&name).copied().unwrap_or(0));
+        let names = |(source, items): (&Source, &Vec<NodeId>)| count(items.iter().map(|item| source.identity(*item)));
+        let before = self.sources.zip(lists.as_ref()).map(names);
+        for (item, number) in count(after.iter().map(|item| self.after.identity(*item))) {
+            let most = [&before.ours, &before.theirs].map(|names| names.get(&item).copied().unwrap_or(0));
             if number > 1 && most.into_iter().max() < Some(number) {
-                let name = excerpt(name.last().map(String::as_str).unwrap_or_default());
-                return Err(wrong(format!("the item {name} would be there twice")));
+                return Err(wrong(format!("{item} would be there twice")));
             }
         }
-        let (our_items, their_items) = (meanings(ours, &lists.ours), meanings(theirs, &lists.theirs));
-        for (item, number) in meanings(self.after, after) {
-            let most = [&our_items, &their_items].map(|items| items.get(&item).copied().unwrap_or(0));
-            if number > 1 && most.into_iter().max() < Some(number) {
-                return Err(wrong("an item of a list would be there twice"));
+        Ok(())
+    }
+
+    /// What one side moved, and the other one removed or moved too, is for a person.
+    fn no_item_back(&self, gaps: &Three<Vec<NodeId>>, after: &[NodeId]) -> Result<()> {
+        let names = |(source, items): (&Source, &Vec<NodeId>)| count(items.iter().map(|item| source.identity(*item)));
+        let before = self.sources.zip(gaps.as_ref()).map(names);
+        let found = count(after.iter().map(|item| self.after.identity(*item)));
+        let items = before.as_ref().into_iter().flat_map(HashMap::keys).chain(found.keys());
+        for item in items.collect::<HashSet<_>>() {
+            let numbers = before.as_ref().map(|names| names.get(item).copied().unwrap_or(0));
+            if !is_right_sum(numbers, found.get(item).copied().unwrap_or(0)) {
+                return Err(wrong(format!(
+                    "one side moved {item}, and the other one removed or moved it too"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// An anchor with the same name at two places could give an alias another value.
+    fn anchors(&self) -> Result<()> {
+        let names = |source: &Source| -> HashMap<String, usize> {
+            let nodes = source
+                .roots()
+                .into_iter()
+                .flat_map(|root| source.tree.below(root).collect::<Vec<_>>());
+            count(nodes.filter_map(|id| source.tree.anchor(id).map(String::from)))
+        };
+        let (ours, theirs) = (names(self.sources.ours), names(self.sources.theirs));
+        for (name, number) in names(self.after) {
+            let most = [&ours, &theirs].map(|names| names.get(&name).copied().unwrap_or(0));
+            if number > 1 && self.claims.taken.is_none() && most.into_iter().max() < Some(number) {
+                return Err(wrong(format!("the anchor {} would be there twice", excerpt(&name))));
             }
         }
         Ok(())
@@ -447,7 +594,7 @@ impl<'a> Merge<'a> {
         if aliases.is_empty() {
             return Ok(());
         }
-        let partners = self.sources.map(|source| partners(source, self.after));
+        let partners = self.partners.borrow();
         let back = partners.as_ref().map(|partners| {
             partners
                 .iter()
@@ -484,18 +631,17 @@ impl<'a> Merge<'a> {
 
     /// Pieces where one side was taken, and lines with the changes of both.
     fn pieces(&self) -> Result<()> {
-        let words = |source: &Source<'a>, span: Span| -> HashMap<&'a str, usize> {
+        let words = |source: &Source<'a>, span: Span| -> Vec<&'a str> {
             let tokens = source.tree.tokens();
             let first = tokens.partition_point(|token| token.span.end <= span.start);
             let inside = tokens.get(first..).unwrap_or_default().iter();
             let inside = inside.take_while(|token| token.span.start < span.end);
-            let text = |token: &crate::tree::Token| -> &'a str { source_text(source, token.span) };
-            count(inside.map(text).map(str::trim).filter(|word| !word.is_empty()))
+            let text = |token: &crate::tree::Token| source_text(source, token.span).trim();
+            inside.map(text).filter(|word| !word.is_empty()).collect()
         };
         for piece in &self.claims.woven {
             let all = self.sources.zip(piece.from).map(|(source, span)| words(source, span));
-            let after = words(self.after, piece.after);
-            self.numbers(&all, &after, "a word")?;
+            self.compare_numbers(&all, &words(self.after, piece.after), "a word")?;
         }
         let comments = |source: &Source<'a>, span: Span| source.comments(span.start as usize, span.end as usize);
         for (piece, lost) in &self.claims.layout {
@@ -520,27 +666,27 @@ impl<'a> Merge<'a> {
         Ok(())
     }
 
-    fn numbers<Word: Eq + Hash + AsRef<str>>(
-        &self,
-        all: &Three<HashMap<Word, usize>>,
-        after: &HashMap<Word, usize>,
-        what: &str,
-    ) -> Result<()> {
-        let words: HashSet<&Word> = all
+    fn compare_numbers(&self, all: &Three<Vec<&str>>, after: &[&str], what: &str) -> Result<()> {
+        let all = numbers(all);
+        let after = count(after.iter().copied());
+        let words: HashSet<&str> = all
             .as_ref()
             .into_iter()
-            .chain([after])
             .flat_map(HashMap::keys)
+            .chain(after.keys())
+            .copied()
             .collect();
         for word in words {
-            let numbers = all.as_ref().map(|numbers| numbers.get(word).copied().unwrap_or(0));
+            let numbers = all
+                .as_ref()
+                .map(|numbers| numbers.get(word).copied().unwrap_or_default());
             let found = after.get(word).copied().unwrap_or(0);
             if !is_right_number(numbers, found) {
-                let Three { base, ours, theirs } = numbers;
+                let Three { base, ours, theirs } = numbers.map(|number| number.now);
                 return Err(wrong(format!(
                     "{what} would be lost, changed or doubled: {} is there {found} times, and {base}, {ours} and {theirs} \
                      times in the three files",
-                    excerpt(word.as_ref())
+                    excerpt(word)
                 )));
             }
         }
@@ -577,16 +723,18 @@ impl<'a> Merge<'a> {
     /// Every comment is there as often as it should be.
     fn comments(&self) -> Result<usize> {
         let (spans, after) = self.special();
-        let comments = |source: &Source<'a>, spans: &[Span]| -> HashMap<&'a str, usize> {
+        let comments = |source: &Source<'a>, spans: &[Span]| -> Vec<&'a str> {
             let all = source.places.comments.iter();
             let outside = all.filter(|comment| !is_inside(spans, comment.span.start as usize));
-            count(outside.map(|comment| source_text(source, comment.span).trim_end()))
+            outside
+                .map(|comment| source_text(source, comment.span).trim_end())
+                .collect()
         };
         let all = self
             .sources
             .zip(spans.as_ref())
             .map(|(source, spans)| comments(source, spans));
-        self.numbers(&all, &comments(self.after, &after), "a comment")?;
+        self.compare_numbers(&all, &comments(self.after, &after), "a comment")?;
         Ok(self.after.places.comments.len())
     }
 
@@ -608,8 +756,8 @@ impl<'a> Merge<'a> {
     /// Every line is there as often as it should be, byte for byte if nothing moved.
     fn lines(&self) -> Result<()> {
         let (spans, after) = self.special();
-        let counted = |source: &Source<'a>, spans: &[Span]| -> HashMap<&'a str, usize> {
-            let mut found: HashMap<&str, usize> = HashMap::new();
+        let outside = |source: &Source<'a>, spans: &[Span]| -> Vec<&'a str> {
+            let mut found = Vec::new();
             let (mut at, mut next_span) = (0, 0);
             for line in lines(source.text) {
                 let range = at..at + line.len();
@@ -630,19 +778,19 @@ impl<'a> Merge<'a> {
                 if self.claims.is_moved {
                     rest = rest.trim_start();
                     while let Some(inner) = rest.strip_prefix("- ") {
-                        *found.entry("-").or_insert(0) += 1;
+                        found.push("-");
                         rest = inner.trim_start();
                     }
                 }
-                *found.entry(rest).or_insert(0) += 1;
+                found.push(rest);
             }
             found
         };
         let all = self
             .sources
             .zip(spans.as_ref())
-            .map(|(source, spans)| counted(source, spans));
-        self.numbers(&all, &counted(self.after, &after), "a line")
+            .map(|(source, spans)| outside(source, spans));
+        self.compare_numbers(&all, &outside(self.after, &after), "a line")
     }
 }
 
@@ -701,11 +849,9 @@ fn entry_starts(source: &Source) -> Vec<(usize, String)> {
     starts
 }
 
-/// The nodes of a text with those that stand for them in the result.
-fn partners(old: &Source, new: &Source) -> HashMap<NodeId, NodeId> {
-    let mut found = HashMap::new();
-    let pairs = pair_documents(old, new);
-    let mut open = with_gaps(&pairs, &old.roots(), &new.roots());
+/// Adds a node and everything in it with the nodes that stand for them in the result.
+fn pair_up(old: &Source, one: NodeId, new: &Source, two: NodeId, found: &mut HashMap<NodeId, NodeId>) {
+    let mut open = vec![(one, two)];
     while let Some((one, two)) = open.pop() {
         found.insert(one, two);
         let (old_node, new_node) = (old.tree.node(one), new.tree.node(two));
@@ -724,18 +870,14 @@ fn partners(old: &Source, new: &Source) -> HashMap<NodeId, NodeId> {
             }
         }
     }
-    found
 }
 
+/// Pairs of items, also of what is left between them if it is the same number in both.
 fn pair_lists(old: &Source, old_items: &[NodeId], new: &Source, new_items: &[NodeId]) -> Vec<(NodeId, NodeId)> {
-    with_gaps(&pair_items(old, old_items, new, new_items), old_items, new_items)
-}
-
-/// The pairs, and what is left in their gaps if it is the same number of items in both.
-fn with_gaps(pairs: &[(usize, usize)], old_items: &[NodeId], new_items: &[NodeId]) -> Vec<(NodeId, NodeId)> {
+    let pairs = pair_items(old, old_items, new, new_items);
     let pair = |(one, two): (usize, usize)| Some((*old_items.get(one)?, *new_items.get(two)?));
     let mut found: Vec<_> = pairs.iter().copied().filter_map(pair).collect();
-    for (one, two) in super::align::gaps(pairs, old_items.len(), new_items.len()) {
+    for (one, two) in super::align::gaps(&pairs, old_items.len(), new_items.len()) {
         if one.len() == two.len() {
             found.extend(one.zip(two).filter_map(pair));
         }
@@ -760,11 +902,7 @@ mod tests {
         let mut meanings = Meanings::default();
         let sources = trees.as_ref().map(|tree| Source::new(tree, &mut meanings));
         let after = Source::new(&after, &mut meanings);
-        prove(&Merge {
-            sources: sources.as_ref(),
-            after: &after,
-            claims,
-        })
+        prove(&Merge::new(sources.as_ref(), &after, claims))
     }
 
     fn span(text: &str, part: &str) -> Span {
@@ -869,6 +1007,30 @@ mod tests {
         assert!(problem.message.contains("one side changed an entry"), "{problem}");
     }
 
+    /// One side moved an item, and the other one removed it or moved it to another place.
+    #[test]
+    fn a_moved_item_is_not_taken_back_without_a_word() {
+        let list = |items: &str| items.chars().map(|item| format!("- {item}\n")).collect::<String>();
+        let check = |texts: [&str; 4]| {
+            let [base, ours, theirs, after] = texts.map(list);
+            check(&base, &ours, &theirs, &after)
+        };
+        let problem = check(["abcd", "bcad", "bcd", "bcad"]).unwrap_err();
+        assert!(problem.message.contains("moved"), "{problem}");
+        let problem = check(["abcd", "bacd", "bcad", "bacad"]).unwrap_err();
+        assert!(problem.message.contains("twice"), "{problem}");
+        check(["abcd", "bcad", "abcde", "bcade"]).unwrap();
+        check(["abcd", "bcad", "bcade", "bcade"]).unwrap();
+        check(["abcd", "bcd", "abcde", "bcde"]).unwrap();
+    }
+
+    #[test]
+    fn an_anchor_is_not_there_twice() {
+        let (base, ours, theirs) = ("a: 1\nb: 2\nc: 3\n", "a: &x 1\nb: 2\nc: 3\n", "a: 1\nb: 2\nc: &x 3\n");
+        let problem = check(base, ours, theirs, "a: &x 1\nb: 2\nc: &x 3\n").unwrap_err();
+        assert!(problem.message.contains("the anchor \"x\""), "{problem}");
+    }
+
     #[test]
     fn lines_in_a_block_of_text_are_counted() {
         let base = "run: |\n  one\n  two\n  three\n  four\nb: 1\n";
@@ -899,6 +1061,26 @@ mod tests {
     }
 
     #[test]
+    fn removed_and_added_lines_are_counted() {
+        let number = |now, removed, added| Number { now, removed, added };
+        for (base, ours, theirs, right) in [
+            (1, number(1, 0, 0), number(2, 0, 1), 2..=2),
+            (1, number(0, 1, 0), number(1, 0, 0), 0..=0),
+            (0, number(1, 0, 1), number(1, 0, 1), 1..=2),
+            (3, number(2, 1, 0), number(2, 1, 0), 1..=2),
+            (6, number(0, 6, 0), number(8, 1, 3), 2..=3),
+            // ours moved the only one, and theirs removed it
+            (1, number(1, 1, 1), number(0, 1, 0), 0..=0),
+            // both moved the same line to another place
+            (1, number(1, 1, 1), number(1, 1, 1), 1..=1),
+        ] {
+            let numbers = Three::new(number(base, 0, 0), ours, theirs);
+            let found: Vec<_> = (0..10).filter(|after| is_right_number(numbers, *after)).collect();
+            assert_eq!(found, right.collect::<Vec<_>>(), "{numbers:?}");
+        }
+    }
+
+    #[test]
     fn a_claim_covers_only_its_own_piece() {
         let base = "a: 1\nb: 1\nc: {d: 1, e: 1}\nf: 1\n";
         let (ours, theirs) = (
@@ -907,7 +1089,7 @@ mod tests {
         );
         let covered = |part: &str, after: &str| {
             let place = |text: &str| {
-                let start = text.find(&part[..2]).unwrap();
+                let start = text.find(part).unwrap();
                 Span::new(start, next_line(text, start))
             };
             Covered {

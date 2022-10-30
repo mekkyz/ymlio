@@ -5,6 +5,7 @@
 //! taken without a proof that the result is the base with exactly the changes of both sides.
 
 mod align;
+mod changes;
 mod outline;
 mod proof;
 mod side;
@@ -13,6 +14,7 @@ mod weave;
 mod whole;
 mod writer;
 
+pub use changes::{Changes, MergedChange, Origin};
 pub use side::Side;
 
 use crate::lines::{break_kind, lines, text_start, with_breaks};
@@ -47,6 +49,8 @@ pub enum Way {
 /// What a merge gives.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Merged {
+    /// The three texts as they were compared.
+    texts: Three<String>,
     pieces: Vec<Piece>,
     ending: Ending,
     /// How it was found.
@@ -89,6 +93,16 @@ impl Merged {
     /// True if a person has to decide something.
     pub fn has_conflicts(&self) -> bool {
         self.pieces.iter().any(|piece| matches!(piece, Piece::Undecided { .. }))
+    }
+
+    /// What came from which side. `None` if the data of one of the files cannot be read, as in a template.
+    pub fn changes(&self) -> Option<Changes> {
+        let spans = self.pieces.iter().filter_map(|piece| match piece {
+            Piece::Undecided { from, .. } => Some(*from),
+            _ => None,
+        });
+        let spans: Vec<_> = spans.collect();
+        changes::changes(&self.texts, (self.way != Way::Nothing).then_some(&spans))
     }
 
     /// The result as it stands in the file, piece by piece.
@@ -186,6 +200,7 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Merged {
     let texts = Three::new(base, ours, theirs);
     if let Some(side) = texts.decide() {
         return Merged {
+            texts: texts.map(String::from),
             pieces: vec![Piece::Text(texts.of(side).to_string())],
             ending: Ending::default(),
             way: Way::OneSide(side),
@@ -197,6 +212,7 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Merged {
     let newline = break_kind(texts.as_ref().into_iter().map(|text| &**text)).unwrap_or("\n");
     let trees = texts.as_ref().map(|text| parse(text));
     let finish = |writer: Writer, way: Way, notes: Vec<Note>, proof: Option<Proof>| Merged {
+        texts: texts.as_ref().map(|text| text.to_string()),
         pieces: writer.pieces,
         ending,
         way,
@@ -320,11 +336,7 @@ fn check(writer: &Writer, sources: &Three<Source>, meanings: &mut Meanings) -> R
         let (text, claims) = writer.decided(side);
         let tree = parse(&text);
         let after = Source::new(&tree, meanings);
-        let found = prove(&Merge {
-            sources: sources.as_ref(),
-            after: &after,
-            claims: &claims,
-        })?;
+        let found = prove(&Merge::new(sources.as_ref(), &after, &claims))?;
         proof.get_or_insert(found);
     }
     proof.ok_or_else(|| Problem::new("other-merge", "nothing was compared", ""))
@@ -336,11 +348,7 @@ fn check_lines(writer: &Writer, sources: &Three<Source>) -> Result<()> {
         let (text, claims) = writer.decided(side);
         let tree = parse(&text);
         let after = Source::new(&tree, &mut Meanings::default());
-        prove_lines(&Merge {
-            sources: sources.as_ref(),
-            after: &after,
-            claims: &claims,
-        })?;
+        prove_lines(&Merge::new(sources.as_ref(), &after, &claims))?;
         let problems = sources.as_ref().map(|source| source.tree.problems().len());
         if problems == Three::new(0, 0, 0)
             && let Some(problem) = tree.problems().first()
