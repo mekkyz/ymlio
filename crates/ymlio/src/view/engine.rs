@@ -2,6 +2,7 @@
 
 use super::outline::{Holds, Outline};
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use ymlio_core::lint::{Finding, Rule, check, lint};
@@ -330,7 +331,17 @@ fn draft(tree: &Tree, change: &Change) -> Result<Draft> {
         .get(..end.min(new_last))
         .and_then(|before| before.rfind('\n'))
         .map_or(0, |at| at + 1);
-    let (words, is_trap) = describe(new, change);
+    let Description { words, is_trap, value } = describe(new, change);
+    let (mut start, mut end) = (
+        start - line_start,
+        end.min(new_last).saturating_sub(last_line_start.max(line_start)),
+    );
+    // the whole new value is marked, and not only the letters that are different
+    if let Some(value) = value.filter(|value| !adds_lines && value.start >= line_start && value.end <= new_last)
+        && last_line_start <= line_start
+    {
+        (start, end) = (value.start - line_start, value.end - line_start);
+    }
     Ok(Draft {
         first: old.get(..line_start).unwrap_or_default().matches('\n').count(),
         old_lines: if adds_lines {
@@ -342,8 +353,8 @@ fn draft(tree: &Tree, change: &Change) -> Result<Draft> {
             .split('\n')
             .map(|line| line.trim_end_matches('\r').to_string())
             .collect(),
-        start: start - line_start,
-        end: end.min(new_last).saturating_sub(last_line_start.max(line_start)),
+        start,
+        end,
         words,
         is_trap,
     })
@@ -363,8 +374,16 @@ pub(super) fn different(old: &str, new: &str) -> (usize, usize) {
     (start, new.len() - behind.unwrap_or(0))
 }
 
+#[derive(Default)]
+struct Description {
+    words: String,
+    is_trap: bool,
+    /// Where the value is in the text.
+    value: Option<Range<usize>>,
+}
+
 /// What the new value is for the programs that read it.
-fn describe(new: &str, change: &Change) -> (String, bool) {
+fn describe(new: &str, change: &Change) -> Description {
     let tree = parse(new);
     let is_new_item = change.path.steps().last() == Some(&Step::NewItem);
     let found = if is_new_item {
@@ -375,7 +394,13 @@ fn describe(new: &str, change: &Change) -> (String, bool) {
         tree.find(change.document, &change.path).ok().map(|found| found.value)
     };
     let Some(value) = found else {
-        return (String::new(), false);
+        return Description::default();
+    };
+    let place = tree.node(value).outer().range();
+    let description = |words: &str, is_trap| Description {
+        words: words.into(),
+        is_trap,
+        value: Some(place.clone()),
     };
     // the value alone with its key says the same as the whole text, and that does not take long
     let key = change
@@ -392,7 +417,7 @@ fn describe(new: &str, change: &Change) -> (String, bool) {
     );
     let tree = parse(&alone);
     if let Some(trap) = check(&tree).first() {
-        return (trap.message.clone(), trap.rule != Rule::UnknownAlias);
+        return description(&trap.message, trap.rule != Rule::UnknownAlias);
     }
     let outline = Outline::new(&tree);
     let entry = outline.entry(1);
@@ -401,9 +426,9 @@ fn describe(new: &str, change: &Change) -> (String, bool) {
         Holds::Text => "a text",
         Holds::Number => "a number",
         Holds::Date => "a date",
-        _ => return (outline.describe(1), false),
+        _ => &outline.describe(1),
     };
-    (words.into(), false)
+    description(words, false)
 }
 
 #[cfg(test)]
@@ -461,7 +486,7 @@ mod tests {
             (draft.first, draft.old_lines, draft.new_lines.as_slice()),
             (1, 1, ["  b: \"3.10\" # c".to_string()].as_slice())
         );
-        assert_eq!(draft.new_lines[0].get(draft.start..draft.end), Some("10"));
+        assert_eq!(draft.new_lines[0].get(draft.start..draft.end), Some("\"3.10\""));
         let draft = draft_of("a:\n  - x: 1\nb: 2\n", "a[+]", "y");
         assert_eq!(
             (draft.first, draft.old_lines, draft.new_lines.as_slice()),
