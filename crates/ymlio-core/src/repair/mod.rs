@@ -15,7 +15,7 @@ mod window;
 
 use crate::parser::{Options, parse_with};
 use crate::problem::Problem;
-use crate::tree::{TokenKind, Tree};
+use crate::tree::{Document, Token, TokenKind, Tree};
 use attempt::{Attempt, Attempts};
 use page::Page;
 use search::Search;
@@ -67,7 +67,9 @@ fn read(text: &str) -> Tree<'_> {
 }
 
 fn first_mistake(tree: &Tree) -> Option<Mistake> {
-    let problem = tree.problems().first()?;
+    let Some(problem) = tree.problems().first() else {
+        return only_for_others(tree);
+    };
     let at = problem.place.map_or(0, |place| place.offset);
     let unread = tree.tokens().iter().find(|token| token.kind == TokenKind::Unread);
     Some(Mistake {
@@ -75,6 +77,41 @@ fn first_mistake(tree: &Tree) -> Option<Mistake> {
         code: problem.code,
         stop: unread.map_or(at, |token| token.span.start as usize).max(at),
     })
+}
+
+/// What YAML 1.2 allows, but many programs refuse. A repaired text must not have it, or it helps nobody.
+fn only_for_others(tree: &Tree) -> Option<Mistake> {
+    let text = tree.text();
+    let is_usual = |name: &str| {
+        name.chars()
+            .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_'))
+    };
+    let aliases = tree
+        .anchors()
+        .unknown()
+        .iter()
+        .filter(|alias| !is_usual(tree.alias(**alias)));
+    let alias = aliases
+        .map(|alias| (tree.node(*alias).span.start as usize, "unknown-alias"))
+        .min();
+    // three dots end a document, so the next one needs three dashes
+    let is_end = |token: &&Token| token.kind == TokenKind::DocumentEnd;
+    let end = tree
+        .tokens()
+        .iter()
+        .filter(is_end)
+        .map(|token| token.span.start as usize)
+        .find(|end| {
+            let has_document = |is_wanted: &dyn Fn(&Document) -> bool| tree.documents().iter().any(is_wanted);
+            let is_before = has_document(&|document| (document.span.start as usize) < *end);
+            let next = tree
+                .documents()
+                .iter()
+                .find(|document| document.span.start as usize > *end);
+            !is_before || next.is_some_and(|next| !next.has_start_mark && !text.starts_with('%'))
+        });
+    let (at, code) = alias.into_iter().chain(end.map(|end| (end, "placeholder"))).min()?;
+    Some(Mistake { at, code, stop: at })
 }
 
 /// All changes that are worth a try for one mistake, the most likely one first.
@@ -109,7 +146,7 @@ fn attempts(page: &Page, mistake: &Mistake) -> Vec<Attempt> {
 fn is_same(tried: &str, seen: &str) -> bool {
     let group = |code: &str| match code {
         "key-over-lines" => "missing-colon",
-        "second-colon" | "reserved-character" | "empty-alias" | "empty-anchor" => "needs-quotes",
+        "second-colon" | "reserved-character" | "empty-alias" | "empty-anchor" | "unknown-alias" => "needs-quotes",
         "missing-dash" | "unexpected-dash" => "beside-dash",
         "alias-with-property" => "anchor-on-alias",
         _ => "",
