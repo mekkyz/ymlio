@@ -411,32 +411,28 @@ fn a_value_comes_back_after_the_file_got_another_name() {
     expect(&repository, "new.yml", "services.web.restart", &expected);
 }
 
-/// Today's part comes from a side that never had the value.
+/// Today's part comes from a side that never had the value. Git leaves out the other side only if nothing of it is left.
 #[test]
 fn a_value_went_away_with_its_part_on_a_merged_branch() {
-    let repository = Repository::new("gone-with-its-part");
-    let web = "web:\n  image: nginx:1\n";
-    repository.commit("Alice", "first", &[("a.yml", &format!("{web}x: 1\n"))]);
-    repository.git(&["switch", "-qc", "side"]);
-    repository.commit("Bob", "other", &[("a.yml", &format!("{web}x: 2\n"))]);
-    repository.git(&["switch", "-q", "main"]);
-    repository.commit("Carol", "port", &[("a.yml", &format!("{web}  port: 80\nx: 1\n"))]);
-    repository.commit("Dave", "no web", &[("a.yml", "x: 1\n")]);
-    repository.merge(
-        "Erin",
-        "web from the side",
-        "side",
-        &[("a.yml", &format!("{web}x: 2\n"))],
-    );
-    let report = ask(&repository, "a.yml", "web.port");
-    assert_eq!(
-        lines(&report),
-        ["Dave removed web.port: 80", "Carol added web.port: 80"]
-    );
-    assert!(
-        report.is_single && report.notes[0].contains("only on a branch"),
-        "{report:?}"
-    );
+    for (name, rest) in [("gone-with-its-part", ""), ("gone-with-its-part-2", "y: 1\n")] {
+        let repository = Repository::new(name);
+        let web = "web:\n  image: nginx:1\n";
+        repository.commit("Alice", "first", &[("a.yml", &format!("{web}x: 1\n"))]);
+        repository.git(&["switch", "-qc", "side"]);
+        repository.commit("Bob", "other", &[("a.yml", &format!("{web}x: 2\n"))]);
+        repository.git(&["switch", "-q", "main"]);
+        repository.commit("Carol", "port", &[("a.yml", &format!("{web}  port: 80\nx: 1\n"))]);
+        repository.commit("Dave", "no web", &[("a.yml", &format!("x: 1\n{rest}"))]);
+        let merged = format!("{web}x: 2\n{rest}");
+        repository.merge("Erin", "web from the side", "side", &[("a.yml", &merged)]);
+        let report = ask(&repository, "a.yml", "web.port");
+        let expected = ["Dave removed web.port: 80", "Carol added web.port: 80"];
+        assert_eq!(lines(&report), expected, "{name}");
+        assert!(
+            report.is_single && report.notes[0].contains("only on a branch"),
+            "{report:?}"
+        );
+    }
 }
 
 /// The part of today comes from the side that lost the value, so the other side has nothing to say about it.
@@ -449,12 +445,12 @@ fn a_value_is_lost_on_the_side_that_the_merge_took() {
     repository.git(&["switch", "-qc", "side"]);
     repository.commit("Bob", "no restart", &[("a.yml", &format!("{web}x: 1\n"))]);
     repository.git(&["switch", "-q", "main"]);
-    repository.commit("Carol", "no web", &[("a.yml", "x: 1\n")]);
+    repository.commit("Carol", "no web", &[("a.yml", "x: 2\n")]);
     repository.merge(
         "Dave",
         "web from the side",
         "side",
-        &[("a.yml", &format!("{web}x: 1\n"))],
+        &[("a.yml", &format!("{web}x: 2\n"))],
     );
     let expected = ["Bob removed web.restart: always", "Alice added web.restart: always"];
     expect(&repository, "a.yml", "web.restart", &expected);
