@@ -53,8 +53,6 @@ ports: [80, 443]]
 name: web
 -> 1) 1:17 extra-bracket: this ] closes nothing
    remove it
--> 2) 1:8 needs-quotes: a value that starts with [ needs quotes if it is a text
-   put quotes around the whole value
 -> text
 ports: [80, 443]
 name: web
@@ -70,8 +68,6 @@ ports: [80, 443]
 ports: ["80" "443"]
 -> 1) 1:13 missing-comma: a comma is missing between two entries in brackets
    write a comma here
--> 2) 1:8 needs-quotes: a value that starts with [ needs quotes if it is a text
-   put quotes around the whole value
 -> text
 ports: ["80", "443"]
 === braces around lines with dashes
@@ -249,8 +245,6 @@ web:
   name: web
 -> 1) 3:4 wrong-indentation: this line has 1 space too many at the start
    write 2 spaces before it
--> 2) 3:4 wrong-indentation: this line and the 1 line below it have 3 spaces too many at the start
-   remove 3 spaces from each line down to line 4
 -> text
 web:
   image: nginx
@@ -308,10 +302,10 @@ metadata:
   name: web
 -> 1) 1:2 wrong-indentation: this line has 1 space too many at the start
    write 0 spaces before it
--> 2) 1:2 wrong-indentation: this line and the 2 lines below it have 1 space too many at the start
-   remove 1 space from each line down to line 3
--> 3) 2:1 wrong-indentation: this line has 1 space too few at the start
+-> 2) 2:1 wrong-indentation: this line has 1 space too few at the start
    write 1 space before it
+-> 3) 2:1 wrong-indentation: this line and the 1 line below it have 1 space too few at the start
+   add 1 space to each line down to line 3
 -> text
 kind: Service
 metadata:
@@ -338,8 +332,6 @@ tasks:
      user: b
 -> 1) 3:7 wrong-indentation: the keys of this item start in different columns
    start each key of the item in column 5, below the first letter behind the dash
--> 2) 3:7 wrong-indentation: this line and the 2 lines below it have 6 spaces too many at the start
-   remove 6 spaces from each line down to line 5
 -> text
 tasks:
   - name: web
@@ -848,3 +840,105 @@ name: web
 -> text
 
 name: web
+=== keys of two items that are too far to the right
+steps:
+    - name: one
+        run: |
+          echo one
+
+    - name: two
+        run: |
+          echo two
+-> 1) 3:9 wrong-indentation: the keys below this item have 2 spaces too many at the start, here and in 1 more item
+   start each key of an item below the first letter behind its dash
+-> text
+steps:
+    - name: one
+      run: |
+        echo one
+
+    - name: two
+      run: |
+        echo two
+=== no colon after the first key of an item
+tasks:
+  - name Create the folder
+    file: path=x
+  - name: Remove it
+    file: path=y
+-> 1) 2:9 missing-colon: a colon is missing after "name"
+   write a colon after the key
+-> 2) 3:5 missing-dash: this line is among the items of a list, but it has no dash
+   write - and a space before it
+-> text
+tasks:
+  - name: Create the folder
+    file: path=x
+  - name: Remove it
+    file: path=y
+=== a key without a value has no colon
+depends_on:
+  db:
+    condition: healthy
+  cache
+restart: always
+-> 1) 4:8 missing-colon: a colon is missing after "cache"
+   write a colon at the end of this line
+-> 2) 4:3 text-not-indented: this line belongs to the value above, so it needs spaces at its start
+   write spaces before it
+-> 3) 3:5 wrong-indentation: this line has 4 spaces too many at the start
+   write 0 spaces before it
+-> text
+depends_on:
+  db:
+    condition: healthy
+  cache:
+restart: always
+=== a backslash in a list in brackets
+command: ["sh", "-c", "sed 's/\d\n/x/' a"]
+-> 1) 1:31 wrong-escape: a single backslash has no meaning here in double quotes
+   write two backslashes
+-> text
+command: ["sh", "-c", "sed 's/\\d\n/x/' a"]
+=== an expression of GitHub in brackets
+matrix:
+  site: [[a, ${{ secrets.A }}], [b, ${{ secrets.B }}]]
+-> 1) 2:14 needs-quotes: this text with braces needs quotes inside of brackets, because a brace starts a map there
+   put quotes around it
+-> text
+matrix:
+  site: [[a, "${{ secrets.A }}"], [b, "${{ secrets.B }}"]]
+=== too many dashes between two documents
+kind: A
+name: "a"
+----
+kind: B
+name: b
+-> 1) 3:1 long-document-mark: "----" has too many dashes to divide two documents
+   write ---
+-> text
+kind: A
+name: "a"
+---
+kind: B
+name: b
+=== a variable of a tool in brackets
+table: [ ${self:custom.table}, name ]
+-> 1) 1:10 needs-quotes: this text with braces needs quotes inside of brackets, because a brace starts a map there
+   put quotes around it
+-> text
+table: [ "${self:custom.table}", name ]
+=== keys below the dash of two items, one space too few
+steps:
+  - name: one
+   run: a
+  - name: two
+   run: b
+-> 1) 3:4 wrong-indentation: the keys below this item have 1 space too few at the start, here and in 1 more item
+   start each key of an item below the first letter behind its dash
+-> text
+steps:
+  - name: one
+    run: a
+  - name: two
+    run: b

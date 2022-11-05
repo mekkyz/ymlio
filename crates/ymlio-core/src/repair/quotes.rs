@@ -11,7 +11,9 @@ pub(super) fn collect(attempts: &mut Attempts, number: usize) {
     let Some(line) = page.line(number) else { return };
     attempts.add_everywhere(number, foreign_quotes);
     attempts.add_everywhere(number, wrong_escape);
+    attempts.add_everywhere(number, wrong_escape_inside);
     attempts.add_everywhere(number, pair_in_quotes);
+    attempts.add_everywhere(number, expression_in_brackets);
     attempts.add_everywhere(number, value_without_quotes);
     mark_at_start(attempts, &line);
     open_quote(attempts, &line);
@@ -72,6 +74,59 @@ fn wrong_escape(line: &Line) -> Option<Attempt> {
     let hint = "use single quotes, they keep every backslash as it is";
     let attempt = Attempt::new(at + 1 + wrong, "wrong-escape", 70, message, hint);
     Some(attempt.replace(at, at + end + 1, format!("'{}'", inside.replace('\'', "''"))))
+}
+
+/// The same in a list in brackets, such as `["sed", "s/\d//"]`, where only the backslashes change.
+fn wrong_escape_inside(line: &Line) -> Option<Attempt> {
+    let (at, value) = line.value().filter(|(_, value)| value.starts_with(['[', '{']))?;
+    let mut places = Vec::new();
+    let (mut quote, mut place) = (None, 0);
+    while let Some(sign) = value.get(place..).and_then(|rest| rest.chars().next()) {
+        let mut length = sign.len_utf8();
+        match quote {
+            None if matches!(sign, '"' | '\'') => quote = Some(sign),
+            Some(open) if sign == open => quote = None,
+            Some('"') if sign == '\\' => match escape(value, place) {
+                Some((_, whole)) => length = whole.max(1),
+                None => places.push(at + place),
+            },
+            _ => {}
+        }
+        place += length;
+    }
+    let message = "a single backslash has no meaning here in double quotes";
+    let attempt = Attempt::new(*places.first()?, "wrong-escape", 68, message, "write two backslashes");
+    Some(
+        places
+            .into_iter()
+            .fold(attempt, |attempt, place| attempt.insert(place, "\\")),
+    )
+}
+
+/// `[${{ x }}, ${self:y}]`, where the braces would start a map.
+fn expression_in_brackets(line: &Line) -> Option<Attempt> {
+    let (at, value) = line.value().filter(|(_, value)| value.starts_with('['))?;
+    let mut places = Vec::new();
+    for (start, _) in value.match_indices("${") {
+        let close = if value.get(start..)?.starts_with("${{") {
+            "}}"
+        } else {
+            "}"
+        };
+        let end = start + value.get(start..)?.find(close)? + close.len();
+        let is_alone = value.get(..start)?.trim_end().ends_with(['[', ','])
+            && value.get(end..)?.trim_start().starts_with([']', ',']);
+        if is_alone {
+            places.push((at + start, at + end, quoted(value.get(start..end)?)));
+        }
+    }
+    let message = "this text with braces needs quotes inside of brackets, because a brace starts a map there";
+    let attempt = Attempt::new(places.first()?.0, "needs-quotes", 50, message, "put quotes around it");
+    Some(
+        places
+            .into_iter()
+            .fold(attempt, |attempt, (start, end, text)| attempt.replace(start, end, text)),
+    )
 }
 
 /// `"name: 'web'"` on a line of its own.
@@ -139,6 +194,11 @@ fn mark_at_start(attempts: &mut Attempts, line: &Line) {
     let value = before_comment(whole);
     let Some(first) = value.chars().next() else { return };
     if !matches!(first, '[' | '{' | '!' | '|' | '>' | ',' | '}' | ']' | '-' | '?' | ':') || value.len() == 1 {
+        return;
+    }
+    let is_list = value.starts_with('[') && value.ends_with(']') || value.starts_with('{') && value.ends_with('}');
+    if is_list && value.contains([',', '"', '\'']) {
+        // it was meant as a list or a map, so quotes around it would only hide the mistake
         return;
     }
     let message = format!("a value that starts with {first} needs quotes if it is a text");

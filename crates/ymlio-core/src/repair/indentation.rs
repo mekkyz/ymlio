@@ -23,9 +23,13 @@ pub(super) fn collect(attempts: &mut Attempts, number: usize) {
     beside_dash(attempts, number, &line);
     text_goes_on(attempts, number);
     uneven_keys(attempts, number, &line);
+    keys_of_each_item(attempts, number, &line);
     let (deeper, group) = (page.end_of_deeper(number), page.end_of_group(number));
     let mut ends = vec![(number, 0), (deeper, 4), (group, 12)];
-    if let Some(last) = page.behind(number).last() {
+    let mut below = page.behind(number).filter_map(|below| page.line(below));
+    if let Some(last) = page.behind(number).last()
+        && below.all(|below| below.column >= line.column)
+    {
         ends.push((last, 25));
     }
     ends.dedup_by_key(|(last, _)| *last);
@@ -35,8 +39,9 @@ pub(super) fn collect(attempts: &mut Attempts, number: usize) {
         0
     };
     for (place, wanted) in columns_near(page, number).into_iter().enumerate() {
-        if wanted == 0 && line.content() == "..." {
-            // there it would end the document
+        let content = line.content();
+        if wanted == 0 && content == "..." || line.column == 0 && content.starts_with("---") {
+            // such a line starts or ends a document, but only in the first column
             continue;
         }
         for (last, more) in &ends {
@@ -184,6 +189,47 @@ fn uneven_keys(attempts: &mut Attempts, number: usize, line: &Line) {
     );
     let attempt = Attempt::new(first.at(), "wrong-indentation", COST + 15, message, hint);
     attempts.add(moves.into_iter().fold(attempt, Attempt::move_lines));
+}
+
+/// `- name: web` with the next key too far to the right, in several items of the same list.
+fn keys_of_each_item(attempts: &mut Attempts, number: usize, line: &Line) {
+    let page = attempts.page;
+    let item_above = |number: usize| {
+        let above = page.before(number).next().and_then(|above| page.line(above))?;
+        (above.is_item() && above.value().is_some()).then_some(above)
+    };
+    let Some(item) = item_above(number).filter(|item| item.body().0 != line.column) else {
+        return;
+    };
+    let wanted = item.body().0;
+    let is_same = |number: &usize| {
+        let has_same_column = page
+            .line(*number)
+            .is_some_and(|other| other.column == line.column && other.is_like_key());
+        has_same_column
+            && item_above(*number).is_some_and(|other| other.column == item.column && other.body().0 == wanted)
+    };
+    let places: Vec<usize> = page.solid.iter().copied().filter(is_same).collect();
+    let Some(first) = places
+        .first()
+        .and_then(|first| page.line(*first))
+        .filter(|_| places.len() > 1)
+    else {
+        return;
+    };
+    let way = if wanted > line.column { "few" } else { "many" };
+    let count = plural(wanted.abs_diff(line.column), "space");
+    let others = plural(places.len() - 1, "more item");
+    let message = format!("the keys below this item have {count} too {way} at the start, here and in {others}");
+    let hint = "start each key of an item below the first letter behind its dash";
+    let attempt = Attempt::new(first.at(), "wrong-indentation", COST + 5, message, hint);
+    let moves = places.iter().map(|place| Move {
+        first: *place,
+        last: page.end_of_group(*place),
+        from: line.column,
+        to: wanted,
+    });
+    attempts.add(moves.fold(attempt, Attempt::move_lines));
 }
 
 /// The second line of a long value has no spaces at its start.

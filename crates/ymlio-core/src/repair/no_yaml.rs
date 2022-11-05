@@ -7,6 +7,7 @@ use crate::lines::first_break;
 use crate::text::excerpt;
 
 pub(super) fn collect(attempts: &mut Attempts, number: usize) {
+    attempts.add_everywhere(number, long_document_mark);
     attempts.add_everywhere(number, placeholder);
     attempts.add_everywhere(number, markdown);
     attempts.add_everywhere(number, foreign_comment);
@@ -49,6 +50,15 @@ fn placeholder(line: &Line) -> Option<Attempt> {
         Attempt::new(line.at(), "placeholder", 50, message, "remove this line"),
         line,
     ))
+}
+
+/// `----` between two documents.
+fn long_document_mark(line: &Line) -> Option<Attempt> {
+    let content = line.text.trim_end();
+    let is_mark = content.len() > 3 && content.len() < 8 && content.bytes().all(|byte| byte == b'-') && line.start > 0;
+    let message = format!("{} has too many dashes to divide two documents", excerpt(content));
+    let attempt = Attempt::new(line.start, "long-document-mark", 35, message, "write ---");
+    is_mark.then(|| attempt.replace(line.start, line.start + content.len(), "---"))
 }
 
 fn markdown(line: &Line) -> Option<Attempt> {
