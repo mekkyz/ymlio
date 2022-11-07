@@ -310,7 +310,7 @@ impl Page<'_, '_> {
         if session.is_changed_outside {
             right.push(("changed outside".into(), theme.error));
         }
-        match session.traps.len() {
+        match session.trapped.len() {
             0 => {}
             1 => right.push(("1 trap".into(), theme.warning)),
             traps => right.push((format!("{traps} traps"), theme.warning)),

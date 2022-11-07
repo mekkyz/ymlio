@@ -89,7 +89,7 @@ impl Plain<'_> {
 
     fn welcome(&mut self) -> io::Result<()> {
         let outline = &self.session.outline;
-        let traps = match self.session.entries_with_traps().len() {
+        let traps = match self.session.trapped.len() {
             0 => String::new(),
             count => format!(", {}", many(count, "trap", "traps")),
         };
@@ -221,7 +221,7 @@ impl Plain<'_> {
                 return self.read_found("found");
             }
             "traps" => {
-                self.list = self.session.entries_with_traps();
+                self.list = self.session.trapped.clone();
                 return self.read_found("with a trap");
             }
             "set" | "text" | "yaml" => {
