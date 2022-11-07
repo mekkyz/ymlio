@@ -78,6 +78,17 @@ pub(super) fn first_row(top: usize, chosen: usize, room: usize, total: usize) ->
     top.max((chosen + 1).saturating_sub(room))
 }
 
+/// The piece of a line that is on the screen, with so much around it that words at its edges are still found.
+fn part_on_screen(text: &str, left: usize, room: u16, words: &[String]) -> Range<usize> {
+    let more = words.iter().map(|word| word.chars().count()).max().unwrap_or(0);
+    let mut places = text.char_indices().map(|(at, _)| at);
+    // a letter needs at most four columns, as a tab does, and at least none
+    let start = places.nth((left / 4).saturating_sub(more)).unwrap_or(text.len());
+    let letters = left + usize::from(room) + 2 * more;
+    let end = places.nth(letters).unwrap_or(text.len());
+    start..end
+}
+
 /// What everything on the page needs to draw itself.
 struct Page<'a, 'b> {
     pen: &'a mut Pen<'b>,
@@ -485,7 +496,8 @@ impl Page<'_, '_> {
     /// Writes a text with the words of the search marked.
     fn with_hits(&mut self, x: u16, y: u16, right: u16, text: &str, style: Style) -> u16 {
         let end = self.pen.put(x, y, right, text, style);
-        for hit in hits(text, &self.session.words) {
+        let seen = part_on_screen(text, 0, right.saturating_sub(x), &self.session.words);
+        for hit in hits(text.get(seen).unwrap_or_default(), &self.session.words) {
             let before = width16(text.get(..hit.start).unwrap_or_default());
             let size = width16(text.get(hit).unwrap_or_default());
             let start = x.saturating_add(before).min(end);
@@ -598,13 +610,20 @@ impl Page<'_, '_> {
             let range = range.start.max(start)..range.end.min(start + text.len());
             (range.start < range.end).then(|| range.start - start..range.end - start)
         };
-        let first_trap = session.traps.partition_point(|trap| trap.end <= start);
+        // a line can have millions of letters, and only a few of them are on the screen
+        let room = layout.text.end.saturating_sub(x);
+        let seen = part_on_screen(text, layout.text_left, room, &session.words);
+        let first_trap = session.traps.partition_point(|trap| trap.end <= start + seen.start);
         let traps = session.traps.iter().skip(first_trap);
-        let traps = traps.take_while(|trap| trap.start < start + text.len());
+        let traps = traps.take_while(|trap| trap.start < start + seen.end);
         let mut marked: Vec<_> = traps
             .filter_map(|trap| Some((in_line(trap.start..trap.end)?, trapped)))
             .collect();
-        marked.extend(hits(text, &session.words).into_iter().map(|hit| (hit, theme.hit)));
+        let found = hits(text.get(seen.clone()).unwrap_or_default(), &session.words);
+        let found = found
+            .into_iter()
+            .map(|hit| hit.start + seen.start..hit.end + seen.start);
+        marked.extend(found.map(|hit| (hit, theme.hit)));
         FileLine {
             outline: &session.outline,
             line,
