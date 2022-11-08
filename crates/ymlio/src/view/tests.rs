@@ -1618,6 +1618,13 @@ fn play_wildly(text: &str, seed: u64, count: usize) {
     };
     let mut player = Player::with(text, (80, 24), options);
     player.view.surface.editor = |text| Ok(text.replacen('a', "b", 1));
+    let names_here = || -> Vec<_> {
+        std::fs::read_dir(".")
+            .unwrap()
+            .map(|file| file.unwrap().file_name())
+            .collect()
+    };
+    let before = names_here();
     // these two are edited as a whole, and that can stay broken
     let was_broken = player.view.session.outline.problem.is_some() || text.is_empty();
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
@@ -1625,7 +1632,12 @@ fn play_wildly(text: &str, seed: u64, count: usize) {
         match dice.roll(20) {
             0 => {
                 let (column, row) = (dice.roll(80), dice.roll(24));
-                player.click(u16::try_from(column).unwrap(), u16::try_from(row).unwrap());
+                let (column, row) = (u16::try_from(column).unwrap(), u16::try_from(row).unwrap());
+                // the last line of this page has the key that writes the files
+                let is_writing = matches!(player.view.mode, Mode::Parts(_)) && row == player.view.layout.foot_row;
+                if !is_writing {
+                    player.click(column, row);
+                }
             }
             1 => player.take(Event::Paste("b: 1\n- c\n".into())),
             2 => {
@@ -1656,6 +1668,11 @@ fn play_wildly(text: &str, seed: u64, count: usize) {
         player.view.session.undo().unwrap();
     }
     assert_eq!(player.text(), text, "seed {seed}: not everything goes back");
+    assert_eq!(
+        names_here(),
+        before,
+        "seed {seed}: the test has written files where it runs"
+    );
 }
 
 #[test]
