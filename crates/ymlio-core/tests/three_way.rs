@@ -1,5 +1,5 @@
 //! The merge of two changed texts: what is taken, what is a conflict, and what is never done without a word.
-#![allow(clippy::unwrap_used, reason = "a test may stop")]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may stop")]
 
 use ymlio_core::three_way::{Labels, Merged, Side, Way, merge};
 
@@ -323,4 +323,103 @@ fn the_marks_of_a_conflict_have_names_and_a_length() {
         merge("a: 1\n", "a: 2\n", "a: 3\n").text(&labels),
         "<<<<<<<<< HEAD\na: 2\n=========\na: 3\n>>>>>>>>> topic\n"
     );
+}
+
+/// Numbers that look random but are the same in every run.
+struct Numbers(u64);
+
+impl Numbers {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % limit
+    }
+}
+
+/// Texts of any kind, most of them no valid YAML. The variable MERGE_ROUNDS gives another number of them.
+#[test]
+fn no_text_stops_the_merge_and_no_new_line_is_lost() {
+    const PARTS: [&str; 30] = [
+        "a: 1\n",
+        "b: 2\n",
+        "c:\n",
+        "  d: 3\n",
+        "  e: |\n",
+        "    text\n",
+        "    more\n",
+        "- x\n",
+        "- y: 1\n",
+        "  z: 2\n",
+        "\n",
+        "# one\n",
+        "  # two\n",
+        "a: [1, 2]\n",
+        "f: {g: 1}\n",
+        "---\n",
+        "...\n",
+        "a: &q 1\n",
+        "b: *q\n",
+        "\r\n",
+        "\t",
+        "'",
+        "? k\n: v\n",
+        "{{ if }}\n",
+        "- - 1\n",
+        "<<: *q\n",
+        "!!str ",
+        "ä: ö\n",
+        "%TAG\n",
+        "\u{feff}",
+    ];
+    let rounds = std::env::var("MERGE_ROUNDS")
+        .ok()
+        .and_then(|rounds| rounds.parse().ok());
+    let mut numbers = Numbers(5);
+    for round in 0..rounds.unwrap_or(4000) {
+        let is_plain = round % 2 == 0;
+        let kinds = if is_plain { 15 } else { PARTS.len() };
+        let base: Vec<&str> = (0..numbers.below(12)).map(|_| PARTS[numbers.below(kinds)]).collect();
+        let mut change = || {
+            let mut parts = base.clone();
+            for _ in 0..1 + numbers.below(3) {
+                let at = numbers.below(parts.len() + 1);
+                match numbers.below(3) {
+                    0 => parts.insert(at, PARTS[numbers.below(kinds)]),
+                    1 if at < parts.len() => drop(parts.remove(at)),
+                    _ if at < parts.len() => parts[at] = PARTS[numbers.below(kinds)],
+                    _ => {}
+                }
+            }
+            parts.concat()
+        };
+        let (ours, theirs) = (change(), change());
+        let base = base.concat();
+        let merged = merge(&base, &ours, &theirs);
+        if merged.way == Way::Nothing {
+            let [one, two] = [Side::Ours, Side::Theirs].map(|side| merged.decided(side).replace('\r', ""));
+            let is_whole = |found: &str, whole: &str| found.trim() == whole.replace(['\r', '\u{feff}'], "").trim();
+            let found = [&one, &two].map(|text| text.replace('\u{feff}', ""));
+            assert!(
+                is_whole(&found[0], &ours) && is_whole(&found[1], &theirs),
+                "{base:?} {ours:?} {theirs:?}"
+            );
+        }
+        let has_note = merged
+            .notes
+            .iter()
+            .any(|note| note.message.contains("only quotes or spaces"));
+        for (side, whole) in [(Side::Ours, &ours), (Side::Theirs, &theirs)] {
+            let found = merged.decided(side);
+            // the mark at the start of a file is no part of its first line
+            let new = whole.lines().map(|line| line.trim_start_matches('\u{feff}').trim());
+            for line in new.filter(|line| !base.contains(line) && !line.contains(['[', '{'])) {
+                assert!(
+                    found.contains(line) || has_note,
+                    "{line:?} is lost: {base:?} {ours:?} {theirs:?}\n{found}"
+                );
+            }
+        }
+    }
 }

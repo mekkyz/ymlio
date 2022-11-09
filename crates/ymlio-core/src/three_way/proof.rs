@@ -12,7 +12,7 @@ use crate::proof::{MISTAKE, Proof};
 use crate::sequence::common;
 use crate::text::{Span, excerpt};
 use crate::tree::{Kind, NodeId, Style};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::ops::Range;
@@ -47,17 +47,33 @@ pub(super) struct Merge<'a> {
     sources: Three<&'a Source<'a>>,
     after: &'a Source<'a>,
     claims: &'a Claims,
+    /// The places of the conflicts, in their order.
+    undecided: Three<Vec<Span>>,
     /// The nodes of the three texts with those that stand for them in the result.
     partners: RefCell<Three<HashMap<NodeId, NodeId>>>,
+    /// A side has the same entries in another order.
+    is_sorted_anew: Cell<bool>,
 }
 
 impl<'a> Merge<'a> {
     pub(super) fn new(sources: Three<&'a Source<'a>>, after: &'a Source<'a>, claims: &'a Claims) -> Merge<'a> {
+        let spans = |find: fn(&Three<Span>) -> Span| -> Vec<Span> {
+            let pieces = claims.undecided.iter().map(|piece| find(&piece.from));
+            let mut spans: Vec<_> = pieces.filter(|span| !span.is_empty()).collect();
+            spans.sort_unstable();
+            spans
+        };
         Merge {
             sources,
             after,
             claims,
+            undecided: Three::new(
+                spans(|from| from.base),
+                spans(|from| from.ours),
+                spans(|from| from.theirs),
+            ),
             partners: RefCell::default(),
+            is_sorted_anew: Cell::new(false),
         }
     }
 
@@ -103,6 +119,7 @@ pub(super) fn prove(merge: &Merge) -> Result<Proof> {
     let comments = merge.comments()?;
     merge.owners_of_comments()?;
     merge.lines()?;
+    merge.places_of_lines()?;
     let nodes = merge.after.roots().into_iter();
     let nodes = nodes.map(|root| merge.after.tree.below(root).count()).sum();
     Proof::of(Checked { nodes, comments }, &trees)
@@ -181,16 +198,17 @@ fn numbers<'w, Word: Eq + Hash + ?Sized>(all: &Three<Vec<&'w Word>>) -> Three<Ha
     Three::new(side(&all.base, true), side(&all.ours, false), side(&all.theirs, false))
 }
 
-fn count<Item: Eq + Hash>(items: impl Iterator<Item = Item>) -> HashMap<Item, usize> {
+/// How often each item is there.
+pub(super) fn count<Item: Eq + Hash>(items: impl Iterator<Item = Item>) -> HashMap<Item, usize> {
     let mut numbers = HashMap::new();
     items.for_each(|item| *numbers.entry(item).or_insert(0) += 1);
     numbers
 }
 
-fn is_touched(spans: impl IntoIterator<Item = Span>, range: &Range<usize>) -> bool {
-    spans
-        .into_iter()
-        .any(|span| (span.start as usize) < range.end && range.start < span.end as usize)
+/// True if one of these sorted pieces has a part of the range.
+fn is_touched(pieces: &[Span], range: &Range<usize>) -> bool {
+    let next = pieces.partition_point(|piece| piece.end as usize <= range.start);
+    pieces.get(next).is_some_and(|piece| (piece.start as usize) < range.end)
 }
 
 impl<'a> Merge<'a> {
@@ -201,9 +219,12 @@ impl<'a> Merge<'a> {
     /// True if one side was taken for these entries: each one that is there lies completely in such a piece.
     fn is_undecided(&self, entries: Three<Vec<Span>>) -> bool {
         let is_there = entries.as_ref().into_iter().any(|entries| !entries.is_empty());
-        let all = entries.zip(self.undecided());
-        let is_inside = |(entries, pieces): (Vec<Span>, Vec<Span>)| {
-            let in_piece = |entry: &Span| pieces.iter().any(|piece| !piece.is_empty() && piece.contains(*entry));
+        let all = entries.zip(self.undecided.as_ref());
+        let is_inside = |(entries, pieces): (Vec<Span>, &Vec<Span>)| {
+            let in_piece = |entry: &Span| {
+                let next = pieces.partition_point(|piece| piece.end < entry.end);
+                pieces.get(next).is_some_and(|piece| piece.contains(*entry))
+            };
             entries.iter().all(in_piece)
         };
         is_there && all.into_iter().all(is_inside)
@@ -217,19 +238,8 @@ impl<'a> Merge<'a> {
             .map(|(source, nodes)| outer(source, nodes))
     }
 
-    fn undecided(&self) -> Three<Vec<Span>> {
-        let spans = |find: fn(&Three<Span>) -> Span| -> Vec<Span> {
-            self.claims.undecided.iter().map(|piece| find(&piece.from)).collect()
-        };
-        Three::new(
-            spans(|from| from.base),
-            spans(|from| from.ours),
-            spans(|from| from.theirs),
-        )
-    }
-
     fn has_undecided_inside(&self, nodes: Three<NodeId>) -> bool {
-        let found = self.sources.zip(nodes).zip(self.undecided());
+        let found = self.sources.zip(nodes).zip(self.undecided.as_ref());
         found
             .map(|((source, node), spans)| is_touched(spans, &source.tree.node(node).outer().range()))
             .into_iter()
@@ -400,6 +410,8 @@ impl<'a> Merge<'a> {
             one.eq(two.iter().filter(|key| first.contains(key)))
         };
         let changed = Three::new(false, !is_like(&all.ours, &all.base), !is_like(&all.theirs, &all.base));
+        self.is_sorted_anew
+            .set(self.is_sorted_anew.get() || changed.ours || changed.theirs);
         let is_right = match (changed.ours, changed.theirs) {
             (true, false) => is_like(&new, &all.ours),
             (false, true) => is_like(&new, &all.theirs),
@@ -571,7 +583,7 @@ impl<'a> Merge<'a> {
     }
 
     fn has_undecided_lines(&self, nodes: Three<NodeId>, gap: &Three<Range<usize>>) -> bool {
-        let found = self.sources.zip(nodes).zip(gap.clone()).zip(self.undecided());
+        let found = self.sources.zip(nodes).zip(gap.clone()).zip(self.undecided.as_ref());
         found.into_iter().any(|(((source, node), range), spans)| {
             let mut start = source.tree.node(node).text_start as usize;
             for _ in 0..range.start {
@@ -753,45 +765,100 @@ impl<'a> Merge<'a> {
         Ok(())
     }
 
+    /// On the way from one side to the result, a line comes or goes only if the other side did this. If a side sorted its
+    /// entries, the lines move with them, and only [`Self::owners_of_comments`] can tell.
+    fn places_of_lines(&self) -> Result<()> {
+        if self.is_sorted_anew.get() {
+            return Ok(());
+        }
+        let (spans, after) = self.special();
+        let all = self.sources.zip(spans.as_ref());
+        let all = all.map(|(source, spans)| self.lines_outside(source, spans, true));
+        let after = self.lines_outside(self.after, &after, true);
+        for side in [Side::Ours, Side::Theirs] {
+            let (own, other) = (all.as_ref().of(side), all.as_ref().of(side.other()));
+            let ((_, own_new), (mut gone, new)) = (changed_lines(&all.base, own), changed_lines(&all.base, other));
+            for (line, number) in own_new {
+                // both added it, and the result has it only once
+                *gone.entry(line).or_insert(0) += number.min(new.get(line).copied().unwrap_or(0));
+            }
+            let (gone_here, new_here) = changed_lines(own, &after);
+            for (found, allowed) in [(&gone_here, &gone), (&new_here, &new)] {
+                for (line, number) in found {
+                    if allowed.get(line).copied().unwrap_or(0) < *number {
+                        let message = format!("the line {} would stand somewhere else", excerpt(line));
+                        return Err(wrong(message));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Every line is there as often as it should be, byte for byte if nothing moved.
     fn lines(&self) -> Result<()> {
         let (spans, after) = self.special();
-        let outside = |source: &Source<'a>, spans: &[Span]| -> Vec<&'a str> {
-            let mut found = Vec::new();
-            let (mut at, mut next_span) = (0, 0);
-            for line in lines(source.text) {
-                let range = at..at + line.len();
-                at = range.end;
-                while spans
-                    .get(next_span)
-                    .is_some_and(|span| span.end as usize <= range.start)
-                {
-                    next_span += 1;
-                }
-                let is_special = spans
-                    .get(next_span)
-                    .is_some_and(|span| (span.start as usize) < range.end);
-                let mut rest = without_break(line);
-                if is_special || rest.trim().is_empty() {
-                    continue;
-                }
-                if self.claims.is_moved {
-                    rest = rest.trim_start();
-                    while let Some(inner) = rest.strip_prefix("- ") {
-                        found.push("-");
-                        rest = inner.trim_start();
-                    }
-                }
-                found.push(rest);
-            }
-            found
-        };
         let all = self
             .sources
             .zip(spans.as_ref())
-            .map(|(source, spans)| outside(source, spans));
-        self.compare_numbers(&all, &outside(self.after, &after), "a line")
+            .map(|(source, spans)| self.lines_outside(source, spans, self.claims.is_moved));
+        self.compare_numbers(
+            &all,
+            &self.lines_outside(self.after, &after, self.claims.is_moved),
+            "a line",
+        )
     }
+
+    /// The lines that are in none of these pieces and not empty.
+    fn lines_outside(&self, source: &Source<'a>, spans: &[Span], is_moved: bool) -> Vec<&'a str> {
+        let mut found = Vec::new();
+        let (mut at, mut next_span) = (0, 0);
+        for line in lines(source.text) {
+            let range = at..at + line.len();
+            at = range.end;
+            while spans
+                .get(next_span)
+                .is_some_and(|span| span.end as usize <= range.start)
+            {
+                next_span += 1;
+            }
+            let is_special = spans
+                .get(next_span)
+                .is_some_and(|span| (span.start as usize) < range.end);
+            let mut rest = without_break(line);
+            if is_special || rest.trim().is_empty() {
+                continue;
+            }
+            if is_moved {
+                rest = rest.trim_start();
+                while let Some(inner) = rest.strip_prefix("- ") {
+                    found.push("-");
+                    rest = inner.trim_start();
+                }
+            }
+            found.push(rest);
+        }
+        found
+    }
+}
+
+/// The lines that go and those that come on the way from one text to another one.
+fn changed_lines<'t>(old: &[&'t str], new: &[&'t str]) -> (HashMap<&'t str, usize>, HashMap<&'t str, usize>) {
+    let same = common(old, new);
+    let without = |lines: &[&'t str], mut kept: Vec<usize>| {
+        kept.reverse();
+        let mut found = HashMap::new();
+        for (place, line) in lines.iter().enumerate() {
+            if kept.last() == Some(&place) {
+                kept.pop();
+            } else {
+                *found.entry(*line).or_insert(0) += 1;
+            }
+        }
+        found
+    };
+    let (old_places, new_places) = same.into_iter().unzip();
+    (without(old, old_places), without(new, new_places))
 }
 
 /// True if a place is in one of these sorted pieces.
@@ -1005,6 +1072,24 @@ mod tests {
         let (ours, theirs) = ("k: 1\na: 1\nb: 2\n", "a: 1\nb: 2\nk: 2\n");
         let problem = check("a: 1\nb: 2\n", ours, theirs, "k: 1\na: 1\nb: 2\nk: 2\n").unwrap_err();
         assert!(problem.message.contains("one side changed an entry"), "{problem}");
+    }
+
+    #[test]
+    fn a_comment_stays_at_its_place() {
+        let base = "a: 1\n# one\n# two\n\n# three\nb: 1\n\n# four\n\nc: 1\nd: 1\n";
+        let (ours, theirs) = (base.replace("a: 1", "a: 2"), base.replace("d: 1\n", "# new\nd: 2\n"));
+        let right = ours.replace("d: 1\n", "# new\nd: 2\n");
+        check(base, &ours, &theirs, &right).unwrap();
+        for (old, new) in [
+            ("# one\n# two\n", "# two\n# one\n"),
+            ("# two\n\n# three\n", "\n# three\n# two\n"),
+            ("b: 1\n\n# four\n", "\n# four\n\nb: 1\n"),
+            ("c: 1\n# new\n", "# new\n\nc: 1\n"),
+        ] {
+            let wrong = right.replace(old, new);
+            assert_ne!(wrong, right);
+            assert!(check(base, &ours, &theirs, &wrong).is_err(), "{wrong}");
+        }
     }
 
     /// One side moved an item, and the other one removed it or moved it to another place.

@@ -3,7 +3,7 @@
 
 use super::align::{Identity, fill, in_order, pair_items, pair_once};
 use super::outline::{Element, Region, content_end};
-use super::proof::{DEEPEST, is_right_sum};
+use super::proof::{DEEPEST, count, is_right_sum};
 use super::side::{Key, Side, Source, Three};
 use super::steps::{Pairs, Step, divide, steps};
 use super::writer::{Piece, Writer};
@@ -248,11 +248,12 @@ impl<'s, 'a> Weaver<'s, 'a> {
             }
         }
         // both sides can have added the same item at different places, or one moved what the other one removed
-        let number = |names: &[Identity], name: &Identity| names.iter().filter(|other| *other == name).count();
-        let all: HashSet<&Identity> = gaps.as_ref().into_iter().flatten().collect();
+        let gaps = gaps.map(|names| count(names.into_iter()));
+        let written = count(written.into_iter());
+        let all: HashSet<&Identity> = gaps.as_ref().into_iter().flat_map(HashMap::keys).collect();
         let is_right = |name: &&Identity| {
-            let numbers = gaps.as_ref().map(|names| number(names, name));
-            let after = number(&written, name);
+            let numbers = gaps.as_ref().map(|names| names.get(*name).copied().unwrap_or(0));
+            let after = written.get(*name).copied().unwrap_or(0);
             is_right_sum(numbers, after) && (after < 2 || after <= numbers.ours.max(numbers.theirs))
         };
         if all.iter().all(is_right) { Ok(()) } else { Err(Unclear) }
@@ -726,18 +727,18 @@ impl<'s, 'a> Weaver<'s, 'a> {
             one.normal(first.range(), false) == two.normal(second.range(), false)
         };
         // what only the other side has comes before the next entry that both have
-        let mut waiting: Vec<(Option<Key>, &Unit)> = Vec::new();
+        let mut waiting: HashMap<Option<Key>, Vec<&Unit>> = HashMap::new();
         let mut next = None;
         for unit in units.theirs.iter().rev() {
             if known.ours.contains_key(&unit.key) {
                 next = Some(unit.key);
             } else {
-                waiting.push((next, unit));
+                waiting.entry(next).or_default().push(unit);
             }
         }
-        waiting.reverse();
+        waiting.values_mut().for_each(|units| units.reverse());
         let add_waiting = |next: Option<Key>, writer: &mut Writer| -> Result {
-            for (_, unit) in waiting.iter().filter(|(before, _)| *before == next) {
+            for unit in waiting.get(&next).into_iter().flatten().copied() {
                 match known.base.get(&unit.key) {
                     None => self.take(places.theirs, unit.range(), column, writer)?,
                     Some(old) if is_same(places.base, old, places.theirs, unit) => {}
@@ -798,7 +799,7 @@ impl<'s, 'a> Weaver<'s, 'a> {
             .ours
             .last()
             .is_some_and(|unit| !known.theirs.contains_key(&unit.key));
-        let first_waiting = waiting.iter().find(|(next, _)| next.is_none()).map(|(_, unit)| *unit);
+        let first_waiting = waiting.get(&None).and_then(|units| units.first());
         let is_blank =
             |place: Place, range: &Range<usize>| !range.is_empty() && place.normal(range.clone(), false).is_empty();
         if let Some(first) = first_waiting
