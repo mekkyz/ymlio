@@ -159,6 +159,59 @@ fn the_result_goes_to_the_output_and_the_list_to_the_messages() {
 }
 
 #[test]
+fn the_list_says_where_each_change_comes_from() {
+    let place = Place::new("list");
+    place.write("b.yml", "a: 1\nb: 1\n");
+    place.write("o.yml", "a: 2\nb: 1\n");
+    place.write("t.yml", "a: 2\nb: 1 # new\n");
+    place.write("i.yml", "{{- if .x }}\na: 1\n{{- end }}\n");
+    for (files, expected) in [
+        ("b.yml b.yml b.yml", "the three files are the same\n"),
+        ("b.yml o.yml o.yml", "the same change in both\n  a: 1 -> 2\n"),
+        ("b.yml o.yml b.yml", "kept from o.yml\n  a: 1 -> 2\n"),
+        ("b.yml b.yml o.yml", "new from o.yml\n  a: 1 -> 2\n"),
+        ("o.yml o.yml t.yml", "only comments or the layout were changed\n"),
+        ("b.yml b.yml i.yml", "the changes of both files are in the result\n"),
+    ] {
+        assert_eq!(
+            place.ymlio(&format!("merge {files} --dry-run")),
+            (0, expected.to_string()),
+            "{files}"
+        );
+    }
+}
+
+/// The history goes over cross, so git merges the two bases first, and their conflict is in the base.
+#[test]
+fn git_uses_it_for_a_criss_cross_history() {
+    let place = Place::with_branches("criss-cross");
+    place.git("merge -q other");
+    place.write("compose.yml", &BASE.replace("1.27", "1.29"));
+    place.git("commit -q -a -m ours");
+    place.git("checkout -q other");
+    place.git("merge -q image~1");
+    place.write("compose.yml", &BASE.replace("1.27", "1.30"));
+    place.git("commit -q -a -m theirs");
+    let (code, shown) = place.git("merge image");
+    let text = place.read("compose.yml");
+    assert!(
+        code == 1 && text.contains("1.29") && text.contains("1.30") && text.contains("<<<<<<<"),
+        "{shown}{text}"
+    );
+}
+
+#[test]
+fn git_uses_it_for_single_commits_too() {
+    let place = Place::with_branches("single-commits");
+    for command in ["cherry-pick restart", "rebase -q restart"] {
+        place.git("checkout -q -B try image");
+        assert_eq!(place.git(command).0, 0, "{command}");
+        let expected = BASE.replace("1.27", "1.29").replace("always", "unless-stopped");
+        assert_eq!(place.read("compose.yml"), expected, "{command}");
+    }
+}
+
+#[test]
 fn without_a_base_nothing_is_guessed() {
     let place = Place::new("no-base");
     place.write("o.yml", "a: 1\n");

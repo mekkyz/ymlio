@@ -85,7 +85,11 @@ pub fn merge_files(request: &Request) -> Result<Answer, Problems> {
     }
     Ok(Answer {
         conflicts: merged.conflicts(),
-        list: list::show(&merged, &our_name, &their_name),
+        list: if base == ours && base == theirs {
+            "the three files are the same\n".into()
+        } else {
+            list::show(&merged, &our_name, &their_name)
+        },
         text,
         notes,
     })

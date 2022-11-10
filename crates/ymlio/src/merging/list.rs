@@ -2,21 +2,13 @@
 
 use std::fmt::Write as _;
 use ymlio_core::compare::What;
-use ymlio_core::three_way::{Merged, MergedChange, Origin, Side, Way};
+use ymlio_core::three_way::{Merged, MergedChange, Origin, Side};
 
 /// So many changes are shown for each origin.
 const MOST_SHOWN: usize = 200;
 
 /// The list with a headline for each origin. The names are those of the two files.
 pub(super) fn show(merged: &Merged, ours: &str, theirs: &str) -> String {
-    let name = |side: Side| match side {
-        Side::Ours => ours,
-        Side::Theirs => theirs,
-    };
-    if let Way::OneSide(side) = merged.way {
-        let other = name(side.other());
-        return format!("only {} has changes, {other} is as the base\n", name(side));
-    }
     let Some(changes) = merged.changes() else {
         return match merged.conflicts() {
             0 => "the changes of both files are in the result\n".into(),
