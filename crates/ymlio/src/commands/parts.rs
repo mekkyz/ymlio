@@ -1,0 +1,320 @@
+//! How a file is taken apart, for `split`, for `check` and for the way back, and the files that belong to a split.
+
+use super::option;
+use crate::command_line::{Call, completion, shell_word};
+use crate::failure::{Failure, Result};
+use crate::files::{Options, repair, unfinished};
+use crate::input::{STANDARD_INPUT, Source, decode, explain, is_inside, is_same_file, joined, read_below, shown_name};
+use crate::output::{plural, say_note};
+use crate::places::{Choice, Named, Wanted};
+use crate::search::find_files;
+use clap::Command;
+use std::collections::HashSet;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path as Folder;
+use ymlio_core::{File, Kind, Path, Plan, SplitBy, SplitOptions, Tree, is_yaml_name};
+
+/// The flags that say how a file is taken apart.
+pub(super) struct PartOptions {
+    by: SplitBy,
+    typed_by: Option<String>,
+    at: Option<Wanted>,
+    name_pattern: Option<String>,
+    has_files_outside: bool,
+}
+
+impl PartOptions {
+    pub(super) fn flags(command: Command) -> Command {
+        command
+            .arg(
+                option(
+                    "at",
+                    "PATH",
+                    "Take apart the map or the list at this path,\nsuch as services",
+                )
+                .add(completion::path_completer()),
+            )
+            .arg(option(
+                "by",
+                "key|document",
+                "What becomes a file, by itself it is documents if\nthere are several, and keys if there is one",
+            ))
+            .arg(option(
+                "name",
+                "PATTERN",
+                "The names of the files, such as\n'{namespace}/{kind}-{name}.yml'",
+            ))
+            .arg(super::switch(
+                "allow-outside",
+                "Let __IMPORT read files outside the folder of FILE",
+            ))
+    }
+
+    /// Reads the flags. A line behind the name of the file stands for `--at`.
+    pub(super) fn of(call: &Call, word: &str, named: &Named) -> Result<PartOptions> {
+        let typed_by = call.value("by");
+        let by = match typed_by.as_deref() {
+            None => SplitBy::default(),
+            Some("key") => SplitBy::Key,
+            Some("document") => SplitBy::Document,
+            Some(other) => {
+                return Err(Failure::wrong_use(format!("--by is key or document, not \"{other}\"")));
+            }
+        };
+        let at = match (call.value("at").filter(|at| !at.is_empty()), named.line) {
+            (Some(_), Some(_)) => {
+                return Err(Failure::wrong_use(format!(
+                    "{word} already names a place, so --at is too much"
+                )));
+            }
+            (Some(at), None) => Some(Wanted::path(&at)?),
+            (None, Some((line, column))) => Some(Wanted::Line {
+                typed: word.to_string(),
+                line,
+                column,
+            }),
+            (None, None) => None,
+        };
+        Ok(PartOptions {
+            by,
+            typed_by,
+            at,
+            name_pattern: call.value("name").filter(|name| !name.is_empty()),
+            has_files_outside: call.has("allow-outside"),
+        })
+    }
+
+    /// The exact path of `--at`.
+    pub(super) fn place(&self, call: &Call, source: &Source, tree: &Tree) -> Result<Option<Path>> {
+        let Some(wanted) = &self.at else {
+            return Ok(None);
+        };
+        match Choice::default().one(call, source, tree, wanted) {
+            Ok((_, path)) => Ok(Some(path)),
+            // the split itself says best what it needs
+            Err(failure) => match wanted {
+                Wanted::Path { typed, .. } => typed.parse().map(Some).map_err(|_| failure),
+                Wanted::Line { .. } => Err(failure),
+            },
+        }
+    }
+
+    /// Calls a function with the options for the core.
+    pub(super) fn with<Found>(
+        &self,
+        name: &str,
+        place: Option<&Path>,
+        only: &[String],
+        run: impl FnOnce(&SplitOptions) -> Found,
+    ) -> Found {
+        let folder = match Folder::new(name).parent() {
+            Some(parent) if name != STANDARD_INPUT && !parent.as_os_str().is_empty() => parent,
+            _ => Folder::new("."),
+        };
+        let import = |wanted: &str| read_import(folder, wanted, self.has_files_outside);
+        run(&SplitOptions {
+            by: self.by,
+            at: place,
+            name_pattern: self.name_pattern.as_deref(),
+            only,
+            import: Some(&import),
+        })
+    }
+
+    /// The parts of a file, without writing anything.
+    pub(super) fn plan(&self, call: &Call, source: &Source, tree: &Tree, only: &[String]) -> Result<Plan> {
+        let place = self.place(call, source, tree)?;
+        self.with(&source.name, place.as_ref(), only, |options| tree.plan_split(options))
+            .map_err(|problem| match &self.at {
+                Some(at) => Choice::default().explain(call, source, tree, at, problem),
+                None => Failure::from(problem).in_file(source.shown_name()),
+            })
+    }
+
+    /// The command that puts the parts of a split back.
+    pub(super) fn way_back(&self, name: &str, folder: &str, place: Option<&Path>) -> String {
+        let folder = if folder.starts_with('-') {
+            format!("./{folder}")
+        } else {
+            folder.to_string()
+        };
+        let mut words = vec![format!(
+            "ymlio combine {} --into {}",
+            shell_word(&folder),
+            shell_word(name)
+        )];
+        let place = place.map(ToString::to_string);
+        for (flag, value) in [
+            ("--at", &place),
+            ("--by", &self.typed_by),
+            ("--name", &self.name_pattern),
+        ] {
+            if let Some(value) = value {
+                words.push(format!("{flag} {}", shell_word(value)));
+            }
+        }
+        if self.has_files_outside {
+            words.push("--allow-outside".into());
+        }
+        words.join(" ")
+    }
+}
+
+/// Reads a file that `__IMPORT` names, next to the file with the mark.
+fn read_import(folder: &Folder, wanted: &str, may_be_outside: bool) -> std::result::Result<String, String> {
+    let name = Folder::new(wanted);
+    let shown = folder.display();
+    if !may_be_outside && !is_inside(name) {
+        return Err(format!(
+            "it is outside the folder {shown}, use --allow-outside if this is right"
+        ));
+    }
+    let place = folder.join(name);
+    let found = fs::metadata(&place).map_err(|error| match error.kind() {
+        ErrorKind::NotFound => format!("there is no such file in the folder {shown}"),
+        _ => error.to_string(),
+    })?;
+    if !found.is_file() {
+        return Err("it is not a normal file".into());
+    }
+    let content = if may_be_outside {
+        fs::read(&place).map(Some)
+    } else {
+        read_below(folder, wanted)
+    };
+    let content = content
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("it leads out of the folder {shown}, use --allow-outside if this is right"))?;
+    String::from_utf8(content).map_err(|_| "it is not UTF-8 text".to_string())
+}
+
+/// The files of a folder that belong to a split.
+#[derive(Default)]
+pub(super) struct PartFiles {
+    /// The ones with an entry, and the new ones.
+    pub(super) files: Vec<File>,
+    pub(super) folders: Vec<String>,
+    /// The names of the new files.
+    pub(super) added: Vec<String>,
+    /// Files without an entry that cannot be parts.
+    left_out: Vec<String>,
+    /// The folder also holds the combined file, so other files in it are no parts.
+    is_mixed: bool,
+}
+
+impl PartFiles {
+    /// Reads the files of a plan, and all others in the folder that could be new parts.
+    pub(super) fn read(call: &Call, plan: &Plan, name: &str, folder: &str) -> Result<PartFiles> {
+        let mut result = PartFiles::default();
+        let mut known = HashSet::new();
+        for planned in plan.files() {
+            known.insert(planned.name.to_lowercase());
+            let Some(text) = read_part(folder, &planned.name)? else {
+                continue;
+            };
+            result.files.push(File {
+                is_text: planned.mark.is_some(),
+                ..File::yaml(&planned.name, text)
+            });
+        }
+        let is_there = |name: &&String| Folder::new(folder).join(name).is_dir();
+        result.folders = plan.folders().iter().filter(is_there).cloned().collect();
+        let others = find_files(call, &[folder.to_string()])?;
+        let is_whole = |place: &str| name != STANDARD_INPUT && is_same_file(place, name);
+        result.is_mixed = others.iter().any(|other| is_whole(&other.place));
+        for other in others {
+            if known.contains(&other.name.to_lowercase()) || is_whole(&other.place) {
+                continue;
+            }
+            let part = File {
+                is_text: !is_yaml_name(&other.name),
+                ..File::yaml(&other.name, "")
+            };
+            if result.is_mixed || !plan.takes(&part) {
+                result.left_out.push(other.name);
+                continue;
+            }
+            let content = fs::read(&other.place).map_err(|error| explain(call, &other.place, &error))?;
+            let text = decode(&other.place, &content)?.to_string();
+            result.files.push(File { text, ..part });
+            result.added.push(other.name);
+        }
+        Ok(result)
+    }
+
+    pub(super) fn say_left_out(&self, name: &str) {
+        const MOST_SHOWN: usize = 3;
+        if self.left_out.is_empty() {
+            return;
+        }
+        let mut names = self.left_out.clone();
+        if names.len() > MOST_SHOWN + 1 {
+            let hidden = names.len() - MOST_SHOWN;
+            names.truncate(MOST_SHOWN);
+            names.push(format!("{hidden} more"));
+        }
+        let names = names.join(", ");
+        let name = shown_name(name);
+        say_note(if self.is_mixed {
+            format!("{name} is in the same folder, so files without an entry do not count as new parts: {names}")
+        } else {
+            format!("files that are not YAML have no place in {name} and are left out: {names}")
+        });
+    }
+}
+
+/// The text of a part, `None` if its file is missing.
+pub(super) fn read_part(folder: &str, name: &str) -> Result<Option<String>> {
+    let place = joined(folder, name);
+    match read_below(Folder::new(folder), name) {
+        Ok(Some(content)) => Ok(Some(decode(&place, &content)?.to_string())),
+        Ok(None) => Err(Failure::new(format!(
+            "{place} is a link that leads out of the folder {folder}"
+        ))),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
+        Err(error) if Folder::new(&place).is_dir() => {
+            Err(Failure::new(format!("{place} is a folder and not a part: {error}")))
+        }
+        Err(error) => Err(Failure::new(format!("{place} cannot be read: {error}"))),
+    }
+}
+
+/// Makes sure that a folder with parts is there and complete.
+pub(super) fn open_folder(folder: &str) -> Result<()> {
+    let place = Folder::new(folder);
+    if place.is_file() {
+        return Err(Failure::new(format!(
+            "{folder} is a file and not the folder with the parts"
+        )));
+    }
+    if fs::read_dir(place).is_err() {
+        return Err(Failure::new(format!("there is no folder {folder} that can be read")));
+    }
+    // another run writes there right now, or one was stopped in the middle
+    if unfinished(place).is_some() {
+        for note in repair(place, &Options::default())? {
+            say_note(&note.message);
+        }
+    }
+    Ok(())
+}
+
+/// Every key of a map at the top of a text. `None` if it is no map or has several documents.
+pub(super) fn keys_at_top(text: &str) -> Option<Vec<String>> {
+    let tree = ymlio_core::parse(text);
+    if !tree.problems().is_empty() || tree.is_template() {
+        return None;
+    }
+    let [document] = tree.documents() else { return None };
+    let root = document.root.filter(|root| tree.node(*root).kind == Kind::Map)?;
+    Some(
+        tree.entries(root)
+            .map(|(key, _)| tree.value(key).into_owned())
+            .collect(),
+    )
+}
+
+pub(super) fn parts_of(plan: &Plan) -> String {
+    plural(plan.files().len() + plan.folders().len(), "part")
+}
