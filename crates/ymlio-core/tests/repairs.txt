@@ -1,0 +1,944 @@
+=== a quote that is not closed
+name: "web
+port: 80
+-> 1) 1:7 unclosed-quote: the quote " that opens here is never closed
+   write " at the end of the value
+-> text
+name: "web"
+port: 80
+=== a quote that is not closed, before a comment
+name: 'web # the name
+port: 80
+-> 1) 1:7 unclosed-quote: the quote ' that opens here is never closed
+   write ' at the end of the value
+-> 2) 1:7 unclosed-quote: the quote ' that opens here is never closed
+   write ' at the end of the value
+-> text
+name: 'web' # the name
+port: 80
+=== two different quotes
+name: 'web"
+port: 80
+-> 1) 1:7 unclosed-quote: this value starts with ' and ends with "
+   use the same quote at both ends
+-> 2) 1:7 unclosed-quote: the quote ' that opens here is never closed
+   write ' at the end of the value
+-> text
+name: 'web'
+port: 80
+=== a bracket that is not closed
+ports: [80, 443
+name: web
+-> 1) 1:8 unclosed-bracket: the [ that opens here is never closed
+   write ] at the end of this line
+-> 2) 1:8 needs-quotes: a value that starts with [ needs quotes if it is a text
+   put quotes around the whole value
+-> text
+ports: [80, 443]
+name: web
+=== a bracket over several lines that is not closed
+ports: [
+  80,
+  443
+name: web
+-> 1) 1:8 unclosed-bracket: the [ that opens here is never closed
+   write ] at the end of line 3
+-> text
+ports: [
+  80,
+  443]
+name: web
+=== one bracket too many
+ports: [80, 443]]
+name: web
+-> 1) 1:17 extra-bracket: this ] closes nothing
+   remove it
+-> text
+ports: [80, 443]
+name: web
+=== the wrong bracket
+ports: [80, 443}
+-> 1) 1:16 wrong-bracket: this } does not fit to the bracket that is open
+   write ] here
+-> 2) 1:8 needs-quotes: a value that starts with [ needs quotes if it is a text
+   put quotes around the whole value
+-> text
+ports: [80, 443]
+=== a missing comma in brackets
+ports: ["80" "443"]
+-> 1) 1:13 missing-comma: a comma is missing between two entries in brackets
+   write a comma here
+-> text
+ports: ["80", "443"]
+=== braces around lines with dashes
+rules: {
+groups:
+- name: disk
+}
+-> 1) 1:8 mark-in-brackets: a list with dashes cannot stand inside of { }
+   remove the { and the }
+-> text
+rules: 
+groups:
+- name: disk
+
+=== no colon before a map
+services
+  web: 1
+-> 1) 1:9 missing-colon: a colon is missing after "services"
+   write a colon at the end of this line
+-> 2) 1:1 text-around: "services" is no YAML, it does not belong to the file
+   remove this line
+-> text
+services:
+  web: 1
+=== no colon after a key
+web:
+  image nginx
+  port: 80
+db:
+  image mysql
+  port: 3306
+-> 1) 2:8 missing-colon: a colon is missing after "image", here and on 1 more line
+   write a colon after the key
+-> text
+web:
+  image: nginx
+  port: 80
+db:
+  image: mysql
+  port: 3306
+=== no space after the colon, on several lines
+host:localhost
+port:80
+user: me
+-> 1) 1:6 no-space-after-colon: a space is missing after the colon in "host:localhost", here and on 1 more line
+   write a space after the colon
+-> 2) 1:1 text-around: "host:localhost" is no YAML, it does not belong to the file
+   remove the lines 1 to 2
+-> text
+host: localhost
+port: 80
+user: me
+=== the space before the colon
+name: web
+port :80
+-> 1) 2:6 no-space-after-colon: the space has to stand after the colon in "port :80" and not before it
+   move the space behind the colon
+-> 2) 2:5 missing-colon: a colon is missing after "port"
+   write a colon after the key
+-> 3) 2:1 text-not-indented: this line belongs to the value above, so it needs spaces at its start
+   write spaces before it
+-> text
+name: web
+port: 80
+=== an equals sign
+name: web
+port = 80
+user: me
+-> 1) 2:6 equals-sign: "port = 80" has an equals sign, but YAML needs a colon there
+   write a colon and a space
+-> 2) 2:1 text-not-indented: this line belongs to the value above, so it needs spaces at its start
+   write spaces before it
+-> 3) 2:5 missing-colon: a colon is missing after "port"
+   write a colon after the key
+-> text
+name: web
+port: 80
+user: me
+=== a colon from another keyboard
+name：web
+port: 80
+-> 1) 1:5 foreign-colon: the colon in "name：web" is not the one of the keyboard
+   write : and a space after it
+-> 2) 1:1 text-around: "name：web" is no YAML, it does not belong to the file
+   remove this line
+-> text
+name: web
+port: 80
+=== no space after the dash
+ports:
+  -name: web
+   port: 80
+-> 1) 2:4 no-space-after-dash: a space is missing after the dash of "-name: web"
+   write a space after the dash
+-> 2) 3:4 wrong-indentation: this line has 1 space too many at the start
+   write 2 spaces before it
+-> 3) 3:4 wrong-indentation: this line has 3 spaces too many at the start
+   write 0 spaces before it
+-> text
+ports:
+ - name: web
+   port: 80
+=== no space after the dash, one space further right than the key below
+ports:
+   -name: web
+    port: 80
+-> 1) 2:5 no-space-after-dash: a space is missing after the dash of "-name: web"
+   write a space after the dash
+-> 2) 3:5 wrong-indentation: this line has 1 space too many at the start
+   write 3 spaces before it
+-> 3) 3:5 wrong-indentation: this line has 4 spaces too many at the start
+   write 0 spaces before it
+-> text
+ports:
+  - name: web
+    port: 80
+=== a long dash from a web page
+ports:
+  – name: web
+    port: 80
+  – name: api
+    port: 81
+-> 1) 2:3 foreign-dash: the dash of "– name: web" is not the one of the keyboard, here and on 1 more line
+   write - and a space after it
+-> text
+ports:
+  - name: web
+    port: 80
+  - name: api
+    port: 81
+=== a tab
+web:
+  image: nginx
+<TAB>port: 80
+-> 1) 3:1 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write 2 spaces and no tab
+-> text
+web:
+  image: nginx
+  port: 80
+=== spaces from a web page
+web:
+<U+00A0><U+00A0>image: nginx
+  port: 80
+-> 1) 2:1 foreign-space: there are characters that look like a space but are none (U+00A0, no-break space)
+   write normal spaces
+-> text
+web:
+  image: nginx
+  port: 80
+=== a character that nobody sees
+trigger:<U+200B>
+  - main
+pool: 1
+-> 1) 1:9 invisible-character: there is a character that nobody sees (U+200B, zero width space)
+   remove it
+-> 2) 1:9 no-space-after-colon: a space is missing after the colon in "trigger:​"
+   write a space after the colon
+-> text
+trigger:
+  - main
+pool: 1
+=== signs from the source of a web page
+name: &quot;[web]&quot;
+port: 80
+-> 1) 1:7 web-page-signs: there are signs from the source of a web page, such as &quot;
+   write the signs themselves
+-> text
+name: "[web]"
+port: 80
+=== one space too many
+web:
+  image: nginx
+   port: 80
+  name: web
+-> 1) 3:4 wrong-indentation: this line has 1 space too many at the start
+   write 2 spaces before it
+-> text
+web:
+  image: nginx
+  port: 80
+  name: web
+=== the lines below a value are too far to the right
+services:
+  db:
+    image: mysql
+  web:
+    image: nginx
+      ports:
+        - 80
+      links:
+        - db
+-> 1) 6:7 wrong-indentation: this line and the 3 lines below it have 2 spaces too many at the start
+   remove 2 spaces from each line down to line 9
+-> 2) 5:5 wrong-indentation: this line has 2 spaces too few at the start
+   write 6 spaces before it
+-> 3) 6:7 wrong-indentation: this line and the 3 lines below it have 4 spaces too many at the start
+   remove 4 spaces from each line down to line 9
+-> text
+services:
+  db:
+    image: mysql
+  web:
+    image: nginx
+    ports:
+      - 80
+    links:
+      - db
+=== all lines below the first one are too far to the right
+version: '3'
+  services:
+    web:
+      image: nginx
+  volumes:
+    data: {}
+-> 1) 2:3 wrong-indentation: this line and the 4 lines below it have 2 spaces too many at the start
+   remove 2 spaces from each line down to line 6
+-> 2) 2:3 wrong-indentation: this line and the 2 lines below it have 2 spaces too many at the start
+   remove 2 spaces from each line down to line 4
+-> 3) 1:1 wrong-indentation: this line has 2 spaces too few at the start
+   write 2 spaces before it
+-> text
+version: '3'
+services:
+  web:
+    image: nginx
+volumes:
+  data: {}
+=== the first line is too far to the right
+ kind: Service
+metadata:
+  name: web
+-> 1) 1:2 wrong-indentation: this line has 1 space too many at the start
+   write 0 spaces before it
+-> 2) 2:1 wrong-indentation: this line has 1 space too few at the start
+   write 1 space before it
+-> 3) 2:1 wrong-indentation: this line and the 1 line below it have 1 space too few at the start
+   add 1 space to each line down to line 3
+-> text
+kind: Service
+metadata:
+  name: web
+=== keys in the column of the dash
+containers:
+  - name: web
+  image: nginx
+  - name: api
+  image: node
+-> 1) 3:3 beside-dash: this line belongs to the item above, so it needs 2 spaces more at its start
+   start it and 1 more line below the first letter behind the dash
+-> text
+containers:
+  - name: web
+    image: nginx
+  - name: api
+    image: node
+=== the keys of one item in different columns
+tasks:
+  - name: web
+      port: 80
+     host: a
+     user: b
+-> 1) 3:7 wrong-indentation: the keys of this item start in different columns
+   start each key of the item in column 5, below the first letter behind the dash
+-> text
+tasks:
+  - name: web
+    port: 80
+    host: a
+    user: b
+=== a missing dash before the first item
+steps:
+    uses: checkout
+  - uses: setup
+    with: 1
+-> 1) 2:5 missing-dash: this line is among the items of a list, but it has no dash
+   write - and a space before it
+-> text
+steps:
+  - uses: checkout
+  - uses: setup
+    with: 1
+=== a list on the line of its key
+web:
+  volumes: - ./data:/data
+  image: nginx
+-> 1) 2:12 collection-on-key-line: a list cannot start on the line of its key
+   start the list on the next line
+-> 2) 2:12 needs-quotes: a value that starts with - needs quotes if it is a text
+   put quotes around the whole value
+-> text
+web:
+  volumes:
+    - ./data:/data
+  image: nginx
+=== a list without its key
+trigger: none
+- task: Build@1
+  inputs: {}
+-> 1) 2:1 missing-key: a list cannot stand beside keys, so the line with its own key is missing
+   write "steps:" above it, if that is its key
+-> 2) 1:1 missing-dash: this line is among the items of a list, but it has no dash
+   write - and a space before it
+-> text
+trigger: none
+steps:
+- task: Build@1
+  inputs: {}
+=== an item without its key
+steps:
+- AzureCLI@2
+  inputs:
+    path: a
+-> 1) 2:3 missing-key: "AzureCLI@2" needs a key before it, because keys follow below
+   write "task: AzureCLI@2"
+-> 2) 3:3 wrong-indentation: this line has 2 spaces too many at the start
+   write 0 spaces before it
+-> 3) 3:3 wrong-indentation: this line and the 1 line below it have 2 spaces too many at the start
+   remove 2 spaces from each line down to line 4
+-> text
+steps:
+- task: AzureCLI@2
+  inputs:
+    path: a
+=== a plugin without its colon
+plugins:
+  - search
+  - strings
+      handlers:
+        python: 1
+-> 1) 3:12 missing-colon: a colon is missing after "strings"
+   write a colon at the end of this line
+-> 2) 4:7 wrong-indentation: this line and the 1 line below it have 6 spaces too many at the start
+   remove 6 spaces from each line down to line 5
+-> 3) 4:7 wrong-indentation: this line has 6 spaces too many at the start
+   write 0 spaces before it
+-> text
+plugins:
+  - search
+  - strings:
+      handlers:
+        python: 1
+=== an alias beside keys
+base: &base
+  port: 80
+web:
+  *base
+  name: web
+-> 1) 4:3 alias-beside-keys: "*base" stands alone beside keys, so it is no value of any key
+   write "<<: *base"
+-> 2) 5:3 wrong-indentation: this line has 2 spaces too many at the start
+   write 0 spaces before it
+-> text
+base: &base
+  port: 80
+web:
+  <<: *base
+  name: web
+=== an alias with keys below it
+base: &base
+  port: 80
+web: *base
+  name: web
+-> 1) 3:6 alias-beside-keys: "web" has an alias as its value and keys below it, but it can have only one of them
+   write "<<: *base" on a line of its own below it
+-> 2) 4:3 wrong-indentation: this line has 2 spaces too many at the start
+   write 0 spaces before it
+-> 3) 3:1 wrong-indentation: this line has 2 spaces too few at the start
+   write 2 spaces before it
+-> text
+base: &base
+  port: 80
+web:
+  <<: *base
+  name: web
+=== an anchor on an alias
+base: &base 80
+port: &port *base
+-> 1) 2:7 anchor-on-alias: an alias cannot get an anchor of its own
+   remove "&port"
+-> text
+base: &base 80
+port: *base
+=== a value that starts with a percent sign
+path: %root%/app
+name: %name%
+-> 1) 1:7 needs-quotes: a value that starts with % needs quotes, here and on 1 more line
+   write "%root%/app"
+-> text
+path: "%root%/app"
+name: "%name%"
+=== a value that starts with a star
+files: *
+name: web
+-> 1) 1:8 needs-quotes: a value that starts with * needs quotes, because * is the mark of an alias
+   write "*"
+-> text
+files: "*"
+name: web
+=== a colon in a text
+title: Note: read this first
+-> 1) 1:8 needs-quotes: this value has a colon and a space in it, so it needs quotes
+   write "Note: read this first"
+-> 2) 1:8 second-colon: two keys cannot stand on the same line
+   start the second key on the next line
+-> text
+title: "Note: read this first"
+=== a colon in the command of a list
+script:
+  - curl -H "Accept: text/html" -d '{"a": 1}' localhost
+-> 1) 2:5 needs-quotes: this value has a colon and a space in it, so it needs quotes
+   write 'curl -H "Accept: text/html" -d ''{"a": 1}'' localhost'
+-> text
+script:
+  - 'curl -H "Accept: text/html" -d ''{"a": 1}'' localhost'
+=== quotes in the middle of a condition
+when: "web" in groups
+name: x
+-> 1) 1:11 text-after-value: the quotes end before "in groups"
+   put single quotes around the whole value
+-> text
+when: '"web" in groups'
+name: x
+=== an apostrophe in single quotes
+text: 'it's here'
+-> 1) 1:10 quote-in-quotes: a ' inside of ' quotes ends the text too early
+   write '' for each quote inside of the text
+-> 2) 1:10 quote-in-quotes: a ' inside of ' quotes ends the text too early
+   remove the quotes inside of the text
+-> 3) 1:10 text-after-value: the quotes end before "s here'"
+   put single quotes around the whole value
+-> text
+text: 'it''s here'
+=== quotes in quotes
+text: "say "hello" to them"
+-> 1) 1:12 quote-in-quotes: a " inside of " quotes ends the text too early
+   use single quotes around the whole text
+-> 2) 1:12 quote-in-quotes: a " inside of " quotes ends the text too early
+   remove the quotes inside of the text
+-> 3) 1:12 text-after-value: the quotes end before "hello" to them""
+   put single quotes around the whole value
+-> text
+text: 'say "hello" to them'
+=== a path of Windows in double quotes
+path: "C:\Apps\logs"
+other: "C:\Apps\data"
+-> 1) 1:10 wrong-escape: \A has no meaning in double quotes, here and on 1 more line
+   use single quotes, they keep every backslash as it is
+-> text
+path: 'C:\Apps\logs'
+other: 'C:\Apps\data'
+=== a key and its value in quotes together
+"name: 'web'"
+port: 80
+-> 1) 1:1 pair-in-quotes: the quotes are around the key and the value together
+   remove the quotes around the whole line
+-> 2) 1:1 text-around: ""name: 'web'"" is no YAML, it does not belong to the file
+   remove this line
+-> 3) 2:1 second-value: a second text starts here, but the first one is already complete
+   write a line with --- before it
+-> text
+name: 'web'
+port: 80
+=== quotes from a text program
+name: “web: one”
+port: 80
+-> 1) 1:7 foreign-quote: the quote “ is not the one of the keyboard
+   write " or '
+-> 2) 1:7 needs-quotes: this value has a colon and a space in it, so it needs quotes
+   write "“web: one”"
+-> text
+name: "web: one"
+port: 80
+=== a text below a bar without spaces
+run: |
+echo one
+echo two
+next: 1
+-> 1) 2:1 text-not-indented: this line belongs to the value above, so it needs spaces at its start
+   write spaces before it and before 1 more line of this kind
+-> text
+run: |
+  echo one
+  echo two
+next: 1
+=== a long value that goes on at the start of the line
+data:
+  key: TFMwdExTTFMwdExTTFMwdExTTFMwdExTTFMwdExTTFMwdExTTFMwdExT
+UNSVWRKaUNSVWRKaUNSVWRKaUNSVWRKaUNSVWRKaUNSVWRKaUNSVWRKa
+  other: 1
+-> 1) 3:1 text-not-indented: this line belongs to the value above, so it needs spaces at its start
+   write spaces before it
+-> 2) 3:57 missing-colon: a colon is missing after "UNSVWRKaUNSVWRKaUNSVWRKaUNSVWR..."
+   write a colon at the end of this line
+-> text
+data:
+  key: TFMwdExTTFMwdExTTFMwdExTTFMwdExTTFMwdExTTFMwdExTTFMwdExT
+    UNSVWRKaUNSVWRKaUNSVWRKaUNSVWRKaUNSVWRKaUNSVWRKaUNSVWRKa
+  other: 1
+=== a remark behind a bar
+key: |- <--- this line is the problem
+  text
+-> 1) 1:9 text-after-block-mark: nothing may stand behind "|" on its line
+   write # before it if it is a comment
+-> 2) 1:9 text-after-block-mark: nothing may stand behind "|" on its line
+   start the text on the next line
+-> text
+key: |- # <--- this line is the problem
+  text
+=== a command over several lines
+run: echo 'name: web
+      port: 80' > a.yml
+next: 1
+-> 1) 1:6 needs-block-text: this command goes over several lines, so it has to be a block of text
+   write | behind the colon and start the command on the next line
+-> text
+run: |
+      echo 'name: web
+      port: 80' > a.yml
+next: 1
+=== keys on one line
+files:
+  - from: "a", to: "b"
+  - from: "c", to: "d"
+-> 1) 2:5 missing-braces: several keys on one line need braces around them, here and on 1 more line
+   write { before them and } behind them
+-> text
+files:
+  - { from: "a", to: "b" }
+  - { from: "c", to: "d" }
+=== commas at the ends of the lines
+name: "web",
+port: 80
+-> 1) 1:12 extra-comma: this comma has no meaning here
+   remove it
+-> 2) 1:11 text-after-value: the quotes end before ","
+   put single quotes around the whole value
+-> text
+name: "web"
+port: 80
+=== a comment of another language
+name: web
+// the port
+port: 80
+-> 1) 2:1 foreign-comment: a comment starts with # in YAML
+   write # at the start of this line
+-> 2) 2:1 text-not-indented: this line belongs to the value above, so it needs spaces at its start
+   write spaces before it
+-> text
+name: web
+# // the port
+port: 80
+=== a remark behind a value
+name: "web" -- this one works
+port: 80
+-> 1) 1:13 foreign-comment: a comment starts with # in YAML
+   write # before this comment
+-> 2) 1:11 text-after-value: the quotes end before "-- this one works"
+   put single quotes around the whole value
+-> text
+name: "web" # -- this one works
+port: 80
+=== an arrow of somebody who asks
+name: web
+port: 80
+  user: me <--- here is the error
+-> 1) 3:3 wrong-indentation: this line has 2 spaces too many at the start
+   write 0 spaces before it
+-> text
+name: web
+port: 80
+user: me <--- here is the error
+=== dots for something that was left out
+web:
+  image: nginx
+  ...
+  port: 80
+-> 1) 3:3 placeholder: "..." is no YAML, it seems to stand for something that was left out
+   remove this line
+-> text
+web:
+  image: nginx
+
+  port: 80
+=== more words for something that was left out
+web:
+  image: nginx
+(...)
+db:
+  image: mysql
+-> 1) 3:1 placeholder: "(...)" is no YAML, it seems to stand for something that was left out
+   remove this line
+-> 2) 3:1 text-not-indented: this line belongs to the value above, so it needs spaces at its start
+   write spaces before it
+-> text
+web:
+  image: nginx
+
+db:
+  image: mysql
+=== a command around the text
+cat <<EOF | kubectl apply -f -
+kind: Service
+name: web
+EOF
+-> 1) 1:1 text-around: "cat <<EOF | kubectl apply -f -" is no YAML, it does not belong to the file
+   remove this line
+-> text
+
+kind: Service
+name: web
+
+=== the name of the file above the text
+compose.yml
+- name: web
+  port: 80
+-> 1) 1:1 text-around: "compose.yml" is no YAML, it does not belong to the file
+   remove this line
+-> 2) 1:12 missing-colon: a colon is missing after "compose.yml"
+   write a colon at the end of this line
+-> text
+
+- name: web
+  port: 80
+=== marks of Markdown
+```yaml
+name: web
+```
+-> 1) 1:1 markdown: this line is a mark of Markdown and no YAML, here and on 1 more line
+   remove the lines with ```
+-> text
+
+name: web
+
+=== marks of a merge conflict
+name: web
+<<<<<<< HEAD
+port: 80
+=======
+port: 8080
+>>>>>>> other
+-> 1) 2:1 merge-conflict: git left a conflict in this file that nobody has solved yet
+   this keeps the first version of each conflict and removes the other one
+-> 2) 2:1 merge-conflict: git left a conflict in this file that nobody has solved yet
+   this keeps the second version of each conflict and removes the other one
+-> text
+name: web
+
+port: 80
+
+
+
+=== three dashes with spaces before them
+  ---
+name: web
+-> 1) 1:3 indented-mark: the line with --- has spaces at its start
+   remove the spaces
+-> text
+---
+name: web
+=== a map on the line of the three dashes
+--- name: web
+port: 80
+-> 1) 1:5 collection-on-key-line: a map cannot start on the line of the ---
+   start it on the next line
+-> 2) 1:1 text-around: "--- name: web" is no YAML, it does not belong to the file
+   remove this line
+-> text
+---
+name: web
+port: 80
+=== two short tags
+Subnets: !ImportValue !Join ['-', [a, b]]
+-> 1) 1:10 two-tags: a value can have only one tag, but there are !ImportValue and !Join
+   write "Fn::ImportValue:" on the next line in place of !ImportValue
+-> text
+Subnets:
+  Fn::ImportValue: !Join ['-', [a, b]]
+=== a sign before a key
+`name: web
+port: 80
+-> 1) 1:1 stray-sign: there is a ` before the key "name"
+   remove it
+-> 2) 1:1 text-around: "`name: web" is no YAML, it does not belong to the file
+   remove this line
+-> text
+name: web
+port: 80
+=== two pairs of braces
+{"a": 1}
+{"a": 2}
+-> 1) 2:1 second-value: a second text starts here, but the first one is already complete
+   write a line with --- before it
+-> 2) 2:1 text-around: "{"a": 2}" is no YAML, it does not belong to the file
+   remove this line
+-> 3) 2:1 unknown-line: "{"a": 2}" is neither a key with a value nor an item of a list
+   remove this line, or write # before it
+-> text
+{"a": 1}
+---
+{"a": 2}
+=== three mistakes
+name: "web
+kind: x
+ports: - 80
+user: @me
+-> 1) 1:7 unclosed-quote: the quote " that opens here is never closed
+   write " at the end of the value
+-> 1) 3:8 collection-on-key-line: a list cannot start on the line of its key
+   start the list on the next line
+-> 1) 4:7 needs-quotes: a value that starts with @ needs quotes
+   write "@me"
+-> text
+name: "web"
+kind: x
+ports:
+  - 80
+user: "@me"
+=== code of a program
+const path = require('path');
+module.exports = {
+  entry: { a: 1 },
+};
+function x() { return; }
+for (;;) { x(); }
+-> 1) 1:1 text-around: "const path = require('path');" is no YAML, it does not belong to the file
+   remove the lines 1 to 2
+-> 1) 3:18 extra-comma: this comma has no meaning here
+   remove it
+-> 1) 4:1 text-around: "};" is no YAML, it does not belong to the file
+   remove everything from this line on
+-> text
+
+
+  entry: { a: 1 }
+
+
+
+=== dots at the start of a line, which end the document
+...
+web:
+  image: nginx
+  ...
+  port: 80
+-> 1) 1:1 placeholder: "..." is no YAML, it seems to stand for something that was left out, here and on 1 more line
+   remove this line
+-> text
+
+web:
+  image: nginx
+
+  port: 80
+=== a pattern that other programs refuse as an alias
+web:
+  when: */5 * * * *
+  name: "web
+-> 1) 2:9 needs-quotes: a value that starts with * needs quotes, because * is the mark of an alias
+   write "*/5 * * * *"
+-> 1) 3:9 unclosed-quote: the quote " that opens here is never closed
+   write " at the end of the value
+-> text
+web:
+  when: "*/5 * * * *"
+  name: "web"
+=== a line with a percent sign that is no directive
+%YAML:1.0
+name: web
+-> 1) 1:1 text-around: "%YAML:1.0" is no YAML, it does not belong to the file
+   remove this line
+-> text
+
+name: web
+=== keys of two items that are too far to the right
+steps:
+    - name: one
+        run: |
+          echo one
+
+    - name: two
+        run: |
+          echo two
+-> 1) 3:9 wrong-indentation: the keys below this item have 2 spaces too many at the start, here and in 1 more item
+   start each key of an item below the first letter behind its dash
+-> text
+steps:
+    - name: one
+      run: |
+        echo one
+
+    - name: two
+      run: |
+        echo two
+=== no colon after the first key of an item
+tasks:
+  - name Create the folder
+    file: path=x
+  - name: Remove it
+    file: path=y
+-> 1) 2:9 missing-colon: a colon is missing after "name"
+   write a colon after the key
+-> 2) 3:5 missing-dash: this line is among the items of a list, but it has no dash
+   write - and a space before it
+-> text
+tasks:
+  - name: Create the folder
+    file: path=x
+  - name: Remove it
+    file: path=y
+=== a key without a value has no colon
+depends_on:
+  db:
+    condition: healthy
+  cache
+restart: always
+-> 1) 4:8 missing-colon: a colon is missing after "cache"
+   write a colon at the end of this line
+-> 2) 4:3 text-not-indented: this line belongs to the value above, so it needs spaces at its start
+   write spaces before it
+-> 3) 3:5 wrong-indentation: this line has 4 spaces too many at the start
+   write 0 spaces before it
+-> text
+depends_on:
+  db:
+    condition: healthy
+  cache:
+restart: always
+=== a backslash in a list in brackets
+command: ["sh", "-c", "sed 's/\d\n/x/' a"]
+-> 1) 1:31 wrong-escape: a single backslash has no meaning here in double quotes
+   write two backslashes
+-> text
+command: ["sh", "-c", "sed 's/\\d\n/x/' a"]
+=== an expression of GitHub in brackets
+matrix:
+  site: [[a, ${{ secrets.A }}], [b, ${{ secrets.B }}]]
+-> 1) 2:14 needs-quotes: this text with braces needs quotes inside of brackets, because a brace starts a map there
+   put quotes around it
+-> text
+matrix:
+  site: [[a, "${{ secrets.A }}"], [b, "${{ secrets.B }}"]]
+=== too many dashes between two documents
+kind: A
+name: "a"
+----
+kind: B
+name: b
+-> 1) 3:1 long-document-mark: "----" has too many dashes to divide two documents
+   write ---
+-> text
+kind: A
+name: "a"
+---
+kind: B
+name: b
+=== a variable of a tool in brackets
+table: [ ${self:custom.table}, name ]
+-> 1) 1:10 needs-quotes: this text with braces needs quotes inside of brackets, because a brace starts a map there
+   put quotes around it
+-> text
+table: [ "${self:custom.table}", name ]
+=== keys below the dash of two items, one space too few
+steps:
+  - name: one
+   run: a
+  - name: two
+   run: b
+-> 1) 3:4 wrong-indentation: the keys below this item have 1 space too few at the start, here and in 1 more item
+   start each key of an item below the first letter behind its dash
+-> text
+steps:
+  - name: one
+    run: a
+  - name: two
+    run: b
