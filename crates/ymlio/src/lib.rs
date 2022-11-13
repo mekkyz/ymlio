@@ -7,6 +7,7 @@ mod commands;
 mod failure;
 pub mod files;
 mod input;
+pub mod merging;
 mod output;
 mod places;
 mod preview;

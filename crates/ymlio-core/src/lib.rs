@@ -44,6 +44,7 @@ mod split;
 pub mod suggest;
 mod template;
 pub mod text;
+pub mod three_way;
 mod tree;
 mod value;
 pub mod why;
