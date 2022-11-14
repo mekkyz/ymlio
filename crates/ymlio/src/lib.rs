@@ -12,6 +12,7 @@ mod output;
 mod places;
 mod preview;
 mod search;
+pub mod view;
 mod writing;
 
 pub use command_line::run;
