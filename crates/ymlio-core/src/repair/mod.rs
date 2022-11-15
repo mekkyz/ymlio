@@ -4,6 +4,7 @@
 //! change that makes it readable is a repair. It is still a guess, so nobody may write it without asking.
 
 mod attempt;
+mod foreign;
 mod indentation;
 mod marks;
 mod no_yaml;
@@ -30,9 +31,26 @@ pub struct Repair {
     pub text: String,
 }
 
+/// No repair is looked for in a text above this size.
+pub const LARGEST_FOR_REPAIRS: usize = 8 << 20;
+
 impl Tree<'_> {
+    /// What a text with a mistake looks like if it was probably never YAML, such as "program code". `None` if it is YAML
+    /// with a mistake, or without one.
+    ///
+    /// ```
+    /// let tree = ymlio_core::parse("public class Web {\n  int port = 80;\n  String name() {\n");
+    /// assert_eq!(tree.looks_like(), Some("program code"));
+    /// ```
+    pub fn looks_like(&self) -> Option<&'static str> {
+        if self.problems().is_empty() {
+            return None;
+        }
+        foreign::looks_like(&Page::new(self))
+    }
+
     /// At most three repairs of a text with a mistake, the best one first. Empty if the text has no mistake, if no small
-    /// change helps, or if the text is too large to try many of them.
+    /// change helps, if the text is larger than [`LARGEST_FOR_REPAIRS`], or if it looks like something else than YAML.
     ///
     /// ```
     /// let tree = ymlio_core::parse("name: \"web\nport: 80\n");
@@ -41,7 +59,8 @@ impl Tree<'_> {
     /// assert_eq!(repair.causes[0].to_string(), "line 1, column 7: the quote \" that opens here is never closed");
     /// ```
     pub fn repairs(&self) -> Vec<Repair> {
-        if self.problems().is_empty() {
+        let is_small = self.text().len() <= LARGEST_FOR_REPAIRS;
+        if self.problems().is_empty() || !is_small || self.looks_like().is_some() {
             return Vec::new();
         }
         Search::new(self.text()).run()
