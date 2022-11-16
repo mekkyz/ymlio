@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use ymlio_core::lint::{Finding, Rule, check, lint};
 use ymlio_core::why::{Why, why};
 use ymlio_core::{
-    Editor, Note, Path, Plan, Problem, ReadAs, Result, SetOptions, SplitBy, SplitOptions, Step, Tree, parse,
+    Editor, Note, Path, Plan, Problem, ReadAs, Repair, Result, SetOptions, SplitBy, SplitOptions, Step, Tree, parse,
 };
 
 /// What happens to one entry.
@@ -107,6 +107,8 @@ pub(super) enum Answer {
     Read(Result<Box<Reading>>),
     /// All traps, and the places of the keys that are there twice.
     Traps(Vec<Finding>, Vec<usize>),
+    /// What a broken text looks like if it is no YAML, and its possible repairs.
+    Repairs(Option<&'static str>, Vec<Repair>),
     Draft(u64, Result<Draft>),
     Check(u64, Box<Outline>),
     EditText(Result<String>),
@@ -188,7 +190,7 @@ fn work(first: String, questions: &Receiver<Question>, answers: &Sender<Answer>)
 }
 
 fn serve(tree: &Tree, open: &mut VecDeque<Question>, questions: &Receiver<Question>, answers: &Sender<Answer>) -> Next {
-    let mut has_traps = false;
+    let (mut has_traps, mut has_repairs) = (false, tree.problems().is_empty());
     loop {
         loop {
             match questions.try_recv() {
@@ -202,6 +204,12 @@ fn serve(tree: &Tree, open: &mut VecDeque<Question>, questions: &Receiver<Questi
                 let traps = careful(|| Ok((find_traps(tree), starts_of_double_keys(tree))));
                 let (traps, double_keys) = traps.unwrap_or_default();
                 if answers.send(Answer::Traps(traps, double_keys)).is_err() {
+                    return Next::End;
+                }
+            } else if !std::mem::replace(&mut has_repairs, true) {
+                let repairs = careful(|| Ok((tree.looks_like(), tree.repairs())));
+                let (words, repairs) = repairs.unwrap_or_default();
+                if answers.send(Answer::Repairs(words, repairs)).is_err() {
                     return Next::End;
                 }
             } else if let Ok(question) = questions.recv() {

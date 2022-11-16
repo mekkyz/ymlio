@@ -1,5 +1,6 @@
 //! What went wrong, in words for people.
 
+use crate::broken::{Broken, Row};
 use crate::files::Problems;
 use crate::output::{Colour, Ink, say_line};
 use ymlio_core::Problem;
@@ -19,7 +20,23 @@ pub(crate) type Result<Value, Error = Failure> = std::result::Result<Value, Erro
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Message {
     pub(crate) text: String,
+    /// Lines that show more, such as a possible repair.
+    pub(crate) rows: Vec<Row>,
     pub(crate) tips: Vec<String>,
+}
+
+impl Message {
+    /// What stands below the sentence, in colours and without characters that could change the terminal.
+    pub(crate) fn lines(&self, ink: Ink) -> Vec<String> {
+        let tip = |tip: &str| format!("  {} {}", ink.paint(Colour::Green, "tip:"), visible(tip));
+        let rows = self.rows.iter().map(|row| match row {
+            Row::Tip(text) => tip(text),
+            Row::Old(_) => ink.paint(Colour::Red, &row.to_string()).into_owned(),
+            Row::New(_) => ink.paint(Colour::Green, &row.to_string()).into_owned(),
+            Row::Text(_) => row.to_string(),
+        });
+        rows.chain(self.tips.iter().map(|text| tip(text))).collect()
+    }
 }
 
 /// Everything that kept a command from its work.
@@ -36,6 +53,7 @@ impl Failure {
     pub(crate) fn new(text: impl Into<String>) -> Failure {
         let message = Message {
             text: text.into(),
+            rows: Vec::new(),
             tips: Vec::new(),
         };
         Failure {
@@ -89,23 +107,19 @@ impl Failure {
     /// Shows everything on standard error.
     pub(crate) fn show(&self, command: &str) {
         let ink = Ink::for_messages();
-        let mut has_tips = false;
+        let mut has_more = false;
         for message in &self.messages {
-            if has_tips {
+            if has_more {
                 say_line("");
             }
-            say_line(&format!(
-                "{} {}",
-                ink.paint(Colour::Red, "error:"),
-                visible(&message.text)
-            ));
-            has_tips = !message.tips.is_empty();
-            if has_tips {
+            let heading = ink.paint(Colour::Red, "error:");
+            say_line(&format!("{heading} {}", visible(&message.text)));
+            let lines = message.lines(ink);
+            has_more = !lines.is_empty();
+            if has_more {
                 say_line("");
             }
-            for tip in &message.tips {
-                say_line(&format!("  {} {}", ink.paint(Colour::Green, "tip:"), visible(tip)));
-            }
+            lines.iter().for_each(|line| say_line(line));
         }
         if self.is_wrong_use {
             say_line("");
@@ -124,6 +138,16 @@ impl From<Problem> for Failure {
             _ => problem.message,
         };
         Failure::new(text).tip(problem.hint)
+    }
+}
+
+impl From<Broken> for Failure {
+    fn from(broken: Broken) -> Failure {
+        let mut failure = Failure::new(broken.message);
+        if let Some(message) = failure.messages.last_mut() {
+            message.rows = broken.rows;
+        }
+        failure
     }
 }
 

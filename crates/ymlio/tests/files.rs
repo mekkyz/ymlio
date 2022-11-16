@@ -85,14 +85,7 @@ fn one_wrong_file_stops_all_changes() {
     let before = place.all();
     place
         .run(&["set", "k8s", "spec.replicas", "3", "--where", "kind=Deployment"])
-        .expect(
-            2,
-            "",
-            &[
-                "nothing was written, because of 1 file",
-                "k8s/broken.yml: this is not valid YAML: line 1",
-            ],
-        );
+        .expect(2, "", &["nothing was written, because of 1 file", "k8s/broken.yml:1: "]);
     place
         .run(&[
             "delete",
@@ -267,9 +260,7 @@ fn broken_parts_are_named_as_they_can_be_opened() {
         vec!["combine", "parts", "--stdout"],
         vec!["check", "all.yml", "parts"],
     ] {
-        place
-            .run(&arguments)
-            .expect(2, "", &["parts/a.yml: this is not valid YAML: line 1"]);
+        place.run(&arguments).expect(2, "", &["parts/a.yml:1: "]);
     }
     assert_eq!(place.all(), before);
 }

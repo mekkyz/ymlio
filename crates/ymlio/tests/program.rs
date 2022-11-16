@@ -9,6 +9,7 @@ const COMMANDS: &[&str] = &[
     "split",
     "combine",
     "check",
+    "merge",
     "get",
     "set",
     "delete",
@@ -326,7 +327,10 @@ fn every_example_of_the_help_works() {
             "case \"$*\" in *deployments*) printf 'items:\\n  - {metadata: {name: web}}\\n';; *service*) printf 'metadata: {name: web, uid: 1}\\nspec: {clusterIP: 10.0.0.1}\\nstatus: {}\\n';; *) cat > /dev/null;; esac",
         ),
         ("helm", "printf 'a: 1\\n'"),
-        ("git", "cat compose.yml"),
+        (
+            "git",
+            "case $1 in show) cat compose.yml;; *) PATH=${PATH#*:} exec git \"$@\";; esac",
+        ),
         ("code", "test \"$1\" = --wait && test -f \"$2\""),
     ];
     let files = [
@@ -347,6 +351,13 @@ fn every_example_of_the_help_works() {
             "all.yml",
             "app.yml:\n  a: 1\ndatabase.yml:\n  production: {port: 1}\nnotes.txt:\n  __RAW: |\n    x\n",
         ),
+        ("old.yml", "a: 1\nb: 1\n"),
+        ("mine.yml", "a: 2\nb: 1\n"),
+        ("theirs.yml", "a: 1\nb: 2\n"),
+        ("other.yml", COMPOSE),
+        ("old.yaml", "a: 1\n"),
+        ("my-values.yaml", "a: 2\n"),
+        ("new.yaml", "a: 1\nb: 1\n"),
         ("patch.json", "[{\"op\": \"remove\", \"path\": \"/services/db\"}]"),
         ("home/.config/fish/completions/x", ""),
         ("functions/x", ""),
@@ -370,6 +381,12 @@ fn every_example_of_the_help_works() {
             place
                 .run(&["split", "compose.yml", "--at", "services", "-o", "services"])
                 .expect(0, "", &[]);
+            // the settings of a repository around this folder must not change
+            let made = std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(place.path(""))
+                .status();
+            assert!(made.unwrap().success());
             let ran = std::process::Command::new("bash")
                 .args([
                     "--norc",
@@ -437,7 +454,7 @@ fn only_a_person_at_a_terminal_sees_colours() {
     );
     assert!(at_terminal(&trial, Some("CI")).starts_with("--- compose.yml\n+++ compose.yml (changed)\n@@"));
     assert!(at_terminal(&["compose.yml"], Some("CI")).starts_with("services.web.image\tnginx:1.25\n"));
-    assert!(at_terminal(&["compose.yml"], Some("NO_COLOR")).starts_with(" 4 services.web.image"));
+    assert!(at_terminal(&["paths", "compose.yml"], Some("NO_COLOR")).starts_with(" 4 services.web.image"));
     let lint = at_terminal(&["lint", "compose.yml"], Some("NO_COLOR"));
     assert!(
         lint.contains("    8 |       DEBUG: no\n      |              ^^\n1 finding in 1 file\n"),

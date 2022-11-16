@@ -2,11 +2,12 @@
 
 use super::get::needs_file;
 use super::{Entry, Group, path_word, yaml_file};
+use crate::broken;
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{self, Options};
 use crate::input::{Source, explain, shown_name};
-use crate::output::{say, say_line, say_notes};
+use crate::output::{Ink, say, say_line, say_notes};
 use crate::places::{Choice, Named, Wanted};
 use crate::writing::{check_stopped, listen, say_saved, write_named};
 use clap::Command;
@@ -130,7 +131,10 @@ fn edit(
         };
         for message in &failure.messages {
             say(&message.text);
-            message.tips.iter().for_each(|tip| say(format!("  tip: {tip}")));
+            message
+                .lines(Ink::for_messages())
+                .iter()
+                .for_each(|line| say_line(line));
         }
         interrupt.store(false, Ordering::Relaxed);
         match ask_again(&[ending, interrupt]) {
@@ -145,17 +149,13 @@ fn changed(source: &Source, tree: &Tree, document: usize, path: &Path, edited: &
     let edited = crate::input::decode("the edited text", edited)?;
     let mut editor = Editor::new(tree)?;
     editor.replace(document, path, edited).map_err(|problem| {
-        let place = problem.place;
-        let is_syntax = ymlio_core::parse(edited)
-            .problems()
-            .first()
-            .is_some_and(|first| first.code == problem.code);
-        match place.filter(|_| is_syntax) {
-            Some(place) => {
-                Failure::new(format!("this is not valid YAML: {place}: {}", problem.message)).tip(problem.hint)
-            }
-            None => Failure::from(problem).in_file(shown_name(&source.name)),
-        }
+        let tree = ymlio_core::parse(edited);
+        let is_syntax = tree.problems().first().is_some_and(|first| first.code == problem.code);
+        let Some(mut broken) = broken::explain("", &tree).filter(|_| is_syntax) else {
+            return Failure::from(problem).in_file(shown_name(&source.name));
+        };
+        broken.message = format!("this is not valid YAML: {}", broken.message);
+        Failure::from(broken)
     })?;
     Ok(editor.finish()?)
 }

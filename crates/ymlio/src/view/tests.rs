@@ -628,7 +628,9 @@ fn a_broken_file_opens_at_its_mistake_and_is_repaired() {
         .has("×  5 ┃     - \"80:80")
         .has("▲ ")
         .has("image  x")
-        .has("i repair here");
+        .has("▲ possible repair, r makes it: ")
+        .has("r possible repair")
+        .has("i edit here");
     player
         .press("d")
         .has("first the file has to be readable")
@@ -651,6 +653,39 @@ fn a_broken_file_opens_at_its_mistake_and_is_repaired() {
         .has_not("the same as a command");
     player.press("<enter>").has("is written");
     assert_eq!(player.file(), player.text());
+}
+
+#[test]
+fn a_possible_repair_is_made_by_a_key_and_taken_back() {
+    let text = "name: shop\nweb: a: b\ndb:\n  image: x\n";
+    let mut player = Player::new(text);
+    player
+        .has("mistake in line 2")
+        .press("r")
+        .has("the possible repair is made")
+        .has("u undo");
+    assert_eq!(player.text(), text.replace("a: b", "\"a: b\""));
+    assert_eq!(player.file(), text, "nothing is written before s");
+    player.press("u").has("mistake in line 2");
+    assert_eq!(player.text(), text);
+    // the next time it is another one
+    player.press("r");
+    assert_ne!(player.text(), text.replace("a: b", "\"a: b\""));
+    assert!(player.view.session.outline.problem.is_none());
+    player.press("ur");
+    assert_eq!(player.text(), text.replace("a: b", "\"a: b\""));
+    player
+        .press("r")
+        .has("there is nothing to repair")
+        .press("s<enter>")
+        .has("is written");
+    assert_eq!(player.file(), player.text());
+
+    let mut player = Player::new("public void start() {\n  log(\"web: \" + port);\n  run(\"a: b\");\n}\n");
+    player.has("this is no YAML, it looks like").has_not("possible repair");
+    player
+        .press("r")
+        .has("there is no repair, because this looks like program code");
 }
 
 #[test]
@@ -1525,6 +1560,16 @@ fn line_by_line_a_broken_and_an_empty_file_say_what_to_do() {
         said.contains("Not possible: first the file has to be readable"),
         "{said}"
     );
+    assert!(
+        said.contains("Possible repair: write \" at the end of the value. Type repair to make it"),
+        "{said}"
+    );
+    let (said, written) = talk("a: 1\nb: \"x\n", &["repair", "save", "y"]);
+    assert!(
+        said.contains("the possible repair is made") && said.contains("The top, 2 entries"),
+        "{said}"
+    );
+    assert_eq!(written, "a: 1\nb: \"x\"\n");
     let (said, written) = talk("", &["add name: shop", "save", "y"]);
     assert!(said.contains("There is no entry here."), "{said}");
     assert_eq!(written, "name: shop\n");

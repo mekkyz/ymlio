@@ -348,6 +348,10 @@ impl<S: Surface> View<S> {
             KeyCode::Char('U') => self.redo(),
             KeyCode::Char('s') => self.start_review(),
             KeyCode::Char('p') => self.start_parts(),
+            KeyCode::Char('r') => {
+                let result = self.session.repair();
+                self.report(result);
+            }
             KeyCode::Char('h') => self.start_past(),
             KeyCode::Char('y') => self.copy_path(),
             KeyCode::Char('Y') => self.copy_value(),

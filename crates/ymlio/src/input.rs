@@ -1,5 +1,6 @@
 //! Reading files, folders and standard input.
 
+use crate::broken;
 use crate::command_line::Call;
 use crate::failure::{Failure, Result};
 use std::borrow::Cow;
@@ -109,15 +110,10 @@ pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'
 /// Reads a text as YAML or as a template. Every command explains a broken file in this way.
 pub(crate) fn valid<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
     let tree = parse(text);
-    let is_template = tree.is_template();
-    tree.valid().map_err(|problem| {
-        let what = if is_template {
-            "this template cannot be read: without its actions, this is not valid YAML"
-        } else {
-            "this is not valid YAML"
-        };
-        Failure::new(format!("{name}: {what}: {problem}")).tip(problem.hint)
-    })
+    match broken::explain(name, &tree) {
+        Some(broken) => Err(broken.into()),
+        None => Ok(tree),
+    }
 }
 
 /// The first broken file of some, if one of them is the reason for a problem.
