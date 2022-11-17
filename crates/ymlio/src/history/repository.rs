@@ -1,0 +1,800 @@
+//! What the history needs from a repository: commits, the versions of a file, and which files a commit changed.
+
+use super::git::{Git, ObjectKind, Objects, existing_folder};
+use super::names::Names;
+use super::snapshot::{Reading, Snapshot};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::OsStr;
+use std::path::Path;
+use std::rc::{Rc, Weak};
+use ymlio_core::{Problem, Result};
+
+/// So many versions are kept in case they are needed again.
+const MOST_RECENT: usize = 64;
+
+/// A commit as git gives it, with the names from `.mailmap`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Commit {
+    /// The whole id.
+    pub id: String,
+    /// The name of the author, `None` if the commit has none that git can read.
+    pub author: Option<String>,
+    /// The address of the author.
+    pub email: Option<String>,
+    /// The date of the author with time and time zone, such as `2026-08-01T10:00:00+02:00`.
+    pub date: Option<String>,
+    /// The first line of the message.
+    pub subject: String,
+    /// When the commit was made, in seconds since 1970.
+    pub(super) time: i64,
+}
+
+/// The number of a commit in a [`Repository`].
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub(super) struct CommitId(u32);
+
+/// The number of a file in a [`Repository`].
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub(super) struct FileId(u32);
+
+/// Stands for the file on the disk.
+pub(super) const NOT_COMMITTED: CommitId = CommitId(0);
+
+/// A commit that changed a file, as git simplifies the history.
+#[derive(Clone, Debug)]
+struct Node {
+    commit: Rc<Commit>,
+    parents: Vec<CommitId>,
+    order: Order,
+}
+
+/// Children always come before their parents.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) struct Order {
+    time: i64,
+    rank: std::cmp::Reverse<u64>,
+}
+
+impl Order {
+    const FIRST: Order = Order {
+        time: i64::MAX,
+        rank: std::cmp::Reverse(0),
+    };
+}
+
+#[derive(Debug, Default)]
+struct FileHistory {
+    nodes: HashMap<CommitId, Node>,
+    /// The newest commit that changed the file, seen from another one.
+    newest: HashMap<CommitId, Option<CommitId>>,
+}
+
+/// The content of a file in one commit.
+#[derive(Clone, Debug)]
+pub(super) enum Version {
+    /// There is no such file.
+    Absent,
+    Readable(Rc<Snapshot>),
+    /// The file is there, but it is no YAML that can be read.
+    Unreadable(String),
+    /// Git knows the file, but this copy does not have its content.
+    Missing,
+}
+
+/// A file that a commit changed.
+#[derive(Clone, Debug)]
+pub(super) struct ChangedFile {
+    pub(super) name: String,
+    pub(super) old: Option<String>,
+    pub(super) new: Option<String>,
+}
+
+/// The parts of a raw commit that are needed.
+#[derive(Clone, Debug, Default)]
+pub(super) struct RawCommit {
+    tree: String,
+    pub(super) parents: Vec<CommitId>,
+}
+
+/// The file on the disk.
+#[derive(Debug)]
+struct Disk {
+    content: Vec<u8>,
+    version: Version,
+    /// The id that git would give to this content.
+    id: Option<String>,
+}
+
+/// The repository around a file.
+#[derive(Debug)]
+pub(super) struct Repository {
+    git: Git,
+    objects: Objects,
+    head: CommitId,
+    /// The folder of the file, seen from the top of the repository, with a `/` at its end.
+    pub(super) prefix: String,
+    /// Where this copy ends, if it does not have all commits.
+    ends: HashSet<CommitId>,
+    commits: HashMap<Rc<str>, CommitId>,
+    commit_list: Vec<Rc<str>>,
+    files: HashMap<Rc<str>, FileId>,
+    file_list: Vec<(Rc<str>, FileHistory)>,
+    snapshots: HashMap<String, Weak<Snapshot>>,
+    /// The last ones stay, because the next commit often asks for them again.
+    recent: VecDeque<Rc<Snapshot>>,
+    disk: Option<Disk>,
+    ranks: u64,
+    /// The last answer, because a commit is asked about several times.
+    changed: Option<(CommitId, CommitId, Rc<[ChangedFile]>)>,
+}
+
+impl Repository {
+    /// Finds the repository around a file, which may be deleted.
+    pub(super) fn open(file: &Path) -> Result<Repository> {
+        let folder = existing_folder(file);
+        let git = Git::new(folder.clone())?;
+        let wanted = [
+            "rev-parse",
+            "--is-shallow-repository",
+            "--git-path",
+            "shallow",
+            "--show-prefix",
+        ];
+        let answer = git.run(&wanted.map(OsStr::new))?;
+        let answer = String::from_utf8_lossy(&answer).into_owned();
+        let mut lines = answer.lines();
+        let (is_shallow, ends, prefix) = (lines.next(), lines.next(), lines.next().unwrap_or_default());
+        let mut repository = Repository {
+            objects: git.objects()?,
+            git,
+            head: NOT_COMMITTED,
+            prefix: prefix.to_string(),
+            ends: HashSet::new(),
+            commits: HashMap::new(),
+            commit_list: vec!["".into()],
+            files: HashMap::new(),
+            file_list: Vec::new(),
+            snapshots: HashMap::new(),
+            recent: VecDeque::new(),
+            disk: None,
+            ranks: 0,
+            changed: None,
+        };
+        let Some(head) = repository.objects.read("HEAD^{commit}")? else {
+            return Err(Problem::new(
+                "no-commits",
+                "the repository has no commits yet",
+                "there is a history after the first commit",
+            ));
+        };
+        repository.head = repository.add_commit(&head.id);
+        if is_shallow == Some("true") {
+            let ids = std::fs::read_to_string(folder.join(ends.unwrap_or_default())).unwrap_or_default();
+            repository.ends = ids.lines().map(|id| repository.add_commit(id.trim())).collect();
+        }
+        Ok(repository)
+    }
+
+    /// The oldest time that git understands under a text such as `2 weeks ago`.
+    pub(super) fn read_time(&self, text: &str) -> Result<i64> {
+        let wrong = || {
+            let message = format!("the time {} cannot be read", ymlio_core::text::excerpt(text));
+            Problem::new("wrong-time", message, "write 2026-08-01 or \"2 weeks ago\"")
+        };
+        if text.trim().is_empty()
+            || !text.contains(|character: char| character.is_ascii_digit()) && !has_time_word(text)
+        {
+            return Err(wrong());
+        }
+        let argument = format!("--since={text}");
+        let answer = self.git.run(&["rev-parse", argument.as_str()].map(OsStr::new))?;
+        let answer = String::from_utf8_lossy(&answer);
+        let time = answer
+            .trim()
+            .strip_prefix("--max-age=")
+            .and_then(|time| time.parse().ok());
+        time.ok_or_else(wrong)
+    }
+
+    pub(super) fn head(&self) -> CommitId {
+        self.head
+    }
+
+    pub(super) fn has_end_at(&self, commit: CommitId) -> bool {
+        self.ends.contains(&commit)
+    }
+
+    fn add_commit(&mut self, id: &str) -> CommitId {
+        if let Some(known) = self.commits.get(id) {
+            return *known;
+        }
+        let number = CommitId(u32::try_from(self.commit_list.len()).unwrap_or(u32::MAX));
+        let id: Rc<str> = id.into();
+        self.commit_list.push(Rc::clone(&id));
+        self.commits.insert(id, number);
+        number
+    }
+
+    pub(super) fn id(&self, commit: CommitId) -> &str {
+        self.commit_list.get(commit.0 as usize).map_or("", |id| id)
+    }
+
+    pub(super) fn add_file(&mut self, name: &str) -> FileId {
+        if let Some(known) = self.files.get(name) {
+            return *known;
+        }
+        let number = FileId(u32::try_from(self.file_list.len()).unwrap_or(u32::MAX));
+        let name: Rc<str> = name.into();
+        self.file_list.push((Rc::clone(&name), FileHistory::default()));
+        self.files.insert(name, number);
+        number
+    }
+
+    pub(super) fn name(&self, file: FileId) -> &str {
+        self.file_list.get(file.0 as usize).map_or("", |(name, _)| name)
+    }
+
+    fn history(&self, file: FileId) -> Option<&FileHistory> {
+        self.file_list.get(file.0 as usize).map(|(_, history)| history)
+    }
+
+    fn node(&self, file: FileId, commit: CommitId) -> Option<&Node> {
+        self.history(file)?.nodes.get(&commit)
+    }
+
+    /// Puts the file on the disk in front of the last commit.
+    pub(super) fn add_disk(
+        &mut self,
+        file: FileId,
+        content: Vec<u8>,
+        names: &mut Names,
+        reading: Reading,
+    ) -> Result<()> {
+        let parents = self.newest(file, self.head)?.into_iter().collect();
+        let version = read_content(content.clone(), names, reading);
+        self.disk = Some(Disk {
+            content,
+            version,
+            id: None,
+        });
+        let commit = Rc::new(Commit {
+            id: String::new(),
+            author: None,
+            email: None,
+            date: None,
+            subject: String::new(),
+            time: i64::MAX,
+        });
+        if let Some((_, history)) = self.file_list.get_mut(file.0 as usize) {
+            let order = Order::FIRST;
+            history.nodes.insert(NOT_COMMITTED, Node { commit, parents, order });
+        }
+        Ok(())
+    }
+
+    /// The versions have to be read again, because more is known about the names of their entries.
+    pub(super) fn forget_versions(&mut self) {
+        self.snapshots.clear();
+        self.recent.clear();
+        self.disk = None;
+    }
+
+    /// The file on the disk, if its content is the one with this id.
+    fn disk_with(&mut self, id: &str) -> Result<Option<Version>> {
+        let Some(disk) = &mut self.disk else {
+            return Ok(None);
+        };
+        let own = match disk.id.take() {
+            Some(own) => own,
+            None => self.git.id_of(&disk.content)?,
+        };
+        let is_same = own == id;
+        disk.id = Some(own);
+        Ok(is_same.then(|| disk.version.clone()))
+    }
+
+    pub(super) fn commit(&self, file: FileId, commit: CommitId) -> Option<Rc<Commit>> {
+        self.node(file, commit).map(|node| Rc::clone(&node.commit))
+    }
+
+    pub(super) fn order(&self, file: FileId, commit: CommitId) -> Order {
+        self.node(file, commit).map_or(Order::FIRST, |node| node.order)
+    }
+
+    /// The commits before this one that changed the file.
+    pub(super) fn parents(&self, file: FileId, commit: CommitId) -> &[CommitId] {
+        self.node(file, commit).map_or(&[], |node| &node.parents)
+    }
+
+    /// The newest commit that changed the file, starting at a commit and going back.
+    pub(super) fn newest(&mut self, file: FileId, start: CommitId) -> Result<Option<CommitId>> {
+        if self.node(file, start).is_some() {
+            return Ok(Some(start));
+        }
+        if let Some(known) = self.history(file).and_then(|history| history.newest.get(&start)) {
+            return Ok(*known);
+        }
+        let nodes = self.list_commits(file, start)?;
+        let newest = nodes.first().map(|(commit, _)| *commit);
+        if let Some((_, history)) = self.file_list.get_mut(file.0 as usize) {
+            history.newest.insert(start, newest);
+            for (commit, node) in nodes {
+                history.nodes.entry(commit).or_insert(node);
+            }
+        }
+        Ok(newest)
+    }
+
+    /// All commits that changed the file, also on branches of which a merge took nothing. Each one comes with the commits
+    /// before it, and after the ones that follow it.
+    pub(super) fn all_commits(&mut self, file: FileId) -> Result<Vec<(CommitId, Vec<CommitId>)>> {
+        let place = format!(":(top,literal){}", self.name(file));
+        let head = self.id(self.head).to_string();
+        let arguments = [
+            "rev-list",
+            "--topo-order",
+            "--parents",
+            "--full-history",
+            "--simplify-merges",
+            &head,
+            "--",
+            &place,
+        ];
+        let answer = self.git.run(&arguments.map(OsStr::new))?;
+        let answer = String::from_utf8_lossy(&answer);
+        let mut found = Vec::new();
+        for line in answer.lines() {
+            let mut ids = line.split(' ').map(|id| self.add_commit(id));
+            found.extend(ids.next().map(|commit| (commit, ids.collect())));
+        }
+        Ok(found)
+    }
+
+    fn list_commits(&mut self, file: FileId, start: CommitId) -> Result<Vec<(CommitId, Node)>> {
+        const FORMAT: &str = "--format=%x00%ct%x00%aI%x00%aN%x00%aE%x00%s";
+        let name = self.name(file).to_string();
+        let start = self.id(start).to_string();
+        let place = format!(":(top,literal){name}");
+        let arguments = [
+            "rev-list",
+            "--topo-order",
+            "--parents",
+            "--encoding=UTF-8",
+            FORMAT,
+            &start,
+            "--",
+            &place,
+        ];
+        let answer = self.git.run(&arguments.map(OsStr::new))?;
+        let answer = String::from_utf8_lossy(&answer);
+        let mut nodes = Vec::new();
+        // no parent may have a later time than its child, also if a clock was wrong
+        let mut latest: HashMap<CommitId, i64> = HashMap::new();
+        let mut lines = answer.split('\n');
+        while let (Some(header), Some(line)) = (lines.next(), lines.next()) {
+            let mut ids = header.strip_prefix("commit ").unwrap_or_default().split(' ');
+            let id = ids.next().unwrap_or_default();
+            let mut fields = line.split('\0').skip(1);
+            let mut field = || fields.next().unwrap_or_default();
+            let time = field().parse().unwrap_or_default();
+            // git leaves the mark as it is if it cannot read the line of the author
+            let known = |text: &str, mark: &str| (!text.is_empty() && text != mark).then(|| text.to_string());
+            let commit = Commit {
+                id: id.to_string(),
+                time,
+                date: known(field(), "%aI"),
+                author: known(field(), "%aN"),
+                email: known(field(), "%aE"),
+                subject: field().to_string(),
+            };
+            let number = self.add_commit(id);
+            let parents: Vec<_> = ids.map(|id| self.add_commit(id)).collect();
+            let time = latest.get(&number).map_or(time, |latest| time.min(*latest));
+            for parent in &parents {
+                latest
+                    .entry(*parent)
+                    .and_modify(|other| *other = time.min(*other))
+                    .or_insert(time);
+            }
+            self.ranks += 1;
+            let order = Order {
+                time,
+                rank: std::cmp::Reverse(self.ranks),
+            };
+            let commit = Rc::new(commit);
+            nodes.push((number, Node { commit, parents, order }));
+        }
+        Ok(nodes)
+    }
+
+    /// The commits of a file that were listed so far, the newest ones first.
+    pub(super) fn known_commits(&self, file: FileId) -> Vec<CommitId> {
+        let nodes = self.history(file).map(|history| &history.nodes);
+        let mut commits: Vec<_> = nodes.into_iter().flatten().collect();
+        commits.sort_by_key(|(_, node)| std::cmp::Reverse(node.order));
+        commits.into_iter().map(|(commit, _)| *commit).collect()
+    }
+
+    /// True if a text such as `PORT=80` can be in the file. This is far quicker than reading the YAML.
+    pub(super) fn has_equals_sign(&mut self, file: FileId, commit: CommitId) -> Result<bool> {
+        let name = format!("{}:{}", self.id(commit), self.name(file));
+        let content = self.objects.read(&name)?.and_then(|object| object.content);
+        Ok(content.is_some_and(|content| content.contains(&b'=')))
+    }
+
+    /// Reads a file as it was in a commit.
+    pub(super) fn version(
+        &mut self,
+        file: FileId,
+        commit: CommitId,
+        names: &mut Names,
+        reading: Reading,
+    ) -> Result<Version> {
+        if commit == NOT_COMMITTED {
+            let disk = self.disk.as_ref().map(|disk| disk.version.clone());
+            return Ok(disk.unwrap_or(Version::Absent));
+        }
+        let name = format!("{}:{}", self.id(commit), self.name(file));
+        let Some(object) = self.objects.read(&name)? else {
+            let Some(id) = self.find_in_commit(commit, file)? else {
+                return Ok(Version::Absent);
+            };
+            return Ok(self.disk_with(&id)?.unwrap_or(Version::Missing));
+        };
+        if object.kind != ObjectKind::File {
+            return Ok(Version::Absent);
+        }
+        Ok(self.read_version(object.id, object.content, names, reading))
+    }
+
+    fn read_version(&mut self, id: String, content: Option<Vec<u8>>, names: &mut Names, reading: Reading) -> Version {
+        if let Some(known) = self.snapshots.get(&id).and_then(Weak::upgrade) {
+            return Version::Readable(known);
+        }
+        let Some(content) = content else {
+            return Version::Unreadable("the file is larger than 64 MB".into());
+        };
+        let version = read_content(content, names, reading);
+        if let Version::Readable(snapshot) = &version {
+            self.snapshots.insert(id, Rc::downgrade(snapshot));
+            self.recent.push_back(Rc::clone(snapshot));
+            if self.recent.len() > MOST_RECENT {
+                self.recent.pop_front();
+            }
+        }
+        version
+    }
+
+    /// Reads a file by its id, if it has one of these texts. Reading the bytes is far quicker than reading the YAML.
+    pub(super) fn version_with(
+        &mut self,
+        id: &str,
+        texts: &Texts,
+        names: &mut Names,
+        reading: Reading,
+    ) -> Result<Version> {
+        if let Some(known) = self.snapshots.get(id).and_then(Weak::upgrade) {
+            return Ok(Version::Readable(known));
+        }
+        match self.objects.read(id)? {
+            Some(object) if object.content.as_ref().is_some_and(|content| !texts.is_any_in(content)) => {
+                Ok(Version::Unreadable("it has none of the values".into()))
+            }
+            Some(object) => Ok(self.read_version(object.id, object.content, names, reading)),
+            None => Ok(Version::Missing),
+        }
+    }
+
+    /// Reads a file by its id.
+    pub(super) fn version_of(&mut self, id: &str, names: &mut Names, reading: Reading) -> Result<Version> {
+        match self.objects.read(id)? {
+            Some(object) => Ok(self.read_version(object.id, object.content, names, reading)),
+            None => Ok(Version::Missing),
+        }
+    }
+
+    /// The id of a file in a commit, also if its content is missing.
+    fn find_in_commit(&mut self, commit: CommitId, file: FileId) -> Result<Option<String>> {
+        let mut tree = format!("{}^{{tree}}", self.id(commit));
+        let name = self.name(file).to_string();
+        let mut steps = name.split('/').peekable();
+        while let Some(step) = steps.next() {
+            let mut items = self.read_folder(&tree)?.into_iter();
+            let Some(item) = items.find(|item| item.name == step) else {
+                return Ok(None);
+            };
+            if steps.peek().is_none() {
+                return Ok(item.is_file().then_some(item.id));
+            }
+            tree = item.id;
+        }
+        Ok(None)
+    }
+
+    /// Tree and parents of a commit as they are stored.
+    pub(super) fn raw_commit(&mut self, commit: CommitId) -> Result<RawCommit> {
+        if commit == NOT_COMMITTED {
+            return Ok(RawCommit {
+                tree: String::new(),
+                parents: vec![self.head],
+            });
+        }
+        let id = self.id(commit).to_string();
+        let content = self
+            .objects
+            .read(&id)?
+            .and_then(|object| object.content)
+            .unwrap_or_default();
+        let text = String::from_utf8_lossy(&content);
+        let mut raw = RawCommit::default();
+        for line in text.lines().take_while(|line| !line.is_empty()) {
+            if let Some(tree) = line.strip_prefix("tree ") {
+                raw.tree = tree.to_string();
+            } else if let Some(parent) = line.strip_prefix("parent ") {
+                raw.parents.push(self.add_commit(parent));
+            }
+        }
+        if self.ends.contains(&commit) {
+            raw.parents.clear();
+        }
+        Ok(raw)
+    }
+
+    fn read_folder(&mut self, id: &str) -> Result<Vec<FolderItem>> {
+        let object = self
+            .objects
+            .read(id)?
+            .filter(|object| object.kind == ObjectKind::Folder);
+        let id_length = object.as_ref().map_or(0, |object| object.id.len() / 2);
+        let content = object.and_then(|object| object.content).unwrap_or_default();
+        Ok(read_items(&content, id_length))
+    }
+
+    /// All files that are different between two commits.
+    pub(super) fn changed_files(&mut self, old: CommitId, new: CommitId) -> Result<Rc<[ChangedFile]>> {
+        if let Some((known_old, known_new, files)) = &self.changed
+            && (*known_old, *known_new) == (old, new)
+        {
+            return Ok(Rc::clone(files));
+        }
+        let files: Rc<[_]> = self.compare_commits(old, new)?.into();
+        self.changed = Some((old, new, Rc::clone(&files)));
+        Ok(files)
+    }
+
+    fn compare_commits(&mut self, old: CommitId, new: CommitId) -> Result<Vec<ChangedFile>> {
+        const MOST_FOLDERS: usize = 20_000;
+        let mut found = Vec::new();
+        if new == NOT_COMMITTED {
+            return Ok(found);
+        }
+        let (old, new) = (self.raw_commit(old)?.tree, self.raw_commit(new)?.tree);
+        let mut open = vec![(String::new(), Some(old), Some(new))];
+        let mut count = 0;
+        while let Some((folder, old, new)) = open.pop() {
+            count += 1;
+            if count > MOST_FOLDERS {
+                break;
+            }
+            let mut read = |id: Option<String>| id.map_or(Ok(Vec::new()), |id| self.read_folder(&id));
+            let (old, new) = (read(old)?, read(new)?);
+            let mut pairs: HashMap<String, [Option<FolderItem>; 2]> = HashMap::new();
+            for item in old {
+                let name = item.name.clone();
+                pairs.entry(name).or_default()[0] = Some(item);
+            }
+            for item in new {
+                let name = item.name.clone();
+                pairs.entry(name).or_default()[1] = Some(item);
+            }
+            for (name, [old, new]) in pairs {
+                let ids = [&old, &new].map(|item| item.as_ref().map(|item| &item.id));
+                if ids[0] == ids[1] {
+                    continue;
+                }
+                let name = format!("{folder}{name}");
+                let only = |items: [&Option<FolderItem>; 2], is_wanted: fn(&FolderItem) -> bool| {
+                    items.map(|item| item.as_ref().filter(|item| is_wanted(item)).map(|item| item.id.clone()))
+                };
+                let [old_file, new_file] = only([&old, &new], FolderItem::is_file);
+                let [old_folder, new_folder] = only([&old, &new], FolderItem::is_folder);
+                if old_folder.is_some() || new_folder.is_some() {
+                    open.push((format!("{name}/"), old_folder, new_folder));
+                }
+                if old_file.is_some() || new_file.is_some() {
+                    found.push(ChangedFile {
+                        name,
+                        old: old_file,
+                        new: new_file,
+                    });
+                }
+            }
+        }
+        found.sort_by(|one, two| one.name.cmp(&two.name));
+        Ok(found)
+    }
+
+    /// The files next to a file, above it and below its folder, as they are in a commit.
+    pub(super) fn files_near(&mut self, commit: CommitId, file: FileId, most: usize) -> Result<Vec<(String, String)>> {
+        let name = self.name(file).to_string();
+        let own_folder = name.rsplit_once('/').map_or("", |(folder, _)| folder).to_string();
+        let mut tree = format!("{}^{{tree}}", self.id(commit));
+        let mut path = String::new();
+        let mut above = Vec::new();
+        let mut open = Vec::new();
+        let mut steps = own_folder.split('/').filter(|step| !step.is_empty());
+        loop {
+            let items = self.read_folder(&tree)?;
+            let next = steps.next();
+            let is_last = next.is_none();
+            let mut inner = None;
+            for item in items {
+                if item.is_file() {
+                    above.push((format!("{path}{}", item.name), item.id));
+                } else if item.is_folder() && next == Some(item.name.as_str()) {
+                    inner = Some(item.id);
+                } else if item.is_folder() && is_last {
+                    open.push((format!("{path}{}/", item.name), item.id));
+                }
+            }
+            match (next, inner) {
+                (Some(step), Some(id)) => {
+                    path.push_str(step);
+                    path.push('/');
+                    tree = id;
+                }
+                _ => break,
+            }
+        }
+        // the nearest folder was read last
+        above.reverse();
+        let mut found = above;
+        let mut folders = 0;
+        while let Some((folder, id)) = open.pop() {
+            folders += 1;
+            if found.len() >= most || folders > most {
+                break;
+            }
+            for item in self.read_folder(&id)? {
+                let name = format!("{folder}{}", item.name);
+                if item.is_file() {
+                    found.push((name, item.id));
+                } else if item.is_folder() {
+                    open.push((format!("{name}/"), item.id));
+                }
+            }
+        }
+        found.retain(|(other, _)| *other != name);
+        Ok(found)
+    }
+}
+
+/// Texts that a file must have to be worth a closer look.
+#[derive(Debug)]
+pub(super) enum Texts {
+    /// Too many, or some that a file can write in another way.
+    Unknown,
+    OneOf(Vec<String>),
+}
+
+impl Texts {
+    pub(super) fn new<'text>(texts: impl Iterator<Item = &'text str>) -> Texts {
+        const MOST: usize = 30;
+        let mut found = Vec::new();
+        for text in texts {
+            let is_simple = text
+                .bytes()
+                .all(|byte| matches!(byte, b' '..=b'~') && !matches!(byte, b'"' | b'\'' | b'\\'));
+            if !is_simple || found.len() == MOST {
+                return Texts::Unknown;
+            }
+            // a long text can be folded over several lines
+            let word = text.split(' ').max_by_key(|word| word.len()).unwrap_or_default();
+            found.push(word.to_string());
+        }
+        Texts::OneOf(found)
+    }
+
+    fn is_any_in(&self, content: &[u8]) -> bool {
+        let Texts::OneOf(texts) = self else {
+            return true;
+        };
+        let content = String::from_utf8_lossy(content);
+        texts.iter().any(|text| content.contains(text))
+    }
+}
+
+/// Reads the content of a file that is no YAML as a reason.
+pub(super) fn read_content(content: Vec<u8>, names: &mut Names, reading: Reading) -> Version {
+    match Snapshot::read(content, names, reading) {
+        Ok(snapshot) => Version::Readable(Rc::new(snapshot)),
+        Err(problem) => Version::Unreadable(problem.to_string()),
+    }
+}
+
+/// Git takes every word as a time and reads the ones it does not know as "now".
+fn has_time_word(text: &str) -> bool {
+    let words = ["now", "today", "yesterday", "noon", "midnight", "tea", "last", "ago"];
+    let text = text.to_ascii_lowercase();
+    text.split(|character: char| !character.is_ascii_alphabetic())
+        .any(|word| words.contains(&word))
+}
+
+/// A file or a folder in a folder.
+#[derive(Clone, Debug)]
+struct FolderItem {
+    mode: u32,
+    name: String,
+    id: String,
+}
+
+impl FolderItem {
+    /// Symbolic links are no files here.
+    fn is_file(&self) -> bool {
+        self.mode & 0o170_000 == 0o100_000
+    }
+
+    fn is_folder(&self) -> bool {
+        self.mode & 0o170_000 == 0o040_000
+    }
+}
+
+/// Reads the stored form of a folder: `MODE NAME`, a zero byte and the bytes of the id.
+fn read_items(content: &[u8], id_length: usize) -> Vec<FolderItem> {
+    let mut items = Vec::new();
+    let mut rest = content;
+    while let Some(end) = rest.iter().position(|byte| *byte == 0) {
+        let (head, after) = rest.split_at(end);
+        let Some((id, after)) = after.get(1..).and_then(|after| after.split_at_checked(id_length)) else {
+            break;
+        };
+        rest = after;
+        let Some((mode, name)) = std::str::from_utf8(head).ok().and_then(|head| head.split_once(' ')) else {
+            continue;
+        };
+        let Ok(mode) = u32::from_str_radix(mode, 8) else {
+            continue;
+        };
+        items.push(FolderItem {
+            mode,
+            name: name.to_string(),
+            id: id.iter().map(|byte| format!("{byte:02x}")).collect(),
+        });
+    }
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_is_read_as_git_stores_it() {
+        let mut content = Vec::new();
+        for (mode, name) in [("100644", "a b.yml"), ("40000", "folder"), ("120000", "link")] {
+            content.extend(format!("{mode} {name}\0").bytes());
+            content.extend([0xAB; 20]);
+        }
+        let items = read_items(&content, 20);
+        let found: Vec<_> = items
+            .iter()
+            .map(|item| (item.name.as_str(), item.is_file(), item.is_folder()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("a b.yml", true, false),
+                ("folder", false, true),
+                ("link", false, false)
+            ]
+        );
+        assert_eq!(items[0].id, "ab".repeat(20));
+        assert_eq!(read_items(&content[..60], 20).len(), 1, "a damaged folder ends early");
+        assert!(read_items(b"100644 x", 20).is_empty());
+    }
+
+    #[test]
+    fn words_that_are_no_time_are_found() {
+        assert!(has_time_word("Yesterday") && has_time_word("two weeks ago") && !has_time_word("hello"));
+    }
+}

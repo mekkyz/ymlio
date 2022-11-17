@@ -10,6 +10,7 @@ mod docs;
 mod edit;
 mod get;
 mod lint;
+mod log;
 pub(crate) mod look;
 mod many;
 mod merge;
@@ -78,6 +79,7 @@ pub(crate) const ALL: &[Entry] = &[
     patch::ENTRY,
     paths::ENTRY,
     why::ENTRY,
+    log::ENTRY,
     diff::ENTRY,
     lint::ENTRY,
     completion::ENTRY,

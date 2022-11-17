@@ -17,6 +17,7 @@ const COMMANDS: &[&str] = &[
     "patch",
     "paths",
     "why",
+    "log",
     "diff",
     "lint",
     "completion",
@@ -382,8 +383,10 @@ fn every_example_of_the_help_works() {
                 .run(&["split", "compose.yml", "--at", "services", "-o", "services"])
                 .expect(0, "", &[]);
             // the settings of a repository around this folder must not change
-            let made = std::process::Command::new("git")
-                .args(["init", "-q"])
+            let made = std::process::Command::new("sh")
+                .args(["-c", "git init -q && git add -A && git commit -q -m first"])
+                .envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|name| (name, "test")))
+                .envs(["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"].map(|name| (name, "test@example.org")))
                 .current_dir(place.path(""))
                 .status();
             assert!(made.unwrap().success());

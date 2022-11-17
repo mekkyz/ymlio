@@ -6,6 +6,7 @@ mod command_line;
 mod commands;
 mod failure;
 pub mod files;
+pub mod history;
 mod input;
 pub mod merging;
 mod output;

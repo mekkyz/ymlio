@@ -3,7 +3,7 @@
 //! Every change goes through the library, with its proof and the second opinion, and nothing is written before somebody has
 //! seen the changed lines. A text that is long is read and changed in a thread of its own, so that typing never waits.
 //!
-//! The program opens it with [`open`], and lets somebody choose a file with [`choose`]. Whether there is a person to talk
+//! The program opens it with [`open`], and lets somebody choose a file with [`choose()`]. Whether there is a person to talk
 //! to says [`has_person`]: a script never meets the view.
 
 mod app;
@@ -13,6 +13,7 @@ mod commands;
 mod editor;
 mod engine;
 mod field;
+mod from_git;
 mod keys;
 mod look;
 mod mouse;
@@ -52,6 +53,16 @@ pub struct Options {
     pub column: Option<usize>,
     /// Finds the older values for the key `h`. Without it the key only says that there is none.
     pub history: Option<History>,
+}
+
+impl Options {
+    /// The usual way, with the older values from git.
+    pub fn with_history() -> Options {
+        Options {
+            history: Some(from_git::from_git),
+            ..Options::default()
+        }
+    }
 }
 
 /// True if a person sits in front of a terminal. No terminal, or a build server, means a script, which never gets the view
