@@ -99,15 +99,15 @@ impl Plain<'_> {
         self.say(&text)?;
         if let Some(problem) = self.session.outline.problem.clone() {
             let line = problem.place.map_or(1, |place| place.line);
-            let text = format!(
-                "The file cannot be read from line {line}: {}. {}",
-                problem.message, problem.hint
-            );
+            let repair = self.session.repair_in_words();
+            // the repair says better what to do
+            let hint = if repair.is_none() { problem.hint } else { String::new() };
+            let text = format!("The file cannot be read from line {line}: {}. {hint}", problem.message);
             self.say(text.trim_end())?;
             if let Some(words) = self.session.looks_like {
                 return self.say(&format!("This is no YAML, it looks like {words}."));
             }
-            if let Some(words) = self.session.repair_in_words() {
+            if let Some(words) = repair {
                 let text = format!("Possible repair: {words}. Type repair to make it, nothing is written before save.");
                 return self.say(&text);
             }

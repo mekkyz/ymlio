@@ -602,6 +602,8 @@ fn a_file_is_chosen_and_opened() {
         .type_keys("sho\r");
     terminal.wait_for("shop.yml › name").type_keys("q");
     assert!(terminal.wait_for_end().success());
+    // a terminal without a second screen would keep the rest of the first page
+    assert_eq!(terminal.raw().matches("\x1b[?1049h\x1b[2J").count(), 2);
     let mut terminal = Terminal::with(&wish);
     terminal.wait_for("which file?").type_keys("\x1b");
     assert!(terminal.wait_for_end().success());

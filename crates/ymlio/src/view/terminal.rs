@@ -87,7 +87,9 @@ static REST: Mutex<Option<PathBuf>> = Mutex::new(None);
 fn enter(has_mouse: bool) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     IS_TAKEN.store(true, Ordering::SeqCst);
-    execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste, Hide)?;
+    // a terminal without a second screen still shows what was there before
+    let clear = Clear(terminal::ClearType::All);
+    execute!(stdout(), EnterAlternateScreen, clear, EnableBracketedPaste, Hide)?;
     if has_mouse {
         execute!(stdout(), EnableMouseCapture)?;
     }

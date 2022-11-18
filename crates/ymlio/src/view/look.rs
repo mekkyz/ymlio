@@ -634,18 +634,17 @@ impl Page<'_, '_> {
         .draw(self.pen, theme, x, y, layout.text.end);
         match &session.outline.problem {
             Some(problem) if is_wrong => {
-                let hint = if problem.hint.is_empty() {
-                    String::new()
-                } else {
-                    format!(", {}", problem.hint)
-                };
+                let repair = session.repair_in_words();
+                // the repair says better what to do
+                let hint = Some(&problem.hint).filter(|hint| !hint.is_empty() && repair.is_none());
+                let hint = hint.map(|hint| format!(", {hint}")).unwrap_or_default();
                 let text = clean(&format!("{}{hint}", problem.message));
                 if let Some(words) = session.looks_like {
                     let text = format!("this is no YAML, it looks like {words}");
                     return self.below(x, y + 1, end, layout.text.end, &text, theme.error);
                 }
                 let y = self.below(x, y + 1, end, layout.text.end, &text, theme.error);
-                let Some(words) = session.repair_in_words() else {
+                let Some(words) = repair else {
                     return y;
                 };
                 let text = clean(&format!("possible repair, r makes it: {words}"));

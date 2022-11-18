@@ -821,7 +821,7 @@ impl Session {
         };
         self.tried = Some((self.outline.text.clone(), number));
         self.commit_text(repair.text)?;
-        let text = format!("the possible repair is made, look at it, u takes it back: {words}");
+        let text = format!("the possible repair is made, look at it before you save: {words}");
         self.say(Tone::Good, text);
         Ok(())
     }

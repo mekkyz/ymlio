@@ -124,7 +124,10 @@ fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, p
         "wrong-path" | "wrong-time" => return Failure::wrong_use(problem.message).tip(problem.hint),
         "no-such-file" => {
             let failure = explain(call, &named.file, &Error::from(ErrorKind::NotFound));
-            return failure.tip("a file that was deleted can be named too, if git has had it");
+            let mut tips = failure.messages.iter().flat_map(|message| &message.tips);
+            let has_similar = tips.any(|tip| tip.starts_with("did you mean"));
+            let tip = "check the name, git has never had such a file";
+            return if has_similar { failure } else { failure.only_tip(tip) };
         }
         _ => {}
     }
