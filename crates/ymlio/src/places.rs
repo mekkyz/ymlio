@@ -4,6 +4,7 @@ use crate::command_line::{Call, completion};
 use crate::failure::{Failure, Result};
 use crate::input::{Source, is_same_file};
 use clap::{Arg, ArgAction, Command};
+use std::borrow::Cow;
 use ymlio_core::suggest::{closest, paths};
 use ymlio_core::{Address, Kind, Path, Problem, Tree, is_yaml_name};
 
@@ -198,6 +199,20 @@ impl Choice {
         typed.join(" and ")
     }
 
+    /// The whole command with another value for `--where`, if a document has one that is close to it.
+    pub(crate) fn similar_condition(&self, call: &Call, tree: &Tree) -> Option<String> {
+        let documents = 0..tree.documents().len();
+        self.conditions.iter().find_map(|condition| {
+            let values: Vec<_> = documents
+                .clone()
+                .filter_map(|number| condition.value_in(tree, number))
+                .collect();
+            let value = closest(&condition.value, values.iter().map(|value| value.as_ref()))?;
+            let path = condition.typed.strip_suffix(condition.value.as_str())?;
+            (value != condition.value).then(|| call.did_you_mean(&condition.typed, &format!("{path}{value}")))
+        })
+    }
+
     /// The documents where all conditions are true.
     pub(crate) fn matching(&self, tree: &Tree) -> Vec<usize> {
         (0..tree.documents().len())
@@ -236,8 +251,8 @@ impl Choice {
             let matching = self.matching(tree);
             let conditions = self.shown_conditions();
             if matching.is_empty() {
-                let message = format!("no document has {conditions}");
-                return Err(Failure::new(message).in_file(source.shown_name()));
+                let failure = Failure::new(format!("no document has {conditions}")).in_file(source.shown_name());
+                return Err(failure.tip(self.similar_condition(call, tree).unwrap_or_default()));
             }
             let has_value = |number: &usize| {
                 creates
@@ -377,11 +392,14 @@ impl Condition {
     }
 
     fn is_true(&self, tree: &Tree, number: usize) -> bool {
-        let found = tree
-            .locate(number, &self.address)
-            .and_then(|path| tree.find(number, &path));
-        let value = found.and_then(|found| tree.resolve(found.value));
-        value.is_ok_and(|value| tree.node(value).kind == Kind::Scalar && tree.value(value) == self.value)
+        self.value_in(tree, number).is_some_and(|value| value == self.value)
+    }
+
+    /// The single value at the path of the condition.
+    fn value_in<'tree>(&self, tree: &'tree Tree, number: usize) -> Option<Cow<'tree, str>> {
+        let path = tree.locate(number, &self.address).ok()?;
+        let value = tree.resolve(tree.find(number, &path).ok()?.value).ok()?;
+        (tree.node(value).kind == Kind::Scalar).then(|| tree.value(value))
     }
 }
 

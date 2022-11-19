@@ -32,7 +32,7 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
     let tree = source.tree()?;
     let plan = options.plan(call, &source, &tree, &[])?;
     let place = options.place(call, &source, &tree)?;
-    open_folder(folder)?;
+    open_folder(call, folder)?;
     let parts = PartFiles::read(call, &plan, &source.name, folder)?;
     parts.say_left_out(&source.name);
     let back = options.with(&source.name, place.as_ref(), &[], |split| {

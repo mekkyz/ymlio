@@ -24,7 +24,7 @@ mod version;
 mod why;
 
 use crate::command_line::Call;
-use crate::failure::{Answer, Failure, Result};
+use crate::failure::{Answer, Result};
 use clap::{Arg, ArgAction, Command, ValueHint};
 
 /// A command with its help.
@@ -134,6 +134,9 @@ fn wants_json(call: &Call) -> Result<bool> {
     match call.value("format").as_deref() {
         None | Some("text") => Ok(false),
         Some("json") => Ok(true),
-        Some(other) => Err(Failure::wrong_use(format!("--format is text or json, not \"{other}\""))),
+        Some(other) => {
+            let message = format!("--format is text or json, not \"{other}\"");
+            Err(call.unknown_word(message, other, &["text", "json"]))
+        }
     }
 }

@@ -122,7 +122,7 @@ fn run(call: &Call) -> Result<Answer> {
         ));
     }
     for folder in target.inputs.iter().filter(|input| Path::new(input).is_dir()) {
-        open_folder(folder)?;
+        open_folder(call, folder)?;
     }
     let found = without_output(call, find_files(call, &target.inputs)?, &target.output)?;
     if found.is_empty() {

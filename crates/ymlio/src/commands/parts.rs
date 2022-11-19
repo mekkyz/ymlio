@@ -4,7 +4,9 @@ use super::option;
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::{Options, repair, unfinished};
-use crate::input::{STANDARD_INPUT, Source, decode, explain, is_inside, is_same_file, joined, read_below, shown_name};
+use crate::input::{
+    STANDARD_INPUT, Source, decode, explain, is_inside, is_same_file, joined, read_below, shown_name, similar_name,
+};
 use crate::output::{plural, say_note};
 use crate::places::{Choice, Named, Wanted};
 use crate::search::find_files;
@@ -59,7 +61,8 @@ impl PartOptions {
             Some("key") => SplitBy::Key,
             Some("document") => SplitBy::Document,
             Some(other) => {
-                return Err(Failure::wrong_use(format!("--by is key or document, not \"{other}\"")));
+                let message = format!("--by is key or document, not \"{other}\"");
+                return Err(call.unknown_word(message, other, &["key", "document"]));
             }
         };
         let at = match (call.value("at").filter(|at| !at.is_empty()), named.line) {
@@ -281,7 +284,7 @@ pub(super) fn read_part(folder: &str, name: &str) -> Result<Option<String>> {
 }
 
 /// Makes sure that a folder with parts is there and complete.
-pub(super) fn open_folder(folder: &str) -> Result<()> {
+pub(super) fn open_folder(call: &Call, folder: &str) -> Result<()> {
     let place = Folder::new(folder);
     if place.is_file() {
         return Err(Failure::new(format!(
@@ -289,7 +292,13 @@ pub(super) fn open_folder(folder: &str) -> Result<()> {
         )));
     }
     if fs::read_dir(place).is_err() {
-        return Err(Failure::new(format!("there is no folder {folder} that can be read")));
+        let failure = Failure::new(format!("there is no folder {folder} that can be read"));
+        let similar = similar_name(folder, |entry| entry.is_dir());
+        return Err(failure.tip(
+            similar
+                .map(|similar| call.did_you_mean(folder, &similar))
+                .unwrap_or_default(),
+        ));
     }
     // another run writes there right now, or one was stopped in the middle
     if unfinished(place).is_some() {

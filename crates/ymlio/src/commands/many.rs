@@ -43,6 +43,8 @@ struct Count {
     /// Values that are already as they should be.
     same: usize,
     lacking: Vec<Lacking>,
+    /// The command with a value for `--where` that one of the files has.
+    similar: Option<String>,
 }
 
 /// Changes all YAML files of a folder or a pattern.
@@ -123,6 +125,9 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
     if tree.is_template() {
         say_note(format!("{} is a template and left out", file.place));
         return Ok(None);
+    }
+    if count.similar.is_none() && request.choice.has_conditions() && request.choice.matching(&tree).is_empty() {
+        count.similar = request.choice.similar_condition(call, &tree);
     }
     let in_file = |problem| Failure::from(problem).in_file(&file.place);
     let mut editor = Editor::new(&tree).map_err(in_file)?;
@@ -266,7 +271,8 @@ fn nothing_found(call: &Call, request: &Request, count: &Count, files: usize) ->
         return Failure::new(format!("none of the {files} has {wanted}")).tip("check the path with 'ymlio paths FILE'");
     }
     let Some(lacking) = count.lacking.first() else {
-        return Failure::new(format!("none of the {files} has a document with {conditions}"));
+        let failure = Failure::new(format!("none of the {files} has a document with {conditions}"));
+        return failure.tip(count.similar.clone().unwrap_or_default());
     };
     let failure = Failure::new(format!("no document with {conditions} has {wanted}"));
     let adds = request.steps.iter().any(|work| matches!(work, Work::Set { .. }));
