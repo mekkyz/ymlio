@@ -38,7 +38,7 @@ const PATIENCE: Duration = Duration::from_secs(30);
 #[test]
 fn opens_the_file_of_another_test() {
     let Some(file) = std::env::var_os(OPENS) else { return };
-    let options = Options::default();
+    let options = Options::with_history();
     let file = if file.is_empty() {
         choose(&options).unwrap()
     } else {
@@ -541,6 +541,31 @@ fn a_change_by_another_program_is_noticed() {
         .type_keys("\r")
         .wait_for("is written");
     assert_eq!(terminal.file(), SHOP.replace("name: shop", "name: store2"));
+}
+
+#[test]
+fn the_older_values_come_from_git() {
+    let wish = Wish {
+        shell: Some("git init -q; git add -A; git commit -q -m first; sed -i s/1.27/1.28/ shop.yml; VIEW"),
+        variables: &[
+            ("GIT_AUTHOR_NAME", "Alice"),
+            ("GIT_AUTHOR_EMAIL", "alice@example.org"),
+            ("GIT_COMMITTER_NAME", "Alice"),
+            ("GIT_COMMITTER_EMAIL", "alice@example.org"),
+        ],
+        ..Wish::default()
+    };
+    let mut terminal = Terminal::with(&wish);
+    terminal
+        .wait_for("› name")
+        .type_keys("/image: nginx\r")
+        .type_keys("\x1bh");
+    terminal
+        .wait_for("older values")
+        .wait_for("nginx:1.27 → nginx:1.28")
+        .wait_for("added    nginx:1.27");
+    terminal.type_keys("\x1b").wait_for("services").type_keys("q");
+    assert!(terminal.wait_for_end().success());
 }
 
 #[test]
