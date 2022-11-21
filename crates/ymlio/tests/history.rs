@@ -2291,3 +2291,17 @@ fn the_program_has_exit_codes_and_colours_only_for_people() {
     assert_eq!((code, text.as_str()), (Some(0), ""));
     assert!(notes.contains("nothing was changed"), "{notes}");
 }
+
+/// Twice the values take about twice the time. With four times the time for twice the values this would take minutes.
+#[test]
+fn many_values_are_listed_quickly() {
+    let repository = Repository::new("many-values");
+    repository.commit("Alice", "without the file", &[("x", "x")]);
+    let values: String = (0..15_000).map(|number| format!("key{number}: {number}\n")).collect();
+    repository.commit("Alice", "first", &[("a.yml", &format!("a: 1\n{values}"))]);
+    repository.commit("Bob", "second", &[("a.yml", &format!("a: 2\n{values}"))]);
+    let start = std::time::Instant::now();
+    assert_eq!(overview(&repository, "a.yml").len(), 15_001);
+    let seconds = start.elapsed().as_secs();
+    assert!(seconds < 40, "{seconds} seconds");
+}
