@@ -24,7 +24,7 @@ mod snapshot;
 mod walk;
 
 use address::Address;
-use names::{Names, PathId, Step};
+use names::{Names, PathId, Step, Wanted};
 use repository::{CommitId, FileId, NOT_COMMITTED, Repository, Version};
 use snapshot::{Reading, Snapshot};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -106,6 +106,8 @@ pub struct Report {
     pub is_overview: bool,
     /// It is the history of one single value, so the table needs no paths.
     pub is_single: bool,
+    /// The place is not the one that was typed, so the table names it first.
+    pub has_other_place: bool,
     /// The changes, the newest one first.
     pub changes: Vec<Change>,
     /// The commits whose version of the file could not be read, each with the reason.
@@ -131,6 +133,10 @@ pub fn history(request: &Request) -> Result<Report> {
             "there is a line and a path, only one of them can be meant",
             "leave the line or the path out",
         ));
+    }
+    if request.most == Some(0) {
+        let message = "the number must be at least 1, with 0 nothing is left to show";
+        return Err(Problem::new("wrong-number", message, "leave it out to see everything"));
     }
     let mut repository = Repository::open(&address.file)?;
     let since = match &request.since {
@@ -178,6 +184,12 @@ struct Question<'all> {
 }
 
 impl Question<'_> {
+    /// True if somebody typed exactly this place, in whatever spelling.
+    fn is_typed(&self, place: &Place, wanted: &[Wanted]) -> bool {
+        let is_path = names::read_path(&place.path).is_ok_and(|path| path == wanted);
+        self.address.line.is_none() && is_path && place.document == self.request.document
+    }
+
     fn answer(&self, repository: &mut Repository, names: &mut Names, reading: Reading) -> Result<Report> {
         let Question {
             request,
@@ -296,6 +308,7 @@ impl Question<'_> {
         }
         let mut report = Builder { walk: &walk, file }.report(prefix, is_overview, notes);
         report.is_single = is_single && !is_overview;
+        report.has_other_place = !is_overview && !self.is_typed(&report.place, &wanted);
         if let Some(order) = order {
             sort_overview(&mut report.changes, &walk, &order);
         }
@@ -575,6 +588,7 @@ impl Builder<'_, '_> {
             place: self.place(self.file, prefix),
             is_overview,
             is_single: false,
+            has_other_place: false,
             changes,
             skipped,
             ends,

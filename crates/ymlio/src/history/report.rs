@@ -22,6 +22,7 @@ const RED: &str = "31";
 const GREEN: &str = "32";
 const YELLOW: &str = "33";
 const FAINT: &str = "2";
+const BOLD: &str = "1";
 
 /// The columns of the date, the commit and the author.
 const DATE: usize = 10;
@@ -54,7 +55,7 @@ pub fn to_text(report: &Report, layout: &Layout) -> String {
         layout,
         author: author.unwrap_or(0).min(WIDEST_AUTHOR),
     };
-    if report.is_overview && layout.width.is_none() {
+    let changes = if report.is_overview && layout.width.is_none() {
         table.overview_for_pipes()
     } else if report.is_overview {
         table.overview()
@@ -62,7 +63,11 @@ pub fn to_text(report: &Report, layout: &Layout) -> String {
         table.single()
     } else {
         table.grouped()
+    };
+    if !report.has_other_place {
+        return changes;
     }
+    format!("{}\n{changes}", table.paint(BOLD, &file_and_path(&report.place)))
 }
 
 struct Table<'all> {
@@ -201,7 +206,7 @@ impl Table<'_> {
                 what.place = Some(if is_same_file {
                     path
                 } else {
-                    format!("{} {path}", clean(&change.place.file))
+                    file_and_path(&change.place)
                 });
                 known = change.place.clone();
             }
@@ -303,23 +308,7 @@ impl Table<'_> {
             add(&format!("guess: {}", reason(&from.matching)));
         }
         if let Some(to) = &change.to {
-            let file = if to.place.file == change.place.file {
-                ""
-            } else {
-                &clean(&to.place.file)
-            };
-            let path = full_path(&to.place);
-            let place = if file.is_empty() || to.place.path.is_empty() {
-                format!("{file}{path}")
-            } else {
-                format!("{file} {path}")
-            };
-            let place = if to.place.path.is_empty() {
-                clean(&to.place.file)
-            } else {
-                place
-            };
-            add(&format!("went to {place}"));
+            add(&format!("went to {}", show_place(to, change)));
             add(&format!("guess: {}", reason(&to.matching)));
         }
     }
@@ -529,11 +518,20 @@ fn describe(change: &Change) -> What {
 }
 
 fn show_place(guess: &Guess, change: &Change) -> String {
-    let path = full_path(&guess.place);
-    match (guess.place.file == change.place.file, guess.place.path.is_empty()) {
-        (true, _) => path,
-        (false, true) => clean(&guess.place.file),
-        (false, false) => format!("{} {path}", clean(&guess.place.file)),
+    if guess.place.file == change.place.file {
+        full_path(&guess.place)
+    } else {
+        file_and_path(&guess.place)
+    }
+}
+
+/// A place as somebody types it behind `ymlio log`.
+fn file_and_path(place: &Place) -> String {
+    let file = clean(&place.file);
+    if place.path.is_empty() && place.document.is_none() {
+        file
+    } else {
+        format!("{file} {}", full_path(place))
     }
 }
 
