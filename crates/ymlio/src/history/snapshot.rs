@@ -2,6 +2,7 @@
 
 use super::names::{DocumentName, Field, Names, PathId, Step, TextId, WHOLE_FILE};
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
@@ -77,7 +78,11 @@ impl Entry {
 #[derive(Debug)]
 pub(super) struct Snapshot {
     text: String,
+    /// Where each line after the first one starts.
+    line_starts: OnceCell<Vec<usize>>,
     entries: Vec<Entry>,
+    /// The numbers of the entries directly below a place, in the order of the file.
+    inner: OnceCell<HashMap<PathId, Vec<usize>>>,
     /// The documents that are Kubernetes objects, with their names.
     pub(super) objects: Vec<(PathId, TextId)>,
     /// Aliases were not followed, because they would write out far too much.
@@ -115,7 +120,9 @@ impl Snapshot {
         drop(tree);
         Ok(Snapshot {
             text,
+            line_starts: OnceCell::new(),
             entries,
+            inner: OnceCell::new(),
             objects,
             has_open_aliases,
             variable_keys,
@@ -126,7 +133,9 @@ impl Snapshot {
     pub(super) fn empty() -> Snapshot {
         Snapshot {
             text: String::new(),
+            line_starts: OnceCell::new(),
             entries: Vec::new(),
+            inner: OnceCell::new(),
             objects: Vec::new(),
             has_open_aliases: false,
             variable_keys: HashSet::new(),
@@ -146,11 +155,40 @@ impl Snapshot {
         path == WHOLE_FILE || self.get(path).is_some()
     }
 
+    /// The entries directly below a place with their comments, in the order of the file.
+    fn inner(&self, around: PathId, names: &Names) -> impl DoubleEndedIterator<Item = &Entry> {
+        let inner = self.inner.get_or_init(|| {
+            let mut inner: HashMap<_, Vec<_>> = HashMap::new();
+            for (number, entry) in self.entries.iter().enumerate() {
+                if let Some(parent) = names.parent(entry.path) {
+                    inner.entry(parent).or_default().push(number);
+                }
+            }
+            let place = |number: &usize| {
+                self.entries
+                    .get(*number)
+                    .map(|entry| (entry.position, entry.span.start))
+            };
+            for numbers in inner.values_mut() {
+                numbers.sort_by_key(place);
+            }
+            inner
+        });
+        let numbers = inner.get(&around).into_iter().flatten();
+        numbers.filter_map(|number| self.entries.get(*number))
+    }
+
     /// The place itself and everything below it.
     pub(super) fn below<'all>(&'all self, around: PathId, names: &'all Names) -> impl Iterator<Item = &'all Entry> {
-        self.entries
-            .iter()
-            .filter(move |entry| names.contains(around, entry.path))
+        let mut open: Vec<_> = self.get(around).into_iter().collect();
+        if around == WHOLE_FILE {
+            open.extend(self.inner(around, names).rev());
+        }
+        std::iter::from_fn(move || {
+            let next = open.pop()?;
+            open.extend(self.inner(next.path, names).rev());
+            Some(next)
+        })
     }
 
     /// The single values at a place and below it, without comments.
@@ -161,13 +199,8 @@ impl Snapshot {
 
     /// The entries directly below a place, in the order of the file.
     pub(super) fn children(&self, around: PathId, names: &Names) -> Vec<&Entry> {
-        let mut children: Vec<_> = self
-            .entries
-            .iter()
-            .filter(|entry| entry.content.shape != Shape::Comment && names.parent(entry.path) == Some(around))
-            .collect();
-        children.sort_by_key(|entry| (entry.position, entry.span.start));
-        children
+        let inner = self.inner(around, names);
+        inner.filter(|entry| entry.content.shape != Shape::Comment).collect()
     }
 
     /// The child of a list at a position.
@@ -186,8 +219,9 @@ impl Snapshot {
     /// Number of the first line, and all lines of an entry.
     pub(super) fn lines(&self, entry: &Entry) -> (usize, &str) {
         let Range { start, end } = self.line_range(entry);
-        let before = self.text.get(..start).unwrap_or_default();
-        (count_breaks(before) + 1, self.text.get(start..end).unwrap_or_default())
+        let starts = self.line_starts.get_or_init(|| line_starts(&self.text));
+        let before = starts.partition_point(|other| *other <= start);
+        (before + 1, self.text.get(start..end).unwrap_or_default())
     }
 
     fn line_range(&self, entry: &Entry) -> Range<usize> {
@@ -204,7 +238,7 @@ impl Snapshot {
     /// First and last line of an entry, and the place in it that a line and a column mean.
     pub(super) fn line_numbers(&self, entry: &Entry) -> (usize, usize) {
         let (first, lines) = self.lines(entry);
-        (first, first + count_breaks(lines))
+        (first, first + line_starts(lines).len())
     }
 
     /// The byte at a line and a column, both counted from 1.
@@ -226,14 +260,16 @@ fn unreadable() -> Problem {
     Problem::new("unreadable", "the file is not UTF-8", "save the file as UTF-8")
 }
 
-fn count_breaks(text: &str) -> usize {
+/// The places behind all line breaks.
+fn line_starts(text: &str) -> Vec<usize> {
     let bytes = text.as_bytes();
     let is_break = |(at, byte): (usize, &u8)| match byte {
         b'\n' => true,
         b'\r' => bytes.get(at + 1) != Some(&b'\n'),
         _ => false,
     };
-    bytes.iter().enumerate().filter(|pair| is_break(*pair)).count()
+    let breaks = bytes.iter().enumerate().filter(|pair| is_break(*pair));
+    breaks.map(|(at, _)| at + 1).collect()
 }
 
 /// The tag in short, such as `str` or `!Sub`.

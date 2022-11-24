@@ -235,7 +235,8 @@ impl Search {
                 // the rest of the old place may have gone to other files, so only the new place counts
                 overlap.as_half(overlap.new, false).filter(|_| overlap.is_enough())
             };
-            let Some(matching) = matching else {
+            let is_enough = |matching: &Match| matching.same > 1 || self.may_be_alone(source, path, names);
+            let Some(matching) = matching.filter(is_enough) else {
                 continue;
             };
             if best.is_none_or(|(_, _, best)| matching.same > best.same) {
@@ -246,6 +247,14 @@ impl Search {
         self.origin(path, number, old_path, matching)
     }
 
+    /// One equal value is too little for another file, if it is not everything that one of the two files has.
+    fn may_be_alone(&self, source: &Source, path: PathId, names: &Names) -> bool {
+        let is_own = || self.own().is_some_and(|own| own.file == source.file);
+        let is_whole_file = || self.own().is_none() && names.is_document(path);
+        let has_nothing_else = || source.after.is_none() && source.before.values(WHOLE_FILE, names).count() == 1;
+        is_own() || is_whole_file() || has_nothing_else()
+    }
+
     /// One value that went away at one place only and has the same key.
     fn find_single(&self, entry: &Entry, names: &Names) -> Option<Origin> {
         let clue = (names.last_step(entry.path), entry.content);
@@ -254,11 +263,13 @@ impl Search {
         };
         let is_free = !self.taken.contains(&(*number, *old_path));
         let is_numbered = matches!(clue.0, Some(Step::Number(_)));
+        let source = self.sources.get(*number)?;
         if !entry.is_telling(names)
             || is_numbered
             || self.common.contains(&clue)
             || !is_free
-            || self.sources.get(*number)?.is_unchanged
+            || source.is_unchanged
+            || !self.may_be_alone(source, entry.path, names)
         {
             return None;
         }
