@@ -3,7 +3,7 @@
 use super::{Entry, Group, dry_run, file_word, force, switch};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, explain};
+use crate::input::{STANDARD_INPUT, check_input, explain};
 use crate::merging::{
     FromGit, NO_BASE, Request, SetupPlace, SetupReport, install, merge_files, merge_for_git, uninstall,
 };
@@ -95,9 +95,9 @@ fn run(call: &Call) -> Result<Answer> {
         return Err(Failure::wrong_use("only one of the three files can be standard input"));
     }
     for name in names {
-        if name != STANDARD_INPUT
-            && let Err(error) = std::fs::metadata(name)
-        {
+        if name == STANDARD_INPUT {
+            check_input(call)?;
+        } else if let Err(error) = std::fs::metadata(name) {
             let failure = explain(call, name, &error);
             if *name != base {
                 return Err(failure);

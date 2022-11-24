@@ -515,6 +515,12 @@ fn only_a_person_at_a_terminal_sees_colours() {
         "\\x1b[2J\n",
         "a value must not change the terminal"
     );
-    assert!(at_terminal(&["get", "-", "a"], None).contains("nothing comes from standard input"));
+    for arguments in [
+        &["get", "-", "a"][..],
+        &["-"],
+        &["merge", "-", "compose.yml", "compose.yml"],
+    ] {
+        assert!(at_terminal(arguments, None).contains("nothing comes from standard input"));
+    }
     assert!(at_terminal(&["get", "--help"], None).contains("\x1b[90mUsage:\x1b[0m"));
 }

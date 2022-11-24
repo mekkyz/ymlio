@@ -4,7 +4,7 @@ use super::ALL;
 use super::paths::print_all;
 use crate::command_line::{Call, corrected, help, run_entry, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, explain};
+use crate::input::{STANDARD_INPUT, Source, check_input, explain};
 use crate::places::Named;
 use crate::view::{Colours, Options, choose, has_person, open};
 use clap::ArgMatches;
@@ -45,9 +45,9 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
     let named = Named::read(name);
     let call = Call::new("", arguments.clone(), ArgMatches::default());
     if has_person() {
-        if named.file != STANDARD_INPUT
-            && let Err(error) = std::fs::metadata(&named.file)
-        {
+        if named.file == STANDARD_INPUT {
+            check_input(&call)?;
+        } else if let Err(error) = std::fs::metadata(&named.file) {
             return Err(explain(&call, &named.file, &error));
         }
         (options.line, options.column) = named.line.map_or((None, None), |(line, column)| (Some(line), column));

@@ -22,16 +22,23 @@ pub(crate) fn read(call: &Call, name: &str) -> Result<Vec<u8>> {
     if name != STANDARD_INPUT {
         return fs::read(name).map_err(|error| explain(call, name, &error));
     }
-    let mut input = std::io::stdin().lock();
-    if input.is_terminal() {
-        let message = "nothing comes from standard input, so there is nothing to read";
-        return Err(Failure::new(message).tip(format!("send a file to it: {} - < file.yml", call.command())));
-    }
+    check_input(call)?;
     let mut content = Vec::new();
-    input
+    std::io::stdin()
+        .lock()
         .read_to_end(&mut content)
         .map_err(|error| Failure::new(format!("standard input cannot be read: {error}")))?;
     Ok(content)
+}
+
+/// Nobody types a whole file, so without a pipe the program would only seem to hang.
+pub(crate) fn check_input(call: &Call) -> Result<()> {
+    if !std::io::stdin().is_terminal() {
+        return Ok(());
+    }
+    let message = "nothing comes from standard input, so there is nothing to read";
+    let command = call.command();
+    Err(Failure::new(message).tip(format!("send a file to it: {} - < file.yml", command.trim_end())))
 }
 
 /// Why a file cannot be read, with the name that was probably meant.
