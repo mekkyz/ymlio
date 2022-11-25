@@ -264,6 +264,8 @@ struct OlderName {
     matching: Match,
     /// The commit that gave the file its new name, perhaps with a content that cannot be read.
     commit: CommitId,
+    /// The commit before it.
+    before: CommitId,
 }
 
 /// The versions before a commit that can be read, and what was left out on the way.
@@ -301,10 +303,20 @@ struct Trace {
 }
 
 /// The commit that is looked at.
-struct Scene {
-    commit: CommitId,
-    file: FileId,
-    new: Option<Rc<Snapshot>>,
+pub(super) struct Scene {
+    pub(super) commit: CommitId,
+    pub(super) file: FileId,
+    pub(super) new: Option<Rc<Snapshot>>,
+}
+
+/// A file before it got another name.
+pub(super) struct OlderFile {
+    pub(super) file: FileId,
+    /// The last version that can be read, and its commit.
+    pub(super) version: Rc<Snapshot>,
+    pub(super) commit: CommitId,
+    /// The last commit in which the file has this name.
+    pub(super) before: CommitId,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -397,10 +409,8 @@ impl<'run> Walk<'run> {
             None => Choice::AllBut(HashSet::new()),
         };
         let strand = Strand {
-            prefix,
             choice,
-            around_lost: HashSet::new(),
-            is_name_only: false,
+            ..all_below(prefix)
         };
         self.send(file, Some(commit), strand);
     }
@@ -506,20 +516,55 @@ impl<'run> Walk<'run> {
         Ok(back)
     }
 
-    /// The versions before a commit, also under an older name of the file.
-    pub(super) fn before_everywhere(&mut self, file: FileId, commit: CommitId) -> Result<Vec<(FileId, CommitId)>> {
-        let parents = self.repository.parents(file, commit).to_vec();
-        let mut found: Vec<_> = parents.into_iter().map(|parent| (file, parent)).collect();
-        if let Version::Readable(snapshot) = self.version(file, commit)? {
-            let new = Some(snapshot);
-            let scene = Scene { commit, file, new };
-            for parent in self.repository.raw_commit(commit)?.parents {
-                if let Some(side) = self.older_name(&scene, parent)? {
-                    found.extend(side.commit.map(|commit| (side.file, commit)));
-                }
-            }
-        }
-        Ok(found)
+    /// The file before it got the name that it has in a commit, seen from a commit before.
+    pub(super) fn older_file(&mut self, scene: &Scene, parent: CommitId) -> Result<Option<OlderFile>> {
+        let Some(side) = self.older_name(scene, parent)? else {
+            return Ok(None);
+        };
+        let (version, commit, name) = (side.version, side.commit, side.older_name);
+        let older = version.zip(commit).zip(name);
+        Ok(older.map(|((version, commit), name)| OlderFile {
+            file: side.file,
+            version,
+            commit,
+            before: name.before,
+        }))
+    }
+
+    /// Follows a value that a merge left out, although its first parent had it.
+    pub(super) fn follow_left_out(&mut self, file: FileId, merge: CommitId, prefix: PathId) -> Result<()> {
+        let new = match self.version(file, merge)? {
+            Version::Readable(snapshot) => Some(snapshot),
+            _ => None,
+        };
+        let scene = Scene {
+            commit: merge,
+            file,
+            new,
+        };
+        let Some(parent) = self.repository.raw_commit(merge)?.parents.first().copied() else {
+            return Ok(());
+        };
+        let start = self.repository.newest(file, parent)?.into_iter().collect();
+        let (versions, _) = self.readable(file, start)?;
+        let side = versions.into_iter().find_map(|(commit, version)| match version {
+            Version::Readable(snapshot) => Some(Side {
+                file,
+                commit: Some(commit),
+                version: Some(snapshot),
+                older_name: None,
+            }),
+            _ => None,
+        });
+        let side = match side {
+            Some(side) => Some(side),
+            None => self.older_name(&scene, parent)?,
+        };
+        let Some(side) = side else {
+            return Ok(());
+        };
+        self.repository.add_commit_text(merge)?;
+        self.follow_one_side(&scene, all_below(prefix), &side, &[parent])
     }
 
     fn visit(&mut self, file: FileId, commit: CommitId, strands: Vec<Strand>) -> Result<()> {
@@ -621,22 +666,27 @@ impl<'run> Walk<'run> {
             }
             [side] => {
                 let side = side.clone();
-                let renamed = self.new_file_name(scene, &strand, &side);
-                // if an older version has the new name already, its commit comes behind this one
-                let (now, later) = match renamed {
-                    Some(renamed) if renamed.1.commit == scene.commit => (Some(renamed), None),
-                    renamed => (None, renamed),
-                };
-                now.into_iter()
-                    .for_each(|(was_there, event)| self.tell_if(was_there, event));
-                self.follow_to(scene, strand, &side, &parents)?;
-                later
-                    .into_iter()
-                    .for_each(|(was_there, event)| self.tell_if(was_there, event));
-                Ok(())
+                self.follow_one_side(scene, strand, &side, &parents)
             }
             _ => self.follow_merge(scene, strand, &sides, &parents),
         }
+    }
+
+    fn follow_one_side(&mut self, scene: &Scene, strand: Strand, side: &Side, parents: &[CommitId]) -> Result<()> {
+        let renamed = self.new_file_name(scene, &strand, side);
+        // if an older version has the new name already, its commit comes behind this one
+        let (now, later) = match renamed {
+            Some(renamed) if renamed.1.commit == scene.commit => (Some(renamed), None),
+            renamed => (None, renamed),
+        };
+        if let Some((was_there, event)) = now {
+            self.tell_if(was_there, event);
+        }
+        self.follow_to(scene, strand, side, parents)?;
+        if let Some((was_there, event)) = later {
+            self.tell_if(was_there, event);
+        }
+        Ok(())
     }
 
     /// The file under an older name in a commit before, if this commit renamed it, or a broken version before it.
@@ -701,7 +751,11 @@ impl<'run> Walk<'run> {
                     file: number,
                     commit: Some(start),
                     version: Some(old),
-                    older_name: Some(OlderName { matching, commit }),
+                    older_name: Some(OlderName {
+                        matching,
+                        commit,
+                        before: parent,
+                    }),
                 };
                 best = Some((side, matching, back));
             }
@@ -1714,6 +1768,16 @@ struct Gone {
     names: Vec<usize>,
 }
 
+/// Everything at a place and below it.
+fn all_below(prefix: PathId) -> Strand {
+    Strand {
+        prefix,
+        choice: Choice::AllBut(HashSet::new()),
+        around_lost: HashSet::new(),
+        is_name_only: false,
+    }
+}
+
 fn event(scene: &Scene, kind: ChangeKind, path: PathId) -> Event {
     Event {
         commit: scene.commit,
@@ -1732,7 +1796,7 @@ fn event(scene: &Scene, kind: ChangeKind, path: PathId) -> Event {
 
 /// The commit that gave the file another name than it has on this side.
 fn renamed_file(scene: &Scene, side: &Side) -> Option<Event> {
-    let OlderName { matching, commit } = side.older_name?;
+    let OlderName { matching, commit, .. } = side.older_name?;
     let before = Before {
         file: side.file,
         path: WHOLE_FILE,
