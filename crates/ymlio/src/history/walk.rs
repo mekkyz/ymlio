@@ -6,7 +6,7 @@
 use super::names::{Names, PathId, Step, WHOLE_FILE};
 use super::origin::{Match, Origin, Search, Source, changes_shape, compare_files, is_silent, may_be_yaml};
 use super::repository::{CommitId, FileId, NOT_COMMITTED, Order, Repository, Texts, Version};
-use super::snapshot::{Difference, Entry, Reading, Shape, Snapshot, differences, type_name};
+use super::snapshot::{Compared, Difference, Entry, Reading, Shape, Snapshot, differences, type_name};
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::rc::Rc;
 use ymlio_core::Result;
@@ -125,11 +125,45 @@ struct Strand {
     choice: Choice,
     /// The parts around chosen values that may not be there, and perhaps some more.
     around_lost: HashSet<PathId>,
+    /// Chosen places that count together with everything below them, as an alias does.
+    wholes: HashSet<PathId>,
     /// Only new names are wanted, because the value itself came from another side of a merge.
     is_name_only: bool,
 }
 
 impl Strand {
+    /// What is different in the things that are followed.
+    fn concerning<'all>(&self, compared: &Compared<'all>, names: &Names) -> Vec<Difference<'all>> {
+        let differences = compared.differences.iter();
+        let concerning =
+            differences.filter(|difference| !self.is_whole(difference.path) && self.concerns(difference, names));
+        let mut found: Vec<_> = concerning.copied().collect();
+        if self.wholes.is_empty() {
+            return found;
+        }
+        let mut told = HashSet::new();
+        for difference in &compared.differences {
+            let entry = difference.new.or(difference.old);
+            if entry.is_some_and(|entry| entry.content.shape == Shape::Comment) {
+                continue;
+            }
+            let around = names.upwards(difference.path).filter(|path| self.is_whole(*path));
+            for path in around.collect::<Vec<_>>() {
+                if told.insert(path) {
+                    let [old, new] =
+                        [compared.old, compared.new].map(|version| version.and_then(|version| version.get(path)));
+                    found.push(Difference { path, old, new });
+                }
+            }
+        }
+        found
+    }
+
+    /// True if a place is followed together with everything below it.
+    fn is_whole(&self, path: PathId) -> bool {
+        self.wholes.contains(&path) && matches!(&self.choice, Choice::Only(paths) if paths.contains_key(&path))
+    }
+
     fn concerns(&self, difference: &Difference, names: &Names) -> bool {
         let path = difference.path;
         let is_chosen = match &self.choice {
@@ -178,6 +212,7 @@ impl Strand {
             prefix: self.prefix,
             choice: Choice::Only(HashMap::new()),
             around_lost: HashSet::new(),
+            wholes: self.wholes.clone(),
             is_name_only: self.is_name_only,
         }
     }
@@ -223,6 +258,7 @@ impl Strand {
             return Some(other);
         }
         self.around_lost.extend(&other.around_lost);
+        self.wholes.extend(&other.wholes);
         match (&mut self.choice, other.choice) {
             (Choice::AllBut(one), Choice::AllBut(two)) => one.retain(|path| two.contains(path)),
             (Choice::Only(one), Choice::Only(two)) => {
@@ -403,13 +439,23 @@ impl<'run> Walk<'run> {
     }
 
     /// Follows everything at a place and below it, or only some values with their path of today.
-    pub(super) fn follow(&mut self, file: FileId, commit: CommitId, prefix: PathId, only: Option<Vec<PathId>>) {
+    pub(super) fn follow(
+        &mut self,
+        file: FileId,
+        commit: CommitId,
+        prefix: PathId,
+        only: Option<Vec<PathId>>,
+        today: Option<&Snapshot>,
+    ) {
+        let is_alias = |path: &PathId| today.is_some_and(|today| today.alias_at(*path).is_some());
+        let wholes = only.iter().flatten().copied().filter(is_alias).collect();
         let choice = match only {
             Some(paths) => Choice::Only(paths.into_iter().map(|path| (path, vec![path])).collect()),
             None => Choice::AllBut(HashSet::new()),
         };
         let strand = Strand {
             choice,
+            wholes,
             ..all_below(prefix)
         };
         self.send(file, Some(commit), strand);
@@ -597,19 +643,19 @@ impl<'run> Walk<'run> {
         let scene = Scene { commit, file, new };
         let compared: Vec<_> = sides
             .iter()
-            .map(|side| differences(side.version.as_deref(), scene.new.as_deref()))
+            .map(|side| Compared::new(side.version.as_deref(), scene.new.as_deref()))
             .collect();
         self.searches.clear();
         self.places_after = None;
         for strand in strands {
             let concerning: Vec<HashSet<PathId>> = compared
                 .iter()
-                .map(|differences| self.concerning(&strand, differences))
+                .map(|compared| self.concerning(&strand, compared))
                 .collect();
             let is_same = |side: usize| concerning.get(side).is_some_and(HashSet::is_empty);
             let has_part = |side: usize| {
-                compared.get(side).is_some_and(|differences| {
-                    let parts = strand.parts_around_lost(scene.new.as_deref(), differences, self.names);
+                compared.get(side).is_some_and(|compared| {
+                    let parts = strand.parts_around_lost(scene.new.as_deref(), &compared.differences, self.names);
                     !parts.is_empty()
                 })
             };
@@ -629,11 +675,9 @@ impl<'run> Walk<'run> {
         Ok(())
     }
 
-    fn concerning(&self, strand: &Strand, differences: &[Difference]) -> HashSet<PathId> {
-        let concerned = differences
-            .iter()
-            .filter(|difference| strand.concerns(difference, self.names));
-        concerned.map(|difference| difference.path).collect()
+    fn concerning(&self, strand: &Strand, compared: &Compared) -> HashSet<PathId> {
+        let concerning = strand.concerning(compared, self.names).into_iter();
+        concerning.map(|difference| difference.path).collect()
     }
 
     /// The strand is different from all versions before: the commit changed it, or it is a merge.
@@ -795,15 +839,12 @@ impl<'run> Walk<'run> {
     /// One version before this one: every difference is a change of this commit.
     fn follow_to(&mut self, scene: &Scene, strand: Strand, side: &Side, parents: &[CommitId]) -> Result<()> {
         let old = side.version.clone();
-        let compared = differences(old.as_deref(), scene.new.as_deref());
-        let concerning: Vec<_> = compared
-            .iter()
-            .filter(|difference| strand.concerns(difference, self.names))
-            .copied()
-            .collect();
+        let compared = Compared::new(old.as_deref(), scene.new.as_deref());
+        let concerning = strand.concerning(&compared, self.names);
+        let compared = &compared.differences;
         let added = concerning.iter().filter(|difference| difference.old.is_none());
         let mut added: Vec<_> = added.map(|difference| difference.path).collect();
-        added.extend(strand.parts_around_lost(scene.new.as_deref(), &compared, self.names));
+        added.extend(strand.parts_around_lost(scene.new.as_deref(), compared, self.names));
         let mut origins = Vec::new();
         for parent in parents {
             let new = compared
@@ -828,7 +869,16 @@ impl<'run> Walk<'run> {
             return Vec::new();
         };
         let mut lost = Vec::new();
-        for origin in origins.iter().filter(|origin| !origin.is_copy) {
+        let mut inner = match &strand.choice {
+            Choice::AllBut(_) => Vec::new(),
+            Choice::Only(paths) => paths_by_origin(paths.keys().copied(), origins, self.names),
+        }
+        .into_iter();
+        for origin in origins {
+            let inner = inner.next().unwrap_or_default();
+            if origin.is_copy {
+                continue;
+            }
             let places: Vec<(PathId, PathId)> = match &strand.choice {
                 // what is gone from its own place is told anyway
                 Choice::AllBut(_)
@@ -847,9 +897,7 @@ impl<'run> Walk<'run> {
                     let is_wanted = |place: PathId| self.names.contains(strand.prefix, place);
                     places.into_iter().filter(|(place, _)| is_wanted(*place)).collect()
                 }
-                Choice::Only(paths) if strand.around_lost.contains(&origin.path) => {
-                    let inner = paths.keys().filter(|path| self.names.contains(origin.path, **path));
-                    let inner: Vec<_> = inner.copied().collect();
+                Choice::Only(_) if strand.around_lost.contains(&origin.path) => {
                     let old_place = |path| (path, self.names.transfer(path, origin.path, origin.old_path));
                     inner.into_iter().map(old_place).collect()
                 }
@@ -889,7 +937,7 @@ impl<'run> Walk<'run> {
         let old = side.version.clone();
         let was_there = |path| path == WHOLE_FILE || old.as_ref().is_some_and(|old| old.has(path));
         let mut around: HashSet<PathId> = HashSet::new();
-        let mut open = Vec::new();
+        let (mut open, mut seen) = (Vec::new(), HashSet::new());
         for path in added {
             let mut top = *path;
             for above in self.names.upwards(*path) {
@@ -899,7 +947,7 @@ impl<'run> Walk<'run> {
                 top = above;
                 around.insert(above);
             }
-            if !open.contains(&top) {
+            if seen.insert(top) {
                 open.push(top);
             }
         }
@@ -1014,19 +1062,27 @@ impl<'run> Walk<'run> {
         let mut added = HashMap::new();
         let mut removed: BTreeMap<FileId, (Rc<Snapshot>, HashMap<PathId, Entry>)> = BTreeMap::new();
         let mut shapes = HashSet::new();
+        let numbers = origins.iter().enumerate();
+        let places: HashMap<_, _> = numbers
+            .map(|(number, origin)| (origin.path, (number, origin)))
+            .collect();
+        let mut old_places: HashMap<PathId, Vec<&Origin>> = HashMap::new();
+        for origin in origins
+            .iter()
+            .filter(|origin| origin.old_file == side.file && !origin.is_copy)
+        {
+            old_places.entry(origin.old_path).or_default().push(origin);
+        }
         for difference in concerning {
             let path = difference.path;
-            let origin = origins
-                .iter()
-                .enumerate()
-                .find(|(_, origin)| self.names.contains(origin.path, path));
+            let origin = self.names.upwards(path).find_map(|above| places.get(&above).copied());
             match (difference.old, difference.new, origin) {
                 (None, Some(entry), Some((number, origin))) => {
                     let old_path = self.names.transfer(path, origin.path, origin.old_path);
                     match origin.old.get(old_path) {
                         Some(before) => {
                             used.insert(number);
-                            if !before.is_same(entry) {
+                            if !self.is_unchanged(strand, (&origin.old, before), (&new, entry)) {
                                 changed.push((path, *before, Rc::clone(&origin.old), *entry));
                             }
                         }
@@ -1040,10 +1096,9 @@ impl<'run> Walk<'run> {
                 }
                 (Some(before), Some(entry), _) => changed.push((path, *before, Rc::clone(&old), *entry)),
                 (Some(before), None, _) => {
-                    let went = origins.iter().find(|origin| {
-                        origin.old_file == side.file && !origin.is_copy && self.names.contains(origin.old_path, path)
-                    });
-                    let is_moved = went.is_some_and(|origin| {
+                    let went = self.names.upwards(path).filter_map(|above| old_places.get(&above));
+                    let went: Vec<_> = went.flatten().copied().collect();
+                    let is_moved = went.into_iter().any(|origin| {
                         let place = self.names.transfer(path, origin.old_path, origin.path);
                         new.has(place)
                     });
@@ -1142,6 +1197,26 @@ impl<'run> Walk<'run> {
             }
         }
         Ok(())
+    }
+
+    /// True if a value is the same at its old place. Of an alias everything behind it counts.
+    fn is_unchanged(&mut self, strand: &Strand, old: (&Snapshot, &Entry), new: (&Snapshot, &Entry)) -> bool {
+        let ((old_version, old), (new_version, new)) = (old, new);
+        if !strand.is_whole(new.path) {
+            return old.is_same(new);
+        }
+        let is_counted = |entry: &&Entry| entry.content.shape != Shape::Comment;
+        let there: Vec<_> = new_version
+            .below(new.path, self.names)
+            .filter(is_counted)
+            .copied()
+            .collect();
+        let before = old_version.below(old.path, self.names).filter(is_counted).count();
+        before == there.len()
+            && there.iter().all(|entry| {
+                let place = self.names.transfer(entry.path, new.path, old.path);
+                old_version.get(place).is_some_and(|old| old.is_same(entry))
+            })
     }
 
     /// Where something went that was removed here: to another place, or into another file of the same commit.
@@ -1342,10 +1417,9 @@ impl<'run> Walk<'run> {
         let Some(new) = scene.new.clone() else {
             return;
         };
-        let compared = differences(None, Some(&new));
+        let compared = strand.concerning(&Compared::new(None, Some(&new)), self.names);
         let there: HashMap<_, _> = compared
             .iter()
-            .filter(|difference| strand.concerns(difference, self.names))
             .filter_map(|difference| Some((difference.path, *difference.new?)))
             .filter(|(_, entry)| entry.content.shape != Shape::Comment)
             .collect();
@@ -1393,6 +1467,9 @@ impl<'run> Walk<'run> {
     }
 
     fn piece(&self, snapshot: &Snapshot, entry: &Entry) -> Piece {
+        // the list of all values shows an alias as it is written, what is behind it has its own line
+        let alias = snapshot.alias_at(entry.path).filter(|_| self.aim == Aim::LastChange);
+        let entry = alias.unwrap_or(entry);
         let (line, lines) = snapshot.lines(entry);
         let is_single = matches!(entry.content.shape, Shape::Single | Shape::Comment);
         Piece {
@@ -1442,7 +1519,13 @@ impl<'run> Walk<'run> {
                 strand.around_lost.extend(self.names.upwards(added.path).skip(1));
             }
         }
+        let mut inner = match &strand.choice {
+            Choice::AllBut(_) => Vec::new(),
+            Choice::Only(paths) => paths_by_origin(paths.keys().copied(), &origins, self.names),
+        }
+        .into_iter();
         for origin in origins {
+            let inner = inner.next().unwrap_or_default();
             let mut commit = None;
             if origin.old_file == side.file {
                 commit = side.commit;
@@ -1485,16 +1568,16 @@ impl<'run> Walk<'run> {
                     }
                 }
                 Choice::Only(paths) => {
-                    let inner = paths.keys().copied();
-                    let inner = inner.filter(|path| self.names.contains(origin.path, *path));
-                    let inner: Vec<_> = inner.filter(|path| !origin.is_copy || is_there(*path)).collect();
                     let mut moved = HashMap::new();
-                    let mut around_lost = HashSet::new();
-                    for path in inner {
+                    let (mut around_lost, mut wholes) = (HashSet::new(), HashSet::new());
+                    for path in inner.into_iter().filter(|path| !origin.is_copy || is_there(*path)) {
                         let todays = paths.remove(&path).unwrap_or_default();
                         let old_path = self.names.transfer(path, origin.path, origin.old_path);
                         if !origin.old.has(old_path) {
                             around_lost.extend(self.names.upwards(old_path).skip(1));
+                        }
+                        if strand.wholes.contains(&path) {
+                            wholes.insert(old_path);
                         }
                         add_todays(&mut moved, old_path, todays);
                     }
@@ -1507,6 +1590,7 @@ impl<'run> Walk<'run> {
                         prefix,
                         choice: Choice::Only(moved),
                         around_lost,
+                        wholes,
                         is_name_only: strand.is_name_only,
                     }
                 }
@@ -1524,11 +1608,11 @@ impl<'run> Walk<'run> {
     fn follow_merge(&mut self, scene: &Scene, strand: Strand, sides: &[Side], parents: &[CommitId]) -> Result<()> {
         let compared: Vec<_> = sides
             .iter()
-            .map(|side| differences(side.version.as_deref(), scene.new.as_deref()))
+            .map(|side| Compared::new(side.version.as_deref(), scene.new.as_deref()))
             .collect();
         let concerning: Vec<HashSet<PathId>> = compared
             .iter()
-            .map(|differences| self.concerning(&strand, differences))
+            .map(|compared| self.concerning(&strand, compared))
             .collect();
         let is_main = |side: &Side| side.older_name.is_none() && side.version.is_some();
         let main = sides.iter().position(is_main).unwrap_or(0);
@@ -1554,6 +1638,7 @@ impl<'run> Walk<'run> {
         let mut assumed = Vec::new();
         for (side, compared) in sides.iter().zip(&compared) {
             let added: Vec<_> = compared
+                .differences
                 .iter()
                 .filter(|difference| difference.old.is_none() && own.contains(&difference.path))
                 .map(|difference| difference.path)
@@ -1568,7 +1653,7 @@ impl<'run> Walk<'run> {
                 is_unchanged: false,
             });
             let mut search = Search::new(Rc::clone(&new), side.file, sources.into_iter().collect(), self.names);
-            let mut moved = HashMap::new();
+            let (mut moved, mut wholes) = (HashMap::new(), strand.wholes.clone());
             for path in added {
                 let was_there = |path: &PathId| {
                     *path == WHOLE_FILE || side.version.as_ref().is_some_and(|version| version.has(*path))
@@ -1580,8 +1665,11 @@ impl<'run> Walk<'run> {
                         continue;
                     };
                     let old_path = self.names.transfer(path, above, origin.old_path);
-                    let is_same = origin.old.get(old_path).zip(new.get(path));
-                    if is_same.is_some_and(|(old, new)| old.is_same(new)) {
+                    let pair = origin.old.get(old_path).zip(new.get(path));
+                    if pair.is_some_and(|(old, now)| self.is_unchanged(&strand, (&origin.old, old), (&new, now))) {
+                        if strand.wholes.contains(&path) {
+                            wholes.insert(old_path);
+                        }
                         add_todays(&mut moved, old_path, strand.todays(path).to_vec());
                         own.remove(&path);
                         names_wanted.insert(path);
@@ -1592,6 +1680,7 @@ impl<'run> Walk<'run> {
             }
             let moved = Strand {
                 choice: Choice::Only(moved),
+                wholes,
                 ..strand.clone_empty()
             };
             self.send(side.file, side.commit, moved);
@@ -1650,8 +1739,9 @@ impl<'run> Walk<'run> {
             }
             let only = strand.only(own.iter().copied(), self.names);
             for (side, paths) in groups.into_values() {
-                let compared = differences(side.version.as_deref(), scene.new.as_deref());
-                let changed: Vec<_> = compared
+                let compared = Compared::new(side.version.as_deref(), scene.new.as_deref());
+                let concerning = strand.concerning(&compared, self.names);
+                let changed: Vec<_> = concerning
                     .into_iter()
                     .filter(|difference| paths.contains(&difference.path))
                     .collect();
@@ -1774,8 +1864,23 @@ fn all_below(prefix: PathId) -> Strand {
         prefix,
         choice: Choice::AllBut(HashSet::new()),
         around_lost: HashSet::new(),
+        wholes: HashSet::new(),
         is_name_only: false,
     }
+}
+
+/// The paths in each new place. No new place is inside of another one.
+fn paths_by_origin(paths: impl Iterator<Item = PathId>, origins: &[Origin], names: &Names) -> Vec<Vec<PathId>> {
+    let numbers = origins.iter().enumerate();
+    let numbers: HashMap<_, _> = numbers.map(|(number, origin)| (origin.path, number)).collect();
+    let mut found = vec![Vec::new(); origins.len()];
+    for path in paths.filter(|_| !numbers.is_empty()) {
+        let number = names.upwards(path).find_map(|above| numbers.get(&above));
+        if let Some(inner) = number.and_then(|number| found.get_mut(*number)) {
+            inner.push(path);
+        }
+    }
+    found
 }
 
 fn event(scene: &Scene, kind: ChangeKind, path: PathId) -> Event {
@@ -1853,6 +1958,7 @@ mod tests {
             prefix: WHOLE_FILE,
             choice,
             around_lost: HashSet::new(),
+            wholes: HashSet::new(),
             is_name_only: false,
         };
         let all_but = |paths: &[PathId]| strand(Choice::AllBut(paths.iter().copied().collect()));
