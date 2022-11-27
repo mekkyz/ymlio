@@ -2330,13 +2330,12 @@ fn a_value_that_went_away_before_the_file_got_another_name() {
 #[test]
 fn usual_values_that_stay_somewhere_else_are_no_move() {
     let part = |name: &str, key: &str| {
-        let own = ["id", "user", "image", "host"].map(|key| format!("  {key}: {key}-{name}\n"));
-        format!(
-            "{name}:\n{}  {key}:\n    on: false\n    mode: \"\"\n    size: 1\n",
-            own.concat()
-        )
+        let own = ["id", "user", "image", "host", "mail", "zone", "team"].map(|key| format!("  {key}: {key}-{name}\n"));
+        let usual = "    on: false\n    mode: \"\"\n    size: 1\n    wait: 5s\n    tries: 3\n    to: []\n";
+        format!("{name}:\n{}  {key}:\n{usual}", own.concat())
     };
     let health = |name: &str| part(name, "health");
+    let few = |text: &str| text.replace("    wait: 5s\n    tries: 3\n", "");
     for (name, before, after) in [
         // the same part is still in another one
         ("stays", health("web") + &health("db"), health("db") + &health("api")),
@@ -2346,6 +2345,8 @@ fn usual_values_that_stay_somewhere_else_are_no_move() {
         ("two-new", health("web"), health("api") + &health("job")),
         // another key
         ("other-key", health("web"), part("api", "start")),
+        // too few values for a place that is not next to it
+        ("few", few(&health("web")), few(&health("api"))),
     ] {
         let repository = Repository::new(name);
         repository.commit("Alice", "first", &[("a.yml", &format!("x: 1\n{before}"))]);
@@ -2357,6 +2358,15 @@ fn usual_values_that_stay_somewhere_else_are_no_move() {
         };
         expect(&repository, "a.yml", key, &[&format!("Bob added {key}: false")]);
     }
+    // without any of these reasons it is one
+    let repository = Repository::new("usual-and-alone");
+    repository.commit("Alice", "first", &[("a.yml", &format!("x: 1\n{}", health("web")))]);
+    repository.commit("Bob", "replace", &[("a.yml", &format!("x: 1\n{}", health("api")))]);
+    let expected = [
+        "Bob moved api.health from a.yml web.health (6 of 6)",
+        "Alice added web.health.on: false",
+    ];
+    expect(&repository, "a.yml", "api.health.on", &expected);
     let repository = Repository::new("usual-in-another-file");
     repository.commit("Alice", "first", &[("a.yml", &format!("x: 1\n{}", health("web")))]);
     let files = [("a.yml", "x: 1\n"), ("b.yml", &format!("y: 1\n{}", health("api")))];
@@ -2635,6 +2645,35 @@ fn a_merge_that_leaves_a_value_of_the_main_line_out() {
     assert_eq!(report.notes, [note]);
 }
 
+/// The same file name was there before, so git lists commits behind the one that gave the file this name again.
+#[test]
+fn a_value_on_a_branch_before_the_file_was_renamed_there_and_back() {
+    let repository = Repository::new("there-and-back");
+    repository.commit("Alice", "first", &[("a.yml", COMPOSE)]);
+    repository.delete("a.yml");
+    repository.commit("Bob", "other name", &[("b.yml", COMPOSE)]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Carol", "limit", &[("b.yml", &format!("{COMPOSE}limit: 5\n"))]);
+    repository.git(&["switch", "-q", "main"]);
+    let main = COMPOSE.replace("1.27", "1.28");
+    repository.commit("Dave", "main", &[("b.yml", &main)]);
+    repository.merge("Erin", "no limit", "side", &[("b.yml", &main)]);
+    let merge = repository.git(&["rev-parse", "--short=8", "HEAD"]);
+    repository.delete("b.yml");
+    repository.commit("Frank", "the first name", &[("a.yml", &main)]);
+    let report = ask(&repository, "a.yml", "limit");
+    assert_eq!(lines(&report), ["Carol added limit: 5"]);
+    let note = format!(
+        "this was only on a branch, and the merge {} did not take it over",
+        merge.trim()
+    );
+    assert_eq!(report.notes, [note]);
+    // and one that was on the main line under the older name
+    let expected = ["Dave changed services.web.image: nginx:1.27 -> nginx:1.28"];
+    let found = lines(&ask(&repository, "a.yml", "services.web.image"));
+    assert!(found.contains(&expected[0].to_string()), "{found:?}");
+}
+
 /// An older answer is true, but not the whole story: the value was there once more.
 #[test]
 fn a_value_that_was_there_again_before_a_merge() {
@@ -2764,4 +2803,45 @@ fn a_line_with_an_alias_means_its_place() {
     };
     let text = to_text(&history(&request).unwrap(), &layout);
     assert!(text.contains("a.yml:3\n    +web: *tag\n"), "{text}");
+}
+
+/// Values such as false and "" are everywhere, but a part that is complete somewhere else says enough.
+#[test]
+fn a_part_with_usual_values_goes_to_another_parent() {
+    let repository = Repository::new("usual-values");
+    let secret = |indent: &str| {
+        let keys = ["registry", "username", "password", "email"].map(|key| format!("{indent}{key}: \"\"\n"));
+        format!("{indent}create: false\n{}", keys.concat())
+    };
+    let global = format!("global:\n  secret:\n{}  other: 1\n", secret("    "));
+    repository.commit("Alice", "first", &[("a.yml", &global)]);
+    let top = format!("global:\n  other: 1\nsecret:\n{}", secret("  "));
+    repository.commit("Bob", "to the top", &[("a.yml", &top)]);
+    let moved = "Bob moved secret from a.yml global.secret (5 of 5)";
+    let expected = [moved, "Alice added global.secret.create: false"];
+    expect(&repository, "a.yml", "secret.create", &expected);
+    expect(
+        &repository,
+        "a.yml",
+        "secret",
+        &[moved, "Alice added global.secret: 5 values"],
+    );
+    let expected = [
+        "Bob removed global.secret.create: false to a.yml secret.create",
+        "Alice added global.secret.create: false",
+    ];
+    expect(&repository, "a.yml", "global.secret.create", &expected);
+    let found = overview(&repository, "a.yml");
+    assert!(found.iter().all(|line| line.starts_with("Alice added")), "{found:?}");
+    // one level deeper, with one value more, although the same part is there again somewhere else
+    let twice = format!("{top}mirror:\n  secret:\n{}", secret("    "));
+    repository.commit("Carol", "a mirror", &[("a.yml", &twice)]);
+    let deeper = format!("global:\n  other: 1\npull:\n  secret:\n    new: 1\n{}", secret("    "));
+    repository.commit("Dave", "deeper", &[("a.yml", &twice.replace(&top, &deeper))]);
+    let email = lines(&ask(&repository, "a.yml", "pull.secret.email"));
+    assert_eq!(
+        email[0], "Dave moved pull.secret from a.yml secret (5 of 6)",
+        "{email:?}"
+    );
+    assert_eq!(email[1], moved);
 }
