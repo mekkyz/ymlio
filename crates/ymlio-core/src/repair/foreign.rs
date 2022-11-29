@@ -190,9 +190,12 @@ fn is_code(content: &str, line: &Line) -> bool {
     if let Some(value) = value.filter(|_| line.is_like_key()) {
         return opens_code(value) || value.ends_with(");") || value.ends_with("),") && value.contains('(');
     }
-    let starts_with_word = WORDS
-        .iter()
-        .any(|word| content.strip_prefix(word).is_some_and(|rest| rest.starts_with(' ')));
+    // `final score: 3` is a key with a space in it
+    let may_be_key = value.is_some() && !content.ends_with([';', '{', '(', ')', ',']);
+    let starts_with_word = !may_be_key
+        && WORDS
+            .iter()
+            .any(|word| content.strip_prefix(word).is_some_and(|rest| rest.starts_with(' ')));
     let has_brackets_after = |word: &str| {
         let rest = content.strip_prefix(word).map(str::trim_start);
         rest.is_some_and(|rest| rest.starts_with('('))
@@ -388,6 +391,7 @@ mod tests {
             "env:\n  - A=1\n  - B=2\n - C=3\n",
             "info:\n  title: x: y\n  version: 1\n",
             "image=nginx\nport: 80\n",
+            "final score: 3\nnew players: \"Ann\nteam: red\n",
         ] {
             let tree = parse(text);
             assert!(!tree.problems().is_empty(), "{text}");
