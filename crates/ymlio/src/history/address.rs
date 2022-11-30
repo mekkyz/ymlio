@@ -303,6 +303,7 @@ pub(super) fn find_line(snapshot: &Snapshot, line: usize, column: Option<usize>,
         .iter()
         .filter(written)
         .filter(|entry| entry.is_value)
+        .chain(snapshot.aliases())
         .filter(on_line)
         .collect();
     values.sort_by_key(|entry| entry.span.start);

@@ -260,6 +260,17 @@ pub(super) enum Wanted {
     Entry(Field, String),
 }
 
+impl Wanted {
+    /// True if it can mean a position in a list, which is another entry in another version.
+    pub(super) fn is_number(&self) -> bool {
+        match self {
+            Wanted::Key(key) => key.parse::<usize>().is_ok(),
+            Wanted::Number(_) => true,
+            Wanted::Entry(..) => false,
+        }
+    }
+}
+
 /// Reads a path such as `spec.containers[name=web].env[PORT=]`.
 pub(super) fn read_path(text: &str) -> Result<Vec<Wanted>> {
     let mut wanted = Vec::new();
