@@ -100,7 +100,7 @@ fn run(call: &Call) -> Result<Answer> {
 
 fn read_number(number: &str) -> Result<usize> {
     let wrong = || Failure::wrong_use(format!("--number is a number such as 5, not \"{number}\""));
-    number.parse().ok().filter(|number| *number > 0).ok_or_else(wrong)
+    number.parse().map_err(|_| wrong())
 }
 
 fn is_resolved_today(wanted: &Wanted) -> bool {
@@ -121,7 +121,7 @@ fn width() -> usize {
 /// The same words as in all other commands, if they fit.
 fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, problem: Problem) -> Failure {
     match problem.code {
-        "wrong-path" | "wrong-time" => return Failure::wrong_use(problem.message).tip(problem.hint),
+        "wrong-path" | "wrong-time" | "wrong-number" => return Failure::wrong_use(problem.message).tip(problem.hint),
         "no-such-file" => {
             let failure = explain(call, &named.file, &Error::from(ErrorKind::NotFound));
             let mut tips = failure.messages.iter().flat_map(|message| &message.tips);
