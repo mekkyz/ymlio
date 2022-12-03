@@ -40,15 +40,45 @@ pub(super) struct Past {
 
 /// The newest version with the value, and the commit after it that does not have it any more.
 pub(super) fn find(walk: &mut Walk, file: FileId, start: CommitId, find: Find) -> Result<Option<Past>> {
-    let newest = (file, start);
-    let Some((value, after)) = find_on_main_line(walk, file, start, find)? else {
-        let start = if start == NOT_COMMITTED {
-            walk.repository.head()
-        } else {
-            start
-        };
-        return find_on_branch(walk, file, start, find);
+    let (last, before_file) = find_on_main_line(walk, file, start, find)?;
+    if let Some(last) = last {
+        return explain_main_line(walk, (file, start), last).map(Some);
+    }
+    let start = if start == NOT_COMMITTED {
+        walk.repository.head()
+    } else {
+        start
     };
+    let Some((removal, files)) = find_removal(walk, file, start, find)? else {
+        return Ok(None);
+    };
+    // a side can know an older name of the file that the main line does not show
+    let mut was_on_main_line = false;
+    for older in files.into_iter().filter(|older| *older != file) {
+        let Some(before_file) = before_file else {
+            break;
+        };
+        if let (Some(last), _) = find_on_main_line(walk, older, before_file, find)? {
+            if last.after.is_some() {
+                return explain_main_line(walk, (older, before_file), last).map(Some);
+            }
+            was_on_main_line = true;
+        }
+    }
+    Ok(Some(explain_side(walk, removal, was_on_main_line)))
+}
+
+/// The last version of the main line with a value.
+#[derive(Clone, Copy, Debug)]
+struct Last {
+    value: Value,
+    /// The place right after it, which does not have the value.
+    after: Option<At>,
+}
+
+/// Says who removed a value of the main line.
+fn explain_main_line(walk: &mut Walk, newest: At, last: Last) -> Result<Past> {
+    let Last { value, after } = last;
     let mut past = Past {
         path: value.path,
         is_value: value.is_value,
@@ -56,19 +86,19 @@ pub(super) fn find(walk: &mut Walk, file: FileId, start: CommitId, find: Find) -
         note: None,
     };
     let Some((file, commit)) = after else {
-        return Ok(Some(past));
+        return Ok(past);
     };
     if let Some(at) = find_where_part_came_from(walk, newest, (file, commit), value.path)? {
         past.start = Some(Start::At(at));
-        return Ok(Some(past));
+        return Ok(past);
     }
     let parents = walk.repository.raw_commit(commit)?.parents;
     let (Some(main), true) = (parents.first(), parents.len() > 1) else {
-        return Ok(Some(past));
+        return Ok(past);
     };
     let has_path = |snapshot: &Snapshot, _: &mut Names| snapshot.has(value.path).then_some(value.path);
     // a merge can have it from its other side that the value is gone
-    if let Some(Removal::Commit(at, _)) = find_removal(walk, file, commit, &has_path)? {
+    if let Some((Removal::Commit(at, _), _)) = find_removal(walk, file, commit, &has_path)? {
         if was_there_again(walk, *main, at, value.path)? {
             past.note = Some(format!(
                 "the main line had it until the merge {}, which did not take it over",
@@ -79,7 +109,7 @@ pub(super) fn find(walk: &mut Walk, file: FileId, start: CommitId, find: Find) -
     } else {
         past.start = Some(Start::Merge((file, commit)));
     }
-    Ok(Some(past))
+    Ok(past)
 }
 
 /// The value went away with the whole part around it, and a merge brought the part back. Then the side that it came from says
@@ -112,7 +142,7 @@ fn find_where_part_came_from(walk: &mut Walk, newest: At, removed: At, path: Pat
     let has_path = |snapshot: &Snapshot, _: &mut Names| snapshot.has(path).then_some(path);
     for side in walk.repository.raw_commit(commit)?.parents.into_iter().skip(1) {
         if has_part(walk.version(file, side)?)
-            && let Some(Removal::Commit(at, _)) = find_removal(walk, file, side, &has_path)?
+            && let Some((Removal::Commit(at, _), _)) = find_removal(walk, file, side, &has_path)?
         {
             return Ok(Some(at));
         }
@@ -120,26 +150,31 @@ fn find_where_part_came_from(walk: &mut Walk, newest: At, removed: At, path: Pat
     Ok(None)
 }
 
-fn find_on_branch(walk: &mut Walk, file: FileId, start: CommitId, find: Find) -> Result<Option<Past>> {
-    let (start, value, note) = match find_removal(walk, file, start, find)? {
-        None => return Ok(None),
-        Some(Removal::Commit(at, value)) => {
+/// Says how a value went away on the side of a merge.
+fn explain_side(walk: &Walk, removal: Removal, was_on_main_line: bool) -> Past {
+    let (start, value, note) = match removal {
+        Removal::Commit(at, value) => {
             let note = "this was only on a branch, and it was gone before the branch was merged";
-            (at, value, note.to_string())
+            (at, value, (!was_on_main_line).then(|| note.to_string()))
         }
-        Some(Removal::LeftOut { last, value, merges }) => {
+        Removal::LeftOut { last, value, merges } => {
             let merges: Vec<_> = merges.iter().map(|merge| walk.repository.short_id(*merge)).collect();
             let merges = merges.join(", ");
-            let note = format!("this was only on a branch, and the merge {merges} did not take it over");
-            (last, value, note)
+            let branch = if was_on_main_line {
+                ""
+            } else {
+                "this was only on a branch, and "
+            };
+            let note = format!("{branch}the merge {merges} did not take it over");
+            (last, value, Some(note))
         }
     };
-    Ok(Some(Past {
+    Past {
         path: value.path,
         is_value: value.is_value,
         start: Some(Start::At(start)),
-        note: Some(note),
-    }))
+        note,
+    }
 }
 
 /// True if the main line had the value for another reason than the one that was removed: where both sides began, it was not
@@ -169,13 +204,13 @@ fn look(walk: &mut Walk, version: &Version, find: Find) -> Option<Value> {
     Some(Value { path, is_value })
 }
 
-/// The newest version of the main line that has the value, with the commit right after it.
+/// The newest version of the main line that has the value, and the commit before the file came to the main line.
 fn find_on_main_line(
     walk: &mut Walk,
     file: FileId,
     start: CommitId,
     find: Find,
-) -> Result<Option<(Value, Option<At>)>> {
+) -> Result<(Option<Last>, Option<CommitId>)> {
     let mut line = MainLine::new(walk, file, start)?;
     let mut after = None;
     while let Some((at, version)) = line.next(walk)? {
@@ -184,14 +219,14 @@ fn find_on_main_line(
                 // from now on git knows what came before it
                 walk.repository.newest(file, commit)?;
             }
-            return Ok(Some((value, after)));
+            return Ok((Some(Last { value, after }), line.before_file));
         }
         if matches!(version, Version::Readable(_) | Version::Absent) {
             after = Some(at);
         }
         walk.forget(at.0, at.1);
     }
-    Ok(None)
+    Ok((None, line.before_file))
 }
 
 /// The versions of a file on the main line, also under its older names.
@@ -200,6 +235,8 @@ struct MainLine {
     commits: VecDeque<CommitId>,
     /// The last version that could be read, if the file was there since then.
     last: Option<(CommitId, Rc<Snapshot>)>,
+    /// The commit before the file came, if no older name is known.
+    before_file: Option<CommitId>,
 }
 
 impl MainLine {
@@ -215,6 +252,7 @@ impl MainLine {
             file,
             commits,
             last: None,
+            before_file: None,
         })
     }
 
@@ -256,6 +294,8 @@ impl MainLine {
         if let Some(older) = walk.older_file(&scene, parent)? {
             self.commits = walk.repository.main_commits(older.file, older.before)?.into();
             self.file = older.file;
+        } else {
+            self.before_file = self.before_file.or(Some(parent));
         }
         Ok(())
     }
@@ -284,8 +324,9 @@ struct Without {
     with: Vec<(At, Value)>,
 }
 
-/// Goes back through all versions without the value, on all sides of each merge, to the commit that removed it.
-fn find_removal(walk: &mut Walk, file: FileId, start: CommitId, find: Find) -> Result<Option<Removal>> {
+/// Goes back through all versions without the value, on all sides of each merge, to the commit that removed it. The names that
+/// the file had on the way come with the answer.
+fn find_removal(walk: &mut Walk, file: FileId, start: CommitId, find: Find) -> Result<Option<(Removal, Vec<FileId>)>> {
     let mut files = VecDeque::from([(file, start)]);
     let mut seen = HashSet::from([file]);
     let mut left_out = None;
@@ -317,11 +358,12 @@ fn find_removal(walk: &mut Walk, file: FileId, start: CommitId, find: Find) -> R
                 };
                 if let Version::Readable(snapshot) = &version {
                     for older in older_files(walk, file, *commit, snapshot, parents)? {
+                        let is_new = seen.insert(older.file);
                         if let Some(value) = look(walk, &Version::Readable(older.version), find) {
                             own.with.push(((older.file, older.commit), value));
                         } else {
                             own.has_lack = true;
-                            files.extend(seen.insert(older.file).then_some((older.file, older.before)));
+                            files.extend(is_new.then_some((older.file, older.before)));
                         }
                     }
                 }
@@ -343,7 +385,8 @@ fn find_removal(walk: &mut Walk, file: FileId, start: CommitId, find: Find) -> R
                     && let Some((_, value)) = with.first()
                 {
                     walk.repository.newest(file, *commit)?;
-                    return Ok(Some(Removal::Commit((file, *commit), *value)));
+                    let removal = Removal::Commit((file, *commit), *value);
+                    return Ok(Some((removal, seen.into_iter().collect())));
                 }
             }
         }
@@ -354,7 +397,7 @@ fn find_removal(walk: &mut Walk, file: FileId, start: CommitId, find: Find) -> R
     if let Some(Removal::LeftOut { last: (file, last), .. }) = &left_out {
         walk.repository.newest(*file, *last)?;
     }
-    Ok(left_out)
+    Ok(left_out.map(|left_out| (left_out, seen.into_iter().collect())))
 }
 
 /// The files that had this content under another name before a commit.
