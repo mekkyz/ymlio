@@ -1,0 +1,39 @@
+name: Something is wrong
+description: ymlio did something else than it should
+labels: [bug]
+body:
+  - type: textarea
+    id: call
+    attributes:
+      label: The command and everything that it printed
+      description: Copy it from the terminal, with the messages.
+      placeholder: |
+        $ ymlio set compose.yml services.web.image nginx:1.29
+        error: ...
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: The smallest file that shows it
+      description: Please remove passwords and names first.
+      render: yaml
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should have happened?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: The output of "ymlio version"
+      placeholder: ymlio version 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System, and how you installed ymlio
+      placeholder: Windows 11, with winget
