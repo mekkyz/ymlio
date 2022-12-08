@@ -1,0 +1,44 @@
+# The shop. Ask the platform team before you change ports.
+name: shop
+
+x-logging: &logging            # shared by all services
+  driver: json-file
+  options: {max-size: 10m, max-file: "3"}
+
+services:
+  web:
+    image: nginx:1.27          # keep in step with staging
+    ports:
+      - "8080:80"
+      - "8443:443"
+    environment:
+      TZ: Europe/Berlin
+      DEBUG: no
+    depends_on: [api]
+    logging: *logging
+
+  api:
+    image: ghcr.io/example/api:3.9
+    build:
+      args:
+        PYTHON_VERSION: 3.10
+    command: ["serve", "--port", "9000"]
+    environment:
+      DATABASE_URL: postgres://shop@db/shop
+      GREETING: |
+        Hello from the shop.
+        We open at 9.
+    deploy:
+      replicas: 2
+      resources:
+        limits: {cpus: "0.50", memory: 256M}
+    logging: *logging
+
+  db:
+    image: postgres:17
+    volumes:
+      - data:/var/lib/postgresql/data
+    logging: *logging
+
+volumes:
+  data: {}
