@@ -459,6 +459,13 @@ impl Repository {
         Ok(content.is_some_and(|content| content.contains(&b'=')))
     }
 
+    /// True if a commit has the file. Its content is not read as YAML.
+    pub(super) fn has_file(&mut self, file: FileId, commit: CommitId) -> Result<bool> {
+        let name = format!("{}:{}", self.id(commit), self.name(file));
+        let object = self.objects.read(&name)?;
+        Ok(object.is_some_and(|object| object.kind == ObjectKind::File))
+    }
+
     /// Reads a file as it was in a commit.
     pub(super) fn version(
         &mut self,
