@@ -21,6 +21,7 @@ pub(super) fn show(merged: &Merged, ours: &str, theirs: &str) -> String {
         (Origin::One(Side::Theirs), format!("new from {theirs}")),
         (Origin::One(Side::Ours), format!("kept from {ours}")),
         (Origin::Both, "the same change in both".to_string()),
+        (Origin::Together, "out of both changes together".to_string()),
         (Origin::Undecided, "changed in both, you decide".to_string()),
     ];
     for (origin, headline) in sections {
@@ -48,20 +49,17 @@ pub(super) fn show(merged: &Merged, ours: &str, theirs: &str) -> String {
 fn line(change: &MergedChange, ours: &str, theirs: &str) -> String {
     let path = &change.path;
     if change.origin == Origin::Undecided {
-        let value = |what: &Option<What>| match what {
-            Some(What::Changed { new, .. } | What::Added(new)) => new.text.clone(),
-            Some(What::Removed(_)) => "removed".into(),
-            Some(What::Moved { .. }) => "moved".into(),
-            None => "changed in another way".into(),
+        return match &change.what {
+            What::Changed { old, new } => format!("{path}: {} in {ours}, {} in {theirs}", old.text, new.text),
+            What::Added(new) => format!("{path}: not in {ours}, {} in {theirs}", new.text),
+            What::Removed(old) => format!("{path}: {} in {ours}, not in {theirs}", old.text),
+            What::Moved { to, value } => format!("{path}: {} is at place {} in {theirs}", value.text, to + 1),
         };
-        let (our_value, their_value) = (value(&change.ours), value(&change.theirs));
-        return format!("{path}: {our_value} in {ours}, {their_value} in {theirs}");
     }
-    match change.ours.as_ref().or(change.theirs.as_ref()) {
-        Some(What::Changed { old, new }) => format!("{path}: {} -> {}", old.text, new.text),
-        Some(What::Added(new)) => format!("{path}: {}", new.text),
-        Some(What::Removed(old)) => format!("{path}: removed, it was {}", old.text),
-        Some(What::Moved { to, .. }) => format!("{path}: moved to place {}", to + 1),
-        None => path.clone(),
+    match &change.what {
+        What::Changed { old, new } => format!("{path}: {} -> {}", old.text, new.text),
+        What::Added(new) => format!("{path}: {}", new.text),
+        What::Removed(old) => format!("{path}: removed, it was {}", old.text),
+        What::Moved { to, .. } => format!("{path}: moved to place {}", to + 1),
     }
 }

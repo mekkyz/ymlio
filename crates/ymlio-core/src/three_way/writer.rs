@@ -58,6 +58,8 @@ pub(super) struct Writer {
     pub(super) is_inline: bool,
     /// Some lines get another indentation.
     pub(super) is_moved: bool,
+    /// The places where a side added or removed empty lines, and the result does not have this.
+    pub(super) lost_lines: Vec<(Three<Span>, Side)>,
     pub(super) newline: &'static str,
 }
 
@@ -65,6 +67,7 @@ pub(super) struct Writer {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Mark {
     pieces: usize,
+    lost_lines: usize,
     is_inline: bool,
     is_moved: bool,
 }
@@ -80,6 +83,7 @@ impl Writer {
     pub(super) fn mark(&self) -> Mark {
         Mark {
             pieces: self.pieces.len(),
+            lost_lines: self.lost_lines.len(),
             is_inline: self.is_inline,
             is_moved: self.is_moved,
         }
@@ -87,6 +91,7 @@ impl Writer {
 
     pub(super) fn go_back(&mut self, mark: Mark) {
         self.pieces.truncate(mark.pieces);
+        self.lost_lines.truncate(mark.lost_lines);
         self.is_inline = mark.is_inline;
         self.is_moved = mark.is_moved;
     }
@@ -118,6 +123,9 @@ impl Writer {
             self.push(piece.swapped());
         }
         self.is_moved |= other.is_moved;
+        let lost_lines = other.lost_lines.into_iter();
+        self.lost_lines
+            .extend(lost_lines.map(|(from, side)| (from.swapped(), side.other())));
     }
 
     pub(super) fn has_conflicts(&self) -> bool {
@@ -130,6 +138,7 @@ impl Writer {
         let mut claims = Claims {
             taken: self.has_conflicts().then_some(taken),
             is_moved: self.is_moved,
+            loses_lines: !self.lost_lines.is_empty(),
             ..Claims::default()
         };
         for piece in &self.pieces {
