@@ -1,17 +1,23 @@
 //! Tells git to use ymlio for YAML files, and takes it back. Only on demand, and every changed line is reported.
 
+use super::attributes::{block, divide, known_macros, line_for_file, rules};
+use super::git::{Git, Probe, Weakest, in_path, to_path};
 use crate::files::{Options, Planned, Problems, write, write_file};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use ymlio_core::{Problem, Result};
 
-/// If ymlio is missing or stops with an error, git merges the file itself. Otherwise the file would hold only our version.
-const DRIVER: &str = "ymlio merge --git %O %A %B %L %P %X %Y; code=$?; if [ $code -gt 1 ]; then git merge-file \
-                      --marker-size=%L -L ours -L base -L theirs %A %O %B; code=$?; fi; exit $code";
+/// ymlio writes its result beside our version, which stays as it is until then. Only a whole result takes its place.
+/// However ymlio ends, git merges the lines itself if there is none, and every conflict ends with 1.
+const DRIVER: &str = "ymlio merge -o %A.new --git %O %A %B %L %P %X %Y; code=$?; if [ $code -le 1 ] && mv -f %A.new %A \
+                      2>/dev/null; then exit $code; fi; rm -f %A.new; git merge-file --marker-size=%L -L ours -L base -L \
+                      theirs %A %O %B || exit 1";
 const NAME: &str = "merge YAML files entry by entry";
-const FIRST: &str = "# ymlio merge --install";
-const LAST: &str = "# end of ymlio merge --install";
+const SETTINGS: [(&str, &str); 2] = [("merge.ymlio.name", NAME), ("merge.ymlio.driver", DRIVER)];
+
+/// Names that stand for all new files.
+const NEW_FILES: [&str; 2] = ["ymlio-new-file.yml", "ymlio-new-file.yaml"];
 
 /// Where git is told about it.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -33,288 +39,280 @@ pub struct Report {
     pub added: Vec<String>,
 }
 
-struct Git<'a> {
-    place: &'a Place,
+/// What [`install`] did, and what git makes of it.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Installed {
+    /// The files that change. Nothing if all of it was there already.
+    pub reports: Vec<Report>,
+    /// Rules about merging that were copied, because git looks at this place first.
+    pub copied: Vec<String>,
+    /// The patterns of `*.yml` and `*.yaml` where git uses ymlio for new files.
+    pub used_for: Vec<&'static str>,
 }
 
-impl Git<'_> {
-    fn command(&self) -> Command {
-        let mut command = Command::new("git");
-        if let Place::Repository(folder) = self.place {
-            command.arg("-C").arg(folder);
-        }
-        command.args(["-c", "core.fsmonitor=false"]).env("LC_ALL", "C");
-        command.stdin(Stdio::null());
-        command
-    }
-
-    /// What git prints, `None` if it ends with this code.
-    fn ask(&self, arguments: &[&str], nothing: Option<i32>) -> Result<Option<String>> {
-        let output = self.command().args(arguments).output().map_err(|error| {
-            let message = format!("git could not be started: {error}");
-            Problem::new("no-git", message, "install git first")
-        })?;
-        if output.status.success() {
-            return Ok(Some(String::from_utf8_lossy(&output.stdout).into_owned()));
-        }
-        if nothing.is_some() && output.status.code() == nothing {
-            return Ok(None);
-        }
-        let reason = String::from_utf8_lossy(&output.stderr);
-        let reason = reason.trim().trim_start_matches("fatal: ");
-        if reason.starts_with("not a git repository") {
-            let hint = "go into a repository, or use --global for all repositories";
-            return Err(Problem::new(
-                "no-repository",
-                "this folder is in no git repository",
-                hint,
-            ));
-        }
-        Err(Problem::new("git", format!("git said: {reason}"), ""))
-    }
-
-    fn scope(&self) -> &'static str {
-        match self.place {
-            Place::Repository(_) => "--local",
-            Place::Everywhere => "--global",
-        }
-    }
-
-    fn get(&self, key: &str) -> Result<Option<String>> {
-        let answer = self.ask(&["config", self.scope(), "--get", key], Some(1))?;
-        Ok(answer.map(|answer| answer.trim_end_matches('\n').to_string()))
-    }
-
-    /// The file with the settings, as git finds it.
-    fn settings_file(&self) -> Result<PathBuf> {
-        match self.place {
-            Place::Repository(_) => Ok(self.folder()?.join("config")),
-            Place::Everywhere => {
-                let listed = self.ask(&["config", "--global", "--list", "--show-origin", "-z"], Some(128))?;
-                let first = listed
-                    .iter()
-                    .flat_map(|list| list.split('\0'))
-                    .next()
-                    .unwrap_or_default();
-                match first.strip_prefix("file:") {
-                    Some(file) => Ok(PathBuf::from(file)),
-                    None => Ok(home()?.join(".gitconfig")),
-                }
-            }
-        }
-    }
-
-    /// The folder `.git`, the common one for several working folders.
-    fn folder(&self) -> Result<PathBuf> {
-        let answer = self.ask(&["rev-parse", "--git-common-dir"], None)?.unwrap_or_default();
-        let answer = PathBuf::from(answer.trim_end_matches('\n'));
-        let around = match self.place {
-            Place::Repository(folder) => folder.clone(),
-            Place::Everywhere => PathBuf::new(),
-        };
-        Ok(around.join(answer))
-    }
-
-    fn attributes_file(&self) -> Result<PathBuf> {
-        if let Place::Repository(_) = self.place {
-            return Ok(self.folder()?.join("info").join("attributes"));
-        }
-        let given = self.ask(
-            &["config", "--global", "--type=path", "--get", "core.attributesFile"],
-            Some(1),
-        )?;
-        if let Some(given) = given {
-            return Ok(PathBuf::from(given.trim_end_matches('\n')));
-        }
-        let folder = match std::env::var_os("XDG_CONFIG_HOME").filter(|folder| !folder.is_empty()) {
-            Some(folder) => PathBuf::from(folder),
-            None => home()?.join(".config"),
-        };
-        Ok(folder.join("git").join("attributes"))
-    }
-
-    /// YAML files with a merge setting of their own, with this setting as it is written in such a file.
-    fn own_settings(&self) -> Result<Vec<(String, String)>> {
-        let Place::Repository(_) = self.place else {
-            return Ok(Vec::new());
-        };
-        let top = self.ask(&["rev-parse", "--show-toplevel"], Some(128))?;
-        let Some(top) = top else { return Ok(Vec::new()) };
-        let top = Place::Repository(PathBuf::from(top.trim_end_matches('\n')));
-        let git = Git { place: &top };
-        let files = git
-            .ask(&["ls-files", "-z", "--", "*.yml", "*.yaml"], None)?
-            .unwrap_or_default();
-        let files: Vec<&str> = files.split('\0').filter(|file| !file.is_empty()).collect();
-        let mut found = Vec::new();
-        for part in files.chunks(500) {
-            let arguments: Vec<&str> = ["check-attr", "-z", "merge", "--"]
-                .into_iter()
-                .chain(part.iter().copied())
-                .collect();
-            let answer = git.ask(&arguments, None)?.unwrap_or_default();
-            let fields: Vec<&str> = answer.split('\0').collect();
-            for field in fields.as_chunks::<3>().0 {
-                let [file, _, value] = field;
-                let setting = match *value {
-                    "unspecified" | "ymlio" => continue,
-                    "set" => "merge".to_string(),
-                    "unset" => "-merge".to_string(),
-                    value => format!("merge={value}"),
-                };
-                found.push((pattern(file), setting));
-            }
-        }
-        Ok(found)
-    }
+fn shown(lines: &[Vec<u8>]) -> Vec<String> {
+    let lines = lines.iter().map(|line| String::from_utf8_lossy(line).into_owned());
+    lines.collect()
 }
 
-fn home() -> Result<PathBuf> {
-    std::env::home_dir().ok_or_else(|| Problem::new("no-home", "there is no home folder", "set the variable HOME"))
-}
-
-/// A file as a line of the attributes has it: from the top of the repository, without special meaning.
-fn pattern(file: &str) -> String {
-    let mut text = String::from("/");
-    for character in file.chars() {
-        if matches!(character, '*' | '?' | '[' | '\\') {
-            text.push('\\');
-        }
-        text.push(character);
-    }
-    if text.contains(|character: char| character.is_whitespace() || character == '"' || character.is_control()) {
-        let inner = text
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('\n', "\\n")
-            .replace('\t', "\\t");
-        return format!("\"{inner}\"");
-    }
-    text
-}
-
-/// The lines of ymlio in a file with attributes, and the file without them. Other lines stay byte for byte.
-fn divide(text: &str) -> (Vec<String>, String) {
-    let (mut own, mut others) = (Vec::new(), String::new());
-    let mut is_own = false;
-    for line in text.split_inclusive('\n') {
-        let word = line.trim_end_matches(['\n', '\r']);
-        is_own |= word == FIRST;
-        if is_own {
-            own.push(word.to_string());
-        } else {
-            others.push_str(line);
-        }
-        is_own &= word != LAST;
-    }
-    (own, others)
-}
-
-fn read_attributes(file: &Path) -> Result<String> {
+fn read_attributes(file: &Path) -> Result<Vec<u8>> {
     match std::fs::read(file) {
-        Ok(bytes) => String::from_utf8(bytes).map_err(|_| {
-            let message = format!("{} is not UTF-8", file.display());
-            Problem::new(
-                "unreadable",
-                message,
-                "save it as UTF-8, or add the line *.yml merge=ymlio yourself",
-            )
-        }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Ok(bytes) => Ok(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(Problem::new("file-access", format!("{}: {error}", file.display()), "")),
     }
 }
 
-/// Sets ymlio up as the merge for `*.yml` and `*.yaml`. The report names every line that changes.
-/// An empty report means that all of it is there already.
-pub fn install(place: &Place, dry_run: bool) -> Result<Vec<Report>, Problems> {
-    let git = Git { place };
-    let attributes_file = git.attributes_file()?;
-    let mut reports = Vec::new();
-    let old = [git.get("merge.ymlio.name")?, git.get("merge.ymlio.driver")?];
-    let new = [NAME, DRIVER];
-    if old.iter().map(Option::as_deref).ne(new.map(Some)) {
-        let lines = |values: [Option<&str>; 2]| -> Vec<String> {
-            let names = ["name", "driver"].into_iter().zip(values);
-            let lines = names.filter_map(|(name, value)| Some(format!("\t{name} = {}", value?)));
-            let lines: Vec<String> = lines.collect();
-            let head = (!lines.is_empty()).then(|| "[merge \"ymlio\"]".to_string());
-            head.into_iter().chain(lines).collect()
-        };
-        reports.push(Report {
-            file: git.settings_file()?,
-            removed: lines(old.each_ref().map(Option::as_deref)),
-            added: lines(new.map(Some)),
-        });
+/// git finds its programs in the path, so ymlio has to be there, and it has to be this one.
+fn check_path() -> Result<()> {
+    let own = std::env::current_exe().and_then(|file| file.canonicalize()).ok();
+    let folder = own
+        .as_deref()
+        .and_then(Path::parent)
+        .unwrap_or(Path::new("the folder of ymlio"));
+    let again = format!(
+        "put {} into PATH, in front of the others, and run this again",
+        folder.display()
+    );
+    let Some(found) = in_path("ymlio") else {
+        let message = "there is no ymlio in PATH, so git cannot start it, nothing was changed";
+        return Err(Problem::new("not-in-path", message, again));
+    };
+    if found.canonicalize().ok() == own {
+        return Ok(());
     }
-    let text = read_attributes(&attributes_file)?;
-    let (before, others) = divide(&text);
-    // the old lines must not count as a setting of their own
-    let own: Vec<(String, String)> = git.own_settings()?;
-    let mut lines = vec![
-        FIRST.to_string(),
-        "*.yml merge=ymlio".to_string(),
-        "*.yaml merge=ymlio".to_string(),
-    ];
-    let kept = before.iter().filter(|line| line.starts_with(['/', '"'])).cloned();
-    let found = own.into_iter().map(|(file, setting)| format!("{file} {setting}"));
-    let mut special: Vec<String> = kept.chain(found).collect();
-    special.sort();
-    special.dedup();
+    // it can be a small program that starts this one
+    let version = Command::new(&found).arg("--version").stdin(Stdio::null()).output();
+    let expected = format!("ymlio version {}\n", env!("CARGO_PKG_VERSION"));
+    if version.is_ok_and(|output| output.status.success() && output.stdout == expected.as_bytes()) {
+        return Ok(());
+    }
+    let message = format!(
+        "the ymlio that git finds in PATH is another one, {}, so nothing was changed",
+        found.display()
+    );
+    Err(Problem::new("not-in-path", message, again))
+}
+
+/// The lines for a repository. The rules of the project and of the person are copied into them, because git looks at this
+/// file first.
+fn lines_for_repository(git: &Git, others: &[u8]) -> Result<(Vec<Vec<u8>>, Vec<String>)> {
+    let Some(top) = git.top()? else {
+        return Ok((block(&[]), Vec::new()));
+    };
+    let personal = git.personal_attributes()?;
+    let (_, personal_lines) = divide(&read_attributes(&personal)?);
+    let mut macros = known_macros();
+    let mut found = rules(&personal_lines, b"", &mut macros);
+    let mut files = Git::files(&top, &[".gitattributes", "*/.gitattributes"])?;
+    files.push(b".gitattributes".to_vec());
+    files.sort_by_key(|file| (file.iter().filter(|byte| **byte == b'/').count(), file.clone()));
+    files.dedup();
+    for file in files {
+        let text = read_attributes(&top.join(to_path(&file)))?;
+        let folder = file.strip_suffix(b".gitattributes").unwrap_or_default();
+        let folder = folder.strip_suffix(b"/").unwrap_or(folder);
+        found.extend(rules(&text, folder, &mut macros));
+    }
+    let lines = block(&found);
+    let copied = found.iter().map(|rule| rule.line.clone()).collect::<Vec<_>>();
+    // every file that is there has to be merged as before, or with ymlio
+    let names = Git::files(&top, &["*.yml", "*.yaml"])?;
+    let values = |strongest: &[u8]| git.merges_of(&top, strongest, Weakest::File(&personal), &names);
+    let before = values(others)?;
+    let after = values(&content(&lines, others))?;
+    let is_wrong = |before: &[u8], after: &[u8]| match before {
+        b"!merge" => after != b"merge=ymlio" && after != b"!merge",
+        _ => before != after,
+    };
+    let wrong = names.iter().zip(before.iter().zip(&after));
+    let wrong = wrong.filter(|(_, (before, after))| is_wrong(before, after));
+    let special = wrong.map(|(name, (before, _))| match before.as_slice() {
+        b"!merge" => line_for_file(name, b"merge=ymlio"),
+        value => line_for_file(name, value),
+    });
+    let mut lines = lines;
+    let last = lines.pop();
     lines.extend(special);
-    lines.push(LAST.to_string());
-    if before != lines {
-        reports.push(Report {
-            file: attributes_file.clone(),
-            removed: before,
-            added: lines.clone(),
+    lines.extend(last);
+    Ok((lines, shown(&copied)))
+}
+
+/// The block of ymlio in front of everything else, so that the lines of the person win.
+fn content(lines: &[Vec<u8>], others: &[u8]) -> Vec<u8> {
+    let own = lines.iter().flat_map(|line| [line.as_slice(), b"\n"]);
+    let mut content: Vec<u8> = own.flatten().copied().collect();
+    content.extend_from_slice(others);
+    content
+}
+
+/// The settings with their old values, if one of them is another one.
+fn settings_report(git: &Git) -> Result<Option<Report>> {
+    let mut old = Vec::new();
+    for (key, _) in SETTINGS {
+        old.push(git.own_values(key)?);
+    }
+    if old.iter().zip(SETTINGS).all(|(old, (_, new))| *old == [new]) {
+        return Ok(None);
+    }
+    let lines = |values: Vec<(&str, String)>| -> Vec<String> {
+        let head = (!values.is_empty()).then(|| "[merge \"ymlio\"]".to_string());
+        let lines = values
+            .into_iter()
+            .map(|(key, value)| format!("\t{} = {value}", key.rsplit('.').next().unwrap_or(key)));
+        head.into_iter().chain(lines).collect()
+    };
+    let old = SETTINGS.iter().zip(old);
+    let old = old.flat_map(|((key, _), values)| values.into_iter().map(move |value| (*key, value)));
+    Ok(Some(Report {
+        file: git.settings_file()?,
+        removed: lines(old.collect()),
+        added: lines(SETTINGS.map(|(key, value)| (key, value.to_string())).to_vec()),
+    }))
+}
+
+/// Sets ymlio up as the merge for `*.yml` and `*.yaml`. The reports name every line that changes. Nothing is changed if
+/// git could not use it.
+pub fn install(place: &Place, dry_run: bool) -> Result<Installed, Problems> {
+    let probe = Probe::new()?;
+    let git = Git { place, probe: &probe };
+    let file = git.attributes_file()?;
+    let settings = settings_report(&git)?;
+    check_path()?;
+    let text = read_attributes(&file)?;
+    let (before, others) = divide(&text);
+    let (lines, copied) = match place {
+        Place::Repository(_) => lines_for_repository(&git, &others)?,
+        Place::Everywhere => (block(&[]), Vec::new()),
+    };
+    let new = content(&lines, &others);
+    let names = NEW_FILES.map(|name| name.as_bytes().to_vec());
+    let values = match place {
+        Place::Repository(_) => {
+            let top = git.top()?.unwrap_or_else(|| probe.empty_folder());
+            git.merges_of(&top, &new, Weakest::File(&git.personal_attributes()?), &names)?
+        }
+        Place::Everywhere => git.merges_of(&probe.empty_folder(), b"", Weakest::Content(&new), &names)?,
+    };
+    let used = ["*.yml", "*.yaml"].into_iter().zip(values);
+    let mut installed = Installed {
+        reports: settings.iter().cloned().collect(),
+        copied,
+        used_for: used
+            .filter(|(_, value)| value == b"merge=ymlio")
+            .map(|(pattern, _)| pattern)
+            .collect(),
+    };
+    if new != text {
+        installed.reports.push(Report {
+            file: file.clone(),
+            removed: shown(&before),
+            added: shown(&lines),
         });
     }
-    if dry_run || reports.is_empty() {
-        return Ok(reports);
+    if dry_run {
+        return Ok(installed);
     }
-    for (key, value) in [("merge.ymlio.name", NAME), ("merge.ymlio.driver", DRIVER)] {
-        git.ask(&["config", git.scope(), key, value], None)?;
+    // these lines do nothing without the settings, so they come first
+    if new != text {
+        store(&file, &text, new.clone()).map_err(|problems| not_writable(problems, place, &file))?;
     }
-    let mut content = others;
-    if !content.is_empty() && !content.ends_with('\n') {
-        content.push('\n');
+    if settings.is_some() {
+        for (key, value) in SETTINGS {
+            if let Err(problem) = git.ask(&["config", git.scope(), "--replace-all", key, value], None) {
+                if new != text {
+                    store(&file, &new, text)?;
+                }
+                return Err(problem.into());
+            }
+        }
     }
-    for line in &lines {
-        content.push_str(line);
-        content.push('\n');
+    check_use(&git, &installed)?;
+    Ok(installed)
+}
+
+/// The settings of the whole computer can name a file that nobody but its owner may change.
+fn not_writable(problems: Problems, place: &Place, file: &Path) -> Problems {
+    if *place != Place::Everywhere {
+        return problems;
     }
-    store(&attributes_file, &text, content)?;
-    Ok(reports)
+    let reason = problems
+        .0
+        .first()
+        .map(|problem| problem.message.clone())
+        .unwrap_or_default();
+    let message = format!(
+        "git reads the rules for all repositories from {}, but {reason}",
+        file.display()
+    );
+    let hint = "name a file of your own with 'git config --global core.attributesFile FILE', and run this again";
+    Problem::new("file-access", message, hint).into()
+}
+
+/// Asks git itself whether it uses ymlio now.
+fn check_use(git: &Git, installed: &Installed) -> Result<()> {
+    if git.value("merge.ymlio.driver")?.as_deref() != Some(DRIVER) {
+        let hint = "'git config --show-origin --get-all merge.ymlio.driver' shows where it comes from";
+        let message =
+            "the settings are written, but another setting merge.ymlio.driver wins, so git does not use this one";
+        return Err(Problem::new("not-used", message, hint));
+    }
+    if *git.place == Place::Everywhere {
+        return Ok(());
+    }
+    let answer = git.ask(&["check-attr", "-z", "merge", "--", NEW_FILES[0], NEW_FILES[1]], None)?;
+    let answer = answer.unwrap_or_default();
+    let used = answer
+        .split(|byte| *byte == 0)
+        .filter(|value| value == b"ymlio")
+        .count();
+    if used == installed.used_for.len() {
+        return Ok(());
+    }
+    let hint = format!("'git check-attr merge {}' shows what git does", NEW_FILES[0]);
+    let message = "the settings are written, but git does not use them, because it finds other attributes";
+    Err(Problem::new("not-used", message, hint))
 }
 
 /// Takes back what [`install`] did, and nothing else.
 pub fn uninstall(place: &Place, dry_run: bool) -> Result<Vec<Report>, Problems> {
-    let git = Git { place };
-    let attributes_file = git.attributes_file()?;
-    let mut reports = Vec::new();
-    let text = read_attributes(&attributes_file)?;
+    let probe = Probe::new()?;
+    let git = Git { place, probe: &probe };
+    let file = git.attributes_file()?;
+    let text = read_attributes(&file)?;
     let (own, others) = divide(&text);
+    let mut reports = Vec::new();
     if !own.is_empty() {
         reports.push(Report {
-            file: attributes_file.clone(),
-            removed: own,
+            file: file.clone(),
+            removed: shown(&own),
             added: Vec::new(),
         });
     }
-    let listed = git.ask(&["config", git.scope(), "--get-regexp", "^merge\\.ymlio\\."], Some(1))?;
-    let settings: Vec<String> = listed
-        .iter()
-        .flat_map(|list| list.lines())
-        .filter_map(|line| line.strip_prefix("merge.ymlio."))
-        .map(|line| format!("\t{}", line.replacen(' ', " = ", 1)))
-        .collect();
-    let has_settings = !settings.is_empty();
+    let mut removed = Vec::new();
+    for (key, _) in SETTINGS {
+        let name = key.rsplit('.').next().unwrap_or(key);
+        let values = git.own_values(key)?.into_iter();
+        removed.extend(values.map(|value| format!("\t{name} = {value}")));
+    }
+    let all = git.ask(
+        &["config", git.scope(), "-z", "--get-regexp", "^merge\\.ymlio\\."],
+        Some(1),
+    )?;
+    let all = all
+        .unwrap_or_default()
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty())
+        .count();
+    let is_whole = all == removed.len();
+    let has_settings = !removed.is_empty();
     if has_settings {
-        let head = ["[merge \"ymlio\"]".to_string()];
+        if is_whole {
+            removed.insert(0, "[merge \"ymlio\"]".to_string());
+        }
         reports.push(Report {
             file: git.settings_file()?,
-            removed: head.into_iter().chain(settings).collect(),
+            removed,
             added: Vec::new(),
         });
     }
@@ -323,16 +321,21 @@ pub fn uninstall(place: &Place, dry_run: bool) -> Result<Vec<Report>, Problems> 
     }
     // first the files stop asking for ymlio, then git forgets what it is
     if others != text {
-        store(&attributes_file, &text, others)?;
+        store(&file, &text, others)?;
     }
-    if has_settings {
+    if has_settings && is_whole {
         git.ask(&["config", git.scope(), "--remove-section", "merge.ymlio"], None)?;
+    } else if has_settings {
+        for (key, _) in SETTINGS {
+            // 5 means that this one was not there
+            git.ask(&["config", git.scope(), "--unset-all", key], Some(5))?;
+        }
     }
     Ok(reports)
 }
 
 /// Writes the attributes. A file without any line goes.
-fn store(file: &Path, before: &str, content: String) -> Result<(), Problems> {
+fn store(file: &Path, before: &[u8], content: Vec<u8>) -> Result<(), Problems> {
     let name = file.file_name().and_then(OsStr::to_str).unwrap_or("attributes");
     let folder = file.parent().unwrap_or(Path::new("."));
     if content.is_empty() {
@@ -344,33 +347,7 @@ fn store(file: &Path, before: &str, content: String) -> Result<(), Problems> {
         std::fs::create_dir_all(folder)
             .map_err(|error| Problem::new("file-access", format!("{}: {error}", folder.display()), ""))?;
     }
-    let made_from = file.exists().then(|| before.as_bytes().to_vec());
-    write_file(file, content.into_bytes(), made_from, &Options::default())?;
+    let made_from = file.exists().then(|| before.to_vec());
+    write_file(file, content, made_from, &Options::default())?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn own_lines_are_found_and_the_others_stay() {
-        let text = format!("*.png binary\r\n{FIRST}\n*.yml merge=ymlio\n{LAST}\n*.txt text");
-        let (own, others) = divide(&text);
-        assert_eq!(own, [FIRST, "*.yml merge=ymlio", LAST]);
-        assert_eq!(others, "*.png binary\r\n*.txt text");
-        assert_eq!(divide("a\nb"), (vec![], "a\nb".to_string()));
-    }
-
-    #[test]
-    fn unusual_names_are_written_as_git_reads_them() {
-        for (file, expected) in [
-            ("a/b.yml", "/a/b.yml"),
-            ("my file.yml", "\"/my file.yml\""),
-            ("[x]*.yml", "/\\[x]\\*.yml"),
-            ("a \"b\".yml", "\"/a \\\"b\\\".yml\""),
-        ] {
-            assert_eq!(pattern(file), expected);
-        }
-    }
 }
