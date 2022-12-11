@@ -4,7 +4,7 @@
 
 Please do not open an issue for it. Use
 [Report a vulnerability](https://github.com/mekkyz/ymlio/security/advisories/new), which only the maintainer can read. Say what
-somebody could do with it, and add the smallest file or command that shows it. You get an answer within a week.
+somebody could do with it, and add the smallest file or command that shows it.
 
 ## What counts
 
