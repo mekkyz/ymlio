@@ -273,8 +273,13 @@ fn mentioned_commands_and_flags_exist() {
                 } else {
                     place.run(&[first, "--help"]).output
                 };
-                for flag in call.split([' ', '=']).filter(|word| word.starts_with("--")) {
-                    assert!(help.contains(flag), "{name}: there is no {flag} in `{code}`");
+                let flags_of = |text: &str| -> BTreeSet<String> {
+                    let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '-');
+                    words.filter(|word| word.starts_with("--")).map(String::from).collect()
+                };
+                let known = flags_of(&help);
+                for flag in flags_of(call) {
+                    assert!(known.contains(&flag), "{name}: there is no {flag} in `{code}`");
                 }
                 count += 1;
             }
