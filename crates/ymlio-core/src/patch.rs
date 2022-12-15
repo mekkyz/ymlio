@@ -198,15 +198,26 @@ impl Operation<'_> {
     }
 }
 
-/// The text of a part without the comment at the top of the file, which stays there.
+/// The text of a part without the comments that stay: at the top of the file, and outside of the brackets around it.
 fn below_top<'c>(places: &Places, found: &Found, pieces: &Pieces, text: &'c str) -> &'c str {
-    let top = places
-        .entry_of(found.value)
-        .and_then(|entry| end_of_top_comment(places, &entry));
-    let is_at_top = |piece: &&crate::cut::Piece| top.is_some_and(|top| (piece.source.start as usize) < top);
-    let count = pieces.list.iter().take_while(is_at_top).count();
-    let length: usize = lines(text).take(count).map(str::len).sum();
-    text.get(length..).unwrap_or(text)
+    let Some(entry) = places.entry_of(found.value) else {
+        return text;
+    };
+    let is_flow = places.is_flow(entry.owner);
+    let start = if is_flow {
+        Some(places.start(entry.owner))
+    } else {
+        end_of_top_comment(places, &entry)
+    };
+    let stays_above = |piece: &&crate::cut::Piece| start.is_some_and(|start| (piece.source.start as usize) < start);
+    let above = pieces.list.iter().take_while(stays_above).count();
+    let stays_below = |piece: &&crate::cut::Piece| is_flow && piece.source.start as usize >= places.end(entry.owner);
+    let below = pieces.list.iter().rev().take_while(stays_below).count();
+    let all: Vec<&str> = lines(text).collect();
+    let length = |lines: &[&str]| lines.iter().map(|line| line.len()).sum::<usize>();
+    let start = length(all.get(..above).unwrap_or_default());
+    let end = text.len() - length(all.get(all.len().saturating_sub(below)..).unwrap_or_default());
+    text.get(start..end).unwrap_or(text)
 }
 
 fn unchanged(places: &Places) -> Done {
@@ -579,6 +590,15 @@ mod tests {
             patch("{\"a\": 1}", r#"[{"op": "add", "path": "/b", "value": {"c": "d"}}]"#),
             "{\"a\": 1, \"b\": {\"c\": \"d\"}}"
         );
+        for (text, moved) in [
+            ("# top\n{a: 1} # side\n", "# top\nz: 1\n# side\n"),
+            (
+                "# top\n{a: 1, b: 2} # side\n# end\n",
+                "# top\n{b: 2, z: 1} # side\n# end\n",
+            ),
+        ] {
+            assert_eq!(patch(text, r#"[{"op": "move", "from": "/a", "path": "/z"}]"#), moved);
+        }
         assert_eq!(
             patch("# top\n- a\n", r#"[{"op": "add", "path": "/0", "value": "b"}]"#),
             "# top\n- b\n- a\n"
