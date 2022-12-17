@@ -339,6 +339,15 @@ impl<'t> Put<'t> {
         if !places.is_absent(self.old) {
             return Ok(self.change(start, end, text));
         }
+        let key = entry.key.filter(|_| entry.mark.is_none());
+        let is_long_key = |key: &NodeId| count_breaks(slice(places.text, places.start(*key), places.end(*key))) > 0;
+        if let Some(key) = key.filter(is_long_key) {
+            // many programs read a key over several lines only behind a question mark
+            let start = places.start(key);
+            let is_marked = slice(places.text, 0, start).trim_end().ends_with('?');
+            let mark = if is_marked { "" } else { "? " };
+            return Ok(vec![edit(start, start, mark), edit(end, end, format!(" : {text}"))]);
+        }
         let before = match entry.mark {
             None if entry.key.is_some_and(|key| places.is_absent(key)) => " : ",
             None if entry.key.is_some() => ": ",
@@ -636,6 +645,19 @@ mod tests {
             ("a: | # c\n  one\n  two\nb: 2\n", "a", "5", "a: 5 # c\nb: 2\n"),
             ("a: 1\nb: 2\n", "a", "|\n  x", "a: |-\n  x\nb: 2\n"),
             ("a:\n  b: 1\n", "a.b", "|2\n    x\n", "a:\n  b: |2\n      x\n"),
+            // libyaml reads a key over two lines only behind a question mark
+            (
+                "{multi\n  line, a: b}\n",
+                "\"multi line\"",
+                "5",
+                "{? multi\n  line : 5, a: b}\n",
+            ),
+            (
+                "{? multi\n  line, a: b}\n",
+                "\"multi line\"",
+                "5",
+                "{? multi\n  line : 5, a: b}\n",
+            ),
             (
                 "a: {b: 1, c: [2, 3]} # x\n",
                 "a.c[1]",
