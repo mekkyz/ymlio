@@ -14,7 +14,7 @@ use crate::proof::{Proof, same_value};
 use crate::put::{Site, WAYS, with_value};
 use crate::split::{RAW_MARK, filled_documents, mark_of};
 use crate::text::BYTE_ORDER_MARK;
-use crate::tree::{Kind, NodeId, TokenKind, Tree};
+use crate::tree::{Comment, Kind, NodeId, TokenKind, Tree};
 use crate::write::{double_quoted_lines, literal, parse_plain};
 use std::collections::HashMap;
 
@@ -89,6 +89,10 @@ pub fn extend(existing: &str, files: &[File]) -> Result<Changed> {
     if !text.trim_start_matches(BYTE_ORDER_MARK).is_empty() && !text.ends_with(['\n', '\r']) {
         text.push_str(newline);
     }
+    if old.is_some() && ends_with_comment(&base, column) && !files.is_empty() {
+        // directly above a new key the comment would belong to it
+        text.push_str(newline);
+    }
     let mut added = Vec::new();
     for file in files {
         let new = work.entry(file).map_err(|problem| in_file(file, problem))?;
@@ -114,6 +118,16 @@ pub fn extend(existing: &str, files: &[File]) -> Result<Changed> {
         notes,
         proof,
     })
+}
+
+/// True if the last line is a comment that does not stand further right than the keys.
+fn ends_with_comment(base: &Places, column: usize) -> bool {
+    let is_last = |comment: &&Comment| base.text.trim_end().len() <= comment.span.end as usize;
+    let last = base.comments.last().filter(is_last);
+    let is_followed_by_gap =
+        last.is_some_and(|comment| base.has_blank_line(comment.span.end as usize, base.text.len()));
+    !is_followed_by_gap
+        && last.is_some_and(|comment| comment.has_own_line && base.column(comment.span.start as usize) <= column)
 }
 
 pub(crate) fn in_file(file: &File, problem: Problem) -> Problem {
@@ -733,7 +747,10 @@ mod tests {
         for (existing, expected) in [
             ("", "b.yml:\n  x: 1\n"),
             ("# c\n", "# c\nb.yml:\n  x: 1\n"),
-            ("a: 1 # c\n# end\n", "a: 1 # c\n# end\nb.yml:\n  x: 1\n"),
+            // without the empty line the last comment would belong to the new file
+            ("a: 1 # c\n# end\n", "a: 1 # c\n# end\n\nb.yml:\n  x: 1\n"),
+            ("a: 1\n# end\n\n", "a: 1\n# end\n\nb.yml:\n  x: 1\n"),
+            ("a:\n  - 1\n  # end\n", "a:\n  - 1\n  # end\nb.yml:\n  x: 1\n"),
             ("a: 1", "a: 1\nb.yml:\n  x: 1\n"),
             ("a: |\n  x", "a: |-\n  x\nb.yml:\n  x: 1\n"),
             ("---\n  a: 1\n", "---\n  a: 1\n  b.yml:\n    x: 1\n"),
