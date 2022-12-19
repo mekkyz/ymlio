@@ -588,6 +588,25 @@ fn sarif_has_places_levels_and_addresses() {
     }
 }
 
+/// Code scanning takes a finding for a new one if this number is another one.
+#[test]
+fn a_finding_is_known_again_after_lines_were_added_above_it() {
+    let hash = |text: &str| {
+        let report = lint(text.as_bytes(), &[]).unwrap();
+        report.findings.last().unwrap().line_hash.clone()
+    };
+    let lines = "b: 1.10\nc: some text that fills the lines below it\nd: so that the number covers all of them and not the end\n";
+    let before = hash(lines);
+    assert!(before.ends_with(":1") && before.len() > 10, "{before}");
+    assert_eq!(hash(&format!("# new\na: 1\n{lines}")), before);
+    assert_eq!(hash(&lines.replace('\n', "\r\n")), before);
+    assert_ne!(hash(&lines.replace("1.10", "1.20")), before);
+    let sarif = Format::Sarif.write(&files(lines, "a.yml"));
+    assert!(sarif.contains(&format!(
+        "\"partialFingerprints\": {{\"primaryLocationLineHash\": \"{before}\"}}"
+    )));
+}
+
 #[test]
 fn nothing_dangerous_reaches_a_terminal() {
     let checked = files("\"\\e[31m\\u202e\\n\": 1\n\"\\e[31m\\u202e\\n\": 2\n", "\x1b[31m\n.yml");
