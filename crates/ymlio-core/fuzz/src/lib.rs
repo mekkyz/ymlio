@@ -1,6 +1,11 @@
 //! What must hold for every text, and libyaml as a judge.
 
+#[path = "../../tests/held/mod.rs"]
+pub mod held;
 pub mod libyaml;
+
+/// Both parsers have to say that a promise holds.
+pub const JUDGES: &[held::Judge] = &[held::OURSELVES, libyaml::JUDGE];
 
 use ymlio_core::{Kind, NodeId, Options, Style, TokenKind, Tree, Visit, parse_with};
 

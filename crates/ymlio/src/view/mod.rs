@@ -29,6 +29,8 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 mod theme;
+#[cfg(any(test, fuzzing))]
+mod wild;
 
 pub use past::{History, Past, PastChange, PastCommit, PastQuestion};
 pub use theme::Colours;
@@ -63,6 +65,13 @@ impl Options {
             ..Options::default()
         }
     }
+}
+
+/// One input of the fuzz target: keys, a line with four equal signs, and a text. The folder has to be there.
+#[cfg(fuzzing)]
+pub fn play(input: &[u8], folder: &Path) {
+    let file = folder.join("shop.yml");
+    wild::play_input(input, |text, keys| wild::play(text, keys, &file, Options::default()));
 }
 
 /// True if a person sits in front of a terminal. No terminal, or a build server, means a script, which never gets the view

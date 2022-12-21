@@ -1,0 +1,280 @@
+//! A split loses nothing, and what is put back changes only its own place.
+
+use super::*;
+use ymlio_core::{File, Plan, PutBackOptions, SplitBy, SplitOptions};
+
+/// The nodes of a document as a path names them, with aliases written out.
+fn data_at(all: &[AllData], document: usize, place: &[usize]) -> Option<String> {
+    let found = all.get(document)?.iter().find(|(other, _)| other == place);
+    found.map(|(_, data)| data.clone())
+}
+
+fn read_all(documents: &[Value]) -> Option<Vec<AllData>> {
+    documents.iter().map(all_data).collect()
+}
+
+/// The data of a text that has one value, aliases written out. `None` if the judge cannot read it.
+fn one(judge: Judge, text: &str) -> Option<String> {
+    match documents(judge, text)?.as_slice() {
+        [] => Some("null".into()),
+        [value] => WrittenOut::default().read(value),
+        _ => None,
+    }
+}
+
+/// The place that a part comes from.
+fn place_of(all: &[Target], document: usize, path: &Path) -> Option<Vec<usize>> {
+    let target = all
+        .iter()
+        .find(|target| target.document == document && target.path == *path);
+    target.map(|target| target.place.clone())
+}
+
+fn files_of(plan: &Plan) -> Vec<File> {
+    let file = |file: &ymlio_core::PlannedFile| File {
+        is_text: file.mark.is_some(),
+        ..File::yaml(&file.name, &file.part.text)
+    };
+    plan.files().iter().map(file).collect()
+}
+
+/// A text is split and put together again, then with another part, with a new one and without one.
+pub fn circle(judges: &[Judge], input: &[u8]) {
+    let Some(([how, which], [value, text])) = parts::<2, 2>(input) else {
+        return;
+    };
+    let Ok(tree) = yaml(text).valid() else { return };
+    let all = targets(&tree);
+    let by = [SplitBy::Auto, SplitBy::Key, SplitBy::Document][how % 3];
+    let at = (how / 3)
+        .checked_sub(1)
+        .and_then(|number| all.get(number))
+        .map(|target| target.path.clone());
+    let split = SplitOptions {
+        by,
+        at: at.as_ref(),
+        ..SplitOptions::default()
+    };
+    let Ok(plan) = tree.plan_split(&split) else { return };
+    let files = files_of(&plan);
+    let folders = plan.folders().to_vec();
+    let options = PutBackOptions {
+        split,
+        folders: &folders,
+        deletes_missing: false,
+    };
+    check_parts(judges, text, &plan, &all);
+    if at.is_none() {
+        let found: Vec<String> = files
+            .iter()
+            .filter(|file| !file.is_text)
+            .flat_map(|file| comments(&yaml(&file.text)))
+            .collect();
+        let is_told = plan.notes().any(|note| note.message.contains("comment"));
+        assert!(
+            is_told || files.iter().any(|file| file.is_text) || !plan.folders().is_empty() || {
+                none_is_lost(&comments(&tree), &found, &format!("in the parts of {text:?}"));
+                true
+            }
+        );
+    }
+    let back = tree
+        .put_back(&files, &options)
+        .unwrap_or_else(|problem| panic!("the same parts do not go back: {problem}, {by:?} {at:?}\n{text:?}"));
+    assert_eq!(
+        back.changed.text, text,
+        "the same parts give another text, {by:?} {at:?}"
+    );
+    assert!(back.parts.is_empty(), "{:?} in {text:?}", back.parts);
+    if files.is_empty() {
+        return;
+    }
+    change_a_part(judges, text, &tree, &files, &options, which, value);
+    add_a_part(judges, text, &tree, &files, &options, value);
+    remove_a_part(judges, text, &tree, &files, &options, which);
+}
+
+/// Every part holds the data of its place, with aliases written out.
+fn check_parts(judges: &[Judge], text: &str, plan: &Plan, all: &[Target]) {
+    for (number, (judge, documents)) in fair(judges, text).into_iter().enumerate() {
+        let Some(data) = read_all(&documents) else { continue };
+        for file in plan.files().iter().filter(|file| file.mark.is_none()) {
+            let Some(place) = place_of(all, file.part.document, &file.part.path) else {
+                continue;
+            };
+            let what = format!("{} of {text:?}\nis {:?}\njudge {number}", file.name, file.part.text);
+            let found = documents_or_fail(judge, &file.part.text, &what);
+            assert_eq!(Some(found), data_at(&data, file.part.document, &place), "{what}");
+        }
+    }
+}
+
+fn documents_or_fail(judge: Judge, text: &str, what: &str) -> String {
+    one(judge, text).unwrap_or_else(|| panic!("a judge cannot read a part, {what}"))
+}
+
+/// Everything outside of one place has the same data as before.
+fn rest_stays(old: &[Value], new: &[Value], document: usize, place: &[usize], what: &str) {
+    let (Some(old), Some(new)) = (read_all(old), read_all(new)) else {
+        return;
+    };
+    assert_eq!(old.len(), new.len(), "{what}");
+    for (number, (old, new)) in old.iter().zip(&new).enumerate() {
+        for (other, data) in old {
+            let is_related = number == document && (other.starts_with(place) || place.starts_with(other));
+            if !is_related {
+                let now = new.iter().find(|(one, _)| one == other).map(|(_, data)| data);
+                assert_eq!(
+                    now,
+                    Some(data),
+                    "another value changed at {other:?} in document {number}, {what}"
+                );
+            }
+        }
+    }
+}
+
+fn change_a_part(
+    judges: &[Judge],
+    text: &str,
+    tree: &Tree,
+    files: &[File],
+    options: &PutBackOptions,
+    which: usize,
+    value: &str,
+) {
+    let which = which % files.len();
+    let mut files = files.to_vec();
+    files[which].text = value.to_string();
+    let Ok(back) = tree.put_back(&files, options) else {
+        return;
+    };
+    let after = &back.changed.text;
+    let what = format!("{} became {value:?} in\n{text:?}\nbecame\n{after:?}", files[which].name);
+    let after_tree = yaml(after);
+    assert!(after_tree.problems().is_empty(), "the text is broken, {what}");
+    let is_old_somewhere = back
+        .changed
+        .notes
+        .iter()
+        .any(|note| note.message.contains("still has an old value"));
+    let plan = tree.plan_split(&options.split).unwrap();
+    let part = &plan.files()[which].part;
+    let Some(place) = place_of(&targets(tree), part.document, &part.path) else {
+        return;
+    };
+    if !files[which].is_text {
+        for (number, (judge, old)) in fair(judges, text).into_iter().enumerate() {
+            let what = format!("{what}\njudge {number}");
+            let Some(wanted) = one(judge, value).filter(|_| !(judge.has_other_rules)(value)) else {
+                continue;
+            };
+            let new = documents(judge, after).unwrap_or_else(|| panic!("a judge cannot read the new text, {what}"));
+            if read_all(&old).is_none() {
+                continue;
+            }
+            let found = read_all(&new).and_then(|all| data_at(&all, part.document, &place));
+            assert_eq!(found, Some(wanted), "{what}");
+            if !is_old_somewhere {
+                rest_stays(&old, &new, part.document, &place, &what);
+            }
+        }
+        none_is_lost(&comments(&yaml(value)), &comments(&after_tree), &what);
+    }
+    // the names of documents come from what is in them, so a changed one can have another name
+    let names = |tree: &Tree| -> Option<Vec<String>> {
+        let plan = tree.plan_split(&options.split).ok()?;
+        Some(plan.files().iter().map(|file| file.name.clone()).collect())
+    };
+    if names(&after_tree) != names(tree) {
+        return;
+    }
+    let again = after_tree
+        .put_back(&files, options)
+        .unwrap_or_else(|problem| panic!("the same parts do not go back a second time: {problem}, {what}"));
+    if !is_old_somewhere {
+        assert_eq!(again.changed.text, *after, "a second time, {what}");
+    }
+}
+
+fn add_a_part(judges: &[Judge], text: &str, tree: &Tree, files: &[File], options: &PutBackOptions, value: &str) {
+    let mut files = files.to_vec();
+    let name = "zz-new.yml";
+    if files.iter().any(|file| file.name == name) {
+        return;
+    }
+    files.push(File::yaml(name, value));
+    let Ok(back) = tree.put_back(&files, options) else {
+        return;
+    };
+    let after = &back.changed.text;
+    let what = format!("a new part {value:?} in\n{text:?}\nbecame\n{after:?}");
+    assert!(yaml(after).problems().is_empty(), "the text is broken, {what}");
+    assert_eq!(back.parts.len(), 1, "{:?}, {what}", back.parts);
+    for (judge, old) in fair(judges, text) {
+        let Some(wanted) = one(judge, value).filter(|_| !(judge.has_other_rules)(value)) else {
+            continue;
+        };
+        let new = documents(judge, after).unwrap_or_else(|| panic!("a judge cannot read the new text, {what}"));
+        let (Some(old), Some(new)) = (read_all(&old), read_all(&new)) else {
+            continue;
+        };
+        let count = |all: &[AllData]| all.iter().flatten().filter(|(_, data)| *data == wanted).count();
+        assert!(count(&new) > count(&old), "the new part is not there, {what}");
+        // what is no collection around the new entry stays as it is
+        for (number, old) in old.iter().enumerate() {
+            let singles = old
+                .iter()
+                .filter(|(place, data)| !place.is_empty() && !data.starts_with(['{', '[', '!']));
+            for (place, data) in singles.filter(|(_, data)| data != "null") {
+                let now = new.get(number).and_then(|new| new.iter().find(|(one, _)| one == place));
+                assert_eq!(
+                    now.map(|(_, data)| data),
+                    Some(data),
+                    "another value changed at {place:?}, {what}"
+                );
+            }
+        }
+    }
+    none_is_lost(&comments(tree), &comments(&yaml(after)), &what);
+}
+
+fn remove_a_part(judges: &[Judge], text: &str, tree: &Tree, files: &[File], options: &PutBackOptions, which: usize) {
+    let which = which % files.len();
+    let mut files = files.to_vec();
+    let gone = files.remove(which);
+    assert!(
+        tree.put_back(&files, options).is_err(),
+        "nobody said that {} is missing",
+        gone.name
+    );
+    let options = PutBackOptions {
+        deletes_missing: true,
+        ..*options
+    };
+    let Ok(back) = tree.put_back(&files, &options) else {
+        return;
+    };
+    let after = &back.changed.text;
+    let what = format!("{} is gone in\n{text:?}\nbecame\n{after:?}", gone.name);
+    assert!(yaml(after).problems().is_empty(), "the text is broken, {what}");
+    assert_eq!(back.parts.len(), 1, "{:?}, {what}", back.parts);
+    for (judge, _) in fair(judges, text) {
+        assert!(
+            documents(judge, after).is_some(),
+            "a judge cannot read the new text, {what}"
+        );
+    }
+    let mut left = Vec::new();
+    for file in files.iter().filter(|file| !file.is_text) {
+        left.extend(comments(&yaml(&file.text)));
+    }
+    if plan_has_all_comments(tree, &options) {
+        none_is_lost(&left, &comments(&yaml(after)), &what);
+    }
+}
+
+fn plan_has_all_comments(tree: &Tree, options: &PutBackOptions) -> bool {
+    let plan = tree.plan_split(&options.split).unwrap();
+    plan.notes().next().is_none()
+}

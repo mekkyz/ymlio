@@ -1,0 +1,4 @@
+005
+====
+base: &base {on: Off, time: 12:30:00, q: "no"}
+second: {a: *base}
