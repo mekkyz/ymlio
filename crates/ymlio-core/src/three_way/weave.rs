@@ -471,9 +471,26 @@ impl<'s, 'a> Weaver<'s, 'a> {
         let side = if chosen.is_inline {
             side
         } else {
-            deeper.decide().unwrap_or(Side::Ours)
+            self.column_of(deeper, places, elements, writer)
         };
         self.region(nested.as_ref(), column + deeper.of(side), writer, depth + 1)
+    }
+
+    /// The side whose indentation is taken. If both changed it, it is ours, and this is said.
+    fn column_of(
+        &self,
+        deeper: Three<usize>,
+        places: Three<Place>,
+        elements: Three<Element>,
+        writer: &mut Writer,
+    ) -> Side {
+        deeper.decide().unwrap_or_else(|| {
+            let from = places.zip(elements);
+            let from = from
+                .map(|(place, element)| Span::new(line_start_of_text(place.source.text, element.start), element.end));
+            writer.lost_columns.push((from, Side::Theirs));
+            Side::Ours
+        })
     }
 
     /// Writes the key with everything before its entries or its text, and returns the side that it comes from.
@@ -551,7 +568,7 @@ impl<'s, 'a> Weaver<'s, 'a> {
             .zip(nodes)
             .map(|(place, node)| (node.indent as usize).checked_sub(place.region.column));
         let deeper = deeper.all().ok_or(Unclear)?;
-        let target = column + deeper.of(deeper.decide().unwrap_or(Side::Ours));
+        let target = column + deeper.of(self.column_of(deeper, places, elements, writer));
         let texts = places
             .zip(elements)
             .zip(starts)

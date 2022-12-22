@@ -29,7 +29,7 @@ use crate::parser::parse;
 use crate::problem::{Note, Problem, Result};
 use crate::proof::Proof;
 use crate::sequence::common;
-use crate::text::{BYTE_ORDER_MARK, excerpt};
+use crate::text::{BYTE_ORDER_MARK, Span, excerpt};
 use crate::tree::{TokenKind, Tree};
 use proof::{Merge, prove, prove_lines};
 use remark::{Remark, Word};
@@ -518,13 +518,19 @@ fn all_remarks(writer: &Writer, proof: &Proof, found: Vec<Remark>, ours: &Tree) 
         Piece::Layout { from, lost, .. } => Some((*lost, from.ours)),
         _ => None,
     });
-    let lines = writer.lost_lines.iter().map(|(from, lost)| (*lost, from.ours));
+    let place = |(from, lost): &(Three<Span>, Side)| (*lost, from.ours);
+    let lines = writer.lost_lines.iter().map(place);
+    let columns = writer.lost_columns.iter().map(place);
     let layout = (
         layout.collect::<Vec<_>>(),
         "only quotes or spaces here, so it is written as in ",
     );
     let lines = (lines.collect::<Vec<_>>(), "empty lines here, they are as in ");
-    for (lost, words) in [layout, lines] {
+    let columns = (
+        columns.collect::<Vec<_>>(),
+        "the indentation here in another way, it is as in ",
+    );
+    for (lost, words) in [layout, lines, columns] {
         for side in [Side::Ours, Side::Theirs] {
             let found: Vec<_> = lost.iter().filter(|(lost, _)| *lost == side).collect();
             let Some((_, first)) = found.first() else { continue };

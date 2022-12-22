@@ -163,7 +163,7 @@ pub(super) fn turns(
             if let Some(old) = base.get(key) {
                 next = place_of(&slots.ours, *old)?.start;
             } else if let Some(here) = replaced.get(place).copied().flatten() {
-                next = here;
+                next = next.min(here);
             }
             others.push((next, place, Turn::Theirs(place)));
         }
@@ -238,6 +238,7 @@ mod tests {
             ("v", "w", "vn", "wvn"),
             ("v", "vn", "w", "wn"),
             ("v", "nv", "w", "nw"),
+            ("akz", "nkz", "mnz", "mnkz"),
             ("vz", "wz", "nvmz", "nwvmz"),
             ("amz", "mzb", "mz", "mzb"),
             ("az", "bz", "bz", "bz"),

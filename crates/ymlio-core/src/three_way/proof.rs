@@ -1073,7 +1073,8 @@ impl<'a> Merge<'a> {
             let numbers = all.as_ref().map(|lines| lines.get(line).copied().unwrap_or(0));
             let after = after.get(line).copied().unwrap_or(0);
             let is_single = numbers.into_iter().all(|number| number <= 1);
-            if is_single && !is_right_version(numbers.base, numbers.of(side), numbers.of(side.other()), after) {
+            let is_expected = numbers.of(side) == 1 && numbers.of(side.other()) >= numbers.base;
+            if is_single && is_expected && after == 0 {
                 return Err(wrong(format!(
                     "the line {} would be missing if one side is taken",
                     excerpt(line)
