@@ -130,6 +130,7 @@ pub(super) struct Repository {
     changed: Option<(CommitId, CommitId, Rc<[ChangedFile]>)>,
     /// Author and subject of merges that git does not list for a file.
     merges: HashMap<CommitId, Rc<Commit>>,
+    content_ids: HashMap<(FileId, CommitId), Option<String>>,
 }
 
 impl Repository {
@@ -164,6 +165,7 @@ impl Repository {
             ranks: 0,
             changed: None,
             merges: HashMap::new(),
+            content_ids: HashMap::new(),
         };
         let Some(head) = repository.objects.read("HEAD^{commit}")? else {
             return Err(Problem::new(
@@ -459,11 +461,23 @@ impl Repository {
         Ok(content.is_some_and(|content| content.contains(&b'=')))
     }
 
-    /// True if a commit has the file. Its content is not read as YAML.
-    pub(super) fn has_file(&mut self, file: FileId, commit: CommitId) -> Result<bool> {
+    /// The id of the content that a file has in a commit. The same content has the same id.
+    pub(super) fn content_id(&mut self, file: FileId, commit: CommitId) -> Result<Option<String>> {
+        if let Some(known) = self.content_ids.get(&(file, commit)) {
+            return Ok(known.clone());
+        }
         let name = format!("{}:{}", self.id(commit), self.name(file));
         let object = self.objects.read(&name)?;
-        Ok(object.is_some_and(|object| object.kind == ObjectKind::File))
+        let id = object
+            .filter(|object| object.kind == ObjectKind::File)
+            .map(|object| object.id);
+        self.content_ids.insert((file, commit), id.clone());
+        Ok(id)
+    }
+
+    /// True if a commit has the file.
+    pub(super) fn has_file(&mut self, file: FileId, commit: CommitId) -> Result<bool> {
+        Ok(self.content_id(file, commit)?.is_some())
     }
 
     /// Reads a file as it was in a commit.
