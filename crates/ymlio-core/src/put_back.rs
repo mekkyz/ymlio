@@ -13,7 +13,7 @@ use crate::names::{clean, compare_names, folder_of, is_yaml_name, key_for, safe_
 use crate::path::{Path, Step};
 use crate::plan::{Mark, Origin, Plan, PlannedFile};
 use crate::problem::{Advice, Note, Problem, Result};
-use crate::proof::Proof;
+use crate::proof::{Proof, same_value};
 use crate::put::{Put, WAYS, comment_in_brackets, edit, no_way};
 use crate::split::{Planned, SplitBy, SplitOptions, filled_documents, path_of_text, plan};
 use crate::text::{BYTE_ORDER_MARK, Place, Span};
@@ -202,6 +202,7 @@ impl Work<'_> {
                 action: Action::Replace(part.wanted.clone()),
             });
         }
+        self.notes.extend(followers(places, &planned.plan, &text));
         self.text = text;
         self.checked += checked;
         if is_exact { Ok(()) } else { self.polish() }
@@ -505,6 +506,45 @@ impl Work<'_> {
         }
         Ok(())
     }
+}
+
+/// Names the aliases outside of all parts that have another value now, because it came with the change of a part.
+fn followers(before: &Places, plan: &Plan, text: &str) -> Vec<Note> {
+    if before.tree.anchors().are_unused() {
+        return Vec::new();
+    }
+    let after = parse_plain(text);
+    let (old, new) = (aliases_outside(before.tree, plan), aliases_outside(&after, plan));
+    if old.len() != new.len() {
+        return Vec::new();
+    }
+    let mut is_same: HashMap<NodeId, bool> = HashMap::new();
+    let mut follows = |old: NodeId, new: NodeId| {
+        let targets = before.tree.anchors().target(old).zip(after.anchors().target(new));
+        targets.is_some_and(|(old, new)| {
+            !*is_same
+                .entry(old)
+                .or_insert_with(|| same_value(before.tree, old, &after, new).is_ok())
+        })
+    };
+    let pairs = old.into_iter().zip(new);
+    let followers = pairs.filter_map(|(old, new)| follows(old, new).then_some(old));
+    let note = |alias| {
+        let message = format!("the alias *{} gets the new value too", before.tree.alias(alias));
+        Note::new(message).at(before.tree.place(before.tree.node(alias).span.start))
+    };
+    followers.map(note).collect()
+}
+
+fn aliases_outside(tree: &Tree, plan: &Plan) -> Vec<NodeId> {
+    let find = |file: &PlannedFile| tree.find(file.part.document, &file.part.path).ok();
+    let parts: HashSet<NodeId> = plan.files().iter().filter_map(find).map(|found| found.value).collect();
+    let is_outside = |id: NodeId| !std::iter::successors(Some(id), |id| tree.parent(*id)).any(|id| parts.contains(&id));
+    let roots = tree.documents().iter().filter_map(|document| document.root);
+    let aliases = roots
+        .flat_map(|root| tree.below(root))
+        .filter(|id| tree.node(*id).kind == Kind::Alias);
+    aliases.filter(|id| is_outside(*id)).collect()
 }
 
 fn removed_file(file: &PlannedFile) -> PartChange {
@@ -1291,6 +1331,14 @@ mod tests {
                 )],
                 SITE.replace("1.25", "1.29"),
                 "replaced web.yml".to_string(),
+            ),
+            (
+                "aliases outside of the parts",
+                "services:\n  web: &w\n    p: 1\n    q: &q 1\n  db: {p: 2}\ncopy: *w\nsame: *q\n",
+                services,
+                vec![("web.yml", "&w\np: 9\nq: &q 1\n")],
+                "services:\n  web: &w\n    p: 9\n    q: &q 1\n  db: {p: 2}\ncopy: *w\nsame: *q\n".to_string(),
+                "replaced web.yml|note: the alias *w gets the new value too".to_string(),
             ),
             (
                 "one line more",
