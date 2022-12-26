@@ -113,9 +113,12 @@ pub fn has_other_rules(tree: &Tree) -> bool {
     // the official test suite wants something else than libyaml for blanks at the very end of a block of text
     let is_disputed = tree.text().ends_with([' ', '\t']);
     // a text of C ends at a zero byte, which a tag can have as %00
-    // behind anything but a plain value it refuses an empty line with a tab
+    // behind anything but a plain value it refuses a line that has only a tab or a comment behind one
     let mut lines = tree.text().split(['\n', '\r']);
-    let has_tab = lines.any(|line| line.contains('\t') && line.trim_matches([' ', '\t']).is_empty());
+    let has_tab = lines.any(|line| {
+        let rest = line.trim_start_matches([' ', '\t']);
+        line[..line.len() - rest.len()].contains('\t') && (rest.is_empty() || rest.starts_with('#'))
+    });
     has_remark || is_disputed || has_tab || tree.text().contains("%00")
 }
 

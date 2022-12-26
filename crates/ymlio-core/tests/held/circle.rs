@@ -149,11 +149,10 @@ fn change_a_part(
     let what = format!("{} became {value:?} in\n{text:?}\nbecame\n{after:?}", files[which].name);
     let after_tree = yaml(after);
     assert!(after_tree.problems().is_empty(), "the text is broken, {what}");
-    let is_old_somewhere = back
-        .changed
-        .notes
-        .iter()
-        .any(|note| note.message.contains("still has an old value"));
+    let is_old_somewhere =
+        back.changed.notes.iter().any(|note| {
+            note.message.contains("still has an old value") || note.message.contains("gets the new value too")
+        });
     let plan = tree.plan_split(&options.split).unwrap();
     let part = &plan.files()[which].part;
     let Some(place) = place_of(&targets(tree), part.document, &part.path) else {
