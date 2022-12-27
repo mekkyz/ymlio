@@ -44,6 +44,9 @@ ymlio is written anew, in Rust. The old calls of version 0.1 still work.
   right place in 42 and exactly what was meant in 29, so look at it. A text that is no YAML at all, such as a log or program
   code, gets only one sentence that says so.
 - `--format json` works for `diff`, `check` and `split --dry-run`.
+- `lint --format sarif` gives each finding the number by which GitHub code scanning knows a line again, so old findings do
+  not come back as new ones after lines above them have changed.
+- If a changed part holds an anchor, `combine --into` names the aliases outside of the parts that get the new value too.
 - The tab key completes commands, flags, files and the keys of the file.
 
 ### Tests of the Go version that were changed
