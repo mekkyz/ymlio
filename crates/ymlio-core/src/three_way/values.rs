@@ -27,6 +27,8 @@ struct Task {
     is_known: bool,
     /// No alias and no merge key is on the way, so the rest of the proof has compared it already.
     is_direct: bool,
+    /// It stands between the marks of a conflict, so a person looks at it anyway.
+    is_undecided: bool,
 }
 
 struct Values<'m, 'a> {
@@ -91,6 +93,7 @@ impl<'a> Merge<'a> {
                 step: None,
                 is_known: true,
                 is_direct: true,
+                is_undecided: false,
             });
             values.run()?;
         }
@@ -113,6 +116,7 @@ impl Values<'_, '_> {
                 nodes,
                 after,
                 is_direct: task.is_direct && nodes == task.nodes && after == task.after,
+                is_undecided: task.is_undecided || task.is_direct && self.is_between_marks(task.nodes),
                 ..task
             };
             // values can be behind many aliases
@@ -121,6 +125,11 @@ impl Values<'_, '_> {
             }
         }
         self.mistake.take().map_or(Ok(()), |message| Err(wrong(message)))
+    }
+
+    fn is_between_marks(&self, nodes: Three<Option<NodeId>>) -> bool {
+        let nodes = nodes.map(|node| node.into_iter().collect::<Vec<_>>());
+        self.merge.is_undecided(self.merge.outer(&nodes))
     }
 
     /// True if the rest of the proof has compared this value: it has no alias, or all files have the alias and its value
@@ -174,7 +183,7 @@ impl Values<'_, '_> {
         if let Some(message) = self.mistake.take().filter(|_| task.is_known && numbers.are_same()) {
             return Err(wrong(message));
         }
-        if !task.is_direct {
+        if !task.is_direct && !task.is_undecided {
             self.say(task);
         }
         Ok(())
@@ -248,6 +257,7 @@ impl Values<'_, '_> {
                 after: value,
                 step,
                 is_known,
+                is_undecided: task.is_undecided,
                 is_direct: task.is_direct && is_own && is_own_there == Three::new(true, true, true),
             });
         }
@@ -275,6 +285,7 @@ impl Values<'_, '_> {
                 step,
                 is_known,
                 is_direct: task.is_direct,
+                is_undecided: task.is_undecided,
             });
         }
         true
@@ -332,6 +343,7 @@ impl Values<'_, '_> {
             Kind::Map => "a map".into(),
             Kind::List => "a list".into(),
             Kind::Alias => format!("*{}", tree.alias(node)),
+            Kind::Scalar if tree.tag(node).ends_with(":null") => "null".into(),
             Kind::Scalar if tree.node(node).is_plain() && (1..=20).contains(&value.chars().count()) => {
                 value.into_owned()
             }

@@ -739,3 +739,22 @@ fn an_indentation_that_is_not_taken_is_named() {
     // one side changed it, and nothing is lost
     is_clean(&with(2, "1"), &with(4, "1"), &with(2, "2"), &with(4, "2"), false);
 }
+
+/// Between the marks, a person sees it anyway.
+#[test]
+fn an_alias_in_a_conflict_needs_no_note() {
+    let base = "l:\n  - os: mac\n    arch: arm\nz: 1\n";
+    let ours = "l:\n  - os: []\n    arch: arm\nz: 1\n";
+    let theirs = "l:\n  - os: &x mac\n    id: *x\n    arch: arm\nz: 1\n";
+    for merged in both_ways(base, ours, theirs) {
+        assert!(merged.has_conflicts());
+        assert!(
+            !notes(&merged).iter().any(|note| note.contains("alias")),
+            "{:?}",
+            merged.notes
+        );
+    }
+    let merged = merge("a: &x {k: 1}\n", "a: &x {k: 1}\nb: *x\n", "a: &x {k: null}\n");
+    let expected = "because of an alias, b.k is null here, while it is 1 in ours and missing in theirs";
+    assert_eq!(notes(&merged), [expected]);
+}
