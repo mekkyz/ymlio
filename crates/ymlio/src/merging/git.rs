@@ -113,6 +113,24 @@ impl Git<'_> {
         Ok(answer.map(|answer| answer.strip_suffix(b"\n").unwrap_or(&answer).to_vec()))
     }
 
+    /// How git merges some files of the repository, in the words of git.
+    pub(super) fn merges_now(&self, top: &Path, names: &[&str]) -> Result<Vec<Vec<u8>>> {
+        let mut command = Command::new("git");
+        command.arg("-C").arg(top).args(["-c", "core.fsmonitor=false"]);
+        command
+            .args(["check-attr", "-z", "merge", "--"])
+            .args(names)
+            .stdin(Stdio::null());
+        let answer = Git::run(command, None)?.unwrap_or_default();
+        let fields: Vec<&[u8]> = answer.split(|byte| *byte == 0).collect();
+        Ok(fields
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|[_, _, value]| value.to_vec())
+            .collect())
+    }
+
     pub(super) fn scope(&self) -> &'static str {
         match self.place {
             Place::Repository(_) => "--local",
@@ -170,32 +188,31 @@ impl Git<'_> {
         Ok(top.map(|top| to_path(&top)))
     }
 
-    /// The file for all repositories of this person, as every setting together names it.
-    pub(super) fn personal_attributes(&self) -> Result<PathBuf> {
+    /// The file for all repositories of this person, as every setting together names it. `None` if git reads none.
+    pub(super) fn personal_attributes(&self) -> Result<Option<PathBuf>> {
         let given = self.line(
             &["config", "--includes", "--type=path", "--get", "core.attributesFile"],
             Some(1),
         )?;
         if let Some(given) = given {
-            if given.is_empty() {
-                let message =
-                    "the setting core.attributesFile of git is empty, so git reads no attributes for all repositories";
-                return Err(Problem::new("git", message, "take it out, or name a file there"));
-            }
-            return Ok(to_path(&given));
+            return Ok((!given.is_empty()).then(|| to_path(&given)));
         }
         let folder = match std::env::var_os("XDG_CONFIG_HOME").filter(|folder| !folder.is_empty()) {
             Some(folder) => PathBuf::from(folder),
             None => home()?.join(".config"),
         };
-        Ok(folder.join("git").join("attributes"))
+        Ok(Some(folder.join("git").join("attributes")))
     }
 
     /// The file that ymlio changes.
     pub(super) fn attributes_file(&self) -> Result<PathBuf> {
         match self.place {
             Place::Repository(_) => Ok(self.folder()?.join("info").join("attributes")),
-            Place::Everywhere => self.personal_attributes(),
+            Place::Everywhere => self.personal_attributes()?.ok_or_else(|| {
+                let message =
+                    "the setting core.attributesFile of git is empty, so git reads no attributes for all repositories";
+                Problem::new("git", message, "take it out, or name a file there")
+            }),
         }
     }
 
@@ -218,13 +235,12 @@ impl Git<'_> {
         Ok(names.map(<[u8]>::to_vec).collect())
     }
 
-    /// How git would merge some files of a folder, if the strongest file with attributes had this content and the weakest
-    /// one is this file or this content.
+    /// How git would merge some files of a folder, if the strongest and the weakest file with attributes had this content.
     pub(super) fn merges_of(
         &self,
         top: &Path,
         strongest: &[u8],
-        weakest: Weakest,
+        weakest: &[u8],
         names: &[Vec<u8>],
     ) -> Result<Vec<Vec<u8>>> {
         self.probe.write("info/attributes", strongest)?;
@@ -235,10 +251,7 @@ impl Git<'_> {
         }
         let asked = self.probe.write("names", &asked)?;
         let asked = fs::File::open(&asked).map_err(|error| file_problem(&asked, &error))?;
-        let weakest = match weakest {
-            Weakest::File(file) => file.to_path_buf(),
-            Weakest::Content(content) => self.probe.write("weakest", content)?,
-        };
+        let weakest = self.probe.write("weakest", weakest)?;
         let mut setting = std::ffi::OsString::from("core.attributesFile=");
         setting.push(weakest);
         let mut command = Command::new("git");
@@ -255,13 +268,6 @@ impl Git<'_> {
         });
         Ok(values.collect())
     }
-}
-
-/// The attributes for all repositories.
-#[derive(Clone, Copy)]
-pub(super) enum Weakest<'a> {
-    File(&'a Path),
-    Content(&'a [u8]),
 }
 
 fn home() -> Result<PathBuf> {

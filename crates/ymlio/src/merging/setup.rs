@@ -1,7 +1,7 @@
 //! Tells git to use ymlio for YAML files, and takes it back. Only on demand, and every changed line is reported.
 
 use super::attributes::{block, divide, known_macros, line_for_file, rules};
-use super::git::{Git, Probe, Weakest, in_path, to_path};
+use super::git::{Git, Probe, in_path, to_path};
 use crate::files::{Options, Planned, Problems, write, write_file};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -101,7 +101,12 @@ fn lines_for_repository(git: &Git, others: &[u8]) -> Result<(Vec<Vec<u8>>, Vec<S
         return Ok((block(&[]), Vec::new()));
     };
     let personal = git.personal_attributes()?;
-    let (_, personal_lines) = divide(&read_attributes(&personal)?);
+    let personal_text = personal
+        .as_deref()
+        .map(read_attributes)
+        .transpose()?
+        .unwrap_or_default();
+    let (_, personal_lines) = divide(&personal_text);
     let mut macros = known_macros();
     let mut found = rules(&personal_lines, b"", &mut macros);
     let mut files = Git::files(&top, &[".gitattributes", "*/.gitattributes"])?;
@@ -118,7 +123,7 @@ fn lines_for_repository(git: &Git, others: &[u8]) -> Result<(Vec<Vec<u8>>, Vec<S
     let copied = found.iter().map(|rule| rule.line.clone()).collect::<Vec<_>>();
     // every file that is there has to be merged as before, or with ymlio
     let names = Git::files(&top, &["*.yml", "*.yaml"])?;
-    let values = |strongest: &[u8]| git.merges_of(&top, strongest, Weakest::File(&personal), &names);
+    let values = |strongest: &[u8]| git.merges_of(&top, strongest, &personal_text, &names);
     let before = values(others)?;
     let after = values(&content(&lines, others))?;
     let is_wrong = |before: &[u8], after: &[u8]| match before {
@@ -190,9 +195,15 @@ pub fn install(place: &Place, dry_run: bool) -> Result<Installed, Problems> {
     let values = match place {
         Place::Repository(_) => {
             let top = git.top()?.unwrap_or_else(|| probe.empty_folder());
-            git.merges_of(&top, &new, Weakest::File(&git.personal_attributes()?), &names)?
+            let personal = git.personal_attributes()?;
+            let personal = personal
+                .as_deref()
+                .map(read_attributes)
+                .transpose()?
+                .unwrap_or_default();
+            git.merges_of(&top, &new, &personal, &names)?
         }
-        Place::Everywhere => git.merges_of(&probe.empty_folder(), b"", Weakest::Content(&new), &names)?,
+        Place::Everywhere => git.merges_of(&probe.empty_folder(), b"", &new, &names)?,
     };
     let used = ["*.yml", "*.yaml"].into_iter().zip(values);
     let mut installed = Installed {
@@ -275,15 +286,12 @@ fn check_use(git: &Git, installed: &Installed) -> Result<()> {
             "the settings are written, but another setting merge.ymlio.driver wins, so git does not use this one";
         return Err(Problem::new("not-used", message, hint));
     }
-    if *git.place == Place::Everywhere {
-        return Ok(());
-    }
-    let answer = git.ask(&["check-attr", "-z", "merge", "--", NEW_FILES[0], NEW_FILES[1]], None)?;
-    let answer = answer.unwrap_or_default();
-    let used = answer
-        .split(|byte| *byte == 0)
-        .filter(|value| value == b"ymlio")
-        .count();
+    let top = match git.place {
+        Place::Everywhere => return Ok(()),
+        Place::Repository(folder) => git.top()?.unwrap_or_else(|| folder.clone()),
+    };
+    let used = git.merges_now(&top, &NEW_FILES)?;
+    let used = used.iter().filter(|value| *value == b"ymlio").count();
     if used == installed.used_for.len() {
         return Ok(());
     }
