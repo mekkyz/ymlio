@@ -564,7 +564,11 @@ fn the_older_values_come_from_git() {
         .wait_for("older values")
         .wait_for("nginx:1.27 → nginx:1.28")
         .wait_for("added    nginx:1.27");
-    terminal.type_keys("\x1b").wait_for("services").type_keys("q");
+    // a letter right behind the escape would be one key together with it
+    terminal
+        .type_keys("\x1b")
+        .wait_until("the tree again", |screen| !screen.text().contains("older values"));
+    terminal.type_keys("q");
     assert!(terminal.wait_for_end().success());
 }
 
