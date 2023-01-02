@@ -237,6 +237,10 @@ fn no_line_is_lost(merged: &Merged, side: Side, base: &str, [ours, theirs]: [&st
         .filter(|line| !base.contains(line) && !line.contains(['[', '{', ']', '}', '-']));
     for line in new {
         let value = line.split_once(": ").map_or(line.as_str(), |(_, value)| value);
+        if base.iter().any(|old| old.ends_with(value)) {
+            // only the key is new, so the value can be the one of the other side
+            continue;
+        }
         assert!(
             found.iter().any(|other| other.contains(value)),
             "{line:?} is lost for {side:?}{what}"
