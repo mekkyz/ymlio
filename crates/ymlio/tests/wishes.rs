@@ -3,7 +3,6 @@
 #[cfg(test)]
 mod workplace;
 
-use std::fs;
 use workplace::Workplace;
 
 // ---- found from outside
@@ -296,7 +295,7 @@ fn the_link_that_somebody_names_stays_a_link() {
     std::os::unix::fs::symlink("real/a.yml", place.path("link.yml")).unwrap();
     place.run(&["set", "link.yml", "a", "5"]).expect(0, "", &[]);
     place.run(&["delete", "link.yml", "b"]).expect(0, "", &[]);
-    assert!(fs::symlink_metadata(place.path("link.yml")).unwrap().is_symlink());
+    assert!(std::fs::symlink_metadata(place.path("link.yml")).unwrap().is_symlink());
     assert_eq!(place.read("real/a.yml"), "a: 5\n");
 }
 
