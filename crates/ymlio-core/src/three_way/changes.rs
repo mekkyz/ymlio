@@ -92,11 +92,15 @@ fn marks(report: &Report) -> HashMap<Mark, usize> {
 pub(super) fn changes(texts: &Three<String>, results: &[String; 2]) -> Option<Changes> {
     let trees = texts.as_ref().map(|text| parse(text));
     let data = trees.as_ref().map(|tree| Data::read(tree).ok()).all()?;
-    let results = results.each_ref().map(|text| parse(text));
-    let [for_ours, for_theirs] = results.each_ref().map(|tree| Data::read(tree).ok());
-    let (for_ours, for_theirs) = (for_ours?, for_theirs?);
-    let (from_theirs, from_ours) = (compare(&data.ours, &for_ours), compare(&data.theirs, &for_theirs));
-    let undecided = compare(&for_ours, &for_theirs);
+    let [for_ours, for_theirs] = results;
+    // without a conflict both are the same
+    let other = (for_ours != for_theirs).then(|| parse(for_theirs));
+    let for_ours = parse(for_ours);
+    let for_ours = Data::read(&for_ours).ok()?;
+    let other = other.as_ref().map(Data::read).transpose().ok()?;
+    let for_theirs = other.as_ref().unwrap_or(&for_ours);
+    let (from_theirs, from_ours) = (compare(&data.ours, &for_ours), compare(&data.theirs, for_theirs));
+    let undecided = compare(&for_ours, for_theirs);
     let sides = [&data.ours, &data.theirs].map(|side| compare(&data.base, side));
     let result = compare(&data.base, &for_ours);
     let mut list = Vec::new();

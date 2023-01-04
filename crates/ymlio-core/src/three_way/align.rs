@@ -425,8 +425,11 @@ impl Slots {
 /// have the entry still, or gave it the same name.
 pub(super) fn renames(sources: Three<&Source>, entries: Three<&[(Key, NodeId)]>) -> Three<HashMap<Key, Key>> {
     let keys = entries.map(|entries| entries.iter().map(|(key, _)| *key).collect::<Vec<_>>());
-    let slots = Three::new(&keys.base, &keys.ours, &keys.theirs).map(|side| Slots::new(&keys.base, side));
     let mut found: Three<HashMap<Key, Key>> = Three::default();
+    if keys.are_same() {
+        return found;
+    }
+    let slots = Three::new(&keys.base, &keys.ours, &keys.theirs).map(|side| Slots::new(&keys.base, side));
     for (place, (old, old_value)) in entries.base.iter().enumerate() {
         let new = |side: Side| {
             let slots = slots.as_ref().of(side);

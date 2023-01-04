@@ -173,6 +173,16 @@ pub(super) fn is_right_sum(numbers: Three<usize>, after: usize) -> bool {
     }
 }
 
+/// The fewest of something that the changes of both sides can give.
+fn fewest(numbers: Three<usize>) -> usize {
+    let Three { base, ours, theirs } = numbers;
+    if ours > base && theirs > base {
+        ours.max(theirs)
+    } else {
+        (ours + theirs).saturating_sub(base)
+    }
+}
+
 /// True if so many of something are right after one side was taken in all conflicts: as many as this side has, with what
 /// the other side added or removed.
 fn is_right_version(base: usize, own: usize, other: usize, after: usize) -> bool {
@@ -958,6 +968,7 @@ impl<'a> Merge<'a> {
     fn owners_of_comments(&self) -> Result<()> {
         let sides = [self.sources.ours, self.sources.theirs];
         let known = sides.map(owners);
+        let after = owners(self.after);
         let names = known.each_ref().map(|owners| -> HashSet<(&str, &str)> {
             owners
                 .iter()
@@ -965,14 +976,7 @@ impl<'a> Merge<'a> {
                 .collect()
         });
         let mut partners: Option<[HashMap<NodeId, NodeId>; 2]> = None;
-        for owner in owners(self.after) {
-            if names
-                .iter()
-                .any(|names| names.contains(&(owner.comment, owner.name.as_str())))
-            {
-                continue;
-            }
-            // the other side may have given this entry a new name
+        let mut partner = |side: usize, value: NodeId| -> Option<NodeId> {
             let partners = partners.get_or_insert_with(|| {
                 sides.map(|source| {
                     let mut found = HashMap::new();
@@ -983,14 +987,63 @@ impl<'a> Merge<'a> {
                     found
                 })
             });
-            let is_there = known.iter().zip(&*partners).any(|(owners, partners)| {
+            partners.get(side)?.get(&value).copied()
+        };
+        for owner in &after {
+            if names
+                .iter()
+                .any(|names| names.contains(&(owner.comment, owner.name.as_str())))
+            {
+                continue;
+            }
+            // the other side may have given this entry a new name
+            let is_there = known.iter().enumerate().any(|(side, owners)| {
                 let mut same = owners.iter().filter(|other| other.comment == owner.comment);
-                same.any(|other| partners.get(&other.value) == Some(&owner.value))
+                same.any(|other| partner(side, other.value) == Some(owner.value))
             });
             if !is_there {
                 return Err(wrong(format!(
                     "the comment {} would belong to something else",
                     excerpt(owner.comment)
+                )));
+            }
+        }
+        // and nobody's comment is missing there
+        let number = |owners: &[Owner<'a>]| -> HashMap<(&'a str, String), usize> {
+            count(owners.iter().map(|owner| (owner.comment, owner.name.clone())))
+        };
+        let [ours, theirs] = known.each_ref().map(|owners| number(owners));
+        let all = Three::new(number(&owners(self.sources.base)), ours, theirs);
+        let found = number(&after);
+        for pair in all.ours.keys().chain(all.theirs.keys()) {
+            let numbers = all.as_ref().map(|all| all.get(pair).copied().unwrap_or(0));
+            let here = found.get(pair).copied().unwrap_or(0);
+            let is_in_both = numbers.ours >= numbers.base && numbers.theirs >= numbers.base;
+            let least = match self.claims.taken {
+                // one side was taken somewhere, so only what both have has to be there
+                Some(_) if is_in_both => numbers.ours.min(numbers.theirs),
+                Some(_) => 0,
+                None => fewest(numbers),
+            };
+            if here >= least {
+                continue;
+            }
+            let has_other_name = known.iter().enumerate().any(|(side, owners)| {
+                let mut same = owners
+                    .iter()
+                    .filter(|owner| owner.comment == pair.0 && owner.name == pair.1);
+                same.any(|owner| {
+                    let value = partner(side, owner.value);
+                    let mut others = after
+                        .iter()
+                        .filter(|other| other.comment == pair.0 && other.name != pair.1);
+                    value.is_some_and(|value| others.any(|other| other.value == value))
+                })
+            });
+            if !has_other_name {
+                return Err(wrong(format!(
+                    "the comment {} would not be above its entry",
+                    excerpt(pair.0)
                 )));
             }
         }
@@ -1458,6 +1511,25 @@ mod tests {
             assert_ne!(wrong, right);
             assert!(check(base, &ours, &theirs, &wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_comment_that_is_there_often_is_not_lost_above_one_entry() {
+        let base = "# c\na: 1\n# c\nb: 1\nc: 1\nd: 1\n";
+        let (ours, theirs) = (base.replace("c: 1", "# c\nc: 1"), base.replace("d: 1", "# c\nd: 1"));
+        let right = ours.replace("d: 1", "# c\nd: 1");
+        check(base, &ours, &theirs, &right).unwrap();
+        for entry in ["a: 1", "b: 1", "c: 1", "d: 1"] {
+            let wrong = right.replace(&format!("# c\n{entry}"), entry);
+            let problem = check(base, &ours, &theirs, &wrong).unwrap_err();
+            assert!(problem.message.contains("above its entry"), "{problem}");
+        }
+        // each side took another one away
+        let (ours, theirs) = (base.replace("# c\na", "a"), base.replace("# c\nb", "b"));
+        check(base, &ours, &theirs, "a: 1\nb: 1\nc: 1\nd: 1\n").unwrap();
+        // the entry has a new name
+        let (ours, theirs) = ("x:\n  k: 1\n", "# c\na:\n  k: 1\n");
+        check("a:\n  k: 1\n", ours, theirs, "# c\nx:\n  k: 1\n").unwrap();
     }
 
     /// One side moved an item, and the other one removed it or moved it to another place.
