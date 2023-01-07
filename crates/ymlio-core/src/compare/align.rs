@@ -3,6 +3,7 @@
 use super::Comparison;
 use super::data::{COMMON_TAG, Data, ValueId};
 use crate::sequence::{common, longest_increasing};
+use crate::text::on_one_line;
 use crate::tree::Kind;
 use std::collections::{HashMap, HashSet};
 
@@ -20,10 +21,10 @@ pub(super) struct Pair {
 pub(super) struct Identity(Vec<String>);
 
 impl Identity {
-    /// The name for a person.
+    /// The name for a person, on one line whatever is in it.
     pub(super) fn show(&self) -> String {
-        let is_shown = |part: &&String| !part.is_empty();
-        self.0.iter().filter(is_shown).cloned().collect::<Vec<_>>().join(" ")
+        let shown = self.0.iter().filter(|part| !part.is_empty());
+        shown.map(|part| on_one_line(part)).collect::<Vec<_>>().join(" ")
     }
 }
 

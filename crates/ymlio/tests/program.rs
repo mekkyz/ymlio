@@ -245,6 +245,78 @@ fn names_and_texts_cannot_change_the_terminal() {
         .expect(0, "\x1b[2J\n", &[]);
 }
 
+/// A key, a name or a value with a line break must not look like a line that ymlio has written.
+#[test]
+fn a_text_with_line_breaks_cannot_fake_a_message() {
+    let keys = "\"x\\nFORGED\\tkey\": {\"x\\rFORGED\": \"x\\nFORGED value\"}\n\"y\\nFORGED\": &a [1, 2]\nkind: \"x\\nFORGED kind\"\n\
+                metadata: {name: \"x\\nFORGED name\"}\nlist:\n- {name: \"x\\nFORGED item\", a: 1}\n- {name: \"x\\tb\", b: 1}\n";
+    let many = (0..20)
+        .map(|number| format!(", k{number}: {number}"))
+        .collect::<String>();
+    let item = format!("- {{name: \"x\\nFORGED item\"{many}}}\n");
+    let place = Workplace::new(&[
+        ("a.yml", keys),
+        ("b.yml", &keys.replace("a: 1", "a: 2").replace("[1, 2]", "[1]")),
+        ("two.yml", &format!("{keys}---\n{keys}")),
+        ("three.yml", &format!("{keys}---\n{}", keys.replace("1, 2", "1, 3"))),
+        ("items.yml", &item),
+        ("none.yml", "- 1\n"),
+        ("double.yml", "\"x\\nFORGED\": 1\n\"x\\nFORGED\": 2\n"),
+        ("patch.json", "[{\"op\": \"remove\", \"path\": \"/x\\nFORGED\"}]"),
+        ("parts/z.yml", "1\n"),
+    ]);
+    let mut faked = Vec::new();
+    for arguments in [
+        vec!["get", "a.yml", "zz"],
+        vec!["get", "a.yml", "\"x\\nFORGED\\tkey\".zz"],
+        vec!["get", "a.yml", "list[name=zz]"],
+        vec!["get", "a.yml", "list[name=zz].a"],
+        vec!["get", "--path", "a.yml:1"],
+        vec!["get", "two.yml", "kind"],
+        vec!["get", "two.yml", "kind", "--document", "x/y"],
+        vec!["set", "a.yml", "zz.b", "1"],
+        vec!["set", "a.yml", "\"y\\nFORGED\"", "1", "-n"],
+        vec!["set", "a.yml", "\"y\\nFORGED\".zz", "1", "-n"],
+        vec!["set", "*.yml", "zz.b", "1"],
+        vec!["set", "*.yml", "kind", "new", "--where", "kind=zz"],
+        vec!["set", "[ab].yml", "\"y\\nFORGED\"[0]", "7", "-n"],
+        vec!["delete", "a.yml", "zz"],
+        vec!["delete", "a.yml", "\"x\\nFORGED\\tkey\".zz", "-n"],
+        vec!["patch", "a.yml", "patch.json"],
+        vec!["paths", "a.yml"],
+        vec!["paths", "two.yml"],
+        vec!["why", "a.yml", "zz"],
+        vec!["why", "a.yml:1"],
+        vec!["diff", "a.yml", "b.yml"],
+        vec!["diff", "two.yml", "three.yml"],
+        vec!["diff", "items.yml", "none.yml"],
+        vec!["diff", "none.yml", "items.yml", "--format", "json"],
+        vec!["lint", "a.yml", "double.yml"],
+        vec!["lint", "double.yml", "--format", "github"],
+        vec!["split", "a.yml", "--only", "zz"],
+        vec!["split", "a.yml", "-o", "out"],
+        vec!["split", "a.yml", "--at", "zz"],
+        vec!["split", "two.yml", "-o", "out", "-n"],
+        vec!["split", "double.yml", "-o", "out"],
+        vec!["check", "a.yml", "parts"],
+        vec!["check", "a.yml", "parts", "--format", "json"],
+        vec!["combine", "parts", "--into", "a.yml"],
+        vec!["combine", "parts", "--into", "a.yml", "--delete", "-n"],
+        vec!["merge", "a.yml", "b.yml", "three.yml", "-n"],
+        vec!["__complete", "get", "a.yml", ""],
+    ] {
+        let ran = place.run(&arguments);
+        let all = ran.output + &ran.messages;
+        if all
+            .split(['\n', '\r'])
+            .any(|line| line.trim_start().starts_with("FORGED"))
+        {
+            faked.push(format!("{arguments:?} gives\n{all}"));
+        }
+    }
+    assert!(faked.is_empty(), "{}", faked.join("\n"));
+}
+
 #[test]
 fn the_tab_key_completes_commands_and_the_keys_of_the_file() {
     let place = Workplace::new(&[("compose.yml", COMPOSE)]);

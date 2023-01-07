@@ -425,6 +425,14 @@ impl<'t> Planner<'_, 't> {
             let hint = "change the key or use a name pattern such as {key}.yml";
             return Err(Problem::new("outside", message, hint).at(place));
         }
+        if name.contains(char::is_control) {
+            let message = format!(
+                "the file name {} contains a control character such as a line break",
+                excerpt(name)
+            );
+            let hint = "change the key or use a name pattern such as {index}.yml";
+            return Err(Problem::new("wrong-name", message, hint).at(place));
+        }
         if let Some((line, _)) = self.lines.get(&name.to_lowercase()) {
             let message = format!(
                 "line {line} and line {} give the same file {}",
@@ -816,6 +824,13 @@ mod tests {
                 None,
                 options,
                 "line 1 and line 2 give the same file a.yml",
+            ),
+            (
+                "name with a line break",
+                "a: 1\n\"b\\nc\": 2\n",
+                None,
+                options,
+                "the file name \"b\\nc.yml\" contains a control character such as a line break",
             ),
             (
                 "same name with upper case",

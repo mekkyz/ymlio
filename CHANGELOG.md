@@ -34,6 +34,8 @@ ymlio is written anew, in Rust. The old calls of version 0.1 still work.
 ### Good to know
 
 - `FILE:LINE` and `FILE:LINE:COLUMN` work wherever a path works: `ymlio get compose.yml:14`. `get --path` prints the path.
+- A key in double quotes in a path can have `\n`, `\t`, `\x1b` and `\u2028`, and messages write such a key in the same way. So
+  a text from a file can never look like a line of ymlio.
 - `ports.0` is the same as `ports[0]`, and `containers[name=web]` is the item with this name.
 - `set` and `delete` take a folder or a pattern in quotes and change all files or none. `--where kind=Deployment` chooses
   documents.
