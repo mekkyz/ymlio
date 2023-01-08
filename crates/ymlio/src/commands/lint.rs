@@ -1,7 +1,7 @@
 //! `ymlio lint`: values that programs read in another way than people.
 
 use super::{Entry, Group, option};
-use crate::broken::{Broken, explain};
+use crate::broken::{Broken, Row, explain};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, read, shown_name};
@@ -122,11 +122,13 @@ fn run(call: &Call) -> Result<Answer> {
             ));
             continue;
         }
-        if report.findings.iter().any(|finding| finding.rule == Rule::Syntax) {
-            // there is a finding for each mistake already, this is only the best explanation
+        let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
+        let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
+        if !lines.is_empty() {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let text = text::decode(&content).ok().filter(|_| is_wanted);
-            broken.push(text.and_then(|text| explain(name, &parse(text))));
+            let explained = text.and_then(|text| explain(name, &parse(text)));
+            broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));
         }
         if format == Format::Text && is_person_reading() {
             excerpts.push(with_excerpts(
@@ -152,6 +154,20 @@ fn run(call: &Call) -> Result<Answer> {
 
 /// So many broken files are explained, because each one takes a moment.
 const MOST_EXPLAINED: usize = 10;
+
+/// What an explanation says more than the findings in these lines: the cause only if it stands in another line, and the
+/// possible repair. `None` if the findings say everything.
+fn beside_findings(mut broken: Broken, lines: &[usize]) -> Option<Broken> {
+    broken.rows.retain(|row| !matches!(row, Row::Tip(_) | Row::Stop(_)));
+    if lines.contains(&broken.line) {
+        let is_sentence = matches!(broken.rows.first(), Some(Row::Text(_)));
+        let Some(Row::Text(first)) = is_sentence.then(|| broken.rows.remove(0)) else {
+            return None;
+        };
+        broken.message = format!("{}: {first}", broken.place);
+    }
+    Some(broken)
+}
 
 /// The cause and a possible repair of each broken file, for people.
 fn say_explanations(broken: Vec<Option<Broken>>) {

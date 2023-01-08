@@ -12,6 +12,10 @@ pub struct Broken {
     /// The file, the line of the cause and one sentence, such as `web.yml:3: a colon is missing after "ports"`. It starts
     /// with `line 3: ` if the text has no name.
     pub message: String,
+    /// The file and the line of the cause, as at the start of the message.
+    pub place: String,
+    /// The line of the cause, the first one is 1.
+    pub line: usize,
     /// The lines below it. Empty lines divide them.
     pub rows: Vec<Row>,
 }
@@ -21,6 +25,8 @@ pub struct Broken {
 pub enum Row {
     /// A sentence.
     Text(String),
+    /// Where reading stopped, if that is another line than the one of the cause.
+    Stop(String),
     /// What helps if there is no repair.
     Tip(String),
     /// A line of the file as it is.
@@ -43,10 +49,8 @@ const MOST_LINES: usize = 2;
 pub fn explain(name: &str, tree: &Tree) -> Option<Broken> {
     let problem = tree.problems().first()?;
     if let Some(words) = tree.looks_like() {
-        return Some(Broken {
-            message: message(name, problem, &format!("this is no YAML, it looks like {words}")),
-            rows: Vec::new(),
-        });
+        let what = format!("this is no YAML, it looks like {words}");
+        return Some(broken(name, problem, &what, Vec::new()));
     }
     let repairs = tree.repairs();
     let Some((best, others)) = repairs.split_first() else {
@@ -69,11 +73,8 @@ pub fn explain(name: &str, tree: &Tree) -> Option<Broken> {
     rows.push(text("With this change the file can be read. Nothing was written."));
     let line = |problem: &Problem| problem.place.map_or(1, |place| place.line);
     if best.causes.iter().all(|cause| line(cause) != line(problem)) {
-        rows.push(text(format!(
-            "Reading stopped at line {}: {}.",
-            line(problem),
-            problem.message
-        )));
+        let stop = format!("Reading stopped at line {}: {}.", line(problem), problem.message);
+        rows.push(Row::Stop(visible(&stop).into_owned()));
     }
     // a repair with the same words says nothing new
     let mut known = vec![advice(best)];
@@ -84,10 +85,7 @@ pub fn explain(name: &str, tree: &Tree) -> Option<Broken> {
             known.push(advice);
         }
     }
-    Some(Broken {
-        message: message(name, first, &first.message),
-        rows,
-    })
+    Some(broken(name, first, &first.message, rows))
 }
 
 /// All causes with what to do, in one sentence.
@@ -99,14 +97,20 @@ fn advice(repair: &Repair) -> String {
     causes.join(", then ")
 }
 
-fn message(name: &str, problem: &Problem, what: &str) -> String {
+fn broken(name: &str, problem: &Problem, what: &str, rows: Vec<Row>) -> Broken {
     let line = problem.place.map_or(1, |place| place.line);
     let place = if name.is_empty() {
         format!("line {line}")
     } else {
-        format!("{name}:{line}")
+        visible(&format!("{name}:{line}")).into_owned()
     };
-    visible(&format!("{place}: {what}")).into_owned()
+    let message = format!("{place}: {}", visible(what));
+    Broken {
+        message,
+        place,
+        line,
+        rows,
+    }
 }
 
 fn without_repair(name: &str, tree: &Tree, problem: &Problem) -> Broken {
@@ -130,10 +134,7 @@ fn without_repair(name: &str, tree: &Tree, problem: &Problem) -> Broken {
     } else {
         format!("{what}: {}", problem.message)
     };
-    Broken {
-        message: message(name, problem, &what),
-        rows,
-    }
+    broken(name, problem, &what, rows)
 }
 
 fn text(line: impl AsRef<str>) -> Row {
@@ -202,7 +203,7 @@ impl fmt::Display for Row {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Row::Text(text) if text.is_empty() => Ok(()),
-            Row::Text(text) => write!(formatter, "  {text}"),
+            Row::Text(text) | Row::Stop(text) => write!(formatter, "  {text}"),
             Row::Tip(tip) => write!(formatter, "  tip: {tip}"),
             Row::Old(line) => write!(formatter, "  - {line}"),
             Row::New(line) => write!(formatter, "  + {line}"),

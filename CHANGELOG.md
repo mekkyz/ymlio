@@ -44,7 +44,7 @@ ymlio is written anew, in Rust. The old calls of version 0.1 still work.
 - If a file cannot be read, every command and the view name the cause and show a possible repair that was tried. It is never
   written by itself. With 50 broken files from real questions that were kept aside until the end, the best repair was at the
   right place in 42 and exactly what was meant in 29, so look at it. A text that is no YAML at all, such as a log or program
-  code, gets only one sentence that says so.
+  code, gets only one sentence that says so, also from `lint`.
 - `--format json` works for `diff`, `check` and `split --dry-run`.
 - `lint --format sarif` gives each finding the number by which GitHub code scanning knows a line again, so old findings do
   not come back as new ones after lines above them have changed.
