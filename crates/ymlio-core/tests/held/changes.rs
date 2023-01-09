@@ -172,7 +172,7 @@ fn wanted(old: Option<&Value>, value: &str, read_as: ReadAs, judge: Judge) -> Op
     });
     let all = match read_as {
         ReadAs::LikeBefore if old_is_text && !quoted => vec![as_text],
-        ReadAs::LikeBefore => as_yaml.into_iter().chain([as_text]).collect(),
+        ReadAs::LikeBefore => vec![as_yaml?, as_text],
         _ => vec![as_yaml?],
     };
     Some(Wanted { all })
