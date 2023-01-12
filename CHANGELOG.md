@@ -16,6 +16,14 @@ ymlio is written anew, in Rust. The old calls of version 0.1 still work.
 - A name or a key never leads out of the target folder, and `__IMPORT` reads only below the folder of the file, unless
   `--allow-outside` is given.
 
+### Installation
+
+- Programs for Linux, macOS and Windows, each for x86_64 and aarch64. The Linux ones are static and start everywhere.
+- A script for Linux and macOS, packages for apt, dnf, zypper and apk, Homebrew, Scoop, winget, pip, npm, cargo, a container
+  image, a GitHub Action and a hook for pre-commit.
+- `go install` does not work any more, because ymlio is not a Go program now. [Coming from 0.1](docs/coming-from-0.1.md) has
+  the details.
+
 ### New commands
 
 - `combine DIR --into FILE` puts changed parts back, and `check` tells whether both still fit.
