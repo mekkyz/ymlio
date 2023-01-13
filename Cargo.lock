@@ -583,3 +583,10 @@ version = "1.0.0-dev"
 dependencies = [
  "granit-parser",
 ]
+
+[[package]]
+name = "ymlio-wasm"
+version = "1.0.0-dev"
+dependencies = [
+ "ymlio-core",
+]
