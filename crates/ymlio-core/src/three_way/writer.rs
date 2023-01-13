@@ -124,9 +124,12 @@ impl Writer {
 
     /// Takes over what was written with ours and theirs the other way round.
     pub(super) fn add_swapped(&mut self, other: Writer) {
-        for piece in other.pieces {
-            self.push(piece.swapped());
+        let mut pieces = other.pieces.into_iter().map(Piece::swapped);
+        if let Some(first) = pieces.next() {
+            self.push(first);
         }
+        // the lines between the others are right already
+        self.pieces.extend(pieces);
         self.is_moved |= other.is_moved;
         for (own, lost) in [
             (&mut self.lost_lines, other.lost_lines),
