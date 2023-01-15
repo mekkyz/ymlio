@@ -4,10 +4,10 @@ use super::changes::{ChangedValue, Request, Work, check_value, delete_all, simil
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
-use crate::input::{Source, joined};
+use crate::input::Source;
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes};
 use crate::places::{Choice, Wanted};
-use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern};
+use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
 use crate::writing::write_all;
 use std::path::Path as Folder;
 use ymlio_core::text::visible;
@@ -363,11 +363,10 @@ fn write(word: &str, changes: &[FileChange]) -> Result<()> {
     } else {
         fixed_folder(word)
     };
-    let start = joined(&folder, "");
+    // the same folder can be written in several ways, such as "k8s//a" and "k8s/a"
     let name = |place: &str| {
-        let place = place.strip_prefix("./").unwrap_or(place);
-        let below = place.strip_prefix(start.as_str()).unwrap_or(place);
-        below.trim_start_matches('/').to_string()
+        let place = Folder::new(place);
+        stored_name(&place.strip_prefix(&folder).unwrap_or(place).to_string_lossy())
     };
     let planned = changes
         .iter()
