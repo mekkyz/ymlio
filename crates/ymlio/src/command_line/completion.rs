@@ -18,6 +18,8 @@ use ymlio_core::{Address, Kind, NodeId, Step, Tree, is_yaml_name, parse};
 const VARIABLE: &str = "YMLIO_COMPLETE";
 /// The scripts of version 0.1 ask with this word.
 const OLD_QUESTION: &str = "__complete";
+/// zsh loads a script from its folder at the first tab key, and would only answer the second one without this line.
+const FIRST_TAB_OF_ZSH: &str = "[ \"$funcstack[1]\" = _ymlio ] && _clap_dynamic_completer_ymlio \"$@\"\n";
 /// Nobody wants to wait for a larger file after the tab key.
 const LARGEST: u64 = 20 << 20;
 
@@ -91,6 +93,9 @@ pub(crate) fn print_script(call: &Call, shell: &str) -> Result<Answer> {
     found
         .write_registration(VARIABLE, "ymlio", "ymlio", "ymlio", &mut script)
         .map_err(|error| Failure::new(format!("the script cannot be written: {error}")))?;
+    if shell == "zsh" {
+        script.extend_from_slice(FIRST_TAB_OF_ZSH.as_bytes());
+    }
     print_bytes(&script)?;
     Ok(Answer::Fine)
 }

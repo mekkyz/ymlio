@@ -353,6 +353,13 @@ fn the_tab_key_completes_commands_and_the_keys_of_the_file() {
             script.code == 0 && script.output.contains("YMLIO_COMPLETE") && script.messages.is_empty(),
             "{shell}"
         );
+        // zsh loads the file _ymlio at the first tab key, which has to be answered too
+        let last = script.output.lines().last().unwrap_or_default();
+        assert_eq!(
+            last.starts_with("[ \"$funcstack[1]\" = _ymlio ] && "),
+            shell == "zsh",
+            "{shell}: {last}"
+        );
     }
 }
 

@@ -12,8 +12,6 @@ import subprocess
 import sys
 import tempfile
 
-# zsh loads the file at the first tab key and would only answer the second one without this line.
-ZSH_FIRST_TAB = b'\n[ "$funcstack[1]" = _ymlio ] && _clap_dynamic_completer_ymlio "$@"\n'
 COMPLETION = {"bash": "ymlio.bash", "zsh": "_ymlio", "fish": "ymlio.fish", "powershell": "ymlio.ps1"}
 
 
@@ -51,8 +49,6 @@ def main():
         (output / folder).mkdir(parents=True, exist_ok=True)
     for shell, file in COMPLETION.items():
         script = subprocess.run([program, "completion", shell], check=True, stdout=subprocess.PIPE).stdout
-        if shell == "zsh":
-            script += ZSH_FIRST_TAB
         (output / "completion" / file).write_bytes(script)
     with tempfile.TemporaryDirectory() as folder:
         subprocess.run([program, "docs", folder], check=True, stderr=subprocess.DEVNULL)
