@@ -8,7 +8,7 @@ use crossterm::event::{
 };
 use crossterm::style::{Attribute, Color as Ink, Print, SetAttribute, SetBackgroundColor, SetForegroundColor};
 use crossterm::terminal::{self, Clear, EnterAlternateScreen, LeaveAlternateScreen};
-use crossterm::{execute, queue};
+use crossterm::{Command, execute};
 use ratatui_core::backend::{Backend, ClearType, WindowSize};
 use ratatui_core::buffer::Cell;
 use ratatui_core::layout::{Position, Size};
@@ -170,8 +170,15 @@ fn wait_for_signals() {
 /// Turns cells into what the terminal understands.
 #[derive(Default)]
 struct Painter {
-    waiting: Vec<u8>,
+    waiting: String,
     cursor: Position,
+}
+
+impl Painter {
+    /// Always as a sequence. `queue!` would ask Windows, and change its console at once and not in this order.
+    fn add(&mut self, command: impl Command) -> io::Result<()> {
+        command.write_ansi(&mut self.waiting).map_err(io::Error::other)
+    }
 }
 
 impl Backend for Painter {
@@ -180,42 +187,42 @@ impl Backend for Painter {
     fn draw<'a, Cells: Iterator<Item = (u16, u16, &'a Cell)>>(&mut self, cells: Cells) -> io::Result<()> {
         let mut next = None;
         let mut pen = Cell::default();
-        queue!(self.waiting, SetAttribute(Attribute::Reset))?;
+        self.add(SetAttribute(Attribute::Reset))?;
         for (x, y, cell) in cells {
             if next != Some((x, y)) {
-                queue!(self.waiting, MoveTo(x, y))?;
+                self.add(MoveTo(x, y))?;
             }
             next = Some((x + 1, y));
             if cell.modifier != pen.modifier {
                 // nothing switches only one of them off on every terminal
-                queue!(self.waiting, SetAttribute(Attribute::Reset))?;
+                self.add(SetAttribute(Attribute::Reset))?;
                 (pen.fg, pen.bg) = (Color::Reset, Color::Reset);
                 for (modifier, attribute) in ATTRIBUTES {
                     if cell.modifier.contains(modifier) {
-                        queue!(self.waiting, SetAttribute(attribute))?;
+                        self.add(SetAttribute(attribute))?;
                     }
                 }
                 pen.modifier = cell.modifier;
             }
             if cell.fg != pen.fg {
-                queue!(self.waiting, SetForegroundColor(ink(cell.fg)))?;
+                self.add(SetForegroundColor(ink(cell.fg)))?;
                 pen.fg = cell.fg;
             }
             if cell.bg != pen.bg {
-                queue!(self.waiting, SetBackgroundColor(ink(cell.bg)))?;
+                self.add(SetBackgroundColor(ink(cell.bg)))?;
                 pen.bg = cell.bg;
             }
-            queue!(self.waiting, Print(cell.symbol()))?;
+            self.add(Print(cell.symbol()))?;
         }
-        queue!(self.waiting, SetAttribute(Attribute::Reset))
+        self.add(SetAttribute(Attribute::Reset))
     }
 
     fn hide_cursor(&mut self) -> io::Result<()> {
-        queue!(self.waiting, Hide)
+        self.add(Hide)
     }
 
     fn show_cursor(&mut self) -> io::Result<()> {
-        queue!(self.waiting, Show)
+        self.add(Show)
     }
 
     fn get_cursor_position(&mut self) -> io::Result<Position> {
@@ -225,7 +232,7 @@ impl Backend for Painter {
 
     fn set_cursor_position<Place: Into<Position>>(&mut self, place: Place) -> io::Result<()> {
         self.cursor = place.into();
-        queue!(self.waiting, MoveTo(self.cursor.x, self.cursor.y))
+        self.add(MoveTo(self.cursor.x, self.cursor.y))
     }
 
     fn clear(&mut self) -> io::Result<()> {
@@ -240,7 +247,7 @@ impl Backend for Painter {
             ClearType::CurrentLine => terminal::ClearType::CurrentLine,
             ClearType::UntilNewLine => terminal::ClearType::UntilNewLine,
         };
-        queue!(self.waiting, Clear(region))
+        self.add(Clear(region))
     }
 
     fn size(&self) -> io::Result<Size> {
@@ -256,7 +263,7 @@ impl Backend for Painter {
 
     fn flush(&mut self) -> io::Result<()> {
         let mut output = stdout().lock();
-        output.write_all(&self.waiting)?;
+        output.write_all(self.waiting.as_bytes())?;
         self.waiting.clear();
         output.flush()
     }
@@ -456,9 +463,8 @@ mod tests {
         painter
             .draw([(4, 1, &cell), (5, 1, &bold), (9, 1, &bold)].into_iter())
             .unwrap();
-        let text = String::from_utf8(painter.waiting).unwrap();
         assert_eq!(
-            text,
+            painter.waiting,
             "\x1b[0m\x1b[2;5H\x1b[38;2;1;2;3ma\x1b[0m\x1b[1m\x1b[38;2;1;2;3ma\x1b[2;10Ha\x1b[0m"
         );
     }
