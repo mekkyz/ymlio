@@ -206,7 +206,13 @@ mod tests {
             changes: vec![
                 change(0, "a/größe/100%.yml", None, print("new")),
                 change(2, "b.yml", print("old"), print("")),
-                change(3, "odd\nname\\", print("old"), None),
+                // Windows has no such name
+                change(
+                    3,
+                    if cfg!(windows) { "odd name" } else { "odd\nname\\" },
+                    print("old"),
+                    None,
+                ),
             ],
         }
     }
