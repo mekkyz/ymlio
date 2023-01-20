@@ -122,16 +122,19 @@ pub fn decode(bytes: &[u8]) -> Result<&str> {
     })
 }
 
-/// Makes characters visible that could change the terminal or hide text, such as `\x1b` and `\u202e`.
-/// Every text from a file that people see goes through here.
+/// Makes characters visible that could change the terminal, hide text or cannot be seen, such as `\x1b`, `\u202e` and
+/// `\u200b`. Every text from a file that people see goes through here.
 pub fn visible(text: &str) -> Cow<'_, str> {
-    let is_kept = |character: char| matches!(character, '\n' | '\t') || !is_dangerous(character);
-    if text.chars().all(is_kept) {
+    let before = std::iter::once(None).chain(text.chars().map(Some));
+    let is_kept = |(before, character): (Option<char>, char)| {
+        matches!(character, '\n' | '\t') || !is_dangerous(character) && !is_lonely_joiner(before, character)
+    };
+    if before.clone().zip(text.chars()).all(is_kept) {
         return Cow::Borrowed(text);
     }
     let mut shown = String::with_capacity(text.len() + 8);
-    for character in text.chars() {
-        if is_kept(character) {
+    for (before, character) in before.zip(text.chars()) {
+        if is_kept((before, character)) {
             shown.push(character)
         } else {
             push_escape(&mut shown, character)
@@ -144,16 +147,18 @@ pub fn visible(text: &str) -> Cow<'_, str> {
 pub fn excerpt(text: &str) -> String {
     const LONGEST: usize = 30;
     let mut shown = String::from("\"");
+    let mut before = None;
     for (number, character) in text.chars().enumerate() {
         if number == LONGEST {
             shown.push_str("...");
             break;
         }
-        if is_dangerous(character) {
+        if is_dangerous(character) || is_lonely_joiner(before, character) {
             push_escape(&mut shown, character)
         } else {
             shown.push(character)
         }
+        before = Some(character);
     }
     shown.push('"');
     shown
@@ -163,7 +168,32 @@ pub fn excerpt(text: &str) -> String {
 pub(crate) fn is_dangerous(character: char) -> bool {
     let turns_direction =
         matches!(character, '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
-    character.is_control() || turns_direction || matches!(character, '\u{2028}' | '\u{2029}' | '\u{FEFF}')
+    let is_unseen = matches!(
+        character,
+        '\u{AD}'
+            | '\u{34F}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{17B4}'
+            | '\u{17B5}'
+            | '\u{180E}'
+            | '\u{200B}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{206A}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0000}'..='\u{E007F}'
+    );
+    character.is_control() || turns_direction || is_unseen
+}
+
+/// Persian, Hindi and many emoji need these two. Behind a letter such as `a` they only hide.
+fn is_lonely_joiner(before: Option<char>, character: char) -> bool {
+    matches!(character, '\u{200C}' | '\u{200D}') && before.is_none_or(|before| before.is_ascii())
 }
 
 fn push_escape(shown: &mut String, character: char) {
@@ -173,6 +203,7 @@ fn push_escape(shown: &mut String, character: char) {
         '\r' => write!(shown, "\\r"),
         '\t' => write!(shown, "\\t"),
         character if character.is_ascii() => write!(shown, "\\x{:02x}", u32::from(character)),
+        character if u32::from(character) > 0xFFFF => write!(shown, "\\U{:08x}", u32::from(character)),
         character => write!(shown, "\\u{:04x}", u32::from(character)),
     };
 }
@@ -244,7 +275,18 @@ mod tests {
             "\\x1b[31mred\\x07\n\tä\\u202e\\u0085"
         );
         assert!(matches!(visible("as it is 🎉"), Cow::Borrowed(_)));
+        // without this two names look the same and are not
+        assert_eq!(
+            visible("a\u{200b}b c\u{ad}d e\u{2060}f \u{feff}g\u{e0041}"),
+            "a\\u200bb c\\u00add e\\u2060f \\ufeffg\\U000e0041"
+        );
+        assert_eq!(visible("a\u{200d}b \u{200c}"), "a\\u200db \\u200c");
+        assert!(matches!(
+            visible("👩\u{200d}🔧 ❤\u{fe0f} می\u{200c}خواهم"),
+            Cow::Borrowed(_)
+        ));
         assert_eq!(excerpt("a\r\nb\x1b"), "\"a\\r\\nb\\x1b\"");
+        assert_eq!(excerpt("a\u{200d}b\u{200b}"), "\"a\\u200db\\u200b\"");
         assert_eq!(excerpt(&"ä".repeat(31)), format!("\"{}...\"", "ä".repeat(30)));
     }
 
