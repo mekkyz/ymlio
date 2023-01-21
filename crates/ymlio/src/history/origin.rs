@@ -165,7 +165,8 @@ pub(super) struct Search {
     common: HashSet<Clue>,
     /// For parts with usual values only: where the values of the own file stay, and where new ones are.
     usual: Option<[Places; 2]>,
-    taken: HashSet<(usize, PathId)>,
+    /// How often each value is new.
+    fresh: Option<HashMap<Clue, usize>>,
     siblings: HashMap<PathId, HashMap<PathId, (PathId, Match)>>,
     answers: HashMap<PathId, Option<Origin>>,
 }
@@ -197,7 +198,7 @@ impl Search {
             clues,
             common,
             usual: None,
-            taken: HashSet::new(),
+            fresh: None,
             siblings: HashMap::new(),
             answers: HashMap::new(),
         }
@@ -215,10 +216,6 @@ impl Search {
         let found = self
             .find_sibling(path, names)
             .or_else(|| self.find_elsewhere(path, may_be_alone, names));
-        if let Some(origin) = &found {
-            let source = self.sources.iter().position(|source| source.file == origin.old_file);
-            self.taken.extend(source.map(|source| (source, origin.old_path)));
-        }
         self.answers.insert(path, found.clone());
         found
     }
@@ -323,9 +320,6 @@ impl Search {
             let Some(source) = self.sources.get(number).filter(|source| source.has_lost(old_path)) else {
                 continue;
             };
-            if self.taken.contains(&(number, old_path)) {
-                continue;
-            }
             let overlap = overlap(&new, path, &source.before, old_path, names);
             let matching = if source.is_unchanged {
                 overlap.as_copy()
@@ -360,7 +354,7 @@ impl Search {
             .filter(|((number, _), same)| *number == 0 && **same * 2 >= count);
         let gone: Vec<_> = gone
             .map(|((_, old_path), _)| *old_path)
-            .filter(|old_path| own.has_lost(*old_path) && !self.taken.contains(&(0, *old_path)))
+            .filter(|old_path| own.has_lost(*old_path))
             .collect();
         let mut pairs = Vec::new();
         for old_path in gone {
@@ -398,21 +392,35 @@ impl Search {
         is_own() || is_whole_file() || has_nothing_else()
     }
 
-    /// One value that went away at one place only and has the same key.
-    fn find_single(&self, entry: &Entry, names: &Names) -> Option<Origin> {
+    /// True if a value is new at one place only.
+    fn is_new_once(&mut self, clue: &Clue, names: &Names) -> bool {
+        let before = self.own().map(|own| Rc::clone(&own.before));
+        let fresh = self.fresh.get_or_insert_with(|| {
+            let mut fresh = HashMap::new();
+            let is_new = |entry: &&Entry| before.as_ref().is_none_or(|before| !before.has(entry.path));
+            for entry in self.new.entries().iter().filter(|entry| entry.is_value).filter(is_new) {
+                *fresh.entry((names.last_step(entry.path), entry.content)).or_default() += 1;
+            }
+            fresh
+        });
+        fresh.get(clue) == Some(&1)
+    }
+
+    /// One value with the same key that went away at one place only. It must be new at one place only too, otherwise nobody
+    /// knows which of them it is.
+    fn find_single(&mut self, entry: &Entry, names: &Names) -> Option<Origin> {
         let clue = (names.last_step(entry.path), entry.content);
-        let [(number, old_path)] = self.clues.get(&clue)?.as_slice() else {
+        let [(number, old_path)] = *self.clues.get(&clue)?.as_slice() else {
             return None;
         };
-        let is_free = !self.taken.contains(&(*number, *old_path));
         let is_numbered = matches!(clue.0, Some(Step::Number(_)));
-        let source = self.sources.get(*number)?;
+        let source = self.sources.get(number)?;
         if !entry.is_telling(names)
             || is_numbered
             || self.common.contains(&clue)
-            || !is_free
             || source.is_unchanged
             || !self.may_be_alone(source, entry.path, names)
+            || !self.is_new_once(&clue, names)
         {
             return None;
         }
@@ -421,7 +429,7 @@ impl Search {
             of: 1,
             rule: Rule::OnlyValue,
         };
-        self.origin(entry.path, *number, *old_path, matching)
+        self.origin(entry.path, number, old_path, matching)
     }
 
     fn origin(&self, path: PathId, source: usize, old_path: PathId, matching: Match) -> Option<Origin> {

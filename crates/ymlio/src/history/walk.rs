@@ -173,11 +173,14 @@ impl Strand {
         if !is_chosen || self.is_name_only && difference.old.is_some() && difference.new.is_some() {
             return false;
         }
+        // in the overview each value is told at its own place
+        let is_listed = !self.todays(path).is_empty();
         // the place where an aliased value is written tells the same change already
-        let is_told = |origin: Option<PathId>| origin.is_some_and(|origin| names.contains(self.prefix, origin));
+        let is_told =
+            |origin: Option<PathId>| !is_listed && origin.is_some_and(|origin| names.contains(self.prefix, origin));
         match (difference.old, difference.new) {
             // the entries tell this themselves, only the overview has nothing else for an empty list
-            (Some(old), Some(new)) if old.is_only_filled(new) => !self.todays(path).is_empty(),
+            (Some(old), Some(new)) if old.is_only_filled(new) => is_listed,
             (Some(old), Some(new)) => !(old.origin == new.origin && is_told(old.origin)),
             (Some(entry), None) | (None, Some(entry)) => !(entry.is_merged && is_told(entry.origin)),
             (None, None) => false,

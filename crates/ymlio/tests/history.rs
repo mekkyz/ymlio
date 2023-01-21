@@ -5,6 +5,7 @@
 mod repository;
 
 use repository::{Json, Repository, log_program, read_json};
+use std::collections::HashSet;
 use ymlio::history::{Change, ChangeKind, Layout, Report, Request, history, to_json, to_text};
 
 fn request(repository: &Repository, file: &str, path: &str) -> Request {
@@ -2920,4 +2921,147 @@ fn a_part_with_usual_values_goes_to_another_parent() {
         "{email:?}"
     );
     assert_eq!(email[1], moved);
+}
+
+/// Two names or values that look the same and are not.
+#[test]
+fn characters_that_nobody_can_see_are_shown() {
+    let repository = Repository::new("unseen");
+    let text = "a: \"x\u{200b}y\"\nb: \"to\u{ad}day\"\nc: \"👩\u{200d}🔧\"\nd: \"\u{e0041}\"\n";
+    repository.commit("A\u{200b}nn", "see\u{200b}this \u{ad} end", &[("a.yml", text)]);
+    let file = repository.path("a.yml");
+    let request = Request {
+        file,
+        ..Request::default()
+    };
+    let report = history(&request).unwrap();
+    let layout = Layout {
+        width: None,
+        has_colour: false,
+        has_lines: false,
+    };
+    let shown = to_text(&report, &layout);
+    for expected in [
+        "A\\u200bnn",
+        "\"x\\u200by\"",
+        "\"to\\u00adday\"",
+        "see\\u200bthis \\u00ad end",
+        "👩\u{200d}🔧",
+        "\\U000e0041",
+    ] {
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
+    // JSON has only 16 bits behind \u
+    let json = to_json(&report);
+    assert!(
+        json.contains("\\udb40\\udc41") && !json.contains(['\u{200b}', '\u{ad}']),
+        "{json}"
+    );
+}
+
+/// A value came through a merge key before and is written directly today.
+#[test]
+fn the_list_has_values_that_came_through_a_merge_key_before() {
+    let repository = Repository::new("merge-key-before");
+    let first = "common: &c {restart: always, image: a}\nweb: {<<: *c, port: 1}\n";
+    repository.commit("Alice", "first", &[("a.yml", first)]);
+    repository.commit(
+        "Bob",
+        "never",
+        &[("a.yml", &first.replace("restart: always", "restart: never"))],
+    );
+    let written = "web: {port: 1, restart: never, image: a}\n";
+    repository.commit("Carol", "without common", &[("a.yml", written)]);
+    let expected = [
+        "Bob changed web.restart: always -> never",
+        "Alice added web.port: 1",
+        "Alice added web.image: a",
+    ];
+    assert_eq!(overview(&repository, "a.yml"), expected);
+    expect_list_like_paths(&repository, "a.yml");
+    // the common part stays
+    let both = format!("common: &c {{restart: never, image: a}}\n{written}api: {{<<: *c}}\n");
+    repository.commit("Dave", "common again", &[("b.yml", &first.replace("always", "never"))]);
+    repository.commit(
+        "Erin",
+        "web written out",
+        &[("b.yml", &both.replace("image: a}\napi", "image: b}\napi"))],
+    );
+    let found = overview(&repository, "b.yml");
+    assert!(
+        found.contains(&"Erin changed web.image: a -> b".to_string()),
+        "{found:?}"
+    );
+    expect_list_like_paths(&repository, "b.yml");
+}
+
+/// The list and the question for one value name the same commit, and each value is there once.
+#[track_caller]
+fn expect_list_like_paths(repository: &Repository, file: &str) {
+    let request = Request {
+        file: repository.path(file),
+        ..Request::default()
+    };
+    let listed = history(&request).unwrap().changes;
+    let mut paths = HashSet::new();
+    for change in &listed {
+        let path = &change.place.path;
+        assert!(paths.insert(path), "{path} is there twice");
+        let asked = ask(repository, file, path).changes;
+        let newest = asked.iter().find(|change| change.from.is_none()).unwrap();
+        let [listed, asked] = [change, newest].map(|change| (change.commit.clone(), change.kind));
+        assert_eq!(listed, asked, "{path}");
+    }
+}
+
+#[test]
+fn a_part_that_is_split_into_two_gives_the_list_and_the_path_the_same_answer() {
+    let repository = Repository::new("one-part-into-two");
+    let job = |name: &str, timeout: &str| {
+        format!(
+            "  {name}:\n    needs: pre-job\n    runs-on: mich\n    timeout: {timeout}\n    steps:\n      - name: Checkout\n        \
+             uses: checkout\n      - name: Install\n        run: install\n        if: always\n"
+        )
+    };
+    repository.commit(
+        "Alice",
+        "one job",
+        &[("a.yml", &format!("jobs:\n{}", job("e2e", "10")))],
+    );
+    let two = format!("jobs:\n{}{}", job("e2e-cli", "10"), job("e2e-web", "20"));
+    repository.commit("Bob", "split into two", &[("a.yml", &two)]);
+    let expected = [
+        "Bob renamed jobs.e2e-web from a.yml jobs.e2e (7 of 8)",
+        "Alice added jobs.e2e.needs: pre-job",
+    ];
+    expect(&repository, "a.yml", "jobs.e2e-web.needs", &expected);
+    let found = overview(&repository, "a.yml");
+    assert_eq!(found[0], "Bob changed jobs.e2e-web.timeout: 10 -> 20");
+    assert!(
+        found[1..].iter().all(|line| line.starts_with("Alice added")),
+        "{found:?}"
+    );
+    assert_eq!(found.len(), 16);
+    expect_list_like_paths(&repository, "a.yml");
+    // the question for both parts says the same about each of them
+    let jobs = lines(&ask(&repository, "a.yml", "jobs"));
+    assert!(jobs.contains(&expected[0].to_string()), "{jobs:?}");
+    assert!(
+        jobs.contains(&"Bob renamed jobs.e2e-cli from a.yml jobs.e2e (8 of 8)".to_string()),
+        "{jobs:?}"
+    );
+}
+
+/// One value went away and two like it are new, so nobody knows which of them it was.
+#[test]
+fn a_single_value_that_is_new_twice_is_no_move() {
+    let repository = Repository::new("new-twice");
+    let text = |web: &str, api: &str, db: &str| format!("web: {{a: 1{web}}}\napi: {{a: 2{api}}}\ndb: {{a: 3{db}}}\n");
+    let zone = ", zone: europe-west";
+    repository.commit("Alice", "first", &[("a.yml", &text(zone, "", ""))]);
+    repository.commit("Bob", "two", &[("a.yml", &text("", zone, zone))]);
+    for path in ["api.zone", "db.zone"] {
+        expect(&repository, "a.yml", path, &[&format!("Bob added {path}: europe-west")]);
+    }
+    expect_list_like_paths(&repository, "a.yml");
 }
