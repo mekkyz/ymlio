@@ -23,6 +23,7 @@ The program is then in `target/debug/ymlio`.
 |---|---|
 | `crates/ymlio-core` | the library: reads, cuts, changes and proves texts. It touches no file and prints nothing |
 | `crates/ymlio` | the program: one file for each command in `src/commands` |
+| `crates/ymlio-wasm`, `playground` | the library for a browser, and the [page](playground/README.md) that shows it |
 | `docs` | the pages. The ones in `docs/commands` are made from the help |
 | `packaging` | everything for a release, see [its page](packaging/README.md) |
 

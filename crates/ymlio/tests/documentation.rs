@@ -33,7 +33,7 @@ fn pages() -> BTreeMap<String, String> {
     let mut names: Vec<String> = ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]
         .map(String::from)
         .to_vec();
-    names.push("packaging/README.md".into());
+    names.extend(["packaging/README.md", "playground/README.md"].map(String::from));
     for entry in fs::read_dir(project().join("docs")).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
         if name.ends_with(".md") {
