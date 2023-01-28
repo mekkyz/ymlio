@@ -1,11 +1,13 @@
 //! One version of a file: all its places with what stands there, in an order that makes two versions quick to compare.
 
 use super::names::{DocumentName, Field, Names, PathId, Step, TextId, WHOLE_FILE};
+use super::numbering::Numbering;
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
+use std::rc::Rc;
 use ymlio_core::reader::{Form, read};
 use ymlio_core::text::{decode, line_start};
 use ymlio_core::{Kind, NodeId, Problem, Result, Span, Style, Tree, parse};
@@ -41,7 +43,7 @@ pub(super) struct Entry {
     pub(super) span: Span,
     value_start: u32,
     /// The number among its neighbours, the first one is 0.
-    position: u32,
+    pub(super) position: u32,
     /// Where the value is written, if it comes through an alias.
     pub(super) origin: Option<PathId>,
     /// It comes through a merge key, which has its own entry.
@@ -51,6 +53,12 @@ pub(super) struct Entry {
 }
 
 impl Entry {
+    /// What stands there, equal for two entries if every program reads the same.
+    pub(super) fn meaning(&self) -> (Option<Content>, u64) {
+        let is_followed = self.content.shape == Shape::Alias && self.target != 0;
+        ((!is_followed).then_some(self.content), self.target)
+    }
+
     pub(super) fn is_same(&self, other: &Entry) -> bool {
         let is_alias = self.content.shape == Shape::Alias && other.content.shape == Shape::Alias;
         let is_same = self.content == other.content || is_alias && self.target == other.target;
@@ -77,7 +85,7 @@ impl Entry {
 /// All places of one version, sorted by their path.
 #[derive(Debug)]
 pub(super) struct Snapshot {
-    text: String,
+    text: Rc<str>,
     /// Where each line after the first one starts.
     line_starts: OnceCell<Vec<usize>>,
     entries: Vec<Entry>,
@@ -91,6 +99,8 @@ pub(super) struct Snapshot {
     pub(super) has_open_aliases: bool,
     /// Keys whose lists hold texts such as `PORT=80`.
     pub(super) variable_keys: HashSet<TextId>,
+    /// Names that several entries of a list have. The first entry is known by its name, the others by their number.
+    doubles: HashMap<PathId, Vec<PathId>>,
 }
 
 /// How versions are read.
@@ -118,10 +128,10 @@ impl Snapshot {
             flat.add_comments();
         }
         let (entries, objects, has_open_aliases) = (flat.entries, flat.objects, !flat.follows_aliases);
-        let (aliases, variable_keys) = (flat.aliases, flat.variable_keys);
+        let (aliases, variable_keys, doubles) = (flat.aliases, flat.variable_keys, flat.doubles);
         drop(tree);
         Ok(Snapshot {
-            text,
+            text: text.into(),
             line_starts: OnceCell::new(),
             entries,
             inner: OnceCell::new(),
@@ -129,13 +139,14 @@ impl Snapshot {
             objects,
             has_open_aliases,
             variable_keys,
+            doubles,
         })
     }
 
     /// A file with nothing in it.
     pub(super) fn empty() -> Snapshot {
         Snapshot {
-            text: String::new(),
+            text: "".into(),
             line_starts: OnceCell::new(),
             entries: Vec::new(),
             inner: OnceCell::new(),
@@ -143,7 +154,36 @@ impl Snapshot {
             objects: Vec::new(),
             has_open_aliases: false,
             variable_keys: HashSet::new(),
+            doubles: HashMap::new(),
         }
+    }
+
+    /// The same version with the numbers that the entries of its lists have in a newer one.
+    pub(super) fn with_numbers(&self, numbering: &Numbering, names: &mut Names) -> Snapshot {
+        let mut renamed = |entry: &Entry| Entry {
+            path: numbering.newer(entry.path, names),
+            origin: entry.origin.map(|origin| numbering.newer(origin, names)),
+            ..*entry
+        };
+        let mut entries: Vec<_> = self.entries.iter().map(&mut renamed).collect();
+        entries.sort_unstable_by_key(|entry| entry.path);
+        let aliases = self.aliases.values().map(renamed);
+        Snapshot {
+            text: Rc::clone(&self.text),
+            line_starts: self.line_starts.clone(),
+            entries,
+            inner: OnceCell::new(),
+            aliases: aliases.map(|entry| (entry.path, entry)).collect(),
+            objects: self.objects.clone(),
+            has_open_aliases: self.has_open_aliases,
+            variable_keys: self.variable_keys.clone(),
+            doubles: HashMap::new(),
+        }
+    }
+
+    /// The other entries with the name of this one.
+    pub(super) fn doubles_of(&self, path: PathId) -> Option<&[PathId]> {
+        self.doubles.get(&path).map(Vec::as_slice)
     }
 
     pub(super) fn entries(&self) -> &[Entry] {
@@ -333,6 +373,7 @@ struct Flat<'run, 'text> {
     budget: usize,
     /// Keys whose lists hold texts such as `PORT=80` in this version.
     variable_keys: HashSet<TextId>,
+    doubles: HashMap<PathId, Vec<PathId>>,
     no_text: TextId,
 }
 
@@ -350,6 +391,7 @@ impl<'run, 'text> Flat<'run, 'text> {
             follows_aliases: true,
             budget: 0,
             variable_keys: HashSet::new(),
+            doubles: HashMap::new(),
         }
     }
 
@@ -414,6 +456,7 @@ impl<'run, 'text> Flat<'run, 'text> {
             self.aliases.clear();
             self.objects.clear();
             self.anchors.clear();
+            self.doubles.clear();
             self.budget = MOST_FROM_ALIASES;
             for (path, root) in self.name_documents() {
                 self.read_document(path, root, care);
@@ -748,8 +791,14 @@ impl<'run, 'text> Flat<'run, 'text> {
         }
         for (number, item) in tree.children(list.node).enumerate() {
             let position = u32::try_from(number).unwrap_or(u32::MAX);
-            let named = self.name_of(item, has_variables).filter(|step| known.insert(*step));
-            let step = named.unwrap_or(Step::Number(position));
+            let named = self.name_of(item, has_variables);
+            let step = named
+                .filter(|step| known.insert(*step))
+                .unwrap_or(Step::Number(position));
+            if let Some(named) = named.filter(|named| *named != step) {
+                let [named, other] = [named, step].map(|step| self.names.add(list.path, step));
+                self.doubles.entry(named).or_default().push(other);
+            }
             open.push(Open {
                 node: item,
                 path: self.names.add(list.path, step),

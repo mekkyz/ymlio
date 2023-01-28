@@ -1,9 +1,11 @@
 //! Where a value was before, if it is new at its place. Every answer is a guess with a rule and its numbers.
 
 use super::names::{DocumentName, Names, PathId, Step, WHOLE_FILE};
+use super::numbering::Numbering;
 use super::repository::FileId;
 use super::snapshot::{Content, Entry, Shape, Snapshot};
 use std::collections::{HashMap, HashSet};
+use std::hash::RandomState;
 use std::rc::Rc;
 
 /// The rule behind a guess.
@@ -34,7 +36,9 @@ pub(super) struct Origin {
     pub(super) path: PathId,
     pub(super) old_file: FileId,
     pub(super) old_path: PathId,
+    /// The entries of its lists below the old place have the numbers of the new one.
     pub(super) old: Rc<Snapshot>,
+    pub(super) numbering: Rc<Numbering>,
     pub(super) matching: Match,
     pub(super) is_copy: bool,
 }
@@ -157,8 +161,9 @@ fn distance(one: PathId, two: PathId, names: &Names) -> usize {
 
 /// Finds the old places for what is new in one file.
 #[derive(Debug)]
-pub(super) struct Search {
+pub(super) struct Search<'run> {
     new: Rc<Snapshot>,
+    hasher: &'run RandomState,
     /// The sources, the own file is the first one if it was there before.
     sources: Vec<Source>,
     own_file: FileId,
@@ -177,8 +182,14 @@ pub(super) struct Search {
 /// So many places with the same value are looked at.
 const MOST_PLACES: usize = 200;
 
-impl Search {
-    pub(super) fn new(new: Rc<Snapshot>, own_file: FileId, sources: Vec<Source>, names: &Names) -> Search {
+impl<'run> Search<'run> {
+    pub(super) fn new(
+        new: Rc<Snapshot>,
+        own_file: FileId,
+        sources: Vec<Source>,
+        hasher: &'run RandomState,
+        names: &Names,
+    ) -> Search<'run> {
         let mut clues: HashMap<Clue, Vec<_>> = HashMap::new();
         let mut common = HashSet::new();
         for (number, source) in sources.iter().enumerate() {
@@ -196,6 +207,7 @@ impl Search {
         }
         Search {
             new,
+            hasher,
             sources,
             own_file,
             clues,
@@ -231,15 +243,8 @@ impl Search {
             self.siblings.insert(parent, pairs);
         }
         let (old_path, matching) = *self.siblings.get(&parent)?.get(&path)?;
-        let own = self.own()?;
-        Some(Origin {
-            path,
-            old_file: own.file,
-            old_path,
-            old: Rc::clone(&own.before),
-            matching,
-            is_copy: false,
-        })
+        self.own()?;
+        self.origin(path, 0, old_path, matching, names)
     }
 
     fn pair_siblings(&self, parent: PathId, names: &mut Names) -> HashMap<PathId, (PathId, Match)> {
@@ -342,7 +347,7 @@ impl Search {
             }
         }
         let (number, old_path, matching) = best?;
-        self.origin(path, number, old_path, matching)
+        self.origin(path, number, old_path, matching, names)
     }
 
     /// A part of the same file with values such as `false` that are everywhere. It has to be the only one that went away and
@@ -386,7 +391,7 @@ impl Search {
             rivals.extend(Pair::new((&new, other), (&own.before, best.old_path), names));
         }
         let is_mutual = only_best(&rivals).is_some_and(|rival| rival.path == path);
-        is_mutual.then(|| self.origin(path, 0, best.old_path, best.matching))?
+        is_mutual.then(|| self.origin(path, 0, best.old_path, best.matching, names))?
     }
 
     /// A small part such as `permissions` looks the same in many places. Inside of another part that is new it has to come
@@ -434,12 +439,12 @@ impl Search {
 
     /// One value with the same key that went away at one place only. It must be new at one place only too, otherwise nobody
     /// knows which of them it is.
-    fn find_single(&mut self, entry: &Entry, names: &Names) -> Option<Origin> {
+    fn find_single(&mut self, entry: &Entry, names: &mut Names) -> Option<Origin> {
         let clue = (names.last_step(entry.path), entry.content);
         let [(number, old_path)] = *self.clues.get(&clue)?.as_slice() else {
             return None;
         };
-        let is_numbered = matches!(clue.0, Some(Step::Number(_)));
+        let is_numbered = names.is_numbered(entry.path);
         let source = self.sources.get(number)?;
         if !entry.is_telling(names)
             || is_numbered
@@ -455,16 +460,30 @@ impl Search {
             of: 1,
             rule: Rule::OnlyValue,
         };
-        self.origin(entry.path, number, old_path, matching)
+        self.origin(entry.path, number, old_path, matching, names)
     }
 
-    fn origin(&self, path: PathId, source: usize, old_path: PathId, matching: Match) -> Option<Origin> {
+    fn origin(
+        &self,
+        path: PathId,
+        source: usize,
+        old_path: PathId,
+        matching: Match,
+        names: &mut Names,
+    ) -> Option<Origin> {
         let source = self.sources.get(source)?;
+        let old = Rc::clone(&source.before);
+        let numbering = Numbering::of_parts((&self.new, path), (&old, old_path), self.hasher, names);
         Some(Origin {
             path,
             old_file: source.file,
             old_path,
-            old: Rc::clone(&source.before),
+            old: if numbering.is_empty() {
+                old
+            } else {
+                Rc::new(old.with_numbers(&numbering, names))
+            },
+            numbering: Rc::new(numbering),
             matching,
             is_copy: source.is_unchanged,
         })
@@ -491,7 +510,7 @@ fn children_missing_in(has: &Snapshot, lacks: &Snapshot, parent: PathId, names: 
 /// A renamed key with a single value: the value must tell something and be there once on both sides.
 fn only_value(new: &Entry, old: &Entry, added: &[Entry], gone: &[Entry], names: &Names) -> Option<Match> {
     let count = |entries: &[Entry]| entries.iter().filter(|entry| entry.is_same(new)).count();
-    let is_numbered = |entry: &Entry| matches!(names.last_step(entry.path), Some(Step::Number(_)));
+    let is_numbered = |entry: &Entry| names.is_numbered(entry.path);
     let is_only = new.is_same(old)
         && new.is_value
         && old.is_value

@@ -903,17 +903,301 @@ fn quotes_around_a_key_are_no_change() {
     assert_eq!(report.place.document.as_deref(), Some("Job/x"));
 }
 
+/// The same contents are the same entry, also with another number. The number counts only if the contents are new.
 #[test]
-fn entries_without_a_name_are_known_by_their_number_and_this_is_said() {
+fn entries_without_a_name_are_known_by_their_contents() {
     let repository = Repository::new("numbers");
-    repository.commit("Alice", "first", &[("a.yml", "x:\n  ports: ['80', '443']\n")]);
-    repository.commit("Bob", "insert", &[("a.yml", "x:\n  ports: ['22', '80', '443']\n")]);
+    let ports = |ports: &str| format!("x:\n  ports: [{ports}]\n");
+    repository.commit("Alice", "first", &[("a.yml", &ports("'80', '443'"))]);
+    repository.commit("Bob", "insert", &[("a.yml", &ports("'22', '80', '443'"))]);
     let report = ask(&repository, "a.yml", "x.ports[0]");
-    assert_eq!(
-        lines(&report),
-        ["Bob changed x.ports[0]: '80' -> '22'", "Alice added x.ports[0]: '80'"]
+    assert_eq!(lines(&report), ["Bob added x.ports[0]: '22'"]);
+    assert_eq!(report.notes, [""; 0]);
+    expect(&repository, "a.yml", "x.ports[1]", &["Alice added x.ports[0]: '80'"]);
+    let found = overview(&repository, "a.yml");
+    let expected = [
+        "Bob added x.ports[0]: '22'",
+        "Alice added x.ports[1]: '80'",
+        "Alice added x.ports[2]: '443'",
+    ];
+    assert_eq!(found, expected);
+    expect(
+        &repository,
+        "a.yml",
+        "x",
+        &["Bob added x.ports[0]: '22'", "Alice added x: 2 values"],
     );
-    assert!(report.notes[0].contains("known by their number") && report.notes[0].ends_with("x.ports"));
+    // in between, another order, and one less
+    repository.commit("Carol", "in between", &[("a.yml", &ports("'22', '80', '8080', '443'"))]);
+    repository.commit("Dave", "sort", &[("a.yml", &ports("'443', '8080', '22', '80'"))]);
+    repository.commit("Erin", "no 8080", &[("a.yml", &ports("'443', '22', '80'"))]);
+    let whole = [
+        "Erin removed x.ports[1]: '8080'",
+        "Carol added x.ports[2]: '8080'",
+        "Bob added x.ports[0]: '22'",
+        "Alice added x.ports: 2 values",
+    ];
+    expect(&repository, "a.yml", "x.ports", &whole);
+    expect(&repository, "a.yml", "x.ports[0]", &["Alice added x.ports[1]: '443'"]);
+    expect_list_like_paths(&repository, "a.yml");
+    // it comes back with the same contents at another place
+    repository.commit("Frank", "8080 again", &[("a.yml", &ports("'8080', '443', '22', '80'"))]);
+    let back = [
+        "Frank came back x.ports[0]: '8080'",
+        "Erin removed x.ports[1]: '8080'",
+        "Carol added x.ports[2]: '8080'",
+    ];
+    expect(&repository, "a.yml", "x.ports[0]", &back);
+    assert_eq!(overview(&repository, "a.yml")[0], back[0]);
+    assert!(lines(&ask(&repository, "a.yml", "x")).contains(&back[0].to_string()));
+}
+
+#[test]
+fn an_entry_without_a_name_that_changes_is_known_by_its_place() {
+    let repository = Repository::new("changed-entries");
+    let steps = |steps: &[&str]| format!("web:\n  steps:\n{}", steps.concat());
+    let checkout = "    - uses: checkout@v3\n      with: {depth: 0, path: src}\n";
+    let make = "    - run: make\n      shell: bash\n";
+    let test = "    - run: make test\n      shell: bash\n      if: always\n";
+    repository.commit("Alice", "first", &[("a.yml", &steps(&[checkout, make, test]))]);
+    // one more at the start, and the one behind it changes at the same time
+    let cache = "    - uses: cache@v1\n";
+    let newer = checkout.replace("v3", "v4");
+    repository.commit("Bob", "cache", &[("a.yml", &steps(&[cache, &newer, make, test]))]);
+    let checkout_uses = [
+        "Bob changed web.steps[1].uses: checkout@v3 -> checkout@v4",
+        "Alice added web.steps[0].uses: checkout@v3",
+    ];
+    expect(&repository, "a.yml", "web.steps[1].uses", &checkout_uses);
+    expect(
+        &repository,
+        "a.yml",
+        "web.steps[3].if",
+        &["Alice added web.steps[2].if: always"],
+    );
+    expect_list_like_paths(&repository, "a.yml");
+    // a key goes away and comes back while the numbers change
+    let silent = test.replace("      if: always\n", "");
+    repository.commit("Carol", "no if", &[("a.yml", &steps(&[cache, &newer, &silent, make]))]);
+    repository.commit("Dave", "no cache", &[("a.yml", &steps(&[&newer, &silent, make]))]);
+    repository.commit("Erin", "if again", &[("a.yml", &steps(&[&newer, make, test]))]);
+    let condition = [
+        "Erin came back web.steps[2].if: always",
+        "Carol removed web.steps[3].if: always",
+        "Alice added web.steps[2].if: always",
+    ];
+    expect(&repository, "a.yml", "web.steps[2].if", &condition);
+    let all = lines(&ask(&repository, "a.yml", "web"));
+    assert!(
+        condition[..2].iter().all(|line| all.contains(&line.to_string())),
+        "{all:?}"
+    );
+    assert!(
+        all.contains(&"Dave removed web.steps[0]: 1 values".to_string()),
+        "{all:?}"
+    );
+    assert_eq!(all.len(), 6, "{all:?}");
+    expect_list_like_paths(&repository, "a.yml");
+}
+
+/// The note names only lists in which the place really decided, and with their names of today.
+#[test]
+fn a_note_says_where_only_the_place_in_a_list_decided() {
+    let repository = Repository::new("by-place");
+    let file = |name: &str, entries: &str| format!("{name}:\n  image: nginx:1\n  user: shop\n  list: [{entries}]\n");
+    repository.commit("Alice", "first", &[("a.yml", &file("web", "one, two"))]);
+    repository.commit("Bob", "one is clear", &[("a.yml", &file("web", "one, seven"))]);
+    for path in ["web.list[1]", "web", ""] {
+        let report = ask(&repository, "a.yml", path);
+        assert!(lines(&report).contains(&"Bob changed web.list[1]: two -> seven".to_string()));
+        assert_eq!(report.notes, [""; 0], "{path}");
+    }
+    repository.commit("Carol", "two are not", &[("a.yml", &file("web", "four, six"))]);
+    repository.commit("Dave", "rename", &[("a.yml", &file("api", "four, six"))]);
+    let note = "entries without name or id are known by their contents, and by their place in the list if these are new: \
+                api.list";
+    let in_list = Request {
+        file: repository.path("a.yml"),
+        ..Request::default()
+    };
+    for request in [
+        request(&repository, "a.yml", "api.list[0]"),
+        request(&repository, "a.yml", "api"),
+        request(&repository, "a.yml", ""),
+        in_list,
+    ] {
+        let report = history(&request).unwrap();
+        assert_eq!(report.notes, [note], "{:?}", request.path);
+    }
+    // a value next to it has nothing to do with the list
+    assert_eq!(ask(&repository, "a.yml", "api.user").notes, [""; 0]);
+}
+
+/// A part gets another name or goes into another file, and at the same time an entry comes in front of the others.
+#[test]
+fn entries_without_a_name_in_a_part_that_moves() {
+    let part = |name: &str, steps: &str| {
+        let own = ["image", "user", "host", "zone", "mail"].map(|key| format!("  {key}: {key}-of-web\n"));
+        format!("{name}:\n{}  steps: [{steps}]\n", own.concat())
+    };
+    let (old, new) = ("{run: make}, {run: test}", "{run: init}, {run: make}, {run: test}");
+    let repository = Repository::new("moved-entries");
+    repository.commit("Alice", "first", &[("a.yml", &format!("x: 1\n{}", part("web", old)))]);
+    repository.commit(
+        "Bob",
+        "other name",
+        &[("a.yml", &format!("x: 1\n{}", part("api", new)))],
+    );
+    let expected = [
+        "Bob renamed api from a.yml web (5 of 8)",
+        "Alice added web.steps[1].run: test",
+    ];
+    expect(&repository, "a.yml", "api.steps[2].run", &expected);
+    expect(
+        &repository,
+        "a.yml",
+        "api.steps[0].run",
+        &["Bob added api.steps[0].run: init"],
+    );
+    expect_list_like_paths(&repository, "a.yml");
+    repository.commit(
+        "Carol",
+        "other file",
+        &[
+            ("a.yml", "x: 1\n"),
+            ("b.yml", &format!("y: 1\n{}", part("api", "{run: make}, {run: test}"))),
+        ],
+    );
+    let expected = ["Carol moved api from a.yml api (5 of 7)", expected[0], expected[1]];
+    expect(&repository, "b.yml", "api.steps[1].run", &expected);
+    let went = lines(&ask(&repository, "a.yml", "api.steps[2].run"));
+    assert_eq!(
+        went[0], "Carol removed api.steps[2].run: test to b.yml api.steps[1].run",
+        "{went:?}"
+    );
+    // the whole file gets another name
+    repository.delete("b.yml");
+    repository.commit("Dave", "new name", &[("c.yml", &format!("y: 1\n{}", part("api", new)))]);
+    let found = lines(&ask(&repository, "c.yml", "api.steps[2].run"));
+    assert_eq!(found[0], "Dave renamed  from b.yml (6 of 9)", "{found:?}");
+    assert_eq!(found[1..], expected);
+    expect_list_like_paths(&repository, "c.yml");
+}
+
+/// Each side of a merge has its own numbers.
+#[test]
+fn entries_without_a_name_on_both_sides_of_a_merge() {
+    let repository = Repository::new("merged-entries");
+    let text = |entries: &str| format!("list: [{entries}]\nx: 1\n");
+    repository.commit("Alice", "first", &[("a.yml", &text("one, two, three"))]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Bob", "at the start", &[("a.yml", &text("zero, one, two, three"))]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Carol", "in between", &[("a.yml", &text("one, two, half, three"))]);
+    repository.commit("Dave", "no two", &[("a.yml", &text("one, half, three"))]);
+    let both = text("zero, one, half, three");
+    repository.merge("Erin", "merge", "side", &[("a.yml", &both)]);
+    let expected = [
+        "Bob added list[0]: zero",
+        "Carol added list[2]: half",
+        "Alice added list[1]: one",
+        "Alice added list[3]: three",
+        "Alice added x: 1",
+    ];
+    let mut found = overview(&repository, "a.yml");
+    found.sort_unstable();
+    let mut sorted = expected.map(str::to_string);
+    sorted.sort_unstable();
+    assert_eq!(found, sorted);
+    expect_list_like_paths(&repository, "a.yml");
+    expect(&repository, "a.yml", "list[3]", &["Alice added list[2]: three"]);
+    let all = lines(&ask(&repository, "a.yml", "list"));
+    assert!(all.contains(&"Dave removed list[1]: two".to_string()), "{all:?}");
+    assert!(all.iter().all(|line| !line.starts_with("Erin")), "{all:?}");
+}
+
+/// The number of an entry that is gone can belong to another one that is still there.
+#[test]
+fn a_number_that_is_gone_today() {
+    let repository = Repository::new("gone-number");
+    let text = |entries: &str| format!("list: [{entries}]\nx: 1\n");
+    repository.commit("Alice", "first", &[("a.yml", &text("one, two, three"))]);
+    repository.commit("Bob", "no three", &[("a.yml", &text("one, two"))]);
+    let expected = ["Bob removed list[2]: three", "Alice added list[2]: three"];
+    expect(&repository, "a.yml", "list[2]", &expected);
+    // two has another number now, so nothing with this number went away
+    repository.commit("Carol", "no one", &[("a.yml", &text("two"))]);
+    let problem = history(&request(&repository, "a.yml", "list[1]")).unwrap_err();
+    assert_eq!(problem.message, "there is no entry [1] in list");
+    assert_eq!(problem.hint, "there is list[0]");
+}
+
+#[test]
+fn entries_with_the_same_name_are_known_by_their_contents_too() {
+    let repository = Repository::new("doubles-that-move");
+    let steps = |steps: &str| format!("args: [{steps}]\n");
+    repository.commit("Alice", "first", &[("a.yml", &steps("--x=1, --x=2, --y=1"))]);
+    repository.commit(
+        "Bob",
+        "one in front",
+        &[("a.yml", &steps("--new=1, --x=1, --x=2, --y=1"))],
+    );
+    expect(&repository, "a.yml", "args[2]", &["Alice added args[1]: --x=2"]);
+    assert_eq!(overview(&repository, "a.yml")[0], "Bob added args[--new=]: --new=1");
+    expect_list_like_paths(&repository, "a.yml");
+    // the first one goes away, so the second one gets the name
+    repository.commit("Carol", "no first", &[("a.yml", &steps("--new=1, --x=2, --y=1"))]);
+    expect(&repository, "a.yml", "args[--x=]", &["Alice added args[1]: --x=2"]);
+    expect_list_like_paths(&repository, "a.yml");
+    let report = ask(&repository, "a.yml", "args");
+    assert_eq!(lines(&report)[0], "Carol removed args[--x=]: --x=1");
+}
+
+#[test]
+fn a_name_that_is_there_twice_is_said() {
+    let repository = Repository::new("name-twice");
+    let text =
+        "steps:\n  - {name: wait, run: a}\n  - {name: x, run: b}\n  - {name: wait, run: c}\nargs: [-v=1, -v=2, -v=3]\n";
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    let note = "2 entries of steps are called wait: this is steps[0], the other one is steps[2]";
+    for path in ["steps[name=wait].run", "steps[0].run", "steps[name=wait]"] {
+        assert_eq!(ask(&repository, "a.yml", path).notes, [note], "{path}");
+    }
+    let note = "3 entries of args are called -v: this is args[0], the others are args[1], args[2]";
+    assert_eq!(ask(&repository, "a.yml", "args[-v=]").notes, [note]);
+    for path in ["steps[2].run", "steps[name=x].run", "steps", ""] {
+        assert_eq!(ask(&repository, "a.yml", path).notes, [""; 0], "{path}");
+    }
+}
+
+#[test]
+fn a_path_through_a_merge_key_is_explained() {
+    let repository = Repository::new("path-through-merge");
+    let text = "base: &base {image: nginx, user: me}\nweb: {<<: *base, port: 1}\napi: {<<: [*base], port: 2}\n";
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    let without_api = "base: &base {image: nginx, user: me}\nweb: {<<: *base, port: 1}\n";
+    repository.commit("Bob", "no api", &[("a.yml", without_api)]);
+    for (path, expected) in [
+        ("web.\"<<\".image", "did you mean web.image"),
+        ("api.\"<<\".image", "did you mean api.image"),
+        ("api.<<[0].user", "did you mean api.user"),
+    ] {
+        let problem = history(&request(&repository, "a.yml", path)).unwrap_err();
+        assert_eq!(
+            problem.message, "a value that comes through << has a path without it",
+            "{path}"
+        );
+        assert_eq!(problem.hint, expected, "{path}");
+    }
+    let problem = history(&request(&repository, "a.yml", "web.<<.nothing")).unwrap_err();
+    assert!(problem.message.starts_with("there is no key"), "{problem}");
+    // the merge key itself has a history
+    let expected = ["Bob removed api.<<[0]: *base", "Alice added api.<<[0]: *base"];
+    let found = lines(&ask(&repository, "a.yml", "api.<<"));
+    assert!(
+        found.len() == 2 && found[0].starts_with("Bob removed"),
+        "{found:?} {expected:?}"
+    );
 }
 
 #[test]
@@ -2262,7 +2546,7 @@ fn links_are_followed_only_to_usual_files() {
 fn the_program_has_exit_codes_and_colours_only_for_people() {
     let repository = Repository::new("program");
     repository.commit("Alice", "first", &[("a.yml", "a: 1\nb: [1, 2]\n")]);
-    repository.commit("Bob", "second", &[("a.yml", "a: 2\nb: [1, 2]\n")]);
+    repository.commit("Bob", "second", &[("a.yml", "a: 2\nb: [3, 4]\n")]);
     let run = |arguments: &[&str]| {
         let mut command = std::process::Command::new(log_program());
         let output = command
@@ -2279,7 +2563,7 @@ fn the_program_has_exit_codes_and_colours_only_for_people() {
     assert!(!text.contains('\x1b'));
     assert!(run(&["a.yml", "a", "--color", "always"]).1.contains("\x1b["));
     let (_, text, notes) = run(&["a.yml", "b[0]"]);
-    assert_eq!(text.lines().count(), 1);
+    assert_eq!(text.lines().count(), 2);
     assert!(notes.starts_with("note: entries without name or id"), "{notes}");
     assert_eq!(run(&["a.yml", "a", "-n1"]).1.lines().count(), 1);
     assert_eq!(
