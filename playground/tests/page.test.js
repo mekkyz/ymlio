@@ -162,6 +162,18 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await until(tab, "#whole-broken", "this is no YAML, it looks like program code");
   });
 
+  page("the copy buttons fill the clipboard", async (tab, browser) => {
+    await browser.defaultBrowserContext().overridePermissions(server.address, ["clipboard-read", "clipboard-sanitized-write"]);
+    const copied = () => tab.evaluate(() => navigator.clipboard.readText());
+    await tab.click("#copy-whole");
+    await until(tab, "#status", "Copied.");
+    assert.equal(await copied(), await value(tab, "whole"));
+    for (const command of ["apart", "back"]) {
+      await tab.click(`[data-copy=${command}]`);
+      await tab.waitForFunction((words) => navigator.clipboard.readText().then((found) => found === words), {}, await text(tab, `#${command}`));
+    }
+  });
+
   page("nothing from a file becomes a part of the page", async (tab) => {
     const evil = `"<img src=x onerror=alert(1)>": no\n"a\u202eb": |\n  <script>alert(2)</script>\n`;
     await drop(tab, [["<b>x</b>.yml", evil]]);
