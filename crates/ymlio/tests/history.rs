@@ -2026,6 +2026,10 @@ fn file_names_are_taken_as_they_are() {
         ":(glob)x.yml",
         "quote\"'.yml",
     ];
+    // Windows has no names with these signs
+    let is_possible = |name: &&str| !(cfg!(windows) && name.contains(['*', ':', '"']));
+    let names: Vec<&str> = names.into_iter().filter(is_possible).collect();
+    assert!(names.len() > 2);
     let files: Vec<_> = names.iter().map(|name| (*name, "a: 1\n")).collect();
     repository.commit("Alice", "first", &files);
     for name in names {
