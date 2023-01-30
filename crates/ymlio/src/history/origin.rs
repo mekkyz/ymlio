@@ -120,7 +120,12 @@ const FEWEST_INSIDE_NEW: usize = 5;
 
 impl Pair {
     /// The less the two places have to do with each other, the more values must be the same.
-    fn new(new: (&Snapshot, PathId), old: (&Snapshot, PathId), names: &mut Names) -> Option<Pair> {
+    fn new(
+        new: (&Snapshot, PathId),
+        old: (&Snapshot, PathId),
+        hasher: &RandomState,
+        names: &mut Names,
+    ) -> Option<Pair> {
         const FEWEST: usize = 3;
         const OTHER_KEY: usize = 10;
         let ((new, path), (old, old_path)) = (new, old);
@@ -131,7 +136,7 @@ impl Pair {
             true => FEWEST_INSIDE_NEW,
             false => OTHER_KEY,
         };
-        let overlap = overlap(new, path, old, old_path, names);
+        let overlap = overlap((new, path), (old, old_path), hasher, names);
         let of = overlap.new.max(overlap.old);
         let matching = overlap.as_half(of, false).filter(|_| overlap.same >= fewest)?;
         Some(Pair {
@@ -264,6 +269,7 @@ impl<'run> Search<'run> {
             objects.find(|(other, _)| *other == path).map(|(_, name)| *name)
         };
         let mut scores = Vec::new();
+        let (added_values, gone_values) = (Values::new(new, &added, names), Values::new(old, &gone, names));
         for (number, new_entry) in added.iter().enumerate() {
             for old_entry in &gone {
                 let is_same_object = || {
@@ -274,8 +280,12 @@ impl<'run> Search<'run> {
                 let matching = if new_entry.is_value || old_entry.is_value {
                     only_value(new_entry, old_entry, &added, &gone, names)
                 } else {
-                    let overlap = overlap(new, new_entry.path, old, old_entry.path, names);
                     let is_same = is_document && is_same_object();
+                    if !is_same && !added_values.may_be_half(new_entry.path, &gone_values, old_entry.path) {
+                        continue;
+                    }
+                    let places = ((&**new, new_entry.path), (&**old, old_entry.path));
+                    let overlap = overlap(places.0, places.1, self.hasher, names);
                     overlap.as_half(overlap.new.max(overlap.old), is_same)
                 };
                 if let Some(matching) = matching {
@@ -328,7 +338,7 @@ impl<'run> Search<'run> {
             let Some(source) = self.sources.get(number).filter(|source| source.has_lost(old_path)) else {
                 continue;
             };
-            let overlap = overlap(&new, path, &source.before, old_path, names);
+            let overlap = overlap((&new, path), (&source.before, old_path), self.hasher, names);
             let matching = if source.is_unchanged {
                 overlap.as_copy()
             } else {
@@ -369,7 +379,7 @@ impl<'run> Search<'run> {
             .collect();
         let mut pairs = Vec::new();
         for old_path in gone {
-            pairs.extend(Pair::new((&new, path), (&own.before, old_path), names));
+            pairs.extend(Pair::new((&new, path), (&own.before, old_path), self.hasher, names));
         }
         let best = only_best(&pairs)?;
         let [stays, added] = self.usual.get_or_insert_with(|| {
@@ -388,7 +398,8 @@ impl<'run> Search<'run> {
         let others = added.like(&own.before, best.old_path, names)?;
         let mut rivals = Vec::new();
         for (other, _) in others.into_iter().filter(|(_, same)| *same * 2 >= count) {
-            rivals.extend(Pair::new((&new, other), (&own.before, best.old_path), names));
+            let old = (&*own.before, best.old_path);
+            rivals.extend(Pair::new((&new, other), old, self.hasher, names));
         }
         let is_mutual = only_best(&rivals).is_some_and(|rival| rival.path == path);
         is_mutual.then(|| self.origin(path, 0, best.old_path, best.matching, names))?
@@ -561,7 +572,46 @@ impl Overlap {
     }
 }
 
-fn overlap(new: &Snapshot, new_path: PathId, old: &Snapshot, old_path: PathId, names: &mut Names) -> Overlap {
+/// The single values of some parts, wherever they stand in them.
+struct Values {
+    /// All aliases count as the same value, because two names can mean the same.
+    counts: HashMap<PathId, HashMap<Option<Content>, usize>>,
+}
+
+impl Values {
+    fn new(snapshot: &Snapshot, parts: &[Entry], names: &Names) -> Values {
+        let mut counts = HashMap::new();
+        for part in parts.iter().filter(|part| !part.is_value) {
+            let counts: &mut HashMap<_, _> = counts.entry(part.path).or_default();
+            for value in snapshot.values(part.path, names) {
+                let content = (value.content.shape != Shape::Alias).then_some(value.content);
+                *counts.entry(content).or_default() += 1;
+            }
+        }
+        Values { counts }
+    }
+
+    /// False if two parts cannot share half of their values. This is far quicker than a look at each place.
+    fn may_be_half(&self, part: PathId, others: &Values, other: PathId) -> bool {
+        let (Some(one), Some(two)) = (self.counts.get(&part), others.counts.get(&other)) else {
+            return true;
+        };
+        let shared = one
+            .iter()
+            .map(|(value, count)| two.get(value).map_or(0, |other| *other.min(count)));
+        let most = one.values().sum::<usize>().max(two.values().sum());
+        shared.sum::<usize>() * 2 >= most
+    }
+}
+
+/// Counts the equal values. Entries of lists without a name are the same ones if they have the same contents.
+fn overlap(
+    (new, new_path): (&Snapshot, PathId),
+    (old, old_path): (&Snapshot, PathId),
+    hasher: &RandomState,
+    names: &mut Names,
+) -> Overlap {
+    let numbering = Numbering::of_parts((new, new_path), (old, old_path), hasher, names);
     let mut found = Overlap {
         same: 0,
         telling: 0,
@@ -571,6 +621,7 @@ fn overlap(new: &Snapshot, new_path: PathId, old: &Snapshot, old_path: PathId, n
     for value in new.values(new_path, names).copied().collect::<Vec<_>>() {
         found.new += 1;
         let place = names.transfer(value.path, new_path, old_path);
+        let place = numbering.older(place, names);
         if old.get(place).is_some_and(|old| old.is_same(&value)) {
             found.same += 1;
             found.telling += usize::from(value.is_telling(names));
@@ -580,8 +631,8 @@ fn overlap(new: &Snapshot, new_path: PathId, old: &Snapshot, old_path: PathId, n
 }
 
 /// Compares two whole files, for a file that got another name.
-pub(super) fn compare_files(new: &Snapshot, old: &Snapshot, names: &mut Names) -> Option<Match> {
-    let found = overlap(new, WHOLE_FILE, old, WHOLE_FILE, names);
+pub(super) fn compare_files(new: &Snapshot, old: &Snapshot, hasher: &RandomState, names: &mut Names) -> Option<Match> {
+    let found = overlap((new, WHOLE_FILE), (old, WHOLE_FILE), hasher, names);
     found.as_half(found.old.max(found.new), false)
 }
 

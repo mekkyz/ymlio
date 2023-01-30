@@ -1049,7 +1049,7 @@ fn entries_without_a_name_in_a_part_that_moves() {
         &[("a.yml", &format!("x: 1\n{}", part("api", new)))],
     );
     let expected = [
-        "Bob renamed api from a.yml web (5 of 8)",
+        "Bob renamed api from a.yml web (7 of 8)",
         "Alice added web.steps[1].run: test",
     ];
     expect(&repository, "a.yml", "api.steps[2].run", &expected);
@@ -1068,7 +1068,7 @@ fn entries_without_a_name_in_a_part_that_moves() {
             ("b.yml", &format!("y: 1\n{}", part("api", "{run: make}, {run: test}"))),
         ],
     );
-    let expected = ["Carol moved api from a.yml api (5 of 7)", expected[0], expected[1]];
+    let expected = ["Carol moved api from a.yml api (7 of 7)", expected[0], expected[1]];
     expect(&repository, "b.yml", "api.steps[1].run", &expected);
     let went = lines(&ask(&repository, "a.yml", "api.steps[2].run"));
     assert_eq!(
@@ -1079,7 +1079,7 @@ fn entries_without_a_name_in_a_part_that_moves() {
     repository.delete("b.yml");
     repository.commit("Dave", "new name", &[("c.yml", &format!("y: 1\n{}", part("api", new)))]);
     let found = lines(&ask(&repository, "c.yml", "api.steps[2].run"));
-    assert_eq!(found[0], "Dave renamed  from b.yml (6 of 9)", "{found:?}");
+    assert_eq!(found[0], "Dave renamed  from b.yml (8 of 9)", "{found:?}");
     assert_eq!(found[1..], expected);
     expect_list_like_paths(&repository, "c.yml");
 }
@@ -3551,4 +3551,69 @@ fn a_value_of_a_deleted_file_is_found_on_every_side() {
     assert_eq!(problem.hint, "the last version had a");
     let problem = history(&request(&repository, "a.yml", "x.a")).unwrap_err();
     assert_eq!(problem.hint, "the last version had a", "{problem}");
+}
+
+#[test]
+fn a_file_in_another_folder_is_suggested() {
+    let repository = Repository::new("wrong-folder");
+    let files = [
+        "docker/compose.yml",
+        "web/app/compose.yaml",
+        "web/values.yml",
+        "a/b/c/compose.yml",
+        "z/compose.yml",
+    ];
+    let files: Vec<_> = files.iter().map(|name| (*name, "a: 1\n")).collect();
+    repository.commit("Alice", "first", &files);
+    let hint = |file: &str| history(&request(&repository, file, "a")).unwrap_err().hint;
+    let path = |file: &str| repository.path(file);
+    let expected = format!(
+        "did you mean {} or {} or {}",
+        path("docker/compose.yml"),
+        path("z/compose.yml"),
+        path("web/app/compose.yaml")
+    );
+    assert_eq!(hint("compose.yml"), expected);
+    assert_eq!(
+        hint("web/values.yaml"),
+        format!("did you mean {}", path("web/values.yml"))
+    );
+    assert_eq!(
+        hint("nowhere/Values.yml"),
+        format!("did you mean {}", path("web/values.yml"))
+    );
+    assert_eq!(hint("other.yml"), "check the name");
+    // from inside of a folder it is what somebody can type there
+    let run = |folder: &str, file: &str| {
+        let mut command = std::process::Command::new(log_program());
+        let output = command.args([file, "a"]).current_dir(path(folder)).output().unwrap();
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert!(run("", "values.yml").contains("tip: did you mean web/values.yml\n"));
+    assert!(run("web/app", "values.yml").contains("tip: did you mean ../values.yml\n"));
+    assert!(run("docker", "web/values.yml").contains("tip: did you mean ../web/values.yml\n"));
+}
+
+/// An entry is mostly the same, although the numbers inside of it are other ones, and the one before it goes away.
+#[test]
+fn an_entry_without_a_name_with_another_list_inside() {
+    let repository = Repository::new("list-in-a-list");
+    let text = |entries: &str| format!("steps: [{entries}]\nx: 1\n");
+    let entry = |args: &str| format!("{{run: make, shell: bash, args: [{args}]}}");
+    let before = format!("first, gone, {}", entry("one, two, three, four"));
+    repository.commit("Alice", "first", &[("a.yml", &text(&before))]);
+    let after = format!("first, {}", entry("zero, three, four, one"));
+    repository.commit("Bob", "other arguments", &[("a.yml", &text(&after))]);
+    expect(
+        &repository,
+        "a.yml",
+        "steps[1].run",
+        &["Alice added steps[2].run: make"],
+    );
+    let expected = ["Alice added steps[2].args[2]: three"];
+    expect(&repository, "a.yml", "steps[1].args[1]", &expected);
+    let found = overview(&repository, "a.yml");
+    let bob: Vec<_> = found.iter().filter(|line| line.starts_with("Bob")).collect();
+    assert_eq!(bob, ["Bob changed steps[1].args[0]: two -> zero"], "{found:?}");
+    expect_list_like_paths(&repository, "a.yml");
 }

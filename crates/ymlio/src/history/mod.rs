@@ -150,7 +150,8 @@ pub fn history(request: &Request) -> Result<Report> {
     let file = repository.add_file(&name);
     let head = repository.head();
     let Some(newest) = repository.newest(file, head)? else {
-        return Err(address.unknown_to_git());
+        let similar = repository.files_called(&name)?;
+        return Err(address.unknown_to_git(&repository.prefix, &similar));
     };
     let question = Question {
         request,

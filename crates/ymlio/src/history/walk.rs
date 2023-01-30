@@ -6,7 +6,7 @@
 use super::names::{Names, PathId, Step, WHOLE_FILE};
 use super::numbering::Numbering;
 use super::origin::{Match, Origin, Search, Source, changes_shape, compare_files, is_silent, may_be_yaml};
-use super::repository::{CommitId, FileId, NOT_COMMITTED, Order, Repository, Texts, Version};
+use super::repository::{CommitId, FileId, NOT_COMMITTED, Order, Repository, Texts, Version, distance};
 use super::snapshot::{Compared, Difference, Entry, Reading, Shape, Snapshot, differences, type_name};
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::rc::Rc;
@@ -911,7 +911,7 @@ impl<'run> Walk<'run> {
             let Some((start, old)) = readable else {
                 continue;
             };
-            let Some(matching) = compare_files(new, &old, self.names) else {
+            let Some(matching) = compare_files(new, &old, self.reading.hasher, self.names) else {
                 continue;
             };
             // the file that brings the most values along, also if a smaller one is more alike
@@ -1424,7 +1424,7 @@ impl<'run> Walk<'run> {
             let Version::Readable(new) = self.repository.version_of(id, self.names, self.reading)? else {
                 continue;
             };
-            let Some(matching) = compare_files(&new, old, self.names) else {
+            let Some(matching) = compare_files(&new, old, self.reading.hasher, self.names) else {
                 continue;
             };
             if best.is_none() || matching.same > most {
@@ -2224,18 +2224,6 @@ fn tops(entries: &HashMap<PathId, Entry>, shapes: &HashSet<PathId>, names: &Name
     tops
 }
 
-/// How far two files are apart, counted in folders that they do not share.
-fn distance(one: &str, two: &str) -> usize {
-    let folders = |name: &str| -> Vec<String> {
-        let mut parts: Vec<_> = name.split('/').map(str::to_string).collect();
-        parts.pop();
-        parts
-    };
-    let (one, two) = (folders(one), folders(two));
-    let shared = one.iter().zip(&two).take_while(|(one, two)| one == two).count();
-    one.len() + two.len() - 2 * shared
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2282,12 +2270,5 @@ mod tests {
             one.join(names_only, &names).is_some(),
             "new names are followed on their own"
         );
-    }
-
-    #[test]
-    fn files_next_to_each_other_are_near() {
-        assert_eq!(distance("a/b.yml", "a/c.yml"), 0);
-        assert_eq!(distance("a/b.yml", "c.yml"), 1);
-        assert_eq!(distance("a/x/b.yml", "a/y/z/c.yml"), 3);
     }
 }
