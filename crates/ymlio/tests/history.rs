@@ -3617,3 +3617,87 @@ fn an_entry_without_a_name_with_another_list_inside() {
     assert_eq!(bob, ["Bob changed steps[1].args[0]: two -> zero"], "{found:?}");
     expect_list_like_paths(&repository, "a.yml");
 }
+
+/// The comments of a list without names move with their entries.
+#[test]
+fn comments_of_entries_that_get_another_number() {
+    let repository = Repository::new("moving-comments");
+    repository.commit(
+        "Alice",
+        "first",
+        &[("a.yml", "list:\n  - one # first\n  - two # second\n  - three\n")],
+    );
+    repository.commit(
+        "Bob",
+        "zero",
+        &[("a.yml", "list:\n  - zero\n  - one # first\n  - two\n  - three\n")],
+    );
+    repository.commit(
+        "Carol",
+        "no one",
+        &[("a.yml", "list:\n  - zero\n  - two\n  - three # last\n")],
+    );
+    let asked = Request {
+        has_comments: true,
+        ..request(&repository, "a.yml", "list")
+    };
+    let found = lines(&history(&asked).unwrap());
+    let expected = [
+        "Carol comment list[2]: # last",
+        "Carol removed list[1]: one",
+        "Bob added list[0]: zero",
+        "Bob comment list[1]: # second",
+        "Alice added list: 3 values",
+    ];
+    assert_eq!(found, expected);
+    assert!(!table(&history(&asked).unwrap()).contains('?'));
+}
+
+/// Several things are followed through the commit that gave the file its name, and entries got other numbers in it.
+#[test]
+fn a_value_comes_back_after_a_new_name_of_the_file_and_new_numbers() {
+    let repository = Repository::new("numbers-and-names");
+    let own: String = ["image", "user", "host", "zone"]
+        .map(|key| format!("{key}: {key}-of-web\n"))
+        .concat();
+    let file = |entries: &[&str]| format!("{own}steps:\n{}", entries.concat());
+    let (init, make) = ("  - {run: init}\n", "  - {run: make, shell: bash, on: fail}\n");
+    let silent = make.replace(", on: fail", "");
+    let test = "  - {run: test, shell: bash}\n";
+    repository.commit("Alice", "first", &[("a.yml", &file(&[make, test]))]);
+    repository.commit("Bob", "no on", &[("a.yml", &file(&[&silent, test]))]);
+    repository.delete("a.yml");
+    repository.commit("Carol", "new name, init", &[("b.yml", &file(&[init, &silent, test]))]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit(
+        "Dave",
+        "side",
+        &[("b.yml", &file(&[init, &silent, test]).replace("zone-of", "area-of"))],
+    );
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit(
+        "Erin",
+        "main",
+        &[("b.yml", &file(&[init, &silent, test]).replace("host-of", "name-of"))],
+    );
+    let both = |make: &str| {
+        file(&[init, make, test])
+            .replace("zone-of", "area-of")
+            .replace("host-of", "name-of")
+    };
+    repository.merge("Frank", "merge", "side", &[("b.yml", &both(&silent))]);
+    repository.commit("Grace", "on again", &[("b.yml", &both(make))]);
+    let expected = [
+        "Grace came back steps[1].on: fail",
+        "Carol renamed  from a.yml (8 of 9)",
+        "Bob removed steps[0].on: fail",
+        "Alice added steps[0].on: fail",
+    ];
+    expect(&repository, "b.yml", "steps[1].on", &expected);
+    let all = lines(&ask(&repository, "b.yml", ""));
+    for line in expected {
+        let line = line.replace("Alice added steps[0].on: fail", "Alice added : 9 values");
+        assert!(all.contains(&line), "{line}: {all:?}");
+    }
+    expect_list_like_paths(&repository, "b.yml");
+}
