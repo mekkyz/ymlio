@@ -44,6 +44,9 @@ pub(super) enum Step {
     Entry(Field, TextId),
     /// An entry of a list without a name, the first one is 0.
     Number(u32),
+    /// An entry of a list without a name that is not in this version. It is known by its contents, and by a number if the
+    /// same contents are missing several times.
+    Missing(u64, u32),
     /// The same key again in one map. The last one counts and has no number, the first one is 1.
     Again(u32),
     /// The comments of a place.
@@ -170,6 +173,11 @@ impl Names {
         })
     }
 
+    /// True for an entry of a list without a name.
+    pub(super) fn is_numbered(&self, path: PathId) -> bool {
+        matches!(self.last_step(path), Some(Step::Number(_) | Step::Missing(..)))
+    }
+
     pub(super) fn is_document(&self, path: PathId) -> bool {
         matches!(self.last_step(path), Some(Step::Document(_)))
     }
@@ -216,6 +224,7 @@ impl Names {
                 Step::Key(key) => shown.push_str(&show_key(self.text(key), shown.is_empty())),
                 Step::Entry(field, name) => shown.push_str(&show_entry(field, self.text(name))),
                 Step::Number(number) => shown.push_str(&format!("[{number}]")),
+                Step::Missing(..) => shown.push_str("[?]"),
                 Step::Again(number) => shown.push_str(&format!(" (key number {number})")),
                 Step::Comment => {}
             }

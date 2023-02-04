@@ -130,6 +130,7 @@ pub(super) struct Repository {
     changed: Option<(CommitId, CommitId, Rc<[ChangedFile]>)>,
     /// Author and subject of merges that git does not list for a file.
     merges: HashMap<CommitId, Rc<Commit>>,
+    content_ids: HashMap<(FileId, CommitId), Option<String>>,
 }
 
 impl Repository {
@@ -164,6 +165,7 @@ impl Repository {
             ranks: 0,
             changed: None,
             merges: HashMap::new(),
+            content_ids: HashMap::new(),
         };
         let Some(head) = repository.objects.read("HEAD^{commit}")? else {
             return Err(Problem::new(
@@ -460,6 +462,25 @@ impl Repository {
         Ok(content.is_some_and(|content| content.contains(&b'=')))
     }
 
+    /// The id of the content that a file has in a commit. The same content has the same id.
+    pub(super) fn content_id(&mut self, file: FileId, commit: CommitId) -> Result<Option<String>> {
+        if let Some(known) = self.content_ids.get(&(file, commit)) {
+            return Ok(known.clone());
+        }
+        let name = format!("{}:{}", self.id(commit), self.name(file));
+        let object = self.objects.read(&name)?;
+        let id = object
+            .filter(|object| object.kind == ObjectKind::File)
+            .map(|object| object.id);
+        self.content_ids.insert((file, commit), id.clone());
+        Ok(id)
+    }
+
+    /// True if a commit has the file.
+    pub(super) fn has_file(&mut self, file: FileId, commit: CommitId) -> Result<bool> {
+        Ok(self.content_id(file, commit)?.is_some())
+    }
+
     /// Reads a file as it was in a commit.
     pub(super) fn version(
         &mut self,
@@ -652,6 +673,34 @@ impl Repository {
         Ok(found)
     }
 
+    /// Files of the last commit that have this name in another folder or with the other ending of YAML, the nearest ones first.
+    pub(super) fn files_called(&mut self, wanted: &str) -> Result<Vec<String>> {
+        const MOST_FOLDERS: usize = 20_000;
+        const MOST: usize = 3;
+        let name_of = |file: &str| {
+            let name = file.rsplit('/').next().unwrap_or_default().to_lowercase();
+            let stem = name.strip_suffix(".yaml").or_else(|| name.strip_suffix(".yml"));
+            stem.map_or(name.clone(), |stem| format!("{stem}.yml"))
+        };
+        let wanted_name = name_of(wanted);
+        let mut open = vec![(String::new(), format!("{}^{{tree}}", self.id(self.head)))];
+        let (mut found, mut folders) = (Vec::new(), 0);
+        while let Some((folder, id)) = open.pop().filter(|_| folders < MOST_FOLDERS) {
+            folders += 1;
+            for item in self.read_folder(&id)? {
+                let path = format!("{folder}{}", item.name);
+                if item.is_folder() {
+                    open.push((format!("{path}/"), item.id));
+                } else if item.is_file() && name_of(&path) == wanted_name {
+                    found.push(path);
+                }
+            }
+        }
+        found.sort_by_cached_key(|file| (distance(file, wanted), file.clone()));
+        found.truncate(MOST);
+        Ok(found)
+    }
+
     /// The files next to a file, above it and below its folder, as they are in a commit.
     pub(super) fn files_near(&mut self, commit: CommitId, file: FileId, most: usize) -> Result<Vec<(String, String)>> {
         let name = self.name(file).to_string();
@@ -748,6 +797,18 @@ pub(super) fn read_content(content: Vec<u8>, names: &mut Names, reading: Reading
         Ok(snapshot) => Version::Readable(Rc::new(snapshot)),
         Err(problem) => Version::Unreadable(problem.to_string()),
     }
+}
+
+/// How far two files are apart, counted in folders that they do not share.
+pub(super) fn distance(one: &str, two: &str) -> usize {
+    let folders = |name: &str| -> Vec<String> {
+        let mut parts: Vec<_> = name.split('/').map(str::to_string).collect();
+        parts.pop();
+        parts
+    };
+    let (one, two) = (folders(one), folders(two));
+    let shared = one.iter().zip(&two).take_while(|(one, two)| one == two).count();
+    one.len() + two.len() - 2 * shared
 }
 
 /// The short form of an id.
@@ -849,7 +910,14 @@ mod tests {
 
     #[test]
     fn a_day_is_told_from_a_time() {
-        for day in ["2026-08-01", "Aug 1 2026", "2026/08/01", "yesterday", "last friday"] {
+        for day in [
+            "2026-08-01",
+            " 2026/08/01",
+            "01.08.2026",
+            "Aug 1 2026",
+            "yesterday",
+            "last friday",
+        ] {
             assert!(is_day(day), "{day}");
         }
         for time in [
