@@ -421,6 +421,11 @@ fn find_removal(walk: &mut Walk, start: At, looks: &mut Looks) -> Result<Option<
                     open: parents.len(),
                     ..Without::default()
                 };
+                // git leaves out a side of a merge that has nothing new
+                let sides = walk.repository.raw_commit(*commit)?.parents;
+                for side in sides.iter().filter(|_| sides.len() > parents.len().max(1)) {
+                    own.has_lack |= matches!(looks.look(walk, (file, *side))?, Seen::Without);
+                }
                 for older in older_files(walk, (file, *commit), looks)? {
                     if let Seen::With(value) = looks.look_into(walk, &older.version) {
                         own.with.push(((older.file, older.commit), value));
