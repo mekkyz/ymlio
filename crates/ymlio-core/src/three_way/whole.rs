@@ -78,8 +78,7 @@ impl Weaver<'_, '_> {
     /// Merges three whole texts.
     pub(super) fn whole(&self, writer: &mut Writer) -> Result {
         let documents = self.sources.map(Document::all).all().ok_or(Unclear)?;
-        let pairs = |side: Side| pair_documents(self.sources.base, self.sources.of(side));
-        let (ours, theirs) = (pairs(Side::Ours), pairs(Side::Theirs));
+        let (ours, theirs) = pair_documents(self.sources);
         for step in steps(documents.as_ref().map(Vec::len), &ours, &theirs) {
             let gap = match step {
                 Step::Same(place) => {
@@ -159,6 +158,10 @@ impl Weaver<'_, '_> {
         let starts = documents.map(|document| document.span.start as usize);
         lines(starts, documents.map(|document| document.head_end), writer);
         let columns = regions.as_ref().map(|region| region.column);
+        if columns.decide().is_none() {
+            let from = documents.map(|document| document.span);
+            writer.lost_columns.push((from, Side::Theirs));
+        }
         let column = columns.of(columns.decide().unwrap_or(Side::Ours));
         self.region(regions.as_ref(), column, writer, 0)?;
         let ends = documents.map(|document| document.span.end as usize);

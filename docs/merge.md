@@ -93,8 +93,13 @@ From then on git uses ymlio for `*.yml` and `*.yaml` in this repository, also fo
 for all of your repositories, `--dry-run` only shows the lines that would be added to the settings of git, and `--uninstall`
 takes them out again. Everybody who works with the repository has to do it on their own computer.
 
-git does not tell ymlio about `-X ours`, `-X theirs` and `merge.conflictStyle`. So a conflict stays a conflict with them, and
-the base is not shown between the marks.
+- Rules about merging in `.gitattributes` and in your own settings still count. In one repository they are copied, so run
+  `--install` again when one of them changes.
+- git does not tell ymlio about `-X ours`, `-X theirs` and `merge.conflictStyle`. So a conflict stays a conflict with them, and
+  the base is not shown between the marks.
+- Binary data is never merged. It is a conflict, and your own version stays in the folder.
+- If ymlio cannot read a file or is stopped in the middle, git merges this file line by line, as without ymlio.
+- git starts the `ymlio` that it finds in `PATH`. If there is none or another one, `--install` says so and changes nothing.
 
 ## A new version of somebody else's file
 
@@ -114,3 +119,5 @@ ymlio merge old.yaml my-values.yaml new.yaml -o my-values.yaml
   cannot be shown, the place is a conflict.
 - Templates and files that are not valid YAML are merged line by line, as git does it, and a note says so.
 - Items of a list are known by their name or id if they have one. Other lists, such as ports, are compared item by item.
+- An alias or a merge key on one side can give an entry another value when the other side changed what it leads to. If that would
+  change a value that all three files have, the place is a conflict. Anything else of this kind is named in a note.

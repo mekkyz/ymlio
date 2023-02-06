@@ -25,7 +25,12 @@ the old version that you started from, THEIRS the new one.
 
 --install tells git to use it for *.yml and *.yaml in this repository, with
 --global in all of yours. Every line that this changes is shown, and --uninstall
-takes it back.
+takes it back. Rules about merging in .gitattributes and your own ones still
+count. In one repository they are copied, so run --install again when they
+change.
+
+git does not tell a merge program about -X ours, -X theirs and the setting
+merge.conflictStyle, so they do nothing for the files that ymlio merges.
 ```
 
 ## Examples

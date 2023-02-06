@@ -5,13 +5,18 @@
 //! taken without a proof that the result is the base with exactly the changes of both sides.
 
 mod align;
+mod blanks;
 mod changes;
+mod full;
 mod outline;
 #[cfg(test)]
 mod planted;
 mod proof;
+mod remark;
 mod side;
 mod steps;
+mod turns;
+mod values;
 mod weave;
 mod whole;
 mod writer;
@@ -19,14 +24,15 @@ mod writer;
 pub use changes::{Changes, MergedChange, Origin};
 pub use side::Side;
 
-use crate::lines::{break_kind, lines, text_start, with_breaks};
+use crate::lines::{break_kind, lines, next_line, text_start, with_breaks};
 use crate::parser::parse;
 use crate::problem::{Note, Problem, Result};
 use crate::proof::Proof;
 use crate::sequence::common;
-use crate::text::{BYTE_ORDER_MARK, excerpt};
+use crate::text::{BYTE_ORDER_MARK, Span, excerpt};
 use crate::tree::{TokenKind, Tree};
 use proof::{Merge, prove, prove_lines};
+use remark::{Remark, Word};
 use side::{Meanings, Source, Three};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -57,8 +63,9 @@ pub struct Merged {
     ending: Ending,
     /// How it was found.
     pub way: Way,
-    /// What is worth knowing.
+    /// What is worth knowing, with the words "ours" and "theirs".
     pub notes: Vec<Note>,
+    remarks: Vec<Remark>,
     /// Shows that the result is the base with the changes of both sides, for both ways to decide the conflicts.
     pub proof: Option<Proof>,
 }
@@ -94,17 +101,23 @@ struct Ending {
 impl Merged {
     /// True if a person has to decide something.
     pub fn has_conflicts(&self) -> bool {
-        self.pieces.iter().any(|piece| matches!(piece, Piece::Undecided { .. }))
+        let is_open = |piece: &Piece| match piece {
+            Piece::Undecided { texts, .. } => texts.ours != texts.theirs,
+            _ => false,
+        };
+        self.pieces.iter().any(is_open)
     }
 
-    /// What came from which side. `None` if the data of one of the files cannot be read, as in a template.
+    /// The notes with the names that the two files have for the person who reads them.
+    pub fn notes_for(&self, ours: &str, theirs: &str) -> Vec<Note> {
+        self.remarks.iter().map(|remark| remark.note(ours, theirs)).collect()
+    }
+
+    /// What came from which side, made from the result. `None` if the data of one of the files cannot be read, as in a
+    /// template.
     pub fn changes(&self) -> Option<Changes> {
-        let spans = self.pieces.iter().filter_map(|piece| match piece {
-            Piece::Undecided { from, .. } => Some(*from),
-            _ => None,
-        });
-        let spans: Vec<_> = spans.collect();
-        changes::changes(&self.texts, (self.way != Way::Nothing).then_some(&spans))
+        let results = [Side::Ours, Side::Theirs].map(|side| self.decided(side));
+        changes::changes(&self.texts, &results)
     }
 
     /// The result as it stands in the file, piece by piece.
@@ -126,7 +139,7 @@ impl Merged {
     /// The result, with marks around each difference that a person has to decide.
     pub fn text(&self, labels: &Labels) -> String {
         let mut text = String::new();
-        let newline = break_kind(self.pieces.iter().map(|piece| piece.text(Side::Ours))).unwrap_or("\n");
+        let newline = self.newline();
         let mark = |text: &mut String, character: char, name: &str| {
             text.extend(std::iter::repeat_n(character, labels.size));
             if !name.is_empty() {
@@ -156,6 +169,12 @@ impl Merged {
         self.ending.put(text)
     }
 
+    fn newline(&self) -> &'static str {
+        let own = break_kind(self.pieces.iter().map(|piece| piece.text(Side::Ours)));
+        own.or_else(|| break_kind(self.texts.as_ref().into_iter().map(String::as_str)))
+            .unwrap_or("\n")
+    }
+
     /// The result with all conflicts decided for one side.
     pub fn decided(&self, side: Side) -> String {
         self.ending
@@ -176,6 +195,17 @@ impl Ending {
         }
         text
     }
+
+    /// Says it if the end of the result is not the one that a side wanted.
+    fn remark(self, text: &str) -> Option<Remark> {
+        let is_kept = text.is_empty() || ends_with_break(&self.put(text.to_string())) != self.lacks_break;
+        let last = "the line break at the end of the file is a part of the last text, so it stays as it is";
+        (!is_kept).then(|| Remark::new([last.into()]))
+    }
+}
+
+fn ends_with_break(text: &str) -> bool {
+    text.ends_with(['\n', '\r'])
 }
 
 /// True if the line break at the end can be a part of a value.
@@ -207,19 +237,26 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Merged {
             ending: Ending::default(),
             way: Way::OneSide(side),
             notes: Vec::new(),
+            remarks: Vec::new(),
             proof: None,
         };
     }
     let (texts, ending) = prepare(texts);
     let newline = break_kind(texts.as_ref().into_iter().map(|text| &**text)).unwrap_or("\n");
     let trees = texts.as_ref().map(|text| parse(text));
-    let finish = |writer: Writer, way: Way, notes: Vec<Note>, proof: Option<Proof>| Merged {
-        texts: texts.as_ref().map(|text| text.to_string()),
-        pieces: writer.pieces,
-        ending,
-        way,
-        notes,
-        proof,
+    let finish = |writer: Writer, way: Way, mut remarks: Vec<Remark>, proof: Option<Proof>| {
+        if way != Way::Nothing {
+            remarks.extend(ending.remark(&writer.decided(Side::Ours).0));
+        }
+        Merged {
+            texts: texts.as_ref().map(|text| text.to_string()),
+            pieces: writer.pieces,
+            ending,
+            way,
+            notes: remarks.iter().map(|remark| remark.note("ours", "theirs")).collect(),
+            remarks,
+            proof,
+        }
     };
     let mut meanings = Meanings::default();
     let sources = trees.as_ref().map(|tree| Source::new(tree, &mut meanings));
@@ -252,16 +289,20 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Merged {
         )),
     };
     let problem = match by_entries {
-        Ok(proof) => {
-            let notes = notes_on(&writer, &proof, sources.ours.tree);
-            return finish(writer, Way::Entries, notes, Some(proof));
+        Ok((proof, remarks)) => {
+            let remarks = all_remarks(&writer, &proof, remarks, sources.ours.tree);
+            return finish(writer, Way::Entries, remarks, Some(proof));
         }
         Err(problem) => problem,
     };
     let writer = by_lines();
-    if let Ok(proof) = check(&writer, &sources, &mut meanings) {
-        let notes = notes_on(&writer, &proof, sources.ours.tree);
-        return finish(writer, Way::Lines, notes, Some(proof));
+    if let Ok((proof, remarks)) = check(&writer, &sources, &mut meanings) {
+        let mut remarks = all_remarks(&writer, &proof, remarks, sources.ours.tree);
+        if writer.has_conflicts() {
+            let reason = problem.message.as_str().into();
+            remarks.insert(0, Remark::new(["the file was merged line by line: ".into(), reason]));
+        }
+        return finish(writer, Way::Lines, remarks, Some(proof));
     }
     finish(
         all_differences(&texts, newline),
@@ -271,32 +312,62 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Merged {
     )
 }
 
-fn not_proven(problem: &Problem) -> Note {
-    Note::new(format!(
-        "no merge could be proven, so every difference is a conflict: {}",
-        problem.message
-    ))
+fn not_proven(problem: &Problem) -> Remark {
+    let reason = problem.message.as_str().into();
+    Remark::new([
+        "no merge could be proven, so every difference is a conflict: ".into(),
+        reason,
+    ])
+}
+
+/// The line breaks of a text.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Breaks {
+    None,
+    Only(&'static str),
+    Mixed,
+}
+
+impl Breaks {
+    fn of(text: &str) -> Breaks {
+        match break_kind([text].into_iter()) {
+            Some(kind) => Breaks::Only(kind),
+            None if next_line(text, 0) < text.len() || ends_with_break(text) => Breaks::Mixed,
+            None => Breaks::None,
+        }
+    }
+
+    /// The other one, if this text has no line break.
+    fn or(self, other: Breaks) -> Breaks {
+        if self == Breaks::None { other } else { self }
+    }
 }
 
 /// Gives all three the same kind of line breaks, and takes away what does not belong to a line.
 fn prepare(texts: Three<&str>) -> (Three<Cow<'_, str>>, Ending) {
     let has_mark = texts.map(|text| text.starts_with(BYTE_ORDER_MARK));
     let texts = texts.map(|text| text.get(text_start(text)..).unwrap_or_default());
-    let kinds = texts.map(|text| break_kind([text].into_iter()));
-    let kind = kinds
-        .all()
-        .filter(|kinds| !kinds.are_same())
-        .map(|kinds| kinds.of(kinds.decide().unwrap_or(Side::Ours)));
+    // a text without any line break takes the one of the others
+    let Three { base, ours, theirs } = texts.map(Breaks::of);
+    let kinds = Three::new(
+        base.or(ours).or(theirs),
+        ours.or(base).or(theirs),
+        theirs.or(base).or(ours),
+    );
+    let is_mixed = kinds.into_iter().any(|kind| kind == Breaks::Mixed);
+    let kind = match kinds.of(kinds.decide().unwrap_or(Side::Ours)) {
+        Breaks::Only(kind) if !is_mixed => Some(kind),
+        _ => None,
+    };
     let texts = texts.map(|text| match kind {
-        Some(kind) => Cow::Owned(with_breaks(text, kind)),
-        None => Cow::Borrowed(text),
+        Some(kind) if Breaks::of(text) != Breaks::Only(kind) => Cow::Owned(with_breaks(text, kind)),
+        _ => Cow::Borrowed(text),
     });
-    let lacks_break = texts
-        .as_ref()
-        .map(|text| !text.is_empty() && !text.ends_with(['\n', '\r']));
+    let lacks_break = texts.as_ref().map(|text| !text.is_empty() && !ends_with_break(text));
     let texts = texts.zip(lacks_break).map(|(text, lacks_break)| {
         if lacks_break && !ends_with_block_text(&text) {
-            let newline = break_kind([&*text].into_iter()).unwrap_or("\n");
+            let own = break_kind([&*text].into_iter());
+            let newline = kind.or(own).unwrap_or("\n");
             Cow::Owned(text.into_owned() + newline)
         } else {
             text
@@ -311,37 +382,49 @@ fn prepare(texts: Three<&str>) -> (Three<Cow<'_, str>>, Ending) {
 }
 
 /// Templates and broken files are merged line by line.
-fn why_only_lines(trees: &Three<Tree>) -> Option<Note> {
+fn why_only_lines(trees: &Three<Tree>) -> Option<Remark> {
     if trees.as_ref().into_iter().any(Tree::is_template) {
         let message = "this is a template, so it was merged line by line as git does it";
-        return Some(Note::new(message));
+        return Some(Remark::new([message.into()]));
     }
-    let names = Three::new("the base", "ours", "theirs");
+    let base = trees.base.text();
+    let has_marks = |mark: &str| lines(base).any(|line| line.starts_with(mark));
+    if has_marks("<<<<<<<") && has_marks("=======") && has_marks(">>>>>>>") {
+        let message = "the common version has the marks of a conflict, as it happens if the two were merged with each \
+                       other before, so the file was merged line by line as git does it";
+        return Some(Remark::new([message.into()]));
+    }
+    let names = Three::new("the base".into(), Word::File(Side::Ours), Word::File(Side::Theirs));
     let broken = names
         .zip(trees.as_ref())
         .map(|(name, tree)| Some((name, tree.problems().first()?)));
     let (name, problem) = broken.into_iter().flatten().next()?;
-    Some(Note::new(format!(
-        "{name} is no valid YAML ({problem}), so the file was merged line by line as git does it"
-    )))
+    let reason = format!(" is no valid YAML ({problem}), so the file was merged line by line as git does it");
+    Some(Remark::new([name, reason.into()]))
 }
 
 /// Proves both ways to decide the conflicts.
-fn check(writer: &Writer, sources: &Three<Source>, meanings: &mut Meanings) -> Result<Proof> {
-    let sides = if writer.has_conflicts() {
-        vec![Side::Ours, Side::Theirs]
-    } else {
-        vec![Side::Ours]
-    };
-    let mut proof = None;
-    for side in sides {
+fn check(writer: &Writer, sources: &Three<Source>, meanings: &mut Meanings) -> Result<(Proof, Vec<Remark>)> {
+    let mut prove_one = |side: Side| {
         let (text, claims) = writer.decided(side);
         let tree = parse(&text);
         let after = Source::new(&tree, meanings);
-        let found = prove(&Merge::new(sources.as_ref(), &after, &claims))?;
-        proof.get_or_insert(found);
+        prove(&Merge::new(sources.as_ref(), &after, &claims))
+    };
+    let (proof, mut remarks) = prove_one(Side::Ours)?;
+    if writer.has_conflicts() {
+        let (_, theirs) = prove_one(Side::Theirs)?;
+        let (mut both, ours): (Vec<_>, Vec<_>) = remarks.into_iter().partition(|remark| theirs.contains(remark));
+        let theirs: Vec<_> = theirs.into_iter().filter(|remark| !both.contains(remark)).collect();
+        for (found, side) in [(ours, Side::Ours), (theirs, Side::Theirs)] {
+            both.extend(found.into_iter().map(|mut remark| {
+                remark.words.extend([" if you take ".into(), side.into()]);
+                remark
+            }));
+        }
+        remarks = both;
     }
-    proof.ok_or_else(|| Problem::new("other-merge", "nothing was compared", ""))
+    Ok((proof, remarks))
 }
 
 /// The lines of a template: all changes are there, and no key is there twice that was not before.
@@ -427,26 +510,42 @@ fn blocks(ours: &str, theirs: &str) -> Vec<Block> {
     blocks
 }
 
-/// Says where the layout of one side was not kept.
-fn notes_on(writer: &Writer, proof: &Proof, ours: &Tree) -> Vec<Note> {
-    let mut notes: Vec<Note> = proof.note().into_iter().collect();
-    let lost = writer.pieces.iter().filter_map(|piece| match piece {
+/// Says everything that a person should know, also where the layout of one side was not kept.
+fn all_remarks(writer: &Writer, proof: &Proof, found: Vec<Remark>, ours: &Tree) -> Vec<Remark> {
+    let mut remarks = found;
+    remarks.extend(proof.note().map(|note| Remark::new([note.message.into()])));
+    let layout = writer.pieces.iter().filter_map(|piece| match piece {
         Piece::Layout { from, lost, .. } => Some((*lost, from.ours)),
         _ => None,
     });
-    for side in [Side::Ours, Side::Theirs] {
-        let found: Vec<_> = lost.clone().filter(|(lost, _)| *lost == side).collect();
-        let Some((_, first)) = found.first() else { continue };
-        let (name, other) = match side {
-            Side::Ours => ("ours", "theirs"),
-            Side::Theirs => ("theirs", "ours"),
-        };
-        let more = match found.len() {
-            1 => String::new(),
-            number => format!(", and at {} more places", number - 1),
-        };
-        let message = format!("{name} changed only quotes or spaces here, so it is written as in {other}{more}");
-        notes.push(Note::new(message).at(ours.place(first.start)));
+    let place = |(from, lost): &(Three<Span>, Side)| (*lost, from.ours);
+    let lines = writer.lost_lines.iter().map(place);
+    let columns = writer.lost_columns.iter().map(place);
+    let layout = (
+        layout.collect::<Vec<_>>(),
+        "only quotes or spaces here, so it is written as in ",
+    );
+    let lines = (lines.collect::<Vec<_>>(), "empty lines here, they are as in ");
+    let columns = (
+        columns.collect::<Vec<_>>(),
+        "the indentation here in another way, it is as in ",
+    );
+    for (lost, words) in [layout, lines, columns] {
+        for side in [Side::Ours, Side::Theirs] {
+            let found: Vec<_> = lost.iter().filter(|(lost, _)| *lost == side).collect();
+            let Some((_, first)) = found.first() else { continue };
+            let more = match found.len() {
+                1 => String::new(),
+                number => format!(", and at {} more places", number - 1),
+            };
+            let words = [
+                side.into(),
+                format!(" changed {words}").into(),
+                side.other().into(),
+                more.into(),
+            ];
+            remarks.push(Remark::new(words).at(ours.place(first.start)));
+        }
     }
-    notes
+    remarks
 }

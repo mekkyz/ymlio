@@ -28,7 +28,7 @@ impl Side {
 }
 
 /// The same thing from each of the three texts.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub(super) struct Three<Thing> {
     pub(super) base: Thing,
     pub(super) ours: Thing,

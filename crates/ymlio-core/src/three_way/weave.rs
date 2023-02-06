@@ -1,11 +1,13 @@
 //! Puts the result together, entry by entry: what one side changed comes from there, and what both changed at the same
 //! place is a conflict.
 
-use super::align::{Identity, fill, in_order, pair_items, pair_once};
+use super::align::{fill, in_order, pair_items, pair_once, renames};
+use super::blanks::{Choice, choose};
 use super::outline::{Element, Region, content_end};
 use super::proof::{DEEPEST, count, is_right_sum};
 use super::side::{Key, Side, Source, Three};
 use super::steps::{Pairs, Step, divide, steps};
+use super::turns::{Turn, turns};
 use super::writer::{Piece, Writer};
 use crate::lines::{line_start_of_text, lines, move_left, move_lines, next_line, slice, spaces, without_break};
 use crate::sequence::common;
@@ -13,6 +15,7 @@ use crate::text::Span;
 use crate::tree::{Kind, NodeId, Style, TokenKind};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 use std::ops::Range;
 
 /// The changes of both sides have no clear place here, so the entry around has to decide.
@@ -47,11 +50,18 @@ impl Unit {
     }
 }
 
+/// A piece of a list: an item that all three have, or a gap with the side that is taken there. Without one it is a
+/// conflict.
+enum Part {
+    Same(Three<usize>),
+    Gap(Option<Choice>, Three<Range<usize>>),
+}
+
 /// A region with the text that it comes from.
 #[derive(Clone, Copy)]
-struct Place<'p, 'a> {
+pub(super) struct Place<'p, 'a> {
     source: &'p Source<'a>,
-    region: &'p Region,
+    pub(super) region: &'p Region,
     /// What has to go from each line before it is compared. Nothing if all three texts have the same columns.
     margin: usize,
 }
@@ -66,7 +76,7 @@ impl<'a> Place<'_, 'a> {
     }
 
     /// The elements as they would be at the left border, without empty lines if they do not count.
-    fn normal(&self, range: Range<usize>, counts_empty: bool) -> Vec<(bool, Cow<'a, str>)> {
+    pub(super) fn normal(&self, range: Range<usize>, counts_empty: bool) -> Vec<(bool, Cow<'a, str>)> {
         let elements = self.elements(range).iter();
         elements
             .map(|element| (element.entry.is_some(), element.normal(self.source, self.margin)))
@@ -160,9 +170,12 @@ impl<'s, 'a> Weaver<'s, 'a> {
             return Err(Unclear);
         }
         writer.is_moved |= regions
-            .map(|region| region.column != column)
+            .map(|region| region.column != column || region.is_inline != regions.base.is_inline)
             .into_iter()
             .any(|moves| moves);
+        let first = regions.map(|region| region.elements.first().and_then(|element| element.key));
+        // the first entry stands behind something, so another one that comes there loses its indentation
+        writer.is_moved |= regions.base.is_inline && !first.are_same();
         if is_map {
             self.map(regions, column, writer, depth)
         } else {
@@ -171,6 +184,8 @@ impl<'s, 'a> Weaver<'s, 'a> {
     }
 
     fn map(&self, regions: Three<&Region>, column: usize, writer: &mut Writer, depth: usize) -> Result {
+        let regions = self.with_old_names(regions);
+        let regions = regions.as_ref();
         let places = self.places(regions);
         let keys = places.map(|place| {
             (0..place.region.elements.len())
@@ -205,6 +220,24 @@ impl<'s, 'a> Weaver<'s, 'a> {
         }
     }
 
+    /// The same regions, where an entry that got a new name has the key of the base.
+    fn with_old_names(&self, regions: Three<&Region>) -> Three<Region> {
+        let entries = regions.map(|region| {
+            let entries = region.elements.iter();
+            entries
+                .filter_map(|element| Some((element.key?, element.entry?.value)))
+                .collect::<Vec<_>>()
+        });
+        let names = renames(self.sources, entries.as_ref().map(Vec::as_slice));
+        regions.zip(names).map(|(region, names)| {
+            let mut region = region.clone();
+            for key in region.elements.iter_mut().filter_map(|element| element.key.as_mut()) {
+                *key = names.get(key).copied().unwrap_or(*key);
+            }
+            region
+        })
+    }
+
     fn list(&self, regions: Three<&Region>, column: usize, writer: &mut Writer, depth: usize) -> Result {
         let places = self.places(regions);
         let entries = places.map(|place| place.entries());
@@ -212,51 +245,90 @@ impl<'s, 'a> Weaver<'s, 'a> {
             let item = |index: &usize| Some(place.region.elements.get(*index)?.entry?.value);
             entries.iter().filter_map(item).collect::<Vec<NodeId>>()
         });
-        let pairs = |side: Side| -> Pairs {
-            let (other, places_of) = (places.of(side), entries.as_ref().of(side));
-            let pairs = pair_items(places.base.source, &items.base, other.source, items.as_ref().of(side));
+        let pairs = |side: Side, pairs: Pairs| -> Pairs {
+            let places_of = entries.as_ref().of(side);
             let place = |(one, two): (usize, usize)| Some((*entries.base.get(one)?, *places_of.get(two)?));
-            with_lines(places.base, other, pairs.into_iter().filter_map(place).collect())
+            with_lines(
+                places.base,
+                places.of(side),
+                pairs.into_iter().filter_map(place).collect(),
+            )
         };
-        let (ours, theirs) = (pairs(Side::Ours), pairs(Side::Theirs));
-        let mut gaps: Three<Vec<Identity>> = Three::default();
-        let mut written = Vec::new();
-        let names = |place: Place, range: Range<usize>| -> Vec<Identity> {
-            let entries = place.elements(range).iter().filter_map(|element| element.entry);
-            entries.map(|entry| place.source.identity(entry.value)).collect()
-        };
+        let (ours, theirs) = pair_items(self.sources, items.as_ref().map(Vec::as_slice));
+        let (ours, theirs) = (pairs(Side::Ours, ours), pairs(Side::Theirs, theirs));
+        let mut parts = Vec::new();
         for step in steps(places.map(|place| place.region.elements.len()), &ours, &theirs) {
-            let gap = match step {
-                Step::Same(place) => {
-                    self.same(regions, place, column, writer, depth)?;
-                    continue;
-                }
-                Step::Gap(gap) => gap,
-            };
-            for part in divide(&gap, &ours, &theirs) {
-                match decide(&places, &part) {
-                    Some(side) => {
-                        let found = places.zip(part.clone()).map(|(place, range)| names(place, range));
-                        gaps.base.extend(found.base);
-                        gaps.ours.extend(found.ours);
-                        gaps.theirs.extend(found.theirs);
-                        written.extend(names(places.of(side), part.clone().of(side)));
-                        self.take(places.of(side), part.of(side), column, writer)?;
-                    }
-                    None => self.conflict(places, part, column, writer)?,
+            match step {
+                Step::Same(place) => parts.push(Part::Same(place)),
+                Step::Gap(gap) => {
+                    let gaps = divide(&gap, &ours, &theirs).into_iter();
+                    parts.extend(gaps.map(|ranges| Part::Gap(choose(&places, &ranges), ranges)));
                 }
             }
         }
-        // both sides can have added the same item at different places, or one moved what the other one removed
-        let gaps = gaps.map(|names| count(names.into_iter()));
-        let written = count(written.into_iter());
-        let all: HashSet<&Identity> = gaps.as_ref().into_iter().flat_map(HashMap::keys).collect();
-        let is_right = |name: &&Identity| {
-            let numbers = gaps.as_ref().map(|names| names.get(*name).copied().unwrap_or(0));
-            let after = written.get(*name).copied().unwrap_or(0);
-            is_right_sum(numbers, after) && (after < 2 || after <= numbers.ours.max(numbers.theirs))
-        };
-        if all.iter().all(is_right) { Ok(()) } else { Err(Unclear) }
+        let contents = parts.iter().map(|part| {
+            let Part::Gap(choice, ranges) = part else {
+                return Content::default();
+            };
+            let names = places.zip(ranges.clone()).map(|(place, range)| {
+                let entries = place.elements(range).iter().filter_map(|element| element.entry);
+                entries.map(|entry| place.source.identity(entry.value)).collect()
+            });
+            Content {
+                names,
+                side: choice.as_ref().map(|choice| choice.side),
+            }
+        });
+        let contents: Vec<_> = contents.collect();
+        for place in unclear_parts(&contents) {
+            if let Some(Part::Gap(choice, _)) = parts.get_mut(place) {
+                *choice = None;
+            }
+        }
+        for part in parts {
+            match part {
+                Part::Same(place) => self.same(regions, place, column, writer, depth)?,
+                Part::Gap(Some(choice), ranges) => self.take_choice(places, &ranges, &choice, column, writer)?,
+                Part::Gap(None, ranges) => self.conflict(places, ranges, column, writer)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes what one side changed, with the empty lines that the other one added or removed there.
+    fn take_choice(
+        &self,
+        places: Three<Place>,
+        ranges: &Three<Range<usize>>,
+        choice: &Choice,
+        column: usize,
+        writer: &mut Writer,
+    ) -> Result {
+        let mut loses_lines = choice.loses_lines;
+        match &choice.elements {
+            Some(elements) if !writer.is_inline => {
+                let mut text = String::new();
+                for (side, element) in elements {
+                    let place = places.of(*side);
+                    writer.is_moved |= place.region.column != column;
+                    writer.is_moved |= place.region.is_inline && place.element(*element)?.start == place.region.start;
+                    text.push_str(&place.text(*element..element + 1, column, false)?);
+                }
+                if !text.is_empty() {
+                    writer.push(Piece::Text(text));
+                }
+            }
+            elements => {
+                // nobody can tell where an empty line goes behind a dash
+                loses_lines |= elements.is_some();
+                self.take(places.of(choice.side), ranges.clone().of(choice.side), column, writer)?;
+            }
+        }
+        if loses_lines {
+            let from = places.zip(ranges.clone()).map(|(place, range)| place.span(range));
+            writer.lost_lines.push((from, choice.side.other()));
+        }
+        Ok(())
     }
 
     /// Takes some elements as one side has them.
@@ -303,8 +375,8 @@ impl<'s, 'a> Weaver<'s, 'a> {
         depth: usize,
     ) -> Result {
         let places = self.places(regions);
-        match decide(&places, &gap) {
-            Some(side) => self.take(places.of(side), gap.of(side), column, writer),
+        match choose(&places, &gap) {
+            Some(choice) => self.take_choice(places, &gap, &choice, column, writer),
             None => self.by_keys(regions, gap, column, writer, depth),
         }
     }
@@ -399,9 +471,26 @@ impl<'s, 'a> Weaver<'s, 'a> {
         let side = if chosen.is_inline {
             side
         } else {
-            deeper.decide().unwrap_or(Side::Ours)
+            self.column_of(deeper, places, elements, writer)
         };
         self.region(nested.as_ref(), column + deeper.of(side), writer, depth + 1)
+    }
+
+    /// The side whose indentation is taken. If both changed it, it is ours, and this is said.
+    fn column_of(
+        &self,
+        deeper: Three<usize>,
+        places: Three<Place>,
+        elements: Three<Element>,
+        writer: &mut Writer,
+    ) -> Side {
+        deeper.decide().unwrap_or_else(|| {
+            let from = places.zip(elements);
+            let from = from
+                .map(|(place, element)| Span::new(line_start_of_text(place.source.text, element.start), element.end));
+            writer.lost_columns.push((from, Side::Theirs));
+            Side::Ours
+        })
     }
 
     /// Writes the key with everything before its entries or its text, and returns the side that it comes from.
@@ -479,7 +568,7 @@ impl<'s, 'a> Weaver<'s, 'a> {
             .zip(nodes)
             .map(|(place, node)| (node.indent as usize).checked_sub(place.region.column));
         let deeper = deeper.all().ok_or(Unclear)?;
-        let target = column + deeper.of(deeper.decide().unwrap_or(Side::Ours));
+        let target = column + deeper.of(self.column_of(deeper, places, elements, writer));
         let texts = places
             .zip(elements)
             .zip(starts)
@@ -521,17 +610,39 @@ impl<'s, 'a> Weaver<'s, 'a> {
         };
         let sides = all.as_ref().zip(indents);
         let (ours, theirs) = (common(&normal.base, &normal.ours), common(&normal.base, &normal.theirs));
+        let mut gaps = Vec::new();
         for step in steps(all.as_ref().map(Vec::len), &ours, &theirs) {
             let range = match step {
                 Step::Same(place) => place.map(|place| place..place + 1),
                 Step::Gap(gap) => gap,
             };
-            let parts = normal
-                .as_ref()
-                .zip(range.clone())
-                .map(|(lines, range)| lines.get(range).unwrap_or_default());
+            let parts = normal.as_ref().zip(range.clone());
+            let parts = parts.map(|(lines, range)| lines.get(range).unwrap_or_default());
+            gaps.push((range, parts, parts.decide()));
+        }
+        // a line that is there once has only one place
+        let numbers = normal.as_ref().map(|lines| count(lines.iter()));
+        let is_single = |line: &&String| {
+            let mut numbers = numbers.as_ref().into_iter();
+            !line.trim().is_empty() && numbers.all(|numbers| numbers.get(line).is_none_or(|number| *number == 1))
+        };
+        let contents = gaps.iter().map(|(_, parts, side)| Content {
+            names: if parts.are_same() {
+                Three::default()
+            } else {
+                parts.map(|lines| lines.iter().filter(is_single).collect())
+            },
+            side: *side,
+        });
+        let contents: Vec<_> = contents.collect();
+        for place in unclear_parts(&contents) {
+            if let Some((_, _, side)) = gaps.get_mut(place) {
+                *side = None;
+            }
+        }
+        for (range, _, side) in gaps {
             let texts = taken(sides, range.clone());
-            let piece = match parts.decide() {
+            let piece = match side {
                 Some(side) => Piece::Text(texts.of(side)),
                 None => {
                     let place = |(offsets, at): (&Vec<usize>, usize)| offsets.get(at).copied().unwrap_or(0);
@@ -541,7 +652,11 @@ impl<'s, 'a> Weaver<'s, 'a> {
                     Piece::Undecided { texts, from }
                 }
             };
-            if !piece.text(Side::Ours).is_empty() || !piece.text(Side::Theirs).is_empty() {
+            let is_empty = match &piece {
+                Piece::Undecided { from, .. } => from.into_iter().all(Span::is_empty),
+                other => other.text(Side::Ours).is_empty(),
+            };
+            if !is_empty {
                 writer.push(piece);
             }
         }
@@ -720,74 +835,61 @@ impl<'s, 'a> Weaver<'s, 'a> {
         let units = units.all().ok_or(Unclear)?;
         let tails = units.as_ref().map(|(_, tail)| tail.clone());
         let units = units.map(|(units, _)| units);
+        let is_same = |counts_empty: bool, side: Side, old: &Unit, unit: &Unit| {
+            places.base.normal(old.range(), counts_empty) == places.of(side).normal(unit.range(), counts_empty)
+        };
+        let keys = units
+            .as_ref()
+            .map(|units| units.iter().map(|unit| unit.key).collect::<Vec<_>>());
+        let is_changed = |side: Side, old: usize, place: usize| {
+            let both = units.base.get(old).zip(units.as_ref().of(side).get(place));
+            both.is_none_or(|(old, unit)| !is_same(false, side, old, unit))
+        };
+        let turns = turns(&keys, is_changed)?;
         let find =
             |units: &Vec<Unit>| -> HashMap<Key, Unit> { units.iter().map(|unit| (unit.key, unit.clone())).collect() };
         let known = units.as_ref().map(find);
-        let is_same = |one: Place, first: &Unit, two: Place, second: &Unit| {
-            one.normal(first.range(), false) == two.normal(second.range(), false)
-        };
-        // what only the other side has comes before the next entry that both have
-        let mut waiting: HashMap<Option<Key>, Vec<&Unit>> = HashMap::new();
-        let mut next = None;
-        for unit in units.theirs.iter().rev() {
-            if known.ours.contains_key(&unit.key) {
-                next = Some(unit.key);
-            } else {
-                waiting.entry(next).or_default().push(unit);
-            }
-        }
-        waiting.values_mut().for_each(|units| units.reverse());
-        let add_waiting = |next: Option<Key>, writer: &mut Writer| -> Result {
-            for unit in waiting.get(&next).into_iter().flatten().copied() {
-                match known.base.get(&unit.key) {
-                    None => self.take(places.theirs, unit.range(), column, writer)?,
-                    Some(old) if is_same(places.base, old, places.theirs, unit) => {}
-                    Some(old) => {
-                        self.conflict(places, Three::new(old.range(), 0..0, unit.range()), column, writer)?;
-                    }
+        // an empty line behind each new entry
+        let is_new = |key: Option<&Key>, others: &HashMap<Key, Unit>| key.is_some_and(|key| !others.contains_key(key));
+        let is_blank = |place: Place, range: &Range<usize>| place.normal(range.clone(), false).is_empty();
+        let has_blank_ends = is_new(keys.ours.last(), &known.theirs)
+            && is_new(keys.theirs.last(), &known.ours)
+            && tails.base.is_empty()
+            && !tails.ours.is_empty()
+            && !tails.theirs.is_empty()
+            && is_blank(places.ours, &tails.ours)
+            && is_blank(places.theirs, &tails.theirs);
+        let behind_ours = turns.iter().rposition(|turn| !matches!(turn, Turn::Theirs(_)));
+        for (number, turn) in turns.into_iter().enumerate() {
+            let unit = match turn {
+                Turn::Conflict(ranges) => {
+                    let ranges = units.as_ref().zip(ranges).map(|(units, range)| {
+                        let units = units.get(range).unwrap_or_default();
+                        let ends = units.first().zip(units.last());
+                        ends.map_or(0..0, |(first, last)| first.lead.start..last.entry + 1)
+                    });
+                    self.conflict(places, ranges, column, writer)?;
+                    continue;
                 }
-            }
-            Ok(())
-        };
-        for unit in &units.ours {
-            let (old, other) = (known.base.get(&unit.key), known.theirs.get(&unit.key));
-            if other.is_some() {
-                add_waiting(Some(unit.key), writer)?;
-            }
-            match (old, other) {
-                (None, None) => self.take(places.ours, unit.range(), column, writer)?,
-                (Some(old), None) => {
-                    if !is_same(places.base, old, places.ours, unit) {
-                        self.conflict(places, Three::new(old.range(), unit.range(), 0..0), column, writer)?;
+                Turn::Theirs(place) => {
+                    let unit = units.theirs.get(place).ok_or(Unclear)?;
+                    if has_blank_ends && unit.lead.is_empty() && behind_ours.is_some_and(|ours| ours + 1 == number) {
+                        self.take(places.ours, tails.ours.clone(), column, writer)?;
                     }
+                    self.only_on(Side::Theirs, places, known.base.get(&unit.key), unit, column, writer)?;
+                    continue;
                 }
-                (None, Some(other)) => {
-                    let meaning = |place: Place, unit: &Unit| {
-                        let entry = place.element(unit.entry).ok()?.entry?;
-                        let span = place.span(unit.range());
-                        let comments = place.source.comments(span.start as usize, span.end as usize);
-                        Some((place.source.meaning(entry.value), comments.join("\n")))
-                    };
-                    if is_same(places.ours, unit, places.theirs, other) {
-                        self.take(places.ours, unit.range(), column, writer)?;
-                    } else if meaning(places.ours, unit) == meaning(places.theirs, other) {
-                        let text = places.ours.text(unit.range(), column, writer.is_inline)?;
-                        let from = Three::new(0..0, unit.range(), other.range());
-                        writer.push(Piece::Layout {
-                            text,
-                            from: places.zip(from).map(|(place, range)| place.span(range)),
-                            lost: Side::Theirs,
-                        });
-                    } else {
-                        self.conflict(places, Three::new(0..0, unit.range(), other.range()), column, writer)?;
-                    }
-                }
+                Turn::Ours(place) => units.ours.get(place).ok_or(Unclear)?,
+            };
+            match (known.base.get(&unit.key), known.theirs.get(&unit.key)) {
+                (old, None) => self.only_on(Side::Ours, places, old, unit, column, writer)?,
+                (None, Some(other)) => self.new_on_both(places, unit, other, column, writer)?,
                 (Some(old), Some(other)) => {
                     let units = Three::new(old, unit, other);
                     let leads = units.map(|unit| unit.lead.clone());
-                    match decide(&places, &leads) {
-                        Some(side) => {
-                            self.take(places.of(side), leads.of(side), column, writer)?;
+                    match choose(&places, &leads) {
+                        Some(choice) => {
+                            self.take_choice(places, &leads, &choice, column, writer)?;
                             self.same(regions, units.map(|unit| unit.entry), column, writer, depth)?;
                         }
                         None => self.conflict(places, units.map(Unit::range), column, writer)?,
@@ -795,28 +897,136 @@ impl<'s, 'a> Weaver<'s, 'a> {
                 }
             }
         }
-        let has_own = units
-            .ours
-            .last()
-            .is_some_and(|unit| !known.theirs.contains_key(&unit.key));
-        let first_waiting = waiting.get(&None).and_then(|units| units.first());
-        let is_blank =
-            |place: Place, range: &Range<usize>| !range.is_empty() && place.normal(range.clone(), false).is_empty();
-        if let Some(first) = first_waiting
-            && has_own
-            && first.lead.is_empty()
-            && is_blank(places.ours, &tails.ours)
-            && is_blank(places.theirs, &tails.theirs)
-        {
-            // an empty line behind each new entry
-            self.take(places.ours, tails.ours.clone(), column, writer)?;
-        }
-        add_waiting(None, writer)?;
-        match decide(&places, &tails) {
-            Some(side) => self.take(places.of(side), tails.of(side), column, writer),
+        match choose(&places, &tails) {
+            Some(choice) => self.take_choice(places, &tails, &choice, column, writer),
             None => self.conflict(places, tails, column, writer),
         }
     }
+
+    /// An entry that only one side has: it is new, or the other side removed it.
+    fn only_on(
+        &self,
+        side: Side,
+        places: Three<Place>,
+        old: Option<&Unit>,
+        unit: &Unit,
+        column: usize,
+        writer: &mut Writer,
+    ) -> Result {
+        let Some(old) = old else {
+            return self.take(places.of(side), unit.range(), column, writer);
+        };
+        let ranges = Three::new(old.range(), unit.range(), 0..0);
+        let ranges = if side == Side::Ours { ranges } else { ranges.swapped() };
+        let is_same = |counts_empty: bool| {
+            let now = places.of(side).normal(unit.range(), counts_empty);
+            places.base.normal(old.range(), counts_empty) == now
+        };
+        if !is_same(false) {
+            return self.conflict(places, ranges, column, writer);
+        }
+        if !is_same(true) {
+            let from = places.zip(ranges).map(|(place, range)| place.span(range));
+            writer.lost_lines.push((from, side));
+        }
+        Ok(())
+    }
+
+    /// An entry that both sides added.
+    fn new_on_both(
+        &self,
+        places: Three<Place>,
+        unit: &Unit,
+        other: &Unit,
+        column: usize,
+        writer: &mut Writer,
+    ) -> Result {
+        let meaning = |place: Place, unit: &Unit| {
+            let entry = place.element(unit.entry).ok()?.entry?;
+            let span = place.span(unit.range());
+            let comments = place.source.comments(span.start as usize, span.end as usize);
+            Some((place.source.meaning(entry.value), comments.join("\n")))
+        };
+        let ranges = Three::new(0..0, unit.range(), other.range());
+        let is_same = |counts_empty: bool| {
+            let theirs = places.theirs.normal(other.range(), counts_empty);
+            places.ours.normal(unit.range(), counts_empty) == theirs
+        };
+        let from = places.zip(ranges.clone()).map(|(place, range)| place.span(range));
+        if is_same(false) {
+            if !is_same(true) {
+                writer.lost_lines.push((from, Side::Theirs));
+            }
+            return self.take(places.ours, unit.range(), column, writer);
+        }
+        if meaning(places.ours, unit) != meaning(places.theirs, other) {
+            return self.conflict(places, ranges, column, writer);
+        }
+        writer.is_moved |= places.ours.region.column != column;
+        writer.push(Piece::Layout {
+            text: places.ours.text(unit.range(), column, writer.is_inline)?,
+            from,
+            lost: Side::Theirs,
+        });
+        Ok(())
+    }
+}
+
+/// What is in a gap between the items that all three have, and the side that was taken there.
+struct Content<Name> {
+    names: Three<Vec<Name>>,
+    side: Option<Side>,
+}
+
+impl<Name> Default for Content<Name> {
+    fn default() -> Content<Name> {
+        Content {
+            names: Three::default(),
+            side: None,
+        }
+    }
+}
+
+/// The gaps that a person has to decide: those where both sides changed something, and all others with the same items. An
+/// item that moved, or that both added at different places, would be there twice or not at all otherwise.
+fn unclear_parts<Name: Eq + Hash>(contents: &[Content<Name>]) -> Vec<usize> {
+    let mut places: HashMap<&Name, Vec<usize>> = HashMap::new();
+    for (place, content) in contents.iter().enumerate() {
+        for name in content.names.as_ref().into_iter().flatten() {
+            places.entry(name).or_default().push(place);
+        }
+    }
+    let total = |find: fn(&Content<Name>) -> &Vec<Name>| count(contents.iter().flat_map(find));
+    let numbers = Three::new(
+        total(|content| &content.names.base),
+        total(|content| &content.names.ours),
+        total(|content| &content.names.theirs),
+    );
+    let taken = contents
+        .iter()
+        .filter_map(|content| Some(content.names.as_ref().of(content.side?)));
+    let taken = count(taken.flatten());
+    let is_wrong = |name: &&Name| {
+        let numbers = numbers.as_ref().map(|names| names.get(*name).copied().unwrap_or(0));
+        let after = taken.get(*name).copied().unwrap_or(0);
+        !is_right_sum(numbers, after) || after > 1 && after > numbers.ours.max(numbers.theirs)
+    };
+    let mut open: Vec<&Name> = places.keys().copied().filter(is_wrong).collect();
+    let is_undecided = |content: &&Content<Name>| content.side.is_none();
+    let undecided = contents.iter().filter(is_undecided);
+    open.extend(undecided.flat_map(|content| content.names.as_ref().into_iter().flatten()));
+    let mut found = HashSet::new();
+    while let Some(name) = open.pop() {
+        // each name is looked at only once
+        for place in places.remove(name).unwrap_or_default() {
+            if found.insert(place)
+                && let Some(content) = contents.get(place)
+            {
+                open.extend(content.names.as_ref().into_iter().flatten());
+            }
+        }
+    }
+    found.into_iter().collect()
 }
 
 /// True if both sides have the same new key, but between different entries.
@@ -844,17 +1054,6 @@ fn has_same_new_key(keys: &Three<Vec<Option<Key>>>, ours: &Pairs, theirs: &Pairs
     let (ours, theirs) = (places(&keys.ours, ours, theirs), places(&keys.theirs, theirs, ours));
     ours.iter()
         .any(|(key, before)| theirs.get(key).is_some_and(|other| other != before))
-}
-
-/// The side that changed something in these elements. Empty lines only count if nothing else is different.
-fn decide(places: &Three<Place>, ranges: &Three<Range<usize>>) -> Option<Side> {
-    let normal = |counts_empty: bool| {
-        places
-            .zip(ranges.clone())
-            .map(|(place, range)| place.normal(range, counts_empty))
-            .decide()
-    };
-    normal(true).or_else(|| normal(false))
 }
 
 /// Pairs of entries together with the comments and the empty lines that are the same between them.

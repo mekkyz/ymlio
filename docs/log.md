@@ -59,7 +59,6 @@ Without a path, each value is listed with its last change:
 $ ymlio log services/frontend.yml
 2026-05-06  30f2b3c2  Ada  image     "nginx:1.29"  new nginx
 2026-01-12  877e9afd  Ada  ports[0]  80  start the shop
-note: entries without name or id are known by their number, so a new entry before them looks like a change: services.web.ports
 ```
 
 - `--patch` shows the lines of each change.
@@ -70,7 +69,7 @@ note: entries without name or id are known by their number, so a new entry befor
 ## Good to know
 
 - It reads the history with the program `git`, and changes nothing.
-- An item of a list is known by its name or id. If it has none, it is known by its number, and then a new item in front of it
-  looks like a change. A note says so.
+- An item of a list is known by its name or id. If it has none, it is known by its contents. If these are new too, only its place in
+  the list is left, and a note says so.
 - In a clone with a short history, for example on a build server, it can only see the commits that are there.
 - In the [interactive view](view.md), `h` shows the older values of the place where you are.

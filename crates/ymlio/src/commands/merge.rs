@@ -5,7 +5,7 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, check_input, explain};
 use crate::merging::{
-    FromGit, NO_BASE, Request, SetupPlace, SetupReport, install, merge_files, merge_for_git, uninstall,
+    ForGit, FromGit, NO_BASE, Request, SetupPlace, SetupReport, install, merge_files, merge_for_git, uninstall,
 };
 use crate::output::{plural, print_bytes, print_text, say, say_note};
 use clap::{Arg, Command, ValueHint};
@@ -33,7 +33,12 @@ the old version that you started from, THEIRS the new one.
 
 --install tells git to use it for *.yml and *.yaml in this repository, with
 --global in all of yours. Every line that this changes is shown, and --uninstall
-takes it back.",
+takes it back. Rules about merging in .gitattributes and your own ones still
+count. In one repository they are copied, so run --install again when they
+change.
+
+git does not tell a merge program about -X ours, -X theirs and the setting
+merge.conflictStyle, so they do nothing for the files that ymlio merges.",
     usage: "BASE OURS THEIRS [OPTIONS]\n--install | --uninstall [--global] [--dry-run]",
     examples: "
   ymlio merge old.yml mine.yml theirs.yml -o mine.yml --dry-run
@@ -77,7 +82,7 @@ fn define(command: Command) -> Command {
 
 fn run(call: &Call) -> Result<Answer> {
     if call.is_given("git") {
-        return run_for_git(&call.values("git"));
+        return run_for_git(&call.values("git"), call.value("output"));
     }
     call.only_one("install", "uninstall")?;
     if call.has("install") || call.has("uninstall") {
@@ -147,12 +152,12 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(Answer::Different)
 }
 
-fn run_for_git(words: &[String]) -> Result<Answer> {
+fn run_for_git(words: &[String], output: Option<String>) -> Result<Answer> {
     let [base, ours, theirs, size, name, labels @ ..] = words else {
         return Err(Failure::wrong_use("git has to hand over more"));
     };
     let label = |place: usize| labels.get(place).cloned().unwrap_or_default();
-    let (lines, has_conflict) = merge_for_git(&FromGit {
+    let (lines, answer) = merge_for_git(&FromGit {
         base: base.into(),
         ours: ours.into(),
         theirs: theirs.into(),
@@ -160,9 +165,15 @@ fn run_for_git(words: &[String]) -> Result<Answer> {
         name: name.clone(),
         our_label: label(0),
         their_label: label(1),
-    })?;
+        output: output.map(Into::into),
+    });
     lines.iter().for_each(say);
-    Ok(if has_conflict { Answer::Different } else { Answer::Fine })
+    match answer {
+        ForGit::Merged => Ok(Answer::Fine),
+        ForGit::Conflict => Ok(Answer::Different),
+        // the lines say it already
+        ForGit::LeftToGit => Err(Failure::default()),
+    }
 }
 
 fn set_up(call: &Call) -> Result<Answer> {
@@ -171,25 +182,53 @@ fn set_up(call: &Call) -> Result<Answer> {
             "\"{word}\" is one argument too many, this needs no file"
         )));
     }
-    let (installs, is_global, is_trial) = (call.has("install"), call.has("global"), call.has("dry-run"));
+    let (is_global, is_trial) = (call.has("global"), call.has("dry-run"));
     let (place, scope) = if is_global {
         (SetupPlace::Everywhere, "in all repositories")
     } else {
         (SetupPlace::Repository(".".into()), "in this repository")
     };
-    let change = if installs { install } else { uninstall };
-    let reports = change(&place, is_trial)?;
-    print_bytes(reports.iter().map(shown_report).collect::<String>().as_bytes())?;
+    let show = |reports: &[SetupReport]| print_bytes(reports.iter().map(shown_report).collect::<String>().as_bytes());
+    if call.has("uninstall") {
+        let reports = uninstall(&place, is_trial)?;
+        show(&reports)?;
+        say(match (reports.is_empty(), is_trial) {
+            (true, _) => format!("git does not use ymlio {scope}, nothing was changed"),
+            (_, true) => "this is only a trial, nothing was written".into(),
+            _ => format!("git merges YAML files {scope} as before"),
+        });
+        return Ok(Answer::Fine);
+    }
+    let installed = install(&place, is_trial)?;
+    show(&installed.reports)?;
+    if !installed.copied.is_empty() {
+        say("these rules about merging were copied, run this again when one of them changes:");
+        installed
+            .copied
+            .iter()
+            .for_each(|rule| say(format!("  {}", rule.replace('\n', "\\n"))));
+    }
     let option = if is_global { " --global" } else { "" };
-    say(match (installs, reports.is_empty(), is_trial) {
-        (true, true, _) => format!("git uses ymlio {scope} already, nothing was changed"),
-        (false, true, _) => format!("git does not use ymlio {scope}, nothing was changed"),
-        (_, _, true) => "this is only a trial, nothing was written".into(),
-        (true, ..) => {
-            format!("git uses ymlio now for *.yml and *.yaml {scope}, 'ymlio merge --uninstall{option}' takes it back")
+    let files = installed.used_for.join(" and ");
+    if is_trial {
+        say("this is only a trial, nothing was written");
+    } else if installed.reports.is_empty() {
+        say(format!("git uses ymlio {scope} already, nothing was changed"));
+    } else if !files.is_empty() {
+        say(format!(
+            "git uses ymlio now for {files} {scope}, 'ymlio merge --uninstall{option}' takes it back"
+        ));
+        say(
+            "git does not tell it about -X ours, -X theirs and merge.conflictStyle, so they do nothing for these files",
+        );
+    }
+    for pattern in ["*.yml", "*.yaml"] {
+        if !installed.used_for.contains(&pattern) {
+            say(format!(
+                "another rule about merging wins for {pattern}, so git does not use ymlio for these files"
+            ));
         }
-        (false, ..) => format!("git merges YAML files {scope} as before"),
-    });
+    }
     Ok(Answer::Fine)
 }
 
