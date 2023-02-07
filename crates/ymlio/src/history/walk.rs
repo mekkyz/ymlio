@@ -2088,12 +2088,16 @@ impl<'run> Walk<'run> {
         for (number, event) in self.events.iter().enumerate() {
             if let Some(mut list) = event.list {
                 let mut file = event.file;
-                for later in movers.iter().rev().filter_map(|number| self.events.get(*number)) {
+                'newer: for later in movers.iter().rev().filter_map(|number| self.events.get(*number)) {
                     if later.commit == event.commit {
                         continue;
                     }
                     for (_, numbering) in later.numberings.iter().filter(|(other, _)| *other == file) {
-                        list = numbering.newer(list, self.names);
+                        let newer = numbering.newer(list, self.names);
+                        if self.names.is_missing(newer) {
+                            break 'newer;
+                        }
+                        list = newer;
                     }
                     let before = later.before.as_ref().filter(|before| before.file == file);
                     if let Some(before) = before.filter(|before| self.names.contains(before.path, list)) {
