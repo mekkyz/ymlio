@@ -4,7 +4,7 @@
 use super::align::{fill, in_order, pair_items, pair_once, renames};
 use super::blanks::{Choice, choose};
 use super::outline::{Element, Region, content_end};
-use super::proof::{DEEPEST, count, is_right_sum};
+use super::proof::{DEEPEST, are_twins_gone, count, is_right_sum};
 use super::side::{Key, Side, Source, Three};
 use super::steps::{Pairs, Step, divide, steps};
 use super::turns::{Turn, turns};
@@ -1009,7 +1009,9 @@ fn unclear_parts<Name: Eq + Hash>(contents: &[Content<Name>]) -> Vec<usize> {
     let is_wrong = |name: &&Name| {
         let numbers = numbers.as_ref().map(|names| names.get(*name).copied().unwrap_or(0));
         let after = taken.get(*name).copied().unwrap_or(0);
-        !is_right_sum(numbers, after) || after > 1 && after > numbers.ours.max(numbers.theirs)
+        are_twins_gone(numbers)
+            || !is_right_sum(numbers, after)
+            || after > 1 && after > numbers.ours.max(numbers.theirs)
     };
     let mut open: Vec<&Name> = places.keys().copied().filter(is_wrong).collect();
     let is_undecided = |content: &&Content<Name>| content.side.is_none();
