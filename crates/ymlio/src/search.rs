@@ -3,7 +3,7 @@
 use crate::command_line::Call;
 use crate::failure::{Failure, Result};
 use crate::files::is_own;
-use crate::input::explain;
+use crate::input::{explain, joined};
 use crate::output::say_note;
 use std::fs;
 use std::io::{Error, ErrorKind};
@@ -67,13 +67,10 @@ fn add_place(call: &Call, found: &mut Vec<FoundFile>, place: &str, is_named: boo
     let mut below = Vec::new();
     walk(Path::new(place), "", &mut |name, kind| match kind {
         Met::File => below.push(name.to_string()),
-        Met::Link => {
-            let link = Path::new(place).join(name);
-            say_note(format!(
-                "{} is a symbolic link and left out, name it directly to add it",
-                link.display()
-            ));
-        }
+        Met::Link => say_note(format!(
+            "{} is a symbolic link and left out, name it directly to add it",
+            joined(place, name)
+        )),
     })
     .map_err(|(place, error)| wrong(&place.to_string_lossy(), &error))?;
     let start = place.trim_end_matches(['/', '\\']);

@@ -119,7 +119,8 @@ fn path_from(folder: &Path, prefix: &str, file: &str) -> String {
         }
     }
     path.extend(target.into_iter().skip(shared));
-    path.display().to_string()
+    let shown = path.display().to_string();
+    if cfg!(windows) { shown.replace('\\', "/") } else { shown }
 }
 
 fn cannot_read(file: &str, error: &std::io::Error) -> Problem {
