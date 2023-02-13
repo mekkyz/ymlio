@@ -3799,3 +3799,26 @@ fn a_note_about_a_list_that_is_gone_today() {
         report.notes
     );
 }
+
+/// The contents under an older name are not in this copy, so nobody can say that the value is new.
+#[cfg(unix)]
+#[test]
+fn missing_contents_under_an_older_name_are_said() {
+    let repository = Repository::new("missing-older-name");
+    repository.commit("Alice", "first", &[("old.yml", COMPOSE)]);
+    repository.delete("old.yml");
+    let newer = COMPOSE.replace("1.27", "1.28");
+    repository.commit("Bob", "other name", &[("new.yml", &newer)]);
+    let expected = [
+        "Bob renamed  from old.yml (5 of 6)",
+        "Alice added services.web.restart: always",
+    ];
+    expect(&repository, "new.yml", "services.web.restart", &expected);
+    repository.loose_objects();
+    let id = repository.git(&["rev-parse", "HEAD~1:old.yml"]);
+    repository.remove_object(id.trim());
+    let report = ask(&repository, "new.yml", "services.web.restart");
+    assert_eq!(lines(&report), ["Bob added services.web.restart: always"]);
+    let note = "1 older version is not in this copy of the repository, so the history ends there: use a full copy";
+    assert_eq!(report.notes, [note]);
+}
