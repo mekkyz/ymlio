@@ -105,7 +105,8 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.equal(await selected(), "3.10");
     await tab.keyboard.type('"3.10"');
     await until(tab, "#traps h3", "1 trap");
-    assert.equal(await text(tab, "#whole-counts"), "1 trap 44 lines");
+    // while the last letters are still read, the page speaks of a mistake
+    await tab.waitForFunction(() => document.querySelector("#whole-counts").textContent.replace(/\s+/g, " ").trim() === "1 trap 44 lines");
   });
 
   page("a broken file shows the cause and a repair that can be taken back", async (tab) => {
