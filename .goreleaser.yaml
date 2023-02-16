@@ -59,14 +59,14 @@ nfpms:
     vendor: mekkyz
     description: |-
       Takes big YAML files apart and puts them together again
-      ymlio splits, combines, changes, merges and checks YAML files. Every line
-      that was not touched stays the same, comments too.
+      ymlio splits, combines, changes and checks YAML files. Every line that was
+      not touched stays the same, comments too.
     homepage: https://github.com/mekkyz/ymlio
     license: MIT
     section: utils
     priority: optional
     mtime: "{{ .CommitDate }}"
-    # "ymlio log" and "ymlio merge --install" need it, everything else works without it.
+    # "ymlio log" and the older values in the view need it, everything else works without it.
     suggests: [git]
     contents:
       - src: LICENSE
