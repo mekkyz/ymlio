@@ -13,7 +13,6 @@ use ymlio_core::{Note, Problem};
 pub(super) enum What {
     File(Vec<u8>),
     Folder,
-    Nothing,
 }
 
 /// One planned file and what was found under its name.
@@ -36,15 +35,15 @@ pub(super) struct Before {
 }
 
 impl Entry {
-    /// The new content, `None` for a file that goes.
+    /// The new content, `None` for a folder.
     pub(super) fn content(&self) -> Option<&[u8]> {
         match &self.what {
             What::File(content) => Some(content),
-            What::Folder | What::Nothing => None,
+            What::Folder => None,
         }
     }
 
-    /// True for a file that gets another content, is new or goes.
+    /// True for a file that gets another content or is new.
     pub(super) fn is_changed_file(&self) -> bool {
         self.action != Action::Unchanged && self.what != What::Folder
     }
@@ -285,10 +284,9 @@ impl Entry {
     }
 
     fn check_missing(&self, place: &str) -> Result<Action, Problem> {
-        match (&self.what, &self.expected) {
-            (What::Nothing, _) => Ok(Action::Unchanged),
-            (_, Expected::Content(_)) => Err(changed(place, "removed")),
-            _ => Ok(Action::Create),
+        match &self.expected {
+            Expected::Content(_) => Err(changed(place, "removed")),
+            Expected::Anything => Ok(Action::Create),
         }
     }
 
@@ -344,12 +342,7 @@ impl Entry {
         folder
             .check_file_writable(&self.name)
             .map_err(|error| explain(place, error))?;
-        let action = if self.what == What::Nothing {
-            Action::Remove
-        } else {
-            Action::Overwrite
-        };
-        Ok((action, Some(Before { content, found })))
+        Ok((Action::Overwrite, Some(Before { content, found })))
     }
 }
 

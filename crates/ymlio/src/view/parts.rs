@@ -366,7 +366,6 @@ impl Parts {
             let (word, style) = match part.action {
                 Action::Create => ("new", theme.good),
                 Action::Overwrite => ("other", theme.warning),
-                Action::Remove => ("goes", theme.error),
                 Action::Unchanged => ("same", theme.faint),
             };
             let end = pen.put_right(2, y, right, word, theme.on(style, background));

@@ -151,7 +151,6 @@ fn print_trial(plan: &Plan, outcome: &Outcome, folder: &str, has_json: bool) -> 
     let word = |action| match action {
         Action::Create => "create",
         Action::Overwrite => "overwrite",
-        Action::Remove => "remove",
         Action::Unchanged => "unchanged",
     };
     if !has_json {
