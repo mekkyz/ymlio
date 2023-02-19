@@ -348,6 +348,13 @@ run: |
   echo two
 -> 3:3 wrong-indentation: this line has 2 spaces, but the text above it starts with 4 spaces
    use at least 4 spaces if it belongs to the text, or 0 spaces if it does not
+=== a tab before a comment below the text of a bar
+run: |
+  echo one
+<TAB># the next step
+next: 1
+-> 3:1 tab: a tab is used for the indentation after a block of text
+   use spaces, YAML does not allow tabs here
 === an empty line with more spaces than the text
 run: |
      

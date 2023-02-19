@@ -312,6 +312,7 @@ fn what_the_rules_forbid() {
         ("%YAML 1.2\n%YAML 1.2\n---\n", "double-directive", 2, 1),
         ("%TAG ! a\n%TAG ! b\n---\n", "double-directive", 2, 1),
         ("a: 1\n&b\nc: 2", "missing-key", 2, 3),
+        ("a: 1\n&b", "missing-key", 2, 3),
         ("a: !<b>c", "missing-space", 1, 8),
         ("&a ? b", "property-before-key", 1, 1),
         ("&a - b", "property-before-list", 1, 1),
