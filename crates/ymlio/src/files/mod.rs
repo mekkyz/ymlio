@@ -4,17 +4,21 @@
 //!   there meanwhile. A file that the person named is different: there a link is followed.
 //! - One run after the other works in a folder. The lock ends with its process, also if that is killed.
 //! - A killed run leaves notes and copies. The next run in this folder takes its changes back and removes the rests.
+//!   Notes of somebody else change nothing, they could come from a repository.
 
 mod check;
 mod control;
 mod folder;
 mod journal;
+mod key;
 mod name;
 mod run;
+mod stopped;
 #[cfg(test)]
 mod tests;
 
-pub use name::is_own;
+pub use name::{folded, is_own};
+pub use stopped::StoppedRuns;
 
 use check::{Entry, What};
 use control::{Control, Look};
@@ -23,7 +27,7 @@ use journal::{Journal, Left};
 use run::{Interruption, Session};
 use std::fmt;
 use std::fs;
-use std::io::{Error, ErrorKind};
+use std::io::{Error, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -282,10 +286,36 @@ fn named(name: String, content: Vec<u8>, made_from: Option<Vec<u8>>) -> Planned 
     }
 }
 
+/// Reads a file or a pipe such as `<(command)`, but no device, because many of them never end.
+pub fn read_content(place: &Path) -> std::io::Result<Vec<u8>> {
+    let mut file = fs::File::open(place)?;
+    let mut content = Vec::new();
+    if is_device(&file.metadata()?) {
+        // git names /dev/null for a file that is not there
+        return match file.read(&mut [0])? {
+            0 => Ok(content),
+            _ => Err(Error::other("this is a device and no file")),
+        };
+    }
+    file.read_to_end(&mut content)?;
+    Ok(content)
+}
+
+#[cfg(unix)]
+fn is_device(found: &fs::Metadata) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    found.file_type().is_char_device() || found.file_type().is_block_device()
+}
+
+#[cfg(not(unix))]
+fn is_device(_found: &fs::Metadata) -> bool {
+    false
+}
+
 /// Reads a file that the person named.
 pub fn read_file(file: &Path) -> Result<Vec<u8>, Problem> {
     let shown = file.display();
-    fs::read(file).map_err(|error| match error.kind() {
+    read_content(file).map_err(|error| match error.kind() {
         ErrorKind::NotFound => {
             let message = format!("there is no file {shown}");
             Problem::new("no-file", message, "check the name and the folder you are in")
@@ -306,9 +336,7 @@ fn unfinished_in(folder: &Folder, path: &Path) -> Option<Note> {
     let message = match Control::look(folder) {
         Ok(Look::Working) => format!("another run of ymlio is writing into the folder {path}"),
         Ok(Look::Stopped(notes)) if Journal::read(&notes) != Left::Nothing => {
-            format!(
-                "a run of ymlio was stopped in the middle of writing into the folder {path}, the next write there repairs it"
-            )
+            format!("a run of ymlio was stopped in the middle of writing into {path}, the next change there repairs it")
         }
         _ => return None,
     };

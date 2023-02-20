@@ -3,9 +3,12 @@
 use crate::broken;
 use crate::command_line::Call;
 use crate::failure::{Failure, Result};
+use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
+use crate::output::say_note;
 use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use ymlio_core::suggest::closest;
 use ymlio_core::{Tree, is_yaml_name, parse, text};
 
@@ -16,10 +19,15 @@ pub(crate) fn shown_name(name: &str) -> &str {
     if name == STANDARD_INPUT { "standard input" } else { name }
 }
 
+static STOPPED_RUNS: Mutex<StoppedRuns> = Mutex::new(StoppedRuns::new());
+
 /// The content of a file that the person named, or of standard input.
 pub(crate) fn read(call: &Call, name: &str) -> Result<Vec<u8>> {
     if name != STANDARD_INPUT {
-        return fs::read(name).map_err(|error| explain(call, name, &error));
+        for note in stopped_runs().notes(Path::new(name)) {
+            say_note(note.message);
+        }
+        return read_content(Path::new(name)).map_err(|error| explain(call, name, &error));
     }
     check_input(call)?;
     let mut content = Vec::new();
@@ -28,6 +36,29 @@ pub(crate) fn read(call: &Call, name: &str) -> Result<Vec<u8>> {
         .read_to_end(&mut content)
         .map_err(|error| Failure::new(format!("standard input cannot be read: {error}")))?;
     Ok(content)
+}
+
+/// Takes back what a stopped run did to a file, before it is read to be changed. True if there was something.
+pub(crate) fn settle(name: &str) -> Result<bool> {
+    if name == STANDARD_INPUT {
+        return Ok(false);
+    }
+    let notes = stopped_runs().take_back(Path::new(name), &Options::default())?;
+    notes.iter().for_each(|note| say_note(&note.message));
+    Ok(!notes.is_empty())
+}
+
+/// The same for everything in a folder.
+pub(crate) fn settle_folder(folder: &str) -> Result<()> {
+    if unfinished(Path::new(folder)).is_some() {
+        let notes = repair(Path::new(folder), &Options::default())?;
+        notes.iter().for_each(|note| say_note(&note.message));
+    }
+    Ok(())
+}
+
+fn stopped_runs() -> MutexGuard<'static, StoppedRuns> {
+    STOPPED_RUNS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Nobody types a whole file, so without a pipe the program would only seem to hang.

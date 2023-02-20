@@ -3,9 +3,9 @@
 use super::option;
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Failure, Result};
-use crate::files::{Options, repair, unfinished};
 use crate::input::{
-    STANDARD_INPUT, Source, decode, explain, is_inside, is_same_file, joined, read_below, shown_name, similar_name,
+    STANDARD_INPUT, Source, decode, explain, is_inside, is_same_file, joined, read_below, settle, settle_folder,
+    shown_name, similar_name,
 };
 use crate::output::{plural, say_note};
 use crate::places::{Choice, Named, Wanted};
@@ -270,6 +270,7 @@ impl PartFiles {
 /// The text of a part, `None` if its file is missing.
 pub(super) fn read_part(folder: &str, name: &str) -> Result<Option<String>> {
     let place = joined(folder, name);
+    settle(&place)?;
     match read_below(Folder::new(folder), name) {
         Ok(Some(content)) => Ok(Some(decode(&place, &content)?.to_string())),
         Ok(None) => Err(Failure::new(format!(
@@ -301,12 +302,7 @@ pub(super) fn open_folder(call: &Call, folder: &str) -> Result<()> {
         ));
     }
     // another run writes there right now, or one was stopped in the middle
-    if unfinished(place).is_some() {
-        for note in repair(place, &Options::default())? {
-            say_note(&note.message);
-        }
-    }
-    Ok(())
+    settle_folder(folder)
 }
 
 /// Every key of a map at the top of a text. `None` if it is no map or has several documents.

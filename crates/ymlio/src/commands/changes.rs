@@ -2,7 +2,7 @@
 
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source};
+use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::output::{one_line, print_text, say_notes};
 use crate::places::{Choice, Wanted};
 use crate::preview::Changes;
@@ -44,6 +44,9 @@ pub(super) struct ChangedValue {
 
 /// Makes all changes in one file, or none of them.
 pub(super) fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
+    if !request.is_trial {
+        settle(name)?;
+    }
     let source = Source::read(call, name)?;
     let tree = source.tree()?;
     let changed = apply(call, &source, &tree, request)?;

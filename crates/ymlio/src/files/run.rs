@@ -117,6 +117,7 @@ impl<'a> Session<'a> {
             control,
             journal,
             options: self.options,
+            notes: Vec::new(),
         };
         if let Err(problem) = run.prepare(entries).and_then(|()| run.commit(entries, interruption)) {
             let rest = run.take_back();
@@ -126,6 +127,7 @@ impl<'a> Session<'a> {
         // from here on everything is written, so a problem is only worth a note
         let _ = run.control.set_state(State::Done);
         let problems = remove_copies(&self.folder, &self.path, &run.journal);
+        self.notes.append(&mut run.notes);
         self.is_unfinished = !problems.is_empty();
         self.notes
             .extend(problems.into_iter().map(|problem| Note::new(problem.message)));
@@ -153,6 +155,14 @@ impl<'a> Session<'a> {
                 self.is_unfinished = true;
                 return Err(of_another_user(&name));
             }
+            Left::Foreign(_) => {
+                self.is_unfinished = true;
+                let message =
+                    format!("{name} tells of a stopped run of ymlio, but you did not write it on this computer");
+                let hint =
+                    "nothing is taken back, look at it, then remove it and all files that start with .ymlio- there";
+                return Err(Problem::new("unfinished", message, hint));
+            }
             Left::Unknown => {
                 self.is_unfinished = true;
                 let message = format!("{name} is not from this version of ymlio");
@@ -162,13 +172,9 @@ impl<'a> Session<'a> {
         };
         let path = in_folder(&self.path, "");
         let is_done = is_done(&self.folder, &journal).map_err(wrong)?;
-        let message = if is_done || journal.state == State::Planned {
-            format!("a run of ymlio was stopped in {path}, its rests are removed")
-        } else {
-            format!("a run of ymlio was stopped in the middle of writing into {path}, its changes are taken back")
-        };
-        self.notes.push(Note::new(message));
+        let rests = format!("a run of ymlio was stopped in {path}, its rests are removed");
         let problems = if is_done {
+            self.notes.push(Note::new(rests));
             remove_copies(&self.folder, &self.path, &journal)
         } else {
             if journal.state == State::Ready {
@@ -178,7 +184,13 @@ impl<'a> Session<'a> {
                     .and_then(|()| control.sync())
                     .map_err(wrong)?;
             }
-            let (problems, notes) = take_back(&self.folder, &self.path, &journal, true);
+            let Taken { problems, notes, names } = take_back(&self.folder, &self.path, &journal, true);
+            self.notes.push(Note::new(if names.is_empty() {
+                rests
+            } else {
+                let names = some_of(&names);
+                format!("a run of ymlio was stopped in the middle of writing into {path}, its changes are taken back: {names}")
+            }));
             self.notes.extend(notes);
             problems
         };
@@ -208,6 +220,7 @@ impl Session<'_> {
             control,
             journal,
             options: self.options,
+            notes: Vec::new(),
         };
         match state {
             State::Writing => run.control.write(&run.journal.text()).unwrap(),
@@ -318,6 +331,7 @@ struct Run<'a> {
     control: &'a mut Control,
     journal: Journal,
     options: &'a Options<'a>,
+    notes: Vec<Note>,
 }
 
 impl Run<'_> {
@@ -356,10 +370,10 @@ impl Run<'_> {
     }
 
     /// The copies come back open, because they are not safely on the disk yet.
-    fn copy(&self, (number, entry): (usize, &Entry), written: &mut Vec<File>) -> IoResult<()> {
-        let run = &self.journal.run;
+    fn copy(&mut self, (number, entry): (usize, &Entry), written: &mut Vec<File>) -> IoResult<()> {
+        let run = self.journal.run.clone();
         if let Some(content) = entry.content() {
-            let copy = new_copy(&entry.name, run, number);
+            let copy = new_copy(&entry.name, &run, number);
             written.push(match &entry.before {
                 None => {
                     let mut file = self.folder.create(&copy, entry.mode.unwrap_or(entry.new_mode))?;
@@ -368,15 +382,24 @@ impl Run<'_> {
                 }
                 Some(before) => {
                     let mode = entry.mode.unwrap_or(before.found.mode);
-                    self.replacement(&copy, content, before.found.owner, mode)?
+                    let file = self.replacement(&copy, content, before.found.owner, mode)?;
+                    let lost = self.folder.copy_attributes(&entry.name, &file);
+                    if !lost.is_empty() {
+                        let (place, lost) = (in_folder(self.path, &entry.name), lost.join(", "));
+                        let message = format!("{place} loses extended attributes that cannot be set here: {lost}");
+                        self.notes.push(Note::new(message));
+                    }
+                    file
                 }
             });
         }
         let Some(before) = &entry.before else { return Ok(()) };
-        let copy = old_copy(&entry.name, run, number);
+        let copy = old_copy(&entry.name, &run, number);
         // not every disk knows hard links
         if self.folder.link(&entry.name, &copy).is_err() {
-            written.push(self.replacement(&copy, &before.content, before.found.owner, before.found.mode)?);
+            let file = self.replacement(&copy, &before.content, before.found.owner, before.found.mode)?;
+            self.folder.copy_attributes(&entry.name, &file);
+            written.push(file);
         }
         Ok(())
     }
@@ -454,7 +477,7 @@ impl Run<'_> {
             // without this note it can still be taken back now, only a kill at this moment would be a problem
             let _ = self.control.set_state(State::Back).and_then(|()| self.control.sync());
         }
-        take_back(self.folder, self.path, &self.journal, false).0
+        take_back(self.folder, self.path, &self.journal, false).problems
     }
 
     fn set_state(&mut self, state: State) -> Result<(), Problem> {
@@ -502,7 +525,7 @@ fn sync(written: &mut Vec<File>) -> IoResult<()> {
 }
 
 /// True if the run had only its rests left to remove. Old copies go only after the last file was written.
-fn is_done(folder: &Folder, journal: &Journal) -> IoResult<bool> {
+pub(super) fn is_done(folder: &Folder, journal: &Journal) -> IoResult<bool> {
     if journal.state != State::Ready {
         return Ok(journal.state == State::Done);
     }
@@ -561,32 +584,54 @@ fn now(folder: &Folder, name: &str) -> IoResult<Now> {
     }
 }
 
+#[derive(Default)]
+struct Taken {
+    problems: Vec<Problem>,
+    notes: Vec<Note>,
+    /// The files that are as they were before the run.
+    names: Vec<String>,
+}
+
+fn some_of(names: &[String]) -> String {
+    const MOST_SHOWN: usize = 10;
+    let shown = names.get(..MOST_SHOWN).unwrap_or(names).join(", ");
+    match names.len().saturating_sub(MOST_SHOWN) {
+        0 => shown,
+        hidden => format!("{shown} and {hidden} more"),
+    }
+}
+
 /// Brings back the old content of all files, as long as nobody else has changed them, and removes the copies.
-fn take_back(folder: &Folder, path: &Path, journal: &Journal, is_dead: bool) -> (Vec<Problem>, Vec<Note>) {
-    let (mut problems, mut notes) = (Vec::new(), Vec::new());
+fn take_back(folder: &Folder, path: &Path, journal: &Journal, is_dead: bool) -> Taken {
+    let mut taken = Taken::default();
     for change in journal.changes.iter().rev() {
         match take_back_one(folder, path, journal, change, is_dead) {
-            Ok(note) => notes.extend(note),
-            Err(error) => problems.push(explain(&in_folder(path, &change.name), error)),
+            Ok((is_back, note)) => {
+                taken.names.extend(is_back.then(|| in_folder(path, &change.name)));
+                taken.notes.extend(note);
+            }
+            Err(error) => taken.problems.push(explain(&in_folder(path, &change.name), error)),
         }
     }
-    if problems.is_empty() {
+    if taken.problems.is_empty() {
         for name in journal.folders.iter().rev() {
             // a folder that holds something else stays
             let _ = folder.remove_folder(name);
         }
     }
-    notes.reverse();
-    (problems, notes)
+    taken.notes.reverse();
+    taken.names.reverse();
+    taken
 }
 
+/// True if the file got its old state back.
 fn take_back_one(
     folder: &Folder,
     path: &Path,
     journal: &Journal,
     change: &Change,
     is_dead: bool,
-) -> IoResult<Option<Note>> {
+) -> IoResult<(bool, Option<Note>)> {
     let (new, old) = (
         new_copy(&change.name, &journal.run, change.number),
         old_copy(&change.name, &journal.run, change.number),
@@ -631,7 +676,7 @@ fn take_back_one(
     if !is_old_kept {
         remove_if_there(folder, &old)?;
     }
-    Ok(note)
+    Ok((is_from_this_run, note))
 }
 
 fn remove_if_there(folder: &Folder, name: &str) -> IoResult<()> {

@@ -3,7 +3,7 @@
 use super::parts::{PartFiles, PartOptions, open_folder};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, broken_one, joined, without_old_header};
+use crate::input::{STANDARD_INPUT, Source, broken_one, joined, settle, without_old_header};
 use crate::output::{say, say_notes};
 use crate::places::Named;
 use crate::preview::Changes;
@@ -22,6 +22,9 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
     };
     let named = Named::read(&word);
     let options = PartOptions::of(call, &word, &named)?;
+    if !call.has("dry-run") {
+        settle(&named.file)?;
+    }
     let whole = Source::read(call, &named.file)?;
     let body = without_old_header(&whole.text);
     let header = whole.text.get(..whole.text.len() - body.len()).unwrap_or_default();
