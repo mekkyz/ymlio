@@ -617,7 +617,10 @@ fn notes_that_come_with_a_repository_change_nothing() {
     let notes = format!("{header}file\t0\t-\t2:08f0de07b58d2b17\t.env\nproof 0123456789abcdef\n");
     let place = Workplace::new(&[("a.yml", "a: 1\n"), (".env", "x\n"), (".ymlio-unfinished", &notes)]);
     let before = place.all();
-    for arguments in [vec!["set", "a.yml", "a", "2"], vec!["split", "a.yml", "--name", "{key}.txt.yml"]] {
+    for arguments in [
+        vec!["set", "a.yml", "a", "2"],
+        vec!["split", "a.yml", "--name", "{key}.txt.yml"],
+    ] {
         place.run(&arguments).expect(
             2,
             "",
