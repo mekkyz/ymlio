@@ -78,6 +78,14 @@ impl Call {
         format!("did you mean {}", self.corrected(wrong, right))
     }
 
+    /// The whole command with a flag in front of one of its words.
+    pub(crate) fn did_you_mean_with(&self, flag: &str, word: &str) -> String {
+        let at = self.arguments.iter().rposition(|argument| argument == word);
+        let mut arguments = self.arguments.clone();
+        arguments.insert(at.unwrap_or(arguments.len()), flag.to_string());
+        format!("did you mean {}", corrected(&arguments, "", ""))
+    }
+
     /// The whole command with one more flag, which has to stand before a `--`.
     pub(crate) fn with(&self, flag: &str) -> String {
         with_flag(&self.arguments, flag)
@@ -127,10 +135,13 @@ pub(crate) fn corrected(arguments: &[String], wrong: &str, right: &str) -> Strin
     }
 }
 
+/// True for a letter that means only itself in a shell.
+pub(super) fn is_simple(letter: char) -> bool {
+    letter.is_ascii_alphanumeric() || "._-/:@%+=,".contains(letter) || !letter.is_ascii()
+}
+
 /// Puts a word in quotes if a shell would read it in another way.
 pub(crate) fn shell_word(word: &str) -> String {
-    let is_simple =
-        |letter: char| letter.is_ascii_alphanumeric() || "._-/:@%+=,".contains(letter) || !letter.is_ascii();
     if !word.is_empty() && word.chars().all(is_simple) {
         word.to_string()
     } else {

@@ -1116,7 +1116,12 @@ impl Page<'_, '_> {
             }
             Mode::Broken { problem, .. } => {
                 let text = format!("{problem}. Your text is kept for another try, the file is as it was.");
-                self.ask("this does not fit", &text);
+                let title = if problem.code == "editor" {
+                    "your text is not in the file yet"
+                } else {
+                    "this does not fit"
+                };
+                self.ask(title, &text);
                 None
             }
             Mode::Look if session.here.is_none() && session.outline.problem.is_none() => {

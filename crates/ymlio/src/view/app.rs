@@ -660,16 +660,27 @@ impl<S: Surface> View<S> {
             Edited::Part(_, text) => (text.clone(), 1),
             Edited::Whole => (self.session.outline.text.clone(), self.session.line + 1),
         };
-        let text = match self.surface.edit(&text, line) {
-            Ok(text) => text,
+        let given = text;
+        let (text, problem) = match self.surface.edit(&given, line) {
+            Ok(edited) => edited,
             Err(problem) => return self.session.say_problem(&problem),
         };
-        match edited {
-            Edited::Whole => match self.session.commit_text(text) {
-                Ok(is_new) => self.session.say_state(is_new),
-                Err(problem) => self.session.say_problem(&problem),
+        let is_saved = !text.is_empty() && text != given;
+        match (edited, problem) {
+            (_, Some(problem)) if !is_saved => {
+                let message = format!("{}, nothing changed", problem.message);
+                self.session.say(Tone::Bad, message);
+            }
+            (Edited::Whole, problem) => match (self.session.commit_text(text), problem) {
+                (Ok(_), Some(problem)) => {
+                    let message = format!("{}. The text that you saved is here, u takes it back", problem.message);
+                    self.session.say(Tone::Warning, message);
+                }
+                (Ok(is_new), None) => self.session.say_state(is_new),
+                (Err(problem), _) => self.session.say_problem(&problem),
             },
-            Edited::Part(target, _) => {
+            (Edited::Part(target, _), Some(problem)) => self.mode = Mode::Broken { target, text, problem },
+            (Edited::Part(target, _), None) => {
                 if let Err(problem) = self.session.replace_part(&target, text.clone()) {
                     self.mode = Mode::Broken { target, text, problem };
                 }

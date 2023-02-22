@@ -16,7 +16,7 @@ use ratatui_core::backend::TestBackend;
 use ratatui_core::terminal::{Frame, Terminal};
 use std::io;
 use std::path::Path;
-use ymlio_core::{Result, parse};
+use ymlio_core::{Problem, Result, parse};
 
 /// A screen that only remembers what is drawn on it.
 pub(super) struct Paper {
@@ -24,7 +24,7 @@ pub(super) struct Paper {
     pub(super) copied: Vec<String>,
     /// What an editor was given, and what it makes of it.
     pub(super) edited: Vec<(String, usize)>,
-    pub(super) editor: fn(&str) -> Result<String>,
+    pub(super) editor: fn(&str) -> Result<(String, Option<Problem>)>,
 }
 
 impl Paper {
@@ -33,7 +33,7 @@ impl Paper {
             terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
             copied: Vec::new(),
             edited: Vec::new(),
-            editor: |text| Ok(text.into()),
+            editor: |text| Ok((text.into(), None)),
         }
     }
 }
@@ -42,7 +42,7 @@ impl Surface for Paper {
     fn draw(&mut self, draw: &mut dyn FnMut(&mut Frame)) -> io::Result<()> {
         self.terminal.draw(draw).map(|_| ()).map_err(io::Error::other)
     }
-    fn edit(&mut self, text: &str, line: usize) -> Result<String> {
+    fn edit(&mut self, text: &str, line: usize) -> Result<(String, Option<Problem>)> {
         self.edited.push((text.into(), line));
         (self.editor)(text)
     }
@@ -167,7 +167,7 @@ pub(super) fn play(text: &str, keys: &[u8], file: &Path, options: Options) {
     std::fs::write(file, text).unwrap();
     let session = Session::new(Some(file.into()), "shop.yml".into(), text.into()).unwrap();
     let paper = Paper {
-        editor: |text| Ok(text.replacen('a', "b", 1)),
+        editor: |text| Ok((text.replacen('a', "b", 1), None)),
         ..Paper::new(80, 24)
     };
     let mut view = View::new(session, Theme::without_colours(), paper, options);

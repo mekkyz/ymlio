@@ -43,17 +43,11 @@ pub fn is_yaml_name(name: &str) -> bool {
     matches!(ending(name).to_lowercase().as_str(), ".yml" | ".yaml")
 }
 
-/// The last part of a version such as `1.10` is no ending.
-fn has_ending(name: &str) -> bool {
-    let ending = ending(name);
-    ending.len() > 1 && ending.contains(char::is_alphabetic)
-}
-
-/// The file name for a key. A key that starts with a dot is the name itself, and so is one that ends with `.yml` or
-/// `.yaml`. The key of a text (`__RAW`, `__IMPORT`) can have any other ending. All others get `.yml` at the end.
+/// The file name for a key. The key of a text (`__RAW`, `__IMPORT`) is the name itself, such as `Dockerfile`, and so is a
+/// key that starts with a dot or ends with `.yml` or `.yaml`. All others get `.yml` at the end.
 pub fn file_name(key: &str, is_text: bool) -> String {
     let name = clean(key);
-    if key.starts_with('.') || is_yaml_name(&name) || is_text && has_ending(&name) {
+    if key.starts_with('.') || is_yaml_name(&name) || is_text {
         name
     } else {
         name + ".yml"
@@ -258,7 +252,9 @@ mod tests {
             }
         }
         assert_eq!(file_name("example.com", false), "example.com.yml");
-        assert_eq!(file_name("notes.txt", true), "notes.txt");
+        for name in ["notes.txt", "Dockerfile", "1.10"] {
+            assert_eq!((file_name(name, true), key_for(name, true)), (name.into(), name.into()));
+        }
     }
 
     #[test]

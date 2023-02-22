@@ -277,6 +277,93 @@ fn the_circle_of_split_change_and_combine() {
 }
 
 #[test]
+fn combine_overwrites_only_its_own_results() {
+    let place = Workplace::new(&[
+        ("conf/dev.yml", "port: 1\n"),
+        ("conf/prod.yml", "port: 2\n"),
+        ("hand.yml", "# by hand\nowner: ada # call her first\n"),
+        ("short.yml", "dev:\n  owner: ada\nprod:\n  owner: sam\n"),
+        ("notes.txt", "call the bakery\n"),
+        ("conf/index.yml", "dev:\n  owner: ada\n"),
+    ]);
+    let before = place.all();
+    for output in ["hand.yml", "short.yml", "notes.txt"] {
+        let said = format!("error: {output} exists and is not from ymlio, so it stays as it is");
+        let tip = format!("ymlio combine conf/dev.yml conf/prod.yml -o {output} --force overwrites it");
+        place
+            .run(&["combine", "conf/dev.yml", "conf/prod.yml", "-o", output])
+            .expect(2, "", &[&said, &tip]);
+        place.run(&["combine", "conf/dev.yml", "conf/prod.yml", output]).expect(
+            2,
+            "",
+            &[&said, "name the output with -o"],
+        );
+    }
+    place.run(&["combine", "conf", "-o", "conf/index.yml"]).expect(
+        2,
+        "",
+        &["conf/index.yml is the output and also one of the inputs"],
+    );
+    assert_eq!(place.all(), before);
+
+    let more: [&[&str]; 3] = [&[], &["--short-keys"], &["--documents"]];
+    for (number, more) in more.into_iter().enumerate() {
+        let output = format!("all-{number}.yml");
+        let combine = [&["combine", "conf/dev.yml", "conf/prod.yml", "-o", &output], more].concat();
+        place.run(&combine).expect(0, "", &[&format!("created {output}")]);
+        place.write("conf/dev.yml", &format!("port: 1{number}\n"));
+        let trial = place.run(&[&combine[..], &["--dry-run"]].concat());
+        assert!(
+            trial.code == 0 && trial.output.contains(&format!("port: 1{number}\n")),
+            "{}",
+            trial.messages
+        );
+        assert!(!place.read(&output).contains(&format!("port: 1{number}")));
+        place
+            .run(&combine)
+            .expect(0, "", &[&format!("changed {output} (1 line changed")]);
+    }
+    place
+        .run(&["combine", "conf/dev.yml", "conf/prod.yml", "-o", "hand.yml", "--force"])
+        .expect(0, "", &["changed hand.yml"]);
+}
+
+#[test]
+fn combine_with_one_input_says_how_to_name_the_output() {
+    let place = Workplace::new(&[("k8s/a.yml", "a: 1\n")]);
+    place.run(&["combine", "k8s", "all.yml", "--short-keys"]).expect(
+        2,
+        "",
+        &["did you mean ymlio combine k8s -o all.yml --short-keys"],
+    );
+    place
+        .run(&["combine", "k8s", "--stdout", "--dry-run"])
+        .expect(2, "", &["here none is written"]);
+    assert_eq!(place.names(), ["k8s/", "k8s/a.yml"]);
+}
+
+/// Files that version 0.1 wrote have such keys.
+#[test]
+fn the_key_of_a_text_is_the_name_of_its_file() {
+    let all = "Dockerfile:\n  __RAW: |\n    FROM alpine\nMakefile: {__IMPORT: base.mk}\napp.yml:\n  a: 1\n";
+    let place = Workplace::new(&[("all.yml", all), ("base.mk", "a:\n")]);
+    place.run(&["split", "all.yml", "-o", "out"]).expect(
+        0,
+        "",
+        &["created out/Dockerfile\ncreated out/Makefile\ncreated out/app.yml\n"],
+    );
+    place
+        .run(&["combine", "out", "--into", "all.yml"])
+        .expect(0, "", &["all.yml stays as it is"]);
+    place.run(&["combine", "out", "-o", "new.yml"]).expect(0, "", &[]);
+    assert!(
+        place
+            .read("new.yml")
+            .starts_with("Dockerfile:\n  __RAW: |\n    FROM alpine\nMakefile:\n")
+    );
+}
+
+#[test]
 fn broken_parts_are_named_as_they_can_be_opened() {
     let place = Workplace::new(&[
         ("all.yml", "a: 1\nb: 2\n"),
