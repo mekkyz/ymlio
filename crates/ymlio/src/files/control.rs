@@ -84,6 +84,10 @@ impl Control {
     fn try_to_take(folder: &Folder) -> IoResult<Option<Control>> {
         let (file, is_new) = match folder.create(CONTROL_FILE, 0o644) {
             Ok(file) => (file, true),
+            // what macOS says for a folder that was removed in the meantime
+            Err(error) if cfg!(target_os = "macos") && error.kind() == ErrorKind::InvalidInput => {
+                return Err(ErrorKind::NotFound.into());
+            }
             Err(error) if error.kind() == ErrorKind::AlreadyExists => match folder.open_existing(CONTROL_FILE) {
                 Ok(file) => (file, false),
                 Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
