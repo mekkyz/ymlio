@@ -16,7 +16,7 @@ command line. SHELL is bash, zsh, fish, elvish or powershell.
 ## Examples
 
 ```sh
-source <(ymlio completion bash)
+eval "$(ymlio completion bash)"
 ymlio completion zsh > "${fpath[1]}/_ymlio"
 ymlio completion fish > ~/.config/fish/completions/ymlio.fish
 ```

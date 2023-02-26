@@ -65,7 +65,7 @@ line to the settings of your shell:
 
 | Shell | Line |
 |---|---|
-| bash, in `~/.bashrc` | `source <(ymlio completion bash)` |
+| bash, in `~/.bashrc` | `eval "$(ymlio completion bash)"` |
 | zsh, in `~/.zshrc`, below `compinit` | `source <(ymlio completion zsh)` |
 | fish, in `~/.config/fish/config.fish` | `ymlio completion fish \| source` |
 | PowerShell, in `$PROFILE` | `ymlio completion powershell \| Out-String \| Invoke-Expression` |
