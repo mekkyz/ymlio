@@ -403,9 +403,11 @@ fn broken_files_name_their_line() {
             "Nothing was written.\n",
         ],
     );
-    place
-        .run(&["get", "chart.yaml", "a"])
-        .expect(2, "", &["chart.yaml:4: ", "possible repair: "]);
+    place.run(&["get", "chart.yaml", "a"]).expect(
+        2,
+        "",
+        &["chart.yaml:4: this template cannot be read", "so no repair is shown"],
+    );
     std::fs::write(place.path("wide.yml"), b"\xff\xfea\x00").unwrap();
     std::fs::write(place.path("image.png"), b"a\n\x89PNG").unwrap();
     place
@@ -419,6 +421,21 @@ fn broken_files_name_their_line() {
 }
 
 #[cfg(test)]
+/// The file with the mistake is the one to open.
+#[test]
+fn a_broken_patch_is_explained_under_its_own_name() {
+    let place = Workplace::new(&[("a.yml", "a: 1\n"), ("patch.yml", "- op: remove\n  path: \"/a\n")]);
+    place.run(&["patch", "a.yml", "patch.yml"]).expect(
+        2,
+        "",
+        &[
+            "error: patch.yml:2: the quote \" that opens here is never closed",
+            "possible repair: ",
+        ],
+    );
+    assert_eq!(place.read("a.yml"), "a: 1\n");
+}
+
 #[cfg(unix)]
 mod editing {
     use super::*;

@@ -385,7 +385,7 @@ impl Work<'_> {
             } else {
                 normal_part(&places, &file.text, false, false)?
             };
-            let (origin, key) = entry_for(self.plan, name, file.is_text)?;
+            let (origin, key) = entry_for(self.plan, &self.given, name, file.is_text)?;
             let entry = (index, NewEntry { key, value });
             match folders.iter_mut().find(|(other, _)| std::ptr::eq(*other, origin)) {
                 Some((_, entries)) => entries.push(entry),
@@ -448,7 +448,7 @@ impl Work<'_> {
             let (text, checked) = add_document(&places, &value)?;
             (tree.documents().len(), Path::default(), text, checked)
         } else {
-            let (origin, key) = entry_for(self.plan, name, file.is_text)?;
+            let (origin, key) = entry_for(self.plan, &self.given, name, file.is_text)?;
             let found = crate::template::target(&places, origin.document, &origin.path)?;
             let step = key
                 .clone()
@@ -625,7 +625,12 @@ fn has_same_data(places: &Places, file: &PlannedFile, given: &str) -> bool {
 }
 
 /// Finds out where a new file belongs and which key leads to its name.
-fn entry_for<'p>(plan: &'p Plan, name: &str, is_text: bool) -> Result<(&'p Origin, Option<String>)> {
+fn entry_for<'p>(
+    plan: &'p Plan,
+    given: &BTreeMap<String, &File>,
+    name: &str,
+    is_text: bool,
+) -> Result<(&'p Origin, Option<String>)> {
     let origins = plan.origins();
     let mut folder = folder_of(name);
     while let Some(parent) = folder.filter(|parent| !origins.folders.contains_key(*parent)) {
@@ -656,11 +661,15 @@ fn entry_for<'p>(plan: &'p Plan, name: &str, is_text: bool) -> Result<(&'p Origi
         return Ok((origin, Some(format!("/{}", rest.strip_suffix(".yml").unwrap_or(rest)))));
     }
     let full = origin.keys.iter().filter(|key| is_yaml_name(key)).count();
-    let key = if 2 * full > origin.keys.len() {
-        key_for(rest, is_text)
-    } else {
-        short_key(rest, is_text)
-    };
+    let in_folder = |key: &str| folder.map_or(key.to_string(), |folder| format!("{folder}/{key}"));
+    // the key of a text is its name, so Dockerfile.yml cannot have the short key beside a Dockerfile
+    let is_taken = |key: &String| origin.keys.contains(key) || !is_text && given.contains_key(&in_folder(key));
+    let short = Some(short_key(rest, is_text)).filter(|key| 2 * full <= origin.keys.len() && !is_taken(key));
+    let key = short.unwrap_or_else(|| key_for(rest, is_text));
+    if origin.keys.contains(&key) {
+        let message = format!("the key {key} is there already");
+        return Err(Problem::new("same-key", message, "rename the file"));
+    }
     Ok((origin, Some(key)))
 }
 
@@ -2065,6 +2074,25 @@ mod tests {
     }
 
     #[test]
+    fn a_text_and_a_new_part_never_share_a_key() {
+        let options = PutBackOptions::default();
+        for (text, changes, expected) in [
+            (
+                "a: 1\nrun:\n  __RAW: x\n",
+                vec![("run.yml", "2\n")],
+                "a: 1\nrun:\n  __RAW: x\nrun.yml: 2\n",
+            ),
+            (
+                "a: 1\nb: 1\nc:\n  __RAW: x\n",
+                vec![("d", "y"), ("d.yml", "2\n")],
+                "a: 1\nb: 1\nc:\n  __RAW: x\nd:\n  __RAW: |-\n    y\nd.yml: 2\n",
+            ),
+        ] {
+            assert_eq!(back(text, &options, &changes).unwrap().changed.text, expected);
+        }
+    }
+
+    #[test]
     fn what_cannot_go_back_is_explained() {
         let import = |_: &str| Ok("content".to_string());
         let c: Path = "c".parse().unwrap();
@@ -2120,7 +2148,7 @@ mod tests {
                     import: Some(&import),
                     ..whole
                 },
-                vec![("a.yml", "other")],
+                vec![("a", "other")],
                 "comes from another file (__IMPORT)",
             ),
             (

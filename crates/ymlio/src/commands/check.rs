@@ -4,8 +4,8 @@ use super::parts::{PartFiles, PartOptions, open_folder, parts_of, read_part};
 use super::{Entry, Group, json_format, wants_json, yaml_file};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{Source, joined, valid, without_old_header};
-use crate::output::{plural, print_bytes, say};
+use crate::input::{STANDARD_INPUT, Source, joined, valid, without_old_header};
+use crate::output::{plural, print_bytes, say, say_tip};
 use crate::places::Named;
 use clap::{Arg, Command, ValueHint};
 use std::path::Path;
@@ -125,6 +125,21 @@ fn run(call: &Call) -> Result<Answer> {
         say(format!("{} in {folder} {} new", plural(added, "file"), verb(added)));
     }
     if !misfits.is_empty() {
+        let is_nothing_there = different == plan.files().len() + plan.folders().len()
+            && misfits
+                .iter()
+                .all(|misfit| matches!(misfit, Misfit::Missing { .. } | Misfit::New { .. }));
+        if is_nothing_there && added > 0 {
+            say_tip("use the same --at, --by and --name as for the split");
+        } else if source.name != STANDARD_INPUT {
+            let place = options.place(call, &source, &tree)?;
+            let (back, again) = (
+                options.way_back(&source.name, &folder, place.as_ref()),
+                options.way_there(&source.name, &folder, place.as_ref()),
+            );
+            say_tip(format!("{back} puts the parts into {name}"));
+            say_tip(format!("{again} writes the parts anew"));
+        }
         return Ok(Answer::Different);
     }
     say(format!("{name} fits, {parts} checked"));

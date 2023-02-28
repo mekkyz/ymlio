@@ -330,6 +330,17 @@ fn combined(call: &Call, found: &[FoundFile], output: &str, before: Option<&[u8]
             ..File::yaml(&file.name, decode(&file.place, &content)?)
         });
     }
+    // the key of a text is its name, so Dockerfile.yml cannot have the short key beside a Dockerfile
+    let texts: Vec<String> = files
+        .iter()
+        .filter(|file| file.is_text)
+        .map(|file| file.name.clone())
+        .collect();
+    for file in &mut files {
+        if !file.is_text && file.key.as_ref().is_some_and(|key| texts.contains(key)) {
+            file.key = None;
+        }
+    }
     let explain_part = |problem: Problem| {
         let parts = found.iter().zip(&files).filter(|(_, file)| !file.is_text);
         let broken = broken_one(parts.map(|(found, file)| (found.place.as_str(), file.text.as_str())));

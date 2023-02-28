@@ -71,7 +71,7 @@ impl PartOptions {
                     "{word} already names a place, so --at is too much"
                 )));
             }
-            (Some(at), None) => Some(Wanted::path(&at)?),
+            (Some(at), None) => Some(Wanted::path(call, &at)?),
             (None, Some((line, column))) => Some(Wanted::Line {
                 typed: word.to_string(),
                 line,
@@ -137,16 +137,18 @@ impl PartOptions {
 
     /// The command that puts the parts of a split back.
     pub(super) fn way_back(&self, name: &str, folder: &str, place: Option<&Path>) -> String {
-        let folder = if folder.starts_with('-') {
-            format!("./{folder}")
-        } else {
-            folder.to_string()
-        };
-        let mut words = vec![format!(
-            "ymlio combine {} --into {}",
-            shell_word(&folder),
-            shell_word(name)
-        )];
+        let command = format!("ymlio combine {} --into {}", as_word(folder), shell_word(name));
+        self.with_flags(command, place)
+    }
+
+    /// The command that writes all parts again.
+    pub(super) fn way_there(&self, name: &str, folder: &str, place: Option<&Path>) -> String {
+        let command = format!("ymlio split {} -o {} --force", as_word(name), shell_word(folder));
+        self.with_flags(command, place)
+    }
+
+    fn with_flags(&self, command: String, place: Option<&Path>) -> String {
+        let mut words = vec![command];
         let place = place.map(ToString::to_string);
         for (flag, value) in [
             ("--at", &place),
@@ -162,6 +164,15 @@ impl PartOptions {
         }
         words.join(" ")
     }
+}
+
+/// A name that is never read as a flag.
+fn as_word(name: &str) -> String {
+    shell_word(&if name.starts_with('-') {
+        format!("./{name}")
+    } else {
+        name.to_string()
+    })
 }
 
 /// Reads a file that `__IMPORT` names, next to the file with the mark.

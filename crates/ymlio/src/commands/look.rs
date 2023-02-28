@@ -5,6 +5,7 @@ use super::paths::print_all;
 use crate::command_line::{Call, corrected, help, run_entry, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, check_input, explain};
+use crate::output::say;
 use crate::places::Named;
 use crate::view::{Colours, Options, choose, has_person, open};
 use clap::ArgMatches;
@@ -18,6 +19,9 @@ const FLAGS: [&str; 3] = ["--plain", "--no-mouse", "--theme"];
 pub(crate) fn without_file(options: &Options) -> Result<Answer> {
     if !has_person() {
         help::say_front_page();
+        if has_pipe() {
+            say("\n'ymlio -' reads the file that comes through the pipe.");
+        }
         return Err(Failure::default());
     }
     if let Some(file) = choose(options)? {
@@ -28,6 +32,13 @@ pub(crate) fn without_file(options: &Options) -> Result<Answer> {
 
 /// `ymlio FILE`: the interactive view for a person, and every value with its path for a script.
 pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
+    // a wrong command is named before its flags, which nobody knows then
+    if let Some(first) = arguments
+        .first()
+        .filter(|word| !word.starts_with('-') && !is_file(word))
+    {
+        return Err(unknown_command(first, &arguments));
+    }
     let (mut options, names) = read_words(&arguments)?;
     let Some(name) = names.first() else {
         return without_file(&options);
@@ -35,6 +46,15 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
     let is_file = is_file(name);
     if let (true, Some(word)) = (is_file, names.get(1)) {
         let message = format!("\"{word}\" is one argument too many");
+        if Path::new(word).is_file() {
+            let failure = Failure::wrong_use("only one file can be opened at a time");
+            let words = [name, word].map(|word| shell_word(word)).join(" ");
+            return Err(failure.tip(if name == word {
+                String::new()
+            } else {
+                format!("ymlio diff {words} compares them")
+            }));
+        }
         let words: Vec<_> = names.iter().map(|word| shell_word(word)).collect();
         let tip = format!("did you mean ymlio get {}", words.join(" "));
         return Err(Failure::wrong_use(message).tip(tip));
@@ -107,13 +127,50 @@ fn read_words(arguments: &[String]) -> Result<(Options, Vec<String>)> {
     Ok((options, names))
 }
 
+#[cfg(unix)]
+fn has_pipe() -> bool {
+    let found = rustix::fs::fstat(std::io::stdin());
+    found.is_ok_and(|found| rustix::fs::FileType::from_raw_mode(found.st_mode) == rustix::fs::FileType::Fifo)
+}
+
+#[cfg(not(unix))]
+fn has_pipe() -> bool {
+    false
+}
+
 /// A word that looks like a file gets the message about a missing file, and not the one about commands.
 fn is_file(name: &str) -> bool {
     let file = Named::read(name).file;
     file == "-" || Path::new(&file).exists() || file.contains(['.', '/', '\\'])
 }
 
+/// What other programs call it.
+const OTHER_NAMES: [(&str, &[&str]); 7] = [
+    ("delete", &["rm", "remove", "del", "unset"]),
+    ("set", &["add", "put", "change", "update", "replace"]),
+    ("get", &["read", "query", "eval"]),
+    ("paths", &["list", "ls", "keys", "search", "find", "grep"]),
+    ("lint", &["validate", "verify", "test"]),
+    ("combine", &["join", "concat", "cat"]),
+    ("", &["view", "open", "show", "look"]),
+];
+
 fn unknown_command(name: &str, arguments: &[String]) -> Failure {
+    let other = OTHER_NAMES
+        .iter()
+        .find(|(_, names)| names.contains(&name))
+        .map(|(command, _)| *command);
+    if let Some(command) = other {
+        let failure = Failure::wrong_use(format!("there is no command {name}"));
+        let words: Vec<_> = arguments.iter().skip(1).map(|word| shell_word(word)).collect();
+        let words: Vec<_> = ["ymlio", command]
+            .into_iter()
+            .map(String::from)
+            .chain(words)
+            .filter(|word| !word.is_empty())
+            .collect();
+        return failure.tip(format!("did you mean {}", words.join(" ")));
+    }
     let names = ALL.iter().filter(|entry| entry.group.is_some()).map(|entry| entry.name);
     let failure = Failure::wrong_use(format!(
         "unknown command \"{name}\", and there is no file with this name"

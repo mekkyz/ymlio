@@ -280,8 +280,18 @@ fn readers(tree: &Tree, id: NodeId) -> Vec<Reader> {
             reads,
         }]
     };
+    if tree.bare_action(id).is_some() {
+        let reader = |programs, reads: &str| Reader {
+            programs,
+            reads: reads.into(),
+        };
+        return vec![
+            reader(YAML_11, "an error, because the key of this map is a map"),
+            reader(YAML_12, "a map in a map"),
+        ];
+    }
     match node.kind {
-        Kind::Map => return same(format!("a map with {}", plural(tree.entries(id).count(), "key"))),
+        Kind::Map => return same(keys(tree, id)),
         Kind::List => return same(format!("a list with {}", plural(tree.children(id).count(), "item"))),
         _ => {}
     }
@@ -313,6 +323,40 @@ fn readers(tree: &Tree, id: NodeId) -> Vec<Reader> {
         reads: reads(meaning, &text),
     };
     vec![reader(one, reading.yaml11), reader(two, reading.yaml12)]
+}
+
+/// How many keys a map has. With `<<` it depends on the program.
+fn keys(tree: &Tree, map: NodeId) -> String {
+    let own: Vec<_> = tree.entries(map).filter(|(key, _)| !tree.is_merge_key(*key)).collect();
+    let merges: Vec<_> = tree.entries(map).filter(|(key, _)| tree.is_merge_key(*key)).collect();
+    let count = plural(own.len(), "key");
+    let Some((first, _)) = merges.first() else {
+        return format!("a map with {count}");
+    };
+    let mut names: HashSet<_> = own.iter().map(|(key, _)| tree.value(*key)).collect();
+    let mut visited = HashSet::new();
+    let mut open: Vec<NodeId> = merges.iter().map(|(_, value)| *value).collect();
+    while let Some(value) = open.pop() {
+        let Some(source) = tree.resolve(value).ok().filter(|source| visited.insert(*source)) else {
+            continue;
+        };
+        if tree.node(source).kind == Kind::List {
+            open.extend(tree.children(source));
+        }
+        for (key, value) in tree.entries(source) {
+            if tree.is_merge_key(key) {
+                open.push(value);
+            } else {
+                names.insert(tree.value(key));
+            }
+        }
+    }
+    let line = place(tree, *first).line;
+    let more = names.len().saturating_sub(own.len());
+    format!(
+        "a map with {}, {more} of them through << in line {line}",
+        plural(names.len(), "key")
+    )
 }
 
 /// The anchors at the value and around it, if other aliases bring the value to their places too.
@@ -382,6 +426,9 @@ struct Anchored {
 }
 
 fn advice(tree: &Tree, value: NodeId, path: &Path, found: &Found) -> Option<(Rule, String)> {
+    if let Some(action) = tree.bare_action(value) {
+        return Some((Rule::TemplateBraces, format!("Write \"{action}\" in quotes.")));
+    }
     if !tree.node(value).is_plain() || tree.node(value).has_action {
         return None;
     }

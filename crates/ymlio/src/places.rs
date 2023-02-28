@@ -5,7 +5,7 @@ use crate::failure::{Failure, Result};
 use crate::input::{Source, is_same_file};
 use clap::{Arg, ArgAction, Command};
 use std::borrow::Cow;
-use ymlio_core::suggest::{closest, paths};
+use ymlio_core::suggest::{closest, from_other_tools, paths};
 use ymlio_core::{Address, Kind, Path, Problem, Tree, is_yaml_name};
 
 /// A file, perhaps with a line and a column behind it, as in `compose.yml:14:7`.
@@ -63,8 +63,14 @@ pub(crate) enum Wanted {
 }
 
 impl Wanted {
-    pub(crate) fn path(typed: &str) -> Result<Wanted> {
-        let address = typed.parse().map_err(wrong_path)?;
+    pub(crate) fn path(call: &Call, typed: &str) -> Result<Wanted> {
+        let address = typed.parse().map_err(|problem| {
+            let failure = wrong_path(problem);
+            match in_named_file(call, typed) {
+                Some(path) => failure.only_tip(call.did_you_mean(typed, &path.to_string())),
+                None => failure,
+            }
+        })?;
         Ok(Wanted::Path {
             typed: typed.to_string(),
             address,
@@ -83,12 +89,29 @@ impl Wanted {
                 line,
                 column,
             }),
-            (None, Some(path)) => Wanted::path(&path),
-            (None, None) => {
-                Err(Failure::wrong_use("PATH is missing").tip(format!("a line works too, such as {word}:14")))
-            }
+            (None, Some(path)) => Wanted::path(call, &path),
+            (None, None) => Err(
+                match word
+                    .rsplit_once(':')
+                    .filter(|(file, _)| std::path::Path::new(file).is_file())
+                {
+                    Some((_, "0")) => Failure::wrong_use(format!("{word} is no line, the first one is 1")),
+                    Some((file, end)) => Failure::wrong_use(format!("{end} is no line of {file}"))
+                        .tip(format!("a line is a number, such as {file}:14")),
+                    None => Failure::wrong_use("PATH is missing").tip(format!("a line works too, such as {word}:14")),
+                },
+            ),
         }
     }
+}
+
+/// A path in the form of another tool, if the file on the command line has a value there.
+fn in_named_file(call: &Call, typed: &str) -> Option<Path> {
+    let path = from_other_tools(typed)?;
+    let text = std::fs::read_to_string(Named::read(&call.value("file")?).file).ok()?;
+    let tree = ymlio_core::parse(&text);
+    let is_there = |number| tree.find(number, &path).is_ok();
+    (0..tree.documents().len()).any(is_there).then_some(path)
 }
 
 /// A mistake in a path is wrong use and no problem of the file.
@@ -347,6 +370,13 @@ impl Choice {
             );
         }
         let similar = match wanted {
+            Wanted::Path { typed, .. }
+                if problem.is_missing()
+                    && let Some(path) = from_other_tools(typed)
+                    && tree.find(self.document_of(tree, &Address::default()), &path).is_ok() =>
+            {
+                vec![call.did_you_mean(typed, &path.to_string())]
+            }
             Wanted::Path { typed, address }
                 if problem.code.starts_with("no-such") || problem.code.starts_with("not-a") =>
             {

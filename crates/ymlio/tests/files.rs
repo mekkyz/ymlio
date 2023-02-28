@@ -364,6 +364,16 @@ fn the_key_of_a_text_is_the_name_of_its_file() {
 }
 
 #[test]
+fn a_short_key_never_meets_the_key_of_a_text() {
+    let place = Workplace::new(&[("two/Dockerfile", "x\n"), ("two/Dockerfile.yml", "a: 1\n")]);
+    place.run(&["combine", "two", "--stdout", "--short-keys"]).expect(
+        0,
+        "Dockerfile:\n  __RAW: |\n    x\nDockerfile.yml:\n  a: 1\n",
+        &[],
+    );
+}
+
+#[test]
 fn broken_parts_are_named_as_they_can_be_opened() {
     let place = Workplace::new(&[
         ("all.yml", "a: 1\nb: 2\n"),

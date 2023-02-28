@@ -8,30 +8,47 @@ use crate::text::Span;
 struct Hidden {
     at: usize,
     letter: char,
+    /// The two letters before it.
+    far_before: Option<char>,
     before: Option<char>,
     after: Option<char>,
+    line_start: usize,
     /// The line has letters such as Arabic ones.
     is_right_to_left: bool,
 }
 
+/// The same character several times in one value, or in one line if it stands in no value.
+struct Group {
+    place: (usize, char, &'static str),
+    span: Span,
+    fix: &'static str,
+    count: usize,
+}
+
+/// More different ones in one value are rare, and a long list would take long to search.
+const MOST_OPEN: usize = 8;
+
 fn find(text: &str) -> Vec<Hidden> {
     let mut found = Vec::new();
-    let (mut before, mut line_start, mut line_direction) = (None, 0, None);
+    let (mut far_before, mut before) = (None, None);
+    let (mut line_start, mut line_direction) = (0, None);
     for (at, letter) in text.char_indices() {
         if !letter.is_ascii() && name(letter).is_some() && (at > 0 || letter != '\u{FEFF}') {
             let line = || text.get(line_start..).unwrap_or_default();
             found.push(Hidden {
                 at,
                 letter,
+                far_before,
                 before,
                 after: text.get(at + letter.len_utf8()..).and_then(|rest| rest.chars().next()),
+                line_start,
                 is_right_to_left: *line_direction.get_or_insert_with(|| is_right_to_left(line())),
             });
         }
         if matches!(letter, '\n' | '\r') {
             (line_start, line_direction) = (at + 1, None);
         }
-        before = Some(letter);
+        far_before = before.replace(letter);
     }
     found
 }
@@ -55,6 +72,8 @@ impl Linter<'_, '_> {
         }
         let lines = self.tree.problems().iter().filter_map(|problem| problem.place);
         let broken: Vec<_> = lines.map(|place| place.line).collect();
+        // the same character again in the same value or line only counts
+        let mut groups: Vec<Group> = Vec::new();
         for hidden in find(text) {
             let (effect, fix) = if matches!(hidden.letter, '\u{85}' | '\u{2028}' | '\u{2029}') {
                 (
@@ -86,8 +105,38 @@ impl Linter<'_, '_> {
                 }
             };
             let span = Span::new(hidden.at, hidden.at + hidden.letter.len_utf8());
-            let (code, name) = (u32::from(hidden.letter), name(hidden.letter).unwrap_or_default());
-            let message = format!("The invisible character U+{code:04X} ({name}) {effect}.");
+            let owner = self
+                .owner(hidden.at)
+                .map_or(hidden.line_start, |scalar| scalar.span.start as usize);
+            let place = (owner, hidden.letter, effect);
+            match groups
+                .iter_mut()
+                .rev()
+                .take(MOST_OPEN)
+                .find(|group| group.place == place)
+            {
+                Some(group) => group.count += 1,
+                None => groups.push(Group {
+                    place,
+                    span,
+                    fix,
+                    count: 1,
+                }),
+            }
+        }
+        for Group {
+            place,
+            span,
+            fix,
+            count,
+        } in groups
+        {
+            let (_, letter, effect) = place;
+            let (code, name) = (u32::from(letter), name(letter).unwrap_or_default());
+            let message = match count {
+                1 => format!("The invisible character U+{code:04X} ({name}) {effect}."),
+                _ => format!("The invisible character U+{code:04X} ({name}) {effect}. It is there {count} times."),
+            };
             self.add(Rule::InvisibleCharacter, span, message, fix);
         }
     }
@@ -99,6 +148,18 @@ impl Linter<'_, '_> {
             .get(behind.checked_sub(1)?)
             .filter(|scalar| at < scalar.span.end as usize)
     }
+}
+
+/// The sign that takes the vowel away from a letter, in the languages of India.
+fn is_virama(letter: char) -> bool {
+    const VIRAMAS: [char; 10] = [
+        '\u{94D}', '\u{9CD}', '\u{A4D}', '\u{ACD}', '\u{B4D}', '\u{BCD}', '\u{C4D}', '\u{CCD}', '\u{D4D}', '\u{DCA}',
+    ];
+    VIRAMAS.contains(&letter)
+}
+
+fn is_hyphen(letter: char) -> bool {
+    matches!(letter, '-' | '/' | '\u{2010}'..='\u{2015}')
 }
 
 impl Hidden {
@@ -119,14 +180,20 @@ impl Hidden {
         let is_between_other_letters = is_other_letter(self.before) && is_other_letter(self.after);
         match self.letter {
             letter if is_tag(letter) => self.before.is_some_and(|before| before == BLACK_FLAG || is_tag(before)),
+            // Malayalam and other languages of India join it to the sign before it, also at the end of a word
+            '\u{200C}' | '\u{200D}' if self.before.is_some_and(is_virama) => true,
             '\u{200B}'..='\u{200D}' => is_between_other_letters,
+            // keeps a line from breaking there
+            '\u{2060}' => !is_key && [self.before, self.after].into_iter().flatten().any(is_hyphen),
             '\u{3000}' => !is_key || is_between_other_letters,
             '\u{AD}' => !is_key,
             '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202C}' | '\u{2066}'..='\u{2069}' => {
                 self.is_right_to_left
             }
             letter if is_wide_space(letter) => {
-                !is_key && !is_edge(self.before) && !is_edge(self.after) && self.before != Some(':')
+                // French has one before a colon, Occitan also behind it
+                let is_behind_colon = self.before == Some(':') && !self.far_before.is_some_and(is_wide_space);
+                !is_key && !is_edge(self.before) && !is_edge(self.after) && !is_behind_colon
             }
             _ => false,
         }

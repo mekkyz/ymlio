@@ -55,6 +55,18 @@ fn only_the_name_is_wrong_use_in_a_script() {
     place.run(&[]).expect(2, "", &[&front.output]);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_pipe_without_a_name_gets_a_hint() {
+    let place = Workplace::new(&[]);
+    let front = place.run(&["help"]);
+    place.run_with("a: 1\n", &[]).expect(
+        2,
+        "",
+        &[&front.output, "'ymlio -' reads the file that comes through the pipe"],
+    );
+}
+
 #[test]
 fn mistakes_come_with_the_whole_corrected_command() {
     let place = Workplace::new(&[("compose.yml", COMPOSE), ("parts/web.txt", "x\n")]);
@@ -77,6 +89,66 @@ fn mistakes_come_with_the_whole_corrected_command() {
             vec!["unknown command \"xyz\", and there is no file with this name"],
         ),
         (vec!["nothing.yml"], vec!["there is no file nothing.yml"]),
+        (
+            vec!["join", "a.yml", "b.yml", "-o", "c.yml"],
+            vec![
+                "there is no command join",
+                "did you mean ymlio combine a.yml b.yml -o c.yml\n",
+            ],
+        ),
+        (
+            vec!["rm", "compose.yml", "services.x"],
+            vec!["did you mean ymlio delete compose.yml services.x\n"],
+        ),
+        (
+            vec!["list", "compose.yml"],
+            vec!["did you mean ymlio paths compose.yml\n"],
+        ),
+        (vec!["view", "compose.yml"], vec!["did you mean ymlio compose.yml\n"]),
+        (
+            vec!["lint"],
+            vec!["FILE is missing", "'ymlio lint .' checks everything"],
+        ),
+        (
+            vec!["compose.yml", "parts/web.txt"],
+            vec![
+                "only one file can be opened at a time",
+                "ymlio diff compose.yml parts/web.txt compares them",
+            ],
+        ),
+        (
+            vec!["get", "compose.yml:0"],
+            vec!["compose.yml:0 is no line, the first one is 1"],
+        ),
+        (
+            vec!["get", "compose.yml:abc"],
+            vec!["abc is no line of compose.yml", "such as compose.yml:14"],
+        ),
+        (
+            vec!["get", "compose.yml:abc:14"],
+            vec!["there is no file compose.yml:abc", "did you mean compose.yml\n"],
+        ),
+        // as in yq, jq, JSONPath and for a folder
+        (
+            vec!["get", "compose.yml", ".services.web.image"],
+            vec!["did you mean ymlio get compose.yml services.web.image\n"],
+        ),
+        (
+            vec!["get", "compose.yml", "services[\"web\"].image"],
+            vec!["did you mean ymlio get compose.yml services.web.image\n"],
+        ),
+        (
+            vec!["get", "compose.yml", "$.services.web.ports[0]"],
+            vec!["did you mean ymlio get compose.yml 'services.web.ports[0]'\n"],
+        ),
+        (
+            vec!["set", "compose.yml", "services/web/image", "x"],
+            vec!["did you mean ymlio set compose.yml services.web.image x\n"],
+        ),
+        (
+            vec!["get", "compose.yml", ".nothing"],
+            vec!["must not start with a dot", "in double quotes"],
+        ),
         (
             vec!["compose.yml", "services"],
             vec!["one argument too many", "ymlio get compose.yml services"],
