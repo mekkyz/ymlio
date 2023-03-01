@@ -118,10 +118,16 @@ fn no_key_leads_out_of_the_folder() {
         ),
     );
     let before = place.all();
-    for file in ["in/up.yml", "in/root.yml"] {
+    let out = "leads out of the target folder";
+    let root = if cfg!(windows) {
+        "starts with a drive letter"
+    } else {
+        out
+    };
+    for (file, reason) in [("in/up.yml", out), ("in/root.yml", root)] {
         place
             .run(&["split", file, "-o", "deep/out", "--force"])
-            .expect(2, "", &["leads out of the target folder"]);
+            .expect(2, "", &[reason]);
     }
     assert_eq!(place.all(), before);
     // combining never makes such a key
