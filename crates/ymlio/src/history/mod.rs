@@ -33,7 +33,7 @@ use snapshot::{Reading, Snapshot};
 use std::collections::{BTreeSet, HashMap};
 use std::hash::RandomState;
 use std::rc::Rc;
-use walk::{Aim, Before, Event, Walk};
+use walk::{Aim, Before, End, Event, Walk};
 use ymlio_core::{Problem, Result};
 
 pub use origin::{Match, Rule};
@@ -213,6 +213,11 @@ impl Question<'_> {
         let is_overview = request.path.is_none() && address.line.is_none();
         let aim = if is_overview { Aim::LastChange } else { Aim::Everything };
         let mut walk = Walk::new(repository, names, reading, aim, request.has_lines);
+        walk.end = End {
+            since,
+            most: request.most,
+            only_changes: false,
+        };
         if let Some((line, _)) = address.line
             && let Version::Unreadable(reason) = walk.version(file, start)?
         {

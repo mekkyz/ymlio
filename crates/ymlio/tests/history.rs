@@ -3822,3 +3822,88 @@ fn missing_contents_under_an_older_name_are_said() {
     let note = "1 older version is not in this copy of the repository, so the history ends there: use a full copy";
     assert_eq!(report.notes, [note]);
 }
+
+/// Git is asked only for the history of the file that was the source.
+#[cfg(unix)]
+#[test]
+fn a_commit_that_moved_many_files_is_read_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let repository = Repository::new("moved-many");
+    let text = |number: usize| format!("name: role-{number}\nport: {}\nuser: user-{number}\n", 4000 + number);
+    for number in 0..40 {
+        repository.write(&format!("roles/r{number}/main.yml"), &text(number));
+    }
+    // two files with the same contents, and only their names say which one is which
+    repository.write("roles/one/main.yml", "kind: shared\nhost: example.org\n");
+    repository.commit(
+        "Alice",
+        "first",
+        &[("roles/two/main.yml", "kind: shared\nhost: example.net\n")],
+    );
+    repository.commit(
+        "Bob",
+        "the same",
+        &[("roles/two/main.yml", "kind: shared\nhost: example.org\n")],
+    );
+    std::fs::rename(repository.path("roles"), repository.path("custom")).unwrap();
+    repository.commit("Carol", "other folder", &[]);
+    let program = repository.git(&["--exec-path"]);
+    let program = std::path::Path::new(program.trim()).join("git");
+    let calls = repository.path("calls");
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{calls}'\nexec '{}' \"$@\"\n",
+        program.display()
+    );
+    repository.write("bin/git", &script);
+    let file = repository.path("bin/git");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = log_program()
+        .arg(repository.path("custom/r7/main.yml"))
+        .arg("port")
+        .env("PATH", repository.path("bin"))
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&output.stdout);
+    assert!(shown.contains("roles/r7/main.yml -> custom/r7/main.yml"), "{output:?}");
+    let calls = std::fs::read_to_string(calls).unwrap();
+    assert!((4..10).contains(&calls.lines().count()), "{calls}");
+    let host = lines(&ask(&repository, "custom/two/main.yml", "host"));
+    let expected = [
+        "Carol renamed  from roles/two/main.yml (2 of 2)",
+        "Bob changed host: example.net -> example.org",
+        "Alice added host: example.net",
+    ];
+    assert_eq!(host, expected);
+}
+
+/// Nothing is read that cannot change the answer any more.
+#[cfg(unix)]
+#[test]
+fn the_search_ends_with_the_answer() {
+    let repository = Repository::new("early-end");
+    for number in 0..5 {
+        repository.commit("Alice", "change", &[("a.yml", &format!("a: {number}\nb: 1\n"))]);
+    }
+    let old = repository.git(&["rev-parse", "HEAD~3:a.yml"]);
+    repository.loose_objects();
+    repository.remove_object(old.trim());
+    let ask = |path: Option<&str>, most: Option<usize>, since: Option<&str>| {
+        let report = history(&Request {
+            file: repository.path("a.yml"),
+            path: path.map(str::to_string),
+            most,
+            since: since.map(str::to_string),
+            ..Request::default()
+        });
+        let report = report.unwrap();
+        (report.changes.len(), report.notes.len())
+    };
+    assert_eq!(ask(Some("a"), None, None), (3, 1), "the missing content is noticed");
+    assert_eq!(ask(Some("a"), Some(1), None), (1, 0));
+    assert_eq!(ask(Some("a"), None, Some("2026-01-06")), (1, 0));
+    assert_eq!(ask(None, Some(1), None), (1, 0));
+    assert_eq!(ask(None, None, Some("2026-01-06")), (1, 0));
+    // whether something new was there before is only known at the end
+    repository.commit("Bob", "new", &[("a.yml", "a: 4\nb: 1\nc: 1\n")]);
+    assert_eq!(ask(Some("c"), Some(1), None), (1, 1));
+}
