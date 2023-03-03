@@ -192,9 +192,12 @@ fn read(file: &mut File) -> IoResult<Vec<u8>> {
 pub(super) fn is_passing(error: &Error, waited: Duration) -> bool {
     const ACCESS_DENIED: i32 = 5;
     const USED_BY_ANOTHER_PROCESS: i32 = 32;
+    // what macOS says for a folder that is being removed
+    const INVALID_ARGUMENT: i32 = 22;
     match error.raw_os_error() {
         Some(USED_BY_ANOTHER_PROCESS) => cfg!(windows),
         Some(ACCESS_DENIED) => cfg!(windows) && waited < DISAPPEARING,
+        Some(INVALID_ARGUMENT) => cfg!(target_os = "macos") && waited < DISAPPEARING,
         _ => false,
     }
 }
