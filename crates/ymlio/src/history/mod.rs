@@ -15,6 +15,7 @@
 
 mod address;
 mod git;
+mod graph;
 mod lines;
 mod names;
 mod numbering;
@@ -33,7 +34,8 @@ use snapshot::{Reading, Snapshot};
 use std::collections::{BTreeSet, HashMap};
 use std::hash::RandomState;
 use std::rc::Rc;
-use walk::{Aim, Before, End, Event, Walk};
+use walk::{Aim, Before, End, Event, LeftOut, Walk};
+use ymlio_core::text::excerpt;
 use ymlio_core::{Problem, Result};
 
 pub use origin::{Match, Rule};
@@ -494,6 +496,32 @@ impl Builder<'_, '_> {
         }
     }
 
+    fn explain_left_out(&self) -> Vec<String> {
+        const MOST_SHOWN: usize = 3;
+        let is_late = |one: &&LeftOut| {
+            let commit = self.walk.repository.commit(one.file, one.merge);
+            let since = self.walk.end.since;
+            since.is_none_or(|since| commit.is_some_and(|commit| commit.time >= since))
+        };
+        let mut merges: Vec<_> = self.walk.left_out.iter().filter(is_late).collect();
+        merges.dedup_by_key(|one| (one.merge, &one.value));
+        let shown = merges.iter().take(MOST_SHOWN).map(|one| {
+            let merge = self.walk.repository.short_id(one.merge);
+            let value = excerpt(&one.value);
+            if one.was_live {
+                format!("the main line had {value} until the merge {merge}, which took the value of its other side")
+            } else {
+                format!("the merge {merge} did not take over {value} from its other side")
+            }
+        });
+        let mut notes: Vec<_> = shown.collect();
+        let left = merges.len().saturating_sub(MOST_SHOWN);
+        if left > 0 {
+            notes.push(format!("{left} more merges did not take over a value"));
+        }
+        notes
+    }
+
     fn report(&self, prefix: PathId, is_overview: bool, mut notes: Vec<String>) -> Report {
         let walk = self.walk;
         // a removed value is only looked at in the overview to know whether another one came back
@@ -522,6 +550,7 @@ impl Builder<'_, '_> {
             lists.extend(list.map(|list| walk.names.show(list).1));
         }
         notes.extend(explain_numbers(&lists));
+        notes.extend(self.explain_left_out());
         if walk.has_open_aliases {
             notes.push("the aliases would write out far too much, so they were not followed".into());
         }

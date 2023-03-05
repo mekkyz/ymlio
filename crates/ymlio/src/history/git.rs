@@ -106,6 +106,37 @@ impl Git {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 
+    /// The ids behind many names such as `COMMIT:folder/file`.
+    pub(super) fn ids_of(&self, names: &[String]) -> Result<Vec<Option<String>>> {
+        let mut child = self
+            .command()
+            .args(["cat-file", "--batch-check=%(objectname)"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(not_started)?;
+        let input = child.stdin.take();
+        let output = std::thread::scope(|scope| {
+            // git answers while it is still asked
+            scope.spawn(move || {
+                let mut input = input.map(std::io::BufWriter::new)?;
+                let is_written = names.iter().all(|name| writeln!(input, "{name}").is_ok());
+                is_written.then(|| input.flush().ok())?
+            });
+            child.wait_with_output()
+        });
+        let output = output.map_err(not_started)?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        let is_id = |line: &&str| line.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let mut ids: Vec<_> = text
+            .lines()
+            .map(|line| Some(line).filter(is_id).map(str::to_string))
+            .collect();
+        ids.resize(names.len(), None);
+        Ok(ids)
+    }
+
     /// Starts one git that answers questions until the end.
     pub(super) fn objects(&self) -> Result<Objects> {
         let mut child = self

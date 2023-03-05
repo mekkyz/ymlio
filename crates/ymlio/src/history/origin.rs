@@ -43,6 +43,28 @@ pub(super) struct Origin {
     pub(super) is_copy: bool,
 }
 
+impl Origin {
+    /// The same for a smaller part of it.
+    pub(super) fn inner(&self, part: PathId, new: &Snapshot, hasher: &RandomState, names: &mut Names) -> Origin {
+        let old_path = names.transfer(part, self.path, self.old_path);
+        let overlap = overlap((new, part), (&self.old, old_path), hasher, names);
+        Origin {
+            path: part,
+            old_path,
+            matching: if part == self.path {
+                self.matching
+            } else {
+                Match {
+                    same: overlap.same,
+                    of: overlap.new.max(overlap.old),
+                    rule: Rule::HalfOfTheValues,
+                }
+            },
+            ..self.clone()
+        }
+    }
+}
+
 /// A file that a commit changed, on the side where something went away.
 #[derive(Clone, Debug)]
 pub(super) struct Source {
@@ -472,6 +494,28 @@ impl<'run> Search<'run> {
             rule: Rule::OnlyValue,
         };
         self.origin(entry.path, number, old_path, matching, names)
+    }
+
+    /// Every place that went away with the same value below the same key.
+    pub(super) fn places_with(&self, path: PathId, names: &mut Names) -> Vec<Origin> {
+        const MOST_LOOKED_AT: usize = 10;
+        let entry = self.new.get(path);
+        let is_telling = |entry: &&Entry| entry.is_value && entry.is_telling(names) && !names.is_numbered(path);
+        let Some(entry) = entry.filter(is_telling) else {
+            return Vec::new();
+        };
+        let clue = (names.last_step(path), entry.content);
+        let places = self.clues.get(&clue).filter(|places| places.len() <= MOST_LOOKED_AT);
+        let matching = Match {
+            same: 1,
+            of: 1,
+            rule: Rule::OnlyValue,
+        };
+        let places = places.into_iter().flatten();
+        places
+            .filter_map(|(source, old_path)| self.origin(path, *source, *old_path, matching, names))
+            .filter(|origin| !origin.is_copy)
+            .collect()
     }
 
     fn origin(
