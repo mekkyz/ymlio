@@ -504,6 +504,9 @@ fn describe(change: &Change) -> What {
         }
         (Some(from), ChangeKind::Renamed) => What::pair(full_path(&from.place), full_path(&change.place)).of_places(),
         (Some(from), _) => What::one(format!("from {}", show_place(from, change))).of_places(),
+        (None, ChangeKind::Changed) if old == new && change.new.as_ref().is_some_and(is_alias) => {
+            What::one(format!("what {new} stands for"))
+        }
         (None, ChangeKind::Changed | ChangeKind::Comment) if change.old.is_some() && change.new.is_some() => {
             What::pair(old, new)
         }
@@ -543,6 +546,10 @@ fn full_path(place: &Place) -> String {
         Some(document) => clean(&format!("{document}: {path}")),
         None => clean(path),
     }
+}
+
+fn is_alias(piece: &Piece) -> bool {
+    piece.type_name == "alias"
 }
 
 /// A value on one line.

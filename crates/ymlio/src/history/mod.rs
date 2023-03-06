@@ -330,7 +330,12 @@ impl Question<'_> {
             }
         }
         walk.run()?;
-        let mut report = Builder { walk: &walk, file }.report(prefix, is_overview, notes);
+        let mut report = Builder {
+            walk: &walk,
+            file,
+            today: today.as_deref(),
+        }
+        .report(prefix, is_overview, notes);
         report.is_single = is_single && !is_overview;
         report.has_other_place = !is_overview && !self.is_typed(&report.place, &wanted);
         if let Some(order) = order {
@@ -451,6 +456,7 @@ fn no_readable_version(walk: &Walk) -> Problem {
 struct Builder<'all, 'run> {
     walk: &'all Walk<'run>,
     file: FileId,
+    today: Option<&'all Snapshot>,
 }
 
 impl Builder<'_, '_> {
@@ -490,7 +496,10 @@ impl Builder<'_, '_> {
             kind: event.kind,
             place: self.place(file, path),
             old: event.old.clone(),
-            new: event.new.clone(),
+            new: match event.today.filter(|_| is_overview) {
+                Some(today) => self.piece_of_today(event, today),
+                None => event.new.clone(),
+            },
             from: event.before.as_ref().map(|before| self.guess(before)),
             to: event.after.as_ref().map(|after| self.guess(after)),
         }
@@ -520,6 +529,16 @@ impl Builder<'_, '_> {
             notes.push(format!("{left} more merges did not take over a value"));
         }
         notes
+    }
+
+    /// The value as the file has it now, with the lines that the commit changed.
+    fn piece_of_today(&self, event: &Event, path: PathId) -> Option<Piece> {
+        let then = event.new.as_ref()?;
+        let now = self.today.and_then(|today| Some((today, today.get(path)?)));
+        Some(now.map_or(then.clone(), |(today, entry)| Piece {
+            lines: then.lines.clone(),
+            ..self.walk.piece(today, entry)
+        }))
     }
 
     fn report(&self, prefix: PathId, is_overview: bool, mut notes: Vec<String>) -> Report {

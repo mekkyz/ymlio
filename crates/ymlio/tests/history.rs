@@ -3164,7 +3164,11 @@ fn the_list_of_all_values_has_the_aliases_too() {
     assert_eq!(resources(&repository), carol);
     text = text.replace("&small", &steps[2].1).replace("*small", "*little");
     repository.commit("Dave", steps[2].0, &[("b.yml", &text)]);
-    assert_eq!(resources(&repository), carol);
+    assert_eq!(
+        resources(&repository),
+        ["Carol changed web.resources: *small -> *little"],
+        "the list has the name of today"
+    );
     // a part around it has a new name, and it points to something else
     let renamed = text
         .replace("web:", "front:")
@@ -4296,6 +4300,100 @@ fn the_search_ends_with_the_answer() {
     // whether something new was there before is only known at the end
     repository.commit("Bob", "new", &[("a.yml", "a: 4\nb: 1\nc: 1\n")]);
     assert_eq!(ask(Some("c"), Some(1), None), (1, 1));
+}
+
+#[test]
+fn another_spelling_of_the_same_value_is_no_change() {
+    let repository = Repository::new("spelling");
+    let first = "a: False\nb: ~\nc: 1.0\nd: 0x1F\ne: yes\nf: 1\ng: 1_000\n";
+    let second = "a: false\nb: null\nc: 1.00\nd: 31\ne: Yes\nf: 1.0\ng: 1000\n";
+    repository.commit("Alice", "first", &[("a.yml", first)]);
+    repository.commit("Bob", "other spelling", &[("a.yml", second)]);
+    // what some programs read in another way is a change
+    let expected = [
+        "Bob changed e: yes -> Yes",
+        "Bob changed f: 1 -> 1.0",
+        "Bob changed g: 1_000 -> 1000",
+        "Alice added a: false",
+        "Alice added b: null",
+        "Alice added c: 1.00",
+        "Alice added d: 31",
+    ];
+    assert_eq!(overview(&repository, "a.yml"), expected);
+    expect(&repository, "a.yml", "a", &["Alice added a: False"]);
+    let report = ask(&repository, "a.yml", "c");
+    let new = report.changes[0].new.as_ref().unwrap();
+    assert_eq!((new.value.as_deref(), new.type_name.as_str()), (Some("1.0"), "float"));
+}
+
+#[test]
+fn the_list_has_the_line_and_the_spelling_of_today() {
+    let repository = Repository::new("line-of-today");
+    repository.commit("Alice", "first", &[("a.yml", "web:\n  image: nginx\n  empty: ~\n")]);
+    repository.commit(
+        "Bob",
+        "above",
+        &[("a.yml", "top: 1\nweb:\n  image: \"nginx\"\n  empty: null\n")],
+    );
+    let mut asked = Request {
+        file: repository.path("a.yml"),
+        has_lines: true,
+        ..Request::default()
+    };
+    let list = history(&asked).unwrap().changes;
+    let shown = |change: &Change| {
+        let new = change.new.clone().unwrap();
+        (change.place.path.clone(), new.raw, new.line, new.lines)
+    };
+    let found: Vec<_> = list.iter().map(shown).collect();
+    let expected = [
+        ("top", "1", 1, "top: 1"),
+        ("web.image", "\"nginx\"", 3, "  image: nginx"),
+        ("web.empty", "null", 4, "  empty: ~"),
+    ];
+    let expected =
+        expected.map(|(path, raw, line, lines)| (path.to_string(), raw.to_string(), line, lines.to_string()));
+    assert_eq!(found, expected, "the lines are those that the commit wrote");
+    // the question for one value is about each commit
+    asked.path = Some("web.image".into());
+    let one = history(&asked).unwrap().changes;
+    assert_eq!(shown(&one[0]).1, "nginx");
+    assert_eq!(one[0].new.as_ref().unwrap().line, 2);
+}
+
+#[test]
+fn what_comes_through_a_merge_key_counts_like_an_alias() {
+    let repository = Repository::new("behind-a-merge-key");
+    let text = "x-base: &base\n  A: 1\n  B: yes\nsvc:\n  <<: *base\n  same: *base\n";
+    repository.commit("Alice", "first", &[("a.yml", text)]);
+    // neither a comment nor the order of the keys is a change
+    let sorted = text.replace("  A: 1\n  B: yes\n", "  B: yes # on\n  A: 1\n");
+    repository.commit("Bob", "sorted", &[("a.yml", &sorted)]);
+    let found = overview(&repository, "a.yml");
+    assert!(found.iter().all(|line| line.starts_with("Alice")), "{found:?}");
+    repository.commit("Carol", "types", &[("a.yml", &sorted.replace("yes", "true"))]);
+    let expected = [
+        "Carol changed x-base.B: yes -> true",
+        "Carol changed svc.<<: *base -> *base",
+        "Carol changed svc.same: *base -> *base",
+        "Alice added x-base.A: 1",
+    ];
+    assert_eq!(overview(&repository, "a.yml"), expected);
+    let report = ask(&repository, "a.yml", "svc.\"<<\"");
+    assert_eq!(lines(&report)[1], "Alice added svc.<<: *base");
+    assert!(
+        table(&report).contains("changed  what *base stands for"),
+        "{}",
+        table(&report)
+    );
+    // the part around it tells the value and not the merge key
+    let svc = lines(&ask(&repository, "a.yml", "svc"));
+    let expected = [
+        "Carol changed svc.B: yes -> true",
+        "Carol changed svc.same.B: yes -> true",
+        "Alice added svc: 5 values",
+    ];
+    assert_eq!(svc, expected);
 }
 
 /// In a fork the main line is the second side of a merge, and the first commits of the fork are copies.

@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::rc::Rc;
-use ymlio_core::reader::{Form, read};
+use ymlio_core::reader::{Form, Meaning, read};
 use ymlio_core::text::{decode, line_start};
 use ymlio_core::{Kind, NodeId, Problem, Result, Span, Style, Tree, parse};
 
@@ -19,7 +19,8 @@ pub(super) struct Content {
     form: Form,
     /// Only tags that are written in the file and say something new.
     tag: Option<TextId>,
-    pub(super) text: TextId,
+    /// The same for `False` and `false`, and for `1.0` and `1.00`.
+    text: TextId,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -37,6 +38,8 @@ pub(super) enum Shape {
 pub(super) struct Entry {
     pub(super) path: PathId,
     pub(super) content: Content,
+    /// A single value without its quotes.
+    pub(super) written: TextId,
     /// A single value, or a map or a list with nothing in it.
     pub(super) is_value: bool,
     /// The key with its value.
@@ -48,7 +51,7 @@ pub(super) struct Entry {
     pub(super) origin: Option<PathId>,
     /// It comes through a merge key, which has its own entry.
     pub(super) is_merged: bool,
-    /// For an alias: the text behind it. Another name for the same text is no change.
+    /// For a merge key: what is behind it. Another name for the same values is no change.
     target: u64,
 }
 
@@ -60,9 +63,18 @@ impl Entry {
     }
 
     pub(super) fn is_same(&self, other: &Entry) -> bool {
-        let is_alias = self.content.shape == Shape::Alias && other.content.shape == Shape::Alias;
-        let is_same = self.content == other.content || is_alias && self.target == other.target;
+        let has_targets = self.target != 0 && other.target != 0;
+        let is_same = if has_targets {
+            self.target == other.target
+        } else {
+            self.content == other.content
+        };
         is_same && !self.is_only_filled(other)
+    }
+
+    /// The same merge key with other values behind it.
+    pub(super) fn is_other_behind(&self, other: &Entry) -> bool {
+        self.content == other.content && self.target != other.target
     }
 
     /// A list or a map that is empty on one side only.
@@ -78,7 +90,7 @@ impl Entry {
                 self.content.form,
                 Form::Null | Form::Boolean | Form::Switch | Form::Letter
             );
-        is_text && names.text(self.content.text).len() >= SHORTEST
+        is_text && names.text(self.written).len() >= SHORTEST
     }
 }
 
@@ -327,7 +339,8 @@ fn line_starts(text: &str) -> Vec<usize> {
 }
 
 /// The tag in short, such as `str` or `!Sub`.
-pub(super) fn type_name<'names>(content: &Content, names: &'names Names) -> &'names str {
+pub(super) fn type_name<'names>(entry: &Entry, names: &'names Names) -> &'names str {
+    let content = &entry.content;
     let tag = match (content.shape, content.tag) {
         (_, Some(tag)) => names.text(tag),
         (Shape::Map, _) => "map",
@@ -335,9 +348,46 @@ pub(super) fn type_name<'names>(content: &Content, names: &'names Names) -> &'na
         (Shape::Alias, _) => "alias",
         (Shape::Comment, _) => "comment",
         (Shape::Single, _) if content.form == Form::Text => "str",
-        (Shape::Single, _) => read(names.text(content.text)).yaml12.tag(),
+        (Shape::Single, _) => read(names.text(entry.written)).yaml12.tag(),
     };
     tag.strip_prefix("tag:yaml.org,2002:").unwrap_or(tag)
+}
+
+/// One spelling for words that every program reads as the same, such as `False` and `false`.
+fn one_spelling(word: &str) -> (Form, Option<String>) {
+    let reading = read(word);
+    if reading.is_ambiguous() {
+        return (reading.form, None);
+    }
+    match reading.yaml12 {
+        Meaning::Boolean(value) => (reading.form, Some(value.to_string())),
+        Meaning::Integer(Some(number)) => (Form::Integer, Some(number.to_string())),
+        Meaning::Float(number) if !number.is_finite() => (reading.form, Some(number.to_string())),
+        Meaning::Float(_) => (reading.form, shortest_number(word)),
+        _ => (reading.form, None),
+    }
+}
+
+/// Digits and a power of ten. A `f64` would round them.
+fn shortest_number(word: &str) -> Option<String> {
+    let (sign, word) = match word.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", word.strip_prefix('+').unwrap_or(word)),
+    };
+    let (number, power) = word.split_once(['e', 'E']).unwrap_or((word, "0"));
+    let (whole, part) = number.split_once('.').unwrap_or((number, ""));
+    let power = power
+        .parse::<i64>()
+        .ok()?
+        .checked_sub(i64::try_from(part.len()).ok()?)?;
+    let digits = format!("{whole}{part}");
+    let digits = digits.trim_start_matches('0');
+    let short = digits.trim_end_matches('0');
+    if short.is_empty() {
+        return Some(format!("{sign}0"));
+    }
+    let power = power.checked_add(i64::try_from(digits.len() - short.len()).ok()?)?;
+    Some(format!("{sign}{short}e{power}"))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -368,6 +418,8 @@ struct Flat<'run, 'text> {
     objects: Vec<(PathId, TextId)>,
     /// Where the nodes with an anchor are written.
     anchors: HashMap<NodeId, PathId>,
+    /// Everything at a node as one number.
+    meanings: HashMap<NodeId, u64>,
     follows_aliases: bool,
     /// How many more places may come from aliases.
     budget: usize,
@@ -388,6 +440,7 @@ impl<'run, 'text> Flat<'run, 'text> {
             aliases: HashMap::new(),
             objects: Vec::new(),
             anchors: HashMap::new(),
+            meanings: HashMap::new(),
             follows_aliases: true,
             budget: 0,
             variable_keys: HashSet::new(),
@@ -570,7 +623,7 @@ impl<'run, 'text> Flat<'run, 'text> {
             }
             let is_value = open.len() == first && self.tree.children(next.node).next().is_none();
             let content = self.content(next.node);
-            self.add_entry(next, content, is_value, 0);
+            self.entries.push(self.entry(next, content, is_value, 0));
             // the last one is read first
             if let Some(added) = open.get_mut(first..) {
                 added.reverse();
@@ -578,16 +631,13 @@ impl<'run, 'text> Flat<'run, 'text> {
         }
     }
 
-    fn add_entry(&mut self, from: Open, content: Content, is_value: bool, target: u64) {
-        self.entries.push(self.entry(from, content, is_value, target));
-    }
-
-    fn entry(&self, from: Open, content: Content, is_value: bool, target: u64) -> Entry {
+    fn entry(&self, from: Open, (content, written): (Content, TextId), is_value: bool, target: u64) -> Entry {
         let node = self.tree.node(from.node);
         let key = from.key.map(|key| self.tree.node(key).outer());
         Entry {
             path: from.path,
             content,
+            written,
             is_value,
             span: Span {
                 start: key.map_or(node.outer_start, |key| key.start),
@@ -617,7 +667,8 @@ impl<'run, 'text> Flat<'run, 'text> {
         entries.find(|(_, candidate)| *candidate == value).map(|(key, _)| key)
     }
 
-    fn content(&mut self, node: NodeId) -> Content {
+    /// What a program reads at a node, and the value as it is written.
+    fn content(&mut self, node: NodeId) -> (Content, TextId) {
         const TEXT: &str = "tag:yaml.org,2002:str";
         let (kind, has_tag) = (self.tree.node(node).kind, self.tree.node(node).tag.is_some());
         let tag = if has_tag { self.tree.explicit_tag(node) } else { None };
@@ -628,33 +679,39 @@ impl<'run, 'text> Flat<'run, 'text> {
             Kind::Scalar => Shape::Single,
             Kind::Alias => Shape::Alias,
         };
-        let (form, text) = match shape {
+        let (form, text, written) = match shape {
             Shape::Single => {
                 let value = self.tree.value(node);
-                let form = if self.tree.node(node).is_plain() {
-                    read(&value).form
+                let (form, other) = if self.tree.node(node).is_plain() {
+                    one_spelling(&value)
                 } else {
-                    Form::Text
+                    (Form::Text, None)
                 };
                 // null has several words that all mean the same
-                (
-                    form,
-                    if form == Form::Null {
-                        self.no_text
-                    } else {
-                        self.names.add_text(&value)
-                    },
-                )
+                if form == Form::Null {
+                    (form, self.no_text, self.no_text)
+                } else {
+                    let written = self.names.add_text(&value);
+                    (
+                        form,
+                        other.map_or(written, |other| self.names.add_text(&other)),
+                        written,
+                    )
+                }
             }
-            Shape::Alias => (Form::Text, self.names.add_text(&format!("*{}", self.tree.alias(node)))),
-            _ => (Form::Text, self.no_text),
+            Shape::Alias => {
+                let name = self.names.add_text(&format!("*{}", self.tree.alias(node)));
+                (Form::Text, name, name)
+            }
+            _ => (Form::Text, self.no_text, self.no_text),
         };
-        Content {
+        let content = Content {
             shape,
             form,
             tag: tag.map(|tag| self.names.add_text(&tag)),
             text,
-        }
+        };
+        (content, written)
     }
 
     fn text_of_key(&mut self, key: NodeId) -> TextId {
@@ -717,23 +774,54 @@ impl<'run, 'text> Flat<'run, 'text> {
     /// The merge key itself is one entry with what is written behind it.
     fn add_merge_key(&mut self, merge: Open) {
         let tree = self.tree;
-        let raw = tree.raw(tree.node(merge.node).span);
-        let mut behind = String::new();
-        for node in tree.below(merge.node) {
-            let target = tree.anchors().target(node).unwrap_or(node);
-            if tree.node(node).kind == Kind::Alias || tree.node(merge.node).kind == Kind::Map {
-                behind.push_str(tree.raw(tree.node(target).span));
-                behind.push('\0');
-            }
-        }
+        let raw = self.names.add_text(tree.raw(tree.node(merge.node).span));
         let content = Content {
             shape: Shape::Alias,
             form: Form::Merge,
             tag: None,
-            text: self.names.add_text(raw),
+            text: raw,
         };
-        let target = self.reading.hasher.hash_one(behind);
-        self.add_entry(merge, content, true, target);
+        let target = self.meaning(merge.node);
+        self.entries.push(self.entry(merge, (content, raw), true, target));
+    }
+
+    /// Everything at a node and behind its aliases as one number.
+    fn meaning(&mut self, node: NodeId) -> u64 {
+        let tree = self.tree;
+        let mut started = HashSet::new();
+        let mut open = vec![node];
+        while let Some(next) = open.last().copied() {
+            let inner: Vec<_> = match tree.node(next).kind {
+                Kind::Alias => tree.anchors().target(next).into_iter().collect(),
+                _ => tree.children(next).collect(),
+            };
+            // an alias can lead back to the part around it
+            if !self.meanings.contains_key(&next) && started.insert(next) {
+                open.extend(inner.iter().filter(|inner| !started.contains(inner)));
+                continue;
+            }
+            open.pop();
+            if self.meanings.contains_key(&next) {
+                continue;
+            }
+            let hasher = self.reading.hasher;
+            let of = |node: &NodeId| self.meanings.get(node).copied().unwrap_or_default();
+            let meaning = match tree.node(next).kind {
+                Kind::Alias => inner.first().map(of).unwrap_or_default(),
+                Kind::List => hasher.hash_one(inner.iter().map(of).collect::<Vec<_>>()),
+                Kind::Map => {
+                    let entries = tree.entries(next);
+                    let entries = entries.map(|(key, value)| hasher.hash_one((of(&key), of(&value))));
+                    hasher.hash_one(entries.fold(1_u64, u64::wrapping_add))
+                }
+                Kind::Scalar => {
+                    let (content, _) = self.content(next);
+                    hasher.hash_one(content)
+                }
+            };
+            self.meanings.insert(next, meaning.max(1));
+        }
+        self.meanings.get(&node).copied().unwrap_or(1)
     }
 
     /// Adds the entries that a map takes over, the first source wins.
@@ -891,6 +979,7 @@ impl<'run, 'text> Flat<'run, 'text> {
             self.entries.push(Entry {
                 path: self.names.add(owner, Step::Comment),
                 content,
+                written: content.text,
                 is_value: true,
                 span,
                 value_start: span.start,
@@ -948,6 +1037,47 @@ pub(super) fn differences<'all>(old: Option<&'all Snapshot>, new: Option<&'all S
                 old,
                 new,
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_that_every_program_reads_as_the_same_have_one_spelling() {
+        for (one, two) in [
+            ("False", "false"),
+            ("TRUE", "true"),
+            ("1.0", "1.00"),
+            ("+1.50", "1.5"),
+            (".5", "0.50"),
+            ("1.5e+3", "1500.0"),
+            ("0x1F", "31"),
+            ("+3", "3"),
+            (".inf", ".INF"),
+            (".nan", ".NaN"),
+        ] {
+            assert_eq!(one_spelling(one), one_spelling(two), "{one} {two}");
+        }
+        for (one, two) in [
+            ("1", "1.0"),
+            ("-0.0", "0.0"),
+            ("010", "10"),
+            ("010", "8"),
+            ("yes", "true"),
+            ("Yes", "yes"),
+            ("1_000", "1000"),
+            ("1e3", "1000.0"),
+            ("1.1", "1.10000000000000000001"),
+            ("-.inf", ".inf"),
+        ] {
+            let full = |word: &str| {
+                let (form, other) = one_spelling(word);
+                (form, other.unwrap_or_else(|| word.to_string()))
+            };
+            assert_ne!(full(one), full(two), "{one} {two}");
         }
     }
 }

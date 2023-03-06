@@ -254,7 +254,7 @@ fn find_step(snapshot: &Snapshot, at: PathId, wanted: &Wanted, names: &mut Names
             let entries: Vec<_> = snapshot.children(at, names).iter().map(|entry| entry.path).collect();
             entries.into_iter().find(|entry| {
                 let value = names.add(*entry, Step::Key(key));
-                snapshot.get(value).is_some_and(|value| value.content.text == text)
+                snapshot.get(value).is_some_and(|value| value.written == text)
             })
         }
     }
