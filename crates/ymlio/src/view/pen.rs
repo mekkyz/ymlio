@@ -3,7 +3,7 @@
 use ratatui_core::buffer::Buffer;
 use ratatui_core::style::Style;
 use std::ops::Range;
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const TAB: u16 = 4;
 
@@ -111,7 +111,7 @@ impl Pen<'_> {
         }
         let columns = columns(character);
         if columns == 0 {
-            return;
+            return self.add_mark(x, y, character);
         }
         if let Some(cell) = self.buffer.cell_mut((x, y)) {
             cell.set_char(visible(character)).set_style(style);
@@ -123,6 +123,22 @@ impl Pen<'_> {
                 cell.set_style(style);
                 cell.set_symbol("");
             }
+        }
+    }
+
+    /// Puts an accent or a vowel sign to the letter before it, so that the terminal can draw both together.
+    fn add_mark(&mut self, x: u16, y: u16, mark: char) {
+        const MOST_BYTES: usize = 32;
+        let mut before = (1..=2).filter_map(|back| x.checked_sub(back));
+        // the second half of a wide letter is empty
+        let is_letter = |x: &u16| self.buffer.cell((*x, y)).is_some_and(|cell| !cell.symbol().is_empty());
+        let Some(cell) = before.find(is_letter).and_then(|x| self.buffer.cell_mut((x, y))) else {
+            return;
+        };
+        let both = format!("{}{mark}", cell.symbol());
+        // some signs make a letter wider, and then everything behind it would move
+        if both.len() <= MOST_BYTES && both.width() == cell.symbol().width() {
+            cell.set_symbol(&both);
         }
     }
 
@@ -231,6 +247,38 @@ mod tests {
             pen.clear(1..4, 0..1);
         });
         assert_eq!(cleared, "    ");
+    }
+
+    #[test]
+    fn accents_and_vowel_signs_stay_with_their_letter() {
+        for text in [
+            "Mu\u{308}ller",
+            "Tie\u{302}\u{301}ng",
+            "\u{5e9}\u{5c1}\u{5b8}",
+            "\u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947}",
+            "日\u{3099}x",
+        ] {
+            let shown = draw(12, |pen| {
+                pen.put(0, 0, 12, text, Style::new());
+            });
+            assert_eq!(shown.trim_end(), text);
+        }
+        // a heart with a sign that makes it wider, and a letter with far too many marks
+        let shown = draw(4, |pen| {
+            assert_eq!(pen.put(0, 0, 4, "\u{2764}\u{fe0f}x", Style::new()), 2)
+        });
+        assert_eq!(shown, "\u{2764}x  ");
+        assert!(
+            draw(2, |pen| drop(pen.put(
+                0,
+                0,
+                2,
+                &format!("a{}", "\u{301}".repeat(99)),
+                Style::new()
+            )))
+            .len()
+                < 40
+        );
     }
 
     #[test]

@@ -22,6 +22,10 @@ use ymlio_core::{Problem, Result, parse};
 pub(super) struct Paper {
     pub(super) terminal: Terminal<TestBackend>,
     pub(super) copied: Vec<String>,
+    /// Where the hidden cursor is.
+    pub(super) rest: (u16, u16),
+    /// How often everything was drawn again.
+    pub(super) forgotten: usize,
     /// What an editor was given, and what it makes of it.
     pub(super) edited: Vec<(String, usize)>,
     pub(super) editor: fn(&str) -> Result<(String, Option<Problem>)>,
@@ -32,6 +36,8 @@ impl Paper {
         Paper {
             terminal: Terminal::new(TestBackend::new(width, height)).unwrap(),
             copied: Vec::new(),
+            rest: (0, 0),
+            forgotten: 0,
             edited: Vec::new(),
             editor: |text| Ok((text.into(), None)),
         }
@@ -48,6 +54,14 @@ impl Surface for Paper {
     }
     fn copy(&mut self, text: &str) -> io::Result<()> {
         self.copied.push(text.into());
+        Ok(())
+    }
+    fn rest(&mut self, place: (u16, u16)) -> io::Result<()> {
+        self.rest = place;
+        Ok(())
+    }
+    fn forget(&mut self) -> io::Result<()> {
+        self.forgotten += 1;
         Ok(())
     }
 }

@@ -1,6 +1,6 @@
 //! The page that takes a map, a list or the documents apart: it shows every file first, and enter writes them.
 
-use super::app::{Mode, View};
+use super::app::{Mode, SENT, View};
 use super::engine::{Answer, Question, SplitWish};
 use super::field::Field;
 use super::look::{FileLine, Key, Layout, cover, first_row, foot, tone_style};
@@ -522,7 +522,7 @@ impl<S: Surface> View<S> {
             KeyCode::Char('n') => parts.typing = Some((Typing::Names, parts.names.clone())),
             KeyCode::Char('y') => {
                 let command = parts.command(&self.session);
-                self.copy(&command, "the command is in the clipboard".into());
+                self.copy(&command, format!("the command {SENT}"));
             }
             KeyCode::Down | KeyCode::Char('j') => parts.go_to(parts.row + 1),
             KeyCode::Up | KeyCode::Char('k') => parts.go_to(parts.row.saturating_sub(1)),

@@ -31,8 +31,12 @@ pub(super) trait Surface {
     /// Lets somebody edit a text in another program, which gets the terminal for this time. The saved text also comes back
     /// if the program ended with an error.
     fn edit(&mut self, text: &str, line: usize) -> Result<(String, Option<Problem>)>;
-    /// Puts a text into the clipboard of the person.
+    /// Sends a text to the clipboard of the terminal. Nobody can know if it is allowed there.
     fn copy(&mut self, text: &str) -> io::Result<()>;
+    /// Moves the hidden cursor.
+    fn rest(&mut self, place: (u16, u16)) -> io::Result<()>;
+    /// Draws everything again the next time, because another program has written into the terminal.
+    fn forget(&mut self) -> io::Result<()>;
 }
 
 pub(super) struct Screen {
@@ -71,6 +75,16 @@ impl Surface for Screen {
         let mut output = stdout().lock();
         write!(output, "\x1b]52;c;{}\x07", base64(text.as_bytes()))?;
         output.flush()
+    }
+
+    fn rest(&mut self, place: (u16, u16)) -> io::Result<()> {
+        let painter = self.terminal.backend_mut();
+        painter.set_cursor_position(place)?;
+        Backend::flush(painter)
+    }
+
+    fn forget(&mut self) -> io::Result<()> {
+        self.terminal.clear()
     }
 }
 

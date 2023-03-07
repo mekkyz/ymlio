@@ -26,7 +26,8 @@ struct Call {
     has_dash: bool,
 }
 
-pub(super) fn for_changes(file: &str, changes: &[Change], has_documents: bool) -> Vec<String> {
+/// Without a file the text came from standard input.
+pub(super) fn for_changes(file: Option<&str>, changes: &[Change], has_documents: bool) -> Vec<String> {
     let mut calls: Vec<Call> = Vec::new();
     for change in changes {
         let path = quoted(&change.path.to_string());
@@ -71,14 +72,15 @@ pub(super) fn for_changes(file: &str, changes: &[Change], has_documents: bool) -
     calls.into_iter().map(|call| show(&call, file)).collect()
 }
 
-fn show(call: &Call, file: &str) -> String {
+fn show(call: &Call, file: Option<&str>) -> String {
     let end = if call.has_dash { " --" } else { "" };
-    let start = format!("{}{end} {}", call.command, quoted(file));
-    let short = format!("{start} {}", call.arguments.join(" "));
+    let start = format!("{}{end} {}", call.command, quoted(file.unwrap_or("-")));
+    let input = if file.is_none() { " < FILE" } else { "" };
+    let short = format!("{start} {}{input}", call.arguments.join(" "));
     if width(&short) <= LONGEST {
         return short;
     }
-    format!("{start} \\\n  {}", call.arguments.join(" \\\n  "))
+    format!("{start} \\\n  {}{input}", call.arguments.join(" \\\n  "))
 }
 
 #[cfg(test)]
@@ -126,7 +128,7 @@ mod tests {
             delete,
         ];
         assert_eq!(
-            for_changes("my file.yml", &changes, false),
+            for_changes(Some("my file.yml"), &changes, false),
             [
                 "ymlio set 'my file.yml' a 1 'list[+]' 'x y'",
                 "ymlio set --text 'my file.yml' c no",
@@ -134,7 +136,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            for_changes("f.yml", changes.get(..1).unwrap(), true),
+            for_changes(Some("f.yml"), changes.get(..1).unwrap(), true),
             ["ymlio set --document 1 f.yml a 1"]
         );
     }
@@ -142,7 +144,10 @@ mod tests {
     #[test]
     fn a_value_that_looks_like_a_flag_is_none() {
         let changes = [set("a", "-5", ReadAs::LikeBefore), set("b", "--x", ReadAs::LikeBefore)];
-        assert_eq!(for_changes("f.yml", &changes, false), ["ymlio set -- f.yml a -5 b --x"]);
+        assert_eq!(
+            for_changes(Some("f.yml"), &changes, false),
+            ["ymlio set -- f.yml a -5 b --x"]
+        );
     }
 
     #[test]
@@ -153,7 +158,7 @@ mod tests {
             set("b", "2", ReadAs::LikeBefore),
         ];
         assert_eq!(
-            for_changes("f.yml", &changes, false),
+            for_changes(Some("f.yml"), &changes, false),
             [format!("ymlio set f.yml \\\n  services.web.image {value} \\\n  b 2")]
         );
     }
