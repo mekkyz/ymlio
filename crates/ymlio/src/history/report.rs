@@ -17,6 +17,8 @@ pub struct Layout {
     pub has_colour: bool,
     /// Show the lines of each change below it.
     pub has_lines: bool,
+    /// In seconds since 1970. With it, recent changes are shown with their time of day.
+    pub now: Option<i64>,
 }
 
 const RED: &str = "31";
@@ -25,15 +27,16 @@ const YELLOW: &str = "33";
 const FAINT: &str = "2";
 const BOLD: &str = "1";
 
-/// The columns of the date, the commit and the author.
-const DATE: usize = 10;
+/// The columns of the day, of the day with a time, and of the commit.
+const DAY: usize = 10;
+const TIME: usize = 16;
 const ID: usize = 8;
 /// Longer names are shown too, but the other lines do not wait for them.
 const WIDEST_AUTHOR: usize = 20;
 const GAP: &str = "  ";
 
-/// What does not fit on the line of a commit starts below its id.
-const BELOW: usize = DATE + GAP.len();
+/// In seconds.
+const RECENT: i64 = 7 * 24 * 60 * 60;
 
 /// Wider texts do not push everything else to the right.
 const WIDEST_COLUMN: usize = 60;
@@ -46,9 +49,15 @@ pub fn to_text(report: &Report, layout: &Layout) -> String {
         .filter_map(|change| change.commit.as_ref())
         .map(|commit| width(&author_of(commit)))
         .max();
+    let mut commits = report.changes.iter().filter_map(|change| change.commit.as_deref());
     let table = Table {
         report,
         layout,
+        date: if commits.any(|commit| is_recent(commit, layout)) {
+            TIME
+        } else {
+            DAY
+        },
         author: author.unwrap_or(0).min(WIDEST_AUTHOR),
     };
     let changes = if report.is_overview && layout.width.is_none() {
@@ -66,9 +75,15 @@ pub fn to_text(report: &Report, layout: &Layout) -> String {
     format!("{}\n{changes}", table.paint(BOLD, &file_and_path(&report.place)))
 }
 
+fn is_recent(commit: &Commit, layout: &Layout) -> bool {
+    layout.now.is_some_and(|now| commit.time > now.saturating_sub(RECENT))
+}
+
 struct Table<'all> {
     report: &'all Report,
     layout: &'all Layout,
+    /// The columns of the date.
+    date: usize,
     author: usize,
 }
 
@@ -83,15 +98,17 @@ impl Table<'_> {
 
     /// Date, commit and author, and how many columns they need.
     fn start(&self, change: &Change) -> (String, usize) {
-        let columns = DATE + GAP.len() + ID + GAP.len() + self.author;
+        let columns = self.below() + ID + GAP.len() + self.author;
         let Some(commit) = &change.commit else {
             // whether it is committed is only known if there is something to compare it with
             let is_known = change.kind != ChangeKind::Present;
             let text = if is_known { "not committed yet" } else { "on the disk" };
             return (self.paint(YELLOW, &fill(text, columns)), columns);
         };
-        let date = commit.date.as_deref().unwrap_or(UNKNOWN);
-        let date = fill(date.get(..DATE).unwrap_or(date), DATE);
+        let date = commit.local.as_deref().unwrap_or(UNKNOWN);
+        let is_recent = self.date == TIME && is_recent(commit, self.layout);
+        let date = date.get(..if is_recent { TIME } else { DAY }).unwrap_or(date);
+        let date = fill(date, self.date);
         let author = fill(&author_of(commit), self.author);
         let columns = columns + width(&author) - self.author;
         let id = self.paint(YELLOW, short_id(&commit.id));
@@ -134,10 +151,16 @@ impl Table<'_> {
         }
     }
 
+    /// What does not fit on the line of a commit starts below its id.
+    fn below(&self) -> usize {
+        self.date + GAP.len()
+    }
+
     /// The subject on lines of its own.
     fn add_subject(&self, text: &mut String, subject: &str) {
-        for line in wrap(subject, self.room(BELOW)) {
-            push_line(text, &format!("{}{}", " ".repeat(BELOW), self.paint(FAINT, &line)));
+        let below = self.below();
+        for line in wrap(subject, self.room(below)) {
+            push_line(text, &format!("{}{}", " ".repeat(below), self.paint(FAINT, &line)));
         }
     }
 
@@ -233,10 +256,10 @@ impl Table<'_> {
                 self.add_subject(&mut text, &row.subject);
             } else {
                 push_line(&mut text, start);
-                self.add_below(&mut text, &row.what, BELOW);
+                self.add_below(&mut text, &row.what, self.below());
                 self.add_subject(&mut text, &row.subject);
             }
-            self.add_reasons(&mut text, row.change, BELOW);
+            self.add_reasons(&mut text, row.change, self.below());
             self.add_lines(&mut text, row.change);
         }
         text
@@ -753,6 +776,7 @@ impl Json {
         self.optional("author", commit.and_then(|commit| commit.author.as_deref()));
         self.optional("email", commit.and_then(|commit| commit.email.as_deref()));
         self.optional("date", commit.and_then(|commit| commit.date.as_deref()));
+        self.optional("committed", commit.and_then(|commit| commit.committed.as_deref()));
         self.optional("subject", commit.map(|commit| commit.subject.as_str()));
         self.text("change", &change.kind.word().replace(' ', "-"));
         self.place(&change.place);
