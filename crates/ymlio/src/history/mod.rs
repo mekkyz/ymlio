@@ -38,6 +38,7 @@ use walk::{Aim, Before, End, Event, LeftOut, Walk};
 use ymlio_core::text::excerpt;
 use ymlio_core::{Problem, Result};
 
+pub(crate) use names::has_key_number;
 pub use origin::{Match, Rule};
 pub use report::{Layout, to_json, to_text};
 pub use repository::Commit;
@@ -121,6 +122,8 @@ pub struct Report {
     pub ends: Vec<Rc<Commit>>,
     /// What else is worth knowing, in whole sentences.
     pub notes: Vec<String>,
+    /// How many values were removed since the time, only for the list of all values.
+    pub removed: usize,
 }
 
 /// Finds the changes of a value.
@@ -350,8 +353,31 @@ impl Question<'_> {
             keep_newest(&mut report.changes, most, is_overview);
         }
         report.notes.extend(explain_changes(&report));
+        if let (true, Some(since)) = (is_overview, since) {
+            let mut walk = Walk::new(repository, names, reading, Aim::Everything, false);
+            report.removed = count_removed(&mut walk, file, start, prefix, since)?;
+        }
         Ok(report)
     }
+}
+
+fn count_removed(walk: &mut Walk, file: FileId, start: CommitId, prefix: PathId, since: i64) -> Result<usize> {
+    walk.end = End {
+        since: Some(since),
+        most: None,
+        only_changes: true,
+    };
+    walk.follow(file, start, prefix, None, None);
+    walk.run()?;
+    let removed = walk.events.iter().filter(|event| event.kind == ChangeKind::Removed);
+    let removed = removed.filter(|event| {
+        let commit = walk.repository.commit(event.seen_in, event.commit);
+        event.commit == NOT_COMMITTED || commit.is_some_and(|commit| commit.time >= since)
+    });
+    Ok(removed
+        .filter_map(|event| event.old.as_ref())
+        .map(|old| old.values)
+        .sum())
 }
 
 /// Says which keys are there twice in what was asked for.
@@ -596,6 +622,7 @@ impl Builder<'_, '_> {
             skipped,
             ends,
             notes,
+            removed: 0,
         }
     }
 }

@@ -6,6 +6,7 @@ use super::snapshot::{Entry, Shape, Snapshot};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use ymlio_core::suggest::closest;
 use ymlio_core::{Problem, Result};
 
 /// Larger files are not read.
@@ -239,6 +240,7 @@ fn find_step(snapshot: &Snapshot, at: PathId, wanted: &Wanted, names: &mut Names
             there(path).or_else(|| number().map(|entry| entry.path))
         }
         Wanted::Number(number) => snapshot.child_at(at, *number, names).map(|entry| entry.path),
+        Wanted::Again(number) => there(names.add(at, Step::Again(*number))),
         Wanted::Entry(field, name) => {
             let text = names.add_text(name);
             let path = names.add(at, Step::Entry(*field, text));
@@ -261,7 +263,7 @@ fn find_step(snapshot: &Snapshot, at: PathId, wanted: &Wanted, names: &mut Names
 }
 
 /// Says where a path stops, and which one could be meant.
-fn explain(snapshot: &Snapshot, wanted: &[Wanted], steps: usize, at: PathId, names: &Names) -> Problem {
+fn explain(snapshot: &Snapshot, wanted: &[Wanted], steps: usize, at: PathId, names: &mut Names) -> Problem {
     const MOST_SHOWN: usize = 8;
     let place = names.show(at).1;
     let place = if place.is_empty() {
@@ -275,11 +277,15 @@ fn explain(snapshot: &Snapshot, wanted: &[Wanted], steps: usize, at: PathId, nam
         Some(Wanted::Entry(Field::Name, name)) => format!("there is no entry with the name {name} {place}"),
         Some(Wanted::Entry(Field::Id, id)) => format!("there is no entry with the id {id} {place}"),
         Some(Wanted::Entry(Field::Variable, name)) => format!("there is no entry {name}= {place}"),
+        Some(Wanted::Again(number)) => format!("there is no other key with the number {number} {place}"),
         None => format!("there is no value {place}"),
     };
     let similar = similar_paths(snapshot, wanted, names);
     if let Some(first) = similar.first() {
         return Problem::new("no-such-key", missing, format!("did you mean {first}"));
+    }
+    if let Some(meant) = mistyped_path(snapshot, wanted, steps, at, names) {
+        return Problem::new("no-such-key", missing, format!("did you mean {meant}"));
     }
     let children: Vec<_> = snapshot.children(at, names).iter().map(|entry| entry.path).collect();
     let shown: Vec<_> = children
@@ -293,6 +299,36 @@ fn explain(snapshot: &Snapshot, wanted: &[Wanted], steps: usize, at: PathId, nam
         _ => format!("there is {}", shown.join(", ")),
     };
     Problem::new("no-such-key", missing, hint)
+}
+
+/// The path with the closest key or name, and as much behind it as there is.
+fn mistyped_path(
+    snapshot: &Snapshot,
+    wanted: &[Wanted],
+    steps: usize,
+    at: PathId,
+    names: &mut Names,
+) -> Option<String> {
+    let (Wanted::Key(typed) | Wanted::Entry(_, typed)) = wanted.get(steps)? else {
+        return None;
+    };
+    let name = |path: PathId| match names.last_step(path) {
+        Some(Step::Key(name) | Step::Entry(_, name)) => names.text(name),
+        _ => "",
+    };
+    let children: Vec<_> = snapshot.children(at, names).iter().map(|entry| entry.path).collect();
+    let meant = closest(
+        typed,
+        children.iter().map(|path| name(*path)).filter(|name| !name.is_empty()),
+    )?;
+    let mut path = *children.iter().find(|path| name(**path) == meant)?;
+    for step in wanted.iter().skip(steps + 1) {
+        match find_step(snapshot, path, step, names) {
+            Some(next) => path = next,
+            None => break,
+        }
+    }
+    Some(names.show(path).1)
 }
 
 /// Paths that end like the wanted one, the shortest first.

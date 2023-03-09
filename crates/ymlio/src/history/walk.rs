@@ -1649,8 +1649,9 @@ impl<'run> Walk<'run> {
                 continue;
             };
             let there = self.names.transfer(path, above, origin.old_path);
-            // most of a part can be in one file and the rest of it in another one
-            if origin.old.has(there) {
+            // most of a part can be in one file and the rest of it in another one, or something else is there now
+            let is_value = |version: &Snapshot, path| version.get(path).map(|entry| entry.is_value);
+            if is_value(&origin.old, there) == is_value(old, path) {
                 found = Some(Before {
                     file: origin.old_file,
                     path: there,
