@@ -3,9 +3,9 @@
 use super::{Entry, Group, json_format, option, path_word, switch, wants_json, yaml_file};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::history::{Layout, Request, history, to_json, to_text};
+use crate::history::{Change, ChangeKind, Layout, Request, history, to_json, to_text};
 use crate::input::{STANDARD_INPUT, Source, explain};
-use crate::output::{Ink, is_person_reading, print_bytes, say, say_note};
+use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_note};
 use crate::places::{Choice, Named, Wanted};
 use clap::Command;
 use std::io::{Error, ErrorKind};
@@ -22,7 +22,8 @@ newest one first. Commits that only sorted, indented or quoted in another way ar
 left out. It goes on if a key or the file had another name before, and if the
 value came from another YAML file. These steps are guesses, and each one says so.
 
-Without PATH, each value of the file is listed with its last change.
+Without PATH, each value of the file is listed with its last change. With '' as
+PATH, all changes of the whole file are listed, also what was removed.
 
 The history is read with the program git. Nothing is changed.",
     usage: "FILE [PATH] [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
@@ -86,7 +87,10 @@ fn run(call: &Call) -> Result<Answer> {
             request.document = Some((document + 1).to_string());
         }
     }
-    let report = history(&request).map_err(|problem| wrong(call, &choice, &named, wanted.as_ref(), problem))?;
+    let mut report = history(&request).map_err(|problem| wrong(call, &choice, &named, wanted.as_ref(), problem))?;
+    if report.is_overview && request.since.is_some() {
+        report.notes.extend(removed_values(call, &word, &request)?);
+    }
     if has_json {
         print_bytes(to_json(&report).as_bytes())?;
         return Ok(Answer::Fine);
@@ -102,6 +106,26 @@ fn run(call: &Call) -> Result<Answer> {
     }
     report.notes.iter().for_each(say_note);
     Ok(Answer::Fine)
+}
+
+/// The list without a path has only the values of today, and the one that somebody removed can be the reason for the question.
+fn removed_values(call: &Call, word: &str, request: &Request) -> Result<Option<String>> {
+    let everything = Request {
+        path: Some(String::new()),
+        most: None,
+        has_lines: false,
+        ..request.clone()
+    };
+    let report = history(&everything).map_err(Failure::from)?;
+    let is_gone = |change: &&Change| change.kind == ChangeKind::Removed && change.to.is_none();
+    let count = report.changes.iter().filter(is_gone).count();
+    let verb = if count == 1 { "was" } else { "were" };
+    let command = call.with_word_behind(word, "");
+    let note = format!(
+        "{} {verb} removed in this time, {command} shows it",
+        plural(count, "value")
+    );
+    Ok((count > 0).then_some(note))
 }
 
 fn read_number(number: &str) -> Result<usize> {

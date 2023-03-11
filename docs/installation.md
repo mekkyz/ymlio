@@ -18,7 +18,7 @@ read in two minutes: [install.sh](../install.sh). To choose a version or another
 
 <!-- not run: loads from the internet, packaging/test-install.sh tries it with a small server -->
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/install.sh | YMLIO_VERSION=1.0.0 YMLIO_FOLDER=~/bin sh
+curl --proto '=https' -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/install.sh | YMLIO_VERSION=1.0.0 YMLIO_FOLDER=~/bin sh
 ```
 
 Run it again for a newer version. To remove ymlio, delete the program.

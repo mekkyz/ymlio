@@ -91,6 +91,14 @@ impl Call {
         format!("did you mean {}", corrected(&arguments, "", ""))
     }
 
+    /// The whole command with one more word behind another one.
+    pub(crate) fn with_word_behind(&self, word: &str, new: &str) -> String {
+        let at = self.arguments.iter().position(|argument| argument == word);
+        let mut arguments = self.arguments.clone();
+        arguments.insert(at.map_or(arguments.len(), |at| at + 1), new.to_string());
+        corrected(&arguments, "", "")
+    }
+
     /// The whole command with one more flag, which has to stand before a `--`.
     pub(crate) fn with(&self, flag: &str) -> String {
         with_flag(&self.arguments, flag)

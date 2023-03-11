@@ -2493,6 +2493,41 @@ fn a_hostile_repository_runs_nothing() {
     assert_eq!(repository.list_files(), before, "the repository was changed");
 }
 
+/// In an outage somebody asks what changed lately, and the value that went is the reason.
+#[test]
+fn the_list_says_how_many_values_were_removed() {
+    let repository = Repository::new("removed lately");
+    repository.commit(
+        "Alice",
+        "start",
+        &[("a.yml", "web:\n  image: x\n  memory: 512\n  cpu: 1\n")],
+    );
+    repository.commit("Eve", "clean up", &[("a.yml", "web:\n  image: y\n  cpu: 1\n")]);
+    let run = |arguments: &[&str]| {
+        let output = log_program()
+            .args(arguments)
+            .current_dir(repository.path(""))
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        (
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let note = "1 value was removed in this time, ymlio log a.yml '' --since 2026-01-02 shows it";
+    let (list, said) = run(&["a.yml", "--since", "2026-01-02"]);
+    assert!(
+        list.contains("web.image") && !list.contains("web.memory") && said.contains(note),
+        "{list}{said}"
+    );
+    let (list, _) = run(&["a.yml", "", "--since", "2026-01-02"]);
+    assert!(list.contains("removed") && list.contains("web.memory"), "{list}");
+    let (json, _) = run(&["a.yml", "--since", "2026-01-02", "--format", "json"]);
+    assert!(json.contains("1 value was removed"), "{json}");
+    assert!(!run(&["a.yml"]).1.contains("removed in this time"));
+}
+
 /// A commit can remove thousands of files, and one start of git for each of them took minutes.
 #[cfg(unix)]
 #[test]

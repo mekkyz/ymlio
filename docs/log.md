@@ -62,7 +62,8 @@ $ ymlio log services/frontend.yml
 ```
 
 - `--patch` shows the lines of each change.
-- `--since '2 weeks ago'` and `--number 5` make the list shorter.
+- `--since '2 weeks ago'` and `--number 5` make the list shorter. Without a path, a note says how many values were removed in this
+  time. With `''` as the path, all changes of the whole file are listed, also what was removed.
 - `--comments` lists commits that only changed a comment too.
 - `--format json` is for programs, see [scripts](programs.md#json).
 

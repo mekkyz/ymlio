@@ -54,6 +54,8 @@ services/web.yml: ~ image: nginx:1.25 -> nginx:1.29
 services/cache.yml: the file has no entry in compose.yml
 compose.yml: 1 of 2 parts is missing or different
 1 file in services is new
+  tip: ymlio combine services --into compose.yml --at services puts the parts into compose.yml
+  tip: ymlio split compose.yml -o services --force --at services writes the parts anew
 ```
 
 `--dry-run` shows the lines before anything is written:
@@ -135,8 +137,8 @@ its full value.
 
 ## Without the old file
 
-`combine` without `--into` makes a new file. The files of a folder are sorted by name then, so the order that the keys once
-had is gone. `--short-keys` gives the keys `db` and `web` and not `db.yml` and `web.yml`:
+`combine` without `--into` makes a new file. An older result of ymlio is overwritten, and any other file only with `--force`. The
+files of a folder are sorted by name then, so the order that the keys once had is gone. `--short-keys` gives the keys `db` and `web` and not `db.yml` and `web.yml`:
 
 ```console
 $ ymlio combine services --stdout --short-keys

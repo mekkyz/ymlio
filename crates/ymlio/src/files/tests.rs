@@ -727,6 +727,38 @@ fn foreign_files_are_never_removed() {
     assert_eq!(folder.snapshot(), before);
 }
 
+/// Git runs a program that the settings of a repository name, also for a command such as `git status`.
+#[test]
+fn no_plan_makes_a_repository_of_git() {
+    let planned = |names: &[&str]| names.iter().map(|name| file(name, "x")).collect::<Vec<_>>();
+    for (there, names) in [
+        (vec![], vec!["HEAD", "config", "objects/x.yml", "refs/x.yml"]),
+        (vec![], vec!["sub/head", "sub/Objects/x.yml", "sub/refs/x.yml"]),
+        (vec![], vec!["HEAD", "commondir"]),
+        (vec!["objects/x", "refs/x"], vec!["HEAD"]),
+        (vec!["HEAD", "refs/x"], vec!["objects/a.yml"]),
+    ] {
+        let folder = TestFolder::new();
+        for name in &there {
+            folder.add(name, "old");
+        }
+        let before = folder.snapshot();
+        let expected = ["would be a repository of git", "choose other names"];
+        expect(write(&folder, planned(&names), &FORCE), &expected);
+        if there.is_empty() {
+            expect(write(&folder.join("new"), planned(&names), &FORCE), &expected);
+        }
+        assert_eq!(folder.snapshot(), before, "{names:?}");
+    }
+    let folder = TestFolder::new();
+    write(
+        &folder,
+        planned(&["HEAD", "config", "refs.yml", "objects/x.yml"]),
+        &FORCE,
+    )
+    .unwrap();
+}
+
 #[test]
 fn notes_of_a_stranger_change_nothing() {
     use super::key::{Key, tests::KEY};
