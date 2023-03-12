@@ -268,17 +268,10 @@ mod tests {
             assert_eq!(pen.put(0, 0, 4, "\u{2764}\u{fe0f}x", Style::new()), 2)
         });
         assert_eq!(shown, "\u{2764}x  ");
-        assert!(
-            draw(2, |pen| drop(pen.put(
-                0,
-                0,
-                2,
-                &format!("a{}", "\u{301}".repeat(99)),
-                Style::new()
-            )))
-            .len()
-                < 40
-        );
+        let shown = draw(2, |pen| {
+            pen.put(0, 0, 2, &format!("a{}", "\u{301}".repeat(99)), Style::new());
+        });
+        assert!(shown.len() < 40);
     }
 
     #[test]

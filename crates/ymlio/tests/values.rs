@@ -420,7 +420,6 @@ fn broken_files_name_their_line() {
     );
 }
 
-#[cfg(test)]
 /// The file with the mistake is the one to open.
 #[test]
 fn a_broken_patch_is_explained_under_its_own_name() {
@@ -436,6 +435,7 @@ fn a_broken_patch_is_explained_under_its_own_name() {
     assert_eq!(place.read("a.yml"), "a: 1\n");
 }
 
+#[cfg(test)]
 #[cfg(unix)]
 mod editing {
     use super::*;

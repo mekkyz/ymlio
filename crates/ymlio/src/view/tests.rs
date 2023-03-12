@@ -945,10 +945,7 @@ fn an_own_change_follows_its_item_into_the_new_file() {
         .press("sr")
         .has("l[1] cannot be found for certain in the new file")
         .has("nothing is written");
-    assert_eq!(
-        (player.text(), player.file()),
-        ("l: [a]\n".into(), "l: [x, a, a]\n".into())
-    );
+    assert_eq!((player.text(), player.file()), ("l: [a]\n", "l: [x, a, a]\n".into()));
 }
 
 #[test]

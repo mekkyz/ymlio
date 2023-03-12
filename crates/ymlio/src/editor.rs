@@ -67,14 +67,17 @@ impl PrivateFile {
 
     /// Waits until the editor ends. The first line is 1.
     pub(crate) fn edit(&self, editor: &str, line: usize) -> Edited {
-        let mut command = command(editor);
         let words = words_of(editor);
         let name = words.first().map(|program| Path::new(program).file_stem());
         let name = name.flatten().unwrap_or_default().to_string_lossy();
-        if line > 1 && KNOW_LINES.contains(&name.as_ref()) {
-            command.arg(format!("+{line}"));
-        }
-        let status = command.arg(&self.file).status();
+        let start = (line > 1 && KNOW_LINES.contains(&name.as_ref())).then(|| format!("+{line}"));
+        let run = |mut command: Command| command.args(&start).arg(&self.file).status();
+        let status = match run(command(editor)) {
+            // the shell knows more names than there are files
+            #[cfg(unix)]
+            Err(error) if error.kind() == ErrorKind::NotFound => run(in_shell(editor)),
+            status => status,
+        };
         let text = fs::read(&self.file);
         let problem = match &status {
             Ok(status) if status.success() => text
@@ -183,6 +186,11 @@ fn command(editor: &str) -> Command {
         command.args(words);
         return command;
     }
+    in_shell(editor)
+}
+
+#[cfg(unix)]
+fn in_shell(editor: &str) -> Command {
     let mut command = Command::new("sh");
     command.arg("-c").arg(format!("{editor} \"$@\"")).arg(editor);
     command

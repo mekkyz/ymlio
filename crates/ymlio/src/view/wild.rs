@@ -9,14 +9,14 @@
 use super::Options;
 use super::app::{Mode, View};
 use super::session::Session;
-use super::terminal::Surface;
+use super::terminal::{Edited, Surface};
 use super::theme::Theme;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui_core::backend::TestBackend;
 use ratatui_core::terminal::{Frame, Terminal};
 use std::io;
 use std::path::Path;
-use ymlio_core::{Problem, Result, parse};
+use ymlio_core::parse;
 
 /// A screen that only remembers what is drawn on it.
 pub(super) struct Paper {
@@ -28,7 +28,7 @@ pub(super) struct Paper {
     pub(super) forgotten: usize,
     /// What an editor was given, and what it makes of it.
     pub(super) edited: Vec<(String, usize)>,
-    pub(super) editor: fn(&str) -> Result<(String, Option<Problem>)>,
+    pub(super) editor: fn(&str) -> Edited,
 }
 
 impl Paper {
@@ -48,7 +48,7 @@ impl Surface for Paper {
     fn draw(&mut self, draw: &mut dyn FnMut(&mut Frame)) -> io::Result<()> {
         self.terminal.draw(draw).map(|_| ()).map_err(io::Error::other)
     }
-    fn edit(&mut self, text: &str, line: usize) -> Result<(String, Option<Problem>)> {
+    fn edit(&mut self, text: &str, line: usize) -> Edited {
         self.edited.push((text.into(), line));
         (self.editor)(text)
     }
