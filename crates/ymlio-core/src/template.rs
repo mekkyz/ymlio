@@ -7,7 +7,49 @@ use crate::parser::template::find_actions;
 use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::text::Span;
-use crate::tree::{Kind, NodeId, Style, TokenKind};
+use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
+
+impl Tree<'_> {
+    /// The text of a value such as `{{ name }}` without quotes. YAML reads it as a map whose key is a map, and nobody means
+    /// that. `None` in a file that is read as a template, because such a value is an action there.
+    pub fn bare_action(&self, value: NodeId) -> Option<&str> {
+        let is_flow_map = |id: NodeId| {
+            let node = self.node(id);
+            node.kind == Kind::Map && node.style == Style::Flow
+        };
+        if !is_flow_map(value) {
+            return None;
+        }
+        let mut entries = self.entries(value);
+        let (key, inner) = entries.next()?;
+        let is_bare = entries.next().is_none() && is_flow_map(key) && self.node(inner).style == Style::Empty;
+        let text = self.raw(self.node(value).span);
+        (is_bare && text.starts_with("{{") && text.ends_with("}}")).then_some(text)
+    }
+}
+
+/// True for an action that only Go templates have, as in Helm.
+pub fn is_go_action(action: &str) -> bool {
+    const FUNCTIONS: [&str; 12] = [
+        "and", "default", "eq", "include", "index", "not", "or", "printf", "quote", "required", "template", "tpl",
+    ];
+    let content = action.trim_start_matches(['{', '-']).trim_start();
+    let first = content.split([' ', '\t', '}']).next().unwrap_or_default();
+    content.starts_with(['.', '$', '(']) || FUNCTIONS.contains(&first)
+}
+
+/// True if a text has actions on lines of their own. Then only its result has to be YAML, and a change that makes the text
+/// itself readable could break the template.
+pub(crate) fn has_lines_with_actions(text: &str) -> bool {
+    let is_action = |line: &str| line.starts_with("{{") || line.starts_with("{%");
+    crate::lines::lines(text).any(|line| is_action(line.trim_start()))
+}
+
+/// The line of the first `<% %>` in a text, as Ruby on Rails has them. They are no YAML.
+pub fn first_ruby_action(text: &str) -> Option<usize> {
+    let has_action = |line: &str| line.split_once("<%").is_some_and(|(_, rest)| rest.contains("%>"));
+    Some(1 + crate::lines::lines(text).position(has_action)?)
+}
 
 /// Finds a value that can be changed at its own place, not through an alias and not in an action.
 pub(crate) fn target(places: &Places, document: usize, path: &Path) -> Result<Found> {
@@ -202,6 +244,28 @@ pub(crate) fn check_whole(places: &Places) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn braces_without_quotes_are_noticed() {
+        let text = "a: {{ name }}\nb: {{name}} \nc: [{{ x | y }}]\nd: {{ a: 1 }: 2}\ne: {a: {b: 1}}\nf: {{ a }, b}\n\
+                    g: \"{{ x }}\"\nh: { { x } }\n";
+        let tree = crate::parse(text);
+        let root = tree.documents()[0].root.unwrap();
+        let found: Vec<_> = tree.below(root).filter_map(|id| tree.bare_action(id)).collect();
+        assert_eq!(found, ["{{ name }}", "{{name}}", "{{ x | y }}"]);
+        for action in [
+            "{{ .Values.x }}",
+            "{{- .x }}",
+            "{{ include \"a\" . }}",
+            "{{ $x }}",
+            "{{ not .x }}",
+        ] {
+            assert!(is_go_action(action), "{action}");
+        }
+        for action in ["{{ name }}", "{{ x | default(1) }}", "{{ included }}", "{{ a.b }}"] {
+            assert!(!is_go_action(action), "{action}");
+        }
+    }
 
     #[test]
     fn only_some_actions_write_something() {

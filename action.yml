@@ -4,7 +4,13 @@ branding: { icon: scissors, color: blue }
 
 inputs:
   files:
-    description: Files and folders to check, also patterns such as "**/*.yml", separated by spaces. Empty means that ymlio is only installed.
+    description: Files and folders to check, also patterns, separated by spaces. A dot means all .yml and .yaml files. Empty means that ymlio is only installed.
+    default: ""
+  exclude:
+    description: Names of files and folders to leave out, separated by commas, such as vendor,node_modules.
+    default: ""
+  ignore:
+    description: Rules to leave out, separated by commas, such as boolean-word.
     default: ""
   version:
     description: Version of ymlio, such as 1.2.3. Empty means the version of this action.
@@ -28,9 +34,14 @@ runs:
       shell: bash
       env:
         FILES: ${{ inputs.files }}
+        EXCLUDE: ${{ inputs.exclude }}
+        IGNORE: ${{ inputs.ignore }}
       run: |
-        shopt -s globstar nullglob
+        shopt -s globstar nullglob dotglob
         # shellcheck disable=SC2206 # the patterns must be expanded here
         files=($FILES)
         if [ ${#files[@]} -eq 0 ]; then echo "::error::No file fits: $FILES"; exit 2; fi
-        ymlio lint --format github "${files[@]}"
+        options=()
+        if [ -n "$EXCLUDE" ]; then options+=(--exclude "$EXCLUDE"); fi
+        if [ -n "$IGNORE" ]; then options+=(--ignore "$IGNORE"); fi
+        ymlio lint --format github ${options[@]+"${options[@]}"} -- "${files[@]}"

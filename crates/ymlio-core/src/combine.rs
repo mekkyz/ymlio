@@ -609,7 +609,7 @@ mod tests {
                     F::text(".env", "A=1"),
                     F::yaml("a: b.yml", "1"),
                 ],
-                "./Makefile:\n  __RAW: |\n    all:\n    \techo\n.env:\n  __RAW: |-\n    A=1\n\"a: b.yml\": 1\n",
+                "Makefile:\n  __RAW: |\n    all:\n    \techo\n.env:\n  __RAW: |-\n    A=1\n\"a: b.yml\": 1\n",
             ),
             (
                 "windows line endings",

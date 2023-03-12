@@ -76,7 +76,7 @@ impl Tree<'_> {
             match find(*number) {
                 Ok(()) => found.push(*number),
                 // it is there, even if only the template decides which one counts
-                Err(problem) if problem.code == "double-key" => found.push(*number),
+                Err(problem) if !problem.is_missing() => found.push(*number),
                 Err(problem) => first_problem = first_problem.or(Some((*number, problem))),
             }
         }

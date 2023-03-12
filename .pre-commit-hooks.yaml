@@ -2,5 +2,6 @@
   name: ymlio lint
   description: Finds values in YAML files that programs read in another way than people
   entry: ymlio lint
+  args: [--]
   language: python
   types: [yaml]

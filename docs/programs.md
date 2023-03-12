@@ -144,7 +144,10 @@ repos:
     rev: v1.0.0
     hooks:
       - id: ymlio-lint
+        # args: [--ignore=boolean-word, --]
 ```
+
+The `--` at the end of `args` keeps a file with a name such as `-h.yml` from being read as a flag.
 
 And in a pull request, with the findings beside the lines:
 
@@ -152,7 +155,16 @@ And in a pull request, with the findings beside the lines:
 - uses: actions/checkout@v7
 - uses: mekkyz/ymlio@v1.0.0
   with:
-    files: "**/*.yml"
+    files: .
+    exclude: vendor,node_modules
 ```
 
-Without `files`, the action only installs ymlio, so that other steps can use it.
+`files: .` checks all `.yml` and `.yaml` files, also the ones in hidden folders such as `.github`. `ignore: boolean-word` leaves a
+rule out. Without `files`, the action only installs ymlio, so that other steps can use it.
+
+To check only what git knows, without the files that `.gitignore` names:
+
+<!-- not run: needs a repository with such files -->
+```sh
+git ls-files -z '*.yml' '*.yaml' | xargs -0 ymlio lint --
+```

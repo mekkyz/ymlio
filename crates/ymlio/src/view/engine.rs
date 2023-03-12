@@ -71,6 +71,8 @@ pub(super) struct Draft {
     pub(super) words: String,
     /// Not all programs read the value in the same way.
     pub(super) is_trap: bool,
+    /// Nothing is different yet.
+    pub(super) is_same: bool,
 }
 
 /// What a split of the text would write.
@@ -309,7 +311,11 @@ fn draft(tree: &Tree, change: &Change) -> Result<Draft> {
     let mut editor = Editor::new(tree)?;
     change.make(&mut editor)?;
     let (old, new) = (tree.text(), editor.text());
+    let Description { words, is_trap, value } = describe(new, change);
     let (mut start, mut end) = different(old, new);
+    if let Some(value) = value.as_ref().filter(|_| old == new) {
+        (start, end) = (value.start, value.start);
+    }
     let old_end = old.len() - (new.len() - end);
     let is_at_line_start = |text: &str, at: usize| at == 0 || text.as_bytes().get(at - 1) == Some(&b'\n');
     let line_start = old
@@ -339,7 +345,6 @@ fn draft(tree: &Tree, change: &Change) -> Result<Draft> {
         .get(..end.min(new_last))
         .and_then(|before| before.rfind('\n'))
         .map_or(0, |at| at + 1);
-    let Description { words, is_trap, value } = describe(new, change);
     let (mut start, mut end) = (
         start - line_start,
         end.min(new_last).saturating_sub(last_line_start.max(line_start)),
@@ -365,6 +370,7 @@ fn draft(tree: &Tree, change: &Change) -> Result<Draft> {
         end,
         words,
         is_trap,
+        is_same: old == new,
     })
 }
 

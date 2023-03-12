@@ -92,7 +92,11 @@ impl Review {
         (width, height): (u16, u16),
     ) -> Option<(u16, u16)> {
         pen.fill(0..width, 0, theme.bar);
-        let title = format!("save {}?", session.name);
+        let title = if session.can_save() {
+            format!("save {}?", session.name)
+        } else {
+            format!("the changes of {}", session.name)
+        };
         let x = pen.put(1, 0, width, &title, theme.accent.patch(theme.bar));
         let summary = &session.difference.summary;
         if usize::from(x) + summary.len() + 3 < usize::from(width) {
@@ -123,10 +127,10 @@ impl Review {
                 theme.faint,
             );
         }
-        let mut keys = vec![
-            Key::new("enter", "write the file", KeyCode::Enter),
-            Key::new("esc", "back", KeyCode::Esc),
-        ];
+        let mut keys = vec![Key::new("esc", "back", KeyCode::Esc)];
+        if session.can_save() {
+            keys.insert(0, Key::new("enter", "write the file", KeyCode::Enter));
+        }
         if self.commands.is_some() {
             keys.push(Key::letter("y", "copy the command"));
         }

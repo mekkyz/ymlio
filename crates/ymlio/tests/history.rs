@@ -2493,6 +2493,85 @@ fn a_hostile_repository_runs_nothing() {
     assert_eq!(repository.list_files(), before, "the repository was changed");
 }
 
+/// In an outage somebody asks what changed lately, and the value that went is the reason.
+#[test]
+fn the_list_says_how_many_values_were_removed() {
+    let repository = Repository::new("removed lately");
+    repository.commit(
+        "Alice",
+        "start",
+        &[("a.yml", "web:\n  image: x\n  memory: 512\n  cpu: 1\n")],
+    );
+    repository.commit("Eve", "clean up", &[("a.yml", "web:\n  image: y\n  cpu: 1\n")]);
+    let run = |arguments: &[&str]| {
+        let output = log_program()
+            .args(arguments)
+            .current_dir(repository.path(""))
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        (
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let note = "1 value was removed in this time, ymlio log a.yml '' --since 2026-01-02 shows it";
+    let (list, said) = run(&["a.yml", "--since", "2026-01-02"]);
+    assert!(
+        list.contains("web.image") && !list.contains("web.memory") && said.contains(note),
+        "{list}{said}"
+    );
+    let (list, _) = run(&["a.yml", "", "--since", "2026-01-02"]);
+    assert!(list.contains("removed") && list.contains("web.memory"), "{list}");
+    let (json, _) = run(&["a.yml", "--since", "2026-01-02", "--format", "json"]);
+    assert!(json.contains("1 value was removed"), "{json}");
+    assert!(!run(&["a.yml"]).1.contains("removed in this time"));
+}
+
+/// A commit can remove thousands of files, and one start of git for each of them took minutes.
+#[cfg(unix)]
+#[test]
+fn git_is_not_started_for_every_removed_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let repository = Repository::new("many removed files");
+    let text = |number: usize| format!("a: 1\nb: {number}\nc: {{d: 1, e: {number}}}\n");
+    let names: Vec<String> = (0..500)
+        .map(|number| format!("d{}/f{number}.yml", number % 7))
+        .collect();
+    for (number, name) in names.iter().enumerate() {
+        repository.write(name, &text(number));
+    }
+    repository.commit("Alice", "many files", &[]);
+    for name in &names {
+        std::fs::remove_file(repository.path(name)).unwrap();
+    }
+    repository.commit("Bob", "only one is left", &[("f.yml", &text(33))]);
+    repository.commit(
+        "Carol",
+        "another value",
+        &[("f.yml", &text(8).replace("e: 8", "e: 33"))],
+    );
+    let tools = repository.beside("many removed files tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let script = format!("#!/bin/sh\necho x >> '{tools}/count'\nPATH='{path}'\nexec git \"$@\"\n");
+    std::fs::write(format!("{tools}/git"), script).unwrap();
+    std::fs::set_permissions(format!("{tools}/git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = log_program()
+        .args(["f.yml", "b"])
+        .current_dir(repository.path(""))
+        .env("PATH", format!("{tools}:{path}"))
+        .output()
+        .unwrap();
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert!(said.contains("33 -> 8") && said.contains("d5/f33.yml"), "{said}");
+    let count = std::fs::read_to_string(format!("{tools}/count"))
+        .unwrap()
+        .lines()
+        .count();
+    assert!(count < 40, "git was started {count} times");
+}
+
 /// The width comes from the terminal and not from a variable, which a shell keeps for itself.
 #[cfg(target_os = "linux")]
 #[test]

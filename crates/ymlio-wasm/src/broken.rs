@@ -10,13 +10,10 @@ pub(crate) fn explain(tree: &Tree, units: &Units) -> Option<String> {
     let problem = tree.problems().first()?;
     let (message, hint) = match tree.looks_like() {
         Some(words) => (format!("this is no YAML, it looks like {words}"), ""),
-        None if tree.is_template() => {
-            let message = format!(
-                "without its actions, this template is not valid YAML: {}",
-                problem.message
-            );
-            (message, problem.hint.as_str())
-        }
+        None if tree.needs_to_run() => (
+            format!("this template cannot be read before it has run: {}", problem.message),
+            "",
+        ),
         None => (problem.message.clone(), problem.hint.as_str()),
     };
     let start = units.at(problem.place.map_or(0, |place| place.offset));

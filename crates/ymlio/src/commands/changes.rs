@@ -1,15 +1,16 @@
 //! Changes of values in one file, for `set` and `delete`.
 
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source};
+use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::output::{one_line, print_text, say_notes};
 use crate::places::{Choice, Wanted};
 use crate::preview::Changes;
 use crate::writing::save;
-use ymlio_core::suggest::typing_mistake;
+use ymlio_core::suggest::{from_other_tools, typing_mistake};
 use ymlio_core::{
-    Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree, delete_order, parse,
+    Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree, delete_order,
+    is_go_action, parse,
 };
 
 /// What happens to a value.
@@ -44,6 +45,9 @@ pub(super) struct ChangedValue {
 
 /// Makes all changes in one file, or none of them.
 pub(super) fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
+    if !request.is_trial {
+        settle(name)?;
+    }
     let source = Source::read(call, name)?;
     let tree = source.tree()?;
     let changed = apply(call, &source, &tree, request)?;
@@ -174,6 +178,25 @@ pub(super) fn check_value(
 ) -> Result<()> {
     let name = source.shown_name();
     if let Ok(found) = tree.find(document, path) {
+        if let Some(action) = tree.bare_action(found.value) {
+            let is_go = is_go_action(action);
+            if is_go || options.read_as == ReadAs::LikeBefore {
+                let line = tree.place(tree.node(found.value).span.start).line;
+                let message = format!(
+                    "{path}: the template action {} on line {line} belongs to this value",
+                    one_line(action, 60)
+                );
+                let failure = Failure::new(message).in_file(name);
+                return Err(if is_go {
+                    failure.tip("change the template itself")
+                } else {
+                    let words = [name, &path.to_string(), action].map(shell_word).join(" ");
+                    failure
+                        .tip(format!("ymlio set {words} --text puts it in quotes"))
+                        .tip(format!("{} replaces it", call.with("--yaml")))
+                });
+            }
+        }
         let count = entries(tree, found.value);
         if count > 0 && options.read_as == ReadAs::LikeBefore && is_single(value) && !path.is_empty() {
             let (what, word) = if tree.node(found.value).kind == Kind::Map {
@@ -195,6 +218,17 @@ pub(super) fn check_value(
     if options.creates_path {
         return Ok(());
     }
+    let typed = match wanted {
+        Wanted::Path { typed, .. } | Wanted::Line { typed, .. } => typed,
+    };
+    if let Some(meant) = from_other_tools(typed).filter(|meant| tree.find(document, meant).is_ok()) {
+        return Err(
+            Failure::new(format!("there is no key {path}, but there is something at {meant}"))
+                .in_file(name)
+                .tip(call.did_you_mean(typed, &meant.to_string()))
+                .tip("--create adds it as a new key"),
+        );
+    }
     let Some((similar, key)) = similar_key(tree, document, path) else {
         return Ok(());
     };
@@ -202,9 +236,6 @@ pub(super) fn check_value(
         .split_last()
         .map(|(around, _)| around.join(Step::Key(similar.clone())));
     let right = right.map(|path| path.to_string()).unwrap_or_default();
-    let typed = match wanted {
-        Wanted::Path { typed, .. } | Wanted::Line { typed, .. } => typed,
-    };
     let message = format!("there is no key {key}, and it looks like a typing mistake of {similar}");
     Err(Failure::new(message)
         .in_file(name)

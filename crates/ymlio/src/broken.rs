@@ -2,9 +2,10 @@
 //! Nothing is ever repaired without the person.
 
 use std::fmt;
+use ymlio_core::compare::{Data, compare};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::text::visible;
-use ymlio_core::{LARGEST_FOR_REPAIRS, Problem, Repair, Tree};
+use ymlio_core::{LARGEST_FOR_REPAIRS, Problem, Repair, Tree, first_ruby_action, parse};
 
 /// Everything to say about one broken file.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -52,6 +53,9 @@ pub fn explain(name: &str, tree: &Tree) -> Option<Broken> {
         let what = format!("this is no YAML, it looks like {words}");
         return Some(broken(name, problem, &what, Vec::new()));
     }
+    if tree.needs_to_run() {
+        return Some(template(name, tree, problem));
+    }
     let repairs = tree.repairs();
     let Some((best, others)) = repairs.split_first() else {
         return Some(without_repair(name, tree, problem));
@@ -80,12 +84,34 @@ pub fn explain(name: &str, tree: &Tree) -> Option<Broken> {
     let mut known = vec![advice(best)];
     for other in others {
         let advice = advice(other);
-        if !known.contains(&advice) {
-            rows.push(text(format!("Another possible repair, {advice}")));
-            known.push(advice);
+        if known.contains(&advice) || says_the_same(&other.text, &best.text) {
+            continue;
         }
+        // the cause is said already, so only what to do is new
+        let sentences = |repair: &Repair| repair.causes.iter().map(sentence).collect::<Vec<_>>();
+        rows.push(text(
+            if sentences(other) == sentences(best) && other.causes.len() == 1 {
+                let hint = other
+                    .causes
+                    .first()
+                    .map(|cause| cause.hint.as_str())
+                    .unwrap_or_default();
+                format!("Another possible repair: {hint}")
+            } else {
+                format!("Another possible repair, {advice}")
+            },
+        ));
+        known.push(advice);
     }
     Some(broken(name, first, &first.message, rows))
+}
+
+fn says_the_same(one: &str, two: &str) -> bool {
+    let (one, two) = (parse(one), parse(two));
+    match (Data::read(&one), Data::read(&two)) {
+        (Ok(one), Ok(two)) => compare(&one, &two).differences.is_empty(),
+        _ => false,
+    }
 }
 
 /// All causes with what to do, in one sentence.
@@ -113,12 +139,19 @@ fn broken(name: &str, problem: &Problem, what: &str, rows: Vec<Row>) -> Broken {
     }
 }
 
+/// A repair that makes the text of a template readable could break what it produces, so none is shown.
+fn template(name: &str, tree: &Tree, problem: &Problem) -> Broken {
+    if first_ruby_action(tree.text()).is_some() {
+        let what = "this template with <% %> is no YAML before it has run";
+        return broken(name, problem, what, Vec::new());
+    }
+    let what = format!("this template cannot be read: {}", problem.message);
+    let sentence = "Its text is perhaps only right after the template has run, so no repair is shown.";
+    broken(name, problem, &what, vec![text(sentence)])
+}
+
 fn without_repair(name: &str, tree: &Tree, problem: &Problem) -> Broken {
-    let what = if tree.is_template() {
-        "without its actions, this template is not valid YAML"
-    } else {
-        "this is not valid YAML"
-    };
+    let what = "this is not valid YAML";
     let mut rows = Vec::new();
     if !problem.hint.is_empty() {
         rows.push(Row::Tip(visible(&problem.hint).into_owned()));
@@ -288,7 +321,7 @@ mod tests {
         );
         let template = "{{ if x }}\na: [{]}\n  b: ?x\n c\n- d: ]\n{{ end }}\n";
         let broken = explain("web.yml", &parse(template)).unwrap();
-        assert!(broken.message.contains("this template is not valid YAML: "), "{broken}");
+        assert!(broken.message.contains("this template cannot be read: "), "{broken}");
     }
 
     #[test]

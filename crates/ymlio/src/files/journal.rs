@@ -1,6 +1,7 @@
 //! The notes of a run, so that the next one can finish or take back what a killed one has begun.
 
-use super::name::{clean, escape, halves, is_run, unescape};
+use super::key::Key;
+use super::name::{clean, escape, halves, is_git, is_run, unescape};
 use std::fmt;
 
 const HEADER: &str = "# This file is from ymlio. If no ymlio is running, one was stopped in the middle: the next run in this folder repairs it.\n\
@@ -96,13 +97,15 @@ pub(super) struct Journal {
 pub(super) enum Left {
     Nothing,
     Run(Journal),
+    /// Somebody else wrote these notes, perhaps in a repository or an archive.
+    Foreign(Journal),
     /// It is not from ymlio, or from another version.
     Unknown,
 }
 
 impl Journal {
     pub(super) fn text(&self) -> String {
-        let mut text = format!("{HEADER}{}\nrun {}\n", State::Writing.word(), self.run);
+        let mut text = format!("run {}\n", self.run);
         for folder in &self.folders {
             text.push_str(&format!("folder\t{}\n", escape(folder)));
         }
@@ -119,7 +122,8 @@ impl Journal {
                 escape(name)
             ));
         }
-        text
+        let proof = Key::own().map_or(String::new(), |key| key.proof(&text));
+        format!("{HEADER}{}\n{text}proof {proof}\n", State::Writing.word())
     }
 
     pub(super) fn read(content: &[u8]) -> Left {
@@ -135,13 +139,15 @@ impl Journal {
         std::str::from_utf8(rest)
             .ok()
             .and_then(Journal::read_rest)
-            .map_or(Left::Unknown, Left::Run)
+            .unwrap_or(Left::Unknown)
     }
 
-    fn read_rest(rest: &str) -> Option<Journal> {
-        let mut lines = rest.strip_suffix('\n')?.split('\n');
-        let word = lines.next()?;
+    fn read_rest(rest: &str) -> Option<Left> {
+        let (word, rest) = rest.split_once('\n')?;
         let state = State::ALL.into_iter().find(|state| state.word() == word)?;
+        let (entries, proof) = rest.strip_suffix('\n')?.rsplit_once("\nproof ")?;
+        let is_own = || Key::own().is_some_and(|key| key.proof(&format!("{entries}\n")) == proof);
+        let mut lines = entries.split('\n');
         let run = lines.next()?.strip_prefix("run ").filter(|run| is_run(run))?.to_owned();
         let mut journal = Journal {
             run,
@@ -162,15 +168,19 @@ impl Journal {
                 _ => return None,
             }
         }
-        Some(journal)
+        Some(if is_own() {
+            Left::Run(journal)
+        } else {
+            Left::Foreign(journal)
+        })
     }
 }
 
-/// Somebody else could have written the notes, so a name that leads out of the folder never counts.
+/// A name that leads out of the folder or into the data of git never counts.
 fn safe(name: &str) -> Option<String> {
     let name = unescape(name).filter(|name| !name.starts_with('/'))?;
     let (folder, last) = halves(&name);
-    let is_safe = |part: &str| !matches!(part, "" | "." | "..") && !part.contains(['/', '\0']);
+    let is_safe = |part: &str| !matches!(part, "" | "." | "..") && !part.contains(['/', '\0']) && !is_git(part);
     let is_folder_safe = folder.is_empty() || clean(folder, cfg!(windows)).as_deref() == Ok(folder);
     (is_folder_safe && is_safe(last) && !(cfg!(windows) && clean(last, true).is_err())).then_some(name)
 }
@@ -256,6 +266,9 @@ mod tests {
             good.replace("\tb.yml", "\t../b.yml"),
             good.replace("\tb.yml", "\t.."),
             good.replace("\tb.yml", "\t%00"),
+            good.replace("\tb.yml", "\t.git"),
+            good.replace("\tb.yml", "\t.GIT/config"),
+            good.replace("proof ", "proved "),
             good.replace("\tb.yml", "\ta/../../b.yml"),
             good.replace("\tb.yml", ""),
             good.replace("file\t2", "file\tx"),
@@ -267,6 +280,23 @@ mod tests {
             assert_eq!(Journal::read(wrong.as_bytes()), Left::Unknown, "{wrong}");
         }
         assert_eq!(Journal::read(&[good.as_bytes(), b"\xff\n"].concat()), Left::Unknown);
+    }
+
+    #[test]
+    fn only_notes_with_the_own_key_count() {
+        use crate::files::key::tests::KEY;
+        let good = text_with(State::Back);
+        let own = KEY.get();
+        for key in [Some(Key::of_a_test(7)), None] {
+            KEY.set(key);
+            let foreign = text_with(State::Back);
+            assert!(matches!(Journal::read(good.as_bytes()), Left::Foreign(_)));
+            KEY.set(own);
+            assert!(matches!(Journal::read(foreign.as_bytes()), Left::Foreign(_)));
+        }
+        assert!(matches!(Journal::read(good.as_bytes()), Left::Run(_)));
+        let other = good.replace("\tb.yml", "\tc.yml");
+        assert!(other != good && matches!(Journal::read(other.as_bytes()), Left::Foreign(_)));
     }
 
     #[test]

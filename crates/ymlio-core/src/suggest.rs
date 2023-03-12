@@ -144,6 +144,60 @@ pub fn paths(tree: &Tree, document: usize, wrong: &Path) -> Vec<Path> {
     found
 }
 
+/// The same path in the form of ymlio, if it is written as for yq, jq, JSONPath or a folder. `None` for everything else.
+///
+/// ```
+/// use ymlio_core::suggest::from_other_tools;
+///
+/// for typed in [".services.web.ports[0]", "$.services.web.ports[0]", "services[\"web\"].ports[0]", "services/web/ports/0"] {
+///     assert_eq!(from_other_tools(typed).unwrap().to_string(), "services.web.ports[0]");
+/// }
+/// assert_eq!(from_other_tools("services.web"), None);
+/// ```
+pub fn from_other_tools(typed: &str) -> Option<Path> {
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let step = |text: &str| match text.parse() {
+        Ok(index) if is_number(text) => Step::Index(index),
+        _ => Step::Key(text.to_string()),
+    };
+    if typed.contains('/') {
+        let parts: Vec<&str> = typed.trim_end_matches('/').split('/').collect();
+        let is_folder = parts.len() > 1
+            && parts
+                .iter()
+                .all(|part| !part.is_empty() && !part.contains(['.', '[', '"']));
+        return is_folder.then(|| parts.into_iter().map(step).collect());
+    }
+    let body = typed.strip_prefix('$').unwrap_or(typed);
+    let mut rest = body;
+    let (mut steps, mut is_other) = (Vec::new(), body.len() < typed.len() || body.starts_with('.'));
+    while !rest.is_empty() {
+        rest = rest.strip_prefix('.').unwrap_or(rest);
+        if let Some(inside) = rest.strip_prefix('[') {
+            let quote = inside.chars().next().filter(|quote| matches!(quote, '"' | '\''));
+            let (text, after) = match quote {
+                Some(quote) => inside.get(1..)?.split_once(&format!("{quote}]"))?,
+                None => inside.split_once(']').filter(|(number, _)| is_number(number))?,
+            };
+            is_other |= quote.is_some();
+            steps.push(if quote.is_some() {
+                Step::Key(text.into())
+            } else {
+                step(text)
+            });
+            rest = after;
+            continue;
+        }
+        let (key, after) = rest.split_at(rest.find(['.', '[']).unwrap_or(rest.len()));
+        if key.is_empty() || key.contains(['"', '\'', '*', '|', '(']) {
+            return None;
+        }
+        steps.push(Step::Key(key.into()));
+        rest = after;
+    }
+    (is_other && !steps.is_empty()).then(|| steps.into_iter().collect())
+}
+
 fn as_pointer(path: &Path) -> Path {
     let pointer = |step: &Step| match step {
         Step::Key(key) | Step::Pointer(key) => Step::Pointer(key.clone()),

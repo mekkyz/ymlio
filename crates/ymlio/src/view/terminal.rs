@@ -2,6 +2,7 @@
 //! closes it or stops the program.
 
 use super::theme::Rgb;
+use crate::editor::{self, PrivateFile};
 use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyCode, KeyModifiers,
@@ -24,13 +25,21 @@ use std::sync::{Mutex, Once, PoisonError};
 use std::time::{Duration, Instant};
 use ymlio_core::{Problem, Result};
 
+/// The saved text, and why the editor ended if it ended with an error.
+pub(super) type Edited = Result<(String, Option<Problem>)>;
+
 /// Where the view is drawn. The tests have one without a terminal.
 pub(super) trait Surface {
     fn draw(&mut self, draw: &mut dyn FnMut(&mut Frame)) -> io::Result<()>;
-    /// Lets somebody edit a text in another program, which gets the terminal for this time.
-    fn edit(&mut self, text: &str, line: usize) -> Result<String>;
-    /// Puts a text into the clipboard of the person.
+    /// Lets somebody edit a text in another program, which gets the terminal for this time. The saved text also comes back
+    /// if the program ended with an error.
+    fn edit(&mut self, text: &str, line: usize) -> Edited;
+    /// Sends a text to the clipboard of the terminal. Nobody can know if it is allowed there.
     fn copy(&mut self, text: &str) -> io::Result<()>;
+    /// Moves the hidden cursor.
+    fn rest(&mut self, place: (u16, u16)) -> io::Result<()>;
+    /// Draws everything again the next time, because another program has written into the terminal.
+    fn forget(&mut self) -> io::Result<()>;
 }
 
 pub(super) struct Screen {
@@ -57,9 +66,9 @@ impl Surface for Screen {
         self.terminal.draw(draw).map(|_| ())
     }
 
-    fn edit(&mut self, text: &str, line: usize) -> Result<String> {
+    fn edit(&mut self, text: &str, line: usize) -> Edited {
         give_back();
-        let edited = super::editor::edit(text, line);
+        let edited = edit(text, line);
         let is_back = enter(self.has_mouse).and_then(|()| self.terminal.clear());
         is_back.map_err(|error| Problem::new("terminal", format!("the terminal does not come back: {error}"), ""))?;
         edited
@@ -70,12 +79,32 @@ impl Surface for Screen {
         write!(output, "\x1b]52;c;{}\x07", base64(text.as_bytes()))?;
         output.flush()
     }
+
+    fn rest(&mut self, place: (u16, u16)) -> io::Result<()> {
+        let painter = self.terminal.backend_mut();
+        painter.set_cursor_position(place)?;
+        Backend::flush(painter)
+    }
+
+    fn forget(&mut self) -> io::Result<()> {
+        self.terminal.clear()
+    }
 }
 
 impl Drop for Screen {
     fn drop(&mut self) {
         give_back();
     }
+}
+
+fn edit(text: &str, line: usize) -> Edited {
+    let problem = |message: String| Problem::new("editor", message, "the variable EDITOR names your editor");
+    let editor = editor::find().ok_or_else(|| problem("no editor was found".into()))?;
+    let file = PrivateFile::new("part.yml", text)
+        .map_err(|error| problem(format!("there is no place for a file to edit: {error}")))?;
+    let edited = lend(file.folder(), || file.edit(&editor, line));
+    let text = String::from_utf8(edited.text).map_err(|_| problem("the edited text is not UTF-8".into()))?;
+    Ok((text, edited.problem.map(problem)))
 }
 
 // ---- taking and giving back
@@ -88,7 +117,7 @@ static IS_LENT: AtomicBool = AtomicBool::new(false);
 static IS_UNSEEN: LazyLock<Arc<AtomicBool>> = LazyLock::new(Arc::default);
 /// Held while a file is written, so that nothing ends in the middle of it.
 static BUSY: Mutex<()> = Mutex::new(());
-/// A file of our own that nobody needs any more when the program ends.
+/// A folder of our own that nobody needs any more when the program ends.
 static REST: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 fn enter(has_mouse: bool) -> io::Result<()> {
@@ -120,16 +149,15 @@ pub(super) fn undisturbed<Value>(work: impl FnOnce() -> Value) -> Value {
     work()
 }
 
-/// Runs another program in the terminal, with a file that is removed afterwards in any case.
-pub(super) fn lend<Value>(file: &Path, work: impl FnOnce() -> Value) -> Value {
+/// Runs another program in the terminal, with a folder that also goes if a signal ends everything.
+fn lend<Value>(folder: &Path, work: impl FnOnce() -> Value) -> Value {
     let remember = |rest: Option<PathBuf>| *REST.lock().unwrap_or_else(PoisonError::into_inner) = rest;
-    remember(Some(file.to_path_buf()));
+    remember(Some(folder.to_path_buf()));
     IS_LENT.store(true, Ordering::SeqCst);
     let value = work();
     #[cfg(unix)]
     wait_for_a_look();
     IS_LENT.store(false, Ordering::SeqCst);
-    let _ = std::fs::remove_file(file);
     remember(None);
     value
 }
@@ -181,8 +209,8 @@ fn wait_for_signals() {
             }
             let _busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
             give_back();
-            if let Some(file) = REST.lock().unwrap_or_else(PoisonError::into_inner).take() {
-                let _ = std::fs::remove_file(file);
+            if let Some(folder) = REST.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                let _ = std::fs::remove_dir_all(folder);
             }
             std::process::exit(128 + signal);
         }

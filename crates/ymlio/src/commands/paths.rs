@@ -50,7 +50,7 @@ fn run(call: &Call) -> Result<Answer> {
         return Ok(Answer::Fine);
     }
     let wanted = if named.line.is_none() && call.value("path").is_none() {
-        Wanted::path("")?
+        Wanted::path(call, "")?
     } else {
         Wanted::of(call, &word, &named)?
     };

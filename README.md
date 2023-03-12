@@ -42,6 +42,8 @@ changed services/web.yml (1 line changed, 1 stays exactly as it is)
 $ ymlio check compose.yml services --at services
 services/web.yml: ~ image: nginx:1.27 -> nginx:1.29
 compose.yml: 1 of 2 parts is missing or different
+  tip: ymlio combine services --into compose.yml --at services puts the parts into compose.yml
+  tip: ymlio split compose.yml -o services --force --at services writes the parts anew
 ```
 
 Put the parts back. Only the changed line is different, the spaces, quotes and blank lines are the old ones:
@@ -68,6 +70,9 @@ $ ymlio check compose.yml services --at services
 compose.yml fits, 2 parts checked
 ```
 
+The folder decides: if `compose.yml` was changed after the split, the parts bring the older text back. So split again first, or
+look with `--dry-run`.
+
 This works for Kubernetes files with `---` in them too, and for files that are not YAML. More:
 [split and put back](docs/way-back.md), [files with several documents](docs/documents.md).
 
@@ -77,7 +82,7 @@ Version 1.0 is not released yet, and these commands only work after that.
 
 | System | Command |
 |---|---|
-| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/install.sh \| sh` |
+| Linux, macOS | `curl --proto '=https' -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/install.sh \| sh` |
 | Windows | `winget install mekkyz.ymlio` |
 | Only try it | `uvx ymlio` or `npx ymlio` |
 

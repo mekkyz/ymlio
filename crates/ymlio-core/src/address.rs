@@ -132,14 +132,18 @@ impl Tree<'_> {
         }
         let step = Step::Key(key.to_string());
         let value_of = |item: NodeId| {
-            let map = self
-                .resolve(item)
-                .ok()
-                .filter(|map| self.node(*map).kind == Kind::Map)?;
-            let value = self.resolve(self.child(map, &step).ok()?.value).ok()?;
-            (self.node(value).kind == Kind::Scalar).then(|| self.value(value))
+            let map = self.resolve(item)?;
+            if self.node(map).kind != Kind::Map {
+                return Ok(None);
+            }
+            let value = match self.child(map, &step) {
+                Ok(found) => self.resolve(found.value)?,
+                Err(problem) if problem.is_missing() => return Ok(None),
+                Err(problem) => return Err(problem),
+            };
+            Ok((self.node(value).kind == Kind::Scalar).then(|| self.value(value)))
         };
-        let values: Vec<_> = self.children(list).map(value_of).collect();
+        let values: Vec<_> = self.children(list).map(value_of).collect::<Result<_>>()?;
         let mut found = values
             .iter()
             .enumerate()

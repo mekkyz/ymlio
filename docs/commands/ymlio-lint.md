@@ -36,13 +36,16 @@ ymlio lint conf k8s
 ymlio lint --format github .        notes at the lines of a pull request
 ymlio lint --format sarif . > lint.sarif || true
 ymlio lint --ignore boolean-word,lost-zero conf
+ymlio lint --exclude vendor,node_modules .
 helm template . | ymlio lint -
 ```
 
 ## Flags
 
 ```text
-      --format <FORMAT>    text, json, github or sarif
-      --ignore <RULE,...>  Leave out the findings of these rules
-  -h, --help               Show this help
+      --format <FORMAT>     text, json, github or sarif
+      --ignore <RULE,...>   Leave out the findings of these rules
+      --exclude <NAME,...>  Leave out files and folders with these names,
+                            also patterns and paths such as charts/*/templates
+  -h, --help                Show this help
 ```

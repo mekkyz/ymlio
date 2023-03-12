@@ -15,7 +15,8 @@ newest one first. Commits that only sorted, indented or quoted in another way ar
 left out. It goes on if a key or the file had another name before, and if the
 value came from another YAML file. These steps are guesses, and each one says so.
 
-Without PATH, each value of the file is listed with its last change.
+Without PATH, each value of the file is listed with its last change. With '' as
+PATH, all changes of the whole file are listed, also what was removed.
 
 The history is read with the program git. Nothing is changed.
 ```

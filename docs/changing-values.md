@@ -134,3 +134,15 @@ services:
 An entry whose anchor is used in another place is not deleted.
 
 With `-` as the file, both commands read standard input and print the changed text.
+
+## What stays with the file
+
+- The owner, the rights and the extended attributes, on Linux also the access list (ACL). On macOS and Windows an access list is
+  not copied, the file gets the one of its folder there.
+- A symbolic link stays a link, and the file behind it is changed. If that file is outside of the current folder, a note says where.
+- A second name (a hard link) keeps the old content. A note says so.
+
+If a command is killed while it writes many files, some are new and some are old. Every command says so, and the next change in
+this folder takes the new ones back first. ymlio only believes notes of such a run that you wrote on this computer. For that it
+keeps a random key in `~/.local/state/ymlio`, on macOS in `~/Library/Application Support/ymlio` and on Windows in
+`%LOCALAPPDATA%\ymlio`.
