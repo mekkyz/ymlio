@@ -3,6 +3,7 @@
 //! Git gives the commits that changed the file. At each of them the version is compared with the ones before. A value that
 //! a merge has from one side is followed on that side only, so a merge that only took over a change is never listed.
 
+use super::graph::only_first;
 use super::names::{Names, PathId, Step, WHOLE_FILE};
 use super::numbering::Numbering;
 use super::origin::{Match, Origin, Search, Source, changes_shape, compare_files, is_silent, may_be_yaml};
@@ -2060,7 +2061,7 @@ impl<'run> Walk<'run> {
         Ok(())
     }
 
-    /// The side that is on the main line. It is the second one if the main line was merged into a branch.
+    /// The side that is on the main line, or the older one if the file began twice.
     fn main_side(&mut self, scene: &Scene, sides: &[Side]) -> Result<usize> {
         let key: Vec<_> = sides.iter().map(|side| side.commit).collect();
         if let Some((_, known)) = self.main_side.as_ref().filter(|(known, _)| *known == key) {
@@ -2083,10 +2084,18 @@ impl<'run> Walk<'run> {
                     same = (self.repository.content_id(scene.file, commit)? == content).then_some(side);
                 }
             }
-            main = on_line.or(same).unwrap_or(main);
+            let older = self.older_side(scene, sides);
+            main = older.or(on_line).or(same).unwrap_or(main);
         }
         self.main_side = Some((key, main));
         Ok(main)
+    }
+
+    /// The side on which the file began first. Others can have got a copy of it.
+    fn older_side(&self, scene: &Scene, sides: &[Side]) -> Option<usize> {
+        let commits = sides.iter().filter(|side| side.file == scene.file && !side.is_left_out);
+        let began = commits.map(|side| self.repository.began(scene.file, side.commit?));
+        only_first(&began.collect::<Option<Vec<_>>>()?)
     }
 
     /// Several versions before this one.

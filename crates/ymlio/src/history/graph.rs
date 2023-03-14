@@ -7,18 +7,29 @@ use std::hash::Hash;
 /// A commit with the commits before it.
 pub(super) type Listed<Id> = (Id, Vec<Id>);
 
-/// Leaves out merges that only bring two lines together. `listed` are the commits that changed the file and all merges, each
-/// one before its parents. `contents` has the file of each one, if it is there. `lead` chooses one of several sides that
-/// all have the file of the merge.
+/// A commit that counts, with the ones before it.
+#[derive(Clone, Debug)]
+pub(super) struct Kept<Id> {
+    pub(super) id: Id,
+    pub(super) parents: Vec<Id>,
+    /// The time of the oldest commit before it.
+    pub(super) began: i64,
+}
+
+/// Leaves out merges that only bring two lines together.
+///
+/// `listed` are the commits that changed the file and all merges, each one before its parents. `contents` has the file of
+/// each one, if it is there. `lead` chooses one of several sides that all have the file of the merge.
 pub(super) fn simplify<Id: Copy + Eq + Hash>(
     listed: &[Listed<Id>],
     contents: &HashMap<Id, String>,
+    time: impl Fn(Id) -> i64,
     mut lead: impl FnMut(Id, &[Id]) -> Option<Id>,
-) -> Vec<Listed<Id>> {
+) -> Vec<Kept<Id>> {
     let ranks: HashMap<Id, usize> = listed.iter().enumerate().map(|(rank, (id, _))| (*id, rank)).collect();
     // what stands for a commit: the commit itself, or the next one before it that counts
     let mut stands_for: HashMap<Id, Option<Id>> = HashMap::new();
-    let mut kept: HashMap<Id, Vec<Id>> = HashMap::new();
+    let mut kept: HashMap<Id, Kept<Id>> = HashMap::new();
     for (id, parents) in listed.iter().rev() {
         let mut before: Vec<Id> = Vec::new();
         for parent in parents {
@@ -26,9 +37,12 @@ pub(super) fn simplify<Id: Copy + Eq + Hash>(
             before.extend(parent.filter(|parent| !before.contains(parent)));
         }
         let is_same = |other: &Id| contents.get(other) == contents.get(id);
+        let began = |side: &Id| kept.get(side).map_or(i64::MAX, |side| side.began);
         if before.len() > 1 && before.iter().all(is_same) {
-            let lead = lead(*id, &before).or(before.first().copied());
-            before.retain(|side| Some(*side) == lead);
+            let older = only_first(&before.iter().map(began).collect::<Vec<_>>());
+            let older = older.and_then(|side| before.get(side).copied());
+            let chosen = older.or_else(|| lead(*id, &before)).or(before.first().copied());
+            before.retain(|side| Some(*side) == chosen);
         }
         if before.len() > 1 {
             let sides = before.clone();
@@ -46,7 +60,13 @@ pub(super) fn simplify<Id: Copy + Eq + Hash>(
         };
         stands_for.insert(*id, only.unwrap_or(Some(*id)));
         if only.is_none() {
-            kept.insert(*id, before);
+            let began = before.iter().map(began).fold(time(*id), i64::min);
+            let commit = Kept {
+                id: *id,
+                parents: before,
+                began,
+            };
+            kept.insert(*id, commit);
         }
     }
     let first = listed.first().and_then(|(id, _)| stands_for.get(id).copied().flatten());
@@ -54,20 +74,23 @@ pub(super) fn simplify<Id: Copy + Eq + Hash>(
     let mut open: Vec<Id> = first.into_iter().collect();
     while let Some(id) = open.pop() {
         if reached.insert(id) {
-            open.extend(kept.get(&id).into_iter().flatten());
+            open.extend(kept.get(&id).into_iter().flat_map(|commit| &commit.parents));
         }
     }
-    let ids = listed.iter().map(|(id, _)| *id).filter(|id| reached.contains(id));
-    ids.filter_map(|id| Some((id, kept.remove(&id)?))).collect()
+    let ids = listed.iter().map(|(id, _)| id).filter(|id| reached.contains(id));
+    ids.filter_map(|id| kept.remove(id)).collect()
+}
+
+/// The place of the smallest time, if it is there only once.
+pub(super) fn only_first(times: &[i64]) -> Option<usize> {
+    let first = times.iter().min()?;
+    let mut places = times.iter().enumerate().filter(|(_, time)| *time == first);
+    let (place, _) = places.next()?;
+    places.next().is_none().then_some(place)
 }
 
 /// True if the first commit is in the history of the second one.
-fn is_before<Id: Copy + Eq + Hash>(
-    one: Id,
-    two: Id,
-    parents: &HashMap<Id, Vec<Id>>,
-    ranks: &HashMap<Id, usize>,
-) -> bool {
+fn is_before<Id: Copy + Eq + Hash>(one: Id, two: Id, kept: &HashMap<Id, Kept<Id>>, ranks: &HashMap<Id, usize>) -> bool {
     let mut seen = HashSet::new();
     let mut open = vec![two];
     while let Some(next) = open.pop() {
@@ -76,7 +99,7 @@ fn is_before<Id: Copy + Eq + Hash>(
         }
         // everything in the history of a commit is listed behind it
         if ranks.get(&next) < ranks.get(&one) && seen.insert(next) {
-            open.extend(parents.get(&next).into_iter().flatten());
+            open.extend(kept.get(&next).into_iter().flat_map(|commit| &commit.parents));
         }
     }
     false
@@ -98,10 +121,16 @@ mod tests {
         let contents = there
             .map(|words| (letters(words[0])[0], words[2].to_string()))
             .collect();
-        let found = simplify(&listed, &contents, |_, sides| sides.first().copied());
+        // the letters of the alphabet are the days
+        let found = simplify(
+            &listed,
+            &contents,
+            |id| i64::from(u32::from(id)),
+            |_, sides| sides.first().copied(),
+        );
         let shown = found
             .iter()
-            .map(|(id, parents)| format!("{id}{}", parents.iter().collect::<String>()));
+            .map(|commit| format!("{}{}", commit.id, commit.parents.iter().collect::<String>()));
         shown.collect::<Vec<_>>().join(" ")
     }
 
@@ -120,6 +149,13 @@ mod tests {
             ("m -- 1", "m", "the file came with the merge"),
             ("m -- -", "", "there never was a file"),
             ("m ac -, c b -, b a 2, a - 1", "cb ba a", "a branch deleted it"),
+            ("m bc 1, b a 1, c a 1, a - 2", "ba a", "both did the same"),
+            ("m cb 1, c - 1, b - 1", "b", "the second side has the original"),
+            (
+                "n cm 1, m bc 1, c - 1, b a 1, a - 2",
+                "ba a",
+                "a copy that was merged before",
+            ),
         ] {
             assert_eq!(simplified(commits), expected, "{why}");
         }
