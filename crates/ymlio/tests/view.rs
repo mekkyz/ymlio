@@ -588,9 +588,9 @@ fn a_simple_terminal_gets_questions_and_answers() {
             .wait_for(">")
             .type_keys("path services.web.debug\n");
         terminal
-            .wait_for("services.web.debug, line 6: debug: no.")
+            .wait_for("services.web.debug, line 6: debug: no, trap: ")
             .type_keys("text no\n")
-            .wait_for("is now \"no\".");
+            .wait_for("is now \"no\"");
         terminal
             .type_keys("save\n")
             .wait_for("Write the file? yes or no >")

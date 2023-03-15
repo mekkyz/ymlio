@@ -289,13 +289,13 @@ mod tests {
     #[test]
     fn windows_finds_a_command_by_its_usual_name() {
         let tools = PrivateFile::new("code", "#!/bin/sh\n").unwrap();
-        fs::write(tools.folder().join("code.cmd"), "@echo b: 2>>%2\r\n").unwrap();
+        fs::write(tools.folder().join("code.cmd"), "@(echo b: x)>>%2\r\n").unwrap();
         let file = PrivateFile::new("web.yml", "a: 1\n").unwrap();
         let edited = file.edit(&format!("\"{}\" --wait", tools.folder().join("code").display()), 1);
         assert_eq!(edited.problem, None);
         assert_eq!(
             String::from_utf8(edited.text).unwrap().replace('\r', ""),
-            "a: 1\nb: 2\n"
+            "a: 1\nb: x\n"
         );
     }
 }
