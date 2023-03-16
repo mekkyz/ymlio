@@ -1043,10 +1043,10 @@ impl<'run> Walk<'run> {
         let mut found: Vec<_> = sides.iter().map(|side| side.parent).collect();
         let parents = self.repository.raw_commit(scene.commit)?.parents;
         for (side, found) in sides.iter().zip(&mut found) {
-            let own = side
-                .commit
-                .filter(|commit| side.file == scene.file && parents.contains(commit));
-            *found = found.or(own);
+            let commit = side.commit.filter(|_| side.file == scene.file && found.is_none());
+            if let Some(commit) = commit {
+                *found = self.repository.real_parent(scene.file, scene.commit, commit, &parents);
+            }
         }
         for parent in parents {
             if found.contains(&Some(parent)) {
@@ -2073,22 +2073,35 @@ impl<'run> Walk<'run> {
             .collect();
         let mut main = able.first().copied().unwrap_or(0);
         if able.len() > 1 {
-            let parents = self.parents_of(scene, sides)?;
-            let content = self.repository.content_id(scene.file, scene.commit)?;
-            let (mut on_line, mut same) = (None, None);
-            for side in able {
-                if let Some(parent) = parents.get(side).copied().flatten().filter(|_| on_line.is_none()) {
-                    on_line = self.repository.is_on_main_line(parent)?.then_some(side);
-                }
-                if let Some(commit) = sides.get(side).and_then(|side| side.commit).filter(|_| same.is_none()) {
-                    same = (self.repository.content_id(scene.file, commit)? == content).then_some(side);
-                }
-            }
-            let older = self.older_side(scene, sides);
-            main = older.or(on_line).or(same).unwrap_or(main);
+            let found = match self.older_side(scene, sides) {
+                Some(older) => Some(older),
+                None => self.side_on_main_line(scene, sides, &able)?,
+            };
+            main = found.unwrap_or(main);
         }
         self.main_side = Some((key, main));
         Ok(main)
+    }
+
+    /// The side from the main line, otherwise one with the same file as the merge.
+    fn side_on_main_line(&mut self, scene: &Scene, sides: &[Side], able: &[usize]) -> Result<Option<usize>> {
+        let parents = self.parents_of(scene, sides)?;
+        for side in able {
+            if let Some(parent) = parents.get(*side).copied().flatten()
+                && self.repository.is_on_main_line(parent)?
+            {
+                return Ok(Some(*side));
+            }
+        }
+        let content = self.repository.content_id(scene.file, scene.commit)?;
+        for side in able {
+            if let Some(commit) = sides.get(*side).and_then(|side| side.commit)
+                && self.repository.content_id(scene.file, commit)? == content
+            {
+                return Ok(Some(*side));
+            }
+        }
+        Ok(None)
     }
 
     /// The side on which the file began first. Others can have got a copy of it.

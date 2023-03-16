@@ -50,6 +50,9 @@ pub(super) const NOT_COMMITTED: CommitId = CommitId(0);
 struct Node {
     commit: Rc<Commit>,
     parents: Vec<CommitId>,
+    /// For each of them its place among the real parents, if git lists as many.
+    places: Vec<usize>,
+    listed: usize,
     order: Order,
     /// The time of the oldest commit before it.
     began: i64,
@@ -299,6 +302,8 @@ impl Repository {
             let node = Node {
                 commit,
                 parents,
+                places: Vec::new(),
+                listed: 0,
                 order,
                 began: i64::MAX,
             };
@@ -361,6 +366,19 @@ impl Repository {
     /// The commits before this one that changed the file.
     pub(super) fn parents(&self, file: FileId, commit: CommitId) -> &[CommitId] {
         self.node(file, commit).map_or(&[], |node| &node.parents)
+    }
+
+    /// The real parent of a merge from which the file has come to one of its sides.
+    pub(super) fn real_parent(
+        &self,
+        file: FileId,
+        merge: CommitId,
+        side: CommitId,
+        real: &[CommitId],
+    ) -> Option<CommitId> {
+        let node = self.node(file, merge).filter(|node| node.listed == real.len())?;
+        let number = node.parents.iter().position(|parent| *parent == side)?;
+        real.get(*node.places.get(number)?).copied()
     }
 
     /// The newest commit that changed the file, starting at a commit and going back.
@@ -506,11 +524,20 @@ impl Repository {
         if let Some(problem) = mistake {
             return Err(problem);
         }
+        let counts: HashMap<_, _> = listed
+            .iter()
+            .map(|(commit, parents)| (*commit, parents.len()))
+            .collect();
         let mut nodes = Vec::new();
         // no parent may have a later time than its child, also if a clock was wrong
         let mut latest: HashMap<CommitId, i64> = HashMap::new();
-        for Kept { id, parents, began } in found {
-            let number = id;
+        for kept in found {
+            let Kept {
+                id: number,
+                parents,
+                places,
+                began,
+            } = kept;
             let Some(commit) = known.remove(&number) else {
                 continue;
             };
@@ -531,6 +558,8 @@ impl Repository {
             let node = Node {
                 commit,
                 parents,
+                places,
+                listed: counts.get(&number).copied().unwrap_or_default(),
                 order,
                 began,
             };
@@ -552,11 +581,16 @@ impl Repository {
         } else {
             self.git.ids_of(&names)?
         };
-        for ((commit, _), id) in listed.iter().zip(ids) {
-            // a copy without all contents still knows their ids
+        for ((commit, parents), id) in listed.iter().zip(ids).rev() {
             let id = match id {
                 Some(id) => Some(id),
-                None => self.find_in_commit(*commit, file)?,
+                // the content can be missing, but a merge of sides without the file does not have it either
+                None if parents.iter().any(|parent| found.contains_key(parent))
+                    || parents.len() < 2 && self.raw_commit(*commit)?.parents.len() < 2 =>
+                {
+                    self.find_in_commit(*commit, file)?
+                }
+                None => None,
             };
             if let Some(id) = id {
                 found.insert(*commit, id);

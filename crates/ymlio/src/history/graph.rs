@@ -12,6 +12,8 @@ pub(super) type Listed<Id> = (Id, Vec<Id>);
 pub(super) struct Kept<Id> {
     pub(super) id: Id,
     pub(super) parents: Vec<Id>,
+    /// For each of them its place among the listed ones.
+    pub(super) places: Vec<usize>,
     /// The time of the oldest commit before it.
     pub(super) began: i64,
 }
@@ -32,9 +34,13 @@ pub(super) fn simplify<Id: Copy + Eq + Hash>(
     let mut kept: HashMap<Id, Kept<Id>> = HashMap::new();
     for (id, parents) in listed.iter().rev() {
         let mut before: Vec<Id> = Vec::new();
-        for parent in parents {
+        let mut places = HashMap::new();
+        for (place, parent) in parents.iter().enumerate() {
             let parent = stands_for.get(parent).copied().unwrap_or(Some(*parent));
-            before.extend(parent.filter(|parent| !before.contains(parent)));
+            if let Some(parent) = parent.filter(|parent| !before.contains(parent)) {
+                before.push(parent);
+                places.insert(parent, place);
+            }
         }
         let is_same = |other: &Id| contents.get(other) == contents.get(id);
         let began = |side: &Id| kept.get(side).map_or(i64::MAX, |side| side.began);
@@ -63,6 +69,7 @@ pub(super) fn simplify<Id: Copy + Eq + Hash>(
             let began = before.iter().map(began).fold(time(*id), i64::min);
             let commit = Kept {
                 id: *id,
+                places: before.iter().filter_map(|side| places.get(side).copied()).collect(),
                 parents: before,
                 began,
             };
@@ -132,6 +139,25 @@ mod tests {
             .iter()
             .map(|commit| format!("{}{}", commit.id, commit.parents.iter().collect::<String>()));
         shown.collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn each_side_knows_its_place() {
+        let listed = [
+            ('m', vec!['a', 'c', 'b']),
+            ('c', vec!['a']),
+            ('b', vec!['a']),
+            ('a', vec![]),
+        ];
+        let contents = ['m', 'c', 'b', 'a']
+            .map(|id| (id, id.to_string()))
+            .into_iter()
+            .collect();
+        let found = simplify(&listed, &contents, |_| 0, |_, _| None);
+        assert_eq!(
+            (found[0].parents.clone(), found[0].places.clone()),
+            (vec!['c', 'b'], vec![1, 2])
+        );
     }
 
     #[test]
