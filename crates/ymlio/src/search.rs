@@ -244,16 +244,21 @@ fn matches(pattern: &str) -> Vec<String> {
         found = vec!["/".to_string()];
     }
     let mut parts: Vec<&str> = parts.filter(|part| !part.is_empty()).collect();
+    if parts.last() == Some(&"**") {
+        parts.push("*");
+    }
     let last = parts.pop().unwrap_or_default();
+    let all_below = parts.last() == Some(&"**") && last == "*";
     for part in parts {
         found = found
             .iter()
             .flat_map(|folder| step(folder, part))
-            .filter(|place| Path::new(place).is_dir())
+            // an empty name is the folder where the pattern starts
+            .filter(|place| place.is_empty() || Path::new(place).is_dir())
             .collect();
     }
     let mut found: Vec<String> = found.iter().flat_map(|folder| step(folder, last)).collect();
-    if last == "**" {
+    if all_below {
         found.retain(|place| !Path::new(place).is_dir());
     }
     found.sort();
