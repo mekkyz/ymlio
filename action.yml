@@ -4,7 +4,7 @@ branding: { icon: scissors, color: blue }
 
 inputs:
   files:
-    description: Files and folders to check, also patterns, separated by spaces. A dot means all .yml and .yaml files. Empty means that ymlio is only installed.
+    description: Files and folders to check, also patterns such as k8s/**/*.yml, separated by spaces. Patterns leave out hidden folders. A dot means all .yml and .yaml files. Empty means that ymlio is only installed.
     default: ""
   exclude:
     description: Names of files and folders to leave out, separated by commas, such as vendor,node_modules.
@@ -37,10 +37,9 @@ runs:
         EXCLUDE: ${{ inputs.exclude }}
         IGNORE: ${{ inputs.ignore }}
       run: |
-        shopt -s globstar nullglob dotglob
-        # shellcheck disable=SC2206 # the patterns must be expanded here
+        set -f # ymlio reads the patterns itself, the bash of macOS does not know **
+        # shellcheck disable=SC2206 # separated by spaces
         files=($FILES)
-        if [ ${#files[@]} -eq 0 ]; then echo "::error::No file fits: $FILES"; exit 2; fi
         options=()
         if [ -n "$EXCLUDE" ]; then options+=(--exclude "$EXCLUDE"); fi
         if [ -n "$IGNORE" ]; then options+=(--ignore "$IGNORE"); fi
