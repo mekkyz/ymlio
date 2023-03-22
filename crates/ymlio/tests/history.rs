@@ -4668,3 +4668,50 @@ fn a_copy_on_the_main_line_does_not_hide_the_original() {
         expect_list_like_paths(&repository, "a.yml");
     }
 }
+
+/// Git knows the commit that took the first name away, but the file was somewhere else in the meantime.
+#[test]
+fn a_file_that_gets_its_first_name_back_is_renamed() {
+    let repository = Repository::new("first-name-again");
+    let names = ["a.yml", "b.yml", "a.yml"];
+    for (number, name) in names.iter().enumerate() {
+        repository.delete("a.yml");
+        repository.delete("b.yml");
+        // one more value each time, so it is not the same file
+        let text = format!(
+            "{COMPOSE}{}",
+            "more: 1\nagain: 2\n"
+                .lines()
+                .take(number)
+                .map(|line| format!("{line}\n"))
+                .collect::<String>()
+        );
+        repository.commit(["Alice", "Bob", "Carol"][number], "name", &[(name, &text)]);
+    }
+    let expected = [
+        "Carol renamed  from b.yml (7 of 8)",
+        "Bob renamed  from a.yml (6 of 7)",
+        "Alice added services.db.user: shop",
+    ];
+    expect(&repository, "a.yml", "services.db.user", &expected);
+}
+
+#[test]
+fn a_broken_version_is_noted_only_on_the_way_of_the_value() {
+    let repository = Repository::new("broken-on-a-branch");
+    let text = |one: &str, two: &str| format!("one: {one}\ntwo: {two}\nlast: 1\n");
+    repository.commit("Alice", "first", &[("a.yml", &text("1", "1"))]);
+    repository.git(&["switch", "-qc", "side"]);
+    repository.commit("Bob", "two", &[("a.yml", &text("1", "2"))]);
+    repository.commit("Carol", "broken", &[("a.yml", "one: 1\ntwo: [\n")]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Dave", "main", &[("a.yml", &text("2", "1"))]);
+    repository.merge("Erin", "merge", "side", &[("a.yml", &text("2", "2"))]);
+    for path in ["one", "last"] {
+        let report = ask(&repository, "a.yml", path);
+        assert_eq!((report.notes.len(), report.skipped.len()), (0, 0), "{path}");
+    }
+    let report = ask(&repository, "a.yml", "two");
+    assert_eq!(lines(&report), ["Bob changed two: 1 -> 2", "Alice added two: 1"]);
+    assert_eq!((report.notes.len(), report.skipped.len()), (1, 1));
+}
