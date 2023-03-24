@@ -275,6 +275,6 @@ fn is_single(value: &str) -> bool {
         && tree.documents().len() == 1
         && root.is_some_and(|root| {
             let node = tree.node(root);
-            node.kind == Kind::Scalar && node.style != Style::Empty && !tree.tag(root).ends_with(":null")
+            node.kind == Kind::Scalar && node.style != Style::Empty && !tree.is_tagged(root, "null")
         })
 }

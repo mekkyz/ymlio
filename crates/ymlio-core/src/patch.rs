@@ -84,7 +84,7 @@ fn read_operation<'p>(tree: &'p Tree<'p>, id: NodeId) -> Result<Operation<'p>> {
     };
     let text = |name: &str| -> Result<Option<String>> {
         let Some(value) = field(name)? else { return Ok(None) };
-        if tree.node(value).kind == Kind::Scalar && tree.tag(value).ends_with(":str") {
+        if tree.node(value).kind == Kind::Scalar && tree.is_tagged(value, "str") {
             return Ok(Some(tree.value(value).into_owned()));
         }
         Err(Problem::new("wrong-patch", format!("{name} has to be a text"), "").at(place))

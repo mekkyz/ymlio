@@ -642,7 +642,7 @@ impl<'a> Comparison<'a, '_, '_> {
                 }
                 (Some(Step::Key(key)), Some(Visit::Enter(new))) => {
                     self.nodes += 1;
-                    let is_text = after.node(new).kind == Kind::Scalar && after.tag(new).ends_with(":str");
+                    let is_text = after.node(new).kind == Kind::Scalar && after.is_tagged(new, "str");
                     if !is_text || after.value(new) != key || after.reading(new).needs_quotes() {
                         let message = format!("the new key {} would become something else", excerpt(key));
                         return Err(self.expected.wrong(None, message));
@@ -650,7 +650,7 @@ impl<'a> Comparison<'a, '_, '_> {
                 }
                 (Some(Step::Nothing), Some(Visit::Enter(new))) => {
                     self.nodes += 1;
-                    if !after.tag(new).ends_with(":null") || after.anchor(new).is_some() {
+                    if !after.is_tagged(new, "null") || after.anchor(new).is_some() {
                         return Err(self
                             .expected
                             .wrong(None, "an empty value would become something else".into()));

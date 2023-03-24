@@ -71,6 +71,17 @@ impl Tree<'_> {
         })
     }
 
+    /// True for one of the tags of YAML itself, such as `str` or `null`. A tag of somebody else can have the same end.
+    ///
+    /// ```
+    /// let tree = ymlio_core::parse("[~, !my:null ~]");
+    /// let found: Vec<bool> = tree.children(tree.documents()[0].root.unwrap()).map(|id| tree.is_tagged(id, "null")).collect();
+    /// assert_eq!(found, [true, false]);
+    /// ```
+    pub fn is_tagged(&self, id: NodeId, name: &str) -> bool {
+        self.tag(id).strip_prefix("tag:yaml.org,2002:") == Some(name)
+    }
+
     /// What programs make of a single value. Everything in quotes or with a tag is the text itself here, unless it has
     /// a line break that only YAML 1.1 knows.
     pub fn reading(&self, id: NodeId) -> Reading {
