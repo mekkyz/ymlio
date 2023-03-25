@@ -113,7 +113,7 @@ fn data(tree: &Tree, id: NodeId, depth: usize) -> String {
     match tree.node(id).kind {
         Kind::Map => format!("{tag}{{{}}}", children.join(",")),
         Kind::List => format!("{tag}[{}]", children.join(",")),
-        _ if tag.ends_with(":null") => "null".into(),
+        _ if tag == "tag:yaml.org,2002:null" => "null".into(),
         _ => format!("{tag} {:?} {:?}", tree.value(id), tree.reading(id).form),
     }
 }

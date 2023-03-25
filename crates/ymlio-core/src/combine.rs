@@ -357,7 +357,7 @@ pub(crate) fn raw_value(text: &str) -> Result<String> {
             .and_then(|root| tree.entries(root).next())
             .map(|(_, content)| content);
         let holds =
-            |id: NodeId| tree.value(id) == text && tree.tag(id).ends_with(":str") && !tree.reading(id).needs_quotes();
+            |id: NodeId| tree.value(id) == text && tree.is_tagged(id, "str") && !tree.reading(id).needs_quotes();
         if tree.problems().is_empty() && tree.comments().next().is_none() && content.is_some_and(holds) {
             return Ok(value);
         }
@@ -399,7 +399,7 @@ fn check_combined(base: &Places, old: Option<NodeId>, added: &[Added], after: &T
     for (new, found) in added.iter().zip(new) {
         let key = found
             .key
-            .filter(|key| after.value(*key) == new.key && after.tag(*key).ends_with(":str"));
+            .filter(|key| after.value(*key) == new.key && after.is_tagged(*key, "str"));
         if key.is_none_or(|key| after.reading(key).needs_quotes()) {
             return Err(Problem::new(
                 "other-data",

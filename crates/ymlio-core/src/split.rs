@@ -291,8 +291,7 @@ impl<'t> Planner<'_, 't> {
         let node = tree.node(target);
         let range = self.places.comment_range(entries, entry.index);
         let line = entry.start;
-        if node.is_collection() && node.first.is_none() && node.kind == Kind::Map || tree.tag(target).ends_with(":null")
-        {
+        if node.is_collection() && node.first.is_none() && node.kind == Kind::Map || tree.is_tagged(target, "null") {
             let name = clean(folder);
             let origin = Origin {
                 document,
