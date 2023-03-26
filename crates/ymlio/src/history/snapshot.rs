@@ -1,4 +1,4 @@
-//! One version of a file: all its places with what stands there, in an order that makes two versions quick to compare.
+//! One version of a file as a sorted list of places, so that two versions are quick to compare.
 
 use super::names::{DocumentName, Field, Names, PathId, Step, TextId, WHOLE_FILE};
 use super::numbering::Numbering;
@@ -32,12 +32,11 @@ pub(super) enum Shape {
     Comment,
 }
 
-/// One place in one version.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Entry {
     pub(super) path: PathId,
     pub(super) content: Content,
-    /// A single value, or a map or a list with nothing in it.
+    /// A single value, or an empty map or list.
     pub(super) is_value: bool,
     /// The key with its value.
     pub(super) span: Span,
@@ -48,12 +47,12 @@ pub(super) struct Entry {
     pub(super) origin: Option<PathId>,
     /// It comes through a merge key, which has its own entry.
     pub(super) is_merged: bool,
-    /// For an alias: the text behind it. Another name for the same text is no change.
+    /// A hash of what is behind an alias. Another name for the same text is no change.
     target: u64,
 }
 
 impl Entry {
-    /// What stands there, equal for two entries if every program reads the same.
+    /// Equal for two entries if every program reads the same.
     pub(super) fn meaning(&self) -> (Option<Content>, u64) {
         let is_followed = self.content.shape == Shape::Alias && self.target != 0;
         ((!is_followed).then_some(self.content), self.target)
@@ -70,7 +69,7 @@ impl Entry {
         self.content == other.content && self.is_value != other.is_value
     }
 
-    /// A value that is hardly twice in a file by chance. Others say nothing about where a value came from.
+    /// It is hardly twice in a file by chance.
     pub(super) fn is_telling(&self, names: &Names) -> bool {
         const SHORTEST: usize = 4;
         let is_text = matches!(self.content.shape, Shape::Single)
@@ -82,7 +81,6 @@ impl Entry {
     }
 }
 
-/// All places of one version, sorted by their path.
 #[derive(Debug)]
 pub(super) struct Snapshot {
     text: Rc<str>,
@@ -103,7 +101,6 @@ pub(super) struct Snapshot {
     doubles: HashMap<PathId, Vec<PathId>>,
 }
 
-/// How versions are read.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Reading<'run> {
     pub(super) has_comments: bool,
@@ -111,7 +108,6 @@ pub(super) struct Reading<'run> {
 }
 
 impl Snapshot {
-    /// Reads a version. A file that is not valid YAML is an error, templates are read as far as the parser knows them.
     pub(super) fn read(bytes: Vec<u8>, names: &mut Names, reading: Reading) -> Result<Snapshot> {
         let text = match String::from_utf8(bytes) {
             Ok(text) => text,
@@ -143,7 +139,6 @@ impl Snapshot {
         })
     }
 
-    /// A file with nothing in it.
     pub(super) fn empty() -> Snapshot {
         Snapshot {
             text: "".into(),
@@ -158,7 +153,7 @@ impl Snapshot {
         }
     }
 
-    /// The same version with the numbers that the entries of its lists have in a newer one.
+    /// With the numbers that its list entries have in the newer version.
     pub(super) fn with_numbers(&self, numbering: &Numbering, names: &mut Names) -> Snapshot {
         let mut renamed = |entry: &Entry| Entry {
             path: numbering.newer(entry.path, names),
@@ -190,12 +185,10 @@ impl Snapshot {
         &self.entries
     }
 
-    /// The aliases that are written in the file and followed.
     pub(super) fn aliases(&self) -> impl Iterator<Item = &Entry> {
         self.aliases.values()
     }
 
-    /// The alias that is written at a place.
     pub(super) fn alias_at(&self, path: PathId) -> Option<&Entry> {
         self.aliases.get(&path)
     }
@@ -209,7 +202,7 @@ impl Snapshot {
         path == WHOLE_FILE || self.get(path).is_some()
     }
 
-    /// The entries directly below a place with their comments, in the order of the file.
+    /// With their comments, in the order of the file.
     fn inner(&self, around: PathId, names: &Names) -> impl DoubleEndedIterator<Item = &Entry> {
         let inner = self.inner.get_or_init(|| {
             let mut inner: HashMap<_, Vec<_>> = HashMap::new();
@@ -251,13 +244,12 @@ impl Snapshot {
             .filter(|entry| entry.is_value && entry.content.shape != Shape::Comment)
     }
 
-    /// The entries directly below a place, in the order of the file.
+    /// In the order of the file, without comments.
     pub(super) fn children(&self, around: PathId, names: &Names) -> Vec<&Entry> {
         let inner = self.inner(around, names);
         inner.filter(|entry| entry.content.shape != Shape::Comment).collect()
     }
 
-    /// The child of a list at a position.
     pub(super) fn child_at(&self, list: PathId, position: usize, names: &Names) -> Option<&Entry> {
         let is_list = self.get(list)?.content.shape == Shape::List;
         let children = self.children(list, names);
@@ -289,7 +281,7 @@ impl Snapshot {
         start..end + rest.find(['\n', '\r']).unwrap_or(rest.len())
     }
 
-    /// First and last line of an entry, and the place in it that a line and a column mean.
+    /// Counted from 1.
     pub(super) fn line_numbers(&self, entry: &Entry) -> (usize, usize) {
         let (first, lines) = self.lines(entry);
         (first, first + line_starts(lines).len())
@@ -347,7 +339,6 @@ enum Care {
     DoubleKeys,
 }
 
-/// A node that is still to be read.
 #[derive(Clone, Copy)]
 struct Open {
     node: NodeId,
@@ -371,7 +362,6 @@ struct Flat<'run, 'text> {
     follows_aliases: bool,
     /// How many more places may come from aliases.
     budget: usize,
-    /// Keys whose lists hold texts such as `PORT=80` in this version.
     variable_keys: HashSet<TextId>,
     doubles: HashMap<PathId, Vec<PathId>>,
     no_text: TextId,
@@ -474,7 +464,6 @@ impl<'run, 'text> Flat<'run, 'text> {
         pairs.any(|(one, two)| one.path == two.path)
     }
 
-    /// The only document has no name, others are known by their object or by their number.
     fn name_documents(&mut self) -> Vec<(PathId, NodeId)> {
         let roots: Vec<_> = self
             .tree
@@ -508,7 +497,7 @@ impl<'run, 'text> Flat<'run, 'text> {
         Some(self.names.add_text(&format!("{kind}/{name}")))
     }
 
-    /// The value of a key, with or without quotes around the key. The last one counts if it is there twice.
+    /// The key can have quotes. If it is there twice, the last one counts.
     fn value_of(&self, map: NodeId, wanted: &str) -> Option<NodeId> {
         let is_wanted = |key: NodeId| {
             let raw = self.tree.raw(self.tree.node(key).span);
@@ -518,7 +507,7 @@ impl<'run, 'text> Flat<'run, 'text> {
         entries.last().map(|(_, value)| value)
     }
 
-    /// The text of a single value that is not empty.
+    /// `None` if it is empty.
     fn single_value(&self, map: NodeId, wanted: &str) -> Option<String> {
         let value = self.value_of(map, wanted)?;
         let text = (self.tree.node(value).kind == Kind::Scalar).then(|| self.tree.value(value))?;
@@ -610,7 +599,6 @@ impl<'run, 'text> Flat<'run, 'text> {
         Some((target, *self.anchors.get(&target)?))
     }
 
-    /// The key before a value in a map.
     fn key_of(&self, value: NodeId) -> Option<NodeId> {
         let parent = self.tree.parent(value)?;
         let mut entries = self.tree.entries(parent);
@@ -780,7 +768,6 @@ impl<'run, 'text> Flat<'run, 'text> {
         }
     }
 
-    /// An entry of a list is known by its name or its id, otherwise by its number.
     fn read_list(&mut self, list: Open, open: &mut Vec<Open>) {
         let tree = self.tree;
         let mut known = HashSet::new();
@@ -904,7 +891,6 @@ impl<'run, 'text> Flat<'run, 'text> {
     }
 }
 
-/// A place that two versions do not share in the same way.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Difference<'all> {
     pub(super) path: PathId,
@@ -912,7 +898,6 @@ pub(super) struct Difference<'all> {
     pub(super) new: Option<&'all Entry>,
 }
 
-/// Two versions with everything that is different between them.
 #[derive(Debug)]
 pub(super) struct Compared<'all> {
     pub(super) old: Option<&'all Snapshot>,
@@ -927,7 +912,7 @@ impl<'all> Compared<'all> {
     }
 }
 
-/// Everything that is different between two versions. A missing file has no places.
+/// A missing file has no places.
 pub(super) fn differences<'all>(old: Option<&'all Snapshot>, new: Option<&'all Snapshot>) -> Vec<Difference<'all>> {
     let mut found = Vec::new();
     let mut old = old.map_or(&[][..], Snapshot::entries).iter().peekable();

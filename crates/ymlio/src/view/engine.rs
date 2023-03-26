@@ -11,25 +11,21 @@ use ymlio_core::{
     Editor, Note, Path, Plan, Problem, ReadAs, Repair, Result, SetOptions, SplitBy, SplitOptions, Step, Tree, parse,
 };
 
-/// What happens to one entry.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Action {
-    /// A value is written, in an existing or in a new place.
     Set {
         value: String,
         read_as: ReadAs,
-        /// The key is new and looks like a typing mistake, which a command asks about.
+        /// The key is new and looks like a typing mistake, so a command needs --create.
         is_odd_key: bool,
     },
     Delete,
-    /// The part was edited as a text. `before` is what it was.
     Edit {
         before: String,
         after: String,
     },
 }
 
-/// One change as a person thinks of it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Change {
     pub(super) document: usize,
@@ -58,11 +54,9 @@ impl Change {
 /// What the lines will look like with the value that is typed right now.
 #[derive(Clone, Debug)]
 pub(super) struct Draft {
-    /// The first line that becomes another one, the first one is 0.
+    /// The first line that changes, the first one of the file is 0.
     pub(super) first: usize,
-    /// How many lines go.
     pub(super) old_lines: usize,
-    /// The lines that come, as a text of their own.
     pub(super) new_lines: Vec<String>,
     /// What is new in them: from a place in the first line to a place in the last one.
     pub(super) start: usize,
@@ -71,11 +65,9 @@ pub(super) struct Draft {
     pub(super) words: String,
     /// Not all programs read the value in the same way.
     pub(super) is_trap: bool,
-    /// Nothing is different yet.
     pub(super) is_same: bool,
 }
 
-/// What a split of the text would write.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(super) struct SplitWish {
     pub(super) by_document: bool,
@@ -89,7 +81,6 @@ pub(super) enum Question {
     Change(Change),
     /// The number comes back with the answer, so that an old answer is not taken for a new one.
     Draft(u64, Change),
-    /// Reads a text that is typed right now, and says what is wrong with it.
     Check(u64, String),
     EditText(usize, Path),
     Split(SplitWish),
@@ -98,7 +89,6 @@ pub(super) enum Question {
     Repeat(String, Vec<Change>),
 }
 
-/// The text after a change.
 #[derive(Debug)]
 pub(super) struct Reading {
     pub(super) outline: Outline,
@@ -109,7 +99,7 @@ pub(super) enum Answer {
     Read(Result<Box<Reading>>),
     /// All traps, and the places of the keys that are there twice.
     Traps(Vec<Finding>, Vec<usize>),
-    /// What a broken text looks like if it is no YAML, and its possible repairs.
+    /// What the text looks like if it is no YAML, and its possible repairs.
     Repairs(Option<&'static str>, Vec<Repair>),
     Draft(u64, Result<Draft>),
     Check(u64, Box<Outline>),
@@ -125,7 +115,7 @@ pub(super) struct Engine {
 }
 
 impl Engine {
-    /// Starts the thread. The first answer is the outline of the text.
+    /// The first answer is the outline of the text.
     pub(super) fn start(text: String) -> Engine {
         let (questions, open) = channel();
         let (ready, answers) = channel();
@@ -138,12 +128,10 @@ impl Engine {
         let _ = self.questions.send(question);
     }
 
-    /// An answer that is ready.
     pub(super) fn answer(&self) -> Option<Answer> {
         self.answers.try_recv().ok()
     }
 
-    /// Waits for the next answer.
     pub(super) fn wait(&self) -> Result<Answer> {
         self.answers.recv().map_err(|_| mistake())
     }
@@ -157,12 +145,11 @@ fn mistake() -> Problem {
     )
 }
 
-/// Runs something that must not take the whole program down with it.
+/// A panic must not take the whole program down.
 fn careful<Value>(work: impl FnOnce() -> Result<Value>) -> Result<Value> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(mistake()))
 }
 
-/// Why the thread stops working on a text.
 enum Next {
     Text(String, Vec<Note>),
     End,
@@ -276,7 +263,7 @@ pub(super) fn starts_of_double_keys(tree: &Tree) -> Vec<usize> {
     keys.map(|key| tree.node(key).span.range().start).collect()
 }
 
-/// Makes a change and proves it, with the second opinion.
+/// With the proof and the second opinion.
 fn make(tree: &Tree, change: &Change) -> Result<(String, Vec<Note>)> {
     let mut editor = Editor::new(tree)?;
     change.make(&mut editor)?;
@@ -306,7 +293,7 @@ fn split(tree: &Tree, wish: &SplitWish) -> Result<Plan> {
     })
 }
 
-/// Works out the lines that a change would give. Only the change that is made in the end is proven by the second parser.
+/// Without the second parser, which only checks the change that is made in the end.
 fn draft(tree: &Tree, change: &Change) -> Result<Draft> {
     let mut editor = Editor::new(tree)?;
     change.make(&mut editor)?;
@@ -392,11 +379,9 @@ pub(super) fn different(old: &str, new: &str) -> (usize, usize) {
 struct Description {
     words: String,
     is_trap: bool,
-    /// Where the value is in the text.
     value: Option<Range<usize>>,
 }
 
-/// What the new value is for the programs that read it.
 fn describe(new: &str, change: &Change) -> Description {
     let tree = parse(new);
     let is_new_item = change.path.steps().last() == Some(&Step::NewItem);

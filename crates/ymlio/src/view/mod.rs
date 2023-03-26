@@ -1,10 +1,4 @@
 //! The interactive view of one file: its tree on the left, its text on the right, and both follow each other.
-//!
-//! Every change goes through the library, with its proof and the second opinion, and nothing is written before somebody has
-//! seen the changed lines. A text that is long is read and changed in a thread of its own, so that typing never waits.
-//!
-//! The program opens it with [`open`], and lets somebody choose a file with [`choose()`]. Whether there is a person to talk
-//! to says [`has_person`]: a script never meets the view.
 
 mod again;
 mod app;
@@ -32,7 +26,6 @@ mod theme;
 #[cfg(any(test, fuzzing))]
 mod wild;
 
-pub use past::{History, Past, PastChange, PastCommit, PastQuestion};
 pub use theme::Colours;
 
 use crate::files::StoppedRuns;
@@ -48,18 +41,18 @@ pub struct Options {
     pub is_plain: bool,
     /// The terminal keeps the mouse for itself.
     pub without_mouse: bool,
-    /// Which colours are used.
+    /// The colours.
     pub colours: Colours,
     /// The line where the view starts, the first one is 1.
     pub line: Option<usize>,
     /// The column in this line, the first one is 1.
     pub column: Option<usize>,
     /// Finds the older values for the key `h`. Without it the key only says that there is none.
-    pub history: Option<History>,
+    history: Option<past::History>,
 }
 
 impl Options {
-    /// The usual way, with the older values from git.
+    /// The defaults, with the older values from git.
     pub fn with_history() -> Options {
         Options {
             history: Some(from_git::from_git),
@@ -75,13 +68,6 @@ pub fn play(input: &[u8], folder: &Path) {
     wild::play_input(input, |text, keys| wild::play(text, keys, &file, Options::default()));
 }
 
-/// True if a person sits in front of a terminal. No terminal, or a build server, means a script, which never gets the view
-/// and no questions either.
-pub fn has_person() -> bool {
-    crate::output::is_person_reading()
-}
-
-/// Questions and answers are also better for a terminal that can do nothing else. Who always wants them sets `YMLIO_PLAIN`.
 fn is_plain(options: &Options) -> bool {
     let is_wanted = std::env::var("YMLIO_PLAIN").is_ok_and(|value| !value.is_empty() && value != "0");
     options.is_plain || is_wanted || std::env::var("TERM").is_ok_and(|terminal| terminal == "dumb")
@@ -135,8 +121,7 @@ pub fn open(file: &Path, options: &Options) -> Result<()> {
     })
 }
 
-/// Lets somebody choose a YAML file below the current folder. Without one, or in the plain way, it prints what there is and
-/// what to do next.
+/// Lets a person choose a YAML file below this folder. In the plain way it only prints what there is.
 pub fn choose(options: &Options) -> Result<Option<PathBuf>> {
     let files = choose::files(Path::new("."));
     if files.is_empty() || is_plain(options) {

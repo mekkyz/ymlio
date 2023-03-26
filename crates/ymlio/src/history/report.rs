@@ -25,7 +25,6 @@ const YELLOW: &str = "33";
 const FAINT: &str = "2";
 const BOLD: &str = "1";
 
-/// The columns of the date, the commit and the author.
 const DATE: usize = 10;
 const ID: usize = 8;
 /// Longer names are shown too, but the other lines do not wait for them.
@@ -114,7 +113,6 @@ impl Table<'_> {
         words.max().unwrap_or(0)
     }
 
-    /// The columns that are left.
     fn room(&self, used: usize) -> usize {
         const LEAST: usize = 10;
         match self.layout.width {
@@ -123,7 +121,6 @@ impl Table<'_> {
         }
     }
 
-    /// Date, commit, author and the subject.
     fn add_commit(&self, text: &mut String, change: &Change) {
         let ((start, columns), subject) = (self.start(change), subject_of(change));
         if width(&subject) <= self.room(columns + GAP.len()) {
@@ -134,7 +131,6 @@ impl Table<'_> {
         }
     }
 
-    /// The subject on lines of its own.
     fn add_subject(&self, text: &mut String, subject: &str) {
         for line in wrap(subject, self.room(BELOW)) {
             push_line(text, &format!("{}{}", " ".repeat(BELOW), self.paint(FAINT, &line)));
@@ -173,7 +169,7 @@ impl Table<'_> {
         text
     }
 
-    /// One line for each value with everything about its last change, so that other programs can search in it.
+    /// One line for each value, so that other programs can search in it.
     fn overview_for_pipes(&self) -> String {
         let paths = self.report.changes.iter();
         let paths = paths.map(|change| width(&full_path(&change.place)));
@@ -242,7 +238,6 @@ impl Table<'_> {
         text
     }
 
-    /// Each commit with the changes below it.
     fn grouped(&self) -> String {
         const INDENT: &str = "  ";
         const SHORTEST_VALUE: usize = 20;
@@ -282,7 +277,6 @@ impl Table<'_> {
         text
     }
 
-    /// Old and new on lines of their own.
     fn add_below(&self, text: &mut String, what: &What, indent: usize) {
         let (first, second) = what.shortened(self.room(indent));
         let space = " ".repeat(indent);
@@ -296,7 +290,6 @@ impl Table<'_> {
         }
     }
 
-    /// The rule and the numbers behind a guess.
     fn add_reasons(&self, text: &mut String, change: &Change, indent: usize) {
         let indent = " ".repeat(indent);
         let mut add = |line: &str| push_line(text, &format!("{indent}{}", self.paint(FAINT, line)));
@@ -309,7 +302,6 @@ impl Table<'_> {
         }
     }
 
-    /// The lines of the file, old ones with `-` and new ones with `+`.
     fn add_lines(&self, text: &mut String, change: &Change) {
         if !self.layout.has_lines {
             return;
@@ -349,7 +341,6 @@ impl Table<'_> {
 struct Row<'all> {
     change: &'all Change,
     start: String,
-    /// The columns behind the start.
     room: usize,
     what: What,
     /// What happened on one line.
@@ -358,7 +349,6 @@ struct Row<'all> {
 }
 
 impl Row<'_> {
-    /// True if what happened and the subject fit behind the start.
     fn fits(&self, column: usize) -> bool {
         let columns = width(&self.whole).max(column) + GAP.len() + width(&self.subject);
         columns <= self.room
@@ -470,7 +460,7 @@ impl What {
         )
     }
 
-    /// Cut to a number of columns. Two long texts lose the start that they share, so that the difference is seen.
+    /// Two long texts lose the start that they share, so that the difference is seen.
     fn shortened(&self, room: usize) -> (String, Option<String>) {
         const KEPT: usize = 10;
         if self.has_places {
@@ -494,7 +484,6 @@ impl What {
     }
 }
 
-/// What happened, without the path.
 fn describe(change: &Change) -> What {
     let old = change.old.as_ref().map(show).unwrap_or_default();
     let new = change.new.as_ref().map(show).unwrap_or_default();
@@ -531,7 +520,6 @@ fn file_and_path(place: &Place) -> String {
     }
 }
 
-/// The path with its document in front.
 fn full_path(place: &Place) -> String {
     let path = if place.path.is_empty() {
         "the whole file"
@@ -545,7 +533,6 @@ fn full_path(place: &Place) -> String {
     }
 }
 
-/// A value on one line.
 fn show(piece: &Piece) -> String {
     let count = |word: &str| format!("a {word} with {}", plural(piece.values, "value"));
     match (&piece.value, piece.type_name.as_str()) {
@@ -576,7 +563,6 @@ fn clean(text: &str) -> String {
     visible(text).replace(['\n', '\t'], " ")
 }
 
-/// The number of columns that a text needs in a terminal.
 fn width(text: &str) -> usize {
     text.chars().map(columns).sum()
 }
@@ -598,12 +584,10 @@ fn columns(character: char) -> usize {
     }
 }
 
-/// Fills a text with spaces up to a number of columns.
 fn fill(text: &str, columns: usize) -> String {
     format!("{text}{}", " ".repeat(columns.saturating_sub(width(text))))
 }
 
-/// Cuts the end of a text that is too long.
 fn shorten(text: &str, room: usize) -> String {
     const DOTS: &str = "...";
     if width(text) <= room {
@@ -612,7 +596,6 @@ fn shorten(text: &str, room: usize) -> String {
     format!("{}{}", keep(text, room.saturating_sub(DOTS.len())), keep(DOTS, room))
 }
 
-/// The first columns of a text.
 fn keep(text: &str, room: usize) -> String {
     let mut left = room;
     let fits = |character: &char| {

@@ -1,7 +1,4 @@
-//! Goes back through the commits and follows each value to the commits that changed it.
-//!
-//! Git gives the commits that changed the file. At each of them the version is compared with the ones before. A value that
-//! a merge has from one side is followed on that side only, so a merge that only took over a change is never listed.
+//! Goes back through the commits and follows each value. In a merge it goes on with the side that has the same value.
 
 use super::names::{Names, PathId, Step, WHOLE_FILE};
 use super::numbering::Numbering;
@@ -12,7 +9,6 @@ use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::rc::Rc;
 use ymlio_core::Result;
 
-/// So many files of a commit are looked at, the nearest ones first.
 const MOST_FILES: usize = 300;
 
 /// What a commit did to a value.
@@ -72,20 +68,17 @@ pub struct Piece {
     pub lines: String,
 }
 
-/// Where the value was before.
 #[derive(Clone, Debug)]
 pub(super) struct Before {
     pub(super) file: FileId,
     /// With the numbers that entries without a name have in the newer version.
     path: PathId,
-    /// As it was in that version.
+    /// With the numbers of that version.
     pub(super) shown: PathId,
-    /// Which entries of lists are the same below both places.
     numbering: Rc<Numbering>,
     pub(super) matching: Match,
 }
 
-/// One change of one value or of a part of the file.
 #[derive(Clone, Debug)]
 pub(super) struct Event {
     pub(super) commit: CommitId,
@@ -107,14 +100,12 @@ pub(super) struct Event {
     pub(super) before: Option<Before>,
     /// Where a removed part went in the same commit.
     pub(super) after: Option<Before>,
-    /// A new name around a value that was not there. It is listed only if the value came back under another path.
+    /// A new name around a value that was not there. It is listed only if the value came back.
     is_hidden: bool,
-    /// Nothing that is listed: in this commit the entries of some lists got other numbers. Each one comes with the file
-    /// before, which can have another name.
+    /// The list entries that got other numbers in this commit, for each file before it. Such an event is never listed.
     numberings: Vec<(FileId, Rc<Numbering>)>,
 }
 
-/// The values that are followed below a place.
 #[derive(Clone, Debug)]
 enum Choice {
     /// Everything, also what is gone today.
@@ -146,7 +137,6 @@ struct Strand {
 }
 
 impl Strand {
-    /// What is different in the things that are followed.
     fn concerning<'all>(&self, compared: &Compared<'all>, names: &Names) -> Vec<Difference<'all>> {
         let differences = compared.differences.iter();
         let concerning =
@@ -173,7 +163,6 @@ impl Strand {
         found
     }
 
-    /// True if a place is followed together with everything below it.
     fn is_whole(&self, path: PathId) -> bool {
         self.wholes.contains(&path) && matches!(&self.choice, Choice::Only(paths) if paths.contains_key(&path))
     }
@@ -201,7 +190,6 @@ impl Strand {
         }
     }
 
-    /// The same strand without some of its values.
     fn without(mut self, paths: &HashSet<PathId>) -> Strand {
         match &mut self.choice {
             Choice::AllBut(except) => except.extend(paths),
@@ -210,7 +198,6 @@ impl Strand {
         self
     }
 
-    /// Only these values of the strand.
     fn only(&self, paths: impl Iterator<Item = PathId>, names: &Names) -> Strand {
         let chosen: HashMap<_, _> = paths.map(|path| (path, self.todays(path).to_vec())).collect();
         let mut around_lost = self.around_lost.clone();
@@ -224,7 +211,6 @@ impl Strand {
         }
     }
 
-    /// The same strand with the numbers that the entries of lists have in the older version.
     fn with_older_numbers(self, numbering: &Numbering, names: &mut Names) -> Strand {
         if numbering.is_empty() {
             return self;
@@ -258,7 +244,6 @@ impl Strand {
         }
     }
 
-    /// The paths of today, only in the overview.
     fn todays(&self, path: PathId) -> &[PathId] {
         match &self.choice {
             Choice::AllBut(_) => &[],
@@ -266,8 +251,7 @@ impl Strand {
         }
     }
 
-    /// New parts around values that are not there. Such a part may have had another name, and then the value was lost
-    /// on the way from there.
+    /// Such a part may have had another name, and then the value was lost on the way from there.
     fn parts_around_lost(&self, new: Option<&Snapshot>, differences: &[Difference], names: &Names) -> Vec<PathId> {
         let Some(new) = new.filter(|_| !self.is_name_only) else {
             return Vec::new();
@@ -293,7 +277,7 @@ impl Strand {
         matches!(&self.choice, Choice::Only(paths) if paths.is_empty())
     }
 
-    /// Puts two strands together, if they follow the same thing. Otherwise the other one comes back.
+    /// Returns what does not fit into this strand.
     fn join(&mut self, other: Strand, names: &Names) -> Option<Strand> {
         if self.prefix != other.prefix || self.is_name_only != other.is_name_only {
             return Some(other);
@@ -347,7 +331,6 @@ impl Side {
         }
     }
 
-    /// The real place in this version.
     fn real_place(&self, path: PathId, names: &mut Names) -> PathId {
         self.numbering.older(path, names)
     }
@@ -356,11 +339,9 @@ impl Side {
 /// The file had another name on this side.
 #[derive(Clone, Copy, Debug)]
 struct OlderName {
-    /// So many values are the same.
     matching: Match,
     /// The commit that gave the file its new name, perhaps with a content that cannot be read.
     commit: CommitId,
-    /// The commit before it.
     before: CommitId,
 }
 
@@ -394,7 +375,6 @@ struct Lost {
     shown: PathId,
 }
 
-/// Where the new things of a commit were before.
 #[derive(Default)]
 struct Trace {
     origins: Vec<Origin>,
@@ -408,7 +388,6 @@ pub(super) struct Scene {
     pub(super) new: Option<Rc<Snapshot>>,
 }
 
-/// A file before it got another name.
 pub(super) struct OlderFile {
     pub(super) file: FileId,
     /// The last version that can be read, and its commit.
@@ -420,13 +399,10 @@ pub(super) struct OlderFile {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Aim {
-    /// Every change of what is followed.
     Everything,
-    /// Only the last real change of each value.
     LastChange,
 }
 
-/// The walk with everything it has found so far.
 pub(super) struct Walk<'run> {
     pub(super) repository: &'run mut Repository,
     pub(super) names: &'run mut Names,
@@ -438,9 +414,7 @@ pub(super) struct Walk<'run> {
     versions: HashMap<(FileId, CommitId), Version>,
     pub(super) events: Vec<Event>,
     told: HashSet<(CommitId, FileId, PathId, ChangeKind)>,
-    /// Versions that could not be read, with the reason.
     pub(super) skipped: BTreeMap<(FileId, CommitId), String>,
-    /// Where the content of older versions is missing.
     pub(super) missing: Vec<(FileId, CommitId)>,
     pub(super) has_open_aliases: bool,
     /// The history is too tangled to be followed to its end.
@@ -484,7 +458,6 @@ impl<'run> Walk<'run> {
         }
     }
 
-    /// The version at a commit that changed the file.
     pub(super) fn version(&mut self, file: FileId, commit: CommitId) -> Result<Version> {
         if let Some(known) = self.versions.get(&(file, commit)) {
             return Ok(known.clone());
@@ -499,12 +472,10 @@ impl<'run> Walk<'run> {
         Ok(version)
     }
 
-    /// A version that is not needed soon.
     pub(super) fn forget(&mut self, file: FileId, commit: CommitId) {
         self.versions.remove(&(file, commit));
     }
 
-    /// Follows everything at a place and below it, or only some values with their path of today.
     pub(super) fn follow(
         &mut self,
         file: FileId,
@@ -552,8 +523,7 @@ impl<'run> Walk<'run> {
         self.read_older_lists()
     }
 
-    /// An entry that is known by its number looks changed if another one comes before it. Whether such entries have names
-    /// can be seen in versions that the walk did not need.
+    /// Versions that were not read yet can show that numbered entries have names.
     fn read_older_lists(&mut self) -> Result<()> {
         let changed = self.events.iter().filter(|event| event.kind == ChangeKind::Changed);
         let is_open = |path: PathId| {
@@ -595,13 +565,11 @@ impl<'run> Walk<'run> {
         strands.extend(rest);
     }
 
-    /// Goes on with a strand on one side.
     fn send_back(&mut self, side: &Side, strand: Strand) {
         let strand = strand.with_older_numbers(&side.numbering, self.names);
         self.send(side.file, side.commit, strand);
     }
 
-    /// Entries of lists without a name are the same ones if they have the same contents, whatever their numbers are.
     fn with_numbers(&mut self, scene: &Scene, side: Side) -> Side {
         let (Some(new), Some(old)) = (&scene.new, &side.version) else {
             return side;
@@ -619,7 +587,7 @@ impl<'run> Walk<'run> {
         }
     }
 
-    /// Remembers that entries have other numbers since this commit, once for all strands.
+    /// Once for all strands.
     fn note_numbers(&mut self, scene: &Scene, sides: &[Side]) {
         let is_new = |side: &&Side| !self.numbered.contains(&(scene.commit, scene.file, side.file));
         let sides: Vec<_> = sides.iter().filter(is_new).collect();
@@ -635,7 +603,7 @@ impl<'run> Walk<'run> {
         }
     }
 
-    /// The readable versions before a commit. Others are skipped, and the ones before them count.
+    /// Versions that cannot be read are skipped, and the ones before them count.
     pub(super) fn readable(&mut self, file: FileId, start: Vec<CommitId>) -> Result<(Vec<(CommitId, Version)>, bool)> {
         let back = self.read_back(file, start)?;
         let is_cut = !back.missing.is_empty();
@@ -668,7 +636,6 @@ impl<'run> Walk<'run> {
         Ok(back)
     }
 
-    /// The file before it got the name that it has in a commit, seen from a commit before.
     pub(super) fn older_file(&mut self, scene: &Scene, parent: CommitId) -> Result<Option<OlderFile>> {
         let Some(side) = self.older_name(scene, parent)? else {
             return Ok(None);
@@ -683,7 +650,7 @@ impl<'run> Walk<'run> {
         }))
     }
 
-    /// The name that a place has in the version without it. `None` if the entry is still there and has only another number.
+    /// `None` if the entry is still there and only has another number.
     pub(super) fn name_after(&mut self, file: FileId, commit: CommitId, path: PathId) -> Result<Option<PathId>> {
         let Version::Readable(new) = self.version(file, commit)? else {
             return Ok(Some(path));
@@ -1015,7 +982,6 @@ impl<'run> Walk<'run> {
         self.pass_on(scene, strand, side, &concerning, trace, parents)
     }
 
-    /// Values that were at an old place and are not at the new one.
     fn lost_on_the_way(&mut self, scene: &Scene, strand: &Strand, side: &Side, origins: &[Origin]) -> Vec<Lost> {
         let Some(new) = scene.new.clone().filter(|_| !strand.is_name_only) else {
             return Vec::new();
@@ -1072,13 +1038,11 @@ impl<'run> Walk<'run> {
         lost
     }
 
-    /// The texts of the values that can tell where something came from.
     fn telling<'all>(&self, entries: impl Iterator<Item = &'all Entry>) -> Texts {
         let telling = entries.filter(|entry| entry.is_value && entry.is_telling(self.names));
         Texts::new(telling.map(|entry| self.names.text(entry.content.text)))
     }
 
-    /// Looks for the old places of everything that is new here.
     fn find_origins(
         &mut self,
         scene: &Scene,
@@ -1132,7 +1096,6 @@ impl<'run> Walk<'run> {
         Ok(found)
     }
 
-    /// Reads the files that the commit changed, on the side where something went away.
     fn search(&mut self, scene: &Scene, side: &Side, parent: CommitId, texts: &Texts) -> Result<Search<'run>> {
         let new = scene.new.clone();
         let mut sources: Vec<Source> = Vec::new();
@@ -1199,7 +1162,6 @@ impl<'run> Walk<'run> {
         Ok(Search::new(new, side.file, sources, self.reading.hasher, self.names))
     }
 
-    /// Lists what the commit did.
     fn tell_changes(
         &mut self,
         scene: &Scene,
@@ -1366,7 +1328,7 @@ impl<'run> Walk<'run> {
         Ok(())
     }
 
-    /// True if a value is the same at its old place. Of an alias everything behind it counts.
+    /// Of an alias everything behind it counts.
     fn is_unchanged(&mut self, strand: &Strand, old: (&Snapshot, &Entry), new: (&Snapshot, &Entry)) -> bool {
         let ((old_version, old), (new_version, new)) = (old, new);
         if !strand.is_whole(new.path) {
@@ -1386,7 +1348,6 @@ impl<'run> Walk<'run> {
             })
     }
 
-    /// Where something went that was removed here: to another place, or into another file of the same commit.
     fn find_new_place(
         &mut self,
         scene: &Scene,
@@ -1473,7 +1434,7 @@ impl<'run> Walk<'run> {
         Ok(best.filter(|(_, is_there)| *is_there).map(|(place, _)| place))
     }
 
-    /// The same search with old and new in each other's place.
+    /// Like `search`, with old and new exchanged.
     fn search_after(
         &mut self,
         scene: &Scene,
@@ -1533,7 +1494,6 @@ impl<'run> Walk<'run> {
         ))
     }
 
-    /// The change that a guess about an old place stands for.
     fn event_of(&mut self, scene: &Scene, side: &Side, origin: &Origin) -> Option<Event> {
         let is_same_file = origin.old_file == side.file;
         let is_sibling = self.names.parent(origin.path) == self.names.parent(origin.old_path);
@@ -1563,7 +1523,7 @@ impl<'run> Walk<'run> {
         })
     }
 
-    /// Lists the new names that were only assumed and that no other commit explains. The ones that explain it are shown.
+    /// Lists the assumed names that no other commit explains, and shows the events that do explain one.
     fn check_assumptions(&mut self) {
         let mut assumptions = std::mem::take(&mut self.assumptions);
         assumptions.sort_by_key(|assumption| assumption.position);
@@ -1604,7 +1564,6 @@ impl<'run> Walk<'run> {
         }
     }
 
-    /// Lists a new name that was hidden, because the value was not there at that time.
     fn show_hidden(&mut self, number: usize) {
         if let Some(event) = self.events.get_mut(number)
             && event.is_hidden
@@ -1631,7 +1590,7 @@ impl<'run> Walk<'run> {
         });
     }
 
-    /// The oldest commit that this copy has: nothing can be said about who set the value.
+    /// Nobody knows who set the values of the oldest commit that this copy has.
     fn tell_present(&mut self, scene: &Scene, strand: &Strand) {
         let Some(new) = scene.new.clone() else {
             return;
@@ -1665,7 +1624,7 @@ impl<'run> Walk<'run> {
         }
     }
 
-    /// A new name is told only if the value was there. Otherwise it is kept in case that the value came back later.
+    /// If not, the event stays hidden, in case the value came back later.
     fn tell_if(&mut self, was_there: bool, event: Event) {
         if was_there {
             self.tell(event);
@@ -1709,7 +1668,6 @@ impl<'run> Walk<'run> {
         }
     }
 
-    /// Sends a strand to the versions before this commit.
     fn pass_on(
         &mut self,
         scene: &Scene,
@@ -1824,7 +1782,7 @@ impl<'run> Walk<'run> {
         Ok(())
     }
 
-    /// Several versions before this one: each value is followed on a side that has the same.
+    /// Each value is followed on a side that has the same one.
     fn follow_merge(&mut self, scene: &Scene, strand: Strand, sides: &[Side], parents: &[CommitId]) -> Result<()> {
         let compared: Vec<_> = sides
             .iter()
@@ -1997,7 +1955,7 @@ impl<'run> Walk<'run> {
         Ok(())
     }
 
-    /// A value that is new and was removed in an older commit came back, also if a part around it has a new name since then.
+    /// An added value that an older commit removed came back, also if a part around it has a new name since then.
     fn mark_returns(&mut self) {
         if self.aim == Aim::LastChange {
             let removed = self.events.iter().filter(|event| event.kind == ChangeKind::Removed);
@@ -2101,7 +2059,7 @@ impl<'run> Walk<'run> {
         self.events.retain(|event| !event.is_hidden);
     }
 
-    /// Gives the lists in which the place decided the names that they have today.
+    /// The notes use the names that the lists have today.
     fn name_lists(&mut self) {
         let (mut named, mut movers) = (Vec::new(), Vec::<usize>::new());
         for (number, event) in self.events.iter().enumerate() {
@@ -2137,7 +2095,6 @@ impl<'run> Walk<'run> {
     }
 }
 
-/// What is gone, with the numbers that entries without a name have since a commit.
 fn with_newer_numbers(gone: GonePlaces, numberings: &[(FileId, Rc<Numbering>)], names: &mut Names) -> GonePlaces {
     if numberings.is_empty() {
         return gone;
@@ -2162,7 +2119,6 @@ fn with_newer_numbers(gone: GonePlaces, numberings: &[(FileId, Rc<Numbering>)], 
 
 type GonePlaces = HashMap<(FileId, PathId), Gone>;
 
-/// A value that was removed.
 #[derive(Clone, Debug)]
 struct Gone {
     /// Where it was last.
@@ -2171,7 +2127,6 @@ struct Gone {
     names: Vec<usize>,
 }
 
-/// The real place of something that moved.
 fn real_place(origin: &Origin, side: &Side, path: PathId, names: &mut Names) -> PathId {
     let path = origin.numbering.older(path, names);
     if origin.old_file == side.file {
@@ -2181,7 +2136,6 @@ fn real_place(origin: &Origin, side: &Side, path: PathId, names: &mut Names) -> 
     }
 }
 
-/// Everything at a place and below it.
 fn all_below(prefix: PathId) -> Strand {
     Strand {
         prefix,
@@ -2192,7 +2146,7 @@ fn all_below(prefix: PathId) -> Strand {
     }
 }
 
-/// The paths in each new place. No new place is inside of another one.
+/// One list of paths for each origin. No origin is inside another one.
 fn paths_by_origin(paths: impl Iterator<Item = PathId>, origins: &[Origin], names: &Names) -> Vec<Vec<PathId>> {
     let numbers = origins.iter().enumerate();
     let numbers: HashMap<_, _> = numbers.map(|(number, origin)| (origin.path, number)).collect();
@@ -2225,7 +2179,6 @@ fn event(scene: &Scene, kind: ChangeKind, path: PathId) -> Event {
     }
 }
 
-/// The commit that gave the file another name than it has on this side.
 fn renamed_file(scene: &Scene, side: &Side) -> Option<Event> {
     let OlderName { matching, commit, .. } = side.older_name?;
     let before = Before {

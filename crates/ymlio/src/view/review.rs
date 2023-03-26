@@ -32,7 +32,7 @@ impl Line {
 
 pub(super) struct Review {
     lines: Vec<Line>,
-    /// The same changes as commands, if there are some.
+    /// `None` if no command can do the same.
     pub(super) commands: Option<Vec<String>>,
     pub(super) top: usize,
     left: usize,
@@ -140,7 +140,6 @@ impl Review {
     }
 }
 
-/// Draws pieces without their first columns.
 fn sideways(pen: &mut Pen, (x, y, right): (u16, u16, u16), pieces: &[(String, Style)], left: usize, theme: &Theme) {
     let mut hidden = left;
     let mut at = x;

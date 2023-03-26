@@ -1,7 +1,4 @@
-//! Entries of lists without a name or an id. They have only a number, and it changes if another entry comes or goes.
-//!
-//! So the lists of two versions are put next to each other. An entry with the same contents stays the same entry, whatever
-//! its number is. Then comes an entry that is mostly the same, and only if there is none its place in the list decides.
+//! Pairs the list entries of two versions that have no name: by contents, then by likeness, then by place.
 
 use super::names::{Names, PathId, Step, WHOLE_FILE};
 use super::snapshot::{Shape, Snapshot, differences};
@@ -10,20 +7,17 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::rc::Rc;
 
-/// Which entries of an older and a newer version are the same. The older version is then read with the numbers of the newer
-/// one, and an entry that is only in one of them is known by its contents.
 #[derive(Debug, Default)]
 pub(super) struct Numbering {
     /// The real place in the older version.
     older: HashMap<PathId, PathId>,
     /// The place that an entry of the older version has with the numbers of the newer one.
     newer: HashMap<PathId, PathId>,
-    /// Entries for which only their place in the list says that they are the same.
+    /// Entries that were paired only by their place in the list.
     by_place: HashSet<PathId>,
 }
 
 impl Numbering {
-    /// Puts two versions of a file next to each other.
     pub(super) fn of_versions(new: &Snapshot, old: &Snapshot, hasher: &RandomState, names: &mut Names) -> Numbering {
         let mut lists = BTreeSet::new();
         for difference in differences(Some(old), Some(new)) {
@@ -37,7 +31,6 @@ impl Numbering {
         Comparison::new(new, old, hasher).run(lists, names)
     }
 
-    /// Puts a part next to the place where it was before.
     pub(super) fn of_parts(
         (new, path): (&Snapshot, PathId),
         (old, old_path): (&Snapshot, PathId),
@@ -59,24 +52,22 @@ impl Numbering {
         self.older.is_empty() && self.newer.is_empty()
     }
 
-    /// The real place in the older version.
     pub(super) fn older(&self, path: PathId, names: &mut Names) -> PathId {
         translate(&self.older, path, names)
     }
 
-    /// The place of the older version with the numbers of the newer one.
     pub(super) fn newer(&self, path: PathId, names: &mut Names) -> PathId {
         translate(&self.newer, path, names)
     }
 
-    /// The list around a value in which only the place says which entry it belonged to.
+    /// The list around a value whose entry was paired only by its place.
     pub(super) fn list_by_place(&self, path: PathId, names: &Names) -> Option<PathId> {
         let mut around = names.upwards(path).filter(|_| !self.by_place.is_empty());
         names.parent(around.find(|above| self.by_place.contains(above))?)
     }
 }
 
-/// The nearest entry around a place that has another name says where the place is.
+/// The nearest entry with another number decides.
 fn translate(places: &HashMap<PathId, PathId>, path: PathId, names: &mut Names) -> PathId {
     if places.is_empty() {
         return path;
@@ -87,10 +78,10 @@ fn translate(places: &HashMap<PathId, PathId>, path: PathId, names: &mut Names) 
     found.map_or(path, |(above, place)| names.transfer(path, above, place))
 }
 
-/// The contents of an entry as one number.
+/// A hash of the contents.
 type Contents = u64;
 
-/// Two parts that belong together, and the names that the old one has with the numbers of the new one.
+/// Two parts that belong together. `named` is the old one with the numbers of the new one.
 #[derive(Clone, Copy)]
 struct Pair {
     new: PathId,
@@ -158,7 +149,6 @@ impl<'all> Comparison<'all> {
         self.found
     }
 
-    /// The entry of the old part with the same key or the same name.
     fn same_step(&self, pair: Pair, child: PathId, names: &mut Names) -> Option<Pair> {
         let step = names.last_step(child)?;
         let old = names.add(pair.old, step);
@@ -197,7 +187,7 @@ impl<'all> Comparison<'all> {
             };
             self.likeness(*one, *two, names)
         });
-        // one change of one entry is clear, with more of them somebody can have meant it in another way
+        // with more than one change nobody knows for sure which entry became which
         let left = pairs.iter().filter(|pair| !matches!(pair, Some((_, Reason::Contents))));
         let left = left.count() + old.len() - pairs.iter().flatten().count();
         let is_clear = left <= 1;
@@ -242,7 +232,6 @@ impl<'all> Comparison<'all> {
         }
     }
 
-    /// The values of an entry, counted once for all comparisons.
     fn count_values(
         &self,
         snapshot: &Snapshot,
@@ -295,7 +284,7 @@ impl<'all> Comparison<'all> {
     }
 }
 
-/// How often each value is in an entry, wherever it stands in an inner list.
+/// How often each value is in an entry, at any place of an inner list.
 type Counts = HashMap<u64, usize>;
 
 fn children(snapshot: &Snapshot, around: PathId, names: &Names) -> Vec<PathId> {
@@ -303,7 +292,7 @@ fn children(snapshot: &Snapshot, around: PathId, names: &Names) -> Vec<PathId> {
     children.map(|entry| entry.path).collect()
 }
 
-/// Works out the contents of a part and of everything below it. The order of the keys in a map does not count.
+/// The order of the keys in a map does not count.
 fn add_contents(
     snapshot: &Snapshot,
     part: PathId,
@@ -328,7 +317,6 @@ fn add_contents(
     }
 }
 
-/// Why two entries are the same one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Reason {
     Contents,
@@ -336,7 +324,7 @@ enum Reason {
     Place,
 }
 
-/// The number that each new entry had before, if it was there. `likeness` goes from 0 to 100.
+/// The old number of each new entry. `likeness` goes from 0 to 100.
 fn pair_up(
     new: &[Contents],
     old: &[Contents],
@@ -392,7 +380,6 @@ fn pair_up(
     pairs.new
 }
 
-/// Pairs of entries, each one is used once.
 struct Pairs {
     new: Vec<Option<(usize, Reason)>>,
     is_used: Vec<bool>,
@@ -423,14 +410,14 @@ impl Pairs {
         }
     }
 
-    /// What has no partner yet, new and old.
+    /// New and old entries without a partner.
     fn left(&self) -> (Vec<usize>, Vec<usize>) {
         let new = (0..self.new.len()).filter(|number| self.is_new_free(*number));
         let old = (0..self.is_used.len()).filter(|number| self.is_old_free(*number));
         (new.collect(), old.collect())
     }
 
-    /// Puts together what stands behind the same entry, or before the same one.
+    /// Pairs what stands behind the same entry, or before the same one.
     fn add_neighbours(&mut self, is_before: bool) {
         let in_order = |count: usize| -> Vec<usize> {
             if is_before {

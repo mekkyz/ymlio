@@ -18,7 +18,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use ymlio_core::{is_yaml_name, parse};
 
-/// Folders that are full of files which nobody writes by hand.
 const LEFT_OUT: [&str; 8] = [
     ".git",
     ".hg",
@@ -30,7 +29,7 @@ const LEFT_OUT: [&str; 8] = [
     "__pycache__",
 ];
 
-/// The YAML files below a folder, the closest ones first. It stops early in a huge folder.
+/// The closest ones first. It stops early in a huge folder.
 pub(super) fn files(start: &Path) -> Vec<PathBuf> {
     const MOST_FILES: usize = 5000;
     const DEEPEST: usize = 8;
@@ -68,7 +67,6 @@ pub(super) fn files(start: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// What somebody sees without a terminal to choose in, or without any YAML file.
 pub(super) fn start_page(files: &[PathBuf]) -> String {
     const MOST_SHOWN: usize = 8;
     let mut page = String::from(
@@ -104,19 +102,18 @@ pub(super) fn start_page(files: &[PathBuf]) -> String {
 
 pub(super) struct Chooser<'f> {
     all: &'f [PathBuf],
-    /// The numbers of the files that have the typed words.
+    /// The files that have the typed words.
     shown: Vec<usize>,
     field: Field,
     row: usize,
     top: usize,
-    /// What the files hold that were looked at.
+    /// The files that were looked at.
     known: HashMap<usize, Outline>,
     layout: Layout,
-    /// The columns of the list.
+    /// The width of the list.
     list: u16,
 }
 
-/// What a key has decided.
 #[derive(PartialEq, Eq, Debug)]
 pub(super) enum Choice {
     None,
@@ -212,7 +209,6 @@ impl<'f> Chooser<'f> {
         Choice::None
     }
 
-    /// Reads the start of the chosen file once.
     fn look_into_file(&mut self) {
         const START: u64 = 100_000;
         let Some(number) = self.shown.get(self.row).copied() else {

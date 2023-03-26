@@ -16,11 +16,9 @@ use std::path::Path as Folder;
 use std::time::Duration;
 use ymlio_core::{Plan, Problem, Result, parse};
 
-/// The rows for the folder, the names and the line below them.
 const HEAD: u16 = 4;
 const PAGE: isize = 15;
 
-/// What happens to one file, and what it holds.
 struct Part {
     name: String,
     action: Action,
@@ -71,7 +69,6 @@ impl Parts {
         }
     }
 
-    /// The command that writes the same files.
     fn command(&self, session: &Session) -> String {
         use super::commands::quoted;
         let mut command = format!("ymlio split {}", quoted(&session.name));
@@ -84,7 +81,6 @@ impl Parts {
         format!("{command} -o {}", quoted(self.folder_name()))
     }
 
-    /// The command that brings changes of the files back.
     fn command_back(&self, session: &Session) -> String {
         use super::commands::quoted;
         let mut command = format!(
@@ -108,7 +104,6 @@ impl Parts {
         }
     }
 
-    /// Works out the files again, without writing anything.
     fn plan(&mut self, session: &mut Session) {
         let names = self.names.text().trim();
         self.wish.names = (!names.is_empty()).then(|| names.to_string());
@@ -141,7 +136,6 @@ impl Parts {
         files.chain(plan.folders().iter().map(Planned::folder)).collect()
     }
 
-    /// Finds out which files are there already.
     fn look_into_folder(&mut self) {
         let Some(plan) = &self.plan else { return };
         let options = files::Options {
@@ -176,7 +170,6 @@ impl Parts {
         self.parts.iter().filter(|part| part.action == action).count()
     }
 
-    /// One sentence about all files together.
     fn summary(&self) -> (String, Tone) {
         if let Some(problem) = &self.problem {
             let hint = if problem.hint.is_empty() {
@@ -392,7 +385,6 @@ impl Parts {
     }
 }
 
-/// What the key `p` takes apart: the chosen map or list, or the documents of a file with several.
 fn wish_for(session: &Session) -> Result<(SplitWish, String, String)> {
     let outline = &session.outline;
     if outline.problem.is_some() {
@@ -534,7 +526,7 @@ impl<S: Surface> View<S> {
         self.mode = Mode::Parts(parts);
     }
 
-    /// Writes the files and says how changes come back. False if nothing was written.
+    /// False if nothing was written.
     fn write_parts(&mut self, parts: &Parts, overwrites: bool) -> bool {
         let others = parts.count(Action::Overwrite);
         if parts.problem.is_some() || others > 0 && !overwrites {
@@ -568,7 +560,7 @@ impl<S: Surface> View<S> {
 const CAN_BE_NAMED: [&str; 4] = ["same-file", "file-name", "no-name", "wrong-name"];
 
 impl Session {
-    /// Writes new files below a folder, all of them or none. Returns how many there are.
+    /// Returns the number of files.
     pub(super) fn write_files(&self, folder: &str, planned: Vec<Planned>, force: bool) -> Result<usize> {
         let count = planned.len();
         let options = files::Options {
@@ -592,7 +584,7 @@ impl Session {
     }
 }
 
-/// Takes the chosen entry apart for the plain way of working. Returns the number of files and their folder.
+/// For the plain way of working. Returns the number of files and their folder.
 pub(super) fn split_plainly(session: &mut Session, folder: &str) -> Result<(usize, String)> {
     let (wish, what, usual) = wish_for(session)?;
     let around = Folder::new(&session.name).parent().unwrap_or(Folder::new(""));

@@ -1,5 +1,4 @@
-//! The view for screen readers and simple terminals: questions and answers line by line. Nothing is drawn, nothing moves,
-//! and no line depends on the one before it.
+//! The view for screen readers and simple terminals: questions and answers, and no line depends on the one before it.
 
 use super::Options;
 use super::outline::{EntryId, Holds, first_line};
@@ -29,9 +28,7 @@ quit ends.
 ";
 const MOST_SHOWN: usize = 30;
 
-/// What somebody does next.
 enum Next {
-    /// Reads out where we are.
     Show,
     Wait,
     End,
@@ -88,7 +85,6 @@ pub(super) fn run(
 
 impl Plain<'_> {
     fn say(&mut self, text: &str) -> io::Result<()> {
-        // the lines of the help are our own, everything else is one line
         writeln!(self.output, "{}", clean(text))
     }
 
@@ -163,7 +159,6 @@ impl Plain<'_> {
         self.read_out()
     }
 
-    /// Reads out the next ones of the list with their numbers.
     fn read_out(&mut self) -> io::Result<()> {
         self.session.wait_for_traps();
         let next: Vec<_> = self
@@ -204,7 +199,7 @@ impl Plain<'_> {
         })
     }
 
-    /// Every line of an entry as it stands in the file, with the comments above it.
+    /// With the comments above it.
     fn read_lines(&mut self) -> io::Result<()> {
         const MOST_LINES: usize = 200;
         let outline = &self.session.outline;
@@ -258,7 +253,6 @@ impl Plain<'_> {
         format!("{name}{place}: {value}{}{double}", trap.unwrap_or_default())
     }
 
-    /// Says what the session has said, as a sentence.
     fn say_message(&mut self) -> io::Result<()> {
         let Some((tone, text)) = self.session.message.take() else {
             return Ok(());

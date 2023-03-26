@@ -15,7 +15,6 @@ use std::ops::Range;
 use std::time::Instant;
 use ymlio_core::ReadAs;
 
-/// The columns that the text needs at least, and the ones that the tree needs.
 const LEAST_TEXT: u16 = 24;
 pub(super) const LEAST_TREE: u16 = 16;
 /// A wider tree is mostly empty, so only the person makes it wider.
@@ -47,7 +46,6 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    /// How far a page key goes.
     pub(super) fn page(&self) -> usize {
         usize::from(self.text_rows).saturating_sub(2).max(1)
     }
@@ -71,7 +69,6 @@ impl Layout {
         self.text_left = self.text_left.min(longest.saturating_sub(room));
     }
 
-    /// Moves the text so that a line is on the screen, with some lines around it.
     fn keep_line(&mut self, line: usize, total: usize) {
         self.text_top = keep(self.text_top, line, usize::from(self.text_rows), total);
     }
@@ -106,7 +103,6 @@ fn part_on_screen(text: &str, left: usize, room: u16, words: &[String]) -> Range
     start..end
 }
 
-/// What everything on the page needs to draw itself.
 struct Page<'a, 'b> {
     pen: &'a mut Pen<'b>,
     theme: &'a Theme,
@@ -170,7 +166,6 @@ pub(super) fn draw(
     in_box.or(in_status).or(in_text)
 }
 
-/// Writes the keys that work now into the last line.
 pub(super) fn foot(
     pen: &mut Pen,
     theme: &Theme,
@@ -204,7 +199,6 @@ pub(super) fn foot(
     }
 }
 
-/// A key in the last line.
 pub(super) struct Key {
     name: &'static str,
     text: &'static str,
@@ -272,19 +266,17 @@ fn sign_style(theme: &Theme, sign: char) -> Style {
     }
 }
 
-/// A line of a file with its colours.
 pub(super) struct FileLine<'a> {
     pub(super) outline: &'a Outline,
     pub(super) line: usize,
     pub(super) background: Style,
     /// How many columns are hidden on the left.
     pub(super) left: usize,
-    /// Pieces that are marked, with their style.
     pub(super) marked: Vec<(Range<usize>, Style)>,
 }
 
 impl FileLine<'_> {
-    /// Draws the line and returns the next column.
+    /// Returns the next column.
     pub(super) fn draw(&self, pen: &mut Pen, theme: &Theme, x: u16, y: u16, right: u16) -> u16 {
         let start = self.outline.line_start(self.line);
         let text = self.outline.line(self.line);
@@ -366,7 +358,7 @@ impl Page<'_, '_> {
         }
     }
 
-    /// The path of the chosen entry. Every step of it can be clicked.
+    /// Every step of the path can be clicked.
     fn crumbs(&mut self, layout: &mut Layout, start: u16, edge: u16) -> u16 {
         const BETWEEN: &str = " › ";
         let (theme, outline) = (self.theme, &self.session.outline);
@@ -526,7 +518,6 @@ impl Page<'_, '_> {
         }
     }
 
-    /// Writes a text with the words of the search marked.
     fn with_hits(&mut self, x: u16, y: u16, right: u16, text: &str, style: Style) -> u16 {
         let end = self.pen.put(x, y, right, text, style);
         let seen = part_on_screen(text, 0, right.saturating_sub(x), &self.session.words);
@@ -542,7 +533,7 @@ impl Page<'_, '_> {
 
     // ---- the text
 
-    /// The number of a line with its signs. Returns the column where the line starts.
+    /// Returns the column where the line starts.
     fn gutter(
         &mut self,
         layout: &Layout,
@@ -688,7 +679,6 @@ impl Page<'_, '_> {
         }
     }
 
-    /// Writes what is wrong below a line.
     fn below(&mut self, x: u16, mut y: u16, end: u16, right: u16, text: &str, style: Style) -> u16 {
         let room = usize::from(right.saturating_sub(x + 3));
         for (number, piece) in wrap(text, room).into_iter().enumerate() {
@@ -703,7 +693,6 @@ impl Page<'_, '_> {
         y
     }
 
-    /// The lines as they will be with the value that is typed right now.
     fn draft(&mut self, layout: &Layout, draft: &Draft, mut y: u16, end: u16) -> u16 {
         let theme = self.theme;
         let last = draft.new_lines.len().saturating_sub(1);
@@ -931,7 +920,7 @@ impl Page<'_, '_> {
         None
     }
 
-    /// Writes a message. A long one covers the lines above it instead of losing its end. Returns the next column.
+    /// A long one covers the lines above it instead of losing its end. Returns the next column.
     fn message(&mut self, y: u16, right: u16, text: &str, style: Style) -> u16 {
         let text = clean(text);
         if width(&text) < usize::from(right) {
@@ -940,7 +929,6 @@ impl Page<'_, '_> {
         cover(self.pen, self.theme, y, self.width, &text, style)
     }
 
-    /// Without a message the line says what is most worth knowing about the chosen entry.
     fn about_here(&self) -> (String, Style) {
         let (theme, session, outline) = (self.theme, self.session, &self.session.outline);
         if let Some(line) = session.problem_place() {
@@ -1180,7 +1168,6 @@ impl Page<'_, '_> {
         }
     }
 
-    /// What is said below a value that is typed.
     fn note(&self, problem: Option<&str>, hint: &str) -> (String, Style) {
         match (problem, &self.session.draft) {
             (Some(problem), _) => (problem.into(), self.theme.error),
@@ -1191,7 +1178,6 @@ impl Page<'_, '_> {
         }
     }
 
-    /// A box with a line to type in, just below the line that it is about.
     fn ask_for_text(
         &mut self,
         layout: &Layout,
@@ -1245,7 +1231,6 @@ impl Page<'_, '_> {
         (x + 2 + u16::try_from(before).unwrap_or(0), y + 1)
     }
 
-    /// A box with a sentence in the middle. The last line has the answers.
     fn ask(&mut self, title: &str, text: &str) {
         let size = 60.min(self.width - 4);
         let lines = wrap(&clean(text), usize::from(size) - 4);
@@ -1259,7 +1244,7 @@ impl Page<'_, '_> {
     }
 }
 
-/// Writes a long text so that its last line is at `y`, over what stands there. Returns the next column.
+/// The last line is at `y`, the others cover what stands above it. Returns the next column.
 pub(super) fn cover(pen: &mut Pen, theme: &Theme, y: u16, width: u16, text: &str, style: Style) -> u16 {
     const MOST_LINES: usize = 4;
     let lines = wrap(text, usize::from(width) - 2);
@@ -1287,7 +1272,6 @@ pub(super) fn tone_style(theme: &Theme, tone: Tone) -> Style {
     }
 }
 
-/// Words such as "1 line changed" and "2 lines changed".
 fn count(number: usize, what: &str, behind: &str) -> String {
     let plural = if number == 1 { "" } else { "s" };
     format!("{number} {what}{plural} {behind}").trim_end().to_string()

@@ -9,7 +9,6 @@ use std::path::Path;
 use std::rc::{Rc, Weak};
 use ymlio_core::{Problem, Result};
 
-/// So many versions are kept in case they are needed again.
 const MOST_RECENT: usize = 64;
 
 /// A commit as git gives it, with the names from `.mailmap`.
@@ -25,15 +24,13 @@ pub struct Commit {
     pub date: Option<String>,
     /// The first line of the message.
     pub subject: String,
-    /// When the commit was made, in seconds since 1970.
+    /// In seconds since 1970.
     pub(super) time: i64,
 }
 
-/// The number of a commit in a [`Repository`].
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(super) struct CommitId(u32);
 
-/// The number of a file in a [`Repository`].
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(super) struct FileId(u32);
 
@@ -69,19 +66,15 @@ struct FileHistory {
     newest: HashMap<CommitId, Option<CommitId>>,
 }
 
-/// The content of a file in one commit.
 #[derive(Clone, Debug)]
 pub(super) enum Version {
-    /// There is no such file.
     Absent,
     Readable(Rc<Snapshot>),
-    /// The file is there, but it is no YAML that can be read.
     Unreadable(String),
     /// Git knows the file, but this copy does not have its content.
     Missing,
 }
 
-/// A file that a commit changed.
 #[derive(Clone, Debug)]
 pub(super) struct ChangedFile {
     pub(super) name: String,
@@ -91,14 +84,12 @@ pub(super) struct ChangedFile {
 
 type ReadCommit = (CommitId, Rc<Commit>);
 
-/// The parts of a raw commit that are needed.
 #[derive(Clone, Debug, Default)]
 pub(super) struct RawCommit {
     tree: String,
     pub(super) parents: Vec<CommitId>,
 }
 
-/// The file on the disk.
 #[derive(Debug)]
 struct Disk {
     content: Vec<u8>,
@@ -107,13 +98,12 @@ struct Disk {
     id: Option<String>,
 }
 
-/// The repository around a file.
 #[derive(Debug)]
 pub(super) struct Repository {
     git: Git,
     objects: Objects,
     head: CommitId,
-    /// The folder of the file, seen from the top of the repository, with a `/` at its end.
+    /// The folder of the file, relative to the top of the repository, with a `/` at its end.
     pub(super) prefix: String,
     /// Where this copy ends, if it does not have all commits.
     ends: HashSet<CommitId>,
@@ -134,7 +124,7 @@ pub(super) struct Repository {
 }
 
 impl Repository {
-    /// Finds the repository around a file, which may be deleted.
+    /// The file may be deleted.
     pub(super) fn open(file: &Path) -> Result<Repository> {
         let folder = existing_folder(file);
         let git = Git::new(folder.clone())?;
@@ -182,7 +172,7 @@ impl Repository {
         Ok(repository)
     }
 
-    /// The oldest time that git understands under a text such as `2 weeks ago`.
+    /// Git works out what a text such as `2 weeks ago` means.
     pub(super) fn read_time(&self, text: &str) -> Result<i64> {
         let wrong = || {
             let message = format!("the time {} cannot be read", ymlio_core::text::excerpt(text));
@@ -280,7 +270,7 @@ impl Repository {
         Ok(())
     }
 
-    /// The versions have to be read again, because more is known about the names of their entries.
+    /// Needed as soon as more is known about the names of list entries.
     pub(super) fn forget_versions(&mut self) {
         self.snapshots.clear();
         self.recent.clear();
@@ -306,7 +296,6 @@ impl Repository {
         listed.or_else(|| self.merges.get(&commit)).cloned()
     }
 
-    /// Reads author and subject of a commit that git may not list for a file.
     pub(super) fn add_commit_text(&mut self, commit: CommitId) -> Result<()> {
         let id = self.id(commit).to_string();
         let found = self.read_commits(&["--no-walk", &id])?;
@@ -328,7 +317,7 @@ impl Repository {
         self.node(file, commit).map_or(&[], |node| &node.parents)
     }
 
-    /// The newest commit that changed the file, starting at a commit and going back.
+    /// Starts at a commit and goes back.
     pub(super) fn newest(&mut self, file: FileId, start: CommitId) -> Result<Option<CommitId>> {
         if self.node(file, start).is_some() {
             return Ok(Some(start));
@@ -347,20 +336,18 @@ impl Repository {
         Ok(newest)
     }
 
-    /// All commits that changed the file, also on branches of which a merge took nothing. Each one comes with the commits
-    /// before it, and after the ones that follow it.
+    /// Also commits of branches that a merge took nothing from. Children come first, each with its parents.
     pub(super) fn all_commits(&mut self, file: FileId, start: CommitId) -> Result<Vec<(CommitId, Vec<CommitId>)>> {
         let options = ["--topo-order", "--parents", "--full-history", "--simplify-merges"];
         self.list_ids(file, start, &options)
     }
 
-    /// The commits that changed the file on the main line: each one is compared with its first parent.
+    /// Each commit is compared with its first parent.
     pub(super) fn main_commits(&mut self, file: FileId, start: CommitId) -> Result<Vec<CommitId>> {
         let commits = self.list_ids(file, start, &["--topo-order", "--first-parent"])?;
         Ok(commits.into_iter().map(|(commit, _)| commit).collect())
     }
 
-    /// The ids of commits that changed a file, each with the ids behind it.
     fn list_ids(&mut self, file: FileId, start: CommitId, options: &[&str]) -> Result<Vec<(CommitId, Vec<CommitId>)>> {
         let place = format!(":(top,literal){}", self.name(file));
         let start = self.id(start).to_string();
@@ -378,7 +365,6 @@ impl Repository {
         Ok(found)
     }
 
-    /// The last commits that two lines have in common.
     pub(super) fn common_commits(&mut self, one: CommitId, two: CommitId) -> Result<Vec<CommitId>> {
         let range = format!("{}...{}", self.id(one), self.id(two));
         let answer = self.git.run(&["rev-parse", range.as_str()].map(OsStr::new))?;
@@ -414,7 +400,6 @@ impl Repository {
         Ok(nodes)
     }
 
-    /// Commits with author and subject, and with the ids behind each one.
     fn read_commits(&mut self, options: &[&str]) -> Result<Vec<(ReadCommit, Vec<CommitId>)>> {
         const FORMAT: &str = "--format=%x00%ct%x00%aI%x00%aN%x00%aE%x00%s";
         let mut arguments = vec!["rev-list", "--encoding=UTF-8", FORMAT];
@@ -455,14 +440,13 @@ impl Repository {
         commits.into_iter().map(|(commit, _)| *commit).collect()
     }
 
-    /// True if a text such as `PORT=80` can be in the file. This is far quicker than reading the YAML.
+    /// Without it there is no text such as `PORT=80`, and this is far quicker than reading the YAML.
     pub(super) fn has_equals_sign(&mut self, file: FileId, commit: CommitId) -> Result<bool> {
         let name = format!("{}:{}", self.id(commit), self.name(file));
         let content = self.objects.read(&name)?.and_then(|object| object.content);
         Ok(content.is_some_and(|content| content.contains(&b'=')))
     }
 
-    /// The id of the content that a file has in a commit. The same content has the same id.
     pub(super) fn content_id(&mut self, file: FileId, commit: CommitId) -> Result<Option<String>> {
         if let Some(known) = self.content_ids.get(&(file, commit)) {
             return Ok(known.clone());
@@ -476,12 +460,10 @@ impl Repository {
         Ok(id)
     }
 
-    /// True if a commit has the file.
     pub(super) fn has_file(&mut self, file: FileId, commit: CommitId) -> Result<bool> {
         Ok(self.content_id(file, commit)?.is_some())
     }
 
-    /// Reads a file as it was in a commit.
     pub(super) fn version(
         &mut self,
         file: FileId,
@@ -524,7 +506,7 @@ impl Repository {
         version
     }
 
-    /// Reads a file by its id, if it has one of these texts. Reading the bytes is far quicker than reading the YAML.
+    /// Only if it has one of these texts, because searching the bytes is far quicker than reading the YAML.
     pub(super) fn version_with(
         &mut self,
         id: &str,
@@ -544,7 +526,6 @@ impl Repository {
         }
     }
 
-    /// Reads a file by its id.
     pub(super) fn version_of(&mut self, id: &str, names: &mut Names, reading: Reading) -> Result<Version> {
         match self.objects.read(id)? {
             Some(object) => Ok(self.read_version(object.id, object.content, names, reading)),
@@ -552,7 +533,7 @@ impl Repository {
         }
     }
 
-    /// The id of a file in a commit, also if its content is missing.
+    /// Also if its content is missing.
     fn find_in_commit(&mut self, commit: CommitId, file: FileId) -> Result<Option<String>> {
         let mut tree = format!("{}^{{tree}}", self.id(commit));
         let name = self.name(file).to_string();
@@ -570,7 +551,7 @@ impl Repository {
         Ok(None)
     }
 
-    /// Tree and parents of a commit as they are stored.
+    /// As stored, not as git simplifies the history of a file.
     pub(super) fn raw_commit(&mut self, commit: CommitId) -> Result<RawCommit> {
         if commit == NOT_COMMITTED {
             return Ok(RawCommit {
@@ -609,7 +590,6 @@ impl Repository {
         Ok(read_items(&content, id_length))
     }
 
-    /// All files that are different between two commits.
     pub(super) fn changed_files(&mut self, old: CommitId, new: CommitId) -> Result<Rc<[ChangedFile]>> {
         if let Some((known_old, known_new, files)) = &self.changed
             && (*known_old, *known_new) == (old, new)
@@ -673,7 +653,7 @@ impl Repository {
         Ok(found)
     }
 
-    /// Files of the last commit that have this name in another folder or with the other ending of YAML, the nearest ones first.
+    /// Files of the last commit with this name in any folder, also with the other ending of YAML, the nearest first.
     pub(super) fn files_called(&mut self, wanted: &str) -> Result<Vec<String>> {
         const MOST_FOLDERS: usize = 20_000;
         const MOST: usize = 3;
@@ -791,7 +771,6 @@ impl Texts {
     }
 }
 
-/// Reads the content of a file that is no YAML as a reason.
 pub(super) fn read_content(content: Vec<u8>, names: &mut Names, reading: Reading) -> Version {
     match Snapshot::read(content, names, reading) {
         Ok(snapshot) => Version::Readable(Rc::new(snapshot)),
@@ -799,7 +778,7 @@ pub(super) fn read_content(content: Vec<u8>, names: &mut Names, reading: Reading
     }
 }
 
-/// How far two files are apart, counted in folders that they do not share.
+/// The number of folders that they do not share.
 pub(super) fn distance(one: &str, two: &str) -> usize {
     let folders = |name: &str| -> Vec<String> {
         let mut parts: Vec<_> = name.split('/').map(str::to_string).collect();
@@ -811,7 +790,6 @@ pub(super) fn distance(one: &str, two: &str) -> usize {
     one.len() + two.len() - 2 * shared
 }
 
-/// The short form of an id.
 pub(super) fn short_id(id: &str) -> &str {
     const LENGTH: usize = 8;
     id.get(..LENGTH).unwrap_or(id)
@@ -825,8 +803,7 @@ fn has_time_word(text: &str) -> bool {
         .any(|word| words.contains(&word))
 }
 
-/// True for a text that names a day and no time. Git would take the time of the clock for it, so the same question would have
-/// another answer in the evening than in the morning.
+/// Git would add the time of the clock to a day, and the same question would get another answer in the evening.
 fn is_day(text: &str) -> bool {
     let times = ["ago", "now", "noon", "midnight", "tea", "am", "pm"];
     let text = text.trim().to_ascii_lowercase();
@@ -835,7 +812,6 @@ fn is_day(text: &str) -> bool {
     !text.contains(':') && !is_number && !words.any(|word| times.contains(&word))
 }
 
-/// A file or a folder in a folder.
 #[derive(Clone, Debug)]
 struct FolderItem {
     mode: u32,

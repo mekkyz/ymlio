@@ -17,10 +17,10 @@ use ymlio_core::suggest::closest;
 use ymlio_core::why::Why;
 use ymlio_core::{Kind, Note, Path, Problem, ReadAs, Repair, Result, Step, Tree, parse, same_value};
 
-/// From this size on a text takes so long that nobody should wait for what can come later.
+/// From this size on nobody waits for an answer that can come later.
 const LONG: usize = if cfg!(test) { 20_000 } else { 300_000 };
 
-/// Up to this size the possible repairs are there at once. For others they come a moment after the first screen.
+/// Up to this size the first screen shows the possible repairs already.
 const SMALL: usize = 10_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -58,7 +58,6 @@ pub(super) struct Trap {
     pub(super) fix: String,
 }
 
-/// What is different from the file on the disk.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(super) struct Difference {
     pub(super) lines: usize,
@@ -67,11 +66,10 @@ pub(super) struct Difference {
     pub(super) marks: Vec<(usize, char)>,
 }
 
-/// How the attempt to write the file ended.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Saved {
     Written,
-    /// Another program has written something else. Nothing was written.
+    /// Nothing was written.
     ChangedOutside,
 }
 
@@ -97,7 +95,6 @@ pub(super) struct Session {
     /// The entry that keys work on.
     pub(super) here: Option<EntryId>,
     open: HashSet<u64>,
-    /// The entries that the tree shows.
     pub(super) rows: Vec<EntryId>,
     pub(super) row: usize,
     pub(super) line: usize,
@@ -118,16 +115,15 @@ pub(super) struct Session {
     pub(super) traps: Vec<Trap>,
     /// The entries with a trap or with a key that is there twice.
     pub(super) trapped: Vec<EntryId>,
-    /// What to do about a broken text, the best one first.
+    /// The best one first.
     pub(super) repairs: Vec<Repair>,
     /// What a broken text looks like if it is no YAML.
     pub(super) looks_like: Option<&'static str>,
-    /// The broken text whose repair was made, and which one it was, so that the next time another one is made.
+    /// The broken text that was repaired, and with which repair. The next time another one is made.
     tried: Option<(String, usize)>,
     pub(super) draft: Option<Result<Draft>>,
     pub(super) checked: Option<Box<Outline>>,
     pub(super) why: Option<Box<Why>>,
-    /// The entry that `why` is about.
     why_entry: Option<EntryId>,
     /// The number of the last question.
     asked: u64,
@@ -219,7 +215,7 @@ impl Session {
         self.outline.text.len() > LONG
     }
 
-    /// Waits for the text after a change. Everything else that comes meanwhile is taken too.
+    /// Takes every other answer that comes meanwhile.
     fn read(&mut self) -> Result<Box<Reading>> {
         loop {
             match self.engine.wait()? {
@@ -229,7 +225,7 @@ impl Session {
         }
     }
 
-    /// Takes everything that the thread has finished. True if there is something new to draw.
+    /// True if there is something new to draw.
     pub(super) fn take_answers(&mut self) -> bool {
         let mut is_new = false;
         while let Some(answer) = self.engine.answer() {
@@ -269,7 +265,6 @@ impl Session {
         }
     }
 
-    /// Something is still on its way that the screen will show.
     pub(super) fn is_waiting(&self) -> bool {
         self.waits_for_traps
             || self.waits_for_repairs
@@ -291,7 +286,6 @@ impl Session {
         }
     }
 
-    /// Waits for one kind of answer and takes all others.
     pub(super) fn wait_for<Value>(
         &mut self,
         pick: impl Fn(Answer) -> std::result::Result<Value, Answer>,
@@ -304,7 +298,6 @@ impl Session {
         }
     }
 
-    /// Finds out how the line will look with a value that is typed right now.
     pub(super) fn ask_for_draft(&mut self, change: Change) {
         let number = self.next_number();
         self.waits_for_draft = Some(number);
@@ -317,7 +310,6 @@ impl Session {
         self.waits_for_draft = None;
     }
 
-    /// Finds out if a text can be read that is typed right now.
     pub(super) fn ask_for_check(&mut self, text: String) {
         let number = self.next_number();
         self.waits_for_check = Some(number);
@@ -325,7 +317,7 @@ impl Session {
         self.wait_until(|session| session.waits_for_check.is_none());
     }
 
-    /// Asks how programs read the chosen value, once for each entry.
+    /// Only once for each entry.
     pub(super) fn ask_why(&mut self) {
         if self.here == self.why_entry {
             return;
@@ -432,7 +424,6 @@ impl Session {
         self.is_gone() || self.saved != self.outline.text
     }
 
-    /// True if somebody has removed the file.
     pub(super) fn is_gone(&self) -> bool {
         self.gone.is_some()
     }
@@ -442,7 +433,7 @@ impl Session {
         self.file.is_some()
     }
 
-    /// Waits until all traps are known, for somebody who reads line by line.
+    /// For somebody who reads line by line.
     pub(super) fn wait_for_traps(&mut self) {
         while self.waits_for_traps {
             let Ok(answer) = self.engine.wait() else { return };
@@ -490,7 +481,7 @@ impl Session {
         self.open.contains(&self.outline.entry(entry).identity)
     }
 
-    /// Chooses an entry, opens everything around it and moves both sides there.
+    /// Opens everything around it and moves both sides there.
     pub(super) fn choose(&mut self, entry: EntryId) {
         let around: Vec<u64> = self
             .outline
@@ -526,7 +517,6 @@ impl Session {
         self.row = self.row_of_here();
     }
 
-    /// Chooses the entry at a place of the text, for a click.
     pub(super) fn go_to_place(&mut self, at: usize) {
         self.line = self.outline.line_of(at);
         self.here = self.outline.at_place(at);
@@ -663,7 +653,7 @@ impl Session {
         }
     }
 
-    /// Shows the whole tree again. The words stay marked.
+    /// The words stay marked.
     pub(super) fn stop_finding(&mut self) {
         self.is_finding = false;
         match self.here {
@@ -680,12 +670,11 @@ impl Session {
         self.refresh();
     }
 
-    /// True if the tree only shows what was found.
     pub(super) fn shows_found(&self) -> bool {
         self.is_finding && !self.words.is_empty()
     }
 
-    /// Goes to the next entry of a list, from the last one back to the first one.
+    /// After the last one comes the first one again.
     pub(super) fn go_to_next(&mut self, list: &[EntryId], is_down: bool, what: &str) {
         let here = self.here.unwrap_or(0);
         let next = if is_down {
@@ -705,7 +694,6 @@ impl Session {
         }
     }
 
-    /// What somebody should know about an entry before anything else: its trap, or the other entry with its key.
     pub(super) fn warning(&self, id: EntryId) -> Option<String> {
         let entry = self.outline.entry(id);
         if !entry.is_double {
@@ -757,7 +745,7 @@ impl Session {
 
     // ---- changing
 
-    /// Why an entry cannot be changed, before anybody types something.
+    /// The place for a change, or why there can be none.
     pub(super) fn check_can_change(&self, entry: EntryId) -> Result<(usize, Path)> {
         if self.outline.problem.is_some() {
             let hint = "i or e opens the line with the mistake";
@@ -789,7 +777,7 @@ impl Session {
         Ok((found.document, path))
     }
 
-    /// Makes a change if the proof holds: everything else in the file is read as before. False if nothing is different.
+    /// Everything else in the file has to be read as before. False if nothing is different.
     pub(super) fn commit(&mut self, change: Change) -> Result<bool> {
         let chosen = self.here.map(|here| self.outline.entry(here).identity);
         self.engine.ask(Question::Change(change.clone()));
@@ -820,7 +808,7 @@ impl Session {
         self.done.push(done);
     }
 
-    /// Adds what was done to a note that came with the change.
+    /// Keeps a note that came with the change.
     fn say_done(&mut self, text: String) {
         let text = match self.message.take() {
             Some((_, note)) => format!("{text}. {note}"),
@@ -829,7 +817,7 @@ impl Session {
         self.say(Tone::Good, text);
     }
 
-    /// Takes a whole new text, even if it is still broken.
+    /// The text may still be broken. False if nothing is different.
     pub(super) fn commit_text(&mut self, text: String) -> Result<bool> {
         if text == self.outline.text {
             return Ok(false);
@@ -846,7 +834,7 @@ impl Session {
         Ok(true)
     }
 
-    /// The best possible repair in words: the line if it is another one than the line of the mistake, and what to do.
+    /// The line is named only if it is not the one with the mistake.
     pub(super) fn repair_in_words(&self) -> Option<String> {
         let repair = self.repairs.get(self.next_repair())?;
         let line = |problem: &Problem| problem.place.map_or(1, |place| place.line);
@@ -865,7 +853,7 @@ impl Session {
         tried.map_or(0, |(_, number)| (number + 1) % self.repairs.len().max(1))
     }
 
-    /// Makes the possible repair. It is a change like all others, so it can be taken back and is only written with `s`.
+    /// It can be taken back like every change, and only `s` writes it.
     pub(super) fn repair(&mut self) -> Result<()> {
         if self.outline.problem.is_none() {
             self.say(Tone::Information, "the file can be read, there is nothing to repair");
@@ -913,7 +901,6 @@ impl Session {
         Ok(())
     }
 
-    /// The value as it stands in the file, on one line.
     fn written_value(&self, entry: EntryId) -> String {
         let raw = self.outline.text.get(self.outline.entry(entry).value.clone());
         match first_line(raw.unwrap_or_default().trim_end()) {
@@ -922,7 +909,6 @@ impl Session {
         }
     }
 
-    /// Puts quotes around a value, so that every program reads it as a text.
     pub(super) fn make_text(&mut self, entry: EntryId) -> Result<()> {
         self.check_can_change(entry)?;
         let found = self.outline.entry(entry);
@@ -943,7 +929,6 @@ impl Session {
         self.set(entry, &raw, ReadAs::Text)
     }
 
-    /// The map or the list that a new entry goes into.
     pub(super) fn place_for_new_entry(&self) -> Result<EntryId> {
         let Some(here) = self.here else {
             return if self.outline.problem.is_some() {
@@ -958,7 +943,7 @@ impl Session {
         self.check_can_change(place).map(|_| place)
     }
 
-    /// What somebody has typed for a new entry: `key: value` in a map, a value in a list.
+    /// `typed` is `key: value` in a map and a value in a list.
     pub(super) fn new_entry(&self, around: EntryId, typed: &str) -> Result<Change> {
         let place = self.outline.entry(around);
         let is_empty_file = self.outline.entries.is_empty();
@@ -1056,7 +1041,7 @@ impl Session {
         Ok(())
     }
 
-    /// Removes one of two entries with the same key. No path can name it, so the map around it is edited as a text.
+    /// No path can name one of two equal keys, so the map around it is edited as a text.
     fn without_double(&mut self, entry: EntryId) -> Result<Change> {
         let found = self.outline.entry(entry).clone();
         let around = found.parent.unwrap_or(0);
@@ -1074,7 +1059,6 @@ impl Session {
         })
     }
 
-    /// An entry as a text to edit.
     pub(super) fn edit_text(&mut self, document: usize, path: &Path) -> Result<String> {
         self.engine.ask(Question::EditText(document, path.clone()));
         self.wait_for(|answer| match answer {
@@ -1108,7 +1092,7 @@ impl Session {
         Ok(area)
     }
 
-    /// Takes an edited text. The area stays open if it does not fit.
+    /// If this fails, the area stays open.
     pub(super) fn finish_area(&mut self, area: &Area) -> Result<()> {
         let text = area.text();
         match &area.target {
@@ -1157,7 +1141,6 @@ impl Session {
         Ok(())
     }
 
-    /// Says whether a text that was edited as a whole can be read now.
     pub(super) fn say_state(&mut self, is_new: bool) {
         match self.outline.problem.clone() {
             Some(problem) => {
@@ -1216,7 +1199,7 @@ impl Session {
 
     // ---- the same as commands
 
-    /// The changes since the file was written, as commands for a script. `None` if a command cannot do the same.
+    /// `None` if a command cannot do the same.
     pub(super) fn commands(&mut self) -> Option<Vec<String>> {
         if self.is_gone() {
             return None;
@@ -1286,7 +1269,7 @@ impl Session {
         Ok(Saved::Written)
     }
 
-    /// Looks if another program has changed the file. True if there is something new to draw.
+    /// True if there is something new to draw.
     pub(super) fn look_outside(&mut self, is_looking: bool) -> bool {
         let Some(file) = self.file.clone() else { return false };
         let stamp = stamp_of(&file);
@@ -1387,7 +1370,7 @@ impl Session {
         }
     }
 
-    /// Makes the own steps in a text of somebody else. Returns the paths that somebody else has changed too.
+    /// Returns the paths that the other program has changed too.
     fn make_again(&mut self, saved: &str, steps: Vec<Done>) -> Result<Vec<String>> {
         let mut own = saved.to_string();
         let mut both = Vec::new();
@@ -1428,7 +1411,7 @@ impl Session {
         self.file.as_deref()
     }
 
-    /// Starts at a line, or at a place in it. Both count from 1.
+    /// Both count from 1.
     pub(super) fn start_at(&mut self, line: usize, column: Option<usize>) {
         let line = line.saturating_sub(1).min(self.outline.line_count().saturating_sub(1));
         match column {
@@ -1451,7 +1434,7 @@ impl Session {
     }
 }
 
-/// A problem in a part, with the line that it has in the file. The column would be wrong.
+/// With the line that it has in the file. The column would be wrong.
 fn in_file(problem: Problem, first: usize) -> Problem {
     let line = problem.place.map_or(1, |place| place.line) + first;
     Problem {
@@ -1481,7 +1464,6 @@ fn left(count: usize) -> String {
     }
 }
 
-/// All problems of a plan as one.
 pub(super) fn one_problem(problems: files::Problems) -> Problem {
     let count = problems.0.len();
     let first = problems.0.into_iter().next();
@@ -1509,7 +1491,6 @@ fn exchange(text: &str, at: usize, old: &str, new: &str) -> String {
     [before, new, behind].concat()
 }
 
-/// Finds the piece that is different in two texts.
 fn done(old: &str, new: &str, change: Option<Change>, entry: Option<u64>) -> Done {
     let (start, end) = super::engine::different(old, new);
     let old_end = old.len() - (new.len() - end);
