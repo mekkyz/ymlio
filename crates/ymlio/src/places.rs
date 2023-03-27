@@ -1,4 +1,4 @@
-//! Which value somebody means: a file with a path or with a line, and one of several documents.
+//! Finds the value that is meant: by its path or its line, and in one of several documents.
 
 use crate::command_line::{Call, completion};
 use crate::failure::{Failure, Result};
@@ -6,9 +6,9 @@ use crate::input::{Source, is_same_file};
 use clap::{Arg, ArgAction, Command};
 use std::borrow::Cow;
 use ymlio_core::suggest::{closest, from_other_tools, paths};
-use ymlio_core::{Address, Kind, Path, Problem, Tree, is_yaml_name};
+use ymlio_core::{Address, DocumentTitle, Kind, Path, Problem, Tree, is_yaml_name};
 
-/// A file, perhaps with a line and a column behind it, as in `compose.yml:14:7`.
+/// A file with a line and a column if they are given, as in `compose.yml:14:7`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Named {
     pub(crate) file: String,
@@ -48,7 +48,7 @@ fn split_number(text: &str) -> Option<(&str, usize)> {
     Some((before, number))
 }
 
-/// What to look for in a file: a path as it was typed, or a line.
+/// What to look for in a file.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Wanted {
     Path {
@@ -77,18 +77,23 @@ impl Wanted {
         })
     }
 
+    /// The value of `FILE:LINE`, `None` without a line.
+    pub(crate) fn line(typed: &str, named: &Named) -> Option<Wanted> {
+        let (line, column) = named.line?;
+        Some(Wanted::Line {
+            typed: typed.to_string(),
+            line,
+            column,
+        })
+    }
+
     /// The value for a command with `FILE PATH` or `FILE:LINE`.
     pub(crate) fn of(call: &Call, word: &str, named: &Named) -> Result<Wanted> {
-        let path = call.value("path");
-        match (named.line, path) {
+        match (Wanted::line(word, named), call.value("path")) {
             (Some(_), Some(path)) => Err(Failure::wrong_use(format!(
                 "{word} already names a value, so \"{path}\" is one argument too many"
             ))),
-            (Some((line, column)), None) => Ok(Wanted::Line {
-                typed: word.to_string(),
-                line,
-                column,
-            }),
+            (Some(line), None) => Ok(line),
             (None, Some(path)) => Wanted::path(call, &path),
             (None, None) => Err(
                 match word
@@ -105,7 +110,7 @@ impl Wanted {
     }
 }
 
-/// A path in the form of another tool, if the file on the command line has a value there.
+/// A path as other tools write it, if the file on the command line has a value there.
 fn in_named_file(call: &Call, typed: &str) -> Option<Path> {
     let path = from_other_tools(typed)?;
     let text = std::fs::read_to_string(Named::read(&call.value("file")?).file).ok()?;
@@ -119,7 +124,7 @@ pub(crate) fn wrong_path(problem: Problem) -> Failure {
     Failure::wrong_use(problem.message).tip(problem.hint)
 }
 
-/// False if nothing is at this place, and an error if it cannot be said, such as for a key that is there twice.
+/// An error if it is not clear, such as for a key that is there twice.
 pub(crate) fn has_value(tree: &Tree, document: usize, address: &Address) -> ymlio_core::Result<bool> {
     match tree
         .locate(document, address)
@@ -131,13 +136,13 @@ pub(crate) fn has_value(tree: &Tree, document: usize, address: &Address) -> ymli
     }
 }
 
-fn all<Item>(items: &[Item], mut is_true: impl FnMut(&Item) -> ymlio_core::Result<bool>) -> ymlio_core::Result<bool> {
-    for item in items {
-        if !is_true(item)? {
-            return Ok(false);
-        }
+/// The name that `--document` takes: `kind/name`, or the number if a document has none.
+pub(crate) fn document_name(title: &DocumentTitle, number: usize) -> String {
+    if title.kind.is_empty() || title.name.is_empty() {
+        (number + 1).to_string()
+    } else {
+        format!("{}/{}", title.kind, title.name)
     }
-    Ok(true)
 }
 
 /// Which documents of a file are meant.
@@ -261,8 +266,11 @@ impl Choice {
     pub(crate) fn matching(&self, tree: &Tree) -> ymlio_core::Result<Vec<usize>> {
         let mut found = Vec::new();
         for number in 0..tree.documents().len() {
-            let is_true = |condition: &Condition| condition.is_true(tree, number);
-            if all(&self.conditions, is_true)? {
+            let mut is_meant = true;
+            for condition in &self.conditions {
+                is_meant = is_meant && condition.is_true(tree, number)?;
+            }
+            if is_meant {
                 found.push(number);
             }
         }
@@ -278,8 +286,7 @@ impl Choice {
         found.map_err(|problem| self.explain(call, source, tree, wanted, problem))
     }
 
-    /// All documents that a change is for. More than one only if the person asked for it. Documents that `--where` chooses
-    /// and that do not have the value are left out, unless new keys are wanted.
+    /// All places that a change is for, more than one only with `--where` or `--all-documents`.
     pub(crate) fn several(
         &self,
         call: &Call,
@@ -298,34 +305,22 @@ impl Choice {
         let looked_for = list.as_ref().unwrap_or(address);
         if self.has_conditions() {
             let matching = self.matching(tree).map_err(wrong)?;
-            let conditions = self.shown_conditions();
-            if matching.is_empty() {
-                let failure = Failure::new(format!("no document has {conditions}")).in_file(source.shown_name());
-                return Err(failure.tip(self.similar_condition(call, tree).unwrap_or_default()));
-            }
-            let first = matching.first().copied().unwrap_or_default();
+            let Some(first) = matching.first().copied() else {
+                let message = format!("no document has {}", self.shown_conditions());
+                let similar = self.similar_condition(call, tree).unwrap_or_default();
+                return Err(Failure::new(message).in_file(source.shown_name()).tip(similar));
+            };
             let mut found = Vec::new();
             for number in matching {
                 if creates || has_value(tree, number, looked_for).map_err(wrong)? {
-                    found.push(number);
+                    found.push(exact(number).map_err(wrong)?);
                 }
             }
             if found.is_empty() {
-                let path = tree.locate(first, looked_for).ok().or_else(|| typed.parse().ok());
-                let similar = path.map(|path| paths(tree, first, &path)).unwrap_or_default();
-                let failure =
-                    Failure::new(format!("no document with {conditions} has {typed}")).in_file(source.shown_name());
-                return Err(match similar.first() {
-                    Some(similar) => failure.tip(call.did_you_mean(typed, &similar.to_string())),
-                    None if call.command() == "ymlio set" => failure.tip(format!("{} adds it", call.with("--create"))),
-                    None => failure,
-                });
+                let failure = self.nothing_to_change(call, tree, first, typed, looked_for);
+                return Err(failure.in_file(source.shown_name()));
             }
-            return found
-                .into_iter()
-                .map(exact)
-                .collect::<ymlio_core::Result<_>>()
-                .map_err(wrong);
+            return Ok(found);
         }
         if self.has_all {
             let found = tree.locate_all(looked_for).map_err(wrong)?;
@@ -339,7 +334,19 @@ impl Choice {
         Ok(vec![self.one(call, source, tree, wanted)?])
     }
 
-    /// Says what is wrong with a path or a document, with the whole command that was probably meant.
+    /// None of the documents that `--where` chooses has the value.
+    fn nothing_to_change(&self, call: &Call, tree: &Tree, first: usize, typed: &str, address: &Address) -> Failure {
+        let failure = Failure::new(format!("no document with {} has {typed}", self.shown_conditions()));
+        let path = tree.locate(first, address).ok().or_else(|| typed.parse().ok());
+        let similar = path.map(|path| paths(tree, first, &path)).unwrap_or_default();
+        match similar.first() {
+            Some(similar) => failure.tip(call.did_you_mean(typed, &similar.to_string())),
+            None if call.command() == "ymlio set" => failure.tip(format!("{} adds it", call.with("--create"))),
+            None => failure,
+        }
+    }
+
+    /// Adds to a problem the command that was probably meant.
     pub(crate) fn explain(
         &self,
         call: &Call,
@@ -461,7 +468,7 @@ impl Condition {
     }
 }
 
-/// Notices a pattern without quotes: then the shell puts names of files where a path should be.
+/// Without quotes, the shell puts names of files in place of a pattern.
 pub(crate) fn refuse_files_as_paths(call: &Call, file: &str, words: &[String]) -> Result<()> {
     let is_file =
         |word: &&String| is_yaml_name(word) && std::path::Path::new(word).is_file() && !is_same_file(word, file);

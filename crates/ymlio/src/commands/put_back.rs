@@ -1,4 +1,4 @@
-//! `ymlio combine DIR --into FILE`: the way back from the parts to the file.
+//! `ymlio combine DIR --into FILE`: puts parts back into the file they come from.
 
 use super::parts::{PartFiles, PartOptions, about_twin, open_folder};
 use crate::command_line::Call;
@@ -22,7 +22,8 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
     };
     let named = Named::read(&word);
     let options = PartOptions::of(call, &word, &named)?;
-    if !call.has("dry-run") {
+    let is_trial = call.has("dry-run");
+    if !is_trial {
         settle(&named.file)?;
     }
     let whole = Source::read(call, &named.file)?;
@@ -35,7 +36,6 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
     let tree = source.tree()?;
     let plan = options.plan(call, &source, &tree, &[])?;
     let place = options.place(call, &source, &tree)?;
-    let is_trial = call.has("dry-run");
     open_folder(call, folder, is_trial)?;
     if !is_trial {
         for file in plan.files() {
@@ -45,11 +45,8 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
     let parts = PartFiles::read(call, &plan, &source.name, folder)?;
     parts.say_left_out(&source.name);
     let twins = parts.twins.iter();
-    Failure::all(
-        twins
-            .map(|(place, part)| Failure::new(about_twin(place, part)))
-            .collect(),
-    )?;
+    let failures = twins.map(|(place, part)| Failure::new(about_twin(place, part)));
+    Failure::all(failures.collect())?;
     let back = options.with(&source.name, place.as_ref(), &[], |split| {
         tree.put_back(
             &parts.files,
@@ -67,18 +64,14 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
         broken.unwrap_or_else(|| explain(call, &source, folder, problem))
     })?;
     let text = format!("{header}{}", back.changed.text);
-    let say_changes = || {
-        for change in &back.parts {
-            say(describe(folder, change));
-        }
-        say_notes(&source.name, &back.changed.notes);
-    };
+    for change in &back.parts {
+        say(describe(folder, change));
+    }
+    say_notes(&source.name, &back.changed.notes);
     if is_trial {
-        say_changes();
         Changes::new(&whole.text, &text).print(&source.name)?;
         return Ok(Answer::Fine);
     }
-    say_changes();
     save(&source.name, &whole.text, &text)?;
     Ok(Answer::Fine)
 }

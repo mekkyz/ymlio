@@ -13,7 +13,7 @@ const TRY: &[&str] = &[
     "ymlio split compose.yml --at services -o services",
 ];
 
-/// The first page. Commands stand in the order in which people need them.
+/// What `ymlio --help` shows.
 pub(crate) fn front_page(ink: Ink) -> String {
     let mut page =
         String::from("Takes YAML files apart and puts them together again.\nWhat you do not touch stays as it is.\n\n");
@@ -59,7 +59,6 @@ pub(crate) fn front_page(ink: Ink) -> String {
     page
 }
 
-/// Prints the first page, or the page of a command.
 pub(crate) fn show(names: &[String]) -> Result<Answer> {
     let ink = Ink::for_data();
     let Some(name) = names.first().filter(|name| !name.starts_with('-') && *name != "help") else {
@@ -78,7 +77,6 @@ pub(crate) fn show(names: &[String]) -> Result<Answer> {
     Ok(Answer::Fine)
 }
 
-/// The help of one command.
 fn page(name: &str, ink: Ink) -> Option<String> {
     let mut root = command();
     root.build();
@@ -91,7 +89,7 @@ fn page(name: &str, ink: Ink) -> Option<String> {
     Some(lines.join("\n") + "\n")
 }
 
-/// Headings and the names of flags in colours.
+/// Puts headings and the names of flags in colours.
 fn painted(line: &str, ink: Ink) -> String {
     if !ink.is_on() {
         return line.to_string();
@@ -116,7 +114,7 @@ fn is_heading(word: &str) -> bool {
     matches!(word, "Usage" | "Arguments" | "Options" | "Examples")
 }
 
-/// The first page for a script that calls only `ymlio`.
+/// The first page on standard error, for a script that calls `ymlio` without anything.
 pub(crate) fn say_front_page() {
     say_line(front_page(Ink::for_messages()).trim_end_matches('\n'));
 }

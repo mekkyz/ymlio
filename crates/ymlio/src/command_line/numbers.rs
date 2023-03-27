@@ -1,9 +1,9 @@
-//! Lets `ymlio set FILE PATH -5` and `ymlio get -:14` work, where the words with a minus are no flags.
+//! Lets `ymlio set FILE PATH -5` and `ymlio get -:14` work, where a word with a minus is no flag.
 
 /// No argument of a program can hold this character.
 const MARK: char = '\0';
 
-/// Marks values that start with a minus, so that they are not read as flags.
+/// Marks values that start with a minus, so that clap does not read them as flags.
 pub(super) fn protect(command: &str, arguments: &[String]) -> Vec<String> {
     let end = arguments
         .iter()
@@ -27,7 +27,7 @@ fn is_line_of_input(argument: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(|letter: char| letter.is_ascii_digit()))
 }
 
-/// True for `-5`, `-.5`, `-.inf` and a list in the form of `- a`.
+/// True for `-5`, `-.5`, `-.inf` and a list such as `- a`.
 fn is_value(argument: &str) -> bool {
     let Some(rest) = argument.strip_prefix('-') else {
         return false;

@@ -2,10 +2,10 @@
 
 use super::{Entry, Group, path_word, switch, yaml_file};
 use crate::command_line::{Call, shell_word};
-use crate::failure::{Answer, Failure, Result};
+use crate::failure::{Answer, Result};
 use crate::input::Source;
 use crate::output::{print_text, say_note};
-use crate::places::{Choice, Named, Wanted};
+use crate::places::{Choice, Named, Wanted, document_name};
 use clap::Command;
 
 pub(super) const ENTRY: Entry = Entry {
@@ -57,11 +57,7 @@ fn run(call: &Call) -> Result<Answer> {
         tree.find(document, &path).map_err(wrong)?;
         let others = tree.documents_with(&path).map_err(wrong)?;
         if others.len() > 1 {
-            let title = tree.document_title(document);
-            let name = match (title.kind.as_str(), title.name.as_str()) {
-                ("", _) | (_, "") => (document + 1).to_string(),
-                (kind, name) => format!("{kind}/{name}"),
-            };
+            let name = document_name(&tree.document_title(document), document);
             say_note(format!(
                 "{} documents have this path, this is --document {}",
                 others.len(),
@@ -78,12 +74,4 @@ fn run(call: &Call) -> Result<Answer> {
     }
     print_text(&text)?;
     Ok(Answer::Fine)
-}
-
-/// A line has to belong to one value, so a command never guesses.
-pub(super) fn needs_file(name: &str) -> Result<()> {
-    if name == crate::input::STANDARD_INPUT {
-        return Err(Failure::wrong_use("standard input cannot be edited, name a file"));
-    }
-    Ok(())
 }

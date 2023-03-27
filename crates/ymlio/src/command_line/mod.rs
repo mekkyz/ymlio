@@ -1,4 +1,4 @@
-//! The words of a command line: which command is meant, with which flags, and what to say about a mistake.
+//! Finds the command that is meant, reads its flags and explains mistakes.
 
 mod call;
 pub(crate) mod completion;
@@ -9,14 +9,13 @@ mod shells;
 
 pub(crate) use call::{Call, corrected, shell_word};
 
-use crate::commands::{ALL, Entry, look};
+use crate::commands::{self, ALL, Entry, look};
 use crate::failure::{Answer, Failure, Result};
 use crate::view::Options;
 use clap::{ArgAction, Command};
 use std::process::ExitCode;
 
-/// Runs the command that stands on the command line. The exit code is 0 if everything is fine, 1 for a difference or a
-/// finding, and 2 for wrong use or an error.
+/// Runs the command line. Exit codes: 0 fine, 1 a difference or a finding, 2 wrong use or an error.
 pub fn run() -> ExitCode {
     let arguments: std::result::Result<Vec<String>, _> = std::env::args_os()
         .skip(1)
@@ -29,10 +28,7 @@ pub fn run() -> ExitCode {
     if completion::answer_shell(&arguments) {
         return ExitCode::SUCCESS;
     }
-    let command = match ALL
-        .iter()
-        .find(|entry| arguments.first().is_some_and(|word| word == entry.name))
-    {
+    let command = match arguments.first().and_then(|word| commands::find(word)) {
         Some(entry) => format!("ymlio {}", entry.name),
         None => "ymlio".to_string(),
     };
@@ -50,7 +46,7 @@ fn start(arguments: Vec<String>) -> Result<Answer> {
     let Some(first) = arguments.first().cloned() else {
         return look::without_file(&Options::with_history());
     };
-    if let Some(entry) = ALL.iter().find(|entry| entry.name == first) {
+    if let Some(entry) = commands::find(&first) {
         return run_entry(entry, arguments);
     }
     match first.as_str() {
@@ -61,7 +57,6 @@ fn start(arguments: Vec<String>) -> Result<Answer> {
     }
 }
 
-/// Reads the flags of a command and runs it.
 pub(crate) fn run_entry(entry: &Entry, arguments: Vec<String>) -> Result<Answer> {
     let protected = numbers::protect(entry.name, &arguments);
     let words = std::iter::once("ymlio").chain(protected.iter().map(String::as_str));
@@ -78,7 +73,7 @@ pub(crate) fn run_entry(entry: &Entry, arguments: Vec<String>) -> Result<Answer>
     (entry.run)(&Call::new(entry.name, arguments, matches.clone()))
 }
 
-/// The whole command line with all commands, as the help and the tab key need it.
+/// All commands with their flags.
 pub(crate) fn command() -> Command {
     let root = Command::new("ymlio")
         .disable_help_subcommand(true)
@@ -88,18 +83,11 @@ pub(crate) fn command() -> Command {
     ALL.iter().fold(root, |root, entry| root.subcommand(definition(entry)))
 }
 
-/// A command with everything that all commands have in common.
+/// Adds what all commands have in common.
 fn definition(entry: &Entry) -> Command {
-    let usage = entry.usage.lines().map(|line| format!("ymlio {} {line}", entry.name));
-    let usage = usage.collect::<Vec<_>>().join("\n       ");
-    let usage = if usage.is_empty() {
-        format!("ymlio {}", entry.name)
-    } else {
-        usage
-    };
     let command = (entry.define)(Command::new(entry.name))
         .about(format!("{}\n\n{}", entry.summary, entry.text.trim()))
-        .override_usage(usage)
+        .override_usage(entry.usage_lines().join("\n       "))
         .args_override_self(true)
         .disable_version_flag(true)
         .disable_help_flag(true)
@@ -111,9 +99,10 @@ fn definition(entry: &Entry) -> Command {
                 .action(ArgAction::HelpShort)
                 .help("Show this help"),
         );
-    // words are checked by the command itself, which can say more about them
-    let is_hidden = entry.group.is_none();
-    command.mut_args(|argument| argument.required(false)).hide(is_hidden)
+    command
+        // the command itself can say more about a missing word
+        .mut_args(|argument| argument.required(false))
+        .hide(entry.group.is_none())
 }
 
 #[cfg(test)]

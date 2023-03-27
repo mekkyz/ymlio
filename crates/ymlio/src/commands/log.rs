@@ -74,13 +74,13 @@ fn run(call: &Call) -> Result<Answer> {
         has_comments: call.has("comments"),
         has_lines: call.has("patch"),
     };
-    // a line and a JSON Pointer mean the same value here as in every other command
+    // looked up in the file of today, so that they mean the same as in every other command
     if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
         let source = Source::read(call, &named.file)?;
         let tree = source.tree()?;
         let (document, path) = choice.one(call, &source, &tree, wanted)?;
         if named.line.is_some() && tree.find(document, &path).is_err() {
-            // a key is there twice, so only the line says which one is meant
+            // the key is there twice, so only the line is exact
             request.file = word.clone();
         } else {
             request.path = Some(path.to_string());
@@ -108,7 +108,7 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(Answer::Fine)
 }
 
-/// The list without a path has only the values of today, and the one that somebody removed can be the reason for the question.
+/// The list without a path only has values that are still there, so this names the others.
 fn removed_values(call: &Call, word: &str, request: &Request) -> Option<String> {
     let everything = Request {
         path: Some(String::new()),
@@ -137,7 +137,6 @@ fn is_resolved_today(wanted: &Wanted) -> bool {
     }
 }
 
-/// The columns of the terminal.
 fn width() -> usize {
     const LEAST: usize = 40;
     const USUAL: usize = 80;
@@ -145,7 +144,7 @@ fn width() -> usize {
     asked.map_or(USUAL, |(columns, _)| usize::from(columns)).max(LEAST)
 }
 
-/// The same words as in all other commands, if they fit.
+/// Explains a problem in the same words as the other commands, if possible.
 fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, problem: Problem) -> Failure {
     let typed = call.value("path").unwrap_or_default();
     let has_similar = |failure: &Failure| {

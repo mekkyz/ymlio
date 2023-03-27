@@ -144,7 +144,7 @@ fn planned(plan: &Plan) -> Vec<Planned> {
     files.chain(plan.folders().iter().map(Planned::folder)).collect()
 }
 
-/// A part with its folder, and with a `/` at the end if it is a folder.
+/// Where a part is, a folder ends with `/`.
 fn place(folder: &str, written: &Written) -> String {
     let end = if written.name.ends_with('/') { "/" } else { "" };
     joined(folder, written.name.trim_end_matches('/')) + end
@@ -205,7 +205,7 @@ fn say_results(outcome: &Outcome, folder: &str) {
     }
 }
 
-/// Prints one part as it is, and several as one stream with their names as comments.
+/// Several parts become one stream with their names as comments.
 fn print_parts(plan: &Plan) -> Result<Answer> {
     if let [file] = plan.files() {
         print_text(&file.part.text)?;
