@@ -256,9 +256,7 @@ fn mentioned_commands_and_flags_exist() {
     assert!(commands.len() > 15, "{commands:?}");
     let mut count = 0;
     for (name, page) in pages() {
-        // the tests of the old version are told with old messages
-        let page = page.split("### Tests of the Go version").next().unwrap();
-        for piece in pieces(page) {
+        for piece in pieces(&page) {
             let mentioned = if piece.language.is_none() {
                 code_spans(&piece.text)
             } else if marked(&piece.mark, "not run").is_some() {
