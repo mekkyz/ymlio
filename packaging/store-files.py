@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the files for Homebrew, Scoop and winget from the checksums of a release.
-
-Usage: store-files.py VERSION checksums.txt OUTPUT_FOLDER
-"""
+"""Writes the files for Homebrew, Scoop and winget. Usage: store-files.py VERSION checksums.txt OUTPUT_FOLDER"""
 
 import json
 import pathlib
