@@ -1,4 +1,4 @@
-// The page shows commands that "do the same". YMLIO names the real program, without it this test is left out.
+// The commands that the page shows, with the real program named in YMLIO.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";

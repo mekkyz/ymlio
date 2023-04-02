@@ -1,4 +1,4 @@
-// The built page in a real browser. Every test has a browser of its own, because there is only one keyboard in each.
+// The built page in a browser. Each test starts its own, because a browser has only one keyboard.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { after, describe, test } from "node:test";
@@ -24,7 +24,7 @@ const value = (tab, editor) => tab.$eval(`#${editor} textarea`, (field) => field
 const until = (tab, selector, words) =>
   tab.waitForFunction((selector, words) => document.querySelector(selector)?.textContent.replace(/\s+/g, " ").includes(words), {}, selector, words);
 const names = (tab) => tab.$$eval("#names [role=tab]", (tabs) => tabs.map((one) => one.textContent));
-/** The page works while somebody types, so it shows halves for a moment. */
+/** While somebody types, the page shows half a name for a moment. */
 const untilNames = (tab, expected) =>
   tab.waitForFunction(
     (expected) => JSON.stringify([...document.querySelectorAll("#names [role=tab]")].map((one) => one.textContent)) === expected,
@@ -32,7 +32,6 @@ const untilNames = (tab, expected) =>
     JSON.stringify(expected),
   );
 
-/** Selects a piece of a text, as a person does it before typing. */
 const mark = (tab, editor, piece) =>
   tab.$eval(
     `#${editor} textarea`,
@@ -111,7 +110,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.equal(await selected(), "3.10");
     await tab.keyboard.type('"3.10"');
     await until(tab, "#traps h3", "1 trap");
-    // while the last letters are still read, the page speaks of a mistake
+    // until the last letters are read, the page reports a mistake
     await tab.waitForFunction(() => document.querySelector("#whole-counts").textContent.replace(/\s+/g, " ").trim() === "1 trap 44 lines");
   });
 

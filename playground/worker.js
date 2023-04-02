@@ -14,7 +14,7 @@ onmessage = async ({ data }) => {
       postMessage({ id, answer: library[kind](...texts) });
     }
   } catch (error) {
-    // after a crash its memory cannot be trusted any more
+    // after a crash its memory cannot be trusted
     if (bytes) library = await Library.from(bytes).catch(() => undefined);
     postMessage({ id, error: String(error) });
   }
