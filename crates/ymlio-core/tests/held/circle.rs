@@ -1,9 +1,9 @@
-//! A split loses nothing, and what is put back changes only its own place.
+//! A split loses nothing, and putting a part back changes only its place.
 
 use super::*;
 use ymlio_core::{File, Plan, PutBackOptions, SplitBy, SplitOptions};
 
-/// The nodes of a document as a path names them, with aliases written out.
+/// The data of a node given by its path, aliases expanded.
 fn data_at(all: &[AllData], document: usize, place: &[usize]) -> Option<String> {
     let found = all.get(document)?.iter().find(|(other, _)| other == place);
     found.map(|(_, data)| data.clone())
@@ -13,7 +13,7 @@ fn read_all(documents: &[Value]) -> Option<Vec<AllData>> {
     documents.iter().map(all_data).collect()
 }
 
-/// The data of a text that has one value, aliases written out. `None` if the judge cannot read it.
+/// The data of a text with a single value. `None` if the judge cannot read it.
 fn one(judge: Judge, text: &str) -> Option<String> {
     match documents(judge, text)?.as_slice() {
         [] => Some("null".into()),
@@ -22,7 +22,7 @@ fn one(judge: Judge, text: &str) -> Option<String> {
     }
 }
 
-/// With several kinds, the one that counts for new lines can be another one after a change.
+/// With mixed line breaks, a change can also change which kind new lines get.
 fn kinds_of_breaks(text: &str) -> usize {
     let rest = text.replace("\r\n", "");
     let has = [text.len() > rest.len(), rest.contains('\n'), rest.contains('\r')];
@@ -45,7 +45,7 @@ fn files_of(plan: &Plan) -> Vec<File> {
     plan.files().iter().map(file).collect()
 }
 
-/// A text is split and put together again, then with another part, with a new one and without one.
+/// Splits a text and puts it back: unchanged, with a changed part, with a new one and without one.
 pub fn circle(judges: &[Judge], input: &[u8]) {
     let Some(([how, which], [value, text])) = parts::<2, 2>(input) else {
         return;
@@ -97,7 +97,6 @@ pub fn circle(judges: &[Judge], input: &[u8]) {
     remove_a_part(judges, text, &tree, &files, &options, which);
 }
 
-/// Every part holds the data of its place, with aliases written out.
 fn check_parts(judges: &[Judge], text: &str, plan: &Plan, all: &[Target]) {
     for (number, (judge, documents)) in fair(judges, text).into_iter().enumerate() {
         let Some(data) = read_all(&documents) else { continue };
@@ -116,7 +115,7 @@ fn documents_or_fail(judge: Judge, text: &str, what: &str) -> String {
     one(judge, text).unwrap_or_else(|| panic!("a judge cannot read a part, {what}"))
 }
 
-/// Everything outside of one place has the same data as before.
+/// All data outside of one place is unchanged.
 fn rest_stays(old: &[Value], new: &[Value], document: usize, place: &[usize], what: &str) {
     let (Some(old), Some(new)) = (read_all(old), read_all(new)) else {
         return;
@@ -183,7 +182,7 @@ fn change_a_part(
         }
         none_is_lost(&comments(&yaml(value)), &comments(&after_tree), &what);
     }
-    // the names of documents come from what is in them, so a changed one can have another name
+    // a document is named after its content, so a changed one can get another name
     let names = |tree: &Tree| -> Option<Vec<String>> {
         let plan = tree.plan_split(&options.split).ok()?;
         Some(plan.files().iter().map(|file| file.name.clone()).collect())
@@ -223,7 +222,7 @@ fn add_a_part(judges: &[Judge], text: &str, tree: &Tree, files: &[File], options
         };
         let count = |all: &[AllData]| all.iter().flatten().filter(|(_, data)| *data == wanted).count();
         assert!(count(&new) > count(&old), "the new part is not there, {what}");
-        // what is no collection around the new entry stays as it is
+        // collections that do not contain the new entry stay as they are
         for (number, old) in old.iter().enumerate() {
             let singles = old
                 .iter()

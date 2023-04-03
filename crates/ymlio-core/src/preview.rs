@@ -1,75 +1,74 @@
-//! The difference between two texts line by line, for a preview: as few lines as possible, cut where people would cut
-//! them, and with the changed words marked.
+//! A line diff for people, with the changed words marked.
 
 use crate::find::plural;
 use crate::sequence::common;
 use crate::text::visible;
 use std::ops::Range;
 
-/// Where a line is.
+/// The side of a diff that has a line.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Side {
-    /// In both texts.
+    /// Both texts.
     Same,
-    /// Only in the old text.
+    /// Only the old text.
     Old,
-    /// Only in the new text.
+    /// Only the new text.
     New,
 }
 
-/// A part of a line.
+/// A piece of a line.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Piece<'text> {
-    /// Its text, as it is in the file. Use [`visible`] before a person sees it.
+    /// The raw text. Use [`visible`] before printing it.
     pub text: &'text str,
-    /// It is different in the line that belongs to this one in the other text.
+    /// True if it differs from the matching line on the other side.
     pub is_changed: bool,
 }
 
-/// One line of a preview.
+/// A line of a diff.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Row<'text> {
-    /// Where the line is.
+    /// Which side has the line.
     pub side: Side,
-    /// Its number in the old text, the first one is 1.
+    /// The line number in the old text, counted from 1.
     pub old_line: Option<usize>,
-    /// Its number in the new text, the first one is 1.
+    /// The line number in the new text, counted from 1.
     pub new_line: Option<usize>,
-    /// The line without its line break. Only a line that was changed into another one has changed pieces.
+    /// The line without its line break. Only a changed line has changed pieces.
     pub pieces: Vec<Piece<'text>>,
-    /// The line break, empty at the end of a text without one.
+    /// The line break, empty if the text ends without one.
     pub line_break: &'text str,
-    /// Only the line break is different, so it has to be shown.
+    /// Only the line break differs.
     pub is_break_changed: bool,
 }
 
-/// Lines with a change, and some lines around them.
+/// Changed lines with some context.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Hunk<'text> {
-    /// The lines in the order of a preview: first the old ones, then the new ones.
+    /// Old lines come before new ones.
     pub rows: Vec<Row<'text>>,
-    /// Which lines of the old text these are, the first one is 0.
+    /// The range in the old text, counted from 0.
     pub old: Range<usize>,
-    /// Which lines of the new text these are, the first one is 0.
+    /// The range in the new text, counted from 0.
     pub new: Range<usize>,
 }
 
-/// All changes between two texts.
+/// The difference between two texts.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Preview<'text> {
-    /// The changes in their order. Empty if nothing is different.
+    /// Empty if nothing changed.
     pub hunks: Vec<Hunk<'text>>,
-    /// Lines that became other lines.
+    /// The number of changed lines.
     pub changed: usize,
-    /// Lines that are only in the new text.
+    /// The number of new lines.
     pub added: usize,
-    /// Lines that are only in the old text.
+    /// The number of removed lines.
     pub removed: usize,
-    /// Lines that stay exactly as they are.
+    /// The number of lines that are the same.
     pub same: usize,
 }
 
-/// A run of old lines that became a run of new lines. One of the two can be empty.
+/// Old lines that became new lines. One side can be empty.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Change {
     old: Range<usize>,
@@ -77,16 +76,7 @@ struct Change {
 }
 
 impl<'text> Preview<'text> {
-    /// Compares two texts. `around` is the number of unchanged lines that are shown next to a change.
-    ///
-    /// ```
-    /// use ymlio_core::preview::Preview;
-    ///
-    /// let preview = Preview::new("image: web:1.27\nport: 80\n", "image: web:1.29\nport: 80\n", 3);
-    /// assert_eq!(preview.summary(), "1 line changed, 1 stays exactly as it is");
-    /// let changed: Vec<_> = preview.hunks[0].rows[1].pieces.iter().filter(|piece| piece.is_changed).collect();
-    /// assert_eq!(changed[0].text, "29");
-    /// ```
+    /// Compares two texts and shows `around` unchanged lines next to each change.
     pub fn new(old: &'text str, new: &'text str, around: usize) -> Preview<'text> {
         let (old, new) = (split(old), split(new));
         let changes = changes(&old, &new);
@@ -107,7 +97,7 @@ impl<'text> Preview<'text> {
         preview
     }
 
-    /// One sentence such as "2 lines changed, 1 added, 42 stay exactly as they are".
+    /// A sentence such as "2 lines changed, 1 added, 42 stay exactly as they are".
     pub fn summary(&self) -> String {
         if self.hunks.is_empty() {
             return "nothing changed".into();
@@ -136,7 +126,7 @@ impl<'text> Preview<'text> {
         parts.join(", ")
     }
 
-    /// The changes in the form of `diff -u`, empty without a change. Control characters are visible in it.
+    /// The diff as printed by `diff -u`, with control characters made visible.
     pub fn unified(&self, old_name: &str, new_name: &str) -> String {
         if self.hunks.is_empty() {
             return String::new();
@@ -222,7 +212,7 @@ fn lines<'list, 'text>(all: &'list [&'text str], range: &Range<usize>) -> &'list
     all.get(range.clone()).unwrap_or_default()
 }
 
-/// The numbers of some lines in the form of `diff -u`.
+/// A range in the notation of `diff -u`.
 fn numbers(range: &Range<usize>) -> String {
     format!("{},{}", range.start + usize::from(!range.is_empty()), range.len())
 }
@@ -278,8 +268,7 @@ fn changes(old: &[&str], new: &[&str]) -> Vec<Change> {
     changes
 }
 
-/// New lines that repeat what is around them can stand at several places. They start best with the key that is least
-/// indented, and a comment stays with the line below it.
+/// Moves a run of repeated lines to the least indented key, keeping comments with the line below.
 fn slide(lines: &[&str], moving: &mut Range<usize>, other: &mut Range<usize>, before: usize, behind: usize) {
     let rank = |range: &Range<usize>| {
         let line = |place: usize| lines.get(place).map(|line| line.trim()).unwrap_or_default();
@@ -307,7 +296,7 @@ fn slide(lines: &[&str], moving: &mut Range<usize>, other: &mut Range<usize>, be
     }
 }
 
-/// Which old line became which new line: the same key, or a line that is mostly the same.
+/// Matches old and new lines with the same key or mostly the same text.
 fn partners(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
     let keys = |lines: &[&'_ str]| lines.iter().map(|line| key(line).to_string()).collect::<Vec<_>>();
     let same = common(&keys(old), &keys(new));
@@ -378,7 +367,6 @@ fn is_alike(old: &str, new: &str) -> bool {
     same * 2 >= length(&old).max(length(&new))
 }
 
-/// Marks the words that are different in two lines.
 fn mark<'text>(old: &mut Row<'text>, new: &mut Row<'text>) {
     let text = |row: &Row<'text>| row.pieces.first().map(|piece| piece.text).unwrap_or_default();
     let (old_text, new_text) = (text(old), text(new));
@@ -399,7 +387,7 @@ fn pieces<'text>(line: &'text str, words: &[&str], same: impl Iterator<Item = us
             *mark = false;
         }
     }
-    // a single dot between two changed numbers would only make it harder to read
+    // a lone dot between two changed numbers would only distract
     let is_small = |place: usize| {
         let is_marked = |place: Option<usize>| place.and_then(|place| is_changed.get(place)) == Some(&true);
         let is_sign = words
@@ -435,7 +423,7 @@ mod tests {
         Preview::new(old, new, 1).unified("a", "b")
     }
 
-    /// The preview as text with the changed words in angle brackets.
+    /// Changed words are in angle brackets.
     fn marked(old: &str, new: &str) -> Vec<String> {
         let show = |row: &Row| {
             let sign = match row.side {
@@ -453,7 +441,6 @@ mod tests {
         preview.hunks.iter().flat_map(|hunk| &hunk.rows).map(show).collect()
     }
 
-    /// Takes the old text and only the lines of the preview, and gives the new text.
     fn rebuild(old: &str, preview: &Preview) -> String {
         let old_lines = split(old);
         let (mut text, mut at) = (String::new(), 0);

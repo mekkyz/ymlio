@@ -1,4 +1,4 @@
-//! Changing values. Every change is proven before the next one starts.
+//! Sets values and adds entries.
 
 use crate::change::{Action, Change, Changed, Edit};
 use crate::cut::steps_in_words;
@@ -26,40 +26,28 @@ use crate::write::{
     quoted_if_needed, shortened, single_quoted,
 };
 
-/// How the text of a new value is understood.
+/// How the text of a new value is read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ReadAs {
-    /// A text stays a text. In place of anything else, and in a new place, the value is read as YAML.
+    /// As text if the old value is text, otherwise as YAML.
     #[default]
     LikeBefore,
-    /// Every character counts as it is.
+    /// As text, every character counts.
     Text,
-    /// The value is YAML, such as `8080`, `"8080"` or `[a, b]`.
+    /// As YAML, such as `8080`, `"8080"` or `[a, b]`.
     Yaml,
 }
 
-/// How a value is written, and what may be added for it.
+/// Options for [`Editor::set`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct SetOptions {
-    /// How the text of the value is understood.
+    /// How the new value is read.
     pub read_as: ReadAs,
-    /// Adds all maps and lists that are missing on the way, not only the last key.
+    /// Also creates missing parents, not only the last key.
     pub creates_path: bool,
 }
 
-/// Changes a text step by step. All steps together give one result with one proof, and a refused step changes nothing.
-///
-/// ```
-/// use ymlio_core::{Editor, SetOptions, parse};
-///
-/// let tree = parse("web:\n  image: \"nginx:1.25\" # pinned\n  ports: [80]\n").valid()?;
-/// let mut editor = Editor::new(&tree)?;
-/// editor.set(0, &"web.image".parse()?, "nginx:1.29", SetOptions::default())?;
-/// editor.set(0, &"web.ports[+]".parse()?, "443", SetOptions::default())?;
-/// let changed = editor.finish()?;
-/// assert_eq!(changed.text, "web:\n  image: \"nginx:1.29\" # pinned\n  ports: [80, 443]\n");
-/// # Ok::<(), ymlio_core::Problem>(())
-/// ```
+/// Changes a text in steps and proves the result. A step that fails changes nothing.
 #[derive(Clone, Debug)]
 pub struct Editor<'t> {
     original: &'t str,
@@ -70,7 +58,6 @@ pub struct Editor<'t> {
     checked: Checked,
 }
 
-/// What one step does.
 pub(crate) struct Done {
     pub(crate) text: String,
     pub(crate) checked: Checked,
@@ -79,7 +66,7 @@ pub(crate) struct Done {
 }
 
 impl<'t> Editor<'t> {
-    /// Starts with a text that has no mistakes.
+    /// Fails if the text has mistakes.
     pub fn new(tree: &Tree<'t>) -> Result<Editor<'t>> {
         if let Some(problem) = tree.problems().first() {
             return Err(problem.clone());
@@ -99,19 +86,17 @@ impl<'t> Editor<'t> {
         &self.text
     }
 
-    /// Writes a value at a path. If only the last key is missing, it is added at the end of its map, and `[+]` adds an
-    /// item at the end of a list. Everything else stays the same, comments too.
+    /// Sets a value. A missing last key is added to its map, and `[+]` appends to a list.
     pub fn set(&mut self, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<&mut Self> {
         self.step(|places| set(places, document, path, value, options))
     }
 
-    /// Removes the entry at a path with the comments next to it. Comments behind an empty line stay, and the last entry of
-    /// a map or a list leaves `{}` or `[]` behind.
+    /// Deletes an entry with its adjacent comments. An emptied collection becomes `{}` or `[]`.
     pub fn delete(&mut self, document: usize, path: &Path) -> Result<&mut Self> {
         self.step(|places| crate::delete::delete(places, document, path))
     }
 
-    /// Puts an edited text in place of the one from [`Tree::edit_text`]. Lines that were not edited stay the same.
+    /// Replaces a value by the edited text from [`Tree::edit_text`]. Lines that were not edited stay the same.
     pub fn replace(&mut self, document: usize, path: &Path, edited: &str) -> Result<&mut Self> {
         self.step(|places| crate::edit_text::replace(places, document, path, edited))
     }
@@ -130,7 +115,7 @@ impl<'t> Editor<'t> {
         self.notes.extend(done.notes);
     }
 
-    /// Asks the second parser about the old and the new text, and returns the result.
+    /// Checks the result with the second parser.
     pub fn finish(self) -> Result<Changed> {
         let (before, after) = (
             read_again(self.original, self.is_template),
@@ -148,7 +133,6 @@ impl<'t> Editor<'t> {
     }
 }
 
-/// Reads a text in the way of an older one.
 pub(crate) fn read_again(text: &str, is_template: bool) -> Tree<'_> {
     let templates = if is_template {
         Templates::Always
@@ -164,7 +148,7 @@ pub(crate) fn read_again(text: &str, is_template: bool) -> Tree<'_> {
     )
 }
 
-/// Tries all ways to write something, and returns the first one that changes nothing else.
+/// Returns the first way that changes nothing else.
 pub(crate) fn first_proven(
     places: &Places,
     expected: &Expected,
@@ -185,7 +169,7 @@ fn prove<'a>(places: &Places<'a>, expected: &Expected<'a>, edits: &[Edit]) -> Re
     expected.prove(places, edits)
 }
 
-/// Adds a line break that a value needs at the end of a file.
+/// Block text at the end of a file needs a line break.
 fn with_last_break(places: &Places, value: &Value, mut edits: Vec<Edit>) -> Vec<Edit> {
     let needs_break = value.root.is_some_and(|root| {
         let leaf = value.places.last_leaf(root);
@@ -202,7 +186,6 @@ fn with_last_break(places: &Places, value: &Value, mut edits: Vec<Edit>) -> Vec<
 
 // ---- existing values
 
-/// Puts a value where an old one is and proves the result.
 pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(String, Checked)> {
     let tree = parse_plain(value);
     let value_places = Places::new(&tree);
@@ -226,7 +209,7 @@ pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(St
     })
 }
 
-/// True for a comment such as the one in `| # comment`, which stays for the next value.
+/// A comment such as the one in `| # comment`, which stays for the next value.
 fn has_header_comment(places: &Places, old: NodeId) -> bool {
     let goes_on_below = places.is_block_text(old) || places.is_block_collection(old) && places.has_properties(old);
     let start = places.start(old);
@@ -315,9 +298,9 @@ pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, op
     })
 }
 
-/// The first step of a path that leads nowhere.
+/// The first step of a path that does not exist.
 struct Gap {
-    /// The map or the list where something can be added. `None` if the text has no document.
+    /// Where the entry can be added, `None` for a text without a document.
     collection: Option<NodeId>,
     depth: usize,
     problem: Problem,
@@ -366,7 +349,7 @@ fn find_gap(places: &Places, document: usize, path: &Path, problem: Problem) -> 
     Err(problem)
 }
 
-/// The key of a new entry, `None` for an item of a list.
+/// `None` for a list item.
 fn step_key(step: &Step, around: Option<Kind>) -> Result<Option<String>> {
     if around != Some(Kind::Map) && step.as_position() == Some(Position::End) {
         return Ok(None);
@@ -424,7 +407,7 @@ fn set_existing(
     })
 }
 
-/// Says which line needs an anchor that would be gone.
+/// Names the line that still needs the anchor.
 pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> Problem {
     let span = places.node(old).outer();
     let is_about = |id: NodeId| {
@@ -458,7 +441,7 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
     }
 }
 
-/// Tells that a change also counts for every alias of an anchor around the value.
+/// A change inside an anchored value also affects its aliases.
 pub(crate) fn alias_notes(places: &Places, changed: NodeId) -> Vec<Note> {
     let tree = places.tree;
     if tree.anchors().are_unused() {
@@ -488,7 +471,7 @@ fn empty_value() -> Problem {
     Problem::new("empty-value", "the new value is empty", hint)
 }
 
-/// Reads the text of a new value. The old value is `None` for a new place.
+/// `old` is `None` for a new entry.
 pub(crate) fn new_value(
     places: &Places,
     old: Option<NodeId>,
@@ -521,7 +504,7 @@ pub(crate) fn new_value(
     Ok((kept, notes))
 }
 
-/// Refuses a text that is not exactly one value. Returns its root, `None` for an empty text.
+/// Returns the root, `None` for an empty text.
 pub(crate) fn check_value(tree: &Tree, before: &str) -> Result<Option<NodeId>> {
     if let Some(problem) = tree.problems().first() {
         let message = format!("{before}{}", problem.message);
@@ -552,7 +535,7 @@ pub(crate) fn check_value(tree: &Tree, before: &str) -> Result<Option<NodeId>> {
     Ok(document.root.filter(|root| !tree.node(*root).outer().is_empty()))
 }
 
-/// Gives a text the line breaks of the text around it, but only if that does not change its data.
+/// Uses the line breaks of the surrounding text if that does not change the data.
 pub(crate) fn adapted_breaks(text: &str, newline: &str) -> String {
     let adapted = with_breaks(text, newline);
     if adapted == text {
@@ -568,8 +551,7 @@ pub(crate) fn adapted_breaks(text: &str, newline: &str) -> String {
     }
 }
 
-/// True for a text, also one with a tag of its own such as `!Sub`. A word such as `yes` is none, because some programs
-/// read it as a switch.
+/// Also true for a custom tag such as `!Sub`. Not for `yes`, which some programs read as a switch.
 fn is_text(places: &Places, id: NodeId) -> bool {
     let tree = places.tree;
     let id = tree.resolve(id).unwrap_or(id);
@@ -578,7 +560,7 @@ fn is_text(places: &Places, id: NodeId) -> bool {
     tree.node(id).kind == Kind::Scalar && (tree.is_tagged(id, "str") && !is_other || keeps_tag(tree, id))
 }
 
-/// Finds tags that say more than the type of the value.
+/// Tags that say more than the type of the value.
 fn keeps_tag(tree: &Tree, id: NodeId) -> bool {
     tree.explicit_tag(id).is_some_and(|tag| {
         let name = tag.strip_prefix("tag:yaml.org,2002:");
@@ -612,7 +594,7 @@ fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs)
     ))
 }
 
-/// The ways to write a text, the one of the old value first.
+/// The style of the old value comes first.
 fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> {
     let style = old.map(|old| places.node(old).style);
     let is_in_brackets = old
@@ -626,7 +608,7 @@ fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> 
         return vec![json::string_for_file(text)];
     }
     if has_old_break(text) {
-        // only an escape is the same for programs that take U+0085 for a line break
+        // only an escape is safe for programs that treat U+0085 as a line break
         return vec![double_quoted(text)];
     }
     match style {
@@ -640,7 +622,7 @@ fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> 
     styles
 }
 
-/// Puts the anchor and the tag of the old value in front of the new one.
+/// Keeps the anchor and the tag of the old value.
 fn with_properties(places: &Places, old: Option<NodeId>, text: &str) -> String {
     let Some(old) = old.filter(|old| places.node(*old).kind == Kind::Scalar) else {
         return text.to_string();
@@ -686,7 +668,7 @@ fn holds_text(value: &str, text: &str) -> bool {
         && root.is_some_and(holds)
 }
 
-/// True if a text would be something else if it were read as YAML.
+/// True if YAML would not read it as text.
 fn is_other_in_yaml(text: &str) -> bool {
     let tree = parse_plain(text);
     let Some(root) = tree.documents().first().and_then(|document| document.root) else {
@@ -695,7 +677,7 @@ fn is_other_in_yaml(text: &str) -> bool {
     tree.problems().is_empty() && (!tree.is_tagged(root, "str") || tree.reading(root).yaml11 != Meaning::Text)
 }
 
-/// Tells that a value without quotes does not arrive as it is written.
+/// An unquoted value that programs read differently than it looks.
 fn misread_note(tree: &Tree, id: NodeId) -> Option<Note> {
     if !tree.node(id).is_plain() {
         return None;
@@ -754,13 +736,12 @@ fn type_note(old_tree: &Tree, old: NodeId, tree: &Tree, new: NodeId) -> Option<N
     Some(Note::new(format!("the value was {before} and is now {after}{advice}")))
 }
 
-/// Writes a new value as JSON if the text around it is JSON.
 fn as_json(places: &Places, value: &Tree) -> Option<String> {
     let root = value.documents().first()?.root?;
     (is_json(places) && value.comments().next().is_none()).then(|| in_braces(value, root, Braces::Json))?
 }
 
-/// Gives a new value the anchor of the old one, and its quotes if both are texts.
+/// Keeps the old anchor, and the old quotes if both values are text.
 fn with_old_style(places: &Places, old: NodeId, value: &Places, root: NodeId) -> String {
     let (old_node, node) = (places.node(old), value.node(root));
     let mut text = value.text.to_string();
@@ -793,15 +774,14 @@ fn with_old_style(places: &Places, old: NodeId, value: &Places, root: NodeId) ->
 
 // ---- new entries
 
-/// A key with its value, or an item of a list.
+/// A key with its value, or a list item.
 #[derive(Clone, Debug)]
 pub(crate) struct NewEntry {
     pub(crate) key: Option<String>,
-    /// The value as a text of its own.
+    /// A text of its own.
     pub(crate) value: String,
 }
 
-/// A map or a list with the value as its only entry.
 fn wrapped(places: &Places, document: usize, step: &Step, value: &str) -> Result<String> {
     let key = step_key(step, None)?;
     let entry = NewEntry {
@@ -811,7 +791,6 @@ fn wrapped(places: &Places, document: usize, step: &Step, value: &str) -> Result
     entries_text(places, document, &[entry])
 }
 
-/// A text with nothing but some new entries.
 fn entries_text(places: &Places, document: usize, entries: &[NewEntry]) -> Result<String> {
     let trees: Vec<_> = entries.iter().map(|entry| parse_plain(&entry.value)).collect();
     let mut first_problem = None;
@@ -847,7 +826,7 @@ fn entries_text(places: &Places, document: usize, entries: &[NewEntry]) -> Resul
     Err(first_problem.unwrap_or_else(crate::put::no_way))
 }
 
-/// Compares new entries with what they should hold. Aliases may lead to anchors of the text around.
+/// Aliases may point to anchors outside of these entries.
 fn check_entries(text: &str, entries: &[NewEntry], trees: &[Tree]) -> Result<()> {
     let tree = parse_plain(text);
     let wrong = || Problem::new("other-data", "the new entries would become something else", "");
@@ -878,7 +857,7 @@ fn check_entries(text: &str, entries: &[NewEntry], trees: &[Tree]) -> Result<()>
     Ok(())
 }
 
-/// A key or a dash with its value, without a line break at its end.
+/// Does not end with a line break.
 pub(crate) fn entry_text(key: Option<&str>, value: &Value, mut site: Site) -> String {
     let column = site.parent_column.unwrap_or(0);
     let indentation = spaces(column);
@@ -893,7 +872,7 @@ pub(crate) fn entry_text(key: Option<&str>, value: &Value, mut site: Site) -> St
     )
 }
 
-/// Adds entries at the end of a map or a list. With `is_apart`, a comment that stands last keeps its owner.
+/// `is_apart` keeps a trailing comment separate from the new entries.
 pub(crate) fn insert(
     places: &Places,
     collection: NodeId,
@@ -922,7 +901,6 @@ pub(crate) fn insert(
     })
 }
 
-/// Writes the first entries into a map or a list that has none.
 fn fill(places: &Places, collection: NodeId, entries: &[NewEntry]) -> Result<(String, Checked)> {
     let text = entries_text(places, places.node(collection).document as usize, entries)?;
     let tree = parse_plain(&text);
@@ -938,7 +916,6 @@ fn fill(places: &Places, collection: NodeId, entries: &[NewEntry]) -> Result<(St
     )
 }
 
-/// Writes the first entry into a text without any value.
 fn first_in_document(places: &Places, entry: &NewEntry) -> Result<(String, Checked)> {
     let text = entries_text(places, 0, std::slice::from_ref(entry))?;
     let tree = parse_plain(&text);
@@ -977,7 +954,7 @@ fn below(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way, is
     let stand_apart = has_blank_lines(places, &old);
     let leaf = places.last_leaf(last.value);
     let header = slice(text, places.node(leaf).span.start as usize, places.header_end(leaf));
-    // an empty line right below such a text would become a part of it
+    // an empty line right below such a text would become part of it
     let keeps_empty_lines = places.is_block_text(leaf) && header.contains('+') && end == places.end(leaf);
     let mut written = String::new();
     for (number, entry) in entries.iter().enumerate() {
@@ -1002,14 +979,14 @@ fn below(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way, is
     if crate::lines::is_line_start(text, at) {
         return Ok(vec![edit(at, at, written)]);
     }
-    // the file has no line break at its end, and it stays like this
+    // keep the file without a line break at its end
     let content = written.strip_suffix(places.newline).unwrap_or(&written);
     let mut edits = vec![edit(at, at, format!("{}{content}", places.newline))];
     edits.extend(places.closing(places.node(collection).document as usize));
     Ok(edits)
 }
 
-/// The end of an entry with the comments directly below it, and whether one of them could also belong to a next entry.
+/// The end of the entry with its comments, and whether the last one could also belong to the next entry.
 pub(crate) fn end_with_comments(places: &Places, entries: &[Entry], index: usize) -> (usize, bool) {
     let Some(entry) = entries.get(index) else {
         return (0, false);
@@ -1030,7 +1007,6 @@ pub(crate) fn end_with_comments(places: &Places, entries: &[Entry], index: usize
     (end, is_comment)
 }
 
-/// True if all entries stand apart from each other.
 fn has_blank_lines(places: &Places, entries: &[Entry]) -> bool {
     let stands_apart = |entry: &Entry| {
         let (end, _) = end_with_comments(places, entries, entry.index - 1);
@@ -1044,7 +1020,6 @@ fn has_blank_lines(places: &Places, entries: &[Entry]) -> bool {
     entries.len() > 1 && entries.iter().skip(1).all(stands_apart)
 }
 
-/// Adds entries inside `{ }` or `[ ]`.
 fn in_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way) -> Result<Vec<Edit>> {
     if places.node(collection).is_bare {
         let message = "a pair without { } cannot get a second key";
@@ -1070,7 +1045,7 @@ fn in_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: W
     let mut edits = Vec::new();
     match comma {
         Some(comma) => end = comma + 1,
-        // libyaml refuses a comma directly behind the colon of an empty value
+        // libyaml refuses a comma directly after the colon of an empty value
         None if slice(text, end.saturating_sub(1), end) == ":" => edits.push(edit(end, end, " ,")),
         None => edits.push(edit(end, end, ",")),
     }
@@ -1104,7 +1079,6 @@ pub(crate) fn flow_text(entry: &NewEntry, way: Way, is_json: bool) -> Result<Str
     })
 }
 
-/// Finds the comma between an entry and the next one or the closing bracket.
 pub(crate) fn comma_after(places: &Places, at: usize, end: usize) -> Option<usize> {
     let tokens = places.tree.tokens();
     let first = tokens.partition_point(|token| (token.span.start as usize) < at);
@@ -1114,7 +1088,7 @@ pub(crate) fn comma_after(places: &Places, at: usize, end: usize) -> Option<usiz
     (next.kind == TokenKind::Comma).then_some(next.span.start as usize)
 }
 
-/// The first line break of a text that is there already, or of a new one.
+/// Prefers the line breaks of the existing text.
 pub(crate) fn common_break<'b>(existing: &'b str, others: impl Iterator<Item = &'b str>) -> &'b str {
     if existing.contains(['\n', '\r']) {
         return first_break(existing);

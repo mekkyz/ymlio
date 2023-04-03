@@ -1,5 +1,5 @@
 #![no_main]
-//! The same promises for templates.
+//! The checks of `places` for templates.
 use libfuzzer_sys::fuzz_target;
 use ymlio_core::{Options, Templates};
 

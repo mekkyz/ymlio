@@ -1,5 +1,4 @@
-//! Broken texts with the repairs that people get to see. After a wanted change of the words,
-//! `WRITE_REPAIRS=yes cargo test --test repairs` writes the new ones into `repairs.txt`, to be read again.
+//! Checks every repair word for word. `WRITE_REPAIRS=yes cargo test --test repairs` updates `repairs.txt`.
 #![allow(clippy::unwrap_used, clippy::string_slice, reason = "a test may panic")]
 
 use std::fmt::Write;
@@ -7,7 +6,7 @@ use ymlio_core::parse;
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/repairs.txt");
 
-/// Characters that nobody can see are written as `<TAB>` and `<U+00A0>` in the file.
+/// The file shows invisible characters as `<TAB>` and `<U+00A0>`.
 fn text_of(written: &str) -> String {
     let mut text = written.replace("<TAB>", "\t");
     while let Some(start) = text.find("<U+") {
@@ -22,7 +21,7 @@ fn cases(file: &str) -> impl Iterator<Item = &str> {
     file.trim_start_matches("=== ").split("\n=== ")
 }
 
-/// The causes of all repairs, and the whole text after the first one.
+/// The causes of all repairs, and the text after the first one.
 fn said(yaml: &str) -> String {
     let repairs = parse(yaml).repairs();
     let mut said = String::new();
@@ -101,7 +100,7 @@ fn windows_line_breaks_and_a_byte_order_mark_stay() {
     assert_eq!(repairs[0].text, "web:\r\n  ports:\r\n    - 80\r\n");
 }
 
-/// The places of later mistakes are the ones in the text that the person has, not in a half repaired one.
+/// Not the places in a half repaired text.
 #[test]
 fn places_do_not_move_with_the_repairs_before_them() {
     let text = "web:\n  ports: - 80\n  image: nginx\ndb:\n  image: \"mysql\n  port: 3306\n";
@@ -118,7 +117,7 @@ fn places_do_not_move_with_the_repairs_before_them() {
     );
 }
 
-/// The chart of Harbor is right, and with such a repair a label was lost.
+/// In the Harbor chart such a repair once dropped a label.
 #[test]
 fn a_template_gets_no_repair() {
     for text in [

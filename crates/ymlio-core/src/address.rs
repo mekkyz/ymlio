@@ -1,4 +1,4 @@
-//! Values as people ask for them: by a path that is easy to type, or by a line of the text.
+//! Addresses: paths the way people type them, and `line:column`.
 
 use crate::path::{Path, Step, Typed, read_steps};
 use crate::problem::{Problem, Result};
@@ -9,19 +9,7 @@ use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
 
-/// A path as it is typed. Next to everything that a [`Path`] knows, `ports.0` is the first item of a list, and
-/// `containers[name=web]` is the item with this name.
-///
-/// Only a document tells what such a step means, so [`Tree::locate`] makes the exact path of it.
-///
-/// ```
-/// use ymlio_core::{Address, parse};
-///
-/// let tree = parse("containers:\n  - {name: web, ports: [80, 443]}\n").valid()?;
-/// let address: Address = "containers[name=web].ports.1".parse()?;
-/// assert_eq!(tree.locate(0, &address)?.to_string(), "containers[0].ports[1]");
-/// # Ok::<(), ymlio_core::Problem>(())
-/// ```
+/// A path as typed: also `ports.0` for a list item and `containers[name=web]`. [`Tree::locate`] makes a [`Path`] of it.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Address(Vec<Typed>);
 
@@ -40,7 +28,7 @@ impl From<Path> for Address {
 }
 
 impl fmt::Display for Address {
-    /// Writes the address so that it is read as the same address again.
+    /// The output parses back to the same address.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut steps = Vec::new();
         let mut is_first = true;
@@ -88,8 +76,7 @@ impl Address {
 }
 
 impl Tree<'_> {
-    /// The exact path of an address in one document, the first one is 0. Only an item that is asked for by one of its
-    /// values has to be there.
+    /// Turns an address into an exact path. Documents count from 0.
     pub fn locate(&self, document: usize, address: &Address) -> Result<Path> {
         let mut here = self.documents().get(document).and_then(|document| document.root);
         let mut steps: Vec<Step> = Vec::new();
@@ -115,7 +102,6 @@ impl Tree<'_> {
         Ok(steps.into_iter().collect())
     }
 
-    /// The only item of a list that is a map with this value.
     fn item_with(&self, around: &Path, list: NodeId, key: &str, wanted: &str) -> Result<usize> {
         let place = self.place(self.node(list).span.start);
         let wrong = |code, message: String| {
@@ -171,8 +157,7 @@ impl Tree<'_> {
         }
     }
 
-    /// All documents that have a value at an address, at least one, with the exact path in each of them. A text with one
-    /// document gives that one, also without the value.
+    /// Every document in which the address exists, with its path there. A single document is returned in any case.
     pub fn locate_all(&self, address: &Address) -> Result<Vec<(usize, Path)>> {
         let numbers = self.documents_where(|number| self.find(number, &self.locate(number, address)?).map(drop))?;
         numbers
@@ -181,7 +166,7 @@ impl Tree<'_> {
             .collect()
     }
 
-    /// The document that is meant, as for [`Tree::choose_document`], and the exact path in it.
+    /// Like [`Tree::choose_document`], but for an address.
     pub fn choose(&self, address: &Address, wanted: Option<&str>) -> Result<(usize, Path)> {
         let number = match wanted {
             Some(wanted) => self.document_named(wanted)?,
@@ -193,18 +178,7 @@ impl Tree<'_> {
         Ok((number, self.locate(number, address)?))
     }
 
-    /// The value in a line, with the number of its document. Both numbers are counted from 1, the column in characters.
-    ///
-    /// All lines of a text below `|` lead to the whole text, and a line with nothing but a key leads to everything below
-    /// it. Without a column, a line with several values is an error that names them.
-    ///
-    /// ```
-    /// let tree = ymlio_core::parse("services:\n  web: {image: nginx, port: 80}\n").valid()?;
-    /// assert_eq!(tree.locate_line(2, Some(9))?.1.to_string(), "services.web.image");
-    /// assert_eq!(tree.locate_line(1, None)?.1.to_string(), "services");
-    /// assert_eq!(tree.locate_line(2, None).unwrap_err().code, "several-values");
-    /// # Ok::<(), ymlio_core::Problem>(())
-    /// ```
+    /// The document and path of the value at a line and column, both counted from 1.
     pub fn locate_line(&self, line: usize, column: Option<usize>) -> Result<(usize, Path)> {
         let Some(range) = range_of_line(self.text(), line) else {
             let count = self.place(u32::try_from(self.text().len()).unwrap_or(u32::MAX)).line;
@@ -239,7 +213,6 @@ impl Tree<'_> {
         Ok((self.node(entry.value).document as usize, path_of(self, entry.value)))
     }
 
-    /// Every key with its value and every item that has something in these bytes, in their order.
     fn entries_in(&self, range: &Range<usize>) -> Vec<OnLine> {
         let mut found = Vec::new();
         for root in self.documents().iter().filter_map(|document| document.root) {
@@ -281,7 +254,7 @@ impl Tree<'_> {
         let span = node.outer().range();
         let starts_here = range.contains(&key.as_ref().map_or(span.start, |key| key.start));
         let is_single = !node.is_collection() || self.children(value).next().is_none();
-        // an empty value has no place of its own, so it is where its key is
+        // an empty value has no position of its own, so it counts where its key is
         let has_value = is_single
             && (if span.is_empty() {
                 starts_here
@@ -317,7 +290,7 @@ impl Tree<'_> {
         Problem::new("several-values", message, hint).at(first)
     }
 
-    /// True if a map or a list is the key of the value or of something around it.
+    /// No path can name a value below such a key.
     fn has_key_without_name(&self, value: NodeId) -> bool {
         let mut ways = std::iter::successors(Some(value), |id| self.parent(*id));
         ways.any(|id| {
@@ -328,19 +301,18 @@ impl Tree<'_> {
     }
 }
 
-/// A key with its value or an item, seen from one line.
+/// An entry as seen from one line.
 struct OnLine {
     value: NodeId,
-    /// Where the key starts, or the value without one.
     start: usize,
     key: Option<Range<usize>>,
     span: Range<usize>,
-    /// The line has a part of a value that is no map and no list with something in it.
+    /// The line contains part of a scalar or of an empty collection.
     is_single: bool,
     starts_here: bool,
 }
 
-/// The entry whose key or value is at a place, otherwise the last one that starts before it.
+/// Falls back to the last entry that starts before `at`.
 fn at_place(entries: &[OnLine], at: usize) -> Option<&OnLine> {
     let exact = entries.iter().rev().find(|entry| {
         entry.key.as_ref().is_some_and(|key| key.contains(&at))
@@ -357,7 +329,7 @@ fn at_place(entries: &[OnLine], at: usize) -> Option<&OnLine> {
     exact.or_else(before).or_else(only).or_else(|| entries.first())
 }
 
-/// The bytes of a line without its line break, the first one is 1.
+/// Lines count from 1. The line break is not included.
 fn range_of_line(text: &str, line: usize) -> Option<Range<usize>> {
     let mut start = 0;
     let mut number = 1;

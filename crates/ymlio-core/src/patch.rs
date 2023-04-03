@@ -1,4 +1,4 @@
-//! JSON Patch (RFC 6902) on YAML, with every comment and every other line as it was.
+//! JSON Patch (RFC 6902) for YAML that keeps comments and untouched lines.
 
 use crate::change::{Action, Change};
 use crate::cut::{Cutter, Pieces};
@@ -19,17 +19,7 @@ use crate::tree::{Kind, NodeId, Tree};
 use crate::write::{Braces, in_braces, in_lines, is_json, parse_plain};
 
 impl Editor<'_> {
-    /// Applies a JSON Patch to a document, all of it or nothing. Strings, numbers and maps are written as YAML.
-    ///
-    /// ```
-    /// use ymlio_core::{Editor, parse};
-    ///
-    /// let tree = parse("# the shop\nports: [80]\n").valid()?;
-    /// let mut editor = Editor::new(&tree)?;
-    /// editor.patch(0, r#"[{"op": "add", "path": "/ports/0", "value": 443}, {"op": "add", "path": "/name", "value": "a"}]"#)?;
-    /// assert_eq!(editor.finish()?.text, "# the shop\nports: [443, 80]\nname: a\n");
-    /// # Ok::<(), ymlio_core::Problem>(())
-    /// ```
+    /// Applies a JSON Patch to a document, all of it or nothing.
     pub fn patch(&mut self, document: usize, patch: &str) -> Result<&mut Self> {
         let tree = parse_plain(patch);
         if let Some(problem) = tree.problems().first() {
@@ -136,7 +126,6 @@ impl Operation<'_> {
         }
     }
 
-    /// The value of an operation in the form that fits to the text.
     fn written(&self, places: &Places, value: NodeId) -> Result<String> {
         let written = if is_json(places) {
             in_braces(self.tree, value, Braces::Json)
@@ -175,7 +164,7 @@ impl Operation<'_> {
             let message = format!("{from} cannot be moved into itself");
             return Err(Problem::new("wrong-patch", message, ""));
         }
-        // the comments move too, and aliases stay if they still lead to the same anchors
+        // the comments move too, and aliases stay if they still resolve to the same anchors
         let cut = Cutter::new(places).found(document, &found)?;
         let [with_aliases, text] =
             [&cut.with_aliases, &cut.text].map(|text| below_top(places, &found, &cut.pieces, text));
@@ -198,7 +187,7 @@ impl Operation<'_> {
     }
 }
 
-/// The text of a part without the comments that stay: at the top of the file, and outside of the brackets around it.
+/// Leaves out comments that stay behind: at the top of the file and outside the brackets around the value.
 fn below_top<'c>(places: &Places, found: &Found, pieces: &Pieces, text: &'c str) -> &'c str {
     let Some(entry) = places.entry_of(found.value) else {
         return text;
@@ -229,7 +218,7 @@ fn unchanged(places: &Places) -> Done {
     }
 }
 
-/// Finds a value of the document itself. A key that only comes from a merge key is none of its own.
+/// Only finds keys that the map has itself, not the ones from a merge key.
 fn find(places: &Places, document: usize, path: &Path) -> Result<Found> {
     places.tree.find(document, path)
 }
@@ -260,7 +249,7 @@ fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result
     })
 }
 
-/// Keeps the anchor of an old value, because aliases may need it.
+/// Aliases may need the anchor of the old value.
 fn with_anchor(places: &Places, old: NodeId, value: &str) -> String {
     let tree = parse_plain(value);
     let root = tree.documents().first().and_then(|document| document.root);
@@ -279,7 +268,7 @@ fn with_anchor(places: &Places, old: NodeId, value: &str) -> String {
     )
 }
 
-/// Adds a value: at the end or in the middle of a list, as a new key, or in place of a key that is there.
+/// Follows the `add` operation: replaces an existing key, otherwise inserts.
 fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
     let Some((around, step)) = path.split_last() else {
         return replace_document(places, document, value);
@@ -380,7 +369,6 @@ fn replace_document(places: &Places, document: usize, value: &str) -> Result<Don
     replace(places, document, &Path::default(), value)
 }
 
-/// Adds an item in front of another one.
 fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str) -> Result<(String, Checked)> {
     let entries = places.entries(collection);
     let Some(next) = entries.get(index) else {
@@ -426,7 +414,7 @@ fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str)
         if is_line_start(text, at) || at == line_start_of_text(text, at) {
             return Ok(vec![edit(at, at, written + places.newline)]);
         }
-        // the first item of a list in a list stands on the line of a dash
+        // the first item of a nested list is on the line of a dash
         let written = written.trim_start_matches(' ');
         Ok(vec![edit(
             at,
@@ -436,7 +424,7 @@ fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str)
     })
 }
 
-/// Above an item, and above the comments directly on top of it.
+/// Above the item and the comments directly on top of it.
 fn place_before(places: &Places, entries: &[Entry], next: &Entry) -> usize {
     let text = places.text;
     if !is_first_on_line(text, next.start) {
@@ -457,7 +445,7 @@ fn place_before(places: &Places, entries: &[Entry], next: &Entry) -> usize {
     at
 }
 
-/// True if two values are equal in the sense of JSON Patch: numbers by their value, maps without their order.
+/// Equality as in JSON Patch: numbers by value, maps in any order.
 fn is_equal(one: &Tree, first: NodeId, two: &Tree, second: NodeId) -> bool {
     let mut open = vec![(first, second)];
     while let Some((first, second)) = open.pop() {

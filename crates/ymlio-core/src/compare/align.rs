@@ -1,4 +1,4 @@
-//! Which items of two lists belong together.
+//! Matches the items of two lists.
 
 use super::Comparison;
 use super::data::{COMMON_TAG, Data, ValueId};
@@ -7,21 +7,20 @@ use crate::text::on_one_line;
 use crate::tree::Kind;
 use std::collections::{HashMap, HashSet};
 
-/// Two items that belong together, or one without a partner.
+/// Two matching items, or one without a match.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Pair {
     pub(super) old: Option<usize>,
     pub(super) new: Option<usize>,
-    /// It is at another place among the others.
+    /// It has another position among the matched items.
     pub(super) is_moved: bool,
 }
 
-/// The names of an item: its kind, its namespace and its name, or only its name.
+/// What identifies an item: kind, namespace and name, or just a name.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(super) struct Identity(Vec<String>);
 
 impl Identity {
-    /// The name for a person, on one line whatever is in it.
     pub(super) fn show(&self) -> String {
         let shown = self.0.iter().filter(|part| !part.is_empty());
         shown.map(|part| on_one_line(part)).collect::<Vec<_>>().join(" ")
@@ -29,7 +28,7 @@ impl Identity {
 }
 
 impl Data<'_> {
-    /// What people call this item. `None` if it has no name.
+    /// `None` if the item has no name.
     pub(super) fn identity(&self, id: ValueId) -> Option<Identity> {
         let text = |map: ValueId, key: &str| {
             let child = self.child(map, key).map(|child| self.value(child));
@@ -64,7 +63,6 @@ impl Data<'_> {
     }
 }
 
-/// The items that have no partner yet.
 struct Alignment<'a, 'data> {
     comparison: &'a Comparison<'data>,
     old: &'a [ValueId],
@@ -99,7 +97,7 @@ impl Alignment<'_, '_> {
         places.filter_map(identity).collect()
     }
 
-    /// Joins items with the same name, each with the first free one.
+    /// Matches equal names in order.
     fn join_names(&mut self, old: std::ops::Range<usize>, new: std::ops::Range<usize>) {
         let free: Vec<_> = new.filter(|place| self.is_free(*place)).collect();
         if free.is_empty() {
@@ -118,7 +116,7 @@ impl Alignment<'_, '_> {
         }
     }
 
-    /// Joins items that mean the same, wherever they are now.
+    /// Matches items with equal data at any position.
     fn join_moved(&mut self) {
         let mut places: HashMap<usize, Vec<usize>> = HashMap::new();
         for (place, item) in self.new.iter().enumerate().rev() {
@@ -139,7 +137,7 @@ impl Alignment<'_, '_> {
         }
     }
 
-    /// Joins what is left in its order, if it is alike.
+    /// Matches what is left in order if it is similar enough.
     fn join_in_order(&mut self, old: std::ops::Range<usize>, new: std::ops::Range<usize>) {
         let mut next = new.start;
         for place in old {
@@ -173,7 +171,7 @@ impl Comparison<'_> {
         same.count() * 2 >= old.len().max(new.len())
     }
 
-    /// Finds which items belong together, in the order of the old list. New items stand where they came in.
+    /// Returns the pairs in the order of the old list, with new items where they were added.
     pub(super) fn align(&self, old: &[ValueId], new: &[ValueId]) -> Vec<Pair> {
         let old_meanings: Vec<_> = old.iter().map(|item| self.old.meaning(*item)).collect();
         let new_meanings: Vec<_> = new.iter().map(|item| self.new_meaning(*item)).collect();

@@ -1,4 +1,4 @@
-//! Maps and lists by indentation.
+//! Block maps and lists.
 
 use super::mistakes::quote_hint;
 use super::{Around, Expected, Next, Parsed, Parser, Properties, Slot, State, fault, is_flow_mark, is_space};
@@ -9,7 +9,7 @@ use crate::value::{expand_tag, handle_length};
 pub(super) const NO_TABS: &str = "use spaces, YAML does not allow tabs here";
 
 impl Parser<'_> {
-    /// Closes the innermost block map or list.
+    /// Closes the innermost block collection.
     pub(super) fn close_block(&mut self) {
         let frame = self.frame();
         if frame.around == Around::BlockMap && frame.next == Next::Value {
@@ -166,7 +166,6 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// Takes the dash of an item and expects its value.
     pub(super) fn dash(&mut self, column: i64) {
         self.has_seen_action = false;
         self.take(TokenKind::Dash, self.position + 1);
@@ -181,7 +180,6 @@ impl Parser<'_> {
         });
     }
 
-    /// Takes the question mark and expects the key.
     fn explicit_key(&mut self, column: i64) {
         self.has_seen_action = false;
         self.take(TokenKind::Question, self.position + 1);
@@ -219,7 +217,6 @@ impl Parser<'_> {
         )
     }
 
-    /// Reads one anchor or tag.
     pub(super) fn property(&mut self, properties: &mut Properties, is_flow: bool) -> Parsed {
         let start = self.position;
         if self.byte(start) == Some(b'&') {
@@ -271,7 +268,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// Programs with libyaml end the name of an anchor at the first other character.
+    /// libyaml ends an anchor name at the first other character.
     pub(super) fn note_unusual_name(&mut self, start: usize, end: usize) {
         let is_usual = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
         if !self.slice(start + 1, end).bytes().all(is_usual) {
@@ -355,7 +352,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// A node of a block is read. If a colon follows, it is a key.
+    /// If a colon follows, the node is a key.
     pub(super) fn complete_block_node(&mut self, node: NodeId, slot: Slot) -> Parsed {
         let at = self.skip_blanks(self.position);
         let is_before_action = || self.has(at + 1, b"{{") && self.action_line_end(at + 1).is_some();
@@ -448,7 +445,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// After a complete value: the end of the document, or the next entry of one of the open maps and lists.
+    /// Continues with the end of the document or the next entry of an open collection.
     pub(super) fn after_node(&mut self) -> Parsed {
         self.skip_gap()?;
         let at = self.position;

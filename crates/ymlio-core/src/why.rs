@@ -1,4 +1,4 @@
-//! Why a value is what it is: how programs read it, and where it comes from.
+//! Explains how programs read a value and where it comes from.
 
 use crate::find::{Found, plural};
 use crate::lint::{Rule, show_float, trap_in_word};
@@ -10,10 +10,10 @@ use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-/// Programs that read a value in the same way.
+/// Programs that agree on a value.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Reader {
-    /// Who they are, such as "YAML 1.1 (PyYAML, Ansible, Ruby)".
+    /// Their names, such as "YAML 1.1 (PyYAML, Ansible, Ruby)".
     pub programs: &'static str,
     /// What they read, such as "false" or "the text \"no\"".
     pub reads: String,
@@ -22,29 +22,29 @@ pub struct Reader {
 /// How a value gets to another place.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Way {
-    /// The value of the alias `*name`.
+    /// An alias, `*name`.
     Alias,
     /// A merge key, `<<`.
     Merge,
 }
 
-/// One step from the place where a value is used to the place where it is written.
+/// A step from where a value is used to where it is written.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Hop {
-    /// How it gets there.
+    /// Alias or merge key.
     pub way: Way,
-    /// Where the alias or the merge key is.
+    /// The place of the alias or the merge key.
     pub place: Place,
-    /// The name of the anchor. `None` for a merge key with a map behind it.
+    /// The anchor name, `None` if the map is written directly at the merge key.
     pub anchor: Option<String>,
-    /// Where the anchor is, or the map.
+    /// The place of the anchor or the map.
     pub target: Place,
 }
 
-/// An anchor around a value, and the other places that use it.
+/// An anchor that other places use too.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Shared {
-    /// The name of the anchor.
+    /// Its name.
     pub anchor: String,
     /// The aliases that are not on the way to the value.
     pub places: Vec<Place>,
@@ -53,21 +53,21 @@ pub struct Shared {
 /// Everything about one value.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Why {
-    /// The path that was asked for.
+    /// The requested path.
     pub path: Path,
     /// Where the value is written.
     pub place: Place,
-    /// How it is written, on one short line.
+    /// The source of the value on one short line.
     pub written: String,
-    /// How programs read it. Only one entry if all read the same.
+    /// How programs read it. One entry if they all agree.
     pub readers: Vec<Reader>,
-    /// How it gets to the path, from the path to the place where it is written. Empty if it is written there.
+    /// The way from the path to where the value is written. Empty if it is written there.
     pub way: Vec<Hop>,
-    /// Values with the same key behind merge keys, that do not count because another one comes first.
+    /// Values of the same key from merge keys that lose against this one.
     pub hidden: Vec<Place>,
-    /// Anchors around the value that are used elsewhere too. A change of the value changes it there too.
+    /// Anchors around the value. Changing it changes the places that use them too.
     pub shared: Vec<Shared>,
-    /// What lint says about the value: the rule and what helps.
+    /// The finding of lint for this value, with its advice.
     pub advice: Option<(Rule, String)>,
 }
 
@@ -77,23 +77,9 @@ const YAML_12: &str = "YAML 1.2 (npm yaml)";
 const SOME_YAML_11: &str = "some programs with YAML 1.1";
 const OTHERS: &str = "all others";
 
-/// Explains the value at a path in one document, the first one is 0.
-///
-/// ```
-/// let tree = ymlio_core::parse("base: &base {debug: no}\nweb: {<<: *base}\n");
-/// let why = ymlio_core::why::why(&tree, 0, &"web.debug".parse()?)?;
-/// assert_eq!(why.to_string(), "\
-/// web.debug: no
-///   line 1, column 21
-///   YAML 1.1 (PyYAML, Ansible, Ruby): false
-///   YAML 1.2 (npm yaml): the text \"no\"
-///   comes from &base in line 1, through << in line 2
-///   Write \"no\" in quotes if it is a text, or false if it is a switch.
-/// ");
-/// # Ok::<(), ymlio_core::Problem>(())
-/// ```
+/// Explains the value at a path in a document, counted from 0.
 pub fn why(tree: &Tree, document: usize, path: &Path) -> Result<Why> {
-    // the messages for a wrong path come from here
+    // gives the usual errors for a wrong path
     let found = tree.find(document, path)?;
     let (mut way, mut hidden) = (Vec::new(), Vec::new());
     let mut taken = HashSet::new();
@@ -133,7 +119,6 @@ fn place(tree: &Tree, id: NodeId) -> Place {
     tree.place(tree.node(id).span.start)
 }
 
-/// The value behind an alias, with one more hop.
 fn follow_alias(tree: &Tree, id: NodeId, way: &mut Vec<Hop>, taken: &mut HashSet<NodeId>) -> Result<NodeId> {
     let target = tree.resolve(id)?;
     if target != id {
@@ -152,32 +137,29 @@ fn hop(tree: &Tree, way: Way, at: NodeId, alias: Option<NodeId>, target: NodeId)
     }
 }
 
-/// An entry of a map or of the maps behind its merge keys.
 struct Entry {
     value: NodeId,
     way: Vec<Hop>,
-    /// The aliases on the way.
     aliases: Vec<NodeId>,
-    /// The same key in maps that come later.
+    /// The same key in maps with lower priority.
     hidden: Vec<NodeId>,
 }
 
-/// A merge key on the way to a map.
 struct Merge {
     before: Option<usize>,
     key: NodeId,
-    /// `None` if the map is written there.
+    /// `None` if the map is written directly at the merge key.
     alias: Option<NodeId>,
     map: NodeId,
 }
 
 impl Entry {
-    /// Searches in the same order as [`Tree::find`].
+    /// Uses the same order as [`Tree::find`].
     fn find(tree: &Tree, map: NodeId, wanted: &str) -> Option<Entry> {
         let mut found: Option<Entry> = None;
         let mut merges: Vec<Merge> = Vec::new();
         let mut visited = HashSet::new();
-        // the maps that are still to search with their last merge, the next one is the last
+        // a stack of maps to search, each with its last merge key
         let mut open = vec![(map, None)];
         while let Some((map, merge)) = open.pop() {
             if !visited.insert(map) {
@@ -239,7 +221,7 @@ impl Entry {
     }
 }
 
-/// The value as it stands in the file, on one short line.
+/// The source on one short line.
 fn written(tree: &Tree, id: NodeId) -> String {
     const LONGEST: usize = 60;
     let node = tree.node(id);
@@ -325,7 +307,7 @@ fn readers(tree: &Tree, id: NodeId) -> Vec<Reader> {
     vec![reader(one, reading.yaml11), reader(two, reading.yaml12)]
 }
 
-/// How many keys a map has. With `<<` it depends on the program.
+/// With `<<` the number of keys depends on the program.
 fn keys(tree: &Tree, map: NodeId) -> String {
     let own: Vec<_> = tree.entries(map).filter(|(key, _)| !tree.is_merge_key(*key)).collect();
     let merges: Vec<_> = tree.entries(map).filter(|(key, _)| tree.is_merge_key(*key)).collect();
@@ -359,7 +341,7 @@ fn keys(tree: &Tree, map: NodeId) -> String {
     )
 }
 
-/// The anchors at the value and around it, if other aliases bring the value to their places too.
+/// The anchors around the value that other aliases use too.
 fn shared(tree: &Tree, document: usize, value: NodeId, taken: &HashSet<NodeId>) -> Vec<Shared> {
     let mut anchored: Vec<Anchored> = Vec::new();
     let mut below = None;
@@ -381,7 +363,7 @@ fn shared(tree: &Tree, document: usize, value: NodeId, taken: &HashSet<NodeId>) 
     let lines = Lines::new(tree.text());
     let mut last = lines.place(tree.text(), 0);
     let mut brings = HashMap::new();
-    // the value of the last merge key with the map around it
+    // the last merge key with the map around it
     let mut merge: Option<(NodeId, NodeId)> = None;
     let mut before = None;
     for id in tree.below(root) {
@@ -417,10 +399,9 @@ fn shared(tree: &Tree, document: usize, value: NodeId, taken: &HashSet<NodeId>) 
     .collect()
 }
 
-/// A value with an anchor around the value that is explained.
 struct Anchored {
     node: NodeId,
-    /// The entry of this map that leads to the value. A map with its own value there does not take it over.
+    /// The step from this map towards the value. A map with its own value at this key does not use the merged one.
     entry: Option<(Step, NodeId)>,
     places: Vec<Place>,
 }
@@ -456,7 +437,7 @@ fn show_lines(places: &[Place]) -> String {
 }
 
 impl fmt::Display for Why {
-    /// Several lines for a terminal, without control characters from the file.
+    /// Safe to print, control characters are escaped.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let path = self.path.to_string();
         let name = if path.is_empty() { "the whole document" } else { &path };

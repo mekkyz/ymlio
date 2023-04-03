@@ -1,4 +1,4 @@
-//! The text between documents: marks and lines with `%`.
+//! The text between documents: markers and `%` lines.
 
 use super::{Expected, Margin, Parsed, Parser, State, fault};
 use crate::text::{BYTE_ORDER_MARK, Span, offset};

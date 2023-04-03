@@ -1,8 +1,8 @@
-//! A repair makes a text readable, invents no words, and says where the cause is.
+//! A repair makes a text readable, invents no words and says where the cause is.
 
 use ymlio_core::parse;
 
-/// The letters and digits of a line. A repair mostly touches the marks and the blanks around them.
+/// A repair mostly touches punctuation and blanks, so only letters and digits are compared.
 fn words(line: &str) -> String {
     line.chars().filter(|letter| letter.is_alphanumeric()).collect()
 }
@@ -13,8 +13,7 @@ fn is_shorter(short: &str, long: &str) -> bool {
     short.chars().all(|letter| letters.any(|other| other == letter))
 }
 
-/// The first line that has nothing to do with a line of the old text. Only a key can be new, such as a forgotten `steps:` or
-/// the long form `Fn::ImportValue:` of a tag.
+/// The first line without a counterpart in the old text. Only a key such as `steps:` may be new.
 fn invented<'t>(old: &str, new: &'t str) -> Option<&'t str> {
     let old: Vec<String> = old.split(['\n', '\r']).map(words).collect();
     let is_known = |line: &str| {

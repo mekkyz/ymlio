@@ -1,10 +1,9 @@
-//! The code of a template stays as it is, whatever is changed around it.
+//! The actions of a template never change, whatever is changed around them.
 
 use super::*;
 use ymlio_core::{Editor, ReadAs, SetOptions, SplitOptions, parse};
 
-/// The pieces `{{ }}`, `{% %}` and `{# #}` in their order, found without the library. `None` if one of them is never closed,
-/// because no program can use such a template.
+/// All actions in order, found without the library. `None` if one is never closed, as no program accepts that.
 fn actions(text: &str) -> Option<Vec<&str>> {
     let mut found = Vec::new();
     let mut at = 0;
@@ -12,7 +11,7 @@ fn actions(text: &str) -> Option<Vec<&str>> {
         let end = match text.as_bytes().get(start + 1) {
             Some(b'{') => "}}",
             Some(b'%') => "%}",
-            // only Jinja has comments like this, in a Helm chart it is a usual text
+            // only Jinja has such comments, in a Helm chart this is normal text
             Some(b'#') if text.contains("{%") => "#}",
             _ => {
                 at = start + 1;
@@ -32,7 +31,6 @@ fn actions(text: &str) -> Option<Vec<&str>> {
     Some(found)
 }
 
-/// One value of a template is set or deleted, or a part is edited.
 pub fn templates(input: &[u8]) {
     let Some(([which, how], [value, text])) = parts::<2, 2>(input) else {
         return;
@@ -89,7 +87,7 @@ pub fn templates(input: &[u8]) {
     }
 }
 
-/// Lines that are only code stay whole, with the spaces in front of them.
+/// Lines with nothing but actions keep their indentation.
 fn lines_with_actions(text: &str) -> Vec<String> {
     let lines = text.split(['\n', '\r']);
     let is_code = |line: &&str| {

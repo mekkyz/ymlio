@@ -1,4 +1,4 @@
-//! Tries many changes, first in a small part of the text, and then the best ones in the whole text.
+//! Tries changes in a small window first, and then the best ones in the whole text.
 
 use super::attempt::Attempt;
 use super::oddness::oddness;
@@ -11,26 +11,26 @@ use crate::second_opinion::{SecondOpinion, ask};
 use crate::text::{Lines, Span};
 use crate::tree::Tree;
 
-/// At most so many repairs are shown.
+/// How many repairs are shown.
 const MOST_REPAIRS: usize = 3;
-/// At most so many mistakes are repaired, one after the other.
+/// How many mistakes are repaired one after the other.
 const MOST_STEPS: usize = 5;
-/// So many unfinished repairs are followed at the same time.
+/// How many unfinished repairs are followed at the same time.
 const MOST_PATHS: usize = 3;
-/// At most so many changes are tried for one text.
+/// How many changes are tried for one text.
 const MOST_TRIES: usize = 1500;
-/// At most so many of them for one mistake.
+/// How many changes are tried for one mistake.
 const MOST_TRIES_OF_ONE: usize = 450;
-/// At most so many bytes are read for one text, so that a large file does not take long.
+/// How many bytes are parsed for one text, to keep large files fast.
 const MOST_BYTES: usize = 14 << 20;
-/// A repair that is so much less likely than the best one is not shown.
+/// A repair this much more costly than the best one is not shown.
 const MOST_DISTANCE: u32 = 90;
-/// Two repairs of the same mistake rarely differ by more than this in how odd they look.
+/// Two repairs of the same mistake rarely differ by more than this in oddness.
 const MOST_ODDNESS: u32 = 80;
-/// Above this cost it is worth looking for a better repair with one step more.
+/// Above this cost a repair with one more step may be better.
 const DOUBTFUL: u32 = 190;
 
-/// The window of a mistake. It is larger if the mistake cannot be seen in a small one, such as an open quote.
+/// Grows if a small window does not show the mistake, such as for an open quote.
 fn find_window(tree: &Tree, mistake: &Mistake) -> Window {
     for last in [mistake.at, mistake.stop] {
         let window = Window::new(tree, mistake.at, last);
@@ -45,20 +45,20 @@ fn find_window(tree: &Tree, mistake: &Mistake) -> Window {
     Window::whole(tree.text())
 }
 
-/// A text after some steps.
+/// The text after some steps.
 #[derive(Clone)]
 struct Path {
     text: String,
     steps: Vec<Step>,
     cost: u32,
-    /// How odd the repaired part looks.
+    /// The oddness of the repaired part.
     oddness: u32,
 }
 
 #[derive(Clone)]
 struct Step {
     cause: Problem,
-    /// The place in the text before this step.
+    /// The offset in the text before this step.
     at: usize,
     edits: Vec<Edit>,
 }
@@ -74,7 +74,7 @@ pub(super) struct Search<'text> {
 struct Tried {
     attempt: Attempt,
     edits: Vec<Edit>,
-    /// The smallest one is the best.
+    /// The lowest one is the best.
     order: i64,
     oddness: u32,
 }
@@ -116,7 +116,7 @@ impl<'text> Search<'text> {
         self.finish()
     }
 
-    /// Takes the bytes of a text out of what may still be read. False if not enough is left.
+    /// Counts the text against the byte limit. False once the limit is reached.
     fn may_read(&mut self, text: &str) -> bool {
         let is_enough = self.tries > 0 && self.bytes >= text.len();
         if is_enough {
@@ -126,7 +126,7 @@ impl<'text> Search<'text> {
         is_enough
     }
 
-    /// Tries all changes for the next mistake. Complete repairs go to the others, the rest is returned with an order.
+    /// Tries all changes for the next mistake. Returns the incomplete repairs with their order.
     fn go_on(&mut self, path: &Path) -> Vec<(i64, Path)> {
         if !self.may_read(&path.text) {
             return Vec::new();
@@ -138,7 +138,7 @@ impl<'text> Search<'text> {
         let window = find_window(&tree, &mistake);
         let (complete, partial) = self.try_in_window(&window);
         let mut next = Vec::new();
-        // the lines of the whole text are only needed for a mistake that can be on all of them
+        // the lines of the whole text only matter for a mistake that can be on all of them
         let mut page = None;
         for tried in complete {
             let Some(new) = self.in_whole_text(path, tried, &window, &tree, &mut page) else {
@@ -161,7 +161,7 @@ impl<'text> Search<'text> {
         next
     }
 
-    /// All attempts after which the window can be read, and the ones that only lead to the next mistake in it.
+    /// The attempts that make the window readable, and those that only reach the next mistake.
     fn try_in_window(&mut self, window: &Window) -> (Vec<Tried>, Vec<Tried>) {
         let (mut complete, mut partial) = (Vec::new(), Vec::new());
         let tree = read(&window.text);
@@ -172,7 +172,7 @@ impl<'text> Search<'text> {
         let (line, stop) = (page.line_of(mistake.at) + 1, page.line_of(mistake.stop) + 1);
         let mut best = u32::MAX;
         for attempt in attempts(&page, &mistake).into_iter().take(MOST_TRIES_OF_ONE) {
-            // the others cost too much to become one of the three best
+            // too costly to become one of the three best
             if attempt.cost > best.saturating_add(MOST_DISTANCE + MOST_ODDNESS) || !self.may_read(&window.text) {
                 break;
             }
@@ -217,7 +217,7 @@ impl<'text> Search<'text> {
         (complete, partial)
     }
 
-    /// The path with one more step, and its order among the others.
+    /// The path with one more step, and its order.
     fn in_whole_text<'tree>(
         &self,
         path: &Path,
@@ -281,7 +281,7 @@ impl<'text> Search<'text> {
     }
 }
 
-/// Other programs have to read the repaired text too. Templates are no YAML for them.
+/// Other parsers must read the repaired text too. Templates are no YAML for them.
 fn is_read_by_others(text: &str) -> bool {
     let tree = read(text);
     tree.is_template() || matches!(ask(&tree), Ok(SecondOpinion::Agrees | SecondOpinion::NotAsked))
@@ -301,7 +301,7 @@ fn causes(original: &str, steps: Vec<Step>) -> Vec<Problem> {
     causes
 }
 
-/// Where a place was before some edits, which are in the order of the text.
+/// Maps an offset back to before the edits, which must be sorted.
 fn before_edits(edits: &[Edit], at: usize) -> usize {
     let mut place = at;
     for edit in edits {

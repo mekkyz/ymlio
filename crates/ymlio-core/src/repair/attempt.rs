@@ -1,4 +1,4 @@
-//! One small change that may repair a text.
+//! A small change that may repair a text.
 
 use super::page::{Line, Page};
 use crate::change::Edit;
@@ -8,27 +8,26 @@ use crate::problem::Problem;
 use crate::text::Span;
 use std::rc::Rc;
 
-/// Finds a mistake in one line and repairs it.
+/// Finds a mistake in a line and repairs it.
 type Repair = Rc<dyn Fn(&Line) -> Option<Attempt>>;
 
-/// A small change with the mistake that it would repair.
 #[derive(Clone)]
 pub(super) struct Attempt {
     /// The place of the mistake.
     pub at: usize,
-    /// The names are the ones of the parser where it knows the same mistake.
+    /// The code of the mistake, the one of the parser if it has one.
     pub code: &'static str,
     pub message: String,
     pub hint: String,
-    /// How unlikely it is. Only the order counts.
+    /// How unlikely the change is. Only the order matters.
     pub cost: u32,
     changes: Vec<Edit>,
     moves: Vec<Move>,
-    /// The same mistake is repaired on all lines.
+    /// Set if the same mistake is repaired on all lines.
     everywhere: Option<Repair>,
 }
 
-/// Lines that go from one column to another one. Their edits are only made when somebody tries them.
+/// Lines that move to another column. The edits are only computed when needed.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Move {
     pub first: usize,
@@ -62,7 +61,6 @@ impl Attempt {
         self
     }
 
-    /// All changes to the text of a page.
     pub(super) fn edits(&self, page: &Page) -> Vec<Edit> {
         if let Some(repair) = &self.everywhere {
             return same_mistakes(page, repair, self.code)
@@ -80,12 +78,12 @@ impl Attempt {
         edits
     }
 
-    /// True if lines far away have to be repaired too.
+    /// True if distant lines change too.
     pub(super) fn is_everywhere(&self) -> bool {
         self.everywhere.is_some()
     }
 
-    /// What is wrong, for a repair with so many changes.
+    /// The cause to show for a repair with `count` changes.
     pub(super) fn cause(&self, count: usize) -> Problem {
         let mut message = self.message.clone();
         if self.is_everywhere() && count > 1 {
@@ -94,7 +92,6 @@ impl Attempt {
         Problem::new(self.code, message, self.hint.clone())
     }
 
-    /// Takes a piece of the text out and puts another one there.
     pub(super) fn replace(mut self, start: usize, end: usize, text: impl Into<String>) -> Attempt {
         self.changes.push(Edit {
             span: Span::new(start, end),
@@ -108,7 +105,6 @@ impl Attempt {
     }
 }
 
-/// All attempts for a text, collected by the parts of this module.
 pub(super) struct Attempts<'page, 'text> {
     pub page: &'page Page<'text>,
     pub list: Vec<Attempt>,
@@ -119,7 +115,7 @@ impl<'text> Attempts<'_, 'text> {
         self.list.push(attempt);
     }
 
-    /// Adds the attempt for one line, and another one that repairs the same mistake on all lines.
+    /// Adds an attempt for this line, and one for the same mistake on all lines.
     pub(super) fn add_everywhere(&mut self, number: usize, repair: impl Fn(&Line) -> Option<Attempt> + 'static) {
         let Some(line) = self.page.line(number) else { return };
         let Some(attempt) = repair(&line) else { return };

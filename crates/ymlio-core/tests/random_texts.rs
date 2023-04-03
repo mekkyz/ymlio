@@ -1,4 +1,4 @@
-//! Promises that must hold for every text, checked with texts that look random but are the same in every run.
+//! Promises that hold for every text, checked with pseudorandom texts.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
 
 use ymlio_core::compare::{Data, What, compare};
@@ -98,7 +98,7 @@ fn random_text(numbers: &mut Numbers) -> String {
     text
 }
 
-/// A text that is more often valid: a map with some values.
+/// Valid more often than purely random text.
 fn random_map(numbers: &mut Numbers) -> String {
     let mut text = String::from("base: &y {a: 1, name: base}\nx: &x no\n");
     for key in ["a", "'1'", "1", "list", "on"] {
@@ -111,7 +111,7 @@ fn random_map(numbers: &mut Numbers) -> String {
     text
 }
 
-/// All paths of a document that can be written, without following aliases.
+/// All paths of a document, aliases not followed.
 fn all_paths(tree: &Tree) -> Vec<Path> {
     let Some(root) = tree.documents().first().and_then(|document| document.root) else {
         return Vec::new();
@@ -235,7 +235,6 @@ fn every_pair_of_texts_can_be_compared() {
     }
 }
 
-/// Every repair is tried: it can be read, another parser reads it in the same way, and its places are in the old text.
 #[test]
 fn every_repair_of_a_random_text_holds_its_promise() {
     let mut numbers = Numbers(11);

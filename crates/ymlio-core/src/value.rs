@@ -1,4 +1,4 @@
-//! The value and the tag of a node, worked out from its place in the text.
+//! The value and the tag of a node, computed from its source.
 
 use crate::reader::{Reading, has_old_break, read};
 use crate::text::break_length;
@@ -8,7 +8,7 @@ use std::borrow::Cow;
 const BLANKS: [char; 2] = [' ', '\t'];
 
 impl Tree<'_> {
-    /// The text of a single value after folding and escapes, or the name of an alias. Empty for a map or a list.
+    /// A scalar after folding and escapes, or the name of an alias. Empty for a collection.
     pub fn value(&self, id: NodeId) -> Cow<'_, str> {
         let node = self.node(id);
         let raw = self.raw(node.span);
@@ -46,7 +46,7 @@ impl Tree<'_> {
         }
     }
 
-    /// The tag as it is written, with the `%TAG` lines put in. `None` without a tag.
+    /// The written tag with its `%TAG` prefix resolved.
     pub fn explicit_tag(&self, id: NodeId) -> Option<String> {
         let node = self.node(id);
         let document = self.documents().get(node.document as usize);
@@ -57,7 +57,7 @@ impl Tree<'_> {
             .map(|span| expand_tag(self.raw(span), prefixes).unwrap_or_default())
     }
 
-    /// The tag as programs with YAML 1.2 read it, empty for an alias.
+    /// The tag according to YAML 1.2, empty for an alias.
     pub fn tag(&self, id: NodeId) -> Cow<'static, str> {
         let node = self.node(id);
         if let Some(tag) = self.explicit_tag(id).filter(|tag| tag != "!") {
@@ -71,19 +71,12 @@ impl Tree<'_> {
         })
     }
 
-    /// True for one of the tags of YAML itself, such as `str` or `null`. A tag of somebody else can have the same end.
-    ///
-    /// ```
-    /// let tree = ymlio_core::parse("[~, !my:null ~]");
-    /// let found: Vec<bool> = tree.children(tree.documents()[0].root.unwrap()).map(|id| tree.is_tagged(id, "null")).collect();
-    /// assert_eq!(found, [true, false]);
-    /// ```
+    /// Compares with a tag of YAML itself, such as `str`. The tag `!my:str` is not one.
     pub fn is_tagged(&self, id: NodeId, name: &str) -> bool {
         self.tag(id).strip_prefix("tag:yaml.org,2002:") == Some(name)
     }
 
-    /// What programs make of a single value. Everything in quotes or with a tag is the text itself here, unless it has
-    /// a line break that only YAML 1.1 knows.
+    /// How programs read a scalar. Quoted and tagged scalars are text unless they contain an old line break.
     pub fn reading(&self, id: NodeId) -> Reading {
         let node = self.node(id);
         if node.is_plain() {
@@ -100,7 +93,7 @@ fn between_quotes(raw: &str) -> &str {
     raw.get(1..raw.len().saturating_sub(1)).unwrap_or_default()
 }
 
-/// Puts the prefix in place of its short form. `None` if the prefix is not known.
+/// `None` if the prefix is unknown.
 pub(crate) fn expand_tag(raw: &str, prefixes: &[TagPrefix]) -> Option<String> {
     if let Some(rest) = raw.strip_prefix("!<") {
         return Some(unescape_percent(rest.strip_suffix('>').unwrap_or(rest)));
@@ -118,7 +111,7 @@ pub(crate) fn expand_tag(raw: &str, prefixes: &[TagPrefix]) -> Option<String> {
     Some(unescape_percent(&format!("{prefix}{suffix}")))
 }
 
-/// The length of `!`, `!!` or `!name!` at the start of a tag.
+/// The length of `!`, `!!` or `!name!`.
 pub(crate) fn handle_length(raw: &str) -> usize {
     raw.get(1..)
         .and_then(|rest| rest.find('!'))
@@ -143,7 +136,7 @@ fn unescape_percent(text: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// Joins the lines of a plain or single quoted text.
+/// Folds the lines of an unquoted or single-quoted scalar.
 fn fold(raw: &str) -> Cow<'_, str> {
     if !raw.contains(['\n', '\r']) {
         return Cow::Borrowed(raw);
@@ -160,7 +153,7 @@ fn fold(raw: &str) -> Cow<'_, str> {
     Cow::Owned(folded)
 }
 
-/// One line break becomes a space, each further one stays.
+/// One line break becomes a space, every further one is kept.
 fn push_breaks(text: &mut String, breaks: usize) {
     if breaks == 1 {
         text.push(' ')
@@ -187,7 +180,7 @@ fn read_double(raw: &str) -> Cow<'_, str> {
                 let is_line_end = break_length(bytes, at + 1) > 0;
                 let character = escape(raw, at);
                 if !is_line_end && character.is_none() {
-                    // only an action of a template can hold this, its text stays as it is
+                    // only a template action can contain this, and its text stays as it is
                     at += 1;
                     continue;
                 }
@@ -231,7 +224,7 @@ fn skip_blanks(bytes: &[u8], mut at: usize) -> usize {
     at
 }
 
-/// Counts the line breaks from here on and skips the blanks after each.
+/// Counts line breaks and skips the blanks after each.
 fn skip_breaks(bytes: &[u8], mut at: usize) -> (usize, usize) {
     let mut breaks = 0;
     loop {
@@ -244,7 +237,7 @@ fn skip_breaks(bytes: &[u8], mut at: usize) -> (usize, usize) {
     }
 }
 
-/// Reads the escape at a backslash and returns the place after it. `None` if YAML does not know it.
+/// Decodes the escape at a backslash and returns the offset after it.
 pub(crate) fn escape(text: &str, at: usize) -> Option<(char, usize)> {
     let bytes = text.as_bytes();
     let character = match *bytes.get(at + 1)? {
@@ -283,7 +276,7 @@ fn escape_number(text: &str, at: usize, digits: usize) -> Option<(char, usize)> 
     };
     let end = at + 2 + digits;
     let code = read(at + 2, digits)?;
-    // two escapes as in JSON make one character
+    // JSON writes some characters as two escapes
     if (0xD800..0xDC00).contains(&code) && text.get(end..).is_some_and(|rest| rest.starts_with("\\u")) {
         let low = read(end + 2, 4)?;
         if (0xDC00..0xE000).contains(&low) {
@@ -296,14 +289,14 @@ fn escape_number(text: &str, at: usize, digits: usize) -> Option<(char, usize)> 
     Some((char::from_u32(code)?, end))
 }
 
-/// What happens to the line breaks at the end of a block of text.
+/// What happens to line breaks at the end of block text.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Ending {
-    /// One line break.
+    /// Keep one.
     One,
-    /// All of them, `+`.
+    /// Keep all, `+`.
     Keep,
-    /// None, `-`.
+    /// Keep none, `-`.
     Strip,
 }
 
@@ -335,7 +328,7 @@ fn read_block(body: &str, indent: usize, is_folded: bool, ending: Ending) -> Str
             }
             text.push_str(line);
             (has_text, was_deeper, blank_lines) = (true, is_deeper, 0);
-            // a last line with nothing but blanks counts as a whole line, as the test suite wants it
+            // the test suite counts a last line of blanks as a whole line
             is_ended = length > 0 || line.trim_start_matches(BLANKS).is_empty();
         }
         at = end + length;

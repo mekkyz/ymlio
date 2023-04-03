@@ -1,5 +1,4 @@
-//! Typical mistakes of people with the exact words that they get to see. After a wanted change of the words,
-//! `WRITE_MISTAKES=yes cargo test --test mistakes` writes the new ones into `mistakes.txt`, to be read again.
+//! Checks every message word for word. `WRITE_MISTAKES=yes cargo test --test mistakes` updates `mistakes.txt`.
 #![allow(clippy::unwrap_used, clippy::string_slice, reason = "a test may panic")]
 
 use std::fmt::Write;
@@ -7,7 +6,7 @@ use ymlio_core::{Problem, Tree, parse};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mistakes.txt");
 
-/// Characters that nobody can see are written as `<TAB>` and `<U+00A0>` in the file.
+/// The file shows invisible characters as `<TAB>` and `<U+00A0>`.
 fn text_of(written: &str) -> String {
     let mut text = written.replace("<TAB>", "\t").replace("<NBSP>", "<U+00A0>");
     while let Some(start) = text.find("<U+") {
@@ -18,7 +17,7 @@ fn text_of(written: &str) -> String {
     text
 }
 
-/// The parts of the file, each starts with a line such as `=== title`.
+/// Each case starts with a line such as `=== title`.
 fn cases(file: &str) -> impl Iterator<Item = &str> {
     file.trim_start_matches("=== ").split("\n=== ")
 }

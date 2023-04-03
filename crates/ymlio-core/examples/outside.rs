@@ -1,5 +1,4 @@
-//! A program for the checks from outside. It has every command that they call, but writes files without the care of the
-//! real program. The exit code is 1 for a finding or a difference and 2 for an error.
+//! A small command line for external checks. Exit code 1 means a finding or a difference, 2 an error.
 
 use std::collections::HashMap;
 use std::fs;
@@ -129,7 +128,6 @@ fn combine_files(inputs: &[&str], output: &str) -> Result<()> {
     write(Folder::new(output), &changed.text)
 }
 
-/// All files and folders below a folder, with `/` between the parts of their names.
 fn below(folder: &Folder, before: &str, files: &mut Vec<(String, PathBuf)>, folders: &mut Vec<String>) -> Result<()> {
     let wrong = |error| file_problem(folder.display(), &error);
     for entry in fs::read_dir(folder).map_err(wrong)? {
@@ -184,7 +182,6 @@ fn finish(file: &str, before: &str, changed: &Changed) -> Result<()> {
     }
 }
 
-/// The only document that has the path, or the only one.
 fn document(tree: &Tree, path: &Path) -> Result<usize> {
     tree.choose_document(path, None)
 }
@@ -224,7 +221,7 @@ fn apply_patch(file: &str, patch: &str) -> Result<()> {
     })
 }
 
-/// Calls a function with the document of a path. If the path is wrong, the hint names the one that was probably meant.
+/// If the path is wrong, the hint suggests the one that was probably meant.
 fn with_path<Answer>(
     file: &str,
     path: &str,

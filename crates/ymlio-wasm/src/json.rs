@@ -1,4 +1,4 @@
-//! Writing JSON.
+//! Writes JSON.
 
 use ymlio_core::json::string;
 use ymlio_core::text::visible;
@@ -15,12 +15,12 @@ pub(crate) fn list(items: impl IntoIterator<Item = String>) -> String {
     format!("[{}]", items.into_iter().collect::<Vec<_>>().join(","))
 }
 
-/// A text of a file as it is.
+/// Keeps invisible characters.
 pub(crate) fn raw(text: &str) -> String {
     string(text)
 }
 
-/// A text for people. Characters that nobody sees are shown as `\u202e`.
+/// Shows invisible characters as `\u202e`.
 pub(crate) fn shown(text: &str) -> String {
     string(&visible(text))
 }

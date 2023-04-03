@@ -1,12 +1,12 @@
-//! What two sequences have in common, used for lines, for words in a line and for the items of lists.
+//! Longest common subsequences, for lines, words and list items.
 
 use std::collections::HashMap;
 use std::hash::Hash;
 
-/// The search for the shortest way stops after so many steps, because time and memory grow with their square.
+/// Time and memory grow with the square of this.
 const MOST_STEPS: i64 = 1000;
 
-/// Pairs of equal items in increasing order, as many as possible.
+/// Pairs of equal items, increasing on both sides.
 pub(crate) fn common<Item: Eq + Hash>(old: &[Item], new: &[Item]) -> Vec<(usize, usize)> {
     let before = old.iter().zip(new).take_while(|(one, two)| one == two).count();
     let (old_rest, new_rest) = (
@@ -28,7 +28,7 @@ pub(crate) fn common<Item: Eq + Hash>(old: &[Item], new: &[Item]) -> Vec<(usize,
     pairs
 }
 
-/// Items that are there once in both sequences divide the work, if there are too many differences for one search.
+/// Splits long inputs at items that are unique on both sides.
 fn between_anchors<Item: Eq + Hash>(old: &[Item], new: &[Item]) -> Vec<(usize, usize)> {
     let mut places: HashMap<&Item, (Vec<usize>, Vec<usize>)> = HashMap::new();
     for (place, item) in old.iter().enumerate() {
@@ -66,7 +66,7 @@ fn between_anchors<Item: Eq + Hash>(old: &[Item], new: &[Item]) -> Vec<(usize, u
     pairs
 }
 
-/// The furthest old position on each diagonal, after Eugene Myers. A diagonal is the old position minus the new one.
+/// The furthest old position per diagonal (old minus new), after Eugene Myers.
 struct Furthest {
     steps: i64,
     positions: Vec<i64>,
@@ -81,7 +81,6 @@ impl Furthest {
             .unwrap_or(0)
     }
 
-    /// The diagonal from which the last step came.
     fn previous(&self, diagonal: i64, steps: i64) -> i64 {
         if diagonal == -steps || diagonal != steps && self.at(diagonal - 1) < self.at(diagonal + 1) {
             diagonal + 1
@@ -90,7 +89,7 @@ impl Furthest {
         }
     }
 
-    /// Where a step to this diagonal starts, before the equal items after it.
+    /// Before the run of equal items.
     fn start(&self, diagonal: i64, steps: i64) -> i64 {
         if steps == 0 {
             return 0;
@@ -135,7 +134,6 @@ fn shortest_way<Item: Eq>(old: &[Item], new: &[Item]) -> Option<Vec<(usize, usiz
     None
 }
 
-/// Follows the steps from the end to the start and collects the equal items between them.
 fn walk_back(history: &[Furthest], steps: i64, mut old: i64, mut new: i64) -> Vec<(usize, usize)> {
     let mut pairs = Vec::new();
     for (before, steps) in history.iter().rev().zip((0..=steps).rev()) {
@@ -156,9 +154,9 @@ fn walk_back(history: &[Furthest], steps: i64, mut old: i64, mut new: i64) -> Ve
     pairs
 }
 
-/// Marks as many positions as possible that increase from left to right.
+/// Marks a longest increasing subsequence.
 pub(crate) fn longest_increasing(positions: &[usize]) -> Vec<bool> {
-    // the best end of a run of each length, as its position and its place in the list
+    // for each length the smallest end so far, as value and index
     let mut ends: Vec<(usize, usize)> = Vec::new();
     let mut before: Vec<Option<usize>> = Vec::with_capacity(positions.len());
     for (place, position) in positions.iter().enumerate() {
@@ -189,7 +187,7 @@ pub(crate) fn longest_increasing(positions: &[usize]) -> Vec<bool> {
 pub(crate) mod tests {
     use super::*;
 
-    /// Numbers that look random but are the same in every run.
+    /// Pseudorandom numbers, the same in every run.
     pub(crate) struct Numbers(pub(crate) u64);
 
     impl Numbers {
@@ -202,7 +200,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// The length of the longest common part, worked out in the slow way.
+    /// The slow textbook solution.
     fn longest(old: &[usize], new: &[usize]) -> usize {
         let mut lengths = vec![0; new.len() + 1];
         for one in old {

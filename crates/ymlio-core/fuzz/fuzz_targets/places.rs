@@ -1,5 +1,5 @@
 #![no_main]
-//! No crash, no hang, every byte in exactly one token, and every place fits.
+//! No crash, no hang, and valid positions for every text.
 use libfuzzer_sys::fuzz_target;
 use ymlio_core::{Options, Templates};
 

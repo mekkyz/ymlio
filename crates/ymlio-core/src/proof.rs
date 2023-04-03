@@ -1,4 +1,4 @@
-//! The comparison of two texts before one of them may be written.
+//! Compares the data of two texts before one of them may be written.
 
 use crate::expected::Checked;
 use crate::problem::{Note, Problem, Result};
@@ -6,8 +6,7 @@ use crate::second_opinion::{self, SecondOpinion};
 use crate::text::excerpt;
 use crate::tree::{NodeId, Tree, Visit};
 
-/// Shows that a new text holds what it should. Only a successful comparison makes one, so nothing can be written that
-/// was not compared.
+/// Only a successful comparison creates one, so nothing can be written unchecked.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Proof {
     nodes: usize,
@@ -16,8 +15,7 @@ pub struct Proof {
 }
 
 impl Proof {
-    /// Compares two whole texts: the same documents with the same data and the same comments, in the same order.
-    /// A second parser has to read the same in both.
+    /// Compares data and comments of two texts. A second parser has to agree on both.
     pub fn same(before: &Tree, after: &Tree) -> Result<Proof> {
         for tree in [before, after] {
             if let Some(problem) = tree.problems().first() {
@@ -44,7 +42,6 @@ impl Proof {
         })
     }
 
-    /// Asks the second parser about texts that were compared with what they should hold.
     pub(crate) fn of(checked: Checked, texts: &[&Tree]) -> Result<Proof> {
         let mut second_opinion = SecondOpinion::Agrees;
         for tree in texts {
@@ -57,7 +54,6 @@ impl Proof {
         })
     }
 
-    /// A comparison with a text that the second parser knows already.
     pub(crate) fn known(checked: Checked, second_opinion: SecondOpinion) -> Proof {
         Proof {
             nodes: checked.nodes,
@@ -66,18 +62,17 @@ impl Proof {
         }
     }
 
-    /// Asks the second parser about one more text.
     pub(crate) fn with(self, tree: &Tree) -> Result<Proof> {
         let second_opinion = self.second_opinion.and(second_opinion::ask(tree)?);
         Ok(Proof { second_opinion, ..self })
     }
 
-    /// How many nodes were compared.
+    /// The number of nodes compared.
     pub fn nodes(&self) -> usize {
         self.nodes
     }
 
-    /// How many comments were compared.
+    /// The number of comments compared.
     pub fn comments(&self) -> usize {
         self.comments
     }
@@ -100,8 +95,7 @@ impl Proof {
 
 pub(crate) const MISTAKE: &str = "nothing was written, this is a mistake in ymlio, please report it";
 
-/// Compares two values with everything in them and returns the number of nodes: kinds, tags, values, order, names of
-/// anchors and aliases, and what programs with YAML 1.1 and 1.2 read. How a value is written may be different.
+/// Compares two values with all their data, anchors and aliases, but not their style. Returns the number of nodes.
 pub fn same_value(before: &Tree, old: NodeId, after: &Tree, new: NodeId) -> Result<usize> {
     let (mut old_steps, mut new_steps) = (before.walk(old), after.walk(new));
     let mut count = 0;
@@ -127,7 +121,7 @@ fn other_data(before: &Tree, id: NodeId, message: String) -> Problem {
     Problem::new("other-data", message, MISTAKE).at(before.place(before.node(id).span.start))
 }
 
-/// What is different between two nodes, without looking at what is in them. A copy has no anchor.
+/// Does not look at children. `is_copy` ignores anchors.
 pub(crate) fn difference(before: &Tree, old: NodeId, after: &Tree, new: NodeId, is_copy: bool) -> Option<String> {
     let (old_node, new_node) = (before.node(old), after.node(new));
     if old_node.kind != new_node.kind {
@@ -164,7 +158,6 @@ pub(crate) fn difference(before: &Tree, old: NodeId, after: &Tree, new: NodeId, 
     (old_node.has_action != new_node.has_action).then(|| "an action of the template moves".into())
 }
 
-/// Compares all comments in their order and returns their number.
 fn same_comments(before: &Tree, after: &Tree) -> Result<usize> {
     let mut count = 0;
     let mut new = after.comments();
@@ -234,7 +227,7 @@ mod tests {
         }
     }
 
-    /// Both directions, because one of them was missed once.
+    /// Either direction has been missed before.
     #[test]
     fn quotes_count_where_some_program_needs_them() {
         for word in [

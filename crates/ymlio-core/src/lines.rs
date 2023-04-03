@@ -1,8 +1,8 @@
-//! Small questions about the lines of a text.
+//! Helpers for lines.
 
 use crate::text::{BYTE_ORDER_MARK, break_length, line_start};
 
-/// A piece of a text, empty if it is not inside.
+/// Empty if the range is invalid.
 pub(crate) fn slice(text: &str, start: usize, end: usize) -> &str {
     text.get(start..end).unwrap_or_default()
 }
@@ -12,7 +12,6 @@ pub(crate) fn skip_blanks(text: &str, at: usize) -> usize {
     at + rest.iter().take_while(|byte| matches!(byte, b' ' | b'\t')).count()
 }
 
-/// The place after the blanks before here.
 pub(crate) fn blanks_before(text: &str, at: usize) -> usize {
     slice(text, 0, at).trim_end_matches([' ', '\t']).len()
 }
@@ -22,19 +21,18 @@ pub(crate) fn count_spaces(text: &str, at: usize) -> usize {
     rest.iter().take_while(|byte| **byte == b' ').count()
 }
 
-/// The end of the line around a place, before its line break.
+/// The position before the line break.
 pub(crate) fn line_end(text: &str, at: usize) -> usize {
     let rest = text.as_bytes().get(at..).unwrap_or_default();
     at + rest.iter().take_while(|byte| !matches!(byte, b'\n' | b'\r')).count()
 }
 
-/// The start of the next line, or the end of the text.
+/// The end of the text after the last line.
 pub(crate) fn next_line(text: &str, at: usize) -> usize {
     let end = line_end(text, at);
     end + break_length(text.as_bytes(), end)
 }
 
-/// True at the start of the text and after each line break.
 pub(crate) fn is_line_start(text: &str, at: usize) -> bool {
     let bytes = text.as_bytes();
     match at.checked_sub(1).map(|before| bytes.get(before)) {
@@ -44,19 +42,18 @@ pub(crate) fn is_line_start(text: &str, at: usize) -> bool {
     }
 }
 
-/// True if nothing but blanks is on the rest of the line.
+/// Looks only at the rest of the line.
 pub(crate) fn is_blank_line(text: &str, at: usize) -> bool {
     let end = skip_blanks(text, at);
     end >= text.len() || break_length(text.as_bytes(), end) > 0
 }
 
-/// True if nothing but blanks is before a place on its line.
 pub(crate) fn is_first_on_line(text: &str, at: usize) -> bool {
     let start = blanks_before(text, at);
     is_line_start(text, start) || start == text_start(text)
 }
 
-/// The start of the line around a place, behind a byte order mark.
+/// Skips a byte order mark.
 pub(crate) fn line_start_of_text(text: &str, at: usize) -> usize {
     let start = line_start(text, at);
     if start == 0 && text.starts_with(BYTE_ORDER_MARK) {
@@ -66,7 +63,7 @@ pub(crate) fn line_start_of_text(text: &str, at: usize) -> usize {
     }
 }
 
-/// The start of a text behind its byte order mark.
+/// Skips a byte order mark.
 pub(crate) fn text_start(text: &str) -> usize {
     if text.starts_with(BYTE_ORDER_MARK) {
         BYTE_ORDER_MARK.len()
@@ -75,7 +72,7 @@ pub(crate) fn text_start(text: &str) -> usize {
     }
 }
 
-/// All lines with their line breaks.
+/// Includes the line breaks.
 pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
     let mut at = 0;
     std::iter::from_fn(move || {
@@ -94,7 +91,7 @@ pub(crate) fn count_breaks(text: &str) -> usize {
     lines(text).filter(|line| line.ends_with(['\n', '\r'])).count()
 }
 
-/// The first line break of a text, `\n` if it has none.
+/// `\n` if there is none.
 pub(crate) fn first_break(text: &str) -> &str {
     let end = line_end(text, 0);
     match break_length(text.as_bytes(), end) {
@@ -103,7 +100,6 @@ pub(crate) fn first_break(text: &str) -> &str {
     }
 }
 
-/// The text with another kind of line breaks.
 pub(crate) fn with_breaks(text: &str, newline: &str) -> String {
     let mut result = String::with_capacity(text.len() + 16);
     for line in lines(text) {
@@ -116,13 +112,13 @@ pub(crate) fn with_breaks(text: &str, newline: &str) -> String {
     result
 }
 
-/// `---` or `...` at the start of a line, which would start or end a document.
+/// A document marker at the start of the line.
 pub(crate) fn is_mark(line: &str) -> bool {
     let rest = line.strip_prefix("---").or_else(|| line.strip_prefix("..."));
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t', '\n', '\r']))
 }
 
-/// How many spaces are taken away if a line moves to the left. One stays if the line would mean something else.
+/// Keeps one space if the line would otherwise become a marker.
 pub(crate) fn removable(line: &str, columns: usize, is_after_return: bool) -> usize {
     let spaces = count_spaces(line, 0).min(columns);
     let rest = line.get(spaces..).unwrap_or_default();
@@ -134,7 +130,7 @@ pub(crate) fn removable(line: &str, columns: usize, is_after_return: bool) -> us
     }
 }
 
-/// Moves all lines to the left, the first one only if it starts at the start of a line.
+/// `moves_first` is false if the text does not start at the start of a line.
 pub(crate) fn move_left(text: &str, columns: usize, moves_first: bool) -> String {
     let mut result = String::with_capacity(text.len());
     for (number, line) in lines(text).enumerate() {
@@ -148,7 +144,6 @@ pub(crate) fn move_left(text: &str, columns: usize, moves_first: bool) -> String
     result
 }
 
-/// Moves all lines to the right. Lines without any character stay empty.
 pub(crate) fn move_right(text: &str, columns: usize, moves_first: bool) -> String {
     let mut result = String::with_capacity(text.len() + columns);
     for (number, line) in lines(text).enumerate() {
@@ -160,7 +155,6 @@ pub(crate) fn move_right(text: &str, columns: usize, moves_first: bool) -> Strin
     result
 }
 
-/// Moves all lines from one column to another one.
 pub(crate) fn move_lines(text: &str, from: usize, to: usize, moves_first: bool) -> String {
     if to >= from {
         move_right(text, to - from, moves_first)

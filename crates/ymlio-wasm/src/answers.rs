@@ -1,4 +1,4 @@
-//! The answers to the questions of the page.
+//! The answers to the requests of the page.
 
 use crate::broken::{explain, rows};
 use crate::json::{list, object, optional, raw, shown};
@@ -16,12 +16,11 @@ pub struct Given<'g> {
     pub kind: &'g str,
     /// Its name in the plan.
     pub name: &'g str,
-    /// What is in it now.
+    /// Its current content.
     pub text: &'g str,
 }
 
-/// Everything about a whole file: its colours, its traps, its mistake, the places where it can be
-/// taken apart, and its parts. A path in `at` that leads nowhere counts as none.
+/// Everything the page shows for a file: colours, findings, the mistake, places to split, and parts.
 pub fn look(text: &str, name: &str, at: &str) -> String {
     let (tree, units) = (parse(text), Units::new(text));
     let broken = explain(&tree, &units);
@@ -61,7 +60,7 @@ pub fn colours(text: &str) -> String {
     ])
 }
 
-/// Puts parts back into the text where they come from, and compares both texts.
+/// Puts parts back into the text and compares the result with the original.
 pub fn put_back(text: &str, at: &str, parts: &[Given]) -> String {
     let refuse = |problem: &Problem| object(&[("refused", problem_for_people(problem, &Units::new(text)))]);
     let at: Path = match at.parse() {
@@ -104,7 +103,7 @@ fn split_options(at: &Path) -> SplitOptions<'_> {
     }
 }
 
-/// Then every document becomes a file, and a path cannot say which one it means.
+/// Each document becomes a file then, and a path cannot say which one it means.
 fn has_several_documents(tree: &Tree) -> bool {
     tree.documents()
         .iter()
@@ -145,7 +144,7 @@ fn files(plan: &Plan) -> String {
     list(files.chain(folders))
 }
 
-/// The traps, and why nothing was checked if that is so. A mistake is explained in another place.
+/// The findings, and why nothing was checked if that is the case.
 fn findings(text: &str, units: &Units) -> (String, Option<String>) {
     let report = match lint(text.as_bytes(), &[]) {
         Ok(report) => report,
@@ -193,7 +192,7 @@ fn notes<'n>(notes: impl IntoIterator<Item = &'n Note>) -> String {
     list(notes.into_iter().map(|note| shown(&note.to_string())))
 }
 
-/// Start and end of every new line, with the changed pieces in it.
+/// The start and end of every new line, with its changed pieces.
 fn changed(text: &str, preview: &Preview, units: &Units) -> String {
     let mut starts = vec![0];
     let bytes = text.as_bytes();
@@ -222,11 +221,11 @@ fn changed(text: &str, preview: &Preview, units: &Units) -> String {
     }))
 }
 
-/// So deep and so many places are offered.
+/// Limits for the places offered.
 const DEEPEST: usize = 3;
 const MOST_PLACES: usize = 60;
 
-/// The maps and lists that can be taken apart, the whole document first.
+/// The collections that can be split, the whole document first.
 fn places(tree: &Tree) -> String {
     let root = tree.documents().iter().find_map(|document| document.root);
     let Some(root) = root.filter(|_| !has_several_documents(tree)) else {
@@ -274,7 +273,7 @@ fn folder_for(at: &Path) -> String {
     key.filter(|key| !is_yaml_name(key)).unwrap_or("parts").to_string()
 }
 
-/// The command of the program that does the same.
+/// The same split as a command for the terminal.
 fn command(name: &str, file: &str, at: &Path, folder: &str) -> String {
     let file = if file.starts_with('-') {
         format!("./{file}")
@@ -293,7 +292,6 @@ fn command(name: &str, file: &str, at: &Path, folder: &str) -> String {
     }
 }
 
-/// Puts a word in quotes if a shell would read it in another way.
 fn shell_word(word: &str) -> String {
     let is_simple =
         |letter: char| letter.is_ascii_alphanumeric() || "._-/:@%+=,".contains(letter) || !letter.is_ascii();

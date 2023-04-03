@@ -1,4 +1,4 @@
-//! Writing single values, and whole values in braces.
+//! Writes scalars and flow collections.
 
 use crate::entries::Places;
 use crate::json;
@@ -9,18 +9,17 @@ use crate::text::excerpt;
 use crate::tree::{Kind, NodeId, Style, Tree, Visit};
 use std::fmt::Write as _;
 
-/// Where a word without quotes would stand.
+/// The position of an unquoted word.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Spot {
     /// After a colon or a dash.
     Value,
     /// Before a colon.
     Key,
-    /// Between brackets or braces.
+    /// In brackets or braces.
     Brackets,
 }
 
-/// Reads a text that is no template.
 pub(crate) fn parse_plain(text: &str) -> Tree<'_> {
     let options = Options {
         templates: Templates::Never,
@@ -29,7 +28,7 @@ pub(crate) fn parse_plain(text: &str) -> Tree<'_> {
     parse_with(text, options)
 }
 
-/// True if a text is the same text for every program without quotes.
+/// True if every program reads the unquoted text as the same text.
 pub(crate) fn can_be_plain(text: &str, spot: Spot) -> bool {
     let is_refused = spot == Spot::Brackets && is_refused_in_brackets(text);
     let looks_like_mark = text.ends_with(':') || text.starts_with('?') || is_mark(text) || is_refused;
@@ -82,7 +81,7 @@ pub(crate) fn double_quoted(text: &str) -> String {
 
 fn push_escaped(written: &mut String, text: &str) {
     for character in text.chars() {
-        // writing into a String cannot fail
+        // writing to a String cannot fail
         let _ = match character {
             '"' => write!(written, "\\\""),
             '\\' => write!(written, "\\\\"),
@@ -99,7 +98,6 @@ fn push_escaped(written: &mut String, text: &str) {
     }
 }
 
-/// A text with quotes only if it needs them.
 pub(crate) fn quoted_if_needed(text: &str, spot: Spot) -> String {
     if can_be_plain(text, spot) {
         text.to_string()
@@ -108,7 +106,7 @@ pub(crate) fn quoted_if_needed(text: &str, spot: Spot) -> String {
     }
 }
 
-/// Writes a text with `|` and the mark for the line breaks at its end.
+/// Writes block text after `|`.
 pub(crate) fn literal(text: &str) -> String {
     if text.is_empty() {
         return "\"\"".into();
@@ -123,7 +121,7 @@ pub(crate) fn literal(text: &str) -> String {
     format!("|{number}{ending}\n{}{last_break}", move_right(text, 2, true))
 }
 
-/// The mark after `|` that keeps the line breaks at the end of a text.
+/// The indicator after `|` that keeps the line breaks at the end.
 pub(crate) fn ending_of(text: &str) -> &'static str {
     let without = text.trim_end_matches('\n');
     match text.len() - without.len() {
@@ -133,7 +131,7 @@ pub(crate) fn ending_of(text: &str) -> &'static str {
     }
 }
 
-/// Writes a text in double quotes with each line on its own line, for texts that `|` cannot hold.
+/// For text over several lines that `|` cannot hold.
 pub(crate) fn double_quoted_lines(text: &str) -> String {
     let mut written = String::from("\"");
     let mut rest = text;
@@ -152,17 +150,16 @@ pub(crate) fn double_quoted_lines(text: &str) -> String {
     written
 }
 
-/// How a value is written in braces.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Braces {
     Yaml,
     Json,
 }
 
-/// Writes a value with everything in it on one line. `None` if that is not possible without a change.
+/// Writes a whole value on one line. `None` if that would change it.
 pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<String> {
     let mut written = String::new();
-    // the number of children that are written for each open map or list
+    // each open collection with the number of children written so far
     let mut open: Vec<(Kind, usize)> = Vec::new();
     for visit in tree.walk(id) {
         let id = match visit {
@@ -182,7 +179,7 @@ pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<Strin
                 _ => ", ",
             };
             if separator == ": " && written.ends_with(|last: char| !matches!(last, '"' | '\'' | '}' | ']')) {
-                // the name of an alias would take the colon
+                // the colon would become part of the alias name
                 let word = written.rfind([' ', '{', ',']).map_or(0, |place| place + 1);
                 if written.get(word..).is_some_and(|word| word.starts_with('*')) {
                     written.push(' ');
@@ -235,13 +232,12 @@ fn flow_scalar(tree: &Tree, id: NodeId) -> String {
     }
 }
 
-/// True for a word that is fine by the rules, but that libyaml or PyYAML cannot read in brackets, such as a web address with
-/// a question mark.
+/// Valid words that libyaml or PyYAML cannot read in brackets, such as a URL with a question mark.
 pub(crate) fn is_refused_in_brackets(word: &str) -> bool {
     word.starts_with(':') || word.contains('?')
 }
 
-/// True if a word without quotes can stand in brackets, whatever it means.
+/// Only about syntax, not about the meaning of the word.
 fn stays_plain_in_brackets(word: &str) -> bool {
     if word
         .bytes()
@@ -256,12 +252,11 @@ fn stays_plain_in_brackets(word: &str) -> bool {
     tree.problems().is_empty() && root.is_some_and(|root| tree.below(root).filter(is_word).count() == 3)
 }
 
-/// True if a tag means the same in every text, so it needs no `%TAG` line.
+/// True if the tag works without a `%TAG` line.
 fn is_known_handle(raw: &str, tag: &str) -> bool {
     crate::value::expand_tag(raw, &[]).as_deref() == Some(tag)
 }
 
-/// Writes a tag so that it does not need a `%TAG` line.
 pub(crate) fn independent_tag(tag: &str) -> String {
     let Some(name) = tag.strip_prefix('!') else {
         return format!("!<{tag}>");
@@ -271,7 +266,7 @@ pub(crate) fn independent_tag(tag: &str) -> String {
         if byte.is_ascii_alphanumeric() || b"-_;/?:@&=+$.~*'()#".contains(&byte) {
             written.push(char::from(byte));
         } else {
-            // writing into a String cannot fail
+            // writing to a String cannot fail
             let _ = write!(written, "%{byte:02X}");
         }
     }
@@ -280,7 +275,7 @@ pub(crate) fn independent_tag(tag: &str) -> String {
 
 // ---- JSON
 
-/// True if a whole text is written as JSON, so new values in it have to be JSON too.
+/// In a JSON file new values have to be JSON too.
 pub(crate) fn is_json(places: &Places) -> bool {
     let tree = places.tree;
     let Some(root) = places.root(0) else { return false };
@@ -344,12 +339,11 @@ fn is_json_number(text: &str) -> bool {
 
 // ---- lines
 
-/// Writes a value with one line for each entry, without its comments. Used for values that come as JSON.
-/// `None` for a value that is so deep that its indentation would be longer than the value itself.
+/// Writes a value with one line per entry. `None` if it is nested so deeply that indentation would explode.
 pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
     const DEEPEST: usize = 100;
     let mut written = String::new();
-    // each open map or list with the number of its children
+    // each open collection with the number of its children
     let mut open: Vec<(Kind, usize)> = Vec::new();
     let mut is_on_dash_line = true;
     let mut walk = tree.walk(id);
@@ -406,7 +400,7 @@ pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
     Some(written)
 }
 
-/// A text for a message, only its first line and not too long.
+/// The first line, shortened for a message.
 pub(crate) fn shortened(text: &str) -> String {
     let first = lines(text).next().unwrap_or_default();
     let first = crate::lines::without_break(first);

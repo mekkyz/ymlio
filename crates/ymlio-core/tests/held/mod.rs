@@ -1,6 +1,4 @@
-//! What must hold for every text. The fuzz targets try it with random texts, and the test `found` with every text that once
-//! broke it. Nothing here asks the library whether it was right: the data is read and compared here, if possible by a
-//! parser from somebody else.
+//! Promises for every text, used by the fuzz targets and by `found.rs`. The data is read and compared here.
 #![allow(
     dead_code,
     unreachable_pub,
@@ -24,7 +22,7 @@ pub mod templates;
 use std::collections::HashMap;
 use ymlio_core::{Kind, NodeId, Options, Path, Step as PathStep, Style, Templates, Tree, Visit, parse_with, reader};
 
-/// What a node or the end of a collection holds.
+/// What a node or the end of a collection contains.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Step {
     /// `None` for the end of a collection.
@@ -33,7 +31,7 @@ pub struct Step {
     pub style: Option<Style>,
     pub anchor: Option<String>,
     pub tag: Option<String>,
-    /// The first byte, with anchor and tag.
+    /// The first byte, including anchor and tag.
     pub start: usize,
 }
 
@@ -46,16 +44,16 @@ pub const LEAVE: Step = Step {
     start: 0,
 };
 
-/// A parser that says what is right.
+/// A parser that decides what is right.
 #[derive(Clone, Copy)]
 pub struct Judge {
     /// Reads all documents of a text, `None` if it cannot.
     pub read: fn(&str) -> Option<Vec<Vec<Step>>>,
-    /// True for a text where its rules are known to be others than those of YAML 1.2.
+    /// True for text on which it is known to differ from YAML 1.2.
     pub has_other_rules: fn(&str) -> bool,
 }
 
-/// A text as YAML, also if it has marks of a template.
+/// Never reads the text as a template.
 pub fn yaml(text: &str) -> Tree<'_> {
     let templates = Templates::Never;
     parse_with(
@@ -107,7 +105,7 @@ pub const OURSELVES: Judge = Judge {
     has_other_rules: |_| false,
 };
 
-/// A node with everything below it. The keys and values of a map take turns.
+/// A node with everything below it. A map alternates keys and values.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Value {
     pub kind: Kind,
@@ -130,7 +128,7 @@ impl Value {
         }
     }
 
-    /// What programs make of a single value: the same text in quotes and without them can be something else.
+    /// The same text can have another meaning with quotes.
     fn meaning(&self) -> String {
         let is_plain = self.style == Style::Plain;
         match &self.tag {
@@ -146,7 +144,7 @@ impl Value {
         }
     }
 
-    /// The data without anchors, with the names of aliases. Two values are the same data if this is the same.
+    /// The data without anchors, but with alias names. Equal values give equal strings.
     pub fn data(&self) -> String {
         let below = || self.below.iter().map(Value::data).collect::<Vec<_>>().join(", ");
         let tag = self.tag.as_ref().map_or(String::new(), |tag| format!("!<{tag}> "));
@@ -158,7 +156,7 @@ impl Value {
         }
     }
 
-    /// The node at a place, which counts the children on the way.
+    /// `place` holds the child index for each level.
     pub fn at(&self, place: &[usize]) -> Option<&Value> {
         place.iter().try_fold(self, |value, number| value.below.get(*number))
     }
@@ -183,12 +181,11 @@ fn value_of(steps: Vec<Step>) -> Option<Value> {
     None
 }
 
-/// The documents of a text as a judge reads them.
 pub fn documents(judge: Judge, text: &str) -> Option<Vec<Value>> {
     (judge.read)(text)?.into_iter().map(value_of).collect()
 }
 
-/// The judges that read a text in the same way as we do. Where their rules are others, they have no say.
+/// Only the judges that follow the same rules as we do for this text.
 pub fn fair(judges: &[Judge], text: &str) -> Vec<(Judge, Vec<Value>)> {
     let Some(ours) = documents(OURSELVES, text) else {
         return Vec::new();
@@ -198,7 +195,7 @@ pub fn fair(judges: &[Judge], text: &str) -> Vec<(Judge, Vec<Value>)> {
     read.filter(|(_, theirs)| *theirs == ours).collect()
 }
 
-/// The anchors of a document with their data, aliases written out.
+/// The anchors of a document with their data, aliases expanded.
 #[derive(Default)]
 pub struct WrittenOut {
     anchors: HashMap<String, String>,
@@ -208,13 +205,12 @@ pub struct WrittenOut {
 impl WrittenOut {
     const LARGEST: usize = 200_000;
 
-    /// The data of a value with all aliases written out, in the order of the text. `None` if it becomes very large or if an
-    /// alias leads nowhere.
+    /// The data in source order, aliases expanded. `None` if it gets too large or an alias is unknown.
     pub fn read(&mut self, value: &Value) -> Option<String> {
         self.read_all(value, &mut Vec::new(), &mut Vec::new())
     }
 
-    /// The same for every value in it. Each one is read once, because an anchor can be there again further down.
+    /// Visits every value once, because an anchor name can occur again further down.
     fn read_all(&mut self, value: &Value, place: &mut Vec<usize>, all: &mut AllData) -> Option<String> {
         let tag = value.tag.as_ref().map_or(String::new(), |tag| format!("!<{tag}> "));
         let mut parts = Vec::new();
@@ -241,10 +237,10 @@ impl WrittenOut {
     }
 }
 
-/// Each node of a document with its place and its data.
+/// Every node of a document as its place and its data.
 pub type AllData = Vec<(Vec<usize>, String)>;
 
-/// Each node of a document with its place and its data, aliases written out.
+/// Aliases are expanded.
 pub fn all_data(document: &Value) -> Option<AllData> {
     let mut all = Vec::new();
     WrittenOut::default().read_all(document, &mut Vec::new(), &mut all)?;
@@ -256,12 +252,12 @@ pub fn all_data(document: &Value) -> Option<AllData> {
 pub struct Target {
     pub document: usize,
     pub path: Path,
-    /// The numbers of the children on the way, where a key and its value count as two.
+    /// The child index for each level, where keys count as children too.
     pub place: Vec<usize>,
     pub node: NodeId,
 }
 
-/// All nodes that a path can name, without following aliases.
+/// Does not follow aliases.
 pub fn targets(tree: &Tree) -> Vec<Target> {
     let mut found = Vec::new();
     for (document, root) in tree.documents().iter().enumerate() {
@@ -305,7 +301,7 @@ pub fn targets(tree: &Tree) -> Vec<Target> {
     found
 }
 
-/// The comments of a text, sorted.
+/// Sorted.
 pub fn comments(tree: &Tree) -> Vec<String> {
     let mut found: Vec<_> = tree
         .comments()
@@ -315,7 +311,7 @@ pub fn comments(tree: &Tree) -> Vec<String> {
     found
 }
 
-/// Fails if something that has to be there often enough is not.
+/// Every wanted string must be found at least as often.
 pub fn none_is_lost(wanted: &[String], found: &[String], what: &str) {
     let mut left = found.to_vec();
     for one in wanted {
@@ -326,10 +322,10 @@ pub fn none_is_lost(wanted: &[String], found: &[String], what: &str) {
     }
 }
 
-/// The parts of an input are divided by a line with four equal signs.
+/// Separates the parts of an input.
 pub const DIVIDER: &str = "\n====\n";
 
-/// The numbers at the start of an input, and the texts behind them. `None` if there are not enough of them.
+/// The numbers at the start of an input and the texts after them. `None` if there are too few.
 pub fn parts<const NUMBERS: usize, const TEXTS: usize>(input: &[u8]) -> Option<([usize; NUMBERS], [&str; TEXTS])> {
     let (numbers, rest) = input.split_at_checked(NUMBERS)?;
     let rest = ymlio_core::text::decode(rest).ok()?;
@@ -341,7 +337,7 @@ pub fn parts<const NUMBERS: usize, const TEXTS: usize>(input: &[u8]) -> Option<(
     Some((std::array::from_fn(|number| numbers[number] as usize), found))
 }
 
-/// The lines of a text before and behind a piece, with their line breaks.
+/// The whole lines before and after a span.
 pub fn lines_around(text: &str, start: usize, end: usize) -> (&str, &str) {
     let first = text[..start].rfind(['\n', '\r']).map_or(0, |at| at + 1);
     let end = end.max(start);
