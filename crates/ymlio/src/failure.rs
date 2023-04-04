@@ -2,11 +2,11 @@
 
 use crate::broken::{Broken, Row};
 use crate::files::Problems;
-use crate::output::{Colour, Ink, say_line};
+use crate::output::{Colour, Ink, say_line, tip_line};
 use ymlio_core::Problem;
 use ymlio_core::text::visible;
 
-/// What a command says at its end.
+/// What the exit code says about a command that worked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Answer {
     Fine,
@@ -26,26 +26,24 @@ pub(crate) struct Message {
 }
 
 impl Message {
-    /// What stands below the sentence, in colours and without characters that could change the terminal.
+    /// Everything below the sentence.
     pub(crate) fn lines(&self, ink: Ink) -> Vec<String> {
-        let tip = |tip: &str| format!("  {} {}", ink.paint(Colour::Green, "tip:"), visible(tip));
         let rows = self.rows.iter().map(|row| match row {
-            Row::Tip(text) => tip(text),
+            Row::Tip(text) => tip_line(text, ink),
             Row::Old(_) => ink.paint(Colour::Red, &row.to_string()).into_owned(),
             Row::New(_) => ink.paint(Colour::Green, &row.to_string()).into_owned(),
             Row::Text(_) | Row::Stop(_) => row.to_string(),
         });
-        rows.chain(self.tips.iter().map(|text| tip(text))).collect()
+        rows.chain(self.tips.iter().map(|tip| tip_line(tip, ink))).collect()
     }
 }
 
-/// Everything that kept a command from its work.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Failure {
     pub(crate) messages: Vec<Message>,
-    /// The command was used in a wrong way, so its help can be of use.
+    /// Adds a line about the help of the command.
     pub(crate) is_wrong_use: bool,
-    /// A check that failed as it should, and no error.
+    /// No error, so the exit code is 1.
     pub(crate) is_difference: bool,
 }
 
@@ -69,7 +67,7 @@ impl Failure {
         }
     }
 
-    /// Adds something that helps, an empty text adds nothing.
+    /// Adds a tip, unless it is empty.
     pub(crate) fn tip(mut self, tip: impl Into<String>) -> Failure {
         let tip = tip.into();
         if let Some(message) = self.messages.last_mut().filter(|_| !tip.is_empty()) {
@@ -78,7 +76,7 @@ impl Failure {
         self
     }
 
-    /// Puts other tips in place of the ones that are there.
+    /// Replaces all tips.
     pub(crate) fn only_tip(mut self, tip: impl Into<String>) -> Failure {
         if let Some(message) = self.messages.last_mut() {
             message.tips.clear();
@@ -86,7 +84,6 @@ impl Failure {
         self.tip(tip)
     }
 
-    /// The same failure with the name of a file in front.
     pub(crate) fn in_file(mut self, name: &str) -> Failure {
         for message in &mut self.messages {
             message.text = format!("{name}: {}", message.text);
@@ -94,7 +91,7 @@ impl Failure {
         self
     }
 
-    /// Joins everything that went wrong. Fine if nothing did.
+    /// Joins several failures, none of them is `Ok`.
     pub(crate) fn all(failures: Vec<Failure>) -> Result<()> {
         let mut all = Failure::default();
         for mut failure in failures {
@@ -104,7 +101,6 @@ impl Failure {
         if all.messages.is_empty() { Ok(()) } else { Err(all) }
     }
 
-    /// Shows everything on standard error.
     pub(crate) fn show(&self, command: &str) {
         let ink = Ink::for_messages();
         let mut has_more = false;
@@ -154,14 +150,13 @@ impl From<Broken> for Failure {
 impl From<Problems> for Failure {
     fn from(problems: Problems) -> Failure {
         const MOST_SHOWN: usize = 10;
+        if problems.0.iter().any(|problem| problem.code == "stopped") {
+            return Failure::new("stopped, nothing was changed").tip("run the command again to write the files");
+        }
         let hidden = problems.0.len().saturating_sub(MOST_SHOWN);
-        let is_stopped = problems.0.iter().any(|problem| problem.code == "stopped");
         let mut all = Failure::default();
         for problem in problems.0.into_iter().take(MOST_SHOWN) {
             all.messages.append(&mut Failure::from(problem).messages);
-        }
-        if is_stopped {
-            return Failure::new("stopped, nothing was changed").tip("run the command again to write the files");
         }
         if hidden > 0 {
             all.messages
