@@ -43,6 +43,12 @@ impl Problem {
         self.place = Some(place);
         self
     }
+
+    /// Puts `what: ` before the message.
+    pub(crate) fn during(mut self, what: impl fmt::Display) -> Problem {
+        self.message = format!("{what}: {}", self.message);
+        self
+    }
 }
 
 impl fmt::Display for Problem {

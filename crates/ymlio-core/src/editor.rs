@@ -68,9 +68,7 @@ pub(crate) struct Done {
 impl<'t> Editor<'t> {
     /// Fails if the text has mistakes.
     pub fn new(tree: &Tree<'t>) -> Result<Editor<'t>> {
-        if let Some(problem) = tree.problems().first() {
-            return Err(problem.clone());
-        }
+        tree.check()?;
         Ok(Editor {
             original: tree.text(),
             is_template: tree.is_template(),
@@ -156,17 +154,13 @@ pub(crate) fn first_proven(
 ) -> Result<(String, Checked)> {
     let mut first_problem: Option<Problem> = None;
     for way in WAYS {
-        match edits(way).and_then(|edits| prove(places, expected, &edits)) {
+        match edits(way).and_then(|edits| expected.prove(places, &edits)) {
             Ok(proven) => return Ok(proven),
             Err(problem) if problem.code == "no-way" => {}
             Err(problem) => first_problem = first_problem.or(Some(problem)),
         }
     }
     Err(first_problem.unwrap_or_else(crate::put::no_way))
-}
-
-fn prove<'a>(places: &Places<'a>, expected: &Expected<'a>, edits: &[Edit]) -> Result<(String, Checked)> {
-    expected.prove(places, edits)
 }
 
 /// Block text at the end of a file needs a line break.
@@ -192,14 +186,9 @@ pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(St
     let mut expected = Expected::like(places);
     expected.replace(old, Item::whole(&tree));
     let inside = places.comments_between(places.start(old), places.end(old));
-    let header = usize::from(has_header_comment(places, old));
+    let header = usize::from(places.header_comment(old).is_some());
     expected.drop_comments(places, inside.iter().skip(header).map(|comment| comment.span));
-    expected.comments.extend(
-        value_places
-            .comments
-            .iter()
-            .map(|comment| value_places.comment_text(comment)),
-    );
+    expected.comments.extend(value_places.tree.comment_texts());
     first_proven(places, &expected, |way| {
         let edits = Put::new(places, old).edits(value, way)?;
         with_value(value, way, false, |value| {
@@ -207,14 +196,6 @@ pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(St
         })
         .or(Ok(edits))
     })
-}
-
-/// A comment such as the one in `| # comment`, which stays for the next value.
-fn has_header_comment(places: &Places, old: NodeId) -> bool {
-    let goes_on_below = places.is_block_text(old) || places.is_block_collection(old) && places.has_properties(old);
-    let start = places.start(old);
-    let end = places.end(old).min(line_end(places.text, start));
-    goes_on_below && !places.comments_between(start, end).is_empty()
 }
 
 pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
@@ -244,10 +225,7 @@ pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, op
     }
     let (mut content, mut notes) = new_value(places, None, value, options.read_as)?;
     for step in missing.iter().skip(1).rev() {
-        content = wrapped(places, document, step, &content).map_err(|problem| Problem {
-            message: format!("{path}: {}", problem.message),
-            ..problem
-        })?;
+        content = wrapped(places, document, step, &content).map_err(|problem| problem.during(path))?;
     }
     let Some(step) = missing.first() else {
         return Err(gap.problem);
@@ -268,10 +246,7 @@ pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, op
         }
         None => first_in_document(places, &entry),
     }
-    .map_err(|problem| Problem {
-        message: format!("{path} cannot be added: {}", problem.message),
-        ..problem
-    })?;
+    .map_err(|problem| problem.during(format!("{path} cannot be added")))?;
     if is_new_key {
         notes.insert(0, Note::new(format!("{here} is a new key")));
     }
@@ -379,19 +354,9 @@ fn set_existing(
     let old = found.value;
     let (value, notes) = new_value(places, Some(old), value, read_as)?;
     template::check_new_value(places, old, path, &value)?;
-    let (text, checked) = put_value(places, old, &value).map_err(|problem| {
-        let problem = explain_anchor(places, old, problem);
-        let name = if path.is_empty() {
-            "the document".to_string()
-        } else {
-            path.to_string()
-        };
-        Problem {
-            message: format!("{name} cannot be set: {}", problem.message),
-            ..problem
-        }
-    })?;
-    let place = places.tree.place(places.node(old).span.start);
+    let (text, checked) = put_value(places, old, &value)
+        .map_err(|problem| explain_anchor(places, old, problem).during(format!("{} cannot be set", path.name())))?;
+    let place = places.tree.place_of(old);
     let mut all_notes = alias_notes(places, old);
     all_notes.extend(notes.into_iter().map(|note| note.at(place)));
     let changes = vec![Change {
@@ -415,12 +380,7 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
             .message
             .contains(&format!("*{} would get another value", places.tree.alias(id)))
     };
-    let users = places
-        .tree
-        .documents()
-        .iter()
-        .filter_map(|document| document.root)
-        .flat_map(|root| places.tree.below(root));
+    let users = places.tree.roots().flat_map(|root| places.tree.below(root));
     let is_alias = |id: &NodeId| places.node(*id).kind == Kind::Alias && is_about(*id);
     let used = users.filter(is_alias).find_map(|id| {
         let target = places.tree.anchors().target(id)?;
@@ -428,7 +388,7 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
         is_inside.then_some(id)
     });
     let Some(alias) = used else { return problem };
-    let line = places.tree.place(places.node(alias).span.start).line;
+    let line = places.tree.place_of(alias).line;
     let name = places.tree.alias(alias);
     Problem {
         code: "lost-anchor",
@@ -459,7 +419,7 @@ pub(crate) fn alias_notes(places: &Places, changed: NodeId) -> Vec<Note> {
         })
         .map(|id| {
             let message = format!("the alias *{} gets the new value too", tree.alias(id));
-            Note::new(message).at(tree.place(tree.node(id).span.start))
+            Note::new(message).at(tree.place_of(id))
         })
         .collect()
 }
@@ -492,7 +452,7 @@ pub(crate) fn new_value(
         Some(_) => as_json(places, &tree).unwrap_or_else(|| value.clone()),
     };
     let tree = parse_plain(&value);
-    let Some(root) = tree.documents().first().and_then(|document| document.root) else {
+    let Some(root) = tree.first_root() else {
         return Err(empty_value());
     };
     let mut notes: Vec<_> = misread_note(&tree, root).into_iter().collect();
@@ -648,7 +608,7 @@ fn with_properties(places: &Places, old: Option<NodeId>, text: &str) -> String {
 
 fn is_quoted_alone(text: &str) -> bool {
     let tree = parse_plain(text);
-    let root = tree.documents().first().and_then(|document| document.root);
+    let root = tree.first_root();
     let is_whole = |root: NodeId| tree.raw(tree.node(root).span) == text.trim();
     tree.problems().is_empty()
         && root.is_some_and(|root| matches!(tree.node(root).style, Style::Single | Style::Double) && is_whole(root))
@@ -656,7 +616,7 @@ fn is_quoted_alone(text: &str) -> bool {
 
 fn holds_text(value: &str, text: &str) -> bool {
     let tree = parse_plain(value);
-    let root = tree.documents().first().and_then(|document| document.root);
+    let root = tree.first_root();
     let holds = |root: NodeId| {
         tree.node(root).kind == Kind::Scalar
             && tree.value(root) == text
@@ -671,7 +631,7 @@ fn holds_text(value: &str, text: &str) -> bool {
 /// True if YAML would not read it as text.
 fn is_other_in_yaml(text: &str) -> bool {
     let tree = parse_plain(text);
-    let Some(root) = tree.documents().first().and_then(|document| document.root) else {
+    let Some(root) = tree.first_root() else {
         return false;
     };
     tree.problems().is_empty() && (!tree.is_tagged(root, "str") || tree.reading(root).yaml11 != Meaning::Text)
@@ -830,14 +790,8 @@ fn entries_text(places: &Places, document: usize, entries: &[NewEntry]) -> Resul
 fn check_entries(text: &str, entries: &[NewEntry], trees: &[Tree]) -> Result<()> {
     let tree = parse_plain(text);
     let wrong = || Problem::new("other-data", "the new entries would become something else", "");
-    if let Some(problem) = tree.problems().first() {
-        return Err(problem.clone());
-    }
-    let root = tree
-        .documents()
-        .first()
-        .and_then(|document| document.root)
-        .ok_or_else(wrong)?;
+    tree.check()?;
+    let root = tree.first_root().ok_or_else(wrong)?;
     let places = Places::new(&tree);
     let found = places.entries(root);
     if found.len() != entries.len() || tree.documents().len() != 1 {
@@ -845,7 +799,7 @@ fn check_entries(text: &str, entries: &[NewEntry], trees: &[Tree]) -> Result<()>
     }
     for ((found, entry), value) in found.iter().zip(entries).zip(trees) {
         let has_key = found.key.map(|key| tree.value(key).into_owned()) == entry.key;
-        let root = value.documents().first().and_then(|document| document.root);
+        let root = value.first_root();
         let has_value = match root {
             Some(root) => crate::proof::same_value(value, root, &tree, found.value).is_ok(),
             None => places.is_absent(found.value),
@@ -887,10 +841,7 @@ pub(crate) fn insert(
     for (entry, tree) in entries.iter().zip(&trees) {
         expected.add(collection, entry.key.as_deref().map(Item::Key));
         expected.add(collection, [Item::whole(tree)]);
-        expected.comments.extend(
-            tree.comments()
-                .map(|comment| tree.raw(comment.span).trim_end_matches([' ', '\t'])),
-        );
+        expected.comments.extend(tree.comment_texts());
     }
     first_proven(places, &expected, |way| {
         if places.is_flow(collection) {
@@ -906,7 +857,7 @@ fn fill(places: &Places, collection: NodeId, entries: &[NewEntry]) -> Result<(St
     let tree = parse_plain(&text);
     let text = as_json(places, &tree).unwrap_or_else(|| text.clone());
     let tree = parse_plain(&text);
-    let Some(root) = tree.documents().first().and_then(|document| document.root) else {
+    let Some(root) = tree.first_root() else {
         return Err(empty_value());
     };
     put_value(
@@ -920,7 +871,7 @@ fn first_in_document(places: &Places, entry: &NewEntry) -> Result<(String, Check
     let text = entries_text(places, 0, std::slice::from_ref(entry))?;
     let tree = parse_plain(&text);
     let mut expected = Expected::documents(vec![Item::whole(&tree)]);
-    let all = places.comments.iter().map(|comment| places.comment_text(comment));
+    let all = places.tree.comment_texts();
     expected.comments = all
         .chain(tree.comments().map(|comment| tree.raw(comment.span)))
         .collect();
@@ -931,11 +882,7 @@ fn first_in_document(places: &Places, entry: &NewEntry) -> Result<(String, Check
     } else {
         0
     });
-    prove(
-        places,
-        &expected,
-        &[place_into_nothing(places, end, &Value::new(&value_places))],
-    )
+    expected.prove(places, &[place_into_nothing(places, end, &Value::new(&value_places))])
 }
 
 fn below(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way, is_apart: bool) -> Result<Vec<Edit>> {

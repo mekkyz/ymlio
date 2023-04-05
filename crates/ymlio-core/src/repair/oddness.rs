@@ -15,7 +15,7 @@ pub(super) fn oddness(tree: &Tree) -> u32 {
         steps: HashMap::new(),
         points: 0,
     };
-    for root in tree.documents().iter().filter_map(|document| document.root) {
+    for root in tree.roots() {
         judge.look_at(root);
     }
     judge.add(judge.patterns.len(), 7);

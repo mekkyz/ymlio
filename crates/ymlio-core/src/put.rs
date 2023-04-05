@@ -8,7 +8,7 @@ use crate::lines::{
 };
 use crate::problem::{Problem, Result};
 use crate::text::Span;
-use crate::tree::{Kind, NodeId, Style, Tree};
+use crate::tree::{Comment, Kind, NodeId, Style, Tree};
 use crate::write::{Braces, double_quoted, ending_of, in_braces, is_refused_in_brackets, parse_plain};
 use std::borrow::Cow;
 
@@ -162,6 +162,14 @@ impl Places<'_> {
             + marks
                 .take_while(|mark| matches!(mark, b'+' | b'-' | b'1'..=b'9'))
                 .count()
+    }
+
+    /// The comment in `| # comment`, which stays when the value is replaced.
+    pub(crate) fn header_comment(&self, id: NodeId) -> Option<&Comment> {
+        let goes_on_below = self.is_block_text(id) || self.is_block_collection(id) && self.has_properties(id);
+        let start = self.start(id);
+        let end = self.end(id).min(line_end(self.text, start));
+        self.comments_between(start, end).first().filter(|_| goes_on_below)
     }
 
     fn other_header(&self, id: NodeId, ending: &str) -> Option<Edit> {
@@ -431,7 +439,8 @@ impl<'t> Put<'t> {
             return self.below_comment(value, site);
         }
         let mut end = self.with_key_comment(end, value, &mut site);
-        let header = self.header_comment();
+        let header = places.header_comment(old);
+        let header = header.map_or("", |comment| places.comment_text(comment));
         let is_one_line = !value.has_block_style() && value.places.comments.is_empty();
         if !header.is_empty() && !is_one_line {
             site.key_comment = format!(" {header}");
@@ -448,19 +457,6 @@ impl<'t> Put<'t> {
             Some(written) => self.change(start, end, written.into()),
             None => self.change(mark, end, written),
         }
-    }
-
-    /// A comment such as the one in `| # comment`.
-    fn header_comment(&self) -> &'t str {
-        let (places, old) = (self.places, self.old);
-        let goes_on_below = places.is_block_text(old) || places.is_block_collection(old) && places.has_properties(old);
-        if !goes_on_below {
-            return "";
-        }
-        let start = places.start(old);
-        let end = places.end(old).min(line_end(places.text, start));
-        let comment = places.comments_between(start, end).first();
-        comment.map_or("", |comment| places.comment_text(comment))
     }
 
     /// Moves a comment after the old value to the line of the key if the new value needs more lines.

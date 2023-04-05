@@ -86,7 +86,7 @@ pub fn extend(existing: &str, files: &[File]) -> Result<Changed> {
     }
     let mut added = Vec::new();
     for file in files {
-        let new = work.entry(file).map_err(|problem| in_file(file, problem))?;
+        let new = work.entry(file).map_err(|problem| problem.during(&file.name))?;
         let above: Option<&Added> = added.last();
         if above.is_some_and(|above| ends_at_key_column(&above.written, column)) {
             text.push_str(newline);
@@ -132,18 +132,9 @@ fn ends_at_key_column(written: &str, column: usize) -> bool {
     })
 }
 
-pub(crate) fn in_file(file: &File, problem: Problem) -> Problem {
-    Problem {
-        message: format!("{}: {}", file.name, problem.message),
-        ..problem
-    }
-}
-
 /// Returns the column of the keys.
 fn check_base(base: &Places) -> Result<usize> {
-    if let Some(problem) = base.tree.problems().first() {
-        return Err(problem.clone());
-    }
+    base.tree.check()?;
     crate::template::check_whole(base)?;
     let Some(document) = base.tree.documents().first() else {
         return Ok(0);
@@ -161,7 +152,7 @@ fn check_base(base: &Places) -> Result<usize> {
     };
     if base.node(root).kind != Kind::Map || !base.is_block_collection(root) {
         let message = "files can only be added to a map with one key on each line";
-        return Err(Problem::new("not-a-map", message, "").at(base.tree.place(base.node(root).span.start)));
+        return Err(Problem::new("not-a-map", message, "").at(base.tree.place_of(root)));
     }
     Ok(base.node(root).indent as usize)
 }
@@ -217,9 +208,7 @@ impl Combiner<'_> {
         );
         let tree = parse(&text);
         let places = Places::new(&tree);
-        if let Some(problem) = tree.problems().first() {
-            return Err(problem.clone());
-        }
+        tree.check()?;
         let filled = if tree.is_template() {
             Vec::new()
         } else {
@@ -285,19 +274,14 @@ impl Combiner<'_> {
             first_problem = first_problem.or(Some(problem));
         }
         let problem = first_problem.unwrap_or_else(crate::put::no_way);
-        Err(Problem {
-            message: format!("the file cannot be added without a change: {}", problem.message),
-            ..problem
-        })
+        Err(problem.during("the file cannot be added without a change"))
     }
 
     /// Parses the entry with one more key below it.
     fn check_entry(&self, written: &str, key: &str, value: &str) -> Result<()> {
         let text = format!("{written}{}ymlio-end: 1\n", crate::lines::spaces(self.column));
         let (tree, value_tree) = (parse_plain(&text), parse_plain(value));
-        if let Some(problem) = tree.problems().first() {
-            return Err(problem.clone());
-        }
+        tree.check()?;
         let places = Places::new(&tree);
         let entries = places.root(0).map(|root| places.entries(root)).unwrap_or_default();
         let wrong = || Problem::new("other-data", "the value would not stay below its name", "");
@@ -339,7 +323,7 @@ pub(crate) fn raw_value(text: &str) -> Result<String> {
     for written in [literal(text), double_quoted_lines(text)] {
         let value = format!("{RAW_MARK}: {written}");
         let tree = parse_plain(&value);
-        let root = tree.documents().first().and_then(|document| document.root);
+        let root = tree.first_root();
         let content = root
             .and_then(|root| tree.entries(root).next())
             .map(|(_, content)| content);
@@ -354,9 +338,7 @@ pub(crate) fn raw_value(text: &str) -> Result<String> {
 }
 
 fn check_combined(base: &Places, old: Option<NodeId>, added: &[Added], after: &Tree) -> Result<Checked> {
-    if let Some(problem) = after.problems().first() {
-        return Err(problem.clone());
-    }
+    after.check()?;
     let places = Places::new(after);
     let wrong = || {
         Problem::new(
@@ -401,11 +383,7 @@ fn check_combined(base: &Places, old: Option<NodeId>, added: &[Added], after: &T
                 .map(|comment| value.raw(comment.span).trim_end_matches([' ', '\t']).to_string()),
         );
     }
-    let mut found: Vec<_> = places
-        .comments
-        .iter()
-        .map(|comment| places.comment_text(comment))
-        .collect();
+    let mut found: Vec<_> = places.tree.comment_texts().collect();
     found.sort_unstable();
     comments.sort_unstable();
     if comments != found {
@@ -425,7 +403,7 @@ pub fn combine_documents(files: &[File]) -> Result<Changed> {
     let mut values: Vec<(String, &File)> = Vec::new();
     let mut proofs = Checked::default();
     for file in files {
-        let wrong = |code, message: &str| Err(in_file(file, Problem::new(code, message, "")));
+        let wrong = |code, message: &str| Err(Problem::new(code, message, "").during(&file.name));
         if file.is_text {
             return wrong("not-yaml", "only YAML files can be documents of a stream");
         }
@@ -437,13 +415,11 @@ pub fn combine_documents(files: &[File]) -> Result<Changed> {
                 "this is a template, only what it produces can be a document of a stream",
             );
         }
-        if let Some(problem) = tree.problems().first() {
-            return Err(in_file(file, problem.clone()));
-        }
+        tree.check().map_err(|problem| problem.during(&file.name))?;
         let places = Places::new(&tree);
         let mut cutter = Cutter::new(&places);
         for number in filled_documents(&places) {
-            let cut = cutter.document(number).map_err(|problem| in_file(file, problem))?;
+            let cut = cutter.document(number).map_err(|problem| problem.during(&file.name))?;
             proofs += cut.checked;
             values.push((cut.text, file));
         }
@@ -451,17 +427,11 @@ pub fn combine_documents(files: &[File]) -> Result<Changed> {
     let mut text = String::new();
     let mut trees = Vec::new();
     for (value, file) in &values {
-        push_document(&mut text, value, newline).map_err(|problem| in_file(file, problem))?;
+        push_document(&mut text, value, newline).map_err(|problem| problem.during(&file.name))?;
         trees.push(parse_plain(value));
     }
     let mut expected = Expected::documents(trees.iter().map(Item::whole).collect());
-    expected.comments = trees
-        .iter()
-        .flat_map(|tree| {
-            tree.comments()
-                .map(|comment| tree.raw(comment.span).trim_end_matches([' ', '\t']))
-        })
-        .collect();
+    expected.comments = trees.iter().flat_map(|tree| tree.comment_texts()).collect();
     let after = parse_plain(&text);
     proofs += expected.check(&after)?;
     let mut proof = Proof::of(proofs, &[&after])?;

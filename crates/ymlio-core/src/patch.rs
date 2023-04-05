@@ -22,14 +22,9 @@ impl Editor<'_> {
     /// Applies a JSON Patch to a document, all of it or nothing.
     pub fn patch(&mut self, document: usize, patch: &str) -> Result<&mut Self> {
         let tree = parse_plain(patch);
-        if let Some(problem) = tree.problems().first() {
-            let message = format!("the patch cannot be read: {}", problem.message);
-            return Err(Problem {
-                message,
-                ..problem.clone()
-            });
-        }
-        let root = tree.documents().first().and_then(|document| document.root);
+        tree.check()
+            .map_err(|problem| problem.during("the patch cannot be read"))?;
+        let root = tree.first_root();
         let Some(root) = root.filter(|root| tree.node(*root).kind == Kind::List) else {
             let message = "a JSON Patch is a list of operations";
             return Err(Problem::new("wrong-patch", message, "put the operation in [ ]"));
@@ -37,11 +32,10 @@ impl Editor<'_> {
         let before = self.clone();
         for (number, operation) in tree.children(root).enumerate() {
             let result = read_operation(&tree, operation);
-            let result = result.and_then(|operation| self.step(|places| operation.apply(places, document)).map(|_| ()));
+            let result = result.and_then(|operation| self.step(|places| operation.apply(places, document)).map(drop));
             if let Err(problem) = result {
                 *self = before;
-                let message = format!("operation {} of the patch: {}", number + 1, problem.message);
-                return Err(Problem { message, ..problem });
+                return Err(problem.during(format!("operation {} of the patch", number + 1)));
             }
         }
         Ok(self)
@@ -57,7 +51,7 @@ struct Operation<'p> {
 }
 
 fn read_operation<'p>(tree: &'p Tree<'p>, id: NodeId) -> Result<Operation<'p>> {
-    let place = tree.place(tree.node(id).span.start);
+    let place = tree.place_of(id);
     let wrong = |message: String| Err(Problem::new("wrong-patch", message, "").at(place));
     if tree.node(id).kind != Kind::Map {
         return wrong(format!("an operation is a map and not {}", tree.describe(id)));
@@ -112,12 +106,12 @@ impl Operation<'_> {
             ("test", _, Some(value)) => self.test(places, document, value),
             ("remove", ..) => remove(places, document, &self.path),
             ("replace", _, Some(value)) => {
-                find(places, document, &self.path)?;
+                places.tree.find(document, &self.path)?;
                 replace(places, document, &self.path, &self.written(places, value)?)
             }
             ("add", _, Some(value)) => add(places, document, &self.path, &self.written(places, value)?),
             ("copy", Some(from), _) => {
-                let found = find(places, document, from)?;
+                let found = places.tree.find(document, from)?;
                 let target = places.tree.resolve(found.value)?;
                 add(places, document, &self.path, &Cutter::new(places).copy(target)?)
             }
@@ -135,28 +129,24 @@ impl Operation<'_> {
         written
             .or_else(|| in_braces(self.tree, value, Braces::Yaml))
             .ok_or_else(|| {
-                let place = self.tree.place(self.tree.node(value).span.start);
+                let place = self.tree.place_of(value);
                 Problem::new("wrong-patch", "this value is no JSON", "").at(place)
             })
     }
 
     fn test(&self, places: &Places, document: usize, value: NodeId) -> Result<Done> {
-        let found = find(places, document, &self.path)?;
+        let found = places.tree.find(document, &self.path)?;
         if !is_equal(places.tree, places.tree.resolve(found.value)?, self.tree, value) {
-            let name = if self.path.is_empty() {
-                "the document".to_string()
-            } else {
-                self.path.to_string()
-            };
+            let name = self.path.name();
             let message = format!("{name} has another value than the test wants");
-            let place = places.tree.place(places.node(found.value).span.start);
+            let place = places.tree.place_of(found.value);
             return Err(Problem::new("test-failed", message, "nothing was changed").at(place));
         }
         Ok(unchanged(places))
     }
 
     fn relocate(&self, places: &Places, document: usize, from: &Path) -> Result<Done> {
-        let found = find(places, document, from)?;
+        let found = places.tree.find(document, from)?;
         if *from == self.path {
             return Ok(unchanged(places));
         }
@@ -218,11 +208,6 @@ fn unchanged(places: &Places) -> Done {
     }
 }
 
-/// Only finds keys that the map has itself, not the ones from a merge key.
-fn find(places: &Places, document: usize, path: &Path) -> Result<Found> {
-    places.tree.find(document, path)
-}
-
 fn remove(places: &Places, document: usize, path: &Path) -> Result<Done> {
     if path.is_empty() {
         let message = "the whole document cannot be removed";
@@ -252,7 +237,7 @@ fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result
 /// Aliases may need the anchor of the old value.
 fn with_anchor(places: &Places, old: NodeId, value: &str) -> String {
     let tree = parse_plain(value);
-    let root = tree.documents().first().and_then(|document| document.root);
+    let root = tree.first_root();
     let Some(anchor) = places
         .node(old)
         .anchor
@@ -285,11 +270,15 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
             },
         );
     }
-    let found = find(places, document, &around)?;
+    let found = places.tree.find(document, &around)?;
     let collection = places.tree.resolve(found.value)?;
     let position = match (places.node(collection).kind, step.as_position()) {
         (Kind::Map, _) => {
-            if find(places, document, path).is_ok_and(|found| found.alias.is_none()) {
+            if places
+                .tree
+                .find(document, path)
+                .is_ok_and(|found| found.alias.is_none())
+            {
                 return replace(places, document, path, value);
             }
             None
@@ -304,7 +293,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
                 "there is nothing at {path}: this is {}",
                 places.tree.describe(collection)
             );
-            let place = places.tree.place(places.node(collection).span.start);
+            let place = places.tree.place_of(collection);
             return Err(Problem::new("not-a-map", message, "").at(place));
         }
     };
@@ -339,10 +328,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
         Some(index) => insert_before(places, collection, index, value),
         None => insert(places, collection, &[entry], false),
     }
-    .map_err(|problem| Problem {
-        message: format!("{path} cannot be added: {}", problem.message),
-        ..problem
-    })?;
+    .map_err(|problem| problem.during(format!("{path} cannot be added")))?;
     let step = if position.is_some() {
         Step::Index(index.unwrap_or(count))
     } else {
@@ -377,10 +363,7 @@ fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str)
     let tree = parse_plain(value);
     let mut expected = Expected::like(places);
     expected.insert_before(next.value, Item::whole(&tree));
-    expected.comments.extend(
-        tree.comments()
-            .map(|comment| tree.raw(comment.span).trim_end_matches([' ', '\t'])),
-    );
+    expected.comments.extend(tree.comment_texts());
     let entry = NewEntry {
         key: None,
         value: value.to_string(),

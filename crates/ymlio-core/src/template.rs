@@ -61,7 +61,7 @@ pub(crate) fn target(places: &Places, document: usize, path: &Path) -> Result<Fo
 
 pub(crate) fn comes_from_alias(places: &Places, alias: NodeId, path: &Path) -> Problem {
     let tree = places.tree;
-    let line = |id: NodeId| tree.place(tree.node(id).span.start).line;
+    let line = |id: NodeId| tree.place_of(id).line;
     let name = if tree.node(alias).kind == Kind::Alias {
         tree.alias(alias)
     } else {
@@ -79,7 +79,7 @@ pub(crate) fn comes_from_alias(places: &Places, alias: NodeId, path: &Path) -> P
         ),
     };
     let hint = "a change there counts for every place with this alias";
-    Problem::new("through-alias", message, hint).at(tree.place(tree.node(alias).span.start))
+    Problem::new("through-alias", message, hint).at(tree.place_of(alias))
 }
 
 /// Refuses a value with an action in it, or with one after it that could add to it.
@@ -107,11 +107,7 @@ fn check_actions(places: &Places, value: NodeId, path: &Path, is_open: bool) -> 
     }
     let actions = find_actions(places.text.as_bytes());
     let wrong = |action: &Span, effect: &str| {
-        let name = if path.is_empty() {
-            "the document".to_string()
-        } else {
-            path.to_string()
-        };
+        let name = path.name();
         let place = places.tree.place(action.start);
         let shown = shortened_action(places.tree.raw(*action));
         let line = place.line;

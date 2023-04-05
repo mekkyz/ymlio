@@ -18,9 +18,7 @@ impl Proof {
     /// Compares data and comments of two texts. A second parser has to agree on both.
     pub fn same(before: &Tree, after: &Tree) -> Result<Proof> {
         for tree in [before, after] {
-            if let Some(problem) = tree.problems().first() {
-                return Err(problem.clone());
-            }
+            tree.check()?;
         }
         let (old, new) = (before.documents(), after.documents());
         if old.len() != new.len() {
@@ -43,15 +41,8 @@ impl Proof {
     }
 
     pub(crate) fn of(checked: Checked, texts: &[&Tree]) -> Result<Proof> {
-        let mut second_opinion = SecondOpinion::Agrees;
-        for tree in texts {
-            second_opinion = second_opinion.and(second_opinion::ask(tree)?);
-        }
-        Ok(Proof {
-            nodes: checked.nodes,
-            comments: checked.comments,
-            second_opinion,
-        })
+        let proof = Proof::known(checked, SecondOpinion::Agrees);
+        texts.iter().try_fold(proof, |proof, tree| proof.with(tree))
     }
 
     pub(crate) fn known(checked: Checked, second_opinion: SecondOpinion) -> Proof {
@@ -118,7 +109,7 @@ pub fn same_value(before: &Tree, old: NodeId, after: &Tree, new: NodeId) -> Resu
 }
 
 fn other_data(before: &Tree, id: NodeId, message: String) -> Problem {
-    Problem::new("other-data", message, MISTAKE).at(before.place(before.node(id).span.start))
+    Problem::new("other-data", message, MISTAKE).at(before.place_of(id))
 }
 
 /// Does not look at children. `is_copy` ignores anchors.

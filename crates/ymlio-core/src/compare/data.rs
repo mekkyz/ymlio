@@ -73,9 +73,7 @@ struct Open {
 impl<'tree> Data<'tree> {
     /// Reads the data of a text. Fails for mistakes, templates, duplicate keys and unknown or endless aliases.
     pub fn read(tree: &'tree Tree<'tree>) -> Result<Data<'tree>> {
-        if let Some(problem) = tree.problems().first() {
-            return Err(problem.clone());
-        }
+        tree.check()?;
         if tree.is_template() {
             let message = "this is a template, so nobody knows what it means before it has run";
             return Err(Problem::new("template", message, "compare what it produces"));
@@ -94,7 +92,7 @@ impl<'tree> Data<'tree> {
         if let Some(problem) = tree.double_key_problems().into_iter().next() {
             return Err(problem);
         }
-        for root in tree.documents().iter().filter_map(|document| document.root) {
+        for root in tree.roots() {
             let value = collector.read_document(root)?;
             collector.data.documents.push(value);
         }
@@ -212,7 +210,7 @@ impl<'tree> Collector<'tree> {
         }
         if around.keys.insert(self.data.meaning(key), ()).is_some() {
             let message = format!("the key {} is there twice", self.data.show(key));
-            let place = tree.place(tree.node(key_node).span.start);
+            let place = tree.place_of(key_node);
             return Err(Problem::new("double-key", message, "remove one of them").at(place));
         }
         around.entries.push((key, value));
@@ -241,7 +239,7 @@ impl<'tree> Collector<'tree> {
                     let message = format!(
                         "the merge keys (<<) give more than {MOST_MERGED_ENTRIES} values, the file is too large to compare"
                     );
-                    let place = tree.place(tree.node(collection.node).span.start);
+                    let place = tree.place_of(collection.node);
                     return Err(Problem::new("too-large", message, "").at(place));
                 }
                 if collection.keys.insert(self.data.meaning(*key), ()).is_none() {

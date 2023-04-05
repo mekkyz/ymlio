@@ -45,7 +45,7 @@ pub(crate) fn can_be_plain(text: &str, spot: Spot) -> bool {
         Spot::Brackets => format!("[{text}, {text}: {text}]"),
     };
     let tree = parse_plain(&written);
-    let Some(root) = tree.documents().first().and_then(|document| document.root) else {
+    let Some(root) = tree.first_root() else {
         return false;
     };
     let is_same =
@@ -247,7 +247,7 @@ fn stays_plain_in_brackets(word: &str) -> bool {
     }
     let written = format!("[{word}, {word}: {word}]");
     let tree = parse_plain(&written);
-    let root = tree.documents().first().and_then(|document| document.root);
+    let root = tree.first_root();
     let is_word = |id: &NodeId| tree.node(*id).style == Style::Plain && tree.raw(tree.node(*id).span) == word;
     tree.problems().is_empty() && root.is_some_and(|root| tree.below(root).filter(is_word).count() == 3)
 }

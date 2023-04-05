@@ -32,7 +32,7 @@ impl Tree<'_> {
     pub fn double_keys(&self) -> Vec<DoubleKey> {
         let mut found = Vec::new();
         let mut known = HashMap::new();
-        let roots = self.documents().iter().filter_map(|document| document.root);
+        let roots = self.roots();
         for map in roots.flat_map(|root| self.below(root)) {
             if self.node(map).kind != Kind::Map {
                 continue;
@@ -63,7 +63,7 @@ impl Tree<'_> {
     }
 
     pub(crate) fn double_key_problem(&self, what: &str, first: NodeId, second: NodeId) -> Problem {
-        let [first, second] = [first, second].map(|key| self.place(self.node(key).span.start));
+        let [first, second] = [first, second].map(|key| self.place_of(key));
         let message = format!(
             "{what} is there twice, on line {} and on line {}",
             first.line, second.line
