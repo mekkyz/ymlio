@@ -11,6 +11,9 @@ use ymlio_core::{Problem, Result};
 
 const MOST_RECENT: usize = 64;
 
+/// Larger repositories are not searched to their end.
+const MOST_FOLDERS: usize = 20_000;
+
 /// A commit as git gives it, with the names from `.mailmap`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Commit {
@@ -75,14 +78,21 @@ pub(super) enum Version {
     Missing,
 }
 
+impl Version {
+    pub(super) fn readable(self) -> Option<Rc<Snapshot>> {
+        match self {
+            Version::Readable(snapshot) => Some(snapshot),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct ChangedFile {
     pub(super) name: String,
     pub(super) old: Option<String>,
     pub(super) new: Option<String>,
 }
-
-type ReadCommit = (CommitId, Rc<Commit>);
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct RawCommit {
@@ -232,6 +242,15 @@ impl Repository {
         self.file_list.get(file.0 as usize).map_or("", |(name, _)| name)
     }
 
+    fn object_name(&self, file: FileId, commit: CommitId) -> String {
+        format!("{}:{}", self.id(commit), self.name(file))
+    }
+
+    /// No character of the name has a special meaning for git.
+    fn pathspec(&self, file: FileId) -> String {
+        format!(":(top,literal){}", self.name(file))
+    }
+
     fn history(&self, file: FileId) -> Option<&FileHistory> {
         self.file_list.get(file.0 as usize).map(|(_, history)| history)
     }
@@ -282,13 +301,10 @@ impl Repository {
         let Some(disk) = &mut self.disk else {
             return Ok(None);
         };
-        let own = match disk.id.take() {
-            Some(own) => own,
-            None => self.git.id_of(&disk.content)?,
-        };
-        let is_same = own == id;
-        disk.id = Some(own);
-        Ok(is_same.then(|| disk.version.clone()))
+        if disk.id.is_none() {
+            disk.id = Some(self.git.id_of(&disk.content)?);
+        }
+        Ok((disk.id.as_deref() == Some(id)).then(|| disk.version.clone()))
     }
 
     pub(super) fn commit(&self, file: FileId, commit: CommitId) -> Option<Rc<Commit>> {
@@ -300,7 +316,7 @@ impl Repository {
         let id = self.id(commit).to_string();
         let found = self.read_commits(&["--no-walk", &id])?;
         self.merges
-            .extend(found.into_iter().map(|(commit, _)| (commit.0, commit.1)));
+            .extend(found.into_iter().map(|(number, commit, _)| (number, commit)));
         Ok(())
     }
 
@@ -349,7 +365,7 @@ impl Repository {
     }
 
     fn list_ids(&mut self, file: FileId, start: CommitId, options: &[&str]) -> Result<Vec<(CommitId, Vec<CommitId>)>> {
-        let place = format!(":(top,literal){}", self.name(file));
+        let place = self.pathspec(file);
         let start = self.id(start).to_string();
         let mut arguments = vec!["rev-list"];
         arguments.extend(options);
@@ -375,12 +391,12 @@ impl Repository {
 
     fn list_commits(&mut self, file: FileId, start: CommitId) -> Result<Vec<(CommitId, Node)>> {
         let start = self.id(start).to_string();
-        let place = format!(":(top,literal){}", self.name(file));
+        let place = self.pathspec(file);
         let commits = self.read_commits(&["--topo-order", "--parents", &start, "--", &place])?;
         let mut nodes = Vec::new();
         // no parent may have a later time than its child, also if a clock was wrong
         let mut latest: HashMap<CommitId, i64> = HashMap::new();
-        for ((number, commit), parents) in commits {
+        for (number, commit, parents) in commits {
             let time = latest
                 .get(&number)
                 .map_or(commit.time, |latest| commit.time.min(*latest));
@@ -400,7 +416,7 @@ impl Repository {
         Ok(nodes)
     }
 
-    fn read_commits(&mut self, options: &[&str]) -> Result<Vec<(ReadCommit, Vec<CommitId>)>> {
+    fn read_commits(&mut self, options: &[&str]) -> Result<Vec<(CommitId, Rc<Commit>, Vec<CommitId>)>> {
         const FORMAT: &str = "--format=%x00%ct%x00%aI%x00%aN%x00%aE%x00%s";
         let mut arguments = vec!["rev-list", "--encoding=UTF-8", FORMAT];
         arguments.extend(options);
@@ -427,7 +443,7 @@ impl Repository {
             };
             let number = self.add_commit(id);
             let parents = ids.map(|id| self.add_commit(id)).collect();
-            found.push(((number, Rc::new(commit)), parents));
+            found.push((number, Rc::new(commit), parents));
         }
         Ok(found)
     }
@@ -442,7 +458,7 @@ impl Repository {
 
     /// Without it there is no text such as `PORT=80`, and this is far quicker than reading the YAML.
     pub(super) fn has_equals_sign(&mut self, file: FileId, commit: CommitId) -> Result<bool> {
-        let name = format!("{}:{}", self.id(commit), self.name(file));
+        let name = self.object_name(file, commit);
         let content = self.objects.read(&name)?.and_then(|object| object.content);
         Ok(content.is_some_and(|content| content.contains(&b'=')))
     }
@@ -451,7 +467,7 @@ impl Repository {
         if let Some(known) = self.content_ids.get(&(file, commit)) {
             return Ok(known.clone());
         }
-        let name = format!("{}:{}", self.id(commit), self.name(file));
+        let name = self.object_name(file, commit);
         let object = self.objects.read(&name)?;
         let id = object
             .filter(|object| object.kind == ObjectKind::File)
@@ -475,7 +491,7 @@ impl Repository {
             let disk = self.disk.as_ref().map(|disk| disk.version.clone());
             return Ok(disk.unwrap_or(Version::Absent));
         }
-        let name = format!("{}:{}", self.id(commit), self.name(file));
+        let name = self.object_name(file, commit);
         let Some(object) = self.objects.read(&name)? else {
             let Some(id) = self.find_in_commit(commit, file)? else {
                 return Ok(Version::Absent);
@@ -602,7 +618,6 @@ impl Repository {
     }
 
     fn compare_commits(&mut self, old: CommitId, new: CommitId) -> Result<Vec<ChangedFile>> {
-        const MOST_FOLDERS: usize = 20_000;
         let mut found = Vec::new();
         if new == NOT_COMMITTED {
             return Ok(found);
@@ -655,7 +670,6 @@ impl Repository {
 
     /// Files of the last commit with this name in any folder, also with the other ending of YAML, the nearest first.
     pub(super) fn files_called(&mut self, wanted: &str) -> Result<Vec<String>> {
-        const MOST_FOLDERS: usize = 20_000;
         const MOST: usize = 3;
         let name_of = |file: &str| {
             let name = file.rsplit('/').next().unwrap_or_default().to_lowercase();
@@ -771,7 +785,7 @@ impl Texts {
     }
 }
 
-pub(super) fn read_content(content: Vec<u8>, names: &mut Names, reading: Reading) -> Version {
+fn read_content(content: Vec<u8>, names: &mut Names, reading: Reading) -> Version {
     match Snapshot::read(content, names, reading) {
         Ok(snapshot) => Version::Readable(Rc::new(snapshot)),
         Err(problem) => Version::Unreadable(problem.to_string()),
@@ -780,14 +794,15 @@ pub(super) fn read_content(content: Vec<u8>, names: &mut Names, reading: Reading
 
 /// The number of folders that they do not share.
 pub(super) fn distance(one: &str, two: &str) -> usize {
-    let folders = |name: &str| -> Vec<String> {
-        let mut parts: Vec<_> = name.split('/').map(str::to_string).collect();
-        parts.pop();
-        parts
-    };
     let (one, two) = (folders(one), folders(two));
     let shared = one.iter().zip(&two).take_while(|(one, two)| one == two).count();
     one.len() + two.len() - 2 * shared
+}
+
+fn folders(name: &str) -> Vec<&str> {
+    let mut parts: Vec<_> = name.split('/').collect();
+    parts.pop();
+    parts
 }
 
 pub(super) fn short_id(id: &str) -> &str {

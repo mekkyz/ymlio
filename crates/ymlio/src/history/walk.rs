@@ -106,6 +106,16 @@ pub(super) struct Event {
     numberings: Vec<(FileId, Rc<Numbering>)>,
 }
 
+/// Each change is told once.
+type EventKey = (CommitId, FileId, PathId, ChangeKind);
+
+impl Event {
+    /// In the overview each value of today counts.
+    fn key(&self) -> EventKey {
+        (self.commit, self.file, self.today.unwrap_or(self.path), self.kind)
+    }
+}
+
 #[derive(Clone, Debug)]
 enum Choice {
     /// Everything, also what is gone today.
@@ -137,6 +147,16 @@ struct Strand {
 }
 
 impl Strand {
+    fn all_below(prefix: PathId) -> Strand {
+        Strand {
+            prefix,
+            choice: Choice::AllBut(HashSet::new()),
+            around_lost: HashSet::new(),
+            wholes: HashSet::new(),
+            is_name_only: false,
+        }
+    }
+
     fn concerning<'all>(&self, compared: &Compared<'all>, names: &Names) -> Vec<Difference<'all>> {
         let differences = compared.differences.iter();
         let concerning =
@@ -413,7 +433,7 @@ pub(super) struct Walk<'run> {
     queue: BinaryHeap<(Order, FileId, CommitId)>,
     versions: HashMap<(FileId, CommitId), Version>,
     pub(super) events: Vec<Event>,
-    told: HashSet<(CommitId, FileId, PathId, ChangeKind)>,
+    told: HashSet<EventKey>,
     pub(super) skipped: BTreeMap<(FileId, CommitId), String>,
     pub(super) missing: Vec<(FileId, CommitId)>,
     pub(super) has_open_aliases: bool,
@@ -493,7 +513,7 @@ impl<'run> Walk<'run> {
         let strand = Strand {
             choice,
             wholes,
-            ..all_below(prefix)
+            ..Strand::all_below(prefix)
         };
         self.send(file, Some(commit), strand);
     }
@@ -665,9 +685,8 @@ impl<'run> Walk<'run> {
         }
         let mut sides = Vec::new();
         for (commit, version) in self.read_back(file, before)?.found {
-            if let Version::Readable(old) = version {
-                sides.push(Side::new(file, Some(commit), Some(old)));
-            }
+            let old = version.readable();
+            sides.extend(old.map(|old| Side::new(file, Some(commit), Some(old))));
         }
         let scene = Scene {
             commit,
@@ -689,44 +708,36 @@ impl<'run> Walk<'run> {
 
     /// Follows a value that a merge left out, although its first parent had it.
     pub(super) fn follow_left_out(&mut self, file: FileId, merge: CommitId, prefix: PathId) -> Result<()> {
-        let new = match self.version(file, merge)? {
-            Version::Readable(snapshot) => Some(snapshot),
-            _ => None,
-        };
         let scene = Scene {
             commit: merge,
             file,
-            new,
+            new: self.version(file, merge)?.readable(),
         };
         let Some(parent) = self.repository.raw_commit(merge)?.parents.first().copied() else {
             return Ok(());
         };
         let start = self.repository.newest(file, parent)?.into_iter().collect();
         let (versions, _) = self.readable(file, start)?;
-        let side = versions.into_iter().find_map(|(commit, version)| match version {
-            Version::Readable(snapshot) => Some(Side::new(file, Some(commit), Some(snapshot))),
-            _ => None,
-        });
-        let side = match side {
-            Some(side) => Some(side),
-            None => self.older_name(&scene, parent)?,
-        };
-        let Some(side) = side else {
-            return Ok(());
+        let mut sides = versions
+            .into_iter()
+            .filter_map(|(commit, version)| Some(Side::new(file, Some(commit), Some(version.readable()?))));
+        let side = match sides.next() {
+            Some(side) => side,
+            None => match self.older_name(&scene, parent)? {
+                Some(side) => side,
+                None => return Ok(()),
+            },
         };
         let side = self.with_numbers(&scene, side);
         self.note_numbers(&scene, std::slice::from_ref(&side));
         let prefix = side.numbering.newer(prefix, self.names);
         self.repository.add_commit_text(merge)?;
-        self.follow_one_side(&scene, all_below(prefix), &side, &[parent])
+        self.follow_one_side(&scene, Strand::all_below(prefix), &side, &[parent])
     }
 
     fn visit(&mut self, file: FileId, commit: CommitId, strands: Vec<Strand>) -> Result<()> {
         const MOST_VERSIONS: usize = 64;
-        let new = match self.version(file, commit)? {
-            Version::Readable(snapshot) => Some(snapshot),
-            _ => None,
-        };
+        let new = self.version(file, commit)?.readable();
         let parents = self.repository.parents(file, commit).to_vec();
         let (versions, is_cut) = self.readable(file, parents)?;
         self.versions.remove(&(file, commit));
@@ -739,11 +750,7 @@ impl<'run> Walk<'run> {
         let scene = Scene { commit, file, new };
         let mut sides = Vec::new();
         for (commit, version) in versions {
-            let version = match version {
-                Version::Readable(snapshot) => Some(snapshot),
-                _ => None,
-            };
-            sides.push(self.with_numbers(&scene, Side::new(file, Some(commit), version)));
+            sides.push(self.with_numbers(&scene, Side::new(file, Some(commit), version.readable())));
         }
         self.note_numbers(&scene, &sides);
         let compared: Vec<_> = sides
@@ -872,7 +879,7 @@ impl<'run> Walk<'run> {
     ) -> Result<Option<Side>> {
         let name = self.repository.name(scene.file).to_string();
         let changed = self.repository.changed_files(parent, commit)?;
-        let mut best: Option<(Side, Match, Back)> = None;
+        let mut best: Option<(Side, Match, Vec<(CommitId, String)>)> = None;
         let mut missing = Vec::new();
         let mut asked = 0;
         // the file that brings the most values along, also if a smaller one is more alike
@@ -897,11 +904,8 @@ impl<'run> Walk<'run> {
             let number = self.repository.add_file(&file.name);
             let start = self.before(number, commit, parent)?;
             let back = self.read_back(number, start.into_iter().collect())?;
-            let readable = back.found.iter().find_map(|(commit, version)| match version {
-                Version::Readable(old) => Some((*commit, Rc::clone(old))),
-                _ => None,
-            });
-            let Some((start, old)) = readable else {
+            let mut found = back.found.into_iter();
+            let Some((start, old)) = found.find_map(|(commit, version)| Some((commit, version.readable()?))) else {
                 missing.extend(back.missing.into_iter().map(|commit| (number, commit)));
                 continue;
             };
@@ -917,16 +921,16 @@ impl<'run> Walk<'run> {
                     }),
                     ..Side::new(number, Some(start), Some(old))
                 };
-                best = Some((side, matching, back));
+                best = Some((side, matching, back.broken));
             }
         }
-        let Some((side, _, back)) = best else {
+        let Some((side, _, broken)) = best else {
             // one of them can be the older name, so the history may go on there
             missing.retain(|place| !self.missing.contains(place));
             self.missing.extend(missing);
             return Ok(None);
         };
-        let broken = back.broken.into_iter();
+        let broken = broken.into_iter();
         self.skipped
             .extend(broken.map(|(commit, reason)| ((side.file, commit), reason)));
         Ok(Some(side))
@@ -1117,31 +1121,9 @@ impl<'run> Walk<'run> {
         candidates.sort_by_key(|file| distance(&file.name, &own_name));
         for file in candidates.into_iter().take(MOST_FILES) {
             names_changed.insert(file.name.clone());
-            let Some(id) = &file.old else {
-                continue;
-            };
-            let number = self.repository.add_file(&file.name);
-            if number == side.file {
-                continue;
+            if self.repository.name(side.file) != file.name {
+                sources.extend(self.source(&file.name, file.old.as_deref(), file.new.as_deref(), texts)?);
             }
-            let before = self.repository.version_with(id, texts, self.names, self.reading)?;
-            let Version::Readable(before) = before else {
-                continue;
-            };
-            let after = match &file.new {
-                Some(id) => match self.repository.version_of(id, self.names, self.reading)? {
-                    Version::Readable(after) => Some(after),
-                    // what is left of a damaged file is not known, so nothing can be said to have gone away
-                    _ => continue,
-                },
-                None => None,
-            };
-            sources.push(Source {
-                file: number,
-                before,
-                after,
-                is_unchanged: false,
-            });
         }
         if side.version.is_none() && scene.commit != NOT_COMMITTED {
             let mut near = self.repository.files_near(parent, scene.file, MOST_FILES)?;
@@ -1158,7 +1140,7 @@ impl<'run> Walk<'run> {
                 }
             }
         }
-        let new = new.unwrap_or_else(|| Rc::new(Snapshot::empty()));
+        let new = new.unwrap_or_else(|| Rc::default());
         Ok(Search::new(new, side.file, sources, self.reading.hasher, self.names))
     }
 
@@ -1172,7 +1154,7 @@ impl<'run> Walk<'run> {
         parents: &[CommitId],
     ) -> Result<()> {
         let Trace { origins, lost } = trace;
-        let empty = Rc::new(Snapshot::empty());
+        let empty = Rc::default();
         let new = scene.new.clone().unwrap_or_else(|| Rc::clone(&empty));
         let old = side.version.clone().unwrap_or(empty);
         let mut used: HashSet<usize> = HashSet::new();
@@ -1434,6 +1416,37 @@ impl<'run> Walk<'run> {
         Ok(best.filter(|(_, is_there)| *is_there).map(|(place, _)| place))
     }
 
+    /// `before` and `after` are the ids of the contents.
+    fn source(
+        &mut self,
+        name: &str,
+        before: Option<&str>,
+        after: Option<&str>,
+        texts: &Texts,
+    ) -> Result<Option<Source>> {
+        let Some(before) = before else {
+            return Ok(None);
+        };
+        let before = self.repository.version_with(before, texts, self.names, self.reading)?;
+        let Some(before) = before.readable() else {
+            return Ok(None);
+        };
+        let after = match after {
+            Some(id) => match self.repository.version_of(id, self.names, self.reading)?.readable() {
+                // what is left of a damaged file is not known, so nothing can be said to have gone away
+                None => return Ok(None),
+                after => after,
+            },
+            None => None,
+        };
+        Ok(Some(Source {
+            file: self.repository.add_file(name),
+            before,
+            after,
+            is_unchanged: false,
+        }))
+    }
+
     /// Like `search`, with old and new exchanged.
     fn search_after(
         &mut self,
@@ -1444,12 +1457,8 @@ impl<'run> Walk<'run> {
     ) -> Result<Search<'run>> {
         let own_name = self.repository.name(side.file).to_string();
         let compared = differences(Some(old), scene.new.as_deref());
-        let texts = &self.telling(
-            compared
-                .iter()
-                .filter(|one| one.new.is_none())
-                .filter_map(|one| one.old),
-        );
+        let gone = compared.iter().filter(|one| one.new.is_none());
+        let texts = &self.telling(gone.filter_map(|one| one.old));
         let mut sources = Vec::new();
         if let Some(new) = &scene.new {
             sources.push(Source {
@@ -1464,26 +1473,7 @@ impl<'run> Walk<'run> {
             .iter()
             .filter(|changed| changed.name != own_name && may_be_yaml(&changed.name, &own_name));
         for changed in wanted.take(MOST_FILES) {
-            let Some(id) = &changed.new else {
-                continue;
-            };
-            let before = self.repository.version_with(id, texts, self.names, self.reading)?;
-            let Version::Readable(before) = before else {
-                continue;
-            };
-            let after = match &changed.old {
-                Some(id) => match self.repository.version_of(id, self.names, self.reading)? {
-                    Version::Readable(after) => Some(after),
-                    _ => continue,
-                },
-                None => None,
-            };
-            sources.push(Source {
-                file: self.repository.add_file(&changed.name),
-                before,
-                after,
-                is_unchanged: false,
-            });
+            sources.extend(self.source(&changed.name, changed.new.as_deref(), changed.old.as_deref(), texts)?);
         }
         Ok(Search::new(
             Rc::clone(old),
@@ -1550,15 +1540,9 @@ impl<'run> Walk<'run> {
                     }
                 }
             }
-            let key = (
-                assumption.event.commit,
-                assumption.event.file,
-                assumption.event.path,
-                assumption.event.kind,
-            );
             if let Some(way) = known.remove(&assumption.old) {
                 way.into_iter().for_each(|number| self.show_hidden(number));
-            } else if self.told.insert(key) {
+            } else if self.told.insert(assumption.event.key()) {
                 self.events.insert(assumption.position, assumption.event);
             }
         }
@@ -1568,8 +1552,7 @@ impl<'run> Walk<'run> {
         if let Some(event) = self.events.get_mut(number)
             && event.is_hidden
         {
-            let key = (event.commit, event.file, event.path, event.kind);
-            event.is_hidden = !self.told.insert(key);
+            event.is_hidden = !self.told.insert(event.key());
         }
     }
 
@@ -1635,11 +1618,7 @@ impl<'run> Walk<'run> {
     }
 
     fn tell(&mut self, event: Event) {
-        let path = event
-            .today
-            .filter(|_| self.aim == Aim::LastChange)
-            .unwrap_or(event.path);
-        if self.told.insert((event.commit, event.file, path, event.kind)) {
+        if self.told.insert(event.key()) {
             self.events.push(event);
         }
     }
@@ -2136,16 +2115,6 @@ fn real_place(origin: &Origin, side: &Side, path: PathId, names: &mut Names) -> 
     }
 }
 
-fn all_below(prefix: PathId) -> Strand {
-    Strand {
-        prefix,
-        choice: Choice::AllBut(HashSet::new()),
-        around_lost: HashSet::new(),
-        wholes: HashSet::new(),
-        is_name_only: false,
-    }
-}
-
 /// One list of paths for each origin. No origin is inside another one.
 fn paths_by_origin(paths: impl Iterator<Item = PathId>, origins: &[Origin], names: &Names) -> Vec<Vec<PathId>> {
     let numbers = origins.iter().enumerate();
@@ -2220,15 +2189,12 @@ mod tests {
         let mut names = Names::new();
         let mut path = |name: &str| {
             let text = names.add_text(name);
-            names.add(WHOLE_FILE, super::super::names::Step::Key(text))
+            names.add(WHOLE_FILE, Step::Key(text))
         };
         let [a, b, c] = ["a", "b", "c"].map(&mut path);
         let strand = |choice| Strand {
-            prefix: WHOLE_FILE,
             choice,
-            around_lost: HashSet::new(),
-            wholes: HashSet::new(),
-            is_name_only: false,
+            ..Strand::all_below(WHOLE_FILE)
         };
         let all_but = |paths: &[PathId]| strand(Choice::AllBut(paths.iter().copied().collect()));
         let only = |paths: &[PathId]| strand(Choice::Only(paths.iter().map(|path| (*path, vec![*path])).collect()));

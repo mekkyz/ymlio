@@ -9,7 +9,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::rc::Rc;
 use ymlio_core::reader::{Form, read};
-use ymlio_core::text::{decode, line_start};
+use ymlio_core::text::{Lines, decode, line_start};
 use ymlio_core::{Kind, NodeId, Problem, Result, Span, Style, Tree, parse};
 
 /// What stands at a place. Two of them are equal if every program reads the same.
@@ -81,11 +81,10 @@ impl Entry {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(super) struct Snapshot {
     text: Rc<str>,
-    /// Where each line after the first one starts.
-    line_starts: OnceCell<Vec<usize>>,
+    lines: OnceCell<Lines>,
     entries: Vec<Entry>,
     /// The numbers of the entries directly below a place, in the order of the file.
     inner: OnceCell<HashMap<PathId, Vec<usize>>>,
@@ -123,34 +122,27 @@ impl Snapshot {
         if reading.has_comments {
             flat.add_comments();
         }
-        let (entries, objects, has_open_aliases) = (flat.entries, flat.objects, !flat.follows_aliases);
-        let (aliases, variable_keys, doubles) = (flat.aliases, flat.variable_keys, flat.doubles);
+        let Flat {
+            entries,
+            aliases,
+            objects,
+            follows_aliases,
+            variable_keys,
+            doubles,
+            ..
+        } = flat;
         drop(tree);
         Ok(Snapshot {
             text: text.into(),
-            line_starts: OnceCell::new(),
+            lines: OnceCell::new(),
             entries,
             inner: OnceCell::new(),
             aliases,
             objects,
-            has_open_aliases,
+            has_open_aliases: !follows_aliases,
             variable_keys,
             doubles,
         })
-    }
-
-    pub(super) fn empty() -> Snapshot {
-        Snapshot {
-            text: "".into(),
-            line_starts: OnceCell::new(),
-            entries: Vec::new(),
-            inner: OnceCell::new(),
-            aliases: HashMap::new(),
-            objects: Vec::new(),
-            has_open_aliases: false,
-            variable_keys: HashSet::new(),
-            doubles: HashMap::new(),
-        }
     }
 
     /// With the numbers that its list entries have in the newer version.
@@ -165,7 +157,7 @@ impl Snapshot {
         let aliases = self.aliases.values().map(renamed);
         Snapshot {
             text: Rc::clone(&self.text),
-            line_starts: self.line_starts.clone(),
+            lines: self.lines.clone(),
             entries,
             inner: OnceCell::new(),
             aliases: aliases.map(|entry| (entry.path, entry)).collect(),
@@ -250,6 +242,11 @@ impl Snapshot {
         inner.filter(|entry| entry.content.shape != Shape::Comment).collect()
     }
 
+    pub(super) fn child_paths(&self, around: PathId, names: &Names) -> Vec<PathId> {
+        let children = self.children(around, names).into_iter();
+        children.map(|entry| entry.path).collect()
+    }
+
     pub(super) fn child_at(&self, list: PathId, position: usize, names: &Names) -> Option<&Entry> {
         let is_list = self.get(list)?.content.shape == Shape::List;
         let children = self.children(list, names);
@@ -264,10 +261,14 @@ impl Snapshot {
 
     /// Number of the first line, and all lines of an entry.
     pub(super) fn lines(&self, entry: &Entry) -> (usize, &str) {
-        let Range { start, end } = self.line_range(entry);
-        let starts = self.line_starts.get_or_init(|| line_starts(&self.text));
-        let before = starts.partition_point(|other| *other <= start);
-        (before + 1, self.text.get(start..end).unwrap_or_default())
+        let range = self.line_range(entry);
+        let first = self.line_of(range.start);
+        (first, self.text.get(range).unwrap_or_default())
+    }
+
+    /// The first line is 1.
+    fn line_of(&self, at: usize) -> usize {
+        self.lines.get_or_init(|| Lines::new(&self.text)).line(at)
     }
 
     fn line_range(&self, entry: &Entry) -> Range<usize> {
@@ -283,8 +284,8 @@ impl Snapshot {
 
     /// Counted from 1.
     pub(super) fn line_numbers(&self, entry: &Entry) -> (usize, usize) {
-        let (first, lines) = self.lines(entry);
-        (first, first + line_starts(lines).len())
+        let Range { start, end } = self.line_range(entry);
+        (self.line_of(start), self.line_of(end))
     }
 
     /// The byte at a line and a column, both counted from 1.
@@ -304,18 +305,6 @@ impl Snapshot {
 
 fn unreadable() -> Problem {
     Problem::new("unreadable", "the file is not UTF-8", "save the file as UTF-8")
-}
-
-/// The places behind all line breaks.
-fn line_starts(text: &str) -> Vec<usize> {
-    let bytes = text.as_bytes();
-    let is_break = |(at, byte): (usize, &u8)| match byte {
-        b'\n' => true,
-        b'\r' => bytes.get(at + 1) != Some(&b'\n'),
-        _ => false,
-    };
-    let breaks = bytes.iter().enumerate().filter(|pair| is_break(*pair));
-    breaks.map(|(at, _)| at + 1).collect()
 }
 
 /// The tag in short, such as `str` or `!Sub`.

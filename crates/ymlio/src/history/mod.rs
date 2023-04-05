@@ -14,7 +14,7 @@ mod walk;
 
 use address::Address;
 use names::{Names, PathId, Step, Wanted};
-use past::Start;
+use past::{Past, Start};
 use repository::{CommitId, FileId, NOT_COMMITTED, Repository, Version, short_id};
 use snapshot::{Reading, Snapshot};
 use std::collections::{BTreeSet, HashMap};
@@ -212,14 +212,10 @@ impl Question<'_> {
         let mut name_after = None;
         let mut notes = Vec::new();
         let mut starts: Vec<_> = versions.iter().map(|(commit, _)| Start::At((file, *commit))).collect();
-        let today = versions.iter().find_map(|(_, version)| match version {
-            Version::Readable(snapshot) => Some(Rc::clone(snapshot)),
-            _ => None,
-        });
+        let today = versions.into_iter().find_map(|(_, version)| version.readable());
         let document = request.document.as_deref();
         let typed = request.path.as_deref().unwrap_or_default();
         let wanted = names::read_path(typed)?;
-        let find = |snapshot: &Snapshot, names: &mut Names| address::find_path(snapshot, &wanted, document, names).ok();
         let prefix = match (&request.path, address.line, &today) {
             (Some(_), _, _) => {
                 let found = match &today {
@@ -230,28 +226,7 @@ impl Question<'_> {
                     Ok(path) => path,
                     Err(problem) if problem.code == "several-documents" => return Err(problem),
                     Err(problem) => {
-                        // git lists only one of the lines on which a file was deleted
-                        let start = if today.is_some() { start } else { walk.repository.head() };
-                        let Some(mut past) = past::find(&mut walk, file, start, &find)? else {
-                            let without = without_merge_keys(&wanted);
-                            let find = |snapshot: &Snapshot, names: &mut Names| {
-                                address::find_path(snapshot, &without, document, names).ok()
-                            };
-                            let is_behind = without.len() < wanted.len();
-                            let found = is_behind.then(|| past::find(&mut walk, file, start, &find));
-                            return Err(match found.transpose()?.flatten() {
-                                Some(found) => explain_merge_key(&walk.names.show(found.path).1),
-                                None => problem,
-                            });
-                        };
-                        // a number can mean another entry in each version
-                        let has_path =
-                            |snapshot: &Snapshot, _: &mut Names| snapshot.has(past.path).then_some(past.path);
-                        if today.as_ref().is_some_and(|today| today.has(past.path)) {
-                            past.start = None;
-                        } else if wanted.iter().any(Wanted::is_number) {
-                            past = past::find(&mut walk, file, start, &has_path)?.unwrap_or(past.clone());
-                        }
+                        let past = self.find_gone(&mut walk, today.as_deref(), start, &wanted, problem.clone())?;
                         if let Some(start) = past.start {
                             let (Start::At((file, commit)) | Start::Merge((file, commit))) = start;
                             name_after = walk.name_after(file, commit, past.path)?;
@@ -324,6 +299,40 @@ impl Question<'_> {
         }
         report.notes.extend(explain_changes(&report));
         Ok(report)
+    }
+
+    /// Looks in older versions. `problem` says why the value is not there today.
+    fn find_gone(
+        &self,
+        walk: &mut Walk,
+        today: Option<&Snapshot>,
+        start: CommitId,
+        wanted: &[Wanted],
+        problem: Problem,
+    ) -> Result<Past> {
+        let document = self.request.document.as_deref();
+        // git lists only one of the lines on which a file was deleted
+        let start = if today.is_some() { start } else { walk.repository.head() };
+        let find = |snapshot: &Snapshot, names: &mut Names| address::find_path(snapshot, wanted, document, names).ok();
+        if let Some(mut past) = past::find(walk, self.file, start, &find)? {
+            // a number can mean another entry in each version
+            let has_path = |snapshot: &Snapshot, _: &mut Names| snapshot.has(past.path).then_some(past.path);
+            if today.is_some_and(|today| today.has(past.path)) {
+                past.start = None;
+            } else if wanted.iter().any(Wanted::is_number) {
+                return Ok(past::find(walk, self.file, start, &has_path)?.unwrap_or(past));
+            }
+            return Ok(past);
+        }
+        let without = without_merge_keys(wanted);
+        if without.len() < wanted.len() {
+            let find =
+                |snapshot: &Snapshot, names: &mut Names| address::find_path(snapshot, &without, document, names).ok();
+            if let Some(past) = past::find(walk, self.file, start, &find)? {
+                return Err(explain_merge_key(&walk.names.show(past.path).1));
+            }
+        }
+        Err(problem)
     }
 }
 
@@ -444,7 +453,7 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn commit(&self, file: FileId, commit: repository::CommitId) -> Option<Rc<Commit>> {
+    fn commit(&self, file: FileId, commit: CommitId) -> Option<Rc<Commit>> {
         let is_committed = commit != NOT_COMMITTED;
         is_committed.then(|| self.walk.repository.commit(file, commit))?
     }

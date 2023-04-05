@@ -4,7 +4,7 @@ use super::names::{Names, PathId, Step, WHOLE_FILE};
 use super::snapshot::{Shape, Snapshot, differences};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::hash::{BuildHasher, RandomState};
+use std::hash::{BuildHasher, Hash, RandomState};
 use std::rc::Rc;
 
 #[derive(Debug, Default)]
@@ -125,7 +125,7 @@ impl<'all> Comparison<'all> {
             .collect();
         while let Some(pair) = open.pop() {
             if pair.new == WHOLE_FILE && pair.old == WHOLE_FILE {
-                for document in children(self.new, pair.new, names) {
+                for document in self.new.child_paths(pair.new, names) {
                     open.extend(self.same_step(pair, document, names));
                 }
                 continue;
@@ -139,7 +139,7 @@ impl<'all> Comparison<'all> {
             match (new.content.shape, old.content.shape) {
                 (Shape::List, Shape::List) => self.compare_lists(pair, &mut open, names),
                 (Shape::Map, Shape::Map) => {
-                    for child in children(self.new, pair.new, names) {
+                    for child in self.new.child_paths(pair.new, names) {
                         open.extend(self.same_step(pair, child, names));
                     }
                 }
@@ -160,8 +160,8 @@ impl<'all> Comparison<'all> {
     }
 
     fn compare_lists(&mut self, list: Pair, open: &mut Vec<Pair>, names: &mut Names) {
-        let new = children(self.new, list.new, names);
-        let old = children(self.old, list.old, names);
+        let new = self.new.child_paths(list.new, names);
+        let old = self.old.child_paths(list.old, names);
         // a name that is there twice says as little as a number
         let is_free = |child: PathId, names: &mut Names| {
             let Some(step) = names.last_step(child).filter(|_| !names.is_numbered(child)) else {
@@ -273,11 +273,8 @@ impl<'all> Comparison<'all> {
             (Shape::Map, Shape::Map) | (Shape::List, Shape::List) => {
                 let one = self.count_values(self.new, new, &mut self.new_values.borrow_mut(), names);
                 let two = self.count_values(self.old, old, &mut self.old_values.borrow_mut(), names);
-                let shared = one
-                    .iter()
-                    .map(|(value, count)| two.get(value).map_or(0, |other| *other.min(count)));
-                let most = one.values().sum::<usize>().max(two.values().sum());
-                shared.sum::<usize>() * 100 / most.max(1)
+                let (shared, most) = count_shared(&one, &two);
+                shared * 100 / most.max(1)
             }
             _ => 0,
         }
@@ -287,9 +284,15 @@ impl<'all> Comparison<'all> {
 /// How often each value is in an entry, at any place of an inner list.
 type Counts = HashMap<u64, usize>;
 
-fn children(snapshot: &Snapshot, around: PathId, names: &Names) -> Vec<PathId> {
-    let children = snapshot.children(around, names).into_iter();
-    children.map(|entry| entry.path).collect()
+/// How many values two parts share, and how many the larger one has.
+pub(super) fn count_shared<Value: Eq + Hash>(
+    one: &HashMap<Value, usize>,
+    two: &HashMap<Value, usize>,
+) -> (usize, usize) {
+    let shared = one
+        .iter()
+        .map(|(value, count)| two.get(value).map_or(0, |other| *other.min(count)));
+    (shared.sum(), one.values().sum::<usize>().max(two.values().sum()))
 }
 
 /// The order of the keys in a map does not count.
@@ -456,24 +459,10 @@ mod tests {
 
     /// Entries with the same first letter are alike.
     fn pairs(old: &[&str], new: &[&str]) -> Vec<Option<usize>> {
-        let mut known: Vec<&str> = Vec::new();
-        let mut contents = |all: &[&'static str]| -> Vec<Contents> {
-            all.iter()
-                .map(|text| {
-                    let number = known.iter().position(|other| other == text);
-                    number.unwrap_or_else(|| {
-                        known.push(text);
-                        known.len() - 1
-                    }) as u64
-                })
-                .collect()
+        let contents = |all: &[&str]| -> Vec<Contents> {
+            let hash = |text: &str| text.bytes().fold(0, |hash, byte| hash * 256 + Contents::from(byte));
+            all.iter().map(|text| hash(text)).collect()
         };
-        let leak = |all: &[&str]| -> Vec<&'static str> {
-            all.iter()
-                .map(|text| &*Box::leak(text.to_string().into_boxed_str()))
-                .collect()
-        };
-        let (old_numbers, new_numbers) = (contents(&leak(old)), contents(&leak(new)));
         let likeness = |one: usize, two: usize| {
             let first = |text: &str| text.chars().next().unwrap();
             if new[one].len() > 1 && first(new[one]) == first(old[two]) {
@@ -482,7 +471,7 @@ mod tests {
                 0
             }
         };
-        pair_up(&new_numbers, &old_numbers, likeness)
+        pair_up(&contents(new), &contents(old), likeness)
             .into_iter()
             .map(|pair| pair.map(|(number, _)| number))
             .collect()

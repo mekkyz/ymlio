@@ -1,7 +1,7 @@
 //! Where a value was before, if it is new at its place. Every answer is a guess with a rule and its numbers.
 
 use super::names::{DocumentName, Names, PathId, Step, WHOLE_FILE};
-use super::numbering::Numbering;
+use super::numbering::{Numbering, count_shared};
 use super::repository::FileId;
 use super::snapshot::{Content, Entry, Shape, Snapshot};
 use std::collections::{HashMap, HashSet};
@@ -29,6 +29,12 @@ pub struct Match {
     /// The rule that was used.
     pub rule: Rule,
 }
+
+const ONLY_VALUE: Match = Match {
+    same: 1,
+    of: 1,
+    rule: Rule::OnlyValue,
+};
 
 /// The old place of something that is new at `path`.
 #[derive(Clone, Debug)]
@@ -458,12 +464,7 @@ impl<'run> Search<'run> {
         {
             return None;
         }
-        let matching = Match {
-            same: 1,
-            of: 1,
-            rule: Rule::OnlyValue,
-        };
-        self.origin(entry.path, number, old_path, matching, names)
+        self.origin(entry.path, number, old_path, ONLY_VALUE, names)
     }
 
     fn origin(
@@ -522,11 +523,7 @@ fn only_value(new: &Entry, old: &Entry, added: &[Entry], gone: &[Entry], names: 
         && !is_numbered(old)
         && count(added) == 1
         && count(gone) == 1;
-    is_only.then_some(Match {
-        same: 1,
-        of: 1,
-        rule: Rule::OnlyValue,
-    })
+    is_only.then_some(ONLY_VALUE)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -586,11 +583,8 @@ impl Values {
         let (Some(one), Some(two)) = (self.counts.get(&part), others.counts.get(&other)) else {
             return true;
         };
-        let shared = one
-            .iter()
-            .map(|(value, count)| two.get(value).map_or(0, |other| *other.min(count)));
-        let most = one.values().sum::<usize>().max(two.values().sum());
-        shared.sum::<usize>() * 2 >= most
+        let (shared, most) = count_shared(one, two);
+        shared * 2 >= most
     }
 }
 

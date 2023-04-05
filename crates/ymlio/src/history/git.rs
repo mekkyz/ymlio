@@ -8,7 +8,7 @@ use ymlio_core::{Problem, Result};
 
 const PROGRAM: &str = if cfg!(windows) { "git.exe" } else { "git" };
 
-const LARGEST: u64 = 64 << 20;
+pub(super) const LARGEST: u64 = 64 << 20;
 
 const BUFFER: usize = 64 << 10;
 
