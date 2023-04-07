@@ -1,7 +1,7 @@
-//! What the program is made of. This is no library for others, use `ymlio-core` for that.
+//! The parts of the program. The library for others is `ymlio-core`.
 #![forbid(unsafe_code)]
 
-pub mod broken;
+mod broken;
 mod command_line;
 mod commands;
 mod editor;

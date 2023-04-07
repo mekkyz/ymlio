@@ -1,4 +1,4 @@
-//! Everything that can be known about a plan before the first write.
+//! Checks a plan before the first write.
 
 use super::folder::{self, Folder, Found, Kind};
 use super::name::{clean, folded, halves, is_git, parents, shown};
@@ -15,13 +15,11 @@ pub(super) enum What {
     Folder,
 }
 
-/// One planned file and what was found under its name.
+/// A planned file and what is there under its name.
 #[derive(Debug)]
 pub(super) struct Entry {
     pub(super) name: String,
     pub(super) what: What,
-    pub(super) mode: Option<u32>,
-    pub(super) new_mode: u32,
     pub(super) action: Action,
     /// The old file, if it changes.
     pub(super) before: Option<Before>,
@@ -43,14 +41,13 @@ impl Entry {
         }
     }
 
-    /// True for a file that gets another content or is new.
     pub(super) fn is_changed_file(&self) -> bool {
         self.action != Action::Unchanged && self.what != What::Folder
     }
 }
 
 /// Checks the names alone.
-pub(super) fn names(planned: Vec<Planned>, new_mode: u32, windows: bool) -> Result<Vec<Entry>, Problems> {
+pub(super) fn names(planned: Vec<Planned>, windows: bool) -> Result<Vec<Entry>, Problems> {
     let mut problems = Vec::new();
     let mut known: BTreeMap<String, String> = BTreeMap::new();
     let mut entries = Vec::new();
@@ -62,26 +59,16 @@ pub(super) fn names(planned: Vec<Planned>, new_mode: u32, windows: bool) -> Resu
                 continue;
             }
         };
-        if file.mode.is_some_and(|mode| mode & !0o777 != 0) {
-            let message = format!("the mode of {} has more than permissions", shown(&name));
-            problems.push(Problem::new("mode", message, "use a mode such as 644"));
-            continue;
-        }
         if let Some(other) = known.insert(folded(&name), name.clone()) {
             problems.push(same_file(&other, &name));
             continue;
         }
-        let Planned {
-            what, mode, expected, ..
-        } = file;
         entries.push(Entry {
             name,
-            what,
-            mode,
-            new_mode,
+            what: file.what,
             action: Action::Create,
             before: None,
-            expected,
+            expected: file.expected,
         });
     }
     let mut folders: BTreeMap<String, &str> = BTreeMap::new();
@@ -127,7 +114,7 @@ fn same_file(first: &str, second: &str) -> Problem {
             shown(second)
         )
     } else {
-        // they can look the same, so the difference has to be said
+        // both can look the same on the screen
         format!(
             "{} and {} differ only in the form of a letter and are the same file on macOS",
             shown(first),
@@ -137,7 +124,7 @@ fn same_file(first: &str, second: &str) -> Problem {
     Problem::new("same-file", message, "rename one of them")
 }
 
-/// The highest folder that is missing, `None` if the target folder is there.
+/// The first missing folder on the way, `None` if the target folder is there.
 pub(super) fn folder(path: &Path) -> Result<Option<&Path>, Problem> {
     let mut missing = None;
     for folder in path.ancestors() {
@@ -160,7 +147,7 @@ pub(super) fn folder(path: &Path) -> Result<Option<&Path>, Problem> {
             Ok(_) => {
                 return match folder::check_writable(folder) {
                     Ok(()) => Ok(missing),
-                    // another run has removed it just now
+                    // another run has just removed it
                     Err(error) if error.kind() == ErrorKind::NotFound => self::folder(path),
                     Err(error) => Err(not_writable(&name, error)),
                 };
@@ -175,7 +162,7 @@ pub(super) fn folder(path: &Path) -> Result<Option<&Path>, Problem> {
                             "remove the link or choose another target folder",
                         ));
                     }
-                    // another run has created it just now
+                    // another run has just created it
                     Ok(_) => return self::folder(path),
                     Err(_) => {}
                 }
@@ -200,7 +187,7 @@ pub(super) fn not_writable(folder: &str, error: std::io::Error) -> Problem {
     )
 }
 
-/// Looks at every name in the folder and decides what happens to it.
+/// Decides for every name what happens to it.
 pub(super) fn entries(folder: &Folder, path: &Path, entries: &mut [Entry], force: bool) -> Result<(), Problems> {
     let mut problems = Vec::new();
     let mut checked = BTreeSet::new();
@@ -230,7 +217,7 @@ pub(super) fn entries(folder: &Folder, path: &Path, entries: &mut [Entry], force
     }
 }
 
-/// Git takes a folder with these names for a repository, and runs programs that its settings name.
+/// Git takes a folder with such names for a repository and runs programs that its settings name.
 fn makes_repository(entries: &[Entry], path: &Path, is_there: impl Fn(&str) -> bool) -> Option<Problem> {
     const NAMES: [&str; 5] = ["HEAD", "config", "objects", "refs", "commondir"];
     let joined = |folder: &str, name: &str| match folder {
@@ -266,7 +253,7 @@ fn makes_repository(entries: &[Entry], path: &Path, is_there: impl Fn(&str) -> b
     Some(Problem::new("file-name", message, "choose other names"))
 }
 
-/// The same for a target folder that does not exist yet.
+/// Like [`entries`], for a target folder that does not exist yet.
 pub(super) fn entries_without_folder(path: &Path, entries: &mut [Entry]) -> Result<(), Problems> {
     let mut problems = Vec::new();
     for entry in entries.iter_mut() {
@@ -286,7 +273,7 @@ pub(super) fn entries_without_folder(path: &Path, entries: &mut [Entry]) -> Resu
 type Checked<'name> = (&'name str, Action, Option<Before>);
 
 impl Entry {
-    /// Gives the lowest folder that is already there, what happens to the file, and the old file if it changes.
+    /// The lowest folder that is already there, what happens to the file, and the old file if it changes.
     fn check(&self, folder: &Folder, path: &Path, force: bool) -> Result<Checked<'_>, Problem> {
         let mut lowest = "";
         let mut is_folder_missing = false;
@@ -387,7 +374,7 @@ fn is_link(place: &str) -> Problem {
     Problem::new("link", message, "remove the link or choose another target folder")
 }
 
-/// Somebody else did something to a file while or after ymlio looked at it.
+/// Somebody else did something to a file after it was read.
 pub(super) fn changed(place: &str, what: &str) -> Problem {
     Problem::new(
         "changed",

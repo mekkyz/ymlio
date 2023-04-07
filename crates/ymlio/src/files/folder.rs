@@ -1,4 +1,4 @@
-//! An open folder, with the same functions on all systems.
+//! An open folder with the same functions on every system.
 
 #[cfg(unix)]
 #[path = "folder/unix.rs"]
@@ -11,14 +11,14 @@ mod system;
 pub(crate) use system::tests::WITHOUT_LINKS;
 pub(crate) use system::{Folder, check_writable, has_same_owner, is_in_the_way, set_owner_and_mode};
 
-/// What has a name, without following a link.
+/// What a name leads to, a link is not followed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Found {
     pub(crate) kind: Kind,
-    /// Only the rights, always 644 on Windows.
+    /// Always 644 on Windows.
     pub(crate) mode: u32,
     pub(crate) owner: Owner,
-    /// True if the same file can be found under another name too.
+    /// True for a file with hard links.
     pub(crate) has_other_names: bool,
     pub(crate) is_read_only: bool,
 }
