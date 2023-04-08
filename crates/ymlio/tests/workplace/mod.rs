@@ -1,4 +1,4 @@
-//! A folder with files in which the tests run the built program.
+//! A folder with files, in which the tests run the built program.
 #![allow(dead_code, reason = "each test program uses only a part of it")]
 
 use std::collections::BTreeMap;
@@ -87,12 +87,12 @@ impl Workplace {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = command.spawn().unwrap();
-        // the program may end before it has read everything
+        // fails if the program ends before it has read everything
         let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
         self.finish(child.wait_with_output().unwrap())
     }
 
-    /// Nothing may be left in the folder for temporary files.
+    /// Also checks that no temporary file is left.
     fn finish(&self, output: Output) -> Ran {
         let left: Vec<_> = fs::read_dir(self.root.join("temporary")).unwrap().collect();
         assert!(left.is_empty(), "{left:?} is left");
@@ -138,11 +138,18 @@ impl Drop for Workplace {
 }
 
 impl Ran {
-    /// Checks the exit code, the exact output and parts of the messages.
+    /// Checks the exit code, the whole output and parts of the messages.
     #[track_caller]
     pub(crate) fn expect(&self, code: i32, output: &str, messages: &[&str]) -> &Ran {
-        assert_eq!(self.code, code, "the exit code, with the messages: {}", self.messages);
+        self.says(code, messages);
         assert_eq!(self.output, output, "the output");
+        self
+    }
+
+    /// Checks the exit code and parts of the messages.
+    #[track_caller]
+    pub(crate) fn says(&self, code: i32, messages: &[&str]) -> &Ran {
+        assert_eq!(self.code, code, "the exit code, with the messages: {}", self.messages);
         for message in messages {
             let found = self.messages.replace('\\', "/");
             assert!(

@@ -1,0 +1,253 @@
+//! One change in all files of a folder or a pattern.
+
+mod workplace;
+
+use workplace::Workplace;
+
+const SHOP: &str = "kind: Deployment\nmetadata: {name: shop}\nspec:\n  replicas: 1 # small\n  containers:\n    - {name: web, image: \"nginx:1.27\"}\n    \
+                    - {name: log, image: fluent}\n";
+const MAIL: &str = "kind: Deployment\nmetadata: {name: mail}\nspec:\n  replicas: 2\n---\nkind: Service\nmetadata: {name: mail}\nspec: {}\n";
+
+fn kubernetes() -> Workplace {
+    Workplace::new(&[
+        ("k8s/shop.yml", SHOP),
+        ("k8s/deep/mail.yaml", MAIL),
+        ("k8s/service.yml", "kind: Service\nspec: {}\n"),
+        ("k8s/README.md", "replicas: 1\n"),
+        ("k8s/.git/x.yml", "kind: Deployment\nspec: {replicas: 7}\n"),
+    ])
+}
+
+#[test]
+fn many_files_are_changed_at_once() {
+    let place = kubernetes();
+    let before = place.all();
+    let list = "k8s/deep/mail.yaml:4  spec.replicas  2 -> 3\nk8s/shop.yml:4        spec.replicas  1 -> 3\n";
+    let change = |word: &'static str| vec!["set", word, "spec.replicas", "3", "--where", "kind=Deployment"];
+    for word in ["k8s", "k8s/", "k8s//**/*.y*ml", "k8s/**/*.y*ml"] {
+        place.run(&[change(word), vec!["--dry-run"]].concat()).expect(
+            0,
+            list,
+            &["2 values in 2 files would change, 1 file has no document with kind=Deployment. Nothing was written."],
+        );
+    }
+    assert_eq!(place.all(), before);
+    place
+        .run(&change("k8s"))
+        .expect(0, "", &[list, "2 values in 2 files changed"]);
+    assert_eq!(place.read("k8s/shop.yml"), SHOP.replace("replicas: 1", "replicas: 3"));
+    assert_eq!(
+        place.read("k8s/deep/mail.yaml"),
+        MAIL.replace("replicas: 2", "replicas: 3")
+    );
+    assert_eq!(place.names(), before.into_keys().collect::<Vec<_>>());
+    place
+        .run(&change("k8s"))
+        .expect(0, "", &["0 values in 0 files changed, 2 are so already"]);
+}
+
+#[test]
+fn many_files_are_written_however_the_folder_is_spelled() {
+    let words = [
+        "k8s/",
+        "./k8s",
+        "k8s//*.yml",
+        "./k8s/./*.yml",
+        "k8s/../k8s/*.yml",
+        "*/*.yml",
+        ".",
+    ];
+    let for_windows: &[&str] = if cfg!(windows) {
+        &["k8s\\", ".\\k8s", "k8s\\*.yml"]
+    } else {
+        &[]
+    };
+    for word in words.iter().chain(for_windows) {
+        let place = kubernetes();
+        let result = place.run(&["set", word, "spec.replicas", "5", "--where", "metadata.name=shop"]);
+        result.expect(0, "", &["1 value in 1 file changed"]);
+        assert_eq!(
+            place.read("k8s/shop.yml"),
+            SHOP.replace("replicas: 1", "replicas: 5"),
+            "{word}"
+        );
+    }
+}
+
+#[test]
+fn items_are_found_by_their_name_in_many_files() {
+    let place = kubernetes();
+    let image = "spec.containers[name=web].image";
+    place.run(&["set", "k8s/*.yml", image, "nginx:1.29"]).expect(
+        0,
+        "",
+        &[
+            "k8s/shop.yml:6  spec.containers[0].image  \"nginx:1.27\" -> \"nginx:1.29\"",
+            "1 file has no such value",
+        ],
+    );
+    assert_eq!(place.read("k8s/shop.yml"), SHOP.replace("1.27", "1.29"));
+    place
+        .run(&["set", "k8s/*.yml", "spec.containers[+]", "{name: new}"])
+        .expect(0, "", &["spec.containers[2]  new: {name: new}"]);
+    assert!(
+        place
+            .read("k8s/shop.yml")
+            .ends_with("image: fluent}\n    - {name: new}\n")
+    );
+    place
+        .run(&["delete", "k8s", "spec.containers[name=log]"])
+        .expect(0, "", &["removed: {name: log, image: fluent}"]);
+    assert!(!place.read("k8s/shop.yml").contains("log"));
+}
+
+#[test]
+fn one_wrong_file_stops_all_changes() {
+    let place = kubernetes();
+    place.write("k8s/broken.yml", "a: b: c\n");
+    place.write(
+        "k8s/anchor.yml",
+        "kind: Deployment\nspec: {replicas: &r 1, other: *r}\n",
+    );
+    let before = place.all();
+    place
+        .run(&["set", "k8s", "spec.replicas", "3", "--where", "kind=Deployment"])
+        .expect(2, "", &["nothing was written, because of 1 file", "k8s/broken.yml:1: "]);
+    place
+        .run(&[
+            "delete",
+            "k8s/[a-d]*.yml",
+            "spec.replicas",
+            "--where",
+            "kind=Deployment",
+        ])
+        .expect(
+            2,
+            "",
+            &[
+                "nothing was written, because of 2 files",
+                "k8s/anchor.yml",
+                "k8s/broken.yml",
+            ],
+        );
+    assert_eq!(place.all(), before);
+}
+
+#[test]
+fn a_change_of_many_files_is_never_a_guess() {
+    let place = kubernetes();
+    place.write(
+        "k8s/chart.yaml",
+        "{{ if .x }}\nkind: Deployment\nspec: {replicas: 1}\n{{ end }}\n",
+    );
+    place.write("other/none.yml", "kind: Deployment\nspec: {}\n");
+    let before = place.all();
+    for (arguments, messages) in [
+        (
+            vec!["set", "k8s", "kind", "Pod"],
+            vec![
+                "k8s/deep/mail.yaml: 2 documents have kind",
+                "--where",
+                "--all-documents",
+            ],
+        ),
+        (
+            vec!["set", "k8s", "nothing.here", "1"],
+            vec!["none of the 4 files has nothing.here"],
+        ),
+        (
+            vec!["set", "k8s", "spec.replicas", "1", "--where", "kind=Pod"],
+            vec!["none of the 4 files has a document with kind=Pod"],
+        ),
+        (
+            vec!["set", "k8s", "spec.replica", "1", "--where", "kind=Deployment"],
+            vec![
+                "no document with kind=Deployment has spec.replica",
+                "did you mean ymlio set k8s spec.replicas 1 --where kind=Deployment",
+            ],
+        ),
+        (
+            vec!["set", "other", "spec.replicas", "1", "--where", "kind=Deployment"],
+            vec!["ymlio set other spec.replicas 1 --where kind=Deployment --create adds it"],
+        ),
+        (
+            vec!["set", "k8s/*.yml", "spec", "x"],
+            vec![
+                "k8s/shop.yml: spec is a map with 2 keys, and x would replace all of it",
+                "nothing was written",
+            ],
+        ),
+        (
+            vec!["set", "k8s/*.yml:3", "x"],
+            vec!["a line leads to a value of one file only"],
+        ),
+        (
+            vec!["set", "k8s/*.x", "a", "1"],
+            vec!["no file fits the pattern k8s/*.x"],
+        ),
+        (
+            vec!["set", "k8s", "kind", "Pod", "--document", "1"],
+            vec!["use --where for several"],
+        ),
+        (
+            vec!["set", "k8s/service.yml", "k8s/shop.yml", "spec.replicas", "3"],
+            vec![
+                "k8s/shop.yml is a file and not a path",
+                "put a pattern for several files in quotes",
+            ],
+        ),
+    ] {
+        place.run(&arguments).expect(2, "", &messages);
+    }
+    assert_eq!(place.all(), before);
+    place
+        .run(&["set", "k8s", "spec.replicas", "5", "--where", "kind=Deployment", "-n"])
+        .expect(
+            0,
+            "k8s/deep/mail.yaml:4  spec.replicas  2 -> 5\nk8s/shop.yml:4        spec.replicas  1 -> 5\n",
+            &["k8s/chart.yaml is a template and left out"],
+        );
+    place
+        .run(&[
+            "set",
+            "other",
+            "spec.replicas",
+            "5",
+            "--where",
+            "kind=Deployment",
+            "--create",
+        ])
+        .expect(0, "", &["other/none.yml:3  spec.replicas  new: 5"]);
+    assert_eq!(place.read("other/none.yml"), "kind: Deployment\nspec:\n  replicas: 5\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_wrong_file_among_many_is_never_called_empty() {
+    let twice = "kind: D\nspec:\n  replicas: 1\nspec:\n  replicas: 2\n";
+    let place = Workplace::new(&[("k/a.yml", "kind: D\nspec:\n  replicas: 1\n"), ("k/b.yml", twice)]);
+    let before = place.all();
+    let said = [
+        "nothing was written, because of 1 file",
+        "error: k/b.yml: the key spec is there twice, on line 2 and on line 4",
+    ];
+    place
+        .run(&["set", "k/*.yml", "spec.replicas", "3"])
+        .expect(2, "", &said);
+    place.run(&["delete", "k", "spec.replicas"]).expect(2, "", &said);
+    place.write("k/b.yml", &twice.replacen("spec", "kind", 1));
+    place
+        .run(&["set", "k", "spec.replicas", "3", "--where", "kind=D"])
+        .expect(
+            2,
+            "",
+            &["error: k/b.yml: the key kind is there twice, on line 1 and on line 2"],
+        );
+    place.write("k/b.yml", twice);
+    assert_eq!(place.all(), before);
+    let items = "l: [{n: w, v: 1}]\n---\nl: [{n: w, v: 1}, {n: w, v: 2}]\n";
+    place.write("k/c.yml", items);
+    place
+        .run(&["set", "k/c.yml", "l[n=w].v", "3", "--all-documents"])
+        .expect(2, "", &["2 items have this n"]);
+}

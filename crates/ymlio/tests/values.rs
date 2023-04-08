@@ -1,6 +1,5 @@
 //! Reading and changing values in one file: get, set, delete, patch, paths, why and edit.
 
-#[cfg(test)]
 mod workplace;
 
 use workplace::{COMPOSE, Workplace};
@@ -242,11 +241,9 @@ fn several_documents_are_changed_only_if_somebody_asks() {
         ])
         .expect(0, "", &[]);
     assert_eq!(place.read("k8s.yml"), first.replace("replicas: 2", "replicas: 5"));
-    place.run(&["delete", "k8s.yml", "metadata", "--all-documents"]).expect(
-        0,
-        "",
-        &["3 removed"].map(|_| "lines removed"),
-    );
+    place
+        .run(&["delete", "k8s.yml", "metadata", "--all-documents"])
+        .expect(0, "", &["lines removed"]);
     assert!(!place.read("k8s.yml").contains("metadata"));
 }
 
@@ -420,7 +417,6 @@ fn broken_files_name_their_line() {
     );
 }
 
-/// The file with the mistake is the one to open.
 #[test]
 fn a_broken_patch_is_explained_under_its_own_name() {
     let place = Workplace::new(&[("a.yml", "a: 1\n"), ("patch.yml", "- op: remove\n  path: \"/a\n")]);
@@ -435,14 +431,123 @@ fn a_broken_patch_is_explained_under_its_own_name() {
     assert_eq!(place.read("a.yml"), "a: 1\n");
 }
 
-#[cfg(test)]
+#[test]
+fn new_keys_stand_like_their_neighbours_and_all_changes_come_together() {
+    let text = "web:\n    ports:\n    - 80 # http\n    # - 81\n    env: [a, b]\nlast: 1";
+    let place = Workplace::new(&[("a.yml", text)]);
+    place
+        .run(&[
+            "set",
+            "a.yml",
+            "web.image",
+            "nginx",
+            "web.ports[+]",
+            "443",
+            "web.env[+]",
+            "c",
+            "new",
+            "1",
+        ])
+        .expect(0, "", &["changed a.yml"]);
+    let expected = "web:\n    ports:\n    - 80 # http\n    - 443\n    # - 81\n    env: [a, b, c]\n    image: nginx\nlast: 1\nnew: 1";
+    assert_eq!(place.read("a.yml"), expected);
+    // one wrong path, and nothing is written
+    place
+        .run(&["set", "a.yml", "new", "2", "web.x.y", "1"])
+        .expect(2, "", &["web.x"]);
+    assert_eq!(place.read("a.yml"), expected);
+    place
+        .run(&["set", "a.yml", "web.x.y", "1", "--create"])
+        .expect(0, "", &["web.x is a new key"]);
+    assert!(
+        place.read("a.yml").contains("    x:\n        \"y\": 1\n"),
+        "{}",
+        place.read("a.yml")
+    );
+    place
+        .run(&["delete", "a.yml", "web.env[0]", "web.env[1]", "web.env[2]"])
+        .expect(0, "", &[]);
+    assert!(place.read("a.yml").contains("    env: []\n"), "{}", place.read("a.yml"));
+}
+
+#[test]
+fn values_of_a_template_are_changed_and_its_code_is_not() {
+    let chart = "{{- include \"labels\" . }}\nkind: Service\nspec:\n  port: 80 # {{ .x }}\n  type: {{ .type }}\n{{- if .y }}\n  a: 1\n{{- else }}\n  a: 2\n{{- end }}\n";
+    let place = Workplace::new(&[("chart.yaml", chart)]);
+    place.run(&["set", "chart.yaml", "spec.port", "81"]).expect(0, "", &[]);
+    assert_eq!(place.read("chart.yaml"), chart.replace("port: 80", "port: 81"));
+    place
+        .run(&["set", "chart.yaml", "spec.type", "x"])
+        .expect(2, "", &["spec.type"]);
+    place
+        .run(&["set", "chart.yaml", "spec.a", "x"])
+        .expect(2, "", &["7", "9"]);
+    place
+        .run(&["split", "chart.yaml", "-o", "out"])
+        .expect(2, "", &["template"]);
+    assert!(!place.path("out").exists());
+    place
+        .run(&["lint", "chart.yaml"])
+        .expect(0, "", &["template, not checked"]);
+}
+
+/// For Helm this is an action, and Ansible needs quotes around it.
+#[test]
+fn braces_without_quotes_are_a_template_action() {
+    let place = Workplace::new(&[
+        ("t.yaml", "spec:\n  replicas: {{ .Values.replicas }}\n"),
+        ("play.yml", "vars:\n  port: {{ http_port }}\n"),
+        (
+            "broken.yaml",
+            "a:\n{{- if .x }}\n  - b: 1\n{{ toYaml .y }}\n      c: 1\n{{- end }}\n",
+        ),
+    ]);
+    let before = place.all();
+    for more in [&[][..], &["--yaml"]] {
+        let said = [
+            "spec.replicas: the template action {{ .Values.replicas }} on line 2 belongs to this value",
+            "tip: change the template itself",
+        ];
+        place
+            .run(&[&["set", "t.yaml", "spec.replicas", "3"], more].concat())
+            .expect(2, "", &said);
+    }
+    place.run(&["set", "play.yml", "vars.port", "80"]).expect(
+        2,
+        "",
+        &[
+            "the template action {{ http_port }} on line 2 belongs to this value",
+            "ymlio set play.yml vars.port '{{ http_port }}' --text puts it in quotes",
+            "ymlio set play.yml vars.port 80 --yaml replaces it",
+        ],
+    );
+    place
+        .run(&["lint", "t.yaml"])
+        .expect(0, "", &["t.yaml: template, not checked (line 2"]);
+    let ran = place.run(&["get", "broken.yaml", "a"]);
+    ran.expect(
+        2,
+        "",
+        &[
+            "this template cannot be read: ",
+            "only right after the template has run, so no repair is shown",
+        ],
+    );
+    assert!(!ran.messages.contains("possible repair"), "{}", ran.messages);
+    assert_eq!(place.all(), before);
+    place
+        .run(&["set", "play.yml", "vars.port", "{{ http_port }}", "--text"])
+        .expect(0, "", &[]);
+    assert_eq!(place.read("play.yml"), "vars:\n  port: \"{{ http_port }}\"\n");
+}
+
 #[cfg(unix)]
 mod editing {
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
-    /// The editor is a small script that gets the file as `$1`.
+    /// The editor is a script that gets the file as `$1`.
     fn editing(script: &str) -> Workplace {
         let mut place = Workplace::new(&[("compose.yml", COMPOSE)]);
         let editor = place.path("../editor.sh");
