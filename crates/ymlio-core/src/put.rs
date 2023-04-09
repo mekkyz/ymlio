@@ -24,6 +24,19 @@ pub(crate) enum Way {
 
 pub(crate) const WAYS: [Way; 4] = [Way::AsItIs, Way::OtherEnding, Way::QuotedEnd, Way::InBraces];
 
+/// Tries all ways until one works. Otherwise returns the first problem that says more than [`no_way`].
+pub(crate) fn first_possible<Answer>(attempt: impl Fn(Way) -> Result<Answer>) -> Result<Answer> {
+    let mut first_problem = None;
+    for way in WAYS {
+        match attempt(way) {
+            Ok(answer) => return Ok(answer),
+            Err(problem) if problem.code == "no-way" => {}
+            Err(problem) => first_problem = first_problem.or(Some(problem)),
+        }
+    }
+    Err(first_problem.unwrap_or_else(no_way))
+}
+
 pub(crate) fn edit(start: usize, end: usize, text: impl Into<String>) -> Edit {
     Edit {
         span: Span::new(start, end),

@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::ops::Range;
 
 /// Time and memory grow with the square of this.
 const MOST_STEPS: i64 = 1000;
@@ -26,6 +27,28 @@ pub(crate) fn common<Item: Eq + Hash>(old: &[Item], new: &[Item]) -> Vec<(usize,
     pairs.extend(middle.into_iter().map(|(one, two)| (one + before, two + before)));
     pairs.extend((0..behind).map(|place| (old.len() - behind + place, new.len() - behind + place)));
     pairs
+}
+
+/// Items that were replaced by other items. One side can be empty.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Change {
+    pub(crate) old: Range<usize>,
+    pub(crate) new: Range<usize>,
+}
+
+pub(crate) fn changes<Item: Eq + Hash>(old: &[Item], new: &[Item]) -> Vec<Change> {
+    let mut changes = Vec::new();
+    let (mut old_start, mut new_start) = (0, 0);
+    for (old_end, new_end) in common(old, new).into_iter().chain([(old.len(), new.len())]) {
+        if old_start < old_end || new_start < new_end {
+            changes.push(Change {
+                old: old_start..old_end,
+                new: new_start..new_end,
+            });
+        }
+        (old_start, new_start) = (old_end + 1, new_end + 1);
+    }
+    changes
 }
 
 /// Splits long inputs at items that are unique on both sides.
@@ -250,6 +273,23 @@ pub(crate) mod tests {
         check_pairs(&old, &new, &pairs);
         assert_eq!(pairs.len(), 6000);
         assert!(common(&vec![1; 5000], &vec![2; 5000]).is_empty());
+    }
+
+    #[test]
+    fn changes_are_the_gaps_between_common_items() {
+        for (old, new, expected) in [
+            (&[1, 2, 3][..], &[1, 2, 3][..], vec![]),
+            (&[], &[1], vec![(0..0, 0..1)]),
+            (&[1, 2], &[], vec![(0..2, 0..0)]),
+            (&[1, 2, 3], &[1, 9, 3], vec![(1..2, 1..2)]),
+            (&[1, 2, 3, 4, 5], &[1, 3, 4, 9, 5], vec![(1..2, 1..1), (4..4, 3..4)]),
+        ] {
+            let found: Vec<_> = changes(old, new)
+                .into_iter()
+                .map(|change| (change.old, change.new))
+                .collect();
+            assert_eq!(found, expected);
+        }
     }
 
     #[test]

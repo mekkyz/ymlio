@@ -3,7 +3,7 @@
 use crate::change::{Action, Change, Changed, Edit};
 use crate::combine::{File, push_document, raw_value, without_blank_ends};
 use crate::cut::{Cut, Cutter, Pieces, short_list};
-use crate::editor::{NewEntry, adapted_breaks, check_value, insert};
+use crate::editor::{NewEntry, adapted_breaks, check_value, insert, with_last_break};
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
 use crate::fold::{Folded, connect, fold};
@@ -334,8 +334,8 @@ impl Work<'_> {
 
     /// In natural order, so `document-2.yml` before `document-10.yml`.
     fn add_parts(&mut self) -> Result<()> {
-        let known: HashMap<&str, ()> = self.plan.files().iter().map(|file| (file.name.as_str(), ())).collect();
-        let is_new = |(name, file): &(&String, &&File)| !known.contains_key(name.as_str()) && self.plan.takes(file);
+        let known: HashSet<&str> = self.plan.files().iter().map(|file| file.name.as_str()).collect();
+        let is_new = |(name, file): &(&String, &&File)| !known.contains(name.as_str()) && self.plan.takes(file);
         let mut new: Vec<_> = self
             .given
             .iter()
@@ -550,10 +550,7 @@ fn aliases_outside(tree: &Tree, plan: &Plan) -> Vec<NodeId> {
     let find = |file: &PlannedFile| tree.find(file.part.document, &file.part.path).ok();
     let parts: HashSet<NodeId> = plan.files().iter().filter_map(find).map(|found| found.value).collect();
     let is_outside = |id: NodeId| !std::iter::successors(Some(id), |id| tree.parent(*id)).any(|id| parts.contains(&id));
-    let roots = tree.roots();
-    let aliases = roots
-        .flat_map(|root| tree.below(root))
-        .filter(|id| tree.node(*id).kind == Kind::Alias);
+    let aliases = tree.roots().flat_map(|root| tree.aliases_below(root));
     aliases.filter(|id| is_outside(*id)).collect()
 }
 
@@ -995,7 +992,7 @@ impl ChangedPart<'_, '_> {
         if self.file.mark.is_some() {
             return self.text_edits(places, way);
         }
-        let is_in_brackets = places.tree.parent(self.old).is_some_and(|owner| places.is_flow(owner));
+        let is_in_brackets = places.is_in_brackets(self.old);
         if is_in_brackets {
             self.flow_edits(places, way)
         } else {
@@ -1040,7 +1037,7 @@ impl ChangedPart<'_, '_> {
     /// For text below `__RAW`. The old style comes first.
     fn text_edits(&self, places: &Places, way: usize) -> Result<Vec<Edit>> {
         let old = places.node(self.old);
-        let is_in_brackets = places.tree.parent(self.old).is_some_and(|owner| places.is_flow(owner));
+        let is_in_brackets = places.is_in_brackets(self.old);
         let mut styles = if count_breaks(&self.wanted) == 0 || is_in_brackets {
             let plain = crate::write::quoted_if_needed(&self.wanted, crate::write::Spot::Brackets);
             let first = if old.style == Style::Single {
@@ -1066,9 +1063,8 @@ impl ChangedPart<'_, '_> {
         };
         let value = adapted_breaks(written, places.newline);
         let way = WAYS.get(way).copied().ok_or_else(no_way)?;
-        let mut edits = Put::new(places, self.old).edits(&value, way)?;
-        self.end_the_file(places, &value, &mut edits);
-        Ok(edits)
+        let edits = Put::new(places, self.old).edits(&value, way)?;
+        Ok(with_last_break(places, &value, edits))
     }
 
     /// Comments cannot change inside `{ }` or `[ ]`.
@@ -1134,25 +1130,8 @@ impl ChangedPart<'_, '_> {
             area_end: Some(area_end),
             ..Put::new(places, self.old)
         };
-        let mut written = put.edits(&value, way)?;
-        self.end_the_file(places, &value, &mut written);
-        edits.append(&mut written);
+        edits.extend(with_last_break(places, &value, put.edits(&value, way)?));
         Ok(edits)
-    }
-
-    /// Block text at the end of a file needs a line break.
-    fn end_the_file(&self, places: &Places, value: &str, edits: &mut [Edit]) {
-        let tree = parse_plain(value);
-        let value_places = Places::new(&tree);
-        let ends_with_text = value_places.root(0).is_some_and(|root| {
-            value_places.is_block_text(value_places.last_leaf(root)) && value.ends_with(['\n', '\r'])
-        });
-        if let Some(last) = edits
-            .last_mut()
-            .filter(|edit| ends_with_text && edit.span.end as usize == places.text.len())
-        {
-            last.text.push_str(places.newline);
-        }
     }
 
     fn cut_from(&self, after: &Places) -> Option<String> {

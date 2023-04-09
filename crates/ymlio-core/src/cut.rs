@@ -665,16 +665,11 @@ impl<'p, 't> Cutter<'p, 't> {
             return Ok((text.to_string(), expected.check(&tree)?));
         }
         tree.check()?;
-        let aliases = |tree: &Tree, root: NodeId| -> Vec<NodeId> {
-            tree.below(root)
-                .filter(|id| tree.node(*id).kind == Kind::Alias)
-                .collect()
-        };
-        let old = aliases(source, value);
-        let new = tree.first_root().map(|root| aliases(&tree, root));
-        let pairs = old.iter().zip(new.unwrap_or_default());
-        let open: Vec<_> = pairs
-            .filter_map(|(old, new)| Some((*old, source.anchors().target(*old)?, new)))
+        let new = tree.first_root().into_iter().flat_map(|root| tree.aliases_below(root));
+        let open: Vec<_> = source
+            .aliases_below(value)
+            .zip(new)
+            .filter_map(|(old, new)| Some((old, source.anchors().target(old)?, new)))
             .filter(|(_, target, _)| is_wanted(*target))
             .collect();
         if open.is_empty() {
@@ -741,7 +736,7 @@ impl<'p, 't> Cutter<'p, 't> {
                 continue;
             }
             let span = tree.node(target).outer();
-            for alias in tree.below(target).filter(|id| tree.node(*id).kind == Kind::Alias) {
+            for alias in tree.aliases_below(target) {
                 let inner = tree.resolve(alias)?;
                 if tree.node(inner).outer().contains(span) || inner == target {
                     let message = format!(
@@ -798,8 +793,7 @@ impl<'p, 't> Cutter<'p, 't> {
         self.budget = MOST_WRITTEN + 10 * places.text.len() as u64;
         let aliases: Vec<_> = places
             .tree
-            .below(id)
-            .filter(|id| places.node(*id).kind == Kind::Alias)
+            .aliases_below(id)
             .filter_map(|alias| Some((alias, places.tree.anchors().target(alias)?)))
             .collect();
         self.prepare(aliases.iter().map(|(_, target)| *target).collect())?;
@@ -834,9 +828,8 @@ impl<'p, 't> Cutter<'p, 't> {
             };
             let is_alone = places.node(node).style == Style::Empty && places.node(node).tag.is_none();
             let around = places.tree.parent(node);
-            let is_in_brackets = around.is_some_and(|around| places.is_flow(around));
             let is_key = around.is_some_and(|around| places.tree.entries(around).any(|(key, _)| key == node));
-            edits.push(if is_alone && (is_in_brackets || is_key) {
+            edits.push(if is_alone && (places.is_in_brackets(node) || is_key) {
                 // an item without any text would vanish, and many programs refuse an empty key
                 edit(anchor.start as usize, anchor.end as usize, "null")
             } else {

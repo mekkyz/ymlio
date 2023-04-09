@@ -5,33 +5,7 @@ use crate::cut::{Piece, Pieces};
 use crate::entries::Places;
 use crate::lines::{is_line_start, lines, skip_blanks, slice, spaces, without_break};
 use crate::put::edit;
-use crate::sequence::common;
-
-/// Lines that were replaced by other lines.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct Hunk {
-    pub(crate) start: usize,
-    pub(crate) end: usize,
-    pub(crate) new_start: usize,
-    pub(crate) new_end: usize,
-}
-
-pub(crate) fn differences(old: &[&str], new: &[&str]) -> Vec<Hunk> {
-    let mut hunks = Vec::new();
-    let (mut start, mut new_start) = (0, 0);
-    for (end, new_end) in common(old, new).into_iter().chain([(old.len(), new.len())]) {
-        if end > start || new_end > new_start {
-            hunks.push(Hunk {
-                start,
-                end,
-                new_start,
-                new_end,
-            });
-        }
-        (start, new_start) = (end + 1, new_end + 1);
-    }
-    hunks
-}
+use crate::sequence::changes;
 
 /// The edits for a changed part. Unchanged lines stay as they are. `None` if a change has no clear position.
 pub(crate) fn merge(places: &Places, pieces: &Pieces, before: &str, after: &str) -> Option<Vec<Edit>> {
@@ -45,8 +19,8 @@ pub(crate) fn merge(places: &Places, pieces: &Pieces, before: &str, after: &str)
     }
     let merge = Merge { places, pieces };
     let mut edits = Vec::new();
-    for hunk in differences(&old, &new) {
-        edits.extend(merge.change(hunk.start, hunk.end, new.get(hunk.new_start..hunk.new_end)?)?);
+    for change in changes(&old, &new) {
+        edits.extend(merge.change(change.old.start, change.old.end, new.get(change.new)?)?);
     }
     Some(edits)
 }
@@ -249,49 +223,6 @@ mod tests {
     use crate::change::apply;
     use crate::cut::Cutter;
     use crate::parse;
-
-    #[test]
-    fn differences_are_as_small_as_possible() {
-        let find = |old: &str, new: &str| {
-            let [old, new] = [old, new].map(|text| text.split(' ').filter(|word| !word.is_empty()).collect::<Vec<_>>());
-            let hunks = differences(&old, &new);
-            let shown = hunks.iter().map(|hunk| {
-                format!(
-                    "{}>{}",
-                    old[hunk.start..hunk.end].join(" "),
-                    new[hunk.new_start..hunk.new_end].join(" ")
-                )
-            });
-            shown.collect::<Vec<_>>().join("|")
-        };
-        for (old, new, expected) in [
-            ("a b c", "a b c", ""),
-            ("", "a", ">a"),
-            ("a b", "", "a b>"),
-            ("a b c", "a x c", "b>x"),
-            ("a b c d e", "a c d x e", "b>|>x"),
-            ("a b c a b b a", "c b a b a c", "a b>|>b|b>|>c"),
-            ("x a x", "x x", "a>"),
-        ] {
-            let found = find(old, new);
-            let size = |text: &str| {
-                text.split_whitespace()
-                    .map(|part| part.matches(char::is_alphabetic).count())
-                    .sum::<usize>()
-            };
-            assert!(
-                found == expected || size(&found) <= size(expected),
-                "{old} to {new}: {found}"
-            );
-        }
-        let [old, new] = [0, 1].map(|shift| {
-            (0..6000)
-                .map(|number| (2 * number + shift).to_string())
-                .collect::<Vec<_>>()
-        });
-        let [old, new] = [&old, &new].map(|lines| lines.iter().map(String::as_str).collect::<Vec<_>>());
-        assert_eq!(differences(&old, &new).len(), 1, "very different texts are one change");
-    }
 
     #[test]
     fn changed_lines_find_their_place() {

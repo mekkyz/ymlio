@@ -1,7 +1,7 @@
 //! A line diff for people, with the changed words marked.
 
 use crate::find::plural;
-use crate::sequence::common;
+use crate::sequence::{Change, changes, common};
 use crate::text::visible;
 use std::ops::Range;
 
@@ -68,18 +68,11 @@ pub struct Preview<'text> {
     pub same: usize,
 }
 
-/// Old lines that became new lines. One side can be empty.
-#[derive(Clone, PartialEq, Eq, Debug)]
-struct Change {
-    old: Range<usize>,
-    new: Range<usize>,
-}
-
 impl<'text> Preview<'text> {
     /// Compares two texts and shows `around` unchanged lines next to each change.
     pub fn new(old: &'text str, new: &'text str, around: usize) -> Preview<'text> {
         let (old, new) = (split(old), split(new));
-        let changes = changes(&old, &new);
+        let changes = moved_changes(&old, &new);
         let mut preview = Preview {
             same: old.len() - changes.iter().map(|change| change.old.len()).sum::<usize>(),
             ..Preview::default()
@@ -237,18 +230,8 @@ fn row<'text>(side: Side, line: &'text str, old_line: Option<usize>, new_line: O
     }
 }
 
-fn changes(old: &[&str], new: &[&str]) -> Vec<Change> {
-    let mut changes: Vec<Change> = Vec::new();
-    let (mut old_start, mut new_start) = (0, 0);
-    for (old_end, new_end) in common(old, new).into_iter().chain([(old.len(), new.len())]) {
-        if old_start < old_end || new_start < new_end {
-            changes.push(Change {
-                old: old_start..old_end,
-                new: new_start..new_end,
-            });
-        }
-        (old_start, new_start) = (old_end + 1, new_end + 1);
-    }
+fn moved_changes(old: &[&str], new: &[&str]) -> Vec<Change> {
+    let mut changes = changes(old, new);
     let starts: Vec<_> = changes
         .iter()
         .skip(1)

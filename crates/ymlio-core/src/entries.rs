@@ -108,6 +108,10 @@ impl<'text> Places<'text> {
         self.node(id).style == Style::Flow
     }
 
+    pub(crate) fn is_in_brackets(&self, id: NodeId) -> bool {
+        self.tree.parent(id).is_some_and(|around| self.is_flow(around))
+    }
+
     /// A value without any text, not even an anchor.
     pub(crate) fn is_absent(&self, id: NodeId) -> bool {
         self.node(id).outer().is_empty()
