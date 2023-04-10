@@ -29,6 +29,7 @@ mod wild;
 pub use theme::Colours;
 
 use crate::files::StoppedRuns;
+use crate::output::plural;
 use session::{Session, Tone};
 use std::io::{Read, stdin, stdout};
 use std::path::{Path, PathBuf};
@@ -66,6 +67,12 @@ impl Options {
 pub fn play(input: &[u8], folder: &Path) {
     let file = folder.join("shop.yml");
     wild::play_input(input, |text, keys| wild::play(text, keys, &file, Options::default()));
+}
+
+/// Such as `1 file is` and `2 files are`.
+fn plural_is(count: usize, word: &str) -> String {
+    let verb = if count == 1 { "is" } else { "are" };
+    format!("{} {verb}", plural(count, word))
 }
 
 fn is_plain(options: &Options) -> bool {

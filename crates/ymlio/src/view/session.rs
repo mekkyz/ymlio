@@ -3,8 +3,8 @@
 use super::again;
 use super::area::{Area, find_place};
 use super::engine::{Action, Answer, Change, Draft, Engine, Question, Reading};
-use super::field::Field;
 use super::outline::{EntryId, Holds, Outline, first_line};
+use super::plural_is;
 use super::search;
 use super::terminal::undisturbed;
 use crate::files::{self, Options as WriteOptions};
@@ -450,12 +450,7 @@ impl Session {
     }
 
     pub(super) fn say_problem(&mut self, problem: &Problem) {
-        let hint = if problem.hint.is_empty() {
-            String::new()
-        } else {
-            format!(", {}", problem.hint)
-        };
-        self.say(Tone::Bad, format!("{problem}{hint}"));
+        self.say(Tone::Bad, with_hint(problem));
     }
 
     /// The line of the first mistake, the first one is 0.
@@ -1349,10 +1344,7 @@ impl Session {
             Ok(both) => {
                 self.is_changed_outside = false;
                 self.stamp = stamp_of(&file);
-                let own = match count {
-                    1 => "1 own change is".to_string(),
-                    count => format!("{count} own changes are"),
-                };
+                let own = plural_is(count, "own change");
                 let (tone, both) = match both.first() {
                     Some(path) => (Tone::Warning, format!(", {path} was changed by both")),
                     None => (Tone::Good, String::new()),
@@ -1427,11 +1419,6 @@ impl Session {
             self.line = line;
         }
     }
-
-    /// The text of a field for the value of an entry.
-    pub(super) fn field_for(&self, entry: EntryId) -> Field {
-        Field::new(&self.outline.entry(entry).text)
-    }
 }
 
 /// With the line that it has in the file. The column would be wrong.
@@ -1459,8 +1446,15 @@ fn name_of(step: &Done) -> String {
 fn left(count: usize) -> String {
     match count {
         0 => ", no change is left".into(),
-        1 => ", 1 change is left".into(),
-        count => format!(", {count} changes are left"),
+        count => format!(", {} left", plural_is(count, "change")),
+    }
+}
+
+pub(super) fn with_hint(problem: &Problem) -> String {
+    if problem.hint.is_empty() {
+        problem.to_string()
+    } else {
+        format!("{problem}, {}", problem.hint)
     }
 }
 

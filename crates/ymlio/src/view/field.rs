@@ -36,7 +36,7 @@ impl Field {
         self.at += text.len();
     }
 
-    pub(super) fn press(&mut self, key: &KeyEvent) -> bool {
+    pub(super) fn press(&mut self, key: &KeyEvent) {
         let has_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let has_alt = key.modifiers.contains(KeyModifiers::ALT);
         match key.code {
@@ -56,9 +56,8 @@ impl Field {
             KeyCode::End => self.at = self.text.len(),
             KeyCode::Backspace => self.remove(self.letter_before(), self.at),
             KeyCode::Delete => self.remove(self.at, self.letter_behind()),
-            _ => return false,
+            _ => {}
         }
-        true
     }
 
     fn remove(&mut self, start: usize, end: usize) {
@@ -114,6 +113,7 @@ mod tests {
         let (none, ctrl, alt) = (KeyModifiers::NONE, KeyModifiers::CONTROL, KeyModifiers::ALT);
         let start = || Field::new("nginx:1.27-ä x");
         for (keys, expected) in [
+            (vec![(KeyCode::F(5), none)], "nginx:1.27-ä x|"),
             (vec![(KeyCode::Char('!'), none)], "nginx:1.27-ä x!|"),
             (vec![(KeyCode::Char('Ä'), KeyModifiers::SHIFT)], "nginx:1.27-ä xÄ|"),
             (vec![(KeyCode::Char('@'), ctrl | alt)], "nginx:1.27-ä x@|"),
@@ -155,7 +155,6 @@ mod tests {
             }
             assert_eq!(show(&field), expected);
         }
-        assert!(!start().press(&KeyEvent::new(KeyCode::F(5), none)));
     }
 
     #[test]

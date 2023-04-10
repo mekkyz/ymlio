@@ -1,13 +1,14 @@
 //! The page with the older values of an entry.
 
 use super::app::{Mode, SENT, View};
-use super::look::{Key, Layout, cover, first_row, foot, tone_style};
+use super::look::{Key, Layout, cover, first_row, foot, row_background, tone_style};
 use super::pen::{Pen, clean, width, wrap};
-use super::session::{Session, Tone};
+use super::session::{Session, Tone, with_hint};
 use super::terminal::Surface;
 use super::theme::Theme;
+use crate::output::plural;
 use crossterm::event::{KeyCode, KeyEvent};
-use ratatui_core::style::{Modifier, Style};
+use ratatui_core::style::Modifier;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use ymlio_core::{Problem, Result};
@@ -142,18 +143,13 @@ impl PastPage {
         let x = pen.put(x, 0, width, &title, theme.base.patch(theme.bar));
         let changes = self.past.changes.len();
         if changes > 0 {
-            let text = if changes == 1 {
-                "1 change".into()
-            } else {
-                format!("{changes} changes")
-            };
+            let text = plural(changes, "change");
             pen.put_right(x + 2, 0, width - 1, &text, theme.faint.patch(theme.bar));
         }
         let end = height - 2;
         let text = match (&self.open, &self.problem) {
             (Some(_), _) => Some(("reading the history …".to_string(), theme.faint)),
-            (None, Some(problem)) if problem.hint.is_empty() => Some((problem.to_string(), theme.error)),
-            (None, Some(problem)) => Some((format!("{problem}, {}", problem.hint), theme.error)),
+            (None, Some(problem)) => Some((with_hint(problem), theme.error)),
             (None, None) if changes == 0 => Some(("nothing was changed here".into(), theme.faint)),
             (None, None) => None,
         };
@@ -196,11 +192,7 @@ impl PastPage {
         let kinds = u16::try_from(kinds).unwrap_or(0);
         for ((number, change), y) in self.past.changes.iter().enumerate().skip(self.top).zip(rows) {
             let is_chosen = number == self.row;
-            let background = if is_chosen { theme.chosen } else { Style::new() };
-            if is_chosen {
-                pen.fill(0..right, y, background);
-                pen.set(0, y, '▌', theme.on(theme.accent, background));
-            }
+            let background = row_background(pen, theme, y, right, is_chosen);
             let date = match &change.commit {
                 Some(commit) => commit.date.chars().take(DATE).collect(),
                 None => "not yet".to_string(),
