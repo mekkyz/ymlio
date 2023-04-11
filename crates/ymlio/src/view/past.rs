@@ -1,11 +1,12 @@
 //! The page with the older values of an entry.
 
 use super::app::{Mode, SENT, View};
-use super::look::{Key, Layout, cover, first_row, foot, row_background, tone_style};
+use super::look::Layout;
 use super::pen::{Pen, clean, width, wrap};
 use super::session::{Session, Tone, with_hint};
 use super::terminal::Surface;
 use super::theme::Theme;
+use super::widgets::{Key, cover, first_row, foot, row_background, tone_style};
 use crate::output::plural;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui_core::style::Modifier;

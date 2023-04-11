@@ -1,8 +1,9 @@
 //! The page with all keys.
 
-use super::look::{Key, Layout, foot};
+use super::look::Layout;
 use super::pen::Pen;
 use super::theme::Theme;
+use super::widgets::{Key, foot};
 use crossterm::event::KeyCode;
 
 type Group = (&'static str, &'static [(&'static str, &'static str)]);
