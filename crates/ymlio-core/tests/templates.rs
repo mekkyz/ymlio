@@ -160,6 +160,18 @@ fn what_only_the_template_knows_is_refused() {
         (HELM, 0, "spec.template.spec.containers[0].resources", "on line 40"),
         (HELM, 1, "data.\"mixed.txt\"", "{{- if .Values.x }} on line 58"),
         (HELM, 1, "data.\"open.txt\"", "on line 63"),
+        (
+            "a: &x\n{{ include \"x\" . }}\nb: 1\n",
+            0,
+            "a",
+            "on line 2 can add something to this value",
+        ),
+        (
+            "a:\n  !x\n  {{- include \"x\" . }}\nb: 1\n",
+            0,
+            "a",
+            "on line 3 can add something to this value",
+        ),
         (JINJA, 0, "users", "on line 3"),
         (JINJA, 0, "users[0].name", "on line 4"),
         (JINJA, 0, "level", "on line 9 and on line 11"),

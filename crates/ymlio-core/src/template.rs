@@ -100,7 +100,9 @@ pub(crate) fn check_new_value(places: &Places, old: NodeId, path: &Path, new: &s
 
 /// True if the next lines could add something to a value.
 fn is_open(places: &Places, value: Option<NodeId>) -> bool {
-    value.is_none_or(|value| matches!(places.node(value).style, Style::Block | Style::Literal | Style::Folded))
+    // an anchor or a tag alone can belong to what an action writes below it
+    let is_open = |style| matches!(style, Style::Block | Style::Literal | Style::Folded | Style::Empty);
+    value.is_none_or(|value| is_open(places.node(value).style))
 }
 
 fn check_actions(places: &Places, value: NodeId, path: &Path, is_open: bool) -> Result<()> {
