@@ -575,6 +575,8 @@ pub(crate) fn text_in_brackets(value: &Value) -> Result<String> {
     Ok(if node.style == Style::Empty && node.tag.is_none() {
         // without any text the item would be gone
         format!("{text} null")
+    } else if value.places.is_only_tag(root) {
+        format!("{text} ")
     } else if node.style == Style::Plain && node.kind == Kind::Scalar && is_refused_in_brackets(&word) {
         let properties = slice(value.places.text, start, node.span.start as usize);
         format!("{properties}{}", double_quoted(&word))
