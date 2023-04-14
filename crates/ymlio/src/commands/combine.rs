@@ -114,34 +114,9 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let target = target(call, words)?;
     let has_output = target.output != STANDARD_INPUT;
-    if !has_output && call.has("extend") {
-        return Err(Failure::wrong_use("--extend needs a file to add to, name it with -o"));
-    }
     let is_trial = call.has("dry-run");
-    if !has_output && is_trial {
-        let message = "--dry-run shows what would change in a file, and here none is written";
-        return Err(Failure::wrong_use(message).tip("leave it out"));
-    }
-    if target.inputs.iter().any(|input| input == STANDARD_INPUT) {
-        return Err(Failure::wrong_use(
-            "standard input has no name that could become a key, save it as a file first",
-        ));
-    }
-    for folder in target.inputs.iter().filter(|input| Path::new(input).is_dir()) {
-        open_folder(call, folder, is_trial)?;
-    }
-    let mut found = find_files(call, &target.inputs)?;
-    if is_trial {
-        found.iter().for_each(|file| note_stopped(&file.place));
-    } else {
-        let mut is_settled = has_output && settle(&target.output)?;
-        for file in &found {
-            is_settled |= settle(&file.place)?;
-        }
-        if is_settled {
-            found = find_files(call, &target.inputs)?;
-        }
-    }
+    check_target(call, &target)?;
+    let mut found = find_inputs(call, &target, is_trial)?;
     let count = found.len();
     if has_output {
         found.retain(|file| !is_same_file(&file.place, &target.output));
@@ -194,7 +169,6 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(Answer::Fine)
 }
 
-/// Divides the names into inputs and the output.
 fn target(call: &Call, mut words: Vec<String>) -> Result<Target> {
     call.only_one("stdout", "output")?;
     call.only_one("extend", "documents")?;
@@ -227,6 +201,44 @@ fn target(call: &Call, mut words: Vec<String>) -> Result<Target> {
             Err(failure.tip(call.did_you_mean_with("-o", &output)))
         }
         _ => Err(Failure::wrong_use("say where to write, with -o FILE or --stdout")),
+    }
+}
+
+fn check_target(call: &Call, target: &Target) -> Result<()> {
+    let has_output = target.output != STANDARD_INPUT;
+    if !has_output && call.has("extend") {
+        return Err(Failure::wrong_use("--extend needs a file to add to, name it with -o"));
+    }
+    if !has_output && call.has("dry-run") {
+        let message = "--dry-run shows what would change in a file, and here none is written";
+        return Err(Failure::wrong_use(message).tip("leave it out"));
+    }
+    if target.inputs.iter().any(|input| input == STANDARD_INPUT) {
+        return Err(Failure::wrong_use(
+            "standard input has no name that could become a key, save it as a file first",
+        ));
+    }
+    Ok(())
+}
+
+/// Finds the files after everything from stopped runs is taken back.
+fn find_inputs(call: &Call, target: &Target, is_trial: bool) -> Result<Vec<FoundFile>> {
+    for folder in target.inputs.iter().filter(|input| Path::new(input).is_dir()) {
+        open_folder(call, folder, is_trial)?;
+    }
+    let found = find_files(call, &target.inputs)?;
+    if is_trial {
+        found.iter().for_each(|file| note_stopped(&file.place));
+        return Ok(found);
+    }
+    let mut is_settled = settle(&target.output)?;
+    for file in &found {
+        is_settled |= settle(&file.place)?;
+    }
+    if is_settled {
+        find_files(call, &target.inputs)
+    } else {
+        Ok(found)
     }
 }
 

@@ -1,5 +1,6 @@
 //! The mistakes of version 0.1.5, with the same files and commands.
 
+#[cfg(test)]
 mod workplace;
 
 use std::fs;

@@ -1,5 +1,6 @@
 //! The tab key in a shell.
 
+#[cfg(test)]
 mod workplace;
 
 use workplace::{COMPOSE, Workplace};

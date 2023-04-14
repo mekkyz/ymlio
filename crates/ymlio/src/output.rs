@@ -73,7 +73,6 @@ fn is_set(variable: &str) -> bool {
     std::env::var_os(variable).is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
 }
 
-/// True on a build server, where nobody looks at a screen.
 pub(crate) fn is_build_server() -> bool {
     is_set("CI")
 }
@@ -172,7 +171,6 @@ pub(crate) fn some_of(names: &[String], most: usize) -> String {
     }
 }
 
-/// The text on one line, cut if it is too long.
 pub(crate) fn one_line(text: &str, longest: usize) -> String {
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if words.chars().count() > longest {

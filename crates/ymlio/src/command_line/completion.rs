@@ -211,7 +211,6 @@ fn typed_form(path: &str) -> String {
     }
 }
 
-/// Everything directly below a path, in all documents.
 fn children(tree: &Tree, above: &str) -> Vec<(String, NodeId)> {
     let Ok(address) = above.trim_end_matches('.').parse::<Address>() else {
         return Vec::new();

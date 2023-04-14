@@ -79,22 +79,8 @@ fn run(call: &Call) -> Result<Answer> {
     if words.is_empty() {
         return Err(Failure::wrong_use("FILE is missing").tip("'ymlio lint .' checks everything in this folder"));
     }
-    let format = match call.value("format") {
-        Some(name) => Format::ALL
-            .into_iter()
-            .find(|format| format.name() == name)
-            .ok_or_else(|| {
-                let message = format!("--format is text, json, github or sarif, not \"{name}\"");
-                call.unknown_word(message, &name, &Format::ALL.map(Format::name))
-            })?,
-        None => Format::default(),
-    };
-    let wrong_rule = |problem: Problem| Failure::wrong_use(format!("--ignore: {}", problem.message)).tip(problem.hint);
-    let ignored = call.values("ignore");
-    let ignored: Vec<Rule> = ignored
-        .iter()
-        .map(|name| name.trim().parse().map_err(wrong_rule))
-        .collect::<Result<_>>()?;
+    let format = format(call)?;
+    let ignored = ignored(call)?;
     let mut failures = Vec::new();
     let names = names(call, &words, &mut failures);
     if names.is_empty() {
@@ -157,6 +143,23 @@ fn run(call: &Call) -> Result<Answer> {
     say_explanations(broken);
     Failure::all(failures)?;
     Ok(say_summary(&checked, names.len() - templates.len()))
+}
+
+fn format(call: &Call) -> Result<Format> {
+    let Some(name) = call.value("format") else {
+        return Ok(Format::default());
+    };
+    let mut formats = Format::ALL.into_iter();
+    formats.find(|format| format.name() == name).ok_or_else(|| {
+        let message = format!("--format is text, json, github or sarif, not \"{name}\"");
+        call.unknown_word(message, &name, &Format::ALL.map(Format::name))
+    })
+}
+
+fn ignored(call: &Call) -> Result<Vec<Rule>> {
+    let wrong = |problem: Problem| Failure::wrong_use(format!("--ignore: {}", problem.message)).tip(problem.hint);
+    let names = call.values("ignore");
+    names.iter().map(|name| name.trim().parse().map_err(wrong)).collect()
 }
 
 fn say_templates(templates: &[(String, usize)]) {

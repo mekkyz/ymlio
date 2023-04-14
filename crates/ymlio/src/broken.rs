@@ -12,9 +12,7 @@ pub(crate) struct Broken {
     pub(crate) message: String,
     /// Such as `web.yml:3`, or `line 3` for a text without a name.
     pub(crate) place: String,
-    /// The line of the cause.
     pub(crate) line: usize,
-    /// What stands below the message.
     pub(crate) rows: Vec<Row>,
 }
 

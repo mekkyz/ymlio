@@ -23,9 +23,7 @@ pub(super) struct Control {
 }
 
 pub(super) enum Refused {
-    /// Nothing can be created in this folder.
     NotWritable(Error),
-    /// The folder itself is gone.
     Gone,
     Problem(Problem),
 }

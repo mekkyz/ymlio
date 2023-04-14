@@ -187,7 +187,6 @@ pub(super) fn not_writable(folder: &str, error: std::io::Error) -> Problem {
     )
 }
 
-/// Decides for every name what happens to it.
 pub(super) fn entries(folder: &Folder, path: &Path, entries: &mut [Entry], force: bool) -> Result<(), Problems> {
     let mut problems = Vec::new();
     let mut checked = BTreeSet::new();

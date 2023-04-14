@@ -6,7 +6,6 @@ use std::io::IsTerminal;
 use ymlio_core::preview::{Preview, Row, Side};
 use ymlio_core::text::visible;
 
-/// Unchanged lines that are shown around a change.
 const LINES_AROUND: usize = 3;
 
 pub(crate) struct Changes<'text> {
@@ -29,7 +28,6 @@ impl<'text> Changes<'text> {
         self.preview.summary()
     }
 
-    /// Prints what would change.
     pub(crate) fn print(&self, name: &str) -> Result<()> {
         if self.before == self.after {
             say(format!("{name} would stay as it is"));
@@ -47,7 +45,6 @@ impl<'text> Changes<'text> {
         Ok(())
     }
 
-    /// Shows the changed lines as a message, but only to a person.
     pub(crate) fn show_to_person(&self) {
         if std::io::stderr().is_terminal() && !crate::output::is_build_server() {
             let preview = Preview::new(self.before, self.after, 0);

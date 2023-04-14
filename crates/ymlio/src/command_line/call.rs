@@ -58,7 +58,6 @@ impl Call {
         Ok(())
     }
 
-    /// The whole command with another word in place of a wrong one.
     pub(crate) fn corrected(&self, wrong: &str, right: &str) -> String {
         corrected(&self.arguments, wrong, right)
     }

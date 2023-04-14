@@ -37,7 +37,6 @@ pub struct Planned {
     is_named: bool,
 }
 
-/// What has to be there before.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Expected {
     /// Other content is only overwritten with `force`.

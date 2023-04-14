@@ -48,7 +48,6 @@ fn split_number(text: &str) -> Option<(&str, usize)> {
     Some((before, number))
 }
 
-/// What to look for in a file.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Wanted {
     Path {
@@ -173,7 +172,6 @@ impl Choice {
         )
     }
 
-    /// The flags of commands that can change several documents at once.
     pub(crate) fn flags_for_changes(command: Command) -> Command {
         Choice::flag(command)
             .arg(
@@ -238,7 +236,6 @@ impl Choice {
         !self.conditions.is_empty()
     }
 
-    /// The conditions as they were typed.
     pub(crate) fn shown_conditions(&self) -> String {
         let typed: Vec<_> = self
             .conditions
@@ -456,7 +453,6 @@ impl Condition {
         Ok(self.value_in(tree, number)?.is_some_and(|value| value == self.value))
     }
 
-    /// The single value at the path of the condition.
     fn value_in<'tree>(&self, tree: &'tree Tree, number: usize) -> ymlio_core::Result<Option<Cow<'tree, str>>> {
         let found = tree.locate(number, &self.address);
         let value = found.and_then(|path| tree.resolve(tree.find(number, &path)?.value));

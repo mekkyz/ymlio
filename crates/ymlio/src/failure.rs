@@ -16,7 +16,6 @@ pub(crate) enum Answer {
 
 pub(crate) type Result<Value, Error = Failure> = std::result::Result<Value, Error>;
 
-/// One sentence on what is wrong, and what helps.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Message {
     pub(crate) text: String,
@@ -76,7 +75,6 @@ impl Failure {
         self
     }
 
-    /// Replaces all tips.
     pub(crate) fn only_tip(mut self, tip: impl Into<String>) -> Failure {
         if let Some(message) = self.messages.last_mut() {
             message.tips.clear();

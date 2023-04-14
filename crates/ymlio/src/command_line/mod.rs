@@ -73,7 +73,6 @@ pub(crate) fn run_entry(entry: &Entry, arguments: Vec<String>) -> Result<Answer>
     (entry.run)(&Call::new(entry.name, arguments, matches.clone()))
 }
 
-/// All commands with their flags.
 pub(crate) fn command() -> Command {
     let root = Command::new("ymlio")
         .disable_help_subcommand(true)
