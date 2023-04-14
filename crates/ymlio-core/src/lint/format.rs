@@ -3,7 +3,7 @@
 use super::{Finding, Rule};
 use crate::json;
 use crate::problem::{Problem, Result};
-use crate::text::{excerpt, visible};
+use crate::text::{excerpt, on_one_line, visible};
 use std::fmt::Write as _;
 use std::str::FromStr;
 
@@ -93,12 +93,16 @@ fn text_line(name: &str, finding: &Finding) -> String {
         "{name}:{line}:{column}: {} {} ({})",
         finding.message, finding.fix, finding.rule
     );
-    visible(&text).replace('\n', "\\n") + "\n"
+    on_one_line(&visible(&text)).into_owned() + "\n"
 }
 
 fn github_line(name: &str, finding: &Finding) -> String {
-    let in_text =
-        |text: &str| visible(&text.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A")).into_owned();
+    let in_text = |text: &str| {
+        on_one_line(&visible(
+            &text.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A"),
+        ))
+        .into_owned()
+    };
     let in_property = |text: &str| in_text(text).replace(':', "%3A").replace(',', "%2C");
     let level = if finding.rule.is_error() { "error" } else { "warning" };
     format!(
