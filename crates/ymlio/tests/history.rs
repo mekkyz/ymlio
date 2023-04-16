@@ -9,9 +9,13 @@ use std::collections::HashSet;
 use ymlio::history::{Change, ChangeKind, Layout, Report, Request, history, to_json, to_text};
 
 fn request(repository: &Repository, file: &str, path: &str) -> Request {
+    request_for(repository, file, Some(path))
+}
+
+fn request_for(repository: &Repository, file: &str, path: Option<&str>) -> Request {
     Request {
         file: repository.path(file),
-        path: Some(path.to_string()),
+        path: path.map(str::to_string),
         ..Request::default()
     }
 }
@@ -61,27 +65,21 @@ fn expect(repository: &Repository, file: &str, path: &str, expected: &[&str]) {
     assert_eq!(lines(&ask(repository, file, path)), expected, "{file} {path}");
 }
 
-/// Each value of today with its last change, without a path.
+#[track_caller]
+fn list(repository: &Repository, file: &str) -> Report {
+    history(&request_for(repository, file, None)).unwrap()
+}
+
+/// Each value of today with its last change.
 #[track_caller]
 fn overview(repository: &Repository, file: &str) -> Vec<String> {
-    let file = repository.path(file);
-    lines(
-        &history(&Request {
-            file,
-            ..Request::default()
-        })
-        .unwrap(),
-    )
+    lines(&list(repository, file))
 }
 
 /// Each value of a file exactly once, whatever its history is.
 #[track_caller]
 fn expect_each_value_once(repository: &Repository, file: &str, expected: &[&str]) {
-    let request = Request {
-        file: repository.path(file),
-        ..Request::default()
-    };
-    let report = history(&request).unwrap();
+    let report = list(repository, file);
     let mut paths: Vec<_> = report.changes.iter().map(|change| change.place.path.as_str()).collect();
     let mut expected = expected.to_vec();
     paths.sort_unstable();
@@ -89,13 +87,17 @@ fn expect_each_value_once(repository: &Repository, file: &str, expected: &[&str]
     assert_eq!(paths, expected);
 }
 
-fn table(report: &Report) -> String {
-    let layout = Layout {
-        width: Some(80),
+/// Without a width as in a pipe.
+fn layout(width: Option<usize>, has_lines: bool) -> Layout {
+    Layout {
+        width,
         has_colour: false,
-        has_lines: false,
-    };
-    to_text(report, &layout)
+        has_lines,
+    }
+}
+
+fn table(report: &Report) -> String {
+    to_text(report, &layout(Some(80), false))
 }
 
 const COMPOSE: &str = "\
@@ -532,14 +534,8 @@ fn a_value_is_followed_into_the_file_that_was_split() {
             "Alice added services.web.image: nginx:1.27",
         ],
     );
-    let file = repository.path("services/web.yml");
-    let overview = history(&Request {
-        file,
-        ..Request::default()
-    })
-    .unwrap();
     assert_eq!(
-        lines(&overview),
+        overview(&repository, "services/web.yml"),
         [
             "Bob changed image: nginx:1.27 -> nginx:1.28",
             "Alice added restart: always",
@@ -1192,12 +1188,8 @@ fn a_path_through_a_merge_key_is_explained() {
     let problem = history(&request(&repository, "a.yml", "web.<<.nothing")).unwrap_err();
     assert!(problem.message.starts_with("there is no key"), "{problem}");
     // the merge key itself has a history
-    let expected = ["Bob removed api.<<[0]: *base", "Alice added api.<<[0]: *base"];
-    let found = lines(&ask(&repository, "a.yml", "api.<<"));
-    assert!(
-        found.len() == 2 && found[0].starts_with("Bob removed"),
-        "{found:?} {expected:?}"
-    );
+    let expected = ["Bob removed api.<<: [*base]", "Alice added api.<<: [*base]"];
+    expect(&repository, "a.yml", "api.<<", &expected);
 }
 
 #[test]
@@ -1349,13 +1341,10 @@ fn a_value_that_was_only_on_a_merged_branch() {
         repository.git(&["switch", "-q", "main"]);
         repository.commit("Grace", "main", &[("a.yml", main), ("other", branch)]);
         repository.merge("Heidi", "merge", branch, &[("a.yml", main)]);
-        let merge = repository.git(&["rev-parse", "--short=8", "HEAD"]);
+        let merge = repository.newest();
         let report = ask(&repository, "a.yml", branch);
         assert_eq!(lines(&report), [format!("Frank added {branch}: 5")]);
-        let note = format!(
-            "this was only on a branch, and the merge {} did not take it over",
-            merge.trim()
-        );
+        let note = format!("this was only on a branch, and the merge {merge} did not take it over");
         assert_eq!(report.notes, [note]);
     }
 }
@@ -1766,11 +1755,7 @@ fn changes_on_the_disk_come_first() {
     repository.write("a.yml", "a: 2\nb: 1\nc: 1\n");
     let report = ask(&repository, "a.yml", "a");
     assert_eq!(lines(&report), ["nobody changed a: 1 -> 2", "Alice added a: 1"]);
-    let text = repository.hide_ids(&table(&report));
-    assert_eq!(
-        text.lines().next(),
-        Some("not committed yet     Alice  changed  1 -> 2").map(|_| text.lines().next().unwrap())
-    );
+    let text = table(&report);
     assert!(text.starts_with("not committed yet"), "{text}");
     expect(&repository, "a.yml", "c", &["nobody added c: 1"]);
     expect(&repository, "a.yml", "b", &["Alice added b: 1"]);
@@ -1783,12 +1768,8 @@ fn a_line_means_the_value_in_it() {
     let text = text.replace("- x\n", "list:\n  - name: x\n    of: 1\n");
     repository.commit("Alice", "first", &[("a.yml", &text)]);
     let path = |line: &str| {
-        let file = repository.path(&format!("a.yml:{line}"));
-        history(&Request {
-            file,
-            ..Request::default()
-        })
-        .map(|report| report.place.path)
+        let asked = request_for(&repository, &format!("a.yml:{line}"), None);
+        history(&asked).map(|report| report.place.path)
     };
     for (line, expected) in [
         ("2", "web"),
@@ -1919,17 +1900,8 @@ fn documents_are_known_by_their_object() {
     }
     asked.document = Some("3".into());
     assert!(history(&asked).unwrap_err().message.contains("the file has 2"));
-    let file = repository.path("k.yml");
-    let overview = history(&Request {
-        file,
-        ..Request::default()
-    })
-    .unwrap();
-    assert!(
-        table(&overview).contains("Deployment/web: spec.replicas"),
-        "{}",
-        table(&overview)
-    );
+    let text = table(&list(&repository, "k.yml"));
+    assert!(text.contains("Deployment/web: spec.replicas"), "{text}");
 }
 
 #[test]
@@ -2035,12 +2007,7 @@ fn the_table_fits_into_80_columns() {
     let path = "services.a-service-with-a-really-long-name-of-its-own";
     let key = format!("{path}.an-equally-long-key-for-a-value");
     for path in [Some(path), Some(key.as_str()), Some(""), None] {
-        let asked = Request {
-            file: repository.path(folder),
-            path: path.map(str::to_string),
-            ..Request::default()
-        };
-        let report = history(&asked).unwrap();
+        let report = history(&request_for(&repository, folder, path)).unwrap();
         let text = table(&report);
         for line in text.lines() {
             let columns: usize = line
@@ -2059,11 +2026,7 @@ fn the_table_fits_into_80_columns() {
         let has_paths = path != Some(key.as_str());
         assert_eq!(words.contains(&key), has_paths, "{text}");
         // without a width everything of a change is on its line, and nothing is cut
-        let layout = Layout {
-            width: None,
-            has_colour: false,
-            has_lines: false,
-        };
+        let layout = layout(None, false);
         let text = to_text(&report, &layout);
         assert!(!text.contains("...") || text.contains("word ... (2 lines)"), "{text}");
         let has_whole_lines = path.is_none_or(|path| path == key);
@@ -2100,17 +2063,8 @@ fn a_table_for_a_narrow_terminal_and_one_for_a_pipe() {
     );
     repository.commit("Carol", "new image", &[("a.yml", &text("ad", "2"))]);
     let show = |path: Option<&str>, width| {
-        let asked = Request {
-            file: repository.path("a.yml"),
-            path: path.map(str::to_string),
-            ..Request::default()
-        };
-        let layout = Layout {
-            width,
-            has_colour: false,
-            has_lines: false,
-        };
-        repository.hide_ids(&to_text(&history(&asked).unwrap(), &layout))
+        let report = history(&request_for(&repository, "a.yml", path)).unwrap();
+        repository.hide_ids(&to_text(&report, &layout(width, false)))
     };
     let memory = Some("services.ad.memory");
     let expected = "\
@@ -2159,11 +2113,7 @@ fn the_lines_of_a_change_are_shown() {
     );
     let mut asked = request(&repository, "a.yml", "a");
     asked.has_lines = true;
-    let layout = Layout {
-        width: Some(80),
-        has_colour: false,
-        has_lines: true,
-    };
+    let layout = layout(Some(80), true);
     let report = history(&asked).unwrap();
     let text = repository.hide_ids(&to_text(&report, &layout));
     let expected = "\
@@ -2213,17 +2163,11 @@ fn nothing_from_a_file_reaches_the_terminal_as_it_is() {
     repository.commit("Carol", "y", &[("a.yml", "a: \"y\"\nb: \"z\"\n")]);
     for path in [Some("a"), None, Some("")] {
         let asked = Request {
-            file: repository.path("a.yml"),
-            path: path.map(str::to_string),
             has_lines: true,
-            ..Request::default()
+            ..request_for(&repository, "a.yml", path)
         };
         let report = history(&asked).unwrap();
-        let layout = Layout {
-            width: Some(80),
-            has_colour: false,
-            has_lines: true,
-        };
+        let layout = layout(Some(80), true);
         for text in [to_text(&report, &layout), to_json(&report)] {
             assert!(!text.contains(['\x1b', '\u{202e}']), "{text}");
         }
@@ -2504,16 +2448,9 @@ fn the_list_says_how_many_values_were_removed() {
     );
     repository.commit("Eve", "clean up", &[("a.yml", "web:\n  image: y\n  cpu: 1\n")]);
     let run = |arguments: &[&str]| {
-        let output = log_program()
-            .args(arguments)
-            .current_dir(repository.path(""))
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        (
-            String::from_utf8(output.stdout).unwrap(),
-            String::from_utf8(output.stderr).unwrap(),
-        )
+        let (code, output, messages) = repository.log("", arguments);
+        assert_eq!(code, Some(0));
+        (output, messages)
     };
     let note = "1 value was removed in this time, ymlio log a.yml '' --since 2026-01-02 shows it";
     let (list, said) = run(&["a.yml", "--since", "2026-01-02"]);
@@ -2631,16 +2568,7 @@ fn the_program_has_exit_codes_and_colours_only_for_people() {
     let repository = Repository::new("program");
     repository.commit("Alice", "first", &[("a.yml", "a: 1\nb: [1, 2]\n")]);
     repository.commit("Bob", "second", &[("a.yml", "a: 2\nb: [3, 4]\n")]);
-    let run = |arguments: &[&str]| {
-        let mut command = log_program();
-        let output = command
-            .args(arguments)
-            .current_dir(repository.path(""))
-            .output()
-            .unwrap();
-        let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
-        (output.status.code(), text(output.stdout), text(output.stderr))
-    };
+    let run = |arguments: &[&str]| repository.log("", arguments);
     let (code, text, notes) = run(&["a.yml", "a"]);
     assert_eq!((code, notes.as_str()), (Some(0), ""));
     assert_eq!(text.lines().count(), 2);
@@ -2803,12 +2731,7 @@ fn the_table_says_which_value_it_is_about() {
     let text = "steps:\n  - name: build\n    run: make\n  - name: test\n    run: make test\n\"a.b\": 1\n";
     repository.commit("Alice", "first", &[("a.yml", text)]);
     let first_line = |file: &str, path: Option<&str>| {
-        let request = Request {
-            file: repository.path(file),
-            path: path.map(str::to_string),
-            ..Request::default()
-        };
-        let report = history(&request).unwrap();
+        let report = history(&request_for(&repository, file, path)).unwrap();
         let text = repository.hide_ids(&table(&report));
         text.lines().next().unwrap().to_string()
     };
@@ -3054,11 +2977,8 @@ fn a_merge_that_leaves_a_value_of_the_main_line_out() {
     let expected = ["Ivan removed limit: 7", "Heidi added limit: 7"];
     let report = ask(&repository, "a.yml", "limit");
     assert_eq!(lines(&report), expected);
-    let merge = repository.git(&["rev-parse", "--short=8", "HEAD"]);
-    let note = format!(
-        "the main line had it until the merge {}, which did not take it over",
-        merge.trim()
-    );
+    let merge = repository.newest();
+    let note = format!("the main line had it until the merge {merge}, which did not take it over");
     assert_eq!(report.notes, [note]);
 }
 
@@ -3129,15 +3049,12 @@ fn a_value_on_a_branch_before_the_file_was_renamed_there_and_back() {
     let main = COMPOSE.replace("1.27", "1.28");
     repository.commit("Dave", "main", &[("b.yml", &main)]);
     repository.merge("Erin", "no limit", "side", &[("b.yml", &main)]);
-    let merge = repository.git(&["rev-parse", "--short=8", "HEAD"]);
+    let merge = repository.newest();
     repository.delete("b.yml");
     repository.commit("Frank", "the first name", &[("a.yml", &main)]);
     let report = ask(&repository, "a.yml", "limit");
     assert_eq!(lines(&report), ["Carol added limit: 5"]);
-    let note = format!(
-        "this was only on a branch, and the merge {} did not take it over",
-        merge.trim()
-    );
+    let note = format!("this was only on a branch, and the merge {merge} did not take it over");
     assert_eq!(report.notes, [note]);
     // and one that was on the main line under the older name
     let expected = ["Dave changed services.web.image: nginx:1.27 -> nginx:1.28"];
@@ -3156,13 +3073,10 @@ fn a_value_that_was_there_again_before_a_merge() {
     repository.git(&["switch", "-q", "main"]);
     repository.commit("Dave", "limit again", &[("a.yml", "a: 1\nlimit: 5\n")]);
     repository.merge("Erin", "take side", "side", &[("a.yml", "a: 2\n")]);
-    let merge = repository.git(&["rev-parse", "--short=8", "HEAD"]);
+    let merge = repository.newest();
     let report = ask(&repository, "a.yml", "limit");
     assert_eq!(lines(&report), ["Bob removed limit: 3", "Alice added limit: 3"]);
-    let note = format!(
-        "the main line had it until the merge {}, which did not take it over",
-        merge.trim()
-    );
+    let note = format!("the main line had it until the merge {merge}, which did not take it over");
     assert_eq!(report.notes, [note]);
 }
 
@@ -3229,11 +3143,7 @@ fn the_list_of_all_values_has_the_aliases_too() {
         "{front:?}"
     );
     // the list and the question for one value name the same commit
-    let request = Request {
-        file: repository.path("b.yml"),
-        ..Request::default()
-    };
-    for change in history(&request).unwrap().changes {
+    for change in list(&repository, "b.yml").changes {
         let newest = ask(&repository, "b.yml", &change.place.path).changes;
         let newest = newest.iter().find(|change| change.from.is_none()).unwrap();
         assert_eq!(newest.commit, change.commit, "{}", change.place.path);
@@ -3256,23 +3166,15 @@ fn a_line_with_an_alias_means_its_place() {
     let text = "x: &x {a: 1}\ntag: &tag v1\nweb: *tag\nb: {c: *x, d: 1}\n";
     repository.commit("Alice", "first", &[("a.yml", text)]);
     for (line, expected) in [("3", "web"), ("4:9", "b.c"), ("4:13", "b.d")] {
-        let request = Request {
-            file: repository.path(&format!("a.yml:{line}")),
-            ..Request::default()
-        };
-        assert_eq!(history(&request).unwrap().place.path, expected, "{line}");
+        let place = list(&repository, &format!("a.yml:{line}")).place;
+        assert_eq!(place.path, expected, "{line}");
     }
-    let layout = Layout {
-        width: None,
-        has_colour: false,
+    let layout = layout(None, true);
+    let asked = Request {
         has_lines: true,
+        ..request_for(&repository, "a.yml", None)
     };
-    let request = Request {
-        file: repository.path("a.yml"),
-        has_lines: true,
-        ..Request::default()
-    };
-    let text = to_text(&history(&request).unwrap(), &layout);
+    let text = to_text(&history(&asked).unwrap(), &layout);
     assert!(text.contains("a.yml:3\n    +web: *tag\n"), "{text}");
 }
 
@@ -3323,17 +3225,8 @@ fn characters_that_nobody_can_see_are_shown() {
     let repository = Repository::new("unseen");
     let text = "a: \"x\u{200b}y\"\nb: \"to\u{ad}day\"\nc: \"👩\u{200d}🔧\"\nd: \"\u{e0041}\"\n";
     repository.commit("A\u{200b}nn", "see\u{200b}this \u{ad} end", &[("a.yml", text)]);
-    let file = repository.path("a.yml");
-    let request = Request {
-        file,
-        ..Request::default()
-    };
-    let report = history(&request).unwrap();
-    let layout = Layout {
-        width: None,
-        has_colour: false,
-        has_lines: false,
-    };
+    let report = list(&repository, "a.yml");
+    let layout = layout(None, false);
     let shown = to_text(&report, &layout);
     for expected in [
         "A\\u200bnn",
@@ -3392,11 +3285,7 @@ fn the_list_has_values_that_came_through_a_merge_key_before() {
 /// The list and the question for one value name the same commit, and each value is there once.
 #[track_caller]
 fn expect_list_like_paths(repository: &Repository, file: &str) {
-    let request = Request {
-        file: repository.path(file),
-        ..Request::default()
-    };
-    let listed = history(&request).unwrap().changes;
+    let listed = list(repository, file).changes;
     let mut paths = HashSet::new();
     for change in &listed {
         let path = &change.place.path;
@@ -3648,11 +3537,8 @@ fn a_value_of_a_deleted_file_is_found_on_every_side() {
     merge_away("Erin", "side");
     let report = ask(&repository, "a.yml", "new");
     assert_eq!(lines(&report), ["Bob added new: on"]);
-    let merge = repository.git(&["rev-parse", "--short=8", "HEAD"]);
-    let note = format!(
-        "this was only on a branch, and the merge {} did not take it over",
-        merge.trim()
-    );
+    let merge = repository.newest();
+    let note = format!("this was only on a branch, and the merge {merge} did not take it over");
     assert_eq!(report.notes, [note]);
     expect(&repository, "a.yml", "a", &["Carol removed a: 1", "Alice added a: 1"]);
     // a value that never was there is not only an answer about the file
@@ -3694,11 +3580,7 @@ fn a_file_in_another_folder_is_suggested() {
     );
     assert_eq!(hint("other.yml"), "check the name");
     // from inside of a folder it is what somebody can type there
-    let run = |folder: &str, file: &str| {
-        let mut command = log_program();
-        let output = command.args([file, "a"]).current_dir(path(folder)).output().unwrap();
-        String::from_utf8(output.stderr).unwrap()
-    };
+    let run = |folder: &str, file: &str| repository.log(folder, &[file, "a"]).2;
     assert!(run("", "compose.yml").contains("tip: did you mean docker/compose.yml or z/compose.yml or "));
     assert!(run("", "values.yml").contains("tip: did you mean ymlio log web/values.yml a\n"));
     assert!(run("web/app", "values.yml").contains("tip: did you mean ymlio log ../values.yml a\n"));
@@ -3824,12 +3706,9 @@ fn a_merge_that_takes_only_a_part_of_a_branch() {
     repository.git(&["switch", "-q", "main"]);
     let taken = COMPOSE.replace("postgres:16", "postgres:17");
     repository.merge("Carol", "only postgres", "side", &[("a.yml", &taken)]);
-    let merge = repository.git(&["rev-parse", "--short=8", "HEAD"]);
+    let merge = repository.newest();
     repository.commit("Dave", "later", &[("a.yml", &taken.replace("1.27", "1.28"))]);
-    let note = format!(
-        "this was only on a branch, and the merge {} did not take it over",
-        merge.trim()
-    );
+    let note = format!("this was only on a branch, and the merge {merge} did not take it over");
     for (path, expected) in [
         ("limit", &["Bob added limit: 5"][..]),
         (
