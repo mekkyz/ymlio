@@ -2,12 +2,15 @@
 
 use crate::change::{Action, Change, Changed, Edit};
 use crate::combine::{File, push_document, raw_value, without_blank_ends};
-use crate::cut::{Cut, Cutter, Pieces, short_list};
+use crate::cut::{Cut, Cutter, Pieces};
+use crate::delete;
 use crate::editor::{NewEntry, adapted_breaks, check_value, insert, with_last_break};
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
 use crate::fold::{Folded, connect, fold};
-use crate::lines::{count_breaks, is_blank_line, is_line_start, lines, next_line, slice, without_break};
+use crate::lines::{
+    count_breaks, count_spaces, is_blank_line, is_line_start, lines, move_left, next_line, slice, without_break,
+};
 use crate::merge::merge;
 use crate::names::{clean, compare_names, folder_of, is_yaml_name, key_for, safe_in_name, short_key};
 use crate::path::{Path, Step};
@@ -16,9 +19,10 @@ use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::{Proof, same_value};
 use crate::put::{Put, WAYS, comment_in_brackets, edit, no_way};
 use crate::split::{Planned, SplitBy, SplitOptions, filled_documents, path_of_text, plan};
-use crate::text::{BYTE_ORDER_MARK, Place, Span};
+use crate::template;
+use crate::text::{BYTE_ORDER_MARK, MOST_SHOWN, Place, Span, listed};
 use crate::tree::{Kind, NodeId, Style, Tree};
-use crate::write::{double_quoted, double_quoted_lines, literal, parse_plain, single_quoted};
+use crate::write::{Spot, double_quoted, double_quoted_lines, literal, parse_plain, quoted_if_needed, single_quoted};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// How the text was split, and how to treat missing files.
@@ -283,11 +287,11 @@ impl Work<'_> {
             let removed = if change.path.is_empty() {
                 remove_document(&places, change.document)
             } else {
-                let found = crate::template::target(&places, change.document, &change.path);
+                let found = template::target(&places, change.document, &change.path);
                 found.and_then(|found| {
                     let entry = places.entry_of(found.value).ok_or_else(no_way)?;
                     self.check_comments_of(&places, &entry, &change.name)?;
-                    crate::delete::remove(&places, &entry, true)
+                    delete::remove(&places, &entry, true)
                 })
             };
             let (text, checked) =
@@ -379,7 +383,7 @@ impl Work<'_> {
         for (origin, entries) in folders {
             let tree = parse_plain(&text);
             let places = Places::new(&tree);
-            let found = crate::template::target(&places, origin.document, &origin.path)?;
+            let found = template::target(&places, origin.document, &origin.path)?;
             let count = tree.children(found.value).count();
             let (numbers, entries): (Vec<usize>, Vec<NewEntry>) = entries.into_iter().unzip();
             let (after, compared) = insert(&places, found.value, &entries, true)?;
@@ -432,7 +436,7 @@ impl Work<'_> {
             (tree.documents().len(), Path::default(), text, checked)
         } else {
             let (origin, key) = entry_for(self.plan, &self.given, name, file.is_text)?;
-            let found = crate::template::target(&places, origin.document, &origin.path)?;
+            let found = template::target(&places, origin.document, &origin.path)?;
             let step = key
                 .clone()
                 .map_or(Step::Index(tree.children(found.value).count()), Step::Key);
@@ -499,13 +503,13 @@ impl Work<'_> {
                 None if is_added(name) => {
                     let message = format!(
                         "the new file {name} would get the name {} from a split",
-                        short_list(&others)
+                        listed(&others, MOST_SHOWN)
                     );
                     return Err(Problem::new("wrong-name", message, "rename it first"));
                 }
                 None => format!(
                     "{name} would get the name {} from a split now, rename it",
-                    short_list(&others)
+                    listed(&others, MOST_SHOWN)
                 ),
                 Some(file) if has_same_data(&places, file, &given.text) => continue,
                 Some(_) => format!(
@@ -578,7 +582,7 @@ fn missing_parts(missing: &[PartChange], has_none: bool) -> Problem {
     let message = if names.len() == 1 {
         format!("the part {first} is missing")
     } else {
-        format!("{} parts are missing: {}", names.len(), short_list(&names))
+        format!("{} parts are missing: {}", names.len(), listed(&names, MOST_SHOWN))
     };
     Problem::new(
         "missing-parts",
@@ -667,7 +671,7 @@ fn changed_part<'p, 't>(
             return Err(Problem::new("import", message, "change that one"));
         }
         Some(Mark::Raw) => {
-            let old = crate::template::target(places, source.document, &path_of_text(&source.path, Mark::Raw))?.value;
+            let old = template::target(places, source.document, &path_of_text(&source.path, Mark::Raw))?.value;
             let folded = Folded {
                 text: given.to_string(),
                 targets: Vec::new(),
@@ -716,12 +720,9 @@ fn changed_part<'p, 't>(
 
 /// Only if that does not change the value.
 fn at_first_column(value: String) -> String {
-    let full_lines = lines(&value).filter(|line| !crate::lines::is_blank_line(line, 0));
-    let column = full_lines
-        .map(|line| crate::lines::count_spaces(line, 0))
-        .min()
-        .unwrap_or(0);
-    let moved = crate::lines::move_left(&value, column, true);
+    let full_lines = lines(&value).filter(|line| !is_blank_line(line, 0));
+    let column = full_lines.map(|line| count_spaces(line, 0)).min().unwrap_or(0);
+    let moved = move_left(&value, column, true);
     if moved == value {
         return value;
     }
@@ -783,9 +784,9 @@ fn check_aliases_around(places: &Places, changed: &[ChangedPart]) -> Result<()> 
         if !known.insert((source.document, around.clone())) {
             continue;
         }
-        let found = crate::template::target(places, source.document, &around)?;
+        let found = template::target(places, source.document, &around)?;
         if places.node(found.value).kind == Kind::Alias {
-            return Err(crate::template::comes_from_alias(places, found.value, &source.path));
+            return Err(template::comes_from_alias(places, found.value, &source.path));
         }
     }
     Ok(())
@@ -1039,7 +1040,7 @@ impl ChangedPart<'_, '_> {
         let old = places.node(self.old);
         let is_in_brackets = places.is_in_brackets(self.old);
         let mut styles = if count_breaks(&self.wanted) == 0 || is_in_brackets {
-            let plain = crate::write::quoted_if_needed(&self.wanted, crate::write::Spot::Brackets);
+            let plain = quoted_if_needed(&self.wanted, Spot::Brackets);
             let first = if old.style == Style::Single {
                 single_quoted(&self.wanted)
             } else {

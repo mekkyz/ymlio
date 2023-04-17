@@ -1,6 +1,6 @@
 //! Plans a split: the files, their names and their contents.
 
-use crate::cut::{Cut, Cutter, short_list, step_of};
+use crate::cut::{Cut, Cutter};
 use crate::entries::{Entry, Places};
 use crate::expected::Checked;
 use crate::names::{Subject, are_routes, clean, file_name, folder_of, route_name};
@@ -8,9 +8,10 @@ use crate::path::{Path, Step};
 use crate::plan::{Mark, Origin, Origins, Part, Plan};
 use crate::problem::{Note, Problem, Result};
 use crate::proof::Proof;
+use crate::second_opinion;
 use crate::second_opinion::SecondOpinion;
 use crate::template;
-use crate::text::{Place, excerpt};
+use crate::text::{MOST_SHOWN, Place, excerpt, listed};
 use crate::tree::{Kind, NodeId, Tree};
 use crate::write::parse_plain;
 use std::collections::{BTreeSet, HashMap};
@@ -77,7 +78,7 @@ pub(crate) fn plan<'t>(places: &Places<'t>, options: &SplitOptions) -> Result<Pl
     let at = options.at.filter(|at| !at.is_empty());
     let is_by_document =
         options.by == SplitBy::Document || options.by == SplitBy::Auto && at.is_none() && filled.len() > 1;
-    let original = crate::second_opinion::ask(places.tree)?;
+    let original = second_opinion::ask(places.tree)?;
     let mut planner = Planner {
         places,
         options,
@@ -419,11 +420,7 @@ impl<'t> Planner<'_, 't> {
             return Err(Problem::new("wrong-name", message, hint).at(place));
         }
         if let Some((line, _)) = self.lines.get(&name.to_lowercase()) {
-            let message = format!(
-                "line {line} and line {} give the same file {}",
-                place.line,
-                crate::cut::named(name)
-            );
+            let message = format!("line {line} and line {} give the same file {}", place.line, named(name));
             let hint =
                 "change one of the keys or use a name pattern with more parts, such as {namespace}/{kind}-{name}.yml";
             return Err(Problem::new("same-file", message, hint).at(place));
@@ -443,7 +440,7 @@ impl<'t> Planner<'_, 't> {
             if !is_file && !self.names.iter().any(|name| matches_name(wanted, name, name)) {
                 let message = format!(
                     "there is no part with the name {wanted}, the names are {}",
-                    short_list(&self.names)
+                    listed(&self.names, MOST_SHOWN)
                 );
                 return Err(Problem::new("no-such-part", message, ""));
             }
@@ -489,6 +486,29 @@ fn matches_name(wanted: &str, name: &str, key: &str) -> bool {
 fn nothing_to_take_apart(place: Place, what: &str) -> Problem {
     let message = format!("there is nothing to take apart, this is {what} and not a map or a list");
     Problem::new("nothing-to-split", message, "").at(place)
+}
+
+fn step_of(places: &Places, entry: &Entry) -> Result<Step> {
+    let Some(key) = entry.key else {
+        return Ok(Step::Index(entry.index));
+    };
+    if places.node(key).kind == Kind::Scalar {
+        return Ok(Step::Key(places.tree.value(key).into_owned()));
+    }
+    let message = format!(
+        "this key is {}, only a single value can be the name of a part",
+        places.tree.describe(key)
+    );
+    let place = places.tree.place_of(key);
+    Err(Problem::new("wrong-key", message, "split the text at another place").at(place))
+}
+
+fn named(text: &str) -> String {
+    if text.chars().count() > 80 {
+        excerpt(text)
+    } else {
+        text.to_string()
+    }
 }
 
 // ---- marks

@@ -1,6 +1,6 @@
 //! Takes a value out as text to edit, and puts the edited text back.
 
-use crate::change::{Action, Change};
+use crate::change::{Action, Change, apply};
 use crate::cut::Pieces;
 use crate::editor::{Done, alias_notes, check_value, explain_anchor, first_proven, read_again};
 use crate::entries::Places;
@@ -13,7 +13,7 @@ use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::put::{Put, Way};
 use crate::template;
-use crate::text::BYTE_ORDER_MARK;
+use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::Tree;
 use crate::write::parse_plain;
 
@@ -44,7 +44,7 @@ fn area<'t>(places: &Places<'t>, document: usize, path: &Path, found: &Found) ->
     } else {
         Vec::new()
     };
-    let is_inside = |action: &&crate::text::Span| action.start as usize >= first && (action.start as usize) < end;
+    let is_inside = |action: &&Span| action.start as usize >= first && (action.start as usize) < end;
     if let Some(action) = actions.iter().find(is_inside) {
         let place = places.tree.place(action.start);
         let message = format!(
@@ -60,7 +60,7 @@ fn area<'t>(places: &Places<'t>, document: usize, path: &Path, found: &Found) ->
         let open = text.strip_suffix(places.newline).unwrap_or(&text);
         let tree = parse_plain(open);
         if let Some(change) = Places::new(&tree).closing(0) {
-            text = crate::change::apply(&text, &[change])?;
+            text = apply(&text, &[change])?;
         }
     }
     Ok(Area { pieces, text, end })

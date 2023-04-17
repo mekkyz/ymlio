@@ -1,26 +1,29 @@
 //! Sets values and adds entries.
 
 use crate::change::{Action, Change, Changed, Edit};
-use crate::cut::steps_in_words;
-use crate::entries::{Entry, Places};
+use crate::delete;
+use crate::edit_text;
+use crate::entries::{Entry, Places, is_gap};
 use crate::expected::{Checked, Expected, Item};
-use crate::find::Found;
+use crate::find::{Found, plural};
 use crate::json;
 use crate::lines::{
-    count_breaks, first_break, is_blank_line, is_first_on_line, line_end, line_start_of_text, next_line, slice, spaces,
-    with_breaks,
+    count_breaks, first_break, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, next_line,
+    slice, spaces, with_breaks,
 };
 use crate::parser::{Options, Templates, parse, parse_with};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
-use crate::proof::Proof;
+use crate::proof::{Proof, same_value};
 use crate::put::{
-    Put, Site, Value, Way, comment_in_brackets, edit, first_possible, place_into_nothing, text_in_brackets, with_value,
+    Put, Site, Value, Way, comment_in_brackets, edit, first_possible, no_way, place_into_nothing, text_in_brackets,
+    with_value,
 };
 use crate::reader::{Form, Meaning, Reading, has_old_break};
 use crate::template;
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
+use crate::value::expand_tag;
 use crate::write::{
     Braces, Spot, can_be_plain, double_quoted, in_braces, independent_tag, is_json, literal, parse_plain,
     quoted_if_needed, shortened, single_quoted,
@@ -91,12 +94,12 @@ impl<'t> Editor<'t> {
 
     /// Deletes an entry with its adjacent comments. An emptied collection becomes `{}` or `[]`.
     pub fn delete(&mut self, document: usize, path: &Path) -> Result<&mut Self> {
-        self.step(|places| crate::delete::delete(places, document, path))
+        self.step(|places| delete::delete(places, document, path))
     }
 
     /// Replaces a value by the edited text from [`Tree::edit_text`]. Lines that were not edited stay the same.
     pub fn replace(&mut self, document: usize, path: &Path, edited: &str) -> Result<&mut Self> {
-        self.step(|places| crate::edit_text::replace(places, document, path, edited))
+        self.step(|places| edit_text::replace(places, document, path, edited))
     }
 
     pub(crate) fn step(&mut self, change: impl FnOnce(&Places) -> Result<Done>) -> Result<&mut Self> {
@@ -209,7 +212,7 @@ pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, op
         let message = format!(
             "{}, and {} after it {verb} missing too",
             gap.problem.message,
-            steps_in_words(missing.len() - 1)
+            plural(missing.len() - 1, "step")
         );
         return Err(Problem {
             code: "missing-steps",
@@ -587,7 +590,7 @@ fn with_properties(places: &Places, old: Option<NodeId>, text: &str) -> String {
     if let Some(span) = node.tag.filter(|_| keeps_tag(places.tree, old)) {
         let tag = places.tree.explicit_tag(old).unwrap_or_default();
         let raw = places.tree.raw(span);
-        let is_known = crate::value::expand_tag(raw, &[]).as_deref() == Some(&tag);
+        let is_known = expand_tag(raw, &[]).as_deref() == Some(&tag);
         properties.push_str(&if is_known {
             raw.to_string()
         } else {
@@ -780,7 +783,7 @@ fn check_entries(text: &str, entries: &[NewEntry], trees: &[Tree]) -> Result<()>
         let has_key = found.key.map(|key| tree.value(key).into_owned()) == entry.key;
         let root = value.first_root();
         let has_value = match root {
-            Some(root) => crate::proof::same_value(value, root, &tree, found.value).is_ok(),
+            Some(root) => same_value(value, root, &tree, found.value).is_ok(),
             None => places.is_absent(found.value),
         };
         if !has_key || !has_value {
@@ -868,11 +871,11 @@ fn below(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way, is
     let text = places.text;
     let old = places.entries(collection);
     let Some(last) = old.last() else {
-        return Err(crate::put::no_way());
+        return Err(no_way());
     };
     let (end, is_comment) = end_with_comments(places, &old, last.index);
     let column = places.column(last.start);
-    let at = if crate::lines::is_line_start(text, end) && end > last.start {
+    let at = if is_line_start(text, end) && end > last.start {
         end
     } else {
         next_line(text, end)
@@ -902,7 +905,7 @@ fn below(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way, is
         })?;
         written.push_str(&format!("{gap}{line}{}", places.newline));
     }
-    if crate::lines::is_line_start(text, at) {
+    if is_line_start(text, at) {
         return Ok(vec![edit(at, at, written)]);
     }
     // keep the file without a line break at its end
@@ -936,7 +939,7 @@ pub(crate) fn end_with_comments(places: &Places, entries: &[Entry], index: usize
 fn has_blank_lines(places: &Places, entries: &[Entry]) -> bool {
     let stands_apart = |entry: &Entry| {
         let (end, _) = end_with_comments(places, entries, entry.index - 1);
-        let after = if crate::lines::is_line_start(places.text, end) {
+        let after = if is_line_start(places.text, end) {
             end
         } else {
             next_line(places.text, end)
@@ -954,7 +957,7 @@ fn in_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: W
     let text = places.text;
     let old = places.entries(collection);
     let Some(last) = old.last() else {
-        return Err(crate::put::no_way());
+        return Err(no_way());
     };
     let has_own_line = is_first_on_line(text, last.start);
     let before = if has_own_line {
@@ -1010,7 +1013,7 @@ pub(crate) fn comma_after(places: &Places, at: usize, end: usize) -> Option<usiz
     let first = tokens.partition_point(|token| (token.span.start as usize) < at);
     let rest = tokens.get(first..).unwrap_or_default().iter();
     let mut near = rest.take_while(|token| (token.span.start as usize) < end);
-    let next = near.find(|token| !crate::entries::is_gap(token.kind))?;
+    let next = near.find(|token| !is_gap(token.kind))?;
     (next.kind == TokenKind::Comma).then_some(next.span.start as usize)
 }
 

@@ -3,7 +3,7 @@
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::Meaning;
-use crate::text::excerpt;
+use crate::text::{MOST_SHOWN, excerpt, listed};
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::HashSet;
 
@@ -174,7 +174,6 @@ impl Tree<'_> {
     }
 
     fn unknown_key(&self, map: NodeId, wanted: &str) -> Problem {
-        const MOST_SHOWN: usize = 8;
         let single = self
             .entries(map)
             .filter(|(key, _)| self.node(*key).kind == Kind::Scalar);
@@ -191,16 +190,11 @@ impl Tree<'_> {
             );
             return Problem::new("no-such-key", message, "").at(place);
         }
-        let shown = keys
-            .iter()
-            .take(MOST_SHOWN)
-            .map(|key| show(key))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let message = match keys.len() {
-            0 => "the map is empty".to_string(),
-            count if count > MOST_SHOWN => format!("the keys are {shown} and {} more", count - MOST_SHOWN),
-            _ => format!("the keys are {shown}"),
+        let shown: Vec<_> = keys.iter().map(|key| show(key)).collect();
+        let message = if keys.is_empty() {
+            "the map is empty".to_string()
+        } else {
+            format!("the keys are {}", listed(&shown, MOST_SHOWN))
         };
         Problem::new("no-such-key", message, "").at(place)
     }

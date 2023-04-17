@@ -1,18 +1,20 @@
 //! JSON Patch (RFC 6902) for YAML that keeps comments and untouched lines.
 
 use crate::change::{Action, Change};
-use crate::cut::{Cutter, Pieces};
+use crate::cut::{Cutter, Piece, Pieces};
+use crate::delete;
 use crate::delete::end_of_top_comment;
 use crate::editor::{
-    Done, Editor, NewEntry, SetOptions, entry_text, explain_anchor, first_proven, flow_text, insert, put_value, set,
+    Done, Editor, NewEntry, SetOptions, alias_notes, entry_text, explain_anchor, first_proven, flow_text, insert,
+    put_value, read_again, set,
 };
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
-use crate::find::Found;
+use crate::find::{Found, plural};
 use crate::lines::{is_first_on_line, is_line_start, line_end, line_start_of_text, lines, slice, spaces};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
-use crate::put::{Site, edit, with_value};
+use crate::put::{Site, edit, no_way, with_value};
 use crate::reader::Meaning;
 use crate::template;
 use crate::tree::{Kind, NodeId, Tree};
@@ -159,7 +161,7 @@ impl Operation<'_> {
         let [with_aliases, text] =
             [&cut.with_aliases, &cut.text].map(|text| below_top(places, &found, &cut.pieces, text));
         let removed = remove(places, document, from)?;
-        let tree = crate::editor::read_again(&removed.text, places.tree.is_template());
+        let tree = read_again(&removed.text, places.tree.is_template());
         let after = Places::new(&tree);
         let added =
             add(&after, document, &self.path, with_aliases).or_else(|_| add(&after, document, &self.path, text));
@@ -188,9 +190,9 @@ fn below_top<'c>(places: &Places, found: &Found, pieces: &Pieces, text: &'c str)
     } else {
         end_of_top_comment(places, &entry)
     };
-    let stays_above = |piece: &&crate::cut::Piece| start.is_some_and(|start| (piece.source.start as usize) < start);
+    let stays_above = |piece: &&Piece| start.is_some_and(|start| (piece.source.start as usize) < start);
     let above = pieces.list.iter().take_while(stays_above).count();
-    let stays_below = |piece: &&crate::cut::Piece| is_flow && piece.source.start as usize >= places.end(entry.owner);
+    let stays_below = |piece: &&Piece| is_flow && piece.source.start as usize >= places.end(entry.owner);
     let below = pieces.list.iter().rev().take_while(stays_below).count();
     let all: Vec<&str> = lines(text).collect();
     let length = |lines: &[&str]| lines.iter().map(|line| line.len()).sum::<usize>();
@@ -213,7 +215,7 @@ fn remove(places: &Places, document: usize, path: &Path) -> Result<Done> {
         let message = "the whole document cannot be removed";
         return Err(Problem::new("wrong-path", message, "name a key or an item in it"));
     }
-    crate::delete::delete(places, document, path)
+    delete::delete(places, document, path)
 }
 
 fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
@@ -230,7 +232,7 @@ fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result
         text,
         checked,
         changes,
-        notes: crate::editor::alias_notes(places, old),
+        notes: alias_notes(places, old),
     })
 }
 
@@ -311,10 +313,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
     };
     let index = match position {
         Some(Position::At(index)) if index > count => {
-            let message = format!(
-                "there is nothing at {path}: the list has {}",
-                crate::find::plural(count, "item")
-            );
+            let message = format!("there is nothing at {path}: the list has {}", plural(count, "item"));
             return Err(Problem::new(
                 "no-such-item",
                 message,
@@ -343,7 +342,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
         text,
         checked,
         changes,
-        notes: crate::editor::alias_notes(places, collection),
+        notes: alias_notes(places, collection),
     })
 }
 
@@ -358,7 +357,7 @@ fn replace_document(places: &Places, document: usize, value: &str) -> Result<Don
 fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str) -> Result<(String, Checked)> {
     let entries = places.entries(collection);
     let Some(next) = entries.get(index) else {
-        return Err(crate::put::no_way());
+        return Err(no_way());
     };
     let tree = parse_plain(value);
     let mut expected = Expected::like(places);

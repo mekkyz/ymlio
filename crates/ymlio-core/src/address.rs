@@ -3,8 +3,8 @@
 use crate::path::{Path, Step, Typed, read_steps};
 use crate::problem::{Problem, Result};
 use crate::suggest::path_of;
-use crate::text::{break_length, excerpt};
-use crate::tree::{Kind, NodeId, Tree};
+use crate::text::{MOST_SHOWN, break_length, excerpt, listed};
+use crate::tree::{Kind, NodeId, Tree, Visit};
 use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
@@ -142,15 +142,11 @@ impl Tree<'_> {
                 Err(wrong("several-items", message))
             }
             (None, _) => {
-                const MOST_SHOWN: usize = 8;
                 let known: Vec<_> = values.iter().flatten().map(|value| excerpt(value)).collect();
-                let shown = known.iter().take(MOST_SHOWN).cloned().collect::<Vec<_>>().join(", ");
-                let message = match known.len() {
-                    0 => format!("no item of the list has the key {key}"),
-                    count if count > MOST_SHOWN => {
-                        format!("the items have the {key} {shown} and {} more", count - MOST_SHOWN)
-                    }
-                    _ => format!("the items have the {key} {shown}"),
+                let message = if known.is_empty() {
+                    format!("no item of the list has the key {key}")
+                } else {
+                    format!("the items have the {key} {}", listed(&known, MOST_SHOWN))
                 };
                 Err(wrong("no-such-item", message))
             }
@@ -225,7 +221,7 @@ impl Tree<'_> {
             }
             let mut walk = self.walk(root);
             while let Some(visit) = walk.next() {
-                let crate::tree::Visit::Enter(id) = visit else { continue };
+                let Visit::Enter(id) = visit else { continue };
                 let node = self.node(id);
                 if !node.is_collection() {
                     continue;
@@ -272,18 +268,11 @@ impl Tree<'_> {
     }
 
     fn several_values(&self, line: usize, entries: &[OnLine]) -> Problem {
-        const MOST_SHOWN: usize = 5;
         let values: Vec<_> = entries.iter().filter(|entry| entry.is_single).collect();
         let column = |entry: &OnLine| self.place(u32::try_from(entry.start).unwrap_or(u32::MAX)).column;
-        let shown = values.iter().take(MOST_SHOWN);
-        let shown: Vec<_> = shown
-            .map(|entry| format!("{} (column {})", path_of(self, entry.value), column(entry)))
-            .collect();
-        let more = match values.len().saturating_sub(MOST_SHOWN) {
-            0 => String::new(),
-            more => format!(" and {more} more"),
-        };
-        let message = format!("line {line} has {} values: {}{more}", values.len(), shown.join(", "));
+        let show = |entry: &&OnLine| format!("{} (column {})", path_of(self, entry.value), column(entry));
+        let shown: Vec<_> = values.iter().map(show).collect();
+        let message = format!("line {line} has {} values: {}", values.len(), listed(&shown, 5));
         let first = values.first().map_or(0, |entry| entry.start);
         let first = self.place(u32::try_from(first).unwrap_or(u32::MAX));
         let hint = format!("add the column, such as :{line}:{}, or give the path", first.column);

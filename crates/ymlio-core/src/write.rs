@@ -2,11 +2,12 @@
 
 use crate::entries::Places;
 use crate::json;
-use crate::lines::{is_mark, lines, move_right};
+use crate::lines::{is_mark, lines, move_right, without_break};
 use crate::parser::{Options, Templates, parse_with};
 use crate::reader::{Meaning, read};
 use crate::text::excerpt;
 use crate::tree::{Kind, NodeId, Style, Tree, Visit};
+use crate::value::expand_tag;
 use std::fmt::Write as _;
 
 /// The position of an unquoted word.
@@ -254,7 +255,7 @@ fn stays_plain_in_brackets(word: &str) -> bool {
 
 /// True if the tag works without a `%TAG` line.
 fn is_known_handle(raw: &str, tag: &str) -> bool {
-    crate::value::expand_tag(raw, &[]).as_deref() == Some(tag)
+    expand_tag(raw, &[]).as_deref() == Some(tag)
 }
 
 pub(crate) fn independent_tag(tag: &str) -> String {
@@ -403,7 +404,7 @@ pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
 /// The first line, shortened for a message.
 pub(crate) fn shortened(text: &str) -> String {
     let first = lines(text).next().unwrap_or_default();
-    let first = crate::lines::without_break(first);
+    let first = without_break(first);
     let is_longer = first.len() < text.len();
     if is_longer || first.chars().count() > 60 {
         excerpt(first).trim_matches('"').trim_end_matches('.').to_string() + "..."

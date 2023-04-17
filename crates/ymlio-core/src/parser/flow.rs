@@ -4,7 +4,7 @@ use super::{
     Around, Fault, Finding, Frame, Item, Next, Parsed, Parser, Properties, Restart, Slot, State, fault, is_flow_mark,
     is_space,
 };
-use crate::text::excerpt;
+use crate::text::{excerpt, offset};
 use crate::tree::{Kind, NodeId, Style, TokenKind};
 
 impl Parser<'_> {
@@ -33,7 +33,7 @@ impl Parser<'_> {
             },
             self.position + 1,
         );
-        self.nodes[node].span.end = crate::text::offset(self.position);
+        self.nodes[node].span.end = offset(self.position);
         self.frames.pop();
         match frame.slot {
             Some(slot) => self.complete_block_node(node, slot),
