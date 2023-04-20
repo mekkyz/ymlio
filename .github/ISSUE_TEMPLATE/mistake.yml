@@ -38,4 +38,4 @@ body:
     id: system
     attributes:
       label: System, and how you installed ymlio
-      placeholder: Windows 11, with winget
+      placeholder: Windows 11, the .zip file

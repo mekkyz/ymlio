@@ -79,38 +79,16 @@ More: [split and put back](docs/way-back.md), [files with several documents](doc
 
 Version 1.0 is not released yet. These commands work after the release.
 
-| System | Command |
+| System | How |
 |---|---|
 | Linux, macOS | `curl --proto '=https' -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/install.sh \| sh` |
-| Windows | `winget install mekkyz.ymlio` |
-| Just try it | `uvx ymlio` or `npx ymlio` |
-
-<details>
-<summary>All other ways</summary>
-
-**Debian and Ubuntu**, with updates through `apt upgrade`
-
-<!-- not run: changes the system, packaging/apt/test.sh tries it in a folder -->
-```sh
-sudo curl -fsSLo /etc/apt/sources.list.d/mekkyz.sources https://mekkyz.github.io/apt/mekkyz.sources
-sudo apt update && sudo apt install ymlio
-```
-
-| With | Command |
-|---|---|
-| Fedora, openSUSE, Alpine | the `.rpm` and `.apk` files of the [latest release](https://github.com/mekkyz/ymlio/releases/latest) |
-| Homebrew | `brew install mekkyz/tap/ymlio` |
-| Scoop | `scoop bucket add mekkyz https://github.com/mekkyz/homebrew-tap` and `scoop install ymlio` |
-| pip, pipx, uv | `pip install ymlio`, `pipx install ymlio`, `uv tool install ymlio` |
-| npm | `npm install --global ymlio` |
+| Windows | unpack the `.zip` file of the [latest release](https://github.com/mekkyz/ymlio/releases/latest) |
+| Debian, Ubuntu, Fedora, openSUSE, Alpine | the `.deb`, `.rpm` or `.apk` file of the [latest release](https://github.com/mekkyz/ymlio/releases/latest) |
 | mise | `mise use --global github:mekkyz/ymlio` |
-| Cargo | `cargo binstall ymlio`, or `cargo install ymlio` to compile it |
-| Container | `docker run --rm -v "$PWD:/work" ghcr.io/mekkyz/ymlio lint compose.yml` |
+| Cargo | `cargo install --locked --git https://github.com/mekkyz/ymlio ymlio` |
 
 More: [notes on each way](docs/installation.md), [check a download](docs/installation.md#check-a-download),
 [pre-commit and GitHub Actions](docs/programs.md#pre-commit-and-github-actions)
-
-</details>
 
 ## What else it does
 
