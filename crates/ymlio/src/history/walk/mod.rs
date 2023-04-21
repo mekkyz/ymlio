@@ -501,13 +501,8 @@ impl<'run> Walk<'run> {
                 strand.around_lost.extend(self.names.upwards(added.path).skip(1));
             }
         }
-        let mut inner = match &strand.choice {
-            Choice::AllBut(_) => Vec::new(),
-            Choice::Only(paths) => paths_by_origin(paths.keys().copied(), &origins, self.names),
-        }
-        .into_iter();
-        for origin in origins {
-            let inner = inner.next().unwrap_or_default();
+        let inner = paths_by_origin(&strand, &origins, self.names);
+        for (origin, inner) in origins.into_iter().zip(inner) {
             let mut commit = None;
             for parent in parents.iter().filter(|_| origin.old_file != side.file) {
                 commit = commit.or(self.before(origin.old_file, scene.commit, *parent)?);

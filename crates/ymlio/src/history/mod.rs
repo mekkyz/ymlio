@@ -315,12 +315,13 @@ impl Question<'_> {
         let start = if today.is_some() { start } else { walk.repository.head() };
         let find = |snapshot: &Snapshot, names: &mut Names| address::find_path(snapshot, wanted, document, names).ok();
         if let Some(mut past) = past::find(walk, self.file, start, &find)? {
-            // a number can mean another entry in each version
-            let has_path = |snapshot: &Snapshot, _: &mut Names| snapshot.has(past.path).then_some(past.path);
-            if today.is_some_and(|today| today.has(past.path)) {
+            let path = past.path;
+            if today.is_some_and(|today| today.has(path)) {
                 past.start = None;
             } else if wanted.iter().any(Wanted::is_number) {
-                return Ok(past::find(walk, self.file, start, &has_path)?.unwrap_or(past));
+                // a number can mean another entry in each version
+                let has_path = |snapshot: &Snapshot, _: &mut Names| snapshot.has(path).then_some(path);
+                past = past::find(walk, self.file, start, &has_path)?.unwrap_or(past);
             }
             return Ok(past);
         }
