@@ -1,0 +1,269 @@
+//! Saving, leaving and other programs that change the file.
+
+use super::*;
+
+#[test]
+fn the_changes_are_shown_before_they_are_written() {
+    let mut player = Player::new(SHOP);
+    player.press("s").has("nothing to save");
+    player.press("/web image<enter><enter><back>9<enter>wt");
+    player.press("s");
+    player
+        .has("save shop.yml?")
+        .has("2 lines changed, 22 stay exactly as they are")
+        .has("services.web.image")
+        .has("10 -     image: nginx:1.27")
+        .has("10 +     image: nginx:1.29")
+        .has("the same as a command")
+        .has("ymlio set shop.yml services.web.image nginx:1.29");
+    assert_eq!(player.file(), SHOP);
+    player.press("y").has("the command is sent to the clipboard");
+    assert_eq!(
+        player.view.surface.copied,
+        [
+            "ymlio set shop.yml services.web.image nginx:1.29\nymlio set --text shop.yml services.web.environment.DEBUG no"
+        ]
+    );
+    player
+        .press("<down><pagedown><up><right><left><esc>")
+        .has("2 lines changed");
+    player
+        .press("<ctrl-s><enter>")
+        .has("shop.yml is written: 2 lines changed");
+    assert_eq!(player.file(), player.text());
+    assert!(player.file().contains("DEBUG: \"no\""));
+    // what is written can still go back, and then no command can do the same
+    player
+        .press("u")
+        .has("1 line changed")
+        .press("s")
+        .has("1 line changed")
+        .has_not("the same as a command");
+    player.press("<esc>Us").has("nothing to save");
+}
+
+#[test]
+fn the_same_commands_give_the_same_text() {
+    let mut player = Player::new(SHOP);
+    player.press("/web image<enter><enter><back>9<enter><enter><back>8<enter>");
+    player.press("/web ports<enter>a\"9:9\"<enter>/web debug<enter>t/db command<enter>d/name<enter><enter> a'b<enter>");
+    player.press("/volumes<enter>adata: {}<enter>");
+    let commands = player.view.session.commands().unwrap();
+    assert!(commands[0].contains("nginx:1.28") && !commands.concat().contains("nginx:1.29"));
+    assert_eq!(run_commands(SHOP, &commands).unwrap(), player.text());
+}
+
+#[test]
+fn a_command_says_that_an_odd_key_is_meant() {
+    let mut player = Player::new("web:\n  image: x\n");
+    player.press("aimgae: y<enter>aport: 80<enter>s");
+    player
+        .has("ymlio set --create shop.yml web.imgae y")
+        .has("ymlio set shop.yml web.port 80");
+}
+
+#[test]
+fn nobody_leaves_with_changes_by_accident() {
+    let mut player = Player::new(SHOP);
+    player
+        .press("<enter>2<enter>q")
+        .has("not saved yet")
+        .has("1 changed line is not written to shop.yml");
+    player
+        .press("z")
+        .has("not saved yet")
+        .press("<esc>")
+        .has("1 line changed");
+    assert!(!player.view.is_over);
+    player
+        .press("qs")
+        .has("save shop.yml?")
+        .press("<esc>")
+        .press("<ctrl-c>")
+        .has("not saved yet");
+    player.press("x");
+    assert!(player.view.is_over);
+    assert_eq!(player.file(), SHOP);
+    let mut player = Player::new(SHOP);
+    player.press("q");
+    assert!(player.view.is_over);
+    let mut player = Player::new(SHOP);
+    player.press("<enter>2<enter><ctrl-c><ctrl-c>");
+    assert!(player.view.is_over);
+}
+
+#[test]
+fn a_file_that_changes_outside_is_read_again() {
+    let mut player = Player::new(SHOP);
+    player.press("/db image<enter><esc>");
+    player.write_outside(&SHOP.replace("postgres:17", "postgres:18"));
+    player
+        .has("another program has changed the file, here is the new one")
+        .has("image  postgres:18");
+    assert_eq!(player.here(), "services.db.image");
+    std::fs::remove_file(player.folder.join("shop.yml")).unwrap();
+    assert!(player.view.session.look_outside(true));
+    player.press("<enter>0<enter>s<enter>").has("is written");
+    assert!(player.file().contains("postgres:180"));
+}
+
+/// Somebody puts an item or a document in front, and the own change has to stay with the one that it was made for.
+#[test]
+fn an_own_change_follows_its_item_into_the_new_file() {
+    let containers = "c:\n  - name: web\n    pull: Always\n  - name: db\n    pull: Always\n";
+    let mut player = Player::new(containers);
+    player.view.session.start_at(5, None);
+    player.press("<enter>");
+    for _ in 0..6 {
+        player.press("<back>");
+    }
+    player.press("Never<enter>");
+    let theirs = containers.replace("c:\n", "c:\n  - name: proxy\n    pull: Always\n");
+    player.write_outside(&theirs);
+    player
+        .press("sr")
+        .has("read again, 1 own change is made there")
+        .press("<enter>");
+    assert_eq!(
+        player.file(),
+        theirs.replace("db\n    pull: Always", "db\n    pull: Never")
+    );
+
+    let mut player = Player::new("l: [a, b, c]\nm: 1\n");
+    player.press("/b<enter>d").has("is gone");
+    player.write_outside("l: [x, a, b, y]\nm: 1\n");
+    player.press("sr<enter>").has("is written");
+    assert_eq!(player.file(), "l: [x, a, y]\nm: 1\n");
+    // nobody can know which one was meant
+    let mut player = Player::new("l: [a, a]\n");
+    player.press("jjd");
+    player.write_outside("l: [x, a, a]\n");
+    player
+        .press("sr")
+        .has("l[1] cannot be found for certain in the new file")
+        .has("nothing is written");
+    assert_eq!((player.text(), player.file()), ("l: [a]\n", "l: [x, a, a]\n".into()));
+}
+
+#[test]
+fn own_changes_are_made_again_in_the_new_file() {
+    let outside = format!("new: 1\n{}", SHOP.replace("postgres:17", "postgres:18"));
+    let mut player = Player::new(SHOP);
+    player.press("/web image<enter><enter><back>9<enter>");
+    player.write_outside(&outside);
+    player
+        .has("changed outside")
+        .has("s asks what to do")
+        .press("s")
+        .has("changed by another program");
+    player
+        .press("z")
+        .has("changed by another program")
+        .press("<esc>")
+        .has("nothing is written")
+        .press("s");
+    player
+        .press("r")
+        .has("1 own change is made there")
+        .has("nginx:1.29")
+        .press("<enter>")
+        .has("is written");
+    assert_eq!(player.file(), outside.replace("1.27", "1.29"));
+}
+
+#[test]
+fn a_change_on_both_sides_is_said_aloud() {
+    let mut player = Player::new(SHOP);
+    player.press("/web image<enter><enter><back>9<enter>");
+    player.write_outside(&SHOP.replace("nginx:1.27", "nginx:2"));
+    player
+        .press("sr")
+        .has("services.web.image was changed by both")
+        .has("-     image: nginx:2");
+    // an edited part cannot be merged, so nothing happens to either side
+    let mut player = Player::new(SHOP);
+    player.press("/web<enter>i<end>#x<ctrl-s>");
+    let own = player.text().to_string();
+    player.write_outside(&SHOP.replace("nginx:1.27", "nginx:2"));
+    player
+        .press("sr")
+        .has("was changed by both")
+        .has("your changes are still");
+    assert_eq!(player.text(), own);
+    assert!(player.file().contains("nginx:2"));
+    player.press("s").has("changed by another program");
+}
+
+#[test]
+fn nothing_is_written_over_a_change_that_nobody_noticed() {
+    let mut player = Player::new(SHOP);
+    player.press("<enter>2<enter>s");
+    std::fs::write(player.folder.join("shop.yml"), "other: 1\n").unwrap();
+    player.press("<enter>").has("changed by another program");
+    assert_eq!(player.file(), "other: 1\n");
+    player.press("r").has("shop.yml");
+    assert_eq!(player.file(), "other: 1\n");
+}
+
+#[test]
+fn a_text_from_standard_input_has_no_file() {
+    let session = Session::new(None, "standard input".into(), SHOP.into()).unwrap();
+    let paper = Paper::new(80, 24);
+    let view = View::new(session, Theme::without_colours(), paper, Options::default());
+    let mut player = Player {
+        view,
+        folder: new_folder(),
+    };
+    player.view.welcome();
+    player.view.draw().unwrap();
+    player.has("cannot be saved");
+    player
+        .press("<enter>2<enter>s")
+        .has("the changes of standard input")
+        .has("ymlio set - name shop2 < FILE")
+        .has_not("write the file")
+        .press("<enter>")
+        .has("there is no file to write");
+    player.press("h").has("there are no older values here");
+    player
+        .press("q")
+        .has("1 changed line is only here, a text from standard input");
+}
+
+#[test]
+fn a_file_that_is_gone_can_be_written_again() {
+    let mut player = Player::new(SHOP);
+    let file = player.folder.join("shop.yml");
+    std::fs::remove_file(&file).unwrap();
+    assert!(player.view.session.look_outside(true));
+    player.view.draw().unwrap();
+    player.has("the file is gone, s writes it again");
+    player
+        .press("q")
+        .has("shop.yml is gone, and its text is only here")
+        .press("<esc>");
+    player
+        .press("s")
+        .has("24 lines added")
+        .press("<enter>")
+        .has("is written");
+    assert_eq!(player.file(), SHOP);
+    // and if it comes back by itself
+    std::fs::remove_file(&file).unwrap();
+    assert!(player.view.session.look_outside(true));
+    std::fs::write(&file, SHOP).unwrap();
+    assert!(player.view.session.look_outside(true) && !player.view.session.is_changed());
+    player.view.draw().unwrap();
+    player.has("the file is there again");
+}
+
+#[test]
+fn an_undone_change_that_was_saved_is_still_one() {
+    let mut player = Player::new("a: no\n");
+    player.press("wts<enter>").has("is written").press("u");
+    player
+        .has("1 line changed")
+        .has("a is as it was before, but different from the saved file, s writes it");
+    player.press("s<enter>").has("is written");
+    assert_eq!(player.file(), "a: no\n");
+}
