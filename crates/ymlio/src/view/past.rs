@@ -137,7 +137,7 @@ impl PastPage {
         layout: &mut Layout,
         session: &Session,
         (width, height): (u16, u16),
-    ) -> Option<(u16, u16)> {
+    ) {
         pen.fill(0..width, 0, theme.bar);
         let x = pen.put(1, 0, width, "older values ", theme.accent.patch(theme.bar));
         let title = clean(&format!("{} › {}", session.name, self.path));
@@ -177,7 +177,6 @@ impl PastPage {
         }
         keys.push(Key::new("esc", "back", KeyCode::Esc));
         foot(pen, theme, layout, height - 1, width, keys, &[]);
-        None
     }
 
     fn draw_list(&mut self, pen: &mut Pen, theme: &Theme, rows: std::ops::Range<u16>, right: u16) {

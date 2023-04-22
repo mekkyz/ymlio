@@ -59,19 +59,17 @@ impl Page<'_, '_> {
                 Key::letter("e", "edit again"),
                 Key::new("esc", "give up, change nothing", escape),
             ],
-            _ if session.outline.problem.is_some() && !session.repairs.is_empty() => vec![
-                Key::letter("r", "possible repair"),
-                Key::letter("i", "edit here"),
-                Key::letter("e", "editor"),
-                Key::new("tab", "other side", tab).rank(1),
-                Key::letter("/", "find").rank(2),
-            ],
-            _ if session.outline.problem.is_some() => vec![
-                Key::letter("i", "repair here"),
-                Key::letter("e", "editor"),
-                Key::new("tab", "other side", tab).rank(1),
-                Key::letter("/", "find").rank(2),
-            ],
+            _ if session.outline.problem.is_some() => {
+                let mut keys = if session.repairs.is_empty() {
+                    vec![Key::letter("i", "repair here")]
+                } else {
+                    vec![Key::letter("r", "possible repair"), Key::letter("i", "edit here")]
+                };
+                keys.push(Key::letter("e", "editor"));
+                keys.push(Key::new("tab", "other side", tab).rank(1));
+                keys.push(Key::letter("/", "find").rank(2));
+                keys
+            }
             _ => self.keys_to_look(),
         };
         let last = match self.mode {

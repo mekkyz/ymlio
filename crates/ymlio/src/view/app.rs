@@ -213,10 +213,19 @@ impl<S: Surface> View<S> {
                 None
             } else {
                 match mode {
-                    Mode::Review(review) => review.draw(&mut pen, theme, layout, session, (width, height)),
-                    Mode::Keys { top } => keys::draw(&mut pen, theme, layout, top, (width, height)),
+                    Mode::Review(review) => {
+                        review.draw(&mut pen, theme, layout, session, (width, height));
+                        None
+                    }
+                    Mode::Keys { top } => {
+                        keys::draw(&mut pen, theme, layout, top, (width, height));
+                        None
+                    }
                     Mode::Parts(parts) => parts.draw(&mut pen, theme, layout, session, (width, height)),
-                    Mode::Past(page) => page.draw(&mut pen, theme, layout, session, (width, height)),
+                    Mode::Past(page) => {
+                        page.draw(&mut pen, theme, layout, session, (width, height));
+                        None
+                    }
                     _ => super::look::draw(&mut pen, theme, layout, session, mode, (width, height)),
                 }
             };

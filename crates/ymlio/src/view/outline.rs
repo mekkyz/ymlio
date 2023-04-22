@@ -111,6 +111,14 @@ impl Entry {
     }
 }
 
+/// A node that becomes an entry.
+struct Open {
+    key: Option<NodeId>,
+    value: NodeId,
+    parent: Option<EntryId>,
+    index: usize,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Outline {
     pub(super) text: String,
@@ -146,12 +154,6 @@ impl Outline {
     }
 
     fn add_document(&mut self, tree: &Tree, number: usize, root: NodeId) {
-        struct Open {
-            key: Option<NodeId>,
-            value: NodeId,
-            parent: Option<EntryId>,
-            index: usize,
-        }
         let mut open = vec![Open {
             key: None,
             value: root,
@@ -159,7 +161,7 @@ impl Outline {
             index: number,
         }];
         while let Some(next) = open.pop() {
-            let id = self.add_entry(tree, next.key, next.value, next.parent, next.index);
+            let id = self.add_entry(tree, &next);
             if is_code(tree, next.value) {
                 self.is_template = true;
                 continue;
@@ -187,14 +189,13 @@ impl Outline {
         }
     }
 
-    fn add_entry(
-        &mut self,
-        tree: &Tree,
-        key: Option<NodeId>,
-        value: NodeId,
-        parent: Option<EntryId>,
-        index: usize,
-    ) -> EntryId {
+    fn add_entry(&mut self, tree: &Tree, from: &Open) -> EntryId {
+        let Open {
+            key,
+            value,
+            parent,
+            index,
+        } = *from;
         let node = tree.node(value);
         let name = key.map(|key| name_of_key(tree, key)).unwrap_or_default();
         let above = parent.and_then(|parent| self.entries.get(parent));
