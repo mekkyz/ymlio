@@ -5,7 +5,7 @@ use ratatui_core::buffer::Buffer;
 use ratatui_core::style::{Color, Modifier, Style};
 use std::collections::HashMap;
 
-/// Which colours somebody wants.
+/// Which colours the view has.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Colours {
     /// The ones that fit the background of the terminal.
@@ -262,7 +262,7 @@ impl Theme {
         let bold = |name| colour(name).add_modifier(Modifier::BOLD);
         let behind = |colour, share| Style::new().bg(show(mix(background, colour, share)));
         let grey = |share| Style::new().bg(show(mix(background, letters, share)));
-        // 256 colours have no faint red and green, so the letters of a changed line are coloured and not what is behind them
+        // 256 colours have no faint red and green, so then the letters are coloured and not what is behind them
         let is_exact = depth == Depth::All;
         let changed = |name, share| if is_exact { behind(name, share) } else { colour(name) };
         let (old_mark, new_mark, new_line) = if is_exact {
@@ -314,7 +314,7 @@ impl Theme {
             Colours::Automatic => ask_for_colours(),
         };
         match colours {
-            // a terminal that tells its colours, or whose colours somebody knows, can show more than 16
+            // a terminal whose background is known can show more than 16
             Some((background, letters)) => {
                 let depth = if depth == Depth::Sixteen { Depth::Many } else { depth };
                 Theme::mixed(background, letters, depth)

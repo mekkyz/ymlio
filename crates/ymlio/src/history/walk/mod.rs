@@ -173,11 +173,11 @@ impl<'run> Walk<'run> {
     }
 
     pub(super) fn run(&mut self) -> Result<()> {
-        // only a history that was made to be tangled comes back to the same commits so often
+        // only a history that was made for it comes back to the same commits so often
         const MOST_VISITS: usize = 200;
         let mut visits: HashMap<(FileId, CommitId), usize> = HashMap::new();
         while let Some((_, file, commit)) = self.queue.pop() {
-            // the versions have to be read again, so nothing of this counts
+            // everything is read again, so nothing of this counts
             if self.names.is_outdated {
                 return Ok(());
             }

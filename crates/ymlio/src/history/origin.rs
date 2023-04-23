@@ -362,7 +362,7 @@ impl<'run> Search<'run> {
         self.origin(path, number, old_path, matching, names)
     }
 
-    /// Values such as `false` are everywhere, so the part must be the only one that went away and the only new one.
+    /// Values such as `false` are everywhere, so the part must be the only one that went and the only new one.
     fn find_usual(&mut self, path: PathId, votes: &Votes, names: &mut Names) -> Option<Origin> {
         let own = self.own()?.clone();
         if !matches!(names.last_step(path), Some(Step::Key(_) | Step::Entry(..))) {
@@ -447,7 +447,7 @@ impl<'run> Search<'run> {
         fresh.get(clue) == Some(&1)
     }
 
-    /// The value must have gone from one place only and be new at one place only, otherwise nobody knows which it is.
+    /// The value must have gone from one place only and be new at one place only.
     fn find_single(&mut self, entry: &Entry, names: &mut Names) -> Option<Origin> {
         let clue = (names.last_step(entry.path), entry.content);
         let [(number, old_path)] = *self.clues.get(&clue)?.as_slice() else {
@@ -619,7 +619,7 @@ pub(super) fn compare_files(new: &Snapshot, old: &Snapshot, hasher: &RandomState
     found.as_half(found.old.max(found.new), false)
 }
 
-/// Nobody calls it renamed if a document only got another number or a first neighbour.
+/// A document that only got another number, or a first neighbour, is not renamed.
 pub(super) fn is_silent(new: PathId, old: PathId, names: &Names) -> bool {
     let is_technical = |path| {
         matches!(
@@ -639,7 +639,7 @@ pub(super) fn may_be_yaml(name: &str, like: &str) -> bool {
     parts.any(|part| part == "yml" || part == "yaml") || name == like || ending(&name) == ending(&like)
 }
 
-/// Such a place is told once, without the new values below it.
+/// A single value became a map or a list, a map became a list, or the other way round.
 pub(super) fn changes_shape(old: Option<&Entry>, new: Option<&Entry>) -> bool {
     let is_collection = |entry: &Entry| matches!(entry.content.shape, Shape::Map | Shape::List);
     old.zip(new).is_some_and(|(old, new)| {

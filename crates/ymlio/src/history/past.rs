@@ -163,7 +163,7 @@ fn explain_main_line(walk: &mut Walk, newest: At, last: Last) -> Result<Past> {
         return Ok(past);
     };
     let has_path = |snapshot: &Snapshot, _: &mut Names| snapshot.has(value.path).then_some(value.path);
-    // a merge can have it from its other side that the value is gone
+    // the other side of the merge may have removed the value already
     if let Some(Removal::Commit(at, _)) = find_removal(walk, (file, commit), &mut Looks::new(&has_path))? {
         if was_there_again(walk, *main, at, value.path)? {
             past.note = Some(format!(

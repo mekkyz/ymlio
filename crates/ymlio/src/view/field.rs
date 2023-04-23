@@ -1,4 +1,4 @@
-//! A line in which somebody types.
+//! A line to type in.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 

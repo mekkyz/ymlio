@@ -36,7 +36,7 @@ use std::io::{Read, stdin, stdout};
 use std::path::{Path, PathBuf};
 use ymlio_core::{Problem, Result, text};
 
-/// How somebody wants to see a file.
+/// How a file is shown.
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     /// Questions and answers line by line, for screen readers and simple terminals.
@@ -81,7 +81,7 @@ fn is_plain(options: &Options) -> bool {
     options.is_plain || is_wanted || std::env::var("TERM").is_ok_and(|terminal| terminal == "dumb")
 }
 
-/// Opens a file until somebody leaves it. The name `-` is standard input.
+/// Shows a file until the person leaves. The name `-` is standard input.
 pub fn open(file: &Path, options: &Options) -> Result<()> {
     let is_input = file == Path::new("-");
     // what a stopped run left half done would be taken back with the first save

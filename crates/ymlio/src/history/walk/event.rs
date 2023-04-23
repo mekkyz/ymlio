@@ -1,4 +1,4 @@
-//! What a commit did to a value.
+//! The events that a walk finds.
 
 use super::Scene;
 use crate::history::names::PathId;
@@ -102,7 +102,7 @@ pub(crate) struct Event {
     pub(super) numberings: Vec<(FileId, Rc<Numbering>)>,
 }
 
-/// Each change is told once.
+/// An event with the same key is listed only once.
 pub(super) type EventKey = (CommitId, FileId, PathId, ChangeKind);
 
 impl Event {

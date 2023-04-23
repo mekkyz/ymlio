@@ -37,7 +37,7 @@ impl Session {
         is_possible.then_some(commands)
     }
 
-    /// Writes the file, but never over a file that somebody else has changed.
+    /// Never writes over a file that another program has changed.
     pub(crate) fn save(&mut self) -> Result<Saved> {
         let Some(file) = self.file.clone() else {
             let hint = "y copies the command that makes the same change";
@@ -53,7 +53,7 @@ impl Session {
                 return Ok(Saved::ChangedOutside);
             }
             Ok(content) => Some(content),
-            // somebody has removed it, so nothing can be lost
+            // the file is gone, so nothing can be lost
             Err(problem) if problem.code == "no-file" => None,
             Err(problem) => return Err(problem),
         };

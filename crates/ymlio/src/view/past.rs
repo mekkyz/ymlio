@@ -42,7 +42,7 @@ pub(super) struct PastChange {
     pub(super) kind: String,
     pub(super) old: Option<String>,
     pub(super) new: Option<String>,
-    /// Only if it is another place than the one that somebody asks about.
+    /// Only if it is another place than the one in the question.
     pub(super) place: Option<String>,
 }
 

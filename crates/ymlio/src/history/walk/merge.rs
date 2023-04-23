@@ -13,10 +13,10 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use ymlio_core::Result;
 
-/// A merge has the value of one side under the name of another one. Somebody must have renamed it there.
+/// A merge has the value of one side under the name of the other one, so it was probably renamed there.
 #[derive(Clone, Debug)]
 pub(super) struct Assumption {
-    /// Where the change belongs in the list, if nobody did.
+    /// Where the event goes in the list, if no commit explains the name.
     position: usize,
     event: Event,
     /// The value in the merge, and on each side if it has another number there.

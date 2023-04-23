@@ -86,7 +86,7 @@ pub(super) struct Session {
     stamp: Option<Stamp>,
     /// The text as it is in the file, empty if the file is gone.
     pub(super) saved: String,
-    /// What the file held before somebody removed it.
+    /// What the file held before it was removed.
     gone: Option<String>,
     pub(super) outline: Outline,
     pub(super) difference: Difference,
@@ -258,7 +258,7 @@ impl Session {
                 self.why = why.ok();
             }
             Answer::Draft(..) | Answer::Check(..) | Answer::Why(..) => {}
-            // these are only asked by somebody who waits for them
+            // the one who asks for these waits for them
             Answer::Read(_) | Answer::EditText(_) | Answer::Split(_) | Answer::Repeat(_) => {}
         }
     }
@@ -420,7 +420,7 @@ impl Session {
         self.file.is_some()
     }
 
-    /// For somebody who reads line by line.
+    /// For the plain way, where a trap that comes later is never read out.
     pub(super) fn wait_for_traps(&mut self) {
         while self.waits_for_traps {
             let Ok(answer) = self.engine.wait() else { return };

@@ -45,7 +45,7 @@ impl<'run> Walk<'run> {
                 continue;
             }
             let places: Vec<(PathId, PathId)> = match &strand.choice {
-                // what is gone from its own place is told anyway
+                // what is gone from its own place is listed anyway
                 Choice::AllBut(_)
                     if origin.old_file == side.file && self.names.contains(strand.prefix, origin.old_path) =>
                 {
