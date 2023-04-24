@@ -146,8 +146,8 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
         return Ok(None);
     }
     let in_file = |problem| Failure::from(problem).in_file(&file.place);
-    let has_other_documents = request.choice.matching(&tree).map_err(in_file)?.is_empty();
-    if count.similar.is_none() && request.choice.has_conditions() && has_other_documents {
+    let has_no_match = request.choice.matching(&tree).map_err(in_file)?.is_empty();
+    if count.similar.is_none() && request.choice.has_conditions() && has_no_match {
         count.similar = request.choice.similar_condition(call, &tree);
     }
     let mut editor = Editor::new(&tree).map_err(in_file)?;
