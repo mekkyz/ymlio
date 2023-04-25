@@ -1,0 +1,70 @@
+key-1:  
+
+  'no': &base1 2026-12-
+ 
+
+
+
+
+? # text
+  ä	b
+  # not a comment
+  # not a coa 'no': &base1 2026-12-
+ 
+
+
+
+
+? # text
+  ä	b
+  # not a comment
+  # not a coa comment
+
+  a: b
+- |- # text
+ text
+ ---x
+ end 
+- *base0
+'no':
+
+  - # map
+    "~": *base1
+# note ä
+  -  
+   web:  # list
+       - &b > # text
+         end 
+         text
+        comment
+
+  a: b
+- |- # text
+ text
+ ---x
+ end 
+- *base0
+'no':
+
+  - # map
+    "~": *base1
+# note ä
+  -  
+   web:  # list
+       - &b > # text
+         end 
+         text
+         text
+         - x
+       # note a: b
+       - *base4
+  - "tab\t \u00e4"
+# note a0 b
+'y': no
+
+====
+a: 1
+text: |
+  first
+
+
