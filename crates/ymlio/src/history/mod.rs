@@ -15,6 +15,7 @@
 
 mod address;
 mod git;
+mod graph;
 mod lines;
 mod names;
 mod numbering;
@@ -33,9 +34,11 @@ use snapshot::{Reading, Snapshot};
 use std::collections::{BTreeSet, HashMap};
 use std::hash::RandomState;
 use std::rc::Rc;
-use walk::{Aim, Before, Event, Walk};
+use walk::{Aim, Before, End, Event, LeftOut, Walk};
+use ymlio_core::text::excerpt;
 use ymlio_core::{Problem, Result};
 
+pub(crate) use names::has_key_number;
 pub use origin::{Match, Rule};
 pub use report::{Layout, to_json, to_text};
 pub use repository::Commit;
@@ -119,6 +122,8 @@ pub struct Report {
     pub ends: Vec<Rc<Commit>>,
     /// What else is worth knowing, in whole sentences.
     pub notes: Vec<String>,
+    /// How many values were removed since the time, only for the list of all values.
+    pub removed: usize,
 }
 
 /// Finds the changes of a value.
@@ -213,6 +218,11 @@ impl Question<'_> {
         let is_overview = request.path.is_none() && address.line.is_none();
         let aim = if is_overview { Aim::LastChange } else { Aim::Everything };
         let mut walk = Walk::new(repository, names, reading, aim, request.has_lines);
+        walk.end = End {
+            since,
+            most: request.most,
+            only_changes: false,
+        };
         if let Some((line, _)) = address.line
             && let Version::Unreadable(reason) = walk.version(file, start)?
         {
@@ -323,7 +333,12 @@ impl Question<'_> {
             }
         }
         walk.run()?;
-        let mut report = Builder { walk: &walk, file }.report(prefix, is_overview, notes);
+        let mut report = Builder {
+            walk: &walk,
+            file,
+            today: today.as_deref(),
+        }
+        .report(prefix, is_overview, notes);
         report.is_single = is_single && !is_overview;
         report.has_other_place = !is_overview && !self.is_typed(&report.place, &wanted);
         if let Some(order) = order {
@@ -338,8 +353,31 @@ impl Question<'_> {
             keep_newest(&mut report.changes, most, is_overview);
         }
         report.notes.extend(explain_changes(&report));
+        if let (true, Some(since)) = (is_overview, since) {
+            let mut walk = Walk::new(repository, names, reading, Aim::Everything, false);
+            report.removed = count_removed(&mut walk, file, start, prefix, since)?;
+        }
         Ok(report)
     }
+}
+
+fn count_removed(walk: &mut Walk, file: FileId, start: CommitId, prefix: PathId, since: i64) -> Result<usize> {
+    walk.end = End {
+        since: Some(since),
+        most: None,
+        only_changes: true,
+    };
+    walk.follow(file, start, prefix, None, None);
+    walk.run()?;
+    let removed = walk.events.iter().filter(|event| event.kind == ChangeKind::Removed);
+    let removed = removed.filter(|event| {
+        let commit = walk.repository.commit(event.seen_in, event.commit);
+        event.commit == NOT_COMMITTED || commit.is_some_and(|commit| commit.time >= since)
+    });
+    Ok(removed
+        .filter_map(|event| event.old.as_ref())
+        .map(|old| old.values)
+        .sum())
 }
 
 /// Says which keys are there twice in what was asked for.
@@ -444,6 +482,7 @@ fn no_readable_version(walk: &Walk) -> Problem {
 struct Builder<'all, 'run> {
     walk: &'all Walk<'run>,
     file: FileId,
+    today: Option<&'all Snapshot>,
 }
 
 impl Builder<'_, '_> {
@@ -483,10 +522,49 @@ impl Builder<'_, '_> {
             kind: event.kind,
             place: self.place(file, path),
             old: event.old.clone(),
-            new: event.new.clone(),
+            new: match event.today.filter(|_| is_overview) {
+                Some(today) => self.piece_of_today(event, today),
+                None => event.new.clone(),
+            },
             from: event.before.as_ref().map(|before| self.guess(before)),
             to: event.after.as_ref().map(|after| self.guess(after)),
         }
+    }
+
+    fn explain_left_out(&self) -> Vec<String> {
+        const MOST_SHOWN: usize = 3;
+        let is_late = |one: &&LeftOut| {
+            let commit = self.walk.repository.commit(one.file, one.merge);
+            let since = self.walk.end.since;
+            since.is_none_or(|since| commit.is_some_and(|commit| commit.time >= since))
+        };
+        let mut merges: Vec<_> = self.walk.left_out.iter().filter(is_late).collect();
+        merges.dedup_by_key(|one| (one.merge, &one.value));
+        let shown = merges.iter().take(MOST_SHOWN).map(|one| {
+            let merge = self.walk.repository.short_id(one.merge);
+            let value = excerpt(&one.value);
+            if one.was_live {
+                format!("the main line had {value} until the merge {merge}, which took the value of its other side")
+            } else {
+                format!("the merge {merge} did not take over {value} from its other side")
+            }
+        });
+        let mut notes: Vec<_> = shown.collect();
+        let left = merges.len().saturating_sub(MOST_SHOWN);
+        if left > 0 {
+            notes.push(format!("{left} more merges did not take over a value"));
+        }
+        notes
+    }
+
+    /// The value as the file has it now, with the lines that the commit changed.
+    fn piece_of_today(&self, event: &Event, path: PathId) -> Option<Piece> {
+        let then = event.new.as_ref()?;
+        let now = self.today.and_then(|today| Some((today, today.get(path)?)));
+        Some(now.map_or(then.clone(), |(today, entry)| Piece {
+            lines: then.lines.clone(),
+            ..self.walk.piece(today, entry)
+        }))
     }
 
     fn report(&self, prefix: PathId, is_overview: bool, mut notes: Vec<String>) -> Report {
@@ -517,6 +595,7 @@ impl Builder<'_, '_> {
             lists.extend(list.map(|list| walk.names.show(list).1));
         }
         notes.extend(explain_numbers(&lists));
+        notes.extend(self.explain_left_out());
         if walk.has_open_aliases {
             notes.push("the aliases would write out far too much, so they were not followed".into());
         }
@@ -543,6 +622,7 @@ impl Builder<'_, '_> {
             skipped,
             ends,
             notes,
+            removed: 0,
         }
     }
 }
