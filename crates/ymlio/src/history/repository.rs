@@ -39,6 +39,13 @@ pub(super) struct FileId(u32);
 /// Stands for the file on the disk.
 pub(super) const NOT_COMMITTED: CommitId = CommitId(0);
 
+/// A commit as `rev-list` gives it.
+struct Listed {
+    number: CommitId,
+    commit: Rc<Commit>,
+    parents: Vec<CommitId>,
+}
+
 /// A commit that changed a file, as git simplifies the history.
 #[derive(Clone, Debug)]
 struct Node {
@@ -313,7 +320,7 @@ impl Repository {
         let id = self.id(commit).to_string();
         let found = self.read_commits(&["--no-walk", &id])?;
         self.merges
-            .extend(found.into_iter().map(|(number, commit, _)| (number, commit)));
+            .extend(found.into_iter().map(|listed| (listed.number, listed.commit)));
         Ok(())
     }
 
@@ -390,7 +397,12 @@ impl Repository {
         let mut nodes = Vec::new();
         // no parent may have a later time than its child, also if a clock was wrong
         let mut latest: HashMap<CommitId, i64> = HashMap::new();
-        for (number, commit, parents) in commits {
+        for listed in commits {
+            let Listed {
+                number,
+                commit,
+                parents,
+            } = listed;
             let time = latest
                 .get(&number)
                 .map_or(commit.time, |latest| commit.time.min(*latest));
@@ -410,7 +422,7 @@ impl Repository {
         Ok(nodes)
     }
 
-    fn read_commits(&mut self, options: &[&str]) -> Result<Vec<(CommitId, Rc<Commit>, Vec<CommitId>)>> {
+    fn read_commits(&mut self, options: &[&str]) -> Result<Vec<Listed>> {
         const FORMAT: &str = "--format=%x00%ct%x00%aI%x00%aN%x00%aE%x00%s";
         let mut arguments = vec!["rev-list", "--encoding=UTF-8", FORMAT];
         arguments.extend(options);
@@ -435,7 +447,11 @@ impl Repository {
             };
             let number = self.add_commit(id);
             let parents = ids.map(|id| self.add_commit(id)).collect();
-            found.push((number, Rc::new(commit), parents));
+            found.push(Listed {
+                number,
+                commit: Rc::new(commit),
+                parents,
+            });
         }
         Ok(found)
     }

@@ -314,7 +314,7 @@ fn a_single_value_that_is_new_twice_is_no_move() {
     expect_list_like_paths(&repository, "a.yml");
 }
 
-/// Parts such as permissions are alike in many places, so a few equal values say nothing inside of another part that is new.
+/// Parts such as permissions are alike in many places, so a few equal values say nothing.
 #[test]
 fn a_small_part_inside_of_a_new_one_is_new() {
     let job = |name: &str, system: &str, rights: &str| {

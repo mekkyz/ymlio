@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Today's part comes from a side that never had the value. Git leaves out the other side only if nothing of it is left.
+/// Today's part comes from a side that never had the value.
 #[test]
 fn a_value_went_away_with_its_part_on_a_merged_branch() {
     for (name, rest) in [("gone-with-its-part", ""), ("gone-with-its-part-2", "y: 1\n")] {
@@ -543,7 +543,7 @@ fn a_value_of_a_deleted_file_is_found_on_every_side() {
     assert_eq!(problem.hint, "the last version had a", "{problem}");
 }
 
-/// A branch starts at the other side of a merge, and the merge takes over only a part of it. Git then names only one side.
+/// Git names only one side of such a merge.
 #[test]
 fn a_merge_that_takes_only_a_part_of_a_branch() {
     let repository = Repository::new("partly-taken");
