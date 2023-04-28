@@ -71,7 +71,7 @@ pub use documents::DocumentTitle;
 pub use double_keys::DoubleKey;
 pub use editor::{Editor, ReadAs, SetOptions};
 pub use find::Found;
-pub use names::{compare_names, file_name, is_yaml_name, key_for, short_key};
+pub use names::{file_name, is_yaml_name, short_key};
 pub use parser::{Options, Templates, parse, parse_with};
 pub use path::{Path, Position, Step};
 pub use plan::{Mark, Part, Plan, PlannedFile};

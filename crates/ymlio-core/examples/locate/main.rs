@@ -115,7 +115,7 @@ fn report(name: &str, tree: &Tree) -> String {
         tree.is_template(),
         tree.tokens().len(),
         tree.is_covered(),
-        tree.anchors().expanded(),
+        tree.anchors().largest().nodes,
         problems.join(","),
         remarks.join(","),
         comments.join(","),

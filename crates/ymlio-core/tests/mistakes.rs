@@ -24,7 +24,6 @@ fn said(tree: &Tree) -> String {
     };
     add("", tree.problems());
     add("", &tree.unknown_aliases());
-    add("", &tree.endless_aliases());
     add("", &tree.double_key_problems());
     add("remark ", tree.remarks());
     if said.is_empty() { "-> nothing\n".into() } else { said }

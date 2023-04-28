@@ -25,7 +25,7 @@ pub fn check(text: &str, options: Options) {
             None => assert!(!tree.problems().is_empty(), "a document without a value"),
         }
     }
-    let _ = (tree.unknown_aliases(), tree.anchors().expanded());
+    let _ = (tree.unknown_aliases(), tree.anchors().largest());
 }
 
 fn check_nodes(tree: &Tree, root: NodeId) {

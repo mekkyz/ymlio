@@ -85,7 +85,7 @@ impl Tree<'_> {
     }
 
     /// Finds a document by its number, counted from 1, or by kind and name such as `Deployment/web`.
-    pub fn document_named(&self, wanted: &str) -> Result<usize> {
+    pub(crate) fn document_named(&self, wanted: &str) -> Result<usize> {
         let count = self.documents().len();
         let all: Vec<usize> = (0..count).collect();
         let wrong = |message: String| Err(Problem::new("no-such-document", message, ""));

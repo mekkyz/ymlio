@@ -234,7 +234,7 @@ impl<'p, 't> Cutter<'p, 't> {
                 .map(|(_, target, new)| {
                     let value = self.values.get(target).map_or("", String::as_str);
                     let first = Put::new(&places, *new).edits(value, way);
-                    // use the way that fits most values
+                    // not every value can be written this way, braces or the value as it is can still fit
                     first.or_else(|problem| {
                         if problem.code == "no-way" {
                             Put::new(&places, *new)
