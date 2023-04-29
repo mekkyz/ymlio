@@ -6,6 +6,7 @@ use events::events;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::process::ExitCode;
+use ymlio_core::json::string;
 use ymlio_core::{Kind, NodeId, Options, Problem, Style, Templates, Tree, Visit, parse_with, text};
 
 fn main() -> std::io::Result<ExitCode> {
@@ -47,7 +48,7 @@ fn main() -> std::io::Result<ExitCode> {
             }
             Err(problem) => {
                 has_problem = true;
-                let (name, message) = (json(name), json(&problem.to_string()));
+                let (name, message) = (string(name), string(&problem.to_string()));
                 writeln!(
                     output,
                     "{{\"file\":{name},\"errors\":[{{\"code\":\"unreadable\",\"message\":{message}}}]}}"
@@ -57,23 +58,6 @@ fn main() -> std::io::Result<ExitCode> {
     }
     output.flush()?;
     Ok(ExitCode::from(u8::from(has_problem)))
-}
-
-fn json(text: &str) -> String {
-    let mut json = String::from("\"");
-    for character in text.chars() {
-        match character {
-            '"' => json.push_str("\\\""),
-            '\\' => json.push_str("\\\\"),
-            '\n' => json.push_str("\\n"),
-            '\t' => json.push_str("\\t"),
-            '\r' => json.push_str("\\r"),
-            '\0'..='\x1F' | '\x7F' => json.push_str(&format!("\\u{:04x}", u32::from(character))),
-            _ => json.push(character),
-        }
-    }
-    json.push('"');
-    json
 }
 
 fn report(name: &str, tree: &Tree) -> String {
@@ -110,7 +94,7 @@ fn report(name: &str, tree: &Tree) -> String {
     format!(
         "{{\"file\":{},\"documents\":{},\"template\":{},\"tokens\":{},\"covered\":{},\"expanded\":{},\"errors\":[{}],\
          \"remarks\":[{}],\"comments\":[{}],\"nodes\":[{}]}}\n",
-        json(name),
+        string(name),
         tree.documents().len(),
         tree.is_template(),
         tree.tokens().len(),
@@ -130,8 +114,8 @@ fn problem(problem: Problem) -> String {
     format!(
         "{{\"line\":{line},\"column\":{column},\"offset\":{offset},\"code\":\"{}\",\"message\":{},\"hint\":{}}}",
         problem.code,
-        json(&problem.message),
-        json(&problem.hint)
+        string(&problem.message),
+        string(&problem.hint)
     )
 }
 
@@ -160,13 +144,13 @@ fn node(tree: &Tree, id: NodeId, document: usize, depth: usize) -> String {
     );
     // writing to a String cannot fail
     if node.kind != Kind::Alias {
-        let _ = write!(json_text, ",\"tag\":{}", json(&tree.tag(id)));
+        let _ = write!(json_text, ",\"tag\":{}", string(&tree.tag(id)));
     }
     if !node.is_collection() {
-        let _ = write!(json_text, ",\"value\":{}", json(&tree.value(id)));
+        let _ = write!(json_text, ",\"value\":{}", string(&tree.value(id)));
     }
     if let Some(name) = tree.anchor(id) {
-        let _ = write!(json_text, ",\"anchor\":{}", json(name));
+        let _ = write!(json_text, ",\"anchor\":{}", string(name));
     }
     json_text.push_str(if node.has_action { ",\"template\":true}" } else { "}" });
     json_text

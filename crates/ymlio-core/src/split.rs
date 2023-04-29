@@ -511,8 +511,6 @@ fn named(text: &str) -> String {
     }
 }
 
-// ---- marks
-
 /// The only key of a map that holds the text of a file.
 pub const RAW_MARK: &str = "__RAW";
 /// The only key of a map that names a file to read.

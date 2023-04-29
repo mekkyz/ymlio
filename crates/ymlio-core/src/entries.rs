@@ -139,8 +139,6 @@ impl<'text> Places<'text> {
         self.tree.raw(comment.span).trim_end_matches([' ', '\t'])
     }
 
-    // ---- entries
-
     /// Empty for a scalar.
     pub(crate) fn entries(&self, owner: NodeId) -> Rc<[Entry]> {
         if let Some(entries) = self.known.borrow().entries.get(&owner) {
@@ -222,8 +220,6 @@ impl<'text> Places<'text> {
     pub(crate) fn is_key(&self, id: NodeId) -> bool {
         self.entry_of(id).is_some_and(|entry| entry.key == Some(id))
     }
-
-    // ---- comments of entries
 
     /// From the first comment above the entry to the last one after it.
     pub(crate) fn comment_range(&self, entries: &[Entry], index: usize) -> Span {
@@ -311,8 +307,6 @@ impl<'text> Places<'text> {
         count_breaks(slice(self.text, start, end)) >= needed
     }
 
-    // ---- documents
-
     pub(crate) fn region(&self, number: usize) -> Region {
         let documents = self.tree.documents();
         let Some(document) = documents.get(number) else {
@@ -397,8 +391,6 @@ impl<'text> Places<'text> {
         };
         slice(self.text, document.span.start as usize, self.text.len()).starts_with('%') && document.has_start_mark
     }
-
-    // ---- indentation
 
     /// In source order.
     pub(crate) fn anchors(&self, document: usize) -> Rc<HashMap<String, Vec<NodeId>>> {

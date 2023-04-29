@@ -400,8 +400,6 @@ impl<'text> Parser<'text> {
         }
     }
 
-    // ---- places
-
     fn byte(&self, at: usize) -> Option<u8> {
         self.bytes.get(at).copied()
     }
@@ -485,8 +483,6 @@ impl<'text> Parser<'text> {
     fn margin_spaces(&self) -> i64 {
         self.margin().map_or(0, |margin| margin.spaces)
     }
-
-    // ---- tokens
 
     fn take(&mut self, kind: TokenKind, end: usize) {
         use TokenKind::{BlockText, Break, Comment, Double, Plain, Single, Space, Template, Unread};
@@ -594,8 +590,6 @@ impl<'text> Parser<'text> {
         self.take(TokenKind::Comment, end);
         Ok(())
     }
-
-    // ---- nodes
 
     fn add_node(&mut self, kind: Kind, style: Style, properties: Properties, start: usize, end: usize) -> NodeId {
         self.nodes.add(Node {

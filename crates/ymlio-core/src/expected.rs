@@ -142,8 +142,6 @@ impl<'a> Expected<'a> {
         self.base.is_some_and(|base| std::ptr::eq(base, tree))
     }
 
-    // ---- the data
-
     /// Compares documents, data, anchors, aliases and comments.
     pub(crate) fn check(&self, after: &Tree) -> Result<Checked> {
         after.check()?;
@@ -231,8 +229,6 @@ impl<'a> Expected<'a> {
             None => problem,
         }
     }
-
-    // ---- the bytes
 
     /// Applies the edits and checks the data and all bytes outside the changed entries.
     pub(crate) fn prove(&self, places: &Places<'a>, edits: &[Edit]) -> Result<(String, Checked)> {
@@ -421,8 +417,6 @@ fn after_comments(tree: &Tree, at: usize) -> usize {
         .last()
         .map_or(at, |token| token.span.end as usize)
 }
-
-// ---- walking through what is expected
 
 enum Frame<'a> {
     Walk {
