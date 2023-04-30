@@ -219,7 +219,6 @@ fn value_without_quotes(line: &Line) -> Option<Attempt> {
     Some(attempt.replace(at, at + value.len(), new))
 }
 
-/// A quote that does not close on the same line.
 fn open_quote(attempts: &mut Attempts, line: &Line) {
     let Some((at, value)) = line.value() else { return };
     let Some(quote @ ('"' | '\'')) = value.chars().next() else {

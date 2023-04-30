@@ -199,7 +199,6 @@ struct Comparison<'data> {
     translation: Vec<usize>,
     /// Each step with the index of its parent, so that paths are not copied.
     steps: Vec<(Option<usize>, Way)>,
-    /// A stack.
     tasks: Vec<Task>,
     document: Option<usize>,
     document_name: Option<String>,

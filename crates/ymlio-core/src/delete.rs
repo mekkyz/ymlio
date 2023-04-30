@@ -57,7 +57,6 @@ pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Do
     })
 }
 
-/// What happens to the empty lines around a deleted entry.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EmptyLines {
     OneGapStays,

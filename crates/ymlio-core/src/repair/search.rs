@@ -11,7 +11,6 @@ use crate::second_opinion::{SecondOpinion, ask};
 use crate::text::{Lines, Span};
 use crate::tree::Tree;
 
-/// How many repairs are shown.
 const MOST_REPAIRS: usize = 3;
 /// How many mistakes are repaired one after the other.
 const MOST_STEPS: usize = 5;
@@ -51,7 +50,6 @@ struct Path {
     text: String,
     steps: Vec<Step>,
     cost: u32,
-    /// The oddness of the repaired part.
     oddness: u32,
 }
 
@@ -70,7 +68,6 @@ pub(super) struct Search<'text> {
     done: Vec<Path>,
 }
 
-/// An attempt that was tried in the window.
 struct Tried {
     attempt: Attempt,
     edits: Vec<Edit>,

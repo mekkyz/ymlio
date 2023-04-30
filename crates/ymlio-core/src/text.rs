@@ -204,7 +204,6 @@ pub fn excerpt(text: &str) -> String {
     shown
 }
 
-/// How many names a message usually shows.
 pub(crate) const MOST_SHOWN: usize = 8;
 
 /// The names on one line, such as `a, b and 3 more`.

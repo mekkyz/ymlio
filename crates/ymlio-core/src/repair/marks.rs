@@ -169,7 +169,6 @@ fn equals_sign(line: &Line) -> Option<Attempt> {
     Some(attempt.replace(line.start + column + key.len(), end, ": "))
 }
 
-/// A comma at the end of a line, as in JSON.
 fn comma_at_end(line: &Line) -> Option<Attempt> {
     let (_, value) = line.value()?;
     let is_in_brackets = line.content().starts_with(['{', '[']);
@@ -244,7 +243,6 @@ fn missing_colon(attempts: &mut Attempts, number: usize, line: &Line) {
     }
 }
 
-/// A line without a dash among items.
 fn missing_dash(attempts: &mut Attempts, number: usize, line: &Line) {
     let page = attempts.page;
     let message = "this line is among the items of a list, but it has no dash";
@@ -533,7 +531,6 @@ fn braces_around_lines(attempts: &mut Attempts, number: usize, line: &Line) {
     attempts.add(attempt.replace(at, at + 1, "").replace(last.at(), last.at() + 1, ""));
 }
 
-/// A bracket that is not closed on this line.
 fn open_bracket(attempts: &mut Attempts, number: usize, line: &Line) {
     let Some((at, value)) = line.value() else { return };
     let Some(first @ ('[' | '{')) = value.chars().next() else {

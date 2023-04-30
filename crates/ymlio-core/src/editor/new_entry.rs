@@ -24,7 +24,6 @@ use crate::write::{Braces, Spot, in_braces, is_json, parse_plain, quoted_if_need
 #[derive(Clone, Debug)]
 pub(crate) struct NewEntry {
     pub(crate) key: Option<String>,
-    /// A text of its own.
     pub(crate) value: String,
 }
 

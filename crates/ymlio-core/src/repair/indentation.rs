@@ -66,7 +66,6 @@ fn is_document_mark(content: &str) -> bool {
     content == "---" || content.starts_with("--- #")
 }
 
-/// The columns that fit the lines around.
 fn columns_near(page: &Page, number: usize) -> Vec<usize> {
     const MOST_LINES: usize = 10;
     const MOST_COLUMNS: usize = 12;

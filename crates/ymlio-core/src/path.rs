@@ -264,7 +264,6 @@ fn escaped(text: &str) -> Option<(char, &str)> {
     Some((number, after))
 }
 
-/// Returns the key and the rest.
 fn quoted_key(text: &str) -> Option<(String, &str)> {
     let mut key = String::new();
     let mut characters = text.chars();

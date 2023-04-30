@@ -16,7 +16,6 @@ const NEIGHBOURS: usize = 2;
 /// Pieces of a text. Only complete entries are left out, so the rest keeps its meaning.
 pub(super) struct Window {
     pub(super) text: String,
-    /// The included spans in order.
     pieces: Vec<Span>,
     pub(super) is_whole: bool,
 }

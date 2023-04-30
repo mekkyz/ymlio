@@ -251,7 +251,6 @@ impl Parser<'_> {
         }
     }
 
-    /// Reads `|` or `>` and the text below.
     pub(super) fn block_text(&mut self, node: NodeId, around: i64) -> Parsed {
         let (given, keeps_all) = self.block_header()?;
         let start = self.position;

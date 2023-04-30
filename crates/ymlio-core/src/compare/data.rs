@@ -24,7 +24,6 @@ pub(super) struct Value<'tree> {
     pub(super) text: Cow<'tree, str>,
     /// Unquoted and without a tag.
     pub(super) is_plain: bool,
-    /// The tag as written.
     pub(super) tag: Option<String>,
     pub(super) entries: Vec<(ValueId, ValueId)>,
     pub(super) items: Vec<ValueId>,
@@ -59,7 +58,6 @@ pub struct Data<'tree> {
     pub(super) meanings: HashMap<Rc<Shape>, usize>,
 }
 
-/// A collection that is still being read.
 struct Open {
     node: NodeId,
     items: Vec<ValueId>,
