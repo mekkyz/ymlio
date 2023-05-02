@@ -5,7 +5,7 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Result};
 use crate::input::Source;
 use crate::output::{Colour, Ink, is_person_reading, one_line, print_bytes};
-use crate::places::{Choice, Named, Wanted};
+use crate::places::{Choice, Named, Wanted, document_name};
 use clap::Command;
 use ymlio_core::text::visible;
 use ymlio_core::{Kind, NodeId, Path, Step, Tree};
@@ -64,7 +64,6 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(Answer::Fine)
 }
 
-/// Every value of a file, for `ymlio FILE` in a pipe too.
 pub(crate) fn print_all(source: &Source) -> Result<()> {
     let tree = source.tree()?;
     let documents = tree.documents().iter().enumerate();
@@ -78,14 +77,14 @@ struct Line {
     value: String,
 }
 
-/// What is still to do on the way through a value, the last one comes first.
+/// What is left to do on the way through a value.
 enum Task {
     Value(NodeId),
     Down(Step),
     Up,
 }
 
-/// All single values below one, and maps and lists with nothing in them.
+/// All single values below one, and empty maps and lists.
 fn lines(tree: &Tree, start: NodeId, path: &Path) -> Vec<Line> {
     let mut found = Vec::new();
     let mut steps = path.steps().to_vec();
@@ -129,7 +128,7 @@ fn lines(tree: &Tree, start: NodeId, path: &Path) -> Vec<Line> {
     found
 }
 
-/// A map or a list as a key is shown as it is written. No path leads there.
+/// No path leads to a map or a list as a key, so it is shown as it is written.
 fn key_name(tree: &Tree, key: NodeId) -> String {
     let node = tree.node(key);
     if node.is_collection() {
@@ -153,10 +152,11 @@ fn print(tree: &Tree, documents: Vec<(usize, Vec<Line>)>) -> Result<()> {
     let has_several = documents.len() > 1;
     let name = |document: usize| {
         let title = tree.document_title(document);
-        if title.kind.is_empty() || title.name.is_empty() || title.name.contains('{') {
+        // a name in a template is not known yet
+        if title.name.contains('{') {
             (document + 1).to_string()
         } else {
-            format!("{}/{}", title.kind, title.name)
+            document_name(&title, document)
         }
     };
     let mut text = String::new();

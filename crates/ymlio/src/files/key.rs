@@ -1,4 +1,4 @@
-//! Shows that the notes of a stopped run come from this person on this computer, and not from a repository or an archive.
+//! Proves that the notes of a stopped run were written on this computer and do not come from a repository.
 
 use std::env;
 use std::fs;
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct Key(u64, u64);
 
 impl Key {
-    /// The key of this person, which is made at its first use. `None` if there is no place for it.
+    /// Created at the first use. `None` if there is no place for it.
     pub(super) fn own() -> Option<Key> {
         #[cfg(test)]
         return tests::KEY.get();
@@ -20,13 +20,12 @@ impl Key {
     #[cfg_attr(test, allow(dead_code, reason = "the tests have keys of their own"))]
     fn at(file: &Path) -> Option<Key> {
         read(file).or_else(|| {
-            // another run may be faster, then its key counts
+            // another run may be faster, and then its key counts
             let _ = create(file);
             read(file)
         })
     }
 
-    /// Nobody can work this out for another text without the key.
     pub(super) fn proof(self, text: &str) -> String {
         #[expect(deprecated, reason = "the only hash with a key in the standard library, SipHash 2-4")]
         let mut hasher = std::hash::SipHasher::new_with_keys(self.0, self.1);
@@ -51,7 +50,7 @@ fn create(file: &Path) -> Result<()> {
     builder.create(folder)?;
     let new = folder.join(format!("key-{}", super::name::random()));
     let result = write(&new).and_then(|()| match fs::hard_link(&new, file) {
-        // what stands there is no key, or the disk knows no second names
+        // the file there is no key, or the disk has no hard links
         Err(_) if read(file).is_none() => fs::rename(&new, file),
         _ => Ok(()),
     });
@@ -69,7 +68,7 @@ fn write(file: &Path) -> Result<()> {
     file.sync_all()
 }
 
-/// Where programs keep what they need from one run to the next.
+/// Where programs keep their state.
 #[cfg_attr(test, allow(dead_code, reason = "the tests have keys of their own"))]
 fn folder() -> Option<PathBuf> {
     let absolute = |name: &str| env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());

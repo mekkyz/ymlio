@@ -1,4 +1,4 @@
-//! The file that a run keeps open while it works: it is the lock, and it holds the notes for the next run.
+//! The file that is the lock of a run and holds its notes for the next one.
 
 use super::check::in_folder;
 use super::folder::{Folder, has_same_owner};
@@ -23,19 +23,17 @@ pub(super) struct Control {
 }
 
 pub(super) enum Refused {
-    /// Nothing can be created in this folder.
     NotWritable(Error),
-    /// The folder itself is gone.
     Gone,
     Problem(Problem),
 }
 
 impl Control {
-    /// Waits until no other run works in this folder. The system gives the lock back when a process ends, however it ends.
+    /// Waits for the lock. The system releases it when a process ends, also after a kill.
     pub(super) fn take(folder: &Folder, path: &Path, options: &Options) -> Result<Control, Refused> {
         let start = Instant::now();
         let mut pause = Duration::from_millis(1);
-        // only refusals in a row count, not the time spent waiting for others
+        // the time of refusals in a row, without the waiting for others
         let mut refused_since = None;
         loop {
             if options.is_stopped() {
@@ -69,7 +67,7 @@ impl Control {
         }
     }
 
-    /// True if a run works in this folder right now. The notes of a dead one are given back.
+    /// Looks without taking the lock.
     pub(super) fn look(folder: &Folder) -> IoResult<Look> {
         let mut file = match folder.open_existing(CONTROL_FILE) {
             Ok(file) => file,
@@ -103,14 +101,14 @@ impl Control {
         let is_locked = match lock(&file) {
             Ok(()) => true,
             Err(TryLockError::WouldBlock) => false,
-            // without locks the one who created the file works, as for git
+            // on a disk without locks, the run that created the file works
             Err(TryLockError::Error(_)) => is_new,
         };
         // the run before may have removed the file while this one waited for it
         Ok((is_locked && folder.is_file_at(&file, CONTROL_FILE)?).then_some(Control { file, is_new }))
     }
 
-    /// What the last run has left, nothing if it came to its end.
+    /// The notes of the last run, empty if it came to its end.
     pub(super) fn read(&mut self) -> IoResult<Vec<u8>> {
         if self.is_new {
             Ok(Vec::new())
@@ -119,7 +117,7 @@ impl Control {
         }
     }
 
-    /// Some file systems give every file the same owner, so only a new file shows who this is here.
+    /// Compares with a new file, because some file systems give every file the same owner.
     pub(super) fn is_mine(&self, folder: &Folder) -> IoResult<bool> {
         if self.is_new {
             return Ok(true);
@@ -140,32 +138,30 @@ impl Control {
         Ok(is_mine)
     }
 
-    /// Replaces the notes. The state is written last, so half of the notes never count.
+    /// Replaces the notes. They only count after `set_state`.
     pub(super) fn write(&mut self, notes: &str) -> IoResult<()> {
         self.file.set_len(0)?;
         self.file.seek(SeekFrom::Start(0))?;
         self.file.write_all(notes.as_bytes())
     }
 
-    /// Says how far the run is. It replaces a few bytes and needs no new space on the disk.
+    /// Replaces a few bytes in the notes, so a full disk is no problem.
     pub(super) fn set_state(&mut self, state: State) -> IoResult<()> {
         self.file.seek(SeekFrom::Start(State::PLACE))?;
         self.file.write_all(state.word().as_bytes())
     }
 
-    /// Waits until the notes are on the disk.
     pub(super) fn sync(&self) -> IoResult<()> {
         self.file.sync_all()
     }
 
-    /// Ends the run. The file goes first, so nobody can take a lock that is worth nothing.
+    /// Removes the file before the lock ends, so that nobody locks a file that is gone.
     pub(super) fn release(self, folder: &Folder) {
         // if it stays, the next run finds a file without notes and takes it
         let _ = folder.remove_file(CONTROL_FILE);
     }
 }
 
-/// What can be seen without taking the lock.
 pub(super) enum Look {
     Free,
     Working,
@@ -222,15 +218,15 @@ mod tests {
     use super::super::tests::{FORCE, TestFolder, expect, file, kill};
     use super::super::write;
     use super::*;
+    use std::cell::Cell;
 
     thread_local! {
-        /// Some network disks know no locks.
-        pub(super) static WITHOUT_LOCKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-
-    thread_local! {
-        /// Happens once between opening the file and locking it.
-        pub(super) static BEFORE_LOCK: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+        /// Some network disks have no locks.
+        pub(super) static WITHOUT_LOCKS: Cell<bool> = const { Cell::new(false) };
+        /// Runs once between opening the file and locking it.
+        pub(super) static BEFORE_LOCK: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+        /// A test cannot create files of another user.
+        pub(super) static OF_ANOTHER_USER: Cell<bool> = const { Cell::new(false) };
     }
 
     /// On Windows nobody else can open the file before it is closed, so this cannot happen there.
@@ -239,10 +235,10 @@ mod tests {
     fn the_lock_of_a_file_that_is_gone_is_worth_nothing() {
         let folder = TestFolder::new();
         let control = folder.add(CONTROL_FILE, "");
-        let (path, other) = (control.clone(), std::rc::Rc::new(std::cell::Cell::new(None)));
+        let (path, other) = (control.clone(), std::rc::Rc::new(Cell::new(None)));
         let keep = other.clone();
         BEFORE_LOCK.set(Some(Box::new(move || {
-            // the run before ends, and another one begins
+            // the last run ends, and another one begins
             std::fs::remove_file(&path).unwrap();
             let file = File::create(&path).unwrap();
             file.try_lock().unwrap();
@@ -260,11 +256,6 @@ mod tests {
         drop(other.take());
         write(&folder, vec![file("a.yml", "a")], &FORCE).unwrap();
         assert_eq!(folder.names(), ["a.yml"]);
-    }
-
-    thread_local! {
-        /// A test cannot create files of another user.
-        pub(super) static OF_ANOTHER_USER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Finding files: folders with everything in them, and patterns such as `k8s/**/*.yml`.
+//! Finds files by name, by folder and by a pattern such as `k8s/**/*.yml`.
 
 use crate::command_line::Call;
 use crate::failure::{Failure, Result};
@@ -15,18 +15,17 @@ use ymlio_core::is_yaml_name;
 pub(crate) struct FoundFile {
     pub(crate) place: String,
     pub(crate) name: String,
-    /// The person named this file and not only its folder or a pattern.
+    /// False for a file that comes from a folder or a pattern.
     pub(crate) is_named: bool,
 }
 
-/// The signs between folders in a pattern. Windows has two, and neither can be part of a name there.
 const BETWEEN_FOLDERS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
 
 pub(crate) fn is_pattern(text: &str) -> bool {
     text.contains(['*', '?', '['])
 }
 
-/// Puts the files of folders and patterns in their place, sorted by name.
+/// The files of all words in their order, the ones of a folder or a pattern sorted by name.
 pub(crate) fn find_files(call: &Call, words: &[String]) -> Result<Vec<FoundFile>> {
     let mut left_out = LeftOut::default();
     let found = find(call, words, &mut left_out)?;
@@ -34,11 +33,10 @@ pub(crate) fn find_files(call: &Call, words: &[String]) -> Result<Vec<FoundFile>
     Ok(found)
 }
 
-/// What nobody asked for by name.
 #[derive(Default)]
 struct LeftOut {
     links: Vec<String>,
-    /// Pipes, devices and so on, which could keep the program waiting forever.
+    /// Pipes and devices, reading them could wait forever.
     others: Vec<String>,
 }
 
@@ -81,7 +79,7 @@ fn find(call: &Call, words: &[String], left_out: &mut LeftOut) -> Result<Vec<Fou
     Ok(found)
 }
 
-/// The YAML files of some folders, patterns and names, each only once.
+/// The YAML files of a folder or a pattern, or a named file whatever it is.
 pub(crate) fn find_yaml(call: &Call, word: &str) -> Result<Vec<FoundFile>> {
     let mut left_out = LeftOut::default();
     let mut found = find(call, &[word.to_string()], &mut left_out)?;
@@ -138,7 +136,7 @@ enum Met {
     Link,
 }
 
-/// Goes through a folder in the order of the names. Nothing below a link is visited.
+/// Visits everything below a folder in the order of the names, but nothing below a link.
 fn walk(folder: &Path, before: &str, visit: &mut impl FnMut(&str, Met)) -> std::result::Result<(), (PathBuf, Error)> {
     let wrong = |error| (folder.to_path_buf(), error);
     let entries = fs::read_dir(folder)
@@ -167,42 +165,31 @@ fn walk(folder: &Path, before: &str, visit: &mut impl FnMut(&str, Met)) -> std::
     Ok(())
 }
 
-/// Leaves out the files that a pattern of `--exclude` fits: a name of a file or a folder, or a whole path with a `/`.
 pub(crate) fn exclude(found: &mut Vec<FoundFile>, patterns: &[String]) {
-    let letters = |text: &str| text.chars().collect::<Vec<_>>();
-    let is_excluded = |place: &str| {
-        let parts: Vec<&str> = place
-            .split(BETWEEN_FOLDERS)
-            .filter(|part| !matches!(*part, "" | "."))
-            .collect();
-        patterns.iter().any(|pattern| {
-            let wanted: Vec<&str> = pattern
-                .split(BETWEEN_FOLDERS)
-                .filter(|part| !matches!(*part, "" | "."))
-                .collect();
-            let fits = |parts: &[&str]| {
-                parts.len() >= wanted.len()
-                    && wanted
-                        .iter()
-                        .zip(parts)
-                        .all(|(wanted, part)| fits(&letters(wanted), &letters(part)))
-            };
-            match wanted.as_slice() {
-                [] => false,
-                [_] => parts.iter().any(|part| fits(&[part])),
-                _ => fits(&parts),
-            }
-        })
-    };
-    found.retain(|file| !is_excluded(&file.place));
+    found.retain(|file| !patterns.iter().any(|pattern| is_excluded(&file.place, pattern)));
 }
 
-/// Files that the system or a killed run left in a folder.
+/// A pattern without `/` fits any file or folder on the way, one with `/` starts where the path starts.
+fn is_excluded(place: &str, pattern: &str) -> bool {
+    let (parts, wanted) = (parts_of(place), parts_of(pattern));
+    match wanted.as_slice() {
+        [] => false,
+        [wanted] => parts.iter().any(|part| fits(wanted, part)),
+        _ => parts.len() >= wanted.len() && wanted.iter().zip(parts).all(|(wanted, part)| fits(wanted, part)),
+    }
+}
+
+fn parts_of(path: &str) -> Vec<&str> {
+    let parts = path.split(BETWEEN_FOLDERS);
+    parts.filter(|part| !matches!(*part, "" | ".")).collect()
+}
+
+/// Files of the system, and what a killed run left behind.
 fn is_rubbish(name: &str) -> bool {
     matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini") || is_own(name)
 }
 
-/// The name in a combined file never leads out of a folder, as a split would refuse that.
+/// The key in a combined file. It never leads out of the folder, because a split would refuse that.
 pub(crate) fn stored_name(place: &str) -> String {
     let path = Path::new(place);
     let mut parts: Vec<String> = Vec::new();
@@ -219,7 +206,7 @@ pub(crate) fn stored_name(place: &str) -> String {
     parts.join("/")
 }
 
-/// The folder in front of the first part with a sign of a pattern, `.` without one.
+/// The folder in front of the first `*`, `?` or `[`.
 pub(crate) fn fixed_folder(pattern: &str) -> String {
     let parts: Vec<&str> = pattern.split(BETWEEN_FOLDERS).collect();
     let fixed: Vec<&str> = parts.iter().copied().take_while(|part| !is_pattern(part)).collect();
@@ -235,7 +222,6 @@ pub(crate) fn fixed_folder(pattern: &str) -> String {
     }
 }
 
-/// All files and folders that fit a pattern, sorted by name.
 fn matches(pattern: &str) -> Vec<String> {
     let mut parts = pattern.split(BETWEEN_FOLDERS).peekable();
     let mut found = vec![String::new()];
@@ -266,7 +252,7 @@ fn matches(pattern: &str) -> Vec<String> {
     found
 }
 
-/// The entries of one folder that fit one part of a pattern. `**` stands for the folder and all folders below it.
+/// The entries of a folder that fit one part of a pattern. `**` is the folder and all folders below it.
 fn step(folder: &str, part: &str) -> Vec<String> {
     let join = |name: &str| match folder {
         "" => name.to_string(),
@@ -300,13 +286,14 @@ fn step(folder: &str, part: &str) -> Vec<String> {
         .filter_map(|entry| entry.file_name().into_string().ok())
         // as in a shell, only a dot in the pattern finds hidden files
         .filter(|name| !name.starts_with('.') || part.starts_with('.'))
-        .filter(|name| fits(&part.chars().collect::<Vec<_>>(), &name.chars().collect::<Vec<_>>()))
+        .filter(|name| fits(part, name))
         .map(|name| join(&name))
         .collect()
 }
 
 /// `*` stands for any letters, `?` for one, `[a-c]` for one of these and `[!a]` for any other.
-fn fits(pattern: &[char], name: &[char]) -> bool {
+fn fits(pattern: &str, name: &str) -> bool {
+    let (pattern, name): (Vec<char>, Vec<char>) = (pattern.chars().collect(), name.chars().collect());
     let (mut at, mut place) = (0, 0);
     // where to go on if the last * has to take one letter more
     let mut again: Option<(usize, usize)> = None;
@@ -364,7 +351,6 @@ mod tests {
 
     #[test]
     fn patterns_fit_like_in_a_shell() {
-        let letters = |text: &str| text.chars().collect::<Vec<_>>();
         for (pattern, name, expected) in [
             ("*.yml", "a.yml", true),
             ("*.yml", "a.yaml", false),
@@ -380,10 +366,10 @@ mod tests {
             ("[x", "[x", true),
             ("d*p", "deep", true),
         ] {
-            assert_eq!(fits(&letters(pattern), &letters(name)), expected, "{pattern} {name}");
+            assert_eq!(fits(pattern, name), expected, "{pattern} {name}");
         }
         let (stars, long) = ("*a".repeat(200), "a".repeat(5000) + "b");
-        assert!(!fits(&letters(&stars), &letters(&long)), "this ends quickly");
+        assert!(!fits(&stars, &long), "this ends quickly");
     }
 
     #[test]

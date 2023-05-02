@@ -1,4 +1,4 @@
-//! `ymlio combine`: files together in one file.
+//! `ymlio combine`: put files together into one.
 
 use super::parts::{PartOptions, open_folder};
 use super::{Entry, Group, dry_run, force, option, put_back, switch};
@@ -9,6 +9,7 @@ use crate::input::{
     STANDARD_INPUT, broken_one, decode, explain, is_same_file, note_stopped, settle, without_old_header,
 };
 use crate::output::{print_text, say, say_note, say_notes};
+use crate::places::document_name;
 use crate::preview::Changes;
 use crate::search::{FoundFile, find_files};
 use crate::writing::{private_mode, say_saved, write_named};
@@ -58,7 +59,7 @@ write. An older result of ymlio is overwritten, any other file only with --force
     run,
 };
 
-/// The flags that mean nothing without `--into`.
+/// Flags that need `--into`.
 const ONLY_INTO: &[&str] = &["delete", "at", "by", "name", "allow-outside"];
 const NEVER_INTO: &[&str] = &["output", "stdout", "extend", "documents", "short-keys", "force"];
 
@@ -90,11 +91,10 @@ fn define(command: Command) -> Command {
     PartOptions::flags(command)
 }
 
-/// Where the result goes.
 struct Target {
     inputs: Vec<String>,
     output: String,
-    /// The person wrote no flag, so the last name was taken.
+    /// There was no flag for the output, so it is the last name.
     is_last_name: bool,
 }
 
@@ -114,34 +114,9 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let target = target(call, words)?;
     let has_output = target.output != STANDARD_INPUT;
-    if !has_output && call.has("extend") {
-        return Err(Failure::wrong_use("--extend needs a file to add to, name it with -o"));
-    }
     let is_trial = call.has("dry-run");
-    if !has_output && is_trial {
-        let message = "--dry-run shows what would change in a file, and here none is written";
-        return Err(Failure::wrong_use(message).tip("leave it out"));
-    }
-    if target.inputs.iter().any(|input| input == STANDARD_INPUT) {
-        return Err(Failure::wrong_use(
-            "standard input has no name that could become a key, save it as a file first",
-        ));
-    }
-    for folder in target.inputs.iter().filter(|input| Path::new(input).is_dir()) {
-        open_folder(call, folder, is_trial)?;
-    }
-    let mut found = find_files(call, &target.inputs)?;
-    if is_trial {
-        found.iter().for_each(|file| note_stopped(&file.place));
-    } else {
-        let mut is_settled = has_output && settle(&target.output)?;
-        for file in &found {
-            is_settled |= settle(&file.place)?;
-        }
-        if is_settled {
-            found = find_files(call, &target.inputs)?;
-        }
-    }
+    check_target(call, &target)?;
+    let mut found = find_inputs(call, &target, is_trial)?;
     let count = found.len();
     if has_output {
         found.retain(|file| !is_same_file(&file.place, &target.output));
@@ -194,7 +169,6 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(Answer::Fine)
 }
 
-/// Tells which names are inputs and which one is the output.
 fn target(call: &Call, mut words: Vec<String>) -> Result<Target> {
     call.only_one("stdout", "output")?;
     call.only_one("extend", "documents")?;
@@ -230,6 +204,44 @@ fn target(call: &Call, mut words: Vec<String>) -> Result<Target> {
     }
 }
 
+fn check_target(call: &Call, target: &Target) -> Result<()> {
+    let has_output = target.output != STANDARD_INPUT;
+    if !has_output && call.has("extend") {
+        return Err(Failure::wrong_use("--extend needs a file to add to, name it with -o"));
+    }
+    if !has_output && call.has("dry-run") {
+        let message = "--dry-run shows what would change in a file, and here none is written";
+        return Err(Failure::wrong_use(message).tip("leave it out"));
+    }
+    if target.inputs.iter().any(|input| input == STANDARD_INPUT) {
+        return Err(Failure::wrong_use(
+            "standard input has no name that could become a key, save it as a file first",
+        ));
+    }
+    Ok(())
+}
+
+/// Finds the files after everything from stopped runs is taken back.
+fn find_inputs(call: &Call, target: &Target, is_trial: bool) -> Result<Vec<FoundFile>> {
+    for folder in target.inputs.iter().filter(|input| Path::new(input).is_dir()) {
+        open_folder(call, folder, is_trial)?;
+    }
+    let found = find_files(call, &target.inputs)?;
+    if is_trial {
+        found.iter().for_each(|file| note_stopped(&file.place));
+        return Ok(found);
+    }
+    let mut is_settled = settle(&target.output)?;
+    for file in &found {
+        is_settled |= settle(&file.place)?;
+    }
+    if is_settled {
+        find_files(call, &target.inputs)
+    } else {
+        Ok(found)
+    }
+}
+
 fn also_input(output: &str) -> Failure {
     let message = format!("{output} is the output and also one of the inputs");
     Failure::new(message).tip("leave it out or choose another output")
@@ -247,8 +259,7 @@ fn not_from_ymlio(call: &Call, target: &Target) -> Failure {
         .tip(format!("{} overwrites it", call.with("--force")))
 }
 
-/// True if the old content of the output can be written again, so that nothing is lost: an older version wrote it, or it
-/// looks as if `combine` had made it from these files.
+/// True if nothing is lost with the old content of the output: it looks as if `combine` had made it from these files.
 fn is_result(before: &str, after: &str, inputs: &[FoundFile]) -> bool {
     if before.trim().is_empty() || before == after || without_old_header(before).len() < before.len() {
         return true;
@@ -264,14 +275,14 @@ fn is_result(before: &str, after: &str, inputs: &[FoundFile]) -> bool {
     if let Some(entries) = files_at_top(&before) {
         return entries.iter().any(|key| is_name(key));
     }
-    // short keys and documents have no names of files, so something of it has to be in the inputs as it is
+    // short keys and documents have no file names, so at least one piece has to be the same
     let (old, new) = (pieces(&before), pieces(&after));
     let has_twin =
         |(name, text): &(String, String)| new.iter().any(|(other, content)| content == text || other == name);
     old.iter().all(has_twin) && old.iter().any(|piece| new.contains(piece))
 }
 
-/// The keys of a map in which every key is the name of a file. `None` for everything else.
+/// The keys at the top, `None` if one of them is not the name of a file.
 fn files_at_top(tree: &Tree) -> Option<Vec<String>> {
     let [document] = tree.documents() else { return None };
     let root = document.root.filter(|root| tree.node(*root).kind == Kind::Map)?;
@@ -284,7 +295,7 @@ fn files_at_top(tree: &Tree) -> Option<Vec<String>> {
     (!names.is_empty()).then_some(names)
 }
 
-/// Every key with its value, or every document with its kind and name or its number.
+/// Every key with its value, or every document with its name.
 fn pieces(tree: &Tree) -> Vec<(String, String)> {
     let text = |document, path: &YamlPath| tree.edit_text(document, path).unwrap_or_default();
     let root = match tree.documents() {
@@ -301,13 +312,7 @@ fn pieces(tree: &Tree) -> Vec<(String, String)> {
             .collect();
     }
     let documents = (0..tree.documents().len()).map(|number| {
-        let title = tree.document_title(number);
-        let has_name = !title.kind.is_empty() && !title.name.is_empty();
-        let name = if has_name {
-            format!("{}/{}", title.kind, title.name)
-        } else {
-            (number + 1).to_string()
-        };
+        let name = document_name(&tree.document_title(number), number);
         (name, text(number, &YamlPath::default()).trim().to_string())
     });
     documents.collect()
@@ -336,7 +341,7 @@ fn combined(call: &Call, found: &[FoundFile], output: &str, before: Option<&[u8]
             ..File::yaml(&file.name, decode(&file.place, &content)?)
         });
     }
-    // the key of a text is its name, so Dockerfile.yml cannot have the short key beside a Dockerfile
+    // Dockerfile.yml cannot have the short key Dockerfile beside a text with this name
     let texts: Vec<String> = files
         .iter()
         .filter(|file| file.is_text)

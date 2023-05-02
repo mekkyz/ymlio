@@ -14,11 +14,11 @@ categories = ["command-line-utilities"]
 
 [dependencies]
 ymlio-core.workspace = true
-# the words of a command line, their help and their mistakes
+# reads the command line and writes the help
 clap = { version = "4.6.10", default-features = false, features = ["std", "help", "usage", "error-context"] }
 # the tab key in bash, zsh, fish and PowerShell; an exact version, because this part of it may still change
 clap_complete = { version = "=4.6.12", features = ["unstable-dynamic"] }
-# after Ctrl-C everything is as it was before; the standard library cannot notice it
+# notices Ctrl-C, which the standard library cannot
 signal-hook = { version = "0.3.18", default-features = false }
 # names that differ only in the form of a letter such as é are one file on macOS
 unicode-normalization = "0.1.26"
@@ -36,7 +36,7 @@ rustix = { version = "1.1.6", default-features = false, features = ["std", "even
 signal-hook = { version = "0.3.18", default-features = false, features = ["iterator"] }
 
 [target."cfg(unix)".dev-dependencies]
-# some tests mean nothing for the user root, and others need a terminal of their own
+# for tests that skip the user root or need a terminal
 rustix = { version = "1.1.6", default-features = false, features = ["process", "pty", "termios"] }
 
 [lints]

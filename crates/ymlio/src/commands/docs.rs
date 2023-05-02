@@ -1,4 +1,4 @@
-//! `ymlio docs`: one page for each command. They are made from the help, so they never say something else.
+//! `ymlio docs`: one page for each command, made from its help.
 
 use super::{ALL, Entry};
 use crate::command_line::Call;
@@ -68,22 +68,13 @@ fn overview() -> String {
 }
 
 fn page(entry: &Entry) -> String {
-    let usage: String = entry
-        .usage
-        .lines()
-        .map(|line| format!("ymlio {} {line}\n", entry.name))
-        .collect();
-    let usage = if usage.is_empty() {
-        format!("ymlio {}\n", entry.name)
-    } else {
-        usage
-    };
+    let usage = entry.usage_lines().join("\n");
     let examples = entry.examples.trim_matches('\n').lines();
     let examples: String = examples
         .map(|line| format!("{}\n", line.strip_prefix("  ").unwrap_or(line).trim_end()))
         .collect();
     format!(
-        "# ymlio {}\n\n{}.\n\n```text\n{usage}```\n\n## Description\n\n```text\n{}\n```\n\n## Examples\n\n```sh\n{examples}```\n\n\
+        "# ymlio {}\n\n{}.\n\n```text\n{usage}\n```\n\n## Description\n\n```text\n{}\n```\n\n## Examples\n\n```sh\n{examples}```\n\n\
          ## Flags\n\n```text\n{}\n```\n",
         entry.name,
         entry.summary,

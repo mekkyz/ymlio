@@ -1,7 +1,7 @@
 //! `ymlio delete`: remove entries.
 
-use super::changes::{Request, Work, change_file};
-use super::{Entry, Group, dry_run, many, yaml_file};
+use super::changes::{Request, Work, change};
+use super::{Entry, Group, dry_run, yaml_file};
 use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
@@ -52,29 +52,18 @@ fn run(call: &Call) -> Result<Answer> {
     let words = call.values("words");
     refuse_files_as_paths(call, &word, &words)?;
     let named = Named::read(&word);
-    let mut steps = Vec::new();
-    if let Some((line, column)) = named.line {
-        let typed = word.clone();
-        steps.push(Work::Delete {
-            wanted: Wanted::Line { typed, line, column },
-        });
-    }
+    let mut wanted: Vec<Wanted> = Wanted::line(&word, &named).into_iter().collect();
     for path in &words {
-        steps.push(Work::Delete {
-            wanted: Wanted::path(call, path)?,
-        });
+        wanted.push(Wanted::path(call, path)?);
     }
-    if steps.is_empty() {
+    if wanted.is_empty() {
         return Err(Failure::wrong_use("PATH is missing"));
     }
     let request = Request {
-        steps,
+        steps: wanted.into_iter().map(|wanted| Work::Delete { wanted }).collect(),
         choice: Choice::of_changes(call)?,
         options: SetOptions::default(),
         is_trial: call.has("dry-run"),
     };
-    if many::is_several(&named.file) {
-        return many::change_files(call, &named.file, &request);
-    }
-    change_file(call, &named.file, &request)
+    change(call, &named.file, &request)
 }

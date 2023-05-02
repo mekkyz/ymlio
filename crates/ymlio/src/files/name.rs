@@ -1,4 +1,4 @@
-//! Which names are safe, and which ones are the same file for some systems.
+//! Which names are safe, and which ones are the same file on some systems.
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
@@ -9,10 +9,10 @@ use ymlio_core::text::excerpt;
 const LONGEST_PART: usize = 255;
 const FORBIDDEN_ON_WINDOWS: &str = "<>:\"|?*";
 
-/// The file that holds the lock and the notes of a run. It is only there while one works, or after one was killed.
+/// The lock and the notes of a run, only there while one works or after a kill.
 pub(super) const CONTROL_FILE: &str = ".ymlio-unfinished";
 
-/// Always the same name, so the next repair removes it if one is killed.
+/// Always the same name, so that the next run removes it after a kill.
 pub(super) const OWNER_TEST: &str = ".ymlio-0000000000000000-0.new";
 
 /// The name without `./`, or what is wrong with it.
@@ -99,7 +99,7 @@ fn starts_with_drive_letter(name: &str) -> bool {
     letters.next().is_some_and(|letter| letter.is_ascii_alphabetic()) && letters.next() == Some(':')
 }
 
-/// Also finds names with an extension, such as `nul.yml`.
+/// Windows also takes `nul.yml` for a device.
 fn is_device(part: &str) -> bool {
     let stem = part
         .split(['.', ':'])
@@ -121,7 +121,7 @@ fn is_device(part: &str) -> bool {
     matches!((port.next(), port.next()), (Some('0'..='9' | '¹' | '²' | '³'), None))
 }
 
-/// The same text for names that Windows or macOS take for one file: upper case and the form of `é` do not count.
+/// The same for names that are one file on Windows or macOS, where case and the form of `é` do not count.
 pub fn folded(name: &str) -> String {
     name.nfd()
         .map(|letter| single(letter.to_uppercase()).unwrap_or(letter))
@@ -144,17 +144,16 @@ pub(super) fn halves(name: &str) -> (&str, &str) {
     name.rsplit_once('/').unwrap_or(("", name))
 }
 
-/// A number that no other run has.
 pub(super) fn random() -> String {
     format!("{:016x}", RandomState::new().build_hasher().finish())
 }
 
-/// The name of the new content of a file before it gets its place.
+/// Holds the new content of a file until it gets its place.
 pub(super) fn new_copy(name: &str, run: &str, number: usize) -> String {
     beside(name, &format!(".ymlio-{run}-{number}.new"))
 }
 
-/// The second name of the old content until everything is written.
+/// Holds the old content until everything is written.
 pub(super) fn old_copy(name: &str, run: &str, number: usize) -> String {
     beside(name, &format!(".ymlio-{run}-{number}.old"))
 }
@@ -166,7 +165,7 @@ fn beside(name: &str, other: &str) -> String {
     }
 }
 
-/// True for the files that a run needs for itself. Whoever reads a folder has to leave them out.
+/// True for the files of a run itself, which nobody else should read.
 pub fn is_own(name: &str) -> bool {
     if name == CONTROL_FILE {
         return true;
@@ -196,7 +195,7 @@ pub(super) fn shown(name: &str) -> String {
     }
 }
 
-/// Puts line breaks and other special characters into a form that fits on one line.
+/// Writes control characters as `%0a`, so that a name fits on one line.
 pub(super) fn escape(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
     for letter in text.chars() {
@@ -209,7 +208,6 @@ pub(super) fn escape(text: &str) -> String {
     result
 }
 
-/// The text before [`escape`].
 pub(super) fn unescape(text: &str) -> Option<String> {
     let mut pieces = text.split('%');
     let mut result = String::from(pieces.next()?);

@@ -77,12 +77,12 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(Answer::Different)
 }
 
-/// Git hands over the hash of a version, or a point for a file that is not there.
+/// The hash of a version, or a dot for a file that is not there.
 fn is_object(word: &str) -> bool {
     word == "." || word.len() >= 40 && word.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// Git calls with `NAME OLD OLD-HASH OLD-MODE NEW NEW-HASH NEW-MODE`, and an exit code other than 0 would stop it.
+/// Git calls with `NAME OLD OLD-HASH OLD-MODE NEW NEW-HASH NEW-MODE` and stops after any exit code but 0.
 fn run_for_git(call: &Call, name: &str, old: &str, new: &str) -> Result<Answer> {
     let ink = Ink::for_data();
     let heading = format!("ymlio diff {name}");
@@ -90,7 +90,7 @@ fn run_for_git(call: &Call, name: &str, old: &str, new: &str) -> Result<Answer> 
     match compare_files(call, old, new) {
         Ok(report) if report.differences.is_empty() => print_bytes(b"  only the layout or comments are different\n")?,
         Ok(report) => print_report(&report)?,
-        // the old version of a file can be broken, and git has to go on with the next one
+        // git has to go on with the next file
         Err(failure) => failure.show(&call.command()),
     }
     Ok(Answer::Fine)
@@ -125,7 +125,7 @@ fn print_report(report: &Report) -> Result<()> {
     Ok(())
 }
 
-/// Differences as a list of objects. All lines but the first start with some spaces.
+/// A JSON list, all its lines but the first start with `space`.
 pub(super) fn json_list(differences: &[Difference], space: &str) -> String {
     if differences.is_empty() {
         return "[]".into();

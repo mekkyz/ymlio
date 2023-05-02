@@ -17,7 +17,7 @@ use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::rc::Rc;
 
-// a folder without the right to read it can still be used on Linux
+// with PATH, Linux can also use a folder that nobody may read
 #[cfg(any(target_os = "linux", target_os = "android"))]
 const FOLDER: OFlags = OFlags::PATH.union(OFlags::DIRECTORY).union(OFlags::CLOEXEC);
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
@@ -28,7 +28,7 @@ const NEW: OFlags = OFlags::CREATE
     .union(OFlags::EXCL)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
-/// So many folders stay open, macOS allows 256 open files in all.
+/// Folders that stay open. macOS allows 256 open files in all.
 const MOST_OPEN: usize = 100;
 
 pub(crate) struct Folder {
@@ -37,7 +37,7 @@ pub(crate) struct Folder {
 }
 
 impl Folder {
-    /// Opens the folder that the person named, links are followed here.
+    /// Follows links, because the person named this folder.
     pub(crate) fn open(path: &Path) -> Result<Folder> {
         let handle = Rc::new(openat(CWD, path, FOLDER, Mode::empty())?);
         Ok(Folder {
@@ -63,7 +63,7 @@ impl Folder {
     /// Only needed where an open folder cannot be removed.
     pub(crate) fn close(&mut self) {}
 
-    /// What has this name, `None` if it or its folder is missing.
+    /// `None` if the name or its folder is missing.
     pub(crate) fn look(&self, name: &str) -> Result<Option<Found>> {
         let found = self
             .at(name)
@@ -86,13 +86,13 @@ impl Folder {
         Ok(content)
     }
 
-    /// Creates a file that nobody has, the umask takes its share of the mode.
+    /// Fails if the file exists.
     pub(crate) fn create(&self, name: &str, mode: u32) -> Result<File> {
         let (folder, last) = self.at(name)?;
         Ok(openat(&*folder, last, OFlags::RDWR | NEW, raw_mode(mode))?.into())
     }
 
-    /// Opens an existing file to change it, or only to read it if nothing else is allowed.
+    /// Opens a file for writing, or only for reading if nothing else is allowed.
     pub(crate) fn open_existing(&self, name: &str) -> Result<File> {
         let (folder, last) = self.at(name)?;
         let open = |flags| openat(&*folder, last, flags | EXISTING, Mode::empty());
@@ -147,7 +147,7 @@ impl Folder {
         Ok(renameat(&*folder, last, &*folder, halves(to).1)?)
     }
 
-    /// Gives a file a second name in the same folder, if this name is free.
+    /// Makes a hard link in the same folder, fails if the name is taken.
     pub(crate) fn link(&self, from: &str, to: &str) -> Result<()> {
         #[cfg(test)]
         if tests::WITHOUT_LINKS.get() {
@@ -157,7 +157,7 @@ impl Folder {
         Ok(linkat(&*folder, last, &*folder, halves(to).1, AtFlags::empty())?)
     }
 
-    /// Fails if nothing can be created in this folder, the empty name is the top.
+    /// Fails if nothing can be created in this folder, an empty name is the target folder.
     pub(crate) fn check_writable(&self, name: &str) -> Result<()> {
         let folder = self.folder(name)?;
         Ok(accessat(
@@ -173,8 +173,7 @@ impl Folder {
         Ok(accessat(&*folder, last, Access::WRITE_OK, AtFlags::empty())?)
     }
 
-    /// Gives a new file the extended attributes of an old one, on Linux also its access list. The ones that it cannot
-    /// get come back.
+    /// Copies the extended attributes of an old file, on Linux also its access list. Gives back the ones that are lost.
     #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
     pub(crate) fn copy_attributes(&self, name: &str, file: &File) -> Vec<String> {
         let old = self
@@ -257,7 +256,7 @@ pub(crate) fn check_writable(path: &Path) -> Result<()> {
     )?)
 }
 
-/// Gives a private file the owner and the mode of the old one. A group that is not the old one gets no new rights.
+/// Without the old group, the group of the file gets no more rights than everybody else.
 pub(crate) fn set_owner_and_mode(file: &File, owner: Owner, mode: u32) -> Result<()> {
     let (user, group) = (Uid::from_raw(owner.user), Gid::from_raw(owner.group));
     let is_kept = fchown(file, Some(user), Some(group)).is_ok() || fchown(file, None, Some(group)).is_ok();
@@ -271,7 +270,6 @@ fn without_group(mode: u32) -> u32 {
     mode & 0o707 | (mode & 0o007) << 3
 }
 
-/// True if both files belong to the same person.
 pub(crate) fn has_same_owner(first: &File, second: &File) -> bool {
     matches!((fstat(first), fstat(second)), (Ok(first), Ok(second)) if first.st_uid == second.st_uid)
 }
@@ -306,7 +304,7 @@ fn describe(found: &Stat) -> Found {
     }
 }
 
-/// The numbers of the system are shorter on macOS.
+/// macOS has a shorter type here.
 fn number(number: impl Into<u32>) -> u32 {
     number.into()
 }
@@ -320,7 +318,7 @@ pub(crate) mod tests {
     use super::*;
 
     thread_local! {
-        /// Not every disk knows hard links.
+        /// Not every disk has hard links.
         pub(crate) static WITHOUT_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 

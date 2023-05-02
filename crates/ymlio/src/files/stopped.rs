@@ -1,4 +1,4 @@
-//! Finds runs that were stopped in the middle, for somebody who reads or changes a single file.
+//! Finds stopped runs around a single file.
 
 use super::check::in_folder;
 use super::control::{Control, Look};
@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use ymlio_core::Note;
 
-/// The stopped runs around some files. Every folder is looked at only once.
+/// Remembers the folders, so that each one is looked at only once.
 #[derive(Default)]
 pub struct StoppedRuns {
     folders: BTreeMap<PathBuf, Option<StoppedRun>>,
@@ -21,26 +21,26 @@ pub struct StoppedRuns {
 struct StoppedRun {
     journal: Journal,
     is_own: bool,
-    /// Some files have their new content, and others the old one.
+    /// Some files are new and others are old.
     is_mixed: bool,
     is_said: bool,
 }
 
 impl StoppedRuns {
-    /// An empty one, nothing is looked at yet.
+    /// Looks at nothing yet.
     pub const fn new() -> StoppedRuns {
         StoppedRuns {
             folders: BTreeMap::new(),
         }
     }
 
-    /// What somebody who only reads this file should know. Every run is named once.
+    /// For somebody who only reads this file. Every run is named once.
     pub fn notes(&mut self, file: &Path) -> Vec<Note> {
         let folders = self.around(file).into_iter();
         folders.filter_map(|folder| self.note(&folder)).collect()
     }
 
-    /// The same for somebody who reads everything in a folder.
+    /// For somebody who reads everything in a folder.
     pub fn note_in(&mut self, folder: &Path) -> Option<Note> {
         let folder = fs::canonicalize(folder).ok()?;
         self.folders.entry(folder.clone()).or_insert_with(|| look(&folder));
@@ -66,7 +66,7 @@ impl StoppedRuns {
         }))
     }
 
-    /// Takes back what stopped runs did to this file, before somebody reads it to change it.
+    /// For somebody who is about to change this file: takes back what stopped runs did to it.
     pub fn take_back(&mut self, file: &Path, options: &Options) -> Result<Vec<Note>, Problems> {
         let mut notes = Vec::new();
         for folder in self.around(file) {
@@ -78,7 +78,7 @@ impl StoppedRuns {
         Ok(notes)
     }
 
-    /// The folders with the notes of a run that has this file.
+    /// The folders above with notes that name this file.
     fn around(&mut self, file: &Path) -> Vec<PathBuf> {
         let Ok(real) = fs::canonicalize(file) else {
             return Vec::new();
@@ -117,7 +117,7 @@ fn look(folder: &Path) -> Option<StoppedRun> {
     })
 }
 
-/// The path from the current folder if the place is in it, so that it is as short as the names that people type.
+/// As short as a person would type it.
 fn from_here(folder: &Path) -> PathBuf {
     let here = fs::canonicalize(".").ok();
     match here.and_then(|here| Some(folder.strip_prefix(here).ok()?.to_path_buf())) {

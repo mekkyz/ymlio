@@ -1,13 +1,12 @@
 //! `ymlio edit`: one part in an editor.
 
-use super::get::needs_file;
 use super::{Entry, Group, path_word, yaml_file};
 use crate::broken;
 use crate::command_line::{Call, shell_word};
 use crate::editor::{self, Edited, PrivateFile};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{self, Options};
-use crate::input::{Source, explain, settle, shown_name};
+use crate::input::{STANDARD_INPUT, Source, explain, settle, shown_name};
 use crate::output::{Ink, say, say_line, say_notes};
 use crate::places::{Choice, Named, Wanted};
 use crate::writing::{check_stopped, listen, say_saved, write_named};
@@ -63,7 +62,9 @@ fn define(command: Command) -> Command {
 fn run(call: &Call) -> Result<Answer> {
     let word = call.needed("file", "FILE")?;
     let named = Named::read(&word);
-    needs_file(&named.file)?;
+    if named.file == STANDARD_INPUT {
+        return Err(Failure::wrong_use("standard input cannot be edited, name a file"));
+    }
     let choice = Choice::of(call)?;
     let wanted = Wanted::of(call, &word, &named)?;
     settle(&named.file)?;
@@ -73,7 +74,7 @@ fn run(call: &Call) -> Result<Answer> {
     let text = tree
         .edit_text(document, &path)
         .map_err(|problem| choice.explain(call, &source, &tree, &wanted, problem))?;
-    // a file that cannot be written should not cost anybody an edited text
+    // finds out before the editor starts that the file cannot be written
     let trial = Options {
         force: true,
         dry_run: true,
@@ -81,7 +82,7 @@ fn run(call: &Call) -> Result<Answer> {
     };
     write_named(&source.name, &format!("{}\n", source.text), None, &trial)?;
     let ending = listen(ENDING);
-    // some editors use Ctrl-C for themselves, so it must not end the program
+    // some editors have a use of their own for Ctrl-C, so it must not end the program
     let interrupt = listen(&[SIGINT]);
     let Some(editor) = editor::find() else {
         return Err(Failure::new(
@@ -203,7 +204,7 @@ fn save(call: &Call, source: &Source, edited: &[u8], changed: &ymlio_core::Chang
     Ok(Answer::Fine)
 }
 
-/// The command that puts a kept text in the place of the part.
+/// How to put a kept text into the file.
 fn again(call: &Call, kept: &str) -> String {
     if cfg!(windows) {
         return format!("run the command again and take the text from {kept}");
@@ -212,7 +213,7 @@ fn again(call: &Call, kept: &str) -> String {
     format!("EDITOR={editor} {} puts it into the file", call.corrected("", ""))
 }
 
-/// Saves the edited text next to the file, readable only for its owner. The text has to come out somewhere.
+/// Saves the edited text next to the file, or prints it if that fails.
 fn keep_text(call: &Call, name: &str, edited: &[u8], mut reason: Failure) -> Failure {
     let options = Options {
         new_mode: 0o600,
@@ -245,7 +246,7 @@ fn keep_text(call: &Call, name: &str, edited: &[u8], mut reason: Failure) -> Fai
     reason
 }
 
-/// Shows the path in the title of the editor.
+/// Editors show this name, so it says which part is open.
 fn file_name(path: &Path) -> String {
     const LONGEST: usize = 60;
     let path = path.to_string();
@@ -258,11 +259,10 @@ fn file_name(path: &Path) -> String {
 enum Reply {
     Yes,
     No,
-    /// The input is at its end, or the person stopped the program.
+    /// The end of the input, or a signal.
     Nothing,
 }
 
-/// Waits for an answer, for the end of the input or for a signal.
 fn ask_again(signals: &[&Arc<AtomicBool>]) -> Reply {
     let (sender, receiver) = channel();
     std::thread::spawn(move || sender.send(read_reply()));
@@ -298,7 +298,7 @@ fn read_reply() -> Reply {
     }
 }
 
-/// Takes no byte more than the line, the rest belongs to the editor. The second value is true at the end of the input.
+/// Reads no byte more than the line, the rest is for the editor. True at the end of the input.
 fn read_line() -> (String, bool) {
     let mut line = Vec::new();
     let Ok(mut input) = unbuffered_input() else {

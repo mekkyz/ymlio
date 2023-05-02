@@ -1,5 +1,4 @@
-//! What a person gets to read if a file is not valid: the cause in plain words, and a possible repair that was tried.
-//! Nothing is ever repaired without the person.
+//! Explains a broken file: the cause in plain words and a possible repair, which is never written.
 
 use std::fmt;
 use ymlio_core::compare::{Data, compare};
@@ -7,47 +6,34 @@ use ymlio_core::preview::{Preview, Side};
 use ymlio_core::text::visible;
 use ymlio_core::{LARGEST_FOR_REPAIRS, Problem, Repair, Tree, first_ruby_action, parse};
 
-/// Everything to say about one broken file.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Broken {
-    /// The file, the line of the cause and one sentence, such as `web.yml:3: a colon is missing after "ports"`. It starts
-    /// with `line 3: ` if the text has no name.
-    pub message: String,
-    /// The file and the line of the cause, as at the start of the message.
-    pub place: String,
-    /// The line of the cause, the first one is 1.
-    pub line: usize,
-    /// The lines below it. Empty lines divide them.
-    pub rows: Vec<Row>,
+pub(crate) struct Broken {
+    /// Such as `web.yml:3: a colon is missing after "ports"`.
+    pub(crate) message: String,
+    /// Such as `web.yml:3`, or `line 3` for a text without a name.
+    pub(crate) place: String,
+    pub(crate) line: usize,
+    pub(crate) rows: Vec<Row>,
 }
 
-/// One line below the message.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Row {
-    /// A sentence.
+pub(crate) enum Row {
     Text(String),
-    /// Where reading stopped, if that is another line than the one of the cause.
+    /// Where reading stopped, if the cause is in another line.
     Stop(String),
-    /// What helps if there is no repair.
     Tip(String),
-    /// A line of the file as it is.
+    /// A line of the file.
     Old(String),
     /// The same line after the repair.
     New(String),
 }
 
-/// So many changes are shown, and so many lines of each.
 const MOST_CHANGES: usize = 4;
+/// Lines of one change.
 const MOST_LINES: usize = 2;
 
-/// Explains why a file cannot be read. `None` if its text is valid.
-///
-/// ```
-/// let tree = ymlio_core::parse("name: \"web\nport: 80\n");
-/// let broken = ymlio::broken::explain("web.yml", &tree).unwrap();
-/// assert_eq!(broken.message, "web.yml:1: the quote \" that opens here is never closed");
-/// ```
-pub fn explain(name: &str, tree: &Tree) -> Option<Broken> {
+/// `None` if the text is valid.
+pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
     let problem = tree.problems().first()?;
     if let Some(words) = tree.looks_like() {
         let what = format!("this is no YAML, it looks like {words}");
@@ -80,14 +66,13 @@ pub fn explain(name: &str, tree: &Tree) -> Option<Broken> {
         let stop = format!("Reading stopped at line {}: {}.", line(problem), problem.message);
         rows.push(Row::Stop(visible(&stop).into_owned()));
     }
-    // a repair with the same words says nothing new
     let mut known = vec![advice(best)];
     for other in others {
         let advice = advice(other);
         if known.contains(&advice) || says_the_same(&other.text, &best.text) {
             continue;
         }
-        // the cause is said already, so only what to do is new
+        // the cause is already there, so only what to do is new
         let sentences = |repair: &Repair| repair.causes.iter().map(sentence).collect::<Vec<_>>();
         rows.push(text(
             if sentences(other) == sentences(best) && other.causes.len() == 1 {
@@ -114,7 +99,6 @@ fn says_the_same(one: &str, two: &str) -> bool {
     }
 }
 
-/// All causes with what to do, in one sentence.
 fn advice(repair: &Repair) -> String {
     let causes = repair.causes.iter();
     let causes: Vec<String> = causes
@@ -139,7 +123,7 @@ fn broken(name: &str, problem: &Problem, what: &str, rows: Vec<Row>) -> Broken {
     }
 }
 
-/// A repair that makes the text of a template readable could break what it produces, so none is shown.
+/// No repair is shown, because it could break what the template produces.
 fn template(name: &str, tree: &Tree, problem: &Problem) -> Broken {
     if first_ruby_action(tree.text()).is_some() {
         let what = "this template with <% %> is no YAML before it has run";
@@ -194,7 +178,7 @@ fn show_changes(rows: &mut Vec<Row>, old: &str, repair: &Repair) {
                 );
                 match side {
                     Side::Old => rows.push(Row::Old(shown)),
-                    // a line without any text was taken out
+                    // the repair takes this line out
                     _ if row.pieces.iter().all(|piece| piece.text.trim().is_empty()) => {}
                     _ => rows.push(Row::New(shown)),
                 }
@@ -211,7 +195,7 @@ fn show_changes(rows: &mut Vec<Row>, old: &str, repair: &Repair) {
     }
 }
 
-/// A line that fits on the screen. If it is too long, the part around the change is shown.
+/// A line, or the part around the change if it is too long for the screen.
 fn shown_line<'text>(pieces: impl Iterator<Item = (&'text str, bool)>) -> String {
     const LONGEST: usize = 100;
     const BEFORE: usize = 40;
@@ -257,7 +241,6 @@ impl fmt::Display for Broken {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ymlio_core::parse;
 
     fn said(text: &str) -> String {
         explain("web.yml", &parse(text)).unwrap().to_string()
@@ -279,19 +262,19 @@ mod tests {
 
     #[test]
     fn several_mistakes_and_other_repairs_are_listed() {
-        let said = said("a: \"x\nb: 1\nc: - 80\n");
+        let two = said("a: \"x\nb: 1\nc: - 80\n");
         assert!(
-            said.contains("possible repair of 2 mistakes:\n  line 1, the quote"),
-            "{said}"
+            two.contains("possible repair of 2 mistakes:\n  line 1, the quote"),
+            "{two}"
         );
         assert!(
-            said.contains("\n  line 3, a list cannot start on the line of its key: start the list"),
-            "{said}"
+            two.contains("\n  line 3, a list cannot start on the line of its key: start the list"),
+            "{two}"
         );
-        let said = super::tests::said("web:\n  image: nginx\n   port: 80\n  name: web\n");
+        let space = said("web:\n  image: nginx\n   port: 80\n  name: web\n");
         assert!(
-            said.starts_with("web.yml:3: this line has 1 space too many at the start\n"),
-            "{said}"
+            space.starts_with("web.yml:3: this line has 1 space too many at the start\n"),
+            "{space}"
         );
     }
 
@@ -305,10 +288,10 @@ mod tests {
     fn many_lines_and_places_are_cut() {
         let keys: String = (0..10).map(|number| format!("  key-{number}: 1\n")).collect();
         let text = format!("version: 1\n{keys}");
-        let said = said(&text);
-        assert!(said.contains("  and 8 more below in the same way"), "{said}");
+        let cut = said(&text);
+        assert!(cut.contains("  and 8 more below in the same way"), "{cut}");
         let long = format!("a: {}: {}\n", "x".repeat(300), "y".repeat(300));
-        assert!(super::tests::said(&long).lines().all(|line| line.chars().count() < 120));
+        assert!(said(&long).lines().all(|line| line.chars().count() < 120));
     }
 
     #[test]
