@@ -1,4 +1,4 @@
-//! Every input with which a random text broke a promise. The folders have the names of the fuzz targets.
+//! Every input that once broke a promise. The folders are named after the fuzz targets.
 
 #![allow(clippy::panic, clippy::unwrap_used, reason = "a test may stop at once")]
 

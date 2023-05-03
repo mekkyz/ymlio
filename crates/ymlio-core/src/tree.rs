@@ -1,4 +1,4 @@
-//! A parsed text: its tokens, nodes, comments and documents, each with its place.
+//! The parsed text: tokens, nodes, comments and documents with their positions.
 
 use crate::anchors::Anchors;
 use crate::problem::Problem;
@@ -7,20 +7,20 @@ use std::num::NonZeroU32;
 use std::ops::{Index, IndexMut};
 use std::sync::OnceLock;
 
-/// What a token is.
+/// The kind of a token.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum TokenKind {
     /// Spaces and tabs.
     Space,
     /// One line break.
     Break,
-    /// A comment from its `#` to the end of the line.
+    /// A comment up to the end of the line.
     Comment,
-    /// Template actions that are no part of a value, and branches that are not read.
+    /// Template actions outside of values, and branches that are not read.
     Template,
-    /// The mark at the start of some files from Windows.
+    /// The byte order mark.
     ByteOrderMark,
-    /// A line with `%`.
+    /// A `%` line.
     Directive,
     /// `---`
     DocumentStart,
@@ -48,13 +48,13 @@ pub enum TokenKind {
     Tag,
     /// An alias with its `*`.
     Alias,
-    /// Text without quotes.
+    /// An unquoted scalar.
     Plain,
-    /// Text in single quotes.
+    /// A single-quoted scalar.
     Single,
-    /// Text in double quotes.
+    /// A double-quoted scalar.
     Double,
-    /// `|` or `>` with the marks after it.
+    /// `|` or `>` with its indicators.
     BlockHeader,
     /// The lines below `|` or `>`.
     BlockText,
@@ -62,77 +62,77 @@ pub enum TokenKind {
     Unread,
 }
 
-/// A piece of the text. Every byte belongs to exactly one token.
+/// A token. Every byte of the text belongs to exactly one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Token {
-    /// What it is.
+    /// Its kind.
     pub kind: TokenKind,
-    /// Where it is.
+    /// Its position.
     pub span: Span,
 }
 
-/// What a node is.
+/// The kind of a node.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
-    /// Keys with values.
+    /// A map.
     Map,
-    /// Items in their order.
+    /// A list.
     List,
     /// A single value.
     Scalar,
-    /// A value that is written somewhere else.
+    /// A reference to an anchor.
     Alias,
 }
 
 /// How a node is written.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Style {
-    /// A map or a list by indentation.
+    /// An indented map or list.
     Block,
     /// A map or a list in brackets.
     Flow,
-    /// Text without quotes, aliases too.
+    /// An unquoted scalar or an alias.
     Plain,
-    /// Text in single quotes.
+    /// A single-quoted scalar.
     Single,
-    /// Text in double quotes.
+    /// A double-quoted scalar.
     Double,
-    /// Text below `|`.
+    /// Block text after `|`.
     Literal,
-    /// Text below `>`.
+    /// Block text after `>`.
     Folded,
     /// No text at all, read as null.
     Empty,
 }
 
-/// The number of a node in its [`Tree`].
+/// Identifies a node in its [`Tree`].
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct NodeId(NonZeroU32);
 
 /// A value, a key or an alias.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Node {
-    /// What it is.
+    /// Its kind.
     pub kind: Kind,
     /// How it is written.
     pub style: Style,
     /// The content without anchor and tag.
     pub span: Span,
-    /// Where it starts together with its anchor and its tag.
+    /// The start including anchor and tag.
     pub outer_start: u32,
     /// The anchor with its `&`.
     pub anchor: Option<Span>,
     /// The tag with its `!`.
     pub tag: Option<Span>,
-    /// The column of a block map or list, or of the text below `|` and `>`, counted from 0.
+    /// The column of a block collection, or of the text below `|` and `>`, counted from 0.
     pub indent: u32,
-    /// Where the text below `|` and `>` starts.
+    /// The start of the text below `|` and `>`.
     pub text_start: u32,
-    /// A template action is in the value or stands in its place.
+    /// A template action is part of the value or stands in for it.
     pub has_action: bool,
-    /// A pair in a list without braces, such as `[a: 1]`.
+    /// A pair without braces in a flow list, such as `[a: 1]`.
     pub is_bare: bool,
-    /// The number of the document, the first one is 0.
+    /// The document, counted from 0.
     pub document: u32,
     pub(crate) parent: Option<NodeId>,
     pub(crate) first: Option<NodeId>,
@@ -141,7 +141,7 @@ pub struct Node {
 }
 
 impl Node {
-    /// The content together with its anchor and its tag.
+    /// The content including anchor and tag.
     pub fn outer(&self) -> Span {
         Span {
             start: self.outer_start,
@@ -154,7 +154,7 @@ impl Node {
         matches!(self.kind, Kind::Map | Kind::List)
     }
 
-    /// True for a single value without quotes, `|` or a tag. Only such a value can be something else than text.
+    /// True for an unquoted scalar without a tag. Only these can be read as something other than text.
     pub fn is_plain(&self) -> bool {
         self.kind == Kind::Scalar && matches!(self.style, Style::Plain | Style::Empty) && self.tag.is_none()
     }
@@ -165,44 +165,43 @@ impl Node {
 pub struct TagPrefix {
     /// The short form, such as `!e!`.
     pub handle: String,
-    /// What it stands for.
+    /// The prefix behind it.
     pub prefix: String,
 }
 
-/// One document of a stream.
+/// A document of a stream.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Document {
     /// From its first `%` line, its `---` or its value to the end of its value.
     pub span: Span,
-    /// It starts with `---`.
+    /// True if it starts with `---`.
     pub has_start_mark: bool,
-    /// It ends with `...`.
+    /// True if it ends with `...`.
     pub has_end_mark: bool,
-    /// The value. It is only missing after a mistake in the text.
+    /// The value, only missing after a mistake.
     pub root: Option<NodeId>,
     /// Its `%TAG` lines.
     pub tag_prefixes: Vec<TagPrefix>,
 }
 
-/// A comment with its `#`.
+/// A comment.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Comment {
-    /// Where it is, without the line break.
+    /// Its position, without the line break.
     pub span: Span,
-    /// Nothing but blanks is before it on its line.
+    /// Only blanks come before it on its line.
     pub has_own_line: bool,
 }
 
-/// One step of a walk.
+/// A step of a walk.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Visit {
-    /// A node, before everything in it.
+    /// Before the children of a node.
     Enter(NodeId),
-    /// A map or a list, after everything in it.
+    /// After the children of a map or a list.
     Leave(NodeId),
 }
 
-/// All nodes of a text, in the order of their starts.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Nodes(Vec<Node>);
 
@@ -213,7 +212,7 @@ impl Nodes {
 
     pub(crate) fn add(&mut self, node: Node) -> NodeId {
         self.0.push(node);
-        // a node needs at least one byte or a mark next to it, and a text has less than 4 GB
+        // a node needs a byte or a mark of its own, and a text has less than 4 GB
         NodeId(
             u32::try_from(self.0.len())
                 .ok()
@@ -245,7 +244,7 @@ impl IndexMut<NodeId> for Nodes {
     }
 }
 
-/// A parsed text. Nothing of the text is lost, not even after a mistake.
+/// A parsed text. Nothing is lost, not even after a mistake.
 #[derive(Clone, Debug)]
 pub struct Tree<'text> {
     pub(crate) text: &'text str,
@@ -265,22 +264,22 @@ impl<'text> Tree<'text> {
         self.text
     }
 
-    /// All tokens in their order.
+    /// All tokens in source order.
     pub fn tokens(&self) -> &[Token] {
         &self.tokens
     }
 
-    /// All documents in their order.
+    /// All documents in source order.
     pub fn documents(&self) -> &[Document] {
         &self.documents
     }
 
-    /// The mistakes in the text. If there is one, the nodes after it may be incomplete.
+    /// The mistakes in the text. Nodes after the first one can be incomplete.
     pub fn problems(&self) -> &[Problem] {
         &self.problems
     }
 
-    /// Text that is read here, but not by the rules of YAML 1.2.2 or not by every program.
+    /// What we accept although YAML 1.2.2 or some programs do not.
     pub fn remarks(&self) -> &[Problem] {
         &self.remarks
     }
@@ -290,22 +289,39 @@ impl<'text> Tree<'text> {
         self.is_template
     }
 
-    /// The tree itself, or its first mistake.
+    /// The tree, or its first mistake as an error.
     pub fn valid(self) -> crate::Result<Self> {
+        self.check()?;
+        Ok(self)
+    }
+
+    pub(crate) fn check(&self) -> crate::Result<()> {
         match self.problems.first() {
             Some(problem) => Err(problem.clone()),
-            None => Ok(self),
+            None => Ok(()),
         }
     }
 
-    /// Line and column of a place.
+    pub(crate) fn roots(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.documents.iter().filter_map(|document| document.root)
+    }
+
+    pub(crate) fn first_root(&self) -> Option<NodeId> {
+        self.documents.first()?.root
+    }
+
+    /// The line and column of an offset.
     pub fn place(&self, at: u32) -> Place {
         self.lines
             .get_or_init(|| Lines::new(self.text))
             .place(self.text, at as usize)
     }
 
-    /// A piece of the text, empty if it is not inside.
+    pub(crate) fn place_of(&self, id: NodeId) -> Place {
+        self.place(self.node(id).span.start)
+    }
+
+    /// The source of a span, empty if the span is invalid.
     pub fn raw(&self, span: Span) -> &'text str {
         self.text.get(span.range()).unwrap_or_default()
     }
@@ -315,17 +331,17 @@ impl<'text> Tree<'text> {
         &self.nodes[id]
     }
 
-    /// The map or the list around a node.
+    /// The map or list that contains a node.
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         self.nodes[id].parent
     }
 
-    /// The items of a list, or the keys and values of a map in turn.
+    /// The items of a list, or alternating keys and values of a map.
     pub fn children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         std::iter::successors(self.nodes[id].first, |child| self.nodes[*child].next)
     }
 
-    /// The keys of a map with their values, nothing for other nodes.
+    /// The entries of a map, empty for other nodes.
     pub fn entries(&self, id: NodeId) -> impl Iterator<Item = (NodeId, NodeId)> + '_ {
         let mut children = self.children(id);
         let is_map = self.nodes[id].kind == Kind::Map;
@@ -338,7 +354,7 @@ impl<'text> Tree<'text> {
         })
     }
 
-    /// A node and everything below it, without recursion.
+    /// Walks a node and everything below it without recursion.
     pub fn walk(&self, root: NodeId) -> Walk<'_, 'text> {
         Walk {
             tree: self,
@@ -347,7 +363,7 @@ impl<'text> Tree<'text> {
         }
     }
 
-    /// A node and everything below it, in the order of the text.
+    /// A node and everything below it in source order.
     pub fn below(&self, root: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         self.walk(root).filter_map(|visit| match visit {
             Visit::Enter(id) => Some(id),
@@ -355,7 +371,11 @@ impl<'text> Tree<'text> {
         })
     }
 
-    /// All comments in their order.
+    pub(crate) fn aliases_below(&self, root: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        self.below(root).filter(|id| self.node(*id).kind == Kind::Alias)
+    }
+
+    /// All comments in source order.
     pub fn comments(&self) -> impl Iterator<Item = Comment> + '_ {
         self.tokens
             .iter()
@@ -374,12 +394,18 @@ impl<'text> Tree<'text> {
             })
     }
 
-    /// Which alias leads to which anchor.
+    /// All comments without trailing blanks.
+    pub(crate) fn comment_texts(&self) -> impl Iterator<Item = &'text str> + '_ {
+        self.comments()
+            .map(|comment| self.raw(comment.span).trim_end_matches([' ', '\t']))
+    }
+
+    /// The anchors and aliases of the text.
     pub fn anchors(&self) -> &Anchors {
         self.anchors.get_or_init(|| Anchors::find(self))
     }
 
-    /// True if every byte is in exactly one token, in order. The parser promises this for every text.
+    /// True if the tokens cover every byte in order. The parser guarantees it.
     pub fn is_covered(&self) -> bool {
         let mut at = 0;
         for token in &self.tokens {
@@ -392,7 +418,7 @@ impl<'text> Tree<'text> {
     }
 }
 
-/// The steps of [`Tree::walk`].
+/// The iterator of [`Tree::walk`].
 #[derive(Clone, Debug)]
 pub struct Walk<'tree, 'text> {
     tree: &'tree Tree<'text>,
@@ -401,7 +427,7 @@ pub struct Walk<'tree, 'text> {
 }
 
 impl Walk<'_, '_> {
-    /// Leaves everything out that is in the node that was entered last.
+    /// Skips the children of the node that was entered last.
     pub(crate) fn leave_out(&mut self, id: NodeId) {
         let node = self.tree.node(id);
         self.next = if id == self.root {

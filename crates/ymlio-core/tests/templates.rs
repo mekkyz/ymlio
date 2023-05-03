@@ -1,4 +1,4 @@
-//! Templates of Helm and Jinja: values without an action can be read and changed, everything else is refused.
+//! Templates of Helm and Jinja: values without an action can be changed, everything else is refused.
 
 use ymlio_core::{Editor, File, ReadAs, Result, SetOptions, SplitOptions, combine, parse};
 
@@ -276,7 +276,7 @@ fn a_change_leaves_every_action_as_it_is() {
     }
 }
 
-/// The second branch is a list, so nobody can add to the map or take it away without harm for the list.
+/// The second branch is a list, so adding or removing keys would break it.
 #[test]
 fn a_branch_of_another_shape_is_never_damaged() {
     let text = "spec:\n  {{- if .x }}\n  a: 1\n  {{- else }}\n  - b\n  {{- end }}\nend: 1\n";
@@ -307,7 +307,7 @@ fn new_actions_are_refused() {
             "{value}: {problem}"
         );
     }
-    // the output of the action behind it would become a part of a map or a text, but not of a closed value
+    // the output of the action after it would join a map or block text, but not a closed value
     for value in ["x: 1", "|\n  x"] {
         let problem = set(text, 0, "b", value)
             .err()
@@ -332,7 +332,7 @@ fn a_template_can_be_edited_but_not_taken_apart() {
     });
     let expected = HELM.replace("- run\n", "- run\n            # again\n            - stop\n");
     assert_eq!(changed, Ok(expected));
-    // the comment beside this value has an action, the value has none
+    // the comment next to this value has an action, the value has none
     let problem = tree.edit_text(0, &"spec.paused".parse().unwrap_or_default()).err();
     assert!(problem.is_some_and(|problem| problem.message.contains("on line 22 stands in a comment of this value")));
     let problem = tree.plan_split(&SplitOptions::default()).err();

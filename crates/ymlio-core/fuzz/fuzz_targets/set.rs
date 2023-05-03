@@ -1,5 +1,5 @@
 #![no_main]
-//! A new value, a new entry and an edited part change only their place.
+//! Setting, adding and editing changes only one place.
 use libfuzzer_sys::fuzz_target;
 use ymlio_core_fuzz::{JUDGES, held};
 

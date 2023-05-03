@@ -1,8 +1,8 @@
-//! What a new text should hold, put together from texts that are there already. The comparison knows nothing about how
-//! the new text was made, so it finds the mistakes of everything that writes.
+//! Describes the data that a new text must have, and compares it with what was written.
 
 use crate::change::{Edit, apply};
 use crate::entries::{Places, is_gap};
+use crate::lines::line_end;
 use crate::parser::template::find_actions;
 use crate::parser::{Options, Templates, parse_with};
 use crate::problem::{Problem, Result};
@@ -11,69 +11,61 @@ use crate::text::{Span, excerpt};
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree, Visit, Walk};
 use std::collections::{HashMap, HashSet};
 
-/// A node of one of the trees.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Source<'a> {
     pub(crate) tree: &'a Tree<'a>,
     pub(crate) node: NodeId,
 }
 
-/// Something that the new text should have.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Item<'a> {
     Value(Source<'a>),
-    /// A key that is a text.
     Key(&'a str),
-    /// A value without any character.
+    /// A value without any text.
     Nothing,
 }
 
 impl<'a> Item<'a> {
-    /// The value of a text with one document.
+    /// The root of a text with one document.
     pub(crate) fn whole(tree: &'a Tree<'a>) -> Item<'a> {
-        match tree.documents().first().and_then(|document| document.root) {
+        match tree.first_root() {
             Some(node) => Item::Value(Source { tree, node }),
             None => Item::Nothing,
         }
     }
 }
 
-/// What happens to aliases.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Aliases {
-    /// They stay.
     Stay,
-    /// Those that lead out of this piece are written out.
+    /// Aliases that point outside this span are expanded.
     StayInside(Span),
-    /// All are written out, and no anchor is left.
+    /// All aliases are expanded and all anchors removed.
     Gone,
 }
 
-/// The data and the comments of a text that does not exist yet.
 #[derive(Clone, Debug)]
 pub(crate) struct Expected<'a> {
     pub(crate) documents: Vec<Item<'a>>,
-    /// The old text that the changes below are about.
+    /// The old text to which the changes below apply.
     base: Option<&'a Tree<'a>>,
     replaced: HashMap<NodeId, Item<'a>>,
     deleted: HashSet<NodeId>,
     before: HashMap<NodeId, Vec<Item<'a>>>,
     added: HashMap<NodeId, Vec<Item<'a>>>,
-    /// The anchors in the old text that aliases without an anchor lead to.
+    /// Where aliases without an anchor of their own have to point in the old text.
     targets: HashMap<(*const Tree<'a>, NodeId), NodeId>,
     pub(crate) aliases: Aliases,
-    /// Aliases may follow an anchor that stands somewhere else in a replaced value.
+    /// Aliases may follow an anchor to another place inside a replaced value.
     pub(crate) inner_anchors_move: bool,
-    /// All comments, their order does not matter.
+    /// All comments, in any order.
     pub(crate) comments: Vec<&'a str>,
-    /// Comments of the old text that go or stand in a new value.
     gone: Vec<Span>,
     dropped: Vec<&'a str>,
-    /// More places where the text may change.
+    /// Extra places where the text may change.
     pub(crate) areas: Vec<Span>,
 }
 
-/// How much was compared.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Checked {
     pub(crate) nodes: usize,
@@ -88,7 +80,6 @@ impl std::ops::AddAssign for Checked {
 }
 
 impl<'a> Expected<'a> {
-    /// Some documents, without any comment.
     pub(crate) fn documents(documents: Vec<Item<'a>>) -> Expected<'a> {
         Expected {
             documents,
@@ -107,17 +98,13 @@ impl<'a> Expected<'a> {
         }
     }
 
-    /// The same data as in an old text. The changes come next.
+    /// The data of an existing text, to which changes are added.
     pub(crate) fn like(places: &Places<'a>) -> Expected<'a> {
         let tree = places.tree;
-        let roots = tree.documents().iter().filter_map(|document| document.root);
+        let roots = tree.roots();
         let mut expected = Expected::documents(roots.map(|node| Item::Value(Source { tree, node })).collect());
         expected.base = Some(tree);
-        expected.comments = places
-            .comments
-            .iter()
-            .map(|comment| places.comment_text(comment))
-            .collect();
+        expected.comments = places.tree.comment_texts().collect();
         expected
     }
 
@@ -125,27 +112,23 @@ impl<'a> Expected<'a> {
         self.replaced.insert(old, new);
     }
 
-    /// A value goes, with its key if it has one.
     pub(crate) fn delete(&mut self, key: Option<NodeId>, value: NodeId) {
         self.deleted.extend(key.into_iter().chain([value]));
     }
 
-    /// A new item comes in front of an old one.
     pub(crate) fn insert_before(&mut self, old: NodeId, new: Item<'a>) {
         self.before.entry(old).or_default().push(new);
     }
 
-    /// New entries come to the end of a map or a list.
     pub(crate) fn add(&mut self, collection: NodeId, new: impl IntoIterator<Item = Item<'a>>) {
         self.added.entry(collection).or_default().extend(new);
     }
 
-    /// An alias in a new value has to lead to an anchor of the old text.
+    /// An alias in a new value must point to an anchor of the old text.
     pub(crate) fn lead(&mut self, tree: &'a Tree<'a>, alias: NodeId, target: NodeId) {
         self.targets.insert((std::ptr::from_ref(tree), alias), target);
     }
 
-    /// Comments of the old text are no longer expected.
     pub(crate) fn drop_comments(&mut self, places: &Places<'a>, spans: impl IntoIterator<Item = Span>) {
         for span in spans {
             let text = places.tree.raw(span).trim_end_matches([' ', '\t']);
@@ -158,16 +141,12 @@ impl<'a> Expected<'a> {
         self.base.is_some_and(|base| std::ptr::eq(base, tree))
     }
 
-    // ---- the data
-
-    /// Compares a text with what is expected: the same documents with the same data, anchors, aliases and comments.
+    /// Compares documents, data, anchors, aliases and comments.
     pub(crate) fn check(&self, after: &Tree) -> Result<Checked> {
-        if let Some(problem) = after.problems().first() {
-            return Err(problem.clone());
-        }
+        after.check()?;
         let found = after.documents();
         if found.is_empty() && matches!(self.documents.as_slice(), [item] if self.is_empty(*item)) {
-            // a text without any value holds an empty one
+            // an empty text counts as one empty document
             let comments = self.check_comments(after)?;
             return Ok(Checked { nodes: 1, comments });
         }
@@ -191,7 +170,7 @@ impl<'a> Expected<'a> {
         })
     }
 
-    /// True for a value without any character, also behind an alias that is written out.
+    /// Also true behind an expanded alias.
     fn is_empty(&self, item: Item) -> bool {
         let Item::Value(source) = item else {
             return matches!(item, Item::Nothing);
@@ -203,7 +182,7 @@ impl<'a> Expected<'a> {
         node.style == Style::Empty && node.tag.is_none() && (is_alias || node.anchor.is_none())
     }
 
-    /// Compares only the first document with one value, without comments.
+    /// Compares the first document only, without comments.
     pub(crate) fn is_value(&self, after: &Tree, found: NodeId) -> bool {
         let mut check = Comparison {
             expected: self,
@@ -219,10 +198,8 @@ impl<'a> Expected<'a> {
 
     fn check_comments(&self, after: &Tree) -> Result<usize> {
         let mut expected = self.comments.clone();
-        let comments = after
-            .comments()
-            .map(|comment| after.raw(comment.span).trim_end_matches([' ', '\t']));
-        // the ones that go are expected in none of the two
+        let comments = after.comment_texts();
+        // expected in neither of the two
         let mut found: Vec<_> = comments.chain(self.dropped.iter().copied()).collect();
         expected.sort_unstable();
         found.sort_unstable();
@@ -247,15 +224,12 @@ impl<'a> Expected<'a> {
     fn wrong(&self, source: Option<Source>, message: String) -> Problem {
         let problem = Problem::new("other-data", message, MISTAKE);
         match source.filter(|source| self.is_base(source.tree)) {
-            Some(Source { tree, node }) => problem.at(tree.place(tree.node(node).span.start)),
+            Some(Source { tree, node }) => problem.at(tree.place_of(node)),
             None => problem,
         }
     }
 
-    // ---- the bytes
-
-    /// Makes the edits and proves the result: only bytes that belong to a change are different, and the data is what is
-    /// expected.
+    /// Applies the edits and checks the data and all bytes outside the changed entries.
     pub(crate) fn prove(&self, places: &Places<'a>, edits: &[Edit]) -> Result<(String, Checked)> {
         let text = apply(places.text, edits)?;
         let checked = self.prove_text(places, edits, &text)?;
@@ -285,7 +259,6 @@ impl<'a> Expected<'a> {
         Ok(checked)
     }
 
-    /// Every byte outside of the changed entries has to be the same.
     fn check_edits(&self, places: &Places, edits: &[Edit], after: &str) -> Result<()> {
         if apply(places.text, edits)? != after {
             return Err(Problem::new(
@@ -310,7 +283,6 @@ impl<'a> Expected<'a> {
         Ok(())
     }
 
-    /// The pieces of the old text that belong to a change, with the blanks and commas around them.
     fn changed_areas(&self, places: &Places) -> Vec<Span> {
         let mut areas = self.areas.clone();
         areas.extend(&self.gone);
@@ -326,7 +298,7 @@ impl<'a> Expected<'a> {
                     entry.mark.unwrap_or(outer.start as usize)
                 }
             });
-            let line_end = crate::lines::line_end(places.text, outer.end as usize);
+            let line_end = line_end(places.text, outer.end as usize);
             let beside = places.comments_between(outer.end as usize, line_end).last();
             let end = beside.map_or(outer.end, |comment| comment.span.end);
             areas.push(Span::new(start, end as usize));
@@ -340,7 +312,7 @@ impl<'a> Expected<'a> {
             }
         }
         for id in self.before.keys() {
-            // a new item may stand above the comments of the next one
+            // a new item may go above the comments of the next one
             let Some(entry) = places.entry_of(*id) else { continue };
             let range = places.comment_range(&places.entries(entry.owner), entry.index);
             areas.push(Span::new((range.start as usize).min(entry.start), entry.start));
@@ -374,7 +346,7 @@ fn count(sorted: &[&str], wanted: &str) -> usize {
     sorted.partition_point(|text| *text <= wanted) - sorted.partition_point(|text| *text < wanted)
 }
 
-/// The actions of a template, word by word and in the same order.
+/// The template actions must be the same in the same order.
 fn has_same_actions(before: &str, after: &str) -> bool {
     let [old, new] = [before, after].map(|text| {
         let actions = find_actions(text.as_bytes()).into_iter();
@@ -393,7 +365,7 @@ fn is_block_header(tree: &Tree, span: Span) -> bool {
         .any(|token| token.kind == TokenKind::BlockHeader && token.span.contains(span))
 }
 
-/// An edit without the bytes that are the same at both ends.
+/// Removes equal bytes from both ends of an edit.
 pub(crate) fn trimmed(text: &str, edit: &Edit) -> Edit {
     let old = text.get(edit.span.range()).unwrap_or_default();
     let common = |pairs: &mut dyn Iterator<Item = (char, char)>| -> usize {
@@ -414,7 +386,7 @@ pub(crate) fn trimmed(text: &str, edit: &Edit) -> Edit {
     }
 }
 
-/// A piece with the blanks, line breaks and commas next to it.
+/// Extends a span over adjacent blanks, line breaks and commas.
 fn with_blanks(tree: &Tree, span: Span) -> Span {
     let is_blank = |kind: TokenKind| matches!(kind, TokenKind::Space | TokenKind::Break | TokenKind::Comma);
     let tokens = tree.tokens();
@@ -436,7 +408,6 @@ fn with_blanks(tree: &Tree, span: Span) -> Span {
     }
 }
 
-/// The place after all blanks and comments that start here.
 fn after_comments(tree: &Tree, at: usize) -> usize {
     let tokens = tree.tokens();
     let first = tokens.partition_point(|token| (token.span.start as usize) < at);
@@ -446,16 +417,14 @@ fn after_comments(tree: &Tree, at: usize) -> usize {
         .map_or(at, |token| token.span.end as usize)
 }
 
-// ---- walking through what is expected
-
 enum Frame<'a> {
     Walk {
         walk: Walk<'a, 'a>,
         tree: &'a Tree<'a>,
         root: NodeId,
-        /// The value is written a second time.
+        /// Part of an expanded alias.
         is_copy: bool,
-        /// The node of the old text whose place it takes.
+        /// The old node that this value replaces.
         stands_for: Option<NodeId>,
     },
     Items(std::vec::IntoIter<Pending<'a>>),
@@ -597,9 +566,9 @@ impl Expected<'_> {
 struct Comparison<'a, 'e, 'text> {
     expected: &'e Expected<'a>,
     after: &'e Tree<'text>,
-    /// Leads from each node with an anchor to its place in the new text.
+    /// Maps each anchored node to its place in the new text.
     partners: HashMap<(*const Tree<'a>, NodeId), NodeId>,
-    /// Replaced pieces of the old text with what stands there now.
+    /// Replaced spans of the old text and what is there now.
     moved: Vec<(Span, NodeId)>,
     nodes: usize,
 }
@@ -689,7 +658,7 @@ impl<'a> Comparison<'a, '_, '_> {
         let (target, target_tree) = match (tree.anchors().target(node), given, self.expected.base) {
             (Some(target), _, _) => (target, key),
             (None, Some(target), Some(base)) => (target, std::ptr::from_ref(base)),
-            // a new value may use any anchor that is there, and an alias that led nowhere still does
+            // a new value may use any visible anchor, and an unknown alias stays unknown
             (None, _, _) => return found.is_some() != is_base || self.expected.base.is_none() && found.is_none(),
         };
         let Some(found) = found else { return false };
@@ -699,7 +668,7 @@ impl<'a> Comparison<'a, '_, '_> {
         }
     }
 
-    /// True if an anchor stood in a value that was replaced, and the new one stands in the new value.
+    /// The anchor was in a replaced value and is now in the new one.
     fn is_moved(&self, target: NodeId, target_tree: *const Tree<'a>, found: NodeId) -> bool {
         let Some(base) = self.expected.base.filter(|base| std::ptr::eq(*base, target_tree)) else {
             return false;
@@ -728,7 +697,6 @@ mod tests {
         }
     }
 
-    /// Replaces the value at a path in the data, and makes these edits in the text.
     fn replace(text: &str, path: &str, value: &str, edits: &[(&str, &str)]) -> Result<String> {
         let (tree, value) = (parse(text), parse(value));
         let places = Places::new(&tree);
@@ -798,7 +766,6 @@ mod tests {
         }
     }
 
-    /// Without looking at the bytes, these would be found too.
     #[test]
     fn the_data_is_compared_on_its_own() {
         let check = |after: &str| {

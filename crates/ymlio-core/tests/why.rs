@@ -1,4 +1,4 @@
-//! Why a value is what it is, from outside.
+//! Explanations of values, tested through the public interface.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
 
 use ymlio_core::lint::Rule;

@@ -1,5 +1,5 @@
 #![no_main]
-//! Combined, split, shown and compared texts keep their data and their comments.
+//! Combining, splitting, showing and comparing keeps data and comments.
 use libfuzzer_sys::fuzz_target;
 use ymlio_core_fuzz::{JUDGES, held};
 

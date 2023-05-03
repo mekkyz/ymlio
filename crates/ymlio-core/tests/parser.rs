@@ -1,5 +1,7 @@
-//! The parser from outside: places, mistakes, templates and damaged texts.
+//! Positions, mistakes, templates and damaged texts, tested through the public interface.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
+
+mod held;
 
 use ymlio_core::{Kind, NodeId, Options, Problem, Style, Templates, Tree, parse, parse_with};
 
@@ -222,48 +224,6 @@ fn deep_nesting_is_no_problem() {
     assert!(parse(&"{a: ".repeat(DEPTH)).is_covered());
 }
 
-/// Every place has to fit, whatever the text looks like.
-fn check_places(text: &str, options: Options) {
-    let tree = parse_with(text, options);
-    assert!(tree.is_covered(), "the tokens do not cover {text:?}");
-    for problem in tree.problems().iter().chain(tree.remarks()) {
-        assert!(
-            text.is_char_boundary(problem.place.unwrap().offset),
-            "{problem} in {text:?}"
-        );
-        assert!(!problem.message.is_empty());
-    }
-    for document in tree.documents() {
-        let Some(root) = document.root else {
-            assert!(!tree.problems().is_empty(), "a document without a value in {text:?}");
-            continue;
-        };
-        for id in tree.below(root) {
-            let node = tree.node(id);
-            assert!(
-                node.outer_start <= node.span.start && node.span.start <= node.span.end,
-                "{node:?} in {text:?}"
-            );
-            assert!(
-                text.get(node.outer().range()).is_some(),
-                "{node:?} cuts a character in {text:?}"
-            );
-            if let (Some(parent), true) = (tree.parent(id), tree.problems().is_empty()) {
-                assert!(
-                    tree.node(parent).span.contains(node.outer()),
-                    "{node:?} is outside of its parent in {text:?}"
-                );
-            }
-            assert!(
-                node.kind != Kind::Map || tree.children(id).count().is_multiple_of(2),
-                "a key without a value in {text:?}"
-            );
-            assert!(node.style != Style::Empty || node.span.is_empty());
-            let _ = (tree.value(id), tree.tag(id), tree.reading(id), tree.anchor(id));
-        }
-    }
-}
-
 #[test]
 fn damaged_texts_keep_every_byte() {
     let text = "# ä\r\na: &x [1, {b: 'c'}, \"d\\n\"]\nb: !!str *x\n? - k\n: |+2 # c\n    t\n\n---\n- >-\n  f\n  g\n- {{ x }}\n{{- if y }}\n- z\n...\n";
@@ -289,7 +249,7 @@ fn damaged_texts_keep_every_byte() {
         ];
         for text in damaged.chain(shorter) {
             for options in [Options::default(), strict, template] {
-                check_places(&text, options);
+                held::places::check(&text, options);
             }
         }
     }
@@ -384,7 +344,7 @@ fn a_byte_order_mark_in_the_middle_is_a_mistake() {
     }
 }
 
-/// Found by the fuzzer: characters that Rust calls white, but that belong to a value.
+/// char::is_whitespace accepts more characters than YAML does.
 #[test]
 fn only_blanks_are_cut_off_after_a_mistake() {
     let tree = parse("a:\u{85}\n  b: 1\nc: \u{2028}\n  d: 2\n");

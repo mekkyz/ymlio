@@ -1,13 +1,11 @@
-//! How odd a repaired text looks. A text can be valid and still not be what somebody meant, for example if a key became a
-//! part of the value above it.
+//! Rates how odd a repaired text looks. Valid text can still be wrong, for example if a key joined the value above.
 
 use super::page::is_word;
 use crate::tree::{Kind, NodeId, Style, Tree, Visit};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-/// The more lines were probably read in the wrong way, the larger the number. It only serves to compare two repairs of
-/// the same text.
+/// Higher if more lines were probably misread. Only useful to compare repairs of the same text.
 pub(super) fn oddness(tree: &Tree) -> u32 {
     let mut judge = Judge {
         tree,
@@ -17,7 +15,7 @@ pub(super) fn oddness(tree: &Tree) -> u32 {
         steps: HashMap::new(),
         points: 0,
     };
-    for root in tree.documents().iter().filter_map(|document| document.root) {
+    for root in tree.roots() {
         judge.look_at(root);
     }
     judge.add(judge.patterns.len(), 7);
@@ -33,13 +31,13 @@ pub(super) fn oddness(tree: &Tree) -> u32 {
 }
 
 struct Open<'tree> {
-    /// The closest key above it.
+    /// The closest key above.
     above: Cow<'tree, str>,
     is_map: bool,
     column: u32,
-    /// It is an item of a list, and its first key has not come yet.
+    /// An item whose first key has not come yet.
     is_new_item: bool,
-    /// The last key, as long as its value has not come.
+    /// The last key while it waits for its value.
     key: Option<Cow<'tree, str>>,
     has_single: bool,
     has_collection: bool,
@@ -47,13 +45,13 @@ struct Open<'tree> {
 
 struct Judge<'tree, 'text> {
     tree: &'tree Tree<'text>,
-    /// The key above, the key and what it holds. A right repair fits to the other parts of a file, so it needs fewer.
+    /// Parent key, key and kind of value. A correct repair repeats the patterns of the file.
     patterns: HashSet<(Cow<'tree, str>, Cow<'tree, str>, Kind)>,
-    /// The first keys of the items of a list. Items of the same kind mostly start with the same one.
+    /// The first keys of list items, which are mostly the same in one list.
     first_keys: HashSet<(Cow<'tree, str>, Cow<'tree, str>)>,
-    /// How deep a map or a list is inside of others, and its column. One depth has few columns in a tidy file.
+    /// Nesting depth and column. A tidy file has few columns per depth.
     columns: HashSet<(usize, u32)>,
-    /// How often a map in a map starts so many columns further to the right.
+    /// How often each indentation step occurs.
     steps: HashMap<u32, usize>,
     points: u32,
 }
@@ -129,10 +127,10 @@ impl<'tree> Judge<'tree, '_> {
         }
     }
 
-    /// Lines that look like keys or items, but belong to a text.
+    /// Looks for lines inside a scalar that could be keys or items.
     fn look_at_lines(&mut self, id: NodeId) {
         let node = self.tree.node(id);
-        // a block of text can hold YAML on purpose, but then it does so in all repairs
+        // block text can contain YAML on purpose, but then it does in every repair
         let first_lines = match node.style {
             Style::Empty => return,
             Style::Literal | Style::Folded => 15,
@@ -148,7 +146,7 @@ impl<'tree> Judge<'tree, '_> {
         let text = self.tree.raw(node.span);
         let count = text.lines().skip(1).filter(is_like_yaml).count();
         self.add(count.min(3), first_lines);
-        // every line has to count for more than the pattern that is gone with it
+        // a line has to weigh more than the pattern that is lost with it
         self.add(count, 15);
     }
 }

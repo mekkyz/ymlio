@@ -1,4 +1,4 @@
-//! The part of a large text around a mistake, so that many changes can be tried there quickly.
+//! The part of a large text around a mistake, where many changes can be tried quickly.
 
 use crate::change::Edit;
 use crate::lines::{count_spaces, next_line, skip_blanks};
@@ -6,23 +6,22 @@ use crate::parser::template::has_marks;
 use crate::text::{Span, line_start};
 use crate::tree::{Kind, NodeId, Style, Tree};
 
-/// Texts up to this size are tried as a whole.
+/// Texts up to this size are not cut.
 const SMALL: usize = 12 << 10;
-/// So many lines before and behind the mistake are always in the window.
+/// How many lines on both sides of the mistake are always included.
 const LINES: usize = 120;
-/// So many entries before the one with the mistake stay, to show how its neighbours look.
+/// How many entries before the broken one are kept as examples.
 const NEIGHBOURS: usize = 2;
 
-/// Pieces of a text, put together. All entries that are left out are complete, so the rest means the same.
+/// Pieces of a text. Only complete entries are left out, so the rest keeps its meaning.
 pub(super) struct Window {
     pub(super) text: String,
-    /// The pieces of the whole text, in their order.
     pieces: Vec<Span>,
     pub(super) is_whole: bool,
 }
 
 impl Window {
-    /// The window around a mistake, which goes at least to the line of `last`.
+    /// The window reaches at least to the line of `last`.
     pub(super) fn new(tree: &Tree, at: usize, last: usize) -> Window {
         let text = tree.text();
         if text.len() <= SMALL || has_marks(text) || text.starts_with('%') {
@@ -53,7 +52,7 @@ impl Window {
         }
     }
 
-    /// Where a piece of the window is in the whole text. `None` if it goes over a place where something was left out.
+    /// Maps a span back to the whole text. `None` if it crosses a gap.
     pub(super) fn outside(&self, inside: Span) -> Option<Span> {
         let mut before = 0;
         for piece in &self.pieces {
@@ -68,7 +67,6 @@ impl Window {
         None
     }
 
-    /// The same changes for the whole text.
     pub(super) fn edits_outside(&self, edits: &[Edit]) -> Option<Vec<Edit>> {
         let outside = |edit: &Edit| {
             Some(Edit {
@@ -90,7 +88,7 @@ fn lines_before(text: &str, mut line: usize, count: usize) -> usize {
     line
 }
 
-/// A place some lines further down, where a line starts that is no deeper than the others around it.
+/// Ends some lines further down, at a line that is no deeper than the others around it.
 fn end_behind(text: &str, last: usize) -> usize {
     let mut line = line_start(text, last.min(text.len()));
     for _ in 0..LINES {
@@ -114,7 +112,7 @@ fn end_behind(text: &str, last: usize) -> usize {
     best.1
 }
 
-/// The complete entries of all open maps and lists that are far before the mistake.
+/// The complete entries of open collections that are far before the mistake.
 fn gaps(tree: &Tree, start: usize, at: usize) -> Vec<Span> {
     let mut gaps = Vec::new();
     let Some(document) = tree
@@ -140,7 +138,7 @@ fn gaps(tree: &Tree, start: usize, at: usize) -> Vec<Span> {
         let Some(last) = count.checked_sub(1).and_then(|last| entries.get(last)) else {
             break;
         };
-        // the first entry can stand on the line of a dash
+        // the first entry can be on the line of a dash
         let from = entries.get(1).and_then(|entry| line_of_entry(tree, id, *entry));
         let to = count.checked_sub(1 + NEIGHBOURS).and_then(|place| entries.get(place));
         let to = to.and_then(|entry| line_of_entry(tree, id, *entry));
@@ -158,7 +156,7 @@ fn gaps(tree: &Tree, start: usize, at: usize) -> Vec<Span> {
     gaps
 }
 
-/// The start of the line where an entry starts, if nothing else is on it.
+/// `None` if something else is on that line.
 fn line_of_entry(tree: &Tree, around: NodeId, entry: NodeId) -> Option<usize> {
     let (text, start) = (tree.text(), tree.node(entry).outer_start as usize);
     let line = line_start(text, start);
@@ -174,7 +172,7 @@ mod tests {
     use super::*;
     use crate::parse;
 
-    /// A text with many services, each with a few ports. The last one has a mistake.
+    /// Many services with a few ports each. The last one has a mistake.
     fn large() -> String {
         let mut text = String::from("# all services\nversion: 1\nservices:\n");
         for number in 0..400 {

@@ -3,25 +3,25 @@
 use super::{Parser, is_break};
 use crate::text::{Span, offset};
 
-/// The longest action in which quotes are respected when the end is searched.
+/// Quotes are ignored in longer actions, to keep the search fast.
 const LONGEST: usize = 1 << 16;
 
-/// What an action has to do with the others.
+/// How an action relates to others.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Role {
-    /// It stands alone, such as `{{ .name }}`.
+    /// No relation, such as `{{ .name }}`.
     Alone,
-    /// A comment or a variable, which writes nothing.
+    /// A comment or a variable, which prints nothing.
     Nothing,
     /// `if`, `range` and the like.
     Opens,
-    /// `define` and `macro`: the text inside is written somewhere else.
+    /// `define` and `macro`, whose content is rendered elsewhere.
     Defines,
     Else,
     Ends,
 }
 
-/// The place of an action in its block from `if` to `end`.
+/// The position of an action in its block from `if` to `end`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Link {
     role: Role,
@@ -45,25 +45,24 @@ impl Link {
     }
 }
 
-/// True if a text has marks of a template. The `${{ }}` of GitHub is normal YAML.
+/// The `${{ }}` of GitHub is plain YAML and does not count.
 pub(crate) fn has_marks(text: &str) -> bool {
     let is_own = |(place, _): (usize, &str)| !text.get(..place).is_some_and(|before| before.ends_with('$'));
     text.contains("{%") || text.match_indices("{{").any(is_own)
 }
 
-/// True if a text may have a `define` or a `macro`.
 pub(super) fn has_definition(text: &str) -> bool {
     text.contains("define") || text.contains("macro")
 }
 
-/// All actions of a text, and which of them belong together.
+/// All actions of a text and how they relate.
 pub(super) fn read(text: &str) -> (Vec<Span>, Vec<Link>) {
     let actions = find_actions(text.as_bytes());
     let links = link(text, &actions);
     (actions, links)
 }
 
-/// The same, but everything from a `define` to its `end` is one action.
+/// Like [`read`], but everything from a `define` to its `end` is one action.
 pub(super) fn read_without_definitions(text: &str) -> (Vec<Span>, Vec<Link>) {
     let (actions, links) = read(text);
     let mut joined: Vec<Span> = Vec::with_capacity(actions.len());
@@ -153,7 +152,7 @@ fn is_assignment(action: &str) -> bool {
 
 pub(crate) fn find_actions(bytes: &[u8]) -> Vec<Span> {
     let mut found = Vec::new();
-    // the next closing marks of each kind, so that the text is searched only once
+    // the next closing mark of each kind, so that the text is searched only once
     let mut next_closes = [Some(0), Some(0), Some(0)];
     let mut at = 0;
     while let Some(mark) = bytes.get(at + 1) {
@@ -188,7 +187,7 @@ fn find(bytes: &[u8], start: usize, end: usize, wanted: [u8; 2]) -> Option<usize
         .map(|place| start + place)
 }
 
-/// The end of the action whose text starts here. `None` if another action starts in it, because then it is broken.
+/// The end of the action, or `None` if another one starts inside it.
 fn action_end(bytes: &[u8], start: usize, close: [u8; 2], first_close: usize) -> Option<usize> {
     if close == *b"#}" {
         return Some(first_close + 2);
@@ -208,7 +207,7 @@ fn action_end(bytes: &[u8], start: usize, close: [u8; 2], first_close: usize) ->
         match pair {
             [quote @ (b'"' | b'`' | b'\''), _] => match quote_end(bytes, at, limit, quote) {
                 Some(end) => at = end,
-                // a quote without an end is not a quote, such as in {{ it's }}
+                // a lone quote is an apostrophe, as in {{ it's }}
                 None if first_close - start < LONGEST && find(bytes, start, first_close, open).is_none() => {
                     return Some(first_close + 2);
                 }
@@ -236,7 +235,6 @@ fn quote_end(bytes: &[u8], start: usize, limit: usize, quote: u8) -> Option<usiz
 }
 
 impl Parser<'_> {
-    /// The end of the action that starts here.
     pub(super) fn action_end(&self, at: usize) -> Option<usize> {
         if self.actions.is_empty() || self.byte(at) != Some(b'{') {
             return None;
@@ -248,7 +246,7 @@ impl Parser<'_> {
         self.actions.get(index).map(|action| action.end as usize)
     }
 
-    /// The end of the actions that start here, if nothing else is on the rest of the line.
+    /// The end of the actions here if nothing else follows on the line.
     pub(super) fn action_line_end(&self, at: usize) -> Option<usize> {
         let mut end = self.action_end(at)?;
         loop {
@@ -263,7 +261,7 @@ impl Parser<'_> {
         }
     }
 
-    /// True if all actions between two places only decide what is written, such as `{{ if x }}`.
+    /// True if the actions in between only control what is printed, such as `{{ if x }}`.
     pub(super) fn is_silent(&self, start: usize, end: usize) -> bool {
         let first = self.actions.partition_point(|action| (action.start as usize) < start);
         let actions = self.actions.iter().zip(&self.links).skip(first);
@@ -272,7 +270,6 @@ impl Parser<'_> {
             .all(|(_, link)| link.role != Role::Alone)
     }
 
-    /// True if an action starts between two places.
     pub(super) fn has_action_between(&self, start: usize, end: usize) -> bool {
         let index = self.actions.partition_point(|action| (action.start as usize) < start);
         self.actions

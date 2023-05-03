@@ -1,8 +1,8 @@
-//! Recognises a text that was never YAML, such as a log or program code. A repair of it would only be funny.
+//! Recognizes text that was never YAML, such as a log or program code, where a repair makes no sense.
 
 use super::page::{Line, Page, is_quoted, is_word};
 
-/// What a text looks like. The first one wins if two are equally likely.
+/// The kind of a text. The first one wins a tie.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Sort {
     Code,
@@ -26,7 +26,7 @@ impl Sort {
     }
 }
 
-/// What the text of a page looks like in plain words, `None` if it is probably YAML with a mistake.
+/// The kind in plain words, `None` if it is probably YAML with a mistake.
 pub(super) fn looks_like(page: &Page) -> Option<&'static str> {
     let lines = || {
         let solid = page.solid.iter().filter_map(|number| page.line(*number));
@@ -36,7 +36,7 @@ pub(super) fn looks_like(page: &Page) -> Option<&'static str> {
     if let Some(sort) = sure_start(first.content()) {
         return Some(sort.words());
     }
-    // a command above a file can be taken out, but nobody writes a line of code above YAML
+    // a command above a file can be removed, but nobody writes code above YAML
     let first_solid = lines().find(|line| !line.content().starts_with(['/', '*']))?;
     match sort_of(&first_solid) {
         Some(Sort::Code) => return Some(Sort::Code.words()),
@@ -68,13 +68,13 @@ pub(super) fn looks_like(page: &Page) -> Option<&'static str> {
     if let Some((sort, _)) = sort.filter(|_| is_foreign) {
         return Some(sort.words());
     }
-    // lines without any key are what a program or a person has written
+    // lines without any key come from a program or from prose
     (foreign + unknown >= 3 && foreign + unknown > 3 * yaml).then_some(Sort::Log.words())
 }
 
 enum Familiarity {
     Yaml,
-    /// Brackets, quoted lines and entries with a comma at the end are in YAML and in other formats.
+    /// Valid in YAML and in other formats, such as brackets and quoted lines.
     Both,
     Unknown,
 }
@@ -126,7 +126,7 @@ fn sure_start(content: &str) -> Option<Sort> {
     }
 }
 
-/// What one line looks like, if it cannot be a usual line of YAML.
+/// `None` for a usual line of YAML.
 fn sort_of(line: &Line) -> Option<Sort> {
     let content = line.content();
     let is_key = line.is_like_key();
@@ -264,7 +264,7 @@ fn is_log(content: &str) -> bool {
     has_level || content.contains(" => ") || has_source || has_place || is_cause || starts_with_time(text)
 }
 
-/// `2026-12-20 05:17`, `2026-12-20T05:17`, `05:17:35` or `Dec 20 05:17:35` with something behind it.
+/// `2026-12-20 05:17`, `2026-12-20T05:17`, `05:17:35` or `Dec 20 05:17:35` with something after it.
 fn starts_with_time(text: &str) -> bool {
     let has_form = |text: &str, form: &str| {
         let letters = text.chars().chain(std::iter::repeat('\0'));
@@ -291,7 +291,7 @@ fn is_markup(content: &str) -> bool {
         return false;
     };
     let is_tag = is_name(rest) || rest.strip_prefix('/').is_some_and(is_name) || rest.starts_with(['!', '?']);
-    // `<your-name>` alone stands for something that was left out
+    // `<your-name>` alone is a placeholder
     let has_more = content.contains("</") || content.contains("/>") || content.contains("=\"") || rest.starts_with('/');
     is_tag && content.ends_with('>') && has_more
 }

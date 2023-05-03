@@ -1,45 +1,32 @@
-//! JSON Patch (RFC 6902) on YAML, with every comment and every other line as it was.
+//! JSON Patch (RFC 6902) for YAML that keeps comments and untouched lines.
 
 use crate::change::{Action, Change};
-use crate::cut::{Cutter, Pieces};
+use crate::cut::{Cutter, Piece, Pieces};
+use crate::delete;
 use crate::delete::end_of_top_comment;
 use crate::editor::{
-    Done, Editor, NewEntry, SetOptions, entry_text, explain_anchor, first_proven, flow_text, insert, put_value, set,
+    Done, Editor, NewEntry, SetOptions, alias_notes, entry_text, explain_anchor, first_proven, flow_text, insert,
+    put_value, read_again, set,
 };
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
-use crate::find::Found;
+use crate::find::{Found, plural};
 use crate::lines::{is_first_on_line, is_line_start, line_end, line_start_of_text, lines, slice, spaces};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
-use crate::put::{Site, edit, with_value};
+use crate::put::{Site, edit, no_way, with_value};
 use crate::reader::Meaning;
 use crate::template;
 use crate::tree::{Kind, NodeId, Tree};
 use crate::write::{Braces, in_braces, in_lines, is_json, parse_plain};
 
 impl Editor<'_> {
-    /// Applies a JSON Patch to a document, all of it or nothing. Strings, numbers and maps are written as YAML.
-    ///
-    /// ```
-    /// use ymlio_core::{Editor, parse};
-    ///
-    /// let tree = parse("# the shop\nports: [80]\n").valid()?;
-    /// let mut editor = Editor::new(&tree)?;
-    /// editor.patch(0, r#"[{"op": "add", "path": "/ports/0", "value": 443}, {"op": "add", "path": "/name", "value": "a"}]"#)?;
-    /// assert_eq!(editor.finish()?.text, "# the shop\nports: [443, 80]\nname: a\n");
-    /// # Ok::<(), ymlio_core::Problem>(())
-    /// ```
+    /// Applies a JSON Patch to a document, all of it or nothing.
     pub fn patch(&mut self, document: usize, patch: &str) -> Result<&mut Self> {
         let tree = parse_plain(patch);
-        if let Some(problem) = tree.problems().first() {
-            let message = format!("the patch cannot be read: {}", problem.message);
-            return Err(Problem {
-                message,
-                ..problem.clone()
-            });
-        }
-        let root = tree.documents().first().and_then(|document| document.root);
+        tree.check()
+            .map_err(|problem| problem.during("the patch cannot be read"))?;
+        let root = tree.first_root();
         let Some(root) = root.filter(|root| tree.node(*root).kind == Kind::List) else {
             let message = "a JSON Patch is a list of operations";
             return Err(Problem::new("wrong-patch", message, "put the operation in [ ]"));
@@ -47,11 +34,10 @@ impl Editor<'_> {
         let before = self.clone();
         for (number, operation) in tree.children(root).enumerate() {
             let result = read_operation(&tree, operation);
-            let result = result.and_then(|operation| self.step(|places| operation.apply(places, document)).map(|_| ()));
+            let result = result.and_then(|operation| self.step(|places| operation.apply(places, document)).map(drop));
             if let Err(problem) = result {
                 *self = before;
-                let message = format!("operation {} of the patch: {}", number + 1, problem.message);
-                return Err(Problem { message, ..problem });
+                return Err(problem.during(format!("operation {} of the patch", number + 1)));
             }
         }
         Ok(self)
@@ -67,7 +53,7 @@ struct Operation<'p> {
 }
 
 fn read_operation<'p>(tree: &'p Tree<'p>, id: NodeId) -> Result<Operation<'p>> {
-    let place = tree.place(tree.node(id).span.start);
+    let place = tree.place_of(id);
     let wrong = |message: String| Err(Problem::new("wrong-patch", message, "").at(place));
     if tree.node(id).kind != Kind::Map {
         return wrong(format!("an operation is a map and not {}", tree.describe(id)));
@@ -122,12 +108,12 @@ impl Operation<'_> {
             ("test", _, Some(value)) => self.test(places, document, value),
             ("remove", ..) => remove(places, document, &self.path),
             ("replace", _, Some(value)) => {
-                find(places, document, &self.path)?;
+                places.tree.find(document, &self.path)?;
                 replace(places, document, &self.path, &self.written(places, value)?)
             }
             ("add", _, Some(value)) => add(places, document, &self.path, &self.written(places, value)?),
             ("copy", Some(from), _) => {
-                let found = find(places, document, from)?;
+                let found = places.tree.find(document, from)?;
                 let target = places.tree.resolve(found.value)?;
                 add(places, document, &self.path, &Cutter::new(places).copy(target)?)
             }
@@ -136,7 +122,6 @@ impl Operation<'_> {
         }
     }
 
-    /// The value of an operation in the form that fits to the text.
     fn written(&self, places: &Places, value: NodeId) -> Result<String> {
         let written = if is_json(places) {
             in_braces(self.tree, value, Braces::Json)
@@ -146,28 +131,24 @@ impl Operation<'_> {
         written
             .or_else(|| in_braces(self.tree, value, Braces::Yaml))
             .ok_or_else(|| {
-                let place = self.tree.place(self.tree.node(value).span.start);
+                let place = self.tree.place_of(value);
                 Problem::new("wrong-patch", "this value is no JSON", "").at(place)
             })
     }
 
     fn test(&self, places: &Places, document: usize, value: NodeId) -> Result<Done> {
-        let found = find(places, document, &self.path)?;
+        let found = places.tree.find(document, &self.path)?;
         if !is_equal(places.tree, places.tree.resolve(found.value)?, self.tree, value) {
-            let name = if self.path.is_empty() {
-                "the document".to_string()
-            } else {
-                self.path.to_string()
-            };
+            let name = self.path.name();
             let message = format!("{name} has another value than the test wants");
-            let place = places.tree.place(places.node(found.value).span.start);
+            let place = places.tree.place_of(found.value);
             return Err(Problem::new("test-failed", message, "nothing was changed").at(place));
         }
         Ok(unchanged(places))
     }
 
     fn relocate(&self, places: &Places, document: usize, from: &Path) -> Result<Done> {
-        let found = find(places, document, from)?;
+        let found = places.tree.find(document, from)?;
         if *from == self.path {
             return Ok(unchanged(places));
         }
@@ -175,12 +156,12 @@ impl Operation<'_> {
             let message = format!("{from} cannot be moved into itself");
             return Err(Problem::new("wrong-patch", message, ""));
         }
-        // the comments move too, and aliases stay if they still lead to the same anchors
+        // the comments move too, and aliases stay if they still resolve to the same anchors
         let cut = Cutter::new(places).found(document, &found)?;
         let [with_aliases, text] =
             [&cut.with_aliases, &cut.text].map(|text| below_top(places, &found, &cut.pieces, text));
         let removed = remove(places, document, from)?;
-        let tree = crate::editor::read_again(&removed.text, places.tree.is_template());
+        let tree = read_again(&removed.text, places.tree.is_template());
         let after = Places::new(&tree);
         let added =
             add(&after, document, &self.path, with_aliases).or_else(|_| add(&after, document, &self.path, text));
@@ -198,7 +179,7 @@ impl Operation<'_> {
     }
 }
 
-/// The text of a part without the comments that stay: at the top of the file, and outside of the brackets around it.
+/// Leaves out comments that stay behind: at the top of the file and outside the brackets around the value.
 fn below_top<'c>(places: &Places, found: &Found, pieces: &Pieces, text: &'c str) -> &'c str {
     let Some(entry) = places.entry_of(found.value) else {
         return text;
@@ -209,9 +190,9 @@ fn below_top<'c>(places: &Places, found: &Found, pieces: &Pieces, text: &'c str)
     } else {
         end_of_top_comment(places, &entry)
     };
-    let stays_above = |piece: &&crate::cut::Piece| start.is_some_and(|start| (piece.source.start as usize) < start);
+    let stays_above = |piece: &&Piece| start.is_some_and(|start| (piece.source.start as usize) < start);
     let above = pieces.list.iter().take_while(stays_above).count();
-    let stays_below = |piece: &&crate::cut::Piece| is_flow && piece.source.start as usize >= places.end(entry.owner);
+    let stays_below = |piece: &&Piece| is_flow && piece.source.start as usize >= places.end(entry.owner);
     let below = pieces.list.iter().rev().take_while(stays_below).count();
     let all: Vec<&str> = lines(text).collect();
     let length = |lines: &[&str]| lines.iter().map(|line| line.len()).sum::<usize>();
@@ -229,17 +210,12 @@ fn unchanged(places: &Places) -> Done {
     }
 }
 
-/// Finds a value of the document itself. A key that only comes from a merge key is none of its own.
-fn find(places: &Places, document: usize, path: &Path) -> Result<Found> {
-    places.tree.find(document, path)
-}
-
 fn remove(places: &Places, document: usize, path: &Path) -> Result<Done> {
     if path.is_empty() {
         let message = "the whole document cannot be removed";
         return Err(Problem::new("wrong-path", message, "name a key or an item in it"));
     }
-    crate::delete::delete(places, document, path)
+    delete::delete(places, document, path)
 }
 
 fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
@@ -256,14 +232,14 @@ fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result
         text,
         checked,
         changes,
-        notes: crate::editor::alias_notes(places, old),
+        notes: alias_notes(places, old),
     })
 }
 
-/// Keeps the anchor of an old value, because aliases may need it.
+/// Aliases may need the anchor of the old value.
 fn with_anchor(places: &Places, old: NodeId, value: &str) -> String {
     let tree = parse_plain(value);
-    let root = tree.documents().first().and_then(|document| document.root);
+    let root = tree.first_root();
     let Some(anchor) = places
         .node(old)
         .anchor
@@ -279,7 +255,7 @@ fn with_anchor(places: &Places, old: NodeId, value: &str) -> String {
     )
 }
 
-/// Adds a value: at the end or in the middle of a list, as a new key, or in place of a key that is there.
+/// Follows the `add` operation: replaces an existing key, otherwise inserts.
 fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
     let Some((around, step)) = path.split_last() else {
         return replace_document(places, document, value);
@@ -296,11 +272,15 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
             },
         );
     }
-    let found = find(places, document, &around)?;
+    let found = places.tree.find(document, &around)?;
     let collection = places.tree.resolve(found.value)?;
     let position = match (places.node(collection).kind, step.as_position()) {
         (Kind::Map, _) => {
-            if find(places, document, path).is_ok_and(|found| found.alias.is_none()) {
+            if places
+                .tree
+                .find(document, path)
+                .is_ok_and(|found| found.alias.is_none())
+            {
                 return replace(places, document, path, value);
             }
             None
@@ -315,7 +295,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
                 "there is nothing at {path}: this is {}",
                 places.tree.describe(collection)
             );
-            let place = places.tree.place(places.node(collection).span.start);
+            let place = places.tree.place_of(collection);
             return Err(Problem::new("not-a-map", message, "").at(place));
         }
     };
@@ -333,10 +313,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
     };
     let index = match position {
         Some(Position::At(index)) if index > count => {
-            let message = format!(
-                "there is nothing at {path}: the list has {}",
-                crate::find::plural(count, "item")
-            );
+            let message = format!("there is nothing at {path}: the list has {}", plural(count, "item"));
             return Err(Problem::new(
                 "no-such-item",
                 message,
@@ -350,10 +327,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
         Some(index) => insert_before(places, collection, index, value),
         None => insert(places, collection, &[entry], false),
     }
-    .map_err(|problem| Problem {
-        message: format!("{path} cannot be added: {}", problem.message),
-        ..problem
-    })?;
+    .map_err(|problem| problem.during(format!("{path} cannot be added")))?;
     let step = if position.is_some() {
         Step::Index(index.unwrap_or(count))
     } else {
@@ -368,7 +342,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
         text,
         checked,
         changes,
-        notes: crate::editor::alias_notes(places, collection),
+        notes: alias_notes(places, collection),
     })
 }
 
@@ -380,19 +354,15 @@ fn replace_document(places: &Places, document: usize, value: &str) -> Result<Don
     replace(places, document, &Path::default(), value)
 }
 
-/// Adds an item in front of another one.
 fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str) -> Result<(String, Checked)> {
     let entries = places.entries(collection);
     let Some(next) = entries.get(index) else {
-        return Err(crate::put::no_way());
+        return Err(no_way());
     };
     let tree = parse_plain(value);
     let mut expected = Expected::like(places);
     expected.insert_before(next.value, Item::whole(&tree));
-    expected.comments.extend(
-        tree.comments()
-            .map(|comment| tree.raw(comment.span).trim_end_matches([' ', '\t'])),
-    );
+    expected.comments.extend(tree.comment_texts());
     let entry = NewEntry {
         key: None,
         value: value.to_string(),
@@ -426,7 +396,7 @@ fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str)
         if is_line_start(text, at) || at == line_start_of_text(text, at) {
             return Ok(vec![edit(at, at, written + places.newline)]);
         }
-        // the first item of a list in a list stands on the line of a dash
+        // the first item of a nested list is on the line of a dash
         let written = written.trim_start_matches(' ');
         Ok(vec![edit(
             at,
@@ -436,7 +406,7 @@ fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str)
     })
 }
 
-/// Above an item, and above the comments directly on top of it.
+/// Above the item and the comments directly on top of it.
 fn place_before(places: &Places, entries: &[Entry], next: &Entry) -> usize {
     let text = places.text;
     if !is_first_on_line(text, next.start) {
@@ -457,7 +427,7 @@ fn place_before(places: &Places, entries: &[Entry], next: &Entry) -> usize {
     at
 }
 
-/// True if two values are equal in the sense of JSON Patch: numbers by their value, maps without their order.
+/// Equality as in JSON Patch: numbers by value, maps in any order.
 fn is_equal(one: &Tree, first: NodeId, two: &Tree, second: NodeId) -> bool {
     let mut open = vec![(first, second)];
     while let Some((first, second)) = open.pop() {

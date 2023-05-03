@@ -1,6 +1,6 @@
-//! Planning a split: which files come out of a text, with their names and contents.
+//! Plans a split: the files, their names and their contents.
 
-use crate::cut::{Cut, Cutter, short_list, step_of};
+use crate::cut::{Cut, Cutter};
 use crate::entries::{Entry, Places};
 use crate::expected::Checked;
 use crate::names::{Subject, are_routes, clean, file_name, folder_of, route_name};
@@ -8,40 +8,41 @@ use crate::path::{Path, Step};
 use crate::plan::{Mark, Origin, Origins, Part, Plan};
 use crate::problem::{Note, Problem, Result};
 use crate::proof::Proof;
+use crate::second_opinion;
 use crate::second_opinion::SecondOpinion;
 use crate::template;
-use crate::text::{Place, excerpt};
+use crate::text::{MOST_SHOWN, Place, excerpt, listed};
 use crate::tree::{Kind, NodeId, Tree};
 use crate::write::parse_plain;
 use std::collections::{BTreeSet, HashMap};
 
-/// What becomes a file of its own.
+/// What becomes a file.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum SplitBy {
-    /// Documents if there are several, and keys if there is one.
+    /// Documents if there are several, otherwise keys.
     #[default]
     Auto,
-    /// One file for each key of a map or each item of a list.
+    /// One file per key of a map or item of a list.
     Key,
-    /// One file for each document.
+    /// One file per document.
     Document,
 }
 
-/// Reads the file that an `__IMPORT` mark names, or says why that is not possible.
+/// Reads the file that an `__IMPORT` mark names.
 pub type Import<'i> = &'i dyn Fn(&str) -> std::result::Result<String, String>;
 
-/// How a text is taken apart.
+/// How to split a text.
 #[derive(Clone, Copy, Default)]
 pub struct SplitOptions<'o> {
     /// What becomes a file.
     pub by: SplitBy,
-    /// Leads to the map or the list that is split, `None` for the whole document.
+    /// The map or list to split, `None` for the whole document.
     pub at: Option<&'o Path>,
-    /// Builds the file names, such as `{namespace}/{kind}-{name}.yml`.
+    /// A pattern for file names, such as `{namespace}/{kind}-{name}.yml`.
     pub name_pattern: Option<&'o str>,
-    /// Keeps only the files with these names or keys, all files if it is empty.
+    /// Only files with these names or keys. Empty means all.
     pub only: &'o [String],
-    /// Reads the files that `__IMPORT` marks name.
+    /// Reads files for `__IMPORT`.
     pub import: Option<Import<'o>>,
 }
 
@@ -58,39 +59,26 @@ impl std::fmt::Debug for SplitOptions<'_> {
 }
 
 impl Tree<'_> {
-    /// Works out the files of a split, with names and contents, without touching any file.
-    ///
-    /// ```
-    /// use ymlio_core::{SplitOptions, parse};
-    ///
-    /// let tree = parse("name: demo\n# the page\nweb:\n  port: 80\n").valid()?;
-    /// let plan = tree.plan_split(&SplitOptions::default())?;
-    /// let files: Vec<_> = plan.files().iter().map(|file| (file.name.as_str(), file.part.text.as_str())).collect();
-    /// assert_eq!(files, [("name.yml", "demo\n"), ("web.yml", "# the page\nport: 80\n")]);
-    /// # Ok::<(), ymlio_core::Problem>(())
-    /// ```
+    /// Plans a split without writing any file.
     pub fn plan_split(&self, options: &SplitOptions) -> Result<Plan> {
         Ok(plan(&Places::new(self), options)?.plan)
     }
 }
 
-/// A plan with the cuts that it was made of, in the order of its files.
 pub(crate) struct Planned<'t> {
     pub(crate) plan: Plan,
-    /// `None` for a part that is a text.
+    /// One per file, `None` for a part that is not YAML.
     pub(crate) cuts: Vec<Option<Cut<'t>>>,
 }
 
 pub(crate) fn plan<'t>(places: &Places<'t>, options: &SplitOptions) -> Result<Planned<'t>> {
     template::check_whole(places)?;
-    if let Some(problem) = places.tree.problems().first() {
-        return Err(problem.clone());
-    }
+    places.tree.check()?;
     let filled = filled_documents(places);
     let at = options.at.filter(|at| !at.is_empty());
     let is_by_document =
         options.by == SplitBy::Document || options.by == SplitBy::Auto && at.is_none() && filled.len() > 1;
-    let original = crate::second_opinion::ask(places.tree)?;
+    let original = second_opinion::ask(places.tree)?;
     let mut planner = Planner {
         places,
         options,
@@ -132,7 +120,7 @@ fn nothing_to_split(reason: &str) -> Problem {
     Problem::new("nothing-to-split", format!("there is nothing to split, {reason}"), "")
 }
 
-/// The documents with a value or a comment. A text with only comments has one document that is not in the tree.
+/// A text with only comments counts as one document, although the tree has none.
 pub(crate) fn filled_documents(places: &Places) -> Vec<usize> {
     let count = places.tree.documents().len();
     let is_filled = |number: &usize| {
@@ -158,9 +146,9 @@ struct Planner<'p, 't> {
     original: SecondOpinion,
     origins: Origins,
     empty_folders: BTreeSet<String>,
-    /// The names that `only` can ask for, next to the file names.
+    /// What `only` can name besides the file names.
     names: Vec<String>,
-    /// The lines of all names, in small letters.
+    /// The line of each name, in lower case.
     lines: HashMap<String, (usize, String)>,
 }
 
@@ -185,7 +173,7 @@ impl<'t> Planner<'_, 't> {
             };
             let name = subject
                 .file_name(pattern)
-                .map_err(|problem| in_document(*number, problem))?;
+                .map_err(|problem| problem.during(format!("document {}", number + 1)))?;
             let place = self.place_of(value, *number);
             self.add(
                 *number,
@@ -216,7 +204,7 @@ impl<'t> Planner<'_, 't> {
         let found = tree.find(document, at)?;
         let collection = tree.resolve(found.value)?;
         if !tree.node(collection).is_collection() {
-            let place = tree.place(tree.node(collection).span.start);
+            let place = tree.place_of(collection);
             return Err(nothing_to_take_apart(place, tree.describe(collection)));
         }
         let entries = self.places.entries(collection);
@@ -249,7 +237,7 @@ impl<'t> Planner<'_, 't> {
                 self.add_folder(document, &entries, entry, &path, &format!("{folder}{key}"))?;
                 continue;
             }
-            let mark = read_mark(self.places, entry.value).map_err(|problem| at_path(&path, problem))?;
+            let mark = read_mark(self.places, entry.value).map_err(|problem| problem.during(&path))?;
             let subject = Subject {
                 places: self.places,
                 value: Some(entry.value),
@@ -263,7 +251,7 @@ impl<'t> Planner<'_, 't> {
                 (None, None) if subject.is_kubernetes_object() => subject.file_name("{kind}-{name}.yml"),
                 (None, None) => subject.file_name("item-{index}.yml"),
             };
-            let name = name.map_err(|problem| at_path(&path, problem))?;
+            let name = name.map_err(|problem| problem.during(&path))?;
             let key = key.unwrap_or(&name);
             let (name, key) = (format!("{folder}{name}"), format!("{folder}{key}"));
             self.add_entry(document, &entries, entry, path, &name, &key, mark)?;
@@ -271,7 +259,7 @@ impl<'t> Planner<'_, 't> {
         Ok(())
     }
 
-    /// Takes a key with a `/` at its end. The keys below it are the files in the folder.
+    /// A key ending in `/` becomes a folder with a file per key below it.
     fn add_folder(
         &mut self,
         document: usize,
@@ -283,7 +271,7 @@ impl<'t> Planner<'_, 't> {
         const DEEPEST: usize = 100;
         let tree = self.places.tree;
         if folder.matches('/').count() > DEEPEST {
-            let place = tree.place(tree.node(entry.value).span.start);
+            let place = tree.place_of(entry.value);
             let message = format!("the folders are more than {DEEPEST} levels deep");
             return Err(Problem::new("too-deep", message, "use shorter paths in the keys").at(place));
         }
@@ -309,8 +297,7 @@ impl<'t> Planner<'_, 't> {
         if node.kind != Kind::Map {
             let message = format!("{path}: a key with a / at the end is a folder and needs a map with its files");
             return Err(
-                Problem::new("wrong-folder", message, "leave the / out if it is no folder")
-                    .at(tree.place(node.span.start)),
+                Problem::new("wrong-folder", message, "leave the / out if it is no folder").at(tree.place_of(target)),
             );
         }
         self.note_comments(range.start as usize, entry.mark.unwrap_or(entry.start), line, folder);
@@ -341,7 +328,7 @@ impl<'t> Planner<'_, 't> {
             None => Content::Yaml(Box::new(
                 self.cutter
                     .entry(entries, entry.index)
-                    .map_err(|problem| at_path(&path, problem))?,
+                    .map_err(|problem| problem.during(&path))?,
             )),
             Some((Mark::Raw, text)) => Content::Text(tree.value(text).into_owned(), Mark::Raw),
             Some((Mark::Import, text)) => {
@@ -417,7 +404,7 @@ impl<'t> Planner<'_, 't> {
         Ok(())
     }
 
-    /// Refuses names that leave the target folder and names that meet in the same file.
+    /// Refuses names that leave the target folder or clash with another file.
     fn check_name(&mut self, name: &str, place: Place) -> Result<()> {
         if name == "." || name == ".." || name.starts_with('/') || name.starts_with("../") {
             let message = format!("the name {} leads out of the target folder", excerpt(name));
@@ -433,11 +420,7 @@ impl<'t> Planner<'_, 't> {
             return Err(Problem::new("wrong-name", message, hint).at(place));
         }
         if let Some((line, _)) = self.lines.get(&name.to_lowercase()) {
-            let message = format!(
-                "line {line} and line {} give the same file {}",
-                place.line,
-                crate::cut::named(name)
-            );
+            let message = format!("line {line} and line {} give the same file {}", place.line, named(name));
             let hint =
                 "change one of the keys or use a name pattern with more parts, such as {namespace}/{kind}-{name}.yml";
             return Err(Problem::new("same-file", message, hint).at(place));
@@ -457,7 +440,7 @@ impl<'t> Planner<'_, 't> {
             if !is_file && !self.names.iter().any(|name| matches_name(wanted, name, name)) {
                 let message = format!(
                     "there is no part with the name {wanted}, the names are {}",
-                    short_list(&self.names)
+                    listed(&self.names, MOST_SHOWN)
                 );
                 return Err(Problem::new("no-such-part", message, ""));
             }
@@ -472,7 +455,7 @@ impl<'t> Planner<'_, 't> {
         Ok(self.planned)
     }
 
-    /// Refuses a file whose name another file needs for its folder.
+    /// Refuses a file name that is also needed as a folder.
     fn check_folders(&self) -> Result<()> {
         for file in self.planned.plan.files() {
             let small = file.name.to_lowercase();
@@ -490,7 +473,7 @@ impl<'t> Planner<'_, 't> {
 }
 
 enum Content<'t> {
-    /// Not asked for.
+    /// Not selected by `only`.
     LeftOut,
     Yaml(Box<Cut<'t>>),
     Text(String, Mark),
@@ -505,28 +488,34 @@ fn nothing_to_take_apart(place: Place, what: &str) -> Problem {
     Problem::new("nothing-to-split", message, "").at(place)
 }
 
-pub(crate) fn at_path(path: &Path, problem: Problem) -> Problem {
-    Problem {
-        message: format!("{path}: {}", problem.message),
-        ..problem
+fn step_of(places: &Places, entry: &Entry) -> Result<Step> {
+    let Some(key) = entry.key else {
+        return Ok(Step::Index(entry.index));
+    };
+    if places.node(key).kind == Kind::Scalar {
+        return Ok(Step::Key(places.tree.value(key).into_owned()));
+    }
+    let message = format!(
+        "this key is {}, only a single value can be the name of a part",
+        places.tree.describe(key)
+    );
+    let place = places.tree.place_of(key);
+    Err(Problem::new("wrong-key", message, "split the text at another place").at(place))
+}
+
+fn named(text: &str) -> String {
+    if text.chars().count() > 80 {
+        excerpt(text)
+    } else {
+        text.to_string()
     }
 }
 
-fn in_document(number: usize, problem: Problem) -> Problem {
-    Problem {
-        message: format!("document {}: {}", number + 1, problem.message),
-        ..problem
-    }
-}
-
-// ---- marks
-
-/// The only key of a map that holds the text of a file, as it is.
+/// The only key of a map that holds the text of a file.
 pub const RAW_MARK: &str = "__RAW";
-/// The only key of a map that names a file to read when splitting.
+/// The only key of a map that names a file to read.
 pub const IMPORT_MARK: &str = "__IMPORT";
 
-/// The mark of a value and the node with the text below it.
 fn read_mark(places: &Places, value: NodeId) -> Result<Option<(Mark, NodeId)>> {
     let tree = places.tree;
     let value = tree.resolve(value).unwrap_or(value);
@@ -539,7 +528,7 @@ fn read_mark(places: &Places, value: NodeId) -> Result<Option<(Mark, NodeId)>> {
         (None, Some(entry)) => (IMPORT_MARK, Mark::Import, entry),
         (None, None) => return Ok(None),
     };
-    let place = tree.place(tree.node(key).span.start);
+    let place = tree.place_of(key);
     if tree.children(value).count() != 2 {
         let message = format!("{name} has to be the only key here");
         return Err(Problem::new("wrong-mark", message, "remove the other keys").at(place));
@@ -552,13 +541,12 @@ fn read_mark(places: &Places, value: NodeId) -> Result<Option<(Mark, NodeId)>> {
     Ok(Some((mark, content)))
 }
 
-/// The name of the mark that a value has as one of its keys.
+/// Looks for a mark among all keys of the value.
 pub(crate) fn mark_of(tree: &Tree, value: NodeId) -> Option<&'static str> {
     let has = |wanted: &str| tree.entries(value).any(|(key, _)| tree.value(key) == wanted);
     [RAW_MARK, IMPORT_MARK].into_iter().find(|mark| has(mark))
 }
 
-/// The steps from a part that is a text to its value.
 pub(crate) fn path_of_text(path: &Path, mark: Mark) -> Path {
     path.join(Step::Key(if mark == Mark::Raw { RAW_MARK } else { IMPORT_MARK }.into()))
 }

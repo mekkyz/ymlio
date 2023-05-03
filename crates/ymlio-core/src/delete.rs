@@ -1,4 +1,4 @@
-//! Taking entries away.
+//! Deletes entries.
 
 use crate::change::{Action, Change, Edit};
 use crate::editor::{Done, alias_notes, comma_after};
@@ -6,17 +6,16 @@ use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected};
 use crate::lines::{
     blanks_before, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, next_line,
-    skip_blanks, slice,
+    skip_blanks, slice, text_start,
 };
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
-use crate::put::edit;
+use crate::put::{edit, no_way};
 use crate::template;
-use crate::text::{break_length, line_start};
+use crate::text::{Span, break_length, line_start};
 use crate::tree::{Comment, Kind, NodeId};
 
-/// Puts paths into an order in which the numbers of list items stay right while one after the other is deleted.
-/// A path that is there twice is left out.
+/// Sorts and deduplicates paths so that deleting one does not shift the index of the next.
 pub fn delete_order(paths: &[Path]) -> Vec<Path> {
     let mut sorted = paths.to_vec();
     sorted.sort_by(|one, two| two.cmp(one));
@@ -37,10 +36,8 @@ pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Do
     if is_only && let Some((around, _)) = path.split_last() {
         template::check(places, entry.owner, &around)?;
     }
-    let (text, checked) = remove(places, &entry, false).map_err(|problem| Problem {
-        message: format!("{path} cannot be deleted: {}", problem.message),
-        ..problem
-    })?;
+    let (text, checked) =
+        remove(places, &entry, false).map_err(|problem| problem.during(format!("{path} cannot be deleted")))?;
     let changes = vec![Change {
         document,
         path: path.clone(),
@@ -60,7 +57,6 @@ pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Do
     })
 }
 
-/// The ways to treat the empty lines around an entry that goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EmptyLines {
     OneGapStays,
@@ -68,7 +64,7 @@ enum EmptyLines {
     AllGo,
 }
 
-/// Takes an entry away. With `takes_all`, every comment goes that a part would have.
+/// `takes_all` also removes the comments that only a split would count as part of the entry.
 pub(crate) fn remove(places: &Places, entry: &Entry, takes_all: bool) -> Result<(String, Checked)> {
     check_anchors(places, entry)?;
     let entries = places.entries(entry.owner);
@@ -84,7 +80,7 @@ pub(crate) fn remove(places: &Places, entry: &Entry, takes_all: bool) -> Result<
             entry.start,
         )
     {
-        expected.areas.push(crate::text::Span::new(comma, comma + 1));
+        expected.areas.push(Span::new(comma, comma + 1));
     }
     let mut first_problem = None;
     for way in [EmptyLines::OneGapStays, EmptyLines::AllStay, EmptyLines::AllGo] {
@@ -108,10 +104,9 @@ pub(crate) fn remove(places: &Places, entry: &Entry, takes_all: bool) -> Result<
             Err(problem) => first_problem = first_problem.or(Some(problem)),
         }
     }
-    Err(first_problem.unwrap_or_else(crate::put::no_way))
+    Err(first_problem.unwrap_or_else(no_way))
 }
 
-/// Refuses to remove a value that is still used in another place.
 fn check_anchors(places: &Places, entry: &Entry) -> Result<()> {
     let tree = places.tree;
     if tree.anchors().are_unused() {
@@ -127,7 +122,7 @@ fn check_anchors(places: &Places, entry: &Entry) -> Result<()> {
             continue;
         };
         if inside(target) && !inside(alias) {
-            let place = tree.place(tree.node(alias).span.start);
+            let place = tree.place_of(alias);
             let message = format!("line {} uses the anchor &{} in it", place.line, tree.alias(alias));
             return Err(Problem::new("lost-anchor", message, "change that line first").at(place));
         }
@@ -135,12 +130,12 @@ fn check_anchors(places: &Places, entry: &Entry) -> Result<()> {
     Ok(())
 }
 
-/// The end of the comment at the top of a file, if it stands directly above this entry. It can be about the whole file.
+/// The end of the comment at the top of the file if it touches this entry. It may describe the whole file.
 pub(crate) fn end_of_top_comment(places: &Places, entry: &Entry) -> Option<usize> {
     let text = places.text;
     let is_first = entry.index == 0 && places.root(0) == Some(entry.owner) && !places.is_flow(entry.owner);
     let first = places.comments.first().filter(|first| is_first && first.has_own_line)?;
-    if line_start_of_text(text, first.span.start as usize) != crate::lines::text_start(text) {
+    if line_start_of_text(text, first.span.start as usize) != text_start(text) {
         return None;
     }
     let above = places.comments_between(0, entry.start);
@@ -154,7 +149,6 @@ pub(crate) fn end_of_top_comment(places: &Places, entry: &Entry) -> Option<usize
     above.last().filter(|_| is_whole).map(|last| last.span.end as usize)
 }
 
-/// The comments that go with an entry.
 fn comments_of<'p>(places: &'p Places, entries: &[Entry], index: usize, takes_all: bool) -> &'p [Comment] {
     let range = places.comment_range(entries, index);
     let found = places.comments_between(range.start as usize, range.end as usize);
@@ -163,7 +157,7 @@ fn comments_of<'p>(places: &'p Places, entries: &[Entry], index: usize, takes_al
     };
     let is_flow = places.is_flow(entry.owner);
     let found = if is_flow {
-        // what stands outside of the brackets is about all entries
+        // comments outside the brackets are about the whole collection
         places.comments_between(
             (range.start as usize).max(places.start(entry.owner)),
             (range.end as usize).min(places.end(entry.owner)),
@@ -202,7 +196,7 @@ struct Removal<'a, 't> {
 }
 
 impl Removal<'_, '_> {
-    /// For comments on the line of the key above, which the first entry can own.
+    /// Comments on the line of the key above, which can belong to the first entry.
     fn beside(&self) -> Vec<Edit> {
         let comments = self.comments.iter();
         let beside =
@@ -210,7 +204,6 @@ impl Removal<'_, '_> {
         beside.map(|comment| self.places.removal(comment.span, 0)).collect()
     }
 
-    /// Takes all lines of an entry away, and one of the two gaps around it.
     fn lines(&self, way: EmptyLines) -> Edit {
         let (places, entry, text) = (self.places, self.entry, self.places.text);
         let (mut start, mut end) = self.range();
@@ -253,7 +246,6 @@ impl Removal<'_, '_> {
         edit(start, end, "")
     }
 
-    /// From the first to the last line of an entry with its comments.
     fn range(&self) -> (usize, usize) {
         let (places, text) = (self.places, self.places.text);
         let mut start = line_start_of_text(text, self.entry.start);
@@ -268,7 +260,7 @@ impl Removal<'_, '_> {
         (start, if is_complete { end } else { next_line(text, end) })
     }
 
-    /// Writes `{}` or `[]` on the line of the key.
+    /// An emptied collection is written as `{}` or `[]` on the line of its key.
     fn only_one(&self) -> Vec<Edit> {
         let (places, entry, text) = (self.places, self.entry, self.places.text);
         let owner = places.node(entry.owner);
@@ -305,7 +297,6 @@ impl Removal<'_, '_> {
         edits
     }
 
-    /// Takes an entry out of `{ }` or `[ ]` with one comma.
     fn in_brackets(&self) -> Vec<Edit> {
         let (places, entry, text) = (self.places, self.entry, self.places.text);
         let owner_end = places.end(entry.owner);
@@ -351,13 +342,12 @@ impl Removal<'_, '_> {
             edits.push(edit(comma, end, if needs_space { " " } else { "" }));
         } else {
             edits.push(edit(comma, comma + 1, ""));
-            edits.push(places.removal(crate::text::Span::new(entry.start, end), 0));
+            edits.push(places.removal(Span::new(entry.start, end), 0));
         }
         edits
     }
 }
 
-/// The length of the line break that ends at a place.
 fn break_before(text: &str, at: usize) -> usize {
     let before = slice(text, 0, at);
     if before.ends_with("\r\n") {

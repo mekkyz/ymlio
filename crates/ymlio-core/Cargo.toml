@@ -1,6 +1,6 @@
 [package]
 name = "ymlio-core"
-description = "Reads YAML with a place for every byte, to cut and change it without touching the rest"
+description = "Splits, combines and edits YAML without changing anything else in the text"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,7 +16,7 @@ workspace = true
 
 [features]
 default = ["second-opinion"]
-# A parser from other people reads every text too, before anybody may write it.
+# Checks every result with an independent parser.
 second-opinion = ["dep:granit-parser"]
 
 [dependencies]

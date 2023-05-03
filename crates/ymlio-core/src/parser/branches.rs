@@ -1,22 +1,21 @@
-//! The other branches of an `if` in a template, when they stand in place of the same value.
+//! The other branches of an `if` in a template, when they stand in for the same value.
 
 use super::{Around, Expected, Frame, Margin, Next, Parsed, Parser, State, fault, is_space};
 use crate::text::offset;
 use crate::tree::{Kind, NodeId, Style, TokenKind};
 
-/// What was expected where an `if` starts.
+/// What was expected at the start of an `if`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Start {
     document: usize,
-    /// The number of maps and lists that were open.
     depth: usize,
     around: Option<NodeId>,
-    /// The last child of the map or list at that time.
+    /// The last child of the innermost collection at that time.
     before: Option<NodeId>,
 }
 
 impl Parser<'_> {
-    /// Remembers where the actions of one token start and end a branch.
+    /// Remembers where the actions of a token start and end a branch.
     pub(super) fn note_branches(&mut self, start: usize, end: usize) {
         let first = self.actions.partition_point(|action| (action.start as usize) < start);
         let last = self.actions.partition_point(|action| (action.start as usize) < end);
@@ -37,7 +36,7 @@ impl Parser<'_> {
         }
     }
 
-    /// The start of the `if` whose `else` was the last thing before this place.
+    /// The start of the `if` if its `else` directly precedes this place.
     fn other_start(&self) -> Option<Start> {
         let link = self.links.get(self.other_branch?)?;
         self.starts.get(&link.first?).copied()
@@ -66,7 +65,7 @@ impl Parser<'_> {
         })
     }
 
-    /// The value that the first branches have written, if nothing else came after it.
+    /// The value written by the branches so far, if nothing else followed it.
     fn value_since(&self, start: Start) -> Option<NodeId> {
         if start.document + 1 != self.documents.len() || self.frames.len() < start.depth {
             return None;
@@ -82,9 +81,7 @@ impl Parser<'_> {
         value.filter(|value| frame.node == Some(around) && self.nodes[around].last == Some(*value))
     }
 
-    /// Reads the text after an `else` if it stands in place of a value that is already there. Maps and lists go on in
-    /// their new column. Everything else is kept as a part of the template, and the value has an action then.
-    /// Returns true if the text was taken.
+    /// Reads the text after an `else` if its value exists already. Returns true if the text was consumed.
     pub(super) fn other_branch(&mut self, at: usize, margin: Margin) -> Parsed<bool> {
         let start = self.other_start();
         let next = self.other_branch.take().and_then(|index| self.links.get(index)?.next);
@@ -118,13 +115,13 @@ impl Parser<'_> {
         self.keep_branch(start, value, at, end)
     }
 
-    /// The open map or list takes its next entries from another column.
+    /// The open collection continues in another column.
     fn go_on_in_column(&mut self, start: Start, value: NodeId, spaces: i64) {
         while self.frames.len() > start.depth + 1 {
             self.close_block();
         }
         if self.frames.len() == start.depth {
-            // a branch with another shape has closed it
+            // a branch of another kind has closed it
             let is_map = self.nodes[value].kind == Kind::Map;
             let around = if is_map { Around::BlockMap } else { Around::BlockList };
             self.frames.push(Frame {
@@ -173,7 +170,7 @@ impl Parser<'_> {
         Ok(true)
     }
 
-    /// The place after the closing quote, if it is on the same line.
+    /// The end of a quoted text that closes on the same line.
     fn quote_end(&self, mut at: usize, end: usize, quote: u8) -> Option<usize> {
         while at < end {
             at = match self.byte(at) {
@@ -185,7 +182,6 @@ impl Parser<'_> {
         None
     }
 
-    /// True if the line starts with a key and its colon.
     pub(super) fn starts_with_key(&self, at: usize) -> bool {
         let is_colon = |at: usize| self.byte(at) == Some(b':') && is_space(self.byte(at + 1));
         let end = self.line_end(at);
@@ -228,7 +224,7 @@ mod tests {
         tree
     }
 
-    /// The paths of all single values with the value, and `!` if only the template knows it.
+    /// All scalar paths with their value, `!` if only the running template knows it.
     fn leaves(text: &str) -> Vec<String> {
         let tree = read(text);
         let mut found = Vec::new();

@@ -1,10 +1,10 @@
-//! Finding the aliases of a text again in a part where their values were written out.
+//! Restores aliases in a changed part where splitting had expanded them.
 
 use crate::change::{Edit, apply};
 use crate::cut::Cut;
 use crate::entries::Places;
 use crate::expected::{Aliases, Expected, Item, Source};
-use crate::lines::slice;
+use crate::lines::{is_blank_line, line_end, skip_blanks, slice};
 use crate::problem::Result;
 use crate::put::{Put, Way, edit};
 use crate::text::Span;
@@ -13,14 +13,13 @@ use crate::write::parse_plain;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// A changed part in which every alias stands again whose value is still the same.
 pub(crate) struct Folded {
     pub(crate) text: String,
-    /// The anchor in the whole text for each alias that was put back, in the order of the part.
+    /// The anchor for each restored alias, in source order.
     pub(crate) targets: Vec<(String, NodeId)>,
 }
 
-/// Puts the aliases back that were written out when the part was cut. One stays written out if its value was changed.
+/// An alias stays expanded if its value was changed.
 pub(crate) fn fold(places: &Places, value: NodeId, cut: &Cut, changed: &str) -> Result<Folded> {
     let unfolded = || Folded {
         text: changed.to_string(),
@@ -64,52 +63,44 @@ pub(crate) fn fold(places: &Places, value: NodeId, cut: &Cut, changed: &str) -> 
     })
 }
 
-/// How each alias stood in the part before it was written out: the blanks before it, and those before a comment.
+/// The blanks before each alias, and those before a comment next to it.
 fn written_forms(places: &Places, value: NodeId, old: &Places) -> HashMap<NodeId, (String, String)> {
-    let aliases = |places: &Places, root: NodeId| -> Vec<NodeId> {
-        let below = places.tree.below(root);
-        below.filter(|id| places.node(*id).kind == Kind::Alias).collect()
-    };
-    let found = old.root(0).map(|root| aliases(old, root)).unwrap_or_default();
+    let found = old.root(0).into_iter().flat_map(|root| old.tree.aliases_below(root));
     let form = |(alias, in_part): (NodeId, NodeId)| {
         let entry = old.entry_of(in_part).filter(|entry| entry.value == in_part)?;
         let (start, end) = (old.start(in_part), old.end(in_part));
         let gap = slice(old.text, entry.mark?, start);
-        let line_end = crate::lines::line_end(old.text, end);
-        let is_last = crate::lines::is_blank_line(old.text, end);
-        let blanks_end = if is_last {
-            crate::lines::skip_blanks(old.text, end)
-        } else {
-            end
-        };
+        let line_end = line_end(old.text, end);
+        let is_last = is_blank_line(old.text, end);
+        let blanks_end = if is_last { skip_blanks(old.text, end) } else { end };
         let comment = old.comments_between(end, line_end).first();
         let comment = comment.map_or(blanks_end, |comment| comment.span.start as usize);
         (!gap.contains(['\n', '\r', '#']))
             .then(|| (alias, (gap.to_string(), slice(old.text, end, comment).to_string())))
     };
-    aliases(places, value).into_iter().zip(found).filter_map(form).collect()
+    places.tree.aliases_below(value).zip(found).filter_map(form).collect()
 }
 
 struct Folder<'a, 't, 'p> {
     places: &'a Places<'t>,
     part: &'a Places<'p>,
-    /// Where the part is in the whole text.
+    /// The span of the part in the whole text.
     span: Span,
     written: HashMap<NodeId, (String, String)>,
     edits: Vec<Edit>,
-    /// The place, the name and the anchor of each alias.
+    /// The position, name and anchor of each restored alias.
     found: Vec<(usize, String, NodeId)>,
-    /// All anchors of the document with the same name, in their order.
+    /// All anchors of the document by name, in source order.
     anchors: Rc<HashMap<String, Vec<NodeId>>>,
-    /// The first anchor with each name in the part.
+    /// The first anchor of each name in the part.
     part_anchors: HashMap<&'p str, NodeId>,
 }
 
-/// Two values at the same place, and the alias that leads to the old one.
+/// The old and the new value, and the alias through which the old one was reached.
 type Pair = (NodeId, NodeId, Option<NodeId>);
 
 impl Folder<'_, '_, '_> {
-    /// Walks through the old and the new value at the same time, as far as their keys and items fit together.
+    /// Walks both values in parallel as far as their keys and items match.
     fn align(&mut self, old: NodeId, new: NodeId) {
         let mut open: Vec<Pair> = vec![(old, new, None)];
         while let Some((old, new, through)) = open.pop() {
@@ -141,8 +132,7 @@ impl Folder<'_, '_, '_> {
     }
 
     fn has_alias(&self, id: NodeId) -> bool {
-        let tree = self.places.tree;
-        tree.below(id).any(|id| tree.node(id).kind == Kind::Alias)
+        self.places.tree.aliases_below(id).next().is_some()
     }
 
     fn pairs_of_map(&self, old: NodeId, new: NodeId, through: Option<NodeId>, open: &mut Vec<Pair>) {
@@ -163,7 +153,7 @@ impl Folder<'_, '_, '_> {
         }
     }
 
-    /// Items that are the same at the start and at the end belong together, and the ones between them in their order.
+    /// Matches equal items at both ends first, then the rest in order.
     fn pairs_of_list(&self, old: NodeId, new: NodeId, through: Option<NodeId>, open: &mut Vec<Pair>) {
         let old: Vec<_> = self.places.tree.children(old).collect();
         let new: Vec<_> = self.part.tree.children(new).collect();
@@ -199,11 +189,11 @@ impl Folder<'_, '_, '_> {
         );
     }
 
-    /// True if the new value is still the one behind the alias, and the alias would lead there at its place.
+    /// The value is unchanged, and the alias would still resolve to the same anchor.
     fn can_be_alias(&self, alias: NodeId, target: NodeId, new: NodeId, through: Option<NodeId>) -> bool {
         let part = self.part;
         let inside = part.comments_between(part.start(new), part.end(new));
-        // the comment beside an alias stands behind the | of its text now
+        // the comment next to an expanded alias is now next to the | of its text
         let is_beside = part.is_block_text(new) && inside.len() == 1 && self.written.contains_key(&alias);
         let has_comment = !inside.is_empty() && !is_beside;
         let has_anchor = part
@@ -213,7 +203,7 @@ impl Folder<'_, '_, '_> {
         !has_comment && !has_anchor && self.is_visible(alias, target, through, new) && self.has_same_data(target, new)
     }
 
-    /// True if no other anchor with the same name stands between an anchor and the place for its alias.
+    /// No other anchor of that name comes in between.
     fn is_visible(&self, alias: NodeId, target: NodeId, through: Option<NodeId>, new: NodeId) -> bool {
         let name = self.places.tree.alias(alias);
         let place = self.places.start(through.unwrap_or(alias));
@@ -234,10 +224,9 @@ impl Folder<'_, '_, '_> {
         expected.is_value(self.part.tree, new)
     }
 
-    /// True if a comment stands beside an alias in the whole text.
     fn had_comment(&self, alias: NodeId) -> bool {
         let end = self.places.end(alias);
-        let line_end = crate::lines::line_end(self.places.text, end);
+        let line_end = line_end(self.places.text, end);
         !self.places.comments_between(end, line_end).is_empty()
     }
 
@@ -268,9 +257,9 @@ impl Folder<'_, '_, '_> {
                         ]
                     }
                     [] => {
-                        // the blanks that stood behind the alias, unless there was a comment
+                        // the blanks after the alias, unless there was a comment
                         let after = form.map_or("", |(_, after)| after.as_str());
-                        let is_at_end = crate::lines::line_end(part.text, end) == end;
+                        let is_at_end = line_end(part.text, end) == end;
                         let after = if is_at_end && !self.had_comment(alias) {
                             after
                         } else {
@@ -299,8 +288,7 @@ impl Folder<'_, '_, '_> {
     }
 }
 
-/// Connects the aliases of a folded part with the anchors they came from. An alias that somebody wrote into the part has
-/// no such anchor and is refused, because the part alone would be broken.
+/// Refuses an alias that the user typed, since a part cannot refer to an anchor outside of it.
 pub(crate) fn connect<'a>(expected: &mut Expected<'a>, part: &'a Tree<'a>, targets: &[(String, NodeId)]) -> Result<()> {
     let mut targets = targets.iter();
     for alias in part.anchors().unknown() {

@@ -1,5 +1,5 @@
 #![no_main]
-//! A split and the way back give the same bytes, and a changed part changes only its place.
+//! Split and put back gives the same bytes, and a changed part changes only its place.
 use libfuzzer_sys::fuzz_target;
 use ymlio_core_fuzz::{JUDGES, held};
 
