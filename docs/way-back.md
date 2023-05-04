@@ -1,7 +1,7 @@
 # Split, change and put back
 
-`split` takes a file apart, `combine --into` puts the parts back into the same file. Everything that you did not change
-stays byte for byte as it was: comments, blank lines, quotes, the order of the keys and the spaces.
+`split` takes a file apart, and `combine --into` puts the parts back into the same file. What you did not change stays the same,
+byte for byte.
 
 <!-- file: compose.yml -->
 ```yaml
@@ -20,7 +20,7 @@ volumes:
   data:
 ```
 
-`--at` says where to take the file apart. At its end, `split` names the command for the way back:
+`--at` says where to take the file apart. `split` also prints the command for the way back:
 
 ```console
 $ ymlio split compose.yml --at services -o services
@@ -34,7 +34,7 @@ image:   "nginx:1.25"   # pinned
 ports: [80, 443]
 ```
 
-A comment above a key or beside it goes into the part, because it would be lost otherwise.
+Comments above a key or beside it go into the part.
 
 If nothing changed, the file stays as it is:
 
@@ -43,7 +43,7 @@ $ ymlio combine services --into compose.yml --at services
 compose.yml stays as it is, nothing is different
 ```
 
-Now change one part and add another one. `check` shows what does not fit, and its exit code is 1:
+Now change one part and add another one. `check` shows what does not match and ends with exit code 1:
 
 ```console
 $ ymlio set services/web.yml image nginx:1.29
@@ -91,15 +91,15 @@ $ ymlio check compose.yml services --at services
 compose.yml fits, 3 parts checked
 ```
 
-## What the rules are
+## Rules
 
-- The folder decides. If the file was changed after the split, a part that is different replaces the newer text. Every
-  replaced part is named, so look at `--dry-run` first.
+- The parts win. If the file was changed after the split, a different part replaces the newer text. Every replaced part is named, so
+  look at `--dry-run` first.
 - Use the same `--at`, `--by` and `--name` as for the split.
-- A new YAML file becomes a new entry at the end. Its key is the name without `.yml`, or with it if most other keys have it.
-- Files that are not YAML only become entries if the file already holds such texts (`__RAW`).
-- If the parts lie in the same folder as the file itself, other files there do not count as new parts.
-- A missing part is an error, because nobody knows whether it was meant. `--delete` removes its entry:
+- A new YAML file becomes a new entry at the end. Its key is the file name without `.yml`, or with it if most other keys have it.
+- Files that are not YAML only become new entries if the file already has such texts (`__RAW`).
+- If the parts are in the same folder as the file itself, other files there are not taken for new parts.
+- A missing part is an error. `--delete` removes its entry:
 
 ```console
 $ rm services/db.yml
@@ -128,17 +128,15 @@ volumes:
 
 ## Aliases
 
-An alias (`*name`) whose anchor is in another part is written out in full when the file is split. On the way back the
-alias stays, as long as its lines were not changed. If the part with the anchor changed, the alias follows it, and
-`combine` says which other part still has the old value.
+If an alias (`*name`) has its anchor in another part, `split` writes the full value in its place. `combine` brings the alias back,
+unless you changed that value: then the value stays there, and the alias is gone.
 
-If you change a value inside a text that was written out, only this place can get it. So the alias there is replaced by
-its full value.
+If you change the part with the anchor, the alias follows, and `combine` names the other parts that still have the old value.
 
 ## Without the old file
 
-`combine` without `--into` makes a new file. An older result of ymlio is overwritten, and any other file only with `--force`. The
-files of a folder are sorted by name then, so the order that the keys once had is gone. `--short-keys` gives the keys `db` and `web` and not `db.yml` and `web.yml`:
+`combine` without `--into` makes a new file, with the parts sorted by name. It overwrites an older result of its own, and any other file
+only with `--force`. `--short-keys` gives the keys `cache` and `web` instead of `cache.yml` and `web.yml`:
 
 ```console
 $ ymlio combine services --stdout --short-keys

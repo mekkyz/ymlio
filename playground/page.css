@@ -266,7 +266,7 @@ textarea::selection { background: var(--selected); color: transparent; }
   #whole { height: max(24rem, 100vh - 22rem); }
 }
 
-/* fingers need more room, and a phone zooms into fields with smaller letters */
+/* iPhones zoom into fields with letters below 16px */
 @media (pointer: coarse) {
   :root { --height: 1.5rem; }
   .editor { font-size: 1rem; }

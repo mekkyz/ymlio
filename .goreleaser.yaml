@@ -5,7 +5,7 @@ project_name: ymlio
 before:
   hooks:
     - cargo fetch --locked
-    # The manual pages and the completion scripts come from the program itself.
+    # The program itself writes the manual pages and the completion scripts.
     - cargo build --locked --package ymlio
     - python3 packaging/shell-files.py target/debug/ymlio out
 
@@ -16,7 +16,7 @@ builds:
     env:
       # Without this line zig asks for the newest macOS.
       - MACOSX_DEPLOYMENT_TARGET=11.0
-      # The time that the linker writes into the Windows program.
+      # The linker writes this time into the Windows program.
       - SOURCE_DATE_EPOCH={{ .CommitTimestamp }}
     targets:
       - x86_64-unknown-linux-musl
@@ -66,7 +66,7 @@ nfpms:
     section: utils
     priority: optional
     mtime: "{{ .CommitDate }}"
-    # "ymlio log" and the older values in the view need it, everything else works without it.
+    # for "ymlio log" and the older values in the view
     suggests: [git]
     contents:
       - src: LICENSE
