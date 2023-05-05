@@ -94,6 +94,7 @@ jobs:
 
   crates:
     needs: sign
+    if: vars.PUBLISH_EVERYWHERE == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -117,6 +118,7 @@ jobs:
 
   pypi:
     needs: sign
+    if: vars.PUBLISH_EVERYWHERE == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -131,6 +133,7 @@ jobs:
 
   npm:
     needs: sign
+    if: vars.PUBLISH_EVERYWHERE == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -153,6 +156,7 @@ jobs:
 
   image:
     needs: sign
+    if: vars.PUBLISH_EVERYWHERE == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -182,7 +186,9 @@ jobs:
           tags: "ghcr.io/mekkyz/ymlio:${{ env.VERSION }}\nghcr.io/mekkyz/ymlio:latest"
 
   github:
-    needs: [crates, pypi, npm, image]
+    needs: [sign, crates, pypi, npm, image]
+    # skipped jobs are fine, failed ones are not
+    if: ${{ !cancelled() && !failure() && needs.sign.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -195,6 +201,7 @@ jobs:
 
   other-repositories:
     needs: github
+    if: vars.PUBLISH_EVERYWHERE == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
