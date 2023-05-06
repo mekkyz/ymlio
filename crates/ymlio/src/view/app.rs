@@ -20,39 +20,32 @@ use std::io;
 use std::time::{Duration, Instant};
 use ymlio_core::{Problem, ReadAs, Result};
 
-/// The smallest window in which everything has its place.
 const SMALLEST: (u16, u16) = (40, 8);
 
-/// What somebody is doing right now.
 pub(super) enum Mode {
     Look,
-    /// Types words to search. `from` is the entry to go back to.
+    /// `from` is the entry to go back to.
     Find {
         field: Field,
         from: Option<EntryId>,
     },
-    /// Types a new value.
     Value {
         entry: EntryId,
         field: Field,
         read_as: ReadAs,
         problem: Option<String>,
     },
-    /// Types a new entry.
     Add {
         around: EntryId,
         field: Field,
         problem: Option<String>,
     },
-    /// Edits a part, or the whole text, in its place.
     Area(Box<Area>),
-    /// Looks at the changes before they are written.
     Review(Review),
-    /// Is asked what happens to the changes before the view closes.
     Leave,
-    /// Is asked what to do, because another program has written the file.
+    /// Another program has written the file.
     Outside,
-    /// The text from the editor does not fit. `target` is `None` for the whole text.
+    /// The text from the editor does not fit.
     Broken {
         target: Change,
         text: String,
@@ -73,11 +66,9 @@ pub(super) struct View<S: Surface> {
     pub(super) surface: S,
     pub(super) options: Options,
     pub(super) is_over: bool,
-    /// The size of the window.
     size: (u16, u16),
 }
 
-/// What `Mode::Broken` asks for next.
 enum Edited {
     Part(Change, String),
     Whole,
@@ -106,7 +97,6 @@ impl<S: Surface> View<S> {
         }
     }
 
-    /// Says at the start what nobody would expect.
     pub(super) fn welcome(&mut self) {
         if !self.session.can_save() {
             let text = "this came from standard input and cannot be saved, s shows the changes as a command";
@@ -118,7 +108,7 @@ impl<S: Surface> View<S> {
     }
 
     fn work(&mut self) -> io::Result<()> {
-        /// How often the screen looks for an answer that is on its way, and how often for a file that somebody changed.
+        /// How often it looks for an answer that is on its way, and for a file that another program changed.
         const SOON: Duration = Duration::from_millis(30);
         const LATER: Duration = Duration::from_millis(700);
         let mut late = LateAnswer::default();
@@ -223,10 +213,19 @@ impl<S: Surface> View<S> {
                 None
             } else {
                 match mode {
-                    Mode::Review(review) => review.draw(&mut pen, theme, layout, session, (width, height)),
-                    Mode::Keys { top } => keys::draw(&mut pen, theme, layout, top, (width, height)),
+                    Mode::Review(review) => {
+                        review.draw(&mut pen, theme, layout, session, (width, height));
+                        None
+                    }
+                    Mode::Keys { top } => {
+                        keys::draw(&mut pen, theme, layout, top, (width, height));
+                        None
+                    }
                     Mode::Parts(parts) => parts.draw(&mut pen, theme, layout, session, (width, height)),
-                    Mode::Past(page) => page.draw(&mut pen, theme, layout, session, (width, height)),
+                    Mode::Past(page) => {
+                        page.draw(&mut pen, theme, layout, session, (width, height));
+                        None
+                    }
                     _ => super::look::draw(&mut pen, theme, layout, session, mode, (width, height)),
                 }
             };
@@ -239,7 +238,7 @@ impl<S: Surface> View<S> {
         if has_cursor { Ok(()) } else { surface.rest(layout.rest) }
     }
 
-    /// Says what takes a moment, but only if the text is so long that somebody notices it.
+    /// Only for a long text, where the next step takes a moment.
     pub(super) fn announce(&mut self, text: &str) {
         if self.session.is_long() {
             self.session.say(Tone::Information, text);
@@ -441,7 +440,6 @@ impl<S: Surface> View<S> {
         }
     }
 
-    /// Opens what is closed, follows an alias, or changes a value.
     pub(super) fn enter(&mut self) {
         let Some(here) = self.session.here else { return };
         let entry = self.session.outline.entry(here);
@@ -468,7 +466,7 @@ impl<S: Surface> View<S> {
         if let Err(problem) = self.session.check_can_change(here) {
             return self.session.say_problem(&problem);
         }
-        let field = self.session.field_for(here);
+        let field = Field::new(&entry.text);
         self.session.choose(here);
         self.start_value(here, field, ReadAs::LikeBefore);
     }
@@ -604,9 +602,7 @@ impl<S: Surface> View<S> {
                 }
                 return;
             }
-            _ => {
-                field.press(&key);
-            }
+            _ => field.press(&key),
         }
         self.ask_for_new_entry(around, &field);
         self.mode = Mode::Add {
@@ -804,7 +800,6 @@ impl<S: Surface> View<S> {
         self.copy(&value, format!("the value {SENT}{lines}"));
     }
 
-    /// Takes a text that was pasted. It is never read as keys.
     fn paste(&mut self, text: &str) {
         match &mut self.mode {
             Mode::Find { field, .. } => {

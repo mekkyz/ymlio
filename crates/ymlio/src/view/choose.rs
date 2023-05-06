@@ -2,14 +2,15 @@
 
 use super::Options;
 use super::field::Field;
-use super::look::{FileLine, Key, Layout, first_row, foot};
+use super::look::Layout;
 use super::outline::Outline;
 use super::pen::{Pen, clean, width, width16};
 use super::search::{has, words_of};
 use super::terminal::{LateAnswer, Screen, Surface};
 use super::theme::Theme;
+use super::widgets::{FileLine, Key, first_row, foot, row_background};
+use crate::output::plural;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
-use ratatui_core::style::Style;
 use ratatui_core::terminal::Frame;
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -18,7 +19,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use ymlio_core::{is_yaml_name, parse};
 
-/// Folders that are full of files which nobody writes by hand.
 const LEFT_OUT: [&str; 8] = [
     ".git",
     ".hg",
@@ -30,7 +30,7 @@ const LEFT_OUT: [&str; 8] = [
     "__pycache__",
 ];
 
-/// The YAML files below a folder, the closest ones first. It stops early in a huge folder.
+/// The closest ones first. It stops early in a huge folder.
 pub(super) fn files(start: &Path) -> Vec<PathBuf> {
     const MOST_FILES: usize = 5000;
     const DEEPEST: usize = 8;
@@ -68,7 +68,6 @@ pub(super) fn files(start: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// What somebody sees without a terminal to choose in, or without any YAML file.
 pub(super) fn start_page(files: &[PathBuf]) -> String {
     const MOST_SHOWN: usize = 8;
     let mut page = String::from(
@@ -104,19 +103,18 @@ pub(super) fn start_page(files: &[PathBuf]) -> String {
 
 pub(super) struct Chooser<'f> {
     all: &'f [PathBuf],
-    /// The numbers of the files that have the typed words.
+    /// The files that have the typed words.
     shown: Vec<usize>,
     field: Field,
     row: usize,
     top: usize,
-    /// What the files hold that were looked at.
+    /// The files that were looked at.
     known: HashMap<usize, Outline>,
     layout: Layout,
-    /// The columns of the list.
+    /// The width of the list.
     list: u16,
 }
 
-/// What a key has decided.
 #[derive(PartialEq, Eq, Debug)]
 pub(super) enum Choice {
     None,
@@ -212,7 +210,6 @@ impl<'f> Chooser<'f> {
         Choice::None
     }
 
-    /// Reads the start of the chosen file once.
     fn look_into_file(&mut self) {
         const START: u64 = 100_000;
         let Some(number) = self.shown.get(self.row).copied() else {
@@ -242,10 +239,10 @@ impl<'f> Chooser<'f> {
         self.list = (width * 2 / 5).clamp(20, 60);
         pen.fill(0..width, 0, bar);
         let x = pen.put(1, 0, width, "which file?  ", theme.accent.patch(bar));
-        let count = match (self.field.text().is_empty(), self.all.len()) {
-            (true, 1) => "1 YAML file".into(),
-            (true, count) => format!("{count} YAML files"),
-            (false, count) => format!("{} of {count}", self.shown.len()),
+        let count = if self.field.text().is_empty() {
+            plural(self.all.len(), "YAML file")
+        } else {
+            format!("{} of {}", self.shown.len(), self.all.len())
         };
         pen.put_right(x, 0, width - 1, &count, theme.faint.patch(bar));
         let end = width.saturating_sub(width16(&count) + 3);
@@ -257,14 +254,7 @@ impl<'f> Chooser<'f> {
         let outline = self.shown.get(self.row).and_then(|number| self.known.get(number));
         if let Some(outline) = outline {
             for (line, y) in (0..outline.line_count()).zip(1..height - 1) {
-                FileLine {
-                    outline,
-                    line,
-                    background: Style::new(),
-                    left: 0,
-                    marked: Vec::new(),
-                }
-                .draw(&mut pen, theme, self.list + 2, y, width);
+                FileLine::new(outline, line).draw(&mut pen, theme, self.list + 2, y, width);
             }
         }
         let keys = vec![
@@ -293,11 +283,7 @@ impl<'f> Chooser<'f> {
         for ((row, number), y) in self.shown.iter().enumerate().skip(self.top).zip(rows) {
             let Some(file) = self.all.get(*number) else { continue };
             let is_chosen = row == self.row;
-            let background = if is_chosen { theme.chosen } else { Style::new() };
-            if is_chosen {
-                pen.fill(0..self.list, y, background);
-                pen.set(0, y, '▌', theme.on(theme.accent, background));
-            }
+            let background = row_background(pen, theme, y, self.list, is_chosen);
             let name = file.file_name().unwrap_or_default().to_string_lossy();
             let folder = file.parent().filter(|folder| !folder.as_os_str().is_empty());
             let folder = folder

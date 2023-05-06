@@ -1,19 +1,15 @@
-//! The names of all places in all versions. Each path and each text is kept once and known by a number, so versions can
-//! be compared without comparing texts.
+//! The paths and texts of all versions. Each one is kept once and known by a number, so comparing is quick.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use ymlio_core::{Path, Problem, Result, Step as CoreStep};
 
-/// The number of a text.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(super) struct TextId(u32);
 
-/// The number of a path.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(super) struct PathId(u32);
 
-/// The whole file with all its documents.
 pub(super) const WHOLE_FILE: PathId = PathId(0);
 
 /// What an entry of a list is known by.
@@ -25,10 +21,8 @@ pub(super) enum Field {
     Variable,
 }
 
-/// What a document is known by.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum DocumentName {
-    /// The only document of the file.
     Only,
     /// Kind and name of a Kubernetes object, such as `Deployment/web`.
     Object(TextId),
@@ -36,7 +30,6 @@ pub(super) enum DocumentName {
     Number(u32),
 }
 
-/// One step on the way to a place.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Step {
     Document(DocumentName),
@@ -44,12 +37,10 @@ pub(super) enum Step {
     Entry(Field, TextId),
     /// An entry of a list without a name, the first one is 0.
     Number(u32),
-    /// An entry of a list without a name that is not in this version. It is known by its contents, and by a number if the
-    /// same contents are missing several times.
+    /// An unnamed entry that this version lacks: its contents, and a number if the same contents are missing again.
     Missing(u64, u32),
     /// The same key again in one map. The last one counts and has no number, the first one is 1.
     Again(u32),
-    /// The comments of a place.
     Comment,
 }
 
@@ -60,18 +51,17 @@ struct Link {
     depth: u32,
 }
 
-/// All texts and paths that were seen.
 #[derive(Debug)]
 pub(super) struct Names {
     texts: HashMap<Rc<str>, TextId>,
     text_list: Vec<Rc<str>>,
     links: Vec<Link>,
     children: HashMap<(PathId, Step), PathId>,
-    /// Keys such as `environment`: an entry of their lists is known by its name in every version, also a lonely `HOST`.
+    /// Keys such as `environment`. An entry of their lists is known by its name, even a lonely `HOST`.
     variable_keys: HashSet<TextId>,
     /// Keys whose lists were read with numbers.
     numbered_keys: HashSet<TextId>,
-    /// Versions that were read already have numbers where names are needed.
+    /// Some versions were read with numbers where names are needed.
     pub(super) is_outdated: bool,
     /// Nothing is read again, so the numbers stay.
     pub(super) is_last_attempt: bool,
@@ -135,7 +125,6 @@ impl Names {
         self.text_list.get(id.0 as usize).map_or("", |text| text)
     }
 
-    /// The path one step below another one.
     pub(super) fn add(&mut self, parent: PathId, step: Step) -> PathId {
         if let Some(id) = self.children.get(&(parent, step)) {
             return *id;
@@ -155,17 +144,16 @@ impl Names {
         self.link(path).map_or(0, |link| link.depth)
     }
 
-    /// The last step, `None` for the whole file.
+    /// `None` for the whole file.
     pub(super) fn last_step(&self, path: PathId) -> Option<Step> {
         self.link(path).filter(|link| link.depth > 0).map(|link| link.step)
     }
 
-    /// The path around, `None` for the whole file.
+    /// `None` for the whole file.
     pub(super) fn parent(&self, path: PathId) -> Option<PathId> {
         self.link(path).filter(|link| link.depth > 0).map(|link| link.parent)
     }
 
-    /// The nearest key on the way up.
     pub(super) fn key_above(&self, path: PathId) -> Option<TextId> {
         self.upwards(path).find_map(|path| match self.last_step(path) {
             Some(Step::Key(key)) => Some(key),
@@ -173,12 +161,11 @@ impl Names {
         })
     }
 
-    /// True for an entry of a list without a name.
     pub(super) fn is_numbered(&self, path: PathId) -> bool {
         matches!(self.last_step(path), Some(Step::Number(_) | Step::Missing(..)))
     }
 
-    /// True if an entry without a name around this place, or the place itself, is not in the version.
+    /// True if this place, or an unnamed entry around it, is not in the version.
     pub(super) fn is_missing(&self, path: PathId) -> bool {
         let mut steps = self.upwards(path).map(|path| self.last_step(path));
         steps.any(|step| matches!(step, Some(Step::Missing(..))))
@@ -188,12 +175,12 @@ impl Names {
         matches!(self.last_step(path), Some(Step::Document(_)))
     }
 
-    /// The path itself and then all paths around it.
+    /// The path itself comes first.
     pub(super) fn upwards(&self, path: PathId) -> impl Iterator<Item = PathId> + '_ {
         std::iter::successors(Some(path), |path| self.parent(*path))
     }
 
-    /// True if the second path is the first one or somewhere below it.
+    /// A path contains itself.
     pub(super) fn contains(&self, around: PathId, inner: PathId) -> bool {
         let Some(levels) = self.depth(inner).checked_sub(self.depth(around)) else {
             return false;
@@ -201,7 +188,6 @@ impl Names {
         self.upwards(inner).nth(levels as usize) == Some(around)
     }
 
-    /// The steps from one path down to another one that it contains.
     pub(super) fn steps_between(&self, around: PathId, inner: PathId) -> Vec<Step> {
         let mut steps: Vec<_> = self
             .upwards(inner)
@@ -274,11 +260,9 @@ pub(crate) fn has_key_number(path: &str) -> bool {
     matches!(find_entry(path, path), Ok(Some(_))) && path.contains(AGAIN)
 }
 
-/// One step of a path that somebody typed.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Wanted {
     Key(String),
-    /// A position in a list.
     Number(usize),
     Entry(Field, String),
     /// One of several same keys, but not the last one.
@@ -286,7 +270,7 @@ pub(super) enum Wanted {
 }
 
 impl Wanted {
-    /// True if it can mean a position in a list, which is another entry in another version.
+    /// A position in a list can be another entry in another version.
     pub(super) fn is_number(&self) -> bool {
         match self {
             Wanted::Key(key) => key.parse::<usize>().is_ok(),
@@ -341,7 +325,7 @@ struct FoundEntry {
     wanted: Wanted,
 }
 
-/// The next `[name=...]`, `[id=...]`, `[NAME=]` or ` (key number 1)` outside of quotes, in the rest of a path.
+/// `text` is the rest of `path`. Finds the next `[name=...]`, `[id=...]`, `[NAME=]` or ` (key number 1)` outside of quotes.
 fn find_entry(path: &str, text: &str) -> Result<Option<FoundEntry>> {
     let mut is_quoted = false;
     let mut characters = text.char_indices();
@@ -397,7 +381,6 @@ fn find_entry(path: &str, text: &str) -> Result<Option<FoundEntry>> {
     Ok(None)
 }
 
-/// A word that somebody can have meant as the name of an entry.
 fn is_name(word: &str) -> bool {
     let is_usual = |character: char| character.is_alphanumeric() || "_-./:".contains(character);
     word.chars().all(is_usual) && word.contains(char::is_alphabetic)

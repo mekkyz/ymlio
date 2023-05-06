@@ -1,7 +1,4 @@
-//! A value that is gone today: where it was last, and which commit removed it.
-//!
-//! The main line counts first, that is the last commit and always the first parent before it. If the value was never there,
-//! it was only on a branch. Such a branch is searched in the whole history, because git leaves out what a merge did not take.
+//! A value that is gone today: where it was last, and which commit removed it. The main line counts before branches.
 
 use super::address::find_path;
 use super::names::{Names, PathId, Wanted};
@@ -11,22 +8,19 @@ use super::walk::{OlderFile, Scene, Walk};
 use std::collections::{HashMap, HashSet, VecDeque};
 use ymlio_core::{Problem, Result};
 
-/// Finds a path in a version.
 pub(super) type Find<'all> = &'all dyn Fn(&Snapshot, &mut Names) -> Option<PathId>;
 
-/// A place in the history of a file.
 type At = (FileId, CommitId);
 
-/// What a version shows of the value.
 #[derive(Clone, Copy, Debug)]
 enum Seen {
     With(Value),
     Without,
-    /// The version cannot be read, so it says nothing.
+    /// The version cannot be read.
     Nothing,
 }
 
-/// Looks for one value. Every content is read as YAML only once, also if many commits have it.
+/// Every content is read only once, even if many commits have it.
 struct Looks<'all> {
     find: Find<'all>,
     seen: HashMap<String, Seen>,
@@ -67,7 +61,6 @@ impl<'all> Looks<'all> {
     }
 }
 
-/// Where the way back begins.
 #[derive(Clone, Debug)]
 pub(super) enum Start {
     /// At the commit that removed the value, or at the last one that had it.
@@ -76,15 +69,12 @@ pub(super) enum Start {
     Merge(At),
 }
 
-/// A value of an older version.
 #[derive(Clone, Debug)]
 pub(super) struct Past {
     pub(super) path: PathId,
-    /// It was one single value and no part with several ones.
     pub(super) is_value: bool,
     /// `None` if no version without the value is known.
     pub(super) start: Option<Start>,
-    /// What else has to be said about it.
     pub(super) note: Option<String>,
 }
 
@@ -118,7 +108,7 @@ pub(super) fn find(walk: &mut Walk, file: FileId, start: CommitId, find: Find) -
     Ok(Some(explain_side(walk, removal, was_on_main_line)))
 }
 
-/// Why a path leads to nothing if the file is deleted. Its last version says what could be meant.
+/// The last version of the deleted file says what could be meant.
 pub(super) fn explain_deleted(
     walk: &mut Walk,
     file: FileId,
@@ -149,11 +139,10 @@ pub(super) fn explain_deleted(
 #[derive(Clone, Copy, Debug)]
 struct Last {
     value: Value,
-    /// The place right after it, which does not have the value.
+    /// The version right after it, without the value.
     after: Option<At>,
 }
 
-/// Says who removed a value of the main line.
 fn explain_main_line(walk: &mut Walk, newest: At, last: Last) -> Result<Past> {
     let Last { value, after } = last;
     let mut past = Past {
@@ -174,7 +163,7 @@ fn explain_main_line(walk: &mut Walk, newest: At, last: Last) -> Result<Past> {
         return Ok(past);
     };
     let has_path = |snapshot: &Snapshot, _: &mut Names| snapshot.has(value.path).then_some(value.path);
-    // a merge can have it from its other side that the value is gone
+    // the other side of the merge may have removed the value already
     if let Some(Removal::Commit(at, _)) = find_removal(walk, (file, commit), &mut Looks::new(&has_path))? {
         if was_there_again(walk, *main, at, value.path)? {
             past.note = Some(format!(
@@ -189,8 +178,7 @@ fn explain_main_line(walk: &mut Walk, newest: At, last: Last) -> Result<Past> {
     Ok(past)
 }
 
-/// The value went away with the whole part around it, and a merge brought the part back. Then the side that it came from says
-/// who removed the value.
+/// If a merge brought back the part around the value, the side of that part says who removed the value.
 fn find_where_part_came_from(walk: &mut Walk, newest: At, removed: At, path: PathId) -> Result<Option<At>> {
     let mut line = MainLine::new(walk, newest.0, newest.1)?;
     let mut part = None;
@@ -227,7 +215,6 @@ fn find_where_part_came_from(walk: &mut Walk, newest: At, removed: At, path: Pat
     Ok(None)
 }
 
-/// Says how a value went away on the side of a merge.
 fn explain_side(walk: &Walk, removal: Removal, was_on_main_line: bool) -> Past {
     let (start, value, note) = match removal {
         Removal::Commit(at, value) => {
@@ -254,8 +241,7 @@ fn explain_side(walk: &Walk, removal: Removal, was_on_main_line: bool) -> Past {
     }
 }
 
-/// True if the main line had the value for another reason than the one that was removed: where both sides began, it was not
-/// there.
+/// True if the main line got the value again after the two lines split.
 fn was_there_again(walk: &mut Walk, main: CommitId, (file, commit): At, path: PathId) -> Result<bool> {
     for base in walk.repository.common_commits(main, commit)? {
         if let Version::Readable(snapshot) = walk.version(file, base)? {
@@ -279,7 +265,7 @@ fn find_on_main_line(walk: &mut Walk, start: At, looks: &mut Looks) -> Result<(O
         match looks.look(walk, at)? {
             Seen::With(value) => {
                 if let Some((file, commit)) = after {
-                    // from now on git knows what came before it
+                    // this loads the commits before it
                     walk.repository.newest(file, commit)?;
                 }
                 return Ok((Some(Last { value, after }), line.before_file));
@@ -338,7 +324,6 @@ impl MainLine {
         Ok(Some(at))
     }
 
-    /// Goes on with the older name, if the file was renamed here.
     fn take_older_name(&mut self, walk: &mut Walk) -> Result<()> {
         // the oldest version that can be read is compared with the files that went away
         while let Some(commit) = self.since.pop() {
@@ -366,12 +351,11 @@ impl MainLine {
     }
 }
 
-/// How a value went away.
 #[derive(Debug)]
 enum Removal {
     /// All versions before this commit had it.
     Commit(At, Value),
-    /// No commit removed it, but these merges have it only on one side. This was the last commit with it.
+    /// No commit removed it, but these merges did not take it over.
     LeftOut {
         last: At,
         value: Value,
@@ -382,7 +366,7 @@ enum Removal {
 /// A commit without the value, and what is known about the versions before it.
 #[derive(Debug, Default)]
 struct Without {
-    /// So many versions before it are still to be read.
+    /// How many versions before it are not read yet.
     open: usize,
     /// One of them does not have the value either.
     has_lack: bool,
@@ -466,7 +450,6 @@ fn find_removal(walk: &mut Walk, start: At, looks: &mut Looks) -> Result<Option<
     Ok(left_out)
 }
 
-/// All names that a file had before, on every side of each merge.
 fn older_names(walk: &mut Walk, start: At, looks: &mut Looks) -> Result<Vec<FileId>> {
     let mut open = VecDeque::from([start]);
     let mut names = vec![start.0];
@@ -484,14 +467,13 @@ fn older_names(walk: &mut Walk, start: At, looks: &mut Looks) -> Result<Vec<File
     Ok(names)
 }
 
-/// The files that had this content under another name before a commit.
 fn older_files(walk: &mut Walk, (file, commit): At, looks: &mut Looks) -> Result<Vec<OlderFile>> {
     let mut found = Vec::new();
     if !walk.repository.has_file(file, commit)? {
         return Ok(found);
     }
     for parent in walk.repository.raw_commit(commit)?.parents {
-        // a version that can be read has the same name, so there is no older one to look for
+        // the parent has the same name already
         let has_file = walk.repository.has_file(file, parent)?;
         if has_file && !matches!(looks.look(walk, (file, parent))?, Seen::Nothing) {
             continue;
@@ -505,7 +487,6 @@ fn older_files(walk: &mut Walk, (file, commit): At, looks: &mut Looks) -> Result
     Ok(found)
 }
 
-/// The newest commit with the value that a merge did not take over.
 fn find_left_out(commits: &[(CommitId, Vec<CommitId>)], without: &HashMap<CommitId, Without>) -> Option<Removal> {
     let mut merges = commits.iter().map(|(commit, _)| *commit);
     let (last, value) = merges.find_map(|merge| without.get(&merge)?.with.first().copied())?;

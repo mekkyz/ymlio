@@ -1,17 +1,4 @@
-//! The history of one value, read from git.
-//!
-//! [`history`] lists the commits that changed a value, a part of a file or every value of it. A commit that only sorted,
-//! indented or quoted in another way is not in the list, and a merge that only took over a change is not either.
-//!
-//! The work is done with paths and not with lines: each version of the file becomes a list of places with their values,
-//! and two versions are compared place by place. If a value is new at its place, the same commit is searched for the
-//! place where it was before: below a renamed key, under an older name of the file, or in another YAML file. These answers
-//! are guesses, and each one says by which rule it was made.
-//!
-//! The history is read with the program git. The library gix would be 104 more packages and was not faster in a trial, and
-//! git already knows every kind of repository. How it is started safely stands in the module `git`.
-//!
-//! Nothing is ever written, neither to the repository nor to the disk.
+//! The history of one value from git. Versions are compared place by place, so sorting or indenting is no change.
 
 mod address;
 mod git;
@@ -28,7 +15,7 @@ mod walk;
 
 use address::Address;
 use names::{Names, PathId, Step, Wanted};
-use past::Start;
+use past::{Past, Start};
 use repository::{CommitId, FileId, NOT_COMMITTED, Repository, Version, short_id};
 use snapshot::{Reading, Snapshot};
 use std::collections::{BTreeSet, HashMap};
@@ -44,21 +31,20 @@ pub use report::{Layout, to_json, to_text};
 pub use repository::Commit;
 pub use walk::{ChangeKind, Piece};
 
-/// What somebody wants to know.
+/// A question for [`history`].
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Request {
     /// The file, or `FILE:LINE` or `FILE:LINE:COLUMN` for the value that stands there.
     pub file: String,
-    /// The path of the value, such as `services.web.image` or `containers[name=web].image`. Without it and without a line
-    /// each value of the file is listed with its last change.
+    /// The path, such as `containers[name=web].image`. Without it and without a line every value is listed.
     pub path: Option<String>,
     /// The document if the file has several: its number or its name such as `Deployment/web`.
     pub document: Option<String>,
-    /// Only changes since this time, in all words that git understands.
+    /// Only changes since this time, as git understands it, such as `2 weeks ago`.
     pub since: Option<String>,
-    /// Only so many commits, the newest ones. Without a path: so many values.
+    /// Only the newest commits, this many. Without a path: this many values.
     pub most: Option<usize>,
-    /// List commits that changed nothing but a comment too.
+    /// Also list commits that only changed a comment.
     pub has_comments: bool,
     /// Keep the lines of each change.
     pub has_lines: bool,
@@ -67,7 +53,7 @@ pub struct Request {
 /// A place in a file.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Place {
-    /// The file, seen from the top of the repository.
+    /// The file, relative to the top of the repository.
     pub file: String,
     /// The document if the file has several.
     pub document: Option<String>,
@@ -75,7 +61,7 @@ pub struct Place {
     pub path: String,
 }
 
-/// The other place of a value that was renamed, moved or copied, with the reason for this guess.
+/// The other place of a renamed, moved or copied value, and the reason for the guess.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Guess {
     /// The other place.
@@ -118,9 +104,9 @@ pub struct Report {
     pub changes: Vec<Change>,
     /// The commits whose version of the file could not be read, each with the reason.
     pub skipped: Vec<(Option<Rc<Commit>>, String)>,
-    /// The oldest commits that this copy of the repository has, if the history goes on somewhere else.
+    /// The oldest commits of a shallow copy, if its history ends at them.
     pub ends: Vec<Rc<Commit>>,
-    /// What else is worth knowing, in whole sentences.
+    /// Notes for people, in whole sentences.
     pub notes: Vec<String>,
     /// How many values were removed since the time, only for the list of all values.
     pub removed: usize,
@@ -166,7 +152,7 @@ pub fn history(request: &Request) -> Result<Report> {
         newest,
         disk: address.content()?,
     };
-    // an older version can show that the entries of a list have names, then everything is read again with this knowledge
+    // an older version can show that list entries have names, then everything is read again
     for _ in 0..MOST_ATTEMPTS {
         let answer = question.answer(&mut repository, &mut names, reading);
         if !names.is_outdated {
@@ -179,10 +165,9 @@ pub fn history(request: &Request) -> Result<Report> {
     question.answer(&mut repository, &mut names, reading)
 }
 
-/// More attempts are only needed for a history that was made for it.
+/// Only a history that was made for it needs more.
 const MOST_ATTEMPTS: usize = 20;
 
-/// What somebody wants to know, with the place where the search starts.
 struct Question<'all> {
     request: &'all Request,
     address: &'all Address,
@@ -193,7 +178,7 @@ struct Question<'all> {
 }
 
 impl Question<'_> {
-    /// True if somebody typed exactly this place, in whatever spelling.
+    /// In any spelling.
     fn is_typed(&self, place: &Place, wanted: &[Wanted]) -> bool {
         let is_path = names::read_path(&place.path).is_ok_and(|path| path == wanted);
         self.address.line.is_none() && is_path && place.document == self.request.document
@@ -237,14 +222,10 @@ impl Question<'_> {
         let mut name_after = None;
         let mut notes = Vec::new();
         let mut starts: Vec<_> = versions.iter().map(|(commit, _)| Start::At((file, *commit))).collect();
-        let today = versions.iter().find_map(|(_, version)| match version {
-            Version::Readable(snapshot) => Some(Rc::clone(snapshot)),
-            _ => None,
-        });
+        let today = versions.into_iter().find_map(|(_, version)| version.readable());
         let document = request.document.as_deref();
         let typed = request.path.as_deref().unwrap_or_default();
         let wanted = names::read_path(typed)?;
-        let find = |snapshot: &Snapshot, names: &mut Names| address::find_path(snapshot, &wanted, document, names).ok();
         let prefix = match (&request.path, address.line, &today) {
             (Some(_), _, _) => {
                 let found = match &today {
@@ -255,28 +236,7 @@ impl Question<'_> {
                     Ok(path) => path,
                     Err(problem) if problem.code == "several-documents" => return Err(problem),
                     Err(problem) => {
-                        // git lists only one of the lines on which a file was deleted
-                        let start = if today.is_some() { start } else { walk.repository.head() };
-                        let Some(mut past) = past::find(&mut walk, file, start, &find)? else {
-                            let without = without_merge_keys(&wanted);
-                            let find = |snapshot: &Snapshot, names: &mut Names| {
-                                address::find_path(snapshot, &without, document, names).ok()
-                            };
-                            let is_behind = without.len() < wanted.len();
-                            let found = is_behind.then(|| past::find(&mut walk, file, start, &find));
-                            return Err(match found.transpose()?.flatten() {
-                                Some(found) => explain_merge_key(&walk.names.show(found.path).1),
-                                None => problem,
-                            });
-                        };
-                        // the number of an entry can mean another one in each version
-                        let has_path =
-                            |snapshot: &Snapshot, _: &mut Names| snapshot.has(past.path).then_some(past.path);
-                        if today.as_ref().is_some_and(|today| today.has(past.path)) {
-                            past.start = None;
-                        } else if wanted.iter().any(Wanted::is_number) {
-                            past = past::find(&mut walk, file, start, &has_path)?.unwrap_or(past.clone());
-                        }
+                        let past = self.find_gone(&mut walk, today.as_deref(), start, &wanted, problem.clone())?;
                         if let Some(start) = past.start {
                             let (Start::At((file, commit)) | Start::Merge((file, commit))) = start;
                             name_after = walk.name_after(file, commit, past.path)?;
@@ -359,6 +319,41 @@ impl Question<'_> {
         }
         Ok(report)
     }
+
+    /// Looks in older versions. `problem` says why the value is not there today.
+    fn find_gone(
+        &self,
+        walk: &mut Walk,
+        today: Option<&Snapshot>,
+        start: CommitId,
+        wanted: &[Wanted],
+        problem: Problem,
+    ) -> Result<Past> {
+        let document = self.request.document.as_deref();
+        // git lists only one of the lines on which a file was deleted
+        let start = if today.is_some() { start } else { walk.repository.head() };
+        let find = |snapshot: &Snapshot, names: &mut Names| address::find_path(snapshot, wanted, document, names).ok();
+        if let Some(mut past) = past::find(walk, self.file, start, &find)? {
+            let path = past.path;
+            if today.is_some_and(|today| today.has(path)) {
+                past.start = None;
+            } else if wanted.iter().any(Wanted::is_number) {
+                // a number can mean another entry in each version
+                let has_path = |snapshot: &Snapshot, _: &mut Names| snapshot.has(path).then_some(path);
+                past = past::find(walk, self.file, start, &has_path)?.unwrap_or(past);
+            }
+            return Ok(past);
+        }
+        let without = without_merge_keys(wanted);
+        if without.len() < wanted.len() {
+            let find =
+                |snapshot: &Snapshot, names: &mut Names| address::find_path(snapshot, &without, document, names).ok();
+            if let Some(past) = past::find(walk, self.file, start, &find)? {
+                return Err(explain_merge_key(&walk.names.show(past.path).1));
+            }
+        }
+        Err(problem)
+    }
 }
 
 fn count_removed(walk: &mut Walk, file: FileId, start: CommitId, prefix: PathId, since: i64) -> Result<usize> {
@@ -380,7 +375,6 @@ fn count_removed(walk: &mut Walk, file: FileId, start: CommitId, prefix: PathId,
         .sum())
 }
 
-/// Says which keys are there twice in what was asked for.
 fn explain_double_keys(today: &Snapshot, prefix: PathId, names: &Names) -> Option<String> {
     let double = today
         .entries()
@@ -397,7 +391,6 @@ fn explain_double_keys(today: &Snapshot, prefix: PathId, names: &Names) -> Optio
     ))
 }
 
-/// Says where the other entries are that have the same name as the one that was asked for.
 fn explain_double_names(today: &Snapshot, prefix: PathId, names: &Names) -> Option<String> {
     let (named, others) = names
         .upwards(prefix)
@@ -421,7 +414,7 @@ fn explain_double_names(today: &Snapshot, prefix: PathId, names: &Names) -> Opti
     ))
 }
 
-/// The path without `<<`. What comes through a merge key has the same path as if it were written directly.
+/// What comes through a merge key has the same path as if it were written directly, without `<<`.
 fn without_merge_keys(wanted: &[Wanted]) -> Vec<Wanted> {
     let is_merge_key = |wanted: Option<&Wanted>| matches!(wanted, Some(Wanted::Key(key)) if key == "<<");
     let mut found = Vec::new();
@@ -440,7 +433,6 @@ fn explain_merge_key(path: &str) -> Problem {
     Problem::new("merge-key", message, format!("did you mean {path}"))
 }
 
-/// The first few names, and how many more there are.
 fn list_some(all: impl ExactSizeIterator<Item = String>, word: &str) -> Option<String> {
     const MOST_SHOWN: usize = 3;
     let left = all.len().saturating_sub(MOST_SHOWN);
@@ -478,7 +470,6 @@ fn no_readable_version(walk: &Walk) -> Problem {
     Problem::new("unreadable", message, "")
 }
 
-/// Turns what the walk has found into a report.
 struct Builder<'all, 'run> {
     walk: &'all Walk<'run>,
     file: FileId,
@@ -502,12 +493,11 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn commit(&self, file: FileId, commit: repository::CommitId) -> Option<Rc<Commit>> {
+    fn commit(&self, file: FileId, commit: CommitId) -> Option<Rc<Commit>> {
         let is_committed = commit != NOT_COMMITTED;
         is_committed.then(|| self.walk.repository.commit(file, commit))?
     }
 
-    /// The commit of an event. The file of a removed value can be another one than the file that is followed.
     fn commit_of(&self, event: &Event) -> Option<Rc<Commit>> {
         self.commit(event.seen_in, event.commit)
     }
@@ -638,7 +628,6 @@ fn explain_numbers(lists: &BTreeSet<String>) -> Option<String> {
     ))
 }
 
-/// Sentences for the changes that are really listed.
 fn explain_changes(report: &Report) -> Vec<String> {
     let mut notes = Vec::new();
     let short = |commit: &Option<Rc<Commit>>| match commit {
@@ -673,7 +662,6 @@ fn explain_changes(report: &Report) -> Vec<String> {
     notes
 }
 
-/// The commits in the order in which they are listed, each with its number.
 fn number_commits(changes: &[Change]) -> HashMap<Option<String>, usize> {
     let mut numbers = HashMap::new();
     for change in changes {

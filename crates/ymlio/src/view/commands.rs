@@ -4,10 +4,8 @@ use super::engine::{Action, Change};
 use super::pen::width;
 use ymlio_core::ReadAs;
 
-/// Longer commands get one line for each value.
 const LONGEST: usize = 74;
 
-/// Puts a word into quotes if the shell would read it in another way.
 pub(super) fn quoted(word: &str) -> String {
     let is_plain = |letter: char| letter.is_alphanumeric() || "._-/:@=,+%".contains(letter);
     if !word.is_empty() && word.chars().all(is_plain) {
@@ -17,9 +15,7 @@ pub(super) fn quoted(word: &str) -> String {
     }
 }
 
-/// One call of the program.
 struct Call {
-    /// The command with its flags.
     command: String,
     arguments: Vec<String>,
     /// A value looks like a flag, so the flags have to end before it.

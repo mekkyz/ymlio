@@ -1,12 +1,11 @@
-//! Colours that fit the terminal: mixed from its own background if it tells it, its 16 colours if not, and none at all
-//! if somebody does not want any.
+//! Colours mixed from the background of the terminal if it tells it, otherwise its 16 colours, or none at all.
 
 use super::terminal::ask_for_colours;
 use ratatui_core::buffer::Buffer;
 use ratatui_core::style::{Color, Modifier, Style};
 use std::collections::HashMap;
 
-/// Which colours somebody wants.
+/// Which colours the view has.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Colours {
     /// The ones that fit the background of the terminal.
@@ -20,7 +19,6 @@ pub enum Colours {
     Terminal,
 }
 
-/// How many colours there are.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Depth {
     None,
@@ -62,7 +60,6 @@ pub(super) struct Theme {
     pub(super) new_words: Style,
 }
 
-/// The colours before they are mixed for a background.
 struct Palette {
     key: Rgb,
     text: Rgb,
@@ -104,7 +101,7 @@ const LEAST: f64 = 4.5;
 /// Rounding to 256 colours takes a little away.
 const CONTRAST: f64 = 5.1;
 
-/// How many colours a terminal has. These ones have all of them, but ssh does not pass COLORTERM on.
+/// These ones have all colours, but ssh does not pass COLORTERM on.
 fn depth_of(terminal: &str, colours: &str) -> Depth {
     const WITH_ALL: [&str; 5] = ["kitty", "alacritty", "foot", "ghostty", "wezterm"];
     if matches!(colours, "truecolor" | "24bit")
@@ -165,7 +162,7 @@ fn readable(colour: Rgb, background: Rgb, wanted: f64) -> Rgb {
 
 const STEPS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
-/// What a colour looks like. `None` for one that the person has chosen for the terminal.
+/// `None` for a colour that the person has chosen for the terminal.
 fn rgb_of(colour: Color) -> Option<Rgb> {
     let step = |number: u8| STEPS.get(usize::from(number % 6)).copied().unwrap_or(0);
     match colour {
@@ -182,27 +179,17 @@ fn rgb_of(colour: Color) -> Option<Rgb> {
     }
 }
 
-/// The closest one of 256 colours.
 fn closest(colour: Rgb) -> Color {
     let distance = |other: Rgb| {
         let part = |one: u8, two: u8| u32::from(one.abs_diff(two)).pow(2);
         part(colour.0, other.0) + part(colour.1, other.1) + part(colour.2, other.2)
     };
-    let cube = (16..232u8).map(|index| {
-        let place = index - 16;
-        let step = |number: u8| STEPS.get(usize::from(number % 6)).copied().unwrap_or(0);
-        (index, (step(place / 36), step(place / 6), step(place)))
-    });
-    let greys = (232..=255u8).map(|index| {
-        let grey = 8 + (index - 232) * 10;
-        (index, (grey, grey, grey))
-    });
-    let best = cube.chain(greys).min_by_key(|(_, other)| distance(*other));
+    let all = (16..=255).filter_map(|index| Some((index, rgb_of(Color::Indexed(index))?)));
+    let best = all.min_by_key(|(_, other)| distance(*other));
     Color::Indexed(best.map_or(16, |(index, _)| index))
 }
 
 impl Theme {
-    /// No colours, only bold, underlined and reversed letters.
     pub(super) fn without_colours() -> Theme {
         let plain = Style::new();
         let bold = plain.add_modifier(Modifier::BOLD);
@@ -233,7 +220,6 @@ impl Theme {
         }
     }
 
-    /// The 16 colours that the person has chosen for the terminal.
     pub(super) fn of_the_terminal() -> Theme {
         let colour = |colour| Style::new().fg(colour);
         let bold = |name| colour(name).add_modifier(Modifier::BOLD);
@@ -276,7 +262,7 @@ impl Theme {
         let bold = |name| colour(name).add_modifier(Modifier::BOLD);
         let behind = |colour, share| Style::new().bg(show(mix(background, colour, share)));
         let grey = |share| Style::new().bg(show(mix(background, letters, share)));
-        // 256 colours have no faint red and green, so the letters of a changed line are coloured and not what is behind them
+        // 256 colours have no faint red and green, so then the letters are coloured and not what is behind them
         let is_exact = depth == Depth::All;
         let changed = |name, share| if is_exact { behind(name, share) } else { colour(name) };
         let (old_mark, new_mark, new_line) = if is_exact {
@@ -315,7 +301,6 @@ impl Theme {
         }
     }
 
-    /// The colours that fit this terminal. It is only asked if its answer counts.
     pub(super) fn choose(wanted: Colours) -> Theme {
         let variable = |name: &str| std::env::var(name).unwrap_or_default();
         if !variable("NO_COLOR").is_empty() || variable("TERM") == "dumb" {
@@ -329,7 +314,7 @@ impl Theme {
             Colours::Automatic => ask_for_colours(),
         };
         match colours {
-            // a terminal that tells its colours, or whose colours somebody knows, can show more than 16
+            // a terminal whose background is known can show more than 16
             Some((background, letters)) => {
                 let depth = if depth == Depth::Sixteen { Depth::Many } else { depth };
                 Theme::mixed(background, letters, depth)
@@ -338,7 +323,7 @@ impl Theme {
         }
     }
 
-    /// Letters on a tinted background, such as a match of the search, can be too weak there. They get more contrast.
+    /// Letters on a tinted background, such as a match of the search, can be too weak there.
     pub(super) fn make_readable(&self, buffer: &mut Buffer) {
         let Some((background, letters)) = self.surface else {
             return;
@@ -372,7 +357,7 @@ impl Theme {
         }
     }
 
-    /// Puts a style on the background of a chosen line. A reversed line keeps one colour only.
+    /// A reversed line keeps one colour only.
     pub(super) fn on(&self, style: Style, background: Style) -> Style {
         if background.add_modifier.contains(Modifier::REVERSED) {
             background

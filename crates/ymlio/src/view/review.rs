@@ -1,10 +1,12 @@
 //! The page that shows every changed line before anything is written.
 
-use super::look::{Key, Layout, cover, foot, tone_style};
+use super::look::Layout;
 use super::outline::Outline;
 use super::pen::{Pen, clean, columns, width16};
 use super::session::Session;
 use super::theme::Theme;
+use super::widgets::{Key, cover, foot, tone_style};
+use crate::output::plural;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui_core::style::{Modifier, Style};
 use ymlio_core::preview::{Hunk, Preview, Side};
@@ -32,7 +34,7 @@ impl Line {
 
 pub(super) struct Review {
     lines: Vec<Line>,
-    /// The same changes as commands, if there are some.
+    /// `None` if no command can do the same.
     pub(super) commands: Option<Vec<String>>,
     pub(super) top: usize,
     left: usize,
@@ -42,7 +44,7 @@ impl Review {
     pub(super) fn new(session: &mut Session, theme: &Theme) -> Review {
         let commands = session.commands();
         let preview = Preview::new(&session.saved, &session.outline.text, AROUND);
-        let digits = session.outline.line_count().to_string().len().max(3);
+        let digits = session.outline.digits();
         let mut lines = Vec::new();
         for hunk in &preview.hunks {
             lines.push(Line::default());
@@ -90,7 +92,7 @@ impl Review {
         layout: &mut Layout,
         session: &Session,
         (width, height): (u16, u16),
-    ) -> Option<(u16, u16)> {
+    ) {
         pen.fill(0..width, 0, theme.bar);
         let title = if session.can_save() {
             format!("save {}?", session.name)
@@ -118,14 +120,8 @@ impl Review {
         if let Some((tone, text)) = &session.message {
             cover(pen, theme, height - 2, width, &clean(text), tone_style(theme, *tone));
         } else if hidden > 0 {
-            let lines = if hidden == 1 { "line" } else { "lines" };
-            pen.put(
-                1,
-                height - 2,
-                width,
-                &format!("{hidden} more {lines} below"),
-                theme.faint,
-            );
+            let text = format!("{} below", plural(hidden, "more line"));
+            pen.put(1, height - 2, width, &text, theme.faint);
         }
         let mut keys = vec![Key::new("esc", "back", KeyCode::Esc)];
         if session.can_save() {
@@ -136,11 +132,9 @@ impl Review {
         }
         keys.push(Key::new("↑↓", "scroll", KeyCode::Down).rank(1));
         foot(pen, theme, layout, height - 1, width, keys, &[]);
-        None
     }
 }
 
-/// Draws pieces without their first columns.
 fn sideways(pen: &mut Pen, (x, y, right): (u16, u16, u16), pieces: &[(String, Style)], left: usize, theme: &Theme) {
     let mut hidden = left;
     let mut at = x;
