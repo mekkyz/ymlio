@@ -10,7 +10,6 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use ymlio_core::Result;
 
-/// A value that a merge did not take.
 pub(crate) struct LeftOut {
     pub(crate) merge: CommitId,
     pub(crate) file: FileId,
@@ -21,7 +20,7 @@ pub(crate) struct LeftOut {
 }
 
 impl Walk<'_> {
-    /// Values that only one side had changed, and of which the merge has the old state all the same.
+    /// Values that only one side changed, and that still have their old state in the merge.
     pub(super) fn find_undone(
         &mut self,
         scene: &Scene,
@@ -104,7 +103,7 @@ impl Walk<'_> {
         Ok(undone)
     }
 
-    /// The versions where two sides of a merge began, `None` if that is not known.
+    /// The versions where two sides split, `None` if that is not known.
     pub(super) fn bases(&mut self, scene: &Scene, one: &Side, two: &Side) -> Result<Option<Rc<[Side]>>> {
         let (Some(first), Some(second)) = (one.commit, two.commit) else {
             return Ok(None);
@@ -120,7 +119,7 @@ impl Walk<'_> {
         let mut found = Vec::new();
         let mut is_known = !commits.is_empty() || !self.repository.has_ends();
         if commits.is_empty() {
-            // the file is newer than the place where the sides began
+            // the file is newer than that
             found.push(Side::new(one.file, None, None));
         }
         for commit in commits {

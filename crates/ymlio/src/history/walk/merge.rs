@@ -15,11 +15,11 @@ use ymlio_core::Result;
 
 /// Which side of a merge each value is followed on.
 pub(super) struct Shares {
-    /// The side for everything that is the same on several ones.
+    /// For everything that is the same on several sides.
     pub(super) main: usize,
-    /// For each side what is different there.
+    /// What is different, for each side.
     pub(super) different: Vec<HashSet<PathId>>,
-    /// For each side but the main one what is followed there.
+    /// What is followed on each side, except the main one.
     pub(super) taken: Vec<HashSet<PathId>>,
     /// What is different from all sides.
     pub(super) own: HashSet<PathId>,
@@ -160,7 +160,6 @@ impl Walk<'_> {
         only_first(&began.collect::<Option<Vec<_>>>()?)
     }
 
-    /// Several versions before this one.
     pub(super) fn follow_merge(&mut self, scene: &Scene, strand: Strand, sides: &[Side], is_cut: bool) -> Result<()> {
         let main = self.main_side(scene, sides)?;
         let own = self.share(scene, &strand, sides, main).own;
@@ -242,7 +241,7 @@ impl Walk<'_> {
         }
     }
 
-    /// Follows each value on its side, and tells what the merge itself did.
+    /// Follows each value on its side, and lists what the merge itself did.
     pub(super) fn follow_sides(
         &mut self,
         scene: &Scene,
@@ -351,7 +350,7 @@ impl Walk<'_> {
         self.follow_one_side(scene, strand.without(&taken), side.unwrap_or(&absent), parents)
     }
 
-    /// Tells what a merge did to some values of one of its sides.
+    /// Lists what the merge did to some values of one side.
     pub(super) fn tell_in_merge(
         &mut self,
         scene: &Scene,

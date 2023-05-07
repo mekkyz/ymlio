@@ -524,7 +524,7 @@ fn recent_changes_have_a_time_of_day() {
     let repository = Repository::new("time-of-day");
     repository.commit("Alice", "first", &[("a.yml", "a: 1\nb: 1\n")]);
     repository.commit("Bob", "written earlier", &[("a.yml", "a: 2\nb: 1\n")]);
-    // the same as a rebase: another time of the commit, the old one of the author
+    // like a rebase: a new time of the commit, the old one of the author
     repository.git(&[
         "-c",
         "user.name=x",
@@ -667,7 +667,7 @@ fn a_typing_mistake_gets_the_similar_key_as_a_tip() {
         "{}",
         hint("services.something")
     );
-    // today there is no file that another part of the program could look at
+    // the file is gone today, so the hint has to come from the history
     repository.delete("a.yml");
     repository.commit("Bob", "away", &[]);
     assert_eq!(

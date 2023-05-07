@@ -247,7 +247,7 @@ impl Walk<'_> {
     }
 }
 
-/// How many folders and names at the end of two paths are the same.
+/// How many parts at the end of two paths are the same.
 fn same_ending(one: &str, two: &str) -> usize {
     let pairs = one.rsplit('/').zip(two.rsplit('/'));
     pairs.take_while(|(one, two)| one == two).count()

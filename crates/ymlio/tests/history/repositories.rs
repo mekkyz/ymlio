@@ -427,7 +427,7 @@ fn missing_contents_under_an_older_name_are_said() {
     assert_eq!(report.notes, [note]);
 }
 
-/// Nothing is read that cannot change the answer any more.
+/// Older versions that cannot change the answer are not read.
 #[cfg(unix)]
 #[test]
 fn the_search_ends_with_the_answer() {

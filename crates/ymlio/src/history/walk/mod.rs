@@ -94,9 +94,9 @@ pub(super) enum Aim {
 pub(super) struct End {
     /// Nothing that is older counts.
     pub(super) since: Option<i64>,
-    /// So many commits, in the overview so many values.
+    /// A number of commits, in the overview a number of values.
     pub(super) most: Option<usize>,
-    /// Nobody wants to know whether something new was there before.
+    /// It does not matter if something new was there before.
     pub(super) only_changes: bool,
 }
 
@@ -117,11 +117,11 @@ pub(super) struct Walk<'run> {
     pub(super) has_open_aliases: bool,
     /// The history is too tangled to be followed to its end.
     pub(super) is_stopped: bool,
-    /// By the commit before, the version there, and whether files that stayed are read too.
+    /// The key is the commit before, the version there, and whether files that stayed are read too.
     searches: HashMap<(CommitId, Option<CommitId>, bool), Search<'run>>,
-    /// Where two sides of the commit that is looked at began.
+    /// Where two sides of this merge split.
     bases: HashMap<(CommitId, CommitId), Option<Rc<[Side]>>>,
-    /// The last answer and its sides.
+    /// The last answer, with the commits of its sides.
     main_side: Option<(Vec<Option<CommitId>>, usize)>,
     pub(super) left_out: Vec<LeftOut>,
     places_after: Option<Search<'run>>,
@@ -234,7 +234,7 @@ impl<'run> Walk<'run> {
         self.read_older_lists()
     }
 
-    /// True if this commit and all older ones cannot change what will be shown.
+    /// True if no older commit can change the answer.
     fn is_answered(&self, next: CommitId, order: Order) -> bool {
         let End {
             since,
@@ -565,7 +565,7 @@ impl<'run> Walk<'run> {
             let texts = self.telling(new);
             origins = self.find_origins(scene, side, *parent, &added, &texts)?;
             if !origins.is_empty() {
-                // the old places are perhaps on no other side
+                // the old places may be on no other side
                 parents = std::slice::from_ref(parent);
                 break;
             }
