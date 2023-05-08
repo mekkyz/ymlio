@@ -48,7 +48,7 @@ struct Done {
     new: String,
 }
 
-/// A value that programs read in another way than people.
+/// A value that programs read differently than people.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Trap {
     pub(super) start: usize,

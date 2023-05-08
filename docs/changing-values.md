@@ -53,7 +53,7 @@ note: compose.yml: line 8: 8.10 is read as the number 8.1, use --text to keep it
 +    environment: {VERSION: "3.10", WORKERS: 8.10}
    db:
      image: postgres:18
-this is only a trial, nothing was written (1 line changed, 9 stay exactly as they are)
+dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 ```
 
 `--text` always writes a text, and `--yaml` always reads YAML:
@@ -72,7 +72,7 @@ $ ymlio set compose.yml services.web.ports '[80, 443]' --yaml --dry-run
        # - 443
      environment: {VERSION: "3.10", WORKERS: 8}
    db:
-this is only a trial, nothing was written (1 line changed, 1 removed, 8 stay exactly as they are)
+dry run, nothing was written (1 line changed, 1 removed, 8 stay exactly as they are)
 ```
 
 ## Add
@@ -93,7 +93,7 @@ note: compose.yml: services.db.user is a new key
    db:
      image: postgres:18
 +    user: shop
-this is only a trial, nothing was written (2 lines added, 10 stay exactly as they are)
+dry run, nothing was written (2 lines added, 10 stay exactly as they are)
 $ ymlio set compose.yml services.db.user shop 'services.web.ports[+]' 8080
 note: compose.yml: services.db.user is a new key
 changed compose.yml (2 lines added, 10 stay exactly as they are)

@@ -152,7 +152,7 @@ fn findings(text: &str, units: &Units) -> (String, Option<String>) {
     };
     let remark = report.template.map(|place| {
         let line = place.line;
-        format!("Traps are not looked for in this template: line {line} is no YAML before the template has run.")
+        format!("Traps are not looked for in this template: line {line} only becomes YAML when the template runs.")
     });
     let traps = report.findings.iter().filter(|finding| finding.rule != Rule::Syntax);
     let traps = traps.map(|finding| {

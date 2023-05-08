@@ -75,7 +75,7 @@ $ ymlio set k8s.yml spec.replicas 2 --where kind=Deployment --where metadata.nam
  ---
  kind: Deployment
  metadata:
-this is only a trial, nothing was written (1 line changed, 16 stay exactly as they are)
+dry run, nothing was written (1 line changed, 16 stay exactly as they are)
 ```
 
 ## One file for each document

@@ -1,4 +1,4 @@
-//! `ymlio lint`: values that programs read in another way than people.
+//! `ymlio lint`: values that programs read differently than people.
 
 use super::{Entry, Group, option};
 use crate::broken::{Broken, Row, explain};
@@ -15,8 +15,8 @@ use ymlio_core::{Problem, parse};
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
     group: Some(Group::Find),
-    line: "values that programs read in another way than people",
-    summary: "Find values that programs read in another way than people",
+    line: "values that programs read differently than people",
+    summary: "Find values that programs read differently than people",
     text: "
 Finds traps: words such as no and on without quotes, versions such as 1.10 that
 become 1.1, numbers with a zero at the start, times that become numbers, keys
@@ -29,12 +29,11 @@ code is 1 if there is a finding.
   # ymlio: ignore boolean-word        beside a line or above it: allowed there
   # ymlio: ignore file boolean-word   anywhere: allowed in the whole file
 
-Templates (Helm, Jinja) are no YAML before the template has run, so they are
-named and not checked.
+Templates (Helm, Jinja) only become YAML when they run, so they are named and not
+checked.
 
 If a file cannot be read, a possible repair is shown, as in every other command.
-It is never written by itself: in real questions from the web it was at the right
-place in about 8 of 10 cases, and exactly what was meant in about 6 of 10.",
+It is a guess, so it is never written.",
     usage: "FILE... [OPTIONS]",
     examples: "
   ymlio lint compose.yml
@@ -167,7 +166,7 @@ fn say_templates(templates: &[(String, usize)]) {
     if templates.len() <= MOST_SHOWN {
         for (name, line) in templates {
             say_note(format!(
-                "{name}: template, not checked (line {line} is no YAML before the template has run)"
+                "{name}: template, not checked (line {line} only becomes YAML when the template runs)"
             ));
         }
         return;

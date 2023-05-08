@@ -53,7 +53,7 @@ fn define(command: Command) -> Command {
                 .help("Pairs of a path and a value"),
         )
         .arg(dry_run("Show the changed lines, write nothing"))
-        .arg(switch("text", "Write every VALUE as a text, letter by letter"))
+        .arg(switch("text", "Write every VALUE as a text, exactly as given"))
         .arg(switch("yaml", "Read every VALUE as YAML, also in place of a text"))
         .arg(switch(
             "create",

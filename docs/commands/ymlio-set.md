@@ -43,7 +43,7 @@ ymlio set - metadata.name test < deployment.yml | kubectl apply -f -
 
 ```text
   -n, --dry-run                 Show the changed lines, write nothing
-      --text                    Write every VALUE as a text, letter by letter
+      --text                    Write every VALUE as a text, exactly as given
       --yaml                    Read every VALUE as YAML, also in place of a text
       --create                  Add all maps and lists that are missing, and keys
                                 that look like a typing mistake

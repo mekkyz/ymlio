@@ -27,8 +27,8 @@ ymlio is rewritten in Rust. The calls of version 0.1 still work, see [coming fro
 - If a file cannot be read, every command names the cause and shows a possible repair.
 - `--format json` for `split --dry-run`, `check`, `diff`, `lint` and `log`, and `lint --format sarif` for GitHub code scanning.
 - Tab completion for commands, flags, files and the keys of a file.
-- Programs for Linux, macOS and Windows on x86_64 and aarch64, an install script, and packages for apt, dnf, zypper, apk, Homebrew,
-  Scoop, winget, pip, npm and cargo. Also a container image, a GitHub Action and a hook for pre-commit.
+- Programs for Linux, macOS and Windows on x86_64 and aarch64, an install script, and `.deb`, `.rpm` and `.apk` packages.
+- A GitHub Action and a hook for pre-commit.
 
 ### Removed
 

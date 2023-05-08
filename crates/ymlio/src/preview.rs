@@ -38,10 +38,7 @@ impl<'text> Changes<'text> {
         } else {
             print_bytes(self.preview.unified(name, &format!("{name} (changed)")).as_bytes())?;
         }
-        say(format!(
-            "this is only a trial, nothing was written ({})",
-            self.summary()
-        ));
+        say(format!("dry run, nothing was written ({})", self.summary()));
         Ok(())
     }
 

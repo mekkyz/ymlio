@@ -43,7 +43,7 @@ $ ymlio check compose.yml services --at services
 services/web.yml: ~ image: nginx:1.27 -> nginx:1.29
 compose.yml: 1 of 2 parts is missing or different
   tip: ymlio combine services --into compose.yml --at services puts the parts into compose.yml
-  tip: ymlio split compose.yml -o services --force --at services writes the parts anew
+  tip: ymlio split compose.yml -o services --force --at services writes the parts again
 ```
 
 Put the parts back. Only the line you changed is different:
@@ -62,7 +62,7 @@ replaced: services.web (line 4) with services/web.yml
      ports: ["80:80"]
  
    # the nightly backup needs this name
-this is only a trial, nothing was written (1 line changed, 8 stay exactly as they are)
+dry run, nothing was written (1 line changed, 8 stay exactly as they are)
 $ ymlio combine services --into compose.yml --at services
 replaced: services.web (line 4) with services/web.yml
 changed compose.yml (1 line changed, 8 stay exactly as they are)

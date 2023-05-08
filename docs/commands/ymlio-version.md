@@ -9,7 +9,7 @@ ymlio version
 ## Description
 
 ```text
-Prints the version, and as a message the system that the program was built for.
+Prints the version. The system it was built for is printed as a message.
 'ymlio --version' does the same.
 ```
 

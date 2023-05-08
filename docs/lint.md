@@ -271,7 +271,7 @@ kind: Deployment
 
 ```console
 $ ymlio lint deployment.yaml
-note: deployment.yaml: template, not checked (line 1 is no YAML before the template has run)
+note: deployment.yaml: template, not checked (line 1 only becomes YAML when the template runs)
 no findings in 0 files
 ```
 
