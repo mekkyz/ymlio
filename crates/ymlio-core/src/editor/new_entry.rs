@@ -143,10 +143,7 @@ pub(super) fn first_in_document(places: &Places, entry: &NewEntry) -> Result<(St
     let text = entries_text(places, 0, std::slice::from_ref(entry))?;
     let tree = parse_plain(&text);
     let mut expected = Expected::documents(vec![Item::whole(&tree)]);
-    let all = places.tree.comment_texts();
-    expected.comments = all
-        .chain(tree.comments().map(|comment| tree.raw(comment.span)))
-        .collect();
+    expected.comments = places.tree.comment_texts().chain(tree.comment_texts()).collect();
     expected.areas.push(Span::new(0, places.text.len()));
     let value_places = Places::new(&tree);
     let end = places.text.len().max(if places.text == BYTE_ORDER_MARK {
