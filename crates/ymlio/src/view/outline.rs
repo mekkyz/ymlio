@@ -664,7 +664,7 @@ fn what_it_holds(tree: &Tree, id: NodeId, text: &str) -> Holds {
         Kind::Scalar => {}
     }
     if node.tag.is_some() {
-        return match tree.tag(id).rsplit(':').next().unwrap_or_default() {
+        return match tree.tag(id).strip_prefix("tag:yaml.org,2002:").unwrap_or_default() {
             "int" | "float" => Holds::Number,
             "bool" => Holds::Switch,
             "null" => Holds::Nothing,
@@ -719,6 +719,19 @@ mod tests {
         assert_eq!(shop.lines_of(find(&shop, "services")), (1, 7));
         assert_eq!(shop.entry(find(&shop, "services")).count, 2);
         assert_eq!(shop.children(find(&shop, "services.web.ports")).count(), 2);
+    }
+
+    #[test]
+    fn only_the_tags_of_yaml_itself_say_what_a_value_holds() {
+        for (text, expected) in [
+            ("a: !!int \"3\"\n", Holds::Number),
+            ("a: !!bool yes\n", Holds::Switch),
+            ("a: !my:int 3\n", Holds::Text),
+            ("a: !<tag:my.org,2002:null> ~\n", Holds::Text),
+        ] {
+            let outline = outline(text);
+            assert_eq!(outline.entry(find(&outline, "a")).holds, expected, "{text}");
+        }
     }
 
     #[test]
