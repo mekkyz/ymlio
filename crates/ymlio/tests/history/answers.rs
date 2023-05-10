@@ -595,20 +595,12 @@ fn the_list_says_that_values_were_removed() {
     assert_eq!(removed(Some("2026-01-03"), None), 3);
     assert_eq!(removed(Some("2026-01-06"), None), 0);
     assert_eq!((removed(None, None), removed(Some("2026-01-04"), Some("web"))), (0, 0));
-    let file = repository.path("a.yml");
-    let output = log_program().args([&file, "--since", "2026-01-04"]).output().unwrap();
-    let note = String::from_utf8_lossy(&output.stderr).into_owned();
-    let command = format!("ymlio log {file} --since 2026-01-04 ''");
-    let expected = format!("note: 2 values were removed in this time, {command} shows them\n");
+    // a path of Windows would be in quotes in the shown command
+    let (_, _, note) = repository.log("", &["a.yml", "--since", "2026-01-04"]);
+    let expected = "note: 2 values were removed in this time, ymlio log a.yml --since 2026-01-04 '' shows them\n";
     assert_eq!(note, expected);
-    let output = log_program()
-        .args([&file, "--since", "2026-01-04", ""])
-        .output()
-        .unwrap();
-    assert!(
-        String::from_utf8_lossy(&output.stdout).contains("web.env  a map with 2 values"),
-        "{output:?}"
-    );
+    let (_, list, _) = repository.log("", &["a.yml", "--since", "2026-01-04", ""]);
+    assert!(list.contains("web.env  a map with 2 values"), "{list}");
 }
 
 #[test]

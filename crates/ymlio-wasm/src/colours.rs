@@ -160,7 +160,10 @@ mod tests {
         );
         expect("- !!int \"3\"\n", &[("!!int", Class::Alias), ("\"3\"", Class::Number)]);
         expect("- !my:int 3\n", &[("!my:int", Class::Alias), ("3", Class::Text)]);
-        expect("- !<tag:my.org,2002:bool> no\n", &[("!<tag:my.org,2002:bool>", Class::Alias), ("no", Class::Text)]);
+        expect(
+            "- !<tag:my.org,2002:bool> no\n",
+            &[("!<tag:my.org,2002:bool>", Class::Alias), ("no", Class::Text)],
+        );
     }
 
     #[test]
