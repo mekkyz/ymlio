@@ -102,8 +102,8 @@ impl Repository {
         self.git(&["add", "-A"]);
         let day = self.day.get();
         self.day.set(day + 1);
-        // the first of January 2026 at ten in the morning
-        let date = format!("{} +0200", 1_767_254_400 + i64::from(day - 1) * 86_400);
+        // every month has 28 days here, and without a time zone it is the same day everywhere
+        let date = format!("2026-{:02}-{:02}T10:00:00", (day - 1) / 28 + 1, (day - 1) % 28 + 1);
         let mail = format!("{}@example.org", author.to_lowercase().replace(' ', "."));
         let arguments = ["commit", "-q", "--allow-empty", "--no-verify", "-m", subject];
         let mut command = self.command();
