@@ -1,6 +1,7 @@
 # ymlio
 
 ymlio takes big YAML files apart and puts them together again without changing anything you did not touch.
+[Try it in your browser](https://mekkyz.github.io/ymlio/), nothing is sent.
 
 ![ymlio in a terminal: on the left the tree of a compose file, on the right its text, and a warning about the word no](docs/pictures/view.png)
 

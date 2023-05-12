@@ -22,22 +22,24 @@ const types = {
   ".wasm": "application/wasm",
 };
 
-/** Serves the files with gzip, like most hosts. */
+/** Serves the files with gzip and in a folder, like GitHub. */
 export const serve = async () => {
+  const place = "/ymlio/";
   const asked = [];
   const server = createServer(async (request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, "http://localhost").pathname));
-    asked.push({ method: request.method, path });
-    try {
-      const content = gzipSync(await readFile(join(folder, path === "/" ? "index.html" : path)), { level: 9 });
-      const type = types[path === "/" ? ".html" : extname(path)];
-      response.writeHead(200, { "content-type": type, "content-encoding": "gzip", "content-length": content.length }).end(content);
-    } catch {
+    const name = path === place ? "index.html" : path.slice(place.length);
+    const content = path.startsWith(place) && (await readFile(join(folder, name)).catch(() => null));
+    asked.push({ method: request.method, path, isThere: Boolean(content) });
+    if (content) {
+      const packed = gzipSync(content, { level: 9 });
+      response.writeHead(200, { "content-type": types[extname(name)], "content-encoding": "gzip", "content-length": packed.length }).end(packed);
+    } else {
       response.writeHead(404).end();
     }
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { address: `http://127.0.0.1:${server.address().port}/`, asked, stop: () => server.close() };
+  return { address: `http://127.0.0.1:${server.address().port}${place}`, asked, stop: () => server.close() };
 };
 
 export const launch = async () => {
@@ -59,6 +61,8 @@ export const launch = async () => {
 export const open = async (browser, address, { scheme = "light", width = 1280, height = 900, isPhone = false } = {}) => {
   const tab = await browser.newPage();
   tab.mistakes = [];
+  tab.asked = [];
+  tab.on("request", (request) => tab.asked.push(request.url()));
   tab.on("pageerror", (error) => tab.mistakes.push(String(error)));
   tab.on("console", (message) => message.type() === "error" && tab.mistakes.push(message.text()));
   await tab.setViewport({ width, height, isMobile: isPhone, hasTouch: isPhone, deviceScaleFactor: isPhone ? 2 : 1 });
