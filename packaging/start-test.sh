@@ -39,8 +39,10 @@ check() { # TEXT PROGRAM...
   echo "$text: fine"
 }
 
+# Windows has no unzip.
+python=$(command -v python3 || command -v python)
 name=ymlio-$version-$system-$processor
-if [ "$ending" = zip ]; then unzip -q "$files/$name.zip"; else tar -xzf "$files/$name.tar.gz"; fi
+if [ "$ending" = zip ]; then "$python" -m zipfile -e "$files/$name.zip" .; else tar -xzf "$files/$name.tar.gz"; fi
 check archive "./$name/$program"
 
 tar -xf "$files/registries.tar"
@@ -49,7 +51,6 @@ cp -R registries/npm/ymlio node_modules/ymlio
 cp -R "registries/npm/$node-$chip" node_modules/@ymlio/
 check npm node node_modules/ymlio/bin/ymlio.js
 
-python=$(command -v python3 || command -v python)
 "$python" -m venv environment
 bin=environment/bin
 [ -d "$bin" ] || bin=environment/Scripts
