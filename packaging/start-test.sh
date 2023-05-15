@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Tries the archive, the wheel and the npm package for this system. Usage: start-test.sh FOLDER_WITH_FILES VERSION
+# Tries the archive, install.sh, the wheel and the npm package for this system. Usage: start-test.sh FOLDER_WITH_FILES VERSION
 set -euo pipefail
 
 files=$(cd "$1" && pwd) version=$2
+script=$(cd "$(dirname "$0")/.." && pwd)/install.sh
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
@@ -44,6 +45,16 @@ python=$(command -v python3 || command -v python)
 name=ymlio-$version-$system-$processor
 if [ "$ending" = zip ]; then "$python" -m zipfile -e "$files/$name.zip" .; else tar -xzf "$files/$name.tar.gz"; fi
 check archive "./$name/$program"
+
+# a small server with the files of the release
+port=$("$python" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])' | tr -d '\r')
+mkdir -p site/latest
+cp -R "$files" site/latest/download
+"$python" -m http.server --bind 127.0.0.1 --directory site "$port" >/dev/null 2>&1 &
+trap 'kill "$!" || true; rm -rf "$work"' EXIT
+curl --silent --retry 20 --retry-connrefused --retry-delay 1 -o answer "http://127.0.0.1:$port/latest/download/checksums.txt"
+YMLIO_RELEASES=http://127.0.0.1:$port YMLIO_FOLDER=$work/installed sh "$script"
+check install.sh "./installed/$program"
 
 tar -xf "$files/registries.tar"
 mkdir -p "node_modules/@ymlio"
