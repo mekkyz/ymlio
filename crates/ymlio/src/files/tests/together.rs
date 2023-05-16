@@ -1,5 +1,7 @@
 //! Several runs at the same time.
 
+use super::refusal::tests::SYSTEM;
+use super::refusal::{Patience, Step};
 use super::*;
 use std::time::Instant;
 
@@ -100,4 +102,30 @@ fn no_change_of_the_same_file_is_lost() {
     let text = folder.text("a.yml");
     assert_eq!(text.lines().collect::<std::collections::BTreeSet<_>>().len(), 100);
     assert_eq!((text.lines().count(), folder.names().len()), (100, 1));
+}
+
+/// Windows says "access denied" for a folder that it removes.
+#[test]
+fn a_folder_that_disappears_is_told_from_one_that_is_refused() {
+    let folder = TestFolder::new();
+    folder.add("there/a.yml", "a");
+    SYSTEM.set(Some("windows"));
+    let denied = Error::from_raw_os_error(5);
+    let is_vanishing = |name: &str, step, error: &Error| {
+        run::is_vanishing(&folder.join(name), step, error, &mut Patience::new(Duration::ZERO))
+    };
+    assert!(is_vanishing("new/deep", Step::Create, &denied));
+    assert!(is_vanishing("new", Step::Open, &denied));
+    assert!(!is_vanishing("there", Step::Open, &denied));
+    assert!(is_vanishing("new", Step::Open, &ErrorKind::NotFound.into()));
+    assert!(!is_vanishing("new", Step::Create, &ErrorKind::StorageFull.into()));
+    assert_eq!(folder.names(), ["there", "there/a.yml"]);
+    // the first refusal is never believed
+    let mut patience = Patience::new(FORCE.wait);
+    assert!(run::is_vanishing(
+        &folder.join("there"),
+        Step::Open,
+        &denied,
+        &mut patience
+    ));
 }

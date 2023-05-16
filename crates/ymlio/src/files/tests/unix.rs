@@ -1,5 +1,6 @@
 //! Links, modes and everything else that Windows does not have.
 
+use super::run::is_other_name_allowed;
 use super::*;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::time::Instant;
@@ -225,7 +226,9 @@ fn missing_permissions_are_noticed_before_the_first_write() {
     let below = write(&locked.join("new/deeper"), vec![file("a.yml", "a")], &FORCE);
     let changed = write(&locked, vec![file("a.yml", "new")], &FORCE);
     let same = write(&locked, vec![file("a.yml", "old")], &CAREFUL);
+    assert!(!is_other_name_allowed(&locked.join("new")));
     set_mode(&locked, 0o755);
+    assert!(is_other_name_allowed(&locked.join("new")));
     expect(below, &["no permission to write in the folder"]);
     expect(changed, &["no permission to write in the folder"]);
     assert!(same.unwrap().is_unchanged());
