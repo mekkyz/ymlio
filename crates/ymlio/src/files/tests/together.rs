@@ -3,7 +3,6 @@
 use super::refusal::tests::SYSTEM;
 use super::refusal::{Patience, Step};
 use super::*;
-use std::time::Instant;
 
 #[test]
 fn one_run_waits_for_the_other() {
@@ -25,15 +24,13 @@ fn one_run_waits_for_the_other() {
     );
     assert_eq!(folder.names(), [CONTROL_FILE]);
     std::thread::scope(|scope| {
-        let waiting = scope.spawn(|| {
-            let start = Instant::now();
-            write(&folder, vec![file("a.yml", "a")], &FORCE).unwrap();
-            start.elapsed()
-        });
+        let waiting = scope.spawn(|| write(&folder, vec![file("a.yml", "a")], &FORCE).unwrap());
+        // time for a run that does not wait
         std::thread::sleep(Duration::from_millis(100));
+        assert!(!waiting.is_finished());
         assert_eq!(folder.names(), [CONTROL_FILE]);
         drop(session);
-        assert!(waiting.join().unwrap() >= Duration::from_millis(50));
+        waiting.join().unwrap();
     });
     assert_eq!(folder.names(), ["a.yml"]);
 }
