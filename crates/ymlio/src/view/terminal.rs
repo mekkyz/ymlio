@@ -17,8 +17,6 @@ use ratatui_core::terminal::{Frame, Terminal};
 use std::io::{self, Write, stdout};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(unix)]
-use std::sync::{Arc, LazyLock};
 use std::sync::{Mutex, Once, PoisonError};
 #[cfg(unix)]
 use std::time::{Duration, Instant};
@@ -108,15 +106,34 @@ fn edit(text: &str, line: usize) -> Edited {
 // ---- taking and giving back
 
 static IS_TAKEN: AtomicBool = AtomicBool::new(false);
-/// Another program has the terminal, and ctrl-c is meant for that one.
-static IS_LENT: AtomicBool = AtomicBool::new(false);
-/// There was a ctrl-c that the thread for signals has not seen yet.
 #[cfg(unix)]
-static IS_UNSEEN: LazyLock<Arc<AtomicBool>> = LazyLock::new(Arc::default);
+static LENT: Mutex<Lent> = Mutex::new(Lent::Never);
 /// Held while a file is written, so that nothing ends in the middle of it.
 static BUSY: Mutex<()> = Mutex::new(());
 /// A folder of our own that has to go when the program ends.
 static REST: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// If another program has the terminal, because ctrl-c is then meant for that one.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+enum Lent {
+    Never,
+    Now,
+    Until(Instant),
+}
+
+#[cfg(unix)]
+impl Lent {
+    /// A busy computer brings the ctrl-c for the other program only after that has ended.
+    fn takes_ctrl_c(self, now: Instant) -> bool {
+        const LATEST: Duration = Duration::from_secs(5);
+        match self {
+            Lent::Never => false,
+            Lent::Now => true,
+            Lent::Until(end) => now.saturating_duration_since(end) < LATEST,
+        }
+    }
+}
 
 fn enter(has_mouse: bool) -> io::Result<()> {
     terminal::enable_raw_mode()?;
@@ -151,23 +168,18 @@ pub(super) fn undisturbed<Value>(work: impl FnOnce() -> Value) -> Value {
 fn lend<Value>(folder: &Path, work: impl FnOnce() -> Value) -> Value {
     let remember = |rest: Option<PathBuf>| *REST.lock().unwrap_or_else(PoisonError::into_inner) = rest;
     remember(Some(folder.to_path_buf()));
-    IS_LENT.store(true, Ordering::SeqCst);
+    #[cfg(unix)]
+    set_lent(Lent::Now);
     let value = work();
     #[cfg(unix)]
-    wait_for_a_look();
-    IS_LENT.store(false, Ordering::SeqCst);
+    set_lent(Lent::Until(Instant::now()));
     remember(None);
     value
 }
 
-/// A ctrl-c for the other program must not count as our own because it is seen too late.
 #[cfg(unix)]
-fn wait_for_a_look() {
-    const LONGEST: Duration = Duration::from_secs(1);
-    let start = Instant::now();
-    while IS_UNSEEN.load(Ordering::SeqCst) && start.elapsed() < LONGEST {
-        std::thread::sleep(Duration::from_millis(1));
-    }
+fn set_lent(lent: Lent) {
+    *LENT.lock().unwrap_or_else(PoisonError::into_inner) = lent;
 }
 
 fn prepare_for_the_end() {
@@ -194,14 +206,10 @@ fn wait_for_signals() {
     let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGHUP, SIGINT, SIGQUIT, SIGTERM]) else {
         return;
     };
-    for signal in [SIGINT, SIGQUIT] {
-        // without it a ctrl-c can only be seen too late
-        let _ = signal_hook::flag::register(signal, Arc::clone(&IS_UNSEEN));
-    }
     std::thread::spawn(move || {
         for signal in signals.forever() {
-            if IS_LENT.load(Ordering::SeqCst) && matches!(signal, SIGINT | SIGQUIT) {
-                IS_UNSEEN.store(false, Ordering::SeqCst);
+            let lent = *LENT.lock().unwrap_or_else(PoisonError::into_inner);
+            if matches!(signal, SIGINT | SIGQUIT) && lent.takes_ctrl_c(Instant::now()) {
                 continue;
             }
             let _busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
@@ -457,17 +465,19 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_terminal_is_not_taken_back_before_a_ctrl_c_was_seen() {
-        let start = Instant::now();
-        IS_UNSEEN.store(true, Ordering::SeqCst);
-        let late = std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(50));
-            IS_UNSEEN.store(false, Ordering::SeqCst);
-        });
-        lend(Path::new("there-is-no-such-file"), || ());
-        // on a busy computer the thread can be later than the longest time
-        assert!(!IS_UNSEEN.load(Ordering::SeqCst) || start.elapsed() >= Duration::from_secs(1));
-        late.join().unwrap();
+    fn a_ctrl_c_for_the_editor_can_come_late() {
+        let end = Instant::now();
+        let seconds = |count| end + Duration::from_secs(count);
+        assert!(!Lent::Never.takes_ctrl_c(end));
+        assert!(Lent::Now.takes_ctrl_c(seconds(3600)));
+        assert!(Lent::Until(end).takes_ctrl_c(end));
+        assert!(Lent::Until(end).takes_ctrl_c(seconds(4)));
+        assert!(!Lent::Until(end).takes_ctrl_c(seconds(5)));
+
+        assert!(matches!(*LENT.lock().unwrap(), Lent::Never));
+        let is_lent = || matches!(*LENT.lock().unwrap(), Lent::Now);
+        assert!(lend(Path::new("there-is-no-such-file"), is_lent));
+        assert!(matches!(*LENT.lock().unwrap(), Lent::Until(_)));
     }
 
     #[test]
