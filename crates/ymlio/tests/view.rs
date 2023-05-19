@@ -210,8 +210,9 @@ impl Terminal {
         resize(&side, 80, 24);
         let other = File::options().read(true).write(true).open(name).unwrap();
         let itself = std::env::current_exe().unwrap();
+        // with one thread the name of the test stands in front of the first line
         let itself = format!(
-            "{} --exact opens_the_file_of_another_test --nocapture",
+            "{} --exact opens_the_file_of_another_test --nocapture --test-threads=2",
             itself.display()
         );
         let command = wish.shell.unwrap_or("exec VIEW").replace("VIEW", &itself);
