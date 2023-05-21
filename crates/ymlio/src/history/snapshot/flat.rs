@@ -425,8 +425,11 @@ impl<'run, 'text> Flat<'run, 'text> {
                 Kind::Alias => inner.first().map(of).unwrap_or_default(),
                 Kind::List => hasher.hash_one(inner.iter().map(of).collect::<Vec<_>>()),
                 Kind::Map => {
-                    let entries = tree.entries(next);
-                    let entries = entries.map(|(key, value)| hasher.hash_one((of(&key), of(&value))));
+                    let entries = tree.entries(next).map(|(key, value)| {
+                        // `<<` and `!!merge <<` are the same key
+                        let key = if tree.is_merge_key(key) { 0 } else { of(&key) };
+                        hasher.hash_one((key, of(&value)))
+                    });
                     hasher.hash_one(entries.fold(1_u64, u64::wrapping_add))
                 }
                 Kind::Scalar => {
