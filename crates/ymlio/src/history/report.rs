@@ -287,9 +287,12 @@ impl Table<'_> {
                 let path = full_path(&change.place);
                 let what = describe(change);
                 let whole = what.on_one_line();
-                if change.from.is_some() && width(&whole) <= room {
+                let asked = self.report.place.path.as_str();
+                let is_inner = change.place.path != asked && change.place.path.starts_with(asked);
+                let has_place = change.from.is_some() && (change.kind == ChangeKind::Renamed || !is_inner);
+                if has_place && width(&whole) <= room {
                     push_line(&mut text, &format!("{start}{whole}"));
-                } else if change.from.is_none() && column.max(width(&path)) + GAP.len() + width(&whole) <= room {
+                } else if !has_place && column.max(width(&path)) + GAP.len() + width(&whole) <= room {
                     push_line(&mut text, &format!("{start}{}{GAP}{whole}", fill(&path, column)));
                 } else {
                     push_line(&mut text, &format!("{start}{path}"));

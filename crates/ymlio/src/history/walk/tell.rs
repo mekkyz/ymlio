@@ -208,9 +208,10 @@ impl Walk<'_> {
         if is_same_file && is_silent(origin.path, origin.old_path, self.names) {
             return None;
         }
+        let is_gone = !scene.new.as_ref().is_some_and(|new| new.has(origin.old_path));
         let kind = if origin.is_copy {
             ChangeKind::Copied
-        } else if is_same_file && is_sibling {
+        } else if is_same_file && is_sibling && is_gone {
             ChangeKind::Renamed
         } else {
             ChangeKind::Moved

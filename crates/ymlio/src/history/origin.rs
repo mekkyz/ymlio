@@ -44,12 +44,20 @@ pub(super) struct Origin {
     pub(super) old_path: PathId,
     /// With the numbers of the new place.
     pub(super) old: Rc<Snapshot>,
+    /// The old file after the commit.
+    pub(super) after: Option<Rc<Snapshot>>,
     pub(super) numbering: Rc<Numbering>,
     pub(super) matching: Match,
     pub(super) is_copy: bool,
 }
 
 impl Origin {
+    /// The value is still at its old place too.
+    pub(super) fn stays(&self, old_place: PathId, names: &mut Names) -> bool {
+        let place = self.numbering.older(old_place, names);
+        self.after.as_ref().is_some_and(|after| after.has(place))
+    }
+
     /// The same for a smaller part of it.
     pub(super) fn inner(&self, part: PathId, new: &Snapshot, hasher: &RandomState, names: &mut Names) -> Origin {
         let old_path = names.transfer(part, self.path, self.old_path);
@@ -83,7 +91,17 @@ pub(super) struct Source {
 
 impl Source {
     fn has_lost(&self, path: PathId) -> bool {
-        self.is_unchanged || self.after.as_ref().is_none_or(|after| !after.has(path))
+        let is_written = |version: &Snapshot| version.get(path).is_some_and(|entry| entry.origin.is_none());
+        let is_gone = |after: &Rc<Snapshot>| {
+            // what comes through an alias now is written somewhere else
+            !after.has(path) || is_written(&self.before) && !is_written(after)
+        };
+        self.is_unchanged || self.after.as_ref().is_none_or(is_gone)
+    }
+
+    /// Something else is at the place now, and at least half of what was there is among the `gone` values.
+    fn is_refilled(&self, path: PathId, gone: usize, names: &Names) -> bool {
+        gone >= FEWEST_INSIDE_NEW && gone * 2 >= self.before.values(path, names).count()
     }
 }
 
@@ -143,7 +161,7 @@ struct Pair {
 }
 
 /// Inside another new part, fewer equal values say nothing.
-const FEWEST_INSIDE_NEW: usize = 5;
+pub(super) const FEWEST_INSIDE_NEW: usize = 5;
 
 impl Pair {
     /// The less the two places have to do with each other, the more values must be the same.
@@ -341,7 +359,9 @@ impl<'run> Search<'run> {
         }
         let mut votes = Votes::new();
         let mut is_rare = false;
+        let mut count = 0;
         for value in new.values(path, names).collect::<Vec<_>>() {
+            count += 1;
             let steps = names.steps_between(path, value.path);
             let clue = (steps.last().copied(), value.content);
             is_rare |= value.is_telling(names) && !self.common.contains(&clue) && self.clues.contains_key(&clue);
@@ -352,16 +372,35 @@ impl<'run> Search<'run> {
             }
         }
         if !is_rare {
-            return self.find_usual(path, &votes, names);
+            if let Some(found) = self.find_usual(path, &votes, names) {
+                return Some(found);
+            }
+            // another file that lost most of this comes before a similar one that still has it
+            let is_other = |number: usize| {
+                let source = self.sources.get(number);
+                source.is_some_and(|source| !source.is_unchanged && source.file != self.own_file)
+            };
+            votes.retain(|(number, _), same| *same >= FEWEST_INSIDE_NEW && *same * 4 >= count * 3 && is_other(*number));
         }
+        let has_single_values = new.children(path, names).iter().any(|child| child.is_value);
         let mut votes: Vec<_> = votes.into_iter().collect();
         votes.sort_by(|one, two| two.1.cmp(&one.1).then(one.0.cmp(&two.0)));
+        let is_copy = |number: usize| self.sources.get(number).is_some_and(|source| source.is_unchanged);
+        let gone = votes.iter().filter(|((number, _), _)| !is_copy(*number));
+        let most_gone = gone.map(|(_, same)| *same).max().unwrap_or(0);
         let mut best: Option<(usize, PathId, Match)> = None;
-        let compared = votes.into_iter().map(|(place, _)| place);
-        for (number, old_path) in compared.take(MOST_COMPARED) {
-            let Some(source) = self.sources.get(number).filter(|source| source.has_lost(old_path)) else {
+        for ((number, old_path), same) in votes.into_iter().take(MOST_COMPARED) {
+            // of a whole file with something new in it, the parts say more
+            let is_whole = has_single_values && (same == count || !names.is_document(old_path));
+            let was_there =
+                |source: &&Source| source.has_lost(old_path) || is_whole && source.is_refilled(old_path, same, names);
+            let Some(source) = self.sources.get(number).filter(was_there) else {
                 continue;
             };
+            // the values went away somewhere else, so the parts of this place say more
+            if source.is_unchanged && most_gone >= count {
+                continue;
+            }
             let overlap = overlap((&new, path), (&source.before, old_path), self.hasher, names);
             let matching = if source.is_unchanged {
                 overlap.as_copy()
@@ -531,6 +570,7 @@ impl<'run> Search<'run> {
             } else {
                 Rc::new(old.with_numbers(&numbering, names))
             },
+            after: source.after.clone(),
             numbering: Rc::new(numbering),
             matching,
             is_copy: source.is_unchanged,
