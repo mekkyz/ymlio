@@ -55,8 +55,9 @@ fn killed_in_the_middle(start: &[&str]) -> Workplace {
         }
         child.kill().unwrap();
         child.wait().unwrap();
+        // near its end the run has written all files and still has its copies of the old ones
         let is_left = place.path("v/.ymlio-unfinished").exists();
-        if is_left && place.all().values().any(|text| text.starts_with("a: 1")) {
+        if is_left && (0..count).any(|number| place.read(&name(number)).starts_with("a: 1")) {
             return place;
         }
     }
