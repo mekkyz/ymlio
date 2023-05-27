@@ -9,7 +9,6 @@ use rustix::termios::{Winsize, tcsetwinsize};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -352,11 +351,9 @@ impl Terminal {
         names
     }
 
-    /// An editor that does what a script says. The script finds the file in `$1`.
+    /// What the editor `sh editor` does. The script finds the file in `$1`.
     fn write_editor(&self, script: &str) -> &Terminal {
-        let editor = self.folder.join("editor");
-        std::fs::write(&editor, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(self.folder.join("editor"), script).unwrap();
         self
     }
 }
@@ -511,7 +508,7 @@ fn an_answer_that_comes_late_is_no_key() {
 #[test]
 fn the_editor_of_the_person_gets_the_part_and_the_terminal() {
     let wish = Wish {
-        variables: &[("EDITOR", "./editor"), ("VISUAL", "")],
+        variables: &[("EDITOR", "sh editor"), ("VISUAL", "")],
         ..Wish::default()
     };
     let mut terminal = Terminal::with(&wish);

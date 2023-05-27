@@ -351,7 +351,6 @@ fn a_hostile_repository_runs_nothing() {
 #[cfg(unix)]
 #[test]
 fn git_is_not_started_for_every_removed_file() {
-    use std::os::unix::fs::PermissionsExt;
     let repository = Repository::new("many removed files");
     let text = |number: usize| format!("a: 1\nb: {number}\nc: {{d: 1, e: {number}}}\n");
     let names: Vec<String> = (0..500)
@@ -371,11 +370,9 @@ fn git_is_not_started_for_every_removed_file() {
         &[("f.yml", &text(8).replace("e: 8", "e: 33"))],
     );
     let tools = repository.beside("many removed files tools");
-    std::fs::create_dir_all(&tools).unwrap();
     let path = std::env::var("PATH").unwrap();
-    let script = format!("#!/bin/sh\necho x >> '{tools}/count'\nPATH='{path}'\nexec git \"$@\"\n");
-    std::fs::write(format!("{tools}/git"), script).unwrap();
-    std::fs::set_permissions(format!("{tools}/git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = format!("echo x >> '{tools}/count'\nPATH='{path}'\nexec git \"$@\"\n");
+    write_program(&format!("{tools}/git"), &script);
     let output = log_program()
         .args(["f.yml", "b"])
         .current_dir(repository.path(""))
