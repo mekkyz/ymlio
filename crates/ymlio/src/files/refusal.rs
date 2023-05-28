@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 /// How long a file or a folder may disappear before somebody looks for the reason.
 const DISAPPEARING: Duration = Duration::from_secs(1);
+/// So many refusals belong to it, because a busy computer can also stop this process for so long.
+const LEAST: u32 = 5;
 
 /// What the error alone says.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -60,7 +62,9 @@ pub(super) enum Advice {
 /// Remembers how long the same step was refused without a break.
 pub(super) struct Patience {
     longest: Duration,
-    refused: Option<(Step, Instant)>,
+    least: u32,
+    /// The step, the time of its first refusal, and how many there were.
+    refused: Option<(Step, Instant, u32)>,
 }
 
 impl Patience {
@@ -68,6 +72,7 @@ impl Patience {
     pub(super) fn new(wait: Duration) -> Patience {
         Patience {
             longest: DISAPPEARING.min(wait),
+            least: if wait < DISAPPEARING { 1 } else { LEAST },
             refused: None,
         }
     }
@@ -78,16 +83,16 @@ impl Patience {
     }
 
     pub(super) fn after(&mut self, step: Step, refusal: Refusal, now: Instant) -> Advice {
-        let before = self.refused.take().filter(|(refused, _)| *refused == step);
+        let before = self.refused.take().filter(|(refused, ..)| *refused == step);
         match refusal {
             Refusal::Meant => Advice::Believe,
             Refusal::InUse => Advice::TryAgain,
             Refusal::Unclear => {
-                let (_, since) = before.unwrap_or((step, now));
-                if now.duration_since(since) >= self.longest {
+                let (_, since, count) = before.unwrap_or((step, now, 0));
+                if now.duration_since(since) >= self.longest && count + 1 >= self.least {
                     return Advice::LookForReason;
                 }
-                self.refused = Some((step, since));
+                self.refused = Some((step, since, count + 1));
                 Advice::TryAgain
             }
         }
@@ -166,18 +171,19 @@ pub(super) mod tests {
     #[test]
     fn a_long_refusal_needs_a_reason_and_later_another_one() {
         use Advice::{LookForReason, TryAgain};
-        let found = advice(&[
-            (0, Step::Create, DENIED),
-            (999, Step::Create, DENIED),
-            (1000, Step::Create, DENIED),
-            (1020, Step::Create, DENIED),
-            (2019, Step::Create, DENIED),
-            (2020, Step::Create, DENIED),
-        ]);
-        assert_eq!(
-            found,
-            [TryAgain, TryAgain, LookForReason, TryAgain, TryAgain, LookForReason]
-        );
+        let times = [0, 300, 600, 999, 1000, 1020, 1300, 1600, 2019, 2020];
+        let found = advice(&times.map(|time| (time, Step::Create, DENIED)));
+        let mut expected = [TryAgain; 10];
+        (expected[4], expected[9]) = (LookForReason, LookForReason);
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn a_process_that_was_stopped_for_a_while_has_not_been_refused_so_long() {
+        use Advice::{LookForReason, TryAgain};
+        let times = [0, 1500, 1501, 1503, 1507];
+        let found = advice(&times.map(|time| (time, Step::Open, DENIED)));
+        assert_eq!(found, [TryAgain, TryAgain, TryAgain, TryAgain, LookForReason]);
     }
 
     #[test]
@@ -187,10 +193,13 @@ pub(super) mod tests {
             (0, Step::Create, DENIED),
             (990, Step::Create, DENIED),
             (1010, Step::Open, DENIED),
+            (1300, Step::Open, DENIED),
+            (1600, Step::Open, DENIED),
             (2000, Step::Open, DENIED),
             (2010, Step::Open, DENIED),
         ]);
-        assert_eq!(found, [TryAgain, TryAgain, TryAgain, TryAgain, LookForReason]);
+        assert_eq!(found.last(), Some(&LookForReason));
+        assert_eq!(found[..6], [TryAgain; 6]);
     }
 
     #[test]
