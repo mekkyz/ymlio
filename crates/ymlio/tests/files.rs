@@ -509,6 +509,74 @@ fn parts_of_an_api_go_there_and_back() {
 }
 
 #[test]
+fn an_alias_to_another_part_is_written_out_and_named() {
+    let all = "base: &base {on: Off, q: \"no\"}\none: {a: *base}\ntwo: [*base, *base]\n";
+    let place = Workplace::new(&[("all.yml", all)]);
+    let said = [
+        "note: all.yml: line 2: the alias *base leads to another part, its value is written out in full\n",
+        "note: all.yml: line 3: the alias *base leads to another part, its value is written out in full in 2 places\n",
+    ];
+    place.run(&["split", "all.yml", "-o", "out"]).expect(0, "", &said);
+    assert_eq!(place.read("out/one.yml"), "{a: {on: Off, q: \"no\"}}\n");
+    for more in [&[][..], &["--stdout"]] {
+        place
+            .run(&[&["split", "all.yml", "--only", "one.yml"], more].concat())
+            .expect(0, "{a: {on: Off, q: \"no\"}}\n", &said[..1]);
+    }
+}
+
+#[test]
+fn combine_names_an_alias_that_changes_with_a_part() {
+    let text = "services:\n  web: &web {port: 1}\ncopy: *web\n";
+    let place = Workplace::new(&[("compose.yml", text)]);
+    place
+        .run(&["split", "compose.yml", "--at", "services", "-o", "services"])
+        .expect(0, "", &[]);
+    place.write("services/web.yml", "&web {port: 2}\n");
+    place
+        .run(&["combine", "services", "--into", "compose.yml", "--at", "services"])
+        .expect(
+            0,
+            "",
+            &["note: compose.yml: line 3: the alias *web gets the new value too\n"],
+        );
+    assert_eq!(place.read("compose.yml"), text.replace("port: 1", "port: 2"));
+}
+
+#[test]
+fn an_empty_document_is_left_out_with_a_note() {
+    let place = Workplace::new(&[("empty.yml", "a: 1\n---\n"), ("b.yml", "1\n")]);
+    place.run(&["combine", "empty.yml", "b.yml", "--stdout"]).expect(
+        0,
+        "empty.yml:\n  a: 1\nb.yml: 1\n",
+        &["an empty document of empty.yml is left out"],
+    );
+}
+
+#[test]
+fn exploding_aliases_and_very_long_names_are_refused_in_a_short_message() {
+    let mut aliases = String::from("a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n");
+    for number in 1..12 {
+        let below = vec![format!("*a{}", number - 1); 10].join(", ");
+        aliases.push_str(&format!("a{number}: &a{number} [{below}]\n"));
+    }
+    let long = format!("{}: 1\nb: 1\n", "x".repeat(100_000));
+    let place = Workplace::new(&[("aliases.yml", &aliases), ("long.yml", &long)]);
+    place.run(&["split", "aliases.yml", "-o", "out"]).expect(
+        2,
+        "",
+        &[
+            "the aliases would become more than 10 MiB",
+            "keep the anchors and their aliases in one part",
+        ],
+    );
+    let ran = place.run(&["split", "long.yml", "-o", "out"]);
+    ran.expect(2, "", &["is longer than 255 bytes", "tip: choose a shorter name"]);
+    assert!(ran.messages.len() < 600, "{} bytes", ran.messages.len());
+    assert!(!place.path("out").exists());
+}
+
+#[test]
 fn a_new_part_is_found_by_check_and_added() {
     let place = Workplace::new(&[("compose.yml", "services:\n  web: {a: 1}\nname: x\n")]);
     place
