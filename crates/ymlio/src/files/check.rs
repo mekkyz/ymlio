@@ -2,6 +2,7 @@
 
 use super::folder::{self, Folder, Found, Kind};
 use super::name::{clean, folded, halves, is_git, parents, shown};
+use super::refusal::has_passed;
 use super::{Action, Expected, Outcome, Planned, Problems, Written, explain};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -169,6 +170,7 @@ pub(super) fn folder(path: &Path) -> Result<Option<&Path>, Problem> {
                 missing = Some(folder);
             }
             Err(error) if error.kind() == ErrorKind::NotADirectory => {}
+            Err(error) if has_passed(&error, || fs::metadata(folder)) => return self::folder(path),
             Err(error) => return Err(explain(&name, error)),
         }
     }

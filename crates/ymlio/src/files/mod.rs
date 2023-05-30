@@ -6,6 +6,7 @@ mod folder;
 mod journal;
 mod key;
 mod name;
+mod refusal;
 mod run;
 mod stopped;
 #[cfg(test)]

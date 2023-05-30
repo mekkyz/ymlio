@@ -13,7 +13,7 @@ const page = (name, work, options) =>
     try {
       const tab = await open(browser, server.address, options);
       await work(tab, browser);
-      assert.deepEqual(tab.mistakes, []);
+      assert.deepEqual(tab.mistakes.filter((mistake) => !options?.expected?.test(mistake)), []);
     } finally {
       await stop();
     }
@@ -23,6 +23,13 @@ const text = (tab, selector) => tab.$eval(selector, (found) => found.textContent
 const value = (tab, editor) => tab.$eval(`#${editor} textarea`, (field) => field.value);
 const until = (tab, selector, words) =>
   tab.waitForFunction((selector, words) => document.querySelector(selector)?.textContent.replace(/\s+/g, " ").includes(words), {}, selector, words);
+const untilExactly = (tab, selector, words) =>
+  tab.waitForFunction((selector, words) => document.querySelector(selector).textContent.replace(/\s+/g, " ").trim() === words, {}, selector, words);
+/** The page answers after every letter, so only the finished text tells that the last one is read. */
+const untilValue = (tab, editor, expected) =>
+  tab
+    .waitForFunction((selector, expected) => document.querySelector(selector).value === expected, {}, `#${editor} textarea`, expected)
+    .catch(async () => assert.equal(await value(tab, editor), expected));
 const names = (tab) => tab.$$eval("#names [role=tab]", (tabs) => tabs.map((one) => one.textContent));
 /** While somebody types, the page shows half a name for a moment. */
 const untilNames = (tab, expected) =>
@@ -46,6 +53,18 @@ const type = async (tab, editor, piece, words) => {
   await mark(tab, editor, piece);
   await tab.keyboard.type(words);
 };
+/** The milliseconds that the page computes for this. Waiting for a busy computer does not count. */
+const workOf = async (tab, work, ...given) => {
+  const session = await tab.createCDPSession();
+  await session.send("Performance.enable", { timeDomain: "threadTicks" });
+  const now = async () => {
+    const { metrics } = await session.send("Performance.getMetrics");
+    return metrics.find(({ name }) => name === "TaskDuration").value * 1000;
+  };
+  const start = await now();
+  await tab.evaluate(work, ...given);
+  return (await now()) - start;
+};
 const drop = (tab, files) =>
   tab.evaluate((files) => {
     const dataTransfer = new DataTransfer();
@@ -57,9 +76,10 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
   page("a changed part comes back into the file, and only this change", async (tab) => {
     assert.deepEqual(await names(tab), ["web.yml", "api.yml", "db.yml"]);
     const before = await value(tab, "whole");
+    const once = before.replace("1.27", "1.29");
     await type(tab, "part", "1.27", "1.29");
-    await until(tab, "#summary", "1 line changed, 43 stay exactly as they are.");
-    assert.equal(await value(tab, "whole"), before.replace("1.27", "1.29"));
+    await untilValue(tab, "whole", once);
+    assert.equal(await text(tab, "#summary"), "1 line changed, 43 stay exactly as they are.");
     assert.equal(await text(tab, "#whole .line.changed"), "image: nginx:1.29 # keep in step with staging");
     assert.deepEqual(await names(tab), ["web.yml changed", "api.yml", "db.yml"]);
     assert.match(await text(tab, "#changes"), /10- image: nginx:1\.27 .*10\+ image: nginx:1\.29 /);
@@ -67,14 +87,15 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     // a second part, and then the way back with the keys for undo
     await tab.click("#name-2");
     await type(tab, "part", "17", "18");
-    await until(tab, "#summary", "2 lines changed");
-    assert.equal(await value(tab, "whole"), before.replace("1.27", "1.29").replace("postgres:17", "postgres:18"));
+    await untilValue(tab, "whole", once.replace("postgres:17", "postgres:18"));
+    assert.match(await text(tab, "#summary"), /^2 lines changed, /);
     for (let i = 0; i < 4; i++) {
       await tab.keyboard.down("Control");
       await tab.keyboard.press("z");
       await tab.keyboard.up("Control");
     }
-    await until(tab, "#summary", "1 line changed");
+    await untilValue(tab, "whole", once);
+    assert.match(await text(tab, "#summary"), /^1 line changed, /);
   });
 
   page("typing in the file changes the parts", async (tab) => {
@@ -88,8 +109,9 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
   page("a broken part leaves the file as it is", async (tab) => {
     const before = await value(tab, "whole");
     await type(tab, "part", '"8080:80"', '"8080:80');
-    await until(tab, "#summary", "so the file stays as it is");
-    await tab.waitForSelector("#part-broken .repair");
+    // a repair of the text after an earlier letter goes away again
+    await until(tab, "#part-broken .repair .minus", '"8080:80');
+    assert.match(await text(tab, "#summary"), /so the file stays as it is\.$/);
     assert.equal(await value(tab, "whole"), before);
     assert.equal(await tab.$eval("#part textarea", (field) => field.getAttribute("aria-invalid")), "true");
     await tab.click("#part-broken .repair button");
@@ -111,12 +133,12 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await tab.keyboard.type('"3.10"');
     await until(tab, "#traps h3", "1 trap");
     // until the last letters are read, the page reports a mistake
-    await tab.waitForFunction(() => document.querySelector("#whole-counts").textContent.replace(/\s+/g, " ").trim() === "1 trap 44 lines");
+    await untilExactly(tab, "#whole-counts", "1 trap 44 lines");
   });
 
   page("a broken file shows the cause and a repair that can be taken back", async (tab) => {
     await tab.click("[data-example=broken]");
-    await tab.waitForSelector("#whole-broken .repair");
+    await tab.waitForSelector("#whole-broken .repair", { visible: true });
     assert.match(await text(tab, "#whole-broken h3"), /^line 13 ?this value has a colon/);
     await until(tab, "#status", "possible repair");
     const before = await value(tab, "whole");
@@ -124,7 +146,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await until(tab, "#names", "jobs.yml");
     assert.notEqual(await value(tab, "whole"), before);
     await tab.click("#notice button");
-    await tab.waitForSelector("#whole-broken .repair");
+    await tab.waitForSelector("#whole-broken .repair", { visible: true });
     assert.equal(await value(tab, "whole"), before);
   });
 
@@ -133,7 +155,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await until(tab, "#parts-message", "from before the mistake");
     assert.equal(await tab.$eval("#part textarea", (field) => field.readOnly), true);
     await type(tab, "whole", "name: 'shop", "name: shop");
-    await until(tab, "#whole-counts", "2 traps 44 lines");
+    await untilExactly(tab, "#whole-counts", "2 traps 44 lines");
     assert.equal(await tab.$eval("#part textarea", (field) => field.readOnly), false);
     assert.equal(await tab.$eval("#whole-broken", (box) => box.hidden), true);
   });
@@ -141,7 +163,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
   page("files can be dropped and opened", async (tab) => {
     const before = await value(tab, "whole");
     await drop(tab, [["my file.yml", "\ufeffa:\r\n  x: ü\r\nb: 2\r\n"], ["other.yml", "c: 1\n"]]);
-    await until(tab, "#names", "b.yml");
+    await untilNames(tab, ["a.yml", "b.yml"]);
     assert.equal(await value(tab, "whole"), "\ufeffa:\n  x: ü\nb: 2\n");
     assert.match(await text(tab, "#notice"), /Only my file\.yml was taken.* Windows line endings/);
     assert.equal(await text(tab, "#apart"), "ymlio split 'my file.yml' -o parts");
@@ -195,19 +217,14 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.ok((await tab.$$eval("#whole .line", (found) => found.length)) < 300);
     await tab.$eval("#whole", (box) => box.scrollTo(0, box.scrollHeight));
     await until(tab, "#whole .paint", "key-4999: ");
-    const times = await tab.evaluate(async () => {
+    const letters = "# abc";
+    const time = await workOf(tab, (letters) => {
       const field = document.querySelector("#whole textarea");
       field.focus();
       field.setSelectionRange(field.value.length, field.value.length);
-      const times = [];
-      for (const letter of "# abc") {
-        const start = performance.now();
-        document.execCommand("insertText", false, letter);
-        times.push(performance.now() - start);
-      }
-      return times.sort((one, two) => one - two);
-    });
-    assert.ok(times[2] < 250, `a letter takes ${times[2]} ms`);
+      for (const letter of letters) document.execCommand("insertText", false, letter);
+    }, letters);
+    assert.ok(time / letters.length < 250, `a letter takes ${time / letters.length} ms`);
   });
 
   page("the coloured letters stand exactly where the cursor is", async (tab) => {
@@ -236,8 +253,9 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
       await tab.waitForNetworkIdle();
       const requests = [];
       tab.on("request", (request) => requests.push(request.url()));
+      const changed = (await value(tab, "whole")).replace("1.27", "1.29");
       await type(tab, "part", "1.27", "1.29");
-      await until(tab, "#summary", "1 line changed");
+      await untilValue(tab, "whole", changed);
       for (const name of ["broken", "kubernetes"]) await tab.click(`[data-example=${name}]`);
       await until(tab, "#names", "service-shop.yml");
       assert.deepEqual(requests, []);
@@ -254,13 +272,12 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
       );
       assert.equal(refused, "connect-src");
       assert.equal(reached, 0);
-      assert.ok(tab.mistakes.length >= 1 && tab.mistakes.every((mistake) => /Content Security Policy|Refused|Fetch API|Failed to load/.test(mistake)), tab.mistakes.join("\n"));
-      tab.mistakes.length = 0;
+      assert.ok(tab.mistakes.length >= 1);
       assert.ok(server.asked.every(({ method }) => method === "GET"));
     } finally {
       other.close();
     }
-  });
+  }, { expected: /Content Security Policy|Refused|Fetch API|Failed to load/ });
 
   page("everything can be done with the keyboard", async (tab) => {
     const stops = [];
@@ -328,12 +345,13 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
           assert.ok(found.passes.length > 20);
         };
         await check("start");
+        const changed = (await value(tab, "whole")).replace("1.27", "1.29");
         await type(tab, "part", "1.27", "1.29");
-        await until(tab, "#summary", "1 line changed");
+        await untilValue(tab, "whole", changed);
         await check("changed");
         assert.deepEqual(await lowContrast(tab), []);
         await tab.click("[data-example=broken]");
-        await tab.waitForSelector("#whole-broken .repair");
+        await tab.waitForSelector("#whole-broken .repair", { visible: true });
         await check("broken");
         assert.deepEqual(await lowContrast(tab), []);
         const wide = await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

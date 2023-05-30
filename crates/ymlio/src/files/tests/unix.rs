@@ -1,8 +1,8 @@
 //! Links, modes and everything else that Windows does not have.
 
+use super::run::is_other_name_allowed;
 use super::*;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-use std::time::Instant;
 
 fn set_mode(path: &Path, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
@@ -225,7 +225,9 @@ fn missing_permissions_are_noticed_before_the_first_write() {
     let below = write(&locked.join("new/deeper"), vec![file("a.yml", "a")], &FORCE);
     let changed = write(&locked, vec![file("a.yml", "new")], &FORCE);
     let same = write(&locked, vec![file("a.yml", "old")], &CAREFUL);
+    assert!(!is_other_name_allowed(&locked.join("new")));
     set_mode(&locked, 0o755);
+    assert!(is_other_name_allowed(&locked.join("new")));
     expect(below, &["no permission to write in the folder"]);
     expect(changed, &["no permission to write in the folder"]);
     assert!(same.unwrap().is_unchanged());
@@ -456,8 +458,8 @@ fn a_kill_never_leaves_half_a_run_for_long() {
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        let start = Instant::now();
-        while !folder.join("1/19.yml").exists() && start.elapsed() < Duration::from_secs(20) {
+        while !folder.join("1/19.yml").exists() {
+            assert!(process.try_wait().unwrap().is_none(), "the program ended by itself");
             std::thread::sleep(Duration::from_millis(1));
         }
         std::thread::sleep(Duration::from_millis(round * 3));

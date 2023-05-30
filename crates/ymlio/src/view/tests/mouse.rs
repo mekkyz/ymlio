@@ -14,6 +14,7 @@ fn clicks_choose_open_and_change() {
     player.click(5, row);
     player.has("▸ ports");
     player.click_on("image  nginx");
+    player.hurry();
     player.click_on("image  nginx");
     player.has("change services.web.image").press("<esc>");
     player.click_on("Europe");

@@ -89,7 +89,7 @@ fn class_of(tree: &Tree, id: NodeId) -> Class {
     if tree.node(id).has_action {
         return Class::Text;
     }
-    match tree.tag(id).rsplit(':').next().unwrap_or_default() {
+    match tree.tag(id).strip_prefix("tag:yaml.org,2002:").unwrap_or_default() {
         "int" | "float" => Class::Number,
         "bool" | "null" => Class::Word,
         _ => Class::Text,
@@ -159,6 +159,11 @@ mod tests {
             ],
         );
         expect("- !!int \"3\"\n", &[("!!int", Class::Alias), ("\"3\"", Class::Number)]);
+        expect("- !my:int 3\n", &[("!my:int", Class::Alias), ("3", Class::Text)]);
+        expect(
+            "- !<tag:my.org,2002:bool> no\n",
+            &[("!<tag:my.org,2002:bool>", Class::Alias), ("no", Class::Text)],
+        );
     }
 
     #[test]

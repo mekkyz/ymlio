@@ -102,8 +102,8 @@ impl Repository {
         self.git(&["add", "-A"]);
         let day = self.day.get();
         self.day.set(day + 1);
-        // the first of January 2026 at ten in the morning
-        let date = format!("{} +0200", 1_767_254_400 + i64::from(day - 1) * 86_400);
+        // every month has 28 days here, and without a time zone it is the same day everywhere
+        let date = format!("2026-{:02}-{:02}T10:00:00", (day - 1) / 28 + 1, (day - 1) % 28 + 1);
         let mail = format!("{}@example.org", author.to_lowercase().replace(' ', "."));
         let arguments = ["commit", "-q", "--allow-empty", "--no-verify", "-m", subject];
         let mut command = self.command();
@@ -211,10 +211,8 @@ impl Repository {
     /// Writes a program that leaves a mark when it runs.
     #[cfg(unix)]
     pub(crate) fn trap(&self, file: &str, marker: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
-        self.write(file, &format!("#!/bin/sh\necho \"$0 $*\" >> '{marker}'\nexit 1\n"));
         let path = self.path(file);
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&path, &format!("echo \"$0 $*\" >> '{marker}'\nexit 1\n"));
         path
     }
 
@@ -393,4 +391,16 @@ fn read_text(characters: &mut Characters) -> String {
             }
         }
     }
+}
+
+/// Another process writes it. A test that starts git at this moment would keep it open, and then it cannot run.
+#[cfg(unix)]
+pub(crate) fn write_program(file: &str, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(std::path::Path::new(file).parent().unwrap()).unwrap();
+    let text = format!("{file}.text");
+    std::fs::write(&text, format!("#!/bin/sh\n{script}")).unwrap();
+    assert!(Command::new("cp").args([&text, file]).status().unwrap().success());
+    std::fs::remove_file(text).unwrap();
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
 }

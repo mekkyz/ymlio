@@ -13,6 +13,8 @@ mod repositories;
 mod repository;
 mod values;
 
+#[cfg(unix)]
+use repository::write_program;
 use repository::{Json, Repository, log_program, read_json};
 use std::collections::HashSet;
 use ymlio::history::{Change, ChangeKind, Layout, Report, Request, history, to_json, to_text};
