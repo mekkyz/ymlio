@@ -13,6 +13,8 @@ use ymlio_core::Result;
 pub(crate) struct LeftOut {
     pub(crate) merge: CommitId,
     pub(crate) file: FileId,
+    /// Only if a part around it was asked for.
+    pub(crate) path: Option<PathId>,
     /// As it is written there.
     pub(crate) value: String,
     /// It was on the main line until then.
@@ -41,7 +43,6 @@ impl Walk<'_> {
                 let has_place = |path: &PathId| is_there(*path) || self.names.parent(*path).is_none_or(is_there);
                 let paths: Vec<_> = paths
                     .filter(|path| shares.owner(*path) == Some(owner) && has_place(path))
-                    .filter(|path| side.numbering.list_by_place(*path, self.names).is_none())
                     .collect();
                 if paths.is_empty() {
                     continue;
@@ -49,7 +50,7 @@ impl Walk<'_> {
                 let Some(bases) = self.bases(scene, side, other)? else {
                     continue;
                 };
-                let (mut old, mut lost) = (HashSet::new(), None);
+                let (mut old, mut lost) = (HashSet::new(), Vec::new());
                 for path in paths {
                     let mut states = bases
                         .iter()
@@ -61,13 +62,13 @@ impl Walk<'_> {
                         .all(|base| self.is_same_at(strand, base.as_deref(), new.as_deref(), path))
                     {
                         old.insert(path);
-                    } else if path == strand.prefix
-                        && !states.any(|base| self.is_same_at(strand, base.as_deref(), side.version.as_deref(), path))
+                    } else if !states
+                        .any(|base| self.is_same_at(strand, base.as_deref(), side.version.as_deref(), path))
                     {
-                        lost = Some(path);
+                        lost.push(path);
                     }
                 }
-                if old.is_empty() && lost.is_none() {
+                if old.is_empty() && lost.is_empty() {
                     continue;
                 }
                 let parent = self.parents_of(scene, sides)?.get(number).copied().flatten();
@@ -75,13 +76,28 @@ impl Walk<'_> {
                     Some(parent) => self.repository.is_on_main_line(parent)?,
                     None => false,
                 };
-                let is_asked = old.contains(&strand.prefix);
                 let was_live = is_live && self.repository.is_on_main_line(scene.commit)?;
-                let version = side.version.as_ref();
-                let value =
-                    version.and_then(|version| Some(version.raw_value(version.get(strand.prefix)?).to_string()));
+                let left_out = lost.into_iter().filter(|_| was_live);
+                let mut left_out: Vec<_> = left_out.chain(old.iter().copied().filter(|_| !is_live)).collect();
                 // a value that is gone has its own explanation
-                let value = value.filter(|_| is_there(strand.prefix) && self.aim == Aim::Everything);
+                left_out.retain(|path| is_there(*path) && self.aim == Aim::Everything);
+                left_out.sort_unstable();
+                for path in left_out {
+                    let version = side.version.as_ref();
+                    let Some((version, entry)) = version.and_then(|version| Some((version, version.get(path)?))) else {
+                        continue;
+                    };
+                    let is_asked = path == strand.prefix;
+                    if is_asked || entry.is_value {
+                        self.left_out.push(LeftOut {
+                            merge: scene.commit,
+                            file: scene.file,
+                            path: (!is_asked).then_some(path),
+                            value: version.raw_value(entry).to_string(),
+                            was_live,
+                        });
+                    }
+                }
                 if is_live {
                     for taken in &mut shares.taken {
                         taken.retain(|path| !old.contains(path));
@@ -89,14 +105,6 @@ impl Walk<'_> {
                     if let Some(undone) = undone.get_mut(number) {
                         undone.extend(old);
                     }
-                }
-                if let Some(value) = value.filter(|_| lost.is_some() && was_live || is_asked && !is_live) {
-                    self.left_out.push(LeftOut {
-                        merge: scene.commit,
-                        file: scene.file,
-                        value,
-                        was_live,
-                    });
                 }
             }
         }

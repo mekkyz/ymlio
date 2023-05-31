@@ -528,16 +528,30 @@ impl Builder<'_, '_> {
             let since = self.walk.end.since;
             since.is_none_or(|since| commit.is_some_and(|commit| commit.time >= since))
         };
-        let mut merges: Vec<_> = self.walk.left_out.iter().filter(is_late).collect();
-        merges.dedup_by_key(|one| (one.merge, &one.value));
-        let shown = merges.iter().take(MOST_SHOWN).map(|one| {
-            let merge = self.walk.repository.short_id(one.merge);
+        let mut merges: Vec<(&LeftOut, BTreeSet<String>)> = Vec::new();
+        for one in self.walk.left_out.iter().filter(is_late) {
             let value = excerpt(&one.value);
-            if one.was_live {
-                format!("the main line had {value} until the merge {merge}, which took the value of its other side")
-            } else {
-                format!("the merge {merge} did not take over {value} from its other side")
+            let value = match one.path {
+                Some(path) => format!("{} {value}", self.walk.names.show(path).1),
+                None => value,
+            };
+            let is_same = |(other, _): &&mut (&LeftOut, _)| (other.merge, other.was_live) == (one.merge, one.was_live);
+            match merges.iter_mut().find(is_same) {
+                Some((_, values)) => {
+                    values.insert(value);
+                }
+                None => merges.push((one, BTreeSet::from([value]))),
             }
+        }
+        let shown = merges.iter().take(MOST_SHOWN).filter_map(|(one, values)| {
+            let merge = self.walk.repository.short_id(one.merge);
+            let shown = list_some(values.iter().cloned(), "values")?;
+            Some(if one.was_live {
+                let what = if values.len() == 1 { "value" } else { "values" };
+                format!("the main line had {shown} until the merge {merge}, which took the {what} of its other side")
+            } else {
+                format!("the merge {merge} did not take over {shown} from its other side")
+            })
         });
         let mut notes: Vec<_> = shown.collect();
         let left = merges.len().saturating_sub(MOST_SHOWN);

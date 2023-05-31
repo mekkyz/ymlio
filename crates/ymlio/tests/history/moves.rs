@@ -26,6 +26,77 @@ fn a_renamed_key_is_followed_with_its_rule() {
     assert!(text.contains("guess: 2 of 3 values match"), "{text}");
 }
 
+fn shared(image: &str) -> String {
+    format!("  image: {image}\n  restart: always\n  user: shop\n  memory: 512m\n  network: inner\n")
+}
+
+#[test]
+fn a_part_gets_a_new_name_and_its_old_name_gets_new_content() {
+    for (name, file, start, web) in [
+        ("extends", "a.yml", "base:\n", "web:\n  extends: base\n"),
+        ("alias", "a.yml", "base: &base\n", "web:\n  <<: *base\n"),
+        ("other-file", "b.yml", "base:\n", "web:\n  extends: {file: b.yml}\n"),
+    ] {
+        let repository = Repository::new(&format!("base-{name}"));
+        let build = |folder: &str| format!("  build: {folder}\n");
+        let old = |image: &str, folder: &str| format!("web:\n{}{}", shared(image), build(folder));
+        repository.commit("Alice", "first", &[("a.yml", &old("shop:1", "./one"))]);
+        repository.commit("Bob", "shop 2", &[("a.yml", &old("shop:2", "./one"))]);
+        repository.commit("Carol", "other folder", &[("a.yml", &old("shop:2", "./two"))]);
+        let (base, web) = (
+            format!("{start}{}", shared("shop:2")),
+            format!("{web}{}", build("./two")),
+        );
+        if file == "a.yml" {
+            repository.commit("Dave", "a base", &[("a.yml", &(base + &web))]);
+        } else {
+            repository.commit("Dave", "a base", &[("a.yml", &web), (file, &base)]);
+        }
+        let moved = "Dave moved base from a.yml web (5 of 5)";
+        let expected = [
+            moved,
+            "Bob changed web.image: shop:1 -> shop:2",
+            "Alice added web.image: shop:1",
+        ];
+        expect(&repository, file, "base.image", &expected);
+        if file == "a.yml" {
+            let whole = table(&ask(&repository, file, ""));
+            let line = whole.lines().find(|line| line.contains("moved")).unwrap();
+            let words: Vec<_> = line.split_whitespace().collect();
+            assert_eq!(words, ["moved", "base", "from", "web"]);
+        }
+        // what stayed below the old name has nothing to do with the new one
+        let part = [moved, expected[1], "Alice added web: 6 values"];
+        expect(&repository, file, "base", &part);
+        let newest = overview(&repository, file);
+        assert!(
+            !newest.iter().any(|line| line.starts_with("Dave added base")),
+            "{newest:?}"
+        );
+        if name != "alias" {
+            let old = lines(&ask(&repository, "a.yml", "web.restart"));
+            assert_eq!(
+                old[0],
+                format!("Dave removed web.restart: always to {file} base.restart")
+            );
+        }
+        let expected = [
+            "Carol changed web.build: ./one -> ./two",
+            "Alice added web.build: ./one",
+        ];
+        expect(&repository, "a.yml", "web.build", &expected);
+    }
+}
+
+#[test]
+fn a_new_part_like_one_that_only_changed_is_new() {
+    let repository = Repository::new("like-another");
+    repository.commit("Alice", "first", &[("a.yml", &format!("web:\n{}", shared("shop:1")))]);
+    let both = format!("web:\n{}api:\n{}", shared("shop:2"), shared("shop:1"));
+    repository.commit("Bob", "api", &[("a.yml", &both)]);
+    expect(&repository, "a.yml", "api", &["Bob added api: 5 values"]);
+}
+
 #[test]
 fn a_key_with_less_than_half_of_the_values_is_new() {
     let repository = Repository::new("not-renamed");

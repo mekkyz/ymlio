@@ -331,6 +331,30 @@ fn entries_without_a_name_on_both_sides_of_a_merge() {
     assert!(all.iter().all(|line| !line.starts_with("Erin")), "{all:?}");
 }
 
+#[test]
+fn a_merge_undoes_a_change_in_a_list_without_names() {
+    let repository = Repository::new("undone-entry");
+    repository.commit("Alice", "first", &[("a.yml", "caps: [NET_ADMIN, SYS_TIME]\n")]);
+    repository.git(&["switch", "-qc", "side"]);
+    let side = "caps: [NET_ADMIN, SYS_TIME, MKNOD]\n";
+    repository.commit("Bob", "one more", &[("a.yml", side)]);
+    repository.git(&["switch", "-q", "main"]);
+    repository.commit("Carol", "another one", &[("a.yml", "caps: [NET_ADMIN, KILL]\n")]);
+    repository.merge("Erin", "merge", "side", &[("a.yml", side)]);
+    let expected = [
+        "Erin changed caps[1]: KILL -> SYS_TIME",
+        "Carol changed caps[1]: SYS_TIME -> KILL",
+        "Alice added caps[1]: SYS_TIME",
+    ];
+    expect(&repository, "a.yml", "caps[1]", &expected);
+    let whole = lines(&ask(&repository, "a.yml", ""));
+    assert!(
+        expected[..2].iter().all(|line| whole.contains(&line.to_string())),
+        "{whole:?}"
+    );
+    expect_list_like_paths(&repository, "a.yml");
+}
+
 /// The number of an entry that is gone can belong to another one that is still there.
 #[test]
 fn a_number_that_is_gone_today() {
