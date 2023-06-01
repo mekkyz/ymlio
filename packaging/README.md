@@ -37,6 +37,17 @@ this order:
    `manifests/m/mekkyz/ymlio/VERSION`, for each version.
 8. Add the new ways to `README.md` and `docs/installation.md`.
 
+## Record the view again
+
+The recording in the `README.md` is a real session. [agg](https://github.com/asciinema/agg) makes the picture from it:
+
+<!-- not run: needs agg -->
+```sh
+cargo build --release
+python3 packaging/record-view.py target/release/ymlio target/view.cast
+agg --font-family "DejaVu Sans Mono" --font-size 28 --last-frame-duration 1.2 target/view.cast docs/pictures/view.gif
+```
+
 ## Build all files here
 
 This needs [goreleaser](https://goreleaser.com), [zig](https://ziglang.org), `cargo-zigbuild`, `cargo-auditable` and

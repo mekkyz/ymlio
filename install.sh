@@ -49,7 +49,7 @@ main() {
   case $(uname -m) in
     x86_64 | amd64) processor=x86_64 ;;
     aarch64 | arm64) processor=aarch64 ;;
-    *) fail "there is no program for $(uname -m), try: cargo install ymlio" ;;
+    *) fail "there is no program for $(uname -m), see https://github.com/mekkyz/ymlio#install" ;;
   esac
   # Under Rosetta, uname says x86_64 on a Mac with an Apple processor.
   if [ "$system" = darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
@@ -79,7 +79,8 @@ main() {
   [ "$(checksum "$temporary/$archive")" = "$expected" ] || fail "the checksum of $archive is wrong, nothing was installed"
 
   case $ending in
-    zip) unzip -q "$temporary/$archive" -d "$temporary" ;;
+    # The tar of Windows can read zip files, the one of Git cannot.
+    zip) unzip -q "$temporary/$archive" -d "$temporary" 2>/dev/null || "$SYSTEMROOT/System32/tar.exe" -xf "$temporary/$archive" -C "$temporary" ;;
     *) tar -xzmf "$temporary/$archive" -C "$temporary" ;;
   esac
   mkdir -p "$folder"

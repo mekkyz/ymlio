@@ -243,6 +243,15 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.deepEqual(difference, { left: 0, top: 0, same: true, cut: 0 });
   });
 
+  page("the page can be in a folder, and loads only what is in it", async (tab) => {
+    await tab.waitForNetworkIdle();
+    assert.ok(tab.asked.length > 5, tab.asked.join("\n"));
+    assert.deepEqual(tab.asked.filter((address) => !address.startsWith(server.address) && !address.startsWith("blob:")), []);
+    assert.deepEqual(server.asked.filter(({ isThere }) => !isThere), []);
+    const icon = await fetch(await tab.$eval("link[rel=icon]", (link) => link.href));
+    assert.equal(icon.headers.get("content-type"), "image/svg+xml");
+  });
+
   page("the page needs nothing after it was loaded, and can reach no other address", async (tab) => {
     const other = createServer((request, response) => response.writeHead(200, { "access-control-allow-origin": "*" }).end("ok"));
     await new Promise((resolve) => other.listen(0, "127.0.0.1", resolve));

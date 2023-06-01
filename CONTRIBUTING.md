@@ -21,7 +21,7 @@ cargo build -p ymlio-core --target wasm32-unknown-unknown
 |---|---|
 | `crates/ymlio-core` | the library that reads, splits and changes texts. It touches no files and prints nothing |
 | `crates/ymlio` | the program, with one file per command in `src/commands` |
-| `crates/ymlio-wasm`, `playground` | the library for a browser, and the [page](playground/README.md) that uses it |
+| `crates/ymlio-wasm`, `playground` | the library for a browser, and the [page](https://mekkyz.github.io/ymlio/) that uses it ([how to build it](playground/README.md)) |
 | `docs` | the pages. `docs/commands` is generated from the help |
 | `packaging` | everything for a [release](packaging/README.md) |
 
