@@ -67,7 +67,8 @@ $ ymlio log services/frontend.yml
 - It recognises the items of a list by name or id, then by content. If neither helps, it goes by the position, and a note says so.
   If a whole list was removed and came back, it goes by the position without a note.
 - Another order in a list is not listed, although it can matter, as in `command`. `ymlio diff` between two versions shows it.
-- In a list with items such as `PORT=80`, an item without `=` has the same form of path: `env[HOST=]`.
+- An item such as `PORT=80` has the path `env[PORT=]`, and an item `HOST` without `=` has `env[HOST=]`. Only `log` knows this form, the
+  other commands take the number, such as `env[0]`.
 - `False` and `false` are the same value, and so are `1.0` and `1.00`. `yes` and `true` are not, because some programs read `yes` as text.
 - Changes of the last seven days have a time of day. It is the time of the commit on your clock, as for `--since`. After a rebase it
   is later than the time in `git log`, and the JSON has both.
