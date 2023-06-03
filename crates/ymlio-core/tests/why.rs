@@ -95,7 +95,7 @@ fn maps_say_how_many_keys_programs_find() {
         ("base", vec!["every program: a map with 2 keys"]),
         (
             "web",
-            vec!["every program: a map with 4 keys, 2 of them through << in line 6"],
+            vec!["every program: a map with 4 keys, 2 of them through << on line 6"],
         ),
         (
             "play",
@@ -122,8 +122,8 @@ fn the_way_of_a_value_has_lines() {
             "line 2, column 10",
             "YAML 1.1 (PyYAML, Ansible, Ruby): false",
             "YAML 1.2 (npm yaml): the text \"no\"",
-            "comes from &base in line 1, through << in line 6",
-            "&base is used in line 9 too, so a change here changes it there",
+            "comes from &base on line 1, through << on line 6",
+            "&base is used on line 9 too, so a change here changes it there",
             "Write \"no\" in quotes if it is a text, or false if it is a switch.",
         ]
     );
@@ -211,7 +211,7 @@ fn merge_keys_in_merge_keys_are_followed() {
     assert_eq!(hops("b.two"), []);
     let shown = lines(text, "d.two").join("\n");
     assert!(
-        shown.contains("comes from the map in line 7, through << in line 7"),
+        shown.contains("comes from the map on line 7, through << on line 7"),
         "{shown}"
     );
 }

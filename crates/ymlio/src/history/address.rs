@@ -395,7 +395,7 @@ pub(super) fn find_line(snapshot: &Snapshot, line: usize, column: Option<usize>,
     if let Some(entry) = starts.last() {
         return Ok(entry.path);
     }
-    let message = format!("there is no value in line {line}");
+    let message = format!("there is no value on line {line}");
     Err(Problem::new(
         "no-such-line",
         message,

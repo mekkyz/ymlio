@@ -87,7 +87,7 @@ impl Linter<'_, '_> {
                 )
             } else if broken.contains(&self.lines.line(hidden.at)) {
                 (
-                    "is not a space for YAML, which can be the reason for the error in this line",
+                    "is not a space for YAML, which can be the reason for the error on this line",
                     "Delete it or type a normal space.",
                 )
             } else {

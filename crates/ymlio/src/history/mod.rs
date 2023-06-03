@@ -211,7 +211,7 @@ impl Question<'_> {
         if let Some((line, _)) = address.line
             && let Version::Unreadable(reason) = walk.version(file, start)?
         {
-            let message = format!("the value in line {line} is not known, because the file has a mistake: {reason}");
+            let message = format!("the value on line {line} is not known, because the file has a mistake: {reason}");
             return Err(Problem::new("unreadable", message, "repair it first, or give a path"));
         }
         let (versions, _) = walk.readable(file, vec![start])?;

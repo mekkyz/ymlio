@@ -18,7 +18,7 @@ edit it again or give up. FILE is only written when everything fits. If FILE was
 changed in the meantime, or the editor ended with an error, FILE stays as it is
 and your text is kept in a file next to it.
 
-FILE:LINE is the value in this line. If several documents (---) have the path,
+FILE:LINE is the value on this line. If several documents (---) have the path,
 --document chooses one. In a template (Helm, Jinja), only parts without a
 template action can be edited.
 ```

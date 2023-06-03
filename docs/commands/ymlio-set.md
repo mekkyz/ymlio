@@ -24,7 +24,7 @@ of a list, and [name=web] is the item with this name.
 FILE can be a folder or a pattern in quotes. Then all values at PATH are changed
 in all files, or none, and the list of them is shown. --where chooses documents.
 
-With - as FILE, the changed text is printed. FILE:LINE is the value in this line.
+With - as FILE, the changed text is printed. FILE:LINE is the value on this line.
 ```
 
 ## Examples

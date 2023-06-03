@@ -180,7 +180,7 @@ impl Page<'_, '_> {
         self.pen.fill(0..self.width, 0, theme.bar);
         let mut right: Vec<(String, Style)> = Vec::new();
         if let Some(line) = session.problem_place() {
-            right.push((format!("mistake in line {}", line + 1), theme.error));
+            right.push((format!("mistake on line {}", line + 1), theme.error));
         }
         if session.is_changed() {
             let lines = plural(session.difference.lines, "line");

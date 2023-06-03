@@ -244,7 +244,7 @@ fn a_broken_file_opens_at_its_mistake_and_is_repaired() {
     let text = "name: shop\nweb:\n  image: x\n  ports:\n    - \"80:80\n    - 443:443\n";
     let mut player = Player::new(text);
     player
-        .has("mistake in line 5")
+        .has("mistake on line 5")
         .has("×  5 ┃     - \"80:80")
         .has("▲ ")
         .has("image  x")
@@ -280,13 +280,13 @@ fn a_possible_repair_is_made_by_a_key_and_taken_back() {
     let text = "name: shop\nweb: a: b\ndb:\n  image: x\n";
     let mut player = Player::new(text);
     player
-        .has("mistake in line 2")
+        .has("mistake on line 2")
         .press("r")
         .has("the possible repair is made")
         .has("u undo");
     assert_eq!(player.text(), text.replace("a: b", "\"a: b\""));
     assert_eq!(player.file(), text, "nothing is written before s");
-    player.press("u").has("mistake in line 2");
+    player.press("u").has("mistake on line 2");
     assert_eq!(player.text(), text);
     // the next time it is another one
     player.press("r");
@@ -351,10 +351,10 @@ fn a_key_that_is_there_twice_is_marked_and_one_of_them_goes() {
     player.has("image  twice").has("2 traps").has("p take apart");
     player
         .press("w")
-        .has("trap 1 of 2: image is in line 5 too, programs take only one of them");
+        .has("trap 1 of 2: image is on line 5 too, programs take only one of them");
     player
         .press("w")
-        .has("trap 2 of 2: image is in line 2 too")
+        .has("trap 2 of 2: image is on line 2 too")
         .press("<enter>")
         .has("web.image is there twice");
     player

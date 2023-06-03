@@ -148,7 +148,7 @@ const showText = (place, text) => {
 
 const showCounts = (findings, broken, summary) => {
   const counts = [];
-  if (broken) counts.push(create("span", { className: "wrong" }, `mistake in line ${broken.line}`));
+  if (broken) counts.push(create("span", { className: "wrong" }, `mistake on line ${broken.line}`));
   if (summary) counts.push(create("span", { className: "good" }, summary.split(", ")[0]));
   if (findings.length) counts.push(create("span", { className: "trapped" }, plural(findings.length, "trap")));
   counts.push(create("span", {}, plural(whole.lineCount, "line")));
@@ -241,7 +241,7 @@ const showParts = (answer) => {
   showPlaces(broken ? [] : places, answer.at);
   byId("parts-counts").replaceChildren(create("span", {}, files ? `${plural(files.length, "file")} in ${folder}/` : ""));
   if (broken) {
-    showText(message, isStale ? `These are from before the mistake in line ${broken.line}.` : "The file cannot be read, so it has no parts yet.");
+    showText(message, isStale ? `These are from before the mistake on line ${broken.line}.` : "The file cannot be read, so it has no parts yet.");
     return;
   }
   if (!files) {
@@ -342,7 +342,7 @@ const showChanges = (answer, broken) => {
     const { line } = answer.refused;
     byId("summary").className = "none";
     byId("summary").textContent = broken
-      ? `The part has a mistake in line ${line}, so the file stays as it is.`
+      ? `The part has a mistake on line ${line}, so the file stays as it is.`
       : `${withHint(answer.refused)}. The file stays as it is.`;
     byId("changes").replaceChildren();
     box.hidden = true;

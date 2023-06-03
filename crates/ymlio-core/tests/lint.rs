@@ -294,7 +294,7 @@ fn messages_say_what_happens_and_what_helps() {
         ),
         (
             "a: 1\na: 2\n",
-            "The key a is already in line 1, so one of the two values is lost or the file is refused.",
+            "The key a is already on line 1, so one of the two values is lost or the file is refused.",
             "Remove one of them or rename it.",
         ),
         (
