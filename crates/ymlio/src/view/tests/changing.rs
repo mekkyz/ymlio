@@ -302,7 +302,7 @@ fn a_possible_repair_is_made_by_a_key_and_taken_back() {
     assert_eq!(player.file(), player.text());
 
     let mut player = Player::new("public void start() {\n  log(\"web: \" + port);\n  run(\"a: b\");\n}\n");
-    player.has("this is no YAML, it looks like").has_not("possible repair");
+    player.has("this is not YAML, it looks like").has_not("possible repair");
     player
         .press("r")
         .has("there is no repair, because this looks like program code");

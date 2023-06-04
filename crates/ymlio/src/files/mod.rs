@@ -242,7 +242,7 @@ pub fn read_content(place: &Path) -> std::io::Result<Vec<u8>> {
         // git passes /dev/null for a file that is not there
         return match file.read(&mut [0])? {
             0 => Ok(content),
-            _ => Err(Error::other("this is a device and no file")),
+            _ => Err(Error::other("this is a device and not a file")),
         };
     }
     file.read_to_end(&mut content)?;

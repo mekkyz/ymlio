@@ -117,7 +117,7 @@ pub(super) struct Session {
     pub(super) trapped: Vec<EntryId>,
     /// The best one first.
     pub(super) repairs: Vec<Repair>,
-    /// What a broken text looks like if it is no YAML.
+    /// What a broken text looks like if it is not YAML.
     pub(super) looks_like: Option<&'static str>,
     /// The broken text that was repaired, and with which repair. The next time another one is made.
     tried: Option<(String, usize)>,

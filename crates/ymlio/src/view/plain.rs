@@ -119,7 +119,7 @@ impl Plain<'_> {
             let text = format!("The file cannot be read from line {line}: {}. {hint}", problem.message);
             self.say(text.trim_end())?;
             if let Some(words) = self.session.looks_like {
-                return self.say(&format!("This is no YAML, it looks like {words}."));
+                return self.say(&format!("This is not YAML, it looks like {words}."));
             }
             if let Some(words) = repair {
                 let text = format!("Possible repair: {words}. Type repair to make it, nothing is written before save.");

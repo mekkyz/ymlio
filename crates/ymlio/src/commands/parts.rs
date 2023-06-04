@@ -186,7 +186,7 @@ fn read_import(folder: &Folder, wanted: &str, may_be_outside: bool) -> std::resu
         _ => error.to_string(),
     })?;
     if !found.is_file() {
-        return Err("it is not a normal file".into());
+        return Err("it is not a regular file".into());
     }
     let content = if may_be_outside {
         fs::read(&place).map(Some)

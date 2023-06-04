@@ -118,11 +118,11 @@ fn mistakes_come_with_the_whole_corrected_command() {
         ),
         (
             vec!["get", "compose.yml:0"],
-            vec!["compose.yml:0 is no line, the first one is 1"],
+            vec!["compose.yml:0 is not a line, the first one is 1"],
         ),
         (
             vec!["get", "compose.yml:abc"],
-            vec!["abc is no line of compose.yml", "such as compose.yml:14"],
+            vec!["abc is not a line of compose.yml", "such as compose.yml:14"],
         ),
         (
             vec!["get", "compose.yml:abc:14"],
@@ -486,13 +486,13 @@ fn devices_and_pipes_never_block() {
     let made = std::process::Command::new("mkfifo").arg(place.path("x.yml")).status();
     assert!(made.unwrap().success());
     let notes = [
-        "b.yml is no usual file and left out",
-        "x.yml is no usual file and left out",
+        "b.yml is not a regular file and is left out",
+        "x.yml is not a regular file and is left out",
     ];
     place.run(&["lint", "*.yml"]).expect(0, "", &notes);
     place
         .run(&["get", "b.yml", "a"])
-        .expect(2, "", &["b.yml cannot be read: this is a device and no file"]);
+        .expect(2, "", &["b.yml cannot be read: this is a device and not a file"]);
     let ran = place.run(&["lint", "."]);
     ran.expect(
         0,
@@ -506,7 +506,7 @@ fn devices_and_pipes_never_block() {
     place.run(&["combine", "b.yml", "a.yml", "--stdout"]).expect(
         2,
         "",
-        &["b.yml cannot be read: this is a device and no file"],
+        &["b.yml cannot be read: this is a device and not a file"],
     );
 }
 
@@ -517,7 +517,7 @@ fn many_templates_are_named_in_one_line() {
         .collect();
     let files: Vec<(&str, &str)> = files.iter().map(|(name, text)| (name.as_str(), *text)).collect();
     let place = Workplace::new(&files);
-    let note = "20 templates are not checked, because they are no YAML before they have run: \
+    let note = "20 templates are not checked, because they are not YAML before they have run: \
                 t/00.yaml, t/01.yaml, t/02.yaml and 17 more";
     let ran = place.run(&["lint", "t"]);
     ran.expect(0, "", &[note, "no findings in 0 files"]);

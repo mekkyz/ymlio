@@ -154,7 +154,7 @@ pub(super) enum Look {
 
 fn is_taken(folder: &Folder, file: &File, is_new: bool) -> IoResult<bool> {
     if !file.metadata()?.is_file() {
-        return Err(Error::new(ErrorKind::InvalidInput, "this is no normal file"));
+        return Err(Error::new(ErrorKind::InvalidInput, "this is not a regular file"));
     }
     let is_locked = match lock(file) {
         Ok(()) => true,

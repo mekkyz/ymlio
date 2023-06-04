@@ -411,7 +411,7 @@ fn lint_says_each_cause_once() {
     tab.expect(1, finding, &[]);
     assert_eq!(tab.messages, repair);
     let log = place.run(&["lint", "server.log.yml"]);
-    let finding = "server.log.yml:1:1: This is no YAML, it looks like a log or the output of a program. Check the name of the file, or \
+    let finding = "server.log.yml:1:1: This is not YAML, it looks like a log or the output of a program. Check the name of the file, or \
                    leave it out. (syntax)\n";
     log.expect(1, finding, &[]);
     assert_eq!(log.messages, "1 finding in 1 file\n");
@@ -483,9 +483,11 @@ fn a_pipe_in_place_of_a_part_does_not_block() {
         .status()
         .unwrap();
     assert!(made.success());
-    place
-        .run(&["check", "all.yml", "parts"])
-        .expect(2, "", &["parts/a.yml cannot be read: this is no normal file"]);
+    place.run(&["check", "all.yml", "parts"]).expect(
+        2,
+        "",
+        &["parts/a.yml cannot be read: this is not a regular file"],
+    );
 }
 
 #[test]

@@ -215,7 +215,7 @@ The repair is a guess, so ymlio never writes it on its own. With broken files fr
 in about 8 of 10 cases and exactly what was meant in about 6 of 10. In the [interactive view](view.md), `r` puts it in and `u` takes it
 back.
 
-There is no repair for templates, for files above 8 MB and for a text that is no YAML at all, such as a log.
+There is no repair for templates, for files above 8 MB and for a text that is not YAML at all, such as a log.
 
 ## Exceptions
 

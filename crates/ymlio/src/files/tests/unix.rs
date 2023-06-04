@@ -295,7 +295,7 @@ fn pipes_and_links_in_place_of_files_are_refused() {
     };
     expect(
         write(&folder, vec![file("a.yml", "")], &short),
-        &[CONTROL_FILE, "no normal file"],
+        &[CONTROL_FILE, "not a regular file"],
     );
     fs::remove_file(folder.join(CONTROL_FILE)).unwrap();
     folder.add("real", "important");

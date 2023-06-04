@@ -54,7 +54,7 @@ impl LeftOut {
             )),
         }
         for place in self.others.iter().filter(|place| is_wanted(place)) {
-            say_note(format!("{place} is no usual file and left out"));
+            say_note(format!("{place} is not a regular file and is left out"));
         }
     }
 }

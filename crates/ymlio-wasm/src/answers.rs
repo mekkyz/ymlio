@@ -399,7 +399,7 @@ mod tests {
         let text = "public void start() {\n  log(\"web: \" + port);\n  run(\"a: b\");\n}\n";
         has(
             &look(text, "a.yml", ""),
-            r#""message":"this is no YAML, it looks like program code","hint":"""#,
+            r#""message":"this is not YAML, it looks like program code","hint":"""#,
         );
         assert_eq!(repairs(text), "[]");
     }

@@ -64,7 +64,7 @@ impl Folder {
             .custom_flags(OPEN_LINK_ITSELF)
             .open(self.at(name)?)?;
         if !file.metadata()?.is_file() {
-            return Err(Error::new(ErrorKind::InvalidInput, "this is no normal file"));
+            return Err(Error::new(ErrorKind::InvalidInput, "this is not a regular file"));
         }
         let mut content = Vec::new();
         std::io::Read::read_to_end(&mut file, &mut content)?;

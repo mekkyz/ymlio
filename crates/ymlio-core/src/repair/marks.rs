@@ -419,7 +419,7 @@ fn alias_as_key(attempts: &mut Attempts, number: usize, line: &Line) {
         return;
     }
     let message = format!(
-        "{} stands alone beside keys, so it is no value of any key",
+        "{} stands alone beside keys, so it is not the value of any key",
         excerpt(name)
     );
     let hint = format!("write {}", excerpt(&format!("<<: {name}")));

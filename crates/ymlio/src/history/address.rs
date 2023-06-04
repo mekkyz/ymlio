@@ -68,11 +68,11 @@ impl Address {
         };
         // a pipe or a device could keep the program waiting forever
         if !about.is_file() || about.len() > LARGEST {
-            let message = format!("{} is no file that can be read", self.typed);
+            let message = format!("{} is not a file that can be read", self.typed);
             return Err(Problem::new(
                 "wrong-file",
                 message,
-                "only usual files up to 64 MB are read",
+                "only regular files up to 64 MB are read",
             ));
         }
         let mut content = Vec::new();

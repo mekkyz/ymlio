@@ -278,7 +278,7 @@ impl<'text> Search<'text> {
     }
 }
 
-/// Other parsers must read the repaired text too. Templates are no YAML for them.
+/// Other parsers must read the repaired text too. For them a template is not YAML.
 fn is_read_by_others(text: &str) -> bool {
     let tree = read(text);
     tree.is_template() || matches!(ask(&tree), Ok(SecondOpinion::Agrees | SecondOpinion::NotAsked))

@@ -103,7 +103,7 @@ impl Parser<'_> {
             ));
         }
         if line.starts_with("//") || line.starts_with("/*") {
-            let message = format!("{shown} is no comment in YAML");
+            let message = format!("{shown} is not a comment in YAML");
             return Some(Finding::new(
                 start,
                 "foreign-comment",
@@ -564,7 +564,7 @@ impl Parser<'_> {
             return;
         }
         if self.rest_of_line(line).starts_with("```") {
-            let message = "this line is a mark of Markdown, it is no YAML";
+            let message = "this line is Markdown and not YAML";
             *finding = Finding::new(line, "markdown", message, "remove the lines with ```");
             return;
         }

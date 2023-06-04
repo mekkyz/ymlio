@@ -180,14 +180,14 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.equal(await tab.$eval("#place", (label) => label.hidden), true);
   });
 
-  page("an empty field, a single value and a text that is no YAML are explained", async (tab, browser) => {
+  page("an empty field, a single value and a text that is not YAML are explained", async (tab, browser) => {
     await browser.defaultBrowserContext().overridePermissions(server.address, []);
     await tab.click("#empty");
     await until(tab, "#parts-message", "As soon as there is a file");
     await tab.keyboard.type("only words");
     await until(tab, "#parts-message", "this is a single value");
     await drop(tab, [["a.yml", 'public void start() {\n  log("web: " + port);\n  run("a: b");\n}\n']]);
-    await until(tab, "#whole-broken", "this is no YAML, it looks like program code");
+    await until(tab, "#whole-broken", "this is not YAML, it looks like program code");
   });
 
   page("the copy buttons fill the clipboard", async (tab, browser) => {

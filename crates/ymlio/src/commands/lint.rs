@@ -173,7 +173,7 @@ fn say_templates(templates: &[(String, usize)]) {
     }
     let names: Vec<_> = templates.iter().map(|(name, _)| name.clone()).collect();
     say_note(format!(
-        "{} templates are not checked, because they are no YAML before they have run: {}",
+        "{} templates are not checked, because they are not YAML before they have run: {}",
         templates.len(),
         some_of(&names, MOST_SHOWN)
     ));
