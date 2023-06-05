@@ -207,7 +207,7 @@ impl<'tree> Collector<'tree> {
             return Ok(());
         }
         if !around.keys.insert(self.data.meaning(key)) {
-            let message = format!("the key {} is there twice", self.data.show(key));
+            let message = format!("the key {} appears twice", self.data.show(key));
             let place = tree.place_of(key_node);
             return Err(Problem::new("double-key", message, "remove one of them").at(place));
         }

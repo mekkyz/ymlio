@@ -65,7 +65,7 @@ fn read_operation<'p>(tree: &'p Tree<'p>, id: NodeId) -> Result<Operation<'p>> {
             .map(|(_, value)| value);
         match (found.next(), found.next()) {
             (first, None) => Ok(first),
-            _ => Err(Problem::new("wrong-patch", format!("{name} is there twice"), "remove one of them").at(place)),
+            _ => Err(Problem::new("wrong-patch", format!("{name} appears twice"), "remove one of them").at(place)),
         }
     };
     let text = |name: &str| -> Result<Option<String>> {
@@ -317,7 +317,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
             return Err(Problem::new(
                 "no-such-item",
                 message,
-                "a new item comes behind the last one with -",
+                "write - in place of the number to add an item at the end",
             ));
         }
         Some(Position::At(index)) if index < count => Some(index),
@@ -602,7 +602,7 @@ mod tests {
             (r#"[{"op": "jump", "path": "/a"}]"#, "there is no operation jump"),
             (r#"[{"op": "add", "path": "/a"}]"#, "has no value"),
             (r#"[{"op": "copy", "path": "/a"}]"#, "has no from"),
-            (r#"[{"op": "add", "op": "remove", "path": "/a"}]"#, "op is there twice"),
+            (r#"[{"op": "add", "op": "remove", "path": "/a"}]"#, "op appears twice"),
             (r#"[{"op": "remove", "path": "a"}]"#, "does not start with a /"),
             ("[{", "the patch cannot be read"),
         ] {

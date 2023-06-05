@@ -183,7 +183,7 @@ fn target(call: &Call, mut words: Vec<String>) -> Result<Target> {
     }
     if let Some(output) = call.value("output") {
         if output.is_empty() {
-            return Err(Failure::wrong_use("the name behind -o is empty"));
+            return Err(Failure::wrong_use("the name after -o is empty"));
         }
         if output.ends_with('/') {
             return Err(Failure::new(format!("{output} is a folder, add a file name")));

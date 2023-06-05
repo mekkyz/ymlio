@@ -50,7 +50,7 @@ pub(crate) fn no_way() -> Problem {
 }
 
 pub(crate) fn comment_in_brackets() -> Problem {
-    let message = "a comment cannot stand around a value inside { } or [ ]";
+    let message = "a comment cannot be written around a value inside { } or [ ]";
     Problem::new(
         "comment-in-brackets",
         message,

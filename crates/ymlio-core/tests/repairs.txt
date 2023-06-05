@@ -58,7 +58,7 @@ ports: [80, 443]
 name: web
 === the wrong bracket
 ports: [80, 443}
--> 1) 1:16 wrong-bracket: this } does not fit to the bracket that is open
+-> 1) 1:16 wrong-bracket: this } does not match the open bracket
    write ] here
 -> 2) 1:8 needs-quotes: a value that starts with [ needs quotes if it is a text
    put quotes around the whole value
@@ -75,7 +75,7 @@ rules: {
 groups:
 - name: disk
 }
--> 1) 1:8 mark-in-brackets: a list with dashes cannot stand inside of { }
+-> 1) 1:8 mark-in-brackets: a list with dashes cannot be inside { }
    remove the { and the }
 -> text
 rules: 
@@ -123,8 +123,8 @@ user: me
 === the space before the colon
 name: web
 port :80
--> 1) 2:6 no-space-after-colon: the space has to stand after the colon in "port :80" and not before it
-   move the space behind the colon
+-> 1) 2:6 no-space-after-colon: the space has to be after the colon in "port :80" and not before it
+   move it after the colon
 -> 2) 2:5 missing-colon: a colon is missing after "port"
    write a colon after the key
 -> 3) 2:1 text-not-indented: this line belongs to the value above, so it needs spaces at its start
@@ -149,7 +149,7 @@ user: me
 === a colon from another keyboard
 name：web
 port: 80
--> 1) 1:5 foreign-colon: the colon in "name：web" is not the one of the keyboard
+-> 1) 1:5 foreign-colon: the colon in "name：web" is not the one on the keyboard
    write : and a space after it
 -> 2) 1:1 text-around: "name：web" is not YAML, it does not belong to the file
    remove this line
@@ -190,7 +190,7 @@ ports:
     port: 80
   – name: api
     port: 81
--> 1) 2:3 foreign-dash: the dash of "– name: web" is not the one of the keyboard, here and on 1 more line
+-> 1) 2:3 foreign-dash: the dash of "– name: web" is not the one on the keyboard, here and on 1 more line
    write - and a space after it
 -> text
 ports:
@@ -212,7 +212,7 @@ web:
 web:
 <U+00A0><U+00A0>image: nginx
   port: 80
--> 1) 2:1 foreign-space: there are characters that look like a space but are none (U+00A0, no-break space)
+-> 1) 2:1 foreign-space: there are characters that only look like a space (U+00A0, no-break space)
    write normal spaces
 -> text
 web:
@@ -222,7 +222,7 @@ web:
 trigger:<U+200B>
   - main
 pool: 1
--> 1) 1:9 invisible-character: there is a character that nobody sees (U+200B, zero width space)
+-> 1) 1:9 invisible-character: there is an invisible character (U+200B, zero width space)
    remove it
 -> 2) 1:9 no-space-after-colon: a space is missing after the colon in "trigger:\u200b"
    write a space after the colon
@@ -233,8 +233,8 @@ pool: 1
 === signs from the source of a web page
 name: &quot;[web]&quot;
 port: 80
--> 1) 1:7 web-page-signs: there are signs from the source of a web page, such as &quot;
-   write the signs themselves
+-> 1) 1:7 web-page-signs: there are characters from the source of a web page, such as &quot;
+   write the characters themselves
 -> text
 name: "[web]"
 port: 80
@@ -317,7 +317,7 @@ containers:
   - name: api
   image: node
 -> 1) 3:3 beside-dash: this line belongs to the item above, so it needs 2 spaces more at its start
-   start it and 1 more line below the first letter behind the dash
+   start it and 1 more line below the first letter after the dash
 -> text
 containers:
   - name: web
@@ -331,7 +331,7 @@ tasks:
      host: a
      user: b
 -> 1) 3:7 wrong-indentation: the keys of this item start in different columns
-   start each key of the item in column 5, below the first letter behind the dash
+   start each key of the item in column 5, below the first letter after the dash
 -> text
 tasks:
   - name: web
@@ -367,7 +367,7 @@ web:
 trigger: none
 - task: Build@1
   inputs: {}
--> 1) 2:1 missing-key: a list cannot stand beside keys, so the line with its own key is missing
+-> 1) 2:1 missing-key: a list cannot be beside keys, so the line with its own key is missing
    write "steps:" above it, if that is its key
 -> 2) 1:1 missing-dash: this line is among the items of a list, but it has no dash
    write - and a space before it
@@ -416,7 +416,7 @@ base: &base
 web:
   *base
   name: web
--> 1) 4:3 alias-beside-keys: "*base" stands alone beside keys, so it is not the value of any key
+-> 1) 4:3 alias-beside-keys: "*base" is alone on its line beside keys, so it is not the value of any key
    write "<<: *base"
 -> 2) 5:3 wrong-indentation: this line has 2 spaces too many at the start
    write 0 spaces before it
@@ -471,7 +471,7 @@ name: web
 title: Note: read this first
 -> 1) 1:8 needs-quotes: this value has a colon and a space in it, so it needs quotes
    write "Note: read this first"
--> 2) 1:8 second-colon: two keys cannot stand on the same line
+-> 2) 1:8 second-colon: two keys cannot be on the same line
    start the second key on the next line
 -> text
 title: "Note: read this first"
@@ -534,7 +534,7 @@ port: 80
 === quotes from a text program
 name: “web: one”
 port: 80
--> 1) 1:7 foreign-quote: the quote “ is not the one of the keyboard
+-> 1) 1:7 foreign-quote: the quote “ is not the one on the keyboard
    write " or '
 -> 2) 1:7 needs-quotes: this value has a colon and a space in it, so it needs quotes
    write "“web: one”"
@@ -570,9 +570,9 @@ data:
 === a remark behind a bar
 key: |- <--- this line is the problem
   text
--> 1) 1:9 text-after-block-mark: nothing may stand behind "|" on its line
+-> 1) 1:9 text-after-block-mark: nothing may come after "|" on its line
    write # before it if it is a comment
--> 2) 1:9 text-after-block-mark: nothing may stand behind "|" on its line
+-> 2) 1:9 text-after-block-mark: nothing may come after "|" on its line
    start the text on the next line
 -> text
 key: |- # <--- this line is the problem
@@ -582,7 +582,7 @@ run: echo 'name: web
       port: 80' > a.yml
 next: 1
 -> 1) 1:6 needs-block-text: this command goes over several lines, so it has to be a block of text
-   write | behind the colon and start the command on the next line
+   write | after the colon and start the command on the next line
 -> text
 run: |
       echo 'name: web
@@ -593,7 +593,7 @@ files:
   - from: "a", to: "b"
   - from: "c", to: "d"
 -> 1) 2:5 missing-braces: several keys on one line need braces around them, here and on 1 more line
-   write { before them and } behind them
+   write { before them and } after them
 -> text
 files:
   - { from: "a", to: "b" }
@@ -838,7 +838,7 @@ steps:
         run: |
           echo two
 -> 1) 3:9 wrong-indentation: the keys below this item have 2 spaces too many at the start, here and in 1 more item
-   start each key of an item below the first letter behind its dash
+   start each key of an item below the first letter after its dash
 -> text
 steps:
     - name: one
@@ -923,7 +923,7 @@ steps:
   - name: two
    run: b
 -> 1) 3:4 wrong-indentation: the keys below this item have 1 space too few at the start, here and in 1 more item
-   start each key of an item below the first letter behind its dash
+   start each key of an item below the first letter after its dash
 -> text
 steps:
   - name: one

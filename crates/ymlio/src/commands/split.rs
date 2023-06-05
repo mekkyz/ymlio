@@ -32,7 +32,7 @@ and Kubernetes objects are called kind-name.yml.
                          of FILE
 
 Files with other content are only overwritten with --force. Everything is
-checked before the first file is written. With one name behind --only, the part
+checked before the first file is written. With one name after --only, the part
 is also printed.
 
 'ymlio combine DIR --into FILE' puts changed parts back, and
@@ -71,7 +71,7 @@ fn run(call: &Call) -> Result<Answer> {
     let mut only = call.values("only");
     let more_names = call.values("names");
     if let (Some(name), true) = (more_names.first(), only.is_empty()) {
-        let message = "only one file can be split at a time, and names of parts go behind --only";
+        let message = "only one file can be split at a time, and names of parts go after --only";
         let tip = format!("--only {name} writes only this part, --at {name} takes apart what is below it");
         return Err(Failure::wrong_use(message).tip(tip));
     }

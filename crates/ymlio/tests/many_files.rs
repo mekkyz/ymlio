@@ -203,7 +203,7 @@ fn a_change_of_many_files_is_never_a_guess() {
         ),
         (
             vec!["set", "k8s/*.x", "a", "1"],
-            vec!["no file fits the pattern k8s/*.x"],
+            vec!["no file matches the pattern k8s/*.x"],
         ),
         (
             vec!["set", "k8s", "kind", "Pod", "--document", "1"],
@@ -249,7 +249,7 @@ fn a_wrong_file_among_many_is_never_called_empty() {
     let before = place.all();
     let said = [
         "nothing was written, because of 1 file",
-        "error: k/b.yml: the key spec is there twice, on line 2 and on line 4",
+        "error: k/b.yml: the key spec appears twice, on line 2 and on line 4",
     ];
     place
         .run(&["set", "k/*.yml", "spec.replicas", "3"])
@@ -261,7 +261,7 @@ fn a_wrong_file_among_many_is_never_called_empty() {
         .expect(
             2,
             "",
-            &["error: k/b.yml: the key kind is there twice, on line 1 and on line 2"],
+            &["error: k/b.yml: the key kind appears twice, on line 1 and on line 2"],
         );
     place.write("k/b.yml", twice);
     assert_eq!(place.all(), before);

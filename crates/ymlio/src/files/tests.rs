@@ -244,8 +244,8 @@ fn one_bad_name_stops_everything() {
 fn two_names_for_one_file_are_refused() {
     let folder = TestFolder::new();
     for (first, second, expected) in [
-        ("a.yml", "a.yml", "a.yml is there twice"),
-        ("a.yml", "./a.yml", "a.yml is there twice"),
+        ("a.yml", "a.yml", "a.yml appears twice"),
+        ("a.yml", "./a.yml", "a.yml appears twice"),
         (
             "a.yml",
             "A.yml",

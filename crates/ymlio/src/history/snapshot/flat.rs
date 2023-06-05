@@ -12,7 +12,7 @@ use ymlio_core::{Kind, NodeId, Span, Style, Tree};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Care {
     Usual,
-    /// A key is there twice, so each key has to be remembered.
+    /// A key appears twice, so each key has to be remembered.
     DoubleKeys,
 }
 
@@ -177,7 +177,7 @@ impl<'run, 'text> Flat<'run, 'text> {
         Some(self.names.add_text(&format!("{kind}/{name}")))
     }
 
-    /// The key can have quotes. If it is there twice, the last one counts.
+    /// The key can have quotes. If it appears twice, the last one counts.
     fn value_of(&self, map: NodeId, wanted: &str) -> Option<NodeId> {
         let is_wanted = |key: NodeId| {
             let raw = self.tree.raw(self.tree.node(key).span);

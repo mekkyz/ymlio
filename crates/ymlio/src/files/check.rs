@@ -107,7 +107,7 @@ fn name_of(file: &Planned, windows: bool) -> Result<String, Problem> {
 
 fn same_file(first: &str, second: &str) -> Problem {
     let message = if first == second {
-        format!("{} is there twice", shown(first))
+        format!("{} appears twice", shown(first))
     } else if first.to_lowercase() == second.to_lowercase() {
         format!(
             "{} and {} are the same file on Windows and macOS",

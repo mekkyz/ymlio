@@ -207,7 +207,7 @@ text: "say "hello" to them"
    write \" for a quote inside of double quotes, or use single quotes around the text
 === text after a quoted value
 command: "npm" run build
--> 1:16 text-after-value: "run build" stands behind the closing quote
+-> 1:16 text-after-value: "run build" comes after the closing quote
    put the whole value in quotes
 === a path of Windows in double quotes
 path: "C:\Users\me"
@@ -329,7 +329,7 @@ ports: [80,, 443]
 === text after a bracket
 ports: [80, 443] # fine
 hosts: [a, b] or c
--> 2:15 text-after-value: "or c" stands behind the closing bracket
+-> 2:15 text-after-value: "or c" comes after the closing bracket
    put the whole value in quotes, or start a new line
 === text on the line of a bar
 run: | echo one
@@ -375,7 +375,7 @@ port: 8080
 >>>>>>> other
 -> 2:1 merge-conflict: this line is a mark of a merge conflict in git
    keep one of the two versions and remove the lines with <<<<<<<, ======= and >>>>>>>
--> 5:1 double-key: the key "port" is there twice, on line 3 and on line 5
+-> 5:1 double-key: the key "port" appears twice, on line 3 and on line 5
    remove one of them
 === spaces from a web page
 web:
@@ -433,11 +433,11 @@ a: !e!name 1
 name: "web"#why
 -> remark 1:12 comment-without-space: a comment needs a space before the #
    add a space before the #, or put the text in quotes if the # belongs to it
-=== a key that is there twice
+=== a key that appears twice
 port: 80
 name: web
 port: 8080
--> 3:1 double-key: the key "port" is there twice, on line 1 and on line 3
+-> 3:1 double-key: the key "port" appears twice, on line 1 and on line 3
    remove one of them
 === a JSON text with a comma at the start
 , a: 1
@@ -507,7 +507,7 @@ spec:
     address: {{ .Values.address }}
   {{- end }}
 -> 4:5 wrong-indentation: this line has 4 spaces, so it is read as a part of the value "LoadBalancer" above
-   use 2 spaces, like the keys before it, because the text of every branch has to fit to the text around it
+   use 2 spaces, like the keys before it, because the text of every branch has to fit the text around it
 === a list item of a template beside keys
 items:
 {{- if .Values.first }}
@@ -515,7 +515,7 @@ items:
 {{- end }}
   name: b
 -> 5:3 missing-dash: this line is among the items of a list, but it has no dash
-   write "- " before it, or use more spaces if it belongs to the item above, because the text of every branch has to fit to the text around it
+   write "- " before it, or use more spaces if it belongs to the item above, because the text of every branch has to fit the text around it
 === a value that belongs to no branch
 web:
   {{- if .Values.port }}
@@ -525,8 +525,8 @@ web:
   {{- end }}
   name: web
 -> 7:3 wrong-indentation: this line has 2 spaces, but the keys before it have 4
-   use 4 spaces, like the keys before it, because the text of every branch has to fit to the text around it
--> 5:5 double-key: the key "port" is there twice, on line 3 and on line 5, and only the template decides which one counts
+   use 4 spaces, like the keys before it, because the text of every branch has to fit the text around it
+-> 5:5 double-key: the key "port" appears twice, on line 3 and on line 5, and only the template decides which one counts
    change it in the template yourself
 === a tag without a closing mark
 a: !<tag:x 1

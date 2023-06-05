@@ -50,11 +50,11 @@ error: deployment.yaml: metadata.name: the template action {{ .Release.Name }} o
   tip: change the template itself
 ```
 
-A key that is there twice, as with `if` and `else`:
+A key that appears twice, as with `if` and `else`:
 
 ```console
 $ ymlio get deployment.yaml spec.replicas
-error: deployment.yaml: the key spec.replicas is there twice, on line 9 and on line 11, and only the template decides which one counts
+error: deployment.yaml: the key spec.replicas appears twice, on line 9 and on line 11, and only the template decides which one counts
 
   tip: change it in the template yourself
 ```

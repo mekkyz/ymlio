@@ -34,7 +34,12 @@ impl Parser<'_> {
             if self.skip_gap()? {
                 if is_key {
                     let hint = "put the key on the same line";
-                    return fault(before, "missing-key", "a name or a tag stands here without a key", hint);
+                    return fault(
+                        before,
+                        "missing-key",
+                        "there is an anchor or a tag here without a key",
+                        hint,
+                    );
                 }
                 if inner.is_any() {
                     outer = self.join_properties(outer, std::mem::take(&mut inner))?;
@@ -54,7 +59,12 @@ impl Parser<'_> {
             if byte.is_none() || self.is_mark(at) {
                 if is_key {
                     let hint = "add the key and its colon, or remove this line";
-                    return fault(at, "missing-key", "a name or a tag stands here without a key", hint);
+                    return fault(
+                        at,
+                        "missing-key",
+                        "there is an anchor or a tag here without a key",
+                        hint,
+                    );
                 }
                 let properties = self.join_properties(outer, inner)?;
                 return self.finish_empty(properties);
@@ -94,7 +104,7 @@ impl Parser<'_> {
                 Some(b'-') if is_before_space => {
                     self.may_open(&slot, at, tab, "a list")?;
                     if let Some(start) = inner.start {
-                        let message = "an anchor or a tag cannot stand on the line of the first dash";
+                        let message = "an anchor or a tag cannot be on the line of the first dash";
                         return fault(
                             start,
                             "property-before-list",
@@ -111,7 +121,7 @@ impl Parser<'_> {
                 Some(b'?') if is_before_space => {
                     self.may_open(&slot, at, tab, "a map")?;
                     if let Some(start) = inner.start {
-                        let message = "an anchor or a tag cannot stand before the question mark";
+                        let message = "an anchor or a tag cannot come before the question mark";
                         return fault(start, "property-before-key", message, "put it on the line before");
                     }
                     let node = self.add_node(Kind::Map, Style::Block, outer, at, at + 1);

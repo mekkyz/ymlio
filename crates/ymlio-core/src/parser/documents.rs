@@ -149,7 +149,7 @@ impl Parser<'_> {
 
     fn version(&mut self, start: usize, words: &[&str]) -> Parsed {
         if std::mem::replace(&mut self.has_version, true) {
-            let message = "%YAML is there twice for one document";
+            let message = "%YAML appears twice for one document";
             return fault(start, "double-directive", message, "remove one of the lines");
         }
         let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
@@ -175,7 +175,7 @@ impl Parser<'_> {
         match words {
             [handle, prefix] if is_handle(handle) => {
                 if self.tag_prefixes.iter().any(|known| known.handle == *handle) {
-                    let message = format!("%TAG is there twice for {handle}");
+                    let message = format!("%TAG appears twice for {handle}");
                     return fault(start, "double-directive", message, "remove one of the lines");
                 }
                 self.tag_prefixes.push(TagPrefix {

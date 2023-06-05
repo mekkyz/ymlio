@@ -206,7 +206,7 @@ syntax.yml:1: possible repair: write "Note: read this"
   + 1 | title: "Note: read this"
 
   With this change the file can be read. Nothing was written.
-  Another possible repair, line 1, two keys cannot stand on the same line: start the second key on the next line
+  Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line
 
 1 finding in 1 file
 ```

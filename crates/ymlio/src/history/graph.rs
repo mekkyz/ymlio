@@ -84,7 +84,7 @@ pub(super) fn simplify<Id: Copy + Eq + Hash>(
     ids.filter_map(|id| kept.remove(id)).collect()
 }
 
-/// The place of the smallest time, `None` if it is there twice.
+/// The place of the smallest time, `None` if it appears twice.
 pub(super) fn only_first(times: &[i64]) -> Option<usize> {
     let first = times.iter().min()?;
     let mut places = times.iter().enumerate().filter(|(_, time)| *time == first);

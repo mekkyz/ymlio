@@ -248,7 +248,7 @@ impl Plain<'_> {
         // a full stop would sound like a part of the value
         let trap = self.session.trap(id).map(|trap| format!(", trap: {}", trap.message));
         let double = if entry.is_double {
-            ", this key is there twice"
+            ", this key appears twice"
         } else {
             ""
         };
