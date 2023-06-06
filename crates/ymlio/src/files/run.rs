@@ -159,8 +159,7 @@ impl<'a> Session<'a> {
                 self.is_unfinished = true;
                 let message =
                     format!("{name} tells of a stopped run of ymlio, but you did not write it on this computer");
-                let hint =
-                    "nothing is taken back, look at it, then remove it and all files that start with .ymlio- there";
+                let hint = "nothing is undone, look at it, then remove it and all files that start with .ymlio- there";
                 return Err(Problem::new("unfinished", message, hint));
             }
             Left::Unknown => {
@@ -172,9 +171,9 @@ impl<'a> Session<'a> {
         };
         let path = in_folder(&self.path, "");
         let is_done = is_done(&self.folder, &journal).map_err(wrong)?;
-        let rests = format!("a run of ymlio was stopped in {path}, its rests are removed");
+        let left = format!("a run of ymlio was stopped in {path}, what it left behind is removed");
         let problems = if is_done {
-            self.notes.push(Note::new(rests));
+            self.notes.push(Note::new(left));
             remove_copies(&self.folder, &self.path, &journal)
         } else {
             if journal.state == State::Ready {
@@ -186,17 +185,19 @@ impl<'a> Session<'a> {
             }
             let Taken { problems, notes, names } = take_back(&self.folder, &self.path, &journal, true);
             self.notes.push(Note::new(if names.is_empty() {
-                rests
+                left
             } else {
                 let names = some_of(&names, 10);
-                format!("a run of ymlio was stopped in the middle of writing into {path}, its changes are taken back: {names}")
+                format!(
+                    "a run of ymlio was stopped in the middle of writing into {path}, its changes are undone: {names}"
+                )
             }));
             self.notes.extend(notes);
             problems
         };
         if !problems.is_empty() {
             self.is_unfinished = true;
-            let message = format!("a run of ymlio was stopped in {path}, and its changes cannot be taken back yet");
+            let message = format!("a run of ymlio was stopped in {path}, and its changes cannot be undone yet");
             let hint = "solve the other problem and run the command again";
             let problem = Problem::new("unfinished", message, hint);
             return Err(with_rest(problem, problems).0.swap_remove(0));

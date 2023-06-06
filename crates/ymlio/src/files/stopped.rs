@@ -57,7 +57,7 @@ impl StoppedRuns {
         Some(Note::new(if run.is_own {
             format!(
                 "a run of ymlio was stopped in the middle of writing into {}, so some files there are new and others are \
-                 old. The next change there takes the new ones back",
+                 old. The next change there undoes the new ones",
                 in_folder(&place, "")
             )
         } else {

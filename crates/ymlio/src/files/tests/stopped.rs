@@ -52,7 +52,7 @@ fn a_run_that_was_killed_after_its_last_file_is_finished() {
         assert!(folder.names().iter().any(|name| name.ends_with(".old")));
         let outcome = write(&folder, vec![file("d.yml", "d")], &CAREFUL).unwrap();
         assert!(
-            outcome.notes[0].message.contains("its rests are removed"),
+            outcome.notes[0].message.contains("what it left behind is removed"),
             "{outcome:?}"
         );
         assert_eq!(folder.names(), ["a.yml", "b", "b/c.yml", "d.yml"]);
@@ -203,7 +203,7 @@ fn only_files_of_a_stopped_run_are_taken_back_by_name() {
     );
     let notes = runs.take_back(&folder.join("sub/b.yml"), &FORCE).unwrap();
     assert!(
-        notes[0].message.contains("its changes are taken back") && notes[0].message.ends_with("a.yml"),
+        notes[0].message.contains("its changes are undone") && notes[0].message.ends_with("a.yml"),
         "{notes:?}"
     );
     assert_eq!(folder.names(), ["a.yml", "other.yml", "sub", "sub/b.yml"]);
@@ -223,7 +223,7 @@ fn notes_of_a_stranger_change_nothing() {
         let before = folder.snapshot();
         expect(
             write(&folder, vec![file("c.yml", "c")], &FORCE),
-            &["you did not write it on this computer", "nothing is taken back"],
+            &["you did not write it on this computer", "nothing is undone"],
         );
         let mut runs = StoppedRuns::new();
         assert!(runs.take_back(&folder.join("a.yml"), &FORCE).unwrap().is_empty());
