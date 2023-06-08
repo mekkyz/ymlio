@@ -129,7 +129,7 @@ fn set_refuses_what_is_probably_a_mistake() {
         (
             vec!["services.web.imgae", "x"],
             vec![
-                "it looks like a typing mistake of image",
+                "it looks like a typo of image",
                 "did you mean ymlio set compose.yml services.web.image x",
                 "--create adds it",
             ],
@@ -144,7 +144,7 @@ fn set_refuses_what_is_probably_a_mistake() {
         (
             vec!["services.x.y", "1"],
             vec![
-                "there is nothing at services.x: the keys are web, db, and 1 step after it is missing too, use --create to add them",
+                "there is nothing at services.x: the keys are web, db. The rest of the path is missing too, --create adds all of it",
             ],
         ),
         (vec!["services.web.image"], vec!["VALUE is missing"]),
