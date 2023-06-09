@@ -16,7 +16,7 @@ pub(super) enum Action {
     Set {
         value: String,
         read_as: ReadAs,
-        /// The key is new and looks like a typing mistake, so a command needs --create.
+        /// The key is new and looks like a typo, so a command needs --create.
         is_odd_key: bool,
     },
     Delete,

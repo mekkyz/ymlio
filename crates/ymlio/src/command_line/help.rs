@@ -22,10 +22,7 @@ pub(crate) fn front_page(ink: Ink) -> String {
             "look around in a file and change it, with keys or the mouse",
         ),
         ("ymlio FILE --plain", "the same in questions and answers, line by line"),
-        (
-            "ymlio FILE | grep x",
-            "every path with its value, if no person is there",
-        ),
+        ("ymlio FILE | grep x", "every path with its value, one on each line"),
     ];
     for (way, text) in ways {
         let space = " ".repeat(22_usize.saturating_sub(way.len()));

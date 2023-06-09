@@ -1,4 +1,4 @@
-//! `ymlio completion`: the tab key for a shell.
+//! `ymlio completion`: tab completion for a shell.
 
 use super::{Entry, Group};
 use crate::command_line::{Call, completion};
@@ -8,8 +8,8 @@ use clap::{Arg, Command};
 pub(super) const ENTRY: Entry = Entry {
     name: "completion",
     group: Some(Group::More),
-    line: "the tab key for your shell, also for the keys in a file",
-    summary: "Print a script that teaches your shell the tab key",
+    line: "tab completion for your shell, also for the keys in a file",
+    summary: "Print a script for tab completion in your shell",
     text: "
 The tab key completes commands, flags, files, and the keys of the file on the
 command line. SHELL is bash, zsh, fish, elvish or powershell.",
