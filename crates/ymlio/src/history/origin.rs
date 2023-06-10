@@ -19,14 +19,11 @@ pub enum Rule {
     AllValues,
 }
 
-/// How many values are the same.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Match {
-    /// The values that are the same.
     pub same: usize,
     /// All values that were compared.
     pub of: usize,
-    /// The rule that was used.
     pub rule: Rule,
 }
 

@@ -678,7 +678,7 @@ impl<S: Surface> View<S> {
         self.mode = Mode::Area(area);
     }
 
-    // ---- the editor of the person
+    // ---- the user's editor
 
     fn start_editor(&mut self) {
         let outline = &self.session.outline;

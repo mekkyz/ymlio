@@ -36,14 +36,12 @@ use std::io::{Read, stdin, stdout};
 use std::path::{Path, PathBuf};
 use ymlio_core::{Problem, Result, text};
 
-/// How a file is shown.
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     /// Questions and answers line by line, for screen readers and simple terminals.
     pub is_plain: bool,
     /// The terminal keeps the mouse for itself.
     pub without_mouse: bool,
-    /// The colours.
     pub colours: Colours,
     /// The line where the view starts, the first one is 1.
     pub line: Option<usize>,
@@ -81,7 +79,7 @@ fn is_plain(options: &Options) -> bool {
     options.is_plain || is_wanted || std::env::var("TERM").is_ok_and(|terminal| terminal == "dumb")
 }
 
-/// Shows a file until the person leaves. The name `-` is standard input.
+/// Shows a file until the user quits. The name `-` is standard input.
 pub fn open(file: &Path, options: &Options) -> Result<()> {
     let is_input = file == Path::new("-");
     // what a stopped run left half done would be taken back with the first save
@@ -129,7 +127,7 @@ pub fn open(file: &Path, options: &Options) -> Result<()> {
     })
 }
 
-/// Lets a person choose a YAML file below this folder. In the plain way it only prints what there is.
+/// Lets the user choose a YAML file below this folder. In the plain way it only prints what there is.
 pub fn choose(options: &Options) -> Result<Option<PathBuf>> {
     let files = choose::files(Path::new("."));
     if files.is_empty() || is_plain(options) {

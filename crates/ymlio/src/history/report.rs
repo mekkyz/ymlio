@@ -9,12 +9,10 @@ use crate::output::plural;
 use std::fmt::Write as _;
 use ymlio_core::text::visible;
 
-/// How the table looks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Layout {
     /// The number of columns. Without it, as in a pipe, nothing is cut and each change is on one line.
     pub width: Option<usize>,
-    /// Colours for a terminal.
     pub has_colour: bool,
     /// Show the lines of each change below it.
     pub has_lines: bool,

@@ -1,4 +1,4 @@
-//! Starts the editor of the person with a text in a private folder.
+//! Opens a text in the user's editor, in a private folder.
 
 use std::fs;
 use std::io::{Error, ErrorKind, Result, Write};

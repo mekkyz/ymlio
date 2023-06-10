@@ -37,7 +37,7 @@ pub(crate) struct Folder {
 }
 
 impl Folder {
-    /// Follows links, because the person named this folder.
+    /// Follows links, because the user named this folder.
     pub(crate) fn open(path: &Path) -> Result<Folder> {
         let handle = Rc::new(openat(CWD, path, FOLDER, Mode::empty())?);
         Ok(Folder {
