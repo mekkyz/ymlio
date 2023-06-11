@@ -385,6 +385,41 @@ fn why_explains_what_programs_read() {
         .expect(2, "", &["did you mean ymlio why base.yml use.level"]);
 }
 
+/// Such as `command[-c=]` for `-c=/etc/app.conf`.
+#[test]
+fn paths_from_the_log_lead_to_the_same_texts() {
+    let start = "command:\n  - run\n  - -c=/etc/a.conf # main\n  - --verbose\n";
+    let place = Workplace::new(&[("a.yml", &format!("{start}env: [PORT=80, HOST, A=1, A=2]\n"))]);
+    for (path, expected) in [
+        ("command[-c=]", "-c=/etc/a.conf\n"),
+        ("command[--verbose=]", "--verbose\n"),
+        ("env[PORT=]", "PORT=80\n"),
+        ("env[\"HOST\"=]", "HOST\n"),
+    ] {
+        place.run(&["get", "a.yml", path]).expect(0, expected, &[]);
+    }
+    place
+        .run(&["get", "a.yml", "env[A=]"])
+        .expect(2, "", &["2 items fit, the first is [2]"]);
+    place.run(&["get", "a.yml", "env[POR=]"]).expect(
+        2,
+        "",
+        &["no item of the list is the text POR or starts with POR="],
+    );
+    place
+        .run(&["set", "a.yml", "env[PORT=]", "PORT=90"])
+        .expect(0, "", &["1 line changed"]);
+    place
+        .run(&["delete", "a.yml", "command[-c=]", "env[HOST=]"])
+        .expect(0, "", &["changed a.yml"]);
+    let expected = "command:\n  - run\n  - --verbose\nenv: [PORT=90, A=1, A=2]\n";
+    assert_eq!(place.read("a.yml"), expected);
+    place
+        .run(&["set", "*.yml", "env[PORT=]", "PORT=70"])
+        .expect(0, "", &["1 value in 1 file changed"]);
+    assert!(place.read("a.yml").contains("[PORT=70, "));
+}
+
 #[test]
 fn broken_files_name_their_line() {
     let place = Workplace::new(&[
