@@ -521,7 +521,7 @@ fn new_entries_stand_like_the_others() {
             "a: [1, 2, 3,]\n",
         ),
         (
-            "behind an empty value",
+            "after an empty value",
             "{a: 1, b:}\n",
             "c",
             "3",
@@ -529,7 +529,7 @@ fn new_entries_stand_like_the_others() {
             "{a: 1, b: , c: 3}\n",
         ),
         (
-            "behind an empty value in a list",
+            "after an empty value in a list",
             "[a:]\n",
             "[+]",
             "3",
@@ -537,7 +537,7 @@ fn new_entries_stand_like_the_others() {
             "[a: , 3]\n",
         ),
         (
-            "behind a tag",
+            "after a tag",
             "{a: !!null }\n",
             "c",
             "3",
@@ -629,7 +629,7 @@ fn new_entries_stand_like_the_others() {
         ),
         ("empty file", "", "a", "1", false, "a: 1\n"),
         (
-            "empty file, and blanks behind a comment",
+            "empty file, and blanks after a comment",
             "",
             "a",
             "5 # c \t",
@@ -637,7 +637,7 @@ fn new_entries_stand_like_the_others() {
             "a: 5 # c \t\n",
         ),
         (
-            "only a comment, and blanks behind both",
+            "only a comment, and blanks after both",
             "# b  \n",
             "a",
             "5 # c  ",
@@ -645,7 +645,7 @@ fn new_entries_stand_like_the_others() {
             "# b  \na: 5 # c  \n",
         ),
         (
-            "new key, and blanks behind a comment",
+            "new key, and blanks after a comment",
             "b: 1\n",
             "a",
             "5 # c  ",

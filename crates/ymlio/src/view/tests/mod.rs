@@ -144,7 +144,7 @@ impl Player {
             let mut line = String::new();
             let mut covered = 0;
             for cell in cells {
-                // a wide letter covers the cell behind it
+                // a wide letter covers the cell after it
                 if covered == 0 {
                     line.push_str(cell.symbol());
                     covered = super::pen::width(cell.symbol()).max(1);

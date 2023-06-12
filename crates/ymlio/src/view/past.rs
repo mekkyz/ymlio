@@ -29,7 +29,7 @@ pub(super) struct PastQuestion {
 pub(super) struct PastCommit {
     pub(super) id: String,
     pub(super) author: String,
-    /// The day, perhaps with a time behind it.
+    /// The day, perhaps with a time after it.
     pub(super) date: String,
     pub(super) subject: String,
 }

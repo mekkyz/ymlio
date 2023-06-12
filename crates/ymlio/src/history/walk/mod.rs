@@ -535,7 +535,7 @@ impl<'run> Walk<'run> {
 
     fn follow_one_side(&mut self, scene: &Scene, strand: Strand, side: &Side, parents: &[CommitId]) -> Result<()> {
         let renamed = self.new_file_name(scene, &strand, side);
-        // if an older version has the new name already, its commit comes behind this one
+        // if an older version has the new name already, its commit comes after this one
         let (now, later) = match renamed {
             Some(renamed) if renamed.1.commit == scene.commit => (Some(renamed), None),
             renamed => (None, renamed),

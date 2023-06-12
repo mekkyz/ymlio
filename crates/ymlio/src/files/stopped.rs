@@ -66,7 +66,7 @@ impl StoppedRuns {
         }))
     }
 
-    /// For somebody who is about to change this file: takes back what stopped runs did to it.
+    /// For somebody who is about to change this file: undoes what stopped runs did to it.
     pub fn take_back(&mut self, file: &Path, options: &Options) -> Result<Vec<Note>, Problems> {
         let mut notes = Vec::new();
         for folder in self.around(file) {

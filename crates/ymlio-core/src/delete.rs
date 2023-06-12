@@ -447,8 +447,8 @@ mod tests {
                 "a:\n  # above\n  [1] # side\n  # below\nb: 1\n",
             ),
             ("the only one in brackets", "# top\n{a: 1}\n", "a", "# top\n{}\n"),
-            ("behind a tag", "{a: !!null, b: 1}\n", "b", "{a: !!null }\n"),
-            ("behind a tag in a list", "[!x, 1 ]\n", "[1]", "[!x ]\n"),
+            ("after a tag", "{a: !!null, b: 1}\n", "b", "{a: !!null }\n"),
+            ("after a tag in a list", "[!x, 1 ]\n", "[1]", "[!x ]\n"),
             (
                 "windows line endings",
                 "a: 1\r\n\r\nb: 2\r\n\r\nc: 3\r\n",
@@ -552,7 +552,7 @@ mod tests {
                 "- {}\n- 2\n",
             ),
             (
-                "comments behind a blank line",
+                "comments after a blank line",
                 "a:\n  b: 1\n\n  # c: 2\nd: 3\n",
                 "a.b",
                 "a: {}\n\n  # c: 2\nd: 3\n",

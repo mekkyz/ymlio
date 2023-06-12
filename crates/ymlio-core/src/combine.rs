@@ -161,7 +161,7 @@ fn check_base(base: &Places) -> Result<usize> {
 struct Combiner<'n> {
     newline: &'n str,
     column: usize,
-    /// The file name behind each used key.
+    /// The file name of each used key.
     names: HashMap<String, String>,
     notes: Vec<Note>,
 }

@@ -15,7 +15,7 @@ type Repair = Rc<dyn Fn(&Line) -> Option<Attempt>>;
 pub(super) struct Attempt {
     /// The place of the mistake.
     pub at: usize,
-    /// The code of the mistake, the one of the parser if it has one.
+    /// The code of the mistake, taken from the parser if it has one.
     pub code: &'static str,
     pub message: String,
     pub hint: String,

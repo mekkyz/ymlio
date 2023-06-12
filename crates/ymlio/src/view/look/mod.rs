@@ -20,11 +20,11 @@ use std::time::Instant;
 
 const LEAST_TEXT: u16 = 24;
 pub(super) const LEAST_TREE: u16 = 16;
-/// A wider tree is mostly empty, so it only gets wider if the user makes it so.
+/// A wider tree is mostly empty, so only the user makes it wider.
 const USUAL_TREE: u16 = 48;
 const DETAILS: u16 = 12;
 
-/// Where everything stands on the screen, for the mouse and for moving by a page.
+/// Where everything is on the screen, for the mouse and for moving by a page.
 #[derive(Default)]
 pub(super) struct Layout {
     pub(super) tree: Range<u16>,

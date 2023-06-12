@@ -171,7 +171,7 @@ impl Bytes<'_> {
     }
 }
 
-/// A text that can be read stays one, what is written is what is shown, and everything goes back.
+/// A text that can be read stays one, what is written is what is shown, and everything can be undone.
 pub(super) fn play(text: &str, keys: &[u8], file: &Path, options: Options) {
     std::fs::write(file, text).unwrap();
     let session = Session::new(Some(file.into()), "shop.yml".into(), text.into()).unwrap();
@@ -210,10 +210,10 @@ pub(super) fn play(text: &str, keys: &[u8], file: &Path, options: Options) {
     while view.session.has_steps() {
         view.session.undo().unwrap();
     }
-    assert_eq!(view.session.outline.text, text, "not everything goes back, {keys:?}");
+    assert_eq!(view.session.outline.text, text, "not everything was undone, {keys:?}");
 }
 
-/// Divides an input into the keys and the text behind a line with four equal signs.
+/// Divides an input into the keys and the text after a line with four equal signs.
 pub(super) fn play_input(input: &[u8], play: impl FnOnce(&str, &[u8])) {
     const DIVIDER: &[u8] = b"\n====\n";
     let Some(at) = input.windows(DIVIDER.len()).position(|part| part == DIVIDER) else {

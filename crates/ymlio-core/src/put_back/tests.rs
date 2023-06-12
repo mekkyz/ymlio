@@ -590,13 +590,13 @@ fn untouched_aliases_stay() {
             "p: *z\nq: 1\n",
         ),
         (
-            "blanks behind",
+            "blanks at the end",
             "p: *x  \nq: *t \nr: 1\n",
             vec![("r: 1", "r: 2")],
             "p: *x  \nq: *t \nr: 2\n",
         ),
         (
-            "blanks behind a word",
+            "blanks after a word",
             "p: *s  \nq: 1\n",
             vec![("q: 1", "q: 2")],
             "p: *s  \nq: 2\n",

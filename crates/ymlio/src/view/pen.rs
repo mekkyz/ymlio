@@ -7,7 +7,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const TAB: u16 = 4;
 
-/// Control characters and those that turn the direction of a text are shown as a sign and never sent to the terminal.
+/// Control characters and those that turn the direction of a text are shown as a symbol and never sent to the terminal.
 pub(super) fn visible(character: char) -> char {
     match character {
         '\0'..='\x1f' => char::from_u32(0x2400 + u32::from(character)).unwrap_or('?'),
@@ -132,13 +132,13 @@ impl Pen<'_> {
             return;
         };
         let both = format!("{}{mark}", cell.symbol());
-        // some signs make a letter wider, and then everything behind it would move
+        // some characters make a letter wider, and then everything after it would move
         if both.len() <= MOST_BYTES && both.width() == cell.symbol().width() {
             cell.set_symbol(&both);
         }
     }
 
-    /// Gives cells another style and keeps what stands in them.
+    /// Gives cells another style and keeps what is in them.
     pub(super) fn fill(&mut self, x: Range<u16>, y: u16, style: Style) {
         for x in x {
             if let Some(cell) = self.buffer.cell_mut((x, y)) {
@@ -258,7 +258,7 @@ mod tests {
             });
             assert_eq!(shown.trim_end(), text);
         }
-        // a heart with a sign that makes it wider, and a letter with far too many marks
+        // a heart with a character that makes it wider, and a letter with far too many marks
         let shown = draw(4, |pen| {
             assert_eq!(pen.put(0, 0, 4, "\u{2764}\u{fe0f}x", Style::new()), 2)
         });

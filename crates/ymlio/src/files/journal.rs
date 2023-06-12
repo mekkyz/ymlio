@@ -55,7 +55,7 @@ pub(super) enum State {
 }
 
 impl State {
-    /// Where the state stands in the notes.
+    /// Where the state is in the notes.
     pub(super) const PLACE: u64 = HEADER.len() as u64;
     const ALL: [State; 5] = [State::Writing, State::Planned, State::Ready, State::Back, State::Done];
 

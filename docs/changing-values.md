@@ -137,7 +137,7 @@ With `-` as the file, both commands read standard input and print the changed te
 ## Permissions, links and stopped commands
 
 - A changed file keeps its owner, permissions and extended attributes. Its access list (ACL) is only kept on Linux.
-- A symbolic link stays a link, and the file behind it is changed. If that file is outside of the current folder, a note says where.
+- A symbolic link stays a link, and the file it leads to is changed. If that file is outside of the current folder, a note says where.
 - The other names of a hard link keep the old content, and a note says so.
 - If a command is killed while it writes many files, every later command says so, and the next change in this folder undoes the
   unfinished one first. To recognise its own notes about this, ymlio keeps a random key in `~/.local/state/ymlio`, on macOS in

@@ -82,7 +82,7 @@ fn is_plain(options: &Options) -> bool {
 /// Shows a file until the user quits. The name `-` is standard input.
 pub fn open(file: &Path, options: &Options) -> Result<()> {
     let is_input = file == Path::new("-");
-    // what a stopped run left half done would be taken back with the first save
+    // what a stopped run left half done would be undone with the first save
     let settled = if is_input {
         Ok(Vec::new())
     } else {

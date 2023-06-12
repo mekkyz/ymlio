@@ -274,7 +274,7 @@ fn a_broken_file_opens_at_its_mistake_and_is_repaired() {
 }
 
 #[test]
-fn a_possible_repair_is_made_by_a_key_and_taken_back() {
+fn a_possible_repair_is_made_by_a_key_and_undone() {
     let text = "name: shop\nweb: a: b\ndb:\n  image: x\n";
     let mut player = Player::new(text);
     player

@@ -209,7 +209,7 @@ impl Terminal {
         resize(&side, 80, 24);
         let other = File::options().read(true).write(true).open(name).unwrap();
         let itself = std::env::current_exe().unwrap();
-        // with one thread the name of the test stands in front of the first line
+        // with one thread the name of the test is in front of the first line
         let itself = format!(
             "{} --exact opens_the_file_of_another_test --nocapture --test-threads=2",
             itself.display()
@@ -577,7 +577,7 @@ fn the_older_values_come_from_git() {
         .wait_for("older values")
         .wait_for("nginx:1.27 → nginx:1.28")
         .wait_for("added    nginx:1.27");
-    // a letter right behind the escape would be one key together with it
+    // a letter right after the escape would be one key together with it
     terminal
         .type_keys("\x1b")
         .wait_until("the tree again", |screen| !screen.text().contains("older values"));

@@ -18,7 +18,7 @@ pub(super) struct Kept<Id> {
 
 /// Leaves out merges that only bring two lines together. `lead` chooses if several sides have the file of the merge.
 pub(super) fn simplify<Id: Copy + Eq + Hash>(
-    // each commit stands before its parents
+    // each commit comes before its parents
     listed: &[Listed<Id>],
     contents: &HashMap<Id, String>,
     time: impl Fn(Id) -> i64,
@@ -99,7 +99,7 @@ fn is_before<Id: Copy + Eq + Hash>(one: Id, two: Id, kept: &HashMap<Id, Kept<Id>
         if next == one {
             return true;
         }
-        // everything in the history of a commit is listed behind it
+        // everything in the history of a commit is listed after it
         if ranks.get(&next) < ranks.get(&one) && seen.insert(next) {
             open.extend(kept.get(&next).into_iter().flat_map(|commit| &commit.parents));
         }

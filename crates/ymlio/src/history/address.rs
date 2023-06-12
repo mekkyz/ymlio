@@ -293,7 +293,7 @@ fn explain(snapshot: &Snapshot, wanted: &[Wanted], steps: usize, at: PathId, nam
     Problem::new("no-such-key", missing, hint)
 }
 
-/// The path with the closest key or name, and as much behind it as there is.
+/// The path with the closest key or name, and as much after it as there is.
 fn mistyped_path(
     snapshot: &Snapshot,
     wanted: &[Wanted],
@@ -384,7 +384,7 @@ pub(super) fn find_line(snapshot: &Snapshot, line: usize, column: Option<usize>,
             ));
         }
     }
-    // a key whose values stand below it
+    // a key whose values are below it
     let mut starts: Vec<_> = snapshot
         .entries()
         .iter()

@@ -1,4 +1,4 @@
-//! Changing values, entries and whole texts, and taking changes back.
+//! Changing values, entries and whole texts, and undoing changes.
 
 use super::{Done, Focus, Session, Tone};
 use crate::view::area::{Area, Place, find_place};
@@ -111,13 +111,13 @@ impl Session {
         Some(causes.collect::<Vec<_>>().join(", then "))
     }
 
-    /// The repair that was made and taken back is not offered again before all others.
+    /// The repair that was made and undone is not offered again before all others.
     fn next_repair(&self) -> usize {
         let tried = self.tried.as_ref().filter(|(text, _)| *text == self.outline.text);
         tried.map_or(0, |(_, number)| (number + 1) % self.repairs.len().max(1))
     }
 
-    /// It can be taken back like every change, and only `s` writes it.
+    /// It can be undone like every change, and only `s` writes it.
     pub(crate) fn repair(&mut self) -> Result<()> {
         if self.outline.problem.is_none() {
             self.say(Tone::Information, "the file can be read, there is nothing to repair");

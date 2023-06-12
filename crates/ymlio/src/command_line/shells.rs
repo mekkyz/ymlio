@@ -194,7 +194,7 @@ fn is_blank(letter: char) -> bool {
     matches!(letter, ' ' | '\t' | '\n')
 }
 
-/// What stands in front of the piece that bash replaces.
+/// What is in front of the piece that bash replaces.
 struct Typed {
     before: Word,
 }

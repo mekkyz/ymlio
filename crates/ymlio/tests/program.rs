@@ -466,7 +466,7 @@ fn the_action_and_the_hook_check_files_with_odd_names() {
             "{files}"
         );
     }
-    // pre-commit puts the arguments and then the names behind the entry
+    // pre-commit puts the arguments and then the names after the entry
     let hook = std::fs::read_to_string(project.join(".pre-commit-hooks.yaml")).unwrap();
     assert!(hook.contains("\n  entry: ymlio lint\n  args: [--]\n"), "{hook}");
     place.run(&["lint", "--", "-h.yml", "a.yml"]).expect(1, "a.yml:1:10: Programs with YAML 1.1 read no as false, others read it as text. Write \"no\" in quotes if it is a text, or false if it is a switch. (boolean-word)\n", &[]);
@@ -606,7 +606,7 @@ fn every_example_of_the_help_works() {
     for name in COMMANDS.iter().chain(&["docs"]) {
         let help = place.run(&[name, "--help"]).output;
         for line in help.split("\nExamples:\n").nth(1).unwrap().lines() {
-            // an explanation stands behind at least three spaces
+            // an explanation comes after at least three spaces
             let example = line.trim().split("   ").next().unwrap();
             let place = Workplace::new(&files);
             place.run(&["split", "all.yml", "-o", "parts"]).expect(0, "", &[]);

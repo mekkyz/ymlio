@@ -110,7 +110,7 @@ fn apply(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result
                     })?;
                 }
             }
-            // paths to delete are the ones of the old text
+            // paths to delete belong to the old text
             Work::Delete { wanted } => {
                 let found = request.choice.several(call, source, tree, wanted, false)?;
                 for (document, path) in found {

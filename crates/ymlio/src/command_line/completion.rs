@@ -1,4 +1,4 @@
-//! The tab key: commands, flags, files, and the keys of the file on the command line.
+//! Tab completion: commands, flags, files, and the keys of the file on the command line.
 
 use super::{Call, command, shell_word, shells};
 use crate::failure::{Answer, Failure, Result};
@@ -22,7 +22,7 @@ const FIRST_TAB_OF_ZSH: &str = "[ \"$funcstack[1]\" = _ymlio ] && _clap_dynamic_
 /// Reading a larger file takes too long for the tab key.
 const LARGEST: u64 = 20 << 20;
 
-/// The words that were typed behind `ymlio`.
+/// The words that were typed after `ymlio`.
 static WORDS: OnceLock<Vec<String>> = OnceLock::new();
 
 /// Answers the script of a shell. False if no shell asks.

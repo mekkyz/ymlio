@@ -7,7 +7,7 @@ use ymlio_core::suggest::closest;
 
 pub(crate) struct Call {
     name: &'static str,
-    /// Everything behind `ymlio`, as it was typed.
+    /// Everything after `ymlio`, as it was typed.
     arguments: Vec<String>,
     matches: ArgMatches,
 }
