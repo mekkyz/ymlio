@@ -108,7 +108,7 @@ impl Tree<'_> {
         if work.parts.is_empty() {
             work.checked = Expected::like(&places).check(self)?;
         }
-        let proof = Proof::of(work.checked, &[self, &parse_plain(&work.text)])?;
+        let proof = Proof::of(work.checked, &[self], &parse_plain(&work.text))?;
         let mut notes = work.notes;
         notes.extend(proof.note());
         let changed = Changed {

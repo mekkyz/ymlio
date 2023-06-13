@@ -196,11 +196,9 @@ pub(super) fn check_lost_anchors(places: &Places, changed: &[ChangedPart]) -> Re
                 continue;
             }
             let name = tree.alias(alias);
-            let names = names.entry(part.old).or_insert_with(|| {
-                let new = parse_plain(&part.wanted);
-                let nodes = new.roots().flat_map(|root| new.below(root));
-                nodes.filter_map(|id| new.anchor(id).map(str::to_string)).collect()
-            });
+            let names = names
+                .entry(part.old)
+                .or_insert_with(|| parse_plain(&part.wanted).anchor_names().map(str::to_string).collect());
             if !names.contains(name) {
                 let place = tree.place_of(alias);
                 let message = format!(

@@ -923,3 +923,19 @@ fn what_cannot_go_back_is_explained() {
         assert!(problem.contains(expected), "{name}: {problem}");
     }
 }
+
+#[test]
+fn a_part_with_a_new_alias_needs_its_anchor() {
+    let options = PutBackOptions::default();
+    let back = |text: &str, part: &str| back(text, &options, &[("b.yml", part)]);
+    for text in ["a: 1\nb: 1\n", "a: *x\nb: 1\n", "a: 1\nb: 1\nc: &x 2\n"] {
+        let problem = back(text, "k: [*x]\n").unwrap_err();
+        assert_eq!(problem.code, "unknown-alias", "{text:?}: {problem}");
+        assert!(
+            problem.message.starts_with("b.yml: the alias \"*x\" has no anchor"),
+            "{problem}"
+        );
+    }
+    let changed = back("a: *x\nb: 1\n", "2\n").unwrap().changed;
+    assert_eq!(changed.text, "a: *x\nb: 2\n");
+}

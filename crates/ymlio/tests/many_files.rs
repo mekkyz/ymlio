@@ -135,6 +135,32 @@ fn one_wrong_file_stops_all_changes() {
 }
 
 #[test]
+fn an_alias_needs_its_anchor_in_every_file() {
+    let files = [
+        ("k/a.yml", "a: &x 1\nb: 2\n"),
+        ("k/b.yml", "b: 2\n"),
+        ("k/c.yml", "b: text\n"),
+    ];
+    let place = Workplace::new(&files);
+    let before = place.all();
+    place.run(&["set", "k", "b", "*x"]).expect(
+        2,
+        "",
+        &[
+            "nothing was written, because of 1 file",
+            "k/b.yml: b cannot be set: the alias \"*x\" has no anchor before it",
+            "use --text if the * belongs to it",
+        ],
+    );
+    assert_eq!(place.all(), before);
+    place
+        .run(&["set", "k/[ac].yml", "b", "*x"])
+        .expect(0, "", &["2 values in 2 files changed"]);
+    assert_eq!(place.read("k/a.yml"), "a: &x 1\nb: *x\n");
+    assert_eq!(place.read("k/c.yml"), "b: \"*x\"\n");
+}
+
+#[test]
 fn a_change_of_many_files_is_never_a_guess() {
     let place = kubernetes();
     place.write(

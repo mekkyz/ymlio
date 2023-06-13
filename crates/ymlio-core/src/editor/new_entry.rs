@@ -142,8 +142,9 @@ fn fill(places: &Places, collection: NodeId, entries: &[NewEntry]) -> Result<(St
 pub(super) fn first_in_document(places: &Places, entry: &NewEntry) -> Result<(String, Checked)> {
     let text = entries_text(places, 0, std::slice::from_ref(entry))?;
     let tree = parse_plain(&text);
-    let mut expected = Expected::documents(vec![Item::whole(&tree)]);
-    expected.comments = places.tree.comment_texts().chain(tree.comment_texts()).collect();
+    let mut expected = Expected::like(places);
+    expected.documents = vec![Item::whole(&tree)];
+    expected.comments.extend(tree.comment_texts());
     expected.areas.push(Span::new(0, places.text.len()));
     let value_places = Places::new(&tree);
     let end = places.text.len().max(if places.text == BYTE_ORDER_MARK {
