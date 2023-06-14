@@ -745,6 +745,9 @@ impl<S: Surface> View<S> {
             self.mode = Mode::Outside;
             return;
         }
+        if let Err(problem) = self.session.check_text() {
+            return self.session.say_problem(&problem);
+        }
         self.session.message = None;
         self.mode = Mode::Review(Review::new(&mut self.session, &self.theme));
     }

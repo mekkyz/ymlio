@@ -53,10 +53,8 @@ impl Review {
             lines.extend(lines_of(hunk, theme, digits));
         }
         lines.push(Line::default());
-        if let Some(problem) = &session.outline.problem {
-            let line = problem.place.map_or(1, |place| place.line);
-            let text = format!(" line {line} still cannot be read: {}", problem.message);
-            lines.push(Line::text(text, theme.error));
+        if let Some(text) = session.what_is_unreadable() {
+            lines.push(Line::text(format!(" line {text}"), theme.error));
         }
         if let Some(commands) = &commands {
             lines.push(Line::text(" the same as a command".into(), theme.faint));
