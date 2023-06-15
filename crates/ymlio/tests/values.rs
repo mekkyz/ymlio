@@ -466,6 +466,19 @@ fn a_star_needs_an_anchor_or_quotes() {
     }
 }
 
+#[test]
+fn a_repair_says_what_is_left() {
+    let place = Workplace::new(&[("a.yml", "a: \"x\nb: *foo\n"), ("b.yml", "a: \"x\nb: 1\n")]);
+    place.run(&["get", "a.yml", "b"]).expect(
+        2,
+        "",
+        &["After this change one thing is left: line 2, the alias \"*foo\" has no anchor before it. Nothing was written."],
+    );
+    place
+        .run(&["get", "b.yml", "b"])
+        .expect(2, "", &["With this change the file can be read. Nothing was written."]);
+}
+
 /// Such as `command[-c=]` for `-c=/etc/app.conf`.
 #[test]
 fn paths_from_the_log_lead_to_the_same_texts() {

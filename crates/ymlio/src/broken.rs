@@ -60,7 +60,13 @@ pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
     }
     show_changes(&mut rows, tree.text(), best);
     rows.push(text(""));
-    rows.push(text("With this change the file can be read. Nothing was written."));
+    rows.push(text(match parse(&best.text).unknown_aliases().first() {
+        None => "With this change the file can be read. Nothing was written.".into(),
+        Some(next) => format!(
+            "After this change one thing is left: {}. Nothing was written.",
+            sentence(next)
+        ),
+    }));
     let line = |problem: &Problem| problem.place.map_or(1, |place| place.line);
     if best.causes.iter().all(|cause| line(cause) != line(problem)) {
         let stop = format!("Reading stopped at line {}: {}.", line(problem), problem.message);
