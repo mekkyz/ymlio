@@ -497,7 +497,7 @@ fn devices_and_pipes_never_block() {
     ran.expect(
         0,
         "",
-        &["note: b.yml, folder, q.yml, r.yml are symbolic links and left out"],
+        &["note: b.yml, folder, q.yml, r.yml are symbolic links and are left out"],
     );
     place.run(&["set", "*.yml", "a", "2"]).expect(0, "", &notes);
     place

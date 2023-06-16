@@ -85,7 +85,7 @@ fn define(command: Command) -> Command {
             "Write a stream with --- between the files,\nwithout their names",
         ))
         .arg(switch("short-keys", "Leave .yml out of the keys"))
-        .arg(force("Overwrite the file, also if it is not from ymlio"))
+        .arg(force("Overwrite the file, even if it is not from ymlio"))
         .arg(switch("delete", "With --into: remove the entries whose file is gone"))
         .arg(dry_run("Show the changed lines, write nothing"));
     PartOptions::flags(command)
@@ -324,7 +324,7 @@ fn combined(call: &Call, found: &[FoundFile], output: &str, before: Option<&[u8]
     for file in found {
         let is_text = !is_yaml_name(&file.name);
         if has_documents && is_text && !file.is_named {
-            say_note(format!("{} is not YAML and left out", file.place));
+            say_note(format!("{} is not YAML and is left out", file.place));
             continue;
         }
         let content = read_content(Path::new(&file.place)).map_err(|error| explain(call, &file.place, &error))?;

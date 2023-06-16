@@ -68,7 +68,7 @@ pub(super) fn draw(pen: &mut Pen, theme: &Theme, layout: &mut Layout, top: &mut 
     pen.fill(0..width, 0, theme.bar);
     pen.put(1, 0, width, "all keys", theme.accent.patch(theme.bar));
     if width >= 60 {
-        let text = "the mouse works too, with shift it marks text";
+        let text = "the mouse works too, hold shift to select text";
         pen.put_right(12, 0, width - 1, text, theme.faint.patch(theme.bar));
     }
     let is_wide = width >= 76;

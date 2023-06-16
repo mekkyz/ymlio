@@ -813,7 +813,7 @@ fn what_cannot_go_back_is_explained() {
             "a: 1\nb: 2\n",
             whole,
             vec![("a.yml", "gone"), ("b.yml", "gone"), ("c.yml", "1\n")],
-            "not one of the parts is there, the first would be a.yml",
+            "none of the parts is there, the first would be a.yml",
         ),
         ("no YAML", "a: 1\n", whole, vec![("a.yml", "b: c: d\n")], "a.yml: "),
         (

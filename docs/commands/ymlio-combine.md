@@ -52,7 +52,7 @@ ymlio combine k8s --documents --stdout | kubectl apply -f -
       --documents          Write a stream with --- between the files,
                            without their names
       --short-keys         Leave .yml out of the keys
-  -f, --force              Overwrite the file, also if it is not from ymlio
+  -f, --force              Overwrite the file, even if it is not from ymlio
       --delete             With --into: remove the entries whose file is gone
   -n, --dry-run            Show the changed lines, write nothing
       --at <PATH>          Take apart the map or the list at this path,

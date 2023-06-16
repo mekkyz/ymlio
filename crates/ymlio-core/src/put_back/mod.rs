@@ -551,7 +551,7 @@ fn missing_parts(missing: &[PartChange], has_none: bool) -> Problem {
     let names: Vec<_> = missing.iter().map(|change| change.name.clone()).collect();
     let first = names.first().cloned().unwrap_or_default();
     if has_none {
-        let message = format!("not one of the parts is there, the first would be {first}");
+        let message = format!("none of the parts is there, the first would be {first}");
         return Problem::new(
             "no-parts",
             message,

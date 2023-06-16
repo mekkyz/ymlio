@@ -70,7 +70,7 @@ impl PartOptions {
         let at = match call.value("at").filter(|at| !at.is_empty()) {
             Some(_) if line.is_some() => {
                 return Err(Failure::wrong_use(format!(
-                    "{word} already names a place, so --at is too much"
+                    "{word} already names a place, so --at is not needed"
                 )));
             }
             Some(at) => Some(Wanted::path(call, &at)?),

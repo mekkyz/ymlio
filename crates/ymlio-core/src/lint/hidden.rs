@@ -135,7 +135,7 @@ impl Linter<'_, '_> {
             let (code, name) = (u32::from(letter), name(letter).unwrap_or_default());
             let message = match count {
                 1 => format!("The invisible character U+{code:04X} ({name}) {effect}."),
-                _ => format!("The invisible character U+{code:04X} ({name}) {effect}. It is there {count} times."),
+                _ => format!("The invisible character U+{code:04X} ({name}) {effect}. It appears {count} times."),
             };
             self.add(Rule::InvisibleCharacter, span, message, fix);
         }

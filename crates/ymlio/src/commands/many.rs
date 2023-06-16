@@ -80,7 +80,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     for file in &files {
         if std::fs::symlink_metadata(&file.place).is_ok_and(|found| found.file_type().is_symlink()) {
             say_note(format!(
-                "{} is a symbolic link and left out, name it alone to change it",
+                "{} is a symbolic link and is left out, name it alone to change it",
                 file.place
             ));
             continue;
@@ -120,8 +120,8 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
 fn say_templates(templates: &[String]) {
     match templates {
         [] => {}
-        [template] => say_note(format!("{template} is a template and left out")),
-        _ => say_note(format!("{} are templates and left out", some_of(templates, 3))),
+        [template] => say_note(format!("{template} is a template and is left out")),
+        _ => say_note(format!("{} are templates and are left out", some_of(templates, 3))),
     }
 }
 

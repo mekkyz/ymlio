@@ -100,7 +100,7 @@ pub(crate) fn plan<'t>(places: &Places<'t>, options: &SplitOptions) -> Result<Pl
     if is_by_document {
         if at.is_some() {
             let message = "a split by document cannot start at a path";
-            return Err(Problem::new("wrong-options", message, "use only one of both"));
+            return Err(Problem::new("wrong-options", message, "use only one of them"));
         }
         planner.add_documents(&filled)?;
     } else {

@@ -225,7 +225,7 @@ fn a_change_of_many_files_is_never_a_guess() {
         .expect(
             0,
             "k8s/deep/mail.yaml:4  spec.replicas  2 -> 5\nk8s/shop.yml:4        spec.replicas  1 -> 5\n",
-            &["k8s/chart.yaml is a template and left out"],
+            &["k8s/chart.yaml is a template and is left out"],
         );
     place
         .run(&[
