@@ -177,7 +177,7 @@ fn is_like_version(word: &str, key: &str, is_key: bool) -> bool {
     if is_version_key(&words) {
         return true;
     }
-    // such as tag_ratio, which is no tag
+    // such as tag_ratio, which is not a tag
     if !is_key && has(AMOUNTS) {
         return false;
     }
@@ -193,7 +193,7 @@ fn is_like_version(word: &str, key: &str, is_key: bool) -> bool {
     is_key || is_usual
 }
 
-/// True for a number such as `99.99` that is no version.
+/// True for a number such as `99.99` that is not a version.
 pub(super) fn is_amount(word: &str) -> bool {
     let Some((whole, part)) = unsigned(word).split_once('.') else {
         return false;

@@ -77,7 +77,7 @@ impl Patience {
         }
     }
 
-    /// For every answer that is no refusal.
+    /// For every answer that is not a refusal.
     pub(super) fn renew(&mut self) {
         self.refused = None;
     }

@@ -1,4 +1,4 @@
-//! The history of one value from git. Versions are compared place by place, so sorting or indenting is no change.
+//! The history of one value from git. Versions are compared place by place, so sorting or indenting does not count as a change.
 
 mod address;
 mod git;

@@ -252,7 +252,7 @@ mod tests {
                 "x: &x 1\na:\n  b: *x\n",
             ),
             (
-                "value behind an alias",
+                "value of an alias",
                 "a: &a\n  b: 1\nc: *a\n",
                 "a",
                 "&a\nb: 2\n",

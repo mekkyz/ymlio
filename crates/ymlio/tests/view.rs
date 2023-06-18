@@ -32,7 +32,7 @@ const OPENS: &str = "YMLIO_TEST_OPENS";
 /// Long enough for a computer that is busy with other things.
 const PATIENCE: Duration = Duration::from_secs(30);
 
-/// This is no test of its own: the others start this program once more with a file, and then the view is here.
+/// This is not a test of its own: the others start this program once more with a file, and then the view is here.
 #[test]
 fn opens_the_file_of_another_test() {
     let Some(file) = std::env::var_os(OPENS) else { return };
