@@ -37,6 +37,16 @@ impl Session {
         is_possible.then_some(commands)
     }
 
+    /// A file that programs can read stays one.
+    pub(crate) fn check_text(&self) -> Result<()> {
+        let before = self.gone.as_ref().unwrap_or(&self.saved);
+        let checked = parse(&self.outline.text).check_after(&parse(before));
+        checked.map_err(|problem| Problem {
+            message: format!("this cannot be written, no program can read it: {}", problem.message),
+            ..problem
+        })
+    }
+
     /// Never writes over a file that another program has changed.
     pub(crate) fn save(&mut self) -> Result<Saved> {
         let Some(file) = self.file.clone() else {
@@ -57,6 +67,7 @@ impl Session {
             Err(problem) if problem.code == "no-file" => None,
             Err(problem) => return Err(problem),
         };
+        self.check_text()?;
         let options = WriteOptions {
             wait: Duration::from_secs(5),
             ..WriteOptions::default()

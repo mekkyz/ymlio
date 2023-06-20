@@ -439,6 +439,19 @@ mod tests {
     }
 
     #[test]
+    fn a_part_with_an_alias_without_an_anchor_changes_nothing() {
+        let parts = [Given {
+            kind: "yaml",
+            name: "a.yml",
+            text: "*.example.com\n",
+        }];
+        let answer = put_back("a: 1\n", "", &parts);
+        has(&answer, r#"{"refused":{"message":""#);
+        has(&answer, r#"the alias \"*.example.com\" has no anchor before it"#);
+        assert!(!answer.contains("summary"));
+    }
+
+    #[test]
     fn a_broken_part_changes_nothing() {
         let parts = [
             Given {

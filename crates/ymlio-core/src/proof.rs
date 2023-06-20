@@ -1,5 +1,6 @@
 //! Compares the data of two texts before one of them may be written.
 
+use crate::anchors::UnknownAliases;
 use crate::expected::Checked;
 use crate::problem::{Note, Problem, Result};
 use crate::second_opinion::{self, SecondOpinion};
@@ -32,17 +33,14 @@ impl Proof {
             }
         }
         let comments = same_comments(before, after)?;
-        let second_opinion = second_opinion::ask(before)?.and(second_opinion::ask(after)?);
-        Ok(Proof {
-            nodes,
-            comments,
-            second_opinion,
-        })
+        Proof::of(Checked { nodes, comments }, &[before], after)
     }
 
-    pub(crate) fn of(checked: Checked, texts: &[&Tree]) -> Result<Proof> {
+    /// `after` is the text that will be written.
+    pub(crate) fn of(checked: Checked, before: &[&Tree], after: &Tree) -> Result<Proof> {
         let proof = Proof::known(checked, SecondOpinion::Agrees);
-        texts.iter().try_fold(proof, |proof, tree| proof.with(tree))
+        let proof = before.iter().try_fold(proof, |proof, tree| proof.with(tree))?;
+        proof.written(&UnknownAliases::of(before), after)
     }
 
     pub(crate) fn known(checked: Checked, second_opinion: SecondOpinion) -> Proof {
@@ -50,6 +48,15 @@ impl Proof {
             nodes: checked.nodes,
             comments: checked.comments,
             second_opinion,
+        }
+    }
+
+    /// Refuses a text that no program can read. Mistakes that were there before may stay.
+    pub(crate) fn written(self, before: &UnknownAliases, after: &Tree) -> Result<Proof> {
+        after.check()?;
+        match after.new_unknown_alias(before) {
+            Some(problem) => Err(problem.without_place()),
+            None => self.with(after),
         }
     }
 
@@ -251,6 +258,27 @@ mod tests {
         }
         for word in ["hello", "nothing", "a:b", "v1.2", "80, 443", "-x", "---x"] {
             compare(&format!("a: {word}\n"), &format!("a: \"{word}\"\n")).unwrap();
+        }
+    }
+
+    /// Whatever wrote the text, it comes past here.
+    #[test]
+    fn a_text_that_no_program_can_read_is_never_proven() {
+        let prove = |before: &str, after: &str| {
+            let (before, after) = (parse(before), parse(after));
+            Proof::of(Checked::default(), &[&before], &after).map_err(|problem| problem.code)
+        };
+        for (before, after, expected) in [
+            ("", "a: *x\n", "unknown-alias"),
+            ("a: *x\n", "a: *x\nb: *x\n", "unknown-alias"),
+            ("a: *x\n", "a: *y\n", "unknown-alias"),
+            ("a: &x 1\nb: *x\n", "a: 1\nb: *x\n", "unknown-alias"),
+            ("a: 1\n", "a: [1\n", "unclosed-bracket"),
+        ] {
+            assert_eq!(prove(before, after).unwrap_err(), expected, "{before:?} to {after:?}");
+        }
+        for (before, after) in [("a: *x\nb: *x\n", "c: *x\n"), ("", "a: &x 1\nb: *x\n")] {
+            prove(before, after).unwrap();
         }
     }
 

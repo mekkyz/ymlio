@@ -302,7 +302,7 @@ pub(super) fn with_old_style(places: &Places, old: NodeId, value: &Places, root:
     }
     let Some(anchor) = old_node
         .anchor
-        .filter(|_| node.anchor.is_none() && node.kind != Kind::Alias)
+        .filter(|_| node.anchor.is_none() && node.kind != Kind::Alias && !value.tree.wants_anchor_of(places.tree, old))
     else {
         return text;
     };

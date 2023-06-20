@@ -146,7 +146,7 @@ impl FromStr for Path {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Typed {
     Step(Step),
-    /// The list item with this value, `[name=web]`.
+    /// The list item with this value, `[name=web]`, or the text that is or starts with the key, `[PORT=]`.
     Item {
         key: String,
         value: String,
@@ -228,10 +228,16 @@ pub(crate) fn read_steps(text: &str) -> Result<Vec<Typed>> {
     }
 }
 
-/// Parses `name=web]` and returns the rest. The value may be in double quotes.
+/// Parses `name=web]` and returns the rest. Both parts may be in double quotes.
 fn read_item(text: &str) -> Option<(Typed, &str)> {
-    let (key, rest) = text.split_once('=')?;
-    if key.is_empty() || key.contains([']', '[', '"']) {
+    let (key, rest) = if text.starts_with('"') {
+        let (key, after) = quoted_key(text)?;
+        (key, after.strip_prefix('=')?)
+    } else {
+        let (key, rest) = text.split_once('=')?;
+        (key.to_string(), rest)
+    };
+    if key.is_empty() || !text.starts_with('"') && key.contains([']', '[', '"']) {
         return None;
     }
     let (value, after) = if rest.starts_with('"') {
@@ -241,7 +247,6 @@ fn read_item(text: &str) -> Option<(Typed, &str)> {
         let (value, after) = rest.split_once(']')?;
         (value.to_string(), after)
     };
-    let key = key.to_string();
     Some((Typed::Item { key, value }, after))
 }
 
@@ -387,6 +392,7 @@ mod tests {
             ("a[x]", "needs a number"),
             ("a[-1]", "needs a number"),
             ("a[name=web]", "needs a number such as [0] in place of [name=web]"),
+            ("a[PORT=]", "needs a number such as [0] in place of [PORT=]"),
             ("a[+1]", "needs a number"),
             ("a[99999999999999999999999]", "needs a number"),
             ("a[0", "without a ]"),

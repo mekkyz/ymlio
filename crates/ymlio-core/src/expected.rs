@@ -1,5 +1,6 @@
 //! Describes the data that a new text must have, and compares it with what was written.
 
+use crate::anchors::UnknownAliases;
 use crate::change::{Edit, apply};
 use crate::entries::{Places, is_gap};
 use crate::lines::line_end;
@@ -164,6 +165,10 @@ impl<'a> Expected<'a> {
         for (item, document) in self.documents.iter().zip(found) {
             check.document(*item, document.root)?;
         }
+        let is_new = |base| after.new_unknown_alias(&UnknownAliases::of(&[base]));
+        if let Some(problem) = self.base.and_then(is_new) {
+            return Err(problem.without_place());
+        }
         Ok(Checked {
             nodes: check.nodes,
             comments: self.check_comments(after)?,
@@ -302,6 +307,11 @@ impl<'a> Expected<'a> {
             let beside = places.comments_between(outer.end as usize, line_end).last();
             let end = beside.map_or(outer.end, |comment| comment.span.end);
             areas.push(Span::new(start, end as usize));
+            if entry.is_none() && places.is_absent(*id) {
+                // the first value of a document goes below its comments
+                let end = places.region(places.node(*id).document as usize).content_end;
+                areas.push(Span::new(end, end));
+            }
             let around = entry
                 .map(|entry| entry.owner)
                 .filter(|owner| self.is_emptied(places, *owner));
@@ -652,14 +662,13 @@ impl<'a> Comparison<'a, '_, '_> {
     fn leads_to_same(&self, alias: Source<'a>, new: NodeId) -> bool {
         let Source { tree, node } = alias;
         let key = std::ptr::from_ref(tree);
-        let is_base = self.expected.is_base(tree);
         let found = self.after.anchors().target(new);
         let given = self.expected.targets.get(&(key, node)).copied();
         let (target, target_tree) = match (tree.anchors().target(node), given, self.expected.base) {
             (Some(target), _, _) => (target, key),
             (None, Some(target), Some(base)) => (target, std::ptr::from_ref(base)),
-            // a new value may use any visible anchor, and an unknown alias stays unknown
-            (None, _, _) => return found.is_some() != is_base || self.expected.base.is_none() && found.is_none(),
+            // a new anchor may be what an unknown alias waits for
+            (None, _, _) => return true,
         };
         let Some(found) = found else { return false };
         match self.partners.get(&(target_tree, target)) {
