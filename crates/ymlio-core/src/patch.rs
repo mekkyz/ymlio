@@ -542,6 +542,28 @@ mod tests {
     }
 
     #[test]
+    fn types_and_keys_of_a_new_value_are_kept() {
+        for (value, expected) in [
+            ("!t [1]", "c: !t\n  - 1\n"),
+            ("!t {}", "c: !t {}\n"),
+            (
+                "{x: !t [1], z: [!u {b: 1}, !v []]}",
+                "c:\n  x: !t\n    - 1\n  z:\n    - !u\n      b: 1\n    - !v []\n",
+            ),
+            ("{1: a, ~: b, '2': c}", "c:\n  1: a\n  null: b\n  \"2\": c\n"),
+            ("{{x: 1}: 2}", "c: {{x: 1}: 2}\n"),
+            ("{!t k: 1}", "c: {!t k: 1}\n"),
+        ] {
+            let operation = format!("[{{op: add, path: /c, value: {value}}}]");
+            assert_eq!(patch("a: 1\n", &operation), format!("a: 1\n{expected}"), "{value}");
+        }
+        let found = patch("a: 1\n", "[{op: add, path: /c, value: {*x : 1}}]");
+        assert!(found.contains("the alias \"*x\" has no anchor"), "{found}");
+        let with_short_name = "%TAG !e! t:e,1:\n--- [{op: add, path: /c, value: !e!b [1]}]\n";
+        assert_eq!(patch("a: 1\n", with_short_name), "a: 1\nc: !<t:e,1:b>\n  - 1\n");
+    }
+
+    #[test]
     fn every_operation_changes_only_its_place() {
         let text = "# top\na: 1 # one\nlist: # all\n  # first\n  - x\n  - z\nmap:\n  k: {v: 1}\n";
         for (operation, expected) in [
