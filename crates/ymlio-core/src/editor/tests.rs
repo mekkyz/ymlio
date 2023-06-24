@@ -202,6 +202,11 @@ fn a_text_stays_a_text() {
         // for programs with YAML 1.1 these characters are line breaks
         ("a: !b x\n", "1\n\u{85}2", LikeBefore, "a: !b \"1\\n\\x852\"\n", ""),
         ("a: !b x\n", "1\u{2028}2", LikeBefore, "a: !b \"1\\u20282\"\n", ""),
+        // PyYAML refuses these characters without an escape and the tab without quotes
+        ("a: 'x'\n", "1\u{7f}2", LikeBefore, "a: \"1\\x7F2\"\n", ""),
+        ("a: 'x'\n", "1\u{ffff}2", Text, "a: \"1\\uFFFF2\"\n", ""),
+        ("a: x\n", "1\t2", LikeBefore, "a: \"1\\t2\"\n", ""),
+        ("a: !b x\n", "1\t2", LikeBefore, "a: !b \"1\\t2\"\n", ""),
         (
             "a: text\n",
             "null",

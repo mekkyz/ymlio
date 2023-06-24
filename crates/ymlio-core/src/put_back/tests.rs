@@ -366,6 +366,14 @@ fn changed_parts_go_back_to_their_place() {
             "replaced a.txt".into(),
         ),
         (
+            "text with a character that needs an escape",
+            "a.txt: {__RAW: 'x'}\n",
+            whole,
+            vec![("a.txt", "a\u{7f}b")],
+            "a.txt: {__RAW: \"a\\x7Fb\"}\n".into(),
+            "replaced a.txt".into(),
+        ),
+        (
             "text in windows line endings",
             "a.txt:\r\n  __RAW: |\r\n    one\r\n",
             whole,
