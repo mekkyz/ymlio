@@ -400,14 +400,22 @@ impl<'t> Put<'t> {
             // a tab is allowed before some values only
             start = blanks;
         }
-        let mut before = "";
+        let mut before = String::new();
         if is_first_on_line(text, start) {
             site.indent = places.column(start);
         } else if value.is_block_collection() && !value.has_properties() {
-            before = places.newline;
+            before.push_str(places.newline);
         }
         let mut moved = site.moved(value, value_start, value_end, false);
         let beside = places.comments_between(end, line_end(text, end)).first();
+        let header = places.header_comment(self.old).filter(|_| self.area_end.is_none());
+        if let Some(header) = header.map(|comment| places.comment_text(comment)) {
+            if beside.is_none() && !value.has_block_style() && value.places.comments.is_empty() {
+                moved = format!("{moved} {header}");
+            } else {
+                before = format!("{header}{}{}", places.newline, spaces(site.indent));
+            }
+        }
         if let Some(comment) = beside.filter(|_| value.has_block_style() || !value.places.comments.is_empty()) {
             // it was next to the last line of the old value
             end = comment.span.start as usize;
@@ -453,7 +461,8 @@ impl<'t> Put<'t> {
         let mut end = self.with_key_comment(end, value, &mut site);
         let header = places.header_comment(old);
         let header = header.map_or("", |comment| places.comment_text(comment));
-        let is_one_line = !value.has_block_style() && value.places.comments.is_empty();
+        let has_comment_beside = !places.comments_between(end, line_end(text, end)).is_empty();
+        let is_one_line = !value.has_block_style() && value.places.comments.is_empty() && !has_comment_beside;
         if !header.is_empty() && !is_one_line {
             site.key_comment = format!(" {header}");
         }
@@ -699,6 +708,12 @@ mod tests {
             ("---\n", "", "a: 1", "---\na: 1\n"),
             ("a: 1\nb: 2 # c\n", "", "x: 1 # d\n", "x: 1 # d\n# c\n"),
             ("a: 1\nb: 2 # c\n", "", "5", "5 # c\n"),
+            ("| # h\n  x\n", "", "5", "5 # h\n"),
+            ("| # h\n  x\n", "", "a: 1", "# h\na: 1\n"),
+            ("--- | # h\n  x\n", "", "a: 1", "--- # h\na: 1\n"),
+            ("--- !t # h\na: 1\n", "", "|\n  y\n", "--- # h\n|\n  y\n"),
+            ("&x !t # h\na: 1 # c\n", "", "5", "# h\n5 # c\n"),
+            ("a: !t # h\n  b: 1 # c\n", "a", "5", "a: # h\n  5 # c\n"),
             ("a: 1\n", "a", "# new\n5 # five\n", "a:\n  # new\n  5 # five\n"),
         ] {
             assert_eq!(put(text, path, value), expected, "{text:?} at {path} becomes {value:?}");
