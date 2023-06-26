@@ -12,10 +12,7 @@ use crate::lines::{
 use crate::path::Step;
 use crate::problem::{Problem, Result};
 use crate::proof::same_value;
-use crate::put::{
-    Site, Value, Way, comment_in_brackets, edit, first_possible, no_way, place_into_nothing, text_in_brackets,
-    with_value,
-};
+use crate::put::{Site, Value, Way, edit, first_possible, no_way, place_into_nothing, text_in_brackets, with_value};
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::{Kind, NodeId, TokenKind, Tree};
 use crate::write::{Braces, Spot, in_braces, is_json, parse_plain, quoted_if_needed};
@@ -292,8 +289,7 @@ pub(crate) fn flow_text(entry: &NewEntry, way: Way, is_json: bool) -> Result<Str
     let value = with_value(&entry.value, way, true, |value| {
         let json = || in_braces(value.places.tree, value.root?, Braces::Json);
         let has_comments = !value.places.comments.is_empty();
-        match is_json.then(json).flatten() {
-            _ if has_comments && value.root.is_none() => Err(comment_in_brackets()),
+        match (is_json && !has_comments).then(json).flatten() {
             Some(written) => Ok(written),
             None => text_in_brackets(value),
         }
