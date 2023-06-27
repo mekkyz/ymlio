@@ -63,6 +63,8 @@ jobs:
         run: cargo build --locked --package ymlio-core --target wasm32-unknown-unknown
       - name: The fuzz targets compile
         run: cargo check --locked --manifest-path crates/ymlio-core/fuzz/Cargo.toml --all-targets
+      - name: What libyaml is known to read differently
+        run: cargo test --locked --manifest-path crates/ymlio-core/fuzz/Cargo.toml --lib
       - name: The oldest supported Rust
         run: |
           oldest=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
