@@ -3,7 +3,7 @@
 use crate::entries::Places;
 use crate::json;
 use crate::lines::{is_mark, lines, move_right, without_break};
-use crate::parser::{Options, Templates, parse_with};
+use crate::parser::{LONGEST_KEY, Options, Templates, parse_with};
 use crate::reader::{Meaning, has_old_break, read};
 use crate::text::excerpt;
 use crate::tree::{Kind, NodeId, Style, Tree, Visit};
@@ -195,6 +195,10 @@ pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<Strin
                 }
             }
             written.push_str(separator);
+            if is_key && braces == Braces::Yaml && tree.node(id).outer().len() > LONGEST_KEY {
+                // other programs read such a key only after a question mark
+                written.push_str("? ");
+            }
             *count += 1;
         }
         let node = tree.node(id);

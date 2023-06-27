@@ -1,6 +1,6 @@
 //! Describes the data that a new text must have, and compares it with what was written.
 
-use crate::anchors::UnknownAliases;
+use crate::anchors::Unreadable;
 use crate::change::{Edit, apply};
 use crate::entries::{Places, is_gap};
 use crate::lines::line_end;
@@ -165,7 +165,7 @@ impl<'a> Expected<'a> {
         for (item, document) in self.documents.iter().zip(found) {
             check.document(*item, document.root)?;
         }
-        let is_new = |base| after.new_unknown_alias(&UnknownAliases::of(&[base]));
+        let is_new = |base| after.new_unreadable(&Unreadable::of(&[base]));
         if let Some(problem) = self.base.and_then(is_new) {
             return Err(problem.without_place());
         }

@@ -1,6 +1,6 @@
 //! Compares the data of two texts before one of them may be written.
 
-use crate::anchors::UnknownAliases;
+use crate::anchors::Unreadable;
 use crate::expected::Checked;
 use crate::problem::{Note, Problem, Result};
 use crate::second_opinion::{self, SecondOpinion};
@@ -40,7 +40,7 @@ impl Proof {
     pub(crate) fn of(checked: Checked, before: &[&Tree], after: &Tree) -> Result<Proof> {
         let proof = Proof::known(checked, SecondOpinion::Agrees);
         let proof = before.iter().try_fold(proof, |proof, tree| proof.with(tree))?;
-        proof.written(&UnknownAliases::of(before), after)
+        proof.written(&Unreadable::of(before), after)
     }
 
     pub(crate) fn known(checked: Checked, second_opinion: SecondOpinion) -> Proof {
@@ -52,9 +52,9 @@ impl Proof {
     }
 
     /// Refuses a text that no program can read. Mistakes that were there before may stay.
-    pub(crate) fn written(self, before: &UnknownAliases, after: &Tree) -> Result<Proof> {
+    pub(crate) fn written(self, before: &Unreadable, after: &Tree) -> Result<Proof> {
         after.check()?;
-        match after.new_unknown_alias(before) {
+        match after.new_unreadable(before) {
             Some(problem) => Err(problem.without_place()),
             None => self.with(after),
         }

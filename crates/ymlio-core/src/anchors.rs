@@ -1,5 +1,6 @@
 //! Resolves aliases and works out how large a text gets if they are expanded.
 
+use crate::parser::MOST_REMARKS;
 use crate::problem::{Problem, Result};
 use crate::text::{Span, excerpt};
 use crate::tree::{Kind, NodeId, Tree, Visit};
@@ -141,16 +142,25 @@ impl Sum {
     }
 }
 
-/// How often each alias without an anchor was there before a change.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct UnknownAliases<'text>(HashMap<&'text str, usize>);
+/// Remarks about a text that no other program reads.
+const REFUSED_ELSEWHERE: [&str; 2] = ["letter-in-tag", "long-key"];
 
-impl<'text> UnknownAliases<'text> {
-    pub(crate) fn of(texts: &[&Tree<'text>]) -> UnknownAliases<'text> {
-        let mut found = UnknownAliases::default();
+/// What other programs refused already before a change, and how often it was there.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Unreadable<'text> {
+    aliases: HashMap<&'text str, usize>,
+    remarks: HashMap<&'static str, usize>,
+}
+
+impl<'text> Unreadable<'text> {
+    pub(crate) fn of(texts: &[&Tree<'text>]) -> Unreadable<'text> {
+        let mut found = Unreadable::default();
         for tree in texts {
             for alias in tree.anchors().unknown() {
-                *found.0.entry(tree.alias(*alias)).or_default() += 1;
+                *found.aliases.entry(tree.alias(*alias)).or_default() += 1;
+            }
+            for remark in tree.remarks() {
+                *found.remarks.entry(remark.code).or_default() += 1;
             }
         }
         found
@@ -205,18 +215,28 @@ impl<'text> Tree<'text> {
             return Ok(());
         }
         self.check()?;
-        self.new_unknown_alias(&UnknownAliases::of(&[before]))
-            .map_or(Ok(()), Err)
+        self.new_unreadable(&Unreadable::of(&[before])).map_or(Ok(()), Err)
     }
 
-    /// The first alias without an anchor that is new.
-    pub(crate) fn new_unknown_alias(&self, before: &UnknownAliases) -> Option<Problem> {
+    /// The first new thing that other programs refuse.
+    pub(crate) fn new_unreadable(&self, before: &Unreadable) -> Option<Problem> {
+        let known = |code: &str| before.remarks.get(code).copied().unwrap_or(0);
+        let new_remark = REFUSED_ELSEWHERE.iter().find_map(|code| {
+            // a full list says nothing about what is new
+            let is_full = before.remarks.values().sum::<usize>() >= MOST_REMARKS;
+            let mut remarks = self.remarks().iter().filter(|remark| remark.code == *code);
+            remarks.nth(known(code)).filter(|_| !is_full).cloned()
+        });
+        self.new_unknown_alias(before).or(new_remark)
+    }
+
+    fn new_unknown_alias(&self, before: &Unreadable) -> Option<Problem> {
         let mut seen: HashMap<&str, usize> = HashMap::new();
         let new = self.anchors().unknown().iter().find(|alias| {
             let name = self.alias(**alias);
             let count = seen.entry(name).or_default();
             *count += 1;
-            *count > before.0.get(name).copied().unwrap_or(0)
+            *count > before.aliases.get(name).copied().unwrap_or(0)
         })?;
         self.explain_unknown(&[*new], |_| "further down".into()).pop()
     }
