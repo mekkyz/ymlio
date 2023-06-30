@@ -8,7 +8,7 @@ mod tests;
 use crate::change::{Action, Change, Changed};
 use crate::combine::{File, raw_value};
 use crate::delete;
-use crate::editor::{NewEntry, insert};
+use crate::editor::{NewEntry, adapted_breaks, insert};
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
 use crate::names::{clean, compare_names, folder_of, is_yaml_name, key_for, safe_in_name, short_key};
@@ -476,7 +476,18 @@ impl Work<'_> {
         let old: HashSet<&str> = self.plan.files().iter().map(|file| file.name.as_str()).collect();
         let is_added = |name: &str| added.contains(name);
         let was_there = |name: &str| old.contains(name);
+        let texts = self.plan.files().iter().filter(|file| file.mark.is_some());
+        let old_texts: HashSet<&str> = texts.map(|file| file.name.as_str()).collect();
         for (name, given) in &self.given {
+            let is_text = found.get(name.as_str()).is_some_and(|file| file.mark.is_some());
+            if is_text && !given.is_text && !old_texts.contains(name.as_str()) {
+                let message = format!("{name} would be read as a text by the next split, because of its only key");
+                return Err(Problem::new(
+                    "wrong-mark",
+                    message,
+                    "__RAW and __IMPORT cannot be the only key",
+                ));
+            }
             let message = match found.get(name.as_str()) {
                 _ if !was_there(name) && !is_added(name) => continue,
                 None if is_added(name) => {
@@ -571,7 +582,7 @@ fn missing_parts(missing: &[PartChange], has_none: bool) -> Problem {
 }
 
 fn has_same_data(places: &Places, file: &PlannedFile, given: &str) -> bool {
-    if file.mark.is_some() || file.part.text == given {
+    if file.mark.is_some() || file.part.text == given || adapted_breaks(given, places.newline) == file.part.text {
         return true;
     }
     let keeps_directives = file.part.path.is_empty() && places.has_directives(file.part.document);

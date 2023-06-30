@@ -196,8 +196,10 @@ impl Places<'_> {
         let leaf = self.last_leaf(self.root(document)?);
         let is_open =
             self.is_block_text(leaf) && self.end(leaf) >= self.text.len() && !self.text.ends_with(['\n', '\r']);
-        let ending = slice(self.text, self.node(leaf).span.start as usize, self.header_end(leaf));
-        if !is_open || ending.contains('-') {
+        let header_end = self.header_end(leaf);
+        let ending = slice(self.text, self.node(leaf).span.start as usize, header_end);
+        let is_empty = count_breaks(slice(self.text, header_end, self.text.len())) == 0;
+        if !is_open || is_empty || ending.contains('-') {
             return None;
         }
         self.other_header(leaf, "-")

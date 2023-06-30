@@ -903,6 +903,13 @@ fn what_cannot_go_back_is_explained() {
             "change it at the anchor &x on line 1",
         ),
         (
+            "a part that becomes a text",
+            "- a\n",
+            whole,
+            vec![("item-1.yml", "__RAW: b\n")],
+            "item-1.yml would be read as a text by the next split",
+        ),
+        (
             "comment inside braces",
             "{a: 1}\n",
             whole,
