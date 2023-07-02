@@ -3,12 +3,12 @@
 use super::*;
 use ymlio_core::{Editor, ReadAs, SetOptions, SplitOptions, parse};
 
-/// All actions in order, found without the library. `None` if one is never closed, as no program accepts that.
+/// All actions in order, found without the library. `None` if there is a broken one, as no program accepts that.
 fn actions(text: &str) -> Option<Vec<&str>> {
     let mut found = Vec::new();
     let mut at = 0;
-    while let Some(start) = text[at..].find(['{']).map(|start| at + start) {
-        let end = match text.as_bytes().get(start + 1) {
+    while let Some(start) = text[at..].find('{').map(|start| at + start) {
+        let close = match text.as_bytes().get(start + 1) {
             Some(b'{') => "}}",
             Some(b'%') => "%}",
             // only Jinja has such comments, in a Helm chart this is normal text
@@ -18,17 +18,43 @@ fn actions(text: &str) -> Option<Vec<&str>> {
                 continue;
             }
         };
-        let opener = &text[start..start + 2];
-        let inside = text[start + 2..].split_once(end)?.0;
-        let words = inside.trim_matches(['-', ' ', '\t', '\n', '\r']);
-        let is_open_comment = words.starts_with("/*") && !words.ends_with("*/");
-        if inside.contains(opener) || is_open_comment {
-            return None;
-        }
-        at = start + 2 + inside.len() + 2;
+        at = start + 2 + length(&text[start + 2..], &text[start..start + 2], close)?;
         found.push(&text[start..at]);
     }
     Some(found)
+}
+
+/// The length up to the end of the closing mark. `None` for an open quote or comment and for an action in an action.
+fn length(inside: &str, open: &str, close: &str) -> Option<usize> {
+    let words = inside.trim_start_matches(['-', ' ', '\t', '\n', '\r']);
+    let mut at = inside.len() - words.len();
+    if open == "{#" || words.starts_with("/*") {
+        let end = if open == "{#" { at } else { at + words.find("*/")? };
+        return Some(end + inside[end..].find(close)? + 2);
+    }
+    loop {
+        let rest = &inside[at..];
+        let letter = rest.chars().next()?;
+        if rest.starts_with(close) {
+            return Some(at + 2);
+        }
+        if rest.starts_with(open) {
+            return None;
+        }
+        at += match letter {
+            '"' | '\'' | '`' => {
+                let is_escaped = |end: usize| letter != '`' && rest[..end].ends_with('\\');
+                let mut ends = rest.match_indices(letter).map(|(end, _)| end).skip(1);
+                let quoted = &rest[..=ends.find(|end| !is_escaped(*end))?];
+                // only Jinja has text over several lines in simple quotes
+                if letter != '`' && quoted.contains('\n') && quoted.contains(close) {
+                    return None;
+                }
+                quoted.len()
+            }
+            _ => letter.len_utf8(),
+        };
+    }
 }
 
 pub fn templates(input: &[u8]) {
@@ -81,9 +107,7 @@ pub fn templates(input: &[u8]) {
     assert!(after_tree.problems().is_empty(), "{what}");
     none_is_lost(&lines_with_actions(text), &lines_with_actions(&after), &what);
     if (how / 3) % 4 == 0 {
-        let (before, behind) = lines_around(text, 0, node.span.end as usize);
-        let is_kept = after.starts_with(before) && after.ends_with(behind);
-        assert!(is_kept, "another line changed, {what}");
+        changes::other_lines_stay(&tree, target.node, &after, &what);
     }
 }
 
