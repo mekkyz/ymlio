@@ -282,7 +282,12 @@ impl Combiner<'_> {
 
     /// Parses the entry with one more key below it.
     fn check_entry(&self, written: &str, key: &str, value: &str) -> Result<()> {
-        let text = format!("{written}{}ymlio-end: 1\n", spaces(self.column));
+        let gap = if ends_at_key_column(written, self.column) {
+            self.newline
+        } else {
+            ""
+        };
+        let text = format!("{written}{gap}{}ymlio-end: 1\n", spaces(self.column));
         let (tree, value_tree) = (parse_plain(&text), parse_plain(value));
         tree.check()?;
         let places = Places::new(&tree);
@@ -296,8 +301,9 @@ impl Combiner<'_> {
             return Err(wrong());
         }
         check_value(&value_tree, &places, entry.value)?;
-        let expected: usize = value_tree.comments().count();
-        if places.comments.len() != expected {
+        let own = places.comment_range(&entries, 0);
+        let own = places.comments_between(own.start as usize, own.end as usize).len();
+        if own != value_tree.comments().count() || own != places.comments.len() {
             return Err(wrong());
         }
         Ok(())
@@ -796,6 +802,22 @@ mod tests {
             let plan = tree.plan_split(&crate::SplitOptions::default()).unwrap();
             let parts: Vec<_> = plan.files().iter().map(|file| file.part.text.trim_end()).collect();
             assert_eq!(parts, [text.trim_end(), "x: 1"], "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_comment_left_of_its_value_stays_with_it() {
+        let next = File::yaml("b.yml", "x: 1\n");
+        for (text, expected) in [
+            ("  x\n\n# end\n", "a.yml: x\n\n  # end\n"),
+            ("  a: 1\n\n# end\n", "a.yml:\n  a: 1\n\n  # end\n"),
+            ("  - |\n    x\n\n # end\n", "a.yml:\n  - |\n    x\n\n  # end\n"),
+            // there is no place left of this text
+            (">\n x\n\n# end\n", "a.yml: \"x\\n\"\n\n  # end\n"),
+        ] {
+            let combined = combine(&[File::yaml("a.yml", text), next.clone()]).unwrap().text;
+            assert_eq!(combined, format!("{expected}b.yml:\n  x: 1\n"), "{text:?}");
+            assert!(files_back(&combined)[0].1.ends_with("\n\n# end\n"), "{text:?}");
         }
     }
 
