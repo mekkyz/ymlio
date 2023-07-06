@@ -358,6 +358,14 @@ fn changed_parts_go_back_to_their_place() {
             "replaced a.txt".into(),
         ),
         (
+            "a value for a key with only a comment",
+            "a: # c\nb: # d\n",
+            whole,
+            vec![("a.yml", "5\n"), ("b.yml", "# d\nx: 1\n")],
+            "a: 5\nb:\n  # d\n  x: 1\n".into(),
+            "replaced a.yml|replaced b.yml".into(),
+        ),
+        (
             "text inside braces",
             "a.txt: {__RAW: 'x'}\n",
             whole,
