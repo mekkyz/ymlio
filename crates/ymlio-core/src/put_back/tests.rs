@@ -696,6 +696,15 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
             "removed db.yml".to_string(),
         ),
         (
+            "first part with comments above the ---",
+            "# one\n# two\n--- # three\na: 1\nb: 2\n",
+            whole,
+            vec!["a.yml"],
+            &[],
+            "---\nb: 2\n".into(),
+            "removed a.yml".into(),
+        ),
+        (
             "part with the comment beside the key",
             SITE,
             services,
