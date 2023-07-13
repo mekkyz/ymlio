@@ -912,6 +912,13 @@ fn what_cannot_go_back_is_explained() {
             "change it at the anchor &x on line 1",
         ),
         (
+            "nothing in a document",
+            "a: 1\n---\nb: 1\n",
+            whole,
+            vec![("document-2.yml", "\n")],
+            "document-2.yml: the file is empty, but a document needs a value",
+        ),
+        (
             "a part that becomes a text",
             "- a\n",
             whole,
