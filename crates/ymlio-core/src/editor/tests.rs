@@ -245,6 +245,7 @@ fn a_text_stays_a_text() {
             "the old value is a text, so [a, b] is written as a text too",
         ),
         ("a: text\n", "\"8080\"", LikeBefore, "a: \"8080\"\n", ""),
+        ("a: x\r\n", "'b\n\n  c'", LikeBefore, "a: 'b\r\n\r\n    c'\r\n", ""),
         ("a: text\n", "a, b #c", LikeBefore, "a: \"a, b #c\"\n", ""),
         ("a: text\nb: 1\n", "x\ny", LikeBefore, "a: |-\n  x\n  y\nb: 1\n", ""),
         (

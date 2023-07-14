@@ -120,7 +120,8 @@ fn keeps_tag(tree: &Tree, id: NodeId) -> bool {
 
 fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs) -> Result<(String, Vec<Note>)> {
     if read_as == ReadAs::LikeBefore && is_quoted_alone(text) {
-        return Ok((with_properties(places, old, text), Vec::new()));
+        let text = adapted_breaks(text, places.newline);
+        return Ok((with_properties(places, old, &text), Vec::new()));
     }
     for candidate in text_styles(places, old, text) {
         let value = with_properties(places, old, &adapted_breaks(&candidate, places.newline));
