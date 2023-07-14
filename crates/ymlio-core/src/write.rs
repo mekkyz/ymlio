@@ -279,18 +279,21 @@ fn is_known_handle(raw: &str, tag: &str) -> bool {
 }
 
 pub(crate) fn independent_tag(tag: &str) -> String {
-    let Some(name) = tag.strip_prefix('!') else {
-        return format!("!<{tag}>");
+    let (start, name, only_here, end): (_, _, &[u8], _) = match tag.strip_prefix('!') {
+        Some(name) => ("!", name, b"", ""),
+        None => ("!<", tag, b"!,[]", ">"),
     };
-    let mut written = String::from("!");
+    let mut written = String::from(start);
     for byte in name.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_;/?:@&=+$.~*'()#".contains(&byte) {
+        let is_allowed = b"-_;/?:@&=+$.~*'()#".contains(&byte) || only_here.contains(&byte);
+        if byte.is_ascii_alphanumeric() || is_allowed {
             written.push(char::from(byte));
         } else {
             // writing to a String cannot fail
             let _ = write!(written, "%{byte:02X}");
         }
     }
+    written.push_str(end);
     written
 }
 
@@ -565,6 +568,10 @@ mod tests {
         assert_eq!(
             braces("%TAG !e! t:e,1:\n---\na: !e!b c\nd: !!str 1\n"),
             "{a: !<t:e,1:b> c, d: !!str 1}"
+        );
+        assert_eq!(
+            braces("%TAG !e! t:e,1:\n---\na: !e!%C3%A9 c\n"),
+            "{a: !<t:e,1:%C3%A9> c}"
         );
         let json = |text: &str| written(text, |tree, id| in_braces(tree, id, Braces::Json));
         assert_eq!(
