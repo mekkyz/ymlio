@@ -358,11 +358,27 @@ fn changed_parts_go_back_to_their_place() {
             "replaced a.txt".into(),
         ),
         (
+            "a value for a key with only a comment",
+            "a: # c\nb: # d\n",
+            whole,
+            vec![("a.yml", "5\n"), ("b.yml", "# d\nx: 1\n")],
+            "a: 5\nb:\n  # d\n  x: 1\n".into(),
+            "replaced a.yml|replaced b.yml".into(),
+        ),
+        (
             "text inside braces",
             "a.txt: {__RAW: 'x'}\n",
             whole,
             vec![("a.txt", "on\n")],
             "a.txt: {__RAW: \"on\\n\"}\n".into(),
+            "replaced a.txt".into(),
+        ),
+        (
+            "text with a character that needs an escape",
+            "a.txt: {__RAW: 'x'}\n",
+            whole,
+            vec![("a.txt", "a\u{7f}b")],
+            "a.txt: {__RAW: \"a\\x7Fb\"}\n".into(),
             "replaced a.txt".into(),
         ),
         (

@@ -18,7 +18,9 @@ use crate::split::{SplitOptions, filled_documents, path_of_text, plan};
 use crate::template;
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::{Kind, NodeId, Style};
-use crate::write::{Spot, double_quoted, double_quoted_lines, literal, parse_plain, quoted_if_needed, single_quoted};
+use crate::write::{
+    Spot, double_quoted, double_quoted_lines, literal, parse_plain, quoted_if_needed, single_quoted, wants_escapes,
+};
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct ChangedPart<'p, 't> {
@@ -418,7 +420,7 @@ impl ChangedPart<'_, '_> {
         let is_in_brackets = places.is_in_brackets(self.old);
         let mut styles = if count_breaks(&self.wanted) == 0 || is_in_brackets {
             let plain = quoted_if_needed(&self.wanted, Spot::Brackets);
-            let first = if old.style == Style::Single {
+            let first = if old.style == Style::Single && !wants_escapes(&self.wanted) {
                 single_quoted(&self.wanted)
             } else {
                 plain
@@ -469,6 +471,10 @@ impl ChangedPart<'_, '_> {
     fn whole_edits(&self, places: &Places, mut value: String, way: usize) -> Result<Vec<Edit>> {
         let pieces = &self.cut.ok_or_else(no_way)?.pieces;
         let head = pieces.list.get(..pieces.head).unwrap_or_default();
+        // the comments behind an empty value go with it
+        let start = places.start(self.old);
+        let count = head.partition_point(|piece| (piece.source.start as usize) < start);
+        let head = head.get(..count).unwrap_or_default();
         let mut edits = Vec::new();
         let new_lines: Vec<_> = lines(&value).map(without_break).collect();
         let is_kept = head.len() <= new_lines.len()
