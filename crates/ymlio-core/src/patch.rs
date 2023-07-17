@@ -586,7 +586,7 @@ mod tests {
     #[test]
     fn a_key_that_is_there_twice_gets_no_third_one() {
         let found = patch("a: 1\na: 2\n", "[{op: add, path: /a, value: 3}]");
-        assert!(found.contains("/a is there twice, on line 1 and on line 2"), "{found}");
+        assert!(found.contains("/a appears twice, on line 1 and on line 2"), "{found}");
     }
 
     #[test]
