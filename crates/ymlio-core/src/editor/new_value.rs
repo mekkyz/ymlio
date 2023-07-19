@@ -306,6 +306,9 @@ pub(super) fn with_old_style(places: &Places, old: NodeId, value: &Places, root:
         return text;
     };
     let is_below = value.is_block_collection(root) && !value.has_properties(root);
+    if text == value.text {
+        text = without_marks(value.tree);
+    }
     let mut start = 0;
     while start < text.len() && is_blank_line(&text, start) {
         start = next_line(&text, start);
@@ -316,4 +319,22 @@ pub(super) fn with_old_style(places: &Places, old: NodeId, value: &Places, root:
         places.tree.raw(anchor),
         slice(&text, start, text.len())
     )
+}
+
+/// Behind an anchor, `---`, `...` and a byte order mark would be part of the value.
+fn without_marks(tree: &Tree) -> String {
+    let mut text = String::new();
+    let mut is_behind_mark = false;
+    for token in tree.tokens() {
+        let is_mark = matches!(
+            token.kind,
+            TokenKind::ByteOrderMark | TokenKind::DocumentStart | TokenKind::DocumentEnd
+        );
+        let is_gap = is_behind_mark && matches!(token.kind, TokenKind::Space | TokenKind::Break);
+        if !is_mark && !is_gap {
+            text.push_str(tree.raw(token.span));
+        }
+        is_behind_mark = is_mark || is_gap && token.kind == TokenKind::Space;
+    }
+    text
 }
