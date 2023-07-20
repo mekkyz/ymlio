@@ -875,6 +875,39 @@ fn marks_of_a_document_do_not_go_behind_an_anchor() {
 }
 
 #[test]
+fn comments_behind_an_anchor_stay() {
+    for (text, value, expected) in [
+        ("a: &x # why\n  5\nb: 1\n", "6", "a: &x # why\n  6\nb: 1\n"),
+        (
+            "a: &x # why\n  # more\n  5 # five\n",
+            "6",
+            "a: &x # why\n  # more\n  6 # five\n",
+        ),
+        ("a: !!str # why\n  [5]\n", "6", "a: 6 # why\n"),
+        ("a: &x # why\n  [5] # five\n", "[7]", "a: &x # why\n  [7] # five\n"),
+        ("a: &x # why\n  5 # five\n", "c: 6", "a: &x # why\n  # five\n  c: 6\n"),
+        (
+            "a: &x # why\n  5 # five\n",
+            "|\n  c\n",
+            "a: # why\n  # five\n  &x |\n  c\n",
+        ),
+        ("a: &x # why\n  b: 5\n", "6", "a: &x 6 # why\n"),
+        ("a: &x # why\n  b: 5 # five\n", "6", "a: # why\n  &x 6 # five\n"),
+        ("- &x # why\n  5\n- 1\n", "c: 6", "- &x # why\n  c: 6\n- 1\n"),
+    ] {
+        let path = if text.starts_with('-') { "[0]" } else { "a" };
+        assert_eq!(set(text, path, value, ReadAs::Yaml), expected, "{text:?}");
+    }
+    for (text, value, expected) in [
+        ("&x # why\n5\n", "6", "&x # why\n6\n"),
+        ("--- &x # why\nb: 5\n", "6", "--- # why\n&x 6\n"),
+        ("&x # why\n[5] # five\n", "c: 6", "# why\n&x\nc: 6\n# five\n"),
+    ] {
+        assert_eq!(set(text, "", value, ReadAs::Yaml), expected, "{text:?}");
+    }
+}
+
+#[test]
 fn other_programs_read_the_same_text() {
     for (text, path, value, expected) in [
         ("a: 'x'\n", "a", "y\u{FFFF}", "a: \"y\\uFFFF\"\n"),

@@ -159,7 +159,7 @@ fn comments_of<'p>(places: &'p Places, entries: &[Entry], index: usize, takes_al
     let found = if is_flow {
         // comments outside the brackets are about the whole collection
         places.comments_between(
-            (range.start as usize).max(places.start(entry.owner)),
+            (range.start as usize).max(places.node(entry.owner).span.start as usize),
             (range.end as usize).min(places.end(entry.owner)),
         )
     } else {
@@ -449,6 +449,12 @@ mod tests {
             ("the only one in brackets", "# top\n{a: 1}\n", "a", "# top\n{}\n"),
             ("after a tag", "{a: !!null, b: 1}\n", "b", "{a: !!null }\n"),
             ("after a tag in a list", "[!x, 1 ]\n", "[1]", "[!x ]\n"),
+            (
+                "behind an anchor with a comment",
+                "a: &x # why\n  {b: 1, c: 2}\n",
+                "a.b",
+                "a: &x # why\n  {c: 2}\n",
+            ),
             (
                 "windows line endings",
                 "a: 1\r\n\r\nb: 2\r\n\r\nc: 3\r\n",
