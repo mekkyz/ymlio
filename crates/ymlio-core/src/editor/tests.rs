@@ -857,6 +857,56 @@ fn the_first_text_of_a_file_keeps_its_blank_lines() {
 }
 
 #[test]
+fn empty_brackets_keep_their_comments_and_their_tag() {
+    for (text, path, value, expected) in [
+        // comments
+        (
+            "a: [\n  # names\n]\nb: 1\n",
+            "a[+]",
+            "x",
+            "a: [\n  # names\n  x\n]\nb: 1\n",
+        ),
+        ("a: { # names\n}\n", "a.b", "1", "a: { # names\n  b: 1\n}\n"),
+        ("{\n  # names\n}\n", "b", "x: 1\n", "{\n  # names\n  b: {x: 1}\n}\n"),
+        ("a: &x # why\n  []\n", "a[+]", "1", "a: &x # why\n  [1]\n"),
+        ("a: []  # why\n", "a[+]", "1", "a:  # why\n  - 1\n"),
+        (
+            "a: [\r\n  # names\r\n]\r\n",
+            "a[+]",
+            "x",
+            "a: [\r\n  # names\r\n  x\r\n]\r\n",
+        ),
+        (
+            "a: [\n  # names\n]\n",
+            "a[+]",
+            "1 # one",
+            "a[+] cannot be added: a comment cannot be written around a value inside { } or [ ]",
+        ),
+        // tags
+        ("a: !reset []\n", "a[+]", "1", "a: !reset\n  - 1\n"),
+        ("a: !!set {}\nb: 1\n", "a.c", "null", "a: !!set\n  c: null\nb: 1\n"),
+        ("a: &x !y {}\nb: *x\n", "a.c", "1", "a: !y &x\n  c: 1\nb: *x\n"),
+        ("a: {b: !x []}\n", "a.b[+]", "1", "a: {b: !x [1]}\n"),
+        ("--- ! {}\n", "a", "1", "--- !\na: 1\n"),
+        (
+            "%TAG !e! tag:example.com,2000:\n---\na: !e!x []\n",
+            "a[+]",
+            "1",
+            "%TAG !e! tag:example.com,2000:\n---\na: !<tag:example.com,2000:x>\n  - 1\n",
+        ),
+        // its own anchor
+        (
+            "a: &x []\n",
+            "a[+]",
+            "*x",
+            "a[+] cannot be added: the alias \"*x\" has no anchor before it",
+        ),
+    ] {
+        assert_eq!(set(text, path, value, ReadAs::Yaml), expected, "{text:?}");
+    }
+}
+
+#[test]
 fn marks_of_a_document_do_not_go_behind_an_anchor() {
     for (value, expected) in [
         ("---\n5\n", "a: &x 5\nb: *x\n"),

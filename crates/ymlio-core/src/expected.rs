@@ -291,7 +291,8 @@ impl<'a> Expected<'a> {
     fn changed_areas(&self, places: &Places) -> Vec<Span> {
         let mut areas = self.areas.clone();
         areas.extend(&self.gone);
-        let changed = self.replaced.keys().chain(&self.deleted);
+        let filled = self.added.keys().filter(|id| places.node(**id).first.is_none());
+        let changed = self.replaced.keys().chain(&self.deleted).chain(filled);
         for id in changed {
             let outer = places.node(*id).outer();
             let entry = places.entry_of(*id);

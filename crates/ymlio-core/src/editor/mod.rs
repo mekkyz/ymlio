@@ -180,13 +180,15 @@ pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(St
     let header = places.header_comments(old).len();
     expected.drop_comments(places, inside.iter().skip(header).map(|comment| comment.span));
     expected.comments.extend(value_places.tree.comment_texts());
-    first_proven(places, &expected, |way| {
-        let edits = Put::new(places, old).edits(value, way)?;
-        with_value(value, way, false, |value| {
-            Ok(with_last_break(places, value.places.text, edits.clone()))
-        })
-        .or(Ok(edits))
+    first_proven(places, &expected, |way| put_edits(places, old, value, way))
+}
+
+fn put_edits(places: &Places, old: NodeId, value: &str, way: Way) -> Result<Vec<Edit>> {
+    let edits = Put::new(places, old).edits(value, way)?;
+    with_value(value, way, false, |value| {
+        Ok(with_last_break(places, value.places.text, edits.clone()))
     })
+    .or(Ok(edits))
 }
 
 pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
