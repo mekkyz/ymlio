@@ -164,7 +164,7 @@ fn value_with_entries(places: &Places, collection: NodeId, entries: &[NewEntry])
 fn between_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way) -> Result<Vec<Edit>> {
     let (text, span) = (places.text, places.node(collection).span);
     let (start, end) = (span.start as usize + 1, span.end as usize - 1);
-    let pieces = flow_pieces(places, entries, way)?;
+    let pieces = flow_pieces(places, collection, entries, way)?;
     let Some(comment) = places.comments_between(start, end).last() else {
         return Ok(vec![edit(start, end, pieces.join(", "))]);
     };
@@ -180,12 +180,18 @@ fn between_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], w
     };
     let gap = format!("{}{margin}", places.newline);
     let written = pieces.join(&format!(",{gap}"));
-    Ok(vec![edit(at, at, format!("{gap}{written}"))])
+    let comma = places.comma_before_tab(collection, &written, at);
+    Ok(vec![edit(at, at, format!("{gap}{written}{comma}"))])
 }
 
-fn flow_pieces(places: &Places, entries: &[NewEntry], way: Way) -> Result<Vec<String>> {
+fn flow_pieces(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way) -> Result<Vec<String>> {
     let is_json = is_json(places);
-    entries.iter().map(|entry| flow_text(entry, way, is_json)).collect()
+    let piece = |entry| {
+        Ok(places
+            .without_tabs(collection, &flow_text(entry, way, is_json)?)
+            .into_owned())
+    };
+    entries.iter().map(piece).collect()
 }
 
 pub(super) fn first_in_document(places: &Places, entry: &NewEntry) -> Result<(String, Checked)> {
@@ -327,13 +333,13 @@ fn in_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: W
     if has_own_line && let Some(comment) = places.comments_between(end, line_end(text, end)).first() {
         end = comment.span.end as usize;
     }
-    let is_json = is_json(places);
-    let pieces: Result<Vec<_>> = entries
-        .iter()
-        .map(|entry| Ok(before.clone() + &flow_text(entry, way, is_json)?))
-        .collect();
-    let comma = if comma.is_some() { "," } else { "" };
-    edits.push(edit(end, end, pieces?.join(",") + comma));
+    let pieces = flow_pieces(places, collection, entries, way)?;
+    let written = before.clone() + &pieces.join(&format!(",{before}"));
+    let comma = match comma {
+        Some(_) => ",",
+        None => places.comma_before_tab(collection, &written, end),
+    };
+    edits.push(edit(end, end, written + comma));
     Ok(edits)
 }
 

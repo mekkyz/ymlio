@@ -386,6 +386,7 @@ fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str)
         let text = places.text;
         if places.is_flow(collection) {
             let written = flow_text(&entry, way, is_json(places))?;
+            let written = places.without_tabs(collection, &written);
             let has_own_line = is_first_on_line(text, next.start);
             let gap = if has_own_line {
                 format!(

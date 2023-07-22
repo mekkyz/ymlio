@@ -339,7 +339,13 @@ impl Removal<'_, '_> {
         if places.comments_between(previous_end, entry.start).is_empty() {
             let is_before_bracket = matches!(text.as_bytes().get(end), Some(b'}' | b']'));
             let needs_space = is_before_bracket && previous.is_some_and(|previous| places.is_only_tag(previous.value));
-            edits.push(edit(comma, end, if needs_space { " " } else { "" }));
+            let previous = slice(text, 0, previous_end);
+            let kept = if needs_space {
+                " "
+            } else {
+                places.comma_before_tab(entry.owner, previous, end)
+            };
+            edits.push(edit(comma, end, kept));
         } else {
             edits.push(edit(comma, comma + 1, ""));
             edits.push(places.removal(Span::new(entry.start, end), 0));
@@ -454,6 +460,18 @@ mod tests {
                 "a: &x # why\n  {b: 1, c: 2}\n",
                 "a.b",
                 "a: &x # why\n  {c: 2}\n",
+            ),
+            (
+                "a word before a tab that many programs refuse",
+                "a: {\n\tb: 1,\n\tc: \"x\"\n\t}\n",
+                "a.c",
+                "a: {\n\tb: 1,\n\t}\n",
+            ),
+            (
+                "a word before a tab that is no indentation",
+                "{\n\tb: 1,\n\tc: \"x\"\n\t}\n",
+                "c",
+                "{\n\tb: 1\n\t}\n",
             ),
             (
                 "windows line endings",
