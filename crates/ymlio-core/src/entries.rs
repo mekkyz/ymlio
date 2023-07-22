@@ -112,6 +112,15 @@ impl<'text> Places<'text> {
         self.tree.parent(id).is_some_and(|around| self.is_flow(around))
     }
 
+    /// True if a tag without a value ends here.
+    pub(crate) fn ends_with_tag(&self, at: usize) -> bool {
+        let tokens = self.tree.tokens();
+        let next = tokens.partition_point(|token| (token.span.end as usize) < at);
+        tokens
+            .get(next)
+            .is_some_and(|token| token.kind == TokenKind::Tag && token.span.end as usize == at)
+    }
+
     /// A value without any text, not even an anchor.
     pub(crate) fn is_absent(&self, id: NodeId) -> bool {
         self.node(id).outer().is_empty()

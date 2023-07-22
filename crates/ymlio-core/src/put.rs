@@ -401,8 +401,7 @@ impl<'t> Put<'t> {
         if let Some(key) = key.filter(is_long_key) {
             // many programs read a key over several lines only after a question mark
             let start = places.start(key);
-            let is_marked = slice(places.text, 0, start).trim_end().ends_with('?');
-            let mark = if is_marked { "" } else { "? " };
+            let mark = if entry.start < start { "" } else { "? " };
             return Ok(vec![edit(start, start, mark), edit(end, end, format!(" : {text}"))]);
         }
         let before = match entry.mark {
