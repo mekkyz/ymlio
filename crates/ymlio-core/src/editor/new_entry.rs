@@ -258,8 +258,11 @@ fn below(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way, is
     if is_line_start(text, at) {
         return Ok(vec![edit(at, at, written)]);
     }
-    // keep the file without a line break at its end
-    let content = written.strip_suffix(places.newline).unwrap_or(&written);
+    // keep the file without a line break at its end, unless programs would read a last line of blanks differently
+    let content = written.strip_suffix(places.newline);
+    let content = content
+        .filter(|content| !content.ends_with([' ', '\t']))
+        .unwrap_or(&written);
     let mut edits = vec![edit(at, at, format!("{}{content}", places.newline))];
     edits.extend(places.closing(places.node(collection).document as usize));
     Ok(edits)
