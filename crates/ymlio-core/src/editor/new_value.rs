@@ -7,12 +7,12 @@ use crate::json;
 use crate::lines::{count_breaks, is_blank_line, next_line, slice, with_breaks};
 use crate::parser::parse;
 use crate::problem::{Advice, Note, Problem, Result};
-use crate::reader::{Form, Meaning, Reading, has_old_break};
+use crate::reader::{Form, Meaning, Reading};
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
 use crate::value::expand_tag;
 use crate::write::{
-    Braces, Spot, can_be_plain, double_quoted, in_braces, independent_tag, is_json, literal, parse_plain, shortened,
-    single_quoted,
+    Braces, Spot, can_be_plain, double_quoted, in_braces, independent_tag, is_json, is_unsafe, literal, parse_plain,
+    shortened, single_quoted,
 };
 
 pub(super) fn empty_value() -> Problem {
@@ -154,8 +154,7 @@ fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> 
     if is_json(places) {
         return vec![json::string_for_file(text)];
     }
-    if has_old_break(text) {
-        // only an escape is safe for programs that treat U+0085 as a line break
+    if text.contains(is_unsafe) {
         return vec![double_quoted(text)];
     }
     match style {
@@ -179,18 +178,19 @@ fn with_properties(places: &Places, old: Option<NodeId>, text: &str) -> String {
     if let Some(anchor) = node.anchor {
         properties = format!("{} ", places.tree.raw(anchor));
     }
-    if let Some(span) = node.tag.filter(|_| keeps_tag(places.tree, old)) {
-        let tag = places.tree.explicit_tag(old).unwrap_or_default();
-        let raw = places.tree.raw(span);
-        let is_known = expand_tag(raw, &[]).as_deref() == Some(&tag);
-        properties.push_str(&if is_known {
-            raw.to_string()
-        } else {
-            independent_tag(&tag)
-        });
+    if let Some(tag) = tag_text(places, old).filter(|_| keeps_tag(places.tree, old)) {
+        properties.push_str(&tag);
         properties.push(' ');
     }
     properties + text
+}
+
+/// The tag of a node, written so that it needs no `%TAG` line.
+pub(super) fn tag_text(places: &Places, id: NodeId) -> Option<String> {
+    let raw = places.tree.raw(places.node(id).tag?);
+    let tag = places.tree.explicit_tag(id)?;
+    let is_known = expand_tag(raw, &[]).as_deref() == Some(&tag);
+    Some(if is_known { raw.into() } else { independent_tag(&tag) })
 }
 
 fn is_quoted_alone(text: &str) -> bool {
@@ -283,7 +283,8 @@ fn type_note(old_tree: &Tree, old: NodeId, tree: &Tree, new: NodeId) -> Option<N
     Some(Note::new(format!("the value was {before} and is now {after}{advice}")))
 }
 
-pub(super) fn as_json(places: &Places, value: &Tree) -> Option<String> {
+/// The value as JSON if the file is JSON.
+pub(crate) fn as_json(places: &Places, value: &Tree) -> Option<String> {
     let root = value.documents().first()?.root?;
     (is_json(places) && value.comments().next().is_none()).then(|| in_braces(value, root, Braces::Json))?
 }
@@ -307,6 +308,9 @@ pub(super) fn with_old_style(places: &Places, old: NodeId, value: &Places, root:
         return text;
     };
     let is_below = value.is_block_collection(root) && !value.has_properties(root);
+    if text == value.text {
+        text = without_marks(value.tree);
+    }
     let mut start = 0;
     while start < text.len() && is_blank_line(&text, start) {
         start = next_line(&text, start);
@@ -317,4 +321,22 @@ pub(super) fn with_old_style(places: &Places, old: NodeId, value: &Places, root:
         places.tree.raw(anchor),
         slice(&text, start, text.len())
     )
+}
+
+/// Behind an anchor, `---`, `...` and a byte order mark would be part of the value.
+fn without_marks(tree: &Tree) -> String {
+    let mut text = String::new();
+    let mut is_behind_mark = false;
+    for token in tree.tokens() {
+        let is_mark = matches!(
+            token.kind,
+            TokenKind::ByteOrderMark | TokenKind::DocumentStart | TokenKind::DocumentEnd
+        );
+        let is_gap = is_behind_mark && matches!(token.kind, TokenKind::Space | TokenKind::Break);
+        if !is_mark && !is_gap {
+            text.push_str(tree.raw(token.span));
+        }
+        is_behind_mark = is_mark || is_gap && token.kind == TokenKind::Space;
+    }
+    text
 }

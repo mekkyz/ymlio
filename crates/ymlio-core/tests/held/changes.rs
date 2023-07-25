@@ -18,6 +18,14 @@ impl Around<'_> {
     }
 }
 
+/// True if the old text is still there around one new place.
+fn is_insertion(text: &str, after: &str) -> bool {
+    let is_same = |(one, two): &(u8, u8)| one == two;
+    let before = text.bytes().zip(after.bytes()).take_while(is_same).count();
+    let behind = text.bytes().rev().zip(after.bytes().rev()).take_while(is_same).count();
+    after.len() >= text.len() && before + behind >= text.len()
+}
+
 /// The end of the last leaf before a node, its key and its dash.
 fn end_before(tree: &Tree, node_id: NodeId) -> usize {
     let mut first = node_id;
@@ -154,7 +162,34 @@ fn without_tag(data: &str) -> &str {
     }
 }
 
-fn wanted(old: Option<&Value>, value: &str, read_as: ReadAs, judge: Judge) -> Option<Wanted> {
+/// Every word in it has quotes, so ymlio also writes a new word with quotes.
+fn is_json(text: &str) -> bool {
+    let tree = yaml(text);
+    let has_json_style = |id: NodeId| match tree.node(id).kind {
+        Kind::Alias => false,
+        Kind::Scalar if tree.node(id).style == Style::Double => true,
+        Kind::Scalar => tree.reading(id).yaml12 != reader::Meaning::Text,
+        Kind::Map | Kind::List => tree.node(id).style == Style::Flow,
+    };
+    let roots = tree.documents().iter().filter_map(|document| document.root);
+    let mut all = roots.flat_map(|root| tree.below(root));
+    all.all(has_json_style)
+}
+
+/// The same data with quotes around every word that YAML 1.2 reads as text.
+fn with_quotes(value: &Value) -> Value {
+    let is_word = value.kind == Kind::Scalar
+        && value.style == Style::Plain
+        && value.tag.is_none()
+        && reader::read(&value.text).yaml12 == reader::Meaning::Text;
+    Value {
+        style: if is_word { Style::Double } else { value.style },
+        below: value.below.iter().map(with_quotes).collect(),
+        ..value.clone()
+    }
+}
+
+fn wanted(text: &str, old: Option<&Value>, value: &str, read_as: ReadAs, judge: Judge) -> Option<Wanted> {
     let as_text = text_data(value);
     if read_as == ReadAs::Text {
         return Some(Wanted { all: vec![as_text] });
@@ -163,18 +198,24 @@ fn wanted(old: Option<&Value>, value: &str, read_as: ReadAs, judge: Judge) -> Op
         return None;
     }
     let read = documents(judge, value).filter(|documents| documents.len() < 2);
-    let as_yaml = read.map(|documents| documents.first().map_or("null".into(), Value::data));
+    let as_yaml = read
+        .as_ref()
+        .map(|documents| documents.first().map_or("null".into(), Value::data));
     let old_is_text =
         old.is_some_and(|old| old.kind == Kind::Scalar && old.tag.is_none() && old.data().starts_with("Text "));
     let quoted = documents(OURSELVES, value).is_some_and(|documents| {
         let root = documents.first();
         root.is_some_and(|root| matches!(root.style, Style::Single | Style::Double))
     });
-    let all = match read_as {
+    let mut all = match read_as {
         ReadAs::LikeBefore if old_is_text && !quoted => vec![as_text],
         ReadAs::LikeBefore => vec![as_yaml?, as_text],
         _ => vec![as_yaml?],
     };
+    if is_json(text) {
+        let read = read.iter().flatten().map(with_quotes);
+        all.extend(read.map(|value| value.data()));
+    }
     Some(Wanted { all })
 }
 
@@ -257,6 +298,10 @@ fn set_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
         .text;
     check_value(judges, text, tree, target, value, read_as, &after);
     let node = tree.node(target.node);
+    // the first value of a document goes below its comments
+    if node.outer().is_empty() && target.place.is_empty() && is_insertion(text, &after) {
+        return;
+    }
     let (before, behind) = lines_around(text, end_before(tree, target.node), node.span.end as usize);
     // a value for an empty one can go before or after the blank lines
     let behind = if node.outer().is_empty() {
@@ -285,7 +330,7 @@ fn check_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value
             let mut seen = false;
             same(old, new, at, &what, &mut |before, now| {
                 seen = true;
-                if let Some(wanted) = wanted(Some(before), value, read_as, judge) {
+                if let Some(wanted) = wanted(text, Some(before), value, read_as, judge) {
                     wanted.check(now, &what);
                 }
             });
@@ -358,7 +403,7 @@ fn add_entry(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
                 if !is_list {
                     assert_eq!(now.below[left].data(), text_data(key), "{what}");
                 }
-                if let Some(wanted) = wanted(None, value, read_as, judge) {
+                if let Some(wanted) = wanted(text, None, value, read_as, judge) {
                     wanted.check(now.below.last().unwrap(), &what);
                 }
             });
@@ -436,7 +481,7 @@ fn edit_part(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
         for (document, (old, new)) in old.iter().zip(&new).enumerate() {
             let at = (document == target.document).then_some(target.place.as_slice());
             same(old, new, at, &what, &mut |_, now| {
-                if let Some(wanted) = wanted(None, &edited, ReadAs::Yaml, judge) {
+                if let Some(wanted) = wanted(text, None, &edited, ReadAs::Yaml, judge) {
                     wanted.check(now, &what);
                 }
             });
