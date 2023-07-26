@@ -218,6 +218,10 @@ pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<Strin
         match node.kind {
             Kind::Map | Kind::List => {
                 open.push((node.kind, 0));
+                if node.kind == Kind::Map && written.ends_with('{') {
+                    // two braces would start a template action
+                    written.push(' ');
+                }
                 written.push(if node.kind == Kind::Map { '{' } else { '[' });
             }
             Kind::Alias if braces == Braces::Json => return None,
@@ -529,6 +533,7 @@ mod tests {
             braces("a: &x\n- on\n- 'q'\n- x, y\n-\n- !t\n- |\n  l\n*x : [b: 12:30]\n"),
             "{a: &x [on, 'q', \"x, y\", null, !t , \"l\\n\"], *x : [{b: 12:30}]}"
         );
+        assert_eq!(braces("? {a: 1}\n: ? [b]\n  : c\n"), "{ {a: 1}: {[b]: c}}");
         // PyYAML and libyaml refuse these words in brackets
         assert_eq!(
             braces("- http://x/?a=b\n- :c\n- ?d\n- a:b\n"),

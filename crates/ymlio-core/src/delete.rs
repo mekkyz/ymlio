@@ -324,7 +324,9 @@ impl Removal<'_, '_> {
             } else if is_last {
                 edit(blanks_before(text, entry.start), after, "")
             } else {
-                edit(entry.start, next, "")
+                // two braces would start a template action
+                let would_join = slice(text, 0, entry.start).ends_with('{') && text.as_bytes().get(next) == Some(&b'{');
+                edit(entry.start, next, if would_join { " " } else { "" })
             });
             return edits;
         }

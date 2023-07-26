@@ -282,7 +282,19 @@ impl Site<'_> {
         let text = value.places.text;
         let column = value.column();
         let Some(root) = value.root.filter(|_| value.is_block_text()) else {
-            return move_lines(slice(text, start, end), column, self.indent, moves_first);
+            let value_end = value.root.map_or(end, |root| value.places.end_without_break(root));
+            let below = next_line(text, value_end).clamp(start, end);
+            let mut lined_up = slice(text, start, below).to_string();
+            for line in lines(slice(text, below, end)) {
+                // a comment further left could belong to the next key
+                if count_spaces(line, 0) < column && !is_blank_line(line, 0) {
+                    lined_up.push_str(&spaces(column));
+                    lined_up.push_str(line.trim_start_matches([' ', '\t']));
+                } else {
+                    lined_up.push_str(line);
+                }
+            }
+            return move_lines(&lined_up, column, self.indent, moves_first);
         };
         let body_start = next_line(text, value.places.node(root).span.start as usize).min(end);
         let mut moved = move_lines(slice(text, start, body_start), column, self.indent, moves_first);

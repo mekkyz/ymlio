@@ -148,6 +148,7 @@ impl Parser<'_> {
                         "write null as the key, or use quotes",
                     );
                     let key = self.add_node(Kind::Scalar, Style::Empty, Properties::default(), at, at);
+                    self.nodes[key].has_action = std::mem::take(&mut self.has_seen_action);
                     self.change_frame(|frame| frame.is_key_closed = false);
                     self.attach(key);
                     return Ok(());
