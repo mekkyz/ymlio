@@ -1,6 +1,6 @@
 //! Adds entries to maps and lists.
 
-use super::new_value::{as_json, empty_value, tag_text, with_old_style};
+use super::new_value::{as_json, empty_value, with_old_style};
 use super::{first_proven, put_edits, put_value, step_key, with_last_break};
 use crate::change::Edit;
 use crate::entries::{Entry, Places, is_gap};
@@ -13,13 +13,10 @@ use crate::lines::{
 use crate::path::Step;
 use crate::problem::{Problem, Result};
 use crate::proof::same_value;
-use crate::put::{
-    Site, Value, Way, comment_in_brackets, edit, first_possible, no_way, place_into_nothing, text_in_brackets,
-    with_value,
-};
+use crate::put::{Site, Value, Way, edit, first_possible, no_way, place_into_nothing, text_in_brackets, with_value};
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::{Kind, NodeId, TokenKind, Tree};
-use crate::write::{Braces, Spot, in_braces, is_json, parse_plain, quoted_if_needed};
+use crate::write::{Braces, Spot, in_braces, is_json, parse_plain, quoted_if_needed, written_tag};
 
 /// A key with its value, or a list item.
 #[derive(Clone, Debug)]
@@ -152,7 +149,7 @@ fn value_with_entries(places: &Places, collection: NodeId, entries: &[NewEntry])
         return Err(empty_value());
     };
     let value = with_old_style(places, collection, &Places::new(&tree), root);
-    let tag = tag_text(places, collection).filter(|_| places.node(collection).is_collection());
+    let tag = written_tag(places.tree, collection).filter(|_| places.node(collection).is_collection());
     Ok(match tag {
         Some(tag) if value.starts_with('&') => format!("{tag} {value}"),
         Some(tag) => format!("{tag}{}{value}", places.newline),
@@ -350,8 +347,7 @@ pub(crate) fn flow_text(entry: &NewEntry, way: Way, is_json: bool) -> Result<Str
     let value = with_value(&entry.value, way, true, |value| {
         let json = || in_braces(value.places.tree, value.root?, Braces::Json);
         let has_comments = !value.places.comments.is_empty();
-        match is_json.then(json).flatten() {
-            _ if has_comments && value.root.is_none() => Err(comment_in_brackets()),
+        match (is_json && !has_comments).then(json).flatten() {
             Some(written) => Ok(written),
             None => text_in_brackets(value),
         }

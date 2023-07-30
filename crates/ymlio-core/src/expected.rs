@@ -1,6 +1,6 @@
 //! Describes the data that a new text must have, and compares it with what was written.
 
-use crate::anchors::UnknownAliases;
+use crate::anchors::Unreadable;
 use crate::change::{Edit, apply};
 use crate::entries::{Places, is_gap};
 use crate::lines::line_end;
@@ -148,6 +148,10 @@ impl<'a> Expected<'a> {
         after.check()?;
         let found = after.documents();
         if found.is_empty() && matches!(self.documents.as_slice(), [item] if self.is_empty(*item)) {
+            if after.tokens().iter().any(|token| token.kind == TokenKind::DocumentEnd) {
+                let message = "only the line with ... would be left, and other programs cannot read that";
+                return Err(Problem::new("no-document", message, "write null for an empty value"));
+            }
             // an empty text counts as one empty document
             let comments = self.check_comments(after)?;
             return Ok(Checked { nodes: 1, comments });
@@ -166,7 +170,7 @@ impl<'a> Expected<'a> {
         for (item, document) in self.documents.iter().zip(found) {
             check.document(*item, document.root)?;
         }
-        let is_new = |base| after.new_unknown_alias(&UnknownAliases::of(&[base]));
+        let is_new = |base| after.new_unreadable(&Unreadable::of(&[base]));
         if let Some(problem) = self.base.and_then(is_new) {
             return Err(problem.without_place());
         }
@@ -177,7 +181,12 @@ impl<'a> Expected<'a> {
     }
 
     /// Also true behind an expanded alias.
-    fn is_empty(&self, item: Item) -> bool {
+    fn is_empty(&self, item: Item<'a>) -> bool {
+        let new = match item {
+            Item::Value(source) if self.is_base(source.tree) => self.replaced.get(&source.node),
+            _ => None,
+        };
+        let item = *new.unwrap_or(&item);
         let Item::Value(source) = item else {
             return matches!(item, Item::Nothing);
         };
@@ -681,7 +690,17 @@ impl<'a> Comparison<'a, '_, '_> {
         }
         if tree.node(node).kind == Kind::Alias {
             if !self.leads_to_same(source, new) {
-                return wrong(format!("the alias *{} would get another value", tree.alias(node)));
+                let name = tree.alias(node);
+                let problem = wrong(format!("the alias *{name} would get another value"));
+                return match self.after.anchors().target(new) {
+                    None => problem,
+                    Some(_) => problem.map_err(|problem| Problem {
+                        hint: format!(
+                            "another anchor &{name} would come before it, use a different name for one of them"
+                        ),
+                        ..problem
+                    }),
+                };
             }
         } else if tree.node(node).anchor.is_some() && !is_copy {
             self.partners.insert((std::ptr::from_ref(tree), node), new);
