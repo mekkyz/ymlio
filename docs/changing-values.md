@@ -56,7 +56,7 @@ note: compose.yml: line 8: 8.10 is read as the number 8.1, use --text to keep it
 dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 ```
 
-`--text` always writes a text, and `--yaml` always reads YAML:
+`--text` always writes a text, also an empty one or one with ` #`, which starts a comment in YAML. `--yaml` always reads YAML:
 
 ```console
 $ ymlio set compose.yml services.web.ports '[80, 443]' --yaml --dry-run
