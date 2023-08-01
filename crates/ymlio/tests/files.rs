@@ -286,6 +286,34 @@ fn the_key_of_a_text_is_the_name_of_its_file() {
     );
 }
 
+/// Hidden jobs of GitLab have such keys.
+#[test]
+fn a_map_below_a_key_with_a_dot_is_a_yaml_file() {
+    let jobs = ".base:\n  image: a\nunit:\n  script: [make]\n.env:\n  __RAW: |\n    A=1\n";
+    let place = Workplace::new(&[("jobs.yml", jobs)]);
+    place.run(&["split", "jobs.yml", "-o", "jobs"]).expect(
+        0,
+        "",
+        &["created jobs/.base.yml\ncreated jobs/unit.yml\ncreated jobs/.env\n"],
+    );
+    place
+        .run(&["check", "jobs.yml", "jobs"])
+        .expect(0, "", &["jobs.yml fits, 3 parts checked"]);
+    place
+        .run(&["combine", "jobs", "--into", "jobs.yml"])
+        .expect(0, "", &["jobs.yml stays as it is"]);
+    place.run(&["combine", "jobs", "--stdout", "--short-keys"]).expect(
+        0,
+        ".base:\n  image: a\n.env:\n  __RAW: |\n    A=1\nunit:\n  script: [make]\n",
+        &[],
+    );
+    place.write("jobs/.other.yml", "image: b\n");
+    place
+        .run(&["combine", "jobs", "--into", "jobs.yml"])
+        .expect(0, "", &["from jobs/.other.yml"]);
+    assert_eq!(place.read("jobs.yml"), format!("{jobs}.other:\n  image: b\n"));
+}
+
 #[test]
 fn a_short_key_never_meets_the_key_of_a_text() {
     let place = Workplace::new(&[("two/Dockerfile", "x\n"), ("two/Dockerfile.yml", "a: 1\n")]);
