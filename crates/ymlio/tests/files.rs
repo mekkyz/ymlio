@@ -587,11 +587,11 @@ fn parts_of_an_api_go_there_and_back() {
 
 #[test]
 fn an_alias_to_another_part_is_written_out_and_named() {
-    let all = "base: &base {on: Off, q: \"no\"}\none: {a: *base}\ntwo: [*base, *base]\n";
+    let all = "base: &base {on: Off, q: \"no\"}\none: {a: *base}\ntwo:\n  - 1\n  - *base\n  - *base\n";
     let place = Workplace::new(&[("all.yml", all)]);
     let said = [
         "note: all.yml: line 2: the alias *base leads to another part, its value is written out in full\n",
-        "note: all.yml: line 3: the alias *base leads to another part, its value is written out in full in 2 places\n",
+        "note: all.yml: line 5: the alias *base leads to another part, its value is written out in full in 2 places\n",
     ];
     place.run(&["split", "all.yml", "-o", "out"]).expect(0, "", &said);
     assert_eq!(place.read("out/one.yml"), "{a: {on: Off, q: \"no\"}}\n");
