@@ -111,11 +111,13 @@ impl Session {
             self.difference = difference(&self.saved, &self.outline.text);
         }
         if text == self.saved {
-            self.is_changed_outside = false;
+            let was_different = std::mem::take(&mut self.is_changed_outside);
             if was_gone {
                 self.say(Tone::Information, "the file is there again, and it is the same");
+            } else if was_different {
+                self.say(Tone::Information, "the file is the same again");
             }
-            return was_gone;
+            return was_gone || was_different;
         }
         if self.is_changed() || !is_looking {
             self.is_changed_outside = true;

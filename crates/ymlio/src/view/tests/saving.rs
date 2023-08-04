@@ -264,6 +264,30 @@ fn an_undone_change_that_was_saved_is_still_one() {
     player
         .has("1 line changed")
         .has("a is as it was before, but different from the saved file, s writes it");
-    player.press("s<enter>").has("is written");
+    // and made again it is none
+    player
+        .press("U")
+        .has("a is changed again, as in the saved file")
+        .press("s")
+        .has("nothing to save");
+    player
+        .press("<enter><ctrl-u>x<enter>u")
+        .has("a is as it was before, as in the saved file");
+    player.press("u").press("s<enter>").has("is written");
     assert_eq!(player.file(), "a: no\n");
+}
+
+#[test]
+fn a_file_that_is_the_same_again_is_not_called_changed() {
+    let mut player = Player::new(SHOP);
+    player.press("<enter>2<enter>");
+    player.write_outside("");
+    player.has("changed outside").has("s asks what to do");
+    player.write_outside(SHOP);
+    player
+        .has("the file is the same again")
+        .has_not("changed outside")
+        .press("s<enter>")
+        .has("is written");
+    assert_eq!(player.file(), SHOP.replace("name: shop", "name: shop2"));
 }

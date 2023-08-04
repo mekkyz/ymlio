@@ -436,12 +436,7 @@ impl Session {
         self.go_to_text(text, &step)?;
         let name = name_of(&step);
         self.undone.push(step);
-        let end = if self.done.is_empty() && self.is_changed() {
-            ", but different from the saved file, s writes it".into()
-        } else {
-            left(self.done.len())
-        };
-        self.say(Tone::Information, format!("{name} is as it was before{end}"));
+        self.say(Tone::Information, format!("{name} is as it was before{}", self.left()));
         Ok(())
     }
 
@@ -454,11 +449,17 @@ impl Session {
         self.go_to_text(text, &step)?;
         let name = name_of(&step);
         self.done.push(step);
-        self.say(
-            Tone::Information,
-            format!("{name} is changed again{}", left(self.done.len())),
-        );
+        self.say(Tone::Information, format!("{name} is changed again{}", self.left()));
         Ok(())
+    }
+
+    fn left(&self) -> String {
+        match self.done.len() {
+            0 if self.is_changed() => ", but different from the saved file, s writes it".into(),
+            0 => ", no change is left".into(),
+            _ if !self.is_changed() => ", as in the saved file".into(),
+            count => format!(", {} left", plural_is(count, "change")),
+        }
     }
 
     fn go_to_text(&mut self, text: String, step: &Done) -> Result<()> {
@@ -507,13 +508,6 @@ fn name_of(step: &Done) -> String {
     match &step.change {
         Some(change) if !change.path.is_empty() => change.path.to_string(),
         _ => "the text".into(),
-    }
-}
-
-fn left(count: usize) -> String {
-    match count {
-        0 => ", no change is left".into(),
-        count => format!(", {} left", plural_is(count, "change")),
     }
 }
 
