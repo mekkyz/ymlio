@@ -74,6 +74,23 @@ fn entries_are_added_to_maps_and_lists() {
 }
 
 #[test]
+fn a_typed_comment_stays_with_the_new_entry() {
+    for (typed, line) in [
+        ("port: 80 # Ada needs it", "port: 80 # Ada needs it"),
+        ("port: {b: 1} # c", "port: {b: 1} # c"),
+        ("port: \"80 # no comment\"", "port: \"80 # no comment\""),
+        ("{port: 80} # c", "port: 80 # c"),
+    ] {
+        let mut player = Player::new("a: 1\n");
+        player.press("a").press(typed).has(&format!("+  2 ┃ {line}"));
+        player.press("<enter>").has("port is new");
+        assert_eq!(player.text(), format!("a: 1\n{line}\n"));
+    }
+    let mut player = Player::new("a: 1\n");
+    player.press("aport: # why<enter>").has("the new value is empty");
+}
+
+#[test]
 fn an_empty_file_gets_its_first_entry() {
     let mut player = Player::new("");
     player.has("the file is empty").has("a adds the first entry");

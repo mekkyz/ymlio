@@ -511,7 +511,7 @@ fn name_of(step: &Done) -> String {
     }
 }
 
-/// Reads `key: value`. The value stays as it was typed.
+/// Reads `key: value`. The value stays as it was typed, with the comment behind it.
 fn key_and_value(typed: &str) -> Option<(String, String)> {
     let typed = typed.trim();
     let tree = parse(typed);
@@ -522,6 +522,9 @@ fn key_and_value(typed: &str) -> Option<(String, String)> {
     let mut entries = tree.entries(root);
     let (key, value) = entries.next()?;
     let is_single = entries.next().is_none() && tree.node(key).kind == Kind::Scalar;
-    let value = tree.raw(tree.node(value).outer()).to_string();
+    let place = tree.node(value).outer();
+    let comment = tree.comments().find(|comment| comment.span.start >= place.end);
+    let comment = comment.map(|comment| format!(" {}", tree.raw(comment.span)));
+    let value = format!("{}{}", tree.raw(place), comment.unwrap_or_default());
     is_single.then(|| (tree.value(key).into_owned(), value))
 }
