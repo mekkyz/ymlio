@@ -434,6 +434,7 @@ fn the_action_and_the_hook_check_files_with_odd_names() {
         ("**/*.yml", "", "", 1, "a.yml vendor/b.yml"),
         (".", "", "", 1, ".github/ci.yaml a.yml vendor/b.yml"),
         (".", "vendor,.github", "", 1, "a.yml"),
+        (".", "vendor, .github", "", 1, "a.yml"),
         (".", "", "boolean-word", 0, ""),
     ] {
         let ran = std::process::Command::new("bash")

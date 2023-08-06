@@ -439,6 +439,77 @@ fn lint_names_each_file_once_and_goes_on_after_a_missing_one() {
         .expect(2, "", &["typo.yml: line 1: there is no rule \"boolen-word\""]);
 }
 
+#[test]
+fn lint_leaves_out_what_is_excluded() {
+    let place = Workplace::new(&[
+        ("a.yml", "a: 1\n"),
+        ("vendor/x/b.yml", "a: no\n"),
+        ("libs/vendor/c.yml", "a: no\n"),
+        ("charts/d.yml", "a: no\n"),
+    ]);
+    for excluded in [
+        "vendor, charts",
+        " charts ,vendor",
+        "**/vendor/**, charts",
+        "**/vendor,**/d.yml",
+    ] {
+        for word in [".", "**/*.yml"] {
+            place
+                .run(&["lint", "--exclude", excluded, word])
+                .expect(0, "", &["no findings in 1 file"]);
+        }
+    }
+    place
+        .run(&[
+            "lint",
+            "--exclude",
+            "vendor",
+            "a.yml",
+            "vendor/*/*.yml",
+            "vendor/gone.yml",
+        ])
+        .expect(0, "", &["no findings in 1 file"]);
+    place
+        .run(&["lint", "--exclude", "vendor", "a.yml", "charts/*.yaml"])
+        .expect(2, "", &["no file matches the pattern charts/*.yaml"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn lint_goes_on_after_a_folder_that_cannot_be_opened() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Workplace::new(&[
+        ("a.yml", "a: no\n"),
+        ("data/closed/b.yml", "a: no\n"),
+        ("z/c.yml", "a: no\n"),
+    ]);
+    let set = |mode| {
+        let folder = place.path("data/closed");
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set(0o000);
+    // root may open everything
+    let is_open = std::fs::read_dir(place.path("data/closed")).is_ok();
+    let all = [".", "**/*.yml"].map(|word| place.run(&["lint", word]));
+    let left_out = [".", "**/*.yml", "*/*/*.yml"].map(|word| place.run(&["lint", "--exclude", "data", "z", word]));
+    set(0o755);
+    if is_open {
+        return;
+    }
+    for ran in all {
+        ran.says(2, &["error: no permission to read the folder data/closed\n"]);
+        assert!(
+            ran.output.starts_with("a.yml:1:4:") && ran.output.contains("\nz/c.yml:1:4:"),
+            "{}",
+            ran.output
+        );
+    }
+    for ran in left_out {
+        ran.says(1, &[" in "]);
+        assert!(!ran.messages.contains("closed"), "{}", ran.messages);
+    }
+}
+
 /// The finding names the cause already, and a text that was never YAML needs no advice about colons.
 #[test]
 fn lint_says_each_cause_once() {
