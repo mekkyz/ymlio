@@ -64,6 +64,9 @@ enum Misfit {
         differences: Vec<Difference>,
         is_complete: bool,
     },
+    Unreadable {
+        place: String,
+    },
     New {
         place: String,
         /// The part whose name differs only in capital letters.
@@ -86,7 +89,12 @@ fn run(call: &Call) -> Result<Answer> {
     for file in plan.files() {
         match compare_part(&folder, file) {
             Ok(misfit) => misfits.extend(misfit),
-            Err(failure) => failures.push(failure),
+            Err(failure) => {
+                misfits.push(Misfit::Unreadable {
+                    place: joined(&folder, &file.name),
+                });
+                failures.push(failure);
+            }
         }
     }
     for name in plan.folders() {
@@ -187,6 +195,8 @@ fn as_text(misfit: &Misfit, name: &str) -> String {
     match misfit {
         Misfit::Missing { place, is_folder: true } => format!("{place}: the folder is missing\n"),
         Misfit::Missing { place, .. } => format!("{place}: the file is missing\n"),
+        // the failure says it
+        Misfit::Unreadable { .. } => String::new(),
         Misfit::OtherText { place, line } => format!("{place}: the text is different from line {line} on\n"),
         Misfit::New {
             place,
@@ -215,6 +225,7 @@ fn as_json(misfits: &[Misfit], parts: usize) -> String {
     let object = |misfit: &Misfit| {
         let (place, what, more) = match misfit {
             Misfit::Missing { place, .. } => (place, "missing", String::new()),
+            Misfit::Unreadable { place } => (place, "unreadable", String::new()),
             Misfit::New { place, .. } => (place, "new", String::new()),
             Misfit::OtherText { place, line } => (place, "different", format!(",\n      \"line\": {line}")),
             Misfit::Different { place, differences, .. } => {
