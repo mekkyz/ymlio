@@ -33,13 +33,17 @@ impl<'text> Changes<'text> {
             say(format!("{name} would stay as it is"));
             return Ok(());
         }
-        if is_person_reading() {
-            print_bytes(lines_for_person(&self.preview, Ink::for_data()).as_bytes())?;
-        } else {
-            print_bytes(self.preview.unified(name, &format!("{name} (changed)")).as_bytes())?;
-        }
+        self.print_lines(name)?;
         say(format!("dry run, nothing was written ({})", self.summary()));
         Ok(())
+    }
+
+    pub(crate) fn print_lines(&self, name: &str) -> Result<()> {
+        if is_person_reading() {
+            print_bytes(lines_for_person(&self.preview, Ink::for_data()).as_bytes())
+        } else {
+            print_bytes(self.preview.unified(name, &format!("{name} (changed)")).as_bytes())
+        }
     }
 
     pub(crate) fn show_to_person(&self) {

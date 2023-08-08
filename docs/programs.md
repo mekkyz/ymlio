@@ -115,7 +115,8 @@ ymlio diff compose.yml
 ~ services.db.image: postgres:17 -> postgres:18
 ```
 
-`git diff --no-ext-diff` shows the lines again.
+Templates and broken files have no meaning to compare, so their changed lines are shown. `git diff --no-ext-diff` shows the lines of
+all files.
 
 ## JSON Patch
 
