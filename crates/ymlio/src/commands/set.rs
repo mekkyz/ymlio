@@ -26,7 +26,8 @@ key that looks like a typo needs --create. [+] adds an item at the end of a list
 and [name=web] is the item with this name.
 
 FILE can be a folder or a pattern in quotes. Then all values at PATH are changed
-in all files, or none, and the list of them is shown. --where chooses documents.
+in all files, or none, and the list of them is shown. --where chooses documents,
+and --create needs it for several files.
 
 With - as FILE, the changed text is printed. FILE:LINE is the value on this line.",
     usage: "FILE PATH VALUE [PATH VALUE]... [OPTIONS]\nFILE:LINE VALUE [OPTIONS]",

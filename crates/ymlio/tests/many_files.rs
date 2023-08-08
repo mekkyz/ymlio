@@ -372,3 +372,18 @@ fn only_a_name_that_matters_has_to_be_text() {
     }
     assert_eq!(place.read("k/a.yml"), "a: 3\n");
 }
+
+#[test]
+fn create_for_several_files_needs_a_condition() {
+    let place = Workplace::new(&[("k/a.yml", "kind: A\n"), ("k/b.yml", "kind: B\nx: 1\n")]);
+    let before = place.all();
+    let said = [
+        "--create needs --where for several files",
+        "such as ymlio set k x 1 --create --where kind=Deployment",
+    ];
+    place.run(&["set", "k", "x", "1", "--create"]).expect(2, "", &said);
+    place
+        .run(&["set", "k/*.yml", "x", "1", "--create", "--all-documents"])
+        .expect(2, "", &said[..1]);
+    assert_eq!(place.all(), before);
+}
