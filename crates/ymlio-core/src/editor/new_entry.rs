@@ -14,7 +14,7 @@ use crate::problem::{Problem, Result};
 use crate::proof::same_value;
 use crate::put::{Site, Value, Way, edit, first_possible, no_way, place_into_nothing, text_in_brackets, with_value};
 use crate::text::{BYTE_ORDER_MARK, Span};
-use crate::tree::{Kind, NodeId, TokenKind, Tree};
+use crate::tree::{Comment, Kind, NodeId, TokenKind, Tree};
 use crate::write::{Braces, Spot, in_braces, is_json, parse_plain, quoted_if_needed};
 
 /// A key with its value, or a list item.
@@ -127,7 +127,7 @@ fn fill(places: &Places, collection: NodeId, entries: &[NewEntry]) -> Result<(St
     let text = as_json(places, &tree).unwrap_or_else(|| text.clone());
     let tree = parse_plain(&text);
     let Some(root) = tree.first_root() else {
-        return Err(empty_value(&text));
+        return Err(empty_value());
     };
     put_value(
         places,
@@ -216,14 +216,20 @@ pub(crate) fn end_with_comments(places: &Places, entries: &[Entry], index: usize
     let mut end = places.end(entry.value).max(entry.mark.unwrap_or(0));
     let mut is_comment = false;
     let column = places.column(entry.start);
-    for comment in places.comments_between(end, to) {
-        let start = comment.span.start as usize;
-        let comment_column = places.column(start);
-        if comment.has_own_line && (places.has_blank_line(end, start) || comment_column < column) {
+    let column_of = |comment: &Comment| places.column(comment.span.start as usize);
+    let comments = places.comments_between(end, to);
+    let is_lower = |comment: &Comment| comment.has_own_line && column_of(comment) < column;
+    let near = comments.iter().position(is_lower).unwrap_or(comments.len());
+    // comments further right belong to the entry, also after an empty line
+    let is_inside = |comment: &Comment| column_of(comment) > column;
+    let inside = comments.get(..near).unwrap_or_default().iter().rposition(is_inside);
+    for (number, comment) in comments.iter().enumerate() {
+        let is_apart = number >= near || places.has_blank_line(end, comment.span.start as usize);
+        if comment.has_own_line && is_apart && inside.is_none_or(|last| number > last) {
             break;
         }
         end = comment.span.end as usize;
-        is_comment = comment.has_own_line && comment_column == column;
+        is_comment = comment.has_own_line && column_of(comment) == column;
     }
     (end, is_comment)
 }
