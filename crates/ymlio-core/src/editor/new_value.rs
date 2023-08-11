@@ -28,7 +28,8 @@ pub(super) fn new_value(
     text: &str,
     read_as: ReadAs,
 ) -> Result<(String, Vec<Note>)> {
-    let replaces_text = read_as == ReadAs::LikeBefore && old.is_some_and(|old| is_text(places, old));
+    let stays_text = |old| is_text(places, old) && !(keeps_tag(places.tree, old) && has_tag(text));
+    let replaces_text = read_as == ReadAs::LikeBefore && old.is_some_and(stays_text);
     if read_as == ReadAs::Text || replaces_text {
         if text.trim().is_empty() && read_as == ReadAs::LikeBefore {
             return Err(empty_value());
@@ -120,6 +121,13 @@ fn keeps_tag(tree: &Tree, id: NodeId) -> bool {
         let name = tag.strip_prefix("tag:yaml.org,2002:");
         name.is_none_or(|name| matches!(name, "str" | "binary")) && tag != "!"
     })
+}
+
+/// True for `!Ref name`, but not for a tag alone.
+fn has_tag(text: &str) -> bool {
+    let tree = parse_plain(text);
+    let is_tagged = |root: NodeId| tree.node(root).tag.is_some() && tree.node(root).style != Style::Empty;
+    tree.problems().is_empty() && tree.first_root().is_some_and(is_tagged)
 }
 
 fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs) -> Result<(String, Vec<Note>)> {

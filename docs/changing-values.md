@@ -36,7 +36,8 @@ $ ymlio get compose.yml services.web.environment
 {VERSION: "3.10", WORKERS: 4}
 ```
 
-For a new key, and if the old value is anything else, the new value is read as YAML:
+For a new key, and if the old value is anything else, the new value is read as YAML. The same goes for a new value with a tag in place
+of another one with a tag, such as `!Ref New` for `!Ref Old`:
 
 ```console
 $ ymlio set compose.yml services.web.environment.WORKERS 8

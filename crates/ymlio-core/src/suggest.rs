@@ -27,13 +27,18 @@ pub fn closest<'name>(wrong: &str, known: impl IntoIterator<Item = &'name str>) 
     ranked.min_by_key(|(steps, _)| *steps).map(|(_, name)| name)
 }
 
-/// The known name that a new one probably misspells. Names that differ only in a digit or the last letter do not count.
+/// The known name that a new one probably misspells, also with a colon, an equals sign or a blank behind it.
+/// Names that differ only in a digit or the last letter do not count.
 pub fn typing_mistake<'name>(new: &str, known: impl IntoIterator<Item = &'name str>) -> Option<&'name str> {
     let letters: Vec<char> = new.chars().collect();
     let lower = new.to_lowercase();
+    let without_marks = new.trim_start().trim_end_matches([':', '=', ' ']);
     known.into_iter().find(|name| {
         if name.to_lowercase() == lower {
             return *name != new;
+        }
+        if *name == without_marks {
+            return true;
         }
         let other: Vec<char> = name.chars().collect();
         is_one_slip(&letters, &other)
@@ -336,6 +341,10 @@ mod tests {
             ("prot", Some("port")),
             ("httpport", Some("httpPort")),
             ("restrat", Some("restart")),
+            ("image:", Some("image")),
+            ("cpu =", Some("cpu")),
+            (" image ", Some("image")),
+            ("host:", None),
             ("image", None),
             ("images", None),
             ("web2", None),
