@@ -51,8 +51,16 @@ impl Page<'_, '_> {
                 Key::letter("x", "leave without them"),
                 Key::new("esc", "stay", escape),
             ],
-            Mode::Outside => vec![
-                Key::letter("r", "read it again, make my changes there"),
+            Mode::Outside(misfits) => vec![
+                Key::letter(
+                    "r",
+                    if misfits.is_empty() {
+                        "read it again, make my changes there"
+                    } else {
+                        "make the others there"
+                    },
+                ),
+                Key::letter("y", "copy the command"),
                 Key::new("esc", "back", escape),
             ],
             Mode::Broken { .. } => vec![

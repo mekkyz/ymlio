@@ -504,7 +504,7 @@ fn is_worth_saying(note: &Note) -> bool {
     note.advice.is_none() && !note.message.starts_with("the second parser") && !note.message.ends_with("is a new key")
 }
 
-fn name_of(step: &Done) -> String {
+pub(super) fn name_of(step: &Done) -> String {
     match &step.change {
         Some(change) if !change.path.is_empty() => change.path.to_string(),
         _ => "the text".into(),

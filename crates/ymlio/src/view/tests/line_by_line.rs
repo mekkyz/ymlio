@@ -3,9 +3,14 @@
 use super::*;
 
 fn talk(text: &str, lines: &[&str]) -> (String, String) {
+    talk_beside(text, text, lines)
+}
+
+/// Another program has written `now` after the view has read `text`.
+fn talk_beside(now: &str, text: &str, lines: &[&str]) -> (String, String) {
     let folder = new_folder();
     let file = folder.join("shop.yml");
-    std::fs::write(&file, text).unwrap();
+    std::fs::write(&file, now).unwrap();
     let session = Session::new(Some(file.clone()), "shop.yml".into(), text.into()).unwrap();
     let options = Options {
         history: Some(stand_in),
@@ -150,6 +155,27 @@ fn nothing_is_lost_by_accident() {
         assert!(said.contains(expected), "no {expected:?} in\n{said}");
     }
     assert_eq!(written, SHOP);
+}
+
+#[test]
+fn the_changes_that_do_not_fit_are_read_out() {
+    let (text, now) = ("a:\n  x: 1\nb: 1\n", "c:\n  x: 1\nb: 1\n");
+    let start = ["path a.x", "set 2", "path b", "set 2", "save", "yes", "yes"];
+    let (said, written) = talk_beside(now, text, &[&start[..], &["yes", "save", "yes"]].concat());
+    for expected in [
+        "Read it again and make your changes there? yes or no > ",
+        "a.x does not fit there: there is nothing at a: the keys are c, b.\nMake the other changes there? yes or no > ",
+        "read again, 1 own change is made there, left out: a.x",
+    ] {
+        assert!(said.contains(expected), "no {expected:?} in\n{said}");
+    }
+    assert_eq!(written, now.replace("b: 1", "b: 2"));
+    let (said, written) = talk_beside(now, text, &[&start[..], &["no", "changes"]].concat());
+    assert!(
+        said.contains("your changes are still here.") && said.contains("Line 2, now: x: 2"),
+        "{said}"
+    );
+    assert_eq!(written, now);
 }
 
 #[test]

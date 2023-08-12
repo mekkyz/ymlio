@@ -195,6 +195,96 @@ fn a_change_on_both_sides_is_said_aloud() {
 }
 
 #[test]
+fn the_changes_that_fit_are_made_without_the_others() {
+    let mut player = Player::new(SHOP);
+    player.press("/web image<enter><enter><back>9<enter>/db image<enter><enter><back>8<enter>");
+    player.press("/max-size<enter><enter><ctrl-u>20m<enter>/db image<enter>");
+    let own = player.text().to_string();
+    let theirs = SHOP.replace("  db:\n", "  database:\n");
+    player.write_outside(&theirs);
+    player.press("s").has("r read it again").has("y copy the command");
+    player
+        .press("r")
+        .has("not all changes fit")
+        .has("services.db.image does not fit there: there is nothing")
+        .has("Nothing was written. Only these do not fit there:")
+        .has("r make the others there");
+    player.press("y").has("the command is sent to the clipboard");
+    assert_eq!(
+        player.view.surface.copied,
+        [player.view.session.commands().unwrap().join("\n")]
+    );
+    player.press("<esc>").has("nothing is written").has("3 lines changed");
+    assert_eq!((player.text(), player.file()), (own.as_str(), theirs.clone()));
+    assert_eq!(player.here(), "services.db.image");
+    player
+        .press("srr")
+        .has("read again, 2 own changes are made there, left out: services.db.image")
+        .has("2 lines changed")
+        .press("<enter>")
+        .has("is written");
+    let made = theirs.replace("nginx:1.27", "nginx:1.29").replace("10m", "20m");
+    assert_eq!(player.file(), made);
+}
+
+#[test]
+fn what_is_left_out_is_agreed_on_first() {
+    let mut player = Player::new(SHOP);
+    player.press("/web image<enter><enter><back>9<enter>/db image<enter><enter><back>8<enter>");
+    player.press("<enter><back>9<enter>/8080<enter>d");
+    let theirs = SHOP.replace("  db:\n", "  database:\n");
+    player.write_outside(&theirs);
+    player.press("sr").has("not all changes fit");
+    // now one more has lost its place
+    player.write_outside(&theirs.replace("    ports:\n", "    open:\n"));
+    player
+        .press("r")
+        .has("services.web.ports[0]")
+        .has("not all changes fit");
+    player
+        .press("r")
+        .has("1 own change is made there, left out: services.db.image,")
+        .has("services.web.ports[0]")
+        .press("<esc>");
+    // nothing fits into a broken file, but the commands can still be taken along
+    player.write_outside("a: [\n");
+    player
+        .press("sr")
+        .has("the new file cannot be read: line 1, column 4: the [ is never closed")
+        .has("your changes are still here");
+    player.press("sy").has("the command is sent to the clipboard");
+}
+
+#[test]
+fn a_repair_is_left_out_if_the_new_file_can_be_read() {
+    let mut player = Player::new("a: \"1\nb: 2\n");
+    player.press("r").has("the possible repair is made");
+    player.press("/b<enter><enter><ctrl-u>3<enter>").has("b: 2 is now 3");
+    let theirs = "a: 1\nb: 2\nc: 1\n";
+    player.write_outside(theirs);
+    player
+        .press("sr")
+        .has("a change of the whole text cannot be repeated there")
+        .press("y")
+        .has("there is no command for these changes")
+        .press("r<enter>");
+    assert_eq!(player.file(), theirs.replace('2', "3"));
+}
+
+#[test]
+fn the_new_file_can_be_read_after_all_changes_are_undone() {
+    let mut player = Player::new("a: 1\n");
+    player.press("<enter>2<enter>");
+    player.write_outside("a: 3\n");
+    player.press("u").has("changed outside");
+    player
+        .press("sr")
+        .has("read again, here is the new file")
+        .has_not("changed outside");
+    assert_eq!(player.text(), "a: 3\n");
+}
+
+#[test]
 fn nothing_is_written_over_a_change_that_nobody_noticed() {
     let mut player = Player::new(SHOP);
     player.press("<enter>2<enter>s");
