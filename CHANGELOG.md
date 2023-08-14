@@ -8,7 +8,8 @@ ymlio is rewritten in Rust. The calls of version 0.1 still work, see [coming fro
 
 - Values, comments, the order of the keys and large numbers stay as they are.
 - All documents of a file are used, not only the first one.
-- `split` and `combine` no longer overwrite a file that ymlio did not write. `--force` does.
+- `split` and `combine` no longer overwrite a file that ymlio did not write, and `combine` stops if an entry of an older result would be
+  lost. `--force` overwrites.
 - `-o` is the folder or the file to write. Before, it was short for `--only`.
 - A name or a key can no longer lead out of the target folder. `__IMPORT` only reads below the folder of the file, unless you use
   `--allow-outside`.

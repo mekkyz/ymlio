@@ -137,8 +137,9 @@ If you change the part with the anchor, the alias follows, and `combine` names t
 
 ## Without the old file
 
-`combine` without `--into` makes a new file, with the parts sorted by name. It overwrites an older result of its own, and any other file
-only with `--force`. `--short-keys` gives the keys `cache` and `web` instead of `cache.yml` and `web.yml`:
+`combine` without `--into` makes a new file, with the parts sorted by name. It overwrites an older result, also if somebody changed an
+entry there by hand. If an entry has no file any more, or if a comment between the entries would be lost, it stops and names them.
+`--force` overwrites every file. `--short-keys` gives the keys `cache` and `web` instead of `cache.yml` and `web.yml`:
 
 ```console
 $ ymlio combine services --stdout --short-keys
