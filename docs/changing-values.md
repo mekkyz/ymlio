@@ -139,6 +139,8 @@ With `-` as the file, both commands read standard input and print the changed te
 - A changed file keeps its owner, permissions and extended attributes. Its access list (ACL) is only kept on Linux.
 - A symbolic link stays a link, and the file it leads to is changed. If that file is outside of the current folder, a note says where.
 - The other names of a hard link keep the old content, and a note says so.
+- If two commands change files in the same folder at the same moment, one waits or stops, so no change gets lost. A command for a folder
+  and one for a folder below it do not see each other, so run them one after the other.
 - If a command is killed while it writes many files, every later command says so, and the next change in this folder undoes the
   unfinished one first. To recognise its own notes about this, ymlio keeps a random key in `~/.local/state/ymlio`, on macOS in
   `~/Library/Application Support/ymlio` and on Windows in `%LOCALAPPDATA%\ymlio`.
