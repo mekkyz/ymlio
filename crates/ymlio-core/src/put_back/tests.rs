@@ -712,6 +712,15 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
             "removed db.yml".to_string(),
         ),
         (
+            "first part with comments above the ---",
+            "# one\n# two\n--- # three\na: 1\nb: 2\n",
+            whole,
+            vec!["a.yml"],
+            &[],
+            "---\nb: 2\n".into(),
+            "removed a.yml".into(),
+        ),
+        (
             "part with the comment beside the key",
             SITE,
             services,
@@ -919,6 +928,20 @@ fn what_cannot_go_back_is_explained() {
             "change it at the anchor &x on line 1",
         ),
         (
+            "nothing in a document",
+            "a: 1\n---\nb: 1\n",
+            whole,
+            vec![("document-2.yml", "\n")],
+            "document-2.yml: the file is empty, but a document needs a value",
+        ),
+        (
+            "a part that becomes a text",
+            "- a\n",
+            whole,
+            vec![("item-1.yml", "__RAW: b\n")],
+            "item-1.yml would be read as a text by the next split",
+        ),
+        (
             "comment inside braces",
             "{a: 1}\n",
             whole,
@@ -954,4 +977,57 @@ fn a_part_with_a_new_alias_needs_its_anchor() {
     }
     let changed = back("a: *x\nb: 1\n", "2\n").unwrap().changed;
     assert_eq!(changed.text, "a: *x\nb: 2\n");
+}
+
+#[test]
+fn the_result_is_for_all_programs() {
+    for (text, name, content, expected) in [
+        ("{a: 1}\n", "a.yml", ":b\n", "{a: \":b\"}\n"),
+        ("{a: 1}\n", "a.yml", "b?\n", "{a: \"b?\"}\n"),
+        ("{a: 1}\n", "a.yml", "&x ?b\n", "{a: &x \"?b\"}\n"),
+        ("{a: 1}\n", "a.yml", "!b\n", "{a: !b }\n"),
+        ("- a\t\n", "item-1.yml", "", "-\n"),
+        ("? a\n: b\t\n", "a.yml", "", "? a\n:\n"),
+        (
+            "a: 1\n...\n%YAML 1.2\n---\nb: 1\n",
+            "document-2.yml",
+            "b: 2\n",
+            "a: 1\n...\n---\nb: 2\n",
+        ),
+        (
+            "%YAML 1.2\n---\na: 1\n---\nb: 1\n",
+            "document-1.yml",
+            "a: 2\n",
+            "a: 2\n---\nb: 1\n",
+        ),
+    ] {
+        let changed = back(text, &PutBackOptions::default(), &[(name, content)]).unwrap();
+        assert_eq!(changed.changed.text, expected, "{text:?}");
+    }
+}
+
+#[test]
+fn a_second_time_nothing_changes() {
+    for (text, name, content, expected) in [
+        ("a\n...\nb\n", "document-2.yml", "# c\n...\nd\n", "a\n...\n# c\nd\n"),
+        // the only \r\n goes with the old value
+        ("a: 1\r\n  2\nb: *x", "a.yml", "", "a:\nb: *x"),
+        ("a: |", "b.yml", "1\n", "a: |\nb: 1"),
+    ] {
+        let options = PutBackOptions::default();
+        let tree = parse(text).valid().unwrap();
+        let plan = tree.plan_split(&options.split).unwrap();
+        let mut files: Vec<File> = plan
+            .files()
+            .iter()
+            .filter(|file| file.name != name)
+            .map(|file| File::yaml(&file.name, &file.part.text))
+            .collect();
+        files.push(File::yaml(name, content));
+        let first = tree.put_back(&files, &options).unwrap().changed;
+        assert_eq!(first.text, expected, "{text:?}");
+        assert_eq!(first.notes, [], "{text:?}");
+        let second = parse(&first.text).put_back(&files, &options).unwrap();
+        assert_eq!((second.changed.text, second.parts), (first.text, vec![]), "{text:?}");
+    }
 }

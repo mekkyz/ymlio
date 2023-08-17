@@ -196,12 +196,18 @@ struct Removal<'a, 't> {
 }
 
 impl Removal<'_, '_> {
-    /// Comments on the line of the key above, which can belong to the first entry.
+    /// Comments on the line of the key above or before the `---`, which can belong to the first entry.
     fn beside(&self) -> Vec<Edit> {
-        let comments = self.comments.iter();
-        let beside =
-            comments.filter(|comment| !comment.has_own_line && (comment.span.start as usize) < self.entry.start);
+        let is_beside = |comment: &&Comment| {
+            !comment.has_own_line && (comment.span.start as usize) < self.entry.start || self.is_above_mark(comment)
+        };
+        let beside = self.comments.iter().filter(is_beside);
         beside.map(|comment| self.places.removal(comment.span, 0)).collect()
+    }
+
+    fn is_above_mark(&self, comment: &Comment) -> bool {
+        let document = self.places.node(self.entry.owner).document as usize;
+        (comment.span.start as usize) < self.places.region(document).content_start
     }
 
     fn lines(&self, way: EmptyLines) -> Edit {
@@ -251,7 +257,7 @@ impl Removal<'_, '_> {
         let mut start = line_start_of_text(text, self.entry.start);
         let mut end = places.end(self.entry.value).max(self.entry.mark.unwrap_or(0));
         for comment in self.comments {
-            if comment.has_own_line && (comment.span.start as usize) < start {
+            if comment.has_own_line && (comment.span.start as usize) < start && !self.is_above_mark(comment) {
                 start = line_start_of_text(text, comment.span.start as usize);
             }
             end = end.max(comment.span.end as usize);
