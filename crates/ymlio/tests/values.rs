@@ -674,6 +674,7 @@ fn braces_without_quotes_are_a_template_action() {
 #[cfg(test)]
 #[cfg(unix)]
 mod editing {
+    use super::workplace::Ran;
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
@@ -751,25 +752,85 @@ mod editing {
         let place = editing("perl -pi -e s/nginx/caddy/ \"$1\"; exit 1");
         let said = [
             "ended with an error (exit status 1), compose.yml stays as it is, your text is in compose.yml.edited",
-            "tip: EDITOR='cp compose.yml.edited' ymlio edit compose.yml services.web puts it into the file",
+            "tip: VISUAL='cp compose.yml.edited' ymlio edit compose.yml services.web puts it into the file",
         ];
-        place.run(&["edit", "compose.yml", "services.web"]).expect(2, "", &said);
+        let ran = place.run(&["edit", "compose.yml", "services.web"]);
+        ran.expect(2, "", &said);
         assert_eq!(place.read("compose.yml"), COMPOSE);
         assert!(
             place
                 .read("compose.yml.edited")
                 .starts_with("image: 'caddy:1.25' # the page\n")
         );
-        let mut again = place.command(&["edit", "compose.yml", "services.web"]);
-        assert!(
-            again
-                .env("EDITOR", "cp compose.yml.edited")
-                .output()
-                .unwrap()
-                .status
-                .success()
-        );
+        follow_tip(&place, &ran);
         assert_eq!(place.read("compose.yml"), COMPOSE.replace("nginx", "caddy"));
+    }
+
+    /// Runs the command of the tip in a shell where another editor is set.
+    fn follow_tip(place: &Workplace, ran: &Ran) {
+        let (_, tip) = ran.messages.split_once("tip: ").unwrap();
+        let command = tip.trim_end().strip_suffix(" puts it into the file").unwrap();
+        let command = command.replace("ymlio edit", &format!("'{}' edit", env!("CARGO_BIN_EXE_ymlio")));
+        let mut shell = std::process::Command::new("sh");
+        shell
+            .args(["-c", &command])
+            .current_dir(place.path(""))
+            .env("VISUAL", "false");
+        assert!(shell.output().unwrap().status.success(), "{command}");
+    }
+
+    #[test]
+    fn the_tip_finds_the_part_again_after_a_change_elsewhere() {
+        for (added, words, tip) in [
+            (
+                "# top\\n",
+                &["edit", "compose.yml:4"][..],
+                "ymlio edit compose.yml services.web.image puts it",
+            ),
+            (
+                "a: 1\\n---\\n",
+                &["edit", "compose.yml", "services.web.image"],
+                "ymlio edit compose.yml services.web.image --document 2 puts it",
+            ),
+        ] {
+            let place = editing(&format!(
+                "printf '{added}' > new; cat compose.yml >> new; mv new compose.yml; perl -pi -e s/nginx/caddy/ \"$1\""
+            ));
+            let ran = place.run(words);
+            ran.expect(2, "", &["compose.yml was changed in the meantime", tip]);
+            let theirs = place.read("compose.yml");
+            assert_ne!(theirs, COMPOSE);
+            follow_tip(&place, &ran);
+            assert_eq!(place.read("compose.yml"), theirs.replace("nginx", "caddy"));
+        }
+    }
+
+    #[test]
+    fn no_tip_takes_back_a_change_in_the_same_part() {
+        for (script, reason) in [
+            ("", "compose.yml was changed in the meantime"),
+            (
+                "; exit 1",
+                "ended with an error (exit status 1), compose.yml stays as it is",
+            ),
+        ] {
+            let place = editing(&format!(
+                "perl -pi -e s/443/444/ compose.yml; perl -pi -e s/nginx/caddy/ \"$1\"{script}"
+            ));
+            let ran = place.run(&["edit", "compose.yml", "services.web"]);
+            let tip = "tip: services.web was changed too or has moved, compare it with your text first";
+            ran.expect(2, "", &[reason, "your text is in compose.yml.edited", tip]);
+            assert!(!ran.messages.contains("VISUAL"), "{}", ran.messages);
+            assert_eq!(place.read("compose.yml"), COMPOSE.replace("443", "444"));
+        }
+        let place = editing("rm compose.yml; perl -pi -e s/nginx/caddy/ \"$1\"");
+        let ran = place.run(&["edit", "compose.yml", "services.web"]);
+        ran.expect(
+            2,
+            "",
+            &["there is no file compose.yml, your text is in compose.yml.edited"],
+        );
+        assert!(!ran.messages.contains("compare"), "{}", ran.messages);
     }
 
     #[test]

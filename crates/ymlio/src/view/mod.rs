@@ -1,6 +1,6 @@
 //! The interactive view of one file: its tree on the left, its text on the right, and both follow each other.
 
-mod again;
+pub(crate) mod again;
 mod app;
 mod area;
 mod choose;
