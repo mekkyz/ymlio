@@ -620,6 +620,10 @@ fn every_example_of_the_help_works() {
                 .current_dir(place.path(""))
                 .status();
             assert!(made.unwrap().success());
+            // these make a new all.yml, and combine does not drop the entries of an old one
+            if example.contains("combine") && !example.contains("--into") && !example.contains("--extend") {
+                std::fs::remove_file(place.path("all.yml")).unwrap();
+            }
             let ran = std::process::Command::new("bash")
                 .args([
                     "--norc",
