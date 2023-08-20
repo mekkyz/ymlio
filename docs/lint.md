@@ -36,7 +36,7 @@ lost-zero.yml:1:17: This is read as a number, so 3.10 becomes 3.1. Write "3.10" 
 1 finding in 1 file
 ```
 
-ymlio looks at the key to tell a version from an amount, so `price: 2.50` is not reported.
+ymlio looks at the key and at the other items of a list to tell a version from an amount, so `price: 2.50` is not reported.
 
 ## leading-zero
 

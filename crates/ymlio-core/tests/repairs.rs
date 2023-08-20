@@ -96,9 +96,11 @@ fn a_template_gets_no_repair() {
         "spec:\n  name: {{ .Values.name }}\n  {{- if .Values.port }}\n  port {{ .Values.port }}\n  {{- end }}\n  type: \"web\n",
         "c:\n{{- range .Values.x }}\n      - a: 1\n{{ toYaml . | indent 8 }}\n          b: 1\n{{- end }}\n",
         "a: 1\n<% if ENV['X'] %>\n  b: 2\n<% end %>\n",
+        "a: <%= Set.blob(\n  filename: \"a.jpg\",\n  type: \"image/jpeg\"\n) %>\n",
     ] {
         let tree = parse(text);
         assert!(tree.needs_to_run() && tree.repairs().is_empty(), "{text}");
+        assert_eq!(tree.looks_like(), None, "{text}");
     }
     // quoted braces are normal in Ansible
     let playbook = parse("name: \"{{ user }}\"\nimage: \"nginx\nport: 80\n");

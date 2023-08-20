@@ -127,6 +127,10 @@ fn traps_are_found() {
             ],
         ),
         (
+            "- {name: a, value: 1.10, version: 119.25}\n- {name: b, value: 12.50, version: 120.10}\n",
+            &["1:20 lost-zero", "2:20 lost-zero", "2:36 lost-zero"],
+        ),
+        (
             "color: #fff\nlist:\n  - #A0B1C2 \n",
             &["1:8 lost-color", "3:5 lost-color"],
         ),
@@ -149,6 +153,8 @@ fn what_is_fine_gives_no_alarm() {
         "a: 1.0\nb: 0.10\nc: 1.250\nd: 3.14150\ne: 10.00\nf: -1.10\ng: 1.1\nh: 1.101\n",
         "conversion: 2.0\n",
         "target: 99.90\nsla: 99.50\nrelease_delay: 0.50\ntag_ratio: 0.20\nexamples: [99.99, 150.50]\n",
+        "p95: 120.50\nlatency: 12.50\nmedian_ms: 3.10\n",
+        "items:\n  - {id: 1, value: 857.22}\n  - {id: 2, value: 863.50}\n",
         // displayed the same way by every program
         "maximum: 9223372036854775000\n",
         // a space around a colon, a hyphen without a line break after it, and a sign that joins letters
@@ -176,6 +182,8 @@ fn what_is_fine_gives_no_alarm() {
         "a: \"שלום\u{200f}!\"\n",
         "a: \"مرحبا \u{2068}x\u{2069}\"\n",
         "a: ภาษา\u{200b}ไทย\n",
+        "km: \"\u{200b}\u{1780}\u{1798} \u{200b}(\u{200b}\u{1781}\u{200b})\u{200b}\"\n",
+        "lo: \u{200b}\u{ea5}\nmy: \u{1019}\u{200b} \u{1019}\n",
         "a: \"Attention\u{a0}: 10\u{a0}000\u{202f}€ «\u{a0}non\u{a0}»\"\n",
         "a: \u{3000}日本\n日\u{3000}本: 1\n",
         "a: Donau\u{ad}dampf\n",
@@ -224,6 +232,10 @@ fn hidden_characters_are_found_where_they_do_harm() {
         ("a: 1\r\nb: \u{200b}x\r\n", &["2:4 invisible-character"]),
         ("\u{feff}a: \u{200b}x\n", &["1:4 invisible-character"]),
         ("a: 1\nb: ä\x07\n", &["2:5 invisible-character"]),
+        (
+            "\u{1780}\u{200b} x: 1\nb: a\u{200b}b\n",
+            &["1:2 invisible-character", "2:5 invisible-character"],
+        ),
     ]);
     // one finding per value and character
     let many = findings("a: 'x\u{200b}y\u{200b}\u{2060}\u{200b}'\nb: x\u{200b}\n");
@@ -400,6 +412,10 @@ fn templates_are_not_checked_but_broken_workflows_are() {
     assert_eq!(template("a: {{ x }}\nb: \"{{ y }}\"\n"), None);
     assert_eq!(template("a: 1\nb: {{ .Values.x }}\n"), Some(2));
     assert_eq!(template("a: 1\n<% if ENV['X'] %>\n  b: 2\n<% end %>\n"), Some(2));
+    assert_eq!(
+        template("a: <%= Set.blob(\n  filename: \"a.jpg\",\n  type: \"image/jpeg\"\n) %>\n"),
+        Some(2)
+    );
     assert_eq!(template("a: <%= ENV['X'] %>\nb: \"{{ .x }}\"\n"), None);
     assert_eq!(places(&findings("a: \"{{ x }}\"\nb: c: d\n")), ["2:5 syntax"]);
     assert_eq!(places(&findings("if: ${{ contains(x, 'a: b') }}\n")), ["1:23 syntax"]);
