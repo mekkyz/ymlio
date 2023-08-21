@@ -348,6 +348,21 @@ fn a_file_that_is_gone_can_be_written_again() {
 }
 
 #[test]
+fn a_file_that_was_changed_and_then_deleted_can_be_written_again() {
+    let mut player = Player::new(SHOP);
+    player.press("<enter>2<enter>");
+    player.write_outside("other: 1\n");
+    std::fs::remove_file(player.folder.join("shop.yml")).unwrap();
+    assert!(player.view.session.look_outside(true));
+    player
+        .press("s")
+        .has("save shop.yml?")
+        .press("<enter>")
+        .has("is written");
+    assert_eq!(player.file(), SHOP.replace("name: shop", "name: shop2"));
+}
+
+#[test]
 fn an_undone_change_that_was_saved_is_still_one() {
     let mut player = Player::new("a: no\n");
     player.press("wts<enter>").has("is written").press("u");
