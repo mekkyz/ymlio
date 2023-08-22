@@ -555,6 +555,8 @@ fn aliases_that_explode_are_visited_once() {
 fn one_very_long_line_takes_no_longer_than_many_short_ones() {
     let start = std::time::Instant::now();
     assert_eq!(findings(&format!("[{}]", "no, ".repeat(100_000))).len(), 100_000);
+    assert_eq!(findings(&format!("[{}]", "1.10, ".repeat(100_000))).len(), 100_000);
+    assert_eq!(findings(&"- a: 1.10\n".repeat(100_000)).len(), 100_000);
     assert_eq!(
         findings(&format!("a: [{}]\n", "x\u{200b}, ".repeat(100_000))).len(),
         100_000
