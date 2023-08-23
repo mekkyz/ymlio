@@ -20,6 +20,9 @@ use crate::template;
 use crate::tree::{Kind, NodeId, Tree};
 use crate::write::{Braces, in_braces, in_lines, is_json, parse_plain};
 
+/// Limit for the new text, on top of ten times the size of the file and the patch.
+const MOST_WRITTEN: usize = 1 << 20;
+
 impl Editor<'_> {
     /// Applies a JSON Patch to a document, all of it or nothing.
     pub fn patch(&mut self, document: usize, patch: &str) -> Result<&mut Self> {
@@ -32,9 +35,11 @@ impl Editor<'_> {
             return Err(Problem::new("wrong-patch", message, "put the operation in [ ]"));
         };
         let before = self.clone();
+        let most = MOST_WRITTEN + 10 * (self.text().len() + patch.len());
         for (number, operation) in tree.children(root).enumerate() {
             let result = read_operation(&tree, operation);
-            let result = result.and_then(|operation| self.step(|places| operation.apply(places, document)).map(drop));
+            let result =
+                result.and_then(|operation| self.step(|places| operation.apply(places, document, most)).map(drop));
             if let Err(problem) = result {
                 *self = before;
                 return Err(problem.during(format!("operation {} of the patch", number + 1)));
@@ -103,19 +108,29 @@ fn read_operation<'p>(tree: &'p Tree<'p>, id: NodeId) -> Result<Operation<'p>> {
 }
 
 impl Operation<'_> {
-    fn apply(&self, places: &Places, document: usize) -> Result<Done> {
+    fn apply(&self, places: &Places, document: usize, most: usize) -> Result<Done> {
+        let small = |value: String| {
+            if places.text.len() + value.len() <= most {
+                return Ok(value);
+            }
+            let message = format!(
+                "the text would become larger than {} MiB, so nothing is written",
+                most >> 20
+            );
+            Err(Problem::new("too-large", message, "apply the patch in several steps"))
+        };
         match (self.name.as_str(), &self.from, self.value) {
             ("test", _, Some(value)) => self.test(places, document, value),
             ("remove", ..) => remove(places, document, &self.path),
             ("replace", _, Some(value)) => {
                 places.tree.find(document, &self.path)?;
-                replace(places, document, &self.path, &self.written(places, value)?)
+                replace(places, document, &self.path, &small(self.written(places, value)?)?)
             }
-            ("add", _, Some(value)) => add(places, document, &self.path, &self.written(places, value)?),
+            ("add", _, Some(value)) => add(places, document, &self.path, &small(self.written(places, value)?)?),
             ("copy", Some(from), _) => {
                 let found = places.tree.find(document, from)?;
                 let target = places.tree.resolve(found.value)?;
-                let text = Cutter::new(places).copy(target)?;
+                let text = small(Cutter::new(places).copy(target)?)?;
                 add(places, document, &self.path, &adapted_breaks(&text, places.newline))
             }
             ("move", Some(from), _) => self.relocate(places, document, from),
@@ -711,6 +726,24 @@ mod tests {
         ] {
             let found = patch("a: 1\nl: [1, 2]\n", operations);
             assert!(found.contains(expected), "{operations}: {found}");
+        }
+    }
+
+    #[test]
+    fn a_small_patch_cannot_make_a_huge_text() {
+        let long = "x".repeat(1000);
+        let copies = "- {op: copy, from: /l, path: /l/-}\n".repeat(40);
+        let mut aliases = format!("- {{op: test, path: /a, value: 1, a0: &a0 {long}}}\n");
+        for level in 1..=9 {
+            let below = level - 1;
+            aliases.push_str(&format!(
+                "- {{op: test, path: /a, value: 1, a{level}: &a{level} [*a{below}, *a{below}]}}\n"
+            ));
+        }
+        aliases.push_str(&"- {op: add, path: /l/-, value: *a9}\n".repeat(40));
+        for operations in [copies, aliases] {
+            let found = patch(&format!("a: 1\nl: [{long}]\n"), &operations);
+            assert!(found.contains("larger than 1 MiB, so nothing is written"), "{found}");
         }
     }
 
