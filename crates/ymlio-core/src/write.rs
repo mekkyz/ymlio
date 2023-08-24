@@ -4,7 +4,7 @@ use crate::entries::Places;
 use crate::json;
 use crate::lines::{is_mark, lines, move_right, without_break};
 use crate::parser::{LONGEST_KEY, Options, Templates, parse_with};
-use crate::reader::{Meaning, has_old_break, read};
+use crate::reader::{Meaning, read};
 use crate::text::excerpt;
 use crate::tree::{Kind, NodeId, Style, Tree, Visit};
 use crate::value::expand_tag;
@@ -82,6 +82,16 @@ pub(crate) fn double_quoted(text: &str) -> String {
     written
 }
 
+/// Characters that some programs refuse or read as a line break unless they are escaped.
+pub(crate) fn is_unsafe(character: char) -> bool {
+    let is_control = character.is_control() && !matches!(character, '\t' | '\n' | '\r');
+    is_control
+        || matches!(
+            character,
+            '\u{2028}' | '\u{2029}' | '\u{FEFF}' | '\u{FFFE}' | '\u{FFFF}'
+        )
+}
+
 fn push_escaped(written: &mut String, text: &str) {
     for character in text.chars() {
         // writing to a String cannot fail
@@ -92,19 +102,13 @@ fn push_escaped(written: &mut String, text: &str) {
             '\r' => write!(written, "\\r"),
             '\t' => write!(written, "\\t"),
             '\0' => write!(written, "\\0"),
-            '\x01'..='\x1F' | '\x7F'..='\u{9F}' => write!(written, "\\x{:02X}", u32::from(character)),
-            '\u{2028}' | '\u{2029}' | '\u{FEFF}' | '\u{FFFE}' | '\u{FFFF}' => {
-                write!(written, "\\u{:04X}", u32::from(character))
-            }
+            character if is_unsafe(character) => match u32::from(character) {
+                code @ ..=0xFF => write!(written, "\\x{code:02X}"),
+                code => write!(written, "\\u{code:04X}"),
+            },
             character => write!(written, "{character}"),
         };
     }
-}
-
-/// True for characters that some programs refuse or change even in quotes.
-pub(crate) fn wants_escapes(text: &str) -> bool {
-    let is_refused = |character| matches!(character, '\x7F'..='\u{9F}' | '\u{FFFE}' | '\u{FFFF}');
-    has_old_break(text) || text.contains(is_refused)
 }
 
 pub(crate) fn quoted_if_needed(text: &str, spot: Spot) -> String {
@@ -216,6 +220,10 @@ pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<Strin
         match node.kind {
             Kind::Map | Kind::List => {
                 open.push((node.kind, 0));
+                if node.kind == Kind::Map && written.ends_with('{') {
+                    // two braces would start a template action
+                    written.push(' ');
+                }
                 written.push(if node.kind == Kind::Map { '{' } else { '[' });
             }
             Kind::Alias if braces == Braces::Json => return None,
@@ -228,7 +236,7 @@ pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<Strin
 }
 
 /// Means the same in a text without `%TAG` lines.
-fn written_tag<'t>(tree: &Tree<'t>, id: NodeId) -> Option<Cow<'t, str>> {
+pub(crate) fn written_tag<'t>(tree: &Tree<'t>, id: NodeId) -> Option<Cow<'t, str>> {
     let raw = tree.raw(tree.node(id).tag?);
     let tag = tree.explicit_tag(id);
     Some(
@@ -560,6 +568,7 @@ mod tests {
             braces("a: &x\n- on\n- 'q'\n- x, y\n-\n- !t\n- |\n  l\n*x : [b: 12:30]\n"),
             "{a: &x [on, 'q', \"x, y\", null, !t , \"l\\n\"], *x : [{b: 12:30}]}"
         );
+        assert_eq!(braces("? {a: 1}\n: ? [b]\n  : c\n"), "{ {a: 1}: {[b]: c}}");
         // PyYAML and libyaml refuse these words in brackets
         assert_eq!(
             braces("- http://x/?a=b\n- :c\n- ?d\n- a:b\n"),

@@ -1,13 +1,14 @@
 //! Adds entries to maps and lists.
 
 use super::new_value::{as_json, empty_value, with_old_style};
-use super::{first_proven, put_value, step_key, with_last_break};
+use super::{first_proven, put_edits, put_value, step_key, with_last_break};
 use crate::change::Edit;
 use crate::entries::{Entry, Places, is_gap};
 use crate::expected::{Checked, Expected, Item};
 use crate::json;
 use crate::lines::{
-    first_break, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, next_line, slice, spaces,
+    first_break, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, next_line, skip_blanks,
+    slice, spaces,
 };
 use crate::path::Step;
 use crate::problem::{Problem, Result};
@@ -15,7 +16,7 @@ use crate::proof::same_value;
 use crate::put::{Site, Value, Way, edit, first_possible, no_way, place_into_nothing, text_in_brackets, with_value};
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::{Comment, Kind, NodeId, TokenKind, Tree};
-use crate::write::{Braces, Spot, in_braces, is_json, parse_plain, quoted_if_needed};
+use crate::write::{Braces, Spot, in_braces, is_json, parse_plain, quoted_if_needed, written_tag};
 
 /// A key with its value, or a list item.
 #[derive(Clone, Debug)]
@@ -102,8 +103,9 @@ pub(crate) fn insert(
     entries: &[NewEntry],
     is_apart: bool,
 ) -> Result<(String, Checked)> {
-    if places.node(collection).first.is_none() {
-        return fill(places, collection, entries);
+    if !places.node(collection).is_collection() {
+        let text = value_with_entries(places, collection, entries)?;
+        return put_value(places, collection, &text);
     }
     let trees: Vec<_> = entries.iter().map(|entry| parse_plain(&entry.value)).collect();
     let mut expected = Expected::like(places);
@@ -112,8 +114,24 @@ pub(crate) fn insert(
         expected.add(collection, [Item::whole(tree)]);
         expected.comments.extend(tree.comment_texts());
     }
+    let is_empty = places.node(collection).first.is_none();
+    let own_anchor = places.tree.anchor(collection).filter(|_| is_empty);
+    for tree in &trees {
+        let mut unknown = tree.anchors().unknown().iter();
+        if let Some(alias) = unknown.find(|alias| Some(tree.alias(**alias)) == own_anchor) {
+            // the collection would contain itself
+            tree.resolve(*alias).map_err(Problem::without_place)?;
+        }
+    }
+    let (start, end) = (places.start(collection), places.end(collection));
+    if is_empty && places.comments_between(start, end).is_empty() {
+        let text = value_with_entries(places, collection, entries)?;
+        return first_proven(places, &expected, |way| put_edits(places, collection, &text, way));
+    }
     first_proven(places, &expected, |way| {
-        if places.is_flow(collection) {
+        if is_empty {
+            between_brackets(places, collection, entries, way)
+        } else if places.is_flow(collection) {
             in_brackets(places, collection, entries, way)
         } else {
             below(places, collection, entries, way, is_apart)
@@ -121,7 +139,8 @@ pub(crate) fn insert(
     })
 }
 
-fn fill(places: &Places, collection: NodeId, entries: &[NewEntry]) -> Result<(String, Checked)> {
+/// The first entries of an empty collection, with its anchor and its tag.
+fn value_with_entries(places: &Places, collection: NodeId, entries: &[NewEntry]) -> Result<String> {
     let text = entries_text(places, places.node(collection).document as usize, entries)?;
     let tree = parse_plain(&text);
     let text = as_json(places, &tree).unwrap_or_else(|| text.clone());
@@ -129,11 +148,47 @@ fn fill(places: &Places, collection: NodeId, entries: &[NewEntry]) -> Result<(St
     let Some(root) = tree.first_root() else {
         return Err(empty_value());
     };
-    put_value(
-        places,
-        collection,
-        &with_old_style(places, collection, &Places::new(&tree), root),
-    )
+    let value = with_old_style(places, collection, &Places::new(&tree), root);
+    let tag = written_tag(places.tree, collection).filter(|_| places.node(collection).is_collection());
+    Ok(match tag {
+        Some(tag) if value.starts_with('&') => format!("{tag} {value}"),
+        Some(tag) => format!("{tag}{}{value}", places.newline),
+        None => value,
+    })
+}
+
+/// Fills empty brackets that have a comment in them or in front of them.
+fn between_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way) -> Result<Vec<Edit>> {
+    let (text, span) = (places.text, places.node(collection).span);
+    let (start, end) = (span.start as usize + 1, span.end as usize - 1);
+    let pieces = flow_pieces(places, collection, entries, way)?;
+    let Some(comment) = places.comments_between(start, end).last() else {
+        return Ok(vec![edit(start, end, pieces.join(", "))]);
+    };
+    let (line, at) = (
+        line_start_of_text(text, comment.span.start as usize),
+        comment.span.end as usize,
+    );
+    let blanks = slice(text, line, skip_blanks(text, line));
+    let margin = if comment.has_own_line {
+        blanks.to_string()
+    } else {
+        format!("{blanks}{}", spaces(places.step(collection)))
+    };
+    let gap = format!("{}{margin}", places.newline);
+    let written = pieces.join(&format!(",{gap}"));
+    let comma = places.comma_before_tab(collection, &written, at);
+    Ok(vec![edit(at, at, format!("{gap}{written}{comma}"))])
+}
+
+fn flow_pieces(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way) -> Result<Vec<String>> {
+    let is_json = is_json(places);
+    let piece = |entry| {
+        Ok(places
+            .without_tabs(collection, &flow_text(entry, way, is_json)?)
+            .into_owned())
+    };
+    entries.iter().map(piece).collect()
 }
 
 pub(super) fn first_in_document(places: &Places, entry: &NewEntry) -> Result<(String, Checked)> {
@@ -200,8 +255,11 @@ fn below(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way, is
     if is_line_start(text, at) {
         return Ok(vec![edit(at, at, written)]);
     }
-    // keep the file without a line break at its end
-    let content = written.strip_suffix(places.newline).unwrap_or(&written);
+    // keep the file without a line break at its end, unless programs would read a last line of blanks differently
+    let content = written.strip_suffix(places.newline);
+    let content = content
+        .filter(|content| !content.ends_with([' ', '\t']))
+        .unwrap_or(&written);
     let mut edits = vec![edit(at, at, format!("{}{content}", places.newline))];
     edits.extend(places.closing(places.node(collection).document as usize));
     Ok(edits)
@@ -273,7 +331,7 @@ fn in_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: W
     match comma {
         Some(comma) => end = comma + 1,
         // libyaml refuses a comma directly after the colon of an empty value
-        None if slice(text, end.saturating_sub(1), end) == ":" || places.is_only_tag(last.value) => {
+        None if slice(text, end.saturating_sub(1), end) == ":" || places.ends_with_tag(end) => {
             edits.push(edit(end, end, " ,"));
         }
         None => edits.push(edit(end, end, ",")),
@@ -281,13 +339,13 @@ fn in_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: W
     if has_own_line && let Some(comment) = places.comments_between(end, line_end(text, end)).first() {
         end = comment.span.end as usize;
     }
-    let is_json = is_json(places);
-    let pieces: Result<Vec<_>> = entries
-        .iter()
-        .map(|entry| Ok(before.clone() + &flow_text(entry, way, is_json)?))
-        .collect();
-    let comma = if comma.is_some() { "," } else { "" };
-    edits.push(edit(end, end, pieces?.join(",") + comma));
+    let pieces = flow_pieces(places, collection, entries, way)?;
+    let written = before.clone() + &pieces.join(&format!(",{before}"));
+    let comma = match comma {
+        Some(_) => ",",
+        None => places.comma_before_tab(collection, &written, end),
+    };
+    edits.push(edit(end, end, written + comma));
     Ok(edits)
 }
 

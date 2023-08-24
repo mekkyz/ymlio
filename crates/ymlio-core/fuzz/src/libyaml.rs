@@ -4,6 +4,7 @@ use std::ffi::CStr;
 use std::mem::MaybeUninit;
 use crate::held::{Judge, LEAVE, Step, steps, yaml as read_yaml};
 use unsafe_libyaml as yaml;
+use ymlio_core::reader::has_old_break;
 use ymlio_core::{Kind, Style, Tree};
 
 /// `None` if libyaml refuses the text.
@@ -104,12 +105,16 @@ fn collection(kind: Kind, is_flow: bool, anchor: Option<String>, tag: Option<Str
     Step { kind: Some(kind), value: String::new(), style, anchor, tag, start }
 }
 
-const OTHER_IN_YAML11: [&str; 6] =
-    ["old-line-break", "unusual-anchor-name", "mark-in-brackets", "empty-key-in-brackets", "late-byte-order-mark", "text-without-indentation"];
+const OTHER_IN_YAML11: [&str; 5] =
+    ["unusual-anchor-name", "mark-in-brackets", "empty-key-in-brackets", "late-byte-order-mark", "text-without-indentation"];
 
-/// True if libyaml is known to follow other rules for this text.
+/// The parser collects no more, so a later one of another kind is missing.
+const MOST_REMARKS: usize = 100;
+
+/// True if libyaml is known to follow other rules for this text. U+0085, U+2028 and U+2029 are not looked at.
 pub fn has_other_rules(tree: &Tree) -> bool {
     let has_remark = tree.remarks().iter().any(|remark| OTHER_IN_YAML11.contains(&remark.code));
+    let is_cut = tree.remarks().len() >= MOST_REMARKS;
     // the official test suite and libyaml disagree on blanks at the very end of block text
     let is_disputed = tree.text().ends_with([' ', '\t']);
     // %00 in a tag ends a C string, and libyaml often refuses lines with only a tab or a comment after one
@@ -118,14 +123,43 @@ pub fn has_other_rules(tree: &Tree) -> bool {
         let rest = line.trim_start_matches([' ', '\t']);
         line[..line.len() - rest.len()].contains('\t') && (rest.is_empty() || rest.starts_with('#'))
     });
-    has_remark || is_disputed || has_tab || tree.text().contains("%00")
+    has_remark || is_cut || is_disputed || has_tab || tree.text().contains("%00")
 }
 
-pub const JUDGE: Judge = Judge { read, has_other_rules: |text| has_other_rules(&read_yaml(text)) };
+pub const JUDGE: Judge = Judge { read, has_other_rules: |text| has_old_break(text) || has_other_rules(&read_yaml(text)) };
+
+/// Hides the line breaks that only YAML 1.1 knows behind letters of the same length.
+fn read_old_breaks_as_text(text: &str) -> Option<Vec<Vec<Step>>> {
+    if !has_old_break(text) {
+        return read(text);
+    }
+    let letters = [
+        ('\u{85}', '\u{780}'..='\u{7A5}'),
+        ('\u{2028}', '\u{E000}'..='\u{E0FF}'),
+        ('\u{2029}', '\u{E100}'..='\u{E1FF}'),
+    ];
+    let capitals = text.to_ascii_uppercase();
+    // an escape can stand for the letter too
+    let is_new = |letter: &char| !capitals.contains(*letter) && !capitals.contains(&format!("{:04X}", *letter as u32));
+    let mut hidden = text.to_string();
+    let mut pairs = Vec::new();
+    for (old_break, mut letters) in letters {
+        let letter = letters.find(is_new)?;
+        hidden = hidden.replace(old_break, &letter.to_string());
+        pairs.push((letter, old_break.to_string()));
+    }
+    let mut documents = read(&hidden)?;
+    for step in documents.iter_mut().flatten() {
+        for (letter, old_break) in &pairs {
+            step.value = step.value.replace(*letter, old_break);
+        }
+    }
+    Some(documents)
+}
 
 /// The first difference, `None` if libyaml refuses the text.
 pub fn difference(tree: &Tree) -> Option<String> {
-    let theirs = read(tree.text())?;
+    let theirs = read_old_breaks_as_text(tree.text())?;
     let ours = steps(tree);
     if ours.len() != theirs.len() {
         return Some(format!("{} documents, libyaml has {}", ours.len(), theirs.len()));
@@ -139,4 +173,56 @@ pub fn difference(tree: &Tree) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// More remarks than the parser collects.
+    fn many_remarks() -> String {
+        format!("a: \"{}\"\n", "\nx".repeat(MOST_REMARKS))
+    }
+
+    #[test]
+    fn a_line_break_of_yaml_1_1_is_text() {
+        for old_break in ['\u{85}', '\u{2028}', '\u{2029}'] {
+            for text in [
+                format!("a: \"b\n {old_break}\n c\"\n"),
+                format!("a: 'b {old_break} c'\n"),
+                format!("a: b{old_break}c\n"),
+                format!("a: |\n  b{old_break}  c\n"),
+                format!("# b{old_break}c\na: \"\\N\\L\\P\\u0780\\uE000\\uE100{old_break}\"\n"),
+            ] {
+                let tree = read_yaml(&text);
+                assert_eq!(tree.problems(), [], "{text:?}");
+                assert!(!has_other_rules(&tree), "{text:?}");
+                assert!(read_old_breaks_as_text(&text).is_some(), "{text:?}");
+                assert_eq!(difference(&tree), None, "{text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn another_difference_beside_a_line_break_of_yaml_1_1_is_found() {
+        for text in ["a: \u{85}\nb: [?c]\n", "a: \"\u{2028}\"\nb: [?c]\n"] {
+            assert!(difference(&read_yaml(text)).is_some(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_known_difference_behind_many_remarks_is_known() {
+        let text = many_remarks() + "b: [?c]\n";
+        let tree = read_yaml(&text);
+        assert_eq!(tree.problems(), []);
+        assert!(difference(&tree).is_some());
+        assert!(has_other_rules(&tree));
+    }
+
+    #[test]
+    fn as_a_judge_it_stays_away_from_line_breaks_of_yaml_1_1() {
+        assert!((JUDGE.has_other_rules)("a: b\u{85}c\n"));
+        assert!((JUDGE.has_other_rules)(&(many_remarks() + "b: \u{2028}\n")));
+        assert!(!(JUDGE.has_other_rules)("a: \"\\N\"\n"));
+    }
 }
