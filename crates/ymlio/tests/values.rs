@@ -143,6 +143,10 @@ fn set_refuses_what_is_probably_a_mistake() {
             ],
         ),
         (
+            vec!["services.web.image ", "x"],
+            vec!["there is no key \"image \", and it looks like a typo of image"],
+        ),
+        (
             vec!["services.web.environment.DEBUG=", "x"],
             vec!["did you mean ymlio set compose.yml services.web.environment.DEBUG x"],
         ),
