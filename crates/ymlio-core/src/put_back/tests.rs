@@ -932,7 +932,21 @@ fn what_cannot_go_back_is_explained() {
             "a: 1\n---\nb: 1\n",
             whole,
             vec![("document-2.yml", "\n")],
-            "document-2.yml: the file is empty, but a document needs a value",
+            "document-2.yml: there is no value in the file, but a document needs one",
+        ),
+        (
+            "only a comment in a document without ---",
+            "a: 1\n---\nb: 1\n",
+            whole,
+            vec![("document-1.yml", "# later\n")],
+            "document-1.yml: there is no value in the file, but a document needs one",
+        ),
+        (
+            "only a comment in a document with lines with %",
+            "%YAML 1.2\n---\na: 1\n---\nb: 1\n",
+            whole,
+            vec![("document-1.yml", "# later\n")],
+            "document-1.yml: there is no value in the file, but a document needs one",
         ),
         (
             "a part that becomes a text",

@@ -80,8 +80,13 @@ pub(super) fn changed_part<'p, 't>(
     if wanted == source.text {
         return Ok(None);
     }
-    if source.path.is_empty() && wanted.is_empty() {
-        let message = "the file is empty, but a document needs a value";
+    // the first --- goes with the lines with % above it
+    let loses_mark = source.document == 0 && places.has_directives(0);
+    let document = places.tree.documents().get(source.document);
+    let keeps_mark = !loses_mark && document.is_some_and(|document| document.has_start_mark);
+    let is_gone = || wanted.is_empty() || !keeps_mark && parse_plain(&wanted).first_root().is_none();
+    if source.path.is_empty() && is_gone() {
+        let message = "there is no value in the file, but a document needs one";
         return Err(Problem::new(
             "empty-document",
             message,
