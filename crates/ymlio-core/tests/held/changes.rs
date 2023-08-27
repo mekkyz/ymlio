@@ -479,6 +479,9 @@ fn edit_part(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
         .unwrap_or_else(|problem| panic!("{problem} in {text:?} with {edited:?}"))
         .text;
     let after_tree = parse_whole(&after, text);
+    let edited_tree = yaml(&edited);
+    let mut roots = edited_tree.documents().iter().filter_map(|document| document.root);
+    let is_emptied = roots.all(|root| edited_tree.node(root).outer().is_empty());
     for (number, (judge, old)) in fair_for(judges, text, &edited, ReadAs::Yaml).into_iter().enumerate() {
         let what = format!("edited, {}", describe(number, text, target, &edited, &after));
         let Some(new) = documents(judge, &after) else {
@@ -488,6 +491,10 @@ fn edit_part(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
             );
             continue;
         };
+        if new.is_empty() && is_emptied {
+            assert_eq!(old.len(), 1, "a document is gone, {what}");
+            continue;
+        }
         assert_eq!(old.len(), new.len(), "{what}");
         for (document, (old, new)) in old.iter().zip(&new).enumerate() {
             let at = (document == target.document).then_some(target.place.as_slice());
