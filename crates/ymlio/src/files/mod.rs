@@ -228,9 +228,19 @@ pub fn write_file(
 
 /// Reads a file or a pipe, but no device, because many of them never end.
 pub fn read_content(place: &Path) -> std::io::Result<Vec<u8>> {
+    // some files in /proc name the size 0 and never end
+    const MOST_WITHOUT_SIZE: u64 = 64 << 20;
     let mut file = fs::File::open(place)?;
     let mut content = Vec::new();
-    if is_device(&file.metadata()?) {
+    let found = file.metadata()?;
+    if found.is_file() && found.len() == 0 {
+        file.take(MOST_WITHOUT_SIZE).read_to_end(&mut content)?;
+        if content.len() as u64 == MOST_WITHOUT_SIZE {
+            return Err(Error::other("this file does not end"));
+        }
+        return Ok(content);
+    }
+    if is_device(&found) {
         // git passes /dev/null for a file that is not there
         return match file.read(&mut [0])? {
             0 => Ok(content),

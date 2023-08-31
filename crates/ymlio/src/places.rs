@@ -2,6 +2,7 @@
 
 use crate::command_line::{Call, completion};
 use crate::failure::{Failure, Result};
+use crate::files::read_content;
 use crate::input::{Source, is_same_file};
 use clap::{Arg, ArgAction, Command};
 use std::borrow::Cow;
@@ -112,8 +113,8 @@ impl Wanted {
 /// A path as other tools write it, if the file on the command line has a value there.
 fn in_named_file(call: &Call, typed: &str) -> Option<Path> {
     let path = from_other_tools(typed)?;
-    let text = std::fs::read_to_string(Named::read(&call.value("file")?).file).ok()?;
-    let tree = ymlio_core::parse(&text);
+    let content = read_content(std::path::Path::new(&Named::read(&call.value("file")?).file)).ok()?;
+    let tree = ymlio_core::parse(std::str::from_utf8(&content).ok()?);
     let is_there = |number| tree.find(number, &path).is_ok();
     (0..tree.documents().len()).any(is_there).then_some(path)
 }

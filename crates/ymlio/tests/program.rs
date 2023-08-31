@@ -513,6 +513,26 @@ fn devices_and_pipes_never_block() {
     );
 }
 
+/// The system says that this file is empty, and reading it never ends.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_to_an_endless_file_does_not_fill_the_memory() {
+    let place = Workplace::new(&[("a.yml", "a: 1\nb: 2\n"), ("parts/a.yml", "1\n")]);
+    for name in ["b.yml", "parts/b.yml"] {
+        std::os::unix::fs::symlink("/proc/self/pagemap", place.path(name)).unwrap();
+    }
+    for (arguments, name) in [
+        (vec!["lint", "*.yml"], "b.yml"),
+        (vec!["get", "b.yml", "a"], "b.yml"),
+        (vec!["combine", "parts", "--stdout"], "parts/b.yml"),
+        (vec!["check", "a.yml", "parts"], "parts/b.yml"),
+    ] {
+        let message = format!("{name} cannot be read: this file does not end");
+        place.run(&arguments).expect(2, "", &[&message]);
+    }
+    place.run(&["__complete", "get", "b.yml", "a"]).says(0, &[]);
+}
+
 #[test]
 fn many_templates_are_named_in_one_line() {
     let files: Vec<(String, &str)> = (0..20)
