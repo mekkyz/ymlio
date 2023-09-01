@@ -254,8 +254,7 @@ impl PartFiles {
                 result.left_out.push(other.name);
                 continue;
             }
-            let content =
-                read_content(Folder::new(&other.place)).map_err(|error| explain(call, &other.place, &error))?;
+            let content = fs::read(&other.place).map_err(|error| explain(call, &other.place, &error))?;
             let text = decode(&other.place, &content)?.to_string();
             result.files.push(File { text, ..part });
             result.added.push(other.name);
