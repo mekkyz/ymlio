@@ -596,3 +596,14 @@ fn a_note_about_a_list_that_is_gone_today() {
         report.notes
     );
 }
+
+#[test]
+fn very_deep_lists_do_not_take_minutes() {
+    let repository = Repository::new("deep");
+    let text = |value: &str| format!("a: {}{value}{}\n", "[".repeat(8_000), "]".repeat(8_000));
+    repository.commit("Alice", "first", &[("a.yml", &text("1"))]);
+    repository.commit("Bob", "second", &[("a.yml", &text("2"))]);
+    let start = std::time::Instant::now();
+    assert_eq!(lines(&ask(&repository, "a.yml", "a")).len(), 2);
+    assert!(start.elapsed().as_secs() < 20);
+}
