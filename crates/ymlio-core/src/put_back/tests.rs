@@ -414,6 +414,14 @@ fn changed_parts_go_back_to_their_place() {
             "added b.yml".into(),
         ),
         (
+            "new part below a comment that belongs to the last one",
+            "services:\n  web: 1\n  db:\n    image: x\n",
+            services,
+            vec![("db.yml", "image: x\n\n# only at night\n"), ("cache.yml", "image: y\n")],
+            "services:\n  web: 1\n  db:\n    image: x\n\n    # only at night\n  cache:\n    image: y\n".into(),
+            "replaced db.yml|added cache.yml".into(),
+        ),
+        (
             "new part between file names",
             "a.yml: 1\nb.yml: 2\n",
             whole,

@@ -19,6 +19,7 @@ use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
 use crate::tree::{Kind, NodeId, Style, Tree, Visit};
 use exceptions::Exceptions;
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
 
@@ -313,6 +314,7 @@ pub fn check(tree: &Tree) -> Vec<Finding> {
         lines: Lines::new(tree.text()),
         traps: Vec::new(),
         scalars: Vec::new(),
+        amounts: HashMap::new(),
         sure_end: tree.text().len(),
     };
     linter.check_syntax();
@@ -353,6 +355,8 @@ struct Linter<'tree, 'text> {
     lines: Lines,
     traps: Vec<Trap>,
     scalars: Vec<Scalar>,
+    /// For each list the keys of its items with a number that cannot be a version. The empty key is the item itself.
+    amounts: HashMap<NodeId, HashSet<Cow<'tree, str>>>,
     /// Findings after this place could be caused by a mistake there.
     sure_end: usize,
 }
@@ -456,7 +460,11 @@ impl<'tree> Linter<'tree, '_> {
                 };
                 let span = Span { start, ..node.span };
                 self.scalars.push(Scalar { span, is_key });
-                let list = open.last().filter(|list| !list.is_map).map(|list| list.id);
+                let list = match open.as_slice() {
+                    [.., list] if !list.is_map => Some((list.id, "")),
+                    [.., list, _] if !list.is_map && !is_key => Some((list.id, &*above)),
+                    _ => None,
+                };
                 if !is_allowed {
                     self.check_plain(id, &above, is_key, list);
                 }
@@ -473,7 +481,7 @@ impl<'tree> Linter<'tree, '_> {
         }
     }
 
-    fn check_plain(&mut self, id: NodeId, above: &str, is_key: bool, list: Option<NodeId>) {
+    fn check_plain(&mut self, id: NodeId, above: &str, is_key: bool, list: Option<(NodeId, &str)>) {
         let tree = self.tree;
         let node = tree.node(id);
         if node.style == Style::Empty && node.tag.is_none() && !is_key {
@@ -482,18 +490,30 @@ impl<'tree> Linter<'tree, '_> {
             let reading = tree.reading(id);
             if reading.needs_quotes()
                 && let Some((rule, message, fix)) = plain::check(&tree.value(id), &reading, above, is_key)
-                && !(rule == Rule::LostZero && list.is_some_and(|list| self.has_amounts(list)))
+                && !(rule == Rule::LostZero && list.is_some_and(|(list, key)| self.has_amounts(list, key)))
             {
                 self.add(rule, node.span, message, fix);
             }
         }
     }
 
-    /// True if the list has a number such as 150.50 that cannot be a version.
-    fn has_amounts(&self, list: NodeId) -> bool {
-        self.tree
-            .children(list)
-            .any(|item| plain::is_amount(&self.tree.value(item)))
+    /// True if the list has a number such as 150.50 that cannot be a version, or 857.22 at the same key.
+    fn has_amounts(&mut self, list: NodeId, key: &str) -> bool {
+        let tree = self.tree;
+        let is_amount = |id: NodeId| plain::is_amount(&tree.value(id));
+        let found = self.amounts.entry(list).or_insert_with(|| {
+            let mut found = HashSet::new();
+            for item in tree.children(list) {
+                if is_amount(item) {
+                    found.insert(Cow::Borrowed(""));
+                }
+                let entries = tree.entries(item);
+                let amounts = entries.filter(|(_, value)| is_amount(*value) && !tree.value(*value).ends_with('0'));
+                found.extend(amounts.map(|(key, _)| tree.value(key)));
+            }
+            found
+        });
+        found.contains(key) && !plain::is_about_versions(key)
     }
 
     /// A comment such as `#fff` after an empty value.
