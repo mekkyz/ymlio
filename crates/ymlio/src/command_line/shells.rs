@@ -91,12 +91,47 @@ impl EnvCompleter for QuotedPowershell {
     fn write_registration(
         &self,
         variable: &str,
-        name: &str,
+        _name: &str,
         program: &str,
         completer: &str,
         script: &mut dyn Write,
     ) -> Result<()> {
-        Powershell.write_registration(variable, name, program, completer, script)
+        // the typed words are only read, because running them would run a > or $( ) in the line
+        writeln!(
+            script,
+            r#"Register-ArgumentCompleter -Native -CommandName {program} -ScriptBlock {{
+    param($wordToComplete, $commandAst, $cursorPosition)
+    $words = @(foreach ($element in $commandAst.CommandElements) {{
+        $length = $cursorPosition - $element.Extent.StartOffset
+        if ($length -le 0) {{
+            break
+        }} elseif ($length -lt $element.Extent.Text.Length) {{
+            $element.Extent.Text.Substring(0, $length)
+        }} elseif ($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) {{
+            $element.Value
+        }} else {{
+            $element.Extent.Text
+        }}
+    }})
+    if ($wordToComplete -eq '') {{
+        $words += ''
+    }}
+    $before = $env:{variable}
+    $env:{variable} = 'powershell'
+    try {{
+        $answer = & {completer} -- $words
+    }} finally {{
+        $env:{variable} = $before
+    }}
+    foreach ($line in $answer) {{
+        $value, $help = $line -split "`t", 2
+        if (-not $help) {{
+            $help = $value
+        }}
+        [System.Management.Automation.CompletionResult]::new($value, $value, 'ParameterValue', $help)
+    }}
+}}"#
+        )
     }
 
     fn write_complete(

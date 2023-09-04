@@ -104,3 +104,39 @@ fn bash_never_runs_a_completed_name() {
         assert!(!place.path("PWNED").exists(), "{line}");
     }
 }
+
+/// Before Enter, nothing in the line may write a file or start a program.
+#[test]
+fn the_tab_key_of_powershell_never_runs_the_line() {
+    let place = Workplace::new(&[("a.yml", "services: {web: 1}\n"), ("old.yml", "a: 1\n")]);
+    let script = place.run(&["completion", "powershell"]).output;
+    assert!(!script.contains("Invoke-Expression"), "{script}");
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_ymlio"));
+    let path = std::env::var_os("PATH").unwrap();
+    let folders = std::iter::once(program.parent().unwrap().to_path_buf()).chain(std::env::split_paths(&path));
+    let lines = [
+        ("ymlio get a.yml services > old.yml --p", "--path"),
+        ("ymlio lint $(Set-Content PWNED 1; 'a.yml') --f", "--format"),
+        ("Get-Date; ymlio get a.yml serv", "services"),
+        ("ymlio get a.yml 'services.w", "services.web"),
+    ];
+    let press = "foreach ($line in $env:LINES_TO_TRY -split '\\|') {
+        $found = TabExpansion2 $line $line.Length
+        $found.CompletionMatches[0].CompletionText + \" [$env:YMLIO_COMPLETE]\"
+    }";
+    let ran = std::process::Command::new("pwsh")
+        .args(["-NoProfile", "-Command", &format!("{script}\n{press}")])
+        .current_dir(place.path(""))
+        .env("PATH", std::env::join_paths(folders).unwrap())
+        .env("LINES_TO_TRY", lines.map(|(line, _)| line).join("|"))
+        .output();
+    let Ok(ran) = ran else {
+        eprintln!("not tested, PowerShell is not installed");
+        return;
+    };
+    let answer = String::from_utf8_lossy(&ran.stdout);
+    let expected = lines.map(|(_, word)| format!("{word} []"));
+    assert_eq!(answer.lines().collect::<Vec<_>>(), expected, "{ran:?}");
+    assert!(!place.path("PWNED").exists());
+    assert_eq!(place.read("old.yml"), "a: 1\n");
+}

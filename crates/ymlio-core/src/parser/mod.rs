@@ -382,6 +382,7 @@ impl<'text> Parser<'text> {
             is_template: self.reading != Reading::Plain,
             lines,
             anchors: OnceLock::new(),
+            comments: OnceLock::new(),
         }
     }
 

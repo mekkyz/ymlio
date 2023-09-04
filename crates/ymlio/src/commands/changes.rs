@@ -8,6 +8,7 @@ use crate::output::{one_line, plural, print_text, say_notes};
 use crate::places::{Choice, Wanted};
 use crate::preview::Changes;
 use crate::writing::save;
+use std::collections::BTreeMap;
 use ymlio_core::suggest::{from_other_tools, typing_mistake};
 use ymlio_core::{
     Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree, delete_order,
@@ -101,15 +102,15 @@ fn apply(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result
                     .several(call, source, now, wanted, request.options.creates_path)?;
                 for (document, path) in &found {
                     check_value(call, source, now, (*document, path), wanted, value, request.options)?;
-                    let result = editor.set(*document, path, value, request.options).map(drop);
-                    result.map_err(|problem| {
-                        if let Some(failure) = broken_value(call, source, request, value, &problem) {
-                            return failure;
-                        }
-                        let problem = about_value(call, request, value, problem);
-                        explain(call, source, now, request, wanted, (found.len(), *document), problem)
-                    })?;
                 }
+                let result = editor.set_in_documents(&found, value, request.options).map(drop);
+                result.map_err(|(document, problem)| {
+                    if let Some(failure) = broken_value(call, source, request, value, &problem) {
+                        return failure;
+                    }
+                    let problem = about_value(call, request, value, problem);
+                    explain(call, source, now, request, wanted, (found.len(), document), problem)
+                })?;
             }
             // paths to delete belong to the old text
             Work::Delete { wanted } => {
@@ -127,18 +128,26 @@ fn apply(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result
 }
 
 /// Deletes from the end, so that the numbers of the other list items stay right.
-pub(super) fn delete_all(editor: &mut Editor, mut deleted: Vec<(usize, Path)>) -> ymlio_core::Result<()> {
-    deleted.sort();
-    while let Some((document, _)) = deleted.last().cloned() {
-        let paths: Vec<Path> = deleted
-            .extract_if(.., |(number, _)| *number == document)
-            .map(|(_, path)| path)
-            .collect();
-        for path in delete_order(&paths) {
-            editor.delete(document, &path)?;
-        }
+pub(super) fn delete_all(editor: &mut Editor, deleted: Vec<(usize, Path)>) -> ymlio_core::Result<()> {
+    let mut paths: BTreeMap<usize, Vec<Path>> = BTreeMap::new();
+    for (document, path) in deleted {
+        paths.entry(document).or_default().push(path);
     }
-    Ok(())
+    for paths in paths.values_mut() {
+        *paths = delete_order(paths);
+        paths.reverse();
+    }
+    loop {
+        // one path of each document at a time
+        let documents = paths.iter_mut().rev();
+        let next: Vec<_> = documents
+            .filter_map(|(document, paths)| Some((*document, paths.pop()?)))
+            .collect();
+        if next.is_empty() {
+            return Ok(());
+        }
+        editor.delete_in_documents(&next).map_err(|(_, problem)| problem)?;
+    }
 }
 
 fn explain(

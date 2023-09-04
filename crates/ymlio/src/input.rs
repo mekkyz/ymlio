@@ -221,7 +221,7 @@ pub(crate) fn read_below(folder: &Path, name: &str) -> std::io::Result<Option<Ve
         return Err(Error::other("this is not a regular file"));
     }
     if place.starts_with(fs::canonicalize(folder)?) {
-        fs::read(place).map(Some)
+        read_content(&place).map(Some)
     } else {
         Ok(None)
     }

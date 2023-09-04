@@ -35,8 +35,9 @@ this order:
 6. Make the container image public, under "Packages". This cannot be undone.
 7. For winget, open a pull request for [winget-pkgs](https://github.com/microsoft/winget-pkgs) with the files of `winget/` from the run, in
    `manifests/m/mekkyz/ymlio/VERSION`, for each version.
-8. Add the new ways to `README.md` and `docs/installation.md`. The hook of this repository for pre-commit works from then on, because it
-   takes the program from PyPI, so show it in `docs/programs.md`.
+8. Add the new ways to `README.md` and `docs/installation.md`. Until then, the hook for pre-commit uses the installed program, because
+   anybody could take the name `ymlio` on PyPI. Now it can install the package: `language: python` in `.pre-commit-hooks.yaml` and a
+   `setup.py` that needs `ymlio` in the same version.
 
 ## Record the view again
 
