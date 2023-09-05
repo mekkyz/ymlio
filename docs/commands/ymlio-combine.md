@@ -24,7 +24,8 @@ in DIR counts, also if FILE was changed since the split. Every replaced part is
 named, and --dry-run shows the lines.
 
 Without -o, --stdout and --into the last of three or more names is the file to
-write. An older result of ymlio is overwritten, any other file only with --force.
+write. An older result is overwritten. If something in it would be lost, such as
+an entry without a file, or if it is not from ymlio, this needs --force.
 --dry-run shows the changed lines, also with -o.
 ```
 
@@ -52,7 +53,7 @@ ymlio combine k8s --documents --stdout | kubectl apply -f -
       --documents          Write a stream with --- between the files,
                            without their names
       --short-keys         Leave .yml out of the keys
-  -f, --force              Overwrite the file, even if it is not from ymlio
+  -f, --force              Overwrite the file, whatever is in it
       --delete             With --into: remove the entries whose file is gone
   -n, --dry-run            Show the changed lines, write nothing
       --at <PATH>          Take apart the map or the list at this path,

@@ -48,6 +48,38 @@ fn many_files_are_changed_at_once() {
 }
 
 #[test]
+fn a_value_is_only_so_already_if_all_of_it_is_the_same() {
+    let image = "123456789012.dkr.ecr.eu-central-1.amazonaws.com/platform/webshop";
+    let text = format!("image: {image}:1.4.2\nscript: |\n  a\n    b\nn: &n 1\nm: *n\n");
+    let place = Workplace::new(&[("k/a.yml", &text), ("k/b.yml", &text)]);
+    let (old, new) = (format!("{image}:1.4.2"), format!("{image}:1.4.3"));
+    place
+        .run(&["set", "k/*.yml", "image", &old])
+        .expect(0, "", &["0 values in 0 files changed, 2 are so already"]);
+    let list = "k/a.yml:1  image  …latform/webshop:1.4.2 -> …latform/webshop:1.4.3\n\
+                k/b.yml:1  image  …latform/webshop:1.4.2 -> …latform/webshop:1.4.3\n";
+    place.run(&["set", "k", "image", &new, "--dry-run"]).expect(
+        0,
+        list,
+        &["2 values in 2 files would change. Nothing was written."],
+    );
+    place
+        .run(&["set", "k/*.yml", "image", &new])
+        .expect(0, "", &[list, "2 values in 2 files changed\n"]);
+    let text = text.replace(&old, &new);
+    assert_eq!(place.read("k/a.yml"), text);
+    place
+        .run(&["set", "k", "script", "a\nb\n"])
+        .expect(0, "", &["k/a.yml:2  script  | a b, with other blanks\n"]);
+    let text = text.replace("    b", "  b");
+    assert_eq!(place.read("k/b.yml"), text);
+    place
+        .run(&["set", "k", "m", "1"])
+        .expect(0, "", &["k/a.yml:6  m  1, written in another way\n"]);
+    assert_eq!(place.read("k/b.yml"), text.replace("*n", "1"));
+}
+
+#[test]
 fn a_note_names_its_file() {
     let place = Workplace::new(&[
         ("k8s/a.yml", "version: \"3.8\"\n"),

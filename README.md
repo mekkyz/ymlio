@@ -71,8 +71,8 @@ $ ymlio check compose.yml services --at services
 compose.yml fits, 2 parts checked
 ```
 
-The parts win: if somebody changed `compose.yml` after the split, `combine` brings the older text back. Split again first, or look
-with `--dry-run`.
+The parts win: if somebody changed `compose.yml` after the split, `combine` brings the older text back. Split again first and remove
+the old parts that it names, or look with `--dry-run`.
 
 More: [split and put back](docs/way-back.md), [files with several documents](docs/documents.md), such as Kubernetes files.
 
@@ -189,6 +189,7 @@ compares by meaning, and `paths` lists every value for grep. [All commands](docs
 - Before it writes, it reads the new text with two independent parsers and checks that nothing else changed. If something did,
   it writes nothing.
 - A command writes all of its files or none. Files with other content are only overwritten with `--force`.
+  `combine` renews its own result without it, unless an entry or a comment between the entries would be lost.
 - ymlio never connects to the internet.
 
 ## Other tools

@@ -467,7 +467,8 @@ impl Work<'_> {
         let was_deleted = self.parts.iter().any(|part| part.action == PartAction::Removed);
         let is_list = self.plan.origins().folders.get("").is_some_and(|origin| origin.is_list);
         if (is_by_document || is_list) && was_deleted && !others.is_empty() {
-            let message = "the parts have other numbers in their names now, split again to get the new names";
+            let message =
+                "the parts have other numbers in their names now, split again and remove the old parts that it names";
             self.notes.push(Note::new(message));
             return Ok(());
         }

@@ -281,7 +281,6 @@ impl<'t> Planner<'_, 't> {
         let target = tree.resolve(entry.value)?;
         let node = tree.node(target);
         let range = self.places.comment_range(entries, entry.index);
-        let line = entry.start;
         if node.is_collection() && node.first.is_none() && node.kind == Kind::Map || tree.is_tagged(target, "null") {
             let name = clean(folder);
             let origin = Origin {
@@ -293,7 +292,7 @@ impl<'t> Planner<'_, 't> {
             self.empty_folders.insert(name.clone());
             self.names.push(folder.to_string());
             if self.is_wanted(&name, folder) {
-                self.note_comments(range.start as usize, range.end as usize, line, folder);
+                self.note_comments(range.start as usize, range.end as usize, folder);
             }
             return Ok(());
         }
@@ -304,7 +303,7 @@ impl<'t> Planner<'_, 't> {
                     .at(tree.place_of(target)),
             );
         }
-        self.note_comments(range.start as usize, entry.mark.unwrap_or(entry.start), line, folder);
+        self.note_comments(range.start as usize, entry.mark.unwrap_or(entry.start), folder);
         self.add_children(document, path, folder)
     }
 
@@ -356,14 +355,14 @@ impl<'t> Planner<'_, 't> {
         }
         if mark.is_some() && is_wanted {
             let range = self.places.comment_range(entries, entry.index);
-            self.note_comments(range.start as usize, range.end as usize, entry.start, name);
+            self.note_comments(range.start as usize, range.end as usize, name);
         }
         self.add(document, path, place, name, key, content)
     }
 
-    fn note_comments(&mut self, start: usize, end: usize, line: usize, name: &str) {
-        let place = self.places.tree.place(u32::try_from(line).unwrap_or(u32::MAX));
+    fn note_comments(&mut self, start: usize, end: usize, name: &str) {
         for comment in self.places.comments_between(start, end) {
+            let place = self.places.tree.place(comment.span.start);
             let text = excerpt(self.places.comment_text(comment));
             self.planned
                 .plan
@@ -596,7 +595,7 @@ mod tests {
                 "a.yml: 1\nconfig: 2\n.env: 3\n./x/y: 4\nv1.10: 5\n8080: 6\na/b.json: 7\n",
                 None,
                 options,
-                "a.yml config.yml .env x/y v1.10.yml 8080.yml a/b.json.yml",
+                "a.yml config.yml .env.yml x/y v1.10.yml 8080.yml a/b.json.yml",
             ),
             (
                 "keys with a dot",
@@ -775,13 +774,13 @@ mod tests {
         let text = "# above\nconfig/: # beside\n  # for a\n  a: 1\n# empty\nlogs/:\n# raw\nb.txt: {__RAW: x}\n";
         let found = plan(text, &SplitOptions::default()).unwrap();
         assert_eq!(found.files()[0].part.text, "# beside\n# for a\n1\n");
-        let notes: Vec<_> = found.notes().map(|note| note.message.as_str()).collect();
+        let notes: Vec<_> = found.notes().map(ToString::to_string).collect();
         assert_eq!(
             notes,
             [
-                "config/ has no place for the comment \"# above\"",
-                "logs/ has no place for the comment \"# empty\"",
-                "b.txt has no place for the comment \"# raw\"",
+                "line 1, column 1: config/ has no place for the comment \"# above\"",
+                "line 5, column 1: logs/ has no place for the comment \"# empty\"",
+                "line 7, column 1: b.txt has no place for the comment \"# raw\"",
             ]
         );
     }

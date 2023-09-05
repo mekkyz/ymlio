@@ -20,7 +20,8 @@ and Kubernetes objects are called kind-name.yml.
   key: {__IMPORT: name}  copies this file, which has to be below the folder
                          of FILE
 
-Files with other content are only overwritten with --force. Everything is
+Files with other content are only overwritten with --force. Files are never
+deleted, and with -o the old parts without an entry are named. Everything is
 checked before the first file is written. With one name after --only, the part
 is also printed.
 

@@ -707,7 +707,8 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
         ..SplitOptions::default()
     };
     let whole = SplitOptions::default();
-    let renumbered = "note: the parts have other numbers in their names now, split again to get the new names";
+    let renumbered =
+        "note: the parts have other numbers in their names now, split again and remove the old parts that it names";
     let conf = ["conf/".to_string()];
     for (name, text, split, gone, folders, expected, expected_report) in [
         (
