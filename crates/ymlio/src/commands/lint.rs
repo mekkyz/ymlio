@@ -6,7 +6,7 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, read, shown_name};
 use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, some_of};
-use crate::search::{exclude, find_yaml};
+use crate::search::find_most_yaml;
 use clap::{Arg, ArgAction, Command, ValueHint};
 use ymlio_core::lint::{Checked, Finding, Format, Rule, lint};
 use ymlio_core::text::{self, visible};
@@ -215,21 +215,17 @@ fn say_explanations(broken: Vec<Option<Broken>>) {
     }
 }
 
-/// Every file once, sorted by name. A word without a file is a failure, but the other files are still checked.
+/// Every file once, sorted by name. What cannot be read is a failure, but the other files are still checked.
 fn names(call: &Call, words: &[String], failures: &mut Vec<Failure>) -> Vec<String> {
     let mut names = Vec::new();
+    let excluded: Vec<String> = call.values("exclude").iter().map(|name| name.trim().into()).collect();
     for word in words {
         if word == STANDARD_INPUT {
             names.push(word.clone());
             continue;
         }
-        match find_yaml(call, word) {
-            Ok(mut found) => {
-                exclude(&mut found, &call.values("exclude"));
-                names.extend(found.into_iter().map(|file| file.place));
-            }
-            Err(failure) => failures.push(failure),
-        }
+        let found = find_most_yaml(call, word, &excluded, failures);
+        names.extend(found.into_iter().map(|file| file.place));
     }
     names.sort();
     names.dedup();

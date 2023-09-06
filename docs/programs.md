@@ -94,6 +94,9 @@ $ ymlio lint compose.yml --format json 2> /dev/null
 
 Lines and columns start at 1. A minor version can add fields, so ignore the ones you do not know.
 
+Look at the exit code too: with 2, something could not be read. `check` then names such a part with the problem `unreadable`, and
+`lint` lists only the findings in the other files.
+
 `ymlio lint --format sarif` writes SARIF 2.1.0 for GitHub code scanning.
 
 ## git diff by meaning
@@ -112,7 +115,8 @@ ymlio diff compose.yml
 ~ services.db.image: postgres:17 -> postgres:18
 ```
 
-`git diff --no-ext-diff` shows the lines again.
+Templates and broken files have no meaning to compare, so their changed lines are shown. `git diff --no-ext-diff` shows the lines of
+all files.
 
 ## JSON Patch
 

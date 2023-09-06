@@ -329,3 +329,93 @@ fn a_wrong_file_among_many_is_never_called_empty() {
         .run(&["set", "k/c.yml", "l[n=w].v", "3", "--all-documents"])
         .expect(2, "", &["2 items have this n"]);
 }
+
+/// Before, the entries of such a folder were missing in the result without a word.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_opened_stops_every_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Workplace::new(&[("v/a.yml", "a: 1\n"), ("v/closed/deep/b.yml", "a: 1\n")]);
+    place.run(&["combine", "v/**/*.yml", "-o", "all.yml"]).says(0, &[]);
+    let before = place.all();
+    let set = |mode| {
+        let folder = place.path("v/closed");
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set(0o000);
+    // root may open everything
+    let is_open = std::fs::read_dir(place.path("v/closed")).is_ok();
+    let words = [
+        "v",
+        "v/closed",
+        "v/*",
+        "v/**",
+        "v/**/*.yml",
+        "v/*/*/*.yml",
+        "v/*/deep/*.yml",
+    ];
+    let mut answers = Vec::new();
+    for word in words {
+        for command in [
+            vec!["set", word, "a", "2"],
+            vec!["delete", word, "a"],
+            vec!["combine", word, "-o", "all.yml"],
+        ] {
+            answers.push((command.clone(), place.run(&command)));
+        }
+    }
+    answers.push((vec!["check"], place.run(&["check", "all.yml", "v/closed"])));
+    set(0o755);
+    if is_open {
+        return;
+    }
+    for (command, ran) in answers {
+        assert_eq!(
+            (ran.code, ran.messages.as_str()),
+            (2, "error: no permission to read the folder v/closed\n"),
+            "{command:?}"
+        );
+    }
+    assert_eq!(place.all(), before);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn only_a_name_that_matters_has_to_be_text() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let place = Workplace::new(&[("k/a.yml", "a: 1\n")]);
+    let odd = |name: &[u8]| place.path("k").join(OsStr::from_bytes(name));
+    std::fs::write(odd(b"caf\xe9.txt"), "a: 1\n").unwrap();
+    place
+        .run(&["set", "k", "a", "2"])
+        .expect(0, "", &["1 value in 1 file changed"]);
+    place
+        .run(&["set", "k/*", "a", "3"])
+        .expect(0, "", &["1 value in 1 file changed"]);
+    place
+        .run(&["combine", "k/*", "--stdout"])
+        .expect(2, "", &["its name is not UTF-8 text"]);
+    std::fs::write(odd(b"caf\xe9.yml"), "a: 1\n").unwrap();
+    for word in ["k", "k/*.yml", "**/*.yml"] {
+        place
+            .run(&["set", word, "a", "4"])
+            .expect(2, "", &[".yml cannot be read: its name is not UTF-8 text"]);
+    }
+    assert_eq!(place.read("k/a.yml"), "a: 3\n");
+}
+
+#[test]
+fn create_for_several_files_needs_a_condition() {
+    let place = Workplace::new(&[("k/a.yml", "kind: A\n"), ("k/b.yml", "kind: B\nx: 1\n")]);
+    let before = place.all();
+    let said = [
+        "--create needs --where for several files",
+        "such as ymlio set k x 1 --create --where kind=Deployment",
+    ];
+    place.run(&["set", "k", "x", "1", "--create"]).expect(2, "", &said);
+    place
+        .run(&["set", "k/*.yml", "x", "1", "--create", "--all-documents"])
+        .expect(2, "", &said[..1]);
+    assert_eq!(place.all(), before);
+}

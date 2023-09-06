@@ -548,6 +548,19 @@ fn answers_for_programs_are_json() {
          {\n      \"file\": \"parts/c.yml\",\n      \"problem\": \"new\"\n    }\n  ]\n}\n",
         &[],
     );
+    let place_with_broken = Workplace::new(&[
+        ("all.yml", "a: 1\nb: 2\n"),
+        ("parts/a.yml", "x: [\n"),
+        ("parts/b.yml", "2\n"),
+    ]);
+    place_with_broken
+        .run(&["check", "all.yml", "parts", "--format", "json"])
+        .expect(
+            2,
+            "{\n  \"fits\": false,\n  \"parts\": 2,\n  \"problems\": [\n    {\n      \"file\": \"parts/a.yml\",\n      \
+         \"problem\": \"unreadable\"\n    }\n  ]\n}\n",
+            &["error: parts/a.yml:1: the [ that opens here is never closed"],
+        );
     place.run(&["split", "new.yml", "-o", "parts", "--only", "a", "b", "--force", "-n", "--format", "json"]).expect(
         0,
         "{\n  \"files\": [\n    {\n      \"file\": \"parts/a.yml\",\n      \"action\": \"overwrite\",\n      \"document\": 1,\n      \"path\": \"a\",\n      \
@@ -598,6 +611,77 @@ fn lint_names_each_file_once_and_goes_on_after_a_missing_one() {
     place
         .run(&["lint", "typo.yml"])
         .expect(2, "", &["typo.yml: line 1: there is no rule \"boolen-word\""]);
+}
+
+#[test]
+fn lint_leaves_out_what_is_excluded() {
+    let place = Workplace::new(&[
+        ("a.yml", "a: 1\n"),
+        ("vendor/x/b.yml", "a: no\n"),
+        ("libs/vendor/c.yml", "a: no\n"),
+        ("charts/d.yml", "a: no\n"),
+    ]);
+    for excluded in [
+        "vendor, charts",
+        " charts ,vendor",
+        "**/vendor/**, charts",
+        "**/vendor,**/d.yml",
+    ] {
+        for word in [".", "**/*.yml"] {
+            place
+                .run(&["lint", "--exclude", excluded, word])
+                .expect(0, "", &["no findings in 1 file"]);
+        }
+    }
+    place
+        .run(&[
+            "lint",
+            "--exclude",
+            "vendor",
+            "a.yml",
+            "vendor/*/*.yml",
+            "vendor/gone.yml",
+        ])
+        .expect(0, "", &["no findings in 1 file"]);
+    place
+        .run(&["lint", "--exclude", "vendor", "a.yml", "charts/*.yaml"])
+        .expect(2, "", &["no file matches the pattern charts/*.yaml"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn lint_goes_on_after_a_folder_that_cannot_be_opened() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Workplace::new(&[
+        ("a.yml", "a: no\n"),
+        ("data/closed/b.yml", "a: no\n"),
+        ("z/c.yml", "a: no\n"),
+    ]);
+    let set = |mode| {
+        let folder = place.path("data/closed");
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set(0o000);
+    // root may open everything
+    let is_open = std::fs::read_dir(place.path("data/closed")).is_ok();
+    let all = [".", "**/*.yml"].map(|word| place.run(&["lint", word]));
+    let left_out = [".", "**/*.yml", "*/*/*.yml"].map(|word| place.run(&["lint", "--exclude", "data", "z", word]));
+    set(0o755);
+    if is_open {
+        return;
+    }
+    for ran in all {
+        ran.says(2, &["error: no permission to read the folder data/closed\n"]);
+        assert!(
+            ran.output.starts_with("a.yml:1:4:") && ran.output.contains("\nz/c.yml:1:4:"),
+            "{}",
+            ran.output
+        );
+    }
+    for ran in left_out {
+        ran.says(1, &[" in "]);
+        assert!(!ran.messages.contains("closed"), "{}", ran.messages);
+    }
 }
 
 /// The finding names the cause already, and a text that was never YAML needs no advice about colons.
@@ -685,6 +769,27 @@ fn git_shows_differences_in_meaning() {
         git(&["diff"]),
         "ymlio diff --.yml\n~ x: 1 -> 2\nymlio diff -h.yml\n~ x: 1 -> 2\nymlio diff a.yml\n~ a: 1 -> 5\nymlio diff b.yml\n  only the layout or comments are different\n"
     );
+    git(&["commit", "-qam", "second"]);
+    place.write("a.yml", "{{ if .x }}\na: 6\n{{ end }}\n");
+    git(&["add", "."]);
+    place.write("a.yml", "{{ if .x }}\na: 7\n{{ end }}\n");
+    place.write("b.yml", "\"x\": [\n");
+    assert_eq!(
+        git(&["diff"]),
+        "ymlio diff a.yml\n--- a.yml\n+++ a.yml (changed)\n@@ -1,3 +1,3 @@\n {{ if .x }}\n-a: 6\n+a: 7\n {{ end }}\n\
+         ymlio diff b.yml\n--- b.yml\n+++ b.yml (changed)\n@@ -1,1 +1,1 @@\n-\"x\": 1\n+\"x\": [\n"
+    );
+}
+
+/// The name of the temporary file would lead nowhere, because git removes it.
+#[test]
+fn a_message_for_git_names_the_real_file() {
+    let place = Workplace::new(&[("a.yml", "x: 1\n"), ("temporary_a.yml", "x: [\n")]);
+    std::fs::write(place.path("odd_a.yml"), b"x: \xff\n").unwrap();
+    let hash = "0123456789012345678901234567890123456789";
+    let run = |old| place.run(&["diff", "a.yml", old, hash, "100644", "a.yml", hash, "100644"]);
+    run("temporary_a.yml").says(0, &["note: a.yml:1: the [ that opens here is never closed"]);
+    run("odd_a.yml").expect(0, "ymlio diff a.yml\n", &["error: a.yml: this is not UTF-8 text"]);
 }
 
 #[cfg(unix)]
