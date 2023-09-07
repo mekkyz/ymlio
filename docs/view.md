@@ -39,8 +39,8 @@ use `ymlio get`.
 `s` shows the changed lines first, and below them the same change as a command for a script.
 
 If another program changed the file in the meantime, nothing is overwritten. `r` then reads the new file and makes your changes there.
-It finds the items of a list by `name`, `id` or content, and documents by kind and name. If it is not sure, it changes nothing and
-names the place.
+It finds the items of a list by `name`, `id` or content, and documents by kind and name. If some of your changes do not fit there or
+their place is not certain, they are named, and `r` makes only the others. `y` copies your changes as a command before that.
 
 If the file was deleted, `s` writes it again. A text from standard input (`ymlio -`) cannot be saved, but `s` shows your changes as a
 command. If you close the terminal, unsaved changes are lost.

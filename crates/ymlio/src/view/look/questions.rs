@@ -6,6 +6,7 @@ use crate::view::field::Field;
 use crate::view::outline::Holds;
 use crate::view::pen::{clean, columns, width, wrap};
 use crate::view::plural_is;
+use crate::view::session::Misfit;
 use ratatui_core::style::Style;
 
 impl Page<'_, '_> {
@@ -51,9 +52,13 @@ impl Page<'_, '_> {
                 self.ask("not saved yet", &text);
                 None
             }
-            Mode::Outside => {
+            Mode::Outside(misfits) if misfits.is_empty() => {
                 let text = format!("{} has changed since you opened it. Nothing was written.", session.name);
                 self.ask("changed by another program", &text);
+                None
+            }
+            Mode::Outside(misfits) => {
+                self.ask("not all changes fit", &in_words(misfits));
                 None
             }
             Mode::Broken { problem, .. } => {
@@ -135,7 +140,10 @@ impl Page<'_, '_> {
 
     fn ask(&mut self, title: &str, text: &str) {
         let size = 60.min(self.width - 4);
-        let lines = wrap(&clean(text), usize::from(size) - 4);
+        let lines: Vec<_> = text
+            .lines()
+            .flat_map(|line| wrap(&clean(line), usize::from(size) - 4))
+            .collect();
         let (x, y) = ((self.width - size) / 2, (self.height / 3).max(2));
         let height = u16::try_from(lines.len()).unwrap_or(1) + 2;
         let end = (y + height).min(self.height - 2);
@@ -144,4 +152,22 @@ impl Page<'_, '_> {
             self.pen.put(x + 2, y, x + size - 2, line, self.theme.base);
         }
     }
+}
+
+/// One line for each reason, but not more than fit into a small window.
+fn in_words(misfits: &[Misfit]) -> String {
+    const MOST: usize = 3;
+    let mut lines = vec!["Nothing was written. Only these do not fit there:"];
+    for misfit in misfits {
+        if !lines.contains(&misfit.reason.as_str()) {
+            lines.push(&misfit.reason);
+        }
+    }
+    let hidden = lines.len().saturating_sub(MOST + 1);
+    lines.truncate(MOST + 1);
+    let more = format!("and {hidden} more");
+    if hidden > 0 {
+        lines.push(&more);
+    }
+    lines.join("\n")
 }

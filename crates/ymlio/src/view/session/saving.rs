@@ -1,7 +1,7 @@
 //! Writing the file, and what happens if another program has changed it.
 
-use super::changing::exchange;
-use super::{Difference, Done, Saved, Session, Stamp, Tone, difference, one_problem};
+use super::changing::{exchange, name_of};
+use super::{Difference, Done, Misfit, Saved, Session, Stamp, Tone, difference, one_problem};
 use crate::files::{self, Options as WriteOptions};
 use crate::view::engine::{Action, Answer, Change, Question};
 use crate::view::terminal::undisturbed;
@@ -9,6 +9,8 @@ use crate::view::{again, plural_is};
 use std::path::Path as FilePath;
 use std::time::Duration;
 use ymlio_core::{Path, Problem, Result, Step, Tree, parse};
+
+const NOTHING_LOST: &str = "nothing is written, your changes are still here";
 
 impl Session {
     /// `None` if a command cannot do the same.
@@ -100,6 +102,7 @@ impl Session {
         self.stamp = stamp;
         if stamp.is_none() {
             self.gone.get_or_insert(std::mem::take(&mut self.saved));
+            self.is_changed_outside = false;
             self.difference = difference(&self.saved, &self.outline.text);
             self.say(Tone::Warning, "the file is gone, s writes it again");
             return true;
@@ -111,11 +114,13 @@ impl Session {
             self.difference = difference(&self.saved, &self.outline.text);
         }
         if text == self.saved {
-            self.is_changed_outside = false;
+            let was_different = std::mem::take(&mut self.is_changed_outside);
             if was_gone {
                 self.say(Tone::Information, "the file is there again, and it is the same");
+            } else if was_different {
+                self.say(Tone::Information, "the file is the same again");
             }
-            return was_gone;
+            return was_gone || was_different;
         }
         if self.is_changed() || !is_looking {
             self.is_changed_outside = true;
@@ -146,84 +151,141 @@ impl Session {
         self.is_changed_outside = false;
     }
 
-    /// Reads the file again and makes the own changes there, all of them or none.
-    pub(crate) fn repeat_on_new_file(&mut self) -> Result<()> {
-        let Some(file) = self.file.clone() else { return Ok(()) };
+    /// Makes the own changes in the new file, but only returns them if others than `left_out` do not fit.
+    pub(crate) fn repeat_on_new_file(&mut self, left_out: &[Misfit]) -> Result<Vec<Misfit>> {
+        let Some(file) = self.file.clone() else {
+            return Ok(Vec::new());
+        };
         let text = String::from_utf8(files::read_file(&file)?)
             .map_err(|_| Problem::new("unreadable", "the new file is not UTF-8 text", ""))?;
         let steps = self.written.and_then(|written| self.done.get(written..));
-        let steps = steps.filter(|steps| steps.iter().all(|step| step.change.is_some()));
         let Some(steps) = steps.map(<[Done]>::to_vec) else {
-            let hint = "nothing is written, your text is still here";
-            return Err(Problem::new(
-                "whole-text",
-                "a change of the whole text cannot be repeated there",
-                hint,
-            ));
+            let message = "a saved change that was undone cannot be repeated there";
+            return Err(Problem::new("undone", message, NOTHING_LOST));
         };
+        let here = self.here.map(|here| self.outline.entry(here).identity);
         let own = (std::mem::take(&mut self.saved), self.outline.text.clone());
         let (done, undone) = (std::mem::take(&mut self.done), std::mem::take(&mut self.undone));
         let written = self.written.replace(0);
         self.saved.clone_from(&text);
-        let count = steps.len();
-        match self.take_text(text).and_then(|()| self.make_again(&own.0, steps)) {
-            Ok(both) => {
+        let again = self.take_text(text).and_then(|()| match &self.outline.problem {
+            None => Ok(self.make_again(&own.0, &steps)),
+            Some(problem) => {
+                let message = format!("the new file cannot be read: {problem}");
+                Err(Problem::new("unreadable", message, NOTHING_LOST))
+            }
+        });
+        match again {
+            Ok(again) if again.misfits == left_out => {
                 self.is_changed_outside = false;
                 self.stamp = stamp_of(&file);
-                let own = plural_is(count, "own change");
-                let (tone, both) = match both.first() {
-                    Some(path) => (Tone::Warning, format!(", {path} was changed by both")),
-                    None => (Tone::Good, String::new()),
-                };
-                self.say(tone, format!("read again, {own} made there{both}"));
-                Ok(())
+                self.say_again(&again);
+                Ok(Vec::new())
             }
-            Err(problem) => {
+            again => {
                 (self.done, self.undone, self.written) = (done, undone, written);
                 self.saved = own.0;
                 self.take_text(own.1)?;
-                let hint = "nothing is written, your changes are still here".to_string();
-                Err(Problem { hint, ..problem })
+                here.map(|here| self.choose_identity(here));
+                self.message = None;
+                let again = again?;
+                match again.misfits.first() {
+                    Some(first) if again.made == 0 => Err(Problem::new("misfit", first.reason.clone(), NOTHING_LOST)),
+                    _ => Ok(again.misfits),
+                }
             }
         }
     }
 
-    /// Returns the paths that the other program has changed too.
-    fn make_again(&mut self, saved: &str, steps: Vec<Done>) -> Result<Vec<String>> {
+    fn say_again(&mut self, again: &Again) {
+        if again.made == 0 {
+            return self.say(Tone::Information, "read again, here is the new file");
+        }
+        let mut text = format!("read again, {} made there", plural_is(again.made, "own change"));
+        if let Some(path) = again.both.first() {
+            text.push_str(&format!(", {path} was changed by both"));
+        }
+        if !again.misfits.is_empty() {
+            text.push_str(&format!(", left out: {}", names(&again.misfits)));
+        }
+        let is_smooth = again.both.is_empty() && again.misfits.is_empty();
+        self.say(if is_smooth { Tone::Good } else { Tone::Warning }, text);
+    }
+
+    fn make_again(&mut self, saved: &str, steps: &[Done]) -> Again {
         let mut own = saved.to_string();
-        let mut both = Vec::new();
+        let mut again = Again::default();
         for step in steps {
-            let Some(change) = step.change else { continue };
-            let (place, is_changed_by_both) = {
-                let (old, new) = (parse(&own), parse(&self.outline.text));
-                let place = again::place_in_new(&old, &new, change.document, &change.path);
-                let value = |tree: &Tree, document: usize, path: &Path| {
-                    let found = tree.find(document, path).ok()?;
-                    Some(tree.raw(tree.node(found.value).outer()).to_string())
-                };
-                let before = value(&old, change.document, &change.path);
-                let now = place.as_ref().and_then(|(document, path)| value(&new, *document, path));
-                (place, before != now)
-            };
-            let Some((document, path)) = place else {
-                let message = format!("{} cannot be found for certain in the new file", change.path);
-                return Err(Problem::new("unclear-place", message, ""));
-            };
-            if is_changed_by_both && !both.contains(&path.to_string()) {
-                both.push(path.to_string());
+            match self.make_step_again(&own, step) {
+                Ok(both) => {
+                    again.made += 1;
+                    again.both.extend(both);
+                }
+                Err(reason) => again.misfits.push(Misfit {
+                    name: name_of(step),
+                    reason,
+                }),
             }
-            if let Action::Edit { before, .. } = &change.action
-                && self.edit_text(document, &path)? != *before
-            {
-                let message = format!("{path} was changed by both");
-                return Err(Problem::new("changed-by-both", message, ""));
-            }
-            let action = change.action;
-            self.commit(Change { document, path, action })?;
             own = exchange(&own, step.at, &step.old, &step.new);
         }
-        Ok(both)
+        again
     }
+
+    /// Returns the path if the other program has changed it too, or why the change does not fit.
+    fn make_step_again(&mut self, own: &str, step: &Done) -> std::result::Result<Option<String>, String> {
+        let Some(change) = step.change.clone() else {
+            return Err("a change of the whole text cannot be repeated there".into());
+        };
+        let (place, is_changed_by_both) = {
+            let (old, new) = (parse(own), parse(&self.outline.text));
+            let place = again::place_in_new(&old, &new, change.document, &change.path);
+            let value = |tree: &Tree, document: usize, path: &Path| {
+                let found = tree.find(document, path).ok()?;
+                Some(tree.raw(tree.node(found.value).outer()).to_string())
+            };
+            let before = value(&old, change.document, &change.path);
+            let now = place.as_ref().and_then(|(document, path)| value(&new, *document, path));
+            (place, before != now)
+        };
+        let Some((document, path)) = place else {
+            return Err(format!("{} cannot be found for certain in the new file", change.path));
+        };
+        let does_not_fit = |problem: Problem| {
+            let reason = problem
+                .message
+                .trim_end_matches(". The rest of the path is missing too");
+            format!("{} does not fit there: {reason}", change.path)
+        };
+        if let Action::Edit { before, .. } = &change.action
+            && self.edit_text(document, &path).map_err(does_not_fit)? != *before
+        {
+            return Err(format!("{path} was changed by both"));
+        }
+        let name = path.to_string();
+        let action = change.action.clone();
+        self.commit(Change { document, path, action }).map_err(does_not_fit)?;
+        Ok(is_changed_by_both.then_some(name))
+    }
+}
+
+/// What came of the own changes in the file of another program.
+#[derive(Default)]
+struct Again {
+    made: usize,
+    /// The paths that the other program has changed too.
+    both: Vec<String>,
+    misfits: Vec<Misfit>,
+}
+
+/// Each path once.
+fn names(misfits: &[Misfit]) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for misfit in misfits {
+        if !names.contains(&misfit.name.as_str()) {
+            names.push(&misfit.name);
+        }
+    }
+    names.join(", ")
 }
 
 pub(super) fn stamp_of(file: &FilePath) -> Option<Stamp> {
