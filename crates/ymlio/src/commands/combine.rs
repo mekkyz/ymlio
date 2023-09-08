@@ -128,8 +128,10 @@ fn run(call: &Call) -> Result<Answer> {
     if found.is_empty() && !is_also_input {
         return Err(Failure::new("there are no files to combine"));
     }
-    let is_file = has_output && Path::new(&target.output).is_file();
-    let before = is_file.then(|| fs::read(&target.output).ok()).flatten();
+    let output = Path::new(&target.output);
+    let before = (has_output && output.is_file())
+        .then(|| read_content(output).map_err(|error| explain(call, &target.output, &error)))
+        .transpose()?;
     if is_also_input && (call.has("extend") || call.has("documents") || found.is_empty()) {
         return Err(also_input(&target.output));
     }
