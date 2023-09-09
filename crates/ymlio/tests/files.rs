@@ -224,14 +224,15 @@ fn combine_names_what_would_be_lost() {
         ("older.yml", &format!("{old}mail.yml:\n    size: 5\n")),
     ]);
     let before = place.all();
-    let ways = "tip: --extend adds new files and --into puts changed parts back, both keep the rest";
+    let ways = "tip: --into puts a folder back and --extend adds new files, both keep the other entries";
+    let comment = "tip: write the comment into one of the files, then it stays";
     for (output, more, lost, ways) in [
         ("all.yml", None, "mail.yml, notes.txt, the comment \"# by hand\"", ways),
         (
             "short.yml",
             Some("--short-keys"),
             "the comment \"# mine\", the comment \"# yours\"",
-            ways,
+            comment,
         ),
         ("equal.yml", Some("--short-keys"), "web", ways),
         ("older.yml", None, "mail.yml", ways),
@@ -239,7 +240,7 @@ fn combine_names_what_would_be_lost() {
             "stream.yml",
             Some("--documents"),
             "document 2, document 3",
-            "tip: --into puts changed parts back",
+            "tip: --into puts a folder back and keeps the other documents",
         ),
     ] {
         let combine: Vec<_> = ["combine", "app.yml", "db.yml", "-o", output]
@@ -260,6 +261,13 @@ fn combine_names_what_would_be_lost() {
         .run(&["combine", "app.yml", "db.yml", "all.yml"])
         .expect(2, "", &["lost: mail.yml, notes.txt"]);
     assert_eq!(place.all(), before);
+    // --into would take the comment away, so it is no way out
+    let combine = ["combine", "app.yml", "db.yml", "-o", "short.yml", "--short-keys"];
+    let ran = place.run(&combine);
+    assert!(!ran.messages.contains("--into"), "{}", ran.messages);
+    place.write("db.yml", "# mine\n# yours\nuser: shop\n");
+    place.run(&combine).expect(0, "", &["changed short.yml"]);
+    place.write("db.yml", "user: shop\n");
     // the same parts, and a line that ymlio itself wrote
     place
         .run(&["combine", "app.yml", "db.yml", "-o", "old.yml"])

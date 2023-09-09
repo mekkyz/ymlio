@@ -146,7 +146,9 @@ fn run(call: &Call) -> Result<Answer> {
         ) {
             None if is_also_input => return Err(also_input(&target.output)),
             None if !has_force => return Err(not_from_ymlio(call, &target)),
-            Some(lost) if !lost.is_empty() && !has_force => return Err(would_lose(call, &target.output, &lost)),
+            Some(lost) if lost != Lost::default() && !has_force => {
+                return Err(would_lose(call, &target.output, &lost));
+            }
             _ => {}
         }
     }
@@ -269,35 +271,49 @@ fn not_from_ymlio(call: &Call, target: &Target) -> Failure {
         .tip(format!("{} overwrites it", call.with("--force")))
 }
 
-fn would_lose(call: &Call, output: &str, lost: &[String]) -> Failure {
+/// What only the old output has.
+#[derive(Default, PartialEq)]
+struct Lost {
+    entries: Vec<String>,
+    /// Between the entries, so they are in no file.
+    comments: Vec<String>,
+}
+
+fn would_lose(call: &Call, output: &str, lost: &Lost) -> Failure {
     const MOST_SHOWN: usize = 5;
-    let lost = some_of(lost, MOST_SHOWN);
-    let ways = if call.has("documents") {
-        "--into puts changed parts back and keeps the rest"
-    } else {
-        "--extend adds new files and --into puts changed parts back, both keep the rest"
+    let names = some_of(&[&lost.entries[..], &lost.comments].concat(), MOST_SHOWN);
+    let for_entries = match call.has("documents") {
+        _ if lost.entries.is_empty() => "",
+        true => "--into puts a folder back and keeps the other documents",
+        false => "--into puts a folder back and --extend adds new files, both keep the other entries",
     };
-    Failure::new(format!("{output} stays as it is, because this would be lost: {lost}"))
-        .tip(ways)
+    let for_comments = if lost.comments.is_empty() {
+        ""
+    } else {
+        "write the comment into one of the files, then it stays"
+    };
+    Failure::new(format!("{output} stays as it is, because this would be lost: {names}"))
+        .tip(for_entries)
+        .tip(for_comments)
         .tip(format!("{} overwrites it", call.with("--force")))
 }
 
-/// Entries without an input and comments between the entries. `None` if the old content is not from `combine`.
-fn lost_with(before: &str, after: &str, inputs: &[FoundFile], has_documents: bool) -> Option<Vec<String>> {
+/// `None` if the old content is not from `combine`.
+fn lost_with(before: &str, after: &str, inputs: &[FoundFile], has_documents: bool) -> Option<Lost> {
     if before.trim().is_empty() || before == after {
-        return Some(Vec::new());
+        return Some(Lost::default());
     }
     let has_old_header = without_old_header(before).len() < before.len();
     let (before, after) = (ymlio_core::parse(before), ymlio_core::parse(after));
     if !before.problems().is_empty() || before.is_template() {
-        return has_old_header.then(Vec::new);
+        return has_old_header.then(Lost::default);
     }
-    if has_documents {
-        return lost_documents(&before, &after);
-    }
-    let mut lost = lost_entries(&before, &after, inputs)?;
-    lost.extend(lost_comments(&before, &after));
-    Some(lost)
+    let (entries, comments) = if has_documents {
+        (lost_documents(&before, &after)?, Vec::new())
+    } else {
+        (lost_entries(&before, &after, inputs)?, lost_comments(&before, &after))
+    };
+    Some(Lost { entries, comments })
 }
 
 fn lost_entries(before: &Tree, after: &Tree, inputs: &[FoundFile]) -> Option<Vec<String>> {
