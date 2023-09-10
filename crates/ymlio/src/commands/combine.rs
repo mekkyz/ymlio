@@ -282,10 +282,10 @@ struct Lost {
 fn would_lose(call: &Call, output: &str, lost: &Lost) -> Failure {
     const MOST_SHOWN: usize = 5;
     let names = some_of(&[&lost.entries[..], &lost.comments].concat(), MOST_SHOWN);
-    let for_entries = match call.has("documents") {
-        _ if lost.entries.is_empty() => "",
-        true => "--into puts a folder back and keeps the other documents",
-        false => "--into puts a folder back and --extend adds new files, both keep the other entries",
+    let for_entries = if lost.entries.is_empty() || call.has("documents") {
+        ""
+    } else {
+        "--extend only adds new files and keeps the rest"
     };
     let for_comments = if lost.comments.is_empty() {
         ""
@@ -361,11 +361,15 @@ fn lost_documents(before: &Tree, after: &Tree) -> Option<Vec<String>> {
         return is_result.then(|| old.into_iter().filter(|key| !new.contains(key)).collect());
     }
     let (old, new) = (documents_of(before), documents_of(after));
-    if !old.iter().any(|document| new.contains(document)) {
-        return None;
-    }
     // the numbers of documents without a name change if one is gone
     let is_name_known = |name: &str| name.contains('/') || new.len() >= old.len();
+    let is_the_same = |(name, text): &(String, String)| {
+        let mut others = new.iter().filter(|(_, content)| content == text);
+        others.any(|(other, _)| other == name || !is_name_known(name))
+    };
+    if !old.iter().any(is_the_same) {
+        return None;
+    }
     let has_twin = |(name, text): &(String, String)| {
         let is_twin = |(other, content): &(String, String)| content == text || other == name && is_name_known(name);
         new.iter().any(is_twin)
