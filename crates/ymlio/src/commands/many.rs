@@ -9,6 +9,7 @@ use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_
 use crate::places::{Choice, Wanted, has_value};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
 use crate::writing::write_all;
+use std::collections::HashSet;
 use std::path::Path as Folder;
 use ymlio_core::text::visible;
 use ymlio_core::{Address, Editor, NodeId, Note, Path, Step, Tree, parse};
@@ -42,6 +43,8 @@ struct Count {
     /// Values that are already right.
     same: usize,
     lacking: Vec<Lacking>,
+    /// The numbers of the paths that at least one file has.
+    found: HashSet<usize>,
     templates: Vec<String>,
     /// The command with a value for `--where` that one of the files has.
     similar: Option<String>,
@@ -103,8 +106,9 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         ));
         Failure::all(failures)?;
     }
-    if changes.is_empty() && count.same == 0 {
-        return Err(nothing_found(call, request, &count, files.len()));
+    let missing = missing_paths(request, &count.found);
+    if !missing.is_empty() {
+        return Err(not_found(call, request, &count, files.len(), &missing));
     }
     for change in &changes {
         say_notes(&change.place, &change.notes);
@@ -185,6 +189,9 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
                     line: (tree.documents().len() > 1).then(|| tree.document_title(document).line),
                 }),
             }
+        }
+        if !found.is_empty() {
+            count.found.insert(number);
         }
         let old_value = |document, path: &Path| {
             let found = now.find(document, path).ok()?;
@@ -303,13 +310,20 @@ fn text_of(tree: &Tree, document: usize, path: &Path) -> String {
     tree.get(document, path).map(|shown| shown.text).unwrap_or_default()
 }
 
-fn nothing_found(call: &Call, request: &Request, count: &Count, files: usize) -> Failure {
-    let files = plural(files, "file");
-    let typed = request.steps.iter().filter_map(|work| match work.wanted() {
+/// The paths that none of the files has.
+fn missing_paths<'request>(request: &'request Request, found: &HashSet<usize>) -> Vec<&'request str> {
+    let steps = request.steps.iter().enumerate();
+    let missing = steps.filter(|(number, _)| !found.contains(number));
+    let typed = missing.filter_map(|(_, work)| match work.wanted() {
         Wanted::Path { typed, .. } => Some(typed.as_str()),
         Wanted::Line { .. } => None,
     });
-    let wanted = typed.collect::<Vec<_>>().join(", ");
+    typed.collect()
+}
+
+fn not_found(call: &Call, request: &Request, count: &Count, files: usize, missing: &[&str]) -> Failure {
+    let files = plural(files, "file");
+    let wanted = missing.join(", ");
     let conditions = request.choice.shown_conditions();
     if conditions.is_empty() {
         return Failure::new(format!("none of the {files} has {wanted}")).tip("check the path with 'ymlio paths FILE'");
@@ -320,8 +334,9 @@ fn nothing_found(call: &Call, request: &Request, count: &Count, files: usize) ->
     };
     let failure = Failure::new(format!("no document with {conditions} has {wanted}"));
     let adds = request.steps.iter().any(|work| matches!(work, Work::Set { .. }));
-    match similar_path(lacking, &wanted) {
-        Some(similar) => failure.tip(call.did_you_mean(&wanted, &similar)),
+    let first = missing.first().copied().unwrap_or_default();
+    match similar_path(lacking, first) {
+        Some(similar) => failure.tip(call.did_you_mean(first, &similar)),
         None if adds => failure.tip(format!("{} adds it", call.with("--create"))),
         None => failure,
     }
