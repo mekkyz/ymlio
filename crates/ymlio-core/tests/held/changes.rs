@@ -1,7 +1,7 @@
 //! Set, edit and delete change exactly one place in the data and keep all other lines.
 
 use super::*;
-use ymlio_core::{Editor, ReadAs, SetOptions};
+use ymlio_core::{Editor, ReadAs, SetOptions, Span};
 
 /// What a change may touch in the old text.
 struct Around<'t> {
@@ -350,16 +350,19 @@ fn check_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value
         }
     }
     let span = tree.node(target.node).outer();
+    let found = comments(&after_tree);
+    let new = comments(&yaml(value));
+    // a comment behind the new value can replace the one behind the old value
+    let can_be_replaced = |comment: Span| {
+        let gap = text.get(span.end as usize..comment.start as usize);
+        gap.is_some_and(|gap| gap.trim_matches([' ', '\t']).is_empty()) && new.len() == 1 && found.contains(&new[0])
+    };
     let outside: Vec<String> = tree
         .comments()
-        .filter(|comment| !span.contains(comment.span))
+        .filter(|comment| !span.contains(comment.span) && !can_be_replaced(comment.span))
         .map(|comment| tree.raw(comment.span).trim_end().to_string())
         .collect();
-    none_is_lost(
-        &outside,
-        &comments(&after_tree),
-        &describe(0, text, target, value, after),
-    );
+    none_is_lost(&outside, &found, &describe(0, text, target, value, after));
 }
 
 fn add_entry(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: &str, read_as: ReadAs) {
