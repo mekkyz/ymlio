@@ -78,8 +78,6 @@ More: [split and put back](docs/way-back.md), [files with several documents](doc
 
 ## Install
 
-Version 1.0 is not released yet. These commands work after the release.
-
 | System | How |
 |---|---|
 | Linux, macOS | `curl --proto '=https' -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/install.sh \| sh` |

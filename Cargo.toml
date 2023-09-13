@@ -3,7 +3,7 @@ members = ["crates/ymlio", "crates/ymlio-core", "crates/ymlio-wasm"]
 resolver = "3"
 
 [workspace.package]
-version = "1.0.0-dev"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -11,7 +11,7 @@ authors = ["Mostafa Mekky"]
 repository = "https://github.com/mekkyz/ymlio"
 
 [workspace.dependencies]
-ymlio-core = { path = "crates/ymlio-core", version = "1.0.0-dev" }
+ymlio-core = { path = "crates/ymlio-core", version = "1.0.0" }
 
 [workspace.lints.rust]
 missing_docs = "warn"
