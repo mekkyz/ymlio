@@ -194,7 +194,7 @@ fn action_end(bytes: &[u8], start: usize, close: [u8; 2], first_close: usize) ->
     }
     let limit = (start + LONGEST).min(bytes.len());
     let mut at = start;
-    while matches!(bytes.get(at), Some(b'-' | b' ' | b'+')) {
+    while matches!(bytes.get(at), Some(b'-' | b'+' | b' ' | b'\t' | b'\r' | b'\n')) {
         at += 1;
     }
     if bytes.get(at..).is_some_and(|rest| rest.starts_with(b"/*")) {
@@ -302,6 +302,10 @@ mod tests {
         assert_eq!(
             actions("{{/* }} */}} {{- /* it's */ -}}"),
             ["{{/* }} */}}", "{{- /* it's */ -}}"]
+        );
+        assert_eq!(
+            actions("{{-\n/* }} or it's {{ x */\n-}} {{-\t/* it's */ -}}"),
+            ["{{-\n/* }} or it's {{ x */\n-}}", "{{-\t/* it's */ -}}"]
         );
         assert_eq!(actions("{{ it's }}"), ["{{ it's }}"]);
     }
