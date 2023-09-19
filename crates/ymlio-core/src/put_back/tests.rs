@@ -1033,6 +1033,18 @@ fn the_result_is_for_all_programs() {
 fn a_second_time_nothing_changes() {
     for (text, name, content, expected) in [
         ("a\n...\nb\n", "document-2.yml", "# c\n...\nd\n", "a\n...\n# c\nd\n"),
+        (
+            "---\na: 1\n---\nb: 2\n",
+            "document-1.yml",
+            "# off\n...\n# end\n",
+            "---\n# off\n# end\n---\nb: 2\n",
+        ),
+        (
+            "a: 1\n...\n%YAML 1.2\n---\nb: 2\n---\nc: 3\n",
+            "document-2.yml",
+            "# off\n...\n# end\n",
+            "a: 1\n...\n---\n# off\n# end\n---\nc: 3\n",
+        ),
         // the only \r\n goes with the old value
         ("a: 1\r\n  2\nb: *x", "a.yml", "", "a:\nb: *x"),
         ("a: |", "b.yml", "1\n", "a: |\nb: 1"),
