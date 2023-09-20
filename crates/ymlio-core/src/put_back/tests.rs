@@ -804,6 +804,41 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
 }
 
 #[test]
+fn a_folder_with_another_file_stays() {
+    let options = PutBackOptions {
+        deletes_missing: true,
+        ..Default::default()
+    };
+    for (text, changes, expected) in [
+        (
+            "config/:\n  a: 1\nb: 2\n",
+            vec![("config/a.yml", "gone"), ("config/c.yml", "3\n")],
+            "config/:\n  c: 3\nb: 2\n",
+        ),
+        (
+            "config/:\n  a: 1\nb: 2\n",
+            vec![("config/a.yml", "gone"), ("config/deep/c.yml", "3\n")],
+            "config/:\n  deep/c: 3\nb: 2\n",
+        ),
+        // the same folder twice
+        (
+            "./x/:\n  a: 1\nx/:\n  b: 2\n",
+            vec![("x/a.yml", "gone")],
+            "./x/: {}\nx/:\n  b: 2\n",
+        ),
+        // a file that is no part
+        (
+            "config/:\n  a: 1\nb: 2\n",
+            vec![("config/a.yml", "gone"), ("config/notes.txt", "x")],
+            "b: 2\n",
+        ),
+    ] {
+        let changed = back(text, &options, &changes).unwrap().changed;
+        assert_eq!(changed.text, expected, "{text:?}");
+    }
+}
+
+#[test]
 fn a_text_and_a_new_part_never_share_a_key() {
     let options = PutBackOptions::default();
     for (text, changes, expected) in [
