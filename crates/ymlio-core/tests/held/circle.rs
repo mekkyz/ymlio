@@ -1,7 +1,7 @@
 //! A split loses nothing, and putting a part back changes only its place.
 
 use super::*;
-use ymlio_core::{File, Plan, PutBackOptions, SplitBy, SplitOptions};
+use ymlio_core::{File, PartChange, Plan, PutBackOptions, SplitBy, SplitOptions};
 
 /// The data of a node given by its path, aliases expanded.
 fn data_at(all: &[AllData], document: usize, place: &[usize]) -> Option<String> {
@@ -283,13 +283,9 @@ fn remove_a_part(judges: &[Judge], text: &str, tree: &Tree, files: &[File], opti
     assert!(yaml(after).problems().is_empty(), "the text is broken, {what}");
     let (first, folders) = back.parts.split_first().expect("nothing was removed");
     assert_eq!(first.name, gone.name, "{what}");
-    // a folder goes with its last file
-    let is_around = |name: &str| name.ends_with('/') && format!("{}/", gone.name).starts_with(name);
-    assert!(
-        folders.iter().all(|part| is_around(&part.name)),
-        "{:?}, {what}",
-        back.parts
-    );
+    // a folder goes with its last file, which can be outside of it: `..` in `a/b/` is the file `a`
+    let is_around = |part: &PartChange| part.name.ends_with('/') && first.path.steps().starts_with(part.path.steps());
+    assert!(folders.iter().all(is_around), "{:?}, {what}", back.parts);
     for (judge, _) in fair(judges, text) {
         assert!(
             documents(judge, after).is_some(),
