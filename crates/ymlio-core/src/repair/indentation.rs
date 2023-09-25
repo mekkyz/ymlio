@@ -1,6 +1,6 @@
 //! Attempts that change the indentation.
 
-use super::attempt::{Attempt, Attempts, Move};
+use super::attempt::{Attempt, Attempts, LINE, Move};
 use super::page::{Line, Page};
 use crate::find::plural;
 use crate::lines::spaces;
@@ -122,15 +122,13 @@ fn move_lines(page: &Page, lines: RangeInclusive<usize>, first: &Line, wanted: u
     let hint = if below == 0 {
         format!("write {} before it", plural(wanted, "space"))
     } else if wanted > own {
-        format!("add {} to each line down to line {}", plural(count, "space"), last + 1)
+        format!("add {} to each line down to line {LINE}", plural(count, "space"))
     } else {
-        format!(
-            "remove {} from each line down to line {}",
-            plural(count, "space"),
-            last + 1
-        )
+        format!("remove {} from each line down to line {LINE}", plural(count, "space"))
     };
-    Attempt::new(first.at(), "wrong-indentation", cost, message, hint).move_lines(Move {
+    let end = page.line(last).map_or(first.start, |line| line.start);
+    let attempt = Attempt::new(first.at(), "wrong-indentation", cost, message, hint).name_line(end);
+    attempt.move_lines(Move {
         first: *lines.start(),
         last,
         from: own,

@@ -8,6 +8,9 @@ use crate::problem::Problem;
 use crate::text::Span;
 use std::rc::Rc;
 
+/// Stands in a hint for the number of a line, see [`Attempt::name_line`].
+pub(super) const LINE: &str = "<line>";
+
 /// Finds a mistake in a line and repairs it.
 type Repair = Rc<dyn Fn(&Line) -> Option<Attempt>>;
 
@@ -21,6 +24,8 @@ pub(super) struct Attempt {
     pub hint: String,
     /// How unlikely the change is. Only the order matters.
     pub cost: u32,
+    /// The offsets of the lines that the hint names.
+    pub lines: Vec<usize>,
     changes: Vec<Edit>,
     moves: Vec<Move>,
     /// Set if the same mistake is repaired on all lines.
@@ -50,10 +55,17 @@ impl Attempt {
             message: message.into(),
             hint: hint.into(),
             cost,
+            lines: Vec::new(),
             changes: Vec::new(),
             moves: Vec::new(),
             everywhere: None,
         }
+    }
+
+    /// The offset of the line for the next [`LINE`] in the hint. Its number in the whole text is only known at the end.
+    pub(super) fn name_line(mut self, at: usize) -> Attempt {
+        self.lines.push(at);
+        self
     }
 
     pub(super) fn move_lines(mut self, lines: Move) -> Attempt {
@@ -83,7 +95,7 @@ impl Attempt {
         self.everywhere.is_some()
     }
 
-    /// The cause to show for a repair with `count` changes.
+    /// The cause to show for a repair of `count` lines.
     pub(super) fn cause(&self, count: usize) -> Problem {
         let mut message = self.message.clone();
         if self.is_everywhere() && count > 1 {

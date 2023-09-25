@@ -1,6 +1,6 @@
 //! Tries changes in a small window first, and then the best ones in the whole text.
 
-use super::attempt::Attempt;
+use super::attempt::{Attempt, LINE};
 use super::oddness::oddness;
 use super::page::Page;
 use super::window::Window;
@@ -8,7 +8,7 @@ use super::{Mistake, Repair, attempts, first_mistake, read};
 use crate::change::{Edit, apply};
 use crate::problem::Problem;
 use crate::second_opinion::{SecondOpinion, ask};
-use crate::text::{Lines, Span};
+use crate::text::{Lines, Span, line_start};
 use crate::tree::Tree;
 
 const MOST_REPAIRS: usize = 3;
@@ -58,6 +58,8 @@ struct Step {
     cause: Problem,
     /// The offset in the text before this step.
     at: usize,
+    /// The offsets of the lines that the hint names.
+    lines: Vec<usize>,
     edits: Vec<Edit>,
 }
 
@@ -237,11 +239,17 @@ impl<'text> Search<'text> {
             window.edits_outside(&edits)?
         };
         edits.sort_by_key(|edit| edit.span);
-        let at = window.outside(Span::new(attempt.at, attempt.at))?.start as usize;
+        let outside = |at: usize| Some(window.outside(Span::new(at, at))?.start as usize);
         let text = apply(&path.text, &edits).ok()?;
+        let mut changed: Vec<usize> = edits
+            .iter()
+            .map(|edit| line_start(&path.text, edit.span.start as usize))
+            .collect();
+        changed.dedup();
         let step = Step {
-            cause: attempt.cause(edits.len()),
-            at,
+            cause: attempt.cause(changed.len()),
+            at: outside(attempt.at)?,
+            lines: attempt.lines.iter().map(|at| outside(*at)).collect::<Option<_>>()?,
             edits,
         };
         let new = Path {
@@ -289,8 +297,12 @@ fn causes(original: &str, steps: Vec<Step>) -> Vec<Problem> {
     let lines = Lines::new(original);
     let mut earlier: Vec<Vec<Edit>> = Vec::new();
     let mut causes = Vec::new();
-    for step in steps {
-        let at = earlier.iter().rev().fold(step.at, |at, edits| before_edits(edits, at));
+    for mut step in steps {
+        let before = |at: usize| earlier.iter().rev().fold(at, |at, edits| before_edits(edits, at));
+        for at in &step.lines {
+            step.cause.hint = step.cause.hint.replacen(LINE, &lines.line(before(*at)).to_string(), 1);
+        }
+        let at = before(step.at);
         causes.push(step.cause.at(lines.place(original, at)));
         earlier.push(step.edits);
     }
