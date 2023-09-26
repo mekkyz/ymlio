@@ -227,20 +227,20 @@ log:
   <TAB>level: @home
   file: web.log
 -> nothing
-=== an invisible character in front of a value that needs quotes
+=== invisible characters in front of a value that needs quotes
 port: 80
-<U+200B>log:
-  <U+200B>level: @home
--> 1) 2:1 text-around: "\u200blog:" is not YAML, it does not belong to the file
-   remove everything from this line on
--> 2) 3:11 needs-quotes: a value that starts with @ needs quotes
+<U+FEFF>log:
+  <U+FEFF>level: @home
+  file: web.log
+-> 1) 2:1 invisible-character: there is an invisible character (U+FEFF, byte order mark), here and on 1 more line
+   remove it
+-> 1) 3:11 needs-quotes: a value that starts with @ needs quotes
    write "@home"
--> 3) 3:3 text-around: "\u200blevel: @home" is not YAML, it does not belong to the file
-   remove this line
 -> text
 port: 80
-
-
+log:
+  level: "@home"
+  file: web.log
 === a list over several lines below a repair that adds a line
 names: - web
 ports: [
