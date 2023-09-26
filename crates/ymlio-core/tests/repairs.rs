@@ -89,6 +89,21 @@ fn places_do_not_move_with_the_repairs_before_them() {
     );
 }
 
+/// Only a part of a large text is tried.
+#[test]
+fn a_hint_names_the_line_of_the_whole_text() {
+    let service = |number: usize| format!("  web-{number}:\n    ports: [\n      80\n    ]\n");
+    let text = (0..1000).fold(String::from("services:\n"), |text, number| text + &service(number));
+    let broken = text.replace(
+        "web-900:\n    ports: [\n      80\n    ]\n",
+        "web-900:\n    ports: [\n      80\n",
+    );
+    let repairs = parse(&broken).repairs();
+    let cause = &repairs[0].causes[0];
+    assert_eq!(cause.place.unwrap().line, 3603);
+    assert_eq!(cause.hint, "write ] at the end of line 3604");
+}
+
 /// In the Harbor chart such a repair once dropped a label.
 #[test]
 fn a_template_gets_no_repair() {

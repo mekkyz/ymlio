@@ -208,6 +208,68 @@ web:
 web:
   image: nginx
   port: 80
+=== a tab before a value that needs quotes
+owner: note: later
+log:
+<TAB>level: @home
+  file: web.log
+-> 1) 1:8 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "note: later"
+-> 1) 3:1 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write 2 spaces and no tab
+-> text
+owner: "note: later"
+log:
+  level: "@home"
+  file: web.log
+=== a tab behind the spaces before a value that needs quotes
+log:
+  <TAB>level: @home
+  file: web.log
+-> nothing
+=== invisible characters in front of a value that needs quotes
+port: 80
+<U+FEFF>log:
+  <U+FEFF>level: @home
+  file: web.log
+-> 1) 2:1 invisible-character: there is an invisible character (U+FEFF, byte order mark), here and on 1 more line
+   remove it
+-> 1) 3:11 needs-quotes: a value that starts with @ needs quotes
+   write "@home"
+-> text
+port: 80
+log:
+  level: "@home"
+  file: web.log
+=== a list over several lines below a repair that adds a line
+names: - web
+ports: [
+  80,
+  443
+host: localhost
+-> 1) 1:8 collection-on-key-line: a list cannot start on the line of its key
+   start the list on the next line
+-> 1) 2:8 unclosed-bracket: the [ that opens here is never closed
+   write ] at the end of line 4
+-> 2) 1:8 needs-quotes: a value that starts with - needs quotes if it is a text
+   put quotes around the whole value
+-> 2) 2:8 unclosed-bracket: the [ that opens here is never closed
+   write ] at the end of line 4
+-> text
+names:
+  - web
+ports: [
+  80,
+  443]
+host: localhost
+=== two mistakes on each of two lines
+one: [${{ a }}, ${{ b }}]
+two: [${{ c }}, ${{ d }}]
+-> 1) 1:7 needs-quotes: this text with braces needs quotes inside of brackets, because a brace starts a map there, here and on 1 more line
+   put quotes around it
+-> text
+one: ["${{ a }}", "${{ b }}"]
+two: ["${{ c }}", "${{ d }}"]
 === spaces from a web page
 web:
 <U+00A0><U+00A0>image: nginx
@@ -674,7 +736,7 @@ kind: Service
 name: web
 EOF
 -> 1) 1:1 text-around: "cat <<EOF | kubectl apply -f -" is not YAML, it does not belong to the file
-   remove this line
+   remove this line and line 4
 -> text
 
 kind: Service

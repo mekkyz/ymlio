@@ -1,6 +1,6 @@
 //! Attempts with quotes, and with values that need them.
 
-use super::attempt::{Attempt, Attempts};
+use super::attempt::{Attempt, Attempts, LINE};
 use super::page::{Line, before_comment, closing_quote, is_quoted, is_word};
 use crate::lines::{first_break, spaces};
 use crate::text::excerpt;
@@ -137,14 +137,15 @@ fn pair_in_quotes(line: &Line) -> Option<Attempt> {
         return None;
     }
     let message = "the quotes are around the key and the value together";
+    let at = line.content_at();
     let attempt = Attempt::new(
-        line.at(),
+        at,
         "pair-in-quotes",
         80,
         message,
         "remove the quotes around the whole line",
     );
-    Some(attempt.replace(line.at(), line.at() + content.len(), inner))
+    Some(attempt.replace(at, at + content.len(), inner))
 }
 
 /// Why a value needs quotes, and the cost of adding them.
@@ -455,12 +456,10 @@ pub(super) fn block_text(attempts: &mut Attempts, number: usize) {
         let Some(last) = count.checked_sub(1).and_then(|last| numbers.get(last)) else {
             continue;
         };
+        let Some(end) = page.line(*last) else { continue };
         let message = "the text below this line needs spaces at its start, so that it belongs to this key";
-        let hint = format!(
-            "write {wanted} spaces before each line of the text, down to line {}",
-            last + 1
-        );
-        let mut attempt = Attempt::new(first.at(), "text-not-indented", cost, message, hint);
+        let hint = format!("write {wanted} spaces before each line of the text, down to line {LINE}");
+        let mut attempt = Attempt::new(first.at(), "text-not-indented", cost, message, hint).name_line(end.start);
         for line in (number + 1..=*last)
             .filter_map(|number| page.line(number))
             .filter(|line| !line.is_blank())
