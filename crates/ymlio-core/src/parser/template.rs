@@ -154,6 +154,7 @@ pub(crate) fn find_actions(bytes: &[u8]) -> Vec<Span> {
     let mut found = Vec::new();
     // the next closing mark of each kind, so that the text is searched only once
     let mut next_closes = [Some(0), Some(0), Some(0)];
+    let mut next_comment_end = Some(0);
     let mut at = 0;
     while let Some(mark) = bytes.get(at + 1) {
         let (next_close, close) = match (bytes.get(at), mark, &mut next_closes) {
@@ -169,7 +170,7 @@ pub(crate) fn find_actions(bytes: &[u8]) -> Vec<Span> {
         if next_close.is_some_and(|place| place < start) {
             *next_close = find(bytes, start, bytes.len(), close);
         }
-        match next_close.and_then(|place| action_end(bytes, start, close, place)) {
+        match next_close.and_then(|place| action_end(bytes, start, close, place, &mut next_comment_end)) {
             Some(end) => {
                 found.push(Span::new(at, end));
                 at = end;
@@ -188,17 +189,26 @@ fn find(bytes: &[u8], start: usize, end: usize, wanted: [u8; 2]) -> Option<usize
 }
 
 /// The end of the action, or `None` if another one starts inside it.
-fn action_end(bytes: &[u8], start: usize, close: [u8; 2], first_close: usize) -> Option<usize> {
+fn action_end(
+    bytes: &[u8],
+    start: usize,
+    close: [u8; 2],
+    first_close: usize,
+    next_comment_end: &mut Option<usize>,
+) -> Option<usize> {
     if close == *b"#}" {
         return Some(first_close + 2);
     }
     let limit = (start + LONGEST).min(bytes.len());
     let mut at = start;
-    while matches!(bytes.get(at), Some(b'-' | b' ' | b'+')) {
+    while matches!(bytes.get(at), Some(b'-' | b'+' | b' ' | b'\t' | b'\r' | b'\n')) {
         at += 1;
     }
     if bytes.get(at..).is_some_and(|rest| rest.starts_with(b"/*")) {
-        let comment_end = find(bytes, at, limit, *b"*/")?;
+        if next_comment_end.is_some_and(|place| place < at) {
+            *next_comment_end = find(bytes, at, bytes.len(), *b"*/");
+        }
+        let comment_end = next_comment_end.filter(|place| place + 2 <= limit)?;
         return find(bytes, comment_end, limit, close).map(|place| place + 2);
     }
     let open = if close == *b"}}" { *b"{{" } else { *b"{%" };
@@ -208,10 +218,15 @@ fn action_end(bytes: &[u8], start: usize, close: [u8; 2], first_close: usize) ->
             [quote @ (b'"' | b'`' | b'\''), _] => match quote_end(bytes, at, limit, quote) {
                 Some(end) => at = end,
                 // a lone quote is an apostrophe, as in {{ it's }}
-                None if first_close - start < LONGEST && find(bytes, start, first_close, open).is_none() => {
-                    return Some(first_close + 2);
+                None => {
+                    let next_close = if first_close < at {
+                        find(bytes, at, limit, close)?
+                    } else {
+                        first_close
+                    };
+                    let is_whole = next_close - start < LONGEST && find(bytes, at, next_close, open).is_none();
+                    return is_whole.then_some(next_close + 2);
                 }
-                None => return None,
             },
             _ if pair == close => return Some(at + 2),
             _ if pair == open => return None,
@@ -303,7 +318,14 @@ mod tests {
             actions("{{/* }} */}} {{- /* it's */ -}}"),
             ["{{/* }} */}}", "{{- /* it's */ -}}"]
         );
+        assert_eq!(
+            actions("{{-\n/* }} or it's {{ x */\n-}} {{-\t/* it's */ -}}"),
+            ["{{-\n/* }} or it's {{ x */\n-}}", "{{-\t/* it's */ -}}"]
+        );
         assert_eq!(actions("{{ it's }}"), ["{{ it's }}"]);
+        for text in ["{{ '{{' ~ 'a\nb' }}", "{{ '}}' ~ 'a\nb' }}"] {
+            assert_eq!(actions(text), [text]);
+        }
     }
 
     #[test]
@@ -363,6 +385,14 @@ mod tests {
                 "{{ g }}"
             ]
         );
+    }
+
+    #[test]
+    fn many_comments_that_never_end_take_no_longer_than_one() {
+        let start = std::time::Instant::now();
+        let text = "{{/*".repeat(100_000) + "}}";
+        assert_eq!(actions(&text), [""; 0]);
+        assert!(start.elapsed().as_secs() < 20);
     }
 
     #[test]

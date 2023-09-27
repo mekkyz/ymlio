@@ -47,7 +47,8 @@ fn length(inside: &str, open: &str, close: &str) -> Option<usize> {
                 let mut ends = rest.match_indices(letter).map(|(end, _)| end).skip(1);
                 let quoted = &rest[..=ends.find(|end| !is_escaped(*end))?];
                 // only Jinja has text over several lines in simple quotes
-                if letter != '`' && quoted.contains('\n') && quoted.contains(close) {
+                let has_mark = quoted.contains(open) || quoted.contains(close);
+                if letter != '`' && quoted.contains('\n') && has_mark {
                     return None;
                 }
                 quoted.len()
