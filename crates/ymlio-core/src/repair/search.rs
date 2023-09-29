@@ -6,9 +6,10 @@ use super::page::Page;
 use super::window::Window;
 use super::{Mistake, Repair, attempts, first_mistake, read};
 use crate::change::{Edit, apply};
+use crate::lines::{count_breaks, slice};
 use crate::problem::Problem;
 use crate::second_opinion::{SecondOpinion, ask};
-use crate::text::{Lines, Span, line_start};
+use crate::text::{Lines, Span};
 use crate::tree::Tree;
 
 const MOST_REPAIRS: usize = 3;
@@ -241,13 +242,8 @@ impl<'text> Search<'text> {
         edits.sort_by_key(|edit| edit.span);
         let outside = |at: usize| Some(window.outside(Span::new(at, at))?.start as usize);
         let text = apply(&path.text, &edits).ok()?;
-        let mut changed: Vec<usize> = edits
-            .iter()
-            .map(|edit| line_start(&path.text, edit.span.start as usize))
-            .collect();
-        changed.dedup();
         let step = Step {
-            cause: attempt.cause(changed.len()),
+            cause: attempt.cause(count_lines(&path.text, &edits)),
             at: outside(attempt.at)?,
             lines: attempt.lines.iter().map(|at| outside(*at)).collect::<Option<_>>()?,
             edits,
@@ -284,6 +280,14 @@ impl<'text> Search<'text> {
         }
         repairs
     }
+}
+
+/// On how many lines the sorted changes start.
+fn count_lines(text: &str, edits: &[Edit]) -> usize {
+    let starts = |edit: &Edit| edit.span.start as usize;
+    let gaps = edits.iter().zip(edits.iter().skip(1));
+    let others = gaps.filter(|(edit, next)| count_breaks(slice(text, starts(edit), starts(next))) > 0);
+    1 + others.count()
 }
 
 /// Other parsers must read the repaired text too. For them a template is not YAML.
