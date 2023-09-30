@@ -57,7 +57,8 @@ note: compose.yml: line 8: 8.10 is read as the number 8.1, use --text to keep it
 dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 ```
 
-With a comment behind the new value, as in `'8080 # for the proxy'`, it takes the place of the old comment on that line.
+With a comment behind the new value, as in `'8080 # for the proxy'`, it takes the place of the old comment on that line. If the old value
+is a text, this needs `--yaml`, otherwise the comment becomes part of the text. `move` in a [patch](programs.md) replaces the old comment too.
 
 `--text` always writes a text, also an empty one or one with ` #`, which starts a comment in YAML. `--yaml` always reads YAML:
 
