@@ -308,7 +308,13 @@ impl<'t> Planner<'_, 't> {
             );
         }
         self.note_comments(range.start as usize, entry.mark.unwrap_or(entry.start), folder);
-        self.add_children(document, path, folder)
+        self.add_children(document, path, folder)?;
+        if !self.places.is_block_collection(entry.value) {
+            // such as { x: 1 } # this
+            let end = tree.node(entry.value).span.end;
+            self.note_comments(end as usize, range.end as usize, folder);
+        }
+        Ok(())
     }
 
     #[expect(clippy::too_many_arguments, reason = "all of them describe one entry")]
@@ -790,6 +796,18 @@ mod tests {
                 "line 1, column 1: config/ has no place for the comment \"# above\"",
                 "line 5, column 1: logs/ has no place for the comment \"# empty\"",
                 "line 7, column 1: b.txt has no place for the comment \"# raw\"",
+            ]
+        );
+        let text = "a/: {x: 1, b/: {y: 2} # in\n  } # behind\n  # below\nc/: &c\n  z: 3\n  # last\nd/: *c # alias\n";
+        let found = plan(text, &SplitOptions::default()).unwrap();
+        let notes: Vec<_> = found.notes().map(|note| note.message.as_str()).collect();
+        assert_eq!(
+            notes,
+            [
+                "a/b/ has no place for the comment \"# in\"",
+                "a/ has no place for the comment \"# behind\"",
+                "a/ has no place for the comment \"# below\"",
+                "d/ has no place for the comment \"# alias\"",
             ]
         );
     }
