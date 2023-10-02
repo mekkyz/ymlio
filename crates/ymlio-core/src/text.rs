@@ -1,0 +1,372 @@
+//! Positions in a text, and text that is safe to print.
+
+use crate::problem::{Problem, Result};
+use std::borrow::Cow;
+use std::fmt::{self, Write as _};
+use std::ops::Range;
+
+/// The byte order mark, common in files from Windows.
+pub(crate) const BYTE_ORDER_MARK: &str = "\u{FEFF}";
+
+/// A byte range of a text.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+pub struct Span {
+    /// The first byte.
+    pub start: u32,
+    /// The byte after the last one.
+    pub end: u32,
+}
+
+impl Span {
+    /// The parser refuses texts above 4 GB, so 32 bits are enough.
+    pub fn new(start: usize, end: usize) -> Span {
+        Span {
+            start: offset(start),
+            end: offset(end),
+        }
+    }
+
+    /// The range for `text.get(...)`.
+    pub fn range(self) -> Range<usize> {
+        self.start as usize..self.end as usize
+    }
+
+    /// The number of bytes.
+    pub fn len(self) -> usize {
+        self.range().len()
+    }
+
+    /// True for a range without bytes.
+    pub fn is_empty(self) -> bool {
+        self.len() == 0
+    }
+
+    /// True if `other` is completely inside.
+    pub fn contains(self, other: Span) -> bool {
+        self.start <= other.start && other.end <= self.end
+    }
+}
+
+pub(crate) fn offset(place: usize) -> u32 {
+    u32::try_from(place).unwrap_or(u32::MAX)
+}
+
+/// A position as people count it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Place {
+    /// The byte offset.
+    pub offset: usize,
+    /// The line, counted from 1.
+    pub line: usize,
+    /// The column in characters, counted from 1.
+    pub column: usize,
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "line {}, column {}", self.line, self.column)
+    }
+}
+
+/// The line starts of a text, for fast lookups.
+#[derive(Clone, Debug)]
+pub struct Lines {
+    starts: Vec<u32>,
+}
+
+impl Lines {
+    /// Finds all line starts.
+    pub fn new(text: &str) -> Lines {
+        let bytes = text.as_bytes();
+        let mut starts = vec![0];
+        for (at, byte) in bytes.iter().enumerate() {
+            if *byte == b'\n' || (*byte == b'\r' && bytes.get(at + 1) != Some(&b'\n')) {
+                starts.push(offset(at + 1));
+            }
+        }
+        Lines { starts }
+    }
+
+    /// The line of an offset, counted from 1.
+    pub fn line(&self, at: usize) -> usize {
+        self.starts.partition_point(|start| *start as usize <= at).max(1)
+    }
+
+    /// The place of an offset in the same text.
+    pub fn place(&self, text: &str, at: usize) -> Place {
+        let at = at.min(text.len());
+        let line = self.line(at);
+        let mut start = self.starts.get(line - 1).map_or(0, |start| *start as usize);
+        if start == 0 && text.starts_with(BYTE_ORDER_MARK) {
+            // no editor shows it or counts it as a column
+            start = BYTE_ORDER_MARK.len();
+        }
+        let before = text.as_bytes().get(start..at).unwrap_or_default();
+        Place {
+            offset: at,
+            line,
+            column: 1 + before.iter().filter(|byte| **byte & 0xC0 != 0x80).count(),
+        }
+    }
+
+    /// Continues from a known place, so that a very long line is not counted again.
+    pub(crate) fn place_behind(&self, text: &str, known: Place, at: usize) -> Place {
+        let between = text.get(known.offset..at);
+        match between.filter(|_| known.offset > 0 && self.line(at) == known.line) {
+            Some(between) => Place {
+                offset: at,
+                line: known.line,
+                column: known.column + between.chars().count(),
+            },
+            None => self.place(text, at),
+        }
+    }
+}
+
+/// Decodes UTF-8, the only supported encoding.
+pub fn decode(bytes: &[u8]) -> Result<&str> {
+    if bytes.starts_with(b"\xFF\xFE") || bytes.starts_with(b"\xFE\xFF") {
+        return Err(Problem::new(
+            "unreadable",
+            "the file is UTF-16, only UTF-8 is read",
+            "save it as UTF-8",
+        ));
+    }
+    std::str::from_utf8(bytes).map_err(|error| {
+        let good = bytes
+            .get(..error.valid_up_to())
+            .map(String::from_utf8_lossy)
+            .unwrap_or_default();
+        let wrong = bytes.get(error.valid_up_to()).copied().unwrap_or_default();
+        Problem::new(
+            "unreadable",
+            format!("the byte {wrong:#04X} is not UTF-8"),
+            "save the file as UTF-8",
+        )
+        .at(Lines::new(&good).place(&good, good.len()))
+    })
+}
+
+/// Escapes control, bidirectional and invisible characters. Use it for all output that comes from a file.
+pub fn visible(text: &str) -> Cow<'_, str> {
+    let before = std::iter::once(None).chain(text.chars().map(Some));
+    let is_kept = |(before, character): (Option<char>, char)| {
+        matches!(character, '\n' | '\t') || !is_dangerous(character) && !is_lonely_joiner(before, character)
+    };
+    if before.clone().zip(text.chars()).all(is_kept) {
+        return Cow::Borrowed(text);
+    }
+    let mut shown = String::with_capacity(text.len() + 8);
+    for (before, character) in before.zip(text.chars()) {
+        if is_kept((before, character)) {
+            shown.push(character)
+        } else {
+            push_escape(&mut shown, character)
+        }
+    }
+    Cow::Owned(shown)
+}
+
+/// Like [`visible`], but also escapes line breaks.
+pub fn on_one_line(text: &str) -> Cow<'_, str> {
+    if !text.contains(is_dangerous) {
+        return Cow::Borrowed(text);
+    }
+    let mut shown = String::with_capacity(text.len() + 8);
+    for character in text.chars() {
+        if is_dangerous(character) {
+            push_escape(&mut shown, character);
+        } else {
+            shown.push(character);
+        }
+    }
+    Cow::Owned(shown)
+}
+
+/// The start of a text in quotes and on one line.
+pub fn excerpt(text: &str) -> String {
+    const LONGEST: usize = 30;
+    let mut shown = String::from("\"");
+    let mut before = None;
+    for (number, character) in text.chars().enumerate() {
+        if number == LONGEST {
+            shown.push_str("...");
+            break;
+        }
+        if is_dangerous(character) || is_lonely_joiner(before, character) {
+            push_escape(&mut shown, character)
+        } else {
+            shown.push(character)
+        }
+        before = Some(character);
+    }
+    shown.push('"');
+    shown
+}
+
+pub(crate) const MOST_SHOWN: usize = 8;
+
+/// The names on one line, such as `a, b and 3 more`.
+pub(crate) fn listed(names: &[String], most: usize) -> String {
+    let shown = names.iter().take(most).map(|name| on_one_line(name));
+    let shown = shown.collect::<Vec<_>>().join(", ");
+    match names.len().saturating_sub(most) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
+/// Characters that are invisible or change how a terminal shows the text.
+pub(crate) fn is_dangerous(character: char) -> bool {
+    let turns_direction =
+        matches!(character, '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    let is_unseen = matches!(
+        character,
+        '\u{AD}'
+            | '\u{34F}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{17B4}'
+            | '\u{17B5}'
+            | '\u{180E}'
+            | '\u{200B}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{206A}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0000}'..='\u{E007F}'
+    );
+    character.is_control() || turns_direction || is_unseen
+}
+
+/// Persian, Hindi and many emoji need these two, but after a letter such as `a` they only hide.
+fn is_lonely_joiner(before: Option<char>, character: char) -> bool {
+    matches!(character, '\u{200C}' | '\u{200D}') && before.is_none_or(|before| before.is_ascii())
+}
+
+pub(crate) fn push_escape(shown: &mut String, character: char) {
+    // writing to a String cannot fail
+    let _ = match character {
+        '\n' => write!(shown, "\\n"),
+        '\r' => write!(shown, "\\r"),
+        '\t' => write!(shown, "\\t"),
+        character if character.is_ascii() => write!(shown, "\\x{:02x}", u32::from(character)),
+        character if character > '\u{FFFF}' => write!(shown, "\\U{:08x}", u32::from(character)),
+        character => write!(shown, "\\u{:04x}", u32::from(character)),
+    };
+}
+
+/// The length of the line break at this offset, or 0.
+pub fn break_length(bytes: &[u8], at: usize) -> usize {
+    match bytes.get(at) {
+        Some(b'\r') if bytes.get(at + 1) == Some(&b'\n') => 2,
+        Some(b'\r' | b'\n') => 1,
+        _ => 0,
+    }
+}
+
+/// The start of the line around an offset.
+pub fn line_start(text: &str, at: usize) -> usize {
+    let before = text.as_bytes().get(..at).unwrap_or_default();
+    before
+        .iter()
+        .rposition(|byte| matches!(byte, b'\n' | b'\r'))
+        .map_or(0, |place| place + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_count_lines_and_characters() {
+        let text = "a: ä€x\r\nb: 1\rc: 2\n\nd";
+        let lines = Lines::new(text);
+        let place = |wanted: &str| {
+            let found = lines.place(text, text.find(wanted).unwrap());
+            (found.line, found.column)
+        };
+        assert_eq!(
+            [place("a"), place("x"), place("b"), place("2"), place("d")],
+            [(1, 1), (1, 6), (2, 1), (3, 4), (5, 1)]
+        );
+        assert_eq!(
+            lines.place(text, 1000),
+            Place {
+                offset: text.len(),
+                line: 5,
+                column: 2
+            }
+        );
+        assert_eq!(
+            Lines::new("").place("", 0),
+            Place {
+                offset: 0,
+                line: 1,
+                column: 1
+            }
+        );
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_no_column() {
+        let text = "\u{FEFF}a: 1\n\u{FEFF}b";
+        let place = |at| {
+            let found = Lines::new(text).place(text, at);
+            (found.line, found.column)
+        };
+        assert_eq!([0, 3, 6, 11].map(place), [(1, 1), (1, 1), (1, 4), (2, 2)]);
+        let lines = Lines::new(text);
+        for (known, at) in [(0, 6), (3, 6), (6, 6), (6, 11), (8, 11), (11, 3)] {
+            let expected = lines.place(text, at);
+            assert_eq!(lines.place_behind(text, lines.place(text, known), at), expected);
+        }
+    }
+
+    #[test]
+    fn only_utf8_is_read() {
+        assert_eq!(decode("ä: 1\n".as_bytes()).unwrap(), "ä: 1\n");
+        assert!(decode(b"\xFF\xFEa\0").unwrap_err().message.contains("UTF-16"));
+        let problem = decode(b"a: 1\nb\xC3\xA4: \xE4\n").unwrap_err();
+        assert_eq!(problem.to_string(), "line 2, column 5: the byte 0xE4 is not UTF-8");
+    }
+
+    #[test]
+    fn dangerous_characters_become_visible() {
+        assert_eq!(
+            visible("\x1b[31mred\x07\n\tä\u{202e}\u{85}"),
+            "\\x1b[31mred\\x07\n\tä\\u202e\\u0085"
+        );
+        assert!(matches!(visible("as it is 🎉"), Cow::Borrowed(_)));
+        // without escapes two different names would look the same
+        assert_eq!(
+            visible("a\u{200b}b c\u{ad}d e\u{2060}f \u{feff}g\u{e0041}"),
+            "a\\u200bb c\\u00add e\\u2060f \\ufeffg\\U000e0041"
+        );
+        assert_eq!(visible("a\u{200d}b \u{200c}"), "a\\u200db \\u200c");
+        assert!(matches!(
+            visible("👩\u{200d}🔧 ❤\u{fe0f} می\u{200c}خواهم"),
+            Cow::Borrowed(_)
+        ));
+        assert_eq!(excerpt("a\r\nb\x1b"), "\"a\\r\\nb\\x1b\"");
+        assert_eq!(excerpt("a\u{200d}b\u{200b}"), "\"a\\u200db\\u200b\"");
+        assert_eq!(excerpt(&"ä".repeat(31)), format!("\"{}...\"", "ä".repeat(30)));
+    }
+
+    #[test]
+    fn line_starts_follow_every_kind_of_break() {
+        let text = "a\r\nb\rc\nd";
+        assert_eq!(
+            [0, 1, 3, 4, 5, 8, 9].map(|at| line_start(text, at)),
+            [0, 0, 3, 3, 5, 7, 0]
+        );
+        assert_eq!(
+            [0, 1, 2, 4, 9].map(|at| break_length(text.as_bytes(), at)),
+            [0, 2, 1, 1, 0]
+        );
+    }
+}

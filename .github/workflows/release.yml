@@ -1,0 +1,227 @@
+# Nothing is public before both builds are the same and the programs have started on every system.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION_TAG: ${{ github.ref_name }}
+  RUSTUP_TOOLCHAIN: 1.100.1
+
+jobs:
+  # Two machines build the same files, and the job "sign" compares them.
+  build:
+    strategy:
+      matrix:
+        include:
+          - { name: files, arguments: "" }
+          - { name: again, arguments: "--skip=publish" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write # the draft of the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: The tag and Cargo.toml must name the same version
+        run: |
+          grep -qx "version = \"${VERSION_TAG#v}\"" Cargo.toml
+          grep -qx "ymlio-core = { path = \"crates/ymlio-core\", version = \"${VERSION_TAG#v}\" }" Cargo.toml
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with: { version: 0.17.1, use-cache: false }
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with: { tool: "cargo-zigbuild@0.25.1,cargo-auditable@0.7.8,syft@1.58.0" }
+      - run: packaging/release-notes.sh "${VERSION_TAG#v}" > "$RUNNER_TEMP/notes.md"
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with: { version: v2.20.6, args: "release --clean --release-notes=${{ runner.temp }}/notes.md ${{ matrix.arguments }}" }
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Packages for npm and PyPI from the same programs, and the files for winget
+        run: |
+          python3 packaging/registries.py "${VERSION_TAG#v}" dist registries
+          python3 packaging/store-files.py "${VERSION_TAG#v}" dist/checksums.txt stores
+          mkdir files
+          cp -R stores/winget files/
+          tar -cf files/registries.tar registries
+          cp dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*.apk dist/checksums.txt files/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "${{ matrix.name }}", path: files, if-no-files-found: error }
+
+  # All programs are built on Linux, so try each one on its own system.
+  start:
+    needs: build
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions: {}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: files, path: files }
+      - run: bash packaging/start-test.sh files "${VERSION_TAG#v}"
+
+  # If one of the next jobs fails, "Re-run failed jobs" is enough. They skip what is already public.
+  sign:
+    needs: start
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # signs without a stored key
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: files, path: files }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: again, path: again }
+      - name: Both builds must be the same
+        # The crate lists (sbom) contain the build time.
+        run: diff <(grep -v sbom files/checksums.txt) <(grep -v sbom again/checksums.txt)
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with: { subject-checksums: files/checksums.txt }
+
+  crates:
+    needs: sign
+    if: vars.PUBLISH_EVERYWHERE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: login
+      - run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          for crate in ymlio-core ymlio; do
+            known=$(curl -fsS "https://index.crates.io/ym/li/$crate" || true)
+            case $known in *"\"vers\":\"${VERSION_TAG#v}\""*) echo "$crate is already there"; continue ;; esac
+            cargo publish --locked --package "$crate"
+          done
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.login.outputs.token }}
+
+  pypi:
+    needs: sign
+    if: vars.PUBLISH_EVERYWHERE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: files, path: files }
+      - run: tar -xf files/registries.tar
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with: { packages-dir: registries/pypi, skip-existing: true }
+
+  npm:
+    needs: sign
+    if: vars.PUBLISH_EVERYWHERE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: files, path: files }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - run: tar -xf files/registries.tar
+      # The main package comes last, because it needs the others.
+      - run: |
+          for folder in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64 win32-arm64 ymlio; do
+            name=$(node -p "require('./registries/npm/$folder/package.json').name")
+            known=$(npm view "$name@${VERSION_TAG#v}" version 2>/dev/null || true)
+            if [ -n "$known" ]; then echo "$name is already there"; continue; fi
+            npm publish "./registries/npm/$folder"
+          done
+
+  image:
+    needs: sign
+    if: vars.PUBLISH_EVERYWHERE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: files, path: files }
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
+      - run: |
+          for pair in amd64:x86_64 arm64:aarch64; do
+            mkdir -p "image/linux/${pair%:*}"
+            tar -xzf files/ymlio-*-linux-"${pair#*:}".tar.gz -C "image/linux/${pair%:*}" --strip-components=1
+          done
+          echo "VERSION=${VERSION_TAG#v}" >> "$GITHUB_ENV"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: image
+          file: Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: "ghcr.io/mekkyz/ymlio:${{ env.VERSION }}\nghcr.io/mekkyz/ymlio:latest"
+
+  github:
+    needs: [sign, crates, pypi, npm, image]
+    # skipped jobs are fine, failed ones are not
+    if: ${{ !cancelled() && !failure() && needs.sign.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write # makes the draft public
+    steps:
+      - run: gh release edit "$VERSION_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  other-repositories:
+    needs: github
+    if: vars.PUBLISH_EVERYWHERE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        repository: [homebrew-tap, apt]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: files, path: files }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mekkyz/${{ matrix.repository }}
+          ssh-key: ${{ matrix.repository == 'apt' && secrets.APT_DEPLOY_KEY || secrets.TAP_DEPLOY_KEY }}
+          path: other
+          persist-credentials: true # zizmor: ignore[artipacked] the push below needs it
+      - run: bash packaging/other-repository.sh "$REPOSITORY" "${VERSION_TAG#v}" files other
+        env:
+          REPOSITORY: ${{ matrix.repository }}

@@ -1,0 +1,48 @@
+# Contributing
+
+Bugs and ideas are welcome as an [issue](https://github.com/mekkyz/ymlio/issues). Please ask in an issue before you start on a larger
+change.
+
+## Build and test
+
+You need [Rust](https://rustup.rs) and git. The program is in `target/debug/ymlio` afterwards.
+
+<!-- not run: these are the tests themselves -->
+```sh
+cargo test
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo build -p ymlio-core --target wasm32-unknown-unknown
+```
+
+## Where things are
+
+| Place | What it is |
+|---|---|
+| `crates/ymlio-core` | the library that reads, splits and changes texts. It touches no files and prints nothing |
+| `crates/ymlio` | the program, with one file per command in `src/commands` |
+| `crates/ymlio-wasm`, `playground` | the library for a browser, and the [page](https://mekkyz.github.io/ymlio/) that uses it ([how to build it](playground/README.md)) |
+| `docs` | the pages. `docs/commands` is generated from the help |
+| `packaging` | everything for a [release](packaging/README.md) |
+
+## Rules
+
+- A change may never damage a file or change something that nobody asked for. If ymlio is not sure, it stops and says why.
+- Every change in behaviour has a test that fails without it.
+- No file may make the program panic. The library has no `unsafe` code and only one dependency, the second parser.
+- Explain a new dependency in one line in `Cargo.toml`.
+- Messages say where, what and how to go on, in everyday words.
+- Write names in full. Comments are one short line, and only where the code does not say it.
+- Commit messages follow [Conventional Commits](https://www.conventionalcommits.org), such as `fix: keep the last blank line`.
+
+## Change a page
+
+The tests run every `console` block of the pages and compare the output. This writes the real output into the pages, so check the
+difference afterwards:
+
+<!-- not run: writes into these pages -->
+```sh
+YMLIO_RENEW=1 cargo test --test documentation
+```
+
+A comment `file: NAME` above a block writes it into a file. `sh` blocks are not run and need a comment `not run: REASON`.

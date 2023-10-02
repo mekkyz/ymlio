@@ -1,0 +1,115 @@
+//! Finds the command that is meant, reads its flags and explains mistakes.
+
+mod call;
+pub(crate) mod completion;
+pub(crate) mod help;
+mod mistakes;
+mod numbers;
+mod shells;
+
+pub(crate) use call::{Call, corrected, shell_word};
+
+use crate::commands::{self, ALL, Entry, look};
+use crate::failure::{Answer, Failure, Result};
+use crate::view::Options;
+use clap::{ArgAction, Command};
+use std::process::ExitCode;
+
+/// Runs the command line. Exit codes: 0 fine, 1 a difference or a finding, 2 wrong use or an error.
+pub fn run() -> ExitCode {
+    let arguments: std::result::Result<Vec<String>, _> = std::env::args_os()
+        .skip(1)
+        .map(std::ffi::OsString::into_string)
+        .collect();
+    let Ok(arguments) = arguments else {
+        Failure::new("an argument is not UTF-8 text").show("ymlio");
+        return ExitCode::from(2);
+    };
+    if completion::answer_shell(&arguments) {
+        return ExitCode::SUCCESS;
+    }
+    let command = match arguments.first().and_then(|word| commands::find(word)) {
+        Some(entry) => format!("ymlio {}", entry.name),
+        None => "ymlio".to_string(),
+    };
+    match start(arguments) {
+        Ok(Answer::Fine) => ExitCode::SUCCESS,
+        Ok(Answer::Different) => ExitCode::from(1),
+        Err(failure) => {
+            failure.show(&command);
+            ExitCode::from(if failure.is_difference { 1 } else { 2 })
+        }
+    }
+}
+
+fn start(arguments: Vec<String>) -> Result<Answer> {
+    let Some(first) = arguments.first().cloned() else {
+        return look::without_file(&Options::with_history());
+    };
+    if let Some(entry) = commands::find(&first) {
+        return run_entry(entry, arguments);
+    }
+    match first.as_str() {
+        "help" => help::show(arguments.get(1..).unwrap_or_default()),
+        "-h" | "--help" => help::show(&[]),
+        "-V" | "--version" => start(vec!["version".into()]),
+        _ => look::file(arguments),
+    }
+}
+
+pub(crate) fn run_entry(entry: &Entry, arguments: Vec<String>) -> Result<Answer> {
+    let protected = numbers::protect(entry.name, &arguments);
+    let words = std::iter::once("ymlio").chain(protected.iter().map(String::as_str));
+    let matches = match command().try_get_matches_from(words) {
+        Ok(matches) => matches,
+        Err(error) if error.kind() == clap::error::ErrorKind::DisplayHelp => {
+            return help::show(&[entry.name.to_string()]);
+        }
+        Err(error) => return Err(mistakes::explain(&error, entry, &arguments)),
+    };
+    let Some((_, matches)) = matches.subcommand() else {
+        return Err(Failure::wrong_use("the command is missing"));
+    };
+    (entry.run)(&Call::new(entry.name, arguments, matches.clone()))
+}
+
+pub(crate) fn command() -> Command {
+    let root = Command::new("ymlio")
+        .disable_help_subcommand(true)
+        .subcommand_required(true)
+        .args_override_self(true)
+        .about("Take big YAML files apart and put them together again");
+    ALL.iter().fold(root, |root, entry| root.subcommand(definition(entry)))
+}
+
+/// Adds what all commands have in common.
+fn definition(entry: &Entry) -> Command {
+    let command = (entry.define)(Command::new(entry.name))
+        .about(format!("{}\n\n{}", entry.summary, entry.text.trim()))
+        .override_usage(entry.usage_lines().join("\n       "))
+        .args_override_self(true)
+        .disable_version_flag(true)
+        .disable_help_flag(true)
+        .after_help(format!("Examples:\n{}", entry.examples.trim_matches('\n')))
+        .arg(
+            clap::Arg::new("help")
+                .long("help")
+                .short('h')
+                .action(ArgAction::HelpShort)
+                .help("Show this help"),
+        );
+    command
+        // the command itself can say more about a missing word
+        .mut_args(|argument| argument.required(false))
+        .hide(entry.group.is_none())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_flags_are_defined_in_a_way_that_fits_together() {
+        command().debug_assert();
+    }
+}

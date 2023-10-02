@@ -1,0 +1,20 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directories: [/, /crates/ymlio-core/fuzz]
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    groups:
+      crates: { patterns: ["*"] }
+  - package-ecosystem: npm
+    directory: /playground
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    groups:
+      playground: { patterns: ["*"] }
+  - package-ecosystem: github-actions
+    directories: [/, /packaging/apt]
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    groups:
+      actions: { patterns: ["*"] }

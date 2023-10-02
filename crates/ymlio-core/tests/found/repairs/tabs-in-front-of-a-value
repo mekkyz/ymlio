@@ -1,0 +1,3 @@
+log:
+    				command: @home
+  file: web.log

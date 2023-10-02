@@ -1,0 +1,7 @@
+- id: ymlio-lint
+  name: ymlio lint
+  description: Finds values in YAML files that programs read differently than people
+  entry: ymlio lint
+  args: [--]
+  language: system
+  types: [yaml]

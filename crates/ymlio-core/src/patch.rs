@@ -1,0 +1,761 @@
+//! JSON Patch (RFC 6902) for YAML that keeps comments and untouched lines.
+
+use crate::change::{Action, Change};
+use crate::cut::{Cutter, Piece, Pieces};
+use crate::delete;
+use crate::delete::end_of_top_comment;
+use crate::editor::{
+    Done, Editor, NewEntry, SetOptions, adapted_breaks, alias_notes, entry_text, explain_anchor, first_proven,
+    flow_text, insert, put_value, read_again, set,
+};
+use crate::entries::{Entry, Places};
+use crate::expected::{Checked, Expected, Item};
+use crate::find::{Found, plural};
+use crate::lines::{is_first_on_line, is_line_start, line_end, line_start_of_text, lines, slice, spaces};
+use crate::path::{Path, Position, Step};
+use crate::problem::{Problem, Result};
+use crate::put::{Site, edit, no_way, with_value};
+use crate::reader::Meaning;
+use crate::template;
+use crate::tree::{Kind, NodeId, Tree};
+use crate::write::{Braces, in_braces, in_lines, is_json, parse_plain};
+
+/// Limit for the new text, on top of ten times the size of the file and the patch.
+const MOST_WRITTEN: usize = 1 << 20;
+
+impl Editor<'_> {
+    /// Applies a JSON Patch to a document, all of it or nothing.
+    pub fn patch(&mut self, document: usize, patch: &str) -> Result<&mut Self> {
+        let tree = parse_plain(patch);
+        tree.check()
+            .map_err(|problem| problem.during("the patch cannot be read"))?;
+        let root = tree.first_root();
+        let Some(root) = root.filter(|root| tree.node(*root).kind == Kind::List) else {
+            let message = "a JSON Patch is a list of operations";
+            return Err(Problem::new("wrong-patch", message, "put the operation in [ ]"));
+        };
+        let before = self.clone();
+        let most = MOST_WRITTEN + 10 * (self.text().len() + patch.len());
+        for (number, operation) in tree.children(root).enumerate() {
+            let result = read_operation(&tree, operation);
+            let result =
+                result.and_then(|operation| self.step(|places| operation.apply(places, document, most)).map(drop));
+            if let Err(problem) = result {
+                *self = before;
+                return Err(problem.during(format!("operation {} of the patch", number + 1)));
+            }
+        }
+        Ok(self)
+    }
+}
+
+struct Operation<'p> {
+    tree: &'p Tree<'p>,
+    name: String,
+    path: Path,
+    from: Option<Path>,
+    value: Option<NodeId>,
+}
+
+fn read_operation<'p>(tree: &'p Tree<'p>, id: NodeId) -> Result<Operation<'p>> {
+    let place = tree.place_of(id);
+    let wrong = |message: String| Err(Problem::new("wrong-patch", message, "").at(place));
+    if tree.node(id).kind != Kind::Map {
+        return wrong(format!("an operation is a map and not {}", tree.describe(id)));
+    }
+    let field = |name: &str| -> Result<Option<NodeId>> {
+        let mut found = tree
+            .entries(id)
+            .filter(|(key, _)| tree.value(*key) == name)
+            .map(|(_, value)| value);
+        match (found.next(), found.next()) {
+            (first, None) => Ok(first),
+            _ => Err(Problem::new("wrong-patch", format!("{name} appears twice"), "remove one of them").at(place)),
+        }
+    };
+    let text = |name: &str| -> Result<Option<String>> {
+        let Some(value) = field(name)? else { return Ok(None) };
+        if tree.node(value).kind == Kind::Scalar && tree.is_tagged(value, "str") {
+            return Ok(Some(tree.value(value).into_owned()));
+        }
+        Err(Problem::new("wrong-patch", format!("{name} has to be a text"), "").at(place))
+    };
+    let Some(name) = text("op")? else {
+        return wrong("the operation has no op".into());
+    };
+    let Some(path) = text("path")? else {
+        return wrong(format!("the operation {name} has no path"));
+    };
+    let from = text("from")?.map(|from| Path::from_pointer(&from)).transpose()?;
+    let value = field("value")?;
+    match name.as_str() {
+        "add" | "replace" | "test" if value.is_none() => return wrong(format!("the operation {name} has no value")),
+        "move" | "copy" if from.is_none() => return wrong(format!("the operation {name} has no from")),
+        "add" | "replace" | "test" | "move" | "copy" | "remove" => {}
+        _ => {
+            return wrong(format!(
+                "there is no operation {name}, the names are add, remove, replace, move, copy and test"
+            ));
+        }
+    }
+    Ok(Operation {
+        tree,
+        name,
+        path: Path::from_pointer(&path)?,
+        from,
+        value,
+    })
+}
+
+impl Operation<'_> {
+    fn apply(&self, places: &Places, document: usize, most: usize) -> Result<Done> {
+        let small = |value: String| {
+            if places.text.len() + value.len() <= most {
+                return Ok(value);
+            }
+            let message = format!(
+                "the text would become larger than {} MiB, so nothing is written",
+                most >> 20
+            );
+            Err(Problem::new("too-large", message, "apply the patch in several steps"))
+        };
+        match (self.name.as_str(), &self.from, self.value) {
+            ("test", _, Some(value)) => self.test(places, document, value),
+            ("remove", ..) => remove(places, document, &self.path),
+            ("replace", _, Some(value)) => {
+                places.tree.find(document, &self.path)?;
+                replace(places, document, &self.path, &small(self.written(places, value)?)?)
+            }
+            ("add", _, Some(value)) => add(places, document, &self.path, &small(self.written(places, value)?)?),
+            ("copy", Some(from), _) => {
+                let found = places.tree.find(document, from)?;
+                let target = places.tree.resolve(found.value)?;
+                let text = small(Cutter::new(places).copy(target)?)?;
+                add(places, document, &self.path, &adapted_breaks(&text, places.newline))
+            }
+            ("move", Some(from), _) => self.relocate(places, document, from),
+            _ => Err(Problem::new("wrong-patch", "this operation is not complete", "")),
+        }
+    }
+
+    fn written(&self, places: &Places, value: NodeId) -> Result<String> {
+        let tree = self.tree;
+        let span = tree.node(value).outer();
+        let leads_out = |alias| {
+            let target = tree.anchors().target(alias);
+            target.is_some_and(|target| !span.contains(tree.node(target).outer()))
+        };
+        let written = if tree.aliases_below(value).any(leads_out) {
+            // this anchor is in another operation and not in the file
+            let copy = Cutter::new(&Places::new(tree)).copy(value)?;
+            let copy = parse_plain(&copy);
+            copy.first_root()
+                .map_or(Some("null".into()), |root| written(places, &copy, root))
+        } else {
+            written(places, tree, value)
+        };
+        let written = written.ok_or_else(|| {
+            let place = tree.place_of(value);
+            Problem::new("wrong-patch", "this value is not JSON", "").at(place)
+        })?;
+        Ok(adapted_breaks(&written, places.newline))
+    }
+
+    fn test(&self, places: &Places, document: usize, value: NodeId) -> Result<Done> {
+        let found = places.tree.find(document, &self.path)?;
+        if !is_equal(places.tree, places.tree.resolve(found.value)?, self.tree, value) {
+            let name = self.path.name();
+            let message = format!("{name} has another value than the test wants");
+            let place = places.tree.place_of(found.value);
+            return Err(Problem::new("test-failed", message, "nothing was changed").at(place));
+        }
+        Ok(unchanged(places))
+    }
+
+    fn relocate(&self, places: &Places, document: usize, from: &Path) -> Result<Done> {
+        let found = places.tree.find(document, from)?;
+        if *from == self.path {
+            return Ok(unchanged(places));
+        }
+        if self.path.steps().starts_with(from.steps()) {
+            let message = format!("{from} cannot be moved into itself");
+            return Err(Problem::new("wrong-patch", message, ""));
+        }
+        // the comments move too, and aliases stay if they still resolve to the same anchors
+        let cut = Cutter::new(places).found(document, &found)?;
+        let [with_aliases, text] =
+            [&cut.with_aliases, &cut.text].map(|text| below_top(places, &found, &cut.pieces, text));
+        let [with_aliases, text] = [with_aliases, text].map(|text| adapted_breaks(text, places.newline));
+        let removed = remove(places, document, from)?;
+        let tree = read_again(&removed.text, places.tree.is_template());
+        let after = Places::new(&tree);
+        let added =
+            add(&after, document, &self.path, &with_aliases).or_else(|_| add(&after, document, &self.path, &text));
+        // a comment has no place in brackets
+        let mut added = match added {
+            Err(problem) if problem.code == "comment-in-brackets" => {
+                let text = Cutter::new(places).copy(found.value)?;
+                add(&after, document, &self.path, &adapted_breaks(&text, places.newline))?
+            }
+            added => added?,
+        };
+        added.checked += removed.checked;
+        added.changes = removed.changes.into_iter().chain(added.changes).collect();
+        added.notes = removed.notes.into_iter().chain(added.notes).collect();
+        Ok(added)
+    }
+}
+
+fn written(places: &Places, tree: &Tree, value: NodeId) -> Option<String> {
+    let written = if is_json(places) {
+        in_braces(tree, value, Braces::Json)
+    } else {
+        in_lines(tree, value)
+    };
+    written.or_else(|| in_braces(tree, value, Braces::Yaml))
+}
+
+/// Leaves out comments that stay behind: at the top of the file and outside the brackets around the value.
+fn below_top<'c>(places: &Places, found: &Found, pieces: &Pieces, text: &'c str) -> &'c str {
+    let Some(entry) = places.entry_of(found.value) else {
+        return text;
+    };
+    let is_flow = places.is_flow(entry.owner);
+    let start = if is_flow {
+        Some(places.start(entry.owner))
+    } else {
+        end_of_top_comment(places, &entry)
+    };
+    let stays_above = |piece: &&Piece| start.is_some_and(|start| (piece.source.start as usize) < start);
+    let above = pieces.list.iter().take_while(stays_above).count();
+    let stays_below = |piece: &&Piece| is_flow && piece.source.start as usize >= places.end(entry.owner);
+    let below = pieces.list.iter().rev().take_while(stays_below).count();
+    let all: Vec<&str> = lines(text).collect();
+    let length = |lines: &[&str]| lines.iter().map(|line| line.len()).sum::<usize>();
+    let start = length(all.get(..above).unwrap_or_default());
+    let end = text.len() - length(all.get(all.len().saturating_sub(below)..).unwrap_or_default());
+    text.get(start..end).unwrap_or(text)
+}
+
+fn unchanged(places: &Places) -> Done {
+    Done {
+        text: places.text.to_string(),
+        checked: Checked::default(),
+        changes: Vec::new(),
+        notes: Vec::new(),
+    }
+}
+
+fn remove(places: &Places, document: usize, path: &Path) -> Result<Done> {
+    if path.is_empty() {
+        let message = "the whole document cannot be removed";
+        return Err(Problem::new("wrong-path", message, "name a key or an item in it"));
+    }
+    delete::delete(places, document, path)
+}
+
+fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
+    let found = template::target(places, document, path)?;
+    let old = found.value;
+    let value = with_anchor(places, old, value);
+    let (text, checked) = put_value(places, old, &value).map_err(|problem| explain_anchor(places, old, problem))?;
+    let changes = vec![Change {
+        document,
+        path: path.clone(),
+        action: Action::Replace(value),
+    }];
+    Ok(Done {
+        text,
+        checked,
+        changes,
+        notes: alias_notes(places, old),
+    })
+}
+
+/// Aliases may need the anchor of the old value.
+fn with_anchor(places: &Places, old: NodeId, value: &str) -> String {
+    let tree = parse_plain(value);
+    let root = tree.first_root();
+    let Some(anchor) = places.node(old).anchor.filter(|_| {
+        root.is_some_and(|root| tree.node(root).anchor.is_none()) && !tree.wants_anchor_of(places.tree, old)
+    }) else {
+        return value.to_string();
+    };
+    let is_block = root.is_some_and(|root| Places::new(&tree).is_block_collection(root));
+    format!(
+        "{}{}{value}",
+        places.tree.raw(anchor),
+        if is_block { places.newline } else { " " }
+    )
+}
+
+/// Follows the `add` operation: replaces an existing key, otherwise inserts.
+fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
+    let Some((around, step)) = path.split_last() else {
+        return replace_document(places, document, value);
+    };
+    if places.tree.documents().is_empty() {
+        return set(
+            places,
+            document,
+            path,
+            value,
+            SetOptions {
+                read_as: crate::ReadAs::Yaml,
+                creates_path: false,
+            },
+        );
+    }
+    let found = places.tree.find(document, &around)?;
+    let collection = places.tree.resolve(found.value)?;
+    let position = match (places.node(collection).kind, step.as_position()) {
+        (Kind::Map, _) => match places.tree.find(document, path) {
+            Ok(found) if found.alias.is_none() => return replace(places, document, path, value),
+            Err(problem) if problem.code == "double-key" => return Err(problem),
+            _ => None,
+        },
+        (Kind::List, Some(position)) => Some(position),
+        (Kind::List, None) => {
+            let message = format!("there is nothing at {path}: an item of a list needs a number or -");
+            return Err(Problem::new("no-such-item", message, ""));
+        }
+        _ => {
+            let message = format!(
+                "there is nothing at {path}: this is {}",
+                places.tree.describe(collection)
+            );
+            let place = places.tree.place_of(collection);
+            return Err(Problem::new("not-a-map", message, "").at(place));
+        }
+    };
+    if let Some(alias) = found.alias.or((collection != found.value).then_some(found.value)) {
+        return Err(template::comes_from_alias(places, alias, &around));
+    }
+    template::check(places, collection, &around)?;
+    let count = places.tree.children(collection).count();
+    let key = position
+        .is_none()
+        .then(|| step.as_key().unwrap_or_default().to_string());
+    let entry = NewEntry {
+        key,
+        value: value.to_string(),
+    };
+    let index = match position {
+        Some(Position::At(index)) if index > count => {
+            let message = format!("there is nothing at {path}: the list has {}", plural(count, "item"));
+            return Err(Problem::new(
+                "no-such-item",
+                message,
+                "write - in place of the number to add an item at the end",
+            ));
+        }
+        Some(Position::At(index)) if index < count => Some(index),
+        _ => None,
+    };
+    let (text, checked) = match index {
+        Some(index) => insert_before(places, collection, index, value),
+        None => insert(places, collection, &[entry], false),
+    }
+    .map_err(|problem| problem.during(format!("{path} cannot be added")))?;
+    let step = if position.is_some() {
+        Step::Index(index.unwrap_or(count))
+    } else {
+        step.clone()
+    };
+    let changes = vec![Change {
+        document,
+        path: around.join(step),
+        action: Action::Add(value.to_string()),
+    }];
+    Ok(Done {
+        text,
+        checked,
+        changes,
+        notes: alias_notes(places, collection),
+    })
+}
+
+fn replace_document(places: &Places, document: usize, value: &str) -> Result<Done> {
+    if places.tree.documents().is_empty() {
+        let message = "an empty text has no document to replace";
+        return Err(Problem::new("no-such-document", message, "write the value into it"));
+    }
+    if parse_plain(value).first_root().is_none() {
+        // without a word the document itself would be gone
+        return replace(places, document, &Path::default(), format!("null {value}").trim_end());
+    }
+    replace(places, document, &Path::default(), value)
+}
+
+fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str) -> Result<(String, Checked)> {
+    let entries = places.entries(collection);
+    let Some(next) = entries.get(index) else {
+        return Err(no_way());
+    };
+    let tree = parse_plain(value);
+    let mut expected = Expected::like(places);
+    expected.insert_before(next.value, Item::whole(&tree));
+    expected.comments.extend(tree.comment_texts());
+    let entry = NewEntry {
+        key: None,
+        value: value.to_string(),
+    };
+    first_proven(places, &expected, |way| {
+        let text = places.text;
+        if places.is_flow(collection) {
+            let written = flow_text(&entry, way, is_json(places))?;
+            let written = places.without_tabs(collection, &written);
+            let has_own_line = is_first_on_line(text, next.start);
+            let gap = if has_own_line {
+                format!(
+                    "{}{}",
+                    places.newline,
+                    slice(text, line_start_of_text(text, next.start), next.start)
+                )
+            } else {
+                " ".into()
+            };
+            return Ok(vec![edit(next.start, next.start, format!("{written},{gap}"))]);
+        }
+        let column = places.column(next.start);
+        let site = Site {
+            parent_column: Some(column),
+            indent: column + 2,
+            is_in_list: true,
+            key_comment: String::new(),
+            newline: places.newline,
+        };
+        let written = with_value(value, way, false, |value| Ok(entry_text(None, value, site)))?;
+        let at = place_before(places, &entries, next);
+        if is_line_start(text, at) || at == line_start_of_text(text, at) {
+            return Ok(vec![edit(at, at, written + places.newline)]);
+        }
+        // the first item of a nested list is on the line of a dash
+        let written = written.trim_start_matches(' ');
+        Ok(vec![edit(
+            at,
+            at,
+            format!("{written}{}{}", places.newline, spaces(column)),
+        )])
+    })
+}
+
+/// Above the item and the comments directly on top of it.
+fn place_before(places: &Places, entries: &[Entry], next: &Entry) -> usize {
+    let text = places.text;
+    if !is_first_on_line(text, next.start) {
+        return next.start;
+    }
+    let from = places.comment_range(entries, next.index).start as usize;
+    let mut at = line_start_of_text(text, next.start);
+    if end_of_top_comment(places, next).is_some() {
+        return at;
+    }
+    for comment in places.comments_between(from, next.start).iter().rev() {
+        let start = comment.span.start as usize;
+        if !comment.has_own_line || places.has_blank_line(line_end(text, start), at.max(start)) {
+            break;
+        }
+        at = line_start_of_text(text, start);
+    }
+    at
+}
+
+/// Equality as in JSON Patch: numbers by value, maps in any order.
+fn is_equal(one: &Tree, first: NodeId, two: &Tree, second: NodeId) -> bool {
+    let mut open = vec![(first, second)];
+    while let Some((first, second)) = open.pop() {
+        let Ok(first) = one.resolve(first) else { return false };
+        let kinds = (one.node(first).kind, two.node(second).kind);
+        match kinds {
+            (Kind::Scalar, Kind::Scalar) if is_same_scalar(one, first, two, second) => {}
+            (Kind::List, Kind::List) if one.children(first).count() == two.children(second).count() => {
+                open.extend(one.children(first).zip(two.children(second)));
+            }
+            (Kind::Map, Kind::Map) if one.entries(first).count() == two.entries(second).count() => {
+                for (key, value) in two.entries(second) {
+                    let mut same = one
+                        .entries(first)
+                        .filter(|(other, _)| one.value(*other) == two.value(key));
+                    match same.next() {
+                        Some((_, other)) => open.push((other, value)),
+                        None => return false,
+                    }
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn is_same_scalar(one: &Tree, first: NodeId, two: &Tree, second: NodeId) -> bool {
+    let number = |meaning: Meaning| match meaning {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "only used to compare a whole number with a fraction"
+        )]
+        Meaning::Integer(Some(value)) => Some(value as f64),
+        Meaning::Float(value) => Some(value),
+        _ => None,
+    };
+    let (left, right) = (one.reading(first).yaml12, two.reading(second).yaml12);
+    match (left, right) {
+        (Meaning::Integer(Some(left)), Meaning::Integer(Some(right))) => left == right,
+        (Meaning::Null, Meaning::Null) => true,
+        (Meaning::Boolean(left), Meaning::Boolean(right)) => left == right,
+        (Meaning::Text, Meaning::Text) => one.tag(first) == two.tag(second) && one.value(first) == two.value(second),
+        _ => number(left)
+            .zip(number(right))
+            .is_some_and(|(left, right)| left == right),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse;
+
+    fn patch(text: &str, patch: &str) -> String {
+        let tree = parse(text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        match editor.patch(0, patch) {
+            Err(problem) => {
+                let problem = problem.to_string();
+                assert_eq!(editor.text(), text, "a refused patch changes nothing");
+                problem
+            }
+            Ok(_) => editor
+                .finish()
+                .map_or_else(|problem| problem.to_string(), |changed| changed.text),
+        }
+    }
+
+    #[test]
+    fn an_alias_in_a_patch_means_the_patch_or_the_file() {
+        for (text, operations, expected) in [
+            (
+                "a: 1\n",
+                "- {op: add, path: /b, value: *x}\n",
+                "operation 1 of the patch: /b cannot be added: the alias \"*x\" has no anchor before it",
+            ),
+            (
+                "a: 1\n",
+                "- {op: replace, path: '', value: *x}\n",
+                "operation 1 of the patch: the alias \"*x\" has no anchor before it",
+            ),
+            (
+                "a: &x 1\n",
+                "- {op: replace, path: /a, value: [*x]}\n",
+                "operation 1 of the patch: the alias \"*x\" has no anchor before it",
+            ),
+            ("a: &x 1\n", "- {op: add, path: /b, value: *x}\n", "a: &x 1\nb: *x\n"),
+            (
+                "a: &x 1\n",
+                "- {op: add, path: /b, value: &x 2}\n- {op: add, path: /c, value: [*x]}\n",
+                "a: &x 1\nb: 2\nc:\n  - 2\n",
+            ),
+        ] {
+            assert_eq!(patch(text, operations), expected, "{text:?} {operations}");
+        }
+    }
+
+    #[test]
+    fn types_and_keys_of_a_new_value_are_kept() {
+        for (value, expected) in [
+            ("!t [1]", "c: !t\n  - 1\n"),
+            ("!t {}", "c: !t {}\n"),
+            (
+                "{x: !t [1], z: [!u {b: 1}, !v []]}",
+                "c:\n  x: !t\n    - 1\n  z:\n    - !u\n      b: 1\n    - !v []\n",
+            ),
+            ("{1: a, ~: b, '2': c}", "c:\n  1: a\n  null: b\n  \"2\": c\n"),
+            ("{{x: 1}: 2}", "c: { {x: 1}: 2}\n"),
+            ("{!t k: 1}", "c: {!t k: 1}\n"),
+        ] {
+            let operation = format!("[{{op: add, path: /c, value: {value}}}]");
+            assert_eq!(patch("a: 1\n", &operation), format!("a: 1\n{expected}"), "{value}");
+        }
+        let found = patch("a: 1\n", "[{op: add, path: /c, value: {*x : 1}}]");
+        assert!(found.contains("the alias \"*x\" has no anchor"), "{found}");
+        let with_short_name = "%TAG !e! t:e,1:\n--- [{op: add, path: /c, value: !e!b [1]}]\n";
+        assert_eq!(patch("a: 1\n", with_short_name), "a: 1\nc: !<t:e,1:b>\n  - 1\n");
+    }
+
+    #[test]
+    fn new_lines_end_like_the_lines_of_the_file() {
+        let text = "a: 1\r\nb:\r\n  c: |\r\n    x\r\n    y\r\nd: 2\r\n";
+        for operation in [
+            "{op: add, path: /e, value: {x: 1, y: [2]}}",
+            "{op: replace, path: /a, value: {x: 1, y: [2]}}",
+            "{op: add, path: '', value: {x: 1, y: [2]}}",
+            "{op: copy, from: /b, path: /e}",
+            "{op: move, from: /b, path: /e}",
+            "{op: move, from: /b, path: /a}",
+        ] {
+            let found = patch(text, &format!("[{operation}]"));
+            assert_eq!(found.matches('\n').count(), found.matches("\r\n").count(), "{found:?}");
+            assert!(found.lines().count() > 2, "{found}");
+        }
+    }
+
+    #[test]
+    fn a_key_that_is_there_twice_gets_no_third_one() {
+        let found = patch("a: 1\na: 2\n", "[{op: add, path: /a, value: 3}]");
+        assert!(found.contains("/a appears twice, on line 1 and on line 2"), "{found}");
+    }
+
+    #[test]
+    fn an_empty_value_can_be_the_whole_document() {
+        for operation in ["{op: copy, from: /a, path: ''}", "{op: move, from: /a, path: ''}"] {
+            assert_eq!(patch("a:\nb: 1\n", &format!("[{operation}]")), "null\n", "{operation}");
+        }
+        assert_eq!(
+            patch("a: # c\nb: 1\n", "[{op: move, from: /a, path: ''}]"),
+            "null # c\n"
+        );
+    }
+
+    #[test]
+    fn every_operation_changes_only_its_place() {
+        let text = "# top\na: 1 # one\nlist: # all\n  # first\n  - x\n  - z\nmap:\n  k: {v: 1}\n";
+        for (operation, expected) in [
+            (
+                r#"{"op": "add", "path": "/b", "value": "no"}"#,
+                format!("{text}b: \"no\"\n"),
+            ),
+            (
+                r#"{"op": "add", "path": "/a", "value": [1]}"#,
+                text.replace("a: 1", "a: # one\n  - 1").replace("1 # one\n", "1\n"),
+            ),
+            (
+                r#"{"op": "replace", "path": "/a", "value": 2.50}"#,
+                text.replace("a: 1", "a: 2.50"),
+            ),
+            (
+                r#"{"op": "add", "path": "/list/1", "value": "new"}"#,
+                text.replace("- z", "- new\n  - z"),
+            ),
+            (
+                r#"{"op": "add", "path": "/list/0", "value": "w"}"#,
+                text.replace("  # first", "  - w\n  # first"),
+            ),
+            (
+                r#"{"op": "add", "path": "/list/-", "value": {"q": []}}"#,
+                text.replace("- z", "- z\n  - q: []"),
+            ),
+            (
+                r#"{"op": "remove", "path": "/list/0"}"#,
+                text.replace("  # first\n  - x\n", ""),
+            ),
+            (
+                r#"{"op": "move", "from": "/a", "path": "/map/a"}"#,
+                text.replace("a: 1 # one\n", "") + "  a: 1 # one\n",
+            ),
+            (
+                r#"{"op": "move", "from": "/list/1", "path": "/list/0"}"#,
+                text.replace("  - z\n", "").replace("  # first", "  - z\n  # first"),
+            ),
+            (
+                r#"{"op": "copy", "from": "/map/k", "path": "/map/l"}"#,
+                format!("{text}  l: {{v: 1}}\n"),
+            ),
+            (
+                r#"{"op": "test", "path": "/map", "value": {"k": {"v": 1.0}}}"#,
+                text.to_string(),
+            ),
+        ] {
+            assert_eq!(patch(text, &format!("[{operation}]")), expected, "{operation}");
+        }
+        assert_eq!(
+            patch("a: [1, 3]\n", r#"[{"op": "add", "path": "/a/1", "value": 2}]"#),
+            "a: [1, 2, 3]\n"
+        );
+        assert_eq!(
+            patch("a: [\n  1,\n  3\n]\n", r#"[{"op": "add", "path": "/a/1", "value": 2}]"#),
+            "a: [\n  1,\n  2,\n  3\n]\n"
+        );
+        assert_eq!(
+            patch("{\"a\": 1}", r#"[{"op": "add", "path": "/b", "value": {"c": "d"}}]"#),
+            "{\"a\": 1, \"b\": {\"c\": \"d\"}}"
+        );
+        for (text, moved) in [
+            ("# top\n{a: 1} # side\n", "# top\nz: 1\n# side\n"),
+            (
+                "# top\n{a: 1, b: 2} # side\n# end\n",
+                "# top\n{b: 2, z: 1} # side\n# end\n",
+            ),
+        ] {
+            assert_eq!(patch(text, r#"[{"op": "move", "from": "/a", "path": "/z"}]"#), moved);
+        }
+        assert_eq!(
+            patch("# top\n- a\n", r#"[{"op": "add", "path": "/0", "value": "b"}]"#),
+            "# top\n- b\n- a\n"
+        );
+        assert_eq!(
+            patch("- - 1\n  - 2\n", r#"[{"op": "add", "path": "/0/0", "value": 0}]"#),
+            "- - 0\n  - 1\n  - 2\n"
+        );
+    }
+
+    #[test]
+    fn a_wrong_patch_changes_nothing() {
+        for (operations, expected) in [
+            (r#"{"op": "add"}"#, "a list of operations"),
+            (
+                r#"[{"op": "replace", "path": "/a", "value": 5}, {"op": "test", "path": "/a", "value": 1}]"#,
+                "operation 2 of the patch: /a has another",
+            ),
+            (r#"[{"op": "test", "path": "/a", "value": "1"}]"#, "another value"),
+            (r#"[{"op": "remove", "path": "/x"}]"#, "there is nothing at /x"),
+            (
+                r#"[{"op": "add", "path": "/x/y", "value": 1}]"#,
+                "there is nothing at /x",
+            ),
+            (r#"[{"op": "add", "path": "/l/3", "value": 1}]"#, "the list has 2 items"),
+            (r#"[{"op": "add", "path": "/l/x", "value": 1}]"#, "needs a number or -"),
+            (
+                r#"[{"op": "move", "from": "/l", "path": "/l/0"}]"#,
+                "cannot be moved into itself",
+            ),
+            (r#"[{"op": "jump", "path": "/a"}]"#, "there is no operation jump"),
+            (r#"[{"op": "add", "path": "/a"}]"#, "has no value"),
+            (r#"[{"op": "copy", "path": "/a"}]"#, "has no from"),
+            (r#"[{"op": "add", "op": "remove", "path": "/a"}]"#, "op appears twice"),
+            (r#"[{"op": "remove", "path": "a"}]"#, "does not start with a /"),
+            ("[{", "the patch cannot be read"),
+        ] {
+            let found = patch("a: 1\nl: [1, 2]\n", operations);
+            assert!(found.contains(expected), "{operations}: {found}");
+        }
+    }
+
+    #[test]
+    fn a_small_patch_cannot_make_a_huge_text() {
+        let long = "x".repeat(1000);
+        let copies = "- {op: copy, from: /l, path: /l/-}\n".repeat(40);
+        let mut aliases = format!("- {{op: test, path: /a, value: 1, a0: &a0 {long}}}\n");
+        for level in 1..=9 {
+            let below = level - 1;
+            aliases.push_str(&format!(
+                "- {{op: test, path: /a, value: 1, a{level}: &a{level} [*a{below}, *a{below}]}}\n"
+            ));
+        }
+        aliases.push_str(&"- {op: add, path: /l/-, value: *a9}\n".repeat(40));
+        for operations in [copies, aliases] {
+            let found = patch(&format!("a: 1\nl: [{long}]\n"), &operations);
+            assert!(found.contains("larger than 1 MiB, so nothing is written"), "{found}");
+        }
+    }
+
+    #[test]
+    fn numbers_are_equal_by_their_value() {
+        let tree = parse("[1, 1.0, 1e0, '1', null, ~, true, {a: 1, b: 2}, {b: 2, a: 1}]")
+            .valid()
+            .unwrap();
+        let items: Vec<_> = tree.children(tree.documents()[0].root.unwrap()).collect();
+        let is_same = |one: usize, two: usize| is_equal(&tree, items[one], &tree, items[two]);
+        assert!(is_same(0, 1) && is_same(1, 2) && is_same(4, 5) && is_same(7, 8));
+        assert!(!is_same(0, 3) && !is_same(0, 6) && !is_same(4, 3));
+    }
+}
