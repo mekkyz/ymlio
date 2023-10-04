@@ -1,4 +1,4 @@
-# Templates of Helm and Jinja
+# Change values in Helm and Jinja templates
 
 A Helm or Jinja template is usually not valid YAML, because of lines such as `{{- if .Values.enabled }}`. `ymlio get`, `set` and `edit`
 work anyway, as long as there is no template action in the value itself.

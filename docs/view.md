@@ -1,7 +1,7 @@
 # The interactive view
 
-`ymlio FILE` opens it. `ymlio` alone lets you choose a file first. The tree is on the left, the text on the right, and they move
-together. The last line shows the keys that work where you are.
+`ymlio FILE` shows a YAML file in the terminal, to look around, search and change values. `ymlio` alone lets you choose a file first. The
+tree is on the left, the text on the right, and they move together. The last line shows the keys that work where you are.
 
 ![The changed lines before they are saved, and below them the same change as a command](pictures/save.png)
 

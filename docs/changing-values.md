@@ -1,6 +1,7 @@
-# Change, add and delete values
+# Change a YAML value and keep comments and blank lines
 
-`set` and `delete` only touch the lines they have to. All changes of one command are made, or none.
+`ymlio set` changes a value in a YAML file, and comments, blank lines, quotes and the order of the keys stay as they are. It only
+touches the lines it has to, and so does `ymlio delete`. All changes of one command are made, or none.
 
 <!-- file: compose.yml -->
 ```yaml
@@ -137,6 +138,13 @@ services:
 An entry whose anchor is used elsewhere is not deleted.
 
 With `-` as the file, both commands read standard input and print the changed text.
+
+## Other ways
+
+- [yq](https://github.com/mikefarah/yq) is better for queries, for a change that computes something and for JSON, XML or TOML. It writes
+  the whole file again, so blank lines and indentation can change.
+- PyYAML loses all comments when it writes a file. In a Python script, [ruamel.yaml](https://pypi.org/project/ruamel.yaml/) keeps them.
+- `sed` keeps everything, but it only knows lines, so it also changes the same text in another place.
 
 ## Permissions, links and stopped commands
 

@@ -1,7 +1,7 @@
-# The history of one value
+# Find out who changed a YAML value in git
 
-`git blame` follows lines. After somebody sorted or formatted a file, it shows that commit for every line. `ymlio log` follows the
-value.
+`ymlio log` shows who changed one value of a YAML file, when and why. `git blame` follows lines: after somebody sorted or formatted a
+file, it shows that commit for every line. `ymlio log` follows the value.
 
 <!-- run
 commit() { GIT_AUTHOR_NAME=$1 GIT_COMMITTER_NAME=$1 GIT_AUTHOR_EMAIL=$1@example.org GIT_COMMITTER_EMAIL=$1@example.org GIT_AUTHOR_DATE="$2 10:00:00 +0000" GIT_COMMITTER_DATE="$2 10:00:00 +0000" git commit -q -m "$3"; }
@@ -63,6 +63,8 @@ $ ymlio log services/frontend.yml
 
 ## Good to know
 
+- If nobody ever sorted, formatted or renamed the file, `git blame` is enough and faster. To find a text in the history of all files, use
+  `git log -S TEXT`.
 - It needs the program `git` and changes nothing.
 - It recognises the items of a list by name or id, then by content. If neither helps, it goes by the position, and a note says so.
   If a whole list was removed and came back, it goes by the position without a note.
