@@ -1,0 +1,54 @@
+import { docsSchema } from "@astrojs/starlight/schema";
+import { defineCollection } from "astro:content";
+import { pages, partsOfReadme } from "./docs.js";
+
+const siteOf = ({ site, base }) => new URL(base.replace(/\/?$/, "/"), site).href;
+
+const docs = {
+  name: "docs",
+  load: async ({ config, store, parseData, renderMarkdown, watcher, logger }) => {
+    const root = new URL("../", config.root);
+    const site = siteOf(config);
+    const load = async () => {
+      store.clear();
+      for (const { file, id, title, description, body, plain } of pages(root, site)) {
+        const isGenerated = file.startsWith("docs/commands/");
+        const data = {
+          title,
+          description,
+          editUrl: isGenerated ? false : `https://github.com/mekkyz/ymlio/edit/main/${file}`,
+          head: [{ tag: "link", attrs: { rel: "alternate", type: "text/markdown", href: `${site}${id}.md` } }],
+        };
+        const rendered = await renderMarkdown(body, { fileURL: new URL(file, root) });
+        store.set({
+          id,
+          data: await parseData({ id, data }),
+          body: plain,
+          filePath: `../${file}`,
+          rendered,
+          assetImports: rendered.metadata.imagePaths,
+        });
+      }
+    };
+    await load();
+    const isPage = (path) => path.endsWith(".md");
+    watcher?.add(new URL("docs", root).pathname);
+    watcher?.on("change", (path) => isPage(path) && load().catch(({ message }) => logger.error(message)));
+  },
+};
+
+const readme = {
+  name: "readme",
+  load: async ({ config, store, renderMarkdown }) => {
+    const root = new URL("../", config.root);
+    store.clear();
+    for (const { heading, body } of partsOfReadme(root, siteOf(config))) {
+      store.set({ id: heading, data: {}, body, rendered: await renderMarkdown(body, { fileURL: new URL("README.md", root) }) });
+    }
+  },
+};
+
+export const collections = {
+  docs: defineCollection({ loader: docs, schema: docsSchema() }),
+  readme: defineCollection({ loader: readme }),
+};

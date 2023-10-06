@@ -1,0 +1,201 @@
+---
+import { Code } from "@astrojs/starlight/components";
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import { getEntry, render } from "astro:content";
+import cargo from "../../../Cargo.toml?raw";
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const address = new URL(base, Astro.site).href;
+
+const found = (text, pattern) => {
+  const value = text.match(pattern)?.[1];
+  if (!value) throw new Error(`the start page looks for ${pattern}`);
+  return value;
+};
+const part = async (heading) => (await render(await getEntry("readme", heading))).Content;
+
+const { body: installation } = await getEntry("docs", "docs/installation");
+const install = found(installation, /```sh\n(curl .*)\n```/);
+const version = found(cargo, /^version = "(.*)"$/m);
+const Example = await part("Split, edit, combine, check");
+const Safety = await part("Is it safe?");
+const OtherTools = await part("Other tools");
+
+const sentence = "ymlio takes big YAML files apart and puts them together again without changing anything you did not touch";
+const description = "Split a big YAML file into small ones, change a part and put it back. Comments, order and blank lines stay. Free command line tool for Linux, macOS and Windows.";
+const facts = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "ymlio",
+  description,
+  url: address,
+  image: `${address}preview.png`,
+  applicationCategory: "DeveloperApplication",
+  operatingSystem: "Linux, macOS, Windows",
+  softwareVersion: version,
+  license: "https://opensource.org/license/mit",
+  downloadUrl: "https://github.com/mekkyz/ymlio/releases/latest",
+  sameAs: "https://github.com/mekkyz/ymlio",
+  isAccessibleForFree: true,
+  offers: { "@type": "Offer", price: "0", priceCurrency: "EUR" },
+  author: { "@type": "Person", name: "Mostafa Mekky", url: "https://github.com/mekkyz" },
+};
+---
+
+<StarlightPage
+  frontmatter={{
+    title: sentence,
+    description,
+    template: "splash",
+    editUrl: false,
+    pagefind: false,
+    head: [
+      { tag: "title", content: "ymlio: split big YAML files and put them back together" },
+      { tag: "meta", attrs: { property: "og:type", content: "website" } },
+      { tag: "script", attrs: { type: "application/ld+json" }, content: JSON.stringify(facts) },
+    ],
+  }}
+>
+  <p>A command line tool for Linux, macOS and Windows, free and <a href="https://github.com/mekkyz/ymlio">open source</a>.</p>
+
+  <div class="install"><Code code={install} lang="sh" /></div>
+  <p class="ways">
+    <a href={`${base}docs/installation/`}>Windows and other ways to install</a>
+    <a href={`${base}playground/`}>Try it in your browser</a>
+    <a href={`${base}docs/`}>Documentation</a>
+  </p>
+
+  <figure class="recording not-content">
+    <video
+      controls
+      muted
+      loop
+      playsinline
+      preload="none"
+      width="1382"
+      height="824"
+      poster={`${base}recording.webp`}
+      aria-describedby="recording-text"
+    >
+      <source src={`${base}recording.mp4`} type="video/mp4" />
+    </video>
+    <figcaption>
+      <button type="button" hidden>Play</button>
+      <span id="recording-text">
+        <code>ymlio compose.yml</code>: look around, change a value, look at the changed line, save. 17 seconds, no sound.
+      </span>
+    </figcaption>
+  </figure>
+
+  <h2 id="example">Split, edit, combine, check</h2>
+  <Example />
+  <p>In the <a href={`${base}playground/`}>playground</a> you can do the same with your own file. Nothing is sent.</p>
+
+  <h2 id="more">What else it does</h2>
+  <ul>
+    <li><a href={`${base}docs/changing-values/`}>Change a value</a>, also in many files at once, and keep the comments and blank lines.</li>
+    <li><a href={`${base}docs/log/`}>Find out who changed a value</a>, when and why, even after somebody sorted, formatted or split the file.</li>
+    <li><a href={`${base}docs/surprising-values/`}>Find values that programs read differently</a>, such as <code>no</code> and <code>3.10</code>.</li>
+    <li><a href={`${base}docs/documents/`}>Split a Kubernetes manifest</a> into one file for each object.</li>
+    <li><a href={`${base}docs/templates/`}>Change values in Helm and Jinja templates</a>, which are not valid YAML.</li>
+    <li>Say why a broken file cannot be read, and show a <a href={`${base}docs/lint/#syntax`}>possible repair</a>.</li>
+  </ul>
+
+  <h2 id="safe">Is it safe?</h2>
+  <Safety />
+
+  <h2 id="other-tools">Other tools</h2>
+  <OtherTools />
+</StarlightPage>
+
+<script>
+  const video = document.querySelector(".recording video") as HTMLVideoElement;
+  const button = document.querySelector(".recording button") as HTMLButtonElement;
+  const source = video.querySelector("source") as HTMLSourceElement;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  let isStopped = calm.matches;
+
+  video.controls = false;
+  button.hidden = false;
+  const show = () => (button.textContent = video.paused ? "Play" : "Pause");
+  video.addEventListener("play", show);
+  video.addEventListener("pause", show);
+  source.addEventListener("error", () => (button.hidden = true));
+  button.addEventListener("click", () => {
+    isStopped = !video.paused;
+    if (isStopped) video.pause();
+    else video.play();
+    show();
+  });
+
+  // plays only while it is on the screen
+  new IntersectionObserver(
+    ([entry]) => {
+      if (!entry.isIntersecting) video.pause();
+      else if (!isStopped) video.play().catch(show);
+    },
+    { threshold: 0.3 },
+  ).observe(video);
+</script>
+
+<style is:global>
+  :root:not([data-has-sidebar]) {
+    --sl-content-width: 54rem;
+  }
+  /* the button to copy the line does not wait for the mouse */
+  .install .copy button {
+    opacity: 1 !important;
+  }
+  .content-panel:has(#_top) {
+    padding-bottom: 0;
+  }
+  .content-panel:has(#_top) + .content-panel {
+    border-top: 0;
+    padding-top: 0.75rem;
+  }
+</style>
+
+<style>
+  .ways {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.5rem;
+  }
+  .recording {
+    margin: 1.5rem 0 0;
+  }
+  video {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.25rem;
+    background: #1d1f21;
+  }
+  figcaption {
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-sm);
+  }
+  figcaption code {
+    font-family: var(--__sl-font-mono);
+    color: var(--sl-color-text);
+  }
+  button {
+    flex: none;
+    width: 4.5rem;
+    min-height: 2rem;
+    border: 1px solid var(--sl-color-gray-4);
+    border-radius: 0.25rem;
+    background: var(--sl-color-bg);
+    color: var(--sl-color-text);
+    font: inherit;
+    cursor: pointer;
+  }
+  button:hover {
+    background: var(--sl-color-gray-6);
+  }
+</style>

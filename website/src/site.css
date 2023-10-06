@@ -1,0 +1,92 @@
+/* The colours and letters of playground/page.css. */
+:root {
+  --sl-color-white: #f2f3f2;
+  --sl-color-gray-1: #e6e7e6;
+  --sl-color-gray-2: #d8dad8;
+  --sl-color-gray-3: #9d9e9e;
+  --sl-color-gray-4: #85898c;
+  --sl-color-gray-5: #4b4e50;
+  --sl-color-gray-6: #2a2c2e;
+  --sl-color-black: #1d1f21;
+  --sl-color-accent-low: #374355;
+  --sl-color-accent: #8ab4f8;
+  --sl-color-accent-high: #8ab4f8;
+  --sl-color-text-invert: #1d1f21;
+  --sl-color-bg-sidebar: var(--sl-color-black);
+  --sl-color-bg-inline-code: var(--sl-color-gray-6);
+  --chosen: #374355;
+  --sl-font: system-ui;
+  --sl-font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+  --sl-line-height: 1.6;
+  --sl-content-width: 50rem;
+  --sl-sidebar-width: 16rem;
+}
+
+:root,
+:root[data-theme] {
+  --sl-shadow-sm: none;
+  --sl-shadow-md: none;
+}
+
+:root[data-theme="light"] {
+  --sl-color-white: #16191c;
+  --sl-color-gray-1: #24292e;
+  --sl-color-gray-2: #24292e;
+  --sl-color-gray-3: #5e6062;
+  --sl-color-gray-4: #767a7d;
+  --sl-color-gray-5: #b9bbbd;
+  --sl-color-gray-6: #f0f0f0;
+  --sl-color-gray-7: #f7f7f7;
+  --sl-color-black: #fff;
+  --sl-color-accent-low: #c4d7e9;
+  --sl-color-accent: #0b57a4;
+  --sl-color-accent-high: #0b57a4;
+  --sl-color-text-invert: #fff;
+  --chosen: #c4d7e9;
+}
+
+:root,
+:root[data-theme] {
+  --sl-text-h1: clamp(1.5rem, 1.25rem + 1vw, 1.875rem);
+  --sl-text-h2: 1.375rem;
+  --sl-text-h3: 1.125rem;
+  --sl-text-h4: 1rem;
+}
+
+.site-title {
+  font-family: var(--__sl-font-mono);
+}
+
+h1 {
+  text-wrap: balance;
+}
+
+.pagination-links .link-title {
+  font-size: var(--sl-text-lg);
+}
+
+/* it is not in the name of the button, which a screen reader reads */
+site-search button > kbd {
+  display: none !important;
+}
+
+nav.sidebar a[aria-current="page"],
+nav.sidebar a[aria-current="page"]:hover,
+nav.sidebar a[aria-current="page"]:focus {
+  background: var(--chosen);
+  color: var(--sl-color-white);
+}
+
+/* a table of commands breaks between the words */
+.sl-markdown-content td code {
+  overflow-wrap: anywhere;
+}
+
+/* fits into a block with one line */
+.expressive-code .copy button {
+  width: 2rem;
+  height: 2rem;
+}
+.expressive-code .copy {
+  inset-block-start: 0.3125rem;
+}

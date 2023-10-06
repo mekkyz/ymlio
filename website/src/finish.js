@@ -1,0 +1,60 @@
+// The last steps of a build: the playground is copied into the site, and every link is followed.
+import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const addPlayground = (from, folder, address) => {
+  if (!existsSync(join(from, "ymlio.wasm"))) throw new Error("the playground is missing, run playground/build.sh first");
+  cpSync(from, folder, { recursive: true });
+  const page = join(folder, "index.html");
+  const text = readFileSync(page, "utf8");
+  const [, title] = text.match(/<title>(.*)<\/title>/);
+  const [, description] = text.match(/<meta name="description" content="(.*)">/);
+  const lines = [
+    `<link rel="canonical" href="${new URL("playground/", address).href}">`,
+    `<meta property="og:title" content="${title}">`,
+    `<meta property="og:description" content="${description}">`,
+    `<meta property="og:image" content="${new URL("preview.png", address).href}">`,
+  ];
+  writeFileSync(page, text.replace("</head>", `${lines.join("\n")}\n</head>`));
+};
+
+/** Links of the built pages that lead nowhere, each with its page. */
+export const deadLinks = (folder, address) => {
+  const pages = new Map();
+  for (const name of readdirSync(folder, { recursive: true })) {
+    if (name.endsWith(".html")) pages.set(name, readFileSync(join(folder, name), "utf8"));
+  }
+  const places = new Map([...pages].map(([name, text]) => [name, new Set([...text.matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id))]));
+  const isDead = (target) => {
+    if (target.origin !== address.origin) return false;
+    if (!target.pathname.startsWith(address.pathname)) return true;
+    const path = decodeURIComponent(target.pathname.slice(address.pathname.length));
+    const name = path === "" || path.endsWith("/") ? `${path}index.html` : path;
+    if (!existsSync(join(folder, name))) return true;
+    return target.hash !== "" && places.has(name) && !places.get(name).has(decodeURIComponent(target.hash.slice(1)));
+  };
+  const dead = [];
+  for (const [name, text] of pages) {
+    const here = new URL(name.replace(/index\.html$/, ""), address);
+    for (const [, link] of text.matchAll(/\s(?:href|src|poster)="([^"]*)"/g)) {
+      const target = new URL(link.replaceAll("&amp;", "&"), here);
+      if (isDead(target)) dead.push(`${name}: ${link}`);
+    }
+  }
+  return dead;
+};
+
+export const finish = (address) => ({
+  name: "finish",
+  hooks: {
+    "astro:build:done": ({ dir, logger }) => {
+      const folder = fileURLToPath(dir);
+      const playground = process.env.PLAYGROUND ?? fileURLToPath(new URL("../../playground/dist", import.meta.url));
+      addPlayground(playground, join(folder, "playground"), address);
+      const dead = deadLinks(folder, address);
+      if (dead.length) throw new Error(`these links lead nowhere:\n${dead.join("\n")}`);
+      logger.info("every link leads to a page");
+    },
+  },
+});

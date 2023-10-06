@@ -1,0 +1,41 @@
+import { satteri } from "@astrojs/markdown-satteri";
+import sitemap from "@astrojs/sitemap";
+import starlight from "@astrojs/starlight";
+import { defineConfig, passthroughImageService } from "astro/config";
+import settings from "./package.json" with { type: "json" };
+import { menu } from "./src/docs.js";
+import { finish } from "./src/finish.js";
+
+// the only setting for the address of the site; ADDRESS is for a build that tries another one
+const address = new URL(process.env.ADDRESS ?? settings.homepage);
+
+export default defineConfig({
+  site: address.origin,
+  base: address.pathname,
+  trailingSlash: "always",
+  markdown: { processor: satteri({ features: { smartPunctuation: false } }) },
+  // the pictures are small already
+  image: { service: passthroughImageService() },
+  integrations: [
+    starlight({
+      title: "ymlio",
+      disable404Route: true,
+      favicon: "/playground/icon.svg",
+      customCss: ["./src/site.css"],
+      components: { SocialIcons: "./src/components/Links.astro" },
+      markdown: { processedDirs: [".."] },
+      sidebar: menu(new URL("../", import.meta.url)),
+      head: [
+        { tag: "meta", attrs: { property: "og:image", content: new URL("preview.png", address).href } },
+        { tag: "meta", attrs: { property: "og:image:width", content: "1200" } },
+        { tag: "meta", attrs: { property: "og:image:height", content: "630" } },
+        {
+          tag: "meta",
+          attrs: { property: "og:image:alt", content: "ymlio in a terminal before it saves compose.yml: the old and the new line, 1 line changed, 16 stay exactly as they are" },
+        },
+      ],
+    }),
+    sitemap({ customPages: [new URL("playground/", address).href] }),
+    finish(address),
+  ],
+});
