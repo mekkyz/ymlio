@@ -1,12 +1,12 @@
 # The playground
 
-<https://mekkyz.github.io/ymlio/> shows in the browser what ymlio does: open a YAML file, change one of its parts and see that only this
+<https://mekkyz.github.io/ymlio/playground/> shows in the browser what ymlio does: open a YAML file, change one of its parts and see that only this
 change comes back into the file. It also marks traps and shows a possible repair for a broken file.
 
 The library of ymlio runs in the browser, and nothing is sent: the `Content-Security-Policy` of the page forbids every other address.
 
-Every push to `main` tests the page and puts it online ([pages.yml](../.github/workflows/pages.yml)). For this, "GitHub Actions" has to be
-the source under "Pages" in the settings of the repository.
+It is a part of the [website](../website/README.md), which takes the finished page from `playground/dist`. Every push to `main` tests both
+and puts them online ([pages.yml](../.github/workflows/pages.yml)).
 
 ## Build it
 
@@ -23,7 +23,7 @@ A visitor downloads about 360 KB, nearly all of it the wasm file. The page takes
 ## Test it
 
 This needs Node.js 20 or newer and Chrome. `CHROME` names a browser other than `/usr/bin/google-chrome`. With `YMLIO`, the tests also
-run the commands from the page with the real program:
+run the commands from the page with the real program. `PLAYGROUND` names another folder than `playground/dist`:
 
 <!-- not run: needs Node.js and Chrome -->
 ```sh
