@@ -1,4 +1,4 @@
-# Puts the playground on https://mekkyz.github.io/ymlio/
+# Puts the website on https://mekkyz.github.io/ymlio/: the start page, the docs and the playground.
 name: pages
 
 on:
@@ -33,11 +33,18 @@ jobs:
       - run: playground/build.sh
       - run: cargo build --locked --package ymlio
       - run: npm ci --prefix playground --ignore-scripts
-      - name: The page in a browser, and its commands with the real program
+      - run: npm ci --prefix website --ignore-scripts
+      - name: The website, where a dead link is an error
+        run: npm run build --prefix website
+      - name: All pages in a browser
+        run: npm test --prefix website
+      - name: The playground in a browser, and its commands with the real program
         run: npm test --prefix playground
-        env: { YMLIO: "${{ github.workspace }}/target/debug/ymlio" }
+        env:
+          PLAYGROUND: ${{ github.workspace }}/website/dist/playground
+          YMLIO: ${{ github.workspace }}/target/debug/ymlio
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with: { path: playground/dist }
+        with: { path: website/dist }
 
   deploy:
     needs: build
