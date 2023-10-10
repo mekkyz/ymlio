@@ -21,8 +21,9 @@ cargo build -p ymlio-core --target wasm32-unknown-unknown
 |---|---|
 | `crates/ymlio-core` | the library that reads, splits and changes texts. It touches no files and prints nothing |
 | `crates/ymlio` | the program, with one file per command in `src/commands` |
-| `crates/ymlio-wasm`, `playground` | the library for a browser, and the [page](https://mekkyz.github.io/ymlio/) that uses it ([how to build it](playground/README.md)) |
+| `crates/ymlio-wasm`, `playground` | the library for a browser, and the [page](https://mekkyz.github.io/ymlio/playground/) that uses it ([how to build it](playground/README.md)) |
 | `docs` | the pages. `docs/commands` is generated from the help |
+| `website` | the [site](https://mekkyz.github.io/ymlio/) with these pages ([how to build it](website/README.md)) |
 | `packaging` | everything for a [release](packaging/README.md) |
 
 ## Rules
@@ -46,3 +47,6 @@ YMLIO_RENEW=1 cargo test --test documentation
 ```
 
 A comment `file: NAME` above a block writes it into a file. `sh` blocks are not run and need a comment `not run: REASON`.
+
+The heading and the first paragraph of a page are also its title and its description on the website and in search engines. A new page
+needs a line in [docs/README.md](docs/README.md).

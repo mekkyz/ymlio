@@ -50,6 +50,20 @@ python3 packaging/record-view.py target/release/ymlio target/view.cast
 agg --font-family "DejaVu Sans Mono" --font-size 28 --last-frame-duration 1.2 target/view.cast docs/pictures/view.gif
 ```
 
+The start page of the website shows the same recording as a video, which is smaller and can be stopped. The still picture is the
+second 14 of it:
+
+<!-- not run: needs ffmpeg and cwebp -->
+```sh
+ffmpeg -i docs/pictures/view.gif -vf "pad=1382:824:color=0x1d1f21,format=yuv420p" -r 10 -c:v libx264 -preset veryslow -crf 30 \
+  -tune animation -movflags +faststart -an website/public/recording.mp4
+ffmpeg -ss 14 -i website/public/recording.mp4 -frames:v 1 target/recording.png
+cwebp -lossless target/recording.png -o website/public/recording.webp
+```
+
+`website/public/preview.png`, which other sites show beside a link, is the dialog for saving from a recording with 68 x 14 characters
+(`WIDTH` and `HEIGHT` in `record-view.py`), with a border up to 1200 x 630 pixels.
+
 ## Build all files here
 
 This needs [goreleaser](https://goreleaser.com), [zig](https://ziglang.org), `cargo-zigbuild`, `cargo-auditable` and
