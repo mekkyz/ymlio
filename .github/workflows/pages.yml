@@ -1,4 +1,4 @@
-# Puts the website on https://mekkyz.github.io/ymlio/: the start page, the docs and the playground.
+# Puts the website on https://ymlio.com/: the start page, the docs and the playground.
 name: pages
 
 on:

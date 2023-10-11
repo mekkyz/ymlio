@@ -1,7 +1,7 @@
 # ymlio
 
 ymlio takes big YAML files apart and puts them together again without changing anything you did not touch.
-[Try it in your browser](https://mekkyz.github.io/ymlio/playground/), nothing is sent. [Documentation](https://mekkyz.github.io/ymlio/docs/)
+[Try it in your browser](https://ymlio.com/playground/), nothing is sent. [Documentation](https://ymlio.com/docs/)
 
 ![A recording of ymlio in a terminal, 17 seconds long. It opens compose.yml, with the tree of the file on the left and its text on the right. The value of services.web.image is changed from nginx:1.27 to nginx:1.29. Before saving, ymlio shows the old and the new line and says: 1 line changed, 16 stay exactly as they are. Then the file is saved and ymlio is closed.](docs/pictures/view.gif)
 

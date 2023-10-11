@@ -2,7 +2,7 @@
   "name": "ymlio-website",
   "private": true,
   "type": "module",
-  "homepage": "https://mekkyz.github.io/ymlio/",
+  "homepage": "https://ymlio.com/",
   "scripts": {
     "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
     "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",
