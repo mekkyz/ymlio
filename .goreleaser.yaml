@@ -61,7 +61,7 @@ nfpms:
       Takes big YAML files apart and puts them together again
       ymlio splits, combines, changes and checks YAML files. Every line that was
       not touched stays the same, comments too.
-    homepage: https://github.com/mekkyz/ymlio
+    homepage: https://ymlio.com
     license: MIT
     section: utils
     priority: optional

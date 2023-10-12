@@ -13,6 +13,7 @@ import zipfile
 
 NAME = "ymlio"
 DESCRIPTION = "Takes big YAML files apart and puts them together again without changing anything you did not touch"
+HOMEPAGE = "https://ymlio.com"
 REPOSITORY = "https://github.com/mekkyz/ymlio"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -59,6 +60,7 @@ def npm_package(folder, version, description, files, **fields):
         "version": version,
         "description": description,
         "license": "MIT",
+        "homepage": HOMEPAGE,
         "repository": {"type": "git", "url": f"git+{REPOSITORY}.git"},
         "publishConfig": {"access": "public"},
         "files": files,
@@ -97,7 +99,7 @@ def wheel(version, target, binary, data, output):
     metadata = (
         f"Metadata-Version: 2.4\nName: {NAME}\nVersion: {version}\nSummary: {DESCRIPTION}\n"
         "License-Expression: MIT\nLicense-File: LICENSE\nRequires-Python: >=3.8\n"
-        f"Project-URL: Source, {REPOSITORY}\nDescription-Content-Type: text/markdown\n\n"
+        f"Project-URL: Homepage, {HOMEPAGE}\nProject-URL: Source, {REPOSITORY}\nDescription-Content-Type: text/markdown\n\n"
     )
     files = [
         (f"{NAME}-{version}.data/scripts/{binary}", data, 0o755),
