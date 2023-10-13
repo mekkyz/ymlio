@@ -80,7 +80,7 @@ More: [split and put back](docs/way-back.md), [Kubernetes files with many docume
 
 | System | How |
 |---|---|
-| Linux, macOS | `curl --proto '=https' -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/install.sh \| sh` |
+| Linux, macOS | `curl -fsSL https://ymlio.com/install.sh \| sh` |
 | Windows | unpack the `.zip` file of the [latest release](https://github.com/mekkyz/ymlio/releases/latest) |
 | Debian, Ubuntu, Fedora, openSUSE, Alpine | the `.deb`, `.rpm` or `.apk` file of the [latest release](https://github.com/mekkyz/ymlio/releases/latest) |
 | mise | `mise use --global github:mekkyz/ymlio` |

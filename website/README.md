@@ -7,6 +7,7 @@ made with [Astro](https://astro.build) and [Starlight](https://starlight.astro.b
   to another file becomes a link to its page. A link that leads nowhere stops the build.
 - The list in [docs/README.md](../docs/README.md) is the menu. A page that is missing there stops the build too.
 - The examples on the start page are read from the [README.md](../README.md) of the project.
+- `install.sh` of the project is at <https://ymlio.com/install.sh>.
 - The search index is made while building and searched in the browser.
 
 ## Build it

@@ -7,7 +7,7 @@ ymlio is a single program without other files. It runs on x86_64 and aarch64, on
 
 <!-- not run: loads from the internet, packaging/test-install.sh tries it with a small server -->
 ```sh
-curl --proto '=https' -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/install.sh | sh
+curl -fsSL https://ymlio.com/install.sh | sh
 ```
 
 [The script](../install.sh) downloads the newest release, compares its checksum and puts the program into `~/.local/bin`, without `sudo`.
@@ -15,7 +15,7 @@ To choose a version or another folder:
 
 <!-- not run: loads from the internet, packaging/test-install.sh tries it with a small server -->
 ```sh
-curl --proto '=https' -fsSL https://raw.githubusercontent.com/mekkyz/ymlio/main/install.sh | YMLIO_VERSION=1.0.0 YMLIO_FOLDER=~/bin sh
+curl -fsSL https://ymlio.com/install.sh | YMLIO_VERSION=1.0.0 YMLIO_FOLDER=~/bin sh
 ```
 
 Run it again to update. To remove ymlio, delete the program.
