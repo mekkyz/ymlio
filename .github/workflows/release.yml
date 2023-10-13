@@ -148,7 +148,7 @@ jobs:
       - run: tar -xf files/registries.tar
       # The main package comes last, because it needs the others.
       - run: |
-          for folder in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64 win32-arm64 ymlio; do
+          for folder in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64 win32-arm64 cli; do
             name=$(node -p "require('./registries/npm/$folder/package.json').name")
             known=$(npm view "$name@${VERSION_TAG#v}" version 2>/dev/null || true)
             if [ -n "$known" ]; then echo "$name is already there"; continue; fi

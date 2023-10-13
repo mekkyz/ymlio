@@ -56,7 +56,7 @@ def write(path, data, mode=0o644):
 
 def npm_package(folder, version, description, files, **fields):
     data = {
-        "name": folder.name if folder.name == NAME else f"@{NAME}/{folder.name}",
+        "name": f"@{NAME}/{folder.name}",
         "version": version,
         "description": description,
         "license": "MIT",
@@ -76,7 +76,8 @@ def npm(version, programs, output):
         folder = output / f"{system}-{processor}"
         npm_package(folder, version, f"The program {NAME} for {system} {processor}", [binary], os=[system], cpu=[processor])
         write(folder / binary, data, 0o755)
-    main = output / NAME
+    # npm refuses the name "ymlio", it is too similar to another one
+    main = output / "cli"
     names = [f"@{NAME}/{system}-{processor}" for system, processor, _ in TARGETS.values()]
     npm_package(
         main,

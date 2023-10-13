@@ -58,9 +58,8 @@ check install.sh "./installed/$program"
 
 tar -xf "$files/registries.tar"
 mkdir -p "node_modules/@ymlio"
-cp -R registries/npm/ymlio node_modules/ymlio
-cp -R "registries/npm/$node-$chip" node_modules/@ymlio/
-check npm node node_modules/ymlio/bin/ymlio.js
+cp -R registries/npm/cli "registries/npm/$node-$chip" node_modules/@ymlio/
+check npm node node_modules/@ymlio/cli/bin/ymlio.js
 
 "$python" -m venv environment
 bin=environment/bin
