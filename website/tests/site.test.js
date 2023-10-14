@@ -8,10 +8,11 @@ import { axe, launch, serve } from "../../playground/tests/browser.js";
 
 const folder = process.env.SITE ?? fileURLToPath(new URL("../dist", import.meta.url));
 const read = (name) => readFileSync(join(folder, name), "utf8");
+const inProject = (name) => readFileSync(new URL(`../../${name}`, import.meta.url), "utf8");
 const first = (text, pattern) => text.match(pattern)?.[1].replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");
 const canonicalOf = (text) => first(text, /<link rel="canonical" href="([^"]+)"/);
 
-const { homepage } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
+const { homepage } = JSON.parse(inProject("website/package.json"));
 const site = canonicalOf(read("index.html"));
 const { origin, pathname: base } = new URL(site);
 const pages = readdirSync(folder, { recursive: true })
@@ -40,7 +41,7 @@ describe("for search engines", () => {
 
   test("the facts about the program are the ones of Cargo.toml", () => {
     const facts = JSON.parse(first(read("index.html"), /<script type="application\/ld\+json">(.+?)<\/script>/));
-    const version = first(readFileSync(new URL("../../Cargo.toml", import.meta.url), "utf8"), /^version = "(.+)"$/m);
+    const version = first(inProject("Cargo.toml"), /^version = "(.+)"$/m);
     assert.deepEqual([facts["@type"], facts.name, facts.url, facts.softwareVersion], ["SoftwareApplication", "ymlio", site, version]);
   });
 
@@ -53,11 +54,17 @@ describe("for search engines", () => {
     assert.deepEqual([picture.readUInt32BE(16), picture.readUInt32BE(20)], [1200, 630]);
   });
 
-  test("install.sh is the file of the repository, and every page loads it with the same line", () => {
-    const inProject = (name) => readFileSync(new URL(`../../${name}`, import.meta.url));
-    assert.ok(readFileSync(join(folder, "install.sh")).equals(inProject("install.sh")));
-    const shown = [read("index.html"), inProject("README.md"), inProject("docs/installation.md")].map((text) => String(text).match(/curl -[^|"]*install\.sh(?= )/g));
-    assert.deepEqual(shown.map((lines) => [...new Set(lines)]), shown.map(() => [`curl -fsSL ${homepage}install.sh`]));
+  test("install.sh is the file of the repository", () => {
+    assert.equal(read("install.sh"), inProject("install.sh"));
+  });
+
+  test("the start page, the README and the docs install ymlio with the same lines", () => {
+    const lines = [`curl -fsSL ${homepage}install.sh | sh`, "npm install --global @ymlio/cli", "cargo install --locked ymlio"];
+    for (const page of [read("index.html"), inProject("README.md"), inProject("docs/installation.md")]) {
+      const text = page.replaceAll("\\|", "|");
+      assert.deepEqual(lines.filter((line) => !text.includes(line)), []);
+      for (const [address] of text.matchAll(/https:[^ ]*install\.sh(?= \|)/g)) assert.equal(address, `${homepage}install.sh`);
+    }
   });
 
   test("each page of the docs is there as Markdown, and llms.txt lists it", () => {

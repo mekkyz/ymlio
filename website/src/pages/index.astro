@@ -15,7 +15,7 @@ const found = (text, pattern) => {
 const part = async (heading) => (await render(await getEntry("readme", heading))).Content;
 
 const { body: installation } = await getEntry("docs", "docs/installation");
-const install = found(installation, /```sh\n(curl .*)\n```/);
+const line = (start) => found(installation, new RegExp(`^(${start} .*)$`, "m"));
 const version = found(cargo, /^version = "(.*)"$/m);
 const Example = await part("Split, edit, combine, check");
 const Safety = await part("Is it safe?");
@@ -58,8 +58,12 @@ const facts = {
 >
   <p>A command line tool for Linux, macOS and Windows, free and <a href="https://github.com/mekkyz/ymlio">open source</a>.</p>
 
-  <div class="install"><Code code={install} lang="sh" /></div>
-  <p class="ways">
+  <div class="install"><Code code={line("curl")} lang="sh" /></div>
+  <p class="row">
+    <span>With npm: <code>{line("npm install")}</code></span>
+    <span>With Cargo: <code>{line("cargo install")}</code></span>
+  </p>
+  <p class="row">
     <a href={`${base}docs/installation/`}>Windows and other ways to install</a>
     <a href={`${base}playground/`}>Try it in your browser</a>
     <a href={`${base}docs/`}>Documentation</a>
@@ -156,7 +160,7 @@ const facts = {
 </style>
 
 <style>
-  .ways {
+  .row {
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem 1.5rem;
