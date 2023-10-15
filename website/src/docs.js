@@ -124,5 +124,5 @@ export const menu = (root) => {
   const groups = parts.map((part) => ({ label: part.slice(0, part.indexOf("\n")), items: entries(overview, part) }));
   const missing = [...known].filter((file) => !listed.has(file));
   if (missing.length) throw new Error(`${overview} does not list ${missing.join(", ")}`);
-  return [{ label: "Start", slug: idOf(overview) }, { label: "Install", slug: idOf(install) }, ...groups];
+  return [{ label: "All pages", slug: idOf(overview) }, { label: "Install", slug: idOf(install) }, ...groups];
 };
