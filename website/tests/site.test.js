@@ -169,6 +169,23 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     assert.deepEqual(tab.mistakes, []);
   });
 
+  test("each page has the menu on phones, and only the docs have it on wide screens", async () => {
+    for (const path of ["", "nothing/here/", "docs/view/"]) {
+      const phone = await open(path, { width: 390, height: 844, isPhone: true, motion: "reduce" });
+      await phone.click(".sl-menu-button");
+      const link = await phone.waitForSelector(`nav.sidebar a[href="${base}docs/log/"]`, { visible: true });
+      await phone.evaluate(await axe());
+      const { violations } = await phone.evaluate((values) => axe.run("nav.sidebar", { runOnly: { type: "tag", values } }), wcag);
+      assert.deepEqual(violations.map(({ id, nodes }) => `${id}: ${nodes[0].html}`), []);
+      await Promise.all([phone.waitForNavigation(), link.click()]);
+      assert.match(phone.url(), /\/docs\/log\/$/);
+
+      const wide = await open(path, { motion: "reduce" });
+      const [menu, text] = await wide.$$eval("nav.sidebar, .main-frame", (all) => all.map((part) => [part.checkVisibility(), parseFloat(getComputedStyle(part).paddingInlineStart)]));
+      assert.deepEqual([menu[0], text[1] > 0], path.startsWith("docs/") ? [true, true] : [false, false], path);
+    }
+  });
+
   test("a wrong address leads to a page with a way out", async () => {
     const tab = await open("nothing/here/");
     const links = await tab.$$eval("main a", (all) => all.map((link) => link.pathname));

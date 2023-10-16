@@ -1,10 +1,12 @@
 ---
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import "../menu-on-phones.css";
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
 ---
 
 <StarlightPage
+  hasSidebar
   frontmatter={{
     title: "This page does not exist",
     description: "There is no page at this address.",
