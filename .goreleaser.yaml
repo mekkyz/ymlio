@@ -55,7 +55,7 @@ archives:
 nfpms:
   - formats: [deb, rpm, apk]
     file_name_template: "{{ .ConventionalFileName }}"
-    maintainer: mekkyz <59936007+mekkyz@users.noreply.github.com>
+    maintainer: mekkyz <info@ymlio.com>
     vendor: mekkyz
     description: |-
       Takes big YAML files apart and puts them together again
