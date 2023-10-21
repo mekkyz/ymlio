@@ -95,7 +95,7 @@ jobs:
 
   crates:
     needs: sign
-    if: vars.PUBLISH_EVERYWHERE == 'true'
+    if: contains(vars.PUBLISH_TO, 'crates')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -119,7 +119,7 @@ jobs:
 
   pypi:
     needs: sign
-    if: vars.PUBLISH_EVERYWHERE == 'true'
+    if: contains(vars.PUBLISH_TO, 'pypi')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -134,7 +134,7 @@ jobs:
 
   npm:
     needs: sign
-    if: vars.PUBLISH_EVERYWHERE == 'true'
+    if: contains(vars.PUBLISH_TO, 'npm')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -157,7 +157,7 @@ jobs:
 
   image:
     needs: sign
-    if: vars.PUBLISH_EVERYWHERE == 'true'
+    if: contains(vars.PUBLISH_TO, 'image')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -202,7 +202,7 @@ jobs:
 
   other-repositories:
     needs: github
-    if: vars.PUBLISH_EVERYWHERE == 'true'
+    if: contains(vars.PUBLISH_TO, 'homebrew')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
@@ -210,7 +210,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        repository: [homebrew-tap, apt]
+        repository: ${{ fromJSON(contains(vars.PUBLISH_TO, 'apt') && '["homebrew-tap", "apt"]' || '["homebrew-tap"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }

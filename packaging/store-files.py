@@ -14,7 +14,6 @@ FORMULA = """\
 class Ymlio < Formula
   desc "{description}"
   homepage "{homepage}"
-  version "{version}"
   license "MIT"
 
   on_macos do
