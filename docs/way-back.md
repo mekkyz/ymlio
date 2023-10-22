@@ -91,6 +91,18 @@ $ ymlio check compose.yml services --at services
 compose.yml fits, 3 parts checked
 ```
 
+## The parts win
+
+This part is being written.
+
+## Values that several services share
+
+This part is being written.
+
+## New, renamed and deleted parts
+
+This part is being written.
+
 ## Rules
 
 - The parts win. If the file was changed after the split, a different part replaces the newer text. Every replaced part is named, so
