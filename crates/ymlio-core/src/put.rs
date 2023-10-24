@@ -336,6 +336,11 @@ pub(crate) fn starts_at_first_column(text: &str) -> bool {
 pub(crate) struct Put<'t> {
     pub(crate) places: &'t Places<'t>,
     pub(crate) old: NodeId,
+    /// The old value with the comments around it that the new value brings again.
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    /// The new value brings the comments behind the anchor, the tag or the `|` again.
+    pub(crate) has_same_header: bool,
     /// Also replaces the comments around the old value, up to here.
     pub(crate) area_end: Option<usize>,
 }
@@ -345,7 +350,34 @@ impl<'t> Put<'t> {
         Put {
             places,
             old,
+            start: places.start(old),
+            end: places.end_without_break(old),
+            has_same_header: false,
             area_end: None,
+        }
+    }
+
+    /// True if the value stands there already, maybe further to the right.
+    pub(crate) fn has_text(&self, value: &Value) -> bool {
+        let (start, end) = value.body();
+        let mut old = lines(slice(self.places.text, self.start, self.end)).map(without_break);
+        let mut new = lines(slice(value.places.text, start, end)).map(without_break);
+        let mut moved = None;
+        if old.next() != new.next() {
+            return false;
+        }
+        loop {
+            let (old, new) = match (old.next(), new.next()) {
+                (Some(old), Some(new)) => (old, new),
+                (old, new) => return old == new,
+            };
+            let (old_word, new_word) = (old.trim_start_matches(' '), new.trim_start_matches(' '));
+            let columns = (old.len() - old_word.len()).checked_sub(new.len() - new_word.len());
+            let is_moved =
+                old_word.is_empty() || columns.is_some_and(|columns| *moved.get_or_insert(columns) == columns);
+            if old_word != new_word || !is_moved {
+                return false;
+            }
         }
     }
 
@@ -438,7 +470,7 @@ impl<'t> Put<'t> {
             key_comment: String::new(),
             newline: places.newline,
         };
-        let (mut start, mut end) = (places.start(self.old), places.end_without_break(self.old));
+        let (mut start, mut end) = (self.start, self.end);
         if let Some(area_end) = self.area_end {
             let first = places
                 .comments_between(region.content_start, region.content_end)
@@ -469,7 +501,7 @@ impl<'t> Put<'t> {
             // libyaml refuses a tab behind a last dash
             end = skip_blanks(text, end);
         }
-        let header = places.header_lines(self.old, site.indent);
+        let header = self.header_lines(site.indent);
         if !header.is_empty() && self.area_end.is_none() {
             if !needs_own_lines && beside.is_none() && count_breaks(&header) == 0 {
                 moved = format!("{moved} {header}");
@@ -511,8 +543,7 @@ impl<'t> Put<'t> {
             return self.change(at, at, start + &site.render(value));
         };
         if let Some(area_end) = self.area_end {
-            let old_end = places.end_without_break(old);
-            let end = if area_end > places.end(old) { area_end } else { old_end }.max(mark);
+            let end = if area_end > places.end(old) { area_end } else { self.end }.max(mark);
             // blanks at the end of the line are in the part too
             let end = if is_blank_line(text, end) {
                 skip_blanks(text, end)
@@ -521,12 +552,12 @@ impl<'t> Put<'t> {
             };
             return self.change(mark, end, site.render(value));
         }
-        let (start, end) = (places.start(old), places.end_without_break(old));
+        let (start, end) = (self.start, self.end);
         if !places.comments_between(mark, start).is_empty() {
             return self.below_comment(value, site);
         }
         let mut end = self.with_key_comment(end, value, &mut site);
-        let header = places.header_lines(old, site.indent);
+        let header = self.header_lines(site.indent);
         let has_comment_beside = !places.comments_between(end, line_end(text, end)).is_empty();
         let is_one_line = !value.has_block_style() && value.places.comments.is_empty() && !has_comment_beside;
         let goes_behind = is_one_line && count_breaks(&header) == 0;
@@ -549,6 +580,13 @@ impl<'t> Put<'t> {
             Some(written) => self.change(start, end, written.into()),
             None => self.change(mark, end, written),
         }
+    }
+
+    fn header_lines(&self, indent: usize) -> String {
+        if self.has_same_header {
+            return String::new();
+        }
+        self.places.header_lines(self.old, indent)
     }
 
     /// True for `key: value`, false for an item and for a key with a question mark.
@@ -583,14 +621,13 @@ impl<'t> Put<'t> {
     }
 
     fn below_comment(&self, value: &Value, mut site: Site) -> Vec<Edit> {
-        let (places, old) = (self.places, self.old);
-        let text = places.text;
-        let start = if is_first_on_line(text, places.start(old)) {
-            line_start_of_text(text, places.start(old))
+        let text = self.places.text;
+        let start = if is_first_on_line(text, self.start) {
+            line_start_of_text(text, self.start)
         } else {
-            places.start(old)
+            self.start
         };
-        let end = self.with_key_comment(places.end_without_break(old), value, &mut site);
+        let end = self.with_key_comment(self.end, value, &mut site);
         let (value_start, value_end) = value.body();
         let indentation = spaces(site.indent);
         let comment = site.key_comment.trim();
@@ -609,10 +646,10 @@ impl<'t> Put<'t> {
         let is_collection = places.is_block_collection(old);
         if site.is_in_list {
             let mark = entry.mark.unwrap_or(entry.start);
-            let gap = slice(places.text, mark, places.start(old));
+            let gap = slice(places.text, mark, self.start);
             let is_on_dash_line = count_breaks(gap) == 0 && !gap.contains('\t');
             if is_on_dash_line && !places.is_absent(old) {
-                return places.column(places.start(old));
+                return places.column(self.start);
             }
             return parent_column + 2;
         }
