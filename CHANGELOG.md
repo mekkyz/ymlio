@@ -7,6 +7,7 @@
 - `set` with a list or a map that has a comment, such as `'- 80 # web'`, no longer adds the comment once more every time. A comment on its
   last line takes the place of the one on the last line of the old list or map, as it already did for single values.
 - An action of Jinja with a text over several lines ends at the right `}}`, also if another `}}` stands in quotes behind that text.
+- A line with a tab in the indentation and one more mistake, such as a quote that is not closed, now gets a suggested repair.
 - `combine --into` can put a document of only comments back again, also if it has a `...` above its line with `%YAML` or `%TAG`.
 
 ## 1.0.0, 2026-12-22
