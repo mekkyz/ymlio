@@ -3,7 +3,7 @@
 use crate::change::{Edit, apply};
 use crate::combine::without_blank_ends;
 use crate::cut::{Cut, Cutter, Pieces};
-use crate::editor::{adapted_breaks, check_value, with_last_break};
+use crate::editor::{adapted_breaks, check_value, put_edits};
 use crate::entries::Places;
 use crate::expected::{Checked, Expected, Item};
 use crate::fold::{Folded, connect, fold};
@@ -158,7 +158,8 @@ fn with_same_end(part: &str, wanted: String) -> String {
     };
     let short = short.strip_suffix('\r').unwrap_or(short);
     let (before, after) = (parse_plain(&wanted), parse_plain(short));
-    let is_same = Expected::like(&Places::new(&before)).check(&after).is_ok();
+    let places = Places::new(&before);
+    let is_same = Expected::like(&places).check(&after).is_ok() && !Places::new(&after).ends_with_open_line();
     if is_same { short.to_string() } else { wanted }
 }
 
@@ -500,8 +501,7 @@ impl ChangedPart<'_, '_> {
         };
         let value = adapted_breaks(written, places.newline);
         let way = WAYS.get(way).copied().ok_or_else(no_way)?;
-        let edits = Put::new(places, self.old).edits(&value, way)?;
-        Ok(with_last_break(places, &value, edits))
+        put_edits(&Put::new(places, self.old), &value, way)
     }
 
     /// Comments cannot change inside `{ }` or `[ ]`.
@@ -571,7 +571,7 @@ impl ChangedPart<'_, '_> {
             area_end: Some(area_end),
             ..Put::new(places, self.old)
         };
-        edits.extend(with_last_break(places, &value, put.edits(&value, way)?));
+        edits.extend(put_edits(&put, &value, way)?);
         Ok(edits)
     }
 

@@ -1095,6 +1095,7 @@ fn a_second_time_nothing_changes() {
         // the only \r\n goes with the old value
         ("a: 1\r\n  2\nb: *x", "a.yml", "", "a:\nb: *x"),
         ("a: |", "b.yml", "1\n", "a: |\nb: 1"),
+        ("a: 1\nb: 2", "b.yml", "|\n  x\n    \n", "a: 1\nb: |\n  x\n    \n"),
     ] {
         let options = PutBackOptions::default();
         let tree = parse(text).valid().unwrap();

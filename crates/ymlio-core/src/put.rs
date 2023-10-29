@@ -124,6 +124,7 @@ impl<'v> Value<'v> {
         let has_block_style = self.has_block_style();
         let change = match way {
             Way::AsItIs if is_in_brackets && has_block_style => return None,
+            Way::AsItIs if self.places.ends_with_open_line() => return Some(Cow::Borrowed(text)),
             Way::AsItIs => match self.places.closing(0) {
                 None => return Some(Cow::Borrowed(text)),
                 change => change,
