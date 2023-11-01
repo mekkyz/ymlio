@@ -10,6 +10,7 @@
 - A line with a tab in the indentation and one more mistake, such as a quote that is not closed, now gets a suggested repair.
 - `combine --into` can put a document of only comments back again, also if it has a `...` above its line with `%YAML` or `%TAG`.
 - `edit` puts a key such as `:b` in quotes if it has to stand in brackets, because many programs cannot read it there.
+- `edit` leaves no blanks and tabs in place of a document that becomes empty, because many programs refuse such a line.
 - A text after `|` or `>` that ends with a line of blanks gets the line break that other programs need at the end of a file. Without it,
   they read one line less.
 
