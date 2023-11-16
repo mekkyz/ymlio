@@ -7,37 +7,92 @@ ymlio delete FILE PATH... [OPTIONS]
 ymlio delete FILE:LINE [OPTIONS]
 ```
 
-## Description
+All entries are removed or none. If nothing is left in a map or a list, it becomes `{}` or `[]`.
 
-```text
-All entries are removed or none. Comments directly above, beside and below an
-entry go with it, comments after a blank line stay. If nothing is left in a map
-or a list, it becomes {} or [].
+Comments above and beside an entry go with it, and so do those below it that are indented further, for the last entry also those in the same column. The comment right above the next entry stays, and so do comments after a blank line.
 
-All paths refer to the file as it is now, so 'a[0]' 'a[1]' are the first two
-items. FILE can be a folder or a pattern in quotes, then the entries are
-removed in all files that have them, or in none. --where chooses documents.
+All paths refer to the file as it is now, so `a[0]` `a[1]` are the first two items. `FILE` can be a folder or a pattern in quotes, then the entries are removed in all files that have them, or in none. `--where` chooses documents.
 
-With - as FILE, the changed text is printed. FILE:LINE is the value on this line.
-```
+With `-` as `FILE`, the changed text is printed. `FILE:LINE` is the value on this line.
 
 ## Examples
 
+<!-- file: compose.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27   # the page
+    ports: ["80:80"]
+    environment: {DEBUG: no}
+  db:
+    image: postgres:17
+```
+
+```console
+$ ymlio delete compose.yml services.db --dry-run
+--- compose.yml
++++ compose.yml (changed)
+@@ -3,5 +3,3 @@
+     image: nginx:1.27   # the page
+     ports: ["80:80"]
+     environment: {DEBUG: no}
+-  db:
+-    image: postgres:17
+dry run, nothing was written (2 lines removed, 5 stay exactly as they are)
+$ ymlio delete compose.yml services.db
+changed compose.yml (2 lines removed, 5 stay exactly as they are)
+$ ymlio delete compose.yml 'services.web.ports[0]' services.web.environment
+changed compose.yml (1 line changed, 1 removed, 3 stay exactly as they are)
+$ cat compose.yml
+services:
+  web:
+    image: nginx:1.27   # the page
+    ports: []
+```
+
+With a folder, the entry is removed in all files that have it:
+
+<!-- run
+mkdir k8s
+printf 'kind: Deployment\nmetadata: {name: web}\nspec:\n  replicas: 1 # enough for now\n  paused: true\n' > k8s/web.yml
+printf 'kind: Deployment\nmetadata: {name: cart}\nspec:\n  replicas: 1\n  paused: true\n' > k8s/cart.yml
+-->
+```console
+$ ymlio delete k8s spec.replicas --where kind=Deployment
+k8s/cart.yml:4  spec.replicas  removed: 1
+k8s/web.yml:4   spec.replicas  removed: 1
+2 values in 2 files changed
+```
+
+With `-`, the changed text is printed and no file is written:
+
+<!-- not run: needs a cluster -->
 ```sh
-ymlio delete compose.yml services.db
-ymlio delete compose.yml 'services.web.ports[0]' services.web.environment --dry-run
-ymlio delete 'k8s/*.yml' spec.replicas --where kind=Deployment
 kubectl get service web -o yaml | ymlio delete - status metadata.uid
 ```
 
+The guide shows this together with `set`: [Change a YAML value and keep comments and blank lines](../changing-values.md).
+
 ## Flags
 
-```text
-  -n, --dry-run                 Show the changed lines, write nothing
-      --document <NUMBER|NAME>  One of several documents: a number, or a
-                                name such as Deployment/web
-      --where <PATH=VALUE>      All documents with this value, such as
-                                kind=Deployment; can be given again
-      --all-documents           Every document that has the path
-  -h, --help                    Show this help
-```
+### `--dry-run`
+
+`-n`, `--dry-run`
+
+Show the changed lines, write nothing.
+
+### `--document`
+
+`--document <NUMBER|NAME>`
+
+One of several documents: a number, or a name such as `Deployment/web`.
+
+### `--where`
+
+`--where <PATH=VALUE>`
+
+All documents with this value, such as `kind=Deployment`. It can be given again.
+
+### `--all-documents`
+
+Every document that has the path.

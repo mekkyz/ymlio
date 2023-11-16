@@ -27,16 +27,18 @@ fn is_renewing() -> bool {
     std::env::var_os("YMLIO_RENEW").is_some()
 }
 
-/// All pages that are written by hand, by their path in the project.
+/// All pages with commands or links, by their path in the project.
 fn pages() -> BTreeMap<String, String> {
     let mut names: Vec<String> = ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]
         .map(String::from)
         .to_vec();
     names.extend(["packaging/README.md", "playground/README.md", "website/README.md"].map(String::from));
-    for entry in fs::read_dir(project().join("docs")).unwrap() {
-        let name = entry.unwrap().file_name().into_string().unwrap();
-        if name.ends_with(".md") {
-            names.push(format!("docs/{name}"));
+    for folder in ["docs", "docs/commands"] {
+        for entry in fs::read_dir(project().join(folder)).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if name.ends_with(".md") {
+                names.push(format!("{folder}/{name}"));
+            }
         }
     }
     let read = |name: String| (name.clone(), fs::read_to_string(project().join(name)).unwrap());
@@ -350,6 +352,23 @@ fn every_link_leads_to_a_place_that_is_there() {
     assert!(count > 20, "only {count} links were found");
 }
 
+/// A page of a command in three pieces. The one in the middle is written by hand.
+fn around_the_examples(page: &str) -> (&str, &str, &str) {
+    let start = page.find("## Examples\n").unwrap_or(page.len());
+    let end = page.find("\n## Flags\n").unwrap_or(page.len());
+    (&page[..start], &page[start..end], &page[end..])
+}
+
+/// The lines of the blocks, each without its explanation.
+fn typed_lines(examples: &str) -> BTreeSet<String> {
+    let blocks = pieces(examples).into_iter().filter(|piece| piece.language.is_some());
+    let lines: Vec<String> = blocks
+        .flat_map(|piece| piece.text.lines().map(String::from).collect::<Vec<_>>())
+        .collect();
+    let typed = |line: &String| line.trim_start_matches("$ ").split("   ").next().unwrap().to_owned();
+    lines.iter().map(typed).collect()
+}
+
 #[test]
 fn the_pages_of_the_commands_are_the_help() {
     let folder = project().join("docs/commands");
@@ -363,7 +382,10 @@ fn the_pages_of_the_commands_are_the_help() {
         .collect();
     if is_renewing() {
         for (name, text) in &written {
-            fs::write(folder.join(name), text).unwrap();
+            let kept = fs::read_to_string(folder.join(name)).unwrap_or_default();
+            let ((start, examples, end), (_, by_hand, _)) = (around_the_examples(text), around_the_examples(&kept));
+            let examples = if by_hand.is_empty() { examples } else { by_hand };
+            fs::write(folder.join(name), format!("{start}{examples}{end}")).unwrap();
         }
     }
     let mut kept = BTreeMap::new();
@@ -377,7 +399,14 @@ fn the_pages_of_the_commands_are_the_help() {
         kept.insert(name, fs::read_to_string(path).unwrap());
     }
     for (name, text) in &written {
-        assert_eq!(kept.get(name), Some(text), "{name} is not the help of today");
+        let kept = kept.get(name).unwrap_or_else(|| panic!("there is no {name}"));
+        let ((start, examples, end), (kept_start, by_hand, kept_end)) =
+            (around_the_examples(text), around_the_examples(kept));
+        assert_eq!((kept_start, kept_end), (start, end), "{name} is not the help of today");
+        let shown = typed_lines(by_hand);
+        for example in typed_lines(examples) {
+            assert!(shown.contains(&example), "{name} does not show the example {example}");
+        }
     }
     assert_eq!(
         kept.keys().collect::<Vec<_>>(),

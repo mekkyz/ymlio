@@ -13,7 +13,7 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Print the version of this program",
     text: "
 Prints the version. The system it was built for is printed as a message.
-'ymlio --version' does the same.",
+-V and --version do the same.",
     usage: "",
     examples: "  ymlio version",
     define: |command| command,
