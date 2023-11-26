@@ -6,30 +6,82 @@ Show what is different in meaning between two files.
 ymlio diff OLD NEW [OPTIONS]
 ```
 
-## Description
-
-```text
 Comments, quotes, the order of keys and other layout do not count.
 
-  ~ a changed value    + only in NEW    - only in OLD    > at another place
+```text
+~ a changed value    + only in NEW    - only in OLD    > at another place
+```
 
 The exit code is 1 if there is a difference.
 
-Git can use it for YAML files. Put the line '*.yml diff=ymlio' into the file
-.gitattributes and run this once: git config diff.ymlio.command 'ymlio diff --'
+`git diff` can use it for YAML files. Put the line `*.yml diff=ymlio` into the file `.gitattributes` and run this once:
+
+```text
+git config diff.ymlio.command 'ymlio diff --'
 ```
 
 ## Examples
 
+<!-- file: compose.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27   # the page
+    ports: ["80:80"]
+    environment: {DEBUG: no}
+  db:
+    image: postgres:17
+```
+
+Here somebody sorted the file, added quotes and changed two things:
+
+<!-- file: compose.new.yml -->
+```yaml
+services:
+  db:
+    image: "postgres:17"
+
+  web:
+    image: nginx:1.29
+    environment: {DEBUG: no}
+    ports:
+      - "80:80"
+      - "443:443"
+```
+
+```console
+$ ymlio diff compose.yml compose.new.yml
+~ services.web.image: nginx:1.27 -> nginx:1.29
++ services.web.ports[1]: 443:443
+```
+
+The old version can also come from git:
+
+<!-- run
+git init -q
+git add compose.yml
+GIT_AUTHOR_NAME=Ada GIT_COMMITTER_NAME=Ada GIT_AUTHOR_EMAIL=ada@example.org GIT_COMMITTER_EMAIL=ada@example.org git commit -q -m "start the shop"
+-->
+```console
+$ ymlio set compose.yml services.db.image postgres:18
+changed compose.yml (1 line changed, 6 stay exactly as they are)
+$ git show main:compose.yml | ymlio diff - compose.yml
+~ services.db.image: postgres:17 -> postgres:18
+```
+
+In bash and zsh, two outputs can be compared without writing them to files first:
+
+<!-- not run: needs helm and two charts -->
 ```sh
-ymlio diff compose.yml compose.new.yml
-git show main:compose.yml | ymlio diff - compose.yml
 ymlio diff <(helm template old) <(helm template new)
 ```
 
+How to use it for every `git diff` is in the guide: [Compare two YAML files by meaning](../diff.md#in-git-diff).
+
 ## Flags
 
-```text
-      --format <text|json>  How to show the differences
-  -h, --help                Show this help
-```
+### `--format`
+
+`--format <text|json>`
+
+How to show the differences.

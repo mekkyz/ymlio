@@ -14,20 +14,25 @@ pub(super) const ENTRY: Entry = Entry {
     line: "remove entries",
     summary: "Remove keys or items, every other line stays the same",
     text: "
-All entries are removed or none. Comments directly above, beside and below an
-entry go with it, comments after a blank line stay. If nothing is left in a map
-or a list, it becomes {} or [].
+All entries are removed or none. If nothing is left in a map or a list, it
+becomes {} or [].
+
+Comments above and beside an entry go with it, and so do those below it that are
+indented further, for the last entry also those in the same column. The comment
+right above the next entry stays, and so do comments after a blank line.
 
 All paths refer to the file as it is now, so 'a[0]' 'a[1]' are the first two
-items. FILE can be a folder or a pattern in quotes, then the entries are
-removed in all files that have them, or in none. --where chooses documents.
+items. FILE can be a folder or a pattern in quotes, then the entries are removed
+in all files that have them, or in none. --where chooses documents.
 
-With - as FILE, the changed text is printed. FILE:LINE is the value on this line.",
+With - as FILE, the changed text is printed. FILE:LINE is the value on this
+line.",
     usage: "FILE PATH... [OPTIONS]\nFILE:LINE [OPTIONS]",
     examples: "
+  ymlio delete compose.yml services.db --dry-run
   ymlio delete compose.yml services.db
-  ymlio delete compose.yml 'services.web.ports[0]' services.web.environment --dry-run
-  ymlio delete 'k8s/*.yml' spec.replicas --where kind=Deployment
+  ymlio delete compose.yml 'services.web.ports[0]' services.web.environment
+  ymlio delete k8s spec.replicas --where kind=Deployment   # all files in k8s
   kubectl get service web -o yaml | ymlio delete - status metadata.uid",
     define,
     run,

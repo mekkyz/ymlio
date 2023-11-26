@@ -15,33 +15,36 @@ use ymlio_core::{Problem, parse};
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
     group: Some(Group::Find),
-    line: "values that programs read differently than people",
-    summary: "Find values that programs read differently than people",
+    line: "mistakes, and values that programs read differently than people",
+    summary: "Find mistakes, and values that programs read differently than people",
     text: "
-Finds traps: words such as no and on without quotes, versions such as 1.10 that
-become 1.1, numbers with a zero at the start, times that become numbers, keys
-that appear twice, aliases without an anchor and invisible characters.
+If a file cannot be read, the line, the reason and a possible repair are shown.
+The repair is a guess, so it is never written.
 
-Each finding has its line and column, says what happens and how to fix it.
-Nothing is changed. A folder means all .yml and .yaml files in it. The exit
-code is 1 if there is a finding.
+In all other files it finds values that programs read differently than people:
+words such as no and on without quotes, versions such as 1.10 that become 1.1,
+numbers with a zero at the start, times that become numbers, keys that appear
+twice, aliases without an anchor and invisible characters. Each finding says
+what happens and how to fix it.
+
+A folder means all .yml and .yaml files in it. The exit code is 1 if there is a
+finding. Nothing is changed.
+
+A comment allows a value that is right as it is:
 
   # ymlio: ignore boolean-word        beside a line or above it: allowed there
   # ymlio: ignore file boolean-word   anywhere: allowed in the whole file
 
-Templates (Helm, Jinja) only become YAML when they run, so they are named and not
-checked.
-
-If a file cannot be read, a possible repair is shown, as in every other command.
-It is a guess, so it is never written.",
+Templates (Helm, Jinja) only become YAML when they run, so they are named and
+not checked.",
     usage: "FILE... [OPTIONS]",
     examples: "
   ymlio lint compose.yml
-  ymlio lint conf k8s
-  ymlio lint --format github .        notes at the lines of a pull request
-  ymlio lint --format sarif . > lint.sarif || true
-  ymlio lint --ignore boolean-word,lost-zero conf
+  ymlio lint .   # all files in this folder and below it
+  ymlio lint --ignore boolean-word,lost-zero compose.yml
   ymlio lint --exclude vendor,node_modules .
+  ymlio lint --format github .   # notes at the lines of a pull request
+  ymlio lint --format sarif . > lint.sarif || true
   helm template . | ymlio lint -",
     define,
     run,
@@ -56,7 +59,11 @@ fn define(command: Command) -> Command {
                 .value_hint(ValueHint::AnyPath)
                 .help("Files, folders or patterns, - is standard input"),
         )
-        .arg(option("format", "FORMAT", "text, json, github or sarif"))
+        .arg(option(
+            "format",
+            "FORMAT",
+            "How to show it: text, json, github or sarif",
+        ))
         .arg(
             option("ignore", "RULE,...", "Leave out the findings of these rules")
                 .action(ArgAction::Append)

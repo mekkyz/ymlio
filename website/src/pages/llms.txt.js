@@ -7,9 +7,8 @@ export const GET = async ({ site }) => {
   const overview = pages.get(`${address}docs.md`);
   const listOf = (text) =>
     text.replace(/^- (\[.+?\]\((.+?)\)).*$/gm, (line, link, target) => `- ${link}: ${pages.get(target).data.description}`);
-  const commands = pages.get(`${address}docs/commands.md`).body.split("## Commands\n\n")[1];
-  const install = pages.get(`${address}docs/installation.md`);
+  const commands = pages.get(`${address}docs/commands.md`).body.match(/^- \[.*\n/gm).join("");
   const groups = overview.body.slice(overview.body.indexOf("## "));
   const text = listOf(groups).replace(/^(- \[All commands\].*\n)/m, `$1${listOf(commands)}`);
-  return new Response(`# ymlio\n\n> ${overview.data.description}\n\n- [Install](${address}docs/installation.md): ${install.data.description}\n\n${text}`);
+  return new Response(`# ymlio\n\n> ${overview.data.description}\n\n${text}`);
 };

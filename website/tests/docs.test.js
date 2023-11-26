@@ -11,11 +11,11 @@ import { deadLinks } from "../src/finish.js";
 const site = "https://example.org/ymlio/";
 const good = {
   "CHANGELOG.md": "# Changelog\n\nWhat changed.\n",
-  "docs/README.md": "# Documentation\n\nAll pages.\n\n## Guides\n\n- [Guide](guide.md)\n\n## Commands\n\n- [All commands](commands/ymlio.md)\n\n## Reference\n\n- [Changelog](../CHANGELOG.md)\n",
+  "docs/README.md": "# Documentation\n\nAll pages.\n\n## Start\n\n- [Install](installation.md): one line\n\n## Guides\n\n- [Guide](guide.md)\n\n## Commands\n\n- [All commands](commands/ymlio.md)\n\n## Reference\n\n- [Changelog](../CHANGELOG.md)\n",
   "docs/installation.md": "# Install\n\nOne line.\n",
   "docs/guide.md": "# A `good` guide\n\nThe [first](installation.md#top) sentence.\n",
-  "docs/commands/ymlio.md": "# ymlio\n\n## Description\n\n```text\nWhat it is.\n\nMore.\n```\n\n## Commands\n\n- [split](ymlio-split.md): take apart\n",
-  "docs/commands/ymlio-split.md": "# ymlio split\n\nTake apart.\n\n## Description\n\n```text\nIn detail.\n```\n",
+  "docs/commands/ymlio.md": "# ymlio\n\nWhat it is.\n\n```text\nymlio FILE\n```\n\nMore.\n\n## Commands\n\n### Take apart\n\n- [split](ymlio-split.md): take apart\n",
+  "docs/commands/ymlio-split.md": "# ymlio split\n\nTake apart.\n\n```text\nymlio split FILE\n```\n\nWith `--at` in detail.\n\nMore.\n\n## Examples\n",
 };
 
 const inFolder = async (files, work) => {
@@ -46,7 +46,7 @@ test("title and description come from the heading and the first paragraph", asyn
   await inFolder(good, (root) => {
     const descriptions = Object.fromEntries(pages(root, site).map(({ id, description }) => [id, description]));
     assert.equal(descriptions["docs/commands"], "What it is.");
-    assert.equal(descriptions["docs/commands/split"], "Take apart. In detail.");
+    assert.equal(descriptions["docs/commands/split"], "Take apart. With --at in detail.");
   });
 });
 
@@ -79,8 +79,8 @@ test("a dead link, a page without a heading and a page outside of the menu stop 
 test("the menu is the list in docs/README.md", () =>
   inFolder(good, (root) => {
     assert.deepEqual(menu(root), [
-      { label: "All pages", slug: "docs" },
-      { label: "Install", slug: "docs/installation" },
+      { label: "Overview", slug: "docs" },
+      { label: "Start", items: [{ label: "Install", slug: "docs/installation" }] },
       { label: "Guides", items: [{ label: "Guide", slug: "docs/guide" }] },
       { label: "Commands", items: [{ label: "All commands", slug: "docs/commands" }, { label: "split", slug: "docs/commands/split" }] },
       { label: "Reference", items: [{ label: "Changelog", slug: "docs/changelog" }] },
