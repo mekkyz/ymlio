@@ -1,6 +1,6 @@
 # YAML error messages and what to do
 
-Look for the message you got. Below it is the usual mistake and how to repair it, with a small file as an example.
+Look for the message of Docker Compose, kubectl, PyYAML or ymlio. Below it is the usual mistake and how to repair it.
 
 ## Find the mistake
 
@@ -106,8 +106,8 @@ missing.yml:2: possible repair: write a colon at the end of this line
 
 ### did not find expected key
 
-PyYAML says `expected <block end>, but found '<block mapping start>'` or something like it. Usually a line has one space too few, so it
-matches no line above it:
+PyYAML says `expected <block end>, but found '<block mapping start>'` or something like it. Usually the indentation is wrong: a line
+has one space too few, so it matches no line above it:
 
 <!-- file: too-short.yml -->
 ```yaml
@@ -341,3 +341,7 @@ a file with its parts.
 
 ymlio was killed, or the computer went off, while it wrote several files. The next change with ymlio in this folder
 [puts everything back first](how-it-works.md#what-happens-before-a-file-is-written).
+
+---
+
+Next: [the file loads, but `no` arrives as false](surprising-values.md)

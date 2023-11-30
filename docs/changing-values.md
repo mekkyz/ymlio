@@ -23,8 +23,9 @@ $ ymlio get compose.yml services.web.image
 python:3.12
 ```
 
-You can give several paths and values at once, and either all of them are changed or none. Keys are joined with a dot. For lists, and for
-keys that have a dot themselves, see [how to write a path](path-syntax.md). `--dry-run` shows the changed lines and writes nothing.
+`get` prints a value and `set` replaces it. You can give several paths and values at once, and either all of them are changed or none. Keys
+are joined with a dot. For lists, and for keys that have a dot themselves, see [how to write a path](path-syntax.md). `--dry-run` shows the
+changed lines and writes nothing.
 
 ## A text stays a text
 
@@ -196,3 +197,7 @@ next entry stays, and so does everything behind a blank line. If another place s
 or TOML. It writes the whole file again, so blank lines and spaces can change. In a Python script,
 [ruamel.yaml](https://pypi.org/project/ruamel.yaml/) keeps the comments and PyYAML drops them. `sed` changes only what you tell it to, but
 it does not know which `image:` belongs to which service.
+
+---
+
+Next: [update an image version from a script](image-versions.md)

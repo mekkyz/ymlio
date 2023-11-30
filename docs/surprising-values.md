@@ -1,9 +1,9 @@
 # Why YAML reads no as false and 3.10 as 3.1
 
-A YAML value without quotes gets its type from how it looks, and quotes make it a text.
+Without quotes, a YAML value gets its type from how it looks: `3.10` becomes a number and `no` becomes false. Quotes make it a text.
 
-`3.10` looks like a number, so it becomes 3.1. `no` is false for some programs and a text for others, because they follow different versions
-of YAML.
+As a number, 3.10 is the same as 3.1. `no` is false for some programs and a text for others, because they follow different versions of YAML.
+That is how the country code of Norway turns into false, which people call the Norway problem.
 
 <!-- file: settings.yml -->
 ```yaml
@@ -75,15 +75,13 @@ $ ymlio lint settings.yml
 no findings in 1 file
 ```
 
-If a value was a text before, `ymlio set` [keeps it a text](changing-values.md#a-text-stays-a-text) without `--text`. To find new ones in
-each pull request, let [GitHub Actions](github-actions.md) run `lint`.
+If a value was a text before, `ymlio set` [keeps it a text](changing-values.md#a-text-stays-a-text) without `--text`.
 
-## What lint does not report
-
-Some values are read differently, but nearly always on purpose, so `lint` leaves them out: dates, `y` and `n`, and numbers such as `0x1F`.
-Ask `ymlio why` if you are not sure. The key `on` of a GitHub workflow is not reported either, because GitHub reads it as a text.
-
-If a value such as `become: yes` is what you want, [allow it with a comment](lint.md#exceptions). There are more traps than the ones on this
-page, for example large numbers and a `#` in a colour, and [the rules of lint](lint.md) has all of them.
+There are more traps than the ones on this page, for example large numbers and a `#` in a colour. [The rules of lint](lint.md) has all of
+them, and says what is not reported. If a value such as `become: yes` is what you want, [allow it with a comment](lint.md#exceptions).
 
 [yamllint](https://yamllint.readthedocs.io) finds `no` and `01234` too, and it also checks the style of your files.
+
+---
+
+Next: [let GitHub find such values in each pull request](github-actions.md)

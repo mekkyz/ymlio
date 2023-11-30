@@ -7,8 +7,8 @@ Some programs read them differently too, but they are nearly always written that
 
 ## boolean-word
 
-Programs with YAML 1.1, such as Ansible and PyYAML, read `yes`, `no`, `on` and `off` without quotes as true or false. The country code of
-Norway is the best known case.
+Programs with YAML 1.1, such as Ansible and PyYAML, read `yes`, `no`, `on` and `off` without quotes as true or false.
+[Which program reads what](surprising-values.md#which-program-reads-what) has a table.
 
 <!-- file: boolean-word.yml -->
 ```yaml
@@ -156,7 +156,7 @@ A number that looks the same after rounding is not reported.
 
 ## lost-color
 
-A `#` after a space starts a comment, so the color is lost and the value is empty.
+A `#` after a space starts a comment, so the colour is lost and the value is empty.
 
 <!-- file: lost-color.yml -->
 ```yaml
@@ -305,8 +305,8 @@ title: "Shop: the start page"
 ymlio lint fixed 2> /dev/null
 -->
 
-[YAML error messages and what to do](problems.md) has the usual mistakes. There is no repair for templates, for files above 8 MB and for
-a text that is not YAML at all, such as a log.
+[YAML error messages and what to do](problems.md) has the usual mistakes. There is no repair for templates, for
+[very large files](how-it-works.md#limits) and for a text that is not YAML at all, such as a log.
 
 ## Exceptions
 

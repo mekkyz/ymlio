@@ -1,7 +1,9 @@
 # Split a Kubernetes manifest with many documents
 
-`ymlio split` writes every document of a manifest, the parts between the `---` lines, into its own file, and `ymlio combine` puts them
-back. If you only want to change one of them, you can also [leave the file in one piece](#change-one-document).
+`ymlio split` writes each object of a Kubernetes manifest into its own file, and `ymlio combine` puts the files back into it.
+
+In YAML, the text between two `---` lines is called a document, and here each document is one object. If you only want to change one of
+them, you can also [leave the file in one piece](#change-one-document).
 
 <!-- file: k8s.yml -->
 ```yaml
@@ -44,6 +46,9 @@ changed k8s.yml (1 line changed, 19 stay exactly as they are)
 
 If you only want to apply the parts, you do not have to put them back, because `kubectl apply -f k8s/` reads a whole folder. If the parts
 and the file stay side by side, read [what happens when somebody changes the file](way-back.md#the-parts-win).
+
+[kubectl-slice](https://github.com/patrickdappollonio/kubectl-slice) splits manifests as well, and it can leave out objects by kind and
+name while it does so. It cannot put the files back.
 
 ## Other names for the files
 
@@ -160,8 +165,8 @@ $ ymlio set k8s.yml spec.replicas 2 --where kind=Deployment --where metadata.nam
 dry run, nothing was written (1 line changed, 19 stay exactly as they are)
 ```
 
-`--where` compares texts, so `--where spec.replicas=1` finds the number `1` and also `"1"` in quotes. If it is the image version that you
-want to change, see [how to do that in a script](image-versions.md).
+`--where` compares texts, so `--where spec.replicas=1` finds the number `1` and also `"1"` in quotes.
 
-[kubectl-slice](https://github.com/patrickdappollonio/kubectl-slice) splits manifests as well, and it can leave out objects by kind and
-name while it does so. It cannot put the files back.
+---
+
+Next: [update an image version from a script](image-versions.md)

@@ -1,6 +1,6 @@
 # Your first split in ten minutes
 
-You take a small Compose file apart, change one part, add another one and put everything back together.
+Here you take a small Docker Compose file apart with ymlio, change one part, add another one and put everything back together.
 
 At the end you have a git folder in which a commit stops if the file and its parts do not match. You need a terminal, and `git` for the
 last step.
@@ -189,4 +189,8 @@ You have a small file for each service, and one `compose.yml` that the server ge
 copy, run `ymlio check` and `combine`, and see that nothing is different.
 
 If several services share values with `&` and `*`, read [how that works after a split](way-back.md#values-that-several-services-share)
-before you begin. Kubernetes manifests with many objects have [their own guide](documents.md).
+before you begin.
+
+---
+
+Next: [split a Docker Compose file and put it back](way-back.md), or [a Kubernetes manifest](documents.md)

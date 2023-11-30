@@ -188,5 +188,5 @@ $ ymlio get compose.yml /services/web
 image: nginx:1.29
 ```
 
-Its paths work in all other commands too. If a `test` fails, nothing is written and the exit code is 1. Each operation is checked alone, so
-1000 operations for a file of 100 KB take 10 to 20 seconds.
+Its paths work in all other commands too. If a `test` fails, nothing is written and the exit code is 1. A patch with hundreds of operations
+[takes some seconds](how-it-works.md#limits).
