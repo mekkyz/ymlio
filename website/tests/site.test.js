@@ -169,6 +169,31 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     assert.deepEqual(tab.mistakes, []);
   });
 
+  test("the search finds the page for the words that people type", async () => {
+    const tab = await open("docs/");
+    const best = (words) =>
+      tab.evaluate(async (from, words) => {
+        const { search } = await import(from);
+        const { results } = await search(words);
+        return Promise.all(results.slice(0, 3).map(async ({ data }) => (await data()).url));
+      }, `${base}pagefind/pagefind.js`, words);
+    for (const [words, page] of [
+      ["comments", "changing-values"],
+      ["blank lines", "changing-values"],
+      ["replace value", "changing-values"],
+      ["split docker compose", "way-back"],
+      ["split kubernetes", "documents"],
+      ["norway", "surprising-values"],
+      ["indentation", "problems"],
+      ["image tag", "image-versions"],
+      ["homebrew", "installation"],
+      ["yq", "changing-values"],
+    ]) {
+      const found = await best(words);
+      assert.ok(found.includes(`${base}docs/${page}/`), `${words}: ${found.join(", ")}`);
+    }
+  });
+
   test("each page has the menu on phones, and only the docs have it on wide screens", async () => {
     for (const path of ["", "nothing/here/", "docs/view/"]) {
       const phone = await open(path, { width: 390, height: 844, isPhone: true, motion: "reduce" });
