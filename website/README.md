@@ -11,6 +11,8 @@ made with [Astro](https://astro.build) and [Starlight](https://starlight.astro.b
   commands to install from [docs/installation.md](../docs/installation.md). If one of the headings has another name, the build stops.
 - `install.sh` of the project is at <https://ymlio.com/install.sh>.
 - The search index is made while building and searched in the browser.
+- The font is [Source Sans 3](https://github.com/adobe-fonts/source-sans), one file of 29 KB in `public/fonts` with its licence. Code has the
+  font of the reader's system.
 
 ## Build it
 
