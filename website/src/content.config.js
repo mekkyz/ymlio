@@ -3,7 +3,7 @@ import { defineCollection } from "astro:content";
 import { pages, partsOfReadme } from "./docs.js";
 
 /** Short commands stay on one line, see .short in site.css. */
-const withShortCode = (rendered) => ({ ...rendered, html: rendered.html.replace(/<code>(?=[^<]{1,24}<\/code>)/g, '<code class="short">') });
+const withShortCode = (rendered) => ({ ...rendered, html: rendered.html.replace(/<code(?= [^<>]*>[^<]{1,24}<\/code>)/g, '<code class="short"') });
 
 const siteOf = ({ site, base }) => new URL(base.replace(/\/?$/, "/"), site).href;
 
