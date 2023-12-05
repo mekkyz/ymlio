@@ -1,10 +1,12 @@
 //! The answers to the requests of the page.
 
-use crate::broken::{explain, rows};
+use crate::broken::explain;
 use crate::json::{list, object, optional, raw, shown};
+use crate::lines::{lines, lines_of};
 use crate::units::Units;
+use std::collections::HashMap;
 use ymlio_core::lint::{Rule, lint};
-use ymlio_core::preview::{Preview, Side};
+use ymlio_core::preview::{Preview, Row, Side};
 use ymlio_core::{
     File, NodeId, Note, Path, Plan, Problem, PutBackOptions, SplitOptions, Step, Tree, is_yaml_name, parse,
 };
@@ -20,49 +22,50 @@ pub struct Given<'g> {
     pub text: &'g str,
 }
 
-/// Everything the page shows for a file: colours, findings, the mistake, places to split, and parts.
-pub fn look(text: &str, name: &str, at: &str) -> String {
+/// Everything the page shows for a file. Without a path, the file is split where most of it is.
+pub fn look(text: &str, name: &str, before: &str, at: Option<&str>) -> String {
     let (tree, units) = (parse(text), Units::new(text));
     let broken = explain(&tree, &units);
-    let at: Path = at.parse().unwrap_or_default();
-    let is_there = tree.find(0, &at).is_ok() && !has_several_documents(&tree);
-    let at = if is_there { at } else { Path::default() };
+    let wanted = at.and_then(|at| at.parse().ok());
+    let wanted = wanted.filter(|at| tree.find(0, at).is_ok() && !has_several_documents(&tree));
+    let at = wanted.unwrap_or_else(|| usual_place(&tree));
     let plan = broken.is_none().then(|| plan(&tree, &at));
     let refused = plan.as_ref().and_then(|plan| plan.as_ref().err());
     let plan = plan.as_ref().and_then(|plan| plan.as_ref().ok());
     let (findings, remark) = findings(text, &units);
     let folder = folder_for(&at);
+    let earlier = (before != text).then(|| parts_of(before, &at)).flatten();
     object(&[
         ("colours", crate::colours::numbers(&tree, &units)),
         ("findings", findings),
-        ("remark", optional(remark.map(|remark| shown(&remark)))),
+        ("remark", optional(remark)),
         ("broken", optional(broken)),
-        (
-            "refused",
-            optional(refused.map(|problem| problem_for_people(problem, &units))),
-        ),
+        ("refused", optional(refused.map(problem_for_people))),
         ("places", places(&tree)),
         ("at", raw(&at.to_string())),
         ("folder", raw(&folder)),
-        ("files", optional(plan.map(files))),
+        ("files", optional(plan.map(|plan| files(&tree, plan, earlier.as_ref())))),
+        ("change", optional(plan.and_then(|_| change(before, text, &units)))),
         ("notes", notes(plan.into_iter().flat_map(Plan::notes))),
         ("apart", raw(&command("split", name, &at, &folder))),
         ("back", raw(&command("combine", name, &at, &folder))),
     ])
 }
 
-/// The colours of one part, and its mistake.
-pub fn colours(text: &str) -> String {
+/// What the page shows for one part.
+pub fn part(text: &str, before: &str) -> String {
     let (tree, units) = (parse(text), Units::new(text));
     object(&[
         ("colours", crate::colours::numbers(&tree, &units)),
+        ("findings", findings(text, &units).0),
         ("broken", optional(explain(&tree, &units))),
+        ("change", optional(change(before, text, &units))),
     ])
 }
 
-/// Puts parts back into the text and compares the result with the original.
-pub fn put_back(text: &str, at: &str, parts: &[Given]) -> String {
-    let refuse = |problem: &Problem| object(&[("refused", problem_for_people(problem, &Units::new(text)))]);
+/// Puts parts back into the text and compares the result with an earlier text.
+pub fn put_back(text: &str, before: &str, at: &str, parts: &[Given]) -> String {
+    let refuse = |problem: &Problem| object(&[("refused", problem_for_people(problem))]);
     let at: Path = match at.parse() {
         Ok(at) => at,
         Err(problem) => return refuse(&problem),
@@ -78,21 +81,16 @@ pub fn put_back(text: &str, at: &str, parts: &[Given]) -> String {
         folders: &folders,
         ..PutBackOptions::default()
     };
-    let tree = parse(text);
-    let back = match tree.put_back(&files.collect::<Vec<_>>(), &options) {
+    let back = match parse(text).put_back(&files.collect::<Vec<_>>(), &options) {
         Ok(back) => back.changed,
         Err(problem) => return refuse(&problem),
     };
     let units = Units::new(&back.text);
-    let preview = Preview::new(text, &back.text, 1);
     object(&[
         ("text", raw(&back.text)),
         ("colours", crate::colours::numbers(&parse(&back.text), &units)),
         ("findings", findings(&back.text, &units).0),
-        ("summary", raw(&preview.summary())),
-        ("rows", rows(&preview)),
-        ("changed", changed(&back.text, &preview, &units)),
-        ("notes", notes(&back.notes)),
+        ("change", optional(change(before, &back.text, &units))),
     ])
 }
 
@@ -121,16 +119,17 @@ fn plan(tree: &Tree, at: &Path) -> Result<Plan, Problem> {
     Ok(plan)
 }
 
-fn files(plan: &Plan) -> String {
-    let files = plan.files().iter().map(|file| {
-        let path = file.part.path.to_string();
+fn files(tree: &Tree, plan: &Plan, earlier: Option<&HashMap<String, String>>) -> String {
+    let files = plan.files().iter().zip(lines(tree, plan)).map(|(file, (first, last))| {
+        let before = earlier.map(|earlier| earlier.get(&file.name).map_or("", String::as_str));
+
         object(&[
             ("kind", raw(if file.mark.is_some() { "text" } else { "yaml" })),
             ("name", raw(&file.name)),
             ("shown", shown(&file.name)),
             ("text", raw(&file.part.text)),
-            ("path", shown(&path)),
-            ("line", file.part.place.line.to_string()),
+            ("before", optional(before.map(raw))),
+            ("lines", list([first.to_string(), last.to_string()])),
         ])
     });
     let folders = plan.folders().iter().map(|name| {
@@ -144,25 +143,33 @@ fn files(plan: &Plan) -> String {
     list(files.chain(folders))
 }
 
+/// The parts of an earlier text by their name.
+fn parts_of(text: &str, at: &Path) -> Option<HashMap<String, String>> {
+    let plan = plan(&parse(text), at).ok()?;
+    let files = plan.files().iter();
+    Some(files.map(|file| (file.name.clone(), file.part.text.clone())).collect())
+}
+
 /// The findings, and why nothing was checked if that is the case.
 fn findings(text: &str, units: &Units) -> (String, Option<String>) {
     let report = match lint(text.as_bytes(), &[]) {
         Ok(report) => report,
-        Err(problem) => return (list([]), Some(sentence(&problem))),
+        Err(problem) => {
+            let line = problem.place.map(|place| place.line);
+            return (list([]), Some(note(line, &sentence(&problem))));
+        }
     };
     let remark = report.template.map(|place| {
-        let line = place.line;
-        format!("Traps are not looked for in this template: line {line} only becomes YAML when the template runs.")
+        let words = "Traps are not looked for in this template, because this line only becomes YAML when it runs.";
+        note(Some(place.line), words)
     });
     let traps = report.findings.iter().filter(|finding| finding.rule != Rule::Syntax);
     let traps = traps.map(|finding| {
         object(&[
-            ("rule", raw(finding.rule.name())),
             ("line", finding.place.line.to_string()),
             ("start", units.at(finding.place.offset).to_string()),
             ("end", units.at(finding.end.offset).to_string()),
-            ("message", shown(&finding.message)),
-            ("fix", shown(&finding.fix)),
+            ("message", shown(&format!("{} {}", finding.message, finding.fix))),
         ])
     });
     (list(traps), remark)
@@ -176,27 +183,104 @@ fn sentence(problem: &Problem) -> String {
     }
 }
 
-fn problem_for_people(problem: &Problem, units: &Units) -> String {
-    object(&[
-        ("message", shown(&problem.message)),
-        ("hint", shown(&problem.hint)),
-        ("line", optional(problem.place.map(|place| place.line.to_string()))),
-        (
-            "start",
-            optional(problem.place.map(|place| units.at(place.offset).to_string())),
-        ),
-    ])
+fn problem_for_people(problem: &Problem) -> String {
+    object(&[("message", shown(&problem.message)), ("hint", shown(&problem.hint))])
+}
+
+fn note(line: Option<usize>, message: &str) -> String {
+    let line = optional(line.map(|line| line.to_string()));
+    object(&[("line", line), ("message", shown(message))])
 }
 
 fn notes<'n>(notes: impl IntoIterator<Item = &'n Note>) -> String {
-    list(notes.into_iter().map(|note| shown(&note.to_string())))
+    let notes = notes.into_iter();
+    list(notes.map(|found| note(found.place.map(|place| place.line), &found.message)))
 }
 
-/// The start and end of every new line, with its changed pieces.
-fn changed(text: &str, preview: &Preview, units: &Units) -> String {
-    let mut starts = vec![0];
+const MOST_OLD_LINES: usize = 12;
+
+/// The new lines, and the old ones that have no line in their place now. `None` if both texts are the same.
+fn change(before: &str, text: &str, units: &Units) -> Option<String> {
+    let preview = Preview::new(before, text, 1);
+    let starts = line_starts(text);
+    let (mut new_lines, mut old_lines) = (Vec::new(), Vec::new());
+    for hunk in &preview.hunks {
+        let mut line = hunk.new.start;
+        let is_same = |row: &Row| row.side == Side::Same;
+        for run in hunk.rows.chunk_by(|one, two| is_same(one) == is_same(two)) {
+            if run.iter().any(is_same) {
+                line += run.len();
+                continue;
+            }
+            let (old, new): (Vec<&Row>, Vec<&Row>) = run.iter().partition(|row| row.side == Side::Old);
+            let has_partners = old.len() == new.len();
+            if !has_partners && !old.is_empty() {
+                let texts = old.iter().take(MOST_OLD_LINES).map(|row| shown(&words(row)));
+                let hidden = old.len().saturating_sub(MOST_OLD_LINES);
+                old_lines.push(list([(line + 1).to_string(), list(texts), hidden.to_string()]));
+            }
+            for (index, row) in new.iter().enumerate() {
+                let old = old.get(index).filter(|_| has_partners);
+                let before = old.map_or_else(String::new, |old| words_before(old, row));
+                let start = starts.get(line).copied().unwrap_or_default();
+                line += 1;
+                new_lines.push(list([
+                    line.to_string(),
+                    changed_pieces(row, start, units),
+                    shown(&before),
+                ]));
+            }
+        }
+    }
+    (!preview.hunks.is_empty()).then(|| {
+        object(&[
+            ("summary", raw(&preview.summary())),
+            ("new", list(new_lines)),
+            ("old", list(old_lines)),
+        ])
+    })
+}
+
+fn changed_pieces(row: &Row, start: usize, units: &Units) -> String {
+    let mut at = start;
+    list(row.pieces.iter().filter_map(|piece| {
+        let start = at;
+        at += piece.text.len();
+        let range = || list([units.at(start).to_string(), units.at(at).to_string()]);
+        piece.is_changed.then(range)
+    }))
+}
+
+fn words(row: &Row) -> String {
+    row.pieces.iter().map(|piece| piece.text).collect()
+}
+
+/// The changed words of an old line, empty if the new line only has more of them.
+fn words_before(old: &Row, new: &Row) -> String {
+    let line = words(old);
+    let (mut at, mut changed) = (0, None);
+    for piece in &old.pieces {
+        let start = at;
+        at += piece.text.len();
+        if piece.is_changed {
+            changed = Some((changed.map_or(start, |(first, _)| first), at));
+        }
+    }
+    let Some((start, end)) = changed else {
+        let has_more = new.pieces.iter().any(|piece| piece.is_changed);
+        return if has_more { String::new() } else { line.trim().into() };
+    };
+    let (before, behind) = (line.get(..start), line.get(end..));
+    let start = before.and_then(|before| before.rfind(' ')).map_or(0, |at| at + 1);
+    let end = behind
+        .and_then(|behind| behind.find(' '))
+        .map_or(line.len(), |at| end + at);
+    line.get(start..end).unwrap_or_default().trim().into()
+}
+
+fn line_starts(text: &str) -> Vec<usize> {
     let bytes = text.as_bytes();
-    let mut at = 0;
+    let (mut starts, mut at) = (vec![0], 0);
     while at < bytes.len() {
         let length = ymlio_core::text::break_length(bytes, at);
         at += length.max(1);
@@ -204,21 +288,24 @@ fn changed(text: &str, preview: &Preview, units: &Units) -> String {
             starts.push(at);
         }
     }
-    let rows = preview.hunks.iter().flat_map(|hunk| &hunk.rows);
-    let new = rows.filter(|row| row.side == Side::New);
-    list(new.filter_map(|row| {
-        let line = row.new_line?;
-        let mut at = *starts.get(line - 1)?;
-        let mut pieces = Vec::new();
-        for piece in &row.pieces {
-            let end = at + piece.text.len();
-            if piece.is_changed {
-                pieces.push(list([units.at(at).to_string(), units.at(end).to_string()]));
-            }
-            at = end;
-        }
-        Some(list([line.to_string(), list(pieces)]))
-    }))
+    starts
+}
+
+/// The entry that is most of the text and has maps in it, such as `services` or `jobs`. Otherwise the top.
+fn usual_place(tree: &Tree) -> Path {
+    let root = tree.documents().iter().find_map(|document| document.root);
+    let entries = root.filter(|_| !has_several_documents(tree)).into_iter();
+    let count = tree.text().lines().count();
+    let found = entries.flat_map(|root| tree.entries(root)).find(|(key, value)| {
+        let (first, last) = lines_of(tree, tree.node(*value).outer());
+        let (maps, others): (Vec<_>, Vec<_>) = tree
+            .entries(*value)
+            .partition(|(_, value)| tree.entries(*value).next().is_some());
+        !tree.node(*key).is_collection() && maps.len() > others.len() && (last - first + 1) * 2 > count
+    });
+    found.map_or_else(Path::default, |(key, _)| {
+        Path::default().join(Step::Key(tree.value(key).into_owned()))
+    })
 }
 
 /// Limits for the places offered.
@@ -248,7 +335,6 @@ fn add_places(tree: &Tree, id: NodeId, path: &Path, found: &mut Vec<String>) {
     found.push(object(&[
         ("path", raw(&path.to_string())),
         ("shown", shown(&path.to_string())),
-        ("entries", children.len().to_string()),
     ]));
     if path.steps().len() == DEEPEST {
         return;
@@ -310,16 +396,28 @@ mod tests {
     const SHOP: &str =
         "name: shop\nservices:\n  web:\n    image: nginx # ü\n    debug: no\n  db:\n    image: postgres\n";
 
+    fn look_at(text: &str, name: &str, at: &str) -> String {
+        look(text, name, text, Some(at))
+    }
+
+    fn yaml<'g>(name: &'g str, text: &'g str) -> Given<'g> {
+        Given {
+            kind: "yaml",
+            name,
+            text,
+        }
+    }
+
     fn has(answer: &str, piece: &str) {
         assert!(answer.contains(piece), "{piece} is missing in {answer}");
     }
 
     #[test]
     fn a_file_comes_with_its_parts_and_the_command_for_them() {
-        let answer = look(SHOP, "compose.yml", "services");
+        let answer = look_at(SHOP, "compose.yml", "services");
         has(
             &answer,
-            r#""name":"web.yml","shown":"web.yml","text":"image: nginx # ü\ndebug: no\n","path":"services.web","line":4"#,
+            r#""name":"web.yml","shown":"web.yml","text":"image: nginx # ü\ndebug: no\n","before":null,"lines":[3,5]"#,
         );
         has(
             &answer,
@@ -331,34 +429,30 @@ mod tests {
         );
         has(
             &answer,
-            r#""places":[{"path":"","shown":"","entries":2},{"path":"services","shown":"services","entries":2},{"path":"services.web","#,
+            r#""places":[{"path":"","shown":""},{"path":"services","shown":"services"},{"path":"services.web","#,
         );
     }
 
     #[test]
     fn traps_have_the_place_where_javascript_finds_them() {
-        let answer = look(SHOP, "compose.yml", "");
+        let answer = look_at(SHOP, "compose.yml", "");
         let at = SHOP.encode_utf16().collect::<Vec<_>>();
         let word: Vec<u16> = "no\n".encode_utf16().collect();
         let start = at.windows(3).rposition(|piece| piece == word).unwrap();
-        has(
-            &answer,
-            &format!(r#""rule":"boolean-word","line":5,"start":{start},"end":{}"#, start + 2),
-        );
+        has(&answer, &format!(r#"{{"line":5,"start":{start},"end":{}"#, start + 2));
     }
 
     #[test]
     fn a_path_that_leads_nowhere_counts_as_none() {
         for at in ["gone", "services.web.image.x", "[", "a..b"] {
-            let answer = look(SHOP, "a.yml", at);
-            has(&answer, r#""at":"","folder":"parts""#);
-            has(&answer, r#""name":"services.yml""#);
+            has(&look_at(SHOP, "a.yml", at), r#""at":"services","folder":"services""#);
         }
+        has(&look_at(SHOP, "a.yml", ""), r#""at":"","folder":"parts""#);
     }
 
     #[test]
     fn several_documents_leave_no_choice() {
-        let answer = look(
+        let answer = look_at(
             "apiVersion: v1\nkind: Service\nmetadata: {name: web}\n---\napiVersion: batch/v1\nkind: Job\nmetadata: {name: web}\n",
             "k8s.yml",
             "metadata",
@@ -371,10 +465,10 @@ mod tests {
     #[test]
     fn a_broken_file_has_a_cause_and_a_repair_and_no_parts() {
         let text = "name: \"web\nport: no\n";
-        let answer = look(text, "web.yml", "");
+        let answer = look_at(text, "web.yml", "");
         has(
             &answer,
-            r#""broken":{"line":1,"start":6,"message":"the quote \" is never closed""#,
+            r#""broken":{"line":1,"start":6,"end":10,"message":"the quote \" is never closed""#,
         );
         has(&answer, r#""files":null"#);
         assert!(!answer.contains(r#""rule":"syntax""#), "{answer}");
@@ -395,10 +489,17 @@ mod tests {
     }
 
     #[test]
+    fn a_long_repair_is_cut() {
+        let text = format!("a:\n  b: 1\n   c: 2\n{}", "   d: x\n".repeat(9));
+        let repairs = repairs(&text);
+        has(&repairs, r#"["d: x",false]]],7,["+",3,"#);
+    }
+
+    #[test]
     fn a_text_that_is_no_yaml_gets_one_sentence() {
         let text = "public void start() {\n  log(\"web: \" + port);\n  run(\"a: b\");\n}\n";
         has(
-            &look(text, "a.yml", ""),
+            &look_at(text, "a.yml", ""),
             r#""message":"this is not YAML, it looks like program code","hint":"""#,
         );
         assert_eq!(repairs(text), "[]");
@@ -407,12 +508,12 @@ mod tests {
     #[test]
     fn what_cannot_be_taken_apart_says_why() {
         has(
-            &look("just a text\n", "a.yml", ""),
+            &look_at("just a text\n", "a.yml", ""),
             r#""refused":{"message":"there is nothing to take apart, this is a single value"#,
         );
-        has(&look("{}\n", "a.yml", ""), "the map or the list is empty");
+        has(&look_at("{}\n", "a.yml", ""), "the map or the list is empty");
         has(
-            &look("a: {__IMPORT: b.txt}\n", "a.yml", ""),
+            &look_at("a: {__IMPORT: b.txt}\n", "a.yml", ""),
             "__IMPORT cannot be read here",
         );
     }
@@ -420,32 +521,23 @@ mod tests {
     #[test]
     fn a_changed_part_changes_its_lines_and_no_others() {
         let parts = [
-            Given {
-                kind: "yaml",
-                name: "web.yml",
-                text: "image: nginx # ü\ndebug: yes\n",
-            },
-            Given {
-                kind: "yaml",
-                name: "db.yml",
-                text: "image: postgres\n",
-            },
+            yaml("web.yml", "image: nginx # ü\ndebug: yes\n"),
+            yaml("db.yml", "image: postgres\n"),
         ];
-        let answer = put_back(SHOP, "services", &parts);
+        let answer = put_back(SHOP, SHOP, "services", &parts);
         has(&answer, r#""summary":"1 line changed, 6 stay exactly as they are""#);
         has(&answer, r#"debug: yes\n  db:"#);
         let place = SHOP.find("debug").unwrap() - 1 + "debug: ".len();
-        has(&answer, &format!(r#""changed":[[5,[[{place},{}]]]]"#, place + 3));
+        has(
+            &answer,
+            &format!(r#""new":[[5,[[{place},{}]],"no"]],"old":[]"#, place + 3),
+        );
     }
 
     #[test]
     fn a_part_with_an_alias_without_an_anchor_changes_nothing() {
-        let parts = [Given {
-            kind: "yaml",
-            name: "a.yml",
-            text: "*.example.com\n",
-        }];
-        let answer = put_back("a: 1\n", "", &parts);
+        let parts = [yaml("a.yml", "*.example.com\n")];
+        let answer = put_back("a: 1\n", "a: 1\n", "", &parts);
         has(&answer, r#"{"refused":{"message":""#);
         has(&answer, r#"the alias \"*.example.com\" has no anchor before it"#);
         assert!(!answer.contains("summary"));
@@ -453,53 +545,38 @@ mod tests {
 
     #[test]
     fn a_broken_part_changes_nothing() {
-        let parts = [
-            Given {
-                kind: "yaml",
-                name: "web.yml",
-                text: "image: \"nginx\n",
-            },
-            Given {
-                kind: "yaml",
-                name: "db.yml",
-                text: "image: postgres\n",
-            },
-        ];
-        let answer = put_back(SHOP, "services", &parts);
+        let parts = [yaml("web.yml", "image: \"nginx\n"), yaml("db.yml", "image: postgres\n")];
+        let answer = put_back(SHOP, SHOP, "services", &parts);
         has(&answer, r#"{"refused":{"message":""#);
         assert!(!answer.contains("summary"));
-        has(&colours("image: \"nginx\n"), r#""broken":{"line":1"#);
+        has(&part("image: \"nginx\n", ""), r#""broken":{"line":1"#);
     }
 
     #[test]
     fn folders_without_files_are_kept() {
         let text = "empty/: {}\na: 1\n";
-        has(&look(text, "a.yml", ""), r#"{"kind":"folder","name":"empty""#);
+        has(&look_at(text, "a.yml", ""), r#"{"kind":"folder","name":"empty""#);
         let parts = [
-            Given {
-                kind: "yaml",
-                name: "a.yml",
-                text: "2\n",
-            },
+            yaml("a.yml", "2\n"),
             Given {
                 kind: "folder",
                 name: "empty",
                 text: "",
             },
         ];
-        has(&put_back(text, "", &parts), r#""text":"empty/: {}\na: 2\n""#);
+        has(&put_back(text, text, "", &parts), r#""text":"empty/: {}\na: 2\n""#);
     }
 
     #[test]
     fn a_template_says_why_it_has_no_traps() {
-        let answer = look("a: 1\n{{ if x }}\nb: no\n{{ end }}\n", "a.yml", "");
+        let answer = look_at("a: 1\n{{ if x }}\nb: no\n{{ end }}\n", "a.yml", "");
         has(
             &answer,
-            r#""remark":"Traps are not looked for in this template: line 2 "#,
+            r#""remark":{"line":2,"message":"Traps are not looked for in this template"#,
         );
         has(
-            &look("a: no # ymlio: ignore nonsense\n", "a.yml", ""),
-            r#""remark":"line 1, "#,
+            &look_at("a: no # ymlio: ignore nonsense\n", "a.yml", ""),
+            r#""remark":{"line":1,"message":"#,
         );
     }
 
@@ -517,7 +594,65 @@ mod tests {
 
     #[test]
     fn nothing_unseen_is_hidden_from_people() {
-        let answer = look("\"a\\u202Eb\": 1\nc: 2\n", "a.yml", "");
+        let answer = look_at("\"a\\u202Eb\": 1\nc: 2\n", "a.yml", "");
         assert!(!answer.contains('\u{202e}'), "{answer}");
+    }
+
+    #[test]
+    fn a_file_is_split_where_most_of_it_is() {
+        let at = |text: &str| {
+            let answer = look(text, "a.yml", text, None);
+            let (_, behind) = answer.split_once(r#""at":""#).unwrap();
+            behind.split_once('"').unwrap().0.to_string()
+        };
+        assert_eq!(at(SHOP), "services");
+        assert_eq!(
+            at("on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps: []\n"),
+            "jobs"
+        );
+        assert_eq!(at("name: a\nscripts:\n  test: x\n  build: y\n  lint: z\n"), "");
+        assert_eq!(at("a: {b: {c: 1}}\nd: 1\ne: 2\nf: 3\n"), "");
+        assert_eq!(at("- a: {b: 1}\n"), "");
+        assert_eq!(at("a:\n  b:\n    c: 1\n---\na: 1\n"), "");
+    }
+
+    #[test]
+    fn earlier_changes_are_shown_too() {
+        let now = SHOP.replace("nginx", "caddy");
+        let answer = look(&now, "a.yml", SHOP, Some("services"));
+        has(&answer, r#""before":"image: nginx # ü\ndebug: no\n""#);
+        has(&answer, r#""before":"image: postgres\n""#);
+        has(&look("a: 1\nb: 2\n", "a.yml", "a: 1\n", None), r#""before":"""#);
+        has(&look("a: 1\n", "a.yml", "a: '1\n", None), r#""before":null"#);
+        has(
+            &answer,
+            r#""change":{"summary":"1 line changed, 6 stay exactly as they are""#,
+        );
+        has(&look_at(SHOP, "a.yml", ""), r#""change":null"#);
+        has(&part("a: 2\n", "a: 1\n"), r#""new":[[1,[[3,4]],"1"]]"#);
+    }
+
+    #[test]
+    fn a_changed_line_has_the_words_that_were_there_before() {
+        let before = |old: &str, new: &str| change(old, new, &Units::new(new)).unwrap();
+        has(
+            &before("a: nginx:1.27 # b\n", "a: nginx:1.29 # b\n"),
+            r#","nginx:1.27"]"#,
+        );
+        has(&before("a: b\n", "a: b # c\n"), r#",""]"#);
+        has(&before("a: b # c\n", "a: b\n"), r#","b # c"]"#);
+        has(&before("image: nginx\n", "build: .\n"), r#","image: nginx"]"#);
+    }
+
+    #[test]
+    fn lines_that_are_gone_come_with_their_text() {
+        let old = "a: 1\nb: 2\nc: 3\nd: 4\n";
+        let changed = |new: &str| change(old, new, &Units::new(new)).unwrap();
+        has(&changed("a: 1\nd: 4\n"), r#""new":[],"old":[[2,["b: 2","c: 3"],0]]"#);
+        has(
+            &changed("a: 1\nx: 5\nd: 4\n"),
+            r#""new":[[2,[],""]],"old":[[2,["b: 2","c: 3"],0]]"#,
+        );
+        has(&changed("a: 1\nb: 2\nc: 3\n"), r#""old":[[4,["d: 4"],0]]"#);
     }
 }

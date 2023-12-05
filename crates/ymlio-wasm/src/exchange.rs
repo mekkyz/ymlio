@@ -1,6 +1,6 @@
 //! The protocol: the page asks for memory, writes its texts into it, sends a request and reads the answer.
 
-use crate::{Given, colours, look, put_back, repairs};
+use crate::{Given, look, part, put_back, repairs};
 use std::cell::RefCell;
 use ymlio_core::text::decode;
 
@@ -25,7 +25,7 @@ pub(crate) extern "C" fn room(length: usize) -> *mut u8 {
     })
 }
 
-/// Runs request 0 [`look`], 1 [`colours`], 2 [`put_back`] or 3 [`repairs`], and returns the length of the answer.
+/// Runs request 0 [`look`], 1 [`part`], 2 [`put_back`] or 3 [`repairs`], and returns the length of the answer.
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn ask(question: u32) -> usize {
     DESK.with_borrow_mut(|desk| {
@@ -33,15 +33,15 @@ pub(crate) extern "C" fn ask(question: u32) -> usize {
         // JavaScript only writes UTF-8
         let texts: Vec<&str> = texts.iter().map(|text| decode(text).unwrap_or_default()).collect();
         desk.answer = match (question, texts.as_slice()) {
-            (0, [text, name, at]) => look(text, name, at),
-            (1, [text]) => colours(text),
-            (2, [text, at, parts @ ..]) => {
+            (0, [text, name, before, at @ ..]) => look(text, name, before, at.first().copied()),
+            (1, [text, before]) => part(text, before),
+            (2, [text, before, at, parts @ ..]) => {
                 let parts = parts.as_chunks::<3>().0;
                 let parts: Vec<Given> = parts
                     .iter()
                     .map(|[kind, name, text]| Given { kind, name, text })
                     .collect();
-                put_back(text, at, &parts)
+                put_back(text, before, at, &parts)
             }
             (3, [text]) => repairs(text),
             _ => "null".into(),
