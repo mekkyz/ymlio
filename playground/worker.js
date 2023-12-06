@@ -1,13 +1,12 @@
-// Runs the library beside the page, so that typing never waits for it.
+// Runs the library beside the page.
 import { Library } from "./library.js";
 
 let bytes, library;
 
-onmessage = async ({ data }) => {
-  const { id, kind, texts } = data;
+onmessage = async ({ data: { id, kind, texts } }) => {
   try {
     if (kind === "start") {
-      bytes = texts;
+      [bytes] = texts;
       library = await Library.from(bytes);
       postMessage({ id, answer: true });
     } else {

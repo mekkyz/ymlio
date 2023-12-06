@@ -1,541 +1,380 @@
-import { Editor } from "./editor.js";
+import { ask, startWorker } from "./ask.js";
+import { Editor, create, isIn } from "./editor.js";
+import { pack, unpack } from "./link.js";
 
 const largest = 1_000_000;
 const pause = 400;
-const mostNames = 300;
 
+const root = document.documentElement;
 const byId = (id) => document.getElementById(id);
+const on = (id, kind, work) => byId(id).addEventListener(kind, work);
+/** A name with a list behind it. */
+const fill = (id, label, options) => {
+  const list = byId(id).querySelector("select");
+  list.previousElementSibling.textContent = label;
+  list.disabled = options.length < 2;
+  list.replaceChildren(...options.map(([text, value, selected]) => create("option", { value, selected }, text)));
+};
 const plural = (count, word) => `${count.toLocaleString("en")} ${word}${count === 1 ? "" : "s"}`;
-const withHint = ({ message, hint }) => (hint ? `${message}: ${hint}` : message);
-const create = (name, properties = {}, ...content) => {
-  const made = Object.assign(document.createElement(name), properties);
-  made.append(...content);
-  return made;
+const sentence = ({ message, hint }) => {
+  const words = hint ? `${message}: ${hint}` : message;
+  return words.charAt(0).toUpperCase() + words.slice(1).replace(/[^.!?]$/, "$&.");
 };
 
-// ---- the library in a worker
+const whole = new Editor(byId("whole"), "Paste your YAML here, or drop a file.\nIt stays in your browser.");
+const part = new Editor(byId("part"));
 
-/** A worker from a blob keeps the Content-Security-Policy of this page. */
-const startWorker = () => {
-  const source = `import ${JSON.stringify(new URL("worker.js", import.meta.url).href)};`;
-  const address = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
-  return new Worker(address, { type: "module" });
+/** Every file of this visit: its name, its text, and the text that it is compared with. */
+const files = [];
+let file;
+/** What the library said about the file, and its parts as they are now. Changed parts are put back into `base`. */
+let view = { parts: [] };
+let open = null;
+
+/** Until the library has read the new text, the old part stays on the screen. */
+const forget = () => {
+  view = { parts: [] };
+  open = null;
+  part.field.readOnly = true;
 };
 
-const waiting = new Map();
-let worker, questions = 0;
+// ---- the library does one thing at a time, and always with the newest text
+
+const todo = { look: false, back: false, part: false };
 let isReady = false;
-
-const ask = (kind, texts, transfer) =>
-  new Promise((resolve, reject) => {
-    questions++;
-    waiting.set(questions, { resolve, reject });
-    worker.postMessage({ id: questions, kind, texts }, transfer);
-  });
-
-// ---- what the page knows
-
-/** The file as it was when it was taken apart. Changed parts are always put back into this text. */
-const file = { name: "compose.yml", base: "", at: "" };
-let parts = [];
-let chosen = 0;
-let isChangedInParts = false;
-/** The text before an example, a file or a repair replaced it. */
-let before = null;
-
-const whole = new Editor(byId("whole"), {
-  label: "The whole file",
-  placeholder: "Paste your YAML here, or drop a file on the page.",
-  describedBy: "whole-counts",
-});
-const part = new Editor(byId("part"), { label: "The part", placeholder: "", describedBy: "summary" });
-
-// ---- one question at a time, and only for the newest text
-
-let isWorking = false;
-let wanted = null;
-
-const work = async () => {
-  if (isWorking || !isReady) return;
-  isWorking = true;
-  while (wanted) {
-    const job = wanted;
-    wanted = null;
-    const patience = setTimeout(() => (byId("busy").hidden = false), pause);
-    try {
-      await job(() => wanted === null);
-    } catch (error) {
-      console.error(error);
-      showNotice("This text was too much for the page. The program takes larger ones.", false);
-    } finally {
-      clearTimeout(patience);
-      byId("busy").hidden = true;
-    }
-  }
-  isWorking = false;
+let isBusy = false;
+let slow;
+const showBusy = (isShown) => {
+  clearTimeout(slow);
+  if (isShown) slow = setTimeout(() => (byId("busy").hidden = false), pause);
+  else byId("busy").hidden = true;
 };
 
 const want = (job) => {
-  wanted = job;
+  todo[job] = true;
   work();
 };
 
-const lookAgain = () => {
+const work = async () => {
+  if (isBusy || !isReady) return;
+  isBusy = true;
+  showBusy(true);
+  try {
+    while (todo.look || todo.back || todo.part) await (todo.look ? look() : todo.back ? putBack() : showPart());
+  } catch (error) {
+    console.error(error);
+    Object.assign(todo, { look: false, back: false, part: false });
+    notify("This text was too much for the page. The program takes larger ones.");
+  }
+  showBusy(false);
+  isBusy = false;
+};
+
+/** What somebody has just typed into a part is in the file a moment later. */
+const settled = async () => {
+  while (isBusy) await new Promise((resolve) => setTimeout(resolve, 20));
+};
+
+const look = async () => {
+  todo.look = false;
   const { text } = whole;
-  clearTimeout(repairTimer);
-  want(async (isNewest) => {
-    const answer = await ask("look", [text, file.name, file.at]);
-    if (!isNewest()) return;
-    showWhole(text, answer);
-    if (parts[chosen] && !answer.broken) await colourPart(isNewest);
-  });
+  const answer = await ask("look", text, file.name, file.before || text, file.at ?? (view.at || undefined));
+  if (todo.look) return;
+  whole.isBroken = Boolean(answer.broken);
+  if (answer.broken) {
+    todo.back = todo.part = false;
+    showWhole(answer);
+    part.field.readOnly = true;
+    return later(() => showCause(answer.broken), open ? pause : 0);
+  }
+  // a part that could not be put back yet stays as it is
+  const unsent = new Map(view.at === answer.at ? view.parts.filter((made) => made.text !== made.sent).map((made) => [made.name, made]) : []);
+  view = { ...answer, base: text, parts: answer.files ?? [] };
+  for (const made of view.parts) {
+    made.sent = made.text;
+    made.before ??= made.text;
+    const last = unsent.get(made.name);
+    if (last) [made.text, made.broken, todo.back] = [last.text, last.broken, true];
+  }
+  const { parts } = view;
+  const isLong = ({ lines }) => lines && lines[1] > lines[0];
+  open = parts.find((made) => holds(made, file.line)) ?? parts.find(({ name }) => name === file.part) ?? parts.find(isLong) ?? parts[0] ?? null;
+  file.line = 0;
+  hideCause();
+  showOpen();
+  if (!open && text.trim()) showCause(answer.refused);
+  showWhole(view);
 };
 
-const colourPart = async (isNewest) => {
-  const selected = parts[chosen];
-  const { text } = selected;
-  if (selected.kind !== "yaml") {
-    part.show({});
-    return null;
-  }
-  const answer = await ask("colours", [text]);
-  if (isNewest() && parts[chosen] === selected && part.text === text) {
-    part.show({ colours: answer.colours, marks: mistake(answer.broken, text) });
-  }
-  return answer.broken;
+const showPart = async () => {
+  todo.part = false;
+  const made = open;
+  if (made?.kind !== "yaml") return part.show({});
+  const answer = await ask("part", made.text, made.before);
+  if (todo.look || open !== made || part.text !== made.text) return;
+  made.broken = answer.broken;
+  part.isBroken = Boolean(answer.broken);
+  part.show({ ...answer, marks: marksOf(answer) });
 };
 
-const putBack = () => {
-  const selected = parts[chosen];
-  clearTimeout(repairTimer);
-  want(async (isNewest) => {
-    const given = parts.map(({ kind, name, text }) => ({ kind, name, text }));
-    const broken = await colourPart(isNewest);
-    if (!isNewest()) return;
-    const answer = broken ? { refused: broken } : await ask("putBack", [file.base, file.at, given]);
-    if (isNewest() && parts[chosen] === selected) showChanges(answer, broken);
-  });
+const putBack = async () => {
+  todo.back = false;
+  const { parts, base, at } = view;
+  await showPart();
+  if (todo.look || todo.back) return;
+  const stuck = parts.find((made) => made.broken);
+  if (stuck) return later(() => stuck.broken && showCause(stuck.broken, stuck), pause);
+  const changed = parts.filter(({ text, sent }) => text !== sent);
+  const answer = await ask("putBack", base, file.before || base, at, parts.map(({ kind, name, text }) => ({ kind, name, text })));
+  if (todo.look || todo.back) return;
+  if (answer.refused) return later(() => showCause(answer.refused), pause);
+  hideCause();
+  const count = whole.lineCount;
+  whole.text = answer.text;
+  for (const made of parts) made.sent = made.text;
+  if (changed.length > 1) todo.look = true;
+  else if (changed.length) moveLines(changed[0], whole.lineCount - count);
+  view = { ...view, ...answer, notes: [] };
+  showWhole(view);
+  if (answer.change) say(`${file.name}: ${answer.change.summary}.`);
+  const now = open.lines?.[0] + part.line;
+  const near = answer.change?.new.map(([line]) => line).filter((line) => holds(open, line)) ?? [];
+  if (near.length && document.activeElement === part.field) whole.reveal(near.reduce((one, two) => (Math.abs(two - now) < Math.abs(one - now) ? two : one)));
+};
+
+/** Only this part has more or fewer lines than before. */
+const moveLines = (changed, by) => {
+  for (const { lines } of view.parts) if (lines?.[0] > changed.lines[0]) lines.forEach((line, end) => (lines[end] = line + by));
+  changed.lines[1] = Math.max(changed.lines[0], changed.lines[1] + by);
 };
 
 // ---- the whole file
 
-const mistake = (broken, text) => {
-  if (!broken) return [];
-  const end = text.indexOf("\n", broken.start);
-  const start = Math.min(broken.start, Math.max(0, text.length - 1));
-  return [{ start, end: Math.max(start + 1, end < 0 ? text.length : end), kind: "mistake" }];
+const holds = ({ lines }, line) => isIn(lines, line);
+const marksOf = ({ findings, broken }) => [...findings.map((found) => ({ ...found, kind: "trap" })), ...(broken ? [{ ...broken, message: "", kind: "mistake" }] : [])];
+
+const showWhole = (answer) => {
+  const { change, findings, notes, remark } = answer;
+  const names = answer.broken ? [] : view.parts.filter(({ lines }) => lines).map(({ lines, shown }) => [lines[0], shown]);
+  whole.show({ ...answer, marks: marksOf(answer), notes: [...notes.map((note) => ({ ...note, message: sentence(note) })), ...(remark ? [remark] : [])], names });
+  whole.open = (!answer.broken && open?.lines) || null;
+  byId("changes").hidden = !change;
+  byId("changes").ariaLabel = change?.summary;
+  byId("changes").replaceChildren(...(change?.summary.split(/(?=, )/) ?? []).map((words) => create("span", {}, words)));
+  byId("traps").hidden = !findings.length && !remark;
+  byId("traps").textContent = findings.length ? plural(findings.length, "trap") : "template";
+  byId("command").firstChild.textContent = change ? view.back : view.apart;
 };
 
-const showWhole = (text, answer) => {
-  isChangedInParts = false;
-  file.base = text;
-  file.at = answer.at;
-  const marks = answer.findings.map(({ start, end }) => ({ start, end, kind: "trap" }));
-  whole.show({ colours: answer.colours, marks: [...marks, ...mistake(answer.broken, text)] });
-  whole.isBroken = Boolean(answer.broken);
-  showCounts(answer.findings, answer.broken);
-  showTraps(answer.findings);
-  showText(byId("remark"), answer.broken ? "" : answer.remark);
-  showParts(answer);
-  if (answer.broken) repairTimer = setTimeout(() => showBroken(byId("whole-broken"), answer.broken, whole), pause);
-  else byId("whole-broken").hidden = true;
+/** Goes to the next place after the cursor, and from the last one to the first. */
+const goToNext = (places) => whole.select(...(places.find(([start]) => start > whole.field.selectionStart) ?? places[0]));
+on("changes", "click", () => {
+  const lines = [...view.change.new, ...view.change.old].map(([line]) => whole.startOf(line));
+  goToNext(lines.sort((one, two) => one - two).map((start) => [start]));
+});
+on("traps", "click", () => {
+  const { findings, remark } = view;
+  goToNext(findings.length ? findings.map(({ start, end }) => [start, end]) : [[whole.startOf(remark.line ?? 1)]]);
+});
+
+const partAt = (line) => (whole.isBroken ? undefined : view.parts.find((made) => holds(made, line)));
+whole.linesAt = (line) => partAt(line)?.lines;
+whole.onplace = (line, words) => {
+  const made = partAt(line);
+  if (made && made !== open) choose(made);
+  if (made) part.reveal(Math.min(Math.max(line - made.lines[0], 1), part.lineCount));
+  if (words) say(words);
+};
+part.onplace = (line, words) => words && say(words);
+
+whole.onchange = (text, replaced) => {
+  const { last } = file;
+  if (replaced) {
+    // the keys for undo can bring the earlier text back
+    file.last = { ...file, text: replaced.old };
+    Object.assign(file, { before: replaced.inputType.startsWith("insertFrom") ? text : "", at: undefined, part: undefined });
+  } else if (text === last?.text) Object.assign(file, last);
+  if (replaced || text === last?.text) forget();
+  notify(text.length > largest ? tooLarge("This text", text.length) : "");
+  if (text.length <= largest) want("look");
 };
 
-const showText = (place, text) => {
-  place.textContent = text ?? "";
-  place.hidden = !text;
+// ---- the open part
+
+const showOpen = () => {
+  const { parts, places, at, folder } = view;
+  const nameOf = ({ shown, kind }) => (kind === "folder" ? `${shown}/` : shown);
+  byId("path").hidden = byId("command").hidden = part.box.hidden = !open;
+  byId("link").hidden = !whole.text.trim();
+  if (!open) return;
+  file.part = open.name;
+  fill("place", folder, places.map(({ path, shown }) => [shown || "top level", path, path === at]));
+  fill("names", nameOf(open), parts.map((made) => [nameOf(made), made.name, made === open]));
+  part.label = `${nameOf(open)}, a part of ${file.name}`;
+  part.field.readOnly = open.kind === "folder";
+  if (part.text !== open.text) {
+    part.show({});
+    part.text = open.text;
+    part.box.scrollTo(0, 0);
+  }
+  todo.part = true;
 };
 
-const showCounts = (findings, broken, summary) => {
-  const counts = [];
-  if (broken) counts.push(create("span", { className: "wrong" }, `mistake on line ${broken.line}`));
-  if (summary) counts.push(create("span", { className: "good" }, summary.split(", ")[0]));
-  if (findings.length) counts.push(create("span", { className: "trapped" }, plural(findings.length, "trap")));
-  counts.push(create("span", {}, plural(whole.lineCount, "line")));
-  byId("whole-counts").replaceChildren(...counts.flatMap((count) => [count, " "]));
+const choose = (made) => {
+  open = made;
+  showOpen();
+  whole.open = made.lines ?? null;
+  // a mistake in another part is said in a different way
+  want(view.parts.some(({ broken }) => broken) ? "back" : "part");
 };
 
-const showTraps = (findings) => {
-  const box = byId("traps");
-  const most = 100;
-  box.hidden = findings.length === 0;
-  box.querySelector("h3").textContent = plural(findings.length, "trap") + (findings.length > most ? `, the first ${most}` : "");
-  box.querySelector("ol").replaceChildren(
-    ...findings.slice(0, most).map(({ line, start, end, message, fix, rule }) => {
-      const go = create("button", { type: "button", className: "small" }, `line ${line}`);
-      go.addEventListener("click", () => whole.select(start, end));
-      return create("li", {}, go, create("p", {}, message, " ", fix, " ", create("span", { className: "faint" }, rule)));
-    }),
-  );
+on("names", "change", ({ target: { value } }) => {
+  choose(view.parts.find(({ name }) => name === value));
+  if (open.lines) whole.reveal(open.lines[0]);
+});
+on("place", "change", async ({ target: { value } }) => {
+  await settled();
+  file.at = value;
+  want("look");
+});
+
+part.onchange = (text) => {
+  open.text = text;
+  file.before ||= view.base;
+  want("back");
 };
 
-// ---- a mistake and its possible repairs
+// ---- mistakes and their possible repairs
 
-let repairTimer;
-
-const showRows = (box, rows) => {
-  const lines = rows.map((row) => {
-    if (row === null) return create("p", {}, "…");
-    if (typeof row === "number") return create("p", {}, `and ${plural(row, "more line")}`);
-    const [side, number, pieces] = row;
-    const text = pieces.map(([piece, isChanged]) => (isChanged ? create("mark", {}, piece) : piece));
-    const className = { "-": "minus", "+": "plus", " ": "" }[side];
-    return create("div", { className }, create("span", {}, String(number)), create("span", {}, side), create("span", {}, ...text));
-  });
-  box.classList.add("rows");
-  box.replaceChildren(...lines);
+const cause = byId("cause");
+let timer;
+const later = (work, time) => {
+  clearTimeout(timer);
+  timer = setTimeout(work, time);
+};
+const hideCause = () => {
+  clearTimeout(timer);
+  cause.hidden = true;
 };
 
-const showBroken = async (box, broken, editor) => {
+/** Without a part, the mistake is in the whole file, or there is none and the file cannot be split. */
+const showCause = async (problem, made) => {
+  const isWhole = !made && Boolean(problem.end);
+  const editor = isWhole ? whole : part;
   const { text } = editor;
-  const go = create("button", { type: "button", className: "small" }, `line ${broken.line}`);
-  go.addEventListener("click", () => editor.select(broken.start));
-  box.replaceChildren(create("h3", {}, go, broken.message));
-  const hint = create("p", {}, broken.hint);
-  if (broken.hint) box.append(hint);
-  box.hidden = false;
-  say(`Line ${broken.line}: ${withHint(broken)}`);
-  want(async (isNewest) => {
-    const repairs = await ask("repairs", [text]);
-    if (!isNewest() || editor.text !== text || !repairs.length) return;
-    hint.remove();
-    const [{ causes }] = repairs;
-    go.textContent = `line ${causes[0].line}`;
-    box.querySelector("h3").replaceChildren(go, causes[0].message);
-    repairs.forEach((repair, number) => box.append(showRepair(repair, number, editor)));
-    say(`Line ${causes[0].line}: ${causes[0].message}. ${plural(repairs.length, "possible repair")} below the text.`);
-  });
+  if (isWhole) {
+    open = null;
+    showOpen();
+  }
+  cause.hidden = false;
+  const isHere = isWhole || made === open;
+  const show = (problem) => {
+    const go = create("button", { type: "button" }, isHere ? `line ${problem.line}` : `${made?.shown}, line ${problem.line}`);
+    go.addEventListener("click", () => {
+      if (!isHere) choose(made);
+      editor.select(problem.start);
+    });
+    const words = sentence(problem);
+    say(problem.end ? `Line ${problem.line}: ${words}` : words);
+    cause.replaceChildren(create("p", {}, ...(problem.end ? [go, " "] : []), words));
+    if (!isHere || !problem.end) return;
+    if (isWhole) whole.open = [problem.line, problem.line];
+    editor.markMistake(problem);
+    if (document.activeElement !== editor.field) editor.reveal(problem.line);
+  };
+  show(problem);
+  if (!isHere || !problem.end) return;
+  const repairs = await ask("repairs", text).catch(() => []);
+  if (editor.text !== text || cause.hidden || !repairs.length) return;
+  // the place of the cause is better than the place where reading stopped
+  show({ ...repairs[0].causes[0], hint: "" });
+  repairs.forEach((repair, number) => cause.append(...showRepair(repair, number, editor)));
 };
 
 const showRepair = ({ causes, text, rows }, number, editor) => {
-  const box = create("div", { className: "repair" });
-  const name = number ? "Another possible repair" : "Possible repair";
-  if (causes.length === 1) {
-    const place = number ? `, line ${causes[0].line}` : "";
-    box.append(create("p", {}, `${name}${place}: ${causes[0].hint}`));
-  } else {
-    const list = causes.map(({ line, message, hint }) => create("li", {}, `line ${line}, ${message}: ${hint}`));
-    box.append(create("p", {}, `${name} of ${causes.length} mistakes:`), create("ul", {}, ...list));
-  }
-  const changes = create("div");
-  showRows(changes, rows);
-  const use = create("button", { type: "button" }, "Put it into the text");
+  const said = number || causes.length > 1 ? causes.slice(number ? 0 : 1).map(({ line, message }) => create("p", {}, `Line ${line}: ${sentence({ message })}`)) : [];
+  const lines = rows.map((row) => {
+    if (row === null) return create("p", {}, "…");
+    if (typeof row === "number") return create("p", {}, `and ${plural(row, "more line")}`);
+    const [side, line, pieces] = row;
+    const words = pieces.map(([piece, isChanged]) => (isChanged ? create("mark", {}, piece) : piece));
+    return create("div", { className: `row ${{ "-": "minus", "+": "plus" }[side] ?? ""}` }, create("span", {}, side), create("span", {}, ...words));
+  });
+  const use = create("button", { type: "button" }, "Repair it");
   use.addEventListener("click", () => {
-    if (editor === whole) replace(text, file.name, "The repair is in the text. Look at it, it is only a guess.");
-    else changePart(text);
-    editor.field.focus();
+    file.line = causes[0].line;
+    editor.replace(text);
   });
-  box.append(changes, use);
-  return box;
+  return [...said, ...lines, use];
 };
 
-// ---- the parts
+// ---- files
 
-const showParts = (answer) => {
-  const { files, places, refused, broken, folder } = answer;
-  const message = byId("parts-message");
-  const isStale = Boolean(broken) && parts.length > 0;
-  message.classList.toggle("stale", isStale);
-  byId("parts").hidden = !files && !isStale;
-  part.isLocked = isStale;
-  showPlaces(broken ? [] : places, answer.at);
-  byId("parts-counts").replaceChildren(create("span", {}, files ? `${plural(files.length, "file")} in ${folder}/` : ""));
-  if (broken) {
-    showText(message, isStale ? `These are from before the mistake on line ${broken.line}.` : "The file cannot be read, so it has no parts yet.");
-    return;
-  }
-  if (!files) {
-    parts = [];
-    const isEmpty = whole.text.trim() === "";
-    showText(message, isEmpty ? "As soon as there is a file, its parts are shown here." : `${withHint(refused)}.`);
-    return;
-  }
-  showText(message, "");
-  const name = parts[chosen]?.name;
-  parts = files.map((made) => ({ ...made, original: made.text }));
-  chosen = Math.max(0, parts.findIndex((made) => made.name === name));
-  showNames();
-  showPart();
-  const notes = [...new Set(answer.notes)];
-  byId("notes").hidden = notes.length === 0;
-  byId("notes").querySelector("ul").replaceChildren(...notes.slice(0, 20).map((note) => create("li", {}, note)));
-  byId("apart").textContent = answer.apart;
-  byId("back").textContent = answer.back;
-  showNothingChanged();
+const show = async (wanted) => {
+  await settled();
+  if (file) file.text = whole.text;
+  file = wanted;
+  forget();
+  hideCause();
+  notify("");
+  fill("file", file.name, [...files.map((one, number) => [one.name, number, one === file]), ["New file", files.length, false]]);
+  whole.label = `${file.name}, the whole file`;
+  whole.text = file.text;
+  whole.field.setSelectionRange(0, 0);
+  whole.open = null;
+  whole.box.scrollTo(0, 0);
+  want("look");
 };
 
-const showPlaces = (places, at) => {
-  const label = byId("place");
-  label.hidden = places.length < 2;
-  const options = places.map(({ path, shown, entries }) => {
-    const words = `${shown || "the top"}, ${entries === 1 ? "1 entry" : `${entries} entries`}`;
-    return create("option", { value: path, selected: path === at }, words);
-  });
-  label.querySelector("select").replaceChildren(...options);
+const add = (made) => {
+  files.push({ before: made.text, ...made });
+  return files.at(-1);
 };
 
-const showNames = () => {
-  const names = parts.slice(0, mostNames).map(({ shown, kind }, number) => {
-    const tab = create("button", { type: "button", id: `name-${number}`, role: "tab" }, kind === "folder" ? `${shown}/` : shown);
-    tab.setAttribute("aria-controls", "panel");
-    tab.addEventListener("click", () => choose(number));
-    return tab;
-  });
-  if (parts.length > mostNames) names.push(create("span", { className: "faint" }, `and ${plural(parts.length - mostNames, "more file")}`));
-  byId("names").replaceChildren(...names);
-};
-
-const markNames = () => {
-  byId("names").querySelectorAll("[role=tab]").forEach((tab, number) => {
-    const isChosen = number === chosen;
-    tab.ariaSelected = String(isChosen);
-    tab.tabIndex = isChosen ? 0 : -1;
-    const isChanged = parts[number].text !== parts[number].original;
-    const sign = tab.querySelector(".sign");
-    if (isChanged && !sign) tab.append(create("span", { className: "sign" }, " changed"));
-    if (!isChanged) sign?.remove();
-  });
-  byId("panel").setAttribute("aria-labelledby", `name-${chosen}`);
-};
-
-const showPart = () => {
-  const { text, shown, kind } = parts[chosen];
-  part.text = text;
-  part.label = kind === "folder" ? `${shown}, an empty folder` : shown;
-  part.isLocked = kind === "folder";
-  markNames();
-};
-
-const choose = (number) => {
-  if (number === chosen) return;
-  chosen = number;
-  byId("part-broken").hidden = true;
-  part.show({});
-  showPart();
-  byId("part").scrollTo(0, 0);
-  if (isChangedInParts) putBack();
-  else want((isNewest) => colourPart(isNewest));
-};
-
-const changePart = (text) => {
-  parts[chosen].text = text;
-  part.text = text;
-  isChangedInParts = true;
-  forgetBefore();
-  markNames();
-  putBack();
-};
-
-const showNothingChanged = () => {
-  const summary = byId("summary");
-  summary.className = "none";
-  summary.textContent = "Nothing yet. Change something in a part, and the changed lines are shown here.";
-  byId("changes").replaceChildren();
-  byId("part-broken").hidden = true;
-  part.isBroken = false;
-};
-
-const showChanges = (answer, broken) => {
-  const box = byId("part-broken");
-  part.isBroken = Boolean(broken);
-  if (answer.refused) {
-    const { line } = answer.refused;
-    byId("summary").className = "none";
-    byId("summary").textContent = broken
-      ? `The part has a mistake on line ${line}, so the file stays as it is.`
-      : `${withHint(answer.refused)}. The file stays as it is.`;
-    byId("changes").replaceChildren();
-    box.hidden = true;
-    if (broken) repairTimer = setTimeout(() => showBroken(box, broken, part), pause);
-    return;
-  }
-  box.hidden = true;
-  whole.text = answer.text;
-  whole.show({
-    colours: answer.colours,
-    marks: answer.findings.map(({ start, end }) => ({ start, end, kind: "trap" })),
-    changed: answer.changed,
-  });
-  if (answer.changed.length) whole.reveal(answer.changed[0][0]);
-  const isSame = answer.text === file.base;
-  showCounts(answer.findings, null, isSame ? "" : answer.summary);
-  showTraps(answer.findings);
-  if (isSame) {
-    showNothingChanged();
-    return;
-  }
-  byId("summary").className = "";
-  byId("summary").textContent = `${answer.summary}.`;
-  showRows(byId("changes"), answer.rows);
-  say(`${file.name}: ${answer.summary}.`);
-};
-
-// ---- texts that do not come from typing
-
-const notice = byId("notice");
-
-const showNotice = (text, hasWayBack) => {
-  notice.hidden = !text;
-  notice.querySelector("span").textContent = text;
-  // invisible and not gone, so that nothing moves while somebody types
-  notice.querySelector("button").style.visibility = hasWayBack ? "" : "hidden";
-};
-
-const forgetBefore = () => {
-  before = null;
-  notice.querySelector("button").style.visibility = "hidden";
-};
-
-const replace = (text, name, words) => {
-  const last = { text: whole.text, name: file.name, at: file.at };
-  show(text, name, name === file.name ? file.at : "");
-  before = last.text.trim() && last.text !== text ? last : null;
-  showNotice(words, before !== null);
-};
-
-const show = (text, name, at) => {
-  if (name !== file.name) parts = [];
-  Object.assign(file, { name, at });
-  chosen = parts.length ? chosen : 0;
-  for (const place of document.querySelectorAll(".file-name")) place.textContent = name;
-  whole.label = `${name}, the whole file`;
-  whole.text = text;
-  byId("whole-broken").hidden = true;
-  for (const button of byId("examples").querySelectorAll("button")) button.ariaPressed = "false";
-  lookAgain();
-};
-
-notice.querySelector("button").addEventListener("click", () => {
-  const { text, name, at } = before;
-  before = null;
-  showNotice("", false);
-  show(text, name, at);
-  whole.field.focus();
+on("file", "change", async ({ target: { value } }) => {
+  await show(files[value] ?? add({ name: "new.yml", text: "" }));
+  if (!file.text) whole.field.focus();
 });
 
-const examples = {
-  compose: { name: "compose.yml", at: "services" },
-  kubernetes: { name: "shop.yml", at: "" },
-  broken: { name: "release.yml", at: "" },
-};
+const tooLarge = (name, size) => `${name} has ${(size / 1e6).toFixed(1)} MB, and this page takes files up to ${largest / 1e6} MB. The program takes larger ones.`;
 
-const showExample = (button) => {
-  const { name, at, text } = examples[button.dataset.example];
-  const last = { text: whole.text, name: file.name, at: file.at };
-  const isTyped = last.text.trim() && !Object.values(examples).some((example) => example.text === last.text);
-  show(text, name, at);
-  before = isTyped ? last : null;
-  showNotice(isTyped ? `This is ${name} from the examples.` : "", isTyped);
-  button.ariaPressed = "true";
-  byId("whole").scrollTo(0, 0);
-};
-
-const tooLarge = (name, size) =>
-  `${name} has ${(size / 1e6).toFixed(1)} MB, and this page takes files up to ${largest / 1e6} MB. The program takes larger ones.`;
-
-const takeFile = async (given, count = 1) => {
-  if (given.size > largest) {
-    showNotice(tooLarge(given.name, given.size), false);
-    return;
-  }
+const takeFile = async (given) => {
+  if (given.size > largest) return notify(tooLarge(given.name, given.size));
   let text;
   try {
     text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await given.arrayBuffer());
   } catch {
-    showNotice(`${given.name} is not UTF-8 text, so it cannot be read. Save it as UTF-8.`, false);
-    return;
+    return notify(`${given.name} is not UTF-8 text, so it cannot be read. Save it as UTF-8.`);
   }
-  const words = [count > 1 ? `Only ${given.name} was taken, one file at a time.` : `This is ${given.name}.`];
-  if (text.includes("\r")) words.push("Its Windows line endings are left out here, the program keeps them.");
-  replace(text.replace(/\r\n?/g, "\n"), given.name, words.join(" "));
-  byId("whole").scrollTo(0, 0);
+  await show(add({ name: given.name, text: text.replace(/\r\n?/g, "\n") }));
+  if (text.includes("\r")) notify("The Windows line endings are left out here, the program keeps them.");
 };
 
-byId("empty").addEventListener("click", async () => {
-  const text = await navigator.clipboard?.readText?.().catch(() => "");
-  replace(text ?? "", "pasted.yml", text ? "This is what you copied." : "Paste your text into the field now.");
-  whole.field.focus();
-});
-
-byId("open").addEventListener("click", () => byId("file").click());
-byId("file").addEventListener("change", ({ target }) => {
+on("open", "click", () => byId("chooser").click());
+on("chooser", "change", ({ target }) => {
   if (target.files[0]) takeFile(target.files[0]);
   target.value = "";
 });
 
-const hasFiles = (event) => event.dataTransfer?.types.includes("Files");
-const markDrop = (isOver) => document.body.classList.toggle("dropping", isOver);
-addEventListener("dragover", (event) => {
-  if (!hasFiles(event)) return;
-  event.preventDefault();
-  markDrop(true);
-});
-addEventListener("dragleave", (event) => {
-  if (!event.relatedTarget) markDrop(false);
-});
-addEventListener("drop", (event) => {
-  markDrop(false);
-  if (!hasFiles(event)) return;
-  event.preventDefault();
-  const { files } = event.dataTransfer;
-  if (files[0]) takeFile(files[0], files.length);
-});
-
-// ---- typing, keys and buttons
-
-whole.onchange = (text) => {
-  forgetBefore();
-  if (text.length > largest) {
-    wanted = null;
-    showNotice(tooLarge("This text", text.length), false);
-    return;
-  }
-  lookAgain();
+const isDrag = (event) => {
+  const hasFiles = event.dataTransfer?.types.includes("Files");
+  if (hasFiles) event.preventDefault();
+  root.classList.toggle("dropping", Boolean(hasFiles) && event.type === "dragover");
+  return hasFiles;
 };
-part.onchange = changePart;
-
-byId("place").addEventListener("change", ({ target }) => {
-  file.at = target.value;
-  lookAgain();
+addEventListener("dragover", isDrag);
+addEventListener("dragleave", (event) => event.relatedTarget ?? root.classList.remove("dropping"));
+addEventListener("drop", async (event) => {
+  if (isDrag(event)) for (const given of [...event.dataTransfer.files]) await takeFile(given);
 });
 
-byId("names").addEventListener("keydown", (event) => {
-  const last = Math.min(parts.length, mostNames) - 1;
-  const next = {
-    ArrowRight: chosen === last ? 0 : chosen + 1,
-    ArrowDown: chosen === last ? 0 : chosen + 1,
-    ArrowLeft: chosen === 0 ? last : chosen - 1,
-    ArrowUp: chosen === 0 ? last : chosen - 1,
-    Home: 0,
-    End: last,
-  }[event.key];
-  if (next === undefined) return;
-  event.preventDefault();
-  choose(next);
-  byId(`name-${next}`).focus();
-});
+// ---- the rest of the page
 
-const copy = async (button, text) => {
-  const label = button.firstChild;
-  const word = label.data;
-  try {
-    await navigator.clipboard.writeText(text);
-    label.data = "Copied";
-    say("Copied.");
-  } catch {
-    label.data = "Not allowed";
-    say("The browser does not allow copying. Select the text and copy it yourself.");
-  }
-  button.disabled = true;
-  setTimeout(() => {
-    label.data = word;
-    button.disabled = false;
-  }, 1200);
+const notify = (text) => {
+  byId("notice").textContent = text;
+  byId("notice").hidden = !text;
+  if (text) say(text);
 };
-byId("copy-whole").addEventListener("click", ({ currentTarget }) => copy(currentTarget, whole.text));
-for (const button of document.querySelectorAll("[data-copy]")) {
-  button.addEventListener("click", () => copy(button, byId(button.dataset.copy).textContent));
-}
 
 /** For screen readers, but not while somebody types. */
 let sayTimer;
@@ -543,6 +382,62 @@ const say = (text) => {
   clearTimeout(sayTimer);
   sayTimer = setTimeout(() => (byId("status").textContent = text), pause);
 };
+
+const copy = async ({ target: button }, make) => {
+  const label = button.textContent;
+  if (label === "Copied") return;
+  const text = settled().then(() => make(label));
+  try {
+    // Safari only allows this right after the click, so the text comes later
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((words) => new Blob([words], { type: "text/plain" })) })]);
+    button.textContent = "Copied";
+    say("Copied.");
+    setTimeout(() => button.textContent === "Copied" && (button.textContent = label), 1200);
+  } catch {
+    notify(await text.then(() => "The browser does not allow copying. Select the text and copy it yourself.", ({ message }) => message));
+  }
+};
+on("copy", "click", (event) => copy(event, () => whole.text));
+on("command", "click", (event) => event.target.localName === "button" && copy(event, (command) => command));
+on("link", "click", (event) =>
+  copy(event, async () => {
+    const { name, before, part } = file;
+    const packed = await pack({ name, text: whole.text, before, at: view.at, part });
+    if (!packed) throw new Error("This file is too long for a link.");
+    history.replaceState(null, "", `#${packed}`);
+    return location.href;
+  }),
+);
+
+const openLink = async () => {
+  const given = await unpack(location.hash.slice(1));
+  if (!given || given.text.length > largest) return false;
+  await show(add(given));
+  return true;
+};
+addEventListener("hashchange", openLink);
+
+const theme = document.querySelector("header select");
+if (theme) {
+  theme.value = root.dataset.theme ?? "auto";
+  theme.addEventListener("change", () => {
+    const value = theme.value === "auto" ? "" : theme.value;
+    if (value) root.dataset.theme = value;
+    else delete root.dataset.theme;
+    localStorage.setItem("starlight-theme", value);
+  });
+}
+
+// a frame around the whole field only helps people who use the keyboard
+addEventListener("keydown", ({ key }) => key === "Tab" && root.classList.add("keys"));
+addEventListener("pointerdown", () => root.classList.remove("keys"));
+
+// iPhones put their keyboard over the page
+visualViewport?.addEventListener("resize", () => {
+  if (visualViewport.scale !== 1) return;
+  root.style.setProperty("--view", `${visualViewport.height}px`);
+  scrollTo(0, 0);
+});
 
 // ---- the start loads everything, so that the page needs no connection later
 
@@ -553,30 +448,22 @@ const load = async (address) => {
 };
 
 const start = async () => {
+  showBusy(true);
   const library = load("ymlio.wasm").then((answer) => answer.arrayBuffer());
-  const texts = Object.keys(examples).map(async (name) => {
-    examples[name].text = await (await load(`examples/${name}.yml`)).text();
-  });
-  const started = startWorker();
-  started.onmessage = ({ data: { id, answer, error } }) => {
-    const { resolve, reject } = waiting.get(id);
-    waiting.delete(id);
-    if (error) reject(new Error(error));
-    else resolve(answer);
-  };
-  started.onerror = () => waiting.forEach(({ reject }) => reject(new Error("the worker cannot run")));
-  worker = started;
-  await Promise.all(texts);
-  const buttons = byId("examples").querySelectorAll("button");
-  for (const button of buttons) button.addEventListener("click", () => showExample(button));
-  if (!whole.text) showExample(buttons[0]);
-  const bytes = await library;
-  await ask("start", bytes, [bytes]);
+  startWorker();
+  const names = ["compose.yml", "kubernetes.yml", "broken.yml"];
+  const texts = await Promise.all(names.map(async (name) => (await load(`examples/${name}`)).text()));
+  names.forEach((name, number) => add({ name, text: texts[number] }));
+  files[0].text = files[0].text.replace("nginx:1.27", "nginx:1.29");
+  if (!(await openLink())) await show(files[0]);
+  document.querySelector("main").classList.add("ready");
+  await ask("start", await library);
   isReady = true;
   work();
 };
 
 start().catch((error) => {
   console.error(error);
-  showText(byId("parts-message"), "The page could not be loaded completely. Load it again, or try another browser.");
+  showBusy(false);
+  notify("The page could not be loaded completely. Load it again, or try another browser.");
 });

@@ -13,15 +13,15 @@ const { YMLIO } = process.env;
 test("the commands on the page really do the same", { skip: !YMLIO && "YMLIO is not set" }, async () => {
   const library = await Library.from(await readFile(join(folder, "ymlio.wasm")));
   for (const [example, at, part, old, now] of [
-    ["compose", "services", 0, "1.27", "1.29"],
-    ["compose", "", 2, "9000", "9001"],
-    ["kubernetes", "", 1, "replicas: 2", "replicas: 3"],
+    ["compose", undefined, 0, "1.27", "1.29"],
+    ["compose", "", 1, "postgres:17", "postgres:18"],
+    ["kubernetes", undefined, 1, "replicas: 2", "replicas: 3"],
   ]) {
     const here = await mkdtemp(join(process.env.PROFILES ?? tmpdir(), "with-program-"));
     try {
       const text = await readFile(join(folder, "examples", `${example}.yml`), "utf8");
       await writeFile(join(here, "file.yml"), text);
-      const answer = library.look(text, "file.yml", at);
+      const answer = library.look(text, "file.yml", text, at);
       const run = (command) => execFileSync(YMLIO, command.split(" ").slice(1), { cwd: here, stdio: ["ignore", "pipe", "pipe"], env: { HOME: here } });
       run(answer.apart);
       for (const { name, text } of answer.files) assert.equal(await readFile(join(here, answer.folder, name), "utf8"), text);
@@ -30,9 +30,9 @@ test("the commands on the page really do the same", { skip: !YMLIO && "YMLIO is 
       changed.text = changed.text.replace(old, now);
       await writeFile(join(here, answer.folder, changed.name), changed.text);
       run(answer.back);
-      const back = library.putBack(text, at, answer.files);
+      const back = library.putBack(text, text, answer.at, answer.files);
       assert.equal(await readFile(join(here, "file.yml"), "utf8"), back.text);
-      assert.match(back.summary, /^1 line changed/);
+      assert.match(back.change.summary, /^1 line changed/);
     } finally {
       await rm(here, { recursive: true });
     }
