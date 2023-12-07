@@ -3,7 +3,13 @@ import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "no
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const addPlayground = (from, folder, address) => {
+/** Without the search, and without scripts and styles in the text, which the playground forbids. */
+const headerOf = (page) => {
+  const [header] = page.match(/<header[\s\S]*?<\/header>/);
+  return header.replace(/<(site-search|script)[\s\S]*?<\/\1>/g, "").replace(/ (?:style|data-astro-cid-\w+)(?:="[^"]*")?/g, "");
+};
+
+const addPlayground = (from, folder, address, header) => {
   if (!existsSync(join(from, "ymlio.wasm"))) throw new Error("the playground is missing, run playground/build.sh first");
   cpSync(from, folder, { recursive: true });
   const page = join(folder, "index.html");
@@ -16,7 +22,7 @@ const addPlayground = (from, folder, address) => {
     `<meta property="og:description" content="${description}">`,
     `<meta property="og:image" content="${new URL("preview.png", address).href}">`,
   ];
-  writeFileSync(page, text.replace("</head>", `${lines.join("\n")}\n</head>`));
+  writeFileSync(page, text.replace("</head>", `${lines.join("\n")}\n</head>`).replace(/<header>.*<\/header>/, () => header));
 };
 
 /** Links of the built pages that lead nowhere, each with its page. */
@@ -51,7 +57,7 @@ export const finish = (address) => ({
     "astro:build:done": ({ dir, logger }) => {
       const folder = fileURLToPath(dir);
       const playground = process.env.PLAYGROUND ?? fileURLToPath(new URL("../../playground/dist", import.meta.url));
-      addPlayground(playground, join(folder, "playground"), address);
+      addPlayground(playground, join(folder, "playground"), address, headerOf(readFileSync(join(folder, "404.html"), "utf8")));
       const dead = deadLinks(folder, address);
       if (dead.length) throw new Error(`these links lead nowhere:\n${dead.join("\n")}`);
       logger.info("every link leads to a page");

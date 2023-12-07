@@ -85,6 +85,22 @@ describe("for search engines", () => {
   });
 });
 
+/** The largest difference of a colour between two pictures of the same size, from 0 to 255. */
+const difference = (tab, ...pictures) =>
+  tab.evaluate(async (pictures) => {
+    const [one, two] = await Promise.all(
+      pictures.map(async (picture) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${picture}`;
+        await image.decode();
+        const canvas = new OffscreenCanvas(image.width, image.height).getContext("2d");
+        canvas.drawImage(image, 0, 0);
+        return canvas.getImageData(0, 0, image.width, image.height).data;
+      }),
+    );
+    return one.reduce((most, value, place) => Math.max(most, Math.abs(value - two[place])), 0);
+  }, pictures);
+
 describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () => {
   let server, browser, stop;
   before(async () => {
@@ -194,9 +210,43 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
 
   test("the playground works below the site and leads back", async () => {
     const tab = await open("playground/");
-    await tab.waitForSelector("#names [role=tab]");
+    await tab.waitForSelector("#part .is-key");
+    const links = await tab.$$eval("header a, #command a", (all) => all.map((link) => link.href));
+    assert.deepEqual(links, [server.address, `${server.address}docs/`, `${server.address}playground/`, "https://github.com/mekkyz/ymlio", `${server.address}docs/installation/`]);
     await Promise.all([tab.waitForNavigation(), tab.click("header a")]);
     assert.equal(tab.url(), server.address);
+    assert.deepEqual(tab.mistakes, []);
+  });
+
+  test("the choice of light or dark in the playground counts for the whole site", async () => {
+    const tab = await open("playground/");
+    const theme = () => tab.evaluate(() => [document.documentElement.dataset.theme, getComputedStyle(document.body).backgroundColor]);
+    await tab.select("header select", "dark");
+    assert.deepEqual(await theme(), ["dark", "rgb(29, 31, 33)"]);
+    await tab.goto(`${server.address}docs/`);
+    assert.equal((await theme())[0], "dark");
+    await tab.select("starlight-theme-select select", "light");
+    await tab.goto(`${server.address}playground/`);
+    assert.deepEqual(await theme(), ["light", "rgb(255, 255, 255)"]);
+    await tab.select("header select", "auto");
+    assert.deepEqual(await theme(), [null, "rgb(255, 255, 255)"]);
+  });
+
+  test("the header of the playground looks like the one of the docs", async () => {
+    for (const [scheme, stored] of [["light", ""], ["light", "dark"]]) {
+      const pictures = [];
+      for (const path of ["docs/", "playground/"]) {
+        const tab = await open(path, { scheme });
+        await tab.evaluate((stored) => localStorage.setItem("starlight-theme", stored), stored);
+        await tab.reload({ waitUntil: "networkidle0" });
+        // the search between the name and the links is only in the docs
+        for (const clip of [{ x: 0, y: 0, width: 120, height: 64 }, { x: 900, y: 0, width: 400, height: 64 }]) pictures.push(await tab.screenshot({ clip, encoding: "base64" }));
+        await tab.browserContext().close();
+      }
+      const tab = await open("404.html");
+      for (const side of [0, 1]) assert.ok((await difference(tab, pictures[side], pictures[side + 2])) < 40, `${scheme} ${stored}, ${side ? "right" : "left"}`);
+      await tab.browserContext().close();
+    }
   });
 
   for (const scheme of ["light", "dark"]) {
