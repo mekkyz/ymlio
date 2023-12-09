@@ -248,6 +248,40 @@ web:
   ports:
     - 80
   name: "nginx"
+=== spaces and a tab in place of the whole indentation, on the last key of a map
+services:
+  web:
+    image: nginx
+  <TAB>ports: [80]
+  db:
+    image: postgres
+-> 1) 4:3 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write 4 spaces and no tab
+-> 2) 4:3 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write 2 spaces and no tab
+-> text
+services:
+  web:
+    image: nginx
+    ports: [80]
+  db:
+    image: postgres
+=== a tab too many behind the right indentation
+services:
+  web:
+    image: nginx
+    <TAB>ports: [80]
+-> 1) 4:5 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write 4 spaces and no tab
+-> 2) 4:5 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write 2 spaces and no tab
+-> 3) 4:5 tab: a tab is used for the indentation, but YAML allows only spaces there
+   write 0 spaces and no tab
+-> text
+services:
+  web:
+    image: nginx
+    ports: [80]
 === a tab behind the spaces before a value that needs quotes
 log:
   <TAB>level: @home
