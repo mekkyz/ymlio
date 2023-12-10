@@ -2,6 +2,7 @@
 
 mod new_entry;
 mod new_value;
+mod same_comments;
 #[cfg(test)]
 mod tests;
 mod together;
@@ -20,13 +21,14 @@ use crate::parser::{Options, Templates, parse_with};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::proof::Proof;
-use crate::put::{Put, Way, first_possible, with_value};
+use crate::put::{Put, Value, Way, first_possible, with_value};
 use crate::template;
 use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Tree};
 use crate::write::parse_plain;
 use new_entry::{first_in_document, wrapped};
 use new_value::new_value;
+use same_comments::with_same_comments;
 
 /// How the text of a new value is read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -157,6 +159,10 @@ pub(crate) fn first_proven(
     first_possible(|way| expected.prove(places, &edits(way)?))
 }
 
+fn is_only_blanks(line: &str) -> bool {
+    line.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+}
+
 /// Adds the line break that block text needs at the end of a file.
 pub(crate) fn with_last_break(places: &Places, value: &str, mut edits: Vec<Edit>) -> Vec<Edit> {
     let tree = parse_plain(value);
@@ -167,7 +173,7 @@ pub(crate) fn with_last_break(places: &Places, value: &str, mut edits: Vec<Edit>
     if let Some(last) = edits.last_mut()
         && last.span.end as usize == places.text.len()
         && ends_with_text
-        && value.ends_with(['\n', '\r'])
+        && is_only_blanks(value.rsplit(['\n', '\r']).next().unwrap_or_default())
     {
         last.text.push_str(places.newline);
     }
@@ -177,23 +183,36 @@ pub(crate) fn with_last_break(places: &Places, value: &str, mut edits: Vec<Edit>
 pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(String, Checked)> {
     let tree = parse_plain(value);
     let new = Places::new(&tree);
-    let expected = |replaced: Option<Span>| {
+    let expected = |replaced: &[Span]| {
         let mut expected = Expected::like(places);
         expected.replace(old, Item::whole(&tree));
         let inside = places.comments_between(places.start(old), places.end(old));
         let header = places.header_comments(old).len();
         let inside = inside.iter().skip(header).map(|comment| comment.span);
-        expected.drop_comments(places, inside.chain(replaced));
+        expected.drop_comments(places, inside.chain(replaced.iter().copied()));
         expected.comments.extend(tree.comment_texts());
         expected
     };
+    let has_comments = !new.comments.is_empty();
+    let with_same = |also_below| {
+        let root = new.root(0).filter(|_| has_comments);
+        root.and_then(|root| with_same_comments(places, old, &new, root, also_below))
+    };
+    let plain = (Put::new(places, old), Vec::new());
+    for (put, same) in [with_same(true), Some(plain)].into_iter().flatten() {
+        if put.has_text(&Value::new(&new))
+            && let Ok(done) = expected(&same).prove(places, &[])
+        {
+            return Ok(done);
+        }
+    }
     // a comment behind the new value takes the place of the one behind the old value
     let root = new.root(0).filter(|_| new.comments.len() == 1);
     let both = comment_behind(places, old).zip(root.and_then(|root| Some((root, comment_behind(&new, root)?))));
     if let Some((old_comment, (root, new_comment))) = both {
         let span = old_comment.span;
         let bare = slice(value, new.start(root), new.end(root));
-        let done = first_proven(places, &expected(Some(span)), |way| {
+        let done = first_proven(places, &expected(&[span]), |way| {
             let mut edits = Put::new(places, old).edits(bare, way)?;
             let text = tree.raw(new_comment.span).to_string();
             edits.push(Edit { span, text });
@@ -203,7 +222,23 @@ pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(St
             return done;
         }
     }
-    first_proven(places, &expected(None), |way| put_edits(places, old, value, way))
+    for (put, same) in [with_same(true), with_same(false)].into_iter().flatten() {
+        let rest = slice(
+            places.text,
+            line_end(places.text, places.end_without_break(old)),
+            places.text.len(),
+        );
+        let done = first_proven(places, &expected(&same), |way| put_edits(&put, value, way));
+        // the lines below stay as they are, also the comments that are the same
+        if let Ok((text, checked)) = done
+            && text.ends_with(rest)
+        {
+            return Ok((text, checked));
+        }
+    }
+    first_proven(places, &expected(&[]), |way| {
+        put_edits(&Put::new(places, old), value, way)
+    })
 }
 
 /// The comment on the last line of a value outside of brackets.
@@ -216,10 +251,10 @@ fn comment_behind<'p>(places: &'p Places, id: NodeId) -> Option<&'p Comment> {
     places.comments_between(end, line_end(places.text, end)).first()
 }
 
-fn put_edits(places: &Places, old: NodeId, value: &str, way: Way) -> Result<Vec<Edit>> {
-    let edits = Put::new(places, old).edits(value, way)?;
+pub(crate) fn put_edits(put: &Put, value: &str, way: Way) -> Result<Vec<Edit>> {
+    let edits = put.edits(value, way)?;
     with_value(value, way, false, |value| {
-        Ok(with_last_break(places, value.places.text, edits.clone()))
+        Ok(with_last_break(put.places, value.places.text, edits.clone()))
     })
     .or(Ok(edits))
 }

@@ -1131,6 +1131,47 @@ fn a_new_comment_replaces_the_one_on_the_same_line() {
     }
 }
 
+#[test]
+fn comments_that_a_new_value_brings_again_stand_there_once() {
+    for (text, value, expected) in [
+        ("a: 80\nb: 1\n", "- 80 # web", "a:\n  - 80 # web\nb: 1\n"),
+        ("a:\n  - 80 # web\nb: 1\n", "- 80 # web", "a:\n  - 80 # web\nb: 1\n"),
+        ("a:\n  - 80 # web\nb: 1\n", "- 81 # api", "a:\n  - 81 # api\nb: 1\n"),
+        ("a: # x\n  b: 1 # y\n", "b: 2 # z", "a: # x\n  b: 2 # z\n"),
+        (
+            "a:\n- 1 # x\nb: 1\n",
+            "- 1 # x\n- 2 # y",
+            "a:\n- 1 # x\n- 2 # y\nb: 1\n",
+        ),
+        (
+            "a:\n  # u\n  - 1\n  # v\nb: 1\n",
+            "# u\n- 2\n# v",
+            "a:\n  # u\n  - 2\n  # v\nb: 1\n",
+        ),
+        ("a: 1\n  # v\nb: 1\n", "2\n# v", "a: 2\n  # v\nb: 1\n"),
+        ("a: !t # x\n  - 1\n", "!t # x\n- 2", "a: !t # x\n  - 2\n"),
+        ("a: | # x\n  y\nb: 1\n", "| # x\n  z\n", "a: | # x\n  z\nb: 1\n"),
+        (
+            "a:\n      b: 1\n      # v\n",
+            "b: 1\n# v",
+            "a:\n      b: 1\n      # v\n",
+        ),
+        ("a: [1,\n        2]\n", "[1,\n2]", "a: [1,\n        2]\n"),
+        // these comments say something else or belong to b
+        ("a: 1 # x\nb: 1\n", "- 1 # y", "a: # x\n  - 1 # y\nb: 1\n"),
+        (
+            "a:\n  - 1 # x\nb: 1\n",
+            "# u\n- 1 # y",
+            "a: # x\n  # u\n  - 1 # y\nb: 1\n",
+        ),
+        ("a: 1\n# v\nb: 1\n", "1\n# v", "a: 1\n  # v\n# v\nb: 1\n"),
+        ("a: # u\n  - 1\n", "# u\n- 1", "a: # u\n  # u\n  - 1\n"),
+    ] {
+        assert_eq!(set(text, "a", value, ReadAs::Yaml), expected, "{text:?} with {value:?}");
+        assert_eq!(set(expected, "a", value, ReadAs::Yaml), expected, "twice, {value:?}");
+    }
+}
+
 /// libyaml and PyYAML take such a tab as indentation, also in brackets.
 #[test]
 fn a_word_never_stands_before_a_tab_that_programs_refuse() {

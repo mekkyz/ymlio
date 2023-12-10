@@ -351,11 +351,13 @@ fn check_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value
     }
     let span = tree.node(target.node).outer();
     let found = comments(&after_tree);
-    let new = comments(&yaml(value));
-    // a comment behind the new value can replace the one behind the old value
+    let value_tree = yaml(value);
+    let new_root = value_tree.documents().first().and_then(|document| document.root);
+    let new = new_root.and_then(|root| comment_behind(&value_tree, value_tree.node(root).span));
+    // the comment behind the new value can replace the one behind the old value
     let can_be_replaced = |comment: Span| {
-        let gap = text.get(span.end as usize..comment.start as usize);
-        gap.is_some_and(|gap| gap.trim_matches([' ', '\t']).is_empty()) && new.len() == 1 && found.contains(&new[0])
+        comment_behind(tree, span).is_some_and(|(old, _)| old == comment)
+            && new.as_ref().is_some_and(|(_, new)| found.contains(new))
     };
     let outside: Vec<String> = tree
         .comments()
@@ -363,6 +365,18 @@ fn check_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value
         .map(|comment| tree.raw(comment.span).trim_end().to_string())
         .collect();
     none_is_lost(&outside, &found, &describe(0, text, target, value, after));
+}
+
+/// The comment on the last line of a value.
+fn comment_behind(tree: &Tree, value: Span) -> Option<(Span, String)> {
+    let mut spans = tree.comments().map(|comment| comment.span);
+    let found = spans.find(|span| span.start >= value.end)?;
+    let gap = tree.raw(Span {
+        start: value.end,
+        end: found.start,
+    });
+    let is_beside = gap.trim_matches([' ', '\t']).is_empty();
+    is_beside.then(|| (found, tree.raw(found).trim_end().to_string()))
 }
 
 fn add_entry(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: &str, read_as: ReadAs) {
