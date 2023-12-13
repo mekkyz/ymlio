@@ -50,7 +50,7 @@ $ echo '[{op: remove, path: /services/db}]' | ymlio patch compose.yml -
 changed compose.yml (2 lines removed, 4 stay exactly as they are)
 ```
 
-A second run stops at the test, because the image is another one now:
+A second run stops at the test, because the image has changed:
 
 ```console
 $ ymlio patch compose.yml patch.yml
@@ -59,7 +59,7 @@ error: compose.yml: operation 1 of the patch: /services/web/image has another va
   tip: nothing was changed
 ```
 
-How scripts use this, and what the exit codes mean: [Exit codes, JSON and JSON Patch for scripts](../programs.md#json-patch).
+The exit codes and the limits are in [Exit codes, JSON and JSON Patch for scripts](../programs.md#json-patch).
 
 ## Flags
 

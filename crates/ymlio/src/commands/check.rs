@@ -19,8 +19,8 @@ pub(super) const ENTRY: Entry = Entry {
     line: "do a file and its parts still say the same?",
     summary: "Check that a file and its parts say the same",
     text: "
-Looks whether the parts in DIR are the ones that 'ymlio split' would write. Use
-the same --at, --by and --name as for the split. Without DIR it is this folder.
+Compares the parts in DIR with the ones that 'ymlio split' would write. Use the
+same --at, --by and --name as for the split. Without DIR it is this folder.
 
 YAML parts are compared by meaning, so a changed comment is no difference here.
 'ymlio combine' with --into and --dry-run shows it. Other texts have to be the

@@ -8,7 +8,7 @@ ymlio split FILE [OPTIONS]
 
 Every value and every comment ends up in one of the new files. If a comment has no place there, a note names it, so keep `FILE` in this case.
 
-One document gives one file for each key, and `--at services` gives one for each key below services. The file is called like the key, with `.yml` behind it if the key does not end like this. A key with `/` at its end is a folder, with the keys below it as files.
+One document gives one file for each key, and `--at services` gives one for each key below services. The file gets the name of the key, with `.yml` added if it is not there yet. A key with `/` at its end is a folder, with the keys below it as files.
 
 Several documents (`---`) give one file for each of them, and Kubernetes objects are called `kind-name.yml`. A file with only one object needs `--by document` for this.
 
