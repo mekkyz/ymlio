@@ -82,7 +82,7 @@ too-far.yml:3: possible repair: write 2 spaces before it
 1 finding in 1 file
 ```
 
-If the line looks fine, look at the one above it, because a missing colon there gives the same message:
+If the line looks fine, look at the one above it. Its colon is missing, as here, or the space after the colon, as in `image:nginx`:
 
 <!-- file: missing.yml -->
 ```yaml
@@ -103,6 +103,8 @@ missing.yml:2: possible repair: write a colon at the end of this line
 
 1 finding in 1 file
 ```
+
+If another key stands above `environment`, kubectl and PyYAML say `could not find expected ':'` for this.
 
 ### did not find expected key
 
@@ -131,8 +133,58 @@ too-short.yml:4: possible repair: write 4 spaces before it
 1 finding in 1 file
 ```
 
-The other cause is a quote. Either it is never closed, as in the first example on this page, and then the mistake is above the line that is
-named. Or something follows after the closing quote, as in `command: "nginx" -g`, and then the whole value needs quotes.
+The other cause is a quote. If it is never closed and another quote follows later, as in the first example on this page, the mistake is
+above the line that is named. If something follows after the closing quote, as in `command: "nginx" -g`, the whole value needs quotes.
+
+### found unexpected end of stream
+
+A quote is never closed, and no other one follows. The line that is named is the end of the file, but the mistake can be far above it:
+
+<!-- file: open-quote.yml -->
+```yaml
+web:
+  image: "nginx:1.29
+  ports:
+    - 80:80
+```
+
+```console
+$ ymlio lint open-quote.yml
+open-quote.yml:2:10: This is not valid YAML: the quote " is never closed. Add the missing quote at the end of this line. (syntax)
+open-quote.yml:2: possible repair: write " at the end of the value
+  - 2 |   image: "nginx:1.29
+  + 2 |   image: "nginx:1.29"
+
+  With this change the file can be read. Nothing was written.
+
+1 finding in 1 file
+```
+
+### did not find expected '-' indicator
+
+A line among the items of a list has no dash. PyYAML says `expected <block end>, but found '?'`. If the line is a new item, it needs a dash.
+If it belongs to the item above, it needs more spaces:
+
+<!-- file: no-dash.yml -->
+```yaml
+steps:
+  - name: build
+  run: make
+```
+
+```console
+$ ymlio lint no-dash.yml
+no-dash.yml:3:3: This is not valid YAML: this line is among the items of a list, but it has no dash. Write "- " before it, or use more spaces if it belongs to the item above. (syntax)
+no-dash.yml:3: possible repair: start it below the first letter after the dash
+  - 3 |   run: make
+  + 3 |     run: make
+
+  With this change the file can be read. Nothing was written.
+  Another possible repair, line 3, this line is among the items of a list, but it has no dash: write - and a space before it
+  Another possible repair, line 3, this line has 2 spaces too many at the start: write 0 spaces before it
+
+1 finding in 1 file
+```
 
 ### found character that cannot start any token
 
@@ -156,31 +208,36 @@ tab.yml:2: possible repair: write 2 spaces and no tab
 1 finding in 1 file
 ```
 
-If it is not a tab, the value starts with `%`, `@` or a backtick. Put it in quotes, such as `image: "@shop/web"`.
+Further down in a file, Docker Compose and kubectl say `found a tab character that violates indentation` for the same mistake.
+
+If there is no tab, the value starts with `%`, `@` or a backtick. Put it in quotes, such as `image: "@shop/web"`.
 
 ### could not find expected ':'
 
-A space is missing behind a dash, one line above the line that is named:
+A key has no colon, one line above the line that is named:
 
-<!-- file: dash.yml -->
+<!-- file: no-colon.yml -->
 ```yaml
-ports:
-  - "80:80"
-  -"443:443"
+web:
+  image: nginx
+  ports
+  restart: always
 ```
 
 ```console
-$ ymlio lint dash.yml
-dash.yml:3:4: This is not valid YAML: a space is missing after the dash of "-"443:443"". Write a dash, a space and then the value. (syntax)
-dash.yml:3: possible repair: write a space after the dash
-  - 3 |   -"443:443"
-  + 3 |   - "443:443"
+$ ymlio lint no-colon.yml
+no-colon.yml:3:8: This is not valid YAML: a colon is missing after "ports". Add a colon and a space after the key, or indent the line if it belongs to the value above. (syntax)
+no-colon.yml:3: possible repair: write a colon at the end of this line
+  - 3 |   ports
+  + 3 |   ports:
 
   With this change the file can be read. Nothing was written.
-  Another possible repair, line 3, "-"443:443"" is not YAML, it does not belong to the file: remove this line
+  Another possible repair, line 3, this line belongs to the value above, so it needs spaces at its start: write spaces before it
 
 1 finding in 1 file
 ```
+
+A missing space gives the same message, after a colon as in `image:nginx` or after a dash as in `-"443:443"`.
 
 ### did not find expected ',' or ']'
 
@@ -208,7 +265,7 @@ bracket.yml:2: possible repair: write ] at the end of this line
 
 ### did not find expected hexadecimal number
 
-This is a Windows path in double quotes. A backslash has a special meaning there, and `\U` stands for a character by its number:
+This is a Windows path in double quotes. A backslash has a special meaning there, and `\U` starts the number of a character:
 
 <!-- file: backslash.yml -->
 ```yaml
@@ -228,13 +285,16 @@ backslash.yml:1: possible repair: write two backslashes
 ```
 
 Take single quotes here, as in `'C:\Users\anna:/data'`, because a backslash is only a backslash in them. With the possible repair the file
-loads, but `\a` has a special meaning too, so the path would be wrong.
+loads, but `\a` has a special meaning too, so the path would be wrong. For `"C:\data"` the message is `found unknown escape character`, and
+single quotes help there too.
 
 ### unknown anchor 'defaults' referenced
 
-PyYAML says "found undefined alias". `*defaults` stands for a block that has `&defaults` in front of it, and there is none above it in this
-file. That happens if you copy a service into another file. If a text starts with a star, Docker Compose says the same, and the text needs
-quotes:
+PyYAML says `found undefined alias`. `*defaults` is an alias: it repeats the block with the anchor `&defaults` in front of it, and there is
+none above it in this file. That happens if you copy a service into another file.
+
+If a text starts with a star, it needs quotes. Docker Compose gives the same message for it, and kubectl and PyYAML say
+`expected alphabetic or numeric character`:
 
 <!-- file: star.yml -->
 ```yaml
@@ -247,7 +307,7 @@ star.yml:1:9: There is no anchor &.example.org above *.example.org in this docum
 1 finding in 1 file
 ```
 
-### mapping key "image" already defined at line 3
+### mapping key "image" already defined
 
 The same key is there twice. PyYAML says nothing and takes the last one, so the first value is lost without a message:
 
@@ -266,8 +326,8 @@ twice.yml:3:3: The key image is already on line 2, so one of the two values is l
 
 ### invalid leading UTF-8 octet
 
-The file was saved in the old Windows encoding, and it has a letter such as `ü` in it. In VS Code, click on the encoding at the bottom right
-and choose "Save with Encoding" and then "UTF-8". In Notepad it is a field in the window of "Save as". ymlio also names the place:
+The file was saved in the old Windows encoding, and it has a letter such as `ü` in it. PyYAML says
+`'utf-8' codec can't decode byte 0xfc`. ymlio names the place:
 
 <!-- run
 printf 'name: B\374cher\n' > shop.yml
@@ -277,6 +337,10 @@ $ ymlio lint shop.yml
 shop.yml:1:8: The file is not UTF-8 text, so it cannot be read. Save the file as UTF-8. (syntax)
 1 finding in 1 file
 ```
+
+In VS Code, click on the encoding at the bottom right and choose "Reopen with Encoding" and "Western (Windows 1252)". When the letters look
+right, click there again and choose "Save with Encoding" and "UTF-8". If you save without the first step, the letters are lost. In Notepad,
+choose UTF-8 in the window of "Save as".
 
 ## What ymlio does not check
 
@@ -301,8 +365,8 @@ while you type.
 
 ### the part db.yml is missing, or the file has no entry in compose.yml
 
-Somebody deleted, renamed or added a file. `combine` adds a new file by itself, and `--delete` removes the entry of a missing one, see
-[new, renamed and deleted parts](way-back.md#new-renamed-and-deleted-parts).
+Somebody deleted, renamed or added a file, or added the service to `compose.yml`. In the last case `--delete` would remove it again, so
+read [new, renamed and deleted parts](way-back.md#new-renamed-and-deleted-parts) first.
 
 ### there is nothing at services.wbe
 
