@@ -45,7 +45,8 @@ changed k8s.yml (1 line changed, 19 stay exactly as they are)
 ```
 
 If you only want to apply the parts, you do not have to put them back, because `kubectl apply -f k8s/` reads a whole folder. If the parts
-and the file stay side by side, read [what happens when somebody changes the file](way-back.md#the-parts-win).
+and the file stay side by side, read [what happens when somebody changes the file](way-back.md#the-parts-win) and
+[what happens when a part is deleted](way-back.md#new-renamed-and-deleted-parts).
 
 [kubectl-slice](https://github.com/patrickdappollonio/kubectl-slice) splits manifests as well, and it can leave out objects by kind and
 name while it does so. It cannot put the files back.
@@ -53,7 +54,8 @@ name while it does so. It cannot put the files back.
 ## Other names for the files
 
 `--name` takes a pattern. It knows `{kind}`, `{name}`, `{namespace}`, `{key}` and `{index}`, and any path in the object, such as
-`{metadata.labels.app}`. `{kind}` becomes lower case, a name stays as it is. A `/` in the pattern makes folders:
+`{metadata.labels.app}`. `{kind}` becomes lower case, a name stays as it is. A `/` in the pattern makes folders, and then `kubectl` needs
+`-R` to read them:
 
 ```console
 $ ymlio split k8s.yml -o objects --name '{metadata.name}/{kind}.yml'
