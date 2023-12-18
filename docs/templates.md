@@ -32,7 +32,10 @@ $ grep revisionHistoryLimit deployment.yaml
   revisionHistoryLimit: 3   # enough to go back
 ```
 
-In most charts the version of an image stands in `values.yaml`, and it is easier to [change it there](image-versions.md#helm-and-kustomize).
+In most charts the version of an image is in `values.yaml`, and it is easier to [change it there](image-versions.md#helm-and-kustomize).
+
+Change a template with a line such as `{{- if }}` by its own name, as here. If you name a folder, `set` leaves such files out and only
+says so, and the exit code is still 0.
 
 ## What ymlio refuses
 
@@ -73,7 +76,10 @@ error: deployment.yaml: this is a template and stays in one piece, because a cut
 ```
 
 `[0]` is the first item of a list as you see it in the template. If there is an `if` or a `range` around it, the first item of the result
-can be another one. Templates with `<% %>` cannot be read at all.
+can be another one.
+
+A file for Ruby on Rails with a line such as `<% if %>` cannot be read at all. `<%= %>` as a value, as in most `database.yml` files, is a
+normal text for ymlio.
 
 ## Check what the template produces
 
