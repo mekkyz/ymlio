@@ -29,8 +29,8 @@ changed lines and writes nothing.
 
 ## A text stays a text
 
-Without quotes, YAML reads `3.10` as the number 3.1. So if the old value is a text, `set` writes a text again, with quotes where it needs
-them:
+Without quotes, YAML reads `3.10` as the number 3.1. So if the old value is a text (a string), `set` writes a text again, with quotes where
+it needs them:
 
 ```console
 $ ymlio set compose.yml services.web.environment.VERSION 3.10
@@ -135,8 +135,10 @@ k8s/web.yml:4        spec.replicas  1 -> 3
 2 values in 2 files changed
 ```
 
-A folder means all `.yml` and `.yaml` files in it and below it, also in hidden folders. If one of them cannot be changed, none is. A
-pattern such as `'k8s/*.yml'` takes only the `.yml` files in `k8s` itself, and `'k8s/**/*.yml'` goes deeper. Write it in quotes, so that
+A folder means all `.yml` and `.yaml` files in it and below it, also in hidden folders. If one of them cannot be read, none is changed.
+But templates with lines such as `{{- if }}` are only left out and named, so [change those one by one](templates.md).
+
+A pattern such as `'k8s/*.yml'` takes only the `.yml` files in `k8s` itself, and `'k8s/**/*.yml'` goes deeper. Write it in quotes, so that
 your shell leaves it alone.
 
 A file without this path stays as it is. If you want to add a key everywhere, `--create` needs a `--where` that says which objects get it.
@@ -188,8 +190,11 @@ $ ymlio delete compose.yml services.web --dry-run
 dry run, nothing was written (5 lines removed, 5 stay exactly as they are)
 ```
 
-Comments directly above an entry and beside it go too, and so do those below it that are indented further. A comment that belongs to the
-next entry stays, and so does everything behind a blank line. If another place still uses the entry with `*`, it is not deleted.
+Comments above, beside and directly below an entry go with it. If the next entry follows them without a blank line, the ones in its column
+belong to it and stay. So a service that is commented out right below the deleted one can go too. Put a blank line above it if you want to
+keep it, because everything behind a blank line stays.
+
+If another place still uses the entry with an alias (`*name`), it is not deleted.
 
 ## If another tool fits better
 
