@@ -18,6 +18,12 @@ ymlio reads files that may come from strangers, so these are vulnerabilities:
 A wrong result that harms nobody is a normal [issue](https://github.com/mekkyz/ymlio/issues). So is `ymlio log` if it needs a minute
 in a repository that was made for it.
 
+## Check what is in a release
+
+Two builds of one commit give the same bytes, so you can build a file of a release yourself and compare. The list of all crates is in the
+`.sbom.json` file next to each archive and in the program itself: `cargo audit bin ymlio` looks for known vulnerabilities.
+[Check a download](docs/installation.md#check-a-download) shows how to test the checksum and the signature.
+
 ## Versions
 
 Only the newest version gets fixes.
