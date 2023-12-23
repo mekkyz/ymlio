@@ -46,5 +46,4 @@ Name: shop # as it was written
 Files that were split with 0.1 have lost their comments and maybe more. Split the original again if you still have it.
 
 To get the new version, [install ymlio](installation.md) and delete the old program, which is in `$(go env GOPATH)/bin`. A
-`go install github.com/mekkyz/ymlio@latest` no longer works, because version 1.0 is written in Rust. With `@v0.1.5` in place of `@latest` it
-still installs the old version.
+`go install github.com/mekkyz/ymlio@latest` no longer works, because version 1.0 is written in Rust.
