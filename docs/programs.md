@@ -89,8 +89,8 @@ $ ymlio check compose.yml services --at services --format json 2> /dev/null
 }
 ```
 
-`problem` is `different`, `missing` (there is no such part), `new` (there is no entry in `compose.yml`) or `unreadable`. For a part that is
-plain text, `line` stands in place of `differences`.
+`problem` is `different`, `missing` (there is no such part), `new` (there is no entry in `compose.yml`) or `unreadable`. A part that is
+plain text has `line` in place of `differences`.
 
 ```console
 $ ymlio split compose.yml --dry-run --format json
@@ -164,9 +164,12 @@ $ ymlio log compose.yml services.web.image --format json
 }
 ```
 
+`change` is `added`, `changed`, `removed`, `renamed`, `moved`, `copied`, `comment` or `present`. `comment` only comes with `--comments`, and
+`present` means that the value was there already where the history ends, as in a shallow clone.
+
 `commit` is null for changes that are not committed. A `renamed`, `moved` or `copied` value has its old place in `from`, and a `removed` one
 its new place in `to` if there is one. `old` and `new` are complete here. `skipped` names versions that could not be read, and `ends_at` the
-oldest commits of a shallow copy.
+oldest commits of a shallow clone.
 
 Lines and columns start at 1. A minor version can add fields, so ignore the ones you do not know.
 
@@ -188,5 +191,5 @@ $ ymlio get compose.yml /services/web
 image: nginx:1.29
 ```
 
-Its paths work in all other commands too. If a `test` fails, nothing is written and the exit code is 1. A patch with hundreds of operations
-[takes some seconds](how-it-works.md#limits).
+Its paths work in all other commands too. If a `test` fails, nothing is written and the exit code is 1. A patch with 1000 operations can
+[take 10 to 20 seconds](how-it-works.md#limits).
