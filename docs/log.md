@@ -1,6 +1,6 @@
 # Find out who changed a YAML value in git
 
-`ymlio log` shows who changed one value of a YAML file, when and why, also after somebody formatted, renamed or split the file.
+`ymlio log` shows who changed one value of a YAML file, when and why, even after somebody formatted, renamed or split the file.
 
 `git blame` cannot always tell you that, because it follows lines. After somebody sorted or formatted a file, it shows that commit for
 every line. Here it only knows the last two commits, and `ymlio log` goes back to the first one:
@@ -72,7 +72,7 @@ values.
 ## When ymlio follows a list
 
 An item in a list has no name of its own, so ymlio looks for the same `name` or `id` in the older version, then for the same content. If
-neither helps, it takes the item at the same position and says so in a note.
+neither helps, it takes the item at the same position. That can be another item, so look at the lines with `--patch` then.
 
 In a list such as `[PORT=80, DEBUG=1]`, the path `env[PORT=]` finds the item by the text in front of the `=`. `log` does not show a commit
 that only changed the order of a list. If the order matters, as in `command`, compare two versions with [`ymlio diff`](diff.md).

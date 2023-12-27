@@ -53,7 +53,7 @@ ymlio only trusts such a file if it wrote it itself. To recognise it, it keeps a
 ## Files, links and permissions
 
 A changed file keeps its owner, its permissions and its extended attributes. Its access list (ACL) is only kept on Linux. A read-only file
-is refused, also with `--force`. If only you can read a file, only you can read the parts that `split` makes of it.
+is refused, even with `--force`. If only you can read a file, only you can read the parts that `split` makes of it.
 
 If you name a symbolic link, the link stays and the file behind it is changed. If you name a folder, ymlio leaves out the links in it and
 names them. The other names of a hard link keep the old content, and a note says so.
