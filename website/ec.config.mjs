@@ -58,7 +58,7 @@ export default {
   plugins: [session],
   frames: { extractFileNameFromCode: false },
   minSyntaxHighlightingColorContrast: 4.5,
-  defaultProps: { wrap: true, overridesByLang: { "sh,text": { frame: "none", preserveIndent: false } } },
+  defaultProps: { wrap: true, overridesByLang: { "sh,text,powershell": { frame: "none", preserveIndent: false } } },
   styleOverrides: {
     borderRadius: "0.25rem",
     borderColor: "var(--line)",
