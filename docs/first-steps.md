@@ -209,8 +209,8 @@ compose.yml fits, 3 parts checked
 You have a small file for each service, and one `compose.yml` that the server gets. Try the same with a copy of your own file: split the
 copy, run `ymlio check` and `combine`, and see that nothing is different.
 
-If several services share values with `&` and `*`, read [how that works after a split](way-back.md#values-that-several-services-share)
-before you begin.
+If several services share values with `&` and `*`, read
+[how that works after a split](way-back.md#values-that-services-share-with-an-anchor) before you begin.
 
 ---
 

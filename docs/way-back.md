@@ -54,7 +54,7 @@ image: postgres:17
 ```
 
 One service is one file, and a comment above it goes along. The two notes are about
-[the values that `web` and `cart` share](#values-that-several-services-share).
+[the values that `web` and `cart` share](#values-that-services-share-with-an-anchor).
 
 `compose.yml` is still there and unchanged, so you have two copies now. You edit the parts, the server gets `compose.yml`, and both go into
 git.
@@ -133,7 +133,7 @@ the way back: ymlio combine services --into compose.yml --at services
 `check` compares values, so it does not see a comment that differs. `combine --dry-run` shows that too. To notice such changes early, let
 [GitHub or a commit hook](github-actions.md) run `check`.
 
-## Values that several services share
+## Values that services share with an anchor
 
 In this file, the anchor `&defaults` gives a name to a block, and the alias `*defaults` uses the block again. A part is a file of its own
 and cannot see the block, so `split` writes the values out:
