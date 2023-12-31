@@ -188,6 +188,10 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
       ["image tag", "image-versions"],
       ["homebrew", "installation"],
       ["yq", "changing-values"],
+      ["anchor", "way-back"],
+      ["string", "surprising-values"],
+      ["unexpected end of stream", "problems"],
+      ["command not found", "installation"],
     ]) {
       const found = await best(words);
       assert.ok(found.includes(`${base}docs/${page}/`), `${words}: ${found.join(", ")}`);
