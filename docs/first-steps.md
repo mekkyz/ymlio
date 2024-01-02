@@ -19,7 +19,7 @@ This is the line for Linux and macOS, [Windows has its own](installation.md#wind
 ymlio version
 ```
 
-If your shell does not find `ymlio`, add the line that the script printed to `~/.bashrc` or `~/.zshrc` and open a new terminal.
+If your shell says `command not found`, add the line that the script printed to `~/.bashrc` or `~/.zshrc` and open a new terminal.
 
 ## Write a compose.yml
 
@@ -206,8 +206,7 @@ compose.yml fits, 3 parts checked
 
 ## Now with your own file
 
-You have a small file for each service, and one `compose.yml` that the server gets. Try the same with a copy of your own file: split the
-copy, run `ymlio check` and `combine`, and see that nothing is different.
+Try the same with a copy of your own file: split the copy, run `ymlio check` and `combine`, and see that nothing is different.
 
 If several services share values with `&` and `*`, read
 [how that works after a split](way-back.md#values-that-services-share-with-an-anchor) before you begin.

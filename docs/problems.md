@@ -104,7 +104,7 @@ missing.yml:2: possible repair: write a colon at the end of this line
 1 finding in 1 file
 ```
 
-If another key stands above `environment`, kubectl and PyYAML say `could not find expected ':'` for this.
+If there is another key above `environment`, kubectl and PyYAML say `could not find expected ':'` for this.
 
 ### did not find expected key
 
