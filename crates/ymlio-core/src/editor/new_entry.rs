@@ -13,7 +13,9 @@ use crate::lines::{
 use crate::path::Step;
 use crate::problem::{Problem, Result};
 use crate::proof::same_value;
-use crate::put::{Site, Value, Way, edit, first_possible, no_way, place_into_nothing, text_in_brackets, with_value};
+use crate::put::{
+    Put, Site, Value, Way, edit, first_possible, no_way, place_into_nothing, text_in_brackets, with_value,
+};
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::{Comment, Kind, NodeId, TokenKind, Tree};
 use crate::write::{Braces, Spot, in_braces, is_json, parse_plain, quoted_if_needed, written_tag};
@@ -126,7 +128,9 @@ pub(crate) fn insert(
     let (start, end) = (places.start(collection), places.end(collection));
     if is_empty && places.comments_between(start, end).is_empty() {
         let text = value_with_entries(places, collection, entries)?;
-        return first_proven(places, &expected, |way| put_edits(places, collection, &text, way));
+        return first_proven(places, &expected, |way| {
+            put_edits(&Put::new(places, collection), &text, way)
+        });
     }
     first_proven(places, &expected, |way| {
         if is_empty {

@@ -97,6 +97,18 @@ fn set(text: &str, document: usize, path: &str, value: &str) -> Result<String> {
 }
 
 #[test]
+fn a_text_over_several_lines_belongs_to_its_action() {
+    let text = "a: 1\nb: [{{ \"x\n  y\" ~ \"}}, 5\" }}]\n";
+    let tree = parse(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    editor
+        .set(0, &"a".parse().unwrap(), "2", SetOptions::default())
+        .unwrap();
+    assert_eq!(editor.text(), text.replace("a: 1", "a: 2"));
+    assert!(tree.find(0, &"b[1]".parse().unwrap()).is_err());
+}
+
+#[test]
 fn values_without_an_action_can_be_read() {
     for (text, document, path, expected) in [
         (HELM, 0, "kind", "Deployment"),
