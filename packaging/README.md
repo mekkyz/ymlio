@@ -11,28 +11,24 @@ same files and the programs have started on Linux, macOS and Windows.
 
 If a job fails, press "Re-run failed jobs". It skips what is already public.
 
-## Publish everywhere, later
+## Places
 
-A release appears on GitHub only, until the repository variable `PUBLISH_EVERYWHERE` is `true`. Version 1.0.0 was put on crates.io and npm
-by hand, because `release.yml` can only publish a package that is there already. On crates.io nothing is left to do: `release.yml` may
-publish both crates ("trusted publishing"). Before the variable is set, the owner has to do this, in this order:
+A release always appears on GitHub. The repository variable `PUBLISH_TO` names the other places, such as `crates npm pypi homebrew`:
 
-1. Make an account with two-factor login on [PyPI](https://pypi.org). Add a "pending publisher" with the repository `mekkyz/ymlio`, the
-   workflow `release.yml` and the environment `release`. This does not reserve the name.
-2. Make the repositories `mekkyz/homebrew-tap` (empty, with a README) and `mekkyz/apt` (with the files of [apt](apt)). Give each one
-   its own deploy key with write access. The private keys are the secrets `TAP_DEPLOY_KEY` and `APT_DEPLOY_KEY` in the environment
-   `release`.
-3. Make the signing key for the apt source on your own computer and keep a copy offline. If it is lost, every user has to download
-   the source again. It is the secret `APT_SIGNING_KEY` in the environment `github-pages` of `mekkyz/apt`. Set the pages of that
-   repository to "GitHub Actions".
-4. Allow `release.yml` to publish on npm, as below.
-5. Set the variable and push the next version.
-6. Make the container image public, under "Packages". This cannot be undone.
-7. For winget, open a pull request for [winget-pkgs](https://github.com/microsoft/winget-pkgs) with the files of `winget/` from the run, in
-   `manifests/m/mekkyz/ymlio/VERSION`, for each version.
-8. Add the new ways to `README.md` and `docs/installation.md`. Until then, the hook for pre-commit uses the installed program, because
-   anybody could take the name `ymlio` on PyPI. Now it can install the package: `language: python` in `.pre-commit-hooks.yaml` and a
-   `setup.py` that needs `ymlio` in the same version.
+| Word | Place | What it needs |
+|---|---|---|
+| `crates` | crates.io | "trusted publishing" for both crates, done |
+| `npm` | npm | the permission [below](#npm) |
+| `pypi` | PyPI | a "pending publisher" with `mekkyz/ymlio`, `release.yml` and the environment `release`, done |
+| `homebrew` | Homebrew and Scoop, both in [homebrew-tap](https://github.com/mekkyz/homebrew-tap) | the secret `TAP_DEPLOY_KEY` in the environment `release`, done |
+| `apt` | `mekkyz/apt` with the files of [apt](apt), needs `homebrew` too | the secret `APT_DEPLOY_KEY`, and a signing key |
+| `image` | the container image on GitHub | make it public once, under "Packages". This cannot be undone |
+
+Make the signing key for apt on your own computer and keep a copy offline. If it is lost, every user has to download the source again. It is
+the secret `APT_SIGNING_KEY` in the environment `github-pages` of `mekkyz/apt`. Set the pages of that repository to "GitHub Actions".
+
+For winget, open a pull request for [winget-pkgs](https://github.com/microsoft/winget-pkgs) with the files of `winget/` from the run, in
+`manifests/m/mekkyz/ymlio/VERSION`, for each version.
 
 ## npm
 

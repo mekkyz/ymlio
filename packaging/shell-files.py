@@ -6,9 +6,12 @@ import pathlib
 import re
 import subprocess
 import sys
-import tempfile
 
 COMPLETION = {"bash": "ymlio.bash", "zsh": "_ymlio", "fish": "ymlio.fish", "powershell": "ymlio.ps1"}
+
+
+def said(program, *arguments):
+    return subprocess.run([program, *arguments], check=True, stdout=subprocess.PIPE).stdout.decode()
 
 
 def escaped(text):
@@ -16,27 +19,37 @@ def escaped(text):
     return re.sub(r"^\.", r"\\&.", text.replace("~", "\\(ti"), flags=re.MULTILINE)
 
 
-def manual_page(name, page):
-    """Expects a page of "ymlio docs": a title, maybe a sentence, and sections with one block of text each."""
-    parts = re.split(r"^## (.+)\n", page, flags=re.MULTILINE)
-    start, sections = parts[0], dict(zip(parts[1::2], parts[2::2]))
+def without_indentation(lines):
+    return re.sub(r"^  ", "", lines, flags=re.MULTILINE)
 
-    def block(text):
-        return re.search(r"```\w*\n(.*?)\n?```", text, re.DOTALL)[1]
 
-    if name == "ymlio":
-        sentence = block(sections["Description"]).splitlines()[0].rstrip(".")
-        sections.pop("Commands")
-    else:
-        sentence = start.splitlines()[2].rstrip(".")
-        sections = {"Synopsis": start, **sections}
-    result = [f'.TH "{name.upper()}" "1"', ".SH NAME", f"{escaped(name)} \\- {escaped(sentence)}"]
+def manual_page(name, sentence, sections):
+    result = [f'.TH "{name.upper()}" "1"', ".SH NAME", f"{escaped(name)} \\- {escaped(sentence.rstrip('.'))}"]
     for title, text in sections.items():
-        result += [f".SH {title.upper()}", ".nf", escaped(block(text)), ".fi"]
-    if name == "ymlio":
-        pages = [f"ymlio\\-{command}(1)" for command in re.findall(r"\(ymlio-(\w+)\.md\)", page)]
-        result += [".SH SEE ALSO", ", ".join(pages)]
+        result += [f".SH {title}", ".nf", escaped(text), ".fi"]
     return "\n".join(result) + "\n"
+
+
+def front_page(page, commands):
+    """Expects what "ymlio --help" prints."""
+    examples = page.split("\nTry\n")[1].split("\n\n")[0]
+    text = manual_page("ymlio", page.splitlines()[0], {"DESCRIPTION": page.rstrip(), "EXAMPLES": without_indentation(examples)})
+    return text + ".SH SEE ALSO\n" + ", ".join(f"ymlio\\-{command}(1)" for command in commands) + "\n"
+
+
+def command_page(command, page):
+    """Expects what "ymlio help COMMAND" prints: a sentence, a text, and the parts Usage, Arguments, Options and Examples."""
+    start, rest = page.rstrip().split("\nUsage: ")
+    sentence, description = start.rstrip().split("\n\n", 1)
+    usage, rest = rest.split("\n\n", 1)
+    flags, examples = rest.split("Options:\n")[1].split("\n\nExamples:\n")
+    sections = {
+        "SYNOPSIS": re.sub(r"^ +", "", usage, flags=re.MULTILINE),
+        "DESCRIPTION": description,
+        "EXAMPLES": without_indentation(examples),
+        "FLAGS": flags,
+    }
+    return manual_page(f"ymlio-{command}", sentence, sections)
 
 
 def main():
@@ -44,15 +57,14 @@ def main():
     for folder in ("man", "completion"):
         (output / folder).mkdir(parents=True, exist_ok=True)
     for shell, file in COMPLETION.items():
-        script = subprocess.run([program, "completion", shell], check=True, stdout=subprocess.PIPE).stdout
-        (output / "completion" / file).write_bytes(script)
-    with tempfile.TemporaryDirectory() as folder:
-        subprocess.run([program, "docs", folder], check=True, stderr=subprocess.DEVNULL)
-        for page in sorted(pathlib.Path(folder).glob("*.md")):
-            text = manual_page(page.stem, page.read_text(encoding="utf-8"))
-            # no time in it, so that two builds give the same bytes
-            data = gzip.compress(text.encode(), 9, mtime=0)
-            (output / "man" / f"{page.stem}.1.gz").write_bytes(data)
+        (output / "completion" / file).write_bytes(said(program, "completion", shell).encode())
+    front = said(program, "--help")
+    commands = [name for name in re.findall(r"^  ([a-z]+)  ", front, re.MULTILINE) if name != "help"]
+    pages = {"ymlio": front_page(front, commands)}
+    pages.update({f"ymlio-{command}": command_page(command, said(program, "help", command)) for command in commands})
+    for name, text in pages.items():
+        # no time in it, so that two builds give the same bytes
+        (output / "man" / f"{name}.1.gz").write_bytes(gzip.compress(text.encode(), 9, mtime=0))
 
 
 if __name__ == "__main__":

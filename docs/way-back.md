@@ -1,109 +1,202 @@
 # Split a Docker Compose file and put it back
 
-`ymlio split` writes each service of a `compose.yml` into its own file, and `ymlio combine` puts the parts back into it. What you did
-not change stays the same, byte for byte. Every other YAML file works in the same way.
+`ymlio split` writes each service of a `compose.yml` into its own file, and `ymlio combine` puts the files back into it. What you did
+not change stays the same, byte for byte.
+
+## Do you need this?
+
+Compose can read several files itself, with [include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) or with
+more than one `-f`. If nothing needs the one big file, do that, and there is nothing to put back. Each of those files has its own
+`services:` line, so the parts that ymlio writes do not fit there. ymlio is for a file that has to stay in one piece, because a server, a
+program or other people expect it.
+
+If you only want to change one service now and then, `ymlio edit compose.yml services.cart`
+[opens that part in your editor](changing-values.md#edit-one-part-in-your-editor) and leaves no second copy.
+
+## Split it
 
 <!-- file: compose.yml -->
 ```yaml
-name: demo
+name: shop
 
-services: # all of them
-  # the page
+x-defaults: &defaults
+  restart: always
+  environment:
+    DB_PORT: 5432
+
+services:
   web:
-    image:   "nginx:1.25"   # pinned
-    ports: [80, 443]
+    <<: *defaults
+    image: nginx:1.27
 
+  cart:
+    <<: *defaults
+    image: shop/cart:2.1
+
+  # only the shop can reach it
   db:
-    image: postgres
-
-volumes:
-  data:
+    image: postgres:17
 ```
 
-`--at` says where to take the file apart. `split` also prints the command for the way back:
+`--at` says where to take the file apart, and `-o` is the folder for the parts. With another path it works for every other YAML file.
 
 ```console
 $ ymlio split compose.yml --at services -o services
+note: compose.yml: line 10: the alias *defaults leads to another part, its value is written out in full
+note: compose.yml: line 14: the alias *defaults leads to another part, its value is written out in full
 created services/web.yml
+created services/cart.yml
 created services/db.yml
 the way back: ymlio combine services --into compose.yml --at services
-$ cat services/web.yml
-# all of them
-# the page
-image:   "nginx:1.25"   # pinned
-ports: [80, 443]
+$ cat services/db.yml
+# only the shop can reach it
+image: postgres:17
 ```
 
-Comments above a key or beside it go into the part.
+One service is one file, and a comment above it goes along. The two notes are about
+[the values that `web` and `cart` share](#values-that-services-share-with-an-anchor).
 
-If nothing changed, the file stays as it is:
+`compose.yml` is still there and unchanged, so you have two copies now. You edit the parts, the server gets `compose.yml`, and both go into
+git.
+
+## Change a part and put it back
+
+Edit `services/cart.yml` in your editor or with `ymlio set`. `check` says what does not match:
 
 ```console
-$ ymlio combine services --into compose.yml --at services
-compose.yml stays as it is, nothing is different
-```
-
-Now change one part and add another one. `check` shows what does not match and ends with exit code 1:
-
-```console
-$ ymlio set services/web.yml image nginx:1.29
-changed services/web.yml (1 line changed, 3 stay exactly as they are)
-$ echo 'image: redis' > services/cache.yml
+$ ymlio set services/cart.yml image shop/cart:2.2
+changed services/cart.yml (1 line changed, 4 stay exactly as they are)
 $ ymlio check compose.yml services --at services
-services/web.yml: ~ image: nginx:1.25 -> nginx:1.29
-services/cache.yml: the file has no entry in compose.yml
-compose.yml: 1 of 2 parts is missing or different
-1 file in services is new
+services/cart.yml: ~ image: shop/cart:2.1 -> shop/cart:2.2
+compose.yml: 1 of 3 parts is missing or different
   tip: ymlio combine services --into compose.yml --at services puts the parts into compose.yml
   tip: ymlio split compose.yml -o services --force --at services writes the parts again
 ```
 
-`--dry-run` shows the lines before anything is written:
+`combine` puts it back, and with `--dry-run` it only shows the lines:
 
 ```console
 $ ymlio combine services --into compose.yml --at services --dry-run
-replaced: services.web (line 6) with services/web.yml
-new: services.cache from services/cache.yml
+replaced: services.cart (line 14) with services/cart.yml
 --- compose.yml
 +++ compose.yml (changed)
-@@ -3,11 +3,14 @@
- services: # all of them
-   # the page
-   web:
--    image:   "nginx:1.25"   # pinned
-+    image:   "nginx:1.29"   # pinned
-     ports: [80, 443]
+@@ -12,7 +12,7 @@
  
+   cart:
+     <<: *defaults
+-    image: shop/cart:2.1
++    image: shop/cart:2.2
+ 
+   # only the shop can reach it
    db:
-     image: postgres
- 
-+  cache:
-+    image: redis
-+
- volumes:
-   data:
-dry run, nothing was written (1 line changed, 3 added, 12 stay exactly as they are)
+dry run, nothing was written (1 line changed, 18 stay exactly as they are)
 $ ymlio combine services --into compose.yml --at services
-replaced: services.web (line 6) with services/web.yml
-new: services.cache from services/cache.yml
-changed compose.yml (1 line changed, 3 added, 12 stay exactly as they are)
-$ ymlio check compose.yml services --at services
-compose.yml fits, 3 parts checked
+replaced: services.cart (line 14) with services/cart.yml
+changed compose.yml (1 line changed, 18 stay exactly as they are)
 ```
 
-## Rules
+## The parts win
 
-- The parts win. If the file was changed after the split, a different part replaces the newer text. Every replaced part is named, so
-  look at `--dry-run` first.
-- Use the same `--at`, `--by` and `--name` as for the split.
-- The key `web` becomes the file `web.yml`, and a key with a dot such as `.base` becomes `.base.yml`. Only a text (`__RAW`) keeps its
-  name, such as `.env`.
-- `split` never deletes a file. If an entry is gone from `compose.yml`, a new split into the same folder names its old part. Remove that
-  file, or `combine` adds the entry again.
-- A new YAML file becomes a new entry at the end. Its key is the file name without `.yml`, or with it if most other keys have it.
-- Files that are not YAML only become new entries if the file already has such texts (`__RAW`).
-- If the parts are in the same folder as the file itself, other files there are not taken for new parts.
-- A missing part is an error. `--delete` removes its entry:
+`combine` does not look at dates. If a part and `compose.yml` differ, the text of the part is written, even if the other one is newer. Say
+a colleague updates nginx, but does it in `compose.yml`:
+
+```console
+$ ymlio set compose.yml services.web.image nginx:1.29
+changed compose.yml (1 line changed, 18 stay exactly as they are)
+$ ymlio check compose.yml services --at services
+services/web.yml: ~ image: nginx:1.29 -> nginx:1.27
+compose.yml: 1 of 3 parts is missing or different
+  tip: ymlio combine services --into compose.yml --at services puts the parts into compose.yml
+  tip: ymlio split compose.yml -o services --force --at services writes the parts again
+```
+
+The line with `~` shows what `combine` would do: go back to 1.27. What helps depends on who changed what:
+
+- Only `compose.yml` was changed: `split --force` writes the parts again.
+- Only parts were changed: `combine`, as above.
+- Both were changed: write the newer values into the parts first, here with `ymlio set services/web.yml image nginx:1.29`, and then run
+  `combine`. `split --force` would overwrite your own work.
+- Somebody added a service to `compose.yml`, for example `mail`: `ymlio split compose.yml --at services -o services --only mail` writes
+  only this part, and your other parts stay as they are.
+
+Here only `compose.yml` was changed:
+
+```console
+$ ymlio split compose.yml --at services -o services --force
+note: compose.yml: line 10: the alias *defaults leads to another part, its value is written out in full
+note: compose.yml: line 14: the alias *defaults leads to another part, its value is written out in full
+changed services/web.yml
+2 files stayed as before
+the way back: ymlio combine services --into compose.yml --at services
+```
+
+`check` compares values, so it does not see a comment that differs. `combine --dry-run` shows that too. To notice such changes early, let
+[GitHub or a commit hook](github-actions.md) run `check`.
+
+## Values that services share with an anchor
+
+In this file, the anchor `&defaults` gives a name to a block, and the alias `*defaults` uses the block again. A part is a file of its own
+and cannot see the block, so `split` writes the values out:
+
+```console
+$ cat services/cart.yml
+<<:
+  restart: always
+  environment:
+    DB_PORT: 5432
+image: shop/cart:2.2
+```
+
+As long as you leave these lines alone, `combine` keeps the short `<<: *defaults` in `compose.yml`. It gets dangerous when you change the
+shared block after the split:
+
+```console
+$ ymlio set compose.yml x-defaults.environment.DB_PORT 5433
+note: compose.yml: line 10: the alias *defaults gets the new value too
+note: compose.yml: line 14: the alias *defaults gets the new value too
+changed compose.yml (1 line changed, 18 stay exactly as they are)
+$ ymlio combine services --into compose.yml --at services --dry-run
+replaced: services.web (line 10) with services/web.yml
+replaced: services.cart (line 14) with services/cart.yml
+--- compose.yml
++++ compose.yml (changed)
+@@ -7,11 +7,17 @@
+ 
+ services:
+   web:
+-    <<: *defaults
++    <<:
++      restart: always
++      environment:
++        DB_PORT: 5432
+     image: nginx:1.29
+ 
+   cart:
+-    <<: *defaults
++    <<:
++      restart: always
++      environment:
++        DB_PORT: 5432
+     image: shop/cart:2.2
+ 
+   # only the shop can reach it
+dry run, nothing was written (2 lines changed, 6 added, 17 stay exactly as they are)
+```
+
+The parts still have the old port, and the parts win. The old port would come back in both services, and the block would no longer be
+shared. So change shared values in `compose.yml`, and run `split --force` before you touch a part.
+
+<!-- run
+ymlio split compose.yml --at services -o services --force 2> /dev/null
+-->
+If the block with the `&` is inside of a service, change it in the part of this service, run `combine` and then `split --force`. Otherwise
+the other parts keep the old values, and the next `combine` writes them back into `compose.yml`.
+
+## New, renamed and deleted parts
+
+A new file in `services` becomes a new entry at the end. If a file is missing, `combine` stops. Think first whether the file was ever there:
+if somebody added the service to `compose.yml`, `--delete` would remove it again, and you need [`split --only`](#the-parts-win). If you
+deleted the file yourself, `--delete` says that you mean it:
 
 ```console
 $ rm services/db.yml
@@ -112,51 +205,59 @@ error: in services: the part db.yml is missing. Bring it back, or use --delete t
 
   tip: ymlio combine services --into compose.yml --at services --delete --dry-run shows what would go
 $ ymlio combine services --into compose.yml --at services --delete
-removed: services.db (line 10), because services/db.yml is gone
-changed compose.yml (3 lines removed, 13 stay exactly as they are)
-$ cat compose.yml
-name: demo
-
-services: # all of them
-  # the page
-  web:
-    image:   "nginx:1.29"   # pinned
-    ports: [80, 443]
-
-  cache:
-    image: redis
-
-volumes:
-  data:
+removed: services.db (line 19), because services/db.yml is gone
+changed compose.yml (4 lines removed, 15 stay exactly as they are)
 ```
 
-## Aliases
+If you rename a file, that is a deleted part and a new one, so it needs `--delete` too.
 
-If an alias (`*name`) has its anchor in another part, `split` writes the full value in its place. `combine` brings the alias back,
-unless you changed that value: then the value stays there, and the alias is gone.
+Without `--at`, a comment at the top of the file, such as a copyright line, goes into the first part, and `--delete` removes it with that
+part. If you want to keep the comment, write it back to the top of the file afterwards.
 
-If you change the part with the anchor, the alias follows, and `combine` names the other parts that still have the old value.
+In the other direction, `split` never deletes a file. If a service is gone from `compose.yml`, a new split names the old part. Remove that
+part, or the next `combine` brings the service back.
 
-## If you want to keep the parts
+If you split with `--by` or `--name`, give `check` and `combine` the same flags.
 
-Compose can read several files itself, with [include](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) or with
-more than one `-f`. If nothing needs the one file any more, this is the better way and you do not have to put anything back. An alias
-only reaches an anchor in the same file there, so write such values out. ymlio is for a file that has to stay in one piece, because
-a server, another program or other people use it.
+## Check it yourself
 
-## Without the old file
+You do not have to believe that the file still means the same. Ask Compose before and after:
 
-`combine` without `--into` makes a new file, with the parts sorted by name. It overwrites an older result, also if somebody changed an
-entry there by hand. If an entry has no file any more, or if a comment between the entries would be lost, it stops and names them.
-`--force` overwrites every file. `--short-keys` gives the keys `cache` and `web` instead of `cache.yml` and `web.yml`:
+<!-- not run: needs Docker -->
+```sh
+docker compose config > before.txt
+ymlio combine services --into compose.yml --at services
+docker compose config > after.txt
+diff before.txt after.txt
+```
 
+`diff` shows only what you changed yourself. ymlio makes no backup file, so commit before you combine, and `git restore compose.yml` takes
+you back.
+
+## A new file from many parts
+
+Without `--into`, `combine` makes a new file from a folder, with one key for each file:
+
+<!-- run
+mkdir conf
+printf 'port: 80 # the page\n' > conf/app.yml
+printf 'hello\n' > conf/motd.txt
+-->
 ```console
-$ ymlio combine services --stdout --short-keys
-cache:
-  image: redis
-web:
-  # all of them
-  # the page
-  image:   "nginx:1.29"   # pinned
-  ports: [80, 443]
+$ ymlio combine conf -o all.yml
+created all.yml
+$ cat all.yml
+app.yml:
+  port: 80 # the page
+motd.txt:
+  __RAW: |
+    hello
 ```
+
+A file that is not YAML becomes a text below `__RAW`, and `split` writes it back as it was. `--short-keys` turns the key `app.yml` into
+`app`. You can run the command again after a change, and `all.yml` is written anew. If you deleted a file in `conf`, `combine` stops, and
+`--force` takes the old entry out.
+
+---
+
+Next: [let GitHub or a commit hook check that the file and its parts match](github-actions.md)

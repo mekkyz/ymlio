@@ -1,0 +1,16 @@
+name: Something in the docs
+description: A page is wrong, unclear, or missing
+labels: [documentation]
+type: task
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Which page?
+      placeholder: https://ymlio.com/docs/...
+  - type: textarea
+    id: problem
+    attributes:
+      label: What did you look for, and what did you find?
+    validations:
+      required: true

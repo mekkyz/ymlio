@@ -1,7 +1,9 @@
 # Split a Kubernetes manifest with many documents
 
-`ymlio split` writes every document of a manifest, the parts between the `---` lines, into its own file. `ymlio combine` puts them back.
-You can also leave the file in one piece and change one of its documents.
+`ymlio split` writes each object of a Kubernetes manifest into its own file, and `ymlio combine` puts the files back into it.
+
+In YAML, the text between two `---` lines is called a document, and here each document is one object. If you only want to change one of
+them, you can also [leave the file in one piece](#change-one-document).
 
 <!-- file: k8s.yml -->
 ```yaml
@@ -27,9 +29,7 @@ spec:
   type: ClusterIP
 ```
 
-## One file for each document
-
-Kubernetes objects are called `kind-name.yml`, other documents `document-1.yml`:
+## One file for each object
 
 ```console
 $ ymlio split k8s.yml -o k8s
@@ -44,7 +44,18 @@ replaced: document 3 (line 15) with k8s/service-web.yml
 changed k8s.yml (1 line changed, 19 stay exactly as they are)
 ```
 
-`--name` takes a pattern with paths in it. The names become lower case:
+If you only want to apply the parts, you do not have to put them back, because `kubectl apply -f k8s/` reads a whole folder. If the parts
+and the file stay side by side, read [what happens when somebody changes the file](way-back.md#the-parts-win) and
+[what happens when a part is deleted](way-back.md#new-renamed-and-deleted-parts).
+
+[kubectl-slice](https://github.com/patrickdappollonio/kubectl-slice) splits manifests as well, and it can leave out objects by kind and
+name while it does so. It cannot put the files back.
+
+## Other names for the files
+
+`--name` takes a pattern. It knows `{kind}`, `{name}`, `{namespace}`, `{key}` and `{index}`, and any path in the object, such as
+`{metadata.labels.app}`. `{kind}` becomes lower case, a name stays as it is. A `/` in the pattern makes folders, and then `kubectl` needs
+`-R` to read them:
 
 ```console
 $ ymlio split k8s.yml -o objects --name '{metadata.name}/{kind}.yml'
@@ -54,28 +65,63 @@ created objects/web/service.yml
 the way back: ymlio combine objects --into k8s.yml --name '{metadata.name}/{kind}.yml'
 ```
 
-Use the same `--name` for the way back. [More about the way back](way-back.md#rules), such as new and deleted parts.
-
-Without the old file, `--documents` writes a new one with `---` between the parts:
+Give `check` and `combine` the same `--name`. If two objects would get the same name, ymlio writes nothing and says which ones. With
+`{index}`, the number of the document, every name is different:
 
 ```console
-$ ymlio combine objects/web --documents --stdout
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: web
-spec:
-  replicas: 1 # enough for now
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: web
-spec:
-  type: NodePort
+$ ymlio split k8s.yml -o numbered --name '{kind}.yml'
+error: k8s.yml: line 1 and line 8 give the same file deployment.yml
+
+  tip: change one of the keys or use a name pattern with more parts, such as {namespace}/{kind}-{name}.yml
+$ ymlio split k8s.yml -o numbered --name '{index}-{kind}.yml'
+created numbered/1-deployment.yml
+created numbered/2-deployment.yml
+created numbered/3-service.yml
+the way back: ymlio combine numbered --into k8s.yml --name '{index}-{kind}.yml'
 ```
 
-`kubectl get deployments -o yaml` prints one document with a list. `ymlio split - --at items` makes a file of each item.
+## A new manifest from single files
+
+If there is no `k8s.yml` to put the parts back into, `--documents` makes a new one, with `---` between the objects. `-o web.yml` writes it
+into a file, and with `--stdout` you can send it straight to `kubectl apply -f -`:
+
+```console
+$ ymlio combine objects/web --documents --stdout | grep -e --- -e kind
+kind: Deployment
+---
+kind: Service
+```
+
+## One object, or a list from kubectl
+
+A file with a single object has no `---`, so ymlio takes it for a normal YAML file and makes a file of each key. A chart that renders only
+one object is such a case. `--by document` tells it what you want:
+
+<!-- run
+ymlio get k8s.yml '' --document 3 > service.yml
+-->
+```console
+$ ymlio split service.yml -o parts --dry-run
+create     parts/apiVersion.yml
+create     parts/kind.yml
+create     parts/metadata.yml
+create     parts/spec.yml
+$ ymlio split service.yml -o parts --by document
+created parts/service-web.yml
+the way back: ymlio combine parts --into service.yml --by document
+```
+
+`kubectl get deployments -o yaml` prints one object too, with all the others in a list called `items`. Take the list apart:
+
+<!-- run
+printf 'apiVersion: v1\nkind: List\nitems:\n  - kind: Deployment\n    metadata: {name: web}\n  - kind: Deployment\n    metadata: {name: worker}\n' > list.yml
+-->
+```console
+$ ymlio split list.yml -o deployments --at items --name '{metadata.name}.yml'
+created deployments/web.yml
+created deployments/worker.yml
+the way back: ymlio combine deployments --into list.yml --at items --name '{metadata.name}.yml'
+```
 
 ## Change one document
 
@@ -92,7 +138,7 @@ error: k8s.yml: 2 documents have this path, choose one with --document:
   tip: ymlio set k8s.yml spec.replicas 3 --document Deployment/web
 ```
 
-`--document` picks one by kind and name, or by number, starting with 1. `--all-documents` changes every document that has the path:
+`--document` picks one by kind and name, or by its number. `--all-documents` changes every document that has the path:
 
 ```console
 $ ymlio set k8s.yml spec.replicas 3 --document Deployment/web
@@ -103,7 +149,7 @@ $ ymlio set k8s.yml spec.replicas 0 --all-documents
 changed k8s.yml (2 lines changed, 18 stay exactly as they are)
 ```
 
-`--where` picks documents by a value in them, also in many files at once:
+`--where` picks documents by a value in them, also [in many files at once](changing-values.md#in-many-files-at-once):
 
 ```console
 $ ymlio set k8s.yml spec.replicas 2 --where kind=Deployment --where metadata.name=web --dry-run
@@ -121,8 +167,8 @@ $ ymlio set k8s.yml spec.replicas 2 --where kind=Deployment --where metadata.nam
 dry run, nothing was written (1 line changed, 19 stay exactly as they are)
 ```
 
-## Other ways
+`--where` compares texts, so `--where spec.replicas=1` finds the number `1` and also `"1"` in quotes.
 
-- If you only want to apply the parts, you do not have to put them back: `kubectl apply -f k8s/` reads a whole folder.
-- [kubectl-slice](https://github.com/patrickdappollonio/kubectl-slice) can pick objects by kind and name while it splits.
-- [Kustomize](https://kustomize.io) and Helm are made for the same objects with different values, such as test and production.
+---
+
+Next: [update an image version from a script](image-versions.md)

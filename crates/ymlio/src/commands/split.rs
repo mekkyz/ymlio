@@ -20,33 +20,43 @@ pub(super) const ENTRY: Entry = Entry {
     line: "one file for each key or document",
     summary: "Take a YAML file apart into one file for each key or document",
     text: "
-Every value and every comment ends up in one of the new files. A note names each
-comment that has no place there, so keep FILE in this case.
+Every value and every comment ends up in one of the new files. If a comment has
+no place there, a note names it, so keep FILE in this case.
 
-One document gives one file for each key. The key is the name of the file, with
-.yml if it does not end like this. A key with / at its end is a folder with the
-keys below it as files. Several documents (---) give one file for each of them,
-and Kubernetes objects are called kind-name.yml.
+One document gives one file for each key, and '--at services' gives one for each
+key below services. The file gets the name of the key, with .yml added if it is
+not there yet. A key with / at its end is a folder, with the keys below it as
+files.
+
+Several documents (---) give one file for each of them, and Kubernetes objects
+are called kind-name.yml. A file with only one object needs '--by document' for
+this.
+
+--name chooses other names. It can use {key}, {index}, {kind}, {name},
+{namespace} and the path of any value, such as {metadata.labels.app}.
+
+A value with __RAW or __IMPORT is written in another way:
 
   key: {__RAW: text}     writes the text as it is
   key: {__IMPORT: name}  copies this file, which has to be below the folder
                          of FILE
 
-Files with other content are only overwritten with --force. Files are never
-deleted, and with -o the old parts without an entry are named. Everything is
-checked before the first file is written. With one name after --only, the part
-is also printed.
+Everything is checked before the first file is written. Files with other content
+are only overwritten with --force, and no file is ever deleted. With -o, a note
+names the old parts that have no entry any more. With one name after --only, the
+part is also printed.
 
 'ymlio combine DIR --into FILE' puts changed parts back, and
 'ymlio check FILE DIR' tells whether both still fit.",
     usage: "FILE [OPTIONS]",
     examples: "
-  ymlio split all.yml                            one file for each key
-  ymlio split all.yml -o parts --dry-run         show what would be written
-  ymlio split all.yml --only app.yml notes.txt   only these two
+  ymlio split compose.yml --at services -o services --dry-run
   ymlio split compose.yml --at services -o services
-  ymlio split k8s.yml -o k8s --name '{namespace}/{kind}-{name}.yml'
-  kubectl get deployments -o yaml | ymlio split - --at items --name '{name}.yml'",
+  ymlio split compose.yml --at services --only db   # only this one
+  ymlio split k8s.yml -o k8s   # one file for each object
+  ymlio split k8s.yml -o manifests --name '{namespace}/{kind}-{name}.yml'
+  kubectl get deployments -o yaml | ymlio split - --at items --name '{name}.yml'
+  ymlio split config.yml -o config   # one file for each key",
     define,
     run,
 };

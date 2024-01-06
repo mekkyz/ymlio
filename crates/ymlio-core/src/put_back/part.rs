@@ -1,14 +1,15 @@
 //! Writes changed parts into the text.
 
-use crate::change::Edit;
+use crate::change::{Edit, apply};
 use crate::combine::without_blank_ends;
 use crate::cut::{Cut, Cutter, Pieces};
-use crate::editor::{adapted_breaks, check_value, with_last_break};
+use crate::editor::{adapted_breaks, check_value, put_edits};
 use crate::entries::Places;
 use crate::expected::{Checked, Expected, Item};
 use crate::fold::{Folded, connect, fold};
 use crate::lines::{
-    count_breaks, count_spaces, is_blank_line, is_line_start, lines, move_left, next_line, slice, without_break,
+    count_breaks, count_spaces, is_blank_line, is_line_start, lines, move_left, next_line, skip_blanks, slice,
+    without_break,
 };
 use crate::merge::merge;
 use crate::plan::{Mark, PlannedFile};
@@ -17,7 +18,7 @@ use crate::put::{Put, Value, WAYS, comment_in_brackets, edit, no_way, text_in_br
 use crate::split::{SplitOptions, filled_documents, path_of_text, plan};
 use crate::template;
 use crate::text::{BYTE_ORDER_MARK, Span};
-use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
+use crate::tree::{Kind, NodeId, Style, Token, TokenKind, Tree};
 use crate::write::{
     Spot, double_quoted, double_quoted_lines, is_unsafe, literal, parse_plain, quoted_if_needed, single_quoted,
 };
@@ -73,10 +74,11 @@ pub(super) fn changed_part<'p, 't>(
         return Ok(None);
     }
     let keeps_directives = source.path.is_empty() && places.has_directives(source.document);
-    let wanted = with_same_end(
-        &source.text,
-        normal_part(places, given, source.path.is_empty(), keeps_directives)?,
-    );
+    let mut wanted = normal_part(places, given, source.path.is_empty(), keeps_directives)?;
+    if keeps_directives && source.document > 0 {
+        wanted = without_first_end_marks(&wanted)?;
+    }
+    let wanted = with_same_end(&source.text, wanted);
     if wanted == source.text {
         return Ok(None);
     }
@@ -115,6 +117,24 @@ pub(super) fn changed_part<'p, 't>(
     }))
 }
 
+/// Between two documents the comments above such a `...` would belong to the first one.
+fn without_first_end_marks(value: &str) -> Result<String> {
+    let tree = parse_plain(value);
+    let start = tree.documents().first().map_or(0, |document| document.span.start);
+    let marks = tree.tokens().iter();
+    let marks = marks.filter(|token| token.kind == TokenKind::DocumentEnd && token.span.start < start);
+    let removal = |mark: &Token| {
+        let (start, end) = (mark.span.start as usize, mark.span.end as usize);
+        let end = if is_blank_line(value, end) {
+            next_line(value, end)
+        } else {
+            skip_blanks(value, end)
+        };
+        edit(start, end, "")
+    };
+    apply(value, &marks.map(removal).collect::<Vec<_>>())
+}
+
 /// Only if that does not change the value.
 fn at_first_column(value: String) -> String {
     let full_lines = lines(&value).filter(|line| !is_blank_line(line, 0));
@@ -138,7 +158,8 @@ fn with_same_end(part: &str, wanted: String) -> String {
     };
     let short = short.strip_suffix('\r').unwrap_or(short);
     let (before, after) = (parse_plain(&wanted), parse_plain(short));
-    let is_same = Expected::like(&Places::new(&before)).check(&after).is_ok();
+    let places = Places::new(&before);
+    let is_same = Expected::like(&places).check(&after).is_ok() && !Places::new(&after).ends_with_open_line();
     if is_same { short.to_string() } else { wanted }
 }
 
@@ -480,8 +501,7 @@ impl ChangedPart<'_, '_> {
         };
         let value = adapted_breaks(written, places.newline);
         let way = WAYS.get(way).copied().ok_or_else(no_way)?;
-        let edits = Put::new(places, self.old).edits(&value, way)?;
-        Ok(with_last_break(places, &value, edits))
+        put_edits(&Put::new(places, self.old), &value, way)
     }
 
     /// Comments cannot change inside `{ }` or `[ ]`.
@@ -551,7 +571,7 @@ impl ChangedPart<'_, '_> {
             area_end: Some(area_end),
             ..Put::new(places, self.old)
         };
-        edits.extend(with_last_break(places, &value, put.edits(&value, way)?));
+        edits.extend(put_edits(&put, &value, way)?);
         Ok(edits)
     }
 
