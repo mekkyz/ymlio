@@ -6,9 +6,8 @@ use ymlio_core::preview::{Preview, Row, Side};
 use ymlio_core::{Problem, Repair, Tree, parse};
 
 /// `None` if the text is valid.
-pub(crate) fn explain(tree: &Tree, units: &Units) -> Option<String> {
+pub(crate) fn first_mistake(tree: &Tree, units: &Units) -> Option<String> {
     let problem = tree.problems().first()?;
-    let (start, end) = mark(tree.text(), problem, units);
     let (message, hint) = match tree.looks_like() {
         Some(words) => (format!("this is not YAML, it looks like {words}"), ""),
         None if tree.needs_to_run() => (
@@ -17,13 +16,28 @@ pub(crate) fn explain(tree: &Tree, units: &Units) -> Option<String> {
         ),
         None => (problem.message.clone(), problem.hint.as_str()),
     };
-    Some(object(&[
-        ("line", line(problem).to_string()),
-        ("start", start),
-        ("end", end),
-        ("message", shown(&message)),
-        ("hint", shown(hint)),
-    ]))
+    let place = problem.place.unwrap_or_else(|| tree.place(0));
+    let problem = Problem::new(problem.code, message, hint).at(place);
+    Some(explain(tree.text(), units, &problem))
+}
+
+/// The place goes from the mistake to the end of its line, at least one character. It can be missing.
+pub(crate) fn explain(text: &str, units: &Units, problem: &Problem) -> String {
+    let place = problem.place.map(|place| {
+        let rest = text.get(place.offset..).unwrap_or_default();
+        let length = rest.find(['\n', '\r']).unwrap_or(rest.len());
+        let (start, end) = (units.at(place.offset), units.at(place.offset + length));
+        let start = start.min(units.at(text.len()).saturating_sub(1));
+        [place.line, start, end.max(start + 1)]
+    });
+    let number = |index: usize| optional(place.and_then(|place| place.get(index).map(usize::to_string)));
+    object(&[
+        ("line", number(0)),
+        ("start", number(1)),
+        ("end", number(2)),
+        ("message", shown(&problem.message)),
+        ("hint", shown(&problem.hint)),
+    ])
 }
 
 /// The possible repairs of a text, the best one first. Can take seconds for a large text.
@@ -45,32 +59,13 @@ pub fn repairs(text: &str) -> String {
     list(different)
 }
 
-/// From the place of a mistake to the end of its line, at least one character.
-fn mark(text: &str, problem: &Problem, units: &Units) -> (String, String) {
-    let offset = problem.place.map_or(0, |place| place.offset);
-    let rest = text.get(offset..).unwrap_or_default();
-    let length = rest.find(['\n', '\r']).unwrap_or(rest.len());
-    let (start, end) = (units.at(offset), units.at(offset + length));
-    let start = start.min(units.at(text.len()).saturating_sub(1));
-    (start.to_string(), end.max(start + 1).to_string())
-}
-
 fn line(problem: &Problem) -> usize {
     problem.place.map_or(1, |place| place.line)
 }
 
 fn show(text: &str, repair: &Repair) -> String {
     let units = Units::new(text);
-    let causes = repair.causes.iter().map(|cause| {
-        let (start, end) = mark(text, cause, &units);
-        object(&[
-            ("line", line(cause).to_string()),
-            ("start", start),
-            ("end", end),
-            ("message", shown(&cause.message)),
-            ("hint", shown(&cause.hint)),
-        ])
-    });
+    let causes = repair.causes.iter().map(|cause| explain(text, &units, cause));
     object(&[
         ("causes", list(causes)),
         ("text", raw(&repair.text)),
