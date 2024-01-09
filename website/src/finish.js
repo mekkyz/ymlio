@@ -1,5 +1,5 @@
 // The last steps of a build: the playground is copied into the site, and every link is followed.
-import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,12 +17,15 @@ const addPlayground = (from, folder, address, header) => {
   const [, title] = text.match(/<title>(.*)<\/title>/);
   const [, description] = text.match(/<meta name="description" content="(.*)">/);
   const lines = [
+    '<link rel="preload" href="../fonts/source-sans-3.woff2" as="font" type="font/woff2" crossorigin="anonymous">',
     `<link rel="canonical" href="${new URL("playground/", address).href}">`,
     `<meta property="og:title" content="${title}">`,
     `<meta property="og:description" content="${description}">`,
     `<meta property="og:image" content="${new URL("preview.png", address).href}">`,
   ];
   writeFileSync(page, text.replace("</head>", `${lines.join("\n")}\n</head>`).replace(/<header>.*<\/header>/, () => header));
+  const [font] = readFileSync(new URL("site.css", import.meta.url), "utf8").match(/@font-face {[^}]*}/);
+  appendFileSync(join(folder, "page.css"), font.replace("/fonts/", "../fonts/"));
 };
 
 /** Links of the built pages that lead nowhere, each with its page. */
