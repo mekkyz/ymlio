@@ -1,0 +1,299 @@
+//! The data of a text, with aliases, merge keys and tags put in.
+
+use super::Doubt;
+use super::read::{Content, DEEPEST, Node, Source};
+use crate::reader::{Meaning, read};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+const MOST_VALUES: usize = 200_000;
+
+const MAP_TAG: &str = "tag:yaml.org,2002:map";
+const LIST_TAG: &str = "tag:yaml.org,2002:seq";
+const TEXT_TAG: &str = "tag:yaml.org,2002:str";
+
+/// How programs read a single value.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(super) enum ReadAs {
+    Text,
+    /// Without quotes, and at least one program reads it as something else than text.
+    Word,
+    Tagged(String),
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub(super) struct Key {
+    pub(super) text: String,
+    is_word: bool,
+}
+
+/// `None` is the usual tag.
+type Tag = Option<String>;
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(super) enum Data {
+    Text { read_as: ReadAs, value: String },
+    List { tag: Tag, items: Vec<Data> },
+    Map { tag: Tag, entries: BTreeMap<Key, Data> },
+}
+
+/// What distinguishes a Kubernetes object: kind, name and namespace.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(super) struct Title {
+    kind: String,
+    name: String,
+    namespace: Option<String>,
+}
+
+impl Title {
+    pub(super) fn show(&self) -> String {
+        match &self.namespace {
+            Some(namespace) => format!("{} {namespace}/{}", self.kind, self.name),
+            None => format!("{} {}", self.kind, self.name),
+        }
+    }
+}
+
+impl Data {
+    pub(super) fn is_null(&self) -> bool {
+        matches!(self, Data::Text { read_as: ReadAs::Word, value } if read(value).yaml12 == Meaning::Null)
+    }
+
+    /// Nothing gets lost if other data takes its place.
+    pub(super) fn is_nothing(&self) -> bool {
+        match self {
+            Data::Text { .. } => self.is_null(),
+            Data::List { tag, items } => tag.is_none() && items.is_empty(),
+            Data::Map { tag, entries } => tag.is_none() && entries.is_empty(),
+        }
+    }
+
+    fn below(&self, name: &str) -> Option<&Data> {
+        let Data::Map { entries, .. } = self else { return None };
+        entries.get(&Key {
+            text: name.into(),
+            is_word: false,
+        })
+    }
+
+    /// The text of a single value in a map, `None` if it is empty.
+    pub(super) fn field(&self, name: &str) -> Option<&str> {
+        match self.below(name)? {
+            Data::Text { read_as, value } if !value.is_empty() && !matches!(read_as, ReadAs::Tagged(_)) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub(super) fn title(&self) -> Option<Title> {
+        let about = self.below("metadata")?;
+        Some(Title {
+            kind: self.field("kind")?.into(),
+            name: about.field("name")?.into(),
+            namespace: about.field("namespace").map(String::from),
+        })
+    }
+
+    /// True for a map or a list whose entries have addresses of their own.
+    pub(super) fn is_open(&self) -> bool {
+        match self {
+            Data::Text { .. } => false,
+            Data::List { tag, items } => tag.is_none() && names(items, "name").is_some(),
+            Data::Map { tag, entries } => tag.is_none() && !entries.is_empty(),
+        }
+    }
+}
+
+/// The names of the items, if each one has a name of its own.
+pub(super) fn names<'data>(items: &'data [Data], field: &str) -> Option<Vec<&'data str>> {
+    let names: Vec<_> = items.iter().map(|item| item.field(field)).collect::<Option<_>>()?;
+    let is_clear = names.iter().collect::<HashSet<_>>().len() == names.len();
+    (!names.is_empty() && is_clear).then_some(names)
+}
+
+/// The titles of the documents, if each one has a title of its own.
+pub(super) fn titles(documents: &[Data]) -> Option<Vec<Title>> {
+    let titles: Vec<_> = documents.iter().map(Data::title).collect::<Option<_>>()?;
+    let is_clear = titles.iter().collect::<HashSet<_>>().len() == titles.len();
+    (!titles.is_empty() && is_clear).then_some(titles)
+}
+
+/// Something that some program takes this key for.
+#[derive(PartialEq, Eq, Hash, Debug)]
+enum Reading<'text> {
+    Text(&'text str),
+    Null,
+    Boolean(bool),
+    Whole(i128),
+    Fraction(u64),
+}
+
+/// All readings of a key.
+fn readings(text: &str, is_plain: bool) -> Vec<Reading<'_>> {
+    let mut found = vec![Reading::Text(text)];
+    if is_plain {
+        let reading = read(text);
+        let others = [reading.yaml11, reading.yaml12].map(|meaning| match meaning {
+            Meaning::Null => Some(Reading::Null),
+            Meaning::Boolean(is_true) => Some(Reading::Boolean(is_true)),
+            Meaning::Integer(Some(number)) => Some(Reading::Whole(number)),
+            Meaning::Float(number) => Some(fraction(number)),
+            _ => None,
+        });
+        for reading in others.into_iter().flatten() {
+            if !found.contains(&reading) {
+                found.push(reading);
+            }
+        }
+    }
+    found
+}
+
+/// Some programs take `1.0` and `1` for the same key.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "only whole numbers that fit are converted"
+)]
+fn fraction<'text>(number: f64) -> Reading<'text> {
+    const LARGEST: f64 = 9_007_199_254_740_992.0;
+    if number.fract() == 0.0 && number.abs() <= LARGEST {
+        Reading::Whole(number as i128)
+    } else {
+        Reading::Fraction(number.to_bits())
+    }
+}
+
+/// Reads a key. Other nodes than single values are no keys that an address can have.
+pub(super) fn key(node: &Node) -> Result<Key, Doubt> {
+    match &node.content {
+        Content::Text { value, is_plain } if node.tag.is_none() && !node.is_block => Ok(Key {
+            text: value.clone(),
+            is_word: *is_plain && read(value).needs_quotes(),
+        }),
+        _ => Err(Doubt::new(format!(
+            "the key in line {} is no plain word",
+            node.line + 1
+        ))),
+    }
+}
+
+pub(super) fn is_merge_key(key: &Key) -> bool {
+    key.is_word && key.text == "<<"
+}
+
+/// A key that is there twice for at least one program, with both lines.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct DoubleKey {
+    pub(super) name: String,
+    pub(super) lines: [usize; 2],
+}
+
+impl DoubleKey {
+    pub(super) fn show(&self) -> String {
+        twice("key", &self.name, self.lines)
+    }
+}
+
+/// Such as `the key type is there twice (lines 5 and 7)`.
+pub(super) fn twice(what: &str, name: &str, [first, second]: [usize; 2]) -> String {
+    let lines = if first == second {
+        format!("line {}", first + 1)
+    } else {
+        format!("lines {} and {}", first + 1, second + 1)
+    };
+    format!("the {what} {name} is there twice ({lines})")
+}
+
+#[derive(Debug)]
+pub(super) struct DataReader<'source, 'text> {
+    source: &'source Source<'text>,
+    count: usize,
+    pub(super) double: Option<DoubleKey>,
+}
+
+impl<'source, 'text> DataReader<'source, 'text> {
+    pub(super) fn new(source: &'source Source<'text>) -> Self {
+        DataReader {
+            source,
+            count: 0,
+            double: None,
+        }
+    }
+
+    pub(super) fn read(&mut self, number: usize) -> Result<Data, Doubt> {
+        self.read_at(number, 0)
+    }
+
+    fn read_at(&mut self, number: usize, depth: usize) -> Result<Data, Doubt> {
+        self.count += 1;
+        if self.count > MOST_VALUES || depth > DEEPEST {
+            return Err(Doubt::new("it has too many values or levels"));
+        }
+        let source = self.source;
+        let node = source.node(number).ok_or_else(|| Doubt::new("it has no data"))?;
+        let own_tag = |usual: &str| node.tag.clone().filter(|tag| tag != usual);
+        Ok(match &node.content {
+            Content::Alias(target) => self.read_at(*target, depth + 1)?,
+            Content::Text { value, is_plain } => Data::Text {
+                read_as: match &node.tag {
+                    Some(tag) if tag != TEXT_TAG && tag != "!" => ReadAs::Tagged(tag.clone()),
+                    None if *is_plain && read(value).needs_quotes() => ReadAs::Word,
+                    _ => ReadAs::Text,
+                },
+                value: value.clone(),
+            },
+            Content::List(items) => {
+                let items = items.iter().map(|item| self.read_at(*item, depth + 1));
+                Data::List {
+                    items: items.collect::<Result<_, _>>()?,
+                    tag: own_tag(LIST_TAG),
+                }
+            }
+            Content::Map(children) => Data::Map {
+                entries: self.entries(children, depth)?,
+                tag: own_tag(MAP_TAG),
+            },
+        })
+    }
+
+    fn entries(&mut self, children: &[usize], depth: usize) -> Result<BTreeMap<Key, Data>, Doubt> {
+        let source = self.source;
+        let mut own = BTreeMap::new();
+        let mut merged: BTreeMap<Key, Data> = BTreeMap::new();
+        let mut seen: HashMap<Reading<'source>, usize> = HashMap::new();
+        for [name, value] in children.as_chunks::<2>().0 {
+            let Some(node) = source.node(*name) else { continue };
+            let key = key(node)?;
+            if let Content::Text { value, is_plain } = &node.content {
+                for reading in readings(value, *is_plain) {
+                    let first = seen.insert(reading, node.line);
+                    if let Some(first) = first.filter(|_| self.double.is_none()) {
+                        self.double = Some(DoubleKey {
+                            name: value.clone(),
+                            lines: [first, node.line],
+                        });
+                    }
+                }
+            }
+            if !is_merge_key(&key) {
+                own.insert(key, self.read_at(*value, depth + 1)?);
+                continue;
+            }
+            let maps = match self.read_at(*value, depth + 1)? {
+                Data::List { items, .. } => items,
+                one => vec![one],
+            };
+            for map in maps {
+                let Data::Map { entries, .. } = map else {
+                    return Err(Doubt::new(format!(
+                        "line {} merges something that is no map",
+                        node.line + 1
+                    )));
+                };
+                for (key, value) in entries {
+                    merged.entry(key).or_insert(value);
+                }
+            }
+        }
+        merged.extend(own);
+        Ok(merged)
+    }
+}
