@@ -1,10 +1,12 @@
 //! Proves a merge from the four texts alone. It shares no code with [`three_way`](crate::three_way), which makes the merge.
 
+mod clean;
 mod data;
 mod proof;
 mod read;
 mod tables;
 
+pub(crate) use clean::find_mistake;
 pub(crate) use proof::prove;
 
 /// Why something is not proved, for people.
