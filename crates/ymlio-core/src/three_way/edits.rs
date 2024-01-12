@@ -1,0 +1,329 @@
+//! The merge itself: what each side did to the lines of the base, put together. It may refuse, and only the proof decides.
+
+use crate::parser::parse;
+use crate::problem::{Problem, Result};
+use crate::text::BYTE_ORDER_MARK;
+use crate::tree::{Kind, NodeId, Style, Tree};
+use std::borrow::Cow;
+use std::collections::HashSet;
+
+pub(super) fn refuse(reason: impl Into<String>) -> Problem {
+    Problem::new("not-merged", reason, "")
+}
+
+/// A key of a map, or an item of a list with its name.
+#[derive(Clone, Debug)]
+struct Entry<'side> {
+    name: Cow<'side, str>,
+    /// From this line of its text up to `last`, which is not a part of it.
+    first: usize,
+    last: usize,
+    value: NodeId,
+}
+
+#[derive(Debug)]
+struct Version<'text> {
+    lines: Vec<&'text str>,
+    tree: Tree<'text>,
+}
+
+/// The lines `first..last` of the base become `new`.
+#[derive(Clone, Debug)]
+struct Edit<'text> {
+    first: usize,
+    last: usize,
+    new: Vec<&'text str>,
+    /// Of two new things at one place the deeper one comes first.
+    depth: usize,
+}
+
+impl Edit<'_> {
+    fn is_insertion(&self) -> bool {
+        self.first == self.last
+    }
+
+    /// True if the text below could belong to it.
+    fn has_open_end(&self) -> bool {
+        self.new.last().is_some_and(|line| {
+            let line = line.trim_start();
+            line.is_empty() || line.starts_with('#')
+        })
+    }
+}
+
+/// Puts the changes of both sides into the base. Of two new entries at one place ours comes first.
+pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<String> {
+    let [b, o, t] = [base, ours, theirs].map(Version::read);
+    let (b, o, t) = (b?, o?, t?);
+    let ours = b.edits_of(&o)?;
+    let same: HashSet<_> = ours.iter().map(|edit| (edit.first, edit.last, &edit.new)).collect();
+    let mut theirs = b.edits_of(&t)?;
+    theirs.retain(|edit| !same.contains(&(edit.first, edit.last, &edit.new)));
+    check_apart(&ours, &theirs)?;
+    let mut all = ours;
+    all.append(&mut theirs);
+    all.sort_by_key(|edit| {
+        (
+            edit.first,
+            edit.last,
+            std::cmp::Reverse(edit.depth),
+            edit.has_open_end(),
+        )
+    });
+    let mut lines: Vec<&str> = Vec::with_capacity(b.lines.len());
+    let mut at = 0;
+    for edit in &all {
+        lines.extend(b.between(at, edit.first)?);
+        lines.extend(&edit.new);
+        at = at.max(edit.last);
+    }
+    lines.extend(b.between(at, b.lines.len())?);
+    let line_break = if base.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut text = lines.join(line_break);
+    if base.ends_with('\n') && !lines.is_empty() {
+        text.push_str(line_break);
+    }
+    if base.starts_with(BYTE_ORDER_MARK) {
+        text.insert_str(0, BYTE_ORDER_MARK);
+    }
+    Ok(text)
+}
+
+fn check_apart(ours: &[Edit], theirs: &[Edit]) -> Result<()> {
+    let mut start = 0;
+    for one in ours {
+        while theirs.get(start).is_some_and(|two| two.last < one.first) {
+            start += 1;
+        }
+        for two in theirs.iter().skip(start).take_while(|two| two.first <= one.last) {
+            let first = one.first.max(two.first);
+            let is_clear = match (one.is_insertion(), two.is_insertion()) {
+                (true, true) => {
+                    one.first != two.first || one.depth != two.depth || !one.has_open_end() || !two.has_open_end()
+                }
+                (true, false) => one.first <= two.first || one.first >= two.last,
+                (false, true) => two.first <= one.first || two.first >= one.last,
+                (false, false) => first >= one.last.min(two.last),
+            };
+            if !is_clear {
+                return Err(refuse(format!("both sides changed line {} of the base", first + 1)));
+            }
+        }
+    }
+    Ok(())
+}
+
+impl<'text> Version<'text> {
+    fn read(text: &'text str) -> Result<Version<'text>> {
+        let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
+        let tree = parse(text).valid()?;
+        if tree.is_template() {
+            return Err(refuse("it is a template"));
+        }
+        Ok(Version {
+            lines: text.lines().collect(),
+            tree,
+        })
+    }
+
+    fn between(&self, first: usize, last: usize) -> Result<Vec<&'text str>> {
+        let lines = self.lines.get(first..last);
+        lines
+            .map(<[&str]>::to_vec)
+            .ok_or_else(|| refuse("the entries are not clear"))
+    }
+
+    fn line_of(&self, at: u32) -> usize {
+        self.tree.place(at).line.saturating_sub(1)
+    }
+
+    /// The line behind a value.
+    fn end_of(&self, value: NodeId) -> usize {
+        let is_open = |id: &NodeId| self.tree.node(*id).style == Style::Block && self.tree.node(*id).last.is_some();
+        let mut leaf = value;
+        while let Some(last) = Some(leaf).filter(is_open).and_then(|id| self.tree.node(id).last) {
+            leaf = last;
+        }
+        let node = self.tree.node(leaf);
+        let mut text = self.tree.raw(node.span);
+        let is_block = matches!(node.style, Style::Literal | Style::Folded);
+        let is_kept = is_block && text.lines().next().is_some_and(|header| header.contains('+'));
+        if is_kept {
+            text = text.strip_suffix('\n').unwrap_or(text);
+            text = text.strip_suffix('\r').unwrap_or(text);
+        } else {
+            text = text.trim_end_matches([' ', '\t', '\r', '\n']);
+        }
+        self.line_of(node.span.start) + text.matches('\n').count() + 1
+    }
+
+    /// The entries of a block. `None` if it is one piece.
+    fn entries(&self, value: NodeId) -> Option<Vec<Entry<'_>>> {
+        let node = self.tree.node(value);
+        if node.style != Style::Block {
+            return None;
+        }
+        let entry = |name, start: NodeId, value| {
+            let first = self.line_of(self.tree.node(start).outer_start);
+            Entry {
+                name,
+                first,
+                last: self.end_of(value).max(first + 1),
+                value,
+            }
+        };
+        let entries: Option<Vec<_>> = if node.kind == Kind::Map {
+            let entries = self.tree.entries(value).map(|(key, value)| {
+                let is_word = self.tree.node(key).kind == Kind::Scalar;
+                is_word.then(|| entry(self.tree.value(key), key, value))
+            });
+            entries.collect()
+        } else {
+            let items = self
+                .tree
+                .children(value)
+                .map(|item| Some(entry(self.name_of(item)?, item, item)));
+            items.collect()
+        };
+        let entries = entries.filter(|entries| !entries.is_empty())?;
+        let names: HashSet<_> = entries.iter().map(|entry| &entry.name).collect();
+        (names.len() == entries.len()).then_some(entries)
+    }
+
+    /// The `name` of a list item, if it is a block map with one.
+    fn name_of(&self, item: NodeId) -> Option<Cow<'_, str>> {
+        if self.tree.node(item).style != Style::Block {
+            return None;
+        }
+        let is_name = |(key, _): &(NodeId, NodeId)| self.tree.value(*key) == "name";
+        let mut names = self.tree.entries(item).filter(is_name);
+        let (_, value) = names.next()?;
+        let is_single = names.next().is_none() && self.tree.node(value).kind == Kind::Scalar;
+        is_single.then(|| self.tree.value(value))
+    }
+
+    /// Everything that `side` has changed in this text.
+    fn edits_of(&self, side: &Version<'text>) -> Result<Vec<Edit<'text>>> {
+        let (ours, theirs) = (self.tree.documents(), side.tree.documents());
+        let mut edits = Edits {
+            base: self,
+            side,
+            at: (0, 0),
+            found: Vec::new(),
+        };
+        if ours.len() != theirs.len() {
+            let is_longer = side.lines.starts_with(&self.lines);
+            if ours.len() > 1 || !is_longer {
+                return Err(refuse("one side has more or fewer documents"));
+            }
+            let end = self.lines.len();
+            edits.found.push(Edit {
+                first: end,
+                last: end,
+                new: side.between(end, side.lines.len())?,
+                depth: 0,
+            });
+            return Ok(edits.found);
+        }
+        for (number, (one, two)) in ours.iter().zip(theirs).enumerate() {
+            let roots = one.root.zip(two.root);
+            let blocks = roots.and_then(|(one, two)| {
+                let is_same_kind = self.tree.node(one).kind == side.tree.node(two).kind;
+                self.entries(one).zip(side.entries(two)).filter(|_| is_same_kind)
+            });
+            let (old, new) = blocks.ok_or_else(|| refuse("it is no block of entries"))?;
+            edits.compare(&old, &new, 1)?;
+            let end = |version: &Version, documents: &[crate::tree::Document]| {
+                let next = documents.get(number + 1);
+                next.map_or(version.lines.len(), |next| version.line_of(next.span.start))
+            };
+            let ends = (end(self, ours), end(side, theirs));
+            edits.up_to(ends, 0)?;
+        }
+        Ok(edits.found)
+    }
+}
+
+/// Walks through the base and one side together.
+#[derive(Debug)]
+struct Edits<'version, 'text> {
+    base: &'version Version<'text>,
+    side: &'version Version<'text>,
+    /// The next line of both texts.
+    at: (usize, usize),
+    found: Vec<Edit<'text>>,
+}
+
+impl Edits<'_, '_> {
+    /// Compares the lines from the last place up to this one.
+    fn up_to(&mut self, (last, side_last): (usize, usize), depth: usize) -> Result<()> {
+        let (last, side_last) = (last.max(self.at.0), side_last.max(self.at.1));
+        let mut old = self.base.between(self.at.0, last)?;
+        let mut new = self.side.between(self.at.1, side_last)?;
+        while old.last().is_some() && old.last() == new.last() {
+            old.pop();
+            new.pop();
+        }
+        let same_start = old.iter().zip(&new).take_while(|(one, two)| one == two).count();
+        let (first, end) = (self.at.0 + same_start, self.at.0 + old.len());
+        let new = new.split_off(same_start);
+        if first < end || !new.is_empty() {
+            self.found.push(Edit {
+                first,
+                last: end,
+                new,
+                depth,
+            });
+        }
+        self.at = (last, side_last);
+        Ok(())
+    }
+
+    fn compare(&mut self, old: &[Entry], new: &[Entry], depth: usize) -> Result<()> {
+        let names =
+            |entries: &[Entry]| -> HashSet<String> { entries.iter().map(|entry| entry.name.to_string()).collect() };
+        let (old_names, new_names) = (names(old), names(new));
+        let kept = old.iter().filter(|entry| new_names.contains(&*entry.name));
+        let mut kept_by_side = new.iter().filter(|entry| old_names.contains(&*entry.name));
+        for one in kept {
+            let two = kept_by_side.next().filter(|two| two.name == one.name);
+            let two = two.ok_or_else(|| refuse("one side has another order"))?;
+            self.up_to((one.first, two.first), depth)?;
+            let is_same_kind = self.base.tree.node(one.value).kind == self.side.tree.node(two.value).kind;
+            let blocks = self.base.entries(one.value).zip(self.side.entries(two.value));
+            match blocks.filter(|_| is_same_kind) {
+                Some((old, new)) if starts_below(one, &old) == starts_below(two, &new) => {
+                    if starts_below(one, &old) {
+                        self.piece((one.first + 1, two.first + 1), depth)?;
+                    }
+                    self.compare(&old, &new, depth + 1)?;
+                }
+                _ => self.piece((one.last, two.last), depth)?,
+            }
+        }
+        let last = |entries: &[Entry]| entries.last().map_or(0, |entry| entry.last);
+        self.up_to((last(old), last(new)), depth)
+    }
+
+    /// Takes the lines of both texts as one piece.
+    fn piece(&mut self, (last, side_last): (usize, usize), depth: usize) -> Result<()> {
+        let (last, side_last) = (last.max(self.at.0), side_last.max(self.at.1));
+        let old = self.base.between(self.at.0, last)?;
+        let new = self.side.between(self.at.1, side_last)?;
+        if old != new {
+            self.found.push(Edit {
+                first: self.at.0,
+                last,
+                new,
+                depth,
+            });
+        }
+        self.at = (last, side_last);
+        Ok(())
+    }
+}
+
+/// False for the first entry of an item, which stands behind the dash.
+fn starts_below(entry: &Entry, below: &[Entry]) -> bool {
+    below.first().is_some_and(|first| first.first > entry.first)
+}

@@ -1,12 +1,44 @@
 //! Brings two changed versions of a file together, by the entries and not by the lines.
+//!
+//! ```
+//! use ymlio_core::three_way::merge;
+//!
+//! let merged = merge("a: 1\nb: 1\n", "a: 2\nb: 1\n", "a: 1\nb: 2\n")?;
+//! assert_eq!(merged.text, "a: 2\nb: 2\n");
+//! assert!(merge("a: 1\n", "a: 2\n", "a: 3\n").is_err());
+//! # Ok::<(), ymlio_core::Problem>(())
+//! ```
+
+mod edits;
 
 use crate::parser::parse;
-use crate::problem::{Problem, Result};
+use crate::problem::Result;
 use crate::witness::{self, Doubt};
 pub use crate::witness::{Change, Side};
+use edits::{join, refuse};
 
 /// Longer texts are left to git.
 const LONGEST: usize = 5_000_000;
+
+/// A proved merge.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Merged {
+    /// Every line of it comes from one of the two sides.
+    pub text: String,
+    /// What the two sides changed, in the order of the text.
+    pub changes: Vec<Change>,
+}
+
+/// Merges by entries. It refuses, with a reason, whatever it cannot prove.
+pub fn merge(base: &str, ours: &str, theirs: &str) -> Result<Merged> {
+    check_length(&[base, ours, theirs])?;
+    let text = join(base, ours, theirs)?;
+    let changes = prove(base, ours, theirs, &text)?;
+    // the answer may not depend on which side is called ours
+    let swapped = join(base, theirs, ours)?;
+    prove(base, theirs, ours, &swapped)?;
+    Ok(Merged { text, changes })
+}
 
 /// Proves that `result` is `base` with exactly the changes of both sides, each one at its place.
 pub fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Result<Vec<Change>> {
@@ -28,8 +60,4 @@ fn check_length(texts: &[&str]) -> Result<()> {
         return Err(refuse("it is longer than 5 MB"));
     }
     Ok(())
-}
-
-fn refuse(reason: impl Into<String>) -> Problem {
-    Problem::new("not-merged", reason, "")
 }
