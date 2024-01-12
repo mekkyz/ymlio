@@ -3,5 +3,7 @@
 #[path = "../../tests/held/mod.rs"]
 pub mod held;
 pub mod libyaml;
+#[path = "../../tests/held/merging.rs"]
+pub mod merging;
 
 pub const JUDGES: &[held::Judge] = &[held::OURSELVES, libyaml::JUDGE];

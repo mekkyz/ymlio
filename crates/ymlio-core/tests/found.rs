@@ -3,6 +3,9 @@
 #![allow(clippy::panic, clippy::unwrap_used, reason = "a test may stop at once")]
 
 mod held;
+#[cfg(feature = "second-opinion")]
+#[path = "held/merging.rs"]
+mod merging;
 
 use held::Judge;
 use std::path::Path;
@@ -41,6 +44,12 @@ fn a_new_value_changes_nothing_else() {
 #[test]
 fn a_deleted_entry_changes_nothing_else() {
     each("delete", |input| held::changes::delete(JUDGES, input));
+}
+
+#[cfg(feature = "second-opinion")]
+#[test]
+fn a_merge_has_the_changes_of_both_sides() {
+    each("merge", |input| merging::merging(JUDGES, input));
 }
 
 #[test]

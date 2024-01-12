@@ -1,0 +1,18 @@
+image: 1
+port: 1
+
+====
+image: 1
+host: 1
+port: 1
+
+====
+image: 1
+# the port
+port: 1
+
+====
+image: 1
+# the port
+host: 1
+port: 1

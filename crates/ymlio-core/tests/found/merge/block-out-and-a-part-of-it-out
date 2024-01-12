@@ -1,0 +1,19 @@
+web:
+  image: web:1
+  port: 80
+db:
+  image: db:1
+
+====
+db:
+  image: db:1
+
+====
+web:
+  port: 80
+db:
+  image: db:2
+
+====
+db:
+  image: db:2

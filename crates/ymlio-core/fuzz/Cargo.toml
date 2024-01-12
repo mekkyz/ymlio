@@ -81,6 +81,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "merge"
+path = "fuzz_targets/merge.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "changed_templates"
 path = "fuzz_targets/changed_templates.rs"
 test = false
