@@ -146,13 +146,8 @@ impl<'text> Source<'text> {
         let mut can_have_directives = true;
         let mut end_of_last = 0;
         for next in Parser::new_from_str_with_options(text, options) {
-            let (event, span) = next.map_err(|error| {
-                Doubt::new(format!(
-                    "line {} cannot be read: {}",
-                    error.marker().line(),
-                    error.info()
-                ))
-            })?;
+            let (event, span) =
+                next.map_err(|error| Doubt::new(format!("line {} cannot be read", error.marker().line())))?;
             let line = span.start.line().saturating_sub(1);
             let tag = event.tag().map(ToString::to_string);
             let (content, is_block, anchor) = match event {

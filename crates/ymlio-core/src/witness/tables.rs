@@ -63,7 +63,8 @@ impl Names {
                 }),
                 Some(Name::Titled(title)) => document = title.show(),
                 Some(Name::Document(number)) if *number > 0 => document = format!("document {}", number + 1),
-                Some(Name::Document(_) | Name::EndOfFile) | None => {}
+                Some(Name::EndOfFile) => document = "the end of the file".into(),
+                Some(Name::Document(_)) | None => {}
             }
             next = self.parent(place);
         }
