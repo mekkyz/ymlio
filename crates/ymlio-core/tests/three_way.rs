@@ -10,10 +10,12 @@
 #[expect(dead_code, reason = "the other half is for texts with one answer")]
 mod examples_file;
 mod held;
+#[path = "examples_file/merges.rs"]
+mod merges;
 #[path = "held/merging.rs"]
 mod merging;
 
-use examples_file::merges::{self, Answer};
+use merges::Answer;
 use merging::{Known, known_changes};
 use ymlio_core::three_way::{Side, find_mistake, merge, prove};
 
