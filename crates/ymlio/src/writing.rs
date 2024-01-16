@@ -44,14 +44,19 @@ pub(crate) fn write_all(folder: &Path, planned: Vec<Planned>, options: &Options)
 }
 
 /// Writes a named file. `made_from` is what it held when the command read it.
-pub(crate) fn write_named(name: &str, content: &str, made_from: Option<&[u8]>, options: &Options) -> Result<Action> {
+pub(crate) fn write_named(
+    name: &str,
+    content: impl AsRef<[u8]>,
+    made_from: Option<&[u8]>,
+    options: &Options,
+) -> Result<Action> {
     let stop = listen(STOPPING);
     let options = Options {
         stop: Some(&stop),
         ..*options
     };
     let made_from = made_from.map(<[u8]>::to_vec);
-    let outcome = files::write_file(Path::new(name), content.as_bytes().to_vec(), made_from, &options)?;
+    let outcome = files::write_file(Path::new(name), content.as_ref().to_vec(), made_from, &options)?;
     say_messages(&outcome.notes);
     if !outcome.is_unchanged() && !options.dry_run {
         say_where_it_is(Path::new(name), "the file is there");
