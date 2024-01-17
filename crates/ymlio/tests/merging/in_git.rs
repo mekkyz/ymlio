@@ -1,0 +1,227 @@
+//! git calls ymlio when it merges, rebases, picks a commit or takes a stash back.
+
+use super::Place;
+
+const BASE: &str = "a: 1\nb: 1\n";
+const OURS: &str = "a: 2\nb: 1\n";
+const THEIRS: &str = "a: 1\nb: 2\n";
+const MERGED: &str = "a: 2\nb: 2\n";
+/// git has a conflict here, and the lines of both sides are complete.
+const BOTH: &str = "a: 2\nb: 1\n=======\na: 1\nb: 2\n";
+
+/// git joins these two without a conflict, and the key n is there twice.
+const LONG: &str = "a: 1\nb: 1\nc: 1\nd: 1\ne: 1\n";
+
+fn double() -> Place {
+    let (ours, theirs) = (LONG.replace("a: 1\n", "a: 1\nn: 1\n"), format!("{LONG}n: 2\n"));
+    Place::with_branches("f.yml", LONG, &ours, &theirs)
+}
+
+#[test]
+fn neighbours_are_joined_also_with_an_odd_name() {
+    let name = if cfg!(windows) {
+        "it's a $file (1) ä.yaml"
+    } else {
+        "it's a \"file\" $x `y` (1) ä.yaml"
+    };
+    let place = Place::with_branches(name, BASE, OURS, THEIRS);
+    let ran = place.git(&["merge", "other", "-m", "both"]);
+    let told = format!("{name}: joined by entries, git alone has a conflict: a (ours), b (theirs)\n");
+    assert!(ran.messages.contains(&told), "{}", ran.messages);
+    ran.says(0, &[]);
+    assert_eq!((place.0.read(name).as_str(), place.unmerged().as_str()), (MERGED, ""));
+    let names: Vec<String> = place
+        .0
+        .names()
+        .into_iter()
+        .filter(|name| !name.starts_with(".git"))
+        .collect();
+    assert_eq!(names, [name]);
+}
+
+#[test]
+fn a_conflict_looks_as_always() {
+    let place = Place::with_branches("f.yml", BASE, OURS, "a: 3\nb: 1\n");
+    let ran = place.git(&["merge", "other"]);
+    ran.says(1, &[]);
+    assert!(ran.output.contains("CONFLICT (content): Merge conflict in f.yml"));
+    assert!(!ran.messages.contains("f.yml"), "{}", ran.messages);
+    // a git before 2.44 does not tell the names of the branches
+    let text = place
+        .0
+        .read("f.yml")
+        .replace("HEAD", "ours")
+        .replace(">>> other", ">>> theirs");
+    assert_eq!(text, "<<<<<<< ours\na: 2\n=======\na: 3\n>>>>>>> theirs\nb: 1\n");
+    assert_eq!(place.unmerged(), "f.yml\n");
+    place.git(&["merge", "--abort"]).says(0, &[]);
+    assert_eq!(place.0.read("f.yml"), OURS);
+}
+
+#[test]
+fn the_settings_and_attributes_about_marks_count() {
+    let place = Place::with_branches("f.yml", BASE, OURS, "a: 3\nb: 1\n");
+    place.git(&["config", "merge.conflictStyle", "diff3"]).says(0, &[]);
+    place.0.write(".git/info/attributes", "f.yml conflict-marker-size=10\n");
+    place.git(&["merge", "other"]).says(1, &[]);
+    let text = place.0.read("f.yml");
+    assert!(
+        text.starts_with("<<<<<<<<<< ") && text.contains("\n|||||||||| "),
+        "{text}"
+    );
+    assert!(text.contains("\na: 1\n==========\na: 3\n>>>>>>>>>> "), "{text}");
+}
+
+#[test]
+fn a_mistake_of_git_stops_the_merge() {
+    let place = double();
+    let ran = place.git(&["merge", "other"]);
+    let told = "f.yml: git joined the lines, but the key n is there twice (lines 2 and 7)\n";
+    ran.says(1, &[told, "  look at the file, then: git add f.yml\n"]);
+    assert_eq!(place.unmerged(), "f.yml\n");
+    assert_eq!(place.0.read("f.yml"), LONG.replace("a: 1\n", "a: 1\nn: 1\n") + "n: 2\n");
+    place.git(&["add", "f.yml"]).says(0, &[]);
+    place.git(&["commit", "-q", "-m", "done"]).says(0, &[]);
+
+    let place = double();
+    place.git(&["rebase", "other"]).says(1, &[told]);
+    place.git(&["add", "f.yml"]).says(0, &[]);
+    place.git(&["rebase", "--continue"]).says(0, &[]);
+    assert_eq!(place.git(&["log", "--format=%s"]).output, "ours\ntheirs\nbase\n");
+}
+
+#[test]
+fn every_command_that_merges_uses_it() {
+    for command in [
+        &["rebase", "other"][..],
+        &["cherry-pick", "other"],
+        &["merge", "--squash", "other"],
+    ] {
+        let place = Place::with_branches("f.yml", BASE, OURS, THEIRS);
+        place.git(command).says(0, &["joined by entries"]);
+        assert_eq!(place.0.read("f.yml"), MERGED, "{command:?}");
+    }
+    let place = Place::with_branches("f.yml", BASE, OURS, THEIRS);
+    place.git(&["checkout", "-q", "main~1"]).says(0, &[]);
+    place.0.write("f.yml", THEIRS);
+    place.git(&["stash", "-q"]).says(0, &[]);
+    place.git(&["checkout", "-q", "main"]).says(0, &[]);
+    place.git(&["stash", "pop"]).says(0, &["joined by entries"]);
+    assert_eq!(place.0.read("f.yml"), MERGED);
+}
+
+#[test]
+fn a_file_without_a_base_and_binary_data_stay_a_conflict() {
+    let place = Place::with_branches("other.txt", "1\n1\n1\n1\n", "2\n1\n1\n1\n", "1\n1\n1\n3\n");
+    place.0.write("new.yml", BASE);
+    place.commit("ours has a new file");
+    place.git(&["checkout", "-q", "other"]).says(0, &[]);
+    place.0.write("new.yml", THEIRS);
+    place.commit("theirs has it too");
+    place.git(&["checkout", "-q", "main"]).says(0, &[]);
+    place.git(&["merge", "other"]).says(1, &[]);
+    assert_eq!(place.unmerged(), "new.yml\n");
+    assert!(place.0.read("new.yml").contains("\nb: 1\n=======\nb: 2\n>>>>>>> "));
+
+    let place = Place::with_branches("f.yml", "k\0b\n", "k\0a\n", "k\0c\n");
+    place
+        .git(&["merge", "other"])
+        .says(1, &["f.yml: this is binary data, so nothing was merged"]);
+    assert_eq!(
+        (place.0.read("f.yml").as_str(), place.unmerged().as_str()),
+        ("k\0a\n", "f.yml\n")
+    );
+}
+
+#[test]
+fn without_ymlio_git_merges_the_lines() {
+    let mut place = Place::with_branches("f.yml", BASE, OURS, THEIRS);
+    let folder = std::path::Path::new(env!("CARGO_BIN_EXE_ymlio")).parent().unwrap();
+    let search = std::env::var_os("PATH").unwrap();
+    let folders = std::env::split_paths(&search).filter(|other| other != folder && !other.join("ymlio").exists());
+    let search = std::env::join_paths(folders).unwrap();
+    place.0.set("PATH", search.to_str().unwrap());
+    let ran = place.git(&["merge", "other"]);
+    ran.says(1, &[]);
+    assert!(place.0.read("f.yml").contains(BOTH), "{}", ran.messages);
+    assert_eq!(place.unmerged(), "f.yml\n");
+}
+
+/// Stands in for ymlio in PATH.
+#[cfg(unix)]
+fn with_program(place: &mut Place, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let program = place.0.home().join("bin/ymlio");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+    let search = format!(
+        "{}:{}",
+        program.parent().unwrap().display(),
+        std::env::var("PATH").unwrap()
+    );
+    place.0.set("PATH", &search);
+}
+
+#[cfg(unix)]
+#[test]
+fn whatever_happens_to_ymlio_git_gets_a_whole_file() {
+    for script in [
+        "printf 'a: 2' > \"$3\"; exit 101",
+        "printf 'a: 2' > \"$3\"; kill -9 $$",
+        "exit 0",
+        "exit 1",
+        "exit 255",
+        "kill -9 $PPID",
+    ] {
+        let mut place = Place::with_branches("f.yml", BASE, OURS, THEIRS);
+        with_program(&mut place, script);
+        let ran = place.git(&["merge", "other"]);
+        assert_ne!(ran.code, 0, "{script}");
+        let text = place.0.read("f.yml");
+        let is_whole = text.contains(BOTH) || text == OURS;
+        assert!(is_whole, "{script}: {text}");
+        let left: Vec<String> = place
+            .0
+            .names()
+            .into_iter()
+            .filter(|name| name.ends_with(".new"))
+            .collect();
+        assert!(left.is_empty(), "{script}: {left:?}");
+    }
+}
+
+/// Two branches that were merged with each other have two common versions, and git merges these first.
+#[cfg(unix)]
+#[test]
+fn the_merge_of_two_common_versions_is_left_to_git() {
+    let mut place = Place::with_branches(
+        "f.yml",
+        LONG,
+        &LONG.replace("a: 1", "a: 2"),
+        &LONG.replace("a: 1", "a: 3"),
+    );
+    let calls = place.0.home().join("calls");
+    with_program(
+        &mut place,
+        &format!(
+            "echo called >> '{}'\nexec '{}' \"$@\"",
+            calls.display(),
+            env!("CARGO_BIN_EXE_ymlio")
+        ),
+    );
+    for name in ["x", "y"] {
+        let from = if name == "x" { "main" } else { "other" };
+        place.git(&["branch", name, from]).says(0, &[]);
+    }
+    for (branch, other, value) in [("x", "other", "a: 2"), ("y", "main", "a: 3")] {
+        place.git(&["checkout", "-q", branch]).says(0, &[]);
+        place.git(&["merge", other]).says(1, &[]);
+        place.0.write("f.yml", &LONG.replace("a: 1", value));
+        place.commit("both");
+    }
+    std::fs::remove_file(&calls).unwrap();
+    place.git(&["merge", "x"]).says(1, &[]);
+    assert_eq!(std::fs::read_to_string(&calls).unwrap(), "called\n");
+    assert!(place.0.read("f.yml").contains("\na: 3\n=======\na: 2\n"));
+}
