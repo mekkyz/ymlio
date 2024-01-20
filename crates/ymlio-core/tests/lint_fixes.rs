@@ -5,9 +5,10 @@ use ymlio_core::lint::{Rule, exception, fixes, lint};
 use ymlio_core::{apply, parse};
 
 fn first_with(text: &str, rule: Rule) -> ymlio_core::lint::Finding {
-    let findings = lint(text.as_bytes(), &[]).unwrap().findings;
-    let found = findings.into_iter().find(|finding| finding.rule == rule);
-    found.unwrap_or_else(|| panic!("{text:?} has no {rule}"))
+    let mut findings = lint(text.as_bytes(), &[]).unwrap().findings;
+    findings.retain(|finding| finding.rule == rule);
+    assert!(!findings.is_empty(), "{text:?} has no {rule}");
+    findings.swap_remove(0)
 }
 
 /// The titles, each with the text after it.
