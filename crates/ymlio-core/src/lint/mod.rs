@@ -1,11 +1,13 @@
 //! Finds values that programs read differently than people, and other traps.
 
 mod exceptions;
+mod fixes;
 mod format;
 mod hidden;
 mod line_hash;
 mod plain;
 
+pub use fixes::{Fix, exception, fixes};
 pub use format::{Checked, Format};
 pub(crate) use plain::{check as trap_in_word, show_float};
 
@@ -309,18 +311,7 @@ fn about_the_file(place: Place, message: impl Into<String>, fix: &str) -> Findin
 
 /// Finds all traps and ignores exceptions. Values with template actions are skipped.
 pub fn check(tree: &Tree) -> Vec<Finding> {
-    let mut linter = Linter {
-        tree,
-        lines: Lines::new(tree.text()),
-        traps: Vec::new(),
-        scalars: Vec::new(),
-        amounts: HashMap::new(),
-        sure_end: tree.text().len(),
-    };
-    linter.check_syntax();
-    for root in tree.roots() {
-        linter.check_document(root);
-    }
+    let mut linter = Linter::of(tree);
     linter.check_double_keys();
     linter.check_aliases();
     linter.check_hidden();
@@ -361,7 +352,24 @@ struct Linter<'tree, 'text> {
     sure_end: usize,
 }
 
-impl<'tree> Linter<'tree, '_> {
+impl<'tree, 'text> Linter<'tree, 'text> {
+    /// Checks everything that needs only one look at each value.
+    fn of(tree: &'tree Tree<'text>) -> Linter<'tree, 'text> {
+        let mut linter = Linter {
+            tree,
+            lines: Lines::new(tree.text()),
+            traps: Vec::new(),
+            scalars: Vec::new(),
+            amounts: HashMap::new(),
+            sure_end: tree.text().len(),
+        };
+        linter.check_syntax();
+        for root in tree.roots() {
+            linter.check_document(root);
+        }
+        linter
+    }
+
     fn add(&mut self, rule: Rule, span: Span, message: impl Into<String>, fix: impl Into<String>) {
         self.traps.push(Trap {
             rule,

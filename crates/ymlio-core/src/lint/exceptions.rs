@@ -48,6 +48,12 @@ impl Exceptions {
     }
 }
 
+/// True if a comment ends with a list of rules for its line, so that one more can follow.
+pub(super) fn is_for_line(comment: &str) -> bool {
+    let last = comment.rsplit('#').next().and_then(names_after_mark);
+    last.is_some_and(|names| names.first().is_some_and(|first| *first != "file"))
+}
+
 /// `None` for any other comment.
 fn names_after_mark(comment: &str) -> Option<Vec<&str>> {
     let rest = comment.trim_start().strip_prefix("ymlio:")?;

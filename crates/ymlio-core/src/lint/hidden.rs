@@ -22,9 +22,8 @@ struct Hidden {
 /// The same character several times in one value, or in one line outside of values.
 struct Group {
     place: (usize, char, &'static str),
-    span: Span,
     fix: &'static str,
-    count: usize,
+    at: Vec<usize>,
 }
 
 /// Limits the search, more than a few different ones in one value are rare.
@@ -79,9 +78,30 @@ fn is_without_spaces(text: &str) -> bool {
 
 impl Linter<'_, '_> {
     pub(super) fn check_hidden(&mut self) {
+        for Group { place, fix, at } in self.hidden_groups() {
+            let (_, letter, effect) = place;
+            let (code, name) = (u32::from(letter), name(letter).unwrap_or_default());
+            let message = match at.len() {
+                1 => format!("The invisible character U+{code:04X} ({name}) {effect}."),
+                count => format!("The invisible character U+{code:04X} ({name}) {effect}. It appears {count} times."),
+            };
+            let start = at.first().copied().unwrap_or_default();
+            let span = Span::new(start, start + letter.len_utf8());
+            self.add(Rule::InvisibleCharacter, span, message, fix);
+        }
+    }
+
+    /// All places of the character that a finding names.
+    pub(super) fn hidden_like(&self, first: usize) -> Vec<usize> {
+        let groups = self.hidden_groups().into_iter();
+        let mut places = groups.map(|group| group.at);
+        places.find(|at| at.first() == Some(&first)).unwrap_or_default()
+    }
+
+    fn hidden_groups(&self) -> Vec<Group> {
         let text = self.tree.text();
         if text.is_ascii() {
-            return;
+            return Vec::new();
         }
         let lines = self.tree.problems().iter().filter_map(|problem| problem.place);
         let broken: Vec<_> = lines.map(|place| place.line).collect();
@@ -117,7 +137,6 @@ impl Linter<'_, '_> {
                     None => continue,
                 }
             };
-            let span = Span::new(hidden.at, hidden.at + hidden.letter.len_utf8());
             let owner = self
                 .owner(hidden.at)
                 .map_or(hidden.line_start, |scalar| scalar.span.start as usize);
@@ -128,30 +147,15 @@ impl Linter<'_, '_> {
                 .take(MOST_OPEN)
                 .find(|group| group.place == place)
             {
-                Some(group) => group.count += 1,
+                Some(group) => group.at.push(hidden.at),
                 None => groups.push(Group {
                     place,
-                    span,
                     fix,
-                    count: 1,
+                    at: vec![hidden.at],
                 }),
             }
         }
-        for Group {
-            place,
-            span,
-            fix,
-            count,
-        } in groups
-        {
-            let (_, letter, effect) = place;
-            let (code, name) = (u32::from(letter), name(letter).unwrap_or_default());
-            let message = match count {
-                1 => format!("The invisible character U+{code:04X} ({name}) {effect}."),
-                _ => format!("The invisible character U+{code:04X} ({name}) {effect}. It appears {count} times."),
-            };
-            self.add(Rule::InvisibleCharacter, span, message, fix);
-        }
+        groups
     }
 
     fn owner(&self, at: usize) -> Option<&Scalar> {

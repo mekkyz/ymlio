@@ -103,7 +103,7 @@ pub(crate) fn show_float(number: f64) -> String {
 }
 
 /// The same number in a notation that every program reads.
-fn for_all_programs(word: &str, form: Form, meaning: Meaning) -> Option<String> {
+pub(super) fn for_all_programs(word: &str, form: Form, meaning: Meaning) -> Option<String> {
     if form == Form::Exponent {
         let (digits, exponent) = word.split_once(['e', 'E'])?;
         let point = if digits.contains('.') { "" } else { ".0" };
