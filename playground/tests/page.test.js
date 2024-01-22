@@ -1,8 +1,11 @@
 // The built page in a browser. Each test starts its own, because a browser has only one keyboard.
 import assert from "node:assert/strict";
+import { cp, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, describe, test } from "node:test";
-import { axe, launch, open, serve } from "./browser.js";
+import { axe, folder, launch, open, serve } from "./browser.js";
 
 const server = await serve();
 after(() => server.stop());
@@ -346,6 +349,15 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.ok(!(await listed(tab)).join().includes("\u202e"));
   });
 
+  test("the page allows nothing but its own files", async () => {
+    const page = await (await fetch(server.address)).text();
+    assert.equal(
+      page.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/)[1],
+      "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'",
+    );
+    assert.ok(page.indexOf("Content-Security-Policy") < page.search(/<(script|link|style)/));
+  });
+
   page("a large file stays quick, and only the lines on the screen are drawn", async (tab) => {
     const lines = Array.from({ length: 5000 }, (_, number) => `key-${number}: {port: ${number}, name: "web ${number}"}`);
     await drop(tab, [["large.yml", lines.join("\n") + "\n"]]);
@@ -567,6 +579,27 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await tab.evaluate(() => localStorage.setItem("starlight-theme", "dark"));
     await tab.reload();
     assert.equal(await ground(), "rgb(29, 31, 33)");
+  });
+
+  test("the page says so if a part of it is missing", async () => {
+    const copy = await mkdtemp(join(process.env.PROFILES ?? tmpdir(), "without-worker-"));
+    await cp(folder, copy, { recursive: true });
+    await rm(join(copy, "worker.js"));
+    const server = await serve(copy);
+    const { browser, stop } = await launch();
+    try {
+      const tab = await browser.newPage();
+      await tab.setRequestInterception(true);
+      // the library comes after the worker has failed
+      tab.on("request", (request) => setTimeout(() => request.continue(), request.url().endsWith(".wasm") ? 1500 : 0));
+      await tab.goto(server.address);
+      await untilText(tab, "#notice", /^The page could not be loaded completely/);
+      assert.equal(await isHidden(tab, "#busy"), true);
+    } finally {
+      await stop();
+      server.stop();
+      await rm(copy, { recursive: true });
+    }
   });
 
   test("the text can be read before the library is there, and without JavaScript", async () => {

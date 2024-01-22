@@ -1,4 +1,4 @@
-import { ask, startWorker } from "./ask.js";
+import { ask, startLibrary, startWorker } from "./ask.js";
 import { Editor, create, isIn } from "./editor.js";
 import { pack, unpack } from "./link.js";
 
@@ -457,7 +457,7 @@ const start = async () => {
   files[0].text = files[0].text.replace("nginx:1.27", "nginx:1.29");
   if (!(await openLink())) await show(files[0]);
   document.querySelector("main").classList.add("ready");
-  await ask("start", await library);
+  await startLibrary(await library);
   isReady = true;
   work();
 };

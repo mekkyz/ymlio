@@ -69,3 +69,22 @@ test("colours cover every letter only once and in order", async () => {
     }
   }
 });
+
+test("the worker starts a new library after a crash", async () => {
+  const start = Library.from;
+  const answers = [];
+  let count = 0;
+  Library.from = (bytes) => {
+    count++;
+    return start(bytes);
+  };
+  Object.assign(globalThis, { onmessage: null, postMessage: (answer) => answers.push(answer) });
+  await import("../worker.js");
+  const ask = (kind, ...texts) => globalThis.onmessage({ data: { id: answers.length, kind, texts } });
+  await ask("start", await readFile(join(folder, "ymlio.wasm")));
+  await ask("nothing");
+  await ask("part", "a: 1\n", "a: 2\n");
+  assert.equal(count, 2);
+  assert.match(answers[1].error, /not a function/);
+  assert.equal(answers[2].answer.change.new.length, 1);
+});
