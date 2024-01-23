@@ -1,8 +1,7 @@
 import { ask, startLibrary, startWorker } from "./ask.js";
 import { Editor, create, isIn } from "./editor.js";
-import { pack, unpack } from "./link.js";
+import { largest, pack, unpack } from "./link.js";
 
-const largest = 1_000_000;
 const pause = 400;
 
 const root = document.documentElement;
@@ -411,9 +410,8 @@ on("link", "click", (event) =>
 
 const openLink = async () => {
   const given = await unpack(location.hash.slice(1));
-  if (!given || given.text.length > largest) return false;
-  await show(add(given));
-  return true;
+  if (given) await show(add({ ...given, before: given.before ?? given.text }));
+  return Boolean(given);
 };
 addEventListener("hashchange", openLink);
 

@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { deflateRawSync } from "node:zlib";
 import { Library } from "../library.js";
+import { pack, unpack } from "../link.js";
 import { folder } from "./browser.js";
 
 const library = await Library.from(await readFile(join(folder, "ymlio.wasm")));
@@ -87,4 +89,18 @@ test("the worker starts a new library after a crash", async () => {
   assert.equal(count, 2);
   assert.match(answers[1].error, /not a function/);
   assert.equal(answers[2].answer.change.new.length, 1);
+});
+
+test("a link that somebody has made up is not taken", async () => {
+  const good = { name: "a.yml", text: "a: 1\n", before: "a: 2\n", at: "", part: "a.yml" };
+  assert.deepEqual(await unpack(await pack(good)), good);
+  assert.deepEqual(await unpack(await pack({ name: "a.yml", text: "a: 1\n" })), { name: "a.yml", text: "a: 1\n", before: undefined, at: undefined, part: undefined });
+  const long = "a".repeat(1_000_001);
+  for (const wrong of [{ name: 1 }, { name: "a".repeat(256) }, { text: undefined }, { text: long }, { before: 1 }, { before: long }, { at: { toString: 1 } }, { at: long }, { part: ["a"] }]) {
+    assert.equal(await unpack(await pack({ ...good, ...wrong })), null, Object.keys(wrong)[0]);
+  }
+  for (const wrong of ["", "x", "damaged", "a".repeat(17_000)]) assert.equal(await unpack(wrong), null);
+  const large = { ...good, text: Array.from({ length: 9000 }, (_, i) => (i * 104729) % 1299709).join() };
+  assert.equal(await pack(large), null);
+  assert.equal(await unpack(deflateRawSync(JSON.stringify(large)).toString("base64url")), null);
 });
