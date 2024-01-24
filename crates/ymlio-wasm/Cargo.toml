@@ -1,6 +1,6 @@
 [package]
 name = "ymlio-wasm"
-description = "The library of ymlio for the page in playground/"
+description = "The library of ymlio for the page in playground/ and the extension in editors/vscode/"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

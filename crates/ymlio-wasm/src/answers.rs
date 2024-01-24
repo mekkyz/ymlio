@@ -100,7 +100,7 @@ pub fn put_back(text: &str, before: &str, at: &str, parts: &[Given]) -> String {
 }
 
 /// With the part it is about, if the message starts with its name.
-fn refused(problem: &Problem, text: &str, parts: &[Given]) -> String {
+pub(crate) fn refused(problem: &Problem, text: &str, parts: &[Given]) -> String {
     let message = |part: &Given| {
         problem
             .message
@@ -137,7 +137,7 @@ fn second_document(text: &str) -> Option<Place> {
         .map(|mark| tree.place(mark.span.start))
 }
 
-fn split_options(at: &Path) -> SplitOptions<'_> {
+pub(crate) fn split_options(at: &Path) -> SplitOptions<'_> {
     SplitOptions {
         at: Some(at).filter(|at| !at.is_empty()),
         ..SplitOptions::default()
@@ -145,7 +145,7 @@ fn split_options(at: &Path) -> SplitOptions<'_> {
 }
 
 /// Each document becomes a file then, and a path cannot say which one it means.
-fn has_several_documents(tree: &Tree) -> bool {
+pub(crate) fn has_several_documents(tree: &Tree) -> bool {
     tree.documents()
         .iter()
         .filter(|document| document.root.is_some())
@@ -153,7 +153,7 @@ fn has_several_documents(tree: &Tree) -> bool {
         > 1
 }
 
-fn plan(tree: &Tree, at: &Path) -> Result<Plan, Problem> {
+pub(crate) fn plan(tree: &Tree, at: &Path) -> Result<Plan, Problem> {
     let plan = tree.plan_split(&split_options(at));
     // the sentence says it all
     let plan = plan.map_err(|problem| Problem { place: None, ..problem })?;
@@ -221,7 +221,7 @@ fn findings(text: &str, units: &Units) -> (String, Option<String>) {
     (list(traps), remark)
 }
 
-fn sentence(problem: &Problem) -> String {
+pub(crate) fn sentence(problem: &Problem) -> String {
     if problem.hint.is_empty() {
         problem.to_string()
     } else {
@@ -320,7 +320,7 @@ fn words_before(old: &Row, new: &Row) -> String {
     line.get(start..end).unwrap_or_default().trim().into()
 }
 
-fn line_starts(text: &str) -> Vec<usize> {
+pub(crate) fn line_starts(text: &str) -> Vec<usize> {
     let bytes = text.as_bytes();
     let (mut starts, mut at) = (vec![0], 0);
     while at < bytes.len() {
@@ -334,7 +334,7 @@ fn line_starts(text: &str) -> Vec<usize> {
 }
 
 /// The entry that is most of the text and has maps in it, such as `services` or `jobs`. Otherwise the top.
-fn usual_place(tree: &Tree) -> Path {
+pub(crate) fn usual_place(tree: &Tree) -> Path {
     let root = tree.documents().iter().find_map(|document| document.root);
     let entries = root.filter(|_| !has_several_documents(tree)).into_iter();
     let count = tree.text().lines().count();
@@ -394,12 +394,16 @@ fn add_places(tree: &Tree, id: NodeId, path: &Path, found: &mut Vec<String>) {
 
 /// The folder for the parts: the last key if it is a simple word.
 fn folder_for(at: &Path) -> String {
+    folder_of(at).unwrap_or("parts").to_string()
+}
+
+pub(crate) fn folder_of(at: &Path) -> Option<&str> {
     let is_simple = |key: &&str| {
         let is_word = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '_' | '-');
         key.starts_with(|first: char| first.is_ascii_alphabetic()) && key.chars().all(is_word)
     };
     let key = at.steps().last().and_then(Step::as_key).filter(is_simple);
-    key.filter(|key| !is_yaml_name(key)).unwrap_or("parts").to_string()
+    key.filter(|key| !is_yaml_name(key))
 }
 
 /// The same split as a command for the terminal.

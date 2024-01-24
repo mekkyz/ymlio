@@ -1,8 +1,10 @@
-//! The library of ymlio for the page in `playground/`. All answers are JSON.
+//! The library of ymlio for the page in `playground/` and the extension in `editors/vscode/`. All answers are JSON.
 
 mod answers;
 mod broken;
 mod colours;
+pub mod editor;
+mod edits;
 #[cfg(target_family = "wasm")]
 mod exchange;
 mod json;

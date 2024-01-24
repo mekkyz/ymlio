@@ -40,3 +40,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# the extension in editors/vscode/ checks the text after every pause while typing, so its speed counts more
+[profile.editor]
+inherits = "playground"
+opt-level = 3
