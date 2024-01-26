@@ -153,11 +153,11 @@ textarea::selection { background: var(--selected); color: transparent; }
 .number.changed { color: var(--good); font-weight: 600; }
 .gone { box-shadow: inset 0 2px var(--old-words); }
 
-.note { position: absolute; z-index: 2; font: 0.875rem/var(--height) var(--sans); pointer-events: none; }
-.note.below { background: var(--sheet); box-shadow: 0 1px var(--line), 0 -1px var(--line); }
-.note.below > * { display: block; padding: 0 var(--side) 0 calc(var(--start) + 0.5ch); }
-.note del::before { position: absolute; left: var(--side); content: "-"; }
-.note del, .row { font: var(--size)/var(--height) var(--mono); overflow-wrap: anywhere; text-decoration: none; white-space: pre-wrap; }
+.note { position: absolute; z-index: 2; width: max-content; font: 0.875rem/var(--height) var(--sans); pointer-events: none; }
+.note del { display: block; padding: 0 1ch; }
+.note.between { background: var(--sheet); box-shadow: 0 0 0 1px var(--line); }
+.note.between p { padding: 0 0.5ch; }
+.note del, .row { font: var(--size)/var(--height) var(--mono); text-decoration: none; white-space: pre-wrap; word-break: break-all; }
 .row { display: flex; gap: 1ch; padding: 0 var(--side); }
 
 /* what is wrong, instead of the part or below it */

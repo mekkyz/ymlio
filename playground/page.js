@@ -113,7 +113,7 @@ const showPart = async () => {
   if (todo.look || open !== made || part.text !== made.text) return;
   made.broken = answer.broken;
   part.isBroken = Boolean(answer.broken);
-  part.show({ ...answer, marks: marksOf(answer) });
+  part.show({ ...answer, traps: answer.findings, mistake: answer.broken });
 };
 
 const putBack = async () => {
@@ -150,12 +150,11 @@ const moveLines = (changed, by) => {
 // ---- the whole file
 
 const holds = ({ lines }, line) => isIn(lines, line);
-const marksOf = ({ findings, broken }) => [...findings.map((found) => ({ ...found, kind: "trap" })), ...(broken ? [{ ...broken, message: "", kind: "mistake" }] : [])];
 
 const showWhole = (answer) => {
   const { change, findings, notes, remark } = answer;
   const names = answer.broken ? [] : view.parts.filter(({ lines }) => lines).map(({ lines, shown }) => [lines[0], shown]);
-  whole.show({ ...answer, marks: marksOf(answer), notes: [...notes.map((note) => ({ ...note, message: sentence(note) })), ...(remark ? [remark] : [])], names });
+  whole.show({ ...answer, traps: findings, mistake: answer.broken, notes: [...notes.map((note) => ({ ...note, message: sentence(note) })), ...(remark ? [remark] : [])], names });
   whole.open = (!answer.broken && open?.lines) || null;
   byId("changes").hidden = !change;
   byId("changes").ariaLabel = change?.summary;
