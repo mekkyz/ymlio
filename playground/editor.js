@@ -81,15 +81,14 @@ export class Editor {
 
   #listen() {
     const { box, field } = this;
-    let isAll = false, isTouch = false, height = 0;
-    field.addEventListener("beforeinput", () => (isAll = field.selectionStart === 0 && field.selectionEnd === field.value.length));
-    field.addEventListener("input", ({ inputType }) => {
-      const old = this.#text;
-      this.#take(field.value);
-      this.#wanted = this.line;
-      this.onchange?.(this.#text, isAll && { old, inputType });
-      isAll = false;
+    let selected = [0, 0], isTouch = false, height = 0;
+    field.addEventListener("beforeinput", (event) => {
+      selected = [field.selectionStart, field.selectionEnd];
+      if (!event.inputType.startsWith("history")) return;
+      event.preventDefault();
+      this.onstep?.(event.inputType === "historyUndo");
     });
+    field.addEventListener("input", ({ inputType }) => this.#change(field.value, inputType, selected));
     field.addEventListener("pointermove", (event) => event.pointerType === "mouse" && !event.buttons && this.#hover(this.#lineUnder(event)));
     field.addEventListener("pointerleave", () => this.#hover(0));
     field.addEventListener("pointerdown", ({ pointerType }) => (isTouch = pointerType === "touch"));
@@ -126,19 +125,26 @@ export class Editor {
   set text(text) {
     if (text === this.#text) return;
     const [start, end] = this.#common(text);
-    this.field.setRangeText(text.slice(start, text.length - end), start, this.#text.length - end, "preserve");
-    this.#take(text);
+    if (this.field.value !== text) this.field.setRangeText(text.slice(start, text.length - end), start, this.#text.length - end, "preserve");
+    this.#take(text, start, end);
   }
 
-  /** Like typing, so that the keys for undo take it back. */
-  replace(text) {
-    const [start, end] = this.#common(text);
-    const piece = text.slice(start, text.length - end);
-    this.field.focus({ preventScroll: true });
-    this.field.setSelectionRange(start, this.#text.length - end);
-    if (document.execCommand(piece ? "insertText" : "delete", false, piece)) return;
+  /** Somebody has changed the text. */
+  #change(text, kind, selected) {
+    if (text === this.#text) return;
+    const isAll = selected[0] === 0 && selected[1] === this.#text.length;
+    this.onbefore?.(kind, selected);
     this.text = text;
-    this.onchange?.(text);
+    this.#wanted = this.line;
+    this.onchange?.(text, isAll && kind);
+  }
+
+  /** Changes the text like somebody who types, and puts the cursor behind the change. */
+  replace(text) {
+    const { selectionStart, selectionEnd } = this.field;
+    const end = text.length - this.#common(text)[1];
+    this.#change(text, "repair", [selectionStart, selectionEnd]);
+    this.select(end);
   }
 
   get lineCount() {
@@ -312,8 +318,7 @@ export class Editor {
   }
 
   /** Until the new colours are there, the old ones move with the text. */
-  #take(text) {
-    const [start, sameEnd] = this.#common(text);
+  #take(text, start, sameEnd) {
     const end = this.#text.length - sameEnd;
     const by = text.length - this.#text.length;
     const move = (pieces) =>

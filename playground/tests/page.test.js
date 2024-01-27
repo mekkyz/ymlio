@@ -103,6 +103,12 @@ const workOf = async (tab, work, ...given) => {
   await tab.evaluate(work, ...given);
   return (await now()) - start;
 };
+/** Lets the page wait for a shorter or a longer time than it wants to. */
+const changeTimes = (tab, wanted, given) =>
+  tab.evaluate((wanted, given) => {
+    const wait = setTimeout;
+    window.setTimeout = (work, time) => wait(work, time > wanted ? given : time);
+  }, wanted, given);
 const long = Array.from({ length: 1000 }, (_, number) => `key-${number}:\n  type: string\n  size: ${number}\n`).join("");
 const drop = (tab, files) =>
   tab.evaluate((files) => {
@@ -141,9 +147,74 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await type(tab, "part", "17", "18");
     await untilValue(tab, "whole", once.replace("postgres:17", "postgres:18"));
     await until(tab, changed, ["5 7 26", "1"]);
-    for (let i = 0; i < 4; i++) await withControl(tab, "z");
+    await withControl(tab, "z");
     await untilValue(tab, "whole", once);
     await until(tab, changed, ["5 7", ""]);
+  });
+
+  page("one step back takes a whole word, in both texts and in all parts", async (tab) => {
+    const before = await value(tab, "whole");
+    const back = async (expected, part) => {
+      await withControl(tab, "z");
+      await untilValue(tab, "whole", expected);
+      await untilPart(tab, part);
+    };
+    await type(tab, "part", "80:80", "8080:80");
+    const once = before.replace("80:80", "8080:80");
+    await untilValue(tab, "whole", once);
+    await tab.select("#names select", "app.yml");
+    await untilPart(tab, "app.yml");
+    await tab.select("#names select", "web.yml");
+    await untilPart(tab, "web.yml");
+    await type(tab, "whole", "name: shop", "name: store");
+    const twice = once.replace("name: shop", "name: store");
+    await untilText(tab, "#changes", /^3 lines changed/);
+    await tab.select("#names select", "db.yml");
+    await untilPart(tab, "db.yml");
+    await type(tab, "part", "17", "18");
+    await untilValue(tab, "whole", twice.replace("postgres:17", "postgres:18"));
+    await back(twice, "db.yml");
+    assert.equal(await tab.evaluate(() => getSelection().toString()), "17");
+    await back(once, "web.yml");
+    await back(before, "web.yml");
+    await untilValue(tab, "part", /- "80:80"/);
+    await withControl(tab, "z");
+    // and forward again, also with the other keys
+    await withControl(tab, "y");
+    await untilValue(tab, "whole", once);
+    await tab.keyboard.down("Shift");
+    await withControl(tab, "z");
+    await tab.keyboard.up("Shift");
+    await untilValue(tab, "whole", twice);
+    await until(tab, changed, ["1 5 7", ""]);
+    // a new change ends the way forward
+    await type(tab, "whole", "volumes:\n  data", "volumes:\n  store");
+    await withControl(tab, "y");
+    await untilValue(tab, "whole", /volumes:\n  store:\n$/);
+  });
+
+  page("quick changes in two parts are two steps", async (tab) => {
+    const before = await value(tab, "whole");
+    await tab.evaluate(() => {
+      const field = document.querySelector("#part textarea");
+      const list = document.querySelector("#names select");
+      const change = (piece, words) => {
+        const at = field.value.indexOf(piece);
+        field.focus();
+        field.setSelectionRange(at, at + piece.length);
+        document.execCommand("insertText", false, words);
+      };
+      change("80:80", "81:80");
+      list.value = "app.yml";
+      list.dispatchEvent(new Event("change", { bubbles: true }));
+      change("build: .", "build: app");
+    });
+    const first = before.replace("80:80", "81:80");
+    await untilValue(tab, "whole", first.replace("build: .", "build: app"));
+    await withControl(tab, "z");
+    await untilValue(tab, "whole", first);
+    await withControl(tab, "z");
+    await untilValue(tab, "whole", before);
   });
 
   page("added and removed lines move the rest of the file", async (tab) => {
@@ -415,6 +486,23 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.ok(longest < 3000, `the page did not answer for ${longest} ms`);
   });
 
+  page("a slow file can be left", async (tab) => {
+    const slow = JSON.stringify(Object.fromEntries(Array.from({ length: 60_000 }, (_, number) => [`k${number}`, number])));
+    await drop(tab, [["slow.json", slow]]);
+    await until(tab, () => isHidden(tab, "#busy"), false);
+    await showFile(tab, "kubernetes.yml");
+    await until(tab, listed, ["configmap-shop.yml", "deployment-shop.yml", "service-shop.yml"]);
+    assert.equal(await isHidden(tab, "#notice"), true);
+    // the page gives up after a while, and goes on with other files
+    await changeTimes(tab, 10_000, 1000);
+    await showFile(tab, "slow.json");
+    await untilText(tab, "#notice", "This text was too much for the page. The program takes larger ones.");
+    assert.equal(await isHidden(tab, "#path"), true);
+    await showFile(tab, "compose.yml");
+    await untilText(tab, "#changes", start);
+    assert.equal(await isHidden(tab, "#notice"), true);
+  }, { expected: /too long/ });
+
   page("a large file stays quick, and only the lines on the screen are drawn", async (tab) => {
     const lines = Array.from({ length: 5000 }, (_, number) => `key-${number}: {port: ${number}, name: "web ${number}"}`);
     await drop(tab, [["large.yml", lines.join("\n") + "\n"]]);
@@ -440,8 +528,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await showFile(tab, "compose.yml");
     await untilText(tab, "#changes", start);
     await showFile(tab, "long.yml");
-    await untilText(tab, "#changes", /^1 line changed/);
-    assert.equal(await value(tab, "whole"), lines.join("").replace("port: 0", "port: 7"));
+    await untilValue(tab, "whole", lines.join("").replace("port: 0", "port: 7"));
   });
 
   page("the coloured letters are exactly where the cursor is", async (tab) => {
