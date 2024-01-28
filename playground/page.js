@@ -87,6 +87,7 @@ const afterChange = (editor) => {
   if (!cause.hidden) cause.style.height = `${cause.offsetHeight}px`;
   for (const button of cause.querySelectorAll("button")) button.disabled = true;
   if (isRepairing) stop();
+  say("");
 };
 
 const step = (isBack) => {
@@ -159,6 +160,7 @@ const look = async () => {
   const { text } = whole;
   const answer = await ask("look", text, file.name, file.before || text, file.at ?? (view.at || undefined));
   if (todo.look) return;
+  const isNew = view === nothing;
   whole.isBroken = Boolean(answer.broken);
   if (answer.broken) {
     todo.back = todo.part = false;
@@ -171,7 +173,7 @@ const look = async () => {
     });
   }
   // a part that could not be put back yet stays as it is
-  const kept = new Map(view.at === answer.at || view === nothing ? unsent() : []);
+  const kept = new Map(view.at === answer.at || isNew ? unsent() : []);
   file.unsent = undefined;
   view = { ...answer, base: text, parts: answer.files ?? [] };
   for (const made of view.parts) {
@@ -180,8 +182,7 @@ const look = async () => {
     if (kept.has(made.name)) Object.assign(made, kept.get(made.name));
     if (made.text !== made.sent) todo.back = true;
   }
-  const { parts } = view;
-  const isLong = ({ lines }) => lines && lines[1] > lines[0];
+  const { parts, change } = view;
   open = parts.find((made) => holds(made, file.line)) ?? parts.find(({ name }) => name === file.part) ?? parts.find(isLong) ?? parts[0] ?? null;
   const { cursor } = file;
   file.line = file.cursor = undefined;
@@ -189,6 +190,9 @@ const look = async () => {
   showOpen();
   if (!open && text.trim()) later(() => showCause(answer.refused));
   showWhole(view);
+  say(change ? `${file.name}: ${change.summary}.` : isNew && open ? `${file.name}: ${plural(parts.length, "part")}.` : "");
+  // after a step back in the file its cursor counts
+  if (isNew && open?.lines && cursor?.isPart !== false) whole.reveal(change?.new.map(([line]) => line).find((line) => holds(open, line)) ?? open.lines[0]);
   if (cursor?.isPart) part.select(cursor.start, cursor.end);
 };
 
@@ -237,6 +241,8 @@ const moveLines = (changed, by) => {
 // ---- the whole file
 
 const holds = ({ lines }, line) => isIn(lines, line);
+/** Its value has several lines. */
+const isLong = ({ text }) => text.split("\n").filter((line) => /^\s*[^\s#]/.test(line)).length > 1;
 
 const showWhole = (answer) => {
   const { change, findings, notes, remark } = answer;
@@ -267,9 +273,10 @@ whole.linesAt = (line) => partAt(line)?.lines;
 whole.onplace = (line, words) => {
   if (line !== typed.line) hurry();
   const made = partAt(line);
-  if (made && made !== open) choose(made);
+  const isOther = made && made !== open;
+  if (isOther) choose(made);
   if (made) part.reveal(Math.min(Math.max(line - made.lines[0], 1), part.lineCount));
-  if (words) say(words);
+  if (isOther || words) say([...(isOther ? [`${made.shown}.`] : []), words].join(" "));
 };
 part.onplace = (line, words) => {
   if (line !== typed.line) hurry();

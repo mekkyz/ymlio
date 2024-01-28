@@ -291,9 +291,10 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await tab.focus("#whole textarea");
     await withControl(tab, "a");
     await paste(tab, "paths:\n  /a:\n    get: {}\n  /b:\n    get:\n      deprecated: no\n");
-    await untilPart(tab, "a.yml");
+    // the first part with more than one line
+    await untilPart(tab, "b.yml");
     assert.deepEqual([await isHidden(tab, "#changes"), await changed(tab)], [true, ["", ""]]);
-    assert.equal(await text(tab, "#command button"), "ymlio split compose.yml --at paths -o paths");
+    assert.deepEqual(await commands(tab), ["ymlio split compose.yml --at paths -o paths"]);
     await withControl(tab, "z");
     await untilText(tab, "#changes", start);
     await untilPart(tab, "web.yml");
@@ -399,8 +400,12 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await tab.click("#traps");
     await untilPart(tab, "migrate.yml");
     assert.match(await text(tab, "#whole .note"), /^Programs with YAML 1\.1 read no as false/);
-    await untilText(tab, "#status", /^Programs with YAML 1\.1 read no as false/);
+    assert.deepEqual(await covered(tab), []);
+    await untilText(tab, "#status", /^migrate\.yml\. Programs with YAML 1\.1 read no as false/);
     await until(tab, () => all(tab, "#part .trap"), ["no"]);
+    await tab.focus("#part textarea");
+    assert.equal(await isHidden(tab, "#whole .note"), true);
+    await tab.click("#traps");
     await tab.keyboard.type('"no"');
     await until(tab, () => isHidden(tab, "#traps"), true);
     assert.equal(await isHidden(tab, "#whole .note"), true);
