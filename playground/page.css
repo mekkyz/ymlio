@@ -159,14 +159,15 @@ textarea::selection { background: var(--selected); color: transparent; }
 .note.between p { padding: 0 0.5ch; }
 .note del, .row { font: var(--size)/var(--height) var(--mono); text-decoration: none; white-space: pre-wrap; word-break: break-all; }
 .row { display: flex; gap: 1ch; padding: 0 var(--side); }
+.row > :first-child { flex: none; width: 1ch; }
 
 /* what is wrong, instead of the part or below it */
 
-#cause { flex: 0 1 auto; max-height: 60%; overflow: auto; padding: 0.5rem 0; border-top: 1px solid var(--line); }
+#cause { flex: 0 1 auto; max-height: 60%; overflow: auto; padding: 0.5rem 0; border-top: 1px solid var(--line); font-size: 0.875rem; tab-size: 4; }
 [hidden] + #cause { flex: 1; max-height: none; border: 0; }
 #cause > p { padding: 0 var(--side); }
-#cause p button { color: var(--bad); font: 600 var(--size) var(--mono); }
-#cause > .row:first-of-type { margin-top: 0.5rem; }
+#cause p button { color: var(--bad); font: 600 0.875rem var(--mono); }
+#cause > p:has(button) + .row { margin-top: 0.5rem; }
 #cause > button { margin: 0.5rem var(--side) 1.5rem; padding: 0.125rem 0.75rem; border: 1px solid var(--line); border-radius: 0.25rem; }
 
 #command { display: flex; flex: none; justify-content: space-between; gap: 1.5rem; padding: 0.625rem var(--side); border-top: 1px solid var(--line); font-size: 0.875rem; }
@@ -181,6 +182,8 @@ textarea::selection { background: var(--selected); color: transparent; }
 @media (hover: hover) {
   #names:not(:hover, :has(:focus-visible))::after { visibility: hidden; }
 }
+
+button:disabled { color: var(--faint) !important; text-decoration: none; cursor: default; }
 
 @media (max-width: 60rem) {
   #open .long { display: none; }
