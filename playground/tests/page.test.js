@@ -129,7 +129,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.equal(await isHidden(tab, "#part .line.changed del"), true);
     assert.equal(await text(tab, "#changes"), start);
     assert.equal(await band(tab), "4-11");
-    assert.equal(await text(tab, "#command button"), "ymlio combine services --into compose.yml --at services");
+    assert.deepEqual(await commands(tab), ["ymlio split compose.yml --at services -o services", "ymlio combine services --into compose.yml --at services"]);
     assert.equal(await tab.evaluate(() => document.activeElement === document.body), true);
   });
 
@@ -452,7 +452,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await untilText(tab, "#changes", start);
     await tab.select("#place select", "");
     await until(tab, names, ["name.yml", "services.yml", "volumes.yml"]);
-    assert.deepEqual([await place(), await text(tab, "#command button")], ["parts", "ymlio combine parts --into compose.yml"]);
+    assert.deepEqual([await place(), await commands(tab)], ["parts", ["ymlio split compose.yml -o parts", "ymlio combine parts --into compose.yml"]]);
     await tab.select("#place select", "services.web");
     await until(tab, names, ["image.yml", "ports.yml", "volumes.yml", "depends_on.yml"]);
   });
@@ -708,7 +708,8 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     const own = stops.findIndex((stop) => stop.startsWith("File"));
     assert.deepEqual(stops.slice(own).map((stop) => stop.replace(/ \(solid 2px\)$/, "")), [
       "File", "Open a file", "Copy", start, "1 trap", "compose.yml, the whole file",
-      "Split at", "Part", "Copy link", "web.yml, a part of compose.yml", "ymlio combine services --into compose.yml --at services", "Install",
+      "Split at", "Part", "Copy link", "web.yml, a part of compose.yml",
+      "ymlio split compose.yml --at services -o services", "ymlio combine services --into compose.yml --at services", "Install",
     ]);
     await tab.focus("#names select");
     await tab.keyboard.press("ArrowDown");

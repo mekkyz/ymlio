@@ -88,13 +88,13 @@ main:not(.ready) :is(.bar > :not(#busy), .editor) { visibility: hidden; }
 #link { margin-left: auto; }
 
 /* as many pieces of the sentence as fit into one line */
-#changes { display: flex; flex: 1 1 0; flex-wrap: wrap; justify-content: flex-end; min-width: 6.5rem; height: 1.5em; overflow: hidden; color: var(--good); }
+#changes { display: flex; flex: 1 1 0; flex-wrap: wrap; justify-content: flex-end; height: 1.5em; overflow: hidden; color: var(--good); }
 #changes span { white-space: pre; }
 #changes[hidden] + #traps { margin-left: auto; }
 
 /* a name with a list behind it */
 
-.pick { display: inline-flex; position: relative; align-items: center; min-width: 0; height: var(--bar); font-family: var(--mono); }
+.pick { display: inline-flex; position: relative; align-items: center; min-width: 0; height: var(--bar); font-family: var(--mono); font-size: 0.875rem; }
 .pick > :first-child { overflow: hidden; text-overflow: ellipsis; }
 .pick select { position: absolute; inset: 0; width: 100%; opacity: 0; font-size: 1rem; }
 .pick::after { flex: none; width: 0.375rem; height: 0.375rem; margin: -0.1875rem 0.1875rem 0 0.5rem; border: solid; border-width: 0 1.5px 1.5px 0; content: ""; rotate: 45deg; }
@@ -170,8 +170,8 @@ textarea::selection { background: var(--selected); color: transparent; }
 #cause > p:has(button) + .row { margin-top: 0.5rem; }
 #cause > button { margin: 0.5rem var(--side) 1.5rem; padding: 0.125rem 0.75rem; border: 1px solid var(--line); border-radius: 0.25rem; }
 
-#command { display: flex; flex: none; justify-content: space-between; gap: 1.5rem; padding: 0.625rem var(--side); border-top: 1px solid var(--line); font-size: 0.875rem; }
-#command button { font-family: var(--mono); text-align: left; overflow-wrap: anywhere; }
+#command { display: flex; flex: none; align-items: flex-end; justify-content: space-between; gap: 1.5rem; padding: 0.5rem var(--side); border-top: 1px solid var(--line); font-size: 0.875rem; }
+#command button { display: block; font: 0.875rem/1.5rem var(--mono); text-align: left; overflow-wrap: anywhere; }
 
 .dropping #whole { outline: 2px dashed var(--key); outline-offset: -4px; }
 
