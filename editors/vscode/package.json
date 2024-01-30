@@ -1,0 +1,189 @@
+{
+  "name": "ymlio",
+  "displayName": "ymlio for YAML",
+  "description": "Shows mistakes and surprising values in YAML files with a repair, and splits a large file into parts and back.",
+  "version": "0.1.0",
+  "publisher": "ymlio",
+  "license": "MIT",
+  "homepage": "https://ymlio.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mekkyz/ymlio.git",
+    "directory": "editors/vscode"
+  },
+  "bugs": "https://github.com/mekkyz/ymlio/issues",
+  "categories": [
+    "Linters",
+    "Other"
+  ],
+  "keywords": [
+    "yaml",
+    "yml",
+    "lint",
+    "repair",
+    "split",
+    "compose",
+    "kubernetes",
+    "openapi",
+    "ansible",
+    "home assistant"
+  ],
+  "engines": {
+    "vscode": "^1.105.0"
+  },
+  "main": "./dist/extension.js",
+  "browser": "./dist/extension.js",
+  "activationEvents": [
+    "onLanguage:yaml",
+    "onLanguage:dockercompose",
+    "onLanguage:github-actions-workflow",
+    "onLanguage:azure-pipelines",
+    "onLanguage:ansible",
+    "onLanguage:home-assistant",
+    "onLanguage:manifest-yaml",
+    "onLanguage:spring-boot-properties-yaml"
+  ],
+  "capabilities": {
+    "virtualWorkspaces": true,
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Files are checked and repaired. Splitting a file and putting the parts back need a trusted folder, because they write files."
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "ymlio.split",
+        "category": "ymlio",
+        "title": "Split File into Parts",
+        "icon": "$(files)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "ymlio.putBack",
+        "category": "ymlio",
+        "title": "Put Parts Back",
+        "icon": "$(combine)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "ymlio.repair",
+        "category": "ymlio",
+        "title": "Repair File"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "ymlio.split",
+          "when": "editorLangId =~ /^(yaml|dockercompose|github-actions-workflow|azure-pipelines|ansible|home-assistant|manifest-yaml|spring-boot-properties-yaml)$/"
+        },
+        {
+          "command": "ymlio.putBack",
+          "when": "editorLangId =~ /^(yaml|dockercompose|github-actions-workflow|azure-pipelines|ansible|home-assistant|manifest-yaml|spring-boot-properties-yaml)$/"
+        },
+        {
+          "command": "ymlio.repair",
+          "when": "editorLangId =~ /^(yaml|dockercompose|github-actions-workflow|azure-pipelines|ansible|home-assistant|manifest-yaml|spring-boot-properties-yaml)$/"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "ymlio.split",
+          "group": "navigation",
+          "when": "ymlio.canSplit && !(resource in ymlio.files)"
+        },
+        {
+          "command": "ymlio.putBack",
+          "group": "navigation",
+          "when": "resource in ymlio.files"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "ymlio.split",
+          "group": "1_modification",
+          "when": "editorLangId =~ /^(yaml|dockercompose|github-actions-workflow|azure-pipelines|ansible|home-assistant|manifest-yaml|spring-boot-properties-yaml)$/"
+        },
+        {
+          "command": "ymlio.putBack",
+          "group": "1_modification",
+          "when": "resource in ymlio.files"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "ymlio.split",
+          "group": "7_modification",
+          "when": "resourceLangId =~ /^(yaml|dockercompose|github-actions-workflow|azure-pipelines|ansible|home-assistant|manifest-yaml|spring-boot-properties-yaml)$/"
+        },
+        {
+          "command": "ymlio.putBack",
+          "group": "7_modification",
+          "when": "resource in ymlio.files"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "ymlio",
+      "properties": {
+        "ymlio.ignore": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "boolean-word",
+              "lost-zero",
+              "leading-zero",
+              "base-60",
+              "number-or-text",
+              "rounded-number",
+              "lost-color",
+              "duplicate-key",
+              "unknown-alias",
+              "template-braces",
+              "invisible-character",
+              "syntax"
+            ],
+            "markdownEnumDescriptions": [
+              "yes, no, on or off without quotes",
+              "A version that loses its last zero",
+              "A number with a zero in front",
+              "A number with colons",
+              "A number for some programs and a text for others",
+              "A number with more digits than some programs can hold",
+              "A color that is only a comment",
+              "The same key twice in one map",
+              "An alias without an anchor",
+              "{{ }} without quotes",
+              "An invisible character",
+              "This is not valid YAML"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [],
+          "scope": "language-overridable",
+          "markdownDescription": "Rules that are not checked, such as `boolean-word`. [All rules](https://ymlio.com/docs/lint/)"
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[ansible]": {
+        "ymlio.ignore": [
+          "boolean-word"
+        ]
+      }
+    }
+  },
+  "scripts": {
+    "build": "node build.js",
+    "test": "node tests/run.js",
+    "vscode:prepublish": "node build.js",
+    "package": "vsce package --no-dependencies --out ymlio.vsix"
+  },
+  "devDependencies": {
+    "@vscode/test-electron": "4.0.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2"
+  }
+}
