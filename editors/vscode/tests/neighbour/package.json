@@ -1,0 +1,13 @@
+{
+  "name": "neighbour",
+  "publisher": "ymlio-tests",
+  "version": "0.0.1",
+  "description": "Stands in for other extensions that mark mistakes, and brings their languages",
+  "engines": { "vscode": "^1.105.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [{ "command": "neighbour.mark", "title": "Mark" }],
+    "languages": [{ "id": "ansible" }, { "id": "helm" }]
+  }
+}
