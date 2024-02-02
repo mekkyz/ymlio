@@ -463,8 +463,10 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     const files = () => all(tab, "#file option");
     assert.deepEqual(await files(), ["compose.yml", "kubernetes.yml", "broken.yml", "other.yml", "my file.yml", "New file"]);
     assert.equal(await value(tab, "whole"), "\ufeffa:\n  x: ü\nb: 2\n");
-    assert.match(await text(tab, "#notice"), /^The Windows line endings are left out here/);
-    assert.equal(await text(tab, "#command button"), "ymlio split 'my file.yml' -o parts");
+    assert.equal(await isHidden(tab, "#notice"), true);
+    assert.deepEqual(await commands(tab), ["ymlio split 'my file.yml' -o parts"]);
+    await tab.select("#names select", "a.yml");
+    await untilPart(tab, "a.yml");
     await type(tab, "part", "ü", "ö");
     await untilText(tab, "#changes", "1 line changed, 2 stay exactly as they are");
     await drop(tab, [["latin.yml", Buffer.from([0x61, 0x3a, 0x20, 0xfc, 0x0a])]]);
@@ -479,6 +481,14 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await showFile(tab, "my file.yml");
     await untilText(tab, "#changes", "1 line changed, 2 stay exactly as they are");
     assert.equal(await value(tab, "whole"), "\ufeffa:\n  x: ö\nb: 2\n");
+    // the copy has the line endings of Windows again
+    await tab.browserContext().overridePermissions(server.address, ["clipboard-read", "clipboard-sanitized-write"]);
+    await tab.click("#copy");
+    await untilText(tab, "#copy", "Copied");
+    // the clipboard of a browser leaves out the invisible mark at the start
+    assert.match(await tab.evaluate(() => navigator.clipboard.readText()), /^\ufeff?a:\r\n  x: ö\r\nb: 2\r\n$/);
+    await drop(tab, [["mixed.yml", "a: 1\r\nb: 2\n"]]);
+    await untilText(tab, "#notice", /^This file has two kinds of line endings\./);
   });
 
   page("an empty file, a single value, a template and a text that is not YAML", async (tab) => {
