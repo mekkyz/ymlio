@@ -83,6 +83,7 @@ const beforeChange = (editor) => (kind, [start, end]) => {
 };
 const afterChange = (editor) => {
   if (typed.editor) typed.line = editor.line;
+  if (file.link) showLink("");
   dropCause();
   // the text does not jump while somebody works on it
   if (!cause.hidden) cause.style.height = `${cause.offsetHeight}px`;
@@ -98,6 +99,7 @@ const step = (isBack) => {
   const { selectionStart: start, selectionEnd: end } = (isPart ? part : whole).field;
   (isBack ? file.undone : file.steps).push(state({ isPart, start, end }));
   Object.assign(file, last);
+  if (file.link) showLink("");
   read();
   if (!isPart) whole.select(last.cursor.start, last.cursor.end);
 };
@@ -335,6 +337,7 @@ on("place", "change", async ({ target: { value } }) => {
   // a broken part would be lost
   if (unsent().length) remember({ isPart: true, start: 0, end: 0 });
   file.at = value;
+  if (file.link) showLink("");
   want("look");
 });
 
@@ -449,6 +452,7 @@ const show = (wanted) => {
   file = wanted;
   fill("file", file.name, [...files.map((one, number) => [one.name, number, one === file]), ["New file", files.length, false]]);
   whole.label = `${file.name}, the whole file`;
+  showLink(file.link);
   read();
   whole.open = null;
   whole.field.setSelectionRange(0, 0);
@@ -534,17 +538,25 @@ on("copy", "click", (event) => copy(event, outside));
 on("command", "click", (event) => event.target.localName === "button" && copy(event, (command) => command));
 on("link", "click", (event) =>
   copy(event, async () => {
-    const { name, before, part } = file;
-    const packed = await pack({ name, text: outside(), before, at: view.at, part });
+    const { name, before, known, part } = file;
+    // nobody expects the words that were there before in a link
+    const packed = await pack({ name, text: outside(), before: before === known ? before : undefined, at: view.at, part });
     if (!packed) throw new Error("This file is too long for a link.");
-    history.replaceState(null, "", `#${packed}`);
+    showLink(packed);
     return location.href;
   }),
 );
 
+/** The address only has a link as long as the text is the one of the link. */
+const showLink = (link) => {
+  file.link = link;
+  history.replaceState(null, "", link ? `#${link}` : location.pathname + location.search);
+};
+
 const openLink = async () => {
-  const given = await unpack(location.hash.slice(1));
-  if (given) show(add(given));
+  const link = location.hash.slice(1);
+  const given = await unpack(link);
+  if (given) show(add({ ...given, known: given.before, link }));
   return Boolean(given);
 };
 addEventListener("hashchange", openLink);
@@ -590,7 +602,7 @@ const start = async () => {
   startWorker();
   const names = ["compose.yml", "kubernetes.yml", "broken.yml"];
   const texts = await Promise.all(names.map(async (name) => (await load(`examples/${name}`)).text()));
-  names.forEach((name, number) => add({ name, text: texts[number] }));
+  names.forEach((name, number) => add({ name, text: texts[number], known: texts[number] }));
   files[0].text = files[0].text.replace("nginx:1.27", "nginx:1.29");
   if (!(await openLink())) show(files[0]);
   document.querySelector("main").classList.add("ready");

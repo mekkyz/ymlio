@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
+import { pack, unpack } from "../link.js";
 import { axe, folder, launch, open, serve } from "./browser.js";
 
 const server = await serve();
@@ -102,6 +103,12 @@ const workOf = async (tab, work, ...given) => {
   const start = await now();
   await tab.evaluate(work, ...given);
   return (await now()) - start;
+};
+const linkFrom = async (tab) => {
+  await tab.browserContext().overridePermissions(server.address, ["clipboard-read", "clipboard-sanitized-write"]);
+  await tab.click("#link");
+  await untilText(tab, "#link", "Copied");
+  return tab.evaluate(() => navigator.clipboard.readText());
 };
 /** Lets the page wait for a shorter or a longer time than it wants to. */
 const changeTimes = (tab, wanted, given) =>
@@ -457,6 +464,24 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await until(tab, names, ["image.yml", "ports.yml", "volumes.yml", "depends_on.yml"]);
   });
 
+  page("the open part of a long file is on the screen, and so is its change", async (tab) => {
+    const isSeen = (selector) =>
+      tab.$eval(selector, (line) => {
+        const [one, box] = [line, line.closest(".editor")].map((found) => found.getBoundingClientRect());
+        return one.top >= box.top && one.bottom <= box.bottom;
+      });
+    const text = `# ${"a\n# ".repeat(150)}\nservices:\n  one:\n    # with\n    # words\n    image: a\n${Array.from({ length: 50 }, (_, i) => `  s${i}:\n    image: a\n    tty: true\n`).join("")}`;
+    await drop(tab, [["long.yml", text]]);
+    await untilPart(tab, "s0.yml");
+    assert.ok(await isSeen("#whole .line.first"));
+    const now = text.replace("s40:\n    image: a", "s40:\n    image: b");
+    await tab.goto(`${server.address}#${await pack({ name: "long.yml", text: now, before: text, part: "s40.yml" })}`);
+    await tab.reload();
+    await untilPart(tab, "s40.yml");
+    await until(tab, async () => (await changed(tab))[1], "1");
+    assert.ok(await isSeen("#whole .line.changed"));
+  });
+
   page("files can be dropped and opened, and each one stays in the list", async (tab) => {
     await drop(tab, [["other.yml", "c: 1\n"], ["my file.yml", "\ufeffa:\r\n  x: ü\r\nb: 2\r\n"]]);
     await until(tab, listed, ["a.yml", "b.yml"]);
@@ -510,15 +535,23 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await tab.click("#copy");
     await untilText(tab, "#copy", "Copied");
     assert.equal(await copied(), await value(tab, "whole"));
-    const command = await text(tab, "#command button");
-    await tab.click("#command button");
-    await until(tab, copied, command);
-    await untilText(tab, "#command button", command);
+    const both = await commands(tab);
+    for (const number of [0, 1]) {
+      await tab.click(`#command button:nth-child(${number + 1})`);
+      await until(tab, copied, both[number]);
+      await until(tab, commands, both);
+    }
     await tab.select("#place select", "");
     await until(tab, names, ["name.yml", "services.yml", "volumes.yml"]);
     await tab.click("#link");
     await until(tab, copied, /#[\w-]+$/);
     const [link, asked] = [await copied(), server.asked.length];
+
+    // the address keeps a link only as long as the text is the one of the link
+    assert.equal(await tab.evaluate(() => location.href), link);
+    await type(tab, "part", "db", "db2");
+    assert.equal(await tab.evaluate(() => location.href), server.address);
+    await withControl(tab, "z");
 
     // somebody else opens it
     const other = await open(browser, link);
@@ -532,8 +565,49 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await untilText(tab, "#notice", "This file is too long for a link.");
   });
 
-  page("a damaged link opens the example", async (tab) => {
+  page("a link has no words that are not on the page any more", async (tab) => {
+    const secret = "user: a\npassword: hunter2\nhost:\n  a: 1\n  b: 2\n";
+    const read = async () => unpack((await linkFrom(tab)).split("#")[1]);
+    await drop(tab, [["own.yml", secret]]);
+    await until(tab, listed, ["user.yml", "password.yml", "host.yml"]);
+    await type(tab, "whole", "hunter2", "xxx");
+    await untilText(tab, "#changes", /^1 line changed/);
+    assert.deepEqual(await read(), { name: "own.yml", text: secret.replace("hunter2", "xxx"), before: undefined, at: "", part: "host.yml" });
+    // also if somebody replaces an example by an own text
+    await showFile(tab, "compose.yml");
+    await untilPart(tab, "web.yml");
+    await tab.focus("#whole textarea");
+    await withControl(tab, "a");
+    await paste(tab, secret);
+    await until(tab, listed, ["user.yml", "password.yml", "host.yml"]);
+    await type(tab, "whole", "hunter2", "xxx");
+    await untilText(tab, "#changes", /^1 line changed/);
+    await until(tab, () => text(tab, "#link"), "Copy link");
+    assert.equal((await read()).before, undefined);
+  });
+
+  page("a link has the letters that were just typed", async (tab) => {
+    await tab.browserContext().overridePermissions(server.address, ["clipboard-read", "clipboard-sanitized-write"]);
+    await mark(tab, "part", "1.29");
+    await tab.evaluate(() => {
+      document.execCommand("insertText", false, "1.30");
+      document.querySelector("#link").click();
+    });
+    await untilText(tab, "#link", "Copied");
+    const link = await tab.evaluate(() => navigator.clipboard.readText());
+    assert.match((await unpack(link.split("#")[1])).text, /nginx:1\.30\n/);
+  });
+
+  page("a link works in an open page, a damaged one changes nothing", async (tab) => {
     assert.equal(await text(tab, "#changes"), start);
+    const go = (link) => tab.evaluate((link) => (location.hash = link), link);
+    await go(await pack({ name: "sent.yml", text: "a:\n  b: 1\n  c: 2\n", before: "a:\n  b: 1\n  c: 3\n", at: "" }));
+    await untilPart(tab, "a.yml");
+    await untilText(tab, "#changes", "1 line changed, 2 stay exactly as they are");
+    await go(await pack({ name: "large.yml", text: `# ${"a".repeat(1_100_000)}\nb: 1\n` }));
+    await go("damaged");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.deepEqual((await all(tab, "#file option")).slice(3), ["sent.yml", "New file"]);
   }, { hash: "#damaged" });
 
   page("nothing from a file becomes a part of the page", async (tab) => {
@@ -542,6 +616,17 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await until(tab, async () => (await listed(tab)).join(), /img/);
     assert.equal(await tab.$$eval("img, main script, b b, option *", (found) => found.length), 0);
     assert.ok(!(await listed(tab)).join().includes("\u202e"));
+    // the sentence about a mistake has the key in it
+    await drop(tab, [["a.yml", '"<img src=x>": 1\n"<img src=x>": 2\n']]);
+    await untilText(tab, "#cause", /<img src=x>/);
+    assert.equal(await tab.$$eval("img", (found) => found.length), 0);
+    // and so have old words and an old line
+    await tab.evaluate((link) => (location.hash = link), await pack({ name: "b.yml", text: "a: 1\nb: 2\nc: 3\n", before: 'a: <img src=y>\nb: 2\nx: "<img src=x>"\nc: 3\n' }));
+    await untilText(tab, "#changes", /^1 line changed, 1 removed/);
+    assert.match(await text(tab, "#whole .line del"), /<img src=y>/);
+    await tab.click("#changes");
+    await untilText(tab, "#whole .note", 'x: "<img src=x>"');
+    assert.equal(await tab.$$eval("img", (found) => found.length), 0);
   });
 
   test("the page allows nothing but its own files", async () => {
