@@ -21,6 +21,7 @@
   --new-words: light-dark(#a9c7b2, #406046);
   --selected: light-dark(rgb(11 87 164 / 25%), rgb(138 180 248 / 32%));
   --size: 0.875rem;
+  --words: 0.9375rem;
   --height: 1.375rem;
   --side: 1.5rem;
   --bar: 2.5rem;
@@ -81,7 +82,7 @@ section { display: flex; position: relative; flex-direction: column; min-width: 
 #notice, noscript p { padding: 0.5rem var(--side); }
 #notice { border-bottom: 1px solid var(--line); }
 
-.bar { display: flex; flex: none; align-items: center; gap: 1rem; height: var(--bar); padding: 0 var(--side); font-size: 0.875rem; white-space: nowrap; }
+.bar { display: flex; flex: none; align-items: center; gap: 1rem; height: var(--bar); padding: 0 var(--side); font-size: var(--words); white-space: nowrap; }
 main:not(.ready) :is(.bar > :not(#busy), .editor) { visibility: hidden; }
 #traps { color: var(--warning); }
 #busy { color: var(--faint); }
@@ -153,7 +154,7 @@ textarea::selection { background: var(--selected); color: transparent; }
 .number.changed { color: var(--good); font-weight: 600; }
 .gone { box-shadow: inset 0 2px var(--old-words); }
 
-.note { position: absolute; z-index: 2; width: max-content; font: 0.875rem/var(--height) var(--sans); pointer-events: none; }
+.note { position: absolute; z-index: 2; width: max-content; font: var(--words)/var(--height) var(--sans); pointer-events: none; }
 .note del { display: block; padding: 0 1ch; }
 .note.between { background: var(--sheet); box-shadow: 0 0 0 1px var(--line); }
 .note.between p { padding: 0 0.5ch; }
@@ -163,14 +164,14 @@ textarea::selection { background: var(--selected); color: transparent; }
 
 /* what is wrong, instead of the part or below it */
 
-#cause { flex: 0 1 auto; max-height: 60%; overflow: auto; padding: 0.5rem 0; border-top: 1px solid var(--line); font-size: 0.875rem; tab-size: 4; }
+#cause { flex: 0 1 auto; max-height: 60%; overflow: auto; padding: 0.5rem 0; border-top: 1px solid var(--line); font-size: var(--words); tab-size: 4; }
 [hidden] + #cause { flex: 1; max-height: none; border: 0; }
 #cause > p { padding: 0 var(--side); }
 #cause p button { color: var(--bad); font: 600 0.875rem var(--mono); }
 #cause > p:has(button) + .row { margin-top: 0.5rem; }
 #cause > button { margin: 0.5rem var(--side) 1.5rem; padding: 0.125rem 0.75rem; border: 1px solid var(--line); border-radius: 0.25rem; }
 
-#command { display: flex; flex: none; align-items: flex-end; justify-content: space-between; gap: 1.5rem; padding: 0.5rem var(--side); border-top: 1px solid var(--line); font-size: 0.875rem; }
+#command { display: flex; flex: none; align-items: flex-end; justify-content: space-between; gap: 1.5rem; padding: 0.5rem var(--side); border-top: 1px solid var(--line); font-size: var(--words); }
 #command button { display: block; font: 0.875rem/1.5rem var(--mono); text-align: left; overflow-wrap: anywhere; }
 
 .dropping #whole { outline: 2px dashed var(--key); outline-offset: -4px; }
@@ -206,6 +207,10 @@ button:disabled { color: var(--faint) !important; text-decoration: none; cursor:
   header { display: none; }
   main { grid-template-rows: 4fr 7fr; }
   main:has(#left textarea:focus) { grid-template-rows: 7fr 4fr; }
+}
+
+@media (max-width: 24rem) {
+  .bar { gap: 0.75rem; }
 }
 
 /* large letters on a small phone */

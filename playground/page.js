@@ -253,8 +253,10 @@ const showWhole = (answer) => {
   whole.show({ ...answer, traps: findings, mistake: answer.broken, notes: [...notes.map((note) => ({ ...note, message: sentence(note) })), ...(remark ? [remark] : [])], names });
   whole.open = (!answer.broken && open?.lines) || null;
   byId("changes").hidden = !change;
-  byId("changes").ariaLabel = change?.summary;
-  byId("changes").replaceChildren(...(change?.summary.split(/(?=, )/) ?? []).map((words) => create("span", {}, words)));
+  const pieces = change?.summary.split(/(?=, )/) ?? [];
+  // the first piece is never cut
+  byId("changes").style.minWidth = `${pieces[0]?.replace(/ lines?/, "").length}ch`;
+  byId("changes").replaceChildren(...pieces.map((words) => create("span", {}, ...words.split(/( lines?)/).map((word) => (word.startsWith(" line") ? create("span", { className: "long" }, word) : word)))));
   byId("traps").hidden = !findings.length && !remark;
   byId("traps").textContent = findings.length ? plural(findings.length, "trap") : "template";
   const commands = [view.apart, ...(change ? [view.back] : [])];

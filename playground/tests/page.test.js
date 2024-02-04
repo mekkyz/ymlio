@@ -823,7 +823,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
   page("a screen reader hears names, states and changes", async (tab) => {
     const session = await tab.createCDPSession();
     const { nodes } = await session.send("Accessibility.getFullAXTree");
-    const heard = nodes.filter((node) => !node.ignored).map((node) => `${node.role?.value} "${node.name?.value ?? ""}"`);
+    const heard = nodes.filter((node) => !node.ignored).map((node) => `${node.role?.value} "${(node.name?.value ?? "").replace(" ,", ",")}"`);
     for (const expected of [
       'heading "ymlio playground"', 'region "The whole file"', 'region "A part of it"', 'textbox "compose.yml, the whole file"', 'textbox "web.yml, a part of compose.yml"',
       'combobox "File"', 'combobox "Split at"', 'combobox "Part"', `button "${start}"`,
@@ -832,8 +832,23 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     }
     // the coloured copy of the text is not read a second time
     assert.ok(!heard.some((line) => line === 'StaticText "services"'));
-    await type(tab, "part", "1.29", "1.30");
-    await untilText(tab, "#status", `compose.yml: ${start}.`);
+    const hears = (expected) => untilText(tab, "#status", expected);
+    await hears(`compose.yml: ${start}.`);
+    await type(tab, "whole", "volumes:\n  data:\n", "volumes:\n  data:\n  logs:\n");
+    await hears("compose.yml: 1 line changed, 1 added, 33 stay exactly as they are.");
+    await mark(tab, "whole", "image: postgres");
+    await tab.keyboard.press("ArrowDown");
+    await hears("db.yml.");
+    await type(tab, "whole", "name: shop", "name: 'shop");
+    await hears(/^Line 1: The quote/);
+    await type(tab, "whole", "name: 'shop", "name: shop");
+    await hears("compose.yml: 1 line changed, 1 added, 33 stay exactly as they are.");
+    await drop(tab, [["a.yml", "a: 1\nb: 2\n"]]);
+    await hears("a.yml: 2 parts.");
+    await drop(tab, [["b.yml", "only words\n"]]);
+    await hears(/this is a single value/);
+    await type(tab, "whole", "only", "a: 1 #");
+    await hears("b.yml: 1 line changed.");
     assert.equal(await tab.$eval("#status", (status) => status.getAttribute("role")), "status");
   });
 
@@ -871,6 +886,13 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
       }, { scheme, ...size });
     }
   }
+
+  page("the bar shows the whole name of the first file on a small phone", async (tab) => {
+    const isCut = (selector) => tab.$eval(selector, (name) => name.scrollWidth > name.clientWidth);
+    assert.deepEqual([await isCut("#file b"), await isCut("#names b")], [false, false]);
+    assert.equal(await tab.$eval("#changes span", (words) => words.innerText), "1 changed");
+    assert.deepEqual(await outside(tab), []);
+  }, { width: 360, height: 740, isPhone: true });
 
   for (const [name, letters] of [["", 16], [", with large letters", 32]]) {
     page(`the page fits on the smallest phone${name}`, async (tab) => {
