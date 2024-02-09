@@ -75,6 +75,12 @@ impl Data {
         })
     }
 
+    /// The only value of a map, such as the one of `job` in `- job: {name: web}`.
+    pub(super) fn only_value(&self) -> Option<&Data> {
+        let Data::Map { entries, .. } = self else { return None };
+        entries.values().next().filter(|_| entries.len() == 1)
+    }
+
     /// The text of a single value in a map, `None` if it is empty.
     pub(super) fn field(&self, name: &str) -> Option<&str> {
         match self.below(name)? {
