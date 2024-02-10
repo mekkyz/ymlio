@@ -14,6 +14,7 @@ Take apart and put together
   split       one file for each key or document
   combine     the parts back into one file
   check       do a file and its parts still say the same?
+  merge       two changed versions of a file into one, also for git
 
 Look and change
   get         print one value
@@ -62,6 +63,7 @@ ymlio split compose.yml --at services -o services
 - [split](ymlio-split.md): one file for each key or document
 - [combine](ymlio-combine.md): the parts back into one file
 - [check](ymlio-check.md): do a file and its parts still say the same?
+- [merge](ymlio-merge.md): two changed versions of a file into one, also for git
 - [get](ymlio-get.md): print one value
 - [set](ymlio-set.md): change or add values
 - [delete](ymlio-delete.md): remove entries

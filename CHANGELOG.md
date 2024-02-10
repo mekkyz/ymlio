@@ -2,6 +2,11 @@
 
 ## Not released yet
 
+### Added
+
+- `ymlio merge` joins two changed versions of a file by their entries where git has a conflict, and `ymlio merge --install` lets git use it
+  ([more](docs/merge.md)).
+
 ### Fixed
 
 - `set` with a list or a map that has a comment, such as `'- 80 # web'`, no longer adds the comment once more every time. A comment on its
