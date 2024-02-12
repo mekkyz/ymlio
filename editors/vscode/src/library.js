@@ -69,9 +69,8 @@ const run = (code, take, fail) => {
     worker.on("error", fail);
     return worker;
   }
-  const address = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
-  const worker = new Worker(address);
-  URL.revokeObjectURL(address);
+  // the address stays valid, because VS Code loads it later
+  const worker = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
   worker.onmessage = (event) => take(event.data);
   worker.onerror = () => fail(new Error("the worker has stopped"));
   return worker;

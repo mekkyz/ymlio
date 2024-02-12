@@ -57,7 +57,7 @@ export class Findings {
     for (const document of vscode.workspace.textDocuments) this.#plan(document, 0);
   }
 
-  /** What was found in this version of the text, `undefined` if it is not checked yet. */
+  /** What was found in this version of the text, `undefined` if it is not checked. */
   of(document) {
     const found = this.#found.get(String(document.uri));
     return found?.version === document.version ? found : undefined;
@@ -73,17 +73,17 @@ export class Findings {
     if (!isYaml(document)) return;
     const key = String(document.uri);
     clearTimeout(this.#timers.get(key));
-    this.#timers.set(key, setTimeout(() => this.#check(document), time));
+    this.#timers.set(key, setTimeout(() => this.#check(document).catch(() => {}), time));
   }
 
   async #check(document) {
     const { version, uri } = document;
     const text = document.getText();
-    if (text.length > largest) return;
+    if (text.length > largest) throw new Error("This file is too large to be checked.");
     const ignored = vscode.workspace.getConfiguration("ymlio", document).get("ignore");
     const rules = Array.isArray(ignored) ? ignored.join(" ") : "";
-    const answer = await this.#library.ask("check", text, rules).catch(() => undefined);
-    if (!answer || document.isClosed || document.version !== version) return;
+    const answer = await this.#library.ask("check", text, rules);
+    if (document.isClosed || document.version !== version) return;
     this.#found.set(String(uri), { ...answer, version });
     this.#show(document);
     this.#offerSplit();
