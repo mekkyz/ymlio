@@ -20,6 +20,7 @@ What changed for users of ymlio, the newest version first.
 - `combine` names `--extend` only if it really adds the files, and then with the whole command.
 - `delete` names a comment that goes with an entry because it stands directly below it, such as a service that is commented out.
 - `combine --into --delete` names the comments that go with a part.
+- `set` no longer advises `--create` for `services.*.restart`, because that adds a key with the name `*`.
 
 ## 1.0.0, 2026-12-22
 
