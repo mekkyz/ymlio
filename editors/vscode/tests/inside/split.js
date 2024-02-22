@@ -81,7 +81,13 @@ module.exports = {
   "aliases that are written out are named": async () => {
     const { document } = await open("base: &base\n  a: 1\nservices:\n  web:\n    <<: *base\n  db:\n    <<: *base\n");
     const messages = await run("split", document.uri, "services");
-    assert.match(messages.at(-1), /Aliases are written out in full there \(\[what that means\]\(https:\/\/ymlio\.com\/docs\/way-back\//);
+    assert.match(messages.at(-1), /in the folder services\. Aliases are written out in full there\.$/);
+  },
+
+  "no message makes a link of a text from a file": async () => {
+    const { document } = await open("'[x](command:workbench.action.closeWindow)': {__IMPORT: b.txt}\nc: 1\n");
+    const [message] = await run("split", document.uri);
+    assert.ok(message.includes("[x] (command:"), message);
   },
 
   "names that lead somewhere else or into the data of git are refused": async () => {

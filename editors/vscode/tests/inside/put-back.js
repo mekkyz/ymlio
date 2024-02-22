@@ -35,7 +35,7 @@ const splitShop = async (text = shop) => {
 };
 
 const nothingToDo = "compose.yml and its parts are the same, there is nothing to put back.";
-const isBack = (name) => `${name} is in compose.yml again, which is not saved yet.`;
+const isBack = (name) => `${name} is back in compose.yml, which is not saved yet.`;
 
 /** Somebody who never split this file here. */
 const forgetAll = async (folder) => {
@@ -70,6 +70,16 @@ module.exports = {
       assert.deepEqual(await run("putBack", document.uri, "Save"), [isBack("web.yml")]);
       await until("the saved file", async () => (await load(folder, "compose.yml")) === text.replace("1.27", "1.29"));
     }
+  },
+
+  "the first changed line is on the screen": async () => {
+    const fillers = Array.from({ length: 300 }, (_, index) => `  extra-${index}:\n    image: busybox\n`).join("");
+    const { document, change } = await splitShop(shop.replace("volumes: {}", `${fillers}  last:\n    image: mine:1\n`));
+    await change("last.yml", "mine:1", "mine:2");
+    await run("putBack", document.uri);
+    const line = document.positionAt(document.getText().indexOf("mine:2")).line;
+    const isShown = () => vscode.window.activeTextEditor.visibleRanges.some(({ start, end }) => start.line <= line && line <= end.line);
+    await until("the changed line", isShown);
   },
 
   "the changes can be compared with the saved file": async () => {

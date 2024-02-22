@@ -8,7 +8,9 @@ module.exports = {
   "a repair makes a broken file readable": async () => {
     const { document } = await open("web:\n  image nginx\n  port: 80\n");
     await expectMarks(document, ["2:3 image nginx syntax error"]);
-    await use(document, 2, "Repair: write a colon after the key");
+    const [first, second] = await titles(document, 2);
+    assert.deepEqual([first, second], ["Repair: write a colon after the key", "Repair line 3: remove all spaces before it"]);
+    await use(document, 2, first);
     assert.equal(document.getText(), "web:\n  image: nginx\n  port: 80\n");
     await expectMarks(document, []);
   },
@@ -48,8 +50,8 @@ module.exports = {
   "the command repairs the first mistake and can be undone": async () => {
     const text = "a: [1, 2\nb: 1\n";
     const { document } = await open(text);
-    const messages = await run("repair", undefined, "write ] at the end of this line");
-    assert.deepEqual(messages, [["write ] at the end of this line", "put quotes around the whole value"]]);
+    const messages = await run("repair", undefined, "Repair: write ] at the end of this line");
+    assert.deepEqual(messages, [["Repair: write ] at the end of this line", "Repair: put quotes around the whole value"]]);
     assert.equal(document.getText(), "a: [1, 2]\nb: 1\n");
     await vscode.commands.executeCommand("undo");
     assert.equal(document.getText(), text);

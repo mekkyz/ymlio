@@ -1,6 +1,7 @@
 // Offers the repairs of mistakes and traps. A repair is a guess, so nothing is ever changed without a click.
 import * as vscode from "vscode";
 import { at, isSyntaxError, source } from "./findings.js";
+import { offer, warn } from "./messages.js";
 
 const { QuickFix } = vscode.CodeActionKind;
 
@@ -12,9 +13,14 @@ const changeOf = (document, edits) => {
 
 const lineOf = (document, finding) => document.positionAt(finding.start).line + 1;
 
-/** The line is only named if it is not the marked one. */
-const titleOf = (repair, marked) =>
-  repair.steps.map(({ line, hint }) => (line === marked ? hint : `${hint} in line ${line}`)).join(", ");
+/** Such as `Repair: write a colon after the key`. A line is only named if it is not the marked one. */
+const titleOf = (repair, marked) => {
+  const steps = repair.steps.map(({ line, hint }, index) => {
+    const [word, colon] = index ? ["then", ""] : ["Repair", ":"];
+    return line === marked ? `${word}${colon} ${hint}` : `${word} line ${line}: ${hint}`;
+  });
+  return steps.join(", ");
+};
 
 export class Repairs {
   static kinds = { providedCodeActionKinds: [QuickFix] };
@@ -47,7 +53,7 @@ export class Repairs {
   async #ofMistake(document, finding, mark) {
     const repairs = await this.#repairs(document);
     const marked = lineOf(document, finding);
-    return repairs.map((repair) => action(document, `Repair: ${titleOf(repair, marked)}`, repair.edits, mark));
+    return repairs.map((repair) => action(document, titleOf(repair, marked), repair.edits, mark));
   }
 
   async #ofTrap(document, finding, mark) {
@@ -76,24 +82,22 @@ export class Repairs {
     const editor = vscode.window.activeTextEditor;
     if (!editor) return;
     const { document } = editor;
-    const { showInformationMessage, showWarningMessage, showQuickPick } = vscode.window;
     const found = await this.#findings.now(document);
     if (!found) return;
     const mistake = found.findings.find((finding) => finding.rule === "syntax");
     if (!mistake) {
-      const reason = found.template ? "This is a template, so it is not checked." : "There is no mistake in this file.";
-      showInformationMessage(reason);
+      offer(found.template ? "This is a template, so it is not checked." : "There is no mistake in this file.");
       return;
     }
     const line = lineOf(document, mistake);
     const repairs = await this.#repairs(document);
     if (!repairs.length) {
-      showWarningMessage(`No repair was found for line ${line}. ${mistake.message}`);
+      warn(`No repair was found for line ${line}. ${mistake.message}`);
       return;
     }
     const choices = repairs.map((repair) => ({ label: titleOf(repair, line), repair }));
     const placeHolder = `Line ${line}: ${mistake.message}`;
-    const choice = choices.length === 1 ? choices[0] : await showQuickPick(choices, { placeHolder });
+    const choice = choices.length === 1 ? choices[0] : await vscode.window.showQuickPick(choices, { placeHolder });
     if (!choice || document.version !== found.version) return;
     const [start] = choice.repair.edits[0];
     const place = document.positionAt(start);

@@ -25,7 +25,7 @@ const tests = {
     await run("split", document.uri, "services");
     expect(await names(folder), ["compose.yml", "services/db.yml", "services/web.yml"]);
     await save(folder, "services/web.yml", (await load(folder, "services/web.yml")).replace("a #", "c #"));
-    expect(await run("putBack", document.uri), ["web.yml is in compose.yml again, which is not saved yet."]);
+    expect(await run("putBack", document.uri), ["web.yml is back in compose.yml, which is not saved yet."]);
     expect(document.getText(), text.replace("a #", "c #"));
   },
 };

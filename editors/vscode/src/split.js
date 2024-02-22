@@ -2,24 +2,9 @@
 import * as vscode from "vscode";
 import { below, compare, folderOf, modeFor, nameOf, namesIn, undo, write } from "./files.js";
 import { printsOf } from "./memory.js";
+import { ask, offer, plural, some } from "./messages.js";
 
 const aboutAliases = "https://ymlio.com/docs/way-back/#values-that-services-share-with-an-anchor";
-
-export const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-
-/** Some names on one line, such as `web, db and 3 more`. */
-export const some = (names, most = 5) => {
-  const shown = names.slice(0, most).join(", ");
-  return names.length > most ? `${shown} and ${names.length - most} more` : shown;
-};
-
-export const report = (error) => vscode.window.showErrorMessage(error.message);
-
-/** A message with buttons. The command is done by then and does not wait for them. */
-export const offer = (message, actions) => {
-  const answer = vscode.window.showInformationMessage(message, ...Object.keys(actions));
-  answer.then((button) => actions[button]?.()).then(undefined, report);
-};
 
 /** The part of the names whose first folder or file is there. */
 export const share = (names, there) => names.filter((name) => there.has(name.split("/")[0])).length / names.length;
@@ -78,7 +63,7 @@ export const split = async ({ library, memory }, uri) => {
   if (others.length) {
     const yes = `Overwrite ${plural(others.length, "File")}`;
     const question = `The folder ${nameOf(folder)} has other content in ${some(others)}.`;
-    if ((await vscode.window.showWarningMessage(question, { modal: true }, yes)) !== yes) return;
+    if ((await ask(question, yes)) !== yes) return;
   }
   const written = await write(plan, await modeFor(file));
   const done = { file, folder, at: place.at };
@@ -89,21 +74,23 @@ export const split = async ({ library, memory }, uri) => {
   const [first] = plan.targets;
   const isNew = written.files.length > 0;
   const what = isNew ? `${name} is split into ${count} in` : `${name} was split before, and nothing has changed in the ${count} in`;
-  const message = [`${what} the folder ${nameOf(folder)}.`, ...explain(notes, name)].join(" ");
+  const aliases = notes.filter((note) => note.includes("is written out in full"));
+  const more = notes.filter((note) => !aliases.includes(note));
+  const message = [
+    `${what} the folder ${nameOf(folder)}.`,
+    ...(aliases.length ? ["Aliases are written out in full there."] : []),
+    ...(more.length ? [`${name}, ${some(more, 2)}.`] : []),
+  ].join(" ");
   const open = () => vscode.window.showTextDocument(below(folder, first.name));
   const takeBack = async () => {
     const kept = await undo(written);
     await (earlier.parts ? memory.keep(earlier) : memory.forget(done));
-    if (kept.length) offer(`${some(kept)} stayed, because of the changes since the split.`, {});
+    if (kept.length) offer(`${some(kept)} stayed, because of the changes since the split.`);
   };
-  offer(message, { ...(first && { Open: open }), ...(isNew && { Undo: takeBack }) });
-};
-
-const explain = (notes, name) => {
-  const others = notes.filter((note) => !note.includes("is written out in full"));
-  const hasAliases = others.length < notes.length;
-  return [
-    ...(hasAliases ? [`Aliases are written out in full there ([what that means](${aboutAliases})).`] : []),
-    ...(others.length ? [`${name}, ${some(others, 2)}.`] : []),
-  ];
+  const explain = () => vscode.env.openExternal(vscode.Uri.parse(aboutAliases));
+  offer(message, {
+    ...(first && { Open: open }),
+    ...(isNew && { Undo: takeBack }),
+    ...(aliases.length && { "About Aliases": explain }),
+  });
 };

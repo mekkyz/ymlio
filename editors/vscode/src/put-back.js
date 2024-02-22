@@ -2,7 +2,8 @@
 import * as vscode from "vscode";
 import { below, compare, folderOf, isYamlName, look, modeFor, nameIn, nameOf, namesBelow, namesIn, read, textOf, write } from "./files.js";
 import { print, printsOf } from "./memory.js";
-import { documentOf, offer, share, some } from "./split.js";
+import { are, ask, offer, report, some } from "./messages.js";
+import { documentOf, share } from "./split.js";
 
 const { Directory } = vscode.FileType;
 const mostFiles = 20;
@@ -57,13 +58,15 @@ export const putBack = async (tools, uri) => {
   for (const [start, end, text] of answer.edits) {
     change.replace(file, new vscode.Range(document.positionAt(start), document.positionAt(end)), text);
   }
-  await vscode.window.showTextDocument(document);
+  const editor = await vscode.window.showTextDocument(document);
   if (!(await vscode.workspace.applyEdit(change))) throw new Error(`${name} cannot be changed.`);
+  const first = document.positionAt(Math.min(...answer.edits.map(([start]) => start)));
+  editor.revealRange(new vscode.Range(first, first), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
   // the memory follows when the file is saved
   tools.waiting.set(String(file), { ...pair, parts: printsOf(chosen), deleted: deletes ? found.missing : [] });
 
   const message = [
-    `${some(answer.changed)} ${are(answer.changed)} in ${name} again, which is not saved yet.`,
+    `${some(answer.changed)} ${are(answer.changed)} back in ${name}, which is not saved yet.`,
     ...(older.length ? [`${some(olderNames)} ${are(older)} older than ${name} and stayed out.`] : []),
     ...(answer.notes.length ? [`${name}, ${some(answer.notes, 2)}.`] : []),
   ].join(" ");
@@ -76,7 +79,6 @@ export const putBack = async (tools, uri) => {
 
 /** Asks what only a person can know. Returns whether missing parts are deleted, `undefined` stops everything. */
 const decide = async (name, found, parts, known) => {
-  const ask = (question, ...buttons) => vscode.window.showWarningMessage(question, { modal: true }, ...buttons);
   if (found.both.length) {
     const [take, keep] = [found.both.length === 1 ? "Take the Part" : "Take the Parts", `Keep ${name}`];
     const isKnown = found.both.every((part) => known?.[part]);
@@ -94,8 +96,6 @@ const decide = async (name, found, parts, known) => {
   if (answer === keep) found.older.push(...found.missing);
   return answer === remove;
 };
-
-const are = (list) => (list.length === 1 ? "is" : "are");
 
 /** After a file with new parts in it is saved, both sides have the same text again. */
 export const saved = async ({ library, memory, waiting }, document) => {
@@ -166,7 +166,7 @@ const saveParts = async (folder) => {
   const names = some(open.map(({ uri }) => nameIn(folder, uri)));
   const yes = "Save and Go On";
   const question = `${names} ${are(open)} not saved.`;
-  if ((await vscode.window.showWarningMessage(question, { modal: true }, yes)) !== yes) return false;
+  if ((await ask(question, yes)) !== yes) return false;
   for (const document of open) {
     if (!(await document.save())) throw new Error(`${nameOf(document.uri)} cannot be saved.`);
   }
@@ -177,8 +177,8 @@ const refuse = async ({ refused, part }, folder, file) => {
   const uri = part ? below(folder, part) : file;
   const hint = refused.hint ? ` ${refused.hint[0].toUpperCase()}${refused.hint.slice(1)}.` : "";
   const place = refused.line ? `${nameOf(uri)}, line ${refused.line}` : nameOf(uri);
-  const button = await vscode.window.showErrorMessage(`Nothing is put back. ${place}: ${refused.message}.${hint}`, "Open");
-  if (button !== "Open") return;
+  const error = new Error(`Nothing is put back. ${place}: ${refused.message}.${hint}`);
+  if ((await report(error, "Open")) !== "Open") return;
   const document = await vscode.workspace.openTextDocument(uri);
   const start = document.positionAt(refused.start ?? 0);
   await vscode.window.showTextDocument(document, { selection: new vscode.Range(start, start) });

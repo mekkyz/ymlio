@@ -2,9 +2,10 @@ import * as vscode from "vscode";
 import { Findings, languages } from "./findings.js";
 import { Library } from "./library.js";
 import { Memory } from "./memory.js";
+import { report } from "./messages.js";
 import { putBack, saved } from "./put-back.js";
 import { Repairs } from "./repairs.js";
-import { report, split } from "./split.js";
+import { split } from "./split.js";
 
 export const activate = (context) => {
   const library = new Library(context.extensionUri);
