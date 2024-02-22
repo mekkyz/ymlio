@@ -77,7 +77,7 @@ too-far.yml:3: possible repair: write 2 spaces before it
   + 3 |   ports: ["80:80"]
 
   With this change the file can be read. Nothing was written.
-  Another possible repair, line 3, this line has 3 spaces too many at the start: write 0 spaces before it
+  Another possible repair, line 3, this line has 3 spaces too many at the start: remove all spaces before it
 
 1 finding in 1 file
 ```
@@ -99,7 +99,7 @@ missing.yml:2: possible repair: write a colon at the end of this line
   + 2 |   environment:
 
   With this change the file can be read. Nothing was written.
-  Another possible repair, line 3, this line has 4 spaces too many at the start: write 0 spaces before it
+  Another possible repair, line 3, this line has 4 spaces too many at the start: remove all spaces before it
 
 1 finding in 1 file
 ```
@@ -128,7 +128,7 @@ too-short.yml:4: possible repair: write 4 spaces before it
 
   With this change the file can be read. Nothing was written.
   Another possible repair, line 4, this line has 1 space too many at the start: write 2 spaces before it
-  Another possible repair, line 4, this line has 3 spaces too many at the start: write 0 spaces before it
+  Another possible repair, line 4, this line has 3 spaces too many at the start: remove all spaces before it
 
 1 finding in 1 file
 ```
@@ -181,7 +181,7 @@ no-dash.yml:3: possible repair: start it below the first letter after the dash
 
   With this change the file can be read. Nothing was written.
   Another possible repair, line 3, this line is among the items of a list, but it has no dash: write - and a space before it
-  Another possible repair, line 3, this line has 2 spaces too many at the start: write 0 spaces before it
+  Another possible repair, line 3, this line has 2 spaces too many at the start: remove all spaces before it
 
 1 finding in 1 file
 ```

@@ -119,7 +119,9 @@ fn move_lines(page: &Page, lines: RangeInclusive<usize>, first: &Line, wanted: u
         format!("this line and the {} below it have", plural(below, "line"))
     };
     let message = format!("{what} {} too {way} at the start", plural(count, "space"));
-    let hint = if below == 0 {
+    let hint = if below == 0 && wanted == 0 {
+        "remove all spaces before it".to_string()
+    } else if below == 0 {
         format!("write {} before it", plural(wanted, "space"))
     } else if wanted > own {
         format!("add {} to each line down to line {LINE}", plural(count, "space"))
@@ -383,7 +385,10 @@ fn replace_tabs(attempts: &mut Attempts, number: usize, line: &Line) {
         columns.insert(columns.len().min(usize::from(is_below_deeper)), line.column);
     }
     for (place, column) in columns.into_iter().enumerate() {
-        let hint = format!("write {} and no tab", plural(column, "space"));
+        let hint = match column {
+            0 => "remove all spaces and tabs before it".to_string(),
+            _ => format!("write {} and no tab", plural(column, "space")),
+        };
         let cost = 57 + 4 * u32::try_from(place).unwrap_or(0);
         let attempt = Attempt::new(line.at(), "tab", cost, message, hint);
         attempts.add(attempt.replace(line.start, line.content_at(), spaces(column)));
