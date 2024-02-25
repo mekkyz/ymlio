@@ -23,6 +23,7 @@ cargo build -p ymlio-core --target wasm32-unknown-unknown
 | `crates/ymlio-core` | the library that reads, splits and changes texts. It touches no files and prints nothing |
 | `crates/ymlio` | the program, with one file per command in `src/commands` |
 | `crates/ymlio-wasm`, `playground` | the library for a browser, and the [page](https://ymlio.com/playground/) that uses it ([how to build it](playground/README.md)) |
+| `editors/vscode` | the extension for VS Code, with the library from `crates/ymlio-wasm` ([how to build it](#the-extension-for-vs-code)) |
 | `docs` | the pages. Those in `docs/commands` are made from the help texts in `src/commands` |
 | `website` | the [site](https://ymlio.com/) with these pages ([how to build it](website/README.md)) |
 | `packaging` | everything for a [release](packaging/README.md) |
@@ -55,3 +56,21 @@ there and run the line above. Each example of the help has to be on its page, wi
 
 The heading and the first paragraph of a page are also its title and its description on the website and in search engines. A new page
 needs a line in [docs/README.md](docs/README.md).
+
+## The extension for VS Code
+
+This needs Rust with the target `wasm32-unknown-unknown` and Node.js 24. The first lines make the file `editors/vscode/ymlio.vsix`, which VS
+Code can install:
+
+<!-- not run: needs Node.js and loads a VS Code -->
+```sh
+cd editors/vscode
+npm ci --ignore-scripts
+npm run package
+npm test                    # in the oldest supported VS Code, without a window on Linux
+node tests/run.js stable    # in the newest one
+npm run test:web            # in the browser version, needs Chrome
+```
+
+`editors/vscode/README.md` is the page of the extension in the Marketplace. Its links are full addresses, because there are no other files
+beside it.

@@ -12,6 +12,12 @@ updates:
     cooldown: { default-days: 7 }
     groups:
       website: { patterns: ["*"] }
+  - package-ecosystem: npm
+    directory: /editors/vscode
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    groups:
+      vscode: { patterns: ["*"] }
   - package-ecosystem: github-actions
     directories: [/, /packaging/apt]
     schedule: { interval: monthly }

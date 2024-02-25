@@ -105,6 +105,58 @@ jobs:
           ADDRESS: https://example.org/ymlio/
           SITE: ${{ runner.temp }}/website
 
+  # Tells whether the extension for VS Code has to be tested.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      vscode: ${{ steps.files.outputs.vscode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - id: files
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          places=(editors/vscode crates/ymlio-wasm .github/workflows/test.yml)
+          # without an earlier commit, such as after a new branch, everything counts as changed
+          if base=$(git merge-base "$BEFORE" HEAD) && git diff --quiet "$base" HEAD -- "${places[@]}"; then
+            echo vscode=false >> "$GITHUB_OUTPUT"
+          else
+            echo vscode=true >> "$GITHUB_OUTPUT"
+          fi
+
+  vscode:
+    needs: changes
+    if: needs.changes.outputs.vscode == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults: { run: { shell: bash, working-directory: editors/vscode } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update --target wasm32-unknown-unknown
+      - run: npm ci --ignore-scripts
+      - run: npm run package
+      - name: The oldest supported VS Code
+        run: npm test
+      - name: The newest VS Code
+        run: node tests/run.js stable
+      - name: VS Code in a browser
+        if: runner.os == 'Linux'
+        run: npm run test:web
+
   packages:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
