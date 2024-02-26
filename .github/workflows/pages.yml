@@ -41,7 +41,7 @@ jobs:
       - name: The playground in a browser, and its commands with the real program
         run: npm test --prefix playground
         env:
-          PLAYGROUND: ${{ github.workspace }}/website/dist/playground
+          SITE: ${{ github.workspace }}/website/dist
           YMLIO: ${{ github.workspace }}/target/debug/ymlio
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with: { path: website/dist }

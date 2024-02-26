@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { pack, unpack } from "../link.js";
-import { axe, folder, launch, open, serve } from "./browser.js";
+import { axe, folder, launch, open, serve, servePage } from "./browser.js";
 
-const server = await serve();
+const server = await servePage();
 after(() => server.stop());
 
 const page = (name, work, options) =>
@@ -736,10 +736,11 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.deepEqual(difference, { left: 0, top: 0, same: true, cut: 0 });
   });
 
-  page("the page can be in a folder, and loads only what is in it", async (tab) => {
+  page("the page can be in a folder, and loads only what is in it and the font of the website", async (tab) => {
     await tab.waitForNetworkIdle();
     assert.ok(tab.asked.length > 5, tab.asked.join("\n"));
-    assert.deepEqual(tab.asked.filter((address) => !address.startsWith(server.address) && !address.startsWith("blob:")), []);
+    const outside = tab.asked.filter((address) => !address.startsWith(server.address) && !address.startsWith("blob:"));
+    assert.deepEqual([...new Set(outside)], process.env.SITE ? [new URL("../fonts/source-sans-3.woff2", server.address).href] : []);
     assert.deepEqual(server.asked.filter(({ isThere }) => !isThere), []);
     const icon = await fetch(await tab.$eval("link[rel=icon]", (link) => link.href));
     assert.equal(icon.headers.get("content-type"), "image/svg+xml");

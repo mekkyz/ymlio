@@ -95,7 +95,7 @@ jobs:
       - name: The playground in a browser, and its commands with the real program
         run: npm test --prefix playground
         env:
-          PLAYGROUND: ${{ github.workspace }}/website/dist/playground
+          SITE: ${{ github.workspace }}/website/dist
           YMLIO: ${{ github.workspace }}/target/debug/ymlio
       - name: The website also works below a folder of a domain
         run: |
