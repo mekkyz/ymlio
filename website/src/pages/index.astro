@@ -18,11 +18,13 @@ const part = async (heading) => (await render(await getEntry("readme", heading))
 const { body: installation } = await getEntry("docs", "docs/installation");
 const line = (start) => found(installation, new RegExp(`^(${start} .*)$`, "m"));
 const version = found(cargo, /^version = "(.*)"$/m);
-const Example = await part("Split, edit, combine, check");
+const Apart = await part("Take a file apart and put it back");
+const Change = await part("Change a value");
+const Mistakes = await part("Find and repair mistakes");
 const Safety = await part("Is it safe?");
 
-const sentence = "ymlio takes big YAML files apart and puts them together again without changing anything you did not touch";
-const description = "Split a big YAML file into small ones, change a part and put it back. Comments, order and blank lines stay. Free command line tool for Linux, macOS and Windows.";
+const sentence = "ymlio takes big YAML files apart and puts them back together, changes values and repairs mistakes";
+const description = "Take a big YAML file apart and put it back, change a value, find and repair mistakes. Everything you did not touch stays as it is. For Linux, macOS and Windows.";
 const facts = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
@@ -51,13 +53,13 @@ const facts = {
     editUrl: false,
     pagefind: false,
     head: [
-      { tag: "title", content: "ymlio: split big YAML files and put them back together" },
+      { tag: "title", content: "ymlio: split, change and repair big YAML files" },
       { tag: "meta", attrs: { property: "og:type", content: "website" } },
       { tag: "script", attrs: { type: "application/ld+json" }, content: JSON.stringify(facts) },
     ],
   }}
 >
-  <p>A command line tool for Linux, macOS and Windows, free and <a href="https://github.com/mekkyz/ymlio">open source</a>.</p>
+  <p>Everything you did not touch stays as it is. Free and <a href="https://github.com/mekkyz/ymlio">open source</a>, for Linux, macOS and Windows.</p>
 
   <div class="install"><Code code={line("curl")} lang="sh" /></div>
   <p class="row">
@@ -93,21 +95,15 @@ const facts = {
     </figcaption>
   </figure>
 
-  <h2 id="example">Split, edit, combine, check</h2>
-  <Example />
-  <p>In the <a href={`${base}playground/`}>playground</a> you can do the same with your own file. Nothing is sent.</p>
+  <h2 id="apart">Take a file apart and put it back</h2>
+  <Apart />
 
-  <h2 id="more">What else it does</h2>
-  <ul>
-    <li><a href={`${base}docs/changing-values/`}>Change a value</a>, also in many files at once, and keep the comments and blank lines.</li>
-    <li><a href={`${base}docs/image-versions/`}>Update an image version</a> from a script or in GitHub Actions.</li>
-    <li><a href={`${base}docs/log/`}>Find out who changed a value</a>, when and why, even after somebody sorted, formatted or split the file.</li>
-    <li><a href={`${base}docs/surprising-values/`}>Find values that programs read differently</a>, such as <code>no</code> and <code>3.10</code>.</li>
-    <li><a href={`${base}docs/documents/`}>Split a Kubernetes manifest</a> into one file for each object.</li>
-    <li><a href={`${base}docs/templates/`}>Change values in Helm and Jinja templates</a>, which are not valid YAML.</li>
-    <li>Say why a file cannot be read, and show a possible repair: <a href={`${base}docs/problems/`}>error messages and what to do</a>.</li>
-  </ul>
-  <p>For queries, and for JSON, XML or TOML, <a href="https://github.com/mikefarah/yq">yq</a> is the better tool.</p>
+  <h2 id="change">Change a value</h2>
+  <Change />
+
+  <h2 id="mistakes">Find and repair mistakes</h2>
+  <Mistakes />
+  <p>In the <a href={`${base}playground/`}>playground</a> you can do all three with your own file. Nothing is sent.</p>
 
   <h2 id="safe">Is it safe?</h2>
   <Safety />
@@ -183,6 +179,7 @@ const facts = {
     font-size: var(--sl-text-sm);
   }
   figcaption code {
+    padding: 0 !important;
     font-family: var(--__sl-font-mono);
     color: var(--sl-color-text);
   }

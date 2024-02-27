@@ -1,6 +1,7 @@
 # Documentation
 
-ymlio takes big YAML files apart and puts them together again without changing anything you did not touch.
+ymlio takes big YAML files apart and puts them back together, changes values and repairs mistakes.
+Everything you did not touch stays as it is.
 
 New here? Start with [your first split](first-steps.md), or try it in the [playground](https://ymlio.com/playground/).
 

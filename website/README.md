@@ -7,8 +7,8 @@ made with [Astro](https://astro.build) and [Starlight](https://starlight.astro.b
   to another file becomes a link to its page. A link that leads nowhere stops the build.
 - The lists in [docs/README.md](../docs/README.md) are the menu, in the same groups and order. A page that is missing there stops the build
   too. The commands come from [docs/commands/ymlio.md](../docs/commands/ymlio.md).
-- The start page reads the parts "Split, edit, combine, check" and "Is it safe?" from the [README.md](../README.md) of the project, and the
-  commands to install from [docs/installation.md](../docs/installation.md). If one of the headings has another name, the build stops.
+- The start page reads its three examples and "Is it safe?" from the [README.md](../README.md) of the project, and the commands to install
+  from [docs/installation.md](../docs/installation.md). If one of the headings has another name, the build stops.
 - `install.sh` of the project is at <https://ymlio.com/install.sh>.
 - The search index is made while building and searched in the browser.
 - The font is [Source Sans 3](https://github.com/adobe-fonts/source-sans), one file of 29 KB in `public/fonts` with its licence. Code has the
