@@ -39,7 +39,8 @@ stays. If both have changed, you are asked.
 ## Together with other extensions
 
 ymlio has no completion, no schemas and no formatting. [YAML by Red Hat](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml)
-has them, and both work side by side. If another extension marks the same mistake, ymlio shows no second red line, only its repair.
+has them, and both work side by side. If another extension marks the same mistake, ymlio shows no second red line, only its repair. If that
+mark is at the wrong line, ymlio adds a blue note at the right one.
 
 ## Leave rules out
 
