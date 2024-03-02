@@ -39,6 +39,11 @@ fn a_new_value_changes_nothing_else() {
 }
 
 #[test]
+fn a_changed_word_changes_only_its_line() {
+    held::long_texts::random_long_texts(JUDGES, 3000);
+}
+
+#[test]
 fn a_deleted_entry_changes_nothing_else() {
     each("delete", |input| held::changes::delete(JUDGES, input));
 }

@@ -19,7 +19,7 @@ All changes are made or none. Comments and blank lines stay as they are.
 A text stays a text and keeps its quotes: \"3.9\" becomes \"3.10\" and not the
 number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:
 8080 is a number, '[a, b]' is a list. --text and --yaml choose one of the two
-ways for all values.
+ways for all values. A text over several lines keeps its form and its lines.
 
 If only the last key of PATH is missing, it is added at the end of its map. A
 new key that looks like a typo needs --create. [+] adds an item at the end of a

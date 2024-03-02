@@ -979,6 +979,223 @@ fn an_old_alias_without_an_anchor_is_in_nobodys_way() {
 }
 
 #[test]
+fn a_folded_text_keeps_its_lines() {
+    let text =
+        "a: >\n  The quick brown fox\n  jumps over the lazy dog.\n\n  A second paragraph\n  with two lines.\nb: 1\n";
+    let value = "The quick brown fox jumps over the lazy dog.\nA second paragraph with two lines.\n";
+    for (old, new, old_lines, new_lines) in [
+        ("lines.", "rows.", "lines.", "rows."),
+        ("jumps", "leaps", "jumps", "leaps"),
+        ("quick", &"x".repeat(200), "quick", &"x".repeat(200)),
+        ("lazy", "very old and lazy", "lazy", "very old and lazy"),
+        // around a line break
+        (
+            "fox jumps",
+            "fox that nobody knows jumps",
+            "fox\n",
+            "fox that nobody knows\n",
+        ),
+        ("fox jumps", "jumps", " fox\n", "\n"),
+        ("fox jumps", "cat runs", "fox\n  jumps", "cat\n  runs"),
+        ("fox jumps", "foxes", "fox\n  jumps", "foxes\n "),
+        ("The quick brown fox", "It", "The quick brown fox", "It"),
+        // paragraphs
+        ("lines.\n", "lines.\nMore.\n", "lines.\n", "lines.\n\n  More.\n"),
+        ("\nA", "\nMore.\nA", "\n  A", "\n  More.\n\n  A"),
+        ("\nA", " A", "\n\n  A", " A"),
+        ("\nA", "\n\nA", "\n  A", "\n\n  A"),
+        (
+            "A second paragraph with two lines.\n",
+            "",
+            "\n  A second paragraph\n  with two lines.\n",
+            "",
+        ),
+        // the end
+        (".\n", ".", ">", ">-"),
+        ("lines.\n", "lines.\n\n", ">", ">+"),
+    ] {
+        let value = if old == ".\n" {
+            value.trim_end().into()
+        } else {
+            value.replacen(old, new, 1)
+        };
+        let mut expected = text.replacen(old_lines, new_lines, 1);
+        if new_lines == ">+" {
+            expected = expected.replace("lines.\n", "lines.\n\n");
+        }
+        assert_eq!(
+            set(text, "a", &value, ReadAs::LikeBefore),
+            expected,
+            "{old:?} became {new:?}"
+        );
+    }
+    assert_eq!(set(text, "a", value, ReadAs::LikeBefore), text);
+    for (value, expected) in [
+        ("Something else", "a: Something else\nb: 1\n"),
+        ("one\ntwo\n", "a: |\n  one\n  two\nb: 1\n"),
+        // `>` cannot hold these
+        (
+            "The quick brown fox jumps \nover the lazy dog.",
+            "a: |-\n  The quick brown fox jumps \n  over the lazy dog.\nb: 1\n",
+        ),
+        (
+            "The quick brown fox:\n  jumps over the dog\n",
+            "a: |\n  The quick brown fox:\n    jumps over the dog\nb: 1\n",
+        ),
+    ] {
+        assert_eq!(set(text, "a", value, ReadAs::LikeBefore), expected);
+    }
+}
+
+#[test]
+fn a_text_over_several_lines_keeps_its_form() {
+    for (text, value, expected) in [
+        (
+            "a: >-  # why\n    one two\n    three four\nb: 1\n",
+            "one two three five",
+            "a: >-  # why\n    one two\n    three five\nb: 1\n",
+        ),
+        ("a: >-\n  Short\nb: 1\n", "Other", "a: >-\n  Other\nb: 1\n"),
+        (
+            "a: >\n  Run:\n\n    make all\n    make test\n\n  and wait\n  a bit.\n",
+            "Run:\n\n  make all\n  make check\n\nand wait a bit.\n",
+            "a: >\n  Run:\n\n    make all\n    make check\n\n  and wait\n  a bit.\n",
+        ),
+        (
+            "a: >+\n  one two\n  three four\n\n\nb: 1\n",
+            "one two three five\n\n\n",
+            "a: >+\n  one two\n  three five\n\n\nb: 1\n",
+        ),
+        (
+            "a: >+\n  one two\n  three four\n\n\nb: 1\n",
+            "one two\nthree\n\n\n",
+            "a: >+\n  one two\n\n  three\n\n\nb: 1\n",
+        ),
+        (
+            "a: >\r\n  one two\r\n  three four\r\n",
+            "one two three five\nsix\n",
+            "a: >\r\n  one two\r\n  three five\r\n\r\n  six\r\n",
+        ),
+        (
+            "a: >\n  one two\n  three four",
+            "one two three five",
+            "a: >\n  one two\n  three five",
+        ),
+        (
+            "a: >\n  one two\n  three four\n   ",
+            "one two three five\n",
+            "a: >\n  one two\n  three five\n",
+        ),
+        // lines behind |
+        (
+            "a: |\n    one\n    two\n    three\n",
+            "one\n2\nthree\n",
+            "a: |\n    one\n    2\n    three\n",
+        ),
+        (
+            "a: |2-\n      one\n    two\n    three\n",
+            "  one\ntwo\n3",
+            "a: |2-\n    one\n  two\n  3\n",
+        ),
+        ("a: |\n    one\n    two\n", " one\ntwo\n", "a: |4\n     one\n    two\n"),
+        ("a: |\n  npm ci\n  npm test\n", "npm test", "a: |-\n  npm test\n"),
+        ("a: |\n  npm ci\n  npm test\n", "pnpm check", "a: pnpm check\n"),
+        ("a: |\n  echo \"a: b\"\n", "echo \"a: c\"", "a: |-\n  echo \"a: c\"\n"),
+        ("a: |\n  one\n  \n  two\n", "one\n\n2\n", "a: |\n  one\n  \n  2\n"),
+        ("a: |+\n  one\n  two\n\nb: 1\n", "one\n2\n", "a: |\n  one\n  2\nb: 1\n"),
+        ("a: |\n  one\n  two\n", "  one\n  ", "a: \"  one\\n  \"\n"),
+        // quotes and none
+        (
+            "a: \"The \\\"quick\\\" fox\n     jumps \\x41 lot\" # c\n",
+            "The \"quick\" fox jumps A bit",
+            "a: \"The \\\"quick\\\" fox\n     jumps \\x41 bit\" # c\n",
+        ),
+        (
+            "a: \"The quick fox\n  jumps a lot\"\n",
+            "The quick fox jumps a lot\nand\tmore",
+            "a: \"The quick fox\n  jumps a lot\\nand\\tmore\"\n",
+        ),
+        (
+            "a: \"The quick \\\n    fox jumps \\\n    a lot\"\n",
+            "The quick fox runs a lot",
+            "a: \"The quick \\\n    fox runs \\\n    a lot\"\n",
+        ),
+        (
+            "a: \"The quick fox\\\n  \\ jumps a\\\n  \\ lot\"\n",
+            "The quick fox jumps a bit",
+            "a: \"The quick fox\\\n  \\ jumps a\\\n  \\ bit\"\n",
+        ),
+        (
+            "a: 'It''s a quick\n    fox'\n",
+            "It's a slow 'fox'",
+            "a: 'It''s a slow\n    ''fox'''\n",
+        ),
+        (
+            "a: The quick fox\n  jumps a lot # c\n",
+            "The quick fox jumps a bit",
+            "a: The quick fox\n  jumps a bit # c\n",
+        ),
+        (
+            "a:\n  The quick fox\n  jumps a lot\n",
+            "The quick fox jumps a bit",
+            "a:\n  The quick fox\n  jumps a bit\n",
+        ),
+        (
+            "a: The quick fox\n  jumps a\tlot\n",
+            "The slow fox jumps a\tlot",
+            "a: The slow fox\n  jumps a\tlot\n",
+        ),
+        (
+            "a: The quick fox\n  jumps a lot\n",
+            "The quick fox: jumps a lot",
+            "a: \"The quick fox: jumps a lot\"\n",
+        ),
+        (
+            "a: The quick fox\n  jumps a lot\n",
+            "The quick fox #1 jumps a lot",
+            "a: \"The quick fox #1 jumps a lot\"\n",
+        ),
+        (
+            "a: The quick fox\n  jumps a lot\n",
+            "The quick fox - runs a lot",
+            "a: The quick fox\n  - runs a lot\n",
+        ),
+        // what stands before the text stays
+        (
+            "a: &x !!str >-\n  one two\n  three\nb: *x\n",
+            "one two 3",
+            "a: &x !!str >-\n  one two\n  3\nb: *x\n",
+        ),
+        (
+            "a: !Sub >-\n  one two\n  three\n",
+            "one two 3",
+            "a: !Sub >-\n  one two\n  3\n",
+        ),
+    ] {
+        assert_eq!(
+            set(text, "a", value, ReadAs::LikeBefore),
+            expected,
+            "{text:?} {value:?}"
+        );
+    }
+    let list = "a: [The quick fox\n  jumps a lot, 2]\n";
+    for (value, expected) in [
+        ("The quick fox jumps a bit", "a: [The quick fox\n  jumps a bit, 2]\n"),
+        ("The quick fox, jumps a lot", "a: [\"The quick fox, jumps a lot\", 2]\n"),
+    ] {
+        assert_eq!(set(list, "a[0]", value, ReadAs::Text), expected);
+    }
+    // quotes in the new value are the wish of the user
+    assert_eq!(
+        set("a: >-\n  one two\n", "a", "'one 2'", ReadAs::LikeBefore),
+        "a: 'one 2'\n"
+    );
+    assert_eq!(set("a: >-\n  one two\n", "a", "one 2", ReadAs::Yaml), "a: one 2\n");
+    // a number over several lines is no text
+    assert_eq!(set("a: !!int\n  1\n", "a", "2", ReadAs::Text), "a: \"2\"\n");
+}
+
+#[test]
 fn the_first_text_of_a_file_keeps_its_blank_lines() {
     for before in [
         "",
