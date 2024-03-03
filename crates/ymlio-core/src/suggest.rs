@@ -1,7 +1,9 @@
 //! Suggestions for wrong names and paths.
 
-use crate::path::{Path, Step};
+use crate::address::Address;
+use crate::path::{Path, Step, Typed};
 use crate::tree::{Kind, NodeId, Tree};
+use std::collections::HashSet;
 
 const MOST_SUGGESTIONS: usize = 3;
 
@@ -122,6 +124,69 @@ pub fn paths(tree: &Tree, document: usize, wrong: &Path) -> Vec<Path> {
         found = found.iter().map(as_pointer).collect();
     }
     found
+}
+
+/// The same address with the closest key in place of each one that leads nowhere. `None` if no such address leads anywhere.
+pub fn closest_address(tree: &Tree, wrong: &Address) -> Option<Address> {
+    corrected(tree, wrong, false)
+}
+
+/// Like [`closest_address`], but only for keys that are a [`typing_mistake`].
+pub fn address_without_typing_mistakes(tree: &Tree, wrong: &Address) -> Option<Address> {
+    corrected(tree, wrong, true)
+}
+
+fn corrected(tree: &Tree, wrong: &Address, only_typing_mistakes: bool) -> Option<Address> {
+    let mut steps: Vec<Typed> = Vec::new();
+    let mut here: Vec<NodeId> = tree.roots().collect();
+    for typed in &wrong.0 {
+        if *typed == Typed::Anywhere {
+            steps.push(typed.clone());
+            continue;
+        }
+        let is_any_depth = steps.last() == Some(&Typed::Anywhere);
+        let follow = |typed: &Typed| {
+            let part = if is_any_depth {
+                vec![Typed::Anywhere, typed.clone()]
+            } else {
+                vec![typed.clone()]
+            };
+            let below = here
+                .iter()
+                .filter_map(|id| tree.values_below(*id, &Address(part.clone())).ok());
+            let mut known = HashSet::new();
+            below.flatten().filter(|id| known.insert(*id)).collect::<Vec<_>>()
+        };
+        let mut next = follow(typed);
+        let mut step = typed.clone();
+        if next.is_empty()
+            && let Typed::Step(Step::Key(key)) = typed
+        {
+            let maps = here.iter().filter_map(|id| tree.resolve(*id).ok());
+            let known: HashSet<String> = if is_any_depth {
+                maps.flat_map(|id| tree.below(id))
+                    .flat_map(|id| keys(tree, id))
+                    .collect()
+            } else {
+                maps.flat_map(|id| keys(tree, id)).collect()
+            };
+            let mut known: Vec<&str> = known.iter().map(String::as_str).collect();
+            known.sort_unstable();
+            let similar = if only_typing_mistakes {
+                typing_mistake(key, known)
+            } else {
+                closest(key, known)
+            };
+            step = Typed::Step(Step::Key(similar?.to_string()));
+            next = follow(&step);
+        }
+        if next.is_empty() {
+            return None;
+        }
+        steps.push(step);
+        here = next;
+    }
+    Some(Address(steps)).filter(|address| address != wrong)
 }
 
 /// Converts a path written for yq, jq, JSONPath or as a folder. `None` for anything else.
@@ -251,7 +316,7 @@ fn repair(tree: &Tree, mut here: NodeId, wrong: &[Step]) -> Option<Vec<Step>> {
 }
 
 /// Includes the keys from merge keys.
-fn keys(tree: &Tree, map: NodeId) -> Vec<String> {
+pub(crate) fn keys(tree: &Tree, map: NodeId) -> Vec<String> {
     let mut keys = Vec::new();
     let (mut open, mut visited) = (vec![map], Vec::new());
     while let Some(map) = open.pop() {
@@ -261,10 +326,7 @@ fn keys(tree: &Tree, map: NodeId) -> Vec<String> {
         visited.push(map);
         for (key, value) in tree.entries(map) {
             if tree.is_merge_key(key) {
-                let Ok(value) = tree.resolve(value) else { continue };
-                let sources = [value].into_iter().chain(tree.children(value));
-                let sources = sources.filter_map(|source| tree.resolve(source).ok());
-                open.extend(sources.filter(|source| tree.node(*source).kind == Kind::Map));
+                open.extend(tree.merged_maps(value));
             } else if tree.node(key).kind == Kind::Scalar {
                 keys.push(tree.value(key).into_owned());
             }
@@ -390,6 +452,46 @@ mod tests {
         }
         for typed in ["services.web", "services[0]", ".a | keys", "a//b"] {
             assert_eq!(from_other_tools(typed), None, "{typed}");
+        }
+    }
+
+    #[test]
+    fn keys_in_an_address_are_repaired() {
+        let text =
+            "services:\n  web: {image: nginx, restart: always, ports: [80]}\n  db: {image: postgres}\n---\nkind: Job\n";
+        let tree = parse(text).valid().unwrap();
+        for (wrong, typo, close) in [
+            (
+                "services[*].restrat",
+                Some("services[*].restart"),
+                Some("services[*].restart"),
+            ),
+            (
+                "servcies[*].imgae",
+                Some("services[*].image"),
+                Some("services[*].image"),
+            ),
+            ("services[*].port", None, Some("services[*].ports")),
+            ("[**].imgae", Some("[**].image"), Some("[**].image")),
+            (
+                "[**].servcies.web",
+                Some("[**].services.web"),
+                Some("[**].services.web"),
+            ),
+            ("knid", Some("kind"), Some("kind")),
+            ("services[*].labels", None, None),
+            ("services[*].ports[*].x", None, None),
+            ("services[*].image", None, None),
+            ("services[name=web].imgae", None, None),
+        ] {
+            let wrong: Address = wrong.parse().unwrap();
+            let show = |found: Option<Address>| found.map(|found| found.to_string());
+            assert_eq!(
+                show(address_without_typing_mistakes(&tree, &wrong)).as_deref(),
+                typo,
+                "{wrong}"
+            );
+            assert_eq!(show(closest_address(&tree, &wrong)).as_deref(), close, "{wrong}");
         }
     }
 

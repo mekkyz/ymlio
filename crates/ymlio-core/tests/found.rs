@@ -40,7 +40,12 @@ fn a_new_value_changes_nothing_else() {
 
 #[test]
 fn a_changed_word_changes_only_its_line() {
-    held::long_texts::random_long_texts(JUDGES, 3000);
+    held::random_inputs(3000, |input| held::long_texts::long_texts(JUDGES, input));
+}
+
+#[test]
+fn every_entry_and_any_depth_lead_to_the_right_places() {
+    held::random_inputs(5000, held::several::several);
 }
 
 #[test]

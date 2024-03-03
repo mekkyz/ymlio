@@ -41,15 +41,7 @@ impl Tree<'_> {
             alias: None,
         };
         for (depth, step) in path.steps().iter().enumerate() {
-            let next = self.resolve(found.value).and_then(|collection| {
-                let next = self.child(collection, step)?;
-                let alias = next
-                    .alias
-                    .or((collection != found.value).then_some(found.value))
-                    .or(found.alias);
-                Ok(Found { alias, ..next })
-            });
-            found = next.map_err(|problem| {
+            found = self.next(found, step).map_err(|problem| {
                 let here: Path = path.steps().iter().take(depth + 1).cloned().collect();
                 let message = match problem.message.strip_prefix(THE_KEY) {
                     Some(twice) if problem.code == "double-key" => format!("{THE_KEY} {here}{twice}"),
@@ -59,6 +51,16 @@ impl Tree<'_> {
             })?;
         }
         Ok(found)
+    }
+
+    pub(crate) fn next(&self, found: Found, step: &Step) -> Result<Found> {
+        let collection = self.resolve(found.value)?;
+        let next = self.child(collection, step)?;
+        let through_alias = (collection != found.value).then_some(found.value);
+        Ok(Found {
+            alias: next.alias.or(through_alias).or(found.alias),
+            ..next
+        })
     }
 
     /// Follows an alias to its value. Returns any other node unchanged.
@@ -162,7 +164,7 @@ impl Tree<'_> {
     }
 
     /// A merge key has a map or a list of maps.
-    fn merged_maps(&self, value: NodeId) -> Vec<NodeId> {
+    pub(crate) fn merged_maps(&self, value: NodeId) -> Vec<NodeId> {
         let resolve = |id| self.resolve(id).ok();
         let is_map = |id: &NodeId| self.node(*id).kind == Kind::Map;
         match resolve(value) {
@@ -180,6 +182,12 @@ impl Tree<'_> {
         let keys: Vec<_> = single.map(|(key, _)| self.value(key)).collect();
         let show = |key: &str| Path::from_iter([Step::Key(key.into())]).to_string();
         let place = self.place_of(map);
+        if let Some(meant) = [("*", "every entry is [*]"), ("**", "any depth is [**]")]
+            .into_iter()
+            .find_map(|(key, hint)| (key == wanted).then_some(hint))
+        {
+            return Problem::new("no-such-key", format!("there is no key {wanted}"), meant).at(place);
+        }
         if let Some(key) = keys
             .iter()
             .find(|key| key.strip_prefix(wanted).is_some_and(|rest| rest.starts_with('.')))
@@ -299,6 +307,8 @@ mod tests {
             ("/name/0", "not-a-map", "not a map"),
             ("empty.x", "not-a-map", "this is an empty value"),
             ("nothing", "no-such-key", r#"the keys are "database.yml", list, name"#),
+            ("*", "no-such-key", "there is nothing at *: there is no key *"),
+            ("/**", "no-such-key", "there is nothing at /**: there is no key **"),
             (
                 "twice",
                 "double-key",
@@ -320,6 +330,11 @@ mod tests {
         assert!(find(&many, "x").unwrap_err().ends_with("k6, k7 and 2 more"));
         assert!(find("{}", "x").unwrap_err().ends_with("the map is empty"));
         let tree = parse("a: 1\n");
+        let hint = |path: &str| tree.find(0, &path.parse().unwrap()).unwrap_err().hint;
+        assert_eq!(
+            (hint("*"), hint("**")),
+            ("every entry is [*]".into(), "any depth is [**]".into())
+        );
         assert_eq!(
             tree.find(1, &"a".parse().unwrap()).unwrap_err().code,
             "no-such-document"

@@ -10,9 +10,9 @@ use std::ops::Range;
 use std::str::FromStr;
 
 /// A path as typed: also `ports.0` for a list item, `containers[name=web]`, and `env[PORT=]` for a text such as `PORT=80`.
-/// [`Tree::locate`] makes a [`Path`] of it.
+/// [`Tree::locate`] makes a [`Path`] of it. With `[*]` or `[**]` it leads to several places, see [`Tree::matches`].
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct Address(Vec<Typed>);
+pub struct Address(pub(crate) Vec<Typed>);
 
 impl FromStr for Address {
     type Err = Problem;
@@ -49,6 +49,10 @@ impl fmt::Display for Address {
                 Typed::Item { key, value } => {
                     show(&mut steps, formatter)?;
                     formatter.write_str(&item(key, value))?;
+                }
+                Typed::Every | Typed::Anywhere => {
+                    show(&mut steps, formatter)?;
+                    formatter.write_str(if *step == Typed::Every { "[*]" } else { "[**]" })?;
                 }
             }
         }
@@ -93,16 +97,13 @@ impl Tree<'_> {
         let mut steps: Vec<Step> = Vec::new();
         for typed in &address.0 {
             let collection = here.and_then(|id| self.resolve(id).ok());
-            let step = match typed {
-                Typed::Step(Step::Key(key)) if collection.is_some_and(|id| self.node(id).kind == Kind::List) => {
-                    let number = key.bytes().all(|byte| byte.is_ascii_digit()).then(|| key.parse().ok());
-                    number.flatten().map_or(Step::Key(key.clone()), Step::Index)
-                }
-                Typed::Step(step) => step.clone(),
-                Typed::Item { key, value } => {
-                    let around: Path = steps.iter().cloned().collect();
-                    let list = self.find(document, &around)?.value;
-                    Step::Index(self.item_with(&around, self.resolve(list)?, key, value)?)
+            let around = || steps.iter().cloned().collect();
+            let step = match (collection, typed) {
+                (Some(collection), _) => self.exact_step(collection, typed, around)?,
+                (None, Typed::Step(step)) => step.clone(),
+                (None, _) => {
+                    let found = self.find(document, &around())?;
+                    self.exact_step(self.resolve(found.value)?, typed, around)?
                 }
             };
             here = collection
@@ -111,6 +112,23 @@ impl Tree<'_> {
             steps.push(step);
         }
         Ok(steps.into_iter().collect())
+    }
+
+    /// `around` is the path of the collection.
+    pub(crate) fn exact_step(&self, collection: NodeId, typed: &Typed, around: impl Fn() -> Path) -> Result<Step> {
+        match typed {
+            Typed::Step(Step::Key(key)) if self.node(collection).kind == Kind::List => {
+                let number = key.bytes().all(|byte| byte.is_ascii_digit()).then(|| key.parse().ok());
+                Ok(number.flatten().map_or(Step::Key(key.clone()), Step::Index))
+            }
+            Typed::Step(step) => Ok(step.clone()),
+            Typed::Item { key, value } => self.item_with(&around(), collection, key, value).map(Step::Index),
+            Typed::Every | Typed::Anywhere => {
+                let star = Address(vec![typed.clone()]);
+                let message = format!("{}{star} means several values, and here only one is possible", around());
+                Err(Problem::new("several-places", message, "name one of them"))
+            }
+        }
     }
 
     fn item_with(&self, around: &Path, list: NodeId, key: &str, wanted: &str) -> Result<usize> {
@@ -478,6 +496,8 @@ mod tests {
             "command[-c=]",
             r#"env["a]b\\"=]"#,
             r#"["a=b"=c].d"#,
+            "a[*].b[**].c[name=x].*[*]",
+            "[**].a[*][0]",
         ] {
             let address: Address = text.parse().unwrap();
             assert_eq!(address.to_string(), text);
