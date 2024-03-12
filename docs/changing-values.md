@@ -150,7 +150,10 @@ A file without this path stays as it is. If you want to add a key everywhere, `-
 `ymlio edit` opens only the part you name. When you close the editor, the part goes back to its place in the file:
 
 <!-- run
-printf '#!/bin/sh\nsed -i "s/postgres:18/postgres:18.1/" "$1"\n' > "$HOME/my-editor"
+cat > "$HOME/my-editor" <<'EDITOR'
+#!/bin/sh
+text=$(sed "s/postgres:18/postgres:18.1/" "$1") && printf '%s\n' "$text" > "$1"
+EDITOR
 chmod +x "$HOME/my-editor"
 -->
 ```console
