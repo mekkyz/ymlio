@@ -27,7 +27,7 @@ Everything you did not touch stays as it is.
 services:
   web:
     image: nginx:1.27   # the page
-    restart: no
+    environment: {APP_VERSION: 1.10}
 
   # the nightly backup needs this name
   db:
@@ -67,9 +67,9 @@ $ grep nginx compose.yml
 
 ```console
 $ ymlio lint compose.yml
-compose.yml:5:14: Programs with YAML 1.1 read no as false, others read it as text. Write "no" in quotes if it is a text, or false if it is a switch. (boolean-word)
+compose.yml:5:32: This is read as a number, so 1.10 becomes 1.1. Write "1.10" in quotes if it is a version or a name. (lost-zero)
 1 finding in 1 file
-$ ymlio set compose.yml services.web.restart no --text
+$ ymlio set compose.yml services.web.environment.APP_VERSION 1.10 --text
 changed compose.yml (1 line changed, 8 stay exactly as they are)
 ```
 
