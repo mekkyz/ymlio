@@ -265,10 +265,12 @@ fn text_goes_on(attempts: &mut Attempts, number: usize) {
     }
     let Some(first) = first else { return };
     let message = "this line belongs to the value above, so it needs spaces at its start";
+    let column = moves.first().map_or(page.step, |lines| lines.to);
     let hint = match moves.len() {
-        1 => "write spaces before it".to_string(),
+        1 => format!("write {} before it", plural(column, "space")),
         count => format!(
-            "write spaces before it and before {} of this kind",
+            "write {} before it and before {} of this kind",
+            plural(column, "space"),
             plural(count - 1, "more line")
         ),
     };
@@ -359,22 +361,28 @@ fn beside_dash(attempts: &mut Attempts, number: usize, line: &Line) {
     attempts.add(moves.into_iter().fold(attempt, Attempt::move_lines));
 }
 
+const TAB: &str = "a tab is used for the indentation, but YAML allows only spaces there";
+
+fn spaces_and_no_tab(column: usize) -> String {
+    format!("write {} and no tab", plural(column, "space"))
+}
+
+/// The column of the text if a tab is this wide.
+fn width(line: &Line, tab: usize) -> usize {
+    let before = line.text.get(..line.margin()).unwrap_or_default();
+    before.bytes().map(|byte| if byte == b'\t' { tab } else { 1 }).sum()
+}
+
 fn replace_tabs(attempts: &mut Attempts, number: usize, line: &Line) {
-    let message = "a tab is used for the indentation, but YAML allows only spaces there";
     let page = attempts.page;
-    let width = move |line: &Line, tab: usize| {
-        let before = line.text.get(..line.margin()).unwrap_or_default();
-        before
-            .bytes()
-            .map(|byte| if byte == b'\t' { tab } else { 1 })
-            .sum::<usize>()
-    };
+    tabs_below_keys(attempts, number, line);
     for (place, tab) in [page.step, 2, 4, 8].into_iter().enumerate() {
         let cost = 60 + 3 * u32::try_from(place).unwrap_or(0);
         attempts.add_everywhere(number, move |line| {
-            let attempt = Attempt::new(line.at(), "tab", cost, message, "write spaces and no tab");
+            let column = width(line, tab);
+            let attempt = Attempt::new(line.at(), "tab", cost, TAB, spaces_and_no_tab(column));
             line.has_tab()
-                .then(|| attempt.replace(line.start, line.content_at(), spaces(width(line, tab))))
+                .then(|| attempt.replace(line.start, line.content_at(), spaces(column)))
         });
     }
     // a tab can mean any column, most likely that of the line above
@@ -387,10 +395,49 @@ fn replace_tabs(attempts: &mut Attempts, number: usize, line: &Line) {
     for (place, column) in columns.into_iter().enumerate() {
         let hint = match column {
             0 => "remove all spaces and tabs before it".to_string(),
-            _ => format!("write {} and no tab", plural(column, "space")),
+            _ => spaces_and_no_tab(column),
         };
         let cost = 57 + 4 * u32::try_from(place).unwrap_or(0);
-        let attempt = Attempt::new(line.at(), "tab", cost, message, hint);
+        let attempt = Attempt::new(line.at(), "tab", cost, TAB, hint);
         attempts.add(attempt.replace(line.start, line.content_at(), spaces(column)));
+    }
+}
+
+/// Lines with tabs below a key without a value belong to it, also if one tab is not deep enough for that.
+fn tabs_below_keys(attempts: &mut Attempts, number: usize, line: &Line) {
+    let page = attempts.page;
+    let (mut above, mut more, mut is_deeper) = (None::<Line>, 0, false);
+    let mut column = 0;
+    let mut edits = Vec::new();
+    for (place, other) in page.lines.iter().enumerate() {
+        if other.is_blank() || other.is_block_text {
+            continue;
+        }
+        if !other.has_tab() {
+            above = Some(*other).filter(|other| !other.is_comment()).or(above);
+            more = 0;
+            continue;
+        }
+        let usual = width(other, page.step);
+        if let Some(key) = above
+            .take()
+            .filter(|above| above.pair().is_some_and(|pair| pair.value.is_empty()))
+        {
+            more = (key.body().0 + page.step).saturating_sub(usual);
+            is_deeper |= more > 0;
+        }
+        if place == number {
+            column = usual + more;
+        }
+        edits.push((other.start, other.content_at(), usual + more));
+    }
+    if is_deeper {
+        let message = match edits.len() {
+            1 => TAB.to_string(),
+            count => format!("{TAB}, here and on {}", plural(count - 1, "more line")),
+        };
+        let attempt = Attempt::new(line.at(), "tab", 55, message, spaces_and_no_tab(column));
+        let replace = |attempt: Attempt, (start, end, column)| attempt.replace(start, end, spaces(column));
+        attempts.add(edits.into_iter().fold(attempt, replace));
     }
 }

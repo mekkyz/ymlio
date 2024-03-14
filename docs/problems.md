@@ -232,7 +232,7 @@ no-colon.yml:3: possible repair: write a colon at the end of this line
   + 3 |   ports:
 
   With this change the file can be read. Nothing was written.
-  Another possible repair, line 3, this line belongs to the value above, so it needs spaces at its start: write spaces before it
+  Another possible repair, line 3, this line belongs to the value above, so it needs spaces at its start: write 4 spaces before it
 
 1 finding in 1 file
 ```

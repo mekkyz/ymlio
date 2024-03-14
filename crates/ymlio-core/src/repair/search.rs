@@ -2,14 +2,15 @@
 
 use super::attempt::{Attempt, LINE};
 use super::oddness::oddness;
-use super::page::Page;
+use super::page::{Page, before_comment};
 use super::window::Window;
 use super::{Mistake, Repair, attempts, first_mistake, read};
 use crate::change::{Edit, apply};
 use crate::lines::{count_breaks, slice};
 use crate::problem::Problem;
+use crate::proof::same_value;
 use crate::second_opinion::{SecondOpinion, ask};
-use crate::text::{Lines, Span};
+use crate::text::{Lines, Span, line_start};
 use crate::tree::Tree;
 
 const MOST_REPAIRS: usize = 3;
@@ -284,16 +285,26 @@ impl<'text> Search<'text> {
     fn finish(mut self) -> Vec<Repair> {
         self.done.sort_by_key(|path| path.cost);
         let mut repairs: Vec<Repair> = Vec::new();
-        let mut best = None;
+        let (mut best, mut same) = (None, 0);
         for path in self.done {
-            if repairs.len() == MOST_REPAIRS || best.is_some_and(|best| path.cost > best + MOST_DISTANCE) {
+            if repairs.len() + same == MOST_REPAIRS || best.is_some_and(|best| path.cost > best + MOST_DISTANCE) {
                 break;
             }
             let causes = causes(self.original, path.steps);
             let is_known = repairs
                 .iter()
                 .any(|known| known.text == path.text || causes.len() > 1 && known.causes.first() == causes.first());
-            if is_known || !is_read_by_others(&path.text) {
+            let is_pointless = || {
+                let is_clear = repairs.first().is_some_and(|best| is_clear_colon(self.original, best));
+                is_clear && causes.iter().all(|cause| INDENTATION.contains(&cause.code))
+            };
+            if is_known || is_pointless() || !is_read_by_others(&path.text) {
+                continue;
+            }
+            let tree = read(&path.text);
+            if repairs.iter().any(|known| has_same_data(&read(&known.text), &tree)) {
+                // the next one is less likely, so it does not take its place
+                same += 1;
                 continue;
             }
             best.get_or_insert(path.cost);
@@ -304,6 +315,37 @@ impl<'text> Search<'text> {
         }
         repairs
     }
+}
+
+const INDENTATION: [&str; 2] = ["text-not-indented", "wrong-indentation"];
+
+/// `kind Service` below `apiVersion: v1` is a key and its value, so another indentation makes no sense.
+fn is_clear_colon(original: &str, repair: &Repair) -> bool {
+    let [cause] = repair.causes.as_slice() else {
+        return false;
+    };
+    let Some(place) = cause.place.filter(|_| cause.code == "missing-colon") else {
+        return false;
+    };
+    let start = line_start(original, place.offset);
+    let above = original.get(..start).unwrap_or_default().trim_end().lines().next_back();
+    let words = |line: &str| {
+        before_comment(line)
+            .split_whitespace()
+            .filter(|word| *word != "-")
+            .count()
+    };
+    let line = original.get(start..).unwrap_or_default().lines().next();
+    line.is_some_and(|line| words(line) == 2) && above.is_none_or(|above| words(above) <= 2)
+}
+
+/// Such as with 2 or 4 spaces where both mean the same.
+fn has_same_data(one: &Tree, two: &Tree) -> bool {
+    one.roots().count() == two.roots().count()
+        && one
+            .roots()
+            .zip(two.roots())
+            .all(|(old, new)| same_value(one, old, two, new).is_ok())
 }
 
 /// On how many lines the sorted changes start.

@@ -315,9 +315,9 @@ fn merge_conflict(attempts: &mut Attempts, number: usize) {
     let message = "git left a conflict in this file that nobody has solved yet";
     for (keeps_first, cost) in [(true, 30), (false, 35)] {
         let hint = if keeps_first {
-            "this keeps the first version of each conflict and removes the other one"
+            "keep the first version of each conflict"
         } else {
-            "this keeps the second version of each conflict and removes the other one"
+            "keep the second version of each conflict"
         };
         let mut attempt = Attempt::new(first.start, "merge-conflict", cost, message, hint);
         let mut side = None;
