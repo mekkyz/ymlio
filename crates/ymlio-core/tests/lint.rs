@@ -116,6 +116,7 @@ fn traps_are_found() {
             "image: {{ image }}\nl:\n  - {{ no }}\n  - no\n",
             &["1:8 template-braces", "3:5 template-braces", "4:5 boolean-word"],
         ),
+        ("name: {{ .Release.Name }}\nport 80\nb: 1\n", &["2:8 syntax"]),
         (
             "target-version: 3.10\nminVersion: 1.20\nimage_tag: 0.10\ntarget: 3.10\nl: [22.04, 22.10]\n",
             &[

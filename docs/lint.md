@@ -235,7 +235,7 @@ image: {{ image }}
 
 ```console
 $ ymlio lint template-braces.yml
-template-braces.yml:1:8: {{ image }} without quotes is a map in a map, and many programs refuse the file. Write "{{ image }}" in quotes. (template-braces)
+template-braces.yml:1:8: {{ image }} without quotes is a map in a map, and many programs refuse the file. Write "{{ image }}" in quotes, unless a program fills it in first. (template-braces)
 1 finding in 1 file
 ```
 

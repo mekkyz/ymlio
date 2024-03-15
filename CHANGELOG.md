@@ -16,6 +16,10 @@ What changed for users of ymlio, the newest version first.
 - `edit` leaves no blanks and tabs in place of a document that becomes empty, because many programs refuse such a line.
 - A text after `|` or `>` that ends with a line of blanks gets the line break that other programs need at the end of a file. Without it,
   they read one line less.
+- Several lines with tabs below a key such as `web:` get a repair that puts them below this key, and not beside it.
+- Two repairs with the same result are only shown once. A line such as `kind Service` only gets the missing colon, and no other
+  indentation.
+- `lint` no longer advises quotes for `{{ .Release.Name }}` in a chart of Helm that has a mistake in another line.
 
 ## 1.0.0, 2026-12-22
 

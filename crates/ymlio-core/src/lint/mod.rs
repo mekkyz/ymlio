@@ -450,14 +450,14 @@ impl<'tree, 'text> Linter<'tree, 'text> {
             let node = tree.node(id);
             let is_sure = node.span.end as usize <= self.sure_end;
             if let Some(action) = tree.bare_action(id).filter(|_| is_sure) {
-                let shown = shorten(action);
-                let message = format!("{shown} without quotes is a map in a map, and many programs refuse the file.");
-                self.add(
-                    Rule::TemplateBraces,
-                    node.span,
-                    message,
-                    format!("Write \"{shown}\" in quotes."),
-                );
+                // Helm fills it in, so quotes would be wrong
+                if !is_go_action(action) {
+                    let shown = shorten(action);
+                    let message =
+                        format!("{shown} without quotes is a map in a map, and many programs refuse the file.");
+                    let fix = format!("Write \"{shown}\" in quotes, unless a program fills it in first.");
+                    self.add(Rule::TemplateBraces, node.span, message, fix);
+                }
                 walk.leave_out(id);
                 continue;
             }
