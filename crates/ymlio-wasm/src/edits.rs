@@ -37,6 +37,33 @@ pub(crate) fn between(before: &str, after: &str) -> Vec<Edit> {
     }
 }
 
+/// The core keeps a line break for each line that a repair removes. An editor needs no empty lines for that.
+pub(crate) fn without_emptied_lines(before: &str, after: &str) -> String {
+    let (old, new) = (line_starts(before), line_starts(after));
+    let line = |starts: &[usize], text: &str, number: usize| {
+        let end = starts.get(number + 1).copied().unwrap_or(text.len());
+        starts.get(number).copied().unwrap_or(text.len())..end
+    };
+    let is_blank = |text: &str, range: &Range<usize>| text.get(range.clone()).unwrap_or_default().trim().is_empty();
+    let mut result = String::new();
+    let mut done = 0;
+    for hunk in Preview::new(before, after, 0).hunks {
+        if hunk
+            .old
+            .clone()
+            .any(|number| is_blank(before, &line(&old, before, number)))
+        {
+            continue;
+        }
+        let new_lines = hunk.new.map(|number| line(&new, after, number));
+        for emptied in new_lines.filter(|range| is_blank(after, range)) {
+            result.push_str(after.get(done..emptied.start).unwrap_or_default());
+            done = emptied.end;
+        }
+    }
+    result + after.get(done..).unwrap_or_default()
+}
+
 /// Leaves out what is the same at the start and at the end.
 fn shortest(text: &str, range: Range<usize>, new: &str) -> Edit {
     let old = text.get(range.clone()).unwrap_or_default();
@@ -76,5 +103,21 @@ mod tests {
         assert_eq!(shown("a: 1", "a: 1\nb: 2\n"), r#"[[4,4,"\nb: 2\n"]]"#);
         assert_eq!(shown("a: 1\n", "a: 1\n"), "[]");
         assert_eq!(shown("", "a"), r#"[[0,0,"a"]]"#);
+    }
+
+    #[test]
+    fn a_removed_line_is_gone() {
+        for (before, after, expected) in [
+            (
+                "a: 1\n<<<<<<< x\nb: 2\n=======\nb: 3\n>>>>>>> y\nc: 3\n",
+                "a: 1\n\nb: 2\n\n\n\nc: 3\n",
+                "a: 1\nb: 2\nc: 3\n",
+            ),
+            ("a: 1\r\n---x\r\n\r\nb: 1", "a: 1\r\n\r\n\r\nb: 1", "a: 1\r\n\r\nb: 1"),
+            ("a: |\n    \n  b\n", "a: |\n\n  b\n", "a: |\n\n  b\n"),
+            ("a: 1\n\nb 2\n", "a: 1\n\nb: 2\n", "a: 1\n\nb: 2\n"),
+        ] {
+            assert_eq!(without_emptied_lines(before, after), expected);
+        }
     }
 }

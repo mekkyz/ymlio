@@ -2,14 +2,22 @@
 
 use crate::Given;
 use crate::answers::{folder_of, has_several_documents, plan, refused, sentence, split_options, usual_place};
-use crate::edits::{between, show};
+use crate::edits::{between, show, without_emptied_lines};
 use crate::json::{list, object, optional, raw, shown};
 use crate::lines::lines_of;
 use crate::units::Units;
 use std::collections::HashMap;
+use ymlio_core::json::string;
 use ymlio_core::lint::{self, Finding, Rule, lint};
+use ymlio_core::reader::read;
 use ymlio_core::text::{Lines, line_start};
-use ymlio_core::{File, NodeId, Path, Plan, Problem, PutBackOptions, Step, Tree, parse};
+use ymlio_core::{
+    Edit, File, NodeId, PartAction, Path, Plan, PlannedFile, Problem, PutBackOptions, SplitBy, SplitOptions, Step,
+    Tree, apply, parse,
+};
+
+/// More marks in one file help nobody and make the editor slow.
+const MOST_FINDINGS: usize = 1000;
 
 /// The findings of a text without the ignored rules, and the number of parts that a split would give.
 pub fn check(text: &str, ignored: &str) -> String {
@@ -24,11 +32,12 @@ pub fn check(text: &str, ignored: &str) -> String {
             let mut has_mistake = false;
             let is_first =
                 |finding: &&Finding| finding.rule != Rule::Syntax || !std::mem::replace(&mut has_mistake, true);
-            let findings = report.findings.iter().filter(is_first);
+            let findings = report.findings.iter().filter(is_first).enumerate();
+            let findings = findings.filter(|(number, finding)| *number < MOST_FINDINGS || finding.rule == Rule::Syntax);
             let doubles = tree.double_keys().into_iter();
             let doubles = doubles.map(|double| (tree.node(double.second).span.start as usize, double.first));
             let doubles: HashMap<usize, NodeId> = doubles.collect();
-            let findings = findings.map(|finding| show_finding(&tree, &units, finding, &doubles));
+            let findings = findings.map(|(_, finding)| show_finding(&tree, &units, finding, &doubles));
             (list(findings), report.template.is_some())
         }
         Err(problem) => (list([wrong_exception(text, &units, &problem)]), false),
@@ -145,7 +154,7 @@ pub fn repairs(text: &str) -> String {
         if known.contains(&steps) {
             continue;
         }
-        let edits = show(&between(text, &repair.text), &units);
+        let edits = show(&between(text, &without_emptied_lines(text, &repair.text)), &units);
         found.push(object(&[("steps", steps.clone()), ("edits", edits)]));
         known.push(steps);
     }
@@ -155,8 +164,18 @@ pub fn repairs(text: &str) -> String {
 fn without_place(problem: &Problem) -> String {
     sentence(&Problem {
         place: None,
-        ..problem.clone()
+        ..for_editor(problem.clone())
     })
+}
+
+/// Without the options of the program for the terminal.
+fn for_editor(mut problem: Problem) -> Problem {
+    for option in [" or use a name pattern", ", or choose another pattern"] {
+        if let Some((hint, _)) = problem.hint.split_once(option) {
+            problem.hint = hint.into();
+        }
+    }
+    problem
 }
 
 /// Limits for the places offered.
@@ -269,18 +288,73 @@ pub fn split(text: &str, at: &str) -> String {
         file(kind, &part.name, &part.part.text)
     });
     let folders = plan.folders().iter().map(|name| file("folder", name, ""));
+    let is_key = |step: &Step| step.as_key().is_some();
+    let mut last_steps = plan.files().iter().filter_map(|file| file.part.path.steps().last());
     object(&[
         ("files", list(files.chain(folders))),
+        ("byKey", last_steps.any(is_key).to_string()),
         ("notes", list(plan.notes().map(|note| shown(&note.to_string())))),
     ])
 }
 
-/// The edits that put parts back. Entries without a part are an error or deleted.
+/// The file name that a split gives a Kubernetes object, `null` for anything else.
+pub fn object_name(text: &str) -> String {
+    let options = SplitOptions {
+        by: SplitBy::Document,
+        ..SplitOptions::default()
+    };
+    let plan = parse(text).plan_split(&options).ok();
+    let name = plan.as_ref().and_then(|plan| match plan.files() {
+        [file] => Some(&file.name).filter(|name| *name != "document-1.yml"),
+        _ => None,
+    });
+    optional(name.map(|name| raw(name)))
+}
+
+/// The text with another key for a part whose file has a new name. `None` if no key gives this name.
+fn rename(text: &str, at: &Path, old: &str, new: &str) -> Option<String> {
+    let tree = parse(text);
+    let before = plan(&tree, at).ok()?;
+    let part = &before.files().iter().find(|file| file.name == old)?.part;
+    let key = tree.find(part.document, &part.path).ok()?.key?;
+    let fits = |after: &Plan| {
+        let pairs = before.files().iter().zip(after.files());
+        let is_same = |(one, two): (&PlannedFile, &PlannedFile)| {
+            two.name == if one.name == old { new } else { &one.name } && one.part.text == two.part.text
+        };
+        before.files().len() == after.files().len() && pairs.map(is_same).all(|is_same| is_same)
+    };
+    let last = new.rsplit('/').next()?;
+    let names = [last, new].map(|name| [name.strip_suffix(".yml").unwrap_or(name), name]);
+    let start = if tree.value(key).starts_with('/') { "/" } else { "" };
+    let mut names = names.iter().flatten().map(|name| format!("{start}{name}"));
+    names.find_map(|name| {
+        let is_simple = name
+            .chars()
+            .all(|letter| letter.is_alphanumeric() || "_-./".contains(letter));
+        let is_plain = is_simple && !name.starts_with('-') && !read(&name).needs_quotes();
+        let edit = Edit {
+            span: tree.node(key).span,
+            text: if is_plain { name } else { string(&name) },
+        };
+        let changed = apply(text, &[edit]).ok()?;
+        plan(&parse(&changed), at)
+            .is_ok_and(|after| fits(&after))
+            .then_some(changed)
+    })
+}
+
+/// The edits that put parts back. Entries without a part are an error or deleted. The text of the kind `renamed` is a new file name.
 pub fn put_back(text: &str, at: &str, deletes_missing: bool, parts: &[Given]) -> String {
     let at: Path = match at.parse() {
         Ok(at) => at,
         Err(problem) => return refused(&problem, text, parts),
     };
+    let (renamed, parts): (Vec<Given>, Vec<Given>) = parts.iter().partition(|part| part.kind == "renamed");
+    let parts = parts.as_slice();
+    let start = renamed.iter().fold(text.to_string(), |text, part| {
+        rename(&text, &at, part.name, part.text).unwrap_or(text)
+    });
     let (folders, files): (Vec<&Given>, Vec<&Given>) = parts.iter().partition(|part| part.kind == "folder");
     let folders: Vec<String> = folders.iter().map(|folder| folder.name.to_string()).collect();
     let files = files.iter().map(|part| File {
@@ -292,18 +366,34 @@ pub fn put_back(text: &str, at: &str, deletes_missing: bool, parts: &[Given]) ->
         folders: &folders,
         deletes_missing,
     };
-    let back = match parse(text).put_back(&files.collect::<Vec<_>>(), &options) {
+    let back = match parse(&start).put_back(&files.collect::<Vec<_>>(), &options) {
         Ok(back) => back,
-        Err(problem) => return refused(&problem, text, parts),
+        Err(problem) => return refused(&for_editor(without_unknown_lines(problem, text)), text, parts),
+    };
+    let names = |is_removed: bool| {
+        let parts = back.parts.iter();
+        let parts = parts.filter(move |part| (part.action == PartAction::Removed) == is_removed);
+        list(parts.map(|part| raw(&part.name)))
     };
     object(&[
         ("edits", show(&between(text, &back.changed.text), &Units::new(text))),
-        ("changed", list(back.parts.iter().map(|part| raw(&part.name)))),
+        ("changed", names(false)),
+        ("deleted", names(true)),
         (
             "notes",
             list(back.changed.notes.iter().map(|note| shown(&note.to_string()))),
         ),
     ])
+}
+
+/// The core also checks the text with the parts in it, which nobody has seen yet.
+fn without_unknown_lines(problem: Problem, text: &str) -> Problem {
+    if let Some((_, name)) = problem.message.split_once(" give the same file ") {
+        let message = format!("two parts would have the name {name}");
+        return Problem::new(problem.code, message, "change the name in one of them");
+    }
+    let place = problem.place.filter(|place| place.offset < text.len());
+    Problem { place, ..problem }
 }
 
 #[cfg(test)]
@@ -432,7 +522,74 @@ mod tests {
         ];
         assert_eq!(
             put_back(SHOP, "services", false, &parts),
-            r#"{"edits":[],"changed":[],"notes":[]}"#
+            r#"{"edits":[],"changed":[],"deleted":[],"notes":[]}"#
+        );
+    }
+
+    #[test]
+    fn a_file_with_thousands_of_traps_has_a_limit_and_still_its_mistake() {
+        let answer = check(&("a: no\n".repeat(3000) + "b 1\nc: 1\n"), "duplicate-key");
+        assert_eq!(answer.matches(r#""rule":"boolean-word""#).count(), MOST_FINDINGS);
+        assert_eq!(answer.matches(r#""rule":"syntax""#).count(), 1);
+    }
+
+    #[test]
+    fn only_an_object_has_a_name_of_its_own() {
+        let object = "apiVersion: v1\nkind: Service\nmetadata:\n  name: web\n";
+        assert_eq!(object_name(object), r#""service-web.yml""#);
+        for text in ["a: 1\n", "", "a: [\n", &format!("{object}---\n{object}")] {
+            assert_eq!(object_name(text), "null", "{text}");
+        }
+    }
+
+    #[test]
+    fn a_new_file_name_changes_the_key() {
+        let renamed = |old, new| Given {
+            kind: "renamed",
+            name: old,
+            text: new,
+        };
+        let web = "image: nginx # ü\ndebug: no\n";
+        let parts = [
+            renamed("web.yml", "page.yml"),
+            yaml("page.yml", web),
+            yaml("db.yml", "image: postgres\n"),
+        ];
+        assert_eq!(
+            put_back(SHOP, "services", true, &parts),
+            r#"{"edits":[[23,26,"page"]],"changed":[],"deleted":[],"notes":[]}"#
+        );
+        for (text, new, expected) in [
+            ("web: {a: 1}\n", "no.yml", "\"no\": {a: 1}\n"),
+            ("web: {a: 1}\n", "a b.yml", "\"a b\": {a: 1}\n"),
+            ("/web: {a: 1}\n", "a/{id}.yml", "\"/a/{id}\": {a: 1}\n"),
+            ("x/: {web: {a: 1}}\n", "x/b.yml", "x/: {b: {a: 1}}\n"),
+            ("x/web: {a: 1}\n", "x/b.yml", "x/b: {a: 1}\n"),
+        ] {
+            let old = format!("{}web.yml", if text.starts_with('x') { "x/" } else { "" });
+            assert_eq!(rename(text, &Path::default(), &old, new).as_deref(), Some(expected));
+        }
+        assert_eq!(rename("web: {a: 1}\n", &Path::default(), "web.yml", "../b.yml"), None);
+        assert_eq!(
+            rename("web: {a: 1}\nb: 1\n", &Path::default(), "web.yml", "b.yml"),
+            None
+        );
+    }
+
+    #[test]
+    fn no_message_names_a_line_that_is_not_there() {
+        let object = |name: &str| format!("apiVersion: v1\nkind: Service\nmetadata:\n  name: {name}\n");
+        let (one, two) = (object("one"), object("two"));
+        let text = format!("{one}---\n{two}");
+        let parts = [yaml("service-one.yml", &two), yaml("service-two.yml", &two)];
+        has(
+            &put_back(&text, "", false, &parts),
+            r#""line":null,"start":null,"end":null,"message":"two parts would have the name service-two.yml","hint":"change the name in one of them""#,
+        );
+        let answer = split(&format!("{one}---\n{one}"), "");
+        has(
+            &answer,
+            "line 1 and line 6 give the same file service-one.yml: change one of the keys\"",
         );
     }
 
@@ -442,7 +599,7 @@ mod tests {
         has(&put_back(SHOP, "services", false, &parts), r#"{"refused":"#);
         assert_eq!(
             put_back(SHOP, "services", true, &parts),
-            r#"{"edits":[[39,44,"caddy"],[63,89,""]],"changed":["web.yml","db.yml"],"notes":[]}"#
+            r#"{"edits":[[39,44,"caddy"],[63,89,""]],"changed":["web.yml"],"deleted":["db.yml"],"notes":[]}"#
         );
         let broken = [yaml("web.yml", "image: \"caddy\n"), yaml("db.yml", "image: postgres\n")];
         has(&put_back(SHOP, "services", false, &broken), r#""part":"web.yml""#);

@@ -25,7 +25,7 @@ pub(crate) extern "C" fn room(length: usize) -> *mut u8 {
     })
 }
 
-/// Runs a request and returns the length of the answer: 0 [`look`], 1 [`part`], 2 [`put_back`] and 3 [`repairs`] for the page, 10 to 15 for
+/// Runs a request and returns the length of the answer: 0 [`look`], 1 [`part`], 2 [`put_back`] and 3 [`repairs`] for the page, 10 to 16 for
 /// an [`editor`].
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn ask(question: u32) -> usize {
@@ -44,6 +44,7 @@ pub(crate) extern "C" fn ask(question: u32) -> usize {
             (13, [text]) => editor::places(text),
             (14, [text, at]) => editor::split(text, at),
             (15, [text, at, missing, parts @ ..]) => editor::put_back(text, at, *missing == "delete", &given(parts)),
+            (16, [text]) => editor::object_name(text),
             _ => "null".into(),
         };
         desk.answer.len()
