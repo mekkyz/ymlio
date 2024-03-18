@@ -126,7 +126,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     Ok(Answer::Fine)
 }
 
-fn say_templates(templates: &[String]) {
+pub(super) fn say_templates(templates: &[String]) {
     match templates {
         [] => {}
         [template] => say_note(format!("{template} is a template and is left out")),
@@ -155,9 +155,10 @@ fn change_file(call: &Call, file: &FoundFile, request: &Request, count: &mut Cou
         return Ok(None);
     }
     let in_file = |problem| Failure::from(problem).in_file(&file.place);
-    let has_no_match = request.choice.matching(&tree).map_err(in_file)?.is_empty();
-    if count.similar.is_none() && request.choice.has_conditions() && has_no_match {
-        count.similar = request.choice.similar_condition(call, &tree);
+    let conditions = request.choice.conditions();
+    let documents = conditions.documents(&tree, &Address::default()).map_err(in_file)?;
+    if count.similar.is_none() && documents.is_empty() {
+        count.similar = conditions.similar(call, &tree);
     }
     let mut editor = Editor::new(&tree).map_err(in_file)?;
     let mut values = Vec::new();
@@ -270,7 +271,7 @@ fn meant(choice: &Choice, tree: &Tree, address: &Address) -> ymlio_core::Result<
         having: Vec::new(),
         lacking: Vec::new(),
     };
-    for document in choice.matching(tree)? {
+    for document in choice.conditions().documents(tree, address)? {
         let is_there = has_value(tree, document, looked_for)?;
         match tree.locate(document, address) {
             Ok(path) if is_there => meant.having.push((document, path)),
@@ -324,7 +325,7 @@ fn missing_paths<'request>(request: &'request Request, found: &HashSet<usize>) -
 fn not_found(call: &Call, request: &Request, count: &Count, files: usize, missing: &[&str]) -> Failure {
     let files = plural(files, "file");
     let wanted = missing.join(", ");
-    let conditions = request.choice.shown_conditions();
+    let conditions = request.choice.conditions().shown();
     if conditions.is_empty() {
         return Failure::new(format!("none of the {files} has {wanted}")).tip("check the path with 'ymlio paths FILE'");
     }
@@ -436,7 +437,7 @@ fn summary(changes: &[FileChange], count: &Count, request: &Request) -> String {
     }
     if count.other_files > 0 {
         let verb = if count.other_files == 1 { "has" } else { "have" };
-        let what = match request.choice.shown_conditions() {
+        let what = match request.choice.conditions().shown() {
             conditions if conditions.is_empty() => "no such value".to_string(),
             conditions => format!("no document with {conditions}"),
         };

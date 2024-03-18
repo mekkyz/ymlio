@@ -1,0 +1,516 @@
+//! Paths with `[*]` and `[**]`, and conditions with `--where` and `--without`.
+
+#[cfg(test)]
+mod workplace;
+
+use workplace::Workplace;
+
+const COMPOSE: &str = "services:\n  web:\n    image: nginx:1.27\n    restart: unless-stopped\n    ports: [\"80:80\"]\n  \
+                       worker:\n    build: . # no image\n    command: |\n      one\n      two\n  db:\n    \
+                       image: postgres:17\n    restart: \"no\"\n    build:\n      context: db\n";
+const BACKUP: &str = "kind: CronJob\nmetadata:\n  name: backup\nspec:\n  jobTemplate:\n    spec:\n      containers:\n        \
+                      - name: backup\n          image: nginx:1.27\n";
+const SHOP: &str = "kind: Deployment\nmetadata:\n  name: web\nspec:\n  initContainers:\n    - {name: wait, image: busybox}\n  \
+                    containers:\n    - name: web\n      image: nginx:1.27\n    - name: log\n      image: fluent\n---\nkind: Service\nmetadata:\n  \
+                    name: web\n";
+
+fn place() -> Workplace {
+    Workplace::new(&[
+        ("compose.yml", COMPOSE),
+        ("empty.yml", "services:\n"),
+        ("k8s/backup.yml", BACKUP),
+        ("k8s/shop.yml", SHOP),
+        ("k8s/README.md", "image: none\n"),
+    ])
+}
+
+#[test]
+fn every_entry_gives_one_line() {
+    let place = place();
+    for (arguments, expected) in [
+        (
+            vec!["get", "compose.yml", "services[*].image"],
+            "nginx:1.27\npostgres:17\n",
+        ),
+        (vec!["get", "compose.yml", "services[*].build.context"], "db\n"),
+        (vec!["get", "compose.yml", "services.web.ports[*]"], "80:80\n"),
+        (
+            vec![
+                "get",
+                "--path",
+                "compose.yml",
+                "services[*]",
+                "--without",
+                "services[*].restart",
+            ],
+            "services.worker\n",
+        ),
+        (
+            vec![
+                "get",
+                "--path",
+                "compose.yml",
+                "services[*]",
+                "--where",
+                "services[*].restart=no",
+            ],
+            "services.db\n",
+        ),
+        (
+            vec![
+                "get",
+                "--path",
+                "compose.yml",
+                "services[*]",
+                "--without",
+                "services[*].restart=no",
+            ],
+            "services.web\nservices.worker\n",
+        ),
+        (
+            vec![
+                "get",
+                "compose.yml",
+                "[**].image",
+                "--without",
+                "[**].restart=no",
+                "--where",
+                "[**].image=nginx:1.27",
+            ],
+            "nginx:1.27\n",
+        ),
+        (
+            vec!["get", "--path", "compose.yml", "[**].restart"],
+            "services.web.restart\nservices.db.restart\n",
+        ),
+        (
+            vec!["paths", "compose.yml", "services[*].build"],
+            "services.worker.build\t.\nservices.db.build.context\tdb\n",
+        ),
+    ] {
+        place.run(&arguments).expect(0, expected, &[]);
+    }
+    place
+        .run_with(COMPOSE, &["get", "-", "[**].context"])
+        .expect(0, "db\n", &[]);
+}
+
+#[test]
+fn a_question_that_finds_nothing_is_no_error() {
+    let place = place();
+    for (arguments, note) in [
+        (
+            vec!["get", "compose.yml", "services[*].labels"],
+            "note: compose.yml: nothing found, 3 entries looked at\n",
+        ),
+        (
+            vec!["get", "compose.yml", "services[*].port"],
+            "note: compose.yml: nothing found, 3 entries looked at, but there is services[*].ports\n",
+        ),
+        (
+            vec![
+                "paths",
+                "compose.yml",
+                "services[*]",
+                "--where",
+                "services[*].restart=never",
+            ],
+            "note: compose.yml: nothing found, 3 entries looked at\n",
+        ),
+        (
+            vec![
+                "get",
+                "compose.yml",
+                "services.web.image",
+                "--where",
+                "services[*].restart=never",
+            ],
+            "note: compose.yml: nothing found, 1 document looked at\n",
+        ),
+        (
+            vec!["get", "empty.yml", "services[*].image"],
+            "note: empty.yml: nothing found, services has no entries\n",
+        ),
+        (
+            vec!["get", "empty.yml", "[**].image"],
+            "note: empty.yml: nothing found\n",
+        ),
+        (vec!["get", "k8s", "[**].nothing"], "note: nothing found in 2 files\n"),
+        (
+            vec!["get", "k8s", "metadata.name", "--where", "kind=Pod"],
+            "note: nothing found in 2 files\n",
+        ),
+        (
+            vec!["get", "k8s", "spec[*].replicas"],
+            "note: nothing found in 2 files\n",
+        ),
+    ] {
+        place.run(&arguments).expect(0, "", &[note]);
+    }
+}
+
+#[test]
+fn a_misspelled_key_is_an_error() {
+    let place = place();
+    for (arguments, message, tip) in [
+        (
+            vec!["get", "compose.yml", "services[*].restrat"],
+            "error: compose.yml: nothing here has services[*].restrat, but there is services[*].restart\n",
+            "did you mean ymlio get compose.yml 'services[*].restart'\n",
+        ),
+        (
+            vec![
+                "get",
+                "--path",
+                "compose.yml",
+                "services[*]",
+                "--without",
+                "services[*].restrat",
+            ],
+            "error: compose.yml: nothing here has services[*].restrat, but there is services[*].restart\n",
+            "did you mean ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'\n",
+        ),
+        (
+            vec!["get", "--path", "compose.yml", "services[*]", "--where", "restart=no"],
+            "error: compose.yml: nothing here has restart, but there is services[*].restart\n",
+            "did you mean ymlio get --path compose.yml 'services[*]' --where 'services[*].restart=no'\n",
+        ),
+        (
+            vec!["paths", "k8s", "[**].imgae"],
+            "error: k8s: nothing here has [**].imgae, but there is [**].image\n",
+            "did you mean ymlio paths k8s '[**].image'\n",
+        ),
+        (
+            vec!["get", "k8s", "metadata.name", "--where=knid=Service"],
+            "error: k8s: nothing here has knid, but there is kind\n",
+            "did you mean ymlio get k8s metadata.name --where=kind=Service\n",
+        ),
+        (
+            vec!["get", "compose.yml", "service[*].image"],
+            "error: compose.yml: there is nothing at service: the keys are services\n",
+            "did you mean ymlio get compose.yml 'services[*].image'\n",
+        ),
+        (
+            vec!["get", "k8s/shop.yml", "sepc[*].x"],
+            "error: k8s/shop.yml: none of the 2 documents has this path, document 1: there is nothing at sepc",
+            "did you mean ymlio get k8s/shop.yml 'spec[*].x'\n",
+        ),
+        (
+            vec!["get", "k8s", "service[*].image"],
+            "error: none of the 2 files has service\n",
+            "",
+        ),
+        (
+            vec!["get", "k8s", "spec.container"],
+            "error: none of the 2 files has spec.container\n",
+            "did you mean ymlio get k8s spec.containers\n",
+        ),
+        (
+            vec!["get", "compose.yml", "services.web.image[*]"],
+            "error: compose.yml: services.web.image is a single value, so it has no entries (line 3)\n",
+            "",
+        ),
+    ] {
+        place.run(&arguments).expect(2, "", &[message, tip]);
+    }
+}
+
+#[test]
+fn a_question_with_two_meanings_is_refused() {
+    let place = place();
+    let before = place.all();
+    for (arguments, message, tip) in [
+        (
+            vec![
+                "get",
+                "compose.yml",
+                "services[*].image",
+                "--where",
+                "[**].image=nginx:1.27",
+            ],
+            "error: --where [**].image=nginx:1.27 and the path services[*].image do not start with the same [*]\n",
+            "such as --where 'services[*].image=nginx:1.27'\n",
+        ),
+        (
+            vec!["paths", "compose.yml", "services[*].image", "--without", "[**].restart"],
+            "error: --without [**].restart and the path services[*].image do not start with the same [*]\n",
+            "such as --without 'services[*].restart'\n",
+        ),
+        (
+            vec!["get", "compose.yml", "[**]"],
+            "error: the path [**] needs a key behind [**]\n",
+            "[**].image finds every image, however deep\n",
+        ),
+        (
+            vec!["paths", "compose.yml", "[**]"],
+            "error: the path [**] needs a key behind [**]\n",
+            "",
+        ),
+        (
+            vec!["get", "compose.yml", "services[*]", "--where", "services[*].image"],
+            "error: --where needs a path and a value such as kind=Deployment, not \"services[*].image\"\n",
+            "",
+        ),
+        (
+            vec!["get", "compose.yml:3", "--where", "a=b"],
+            "error: a line is one value already, so --where and --without need a path\n",
+            "",
+        ),
+        (
+            vec!["get", "k8s", "[**].image", "--document", "2"],
+            "error: --document is for one file, use --where for several\n",
+            "",
+        ),
+        (
+            vec!["get", "k8s/shop.yml", "kind", "--document", "2", "--without", "a"],
+            "error: use --document or --without, not both\n",
+            "",
+        ),
+        (vec!["get", "k8s"], "error: PATH is missing\n", ""),
+    ] {
+        place.run(&arguments).expect(2, "", &[message, tip]);
+    }
+    for (arguments, name) in [
+        (vec!["edit", "compose.yml", "services[*]"], "edit"),
+        (vec!["log", "compose.yml", "services[*]"], "log"),
+        (vec!["why", "compose.yml", "services[*]"], "why"),
+        (vec!["split", "compose.yml", "--at", "services[*]"], "split"),
+    ] {
+        place.run(&arguments).expect(
+            2,
+            "",
+            &[
+                &format!("error: compose.yml: services[*] means several values, and {name} needs one\n"),
+                "ymlio get --path compose.yml 'services[*]' lists them\n",
+            ],
+        );
+    }
+    assert_eq!(place.all(), before);
+}
+
+#[test]
+fn get_stops_at_everything_that_needs_several_lines() {
+    let place = place();
+    for (path, message) in [
+        ("services[*]", "services.web is a map"),
+        ("services[*].ports", "services.web.ports is a list"),
+        ("services[*].command", "services.worker.command has several lines"),
+    ] {
+        place.run(&["get", "compose.yml", path, "--without", "a"]).expect(
+            2,
+            "",
+            &[
+                &format!("error: compose.yml: {message}, and get prints one line for each value\n"),
+                &format!("ymlio get --path compose.yml '{path}' --without a shows where they are\n"),
+                &format!("ymlio paths compose.yml '{path}' --without a lists what is in them\n"),
+            ],
+        );
+    }
+    place.run(&["get", "k8s", "metadata"]).expect(
+        2,
+        "",
+        &["error: k8s/backup.yml: metadata is a map, and get prints one line for each value\n"],
+    );
+    place.write("line.yml", "a: |\n  one\nb: \"x\\ry\"\nc:\nd: ''\n");
+    place.run(&["get", "line.yml", "[**].a"]).expect(0, "one\n", &[]);
+    place
+        .run(&["get", "line.yml", "[*]"])
+        .expect(2, "", &["error: line.yml: b has several lines"]);
+    place.run(&["get", "line.yml", "[**].c"]).expect(0, "\n", &[]);
+}
+
+#[test]
+fn a_folder_answers_for_all_its_files() {
+    let place = place();
+    let paths = "k8s/backup.yml:9\tspec.jobTemplate.spec.containers[0].image\nk8s/shop.yml:6\tspec.initContainers[0].image\n\
+                 k8s/shop.yml:9\tspec.containers[0].image\nk8s/shop.yml:11\tspec.containers[1].image\n";
+    for word in ["k8s", "k8s/", "k8s/*.yml"] {
+        place
+            .run(&["get", word, "[**].image"])
+            .expect(0, "nginx:1.27\nbusybox\nnginx:1.27\nfluent\n", &[]);
+        place.run(&["get", "--path", word, "[**].image"]).expect(0, paths, &[]);
+    }
+    for (arguments, expected) in [
+        (
+            vec![
+                "paths",
+                "k8s",
+                "[**].containers[*].name",
+                "--where",
+                "[**].containers[*].image=nginx:1.27",
+            ],
+            "k8s/backup.yml:8\tspec.jobTemplate.spec.containers[0].name\tbackup\nk8s/shop.yml:8\tspec.containers[0].name\tweb\n",
+        ),
+        (
+            vec!["get", "k8s", "metadata.name", "--where", "[**].image=nginx:1.27"],
+            "backup\nweb\n",
+        ),
+        (vec!["get", "k8s", "kind"], "CronJob\nDeployment\nService\n"),
+        (
+            vec!["paths", "k8s", "--where", "kind=Service"],
+            "k8s/shop.yml:13\tkind\tService\nk8s/shop.yml:15\tmetadata.name\tweb\n",
+        ),
+    ] {
+        place.run(&arguments).expect(0, expected, &[]);
+    }
+    place.write(
+        "k8s/chart.yml",
+        "a: {{ .Values.a }}\n{{- if .Values.b }}\nimage: x\n{{- end }}\n",
+    );
+    place.write("k8s/only-comments.yml", "# nothing\n");
+    place.run(&["get", "k8s", "kind"]).expect(
+        0,
+        "CronJob\nDeployment\nService\n",
+        &["note: k8s/chart.yml is a template and is left out\n"],
+    );
+    place.write("k8s/broken.yml", "a: [1\n");
+    place.run(&["get", "k8s", "kind"]).expect(
+        2,
+        "CronJob\nDeployment\nService\n",
+        &[
+            "note: k8s/chart.yml is a template and is left out\n",
+            "error: k8s/broken.yml:1: the [ that opens here is never closed",
+        ],
+    );
+    let all = place.run(&["paths", "k8s"]);
+    assert_eq!((all.code, all.output.lines().count()), (2, 14), "{}", all.output);
+    place.write("none/a.txt", "a: 1\n");
+    place
+        .run(&["get", "none", "a"])
+        .expect(2, "", &["error: there are no .yml or .yaml files in none\n"]);
+}
+
+#[test]
+fn each_line_is_listed_once() {
+    let place = Workplace::new(&[("a.yml", "labels:\n  labels: {x: 1}\n  y: 2\n")]);
+    place
+        .run(&["paths", "a.yml", "[**].labels"])
+        .expect(0, "labels.labels.x\t1\nlabels.y\t2\n", &[]);
+    place
+        .run(&["get", "--path", "a.yml", "[**].labels"])
+        .expect(0, "labels\nlabels.labels\n", &[]);
+}
+
+#[test]
+fn documents_have_a_name_that_leads_to_them() {
+    let twins = format!("{SHOP}---\nkind: service\nmetadata:\n  name: web\n---\na: 1\n");
+    let place = Workplace::new(&[("shop.yml", SHOP), ("twins.yml", &twins)]);
+    place
+        .run(&["get", "--path", "shop.yml", "metadata.name", "--without", "nothing"])
+        .expect(0, "metadata.name\tDeployment/web\nmetadata.name\tService/web\n", &[]);
+    place
+        .run(&["get", "shop.yml", "metadata", "--where", "kind=Service"])
+        .expect(0, "name: web\n", &[]);
+    place
+        .run(&["get", "shop.yml", "[**].name", "--document", "Service/web"])
+        .expect(0, "web\n", &[]);
+    place.run(&["paths", "twins.yml", "[*].name"]).expect(
+        0,
+        "metadata.name\tweb\tDeployment/web\nmetadata.name\tweb\t2\nmetadata.name\tweb\t3\n",
+        &[],
+    );
+    let all = place.run(&["paths", "twins.yml"]).output;
+    assert!(
+        all.ends_with("\nkind\tservice\t3\nmetadata.name\tweb\t3\na\t1\t4\n"),
+        "{all}"
+    );
+}
+
+#[test]
+fn printed_paths_lead_to_the_same_values() {
+    let odd = "\"a.b\": {\"c d\": 1}\nx: &x [1, {y: 2}]\nz: *x\nm: {<<: {y: 3}, n: 4}\n---\n\"/a\": {y: \"5\"}\n";
+    let place = Workplace::new(&[("compose.yml", COMPOSE), ("k/odd.yml", odd), ("k/shop.yml", SHOP)]);
+    let (mut count, mut singles) = (0, 0);
+    for (file, path) in [
+        ("compose.yml", "[*][*].image"),
+        ("compose.yml", "[**].restart"),
+        ("k/odd.yml", "[*][*]"),
+        ("k/odd.yml", "[*][*].y"),
+        ("k/shop.yml", "[**].image"),
+        ("k/shop.yml", "[**].name"),
+    ] {
+        let values = place.run(&["paths", file, path]).output;
+        let paths = place.run(&["get", "--path", file, path]).output;
+        for line in paths.lines() {
+            let (path, document) = line.split_once('\t').unwrap_or((line, "1"));
+            let one = place.run(&["get", file, path, "--document", document]);
+            assert_eq!(one.code, 0, "{line}: {}", one.messages);
+            // maps and lists have a line for each value in them
+            let row = values
+                .lines()
+                .find_map(|row| row.strip_prefix(path)?.strip_prefix('\t'));
+            let value = row.map(|row| row.split('\t').next().unwrap_or_default());
+            assert!(
+                value.is_none_or(|value| value == one.output.trim_end()),
+                "{line} in\n{values}"
+            );
+            singles += usize::from(value.is_some());
+            count += 1;
+        }
+    }
+    let values = place.run(&["get", "k", "[**].name"]).output;
+    let paths = place.run(&["get", "--path", "k", "[**].name"]).output;
+    for (value, line) in values.lines().zip(paths.lines()) {
+        // several values on one line need their column
+        let (place_of_value, _) = line.split_once('\t').unwrap();
+        let one = place.run(&["get", place_of_value]);
+        assert!(
+            one.output.trim_end() == value || one.messages.contains("has 2 values"),
+            "{line}"
+        );
+        count += 1;
+    }
+    assert_eq!((count, singles), (27, 20));
+}
+
+/// Small files that are always the same.
+fn random_services(number: &mut u64) -> String {
+    let mut below = |limit: u64| {
+        *number = number.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (*number >> 33) % limit
+    };
+    let mut text = "services:\n".to_string();
+    for service in 0..below(7) {
+        text += &format!("  s{service}:{}\n", if below(5) == 0 { " {}" } else { "" });
+        if !text.ends_with("{}\n") {
+            for key in ["restart", "image", "build"] {
+                match below(6) {
+                    0 => {}
+                    1 => text += &format!("    {key}: {{x: always}}\n"),
+                    2 => text += &format!("    {key}: \"always\"\n"),
+                    3 => text += &format!("    {key}: no\n"),
+                    4 => text += &format!("    {key}:\n"),
+                    _ => text += &format!("    {key}: always\n"),
+                }
+            }
+        }
+    }
+    text
+}
+
+#[test]
+fn where_and_without_share_all_entries() {
+    let mut number = 11;
+    let place = Workplace::new(&[]);
+    for _ in 0..40 {
+        let text = random_services(&mut number);
+        place.write("a.yml", &text);
+        for path in ["services[*]", "[**].restart"] {
+            let condition = path.replace("[*]", "[*].restart") + "=always";
+            let ask = |flags: &[&str]| place.run(&[&["get", "--path", "a.yml", path], flags].concat());
+            let all = ask(&[]);
+            let (with, without) = (ask(&["--where", &condition]), ask(&["--without", &condition]));
+            assert_eq!([all.code, with.code, without.code], [0, 0, 0], "{text}");
+            let mut both: Vec<&str> = with.output.lines().chain(without.output.lines()).collect();
+            let mut all: Vec<&str> = all.output.lines().collect();
+            both.sort_unstable();
+            all.sort_unstable();
+            assert_eq!(both, all, "{path} in\n{text}");
+            let expected = text
+                .lines()
+                .filter(|line| line.contains("    restart: ") && line.contains("always"));
+            let expected = expected.filter(|line| !line.contains("{x")).count();
+            assert_eq!(with.output.lines().count(), expected, "{path} in\n{text}");
+        }
+    }
+}

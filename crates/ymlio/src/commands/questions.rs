@@ -1,0 +1,252 @@
+//! Questions with several answers, for `get` and `paths`: from one file, or from all files of a folder or a pattern.
+
+use super::many::{is_several, say_templates};
+use crate::command_line::{Call, shell_word};
+use crate::failure::{Answer, Failure, Result};
+use crate::input::{Source, shown_name};
+use crate::output::{plural, say_note};
+use crate::places::{Choice, Named, Places, Wanted};
+use crate::search::find_most_yaml;
+use crate::spelling::Spelling;
+use ymlio_core::{Address, NodeId, Path, Problem, Tree};
+
+pub(super) struct Question<'call> {
+    call: &'call Call,
+    /// A file, a folder or a pattern.
+    word: String,
+    wanted: Wanted,
+    pub(super) address: Address,
+    choice: Choice,
+    pub(super) is_folder: bool,
+}
+
+/// A value that was found.
+pub(super) struct Found {
+    pub(super) document: usize,
+    pub(super) path: Path,
+    /// Can be an alias.
+    pub(super) value: NodeId,
+}
+
+/// What one file answers.
+pub(super) struct Answers<'file> {
+    pub(super) name: &'file str,
+    pub(super) tree: &'file Tree<'file>,
+    pub(super) found: Vec<Found>,
+}
+
+/// What is left to say after the answers are printed.
+pub(super) struct Rest {
+    templates: Vec<String>,
+    note: Option<String>,
+    failures: Vec<Failure>,
+}
+
+impl<'call> Question<'call> {
+    /// `None` if the command is about one value of one file.
+    pub(super) fn of(call: &'call Call, named: &Named, needs_path: bool) -> Result<Option<Question<'call>>> {
+        let choice = Choice::of_questions(call)?;
+        if named.line.is_some() {
+            if choice.has_conditions() {
+                let message = "a line is one value already, so --where and --without need a path";
+                return Err(Failure::wrong_use(message));
+            }
+            return Ok(None);
+        }
+        let is_folder = is_several(&named.file);
+        let typed = match call.value("path") {
+            Some(typed) => typed,
+            None if !needs_path => String::new(),
+            None if is_folder => return Err(Failure::wrong_use("PATH is missing")),
+            None => return Ok(None),
+        };
+        let wanted = Wanted::path(call, &typed)?;
+        let Wanted::Path { address, .. } = &wanted else {
+            return Ok(None);
+        };
+        if !is_folder && !choice.has_conditions() && address.count_stars() == 0 {
+            return Ok(None);
+        }
+        if is_folder && choice.has_document() {
+            let message = "--document is for one file, use --where for several";
+            return Err(Failure::wrong_use(message));
+        }
+        choice.conditions().check(&[address])?;
+        Ok(Some(Question {
+            call,
+            word: named.file.clone(),
+            address: address.clone(),
+            wanted,
+            choice,
+            is_folder,
+        }))
+    }
+
+    /// The same question for another command.
+    pub(super) fn with_command(&self, command: &str) -> String {
+        let conditions = self.choice.conditions().iter().map(|condition| condition.as_words());
+        let words = [shell_word(&self.word), shell_word(&self.address.to_string())];
+        let words: Vec<_> = words.into_iter().chain(conditions).collect();
+        format!("ymlio {command} {}", words.join(" "))
+    }
+
+    /// Passes on what each file answers. A failure of `show` stops everything.
+    pub(super) fn ask(&self, mut show: impl FnMut(&Answers) -> Result<()>) -> Result<Rest> {
+        let mut rest = Rest {
+            templates: Vec::new(),
+            note: None,
+            failures: Vec::new(),
+        };
+        let files: Vec<String> = if self.is_folder {
+            let found = find_most_yaml(self.call, &self.word, &[], &mut rest.failures);
+            found.into_iter().map(|file| file.place).collect()
+        } else {
+            vec![self.word.clone()]
+        };
+        if files.is_empty() && rest.failures.is_empty() {
+            let message = format!("there are no .yml or .yaml files in {}", self.word);
+            return Err(Failure::new(message));
+        }
+        let typed = self.address.to_string();
+        let mut path = Spelling::of_path(&typed, &self.address);
+        let conditions = self.choice.conditions().iter();
+        let mut conditions: Vec<_> = conditions
+            .map(|condition| Spelling::of_condition(condition, &self.address))
+            .collect();
+        let (mut looked_at, mut files_looked_at) = (0, 0);
+        let (mut has_start, mut has_answer) = (false, false);
+        for name in &files {
+            let read = Source::read(self.call, name);
+            let source = match read {
+                Ok(source) => source,
+                Err(failure) => {
+                    rest.failures.push(failure);
+                    continue;
+                }
+            };
+            let tree = match source.tree() {
+                Ok(tree) => tree,
+                Err(failure) => {
+                    rest.failures.push(failure);
+                    continue;
+                }
+            };
+            if self.is_folder && tree.is_template() {
+                rest.templates.push(name.clone());
+                continue;
+            }
+            let places = match self.places(&source, &tree) {
+                Ok(places) => places,
+                Err(failure) => {
+                    rest.failures.push(failure);
+                    continue;
+                }
+            };
+            path.look(&tree);
+            conditions.iter_mut().for_each(|condition| condition.look(&tree));
+            files_looked_at += 1;
+            looked_at += places.looked_at;
+            has_start |= places.problem.is_none();
+            let found = places.found.into_iter().filter_map(|(document, place)| {
+                Some(Found {
+                    document,
+                    path: place.path,
+                    value: place.found?.value,
+                })
+            });
+            let answers = Answers {
+                name: source.shown_name(),
+                tree: &tree,
+                found: found.collect(),
+            };
+            if !answers.found.is_empty() {
+                has_answer = true;
+                show(&answers)?;
+            }
+        }
+        if files_looked_at == 0 {
+            return Ok(rest);
+        }
+        let mistakes = [&path].into_iter().chain(&conditions);
+        if let Some(mistake) = mistakes.filter_map(|spelling| spelling.mistake(self.call)).next() {
+            rest.failures.push(mistake.in_file(shown_name(&self.word)));
+            return Err(rest.into_failure());
+        }
+        if !has_start {
+            let (start, _) = self.address.split_before_stars();
+            let start = if start.is_empty() { &self.address } else { &start };
+            let message = none_has(&self.word, files_looked_at, &start.to_string());
+            rest.failures.push(Failure::new(message).tip(path.advice(self.call)));
+            return Err(rest.into_failure());
+        }
+        if !has_answer {
+            let similar = path.similar().map(|similar| format!(", but there is {similar}"));
+            let note = self.nothing_found(looked_at, files_looked_at);
+            rest.note = Some(note + &similar.unwrap_or_default());
+        }
+        Ok(rest)
+    }
+
+    /// An error if one file lacks the part of the path in front of the first `[*]`.
+    fn places(&self, source: &Source, tree: &Tree) -> Result<Places> {
+        let explain = |problem: Problem| {
+            let choice = &self.choice;
+            choice.explain_missing(self.call, source, tree, &self.wanted, problem)
+        };
+        let places = self.choice.places(tree, &self.address).map_err(explain)?;
+        match &places.problem {
+            Some(problem) if !self.is_folder => Err(explain(problem.clone())),
+            _ => Ok(places),
+        }
+    }
+
+    fn nothing_found(&self, looked_at: usize, files: usize) -> String {
+        if self.is_folder {
+            return format!("nothing found in {}", plural(files, "file"));
+        }
+        let name = shown_name(&self.word);
+        let around = self.address.before_last_star();
+        let what = match looked_at {
+            _ if self.address.count_stars() == 0 => format!(", {} looked at", plural(looked_at, "document")),
+            0 if self.address.is_only_for_existing() => String::new(),
+            0 if around.is_empty() => ", the file has no entries".into(),
+            0 => format!(", {around} has no entries"),
+            _ => format!(", {} looked at", entries(looked_at)),
+        };
+        format!("{name}: nothing found{what}")
+    }
+}
+
+/// Says that a path is in none of the files.
+pub(super) fn none_has(word: &str, files: usize, path: &str) -> String {
+    if files == 1 {
+        format!("the only file in {word} has no {path}")
+    } else {
+        format!("none of the {files} files has {path}")
+    }
+}
+
+/// `1 entry`, `2 entries`
+pub(super) fn entries(count: usize) -> String {
+    if count == 1 {
+        "1 entry".into()
+    } else {
+        format!("{count} entries")
+    }
+}
+
+impl Rest {
+    fn into_failure(self) -> Failure {
+        say_templates(&self.templates);
+        Failure::all(self.failures).err().unwrap_or_default()
+    }
+
+    pub(super) fn finish(self) -> Result<Answer> {
+        say_templates(&self.templates);
+        if let Some(note) = &self.note {
+            say_note(note);
+        }
+        Failure::all(self.failures)?;
+        Ok(Answer::Fine)
+    }
+}

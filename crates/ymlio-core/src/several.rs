@@ -80,9 +80,11 @@ impl Address {
         (Address(start.to_vec()), Address(rest.to_vec()))
     }
 
-    /// The steps in front of the first star.
-    pub fn before_stars(&self) -> Address {
-        Address(self.0.iter().take_while(|typed| !is_star(typed)).cloned().collect())
+    /// The steps in front of the first star, and the ones from there on.
+    pub fn split_before_stars(&self) -> (Address, Address) {
+        let end = self.0.iter().position(is_star).unwrap_or(self.0.len());
+        let (start, rest) = self.0.split_at(end);
+        (Address(start.to_vec()), Address(rest.to_vec()))
     }
 
     /// The same address without its last star and all behind it.
@@ -111,11 +113,10 @@ impl Tree<'_> {
             let hint = "name one path, or take the text that the template produces";
             return Err(Problem::new("wrong-path", message, hint));
         }
-        let start = address.before_stars();
+        let (start, rest) = address.split_before_stars();
         let path = self.locate(document, &start)?;
         let found = self.find(document, &path)?;
-        let rest = address.0.get(start.0.len()..).unwrap_or_default();
-        if rest.first() == Some(&Typed::Every) {
+        if rest.0.first() == Some(&Typed::Every) {
             let value = self.resolve(found.value)?;
             if self.node(value).kind == Kind::Scalar && !self.is_tagged(value, "null") {
                 let message = format!("{} is {}, so it has no entries", path.name(), self.describe(value));
@@ -127,7 +128,7 @@ impl Tree<'_> {
             found: Some(found),
             entries: Vec::new(),
         };
-        let found = self.follow(way, rest)?;
+        let found = self.follow(way, &rest.0)?;
         Ok(found.into_iter().map(Match::from).collect())
     }
 
@@ -500,7 +501,14 @@ mod tests {
     fn addresses_are_taken_apart() {
         let path = address("spec[**].containers[*].image");
         assert_eq!(path.count_stars(), 2);
-        assert_eq!(path.before_stars(), address("spec"));
+        assert_eq!(
+            path.split_before_stars(),
+            (address("spec"), address("[**].containers[*].image"))
+        );
+        assert_eq!(
+            address("a.b").split_before_stars(),
+            (address("a.b"), Address::default())
+        );
         let (start, rest) = path.split_at_star(2);
         assert_eq!(
             (start.to_string(), rest.to_string()),
