@@ -66,7 +66,7 @@ changed compose.yml (1 line changed, 9 stay exactly as they are)
 ```
 
 `--yaml` is the opposite and always reads the new value as YAML. You need it to put a list or a number in place of a text, or to write a
-new comment behind the value:
+new comment after the value:
 
 ```console
 $ ymlio set compose.yml services.web.image 'python:3.13 # the slim one works now' --yaml --dry-run
@@ -197,7 +197,7 @@ dry run, nothing was written (5 lines removed, 5 stay exactly as they are)
 
 Comments above, beside and directly below an entry go with it. If the next entry follows them without a blank line, the ones in its column
 belong to it and stay. So a service that is commented out right below the deleted one can go too. Put a blank line above it if you want to
-keep it, because everything behind a blank line stays.
+keep it, because everything after a blank line stays.
 
 If another place still uses the entry with an alias (`*name`), it is not deleted.
 
