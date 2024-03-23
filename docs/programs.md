@@ -48,7 +48,7 @@ exit code 1
 
 ## JSON
 
-`--format json` works for `split --dry-run`, `check`, `diff`, `lint` and `log`:
+`--format json` works for `split --dry-run`, `check`, `diff`, `lint` and `log`. `new.yml` is `compose.yml` with `nginx:1.29`:
 
 <!-- run
 printf 'services:\n  web:\n    image: nginx:1.29\n    environment: {DEBUG: no}\n  db:\n    image: postgres:17\n' > new.yml
@@ -64,7 +64,8 @@ $ ymlio diff compose.yml new.yml --format json
 ```
 
 `change` is `changed`, `added`, `removed` or `moved`, with the new position in `to`. With several documents there is also
-`document`. `old` and `new` are cut at 60 characters. After 1000 differences the list stops and `complete` is false.
+`document`. `old` and `new` have at most 60 characters. A longer text is cut around the first difference, with `…` where something is missing,
+so read the whole value with `ymlio get`. After 1000 differences the list stops and `complete` is false.
 
 ```console
 $ ymlio split compose.yml --at services -o services
