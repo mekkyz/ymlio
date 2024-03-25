@@ -41,6 +41,7 @@ Every command with its flags, the same text as in `--help`.
 - [Keys of the interactive view](view.md): you have opened a file with `ymlio FILE`
 - [The rules of lint](lint.md): you want to know why something is reported, or allow it
 - [Exit codes, JSON and JSON Patch](programs.md): a script works with the answers of ymlio
+- [Links, permissions and stopped runs](files.md): a file is a link or read-only, or ymlio was killed
 - [What stays stable](stability.md): what an update can change, and what it cannot
 - [Coming from version 0.1](coming-from-0.1.md): your scripts use the old commands
 - [Changelog](../CHANGELOG.md): what is new in each version
