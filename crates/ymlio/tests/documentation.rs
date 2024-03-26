@@ -173,6 +173,26 @@ fn played(name: &str, page: &str) -> String {
     result
 }
 
+/// Names of files and calls get the version of today.
+fn with_version(mut page: String) -> String {
+    for start in ["ymlio@v", "ymlio@", "ymlio-", "ymlio_", "YMLIO_VERSION="] {
+        let mut pieces = page.split(start);
+        let mut renewed = pieces.next().unwrap().to_owned();
+        for piece in pieces {
+            let rest = piece.trim_start_matches(|letter: char| letter.is_ascii_digit() || letter == '.');
+            let is_version = piece[..piece.len() - rest.len()].split('.').count() == 3;
+            let (version, rest) = if is_version {
+                (env!("CARGO_PKG_VERSION"), rest)
+            } else {
+                ("", piece)
+            };
+            renewed.extend([start, version, rest]);
+        }
+        page = renewed;
+    }
+    page
+}
+
 /// Some versions of git show 8 letters of a commit, others 7.
 fn with_short_ids(text: &str) -> String {
     let short = |word: &str| -> String {
@@ -188,7 +208,7 @@ fn every_command_gives_the_output_of_the_page() {
     let mut count = 0;
     let mut wrong = Vec::new();
     for (name, page) in pages() {
-        let played = played(&name, &page);
+        let played = with_version(played(&name, &page));
         count += page.matches("\n$ ").count();
         if with_short_ids(&played) == with_short_ids(&page) {
             continue;
@@ -205,7 +225,7 @@ fn every_command_gives_the_output_of_the_page() {
         let shown: Vec<&str> = page.lines().skip(first).take(6).collect();
         let real: Vec<&str> = played.lines().skip(first).take(6).collect();
         wrong.push(format!(
-            "{name}:{} shows\n{}\nbut the program says\n{}\n",
+            "{name}:{} shows\n{}\nbut it should be\n{}\n",
             first + 1,
             shown.join("\n"),
             real.join("\n")
