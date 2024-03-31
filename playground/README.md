@@ -7,7 +7,7 @@ The library of ymlio runs in the browser, and nothing is sent: the `Content-Secu
 link has the text behind its `#`, a part of the address that stays in the browser. Words that were there before are not in the link.
 
 It is a part of the [website](../website/README.md), which takes the finished page from `playground/dist` and puts its own header on top.
-Every push to `main` tests both and puts them online ([pages.yml](../.github/workflows/pages.yml)).
+Each pull request tests both, and every push to `main` puts them online ([pages.yml](../.github/workflows/pages.yml)).
 
 ## Build it
 

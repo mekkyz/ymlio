@@ -37,9 +37,9 @@ npm ci --prefix playground
 npm test --prefix website
 ```
 
-Every push to `main` runs these tests and puts the site online ([pages.yml](../.github/workflows/pages.yml)). For this, "GitHub Actions" has
-to be the source under "Pages" in the settings of the repository, and `ymlio.com` the domain. The old address, `mekkyz.github.io/ymlio`,
-leads there.
+Each pull request runs these tests ([test.yml](../.github/workflows/test.yml)), and every push to `main` puts the site online
+([pages.yml](../.github/workflows/pages.yml)). For this, "GitHub Actions" has to be the source under "Pages" in the settings of the
+repository, and `ymlio.com` the domain. The old address, `mekkyz.github.io/ymlio`, leads there.
 
 ## Another address
 
