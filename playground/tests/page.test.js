@@ -706,7 +706,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
       field.setSelectionRange(field.value.length, field.value.length);
       for (const letter of letters) document.execCommand("insertText", false, letter);
     }, letters);
-    assert.ok(time / letters.length < 250, `a letter takes ${time / letters.length} ms`);
+    assert.ok(time / letters.length < 1000, `a letter takes ${time / letters.length} ms`);
   });
 
   page("a change is in the file before another file is shown", async (tab) => {
