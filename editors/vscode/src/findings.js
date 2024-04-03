@@ -1,5 +1,6 @@
 // Checks a text after a pause while typing and marks what was found.
 import * as vscode from "vscode";
+import { surprising } from "./kinds.js";
 
 export const source = "ymlio";
 export const languages = [
@@ -84,7 +85,7 @@ export class Findings {
     const rules = Array.isArray(ignored) ? ignored.join(" ") : "";
     const answer = await this.#library.ask("check", text, rules);
     if (document.isClosed || document.version !== version) return;
-    this.#found.set(String(uri), { ...answer, version });
+    this.#found.set(String(uri), { ...answer, findings: surprising(answer.findings, document, text), version });
     this.#show(document);
     this.#offerSplit();
   }

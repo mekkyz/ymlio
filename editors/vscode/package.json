@@ -166,13 +166,6 @@
           "markdownDescription": "Rules that are not checked, such as `boolean-word`. [All rules](https://ymlio.com/docs/lint/)"
         }
       }
-    },
-    "configurationDefaults": {
-      "[ansible]": {
-        "ymlio.ignore": [
-          "boolean-word"
-        ]
-      }
     }
   },
   "scripts": {

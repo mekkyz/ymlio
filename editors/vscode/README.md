@@ -51,7 +51,8 @@ mark is at the wrong line, ymlio adds a blue note at the right one.
 }
 ```
 
-For Ansible files, `boolean-word` is left out from the start, because `become: yes` is normal there.
+Some things are left out without a setting, because they are normal: `become: yes` in playbooks and roles of Ansible, the key `on` in
+workflows of GitHub, and `{{ }}` without quotes in files that a program fills in first, such as `service-template.yml`.
 
 ## What it does not do
 

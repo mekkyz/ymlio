@@ -47,7 +47,7 @@ module.exports = {
     await expectMarks(wrong.document, ["1:7 # ymlio: ignore nonsense - warning"]);
   },
 
-  "the setting leaves rules out, and for Ansible one is left out from the start": async () => {
+  "the setting leaves rules out, and for Ansible one is always left out": async () => {
     const { document } = await open("a: no\nversion: 3.10\n");
     const setting = vscode.workspace.getConfiguration("ymlio");
     await setting.update("ignore", ["lost-zero"], vscode.ConfigurationTarget.Workspace);
@@ -56,6 +56,36 @@ module.exports = {
     await expectMarks(document, ["1:4 no boolean-word warning", "2:10 3.10 lost-zero warning"]);
     await vscode.languages.setTextDocumentLanguage(document, "ansible");
     await expectMarks(document, ["2:10 3.10 lost-zero warning"]);
+  },
+
+  "yes and no are normal in Ansible, also without its extension": async () => {
+    const playbook = "- name: a\n  hosts: all\n  become: yes\n  tasks:\n    - apt: { update_cache: yes }\n      version: 3.10\n";
+    const { document } = await open(playbook);
+    await expectMarks(document, ["6:16 3.10 lost-zero warning"]);
+    const tasks = await open("- service:\n    enabled: yes\n    version: 3.10\n", "tasks/main.yml");
+    await expectMarks(tasks.document, ["3:14 3.10 lost-zero warning"]);
+    const variables = await open("enabled: yes\nversion: 3.10\n", "roles/web/defaults/main.yml");
+    await expectMarks(variables.document, ["2:10 3.10 lost-zero warning"]);
+    const list = await open("- hosts: all\n  become: yes\n");
+    await expectMarks(list.document, ["2:11 yes boolean-word warning"]);
+  },
+
+  "the key on is normal in a workflow, also before its first job": async () => {
+    const { document } = await open("name: CI\non:\n  push:\n    paths: [no]\n");
+    await expectMarks(document, ["4:13 no boolean-word warning"]);
+    const inFolder = await open("on: push\nother: no\n", ".github/workflows/new.yml");
+    await expectMarks(inFolder.document, ["2:8 no boolean-word warning"]);
+    const other = await open("on: 1\nother: 2\n");
+    await expectMarks(other.document, ["1:1 on boolean-word warning"]);
+  },
+
+  "a value that a program fills in needs no quotes": async () => {
+    const { document } = await open("name: etcd-{{cell}}\nreplicas: {{replicas}}\non: no\n");
+    await expectMarks(document, ["3:1 on boolean-word warning", "3:5 no boolean-word warning"]);
+    const named = await open("replicas: {{replicas}}\nversion: 3.10\n", "service-template.yml");
+    await expectMarks(named.document, ["2:10 3.10 lost-zero warning"]);
+    const forgotten = await open('name: "etcd-{{ cell }}"\nimage: {{ image }}\n');
+    await expectMarks(forgotten.document, ["2:8 {{ image }} template-braces warning"]);
   },
 
   "a double key leads to the first one": async () => {
