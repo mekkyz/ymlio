@@ -8,11 +8,19 @@ module.exports = {
   "a repair makes a broken file readable": async () => {
     const { document } = await open("web:\n  image nginx\n  port: 80\n");
     await expectMarks(document, ["2:3 image nginx syntax error"]);
-    const [first, second] = await titles(document, 2);
-    assert.deepEqual([first, second], ["Repair: write a colon after the key", "Repair line 3: remove all spaces before it"]);
-    await use(document, 2, first);
+    assert.deepEqual(await titles(document, 2), ["Repair: write a colon after the key"]);
+    await use(document, 2, "Repair: write a colon after the key");
     assert.equal(document.getText(), "web:\n  image: nginx\n  port: 80\n");
     await expectMarks(document, []);
+  },
+
+  "lines with tabs belong to the key above them": async () => {
+    const { document } = await open("services:\n  web:\n\timage: nginx\n\trestart: always\n");
+    await expectMarks(document, ["3:1 \timage: nginx syntax error"]);
+    const [first, second] = await titles(document, 3);
+    assert.deepEqual([first, second], ["Repair: write 4 spaces and no tab", "Repair: write 2 spaces and no tab"]);
+    await use(document, 3, first);
+    assert.equal(document.getText(), "services:\n  web:\n    image: nginx\n    restart: always\n");
   },
 
   "the repair is also offered at the mark of another extension": async () => {
@@ -57,6 +65,10 @@ module.exports = {
     assert.equal(document.getText(), text);
     await open("a: 1\n");
     assert.deepEqual(await run("repair"), ["There is no mistake in this file."]);
+    await open("a: 1\nb: no\npython: 3.10\n");
+    const marked = "There is no syntax mistake. 2 places are marked, and the light bulb there shows what can be done.";
+    assert.deepEqual(await run("repair"), [marked]);
+    assert.deepEqual(vscode.window.activeTextEditor.selection.active, new vscode.Position(1, 3));
     await open("a: 1\n{{ if x }}\nb: 1\n{{ end }}\n");
     assert.deepEqual(await run("repair"), ["This is a template, so it is not checked."]);
   },

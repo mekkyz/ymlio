@@ -2,6 +2,21 @@ const assert = require("node:assert/strict");
 const vscode = require("vscode");
 const { expectMarks, marksOf, open, type, until, wait } = require("./tools.js");
 
+const { executeCommand } = vscode.commands;
+const write = (text) => executeCommand("type", { text });
+const moveTo = (line, column) => {
+  const place = new vscode.Position(line - 1, column - 1);
+  vscode.window.activeTextEditor.selection = new vscode.Selection(place, place);
+};
+/** The file has no mark for this time. */
+const staysQuiet = async (document, time) => {
+  const end = Date.now() + time;
+  while (Date.now() < end) {
+    assert.deepEqual(marksOf(document).map(({ message }) => message), [], document.getText());
+    await wait(20);
+  }
+};
+
 const { Error, Warning } = vscode.DiagnosticSeverity;
 const neighbour = (document, ...places) => vscode.commands.executeCommand("neighbour.mark", document.uri, places);
 
@@ -56,6 +71,20 @@ module.exports = {
     await expectMarks(document, ["1:4 no boolean-word warning", "2:10 3.10 lost-zero warning"]);
     await vscode.languages.setTextDocumentLanguage(document, "ansible");
     await expectMarks(document, ["2:10 3.10 lost-zero warning"]);
+  },
+
+  "a line that somebody still writes has no red mark": async () => {
+    const { document } = await open("web:\n  image: a\n");
+    moveTo(3, 1);
+    await write("  envi");
+    await staysQuiet(document, 1200);
+    await expectMarks(document, ["3:3 envi syntax error"]);
+    await write("ro");
+    await until("no mark", () => marksOf(document).length === 0, 450);
+    await write("nment:\nport 80");
+    await staysQuiet(document, 1000);
+    moveTo(1, 1);
+    await until("the mark", () => marksOf(document).length === 1, 400);
   },
 
   "yes and no are normal in Ansible, also without its extension": async () => {

@@ -1,9 +1,11 @@
 // Offers the repairs of mistakes and traps. A repair is a guess, so nothing is ever changed without a click.
 import * as vscode from "vscode";
-import { at, isSyntaxError, source } from "./findings.js";
-import { offer, warn } from "./messages.js";
+import { at, isSyntaxError } from "./findings.js";
+import { are, offer, plural, warn } from "./messages.js";
 
 const { QuickFix } = vscode.CodeActionKind;
+/** More than that are only asked for if everything is selected. */
+const mostTraps = 10;
 
 const changeOf = (document, edits) => {
   const change = new vscode.WorkspaceEdit();
@@ -34,29 +36,27 @@ export class Repairs {
   }
 
   async provideCodeActions(document, range, context) {
-    const found = this.#findings.of(document);
-    if (!found) return [];
-    const marks = vscode.languages.getDiagnostics(document.uri).filter((mark) => mark.source === source);
-    const actions = found.findings.map((finding) => {
-      const place = at(document, [finding.start, finding.end]);
-      const mark = marks.find((mark) => mark.range.isEqual(place));
-      if (finding.rule === "syntax") {
-        // also at the mark of another extension
-        const isHere = place.start.line === range.start.line || context.diagnostics.some(isSyntaxError);
-        return isHere ? this.#ofMistake(document, finding, mark) : [];
-      }
-      return finding.rule && place.intersection(range) ? this.#ofTrap(document, finding, mark) : [];
-    });
-    return (await Promise.all(actions)).flat();
+    const all = this.#findings.on(document, range);
+    const mistake = all.find(({ finding }) => finding.rule === "syntax");
+    // also at the mark of another extension
+    const isHere =
+      mistake && (lineOf(document, mistake.finding) === range.start.line + 1 || context.diagnostics.some(isSyntaxError));
+    const isTrap = ({ finding: { rule, start, end } }) =>
+      rule && rule !== "syntax" && at(document, [start, end]).intersection(range);
+    const actions = await Promise.all([
+      isHere ? this.#ofMistake(document, mistake) : [],
+      ...all.filter(isTrap).slice(0, mostTraps).map((trap) => this.#ofTrap(document, trap)),
+    ]);
+    return actions.flat();
   }
 
-  async #ofMistake(document, finding, mark) {
+  async #ofMistake(document, { finding, mark }) {
     const repairs = await this.#repairs(document);
     const marked = lineOf(document, finding);
     return repairs.map((repair) => action(document, titleOf(repair, marked), repair.edits, mark));
   }
 
-  async #ofTrap(document, finding, mark) {
+  async #ofTrap(document, { finding, mark }) {
     const { version } = document;
     const { rule, start } = finding;
     const { fixes, allow } = await this.#library.ask("fixes", document.getText(), rule, String(start));
@@ -85,9 +85,18 @@ export class Repairs {
     const found = await this.#findings.now(document);
     if (!found) return;
     const mistake = found.findings.find((finding) => finding.rule === "syntax");
+    const show = (start) => {
+      const place = document.positionAt(start);
+      editor.selection = new vscode.Selection(place, place);
+      editor.revealRange(new vscode.Range(place, place), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    };
     if (!mistake) {
-      offer(found.template ? "This is a template, so it is not checked." : "There is no mistake in this file.");
-      return;
+      const { template, findings } = found;
+      if (template) return offer("This is a template, so it is not checked.");
+      if (!findings.length) return offer("There is no mistake in this file.");
+      show(findings[0].start);
+      const places = `${plural(findings.length, "place")} ${are(findings)}`;
+      return offer(`There is no syntax mistake. ${places} marked, and the light bulb there shows what can be done.`);
     }
     const line = lineOf(document, mistake);
     const repairs = await this.#repairs(document);
@@ -99,11 +108,9 @@ export class Repairs {
     const placeHolder = `Line ${line}: ${mistake.message}`;
     const choice = choices.length === 1 ? choices[0] : await vscode.window.showQuickPick(choices, { placeHolder });
     if (!choice || document.version !== found.version) return;
-    const [start] = choice.repair.edits[0];
-    const place = document.positionAt(start);
+    const [[start]] = choice.repair.edits;
     await vscode.workspace.applyEdit(changeOf(document, choice.repair.edits));
-    editor.selection = new vscode.Selection(place, place);
-    editor.revealRange(new vscode.Range(place, place), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    show(start);
   }
 }
 

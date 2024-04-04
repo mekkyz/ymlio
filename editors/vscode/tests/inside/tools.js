@@ -58,7 +58,9 @@ const expectMarks = async (document, expected) => {
 
 const actionsAt = async (document, line) => {
   const range = document.lineAt(line - 1).range;
-  const all = await commands.executeCommand("vscode.executeCodeActionProvider", document.uri, range);
+  const get = () => commands.executeCommand("vscode.executeCodeActionProvider", document.uri, range);
+  // VS Code cancels it on a slow computer if something else has changed
+  const all = await get().then(undefined, get);
   return all.filter(({ kind, edit }) => kind?.value === "quickfix" && edit);
 };
 

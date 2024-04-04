@@ -1,5 +1,5 @@
 // Tests the extension in a real VS Code without a window. Usage: node tests/run.js [VERSION]
-// VSCODE names a program that is there already, FOLDER a place for all files of the tests.
+// VSCODE names a program that is there already, FOLDER a place for all files of the tests, WHICH only some files with tests.
 const { spawn } = require("node:child_process");
 const { mkdirSync, mkdtempSync, readFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
@@ -58,7 +58,7 @@ const main = async () => {
   const program = process.env.VSCODE ?? (await downloadAndUnzipVSCode(wanted));
   const base = mkdtempSync(join(process.env.FOLDER ?? tmpdir(), "ymlio-vscode-"));
   const runs = [
-    ["--disable-workspace-trust", "marks repairs split put-back speed"],
+    ["--disable-workspace-trust", process.env.WHICH ?? "marks repairs split put-back speed"],
     ["", "untrusted"],
   ];
   let isFine = true;
