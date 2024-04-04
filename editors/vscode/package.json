@@ -170,7 +170,7 @@
   },
   "scripts": {
     "build": "node build.js",
-    "test": "node --test tests/links.js && node tests/run.js",
+    "test": "node --test tests/links.js tests/library.js && node tests/run.js",
     "test:web": "node tests/web.js",
     "vscode:prepublish": "node build.js",
     "package": "vsce package --no-dependencies --out ymlio.vsix"
