@@ -1,9 +1,18 @@
 import { docsSchema, i18nSchema } from "@astrojs/starlight/schema";
 import { defineCollection } from "astro:content";
 import { pages, partsOfReadme } from "./docs.js";
+import { withWholeFlags } from "./flags.js";
 
-/** Short commands stay on one line, see .short in site.css. */
-const withShortCode = (rendered) => ({ ...rendered, html: rendered.html.replace(/<code(?= [^<>]*>[^<]{1,24}<\/code>)/g, '<code class="short"') });
+const code = /(?<=<code [^<>]*>)[^<]+(?=<\/code>)/g;
+
+/** Short commands stay on one line, see .short in site.css. A long path in a table breaks before its next part. */
+const withBreaks = (rendered) => ({
+  ...rendered,
+  html: rendered.html
+    .replace(/<td>.*?<\/td>/gs, (cell) => cell.replace(code, (text) => (text.length > 20 ? text.replace(/(?<=[\]"])(?=\.)|(?<=\w)(?=[[/])/g, "<wbr>") : text)))
+    .replace(/<code(?= [^<>]*>[^<]{1,24}<\/code>)/g, '<code class="short"')
+    .replace(code, (text) => withWholeFlags(text)),
+});
 
 const siteOf = ({ site, base }) => new URL(base.replace(/\/?$/, "/"), site).href;
 
@@ -22,7 +31,7 @@ const docs = {
           editUrl: isGenerated ? false : `https://github.com/mekkyz/ymlio/edit/main/${file}`,
           head: [{ tag: "link", attrs: { rel: "alternate", type: "text/markdown", href: `${site}${id}.md` } }],
         };
-        const rendered = withShortCode(await renderMarkdown(body, { fileURL: new URL(file, root) }));
+        const rendered = withBreaks(await renderMarkdown(body, { fileURL: new URL(file, root) }));
         store.set({
           id,
           data: await parseData({ id, data }),
@@ -46,7 +55,7 @@ const readme = {
     const root = new URL("../", config.root);
     store.clear();
     for (const { heading, body } of partsOfReadme(root, siteOf(config))) {
-      store.set({ id: heading, data: {}, body, rendered: withShortCode(await renderMarkdown(body, { fileURL: new URL("README.md", root) })) });
+      store.set({ id: heading, data: {}, body, rendered: withBreaks(await renderMarkdown(body, { fileURL: new URL("README.md", root) })) });
     }
   },
 };
