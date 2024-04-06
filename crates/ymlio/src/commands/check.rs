@@ -22,12 +22,12 @@ pub(super) const ENTRY: Entry = Entry {
 Compares the parts in DIR with the ones that 'ymlio split' would write. Use the
 same --at, --by and --name as for the split. Without DIR it is this folder.
 
+  ~ the value in FILE -> the value in the part
+  + only in the part    - only in FILE    > at another place
+
 YAML parts are compared by meaning, so a changed comment is no difference here.
 'ymlio combine' with --into and --dry-run shows it. Other texts have to be the
 same. Nothing is written.
-
-  ~ the value in FILE -> the value in the part
-  + only in the part    - only in FILE    > at another place
 
 The exit code is 1 if a part is missing or different, or if a file in DIR has no
 entry in FILE. 'ymlio combine DIR --into FILE' brings FILE to the state of DIR,
