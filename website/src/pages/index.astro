@@ -67,9 +67,10 @@ const facts = {
     <span>With Homebrew: <code>{line("brew install")}</code></span>
     <span>With npm: <code set:html={withWholeFlags(line("npm install"))} /></span>
     <span>With Cargo: <code set:html={withWholeFlags(line("cargo install"))} /></span>
+    <span>On Windows, with Scoop: <code>{line("scoop bucket")}</code> and <code>{line("scoop install")}</code></span>
   </p>
   <p class="row">
-    <a href={`${base}docs/installation/`}>Windows and other ways to install</a>
+    <a href={`${base}docs/installation/`}>Other ways to install</a>
     <a href={`${base}playground/`}>Try it in your browser</a>
     <a href={`${base}docs/`}>Documentation</a>
   </p>
@@ -91,7 +92,7 @@ const facts = {
     <figcaption>
       <button type="button" hidden>Play</button>
       <span id="recording-text">
-        <code>ymlio compose.yml</code>: look around, change a value, look at the changed line, save. 17 seconds, no sound.
+        <code>ymlio compose.yml</code>: look around, change a value, look at the changed line, save. No sound.
       </span>
     </figcaption>
   </figure>
