@@ -45,10 +45,12 @@ describe("for search engines", () => {
     assert.deepEqual([facts["@type"], facts.name, facts.url, facts.softwareVersion], ["SoftwareApplication", "ymlio", site, version]);
   });
 
-  test("the picture for links is there in the usual size", () => {
+  test("a link to any page has a preview with the picture in the usual size", () => {
+    const names = (text) => [...text.matchAll(/<meta (?:property|name)="((?:og|twitter):[^"]+)"/g)].map(([, name]) => name).sort();
     for (const { path, text } of pages) {
-      const address = first(text, /<meta property="og:image" content="([^"]+)"/);
-      assert.equal(address, `${site}preview.png`, path);
+      assert.equal(first(text, /<meta property="og:image" content="([^"]+)"/), `${site}preview.png`, path);
+      assert.equal(first(text, /<meta property="og:url" content="([^"]+)"/), site + path);
+      assert.deepEqual(names(text), names(read("index.html")), path);
     }
     const picture = readFileSync(join(folder, "preview.png"));
     assert.deepEqual([picture.readUInt32BE(16), picture.readUInt32BE(20)], [1200, 630]);
