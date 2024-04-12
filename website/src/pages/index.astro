@@ -65,12 +65,11 @@ const facts = {
   <div class="install"><Code code={line("curl")} lang="sh" /></div>
   <p class="row">
     <span>With Homebrew: <code>{line("brew install")}</code></span>
-    <span>With npm: <code set:html={withWholeFlags(line("npm install"))} /></span>
+    <span>With npm, also on Windows: <code set:html={withWholeFlags(line("npm install"))} /></span>
     <span>With Cargo: <code set:html={withWholeFlags(line("cargo install"))} /></span>
-    <span>On Windows, with Scoop: <code>{line("scoop bucket")}</code> and <code>{line("scoop install")}</code></span>
   </p>
   <p class="row">
-    <a href={`${base}docs/installation/`}>Other ways to install</a>
+    <a href={`${base}docs/installation/`}>Windows and other ways to install</a>
     <a href={`${base}playground/`}>Try it in your browser</a>
     <a href={`${base}docs/`}>Documentation</a>
   </p>
