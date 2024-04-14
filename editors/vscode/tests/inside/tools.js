@@ -76,7 +76,7 @@ for (const name of ["showQuickPick", "showWarningMessage", "showInformationMessa
   original[name] = window[name];
 }
 
-/** Runs a command and answers its questions in this order. Returns all messages. */
+/** Runs a command and answers its questions in this order. Returns all messages. An answer can be a function that does something first. */
 const run = async (command, uri, ...answers) => {
   const messages = [];
   const buttonsAtWork = [];
@@ -92,6 +92,7 @@ const run = async (command, uri, ...answers) => {
     messages.push(message);
     const isQuestion = rest[0]?.modal;
     const buttons = isQuestion ? rest.slice(1) : rest;
+    if (typeof answers[0] === "function") return reply(answers.shift()());
     if (buttons.includes(answers[0])) return reply(answers.shift());
     if (isQuestion) throw new Error(`no answer for "${message}" ${JSON.stringify(buttons)}`);
     return reply(undefined);
@@ -106,7 +107,8 @@ const run = async (command, uri, ...answers) => {
   for (const name of ["showWarningMessage", "showInformationMessage", "showErrorMessage"]) window[name] = take;
   try {
     await commands.executeCommand(`ymlio.${command}`, uri);
-    while (buttonsAtWork.length) await buttonsAtWork.shift();
+    // the extension reports an error itself
+    while (buttonsAtWork.length) await buttonsAtWork.shift().catch(() => {});
   } finally {
     Object.assign(window, original);
   }

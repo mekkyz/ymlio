@@ -14,6 +14,9 @@ export const some = (names, most = 5) => {
   return names.length > most ? `${shown} and ${names.length - most} more` : shown;
 };
 
+/** A note of the library, which can start with the number of a line. */
+export const about = (name, note) => `${name}${/^line \d/.test(note) ? "," : ":"} ${note}.`;
+
 export const are = (list) => (list.length === 1 ? "is" : "are");
 
 export const report = (error, ...buttons) => window.showErrorMessage(plain(error.message), ...buttons);

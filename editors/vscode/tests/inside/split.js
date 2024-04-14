@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { chmod, stat, symlink } = require("node:fs/promises");
 const vscode = require("vscode");
-const { expectMarks, isThere, load, names, open, run, save, until } = require("./tools.js");
+const { expectMarks, isThere, load, names, open, run, save, type, until } = require("./tools.js");
 
 const { joinPath } = vscode.Uri;
 const isWindows = process.platform === "win32";
@@ -47,6 +47,62 @@ module.exports = {
     await run("split", document.uri, "services", "Undo");
     assert.deepEqual(await names(folder), ["compose.yml"]);
     assert.equal(await isThere(joinPath(folder, "services")), false);
+  },
+
+  "undo keeps a part that somebody has changed since": async () => {
+    const { folder, document } = await open(shop, "compose.yml");
+    const changeAndUndo = async () => {
+      await save(folder, "services/web.yml", "mine: 1\n");
+      return "Undo";
+    };
+    const messages = await run("split", document.uri, "services", changeAndUndo);
+    assert.equal(messages.at(-1), "web.yml stayed, because of the changes since the split.");
+    assert.deepEqual(await names(folder), ["compose.yml", "services/web.yml"]);
+    assert.equal(await load(folder, "services/web.yml"), "mine: 1\n");
+  },
+
+  "if one file cannot be written, everything is as before": async () => {
+    if (isWindows) return "not on Windows, folders have other rights there";
+    const { folder, document } = await open("services:\n  a: {x: 1}\n  sub/b: {y: 1}\n  c: {z: 1}\n", "compose.yml");
+    await save(folder, "services/a.yml", "old: 1\n");
+    await save(folder, "services/sub/keep.yml", "k: 1\n");
+    await chmod(joinPath(folder, "services/sub").fsPath, 0o555);
+    const messages = await run("split", document.uri, "Overwrite 1 File").finally(() => chmod(joinPath(folder, "services/sub").fsPath, 0o755));
+    assert.match(messages.at(-1), /b\.yml/);
+    assert.deepEqual(await names(folder), ["compose.yml", "services/a.yml", "services/sub/keep.yml"]);
+    assert.equal(await load(folder, "services/a.yml"), "old: 1\n");
+  },
+
+  "a part with changes that are not saved is not overwritten": async () => {
+    const { folder, document } = await open(shop, "compose.yml");
+    await run("split", document.uri, "services");
+    const part = await vscode.workspace.openTextDocument(joinPath(folder, "services/web.yml"));
+    await type(part, 1, 1, "# mine\n");
+    await type(document, 5, 12, "caddy", 5);
+    const messages = await run("split", document.uri, "services");
+    assert.equal(messages.at(-1), "web.yml has changes that are not saved. Save or undo them first.");
+    assert.match(await load(folder, "services/web.yml"), /image: nginx/);
+    await part.save();
+    await document.save();
+  },
+
+  "a change while the question is open is not overwritten": async () => {
+    const { folder, document } = await open(shop, "compose.yml");
+    await save(folder, "services/db.yml", "mine: 1\n");
+    const changeAndOverwrite = async () => {
+      await save(folder, "services/db.yml", "mine: 2\n");
+      return "Overwrite 1 File";
+    };
+    const messages = await run("split", document.uri, "services", changeAndOverwrite);
+    assert.equal(messages.at(-1), "db.yml was changed in the meantime. Try it again.");
+    assert.deepEqual(await names(folder), ["compose.yml", "services/db.yml"]);
+    assert.equal(await load(folder, "services/db.yml"), "mine: 2\n");
+  },
+
+  "a file with one key at the top is split without a question": async () => {
+    const { folder } = await open("services:\n  web: {image: a}\n  db: {image: b}\n", "compose.yml");
+    assert.deepEqual(await run("split"), ["compose.yml is split into 2 files in the folder services."]);
+    assert.deepEqual(await names(folder), ["compose.yml", "services/db.yml", "services/web.yml"]);
   },
 
   "an unsaved file is split as it is on the screen": async () => {
@@ -105,6 +161,22 @@ module.exports = {
       assert.match(messages.at(-1), reason);
       assert.deepEqual(await names(folder), ["a.yml"], text);
     }
+  },
+
+  "a name that Windows does not allow is refused there": async () => {
+    for (const name of [".git::$DATA", "web:one", "x?"]) {
+      const { folder, document } = await open(`"${name}": {__RAW: "gitdir: ../other"}\nb: {a: 1}\n`, "a.yml");
+      const messages = await run("split", document.uri);
+      if (isWindows) assert.match(messages.at(-1), /which Windows does not allow in the name of a file\.$/);
+      assert.deepEqual(await names(folder), isWindows ? ["a.yml"] : ["a.yml", `a/${name}`, "a/b.yml"].sort());
+    }
+  },
+
+  "two names that are one file on macOS are refused": async () => {
+    const { folder, document } = await open('"\\u00e9": {a: 1}\n"e\\u0301": {a: 2}\n', "a.yml");
+    const messages = await run("split", document.uri);
+    assert.match(messages.at(-1), /differ only in the form of a letter and are the same file on macOS\.$/);
+    assert.deepEqual(await names(folder), ["a.yml"]);
   },
 
   "files that are there count for a repository of git": async () => {

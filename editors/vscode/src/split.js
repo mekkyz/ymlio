@@ -2,7 +2,7 @@
 import * as vscode from "vscode";
 import { below, compare, folderOf, modeFor, nameOf, namesIn, undo, write } from "./files.js";
 import { printsOf } from "./memory.js";
-import { ask, offer, plural, some } from "./messages.js";
+import { about, ask, offer, plural, some } from "./messages.js";
 
 const aboutAliases = "https://ymlio.com/docs/way-back/#values-that-services-share-with-an-anchor";
 
@@ -12,6 +12,7 @@ export const share = (names, there) => names.filter((name) => there.has(name.spl
 export const documentOf = async (uri) => {
   const document = uri ? await vscode.workspace.openTextDocument(uri) : vscode.window.activeTextEditor?.document;
   if (!document) throw new Error("Open a YAML file first.");
+  if (document.isUntitled) throw new Error("Save the file first, the parts go into a folder beside it.");
   return document;
 };
 
@@ -23,10 +24,11 @@ const stemOf = (name) => {
 
 const short = (name) => name.replace(/\.ya?ml$/, "");
 
-/** The question where to split, or the only place. */
-export const choosePlace = async (places, placeHolder) => {
-  if (places.length < 2) return places[0];
-  const choices = places.map((place) => ({
+/** The question where to split, or the only place. A single file is only an answer if there is nothing better. */
+const choosePlace = async (places, placeHolder) => {
+  const useful = places.filter(({ names }) => names.length > 1);
+  if (useful.length < 2) return useful[0] ?? places[0];
+  const choices = useful.map((place) => ({
     label: place.shown || "the whole file",
     description: `${plural(place.names.length, "file")} (${some(place.names.map(short), 3)})`,
     place,
@@ -45,7 +47,6 @@ const folderFor = async (file, { folder, names }) => {
 
 export const split = async ({ library, memory }, uri) => {
   const document = await documentOf(uri);
-  if (document.isUntitled) throw new Error("Save the file first, the parts go into a folder beside it.");
   const [file, text, name] = [document.uri, document.getText(), nameOf(document.uri)];
   const { places, refused } = await library.ask("places", text);
   if (refused) throw new Error(`${name} cannot be split: ${refused}`);
@@ -79,7 +80,7 @@ export const split = async ({ library, memory }, uri) => {
   const message = [
     `${what} the folder ${nameOf(folder)}.`,
     ...(aliases.length ? ["Aliases are written out in full there."] : []),
-    ...(more.length ? [`${name}, ${some(more, 2)}.`] : []),
+    ...more.slice(0, 2).map((note) => about(name, note)),
   ].join(" ");
   const open = () => vscode.window.showTextDocument(below(folder, first.name));
   const takeBack = async () => {

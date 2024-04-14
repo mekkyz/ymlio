@@ -22,11 +22,18 @@ const tests = {
   "splitting and putting back": async () => {
     const text = "services:\n  web:\n    image: a # ü\n  db:\n    image: b\n";
     const { folder, document } = await open(text, "compose.yml");
-    await run("split", document.uri, "services");
+    await run("split", document.uri);
     expect(await names(folder), ["compose.yml", "services/db.yml", "services/web.yml"]);
     await save(folder, "services/web.yml", (await load(folder, "services/web.yml")).replace("a #", "c #"));
     expect(await run("putBack", document.uri), ["web.yml is back in compose.yml, which is not saved yet."]);
     expect(document.getText(), text.replace("a #", "c #"));
+  },
+
+  "a name that some computers do not allow": async () => {
+    const { folder, document } = await open("web:one: {a: 1}\nb: {a: 1}\n", "a.yml");
+    const [message] = await run("split", document.uri);
+    expect(message.includes("which Windows does not allow"), true);
+    expect(await names(folder), ["a.yml"]);
   },
 };
 

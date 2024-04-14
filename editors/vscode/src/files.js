@@ -68,13 +68,32 @@ export const namesBelow = async (folder, before = "", most = 5000) => {
   return names;
 };
 
+const isLink = (type) => (type & SymbolicLink) !== 0;
+
+/** The same for two names that are one file on macOS. */
+const folded = (name) => name.normalize("NFD").toLowerCase();
+
+/** The library has the rules that hold everywhere. In a browser nobody knows where the files are. */
+export const checkNames = (folder, names) => {
+  const isStrict = !system || folder.scheme !== "file" || process.platform === "win32";
+  const bad = isStrict && names.find((name) => /[<>:"|?*]/.test(name));
+  if (bad) throw new Error(`${bad} has one of the characters <>:"|?*, which Windows does not allow in the name of a file.`);
+  const known = new Map();
+  for (const name of names) {
+    const other = known.get(folded(name));
+    if (other) throw new Error(`${other} and ${name} differ only in the form of a letter and are the same file on macOS.`);
+    known.set(folded(name), name);
+  }
+};
+
 /** What is there already under the names of new files. Nothing is written yet. */
 export const compare = async (folder, files) => {
-  const isThere = Boolean(await look(folder));
-  const newFolders = new Set(isThere ? [] : [""]);
+  checkNames(folder, files.map(({ name }) => name));
+  const hasFolder = Boolean(await look(folder));
+  const newFolders = new Set(hasFolder ? [] : [""]);
   const kinds = new Map();
   const kindOf = async (name) => {
-    if (!kinds.has(name)) kinds.set(name, isThere || name === "" ? (await look(below(folder, name)))?.type : undefined);
+    if (!kinds.has(name)) kinds.set(name, hasFolder || name === "" ? (await look(below(folder, name)))?.type : undefined);
     return kinds.get(name);
   };
   const targets = [];
@@ -83,24 +102,25 @@ export const compare = async (folder, files) => {
     for (const above of ["", ...parents(name), ...(isFolder ? [name] : [])]) {
       const found = await kindOf(above);
       const place = nameOf(above ? below(folder, above) : folder);
-      if (found & SymbolicLink) throw new Error(`${place} is a symbolic link, and nothing is written through links.`);
+      if (isLink(found)) throw new Error(`${place} is a symbolic link, and nothing is written through links.`);
       if (found & File) throw new Error(`${place} is a file, so there can be no folder with this name.`);
       if (found === undefined) newFolders.add(above);
     }
     if (isFolder) continue;
     const found = await kindOf(name);
-    if (found & SymbolicLink) throw new Error(`${name} is a symbolic link, and nothing is written through links.`);
+    if (isLink(found)) throw new Error(`${name} is a symbolic link, and nothing is written through links.`);
     if (found & Directory) throw new Error(`${name} is a folder, so there can be no file with this name.`);
     const before = found === undefined ? undefined : await read(below(folder, name));
     const content = new TextEncoder().encode(text);
-    targets.push({ name, content, before, isSame: before !== undefined && isEqual(before, content) });
+    targets.push({ name, content, before, isSame: isEqual(before, content) });
   }
   const git = await repository(folder, targets);
   if (git) throw new Error(`${git} together with the files beside it would be a repository of git, and git can run programs from there.`);
   return { folder, targets, newFolders: [...newFolders].sort() };
 };
 
-const isEqual = (one, two) => one.length === two.length && one.every((byte, index) => byte === two[index]);
+/** Also for `undefined`, which stands for no file. */
+const isEqual = (one, two) => one === two || (one?.length === two?.length && one.every((byte, index) => byte === two[index]));
 
 /** Git takes a folder with such names for a repository and runs programs that its settings name. */
 const repository = async (folder, targets) => {
@@ -128,7 +148,7 @@ export const modeFor = async (uri) => {
   return usualMode & (mode | 0o600);
 };
 
-/** Writes what `compare` has found out, and takes everything back if one file cannot be written. */
+/** Writes what `compare` has found out, and takes everything back if one file cannot be written or was changed since. */
 export const write = async ({ folder, targets, newFolders }, mode = usualMode) => {
   const written = { folder, newFolders, files: [] };
   try {
@@ -139,6 +159,7 @@ export const write = async ({ folder, targets, newFolders }, mode = usualMode) =
     }
     for (const target of targets.filter((target) => !target.isSame)) {
       const uri = below(folder, target.name);
+      if (!isEqual(await read(uri), target.before)) throw new Error(`${target.name} was changed in the meantime. Try it again.`);
       written.files.push(target);
       if (mode !== usualMode && !target.before) await system.writeFile(uri.fsPath, "", { flag: "wx", mode });
       await fs.writeFile(uri, target.content);

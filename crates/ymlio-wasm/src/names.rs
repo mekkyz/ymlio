@@ -1,4 +1,4 @@
-//! Names of files that the program refuses, with the rules of `crates/ymlio/src/files/name.rs`.
+//! Names of files that the program refuses, with the rules of `crates/ymlio/src/files/name.rs` that hold on every system.
 
 use ymlio_core::text::excerpt;
 use ymlio_core::{Plan, Problem, Tree};
