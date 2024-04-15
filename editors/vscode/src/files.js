@@ -6,6 +6,8 @@ const { Directory, File, SymbolicLink } = vscode.FileType;
 /** Only there on a computer, not in a browser. */
 const system = globalThis.process?.getBuiltinModule?.("node:fs/promises");
 const usualMode = 0o644;
+/** So many files that are no parts may be in a folder with parts. */
+const mostOthers = 5000;
 
 export const nameOf = (uri) => uri.path.slice(uri.path.lastIndexOf("/") + 1);
 export const folderOf = (uri) => vscode.Uri.joinPath(uri, "..");
@@ -56,19 +58,35 @@ export const namesIn = async (folder) => {
 const isRubbish = (name) => /^(\.DS_Store|Thumbs\.db|desktop\.ini)$|~$|\.sw[po]$/i.test(name);
 
 /** The names of all files in a folder, without links and the data of git. */
-export const namesBelow = async (folder, before = "", most = 5000) => {
-  const names = [];
+const namesBelow = async (folder, most, before = "", names = new Set()) => {
   for (const [name, type] of (await orNothing(fs.readDirectory(below(folder, before)))) ?? []) {
-    if (names.length >= most) break;
-    if (type === File && !isRubbish(name)) names.push(before + name);
-    if (type === Directory && name !== ".git") {
-      names.push(...(await namesBelow(folder, `${before}${name}/`, most - names.length)));
-    }
+    if (type === File && !isRubbish(name)) names.add(before + name);
+    if (type === Directory && name !== ".git") await namesBelow(folder, most, `${before}${name}/`, names);
+    if (names.size > most) throw new Error(`There are more than ${most} files in the folder ${nameOf(folder)}, which is too much.`);
   }
   return names;
 };
 
 const isLink = (type) => (type & SymbolicLink) !== 0;
+
+/** True if there is a file with this name, also if it is not in the list. A link is an error, because it is neither there nor gone. */
+const isThere = async (folder, name) => {
+  let type;
+  for (const step of [...parents(name), name]) {
+    type = (await look(below(folder, step)))?.type;
+    if (type === undefined) return false;
+    if (isLink(type)) throw new Error(`${step} is a symbolic link, and nothing is read through links.`);
+  }
+  return type === File;
+};
+
+/** The names of these parts that are there, and of all other files in the folder. */
+export const namesOfParts = async (folder, parts) => {
+  const names = await namesBelow(folder, parts.length + mostOthers);
+  const known = new Set([...names].map(folded));
+  for (const name of parts) if (!known.has(folded(name)) && (await isThere(folder, name))) names.add(name);
+  return names;
+};
 
 /** The same for two names that are one file on macOS. */
 const folded = (name) => name.normalize("NFD").toLowerCase();

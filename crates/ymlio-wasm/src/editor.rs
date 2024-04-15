@@ -375,13 +375,16 @@ pub fn put_back(text: &str, at: &str, deletes_missing: bool, parts: &[Given]) ->
         let parts = parts.filter(move |part| (part.action == PartAction::Removed) == is_removed);
         list(parts.map(|part| raw(&part.name)))
     };
+    // the extension finds the new names itself and offers to rename the files
+    let is_about_names = |note: &str| note.contains("would get the name") || note.contains("have other numbers");
+    let notes = back.changed.notes.iter().map(ToString::to_string);
     object(&[
         ("edits", show(&between(text, &back.changed.text), &Units::new(text))),
         ("changed", names(false)),
         ("deleted", names(true)),
         (
             "notes",
-            list(back.changed.notes.iter().map(|note| shown(&note.to_string()))),
+            list(notes.filter(|note| !is_about_names(note)).map(|note| shown(&note))),
         ),
     ])
 }
@@ -591,6 +594,19 @@ mod tests {
             &answer,
             "line 1 and line 6 give the same file service-one.yml: change one of the keys\"",
         );
+    }
+
+    #[test]
+    fn the_extension_finds_new_file_names_itself() {
+        let object = |kind: &str, name: &str| format!("apiVersion: v1\nkind: {kind}\nmetadata:\n  name: {name}\n");
+        let text = format!("{}---\n{}", object("Service", "web"), object("Secret", "key"));
+        let (page, key) = (object("Service", "page"), object("Secret", "key"));
+        let parts = [yaml("service-web.yml", &page), yaml("secret-key.yml", &key)];
+        has(
+            &put_back(&text, "", false, &parts),
+            r#""changed":["service-web.yml"],"deleted":[],"notes":[]}"#,
+        );
+        assert_eq!(object_name(&page), r#""service-page.yml""#);
     }
 
     #[test]

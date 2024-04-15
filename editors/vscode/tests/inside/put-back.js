@@ -1,8 +1,10 @@
 const assert = require("node:assert/strict");
+const { symlink } = require("node:fs/promises");
 const vscode = require("vscode");
-const { isThere, load, names, open, run, save, until } = require("./tools.js");
+const { isThere, load, names, open, run, save, type, until } = require("./tools.js");
 
 const { joinPath } = vscode.Uri;
+const isWindows = process.platform === "win32";
 
 const shop = `name: shop
 services:
@@ -32,6 +34,15 @@ const splitShop = async (text = shop) => {
     await document.save();
   };
   return { folder, document, part, change, edit };
+};
+
+const object = (kind, name) => `apiVersion: v1\nkind: ${kind}\nmetadata:\n  name: ${name}\n`;
+const objects = `${object("Service", "web")}---\n${object("ConfigMap", "web")}`;
+
+const splitObjects = async () => {
+  const opened = await open(objects, "all.yml");
+  await run("split", opened.document.uri);
+  return opened;
 };
 
 const nothingToDo = "compose.yml and its parts are the same, there is nothing to put back.";
@@ -157,7 +168,8 @@ module.exports = {
     assert.deepEqual(kept, [question, "compose.yml is newer than db.yml, so it stays as it is."]);
     assert.deepEqual(await names(folder), ["compose.yml", "services/db.yml", "services/web.yml"]);
     await vscode.workspace.fs.delete(part("db.yml"));
-    assert.deepEqual(await run("putBack", document.uri, "Delete from compose.yml"), [question, isBack("db.yml")]);
+    const isDeleted = "db.yml is deleted from compose.yml, which is not saved yet.";
+    assert.deepEqual(await run("putBack", document.uri, "Delete from compose.yml"), [question, isDeleted]);
     assert.equal(document.getText(), shop.replace('  db:\n    image: "postgres:17"\n\n', ""));
     await document.save();
   },
@@ -192,9 +204,181 @@ module.exports = {
     await until("the broken part", () => vscode.window.activeTextEditor?.document.uri.path.endsWith("/services/db.yml"));
   },
 
+  "a deleted part and a changed one are both named": async () => {
+    const { document, part, change } = await splitShop();
+    await vscode.workspace.fs.delete(part("db.yml"));
+    await change("web.yml", "1.27", "1.29");
+    const messages = await run("putBack", document.uri, "Delete from compose.yml");
+    const both = "web.yml is back in compose.yml, and db.yml is deleted from compose.yml. The file is not saved yet.";
+    assert.equal(messages.at(-1), both);
+    await document.save();
+  },
+
+  "both texts can be compared before the answer": async () => {
+    const { document, change, edit } = await splitShop();
+    await edit("1.27", "1.30");
+    await change("web.yml", "1.27", "1.28");
+    const messages = await run("putBack", document.uri, "Compare", "Take the Part");
+    assert.deepEqual(messages.slice(1), [["Take the Part", "Keep compose.yml"], isBack("web.yml")]);
+    const tabs = vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs).map(({ input }) => input);
+    const { original, modified } = tabs.find((input) => input instanceof vscode.TabInputTextDiff);
+    assert.match((await vscode.workspace.openTextDocument(original)).getText(), /1\.30/);
+    assert.match((await vscode.workspace.openTextDocument(modified)).getText(), /1\.28/);
+    assert.match(document.getText(), /1\.28/);
+    await document.save();
+  },
+
+  "each of several parts gets its own answer": async () => {
+    const { document, change, edit } = await splitShop();
+    await edit("1.27", "1.30");
+    await edit(":17", ":19");
+    await change("web.yml", "1.27", "1.28");
+    await change("db.yml", ":17", ":18");
+    const messages = await run("putBack", document.uri, "Compare Each", "Keep compose.yml", "Take the Part");
+    assert.equal(messages[0], "web.yml, db.yml and compose.yml have both changed since the split.");
+    assert.equal(messages.at(-1), `${isBack("db.yml")} web.yml is older than compose.yml and stayed out.`);
+    assert.equal(document.getText(), shop.replace("1.27", "1.30").replace(":17", ":18"));
+    await document.save();
+  },
+
+  "a part with a new file name keeps its place under a new key": async () => {
+    const { document, part, change } = await splitShop();
+    await vscode.workspace.fs.rename(part("web.yml"), part("front.yml"));
+    const message = "web.yml is called front.yml in compose.yml, which is not saved yet.";
+    assert.deepEqual(await run("putBack", document.uri, "Save"), [message]);
+    assert.equal(document.getText(), shop.replace("  web:", "  front:"));
+    await change("front.yml", "1.27", "1.28");
+    assert.deepEqual(await run("putBack", document.uri), [isBack("front.yml")]);
+    await document.save();
+  },
+
+  "an object with a new name still belongs to its file, and a button renames it": async () => {
+    const { folder, document } = await splitObjects();
+    await save(folder, "all/service-web.yml", object("Service", "page"));
+    const isBack = "service-web.yml is back in all.yml, which is not saved yet. The part service-web.yml should now be called service-page.yml.";
+    assert.deepEqual(await run("putBack", document.uri, "Save"), [isBack]);
+    assert.equal(document.getText(), objects.replace("name: web", "name: page"));
+    const nothing = "all.yml and its parts are the same, there is nothing to put back.";
+    const hint = "The name of service-web.yml does not count, a split would call it service-page.yml.";
+    assert.deepEqual(await run("putBack", document.uri), [`${nothing} ${hint}`]);
+    await save(folder, "all/service-web.yml", object("Service", "front"));
+    await run("putBack", document.uri, "Save");
+    assert.equal(document.getText(), objects.replace("name: web", "name: front"));
+    await run("putBack", document.uri, "Rename");
+    assert.deepEqual(await names(folder), ["all.yml", "all/configmap-web.yml", "all/service-front.yml"]);
+    assert.deepEqual(await run("putBack", document.uri), [nothing]);
+    await save(folder, "all/service-front.yml", `${object("Service", "front")}spec: {}\n`);
+    assert.deepEqual(await run("putBack", document.uri), ["service-front.yml is back in all.yml, which is not saved yet."]);
+    await document.save();
+  },
+
+  "another name of the file changes nothing for an object": async () => {
+    const { folder, document } = await splitObjects();
+    const [from, to] = ["service-web", "mine"].map((name) => joinPath(folder, `all/${name}.yml`));
+    await vscode.workspace.fs.rename(from, to);
+    const [message] = await run("putBack", document.uri);
+    assert.match(message, /nothing to put back\. The name of mine\.yml does not count, a split would call it service-web\.yml\.$/);
+    await save(folder, "all/mine.yml", `${object("Service", "web")}spec: {}\n`);
+    assert.match((await run("putBack", document.uri, "Save"))[0], /^mine\.yml is back in all\.yml, which is not saved yet\./);
+    assert.equal(document.getText(), objects.replace("name: web\n---", "name: web\nspec: {}\n---"));
+    await vscode.workspace.fs.delete(to);
+    const [question, isDeleted] = await run("putBack", document.uri, "Delete from all.yml", "Save");
+    assert.equal(question, "mine.yml is gone. Delete it from all.yml too?");
+    assert.equal(isDeleted, "mine.yml is deleted from all.yml, which is not saved yet. all.yml: only one document is left.");
+    // a file with one object would be split at its keys
+    assert.deepEqual(await run("putBack", document.uri), ["No part in all belongs to all.yml any more. Split it again."]);
+  },
+
+  "parts with numbers get their new numbers": async () => {
+    const { folder, document } = await open("a: 1\n---\nb: 2\n---\nc: 3\n", "all.yml");
+    await run("split", document.uri);
+    await vscode.workspace.fs.delete(joinPath(folder, "all/document-1.yml"));
+    await run("putBack", document.uri, "Delete from all.yml", "Save");
+    assert.equal(document.getText(), "b: 2\n---\nc: 3\n");
+    await save(folder, "all/document-3.yml", "c: 4\n");
+    await run("putBack", document.uri, "Rename 2 Parts");
+    assert.equal(document.getText(), "b: 2\n---\nc: 4\n");
+    await document.save();
+    assert.deepEqual(await names(folder), ["all.yml", "all/document-1.yml", "all/document-2.yml"]);
+    assert.equal(await load(folder, "all/document-2.yml"), "c: 4\n");
+  },
+
+  "a change of the file while a question is open is kept": async () => {
+    const { document, part, change } = await splitShop();
+    await vscode.workspace.fs.delete(part("db.yml"));
+    await change("web.yml", "1.27", "1.28");
+    const changeAndDelete = async () => {
+      await type(document, 1, 1, "# mine\n");
+      return "Delete from compose.yml";
+    };
+    const messages = await run("putBack", document.uri, changeAndDelete);
+    assert.equal(messages.at(-1), "compose.yml was changed in the meantime. Try it again.");
+    assert.equal(document.getText(), `# mine\n${shop}`);
+    await document.save();
+  },
+
+  "a part that somebody has changed since is not written again": async () => {
+    const { folder, document, edit } = await splitShop();
+    await edit("1.27", "1.30");
+    const changeAndWrite = async () => {
+      await save(folder, "services/web.yml", "mine: 1\n");
+      return "Write web.yml Again";
+    };
+    const messages = await run("putBack", document.uri, changeAndWrite);
+    assert.equal(messages.at(-1), "web.yml was changed in the meantime. Try it again.");
+    assert.equal(await load(folder, "services/web.yml"), "mine: 1\n");
+  },
+
+  "a part that is a link is neither read nor gone": async () => {
+    if (isWindows) return "not on Windows, links need special rights there";
+    for (const [name, step] of [["web", "web.yml"], ["sub/web", "sub"]]) {
+      const text = shop.replace("web:", `${name}:`);
+      const { folder, document, part } = await splitShop(text);
+      await save(folder, "other/web.yml", "mine: 1\n");
+      await vscode.workspace.fs.delete(part(step), { recursive: true });
+      const target = step === "sub" ? "other" : "other/web.yml";
+      await symlink(joinPath(folder, target).fsPath, part(step).fsPath);
+      const message = `${step} is a symbolic link, and nothing is read through links.`;
+      assert.deepEqual(await run("putBack", document.uri), [message]);
+      assert.equal(document.getText(), text);
+    }
+  },
+
+  "without its folder a split has no button, and with it the button is back": async () => {
+    const { folder, document } = await splitShop();
+    const { executeCommand } = vscode.commands;
+    let files;
+    vscode.commands.executeCommand = (command, ...rest) => {
+      if (rest[0] === "ymlio.files") files = rest[1];
+      return executeCommand(command, ...rest);
+    };
+    const [there, away] = ["services", "gone/services"].map((name) => joinPath(folder, name));
+    const hasButton = () => files?.includes(String(document.uri));
+    try {
+      await vscode.workspace.fs.rename(there, away);
+      assert.deepEqual(await run("putBack", document.uri), ["There are no parts of compose.yml. Split it first."]);
+      await until("no button", () => files && !hasButton());
+      await vscode.workspace.fs.rename(away, there);
+      await open("a: 1\n");
+      await vscode.window.showTextDocument(document);
+      await until("the button", hasButton);
+      assert.deepEqual(await run("putBack", document.uri), [nothingToDo]);
+    } finally {
+      vscode.commands.executeCommand = executeCommand;
+    }
+  },
+
+  "a file that was never saved has no parts": async () => {
+    const document = await vscode.workspace.openTextDocument({ language: "yaml", content: "a: 1\nb: 1\n" });
+    await vscode.window.showTextDocument(document);
+    const message = "Save the file first, the parts go into a folder beside it.";
+    assert.deepEqual(await run("putBack"), [message]);
+    assert.deepEqual(await run("putBack", document.uri), [message]);
+  },
+
   "without any parts there is one sentence": async () => {
     const { document } = await open("a: 1\nb: 2\n", "lonely.yml");
-    assert.match((await run("putBack", document.uri))[0], /^No file and folder were found that lonely\.yml belongs to\./);
+    assert.deepEqual(await run("putBack", document.uri), ["There are no parts of lonely.yml. Split it first."]);
     assert.equal(await isThere(joinPath(document.uri, "..", "lonely")), false);
   },
 };

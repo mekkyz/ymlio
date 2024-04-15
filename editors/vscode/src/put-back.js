@@ -1,8 +1,25 @@
 // Puts changed parts back into the file that they come from. The file is changed in the editor and not saved.
 import * as vscode from "vscode";
-import { below, compare, folderOf, isYamlName, look, modeFor, nameIn, nameOf, namesBelow, namesIn, read, textOf, write } from "./files.js";
-import { print, printsOf } from "./memory.js";
-import { are, ask, offer, report, some } from "./messages.js";
+import { showDifference } from "./difference.js";
+import {
+  below,
+  checkNames,
+  compare,
+  folderOf,
+  isYamlName,
+  look,
+  modeFor,
+  nameIn,
+  nameOf,
+  namesIn,
+  namesOfParts,
+  read,
+  textOf,
+  write,
+} from "./files.js";
+import { isSame, match, sort } from "./match.js";
+import { print, printsOf, withNewName } from "./memory.js";
+import { about, are, ask, offer, report, some } from "./messages.js";
 import { documentOf, share } from "./split.js";
 
 const { Directory } = vscode.FileType;
@@ -10,9 +27,13 @@ const mostFiles = 20;
 const largest = 2 << 20;
 
 export const putBack = async (tools, uri) => {
-  const { library, memory } = tools;
-  const pair = await findPair(tools, uri ?? (await documentOf()).uri);
-  if (!pair) return;
+  const place = uri && uri.scheme !== "untitled" ? uri : (await documentOf(uri)).uri;
+  const pair = await findPair(tools, place);
+  if (pair) await putBackInto(tools, pair, new Map());
+};
+
+const putBackInto = async (tools, pair, decided) => {
+  const { library, memory, waiting } = tools;
   const { file, folder, at } = pair;
   const name = nameOf(file);
   if (!(await saveParts(folder))) return;
@@ -20,81 +41,174 @@ export const putBack = async (tools, uri) => {
   const document = await vscode.workspace.openTextDocument(file);
   const { version } = document;
   const text = document.getText();
-  const { files, refused } = await library.ask("split", text, at);
-  if (refused) throw new Error(`Nothing can be put back into ${name}: ${refused}`);
-  const there = await readParts(folder, file, files);
-  const found = sort(files, there, pair.parts);
-  const parts = new Map(files.map((file) => [file.name, file]));
+  const split = await library.ask("split", text, at);
+  if (split.refused) throw new Error(`Nothing can be put back into ${name}: ${split.refused}`);
+  const there = await readParts(folder, file, split.files);
+  const sides = await match(library, split, there, pair.parts);
+  const isStranger = ({ part, file, before }) => !part || (!file && before === undefined);
+  if (pair.parts && sides.every(isStranger)) throw new Error(`No part in ${nameOf(folder)} belongs to ${name} any more. Split it again.`);
+  const found = sort(sides, Boolean(pair.parts), decided);
 
-  const deletes = await decide(name, found, parts, pair.parts);
-  if (deletes === undefined) return;
+  const answer = await decide(pair, found, decided);
+  if (answer === "again") await putBackInto(tools, pair, decided);
+  if (!answer || answer === "again") return;
 
-  const given = files.filter((part) => !deletes || !found.missing.includes(part.name));
-  const chosen = given.map((part) => (found.back.includes(part.name) ? there.get(part.name) : part));
-  chosen.push(...found.back.filter((name) => !parts.has(name)).map((name) => there.get(name)));
-  const lines = chosen.flatMap(({ kind, name, text }) => [kind, name, text]);
-  const answer = await library.ask("putBack", text, at, deletes ? "delete" : "", ...lines);
-  if (answer.refused) return refuse(answer, folder, file);
+  const deleted = answer === "delete" ? found.missing : [];
+  const lines = sides.flatMap((side) => {
+    const { name, shown, part, file } = side;
+    if (side.isRenamed) return ["renamed", name, shown, part.kind, shown, part.text];
+    if (found.back.includes(side)) return [(part ?? file).kind, name, file.text];
+    return part && !deleted.includes(side) ? [part.kind, name, part.text] : [];
+  });
+  const canDelete = deleted.length > 0 || found.renamed.length > 0;
+  const back = await library.ask("putBack", text, at, canDelete ? "delete" : "", ...lines);
+  const shownAs = new Map(sides.filter((side) => !side.isRenamed).map(({ name, shown }) => [name, shown]));
+  if (back.refused) return refuse(back, pair, shownAs);
 
-  const older = found.older.filter((name) => parts.get(name).kind !== "folder").map((name) => parts.get(name));
-  const olderNames = older.map(({ name }) => name);
-  const again = older.length === 1 ? `Write ${olderNames[0]} Again` : `Write ${older.length} Parts Again`;
-  const writeAgain = async () => {
-    await write(await compare(folder, older), await modeFor(file));
-    await memory.agree(pair, printsOf(older));
-  };
-  const actions = older.length ? { [again]: writeAgain } : {};
-  await memory.agree(pair, printsOf(files.filter(({ name }) => isSame(there.get(name), parts.get(name)))));
-
-  if (!answer.edits.length) {
-    const message = older.length
+  const older = found.older.filter(({ part }) => part && part.kind !== "folder");
+  const olderNames = older.map(({ shown }) => shown);
+  await memory.agree(pair, printsOf(sides.filter(isSame).map(({ file }) => file)));
+  if (!back.edits.length) {
+    const what = older.length
       ? `${name} is newer than ${some(olderNames)}, so it stays as it is.`
       : `${name} and its parts are the same, there is nothing to put back.`;
-    offer(message, actions);
+    const names = await newNames(library, pair, text, there);
+    const hint = names.map(({ from, to }) => `The name of ${from} does not count, a split would call it ${to}.`);
+    offer([what, ...hint.slice(0, 1)].join(" "), { ...renaming(tools, pair, names), ...writingAgain(tools, pair, older) });
     return;
   }
   if (document.version !== version) throw new Error(`${name} was changed in the meantime. Try it again.`);
-  const change = new vscode.WorkspaceEdit();
-  for (const [start, end, text] of answer.edits) {
-    change.replace(file, new vscode.Range(document.positionAt(start), document.positionAt(end)), text);
-  }
-  const editor = await vscode.window.showTextDocument(document);
-  if (!(await vscode.workspace.applyEdit(change))) throw new Error(`${name} cannot be changed.`);
-  const first = document.positionAt(Math.min(...answer.edits.map(([start]) => start)));
-  editor.revealRange(new vscode.Range(first, first), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+  await apply(document, back.edits);
   // the memory follows when the file is saved
-  tools.waiting.set(String(file), { ...pair, parts: printsOf(chosen), deleted: deletes ? found.missing : [] });
+  const gone = [...deleted.map(({ shown }) => shown), ...found.renamed.map(({ name }) => name)];
+  waiting.set(String(file), { ...pair, parts: printsOf([...there.values()]), gone });
 
+  const done = [
+    [back.changed.map((name) => shownAs.get(name) ?? name), "back in"],
+    [deleted.map(({ shown }) => shown), "deleted from"],
+    // without a fitting key the part was put in anew
+    ...found.renamed.filter(({ shown }) => !back.changed.includes(shown)).map((side) => [[side.name], `called ${side.shown} in`]),
+  ];
+  const whatIsDone = done.filter(([names]) => names.length).map(([names, how]) => `${some(names)} ${are(names)} ${how} ${name}`);
+  const names = await newNames(library, pair, document.getText(), there);
+  const hint = names.map(({ from, to }) => `The part ${from} should now be called ${to}.`);
   const message = [
-    `${some(answer.changed)} ${are(answer.changed)} back in ${name}, which is not saved yet.`,
+    whatIsDone.length === 1 ? `${whatIsDone[0]}, which is not saved yet.` : `${whatIsDone.join(", and ")}. The file is not saved yet.`,
     ...(older.length ? [`${some(olderNames)} ${are(older)} older than ${name} and stayed out.`] : []),
-    ...(answer.notes.length ? [`${name}, ${some(answer.notes, 2)}.`] : []),
+    ...hint.slice(0, 1),
+    ...back.notes.slice(0, 2).map((note) => about(name, note)),
   ].join(" ");
   offer(message, {
     "Show Changes": () => vscode.commands.executeCommand("workbench.files.action.compareWithSaved", file),
     Save: () => document.save(),
-    ...actions,
+    ...renaming(tools, pair, names),
+    ...writingAgain(tools, pair, older),
   });
 };
 
-/** Asks what only a person can know. Returns whether missing parts are deleted, `undefined` stops everything. */
-const decide = async (name, found, parts, known) => {
-  if (found.both.length) {
-    const [take, keep] = [found.both.length === 1 ? "Take the Part" : "Take the Parts", `Keep ${name}`];
-    const isKnown = found.both.every((part) => known?.[part]);
-    const why = isKnown ? "have both changed since the split" : "are different, and it is not known which one is newer";
-    const answer = await ask(`${some(found.both)} and ${name} ${why}.`, take, keep);
-    if (!answer) return undefined;
-    if (answer === take) found.back.push(...found.both);
-    else found.older.push(...found.both.filter((part) => parts.has(part)));
+const apply = async (document, edits) => {
+  const change = new vscode.WorkspaceEdit();
+  for (const [start, end, text] of edits) {
+    change.replace(document.uri, new vscode.Range(document.positionAt(start), document.positionAt(end)), text);
   }
-  if (!found.missing.length) return false;
+  const editor = await vscode.window.showTextDocument(document);
+  if (!(await vscode.workspace.applyEdit(change))) throw new Error(`${nameOf(document.uri)} cannot be changed.`);
+  const first = document.positionAt(Math.min(...edits.map(([start]) => start)));
+  editor.revealRange(new vscode.Range(first, first), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+};
+
+/** Asks what only a person can know: `delete` or `keep` the entries without a part, `again` after a comparison, `undefined` stops everything. */
+const decide = async (pair, { both, back, older, missing }, decided) => {
+  const name = nameOf(pair.file);
+  const shown = (sides) => some(sides.map((side) => side.shown));
+  if (both.length) {
+    const isOne = both.length === 1;
+    const [take, keep, compare] = isOne ? ["Take the Part", `Keep ${name}`, "Compare"] : ["Take the Parts", `Keep ${name}`, "Compare Each"];
+    const isKnown = both.every(({ before }) => before !== undefined);
+    const why = isKnown ? "have both changed since the split" : "are different, and it is not known which one is newer";
+    const answer = await ask(`${shown(both)} and ${name} ${why}.`, take, keep, compare);
+    if (!answer) return undefined;
+    if (answer === compare) return (await compareEach(pair, both, decided)) ? "again" : undefined;
+    (answer === take ? back : older).push(...both);
+  }
+  if (!missing.length) return "keep";
   const [remove, keep] = [`Delete from ${name}`, "Keep"];
-  const them = found.missing.length === 1 ? "it" : "them";
-  const answer = await ask(`${some(found.missing)} ${are(found.missing)} gone. Delete ${them} from ${name} too?`, remove, keep);
-  if (!answer) return undefined;
-  if (answer === keep) found.older.push(...found.missing);
-  return answer === remove;
+  const them = missing.length === 1 ? "it" : "them";
+  const answer = await ask(`${shown(missing)} ${are(missing)} gone. Delete ${them} from ${name} too?`, remove, keep);
+  if (answer === keep) older.push(...missing);
+  return answer && (answer === remove ? "delete" : "keep");
+};
+
+/** Fills `decided`. False if somebody stops. */
+const compareEach = async ({ file, folder }, both, decided) => {
+  const choices = [
+    { label: "Take the Part", state: "back" },
+    { label: `Keep ${nameOf(file)}`, state: "older" },
+  ];
+  for (const [index, side] of both.entries()) {
+    await showDifference(file, folder, side);
+    const title = both.length === 1 ? side.shown : `${side.shown}, ${index + 1} of ${both.length}`;
+    // it stays open while somebody looks at both texts
+    const choice = await vscode.window.showQuickPick(choices, { title, ignoreFocusOut: true });
+    if (!choice) return false;
+    decided.set(side.shown, choice.state);
+  }
+  return true;
+};
+
+/** A button that writes the newer texts of the large file into the parts. */
+const writingAgain = ({ memory }, pair, older) => {
+  if (!older.length) return {};
+  const { file, folder } = pair;
+  const run = async () => {
+    const files = older.map(({ part, shown }) => ({ ...part, name: shown }));
+    const plan = await compare(folder, files);
+    for (const [index, { name, before }] of plan.targets.entries()) {
+      const isOld = !before || print(textOf(name, before)) === older[index].file?.print;
+      if (!isOld) throw new Error(`${name} was changed in the meantime. Try it again.`);
+    }
+    await write(plan, await modeFor(file));
+    await memory.agree(pair, printsOf(files));
+  };
+  return { [older.length === 1 ? `Write ${older[0].shown} Again` : `Write ${older.length} Parts Again`]: run };
+};
+
+/** The files that a split would call something else now, because the name comes from the text. */
+const newNames = async (library, pair, text, there) => {
+  const split = await library.ask("split", text, pair.at);
+  if (split.refused || split.byKey) return [];
+  const sides = (await match(library, split, there, pair.parts)).filter(isSame);
+  return sides.filter(({ name, shown }) => name !== shown).map(({ name, shown }) => ({ from: shown, to: name }));
+};
+
+const renaming = (tools, pair, names) => {
+  if (!names.length) return {};
+  return { [names.length === 1 ? "Rename" : `Rename ${names.length} Parts`]: () => rename(tools, pair, names) };
+};
+
+const rename = async ({ memory, waiting }, pair, names) => {
+  const { file, folder } = pair;
+  checkNames(folder, names.map(({ to }) => to));
+  let left = names;
+  while (left.length) {
+    const later = [];
+    for (const one of left) {
+      const [from, to] = [one.from, one.to].map((name) => below(folder, name));
+      // that one can get a new name too
+      if (await look(to)) {
+        later.push(one);
+        continue;
+      }
+      const change = new vscode.WorkspaceEdit();
+      change.renameFile(from, to);
+      if (!(await vscode.workspace.applyEdit(change))) throw new Error(`${one.from} cannot be renamed.`);
+      await memory.rename(pair, one.from, one.to);
+      const split = waiting.get(String(file));
+      if (split) split.parts = withNewName(split.parts, one.from, one.to);
+    }
+    if (later.length === left.length) throw new Error(`${later[0].from} cannot be renamed, because ${later[0].to} is there already.`);
+    left = later;
+  }
 };
 
 /** After a file with new parts in it is saved, both sides have the same text again. */
@@ -104,56 +218,28 @@ export const saved = async ({ library, memory, waiting }, document) => {
   waiting.delete(String(document.uri));
   const { files } = await library.ask("split", document.getText(), split.at);
   if (!files) return;
-  const now = Object.entries(printsOf(files));
+  const now = new Set(files.map(({ text }) => print(text)));
   const parts = { ...memory.latest(split).parts };
-  for (const name of split.deleted) delete parts[name];
-  for (const [name, print] of now) if (split.parts[name] === print) parts[name] = print;
+  for (const name of split.gone) delete parts[name];
+  for (const [name, print] of Object.entries(split.parts)) if (now.has(print)) parts[name] = print;
   await memory.keep({ ...split, parts });
 };
 
-const isSame = (one, two) => one !== undefined && print(one.text) === print(two.text);
-
-/** Which side has changed since both were the same. */
-const sort = (files, there, known) => {
-  const found = { back: [], both: [], older: [], missing: [] };
-  for (const part of files) {
-    const { name, kind } = part;
-    const file = there.get(name);
-    const before = known?.[name];
-    if (!file) {
-      const isNew = known && before === undefined && kind !== "folder";
-      (isNew ? found.older : found.missing).push(name);
-    } else if (!isSame(file, part)) {
-      const [isPartNew, isFileNew] = [file, part].map(({ text }) => before === undefined || print(text) !== before);
-      if (isPartNew && isFileNew) found.both.push(name);
-      else (isPartNew ? found.back : found.older).push(name);
-    }
-  }
-  const names = new Set(files.map(({ name }) => name));
-  for (const [name, { text }] of there) {
-    if (names.has(name)) continue;
-    const before = known?.[name];
-    // an unchanged part without an entry was deleted in the file
-    if (before === undefined) found.back.push(name);
-    else if (print(text) !== before) found.both.push(name);
-  }
-  return found;
-};
-
 /** The parts, and new files that can become one. */
-const readParts = async (folder, file, files) => {
+const readParts = async (folder, file, parts) => {
   const there = new Map();
-  const kinds = new Map(files.map(({ kind, name }) => [name, kind]));
-  const hasTexts = files.some(({ kind }) => kind === "text");
+  const kinds = new Map(parts.map(({ kind, name }) => [name, kind]));
+  const hasTexts = parts.some(({ kind }) => kind === "text");
   for (const [name, kind] of kinds) {
     if (kind === "folder" && (await look(below(folder, name)))?.type === Directory) there.set(name, { kind, name, text: "" });
   }
-  for (const name of await namesBelow(folder)) {
+  const names = parts.filter(({ kind }) => kind !== "folder").map(({ name }) => name);
+  for (const name of await namesOfParts(folder, names)) {
     const uri = below(folder, name);
     const isPart = kinds.has(name) || isYamlName(name) || hasTexts;
-    if (!isPart || String(uri) === String(file)) continue;
+    const bytes = isPart && String(uri) !== String(file) && (await read(uri));
     const kind = kinds.get(name) ?? (isYamlName(name) ? "yaml" : "text");
-    there.set(name, { kind, name, text: textOf(name, await read(uri)) });
+    if (bytes) there.set(name, { kind, name, text: textOf(name, bytes) });
   }
   return there;
 };
@@ -173,8 +259,8 @@ const saveParts = async (folder) => {
   return true;
 };
 
-const refuse = async ({ refused, part }, folder, file) => {
-  const uri = part ? below(folder, part) : file;
+const refuse = async ({ refused, part }, { folder, file }, shownAs) => {
+  const uri = part ? below(folder, shownAs.get(part) ?? part) : file;
   const hint = refused.hint ? ` ${refused.hint[0].toUpperCase()}${refused.hint.slice(1)}.` : "";
   const place = refused.line ? `${nameOf(uri)}, line ${refused.line}` : nameOf(uri);
   const error = new Error(`Nothing is put back. ${place}: ${refused.message}.${hint}`);
@@ -192,8 +278,9 @@ const findPair = async ({ library, memory }, uri) => {
   }
   const pairs = known.length ? known : await search(library, uri);
   if (!pairs.length) {
-    const hint = "Parts are looked for in the folders beside a file.";
-    throw new Error(`No file and folder were found that ${nameOf(uri)} belongs to. ${hint}`);
+    const isFolder = (await look(uri))?.type === Directory;
+    if (isFolder) throw new Error(`No file was found for the parts in ${nameOf(uri)}.`);
+    throw new Error(`There are no parts of ${nameOf(uri)}. Split it first.`);
   }
   if (pairs.length === 1) return pairs[0];
   const choices = pairs.map((pair) => ({

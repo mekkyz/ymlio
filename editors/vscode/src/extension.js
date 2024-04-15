@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { provider } from "./difference.js";
 import { Findings, languages } from "./findings.js";
 import { Library } from "./library.js";
 import { Memory } from "./memory.js";
@@ -12,6 +13,12 @@ export const activate = (context) => {
   const findings = new Findings(library);
   const repairs = new Repairs(library, findings);
   const tools = { library, memory: new Memory(context.workspaceState), waiting: new Map() };
+
+  const lookForFolder = () => {
+    const document = vscode.window.activeTextEditor?.document;
+    if (document) tools.memory.look(document.uri).catch(() => {});
+  };
+  lookForFolder();
 
   const command = (name, run) =>
     vscode.commands.registerCommand(`ymlio.${name}`, async (uri) => {
@@ -29,7 +36,7 @@ export const activate = (context) => {
   const writes = (run) => async (uri) => {
     if (!vscode.workspace.isTrusted) throw new Error("This writes files, so the folder has to be trusted first.");
     await last;
-    await run(tools, uri);
+    await run(tools, uri).finally(lookForFolder);
   };
   const selector = languages.map((language) => ({ language }));
   context.subscriptions.push(
@@ -37,6 +44,9 @@ export const activate = (context) => {
     findings,
     vscode.languages.registerCodeActionsProvider(selector, repairs, Repairs.kinds),
     vscode.workspace.onDidSaveTextDocument(afterSaving),
+    vscode.workspace.registerTextDocumentContentProvider(...provider),
+    vscode.workspace.onDidDeleteFiles(lookForFolder),
+    vscode.window.onDidChangeActiveTextEditor(lookForFolder),
     command("repair", () => repairs.repairFile()),
     command("split", writes(split)),
     command("putBack", writes(putBack)),

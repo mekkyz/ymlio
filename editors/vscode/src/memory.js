@@ -1,6 +1,6 @@
 // Remembers which file was split into which folder, and what each part was like.
 import * as vscode from "vscode";
-import { below, nameIn } from "./files.js";
+import { below, look, nameIn } from "./files.js";
 
 const place = "splits";
 const most = 50;
@@ -18,11 +18,17 @@ export const print = (text) => {
   return (4294967296 * (two & 2097151) + (one >>> 0)).toString(36);
 };
 
+/** The names of the files with the prints of their texts. */
 export const printsOf = (files) =>
   Object.fromEntries(files.filter(({ kind }) => kind !== "folder").map(({ name, text }) => [name, print(text)]));
 
+/** The same prints with another name for one file. */
+export const withNewName = (parts, from, to) =>
+  Object.fromEntries(Object.entries(parts ?? {}).map(([name, print]) => [name === from ? to : name, print]));
+
 export class Memory {
   #state;
+  #gone = new Set();
 
   constructor(state) {
     this.#state = state;
@@ -49,12 +55,26 @@ export class Memory {
 
   async keep({ file, folder, at, parts }) {
     const split = { file: String(file), folder: String(folder), at, parts };
+    this.#gone.delete(split.folder);
     await this.#save([split, ...this.#others(split)]);
   }
 
   /** Both sides have the same text in these parts. */
   async agree(split, parts) {
     await this.keep({ ...split, parts: { ...this.latest(split).parts, ...parts } });
+  }
+
+  async rename(split, from, to) {
+    await this.keep({ ...split, parts: withNewName(this.latest(split).parts, from, to) });
+  }
+
+  /** Without its folder a split has no buttons, but it is not forgotten, because git can bring the folder back. */
+  async look(uri) {
+    for (const { folder } of this.find(uri)) {
+      if (await look(folder)) this.#gone.delete(String(folder));
+      else this.#gone.add(String(folder));
+    }
+    this.#show();
   }
 
   async forget({ file, folder, at }) {
@@ -76,7 +96,8 @@ export class Memory {
 
   /** For the buttons and the menus. */
   #show() {
-    const files = this.#all().flatMap(({ file, folder, parts }) => {
+    const splits = this.#all().filter(({ folder }) => !this.#gone.has(folder));
+    const files = splits.flatMap(({ file, folder, parts }) => {
       const uri = vscode.Uri.parse(folder);
       return [file, folder, ...Object.keys(parts).map((name) => String(below(uri, name)))];
     });
