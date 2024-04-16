@@ -610,6 +610,19 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.deepEqual((await all(tab, "#file option")).slice(3), ["sent.yml", "New file"]);
   }, { hash: "#damaged" });
 
+  page("a name that a shell could run has no command to copy", async (tab) => {
+    const go = async (file) => tab.evaluate((link) => (location.hash = link), await pack(file));
+    await go({ name: "compose.yml", text: "\"a';New-Item PROOF;#\":\n  b:\n    c: 1\n  d:\n    e: 1\n" });
+    await until(tab, listed, ["b.yml", "d.yml"]);
+    assert.equal(await isHidden(tab, "#command"), true);
+    await drop(tab, [["it's.yml", "a: 1\nb: 2\n"]]);
+    await untilPart(tab, "a.yml");
+    assert.equal(await isHidden(tab, "#command"), true);
+    await showFile(tab, "compose.yml");
+    await untilPart(tab, "web.yml");
+    assert.equal(await isHidden(tab, "#command"), false);
+  });
+
   page("nothing from a file becomes a part of the page", async (tab) => {
     const evil = `"<img src=x onerror=alert(1)>": no\n"a\u202eb": |\n  <script>alert(2)</script>\n`;
     await drop(tab, [["<b>x</b>.yml", evil]]);
