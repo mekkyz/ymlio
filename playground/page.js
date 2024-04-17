@@ -527,9 +527,12 @@ const copy = async ({ target: button }, make) => {
   const label = button.textContent;
   if (label === "Copied") return;
   const text = settled().then(() => make(label));
+  const given = text.then((words) => new Blob([words], { type: "text/plain" }));
+  // the browser can look at it after it has failed
+  given.catch(() => undefined);
   try {
     // Safari only allows this right after the click, so the text comes later
-    await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((words) => new Blob([words], { type: "text/plain" })) })]);
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": given })]);
     button.textContent = "Copied";
     say("Copied.");
     setTimeout(() => button.textContent === "Copied" && (button.textContent = label), 1200);
