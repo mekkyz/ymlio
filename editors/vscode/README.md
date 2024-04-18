@@ -8,7 +8,7 @@ There is nothing else to install, and your files stay on your computer.
 
 ## Repair a broken file
 
-![A compose file without a colon after "image". This line is marked, and the menu offers three repairs.](https://raw.githubusercontent.com/mekkyz/ymlio/main/editors/vscode/pictures/repair.png)
+![A compose file without a colon after "image". This line is marked, and the menu offers to write the colon.](https://raw.githubusercontent.com/mekkyz/ymlio/main/editors/vscode/pictures/repair.png)
 
 Click the light bulb or press `Ctrl+.` (`Cmd+.` on macOS). The most likely repair comes first. You also find it as `ymlio: Repair File` in the
 command palette, which goes to the first mistake of the file.
@@ -34,7 +34,7 @@ Change some parts, then choose `Put Parts Back`:
 ![The comparison of compose.yml with the saved file. Only the line with the image is different.](https://raw.githubusercontent.com/mekkyz/ymlio/main/editors/vscode/pictures/put-back.png)
 
 Only the lines that you changed are different, and nothing is saved until you do it. If the large file is newer than a part, the newer text
-stays. If both have changed, you are asked.
+stays. If both have changed, you can compare them and choose. A part that you delete is only deleted from the large file after a question.
 
 ## Together with other extensions
 
