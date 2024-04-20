@@ -2,7 +2,7 @@
 
 What changed for users of the extension, the newest version first.
 
-## 0.1.0, not released yet
+## 0.1.0
 
 The first version.
 
