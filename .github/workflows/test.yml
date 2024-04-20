@@ -120,13 +120,15 @@ jobs:
         env:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          places=(editors/vscode crates/ymlio-wasm .github/workflows/test.yml)
+          places=(editors/vscode crates/ymlio-core crates/ymlio-wasm Cargo.toml Cargo.lock .github/workflows/test.yml)
           # without an earlier commit, such as after a new branch, everything counts as changed
           if base=$(git merge-base "$BEFORE" HEAD) && git diff --quiet "$base" HEAD -- "${places[@]}"; then
             echo vscode=false >> "$GITHUB_OUTPUT"
           else
             echo vscode=true >> "$GITHUB_OUTPUT"
           fi
+      - name: The extension fits to the pages in docs
+        run: node --test editors/vscode/tests/links.js
 
   vscode:
     needs: changes
