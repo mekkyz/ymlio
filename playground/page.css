@@ -88,8 +88,8 @@ main:not(.ready) :is(.bar > :not(#busy), .editor) { visibility: hidden; }
 #busy { color: var(--faint); }
 #link { margin-left: auto; }
 
-/* as many pieces of the sentence as fit into one line */
-#changes { display: flex; flex: 1 1 0; flex-wrap: wrap; justify-content: flex-end; height: 1.5em; overflow: hidden; color: var(--good); }
+/* as many pieces of the sentence as fit into one line, but always the first one */
+#changes { display: flex; flex: 1 1 0; flex-wrap: wrap; justify-content: flex-end; min-width: calc(var(--first) * 1ch); height: 1.5em; overflow: hidden; color: var(--good); }
 #changes span { white-space: pre; }
 #changes[hidden] + #traps { margin-left: auto; }
 
@@ -194,7 +194,8 @@ button:disabled { color: var(--faint) !important; text-decoration: none; cursor:
 @media (max-width: 49.99rem) {
   :root { --side: 1rem; }
   header { height: 3.5rem; padding: 0 1rem; }
-  .social-icons::after, starlight-theme-select, .long, #command { display: none; }
+  .long { display: none; }
+  #changes { min-width: calc((var(--first) - var(--long)) * 1ch); }
   main { grid-template: 1fr 1fr / 100%; }
   #right { border-top: 1px solid var(--line); }
   #left .bar, .names, .name { box-shadow: none; }
@@ -202,15 +203,24 @@ button:disabled { color: var(--faint) !important; text-decoration: none; cursor:
   .name span { right: var(--side); }
 }
 
+/* a computer with large letters scrolls rather than leaving something out */
+@media (max-width: 49.99rem) and (pointer: fine) {
+  main { min-height: 30rem; }
+}
+
+@media (max-width: 37.5rem) {
+  .social-icons::after, starlight-theme-select, #command { display: none; }
+}
+
 /* the keyboard of a phone leaves little room */
-@media (max-width: 49.99rem) and (max-height: 30rem) {
-  header { display: none; }
+@media (max-width: 49.99rem) and (max-height: 30rem) and (pointer: coarse) {
+  header, #command { display: none; }
   main { grid-template-rows: 4fr 7fr; }
   main:has(#left textarea:focus) { grid-template-rows: 7fr 4fr; }
 }
 
-@media (max-width: 24rem) {
-  .bar { gap: 0.75rem; }
+@media (max-width: 26rem) {
+  .bar { gap: 0.625rem; }
 }
 
 /* large letters on a small phone */
