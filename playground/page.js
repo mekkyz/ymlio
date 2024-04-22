@@ -330,8 +330,11 @@ const choose = (made) => {
   want(view.parts.some(({ broken }) => broken) ? "back" : "part");
 };
 
-on("names", "change", ({ target: { value } }) => {
-  choose(view.parts.find(({ name }) => name === value));
+on("names", "change", async ({ target: { value } }) => {
+  if (view === nothing) await settled();
+  const made = view.parts.find(({ name }) => name === value);
+  if (!made) return;
+  choose(made);
   if (open.lines) whole.reveal(open.lines[0]);
 });
 on("place", "change", async ({ target: { value } }) => {
@@ -522,9 +525,11 @@ const say = (text) => {
   sayTimer = setTimeout(() => (byId("status").textContent = text), pause);
 };
 
+/** What stands on a button that says "Copied" for a moment. */
+const labels = new WeakMap();
 const copy = async ({ target: button }, make) => {
-  const label = button.textContent;
-  if (label === "Copied") return;
+  const label = button.textContent === "Copied" ? labels.get(button) : button.textContent;
+  labels.set(button, label);
   const text = settled().then(() => make(label));
   try {
     // Safari only allows this right after the click, so the text comes later
