@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 /** Without the search, and without scripts and styles in the text, which the playground forbids. */
 const headerOf = (page) => {
   const [header] = page.match(/<header[\s\S]*?<\/header>/);
-  return header.replace(/<(site-search|script)[\s\S]*?<\/\1>/g, "").replace(/ (?:style|data-astro-cid-\w+)(?:="[^"]*")?/g, "");
+  const rest = header.split(/<site-search[\s\S]*?<\/site-search>|<script[\s\S]*?<\/script>/).join("");
+  return rest.replace(/ (?:style|data-astro-cid-\w+)(?:="[^"]*")?/g, "");
 };
 
 const addPlayground = (from, folder, address, anotherPage) => {

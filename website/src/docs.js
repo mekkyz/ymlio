@@ -32,7 +32,7 @@ const outsideOfCode = (markdown, change) =>
     .join("");
 
 const withFileNames = (markdown) => markdown.replace(/^<!-- file: (\S+) -->\n(```\w+)$/gm, '$2 title="$1"');
-const withoutComments = (markdown) => outsideOfCode(markdown, (text) => text.replace(/<!--[\s\S]*?-->\n?/g, ""));
+const withoutComments = (markdown) => outsideOfCode(markdown, (text) => text.split(/<!--[\s\S]*?-->\n?/).join(""));
 
 /** Leads a link to `pageOf(id)`, or to GitHub if the file is no page. */
 const withLinks = (markdown, { root, file, known, pageOf, site, isPlain }) =>
