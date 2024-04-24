@@ -129,7 +129,7 @@ If a file cannot be opened, the list has the findings of the others, and the exi
 <!-- run
 git init -q && git add compose.yml
 export GIT_AUTHOR_NAME=Ada GIT_AUTHOR_EMAIL=ada@example.org GIT_COMMITTER_NAME=Ada GIT_COMMITTER_EMAIL=ada@example.org
-export GIT_AUTHOR_DATE='2026-12-01 10:00:00 +0000' GIT_COMMITTER_DATE='2026-12-01 10:00:00 +0000'
+export GIT_AUTHOR_DATE='2026-12-01 10:00:00 +0100' GIT_COMMITTER_DATE='2026-12-01 10:00:00 +0100'
 git commit -q -m 'start the shop'
 -->
 ```console
@@ -140,11 +140,11 @@ $ ymlio log compose.yml services.web.image --format json
   "path": "services.web.image",
   "changes": [
     {
-      "commit": "1c158b5363806bfc3fc4c919942e1ba2b8616903",
+      "commit": "1a299ea81f82d281c206bd0d0f5e4a2ee2e01fe6",
       "author": "Ada",
       "email": "ada@example.org",
-      "date": "2026-12-01T10:00:00+00:00",
-      "committed": "2026-12-01T10:00:00+00:00",
+      "date": "2026-12-01T10:00:00+01:00",
+      "committed": "2026-12-01T10:00:00+01:00",
       "subject": "start the shop",
       "change": "added",
       "file": "compose.yml",

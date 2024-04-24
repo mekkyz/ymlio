@@ -180,7 +180,9 @@ fn with_version(mut page: String) -> String {
         let mut renewed = pieces.next().unwrap().to_owned();
         for piece in pieces {
             let rest = piece.trim_start_matches(|letter: char| letter.is_ascii_digit() || letter == '.');
-            let is_version = piece[..piece.len() - rest.len()].split('.').count() == 3;
+            let is_version = piece
+                .strip_suffix(rest)
+                .is_some_and(|number| number.split('.').count() == 3);
             let (version, rest) = if is_version {
                 (env!("CARGO_PKG_VERSION"), rest)
             } else {
