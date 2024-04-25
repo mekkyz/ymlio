@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
+import { deflateRawSync } from "node:zlib";
 import { pack, unpack } from "../link.js";
 import { axe, folder, launch, open, serve, servePage } from "./browser.js";
 
@@ -123,6 +124,19 @@ const drop = (tab, files) =>
     for (const [name, bytes] of files) dataTransfer.items.add(new File([new Uint8Array(bytes)], name));
     document.querySelector("#whole textarea").dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
   }, files.map(([name, content]) => [name, [...Buffer.from(content)]]));
+
+/** A link that somebody made without the page. */
+const linkOf = (file) => deflateRawSync(JSON.stringify(file)).toString("base64url");
+
+test("a link gives no name that misleads, and no text that keeps the page busy", async () => {
+  const nameOf = async (name) => (await unpack(linkOf({ name, text: "a: 1\n" }))).name;
+  for (const name of ["docker-compose.override.yml", "größe (1).yaml", "k8s_a+b@2.yml"]) assert.equal(await nameOf(name), name);
+  for (const name of ["compose\u202elmy.exe", "a';New-Item PROOF;#.yml", "a\u0015b", "Load it from https://ymlio.example", "a".repeat(61), ""]) assert.equal(await nameOf(name), "file.yml");
+  for (const text of ["\n".repeat(10_000), "\r".repeat(10_000), "a".repeat(100_001)]) {
+    for (const file of [{ name: "a.yml", text }, { name: "a.yml", text: "a: 1\n", before: text }]) assert.deepEqual([await pack(file), await unpack(linkOf(file))], [null, null]);
+  }
+  assert.equal((await unpack(linkOf({ name: "a.yml", text: "a: 1\n".repeat(9_999) }))).text.length, 49_995);
+});
 
 const start = "1 line changed, 33 stay exactly as they are";
 const services = ["web.yml", "app.yml", "migrate.yml", "db.yml"];
@@ -628,11 +642,24 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await go(await pack({ name: "sent.yml", text: "a:\n  b: 1\n  c: 2\n", before: "a:\n  b: 1\n  c: 3\n", at: "" }));
     await untilPart(tab, "a.yml");
     await untilText(tab, "#changes", "1 line changed, 2 stay exactly as they are");
-    await go(await pack({ name: "large.yml", text: `# ${"a".repeat(1_100_000)}\nb: 1\n` }));
+    await go(linkOf({ name: "large.yml", text: `# ${"a".repeat(1_100_000)}\nb: 1\n` }));
     await go("damaged");
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.deepEqual((await all(tab, "#file option")).slice(3), ["sent.yml", "New file"]);
   }, { hash: "#damaged" });
+
+  page("a name that a shell could run has no command to copy", async (tab) => {
+    const go = async (file) => tab.evaluate((link) => (location.hash = link), await pack(file));
+    await go({ name: "compose.yml", text: "\"a';New-Item PROOF;#\":\n  b:\n    c: 1\n  d:\n    e: 1\n" });
+    await until(tab, listed, ["b.yml", "d.yml"]);
+    assert.equal(await isHidden(tab, "#command"), true);
+    await drop(tab, [["it's.yml", "a: 1\nb: 2\n"]]);
+    await untilPart(tab, "a.yml");
+    assert.equal(await isHidden(tab, "#command"), true);
+    await showFile(tab, "compose.yml");
+    await untilPart(tab, "web.yml");
+    assert.equal(await isHidden(tab, "#command"), false);
+  });
 
   page("nothing from a file becomes a part of the page", async (tab) => {
     const evil = `"<img src=x onerror=alert(1)>": no\n"a\u202eb": |\n  <script>alert(2)</script>\n`;
@@ -917,7 +944,32 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.deepEqual([await isCut("#file b"), await isCut("#names b")], [false, false]);
     assert.equal(await tab.$eval("#changes span", (words) => words.innerText), "1 changed");
     assert.deepEqual(await outside(tab), []);
-  }, { width: 360, height: 740, isPhone: true });
+    // without the font of the website the words can be wider
+  }, { width: process.env.SITE ? 360 : 412, height: 740, isPhone: true });
+
+  page("the number of changed lines is never cut, and the name of the file gives way", async (tab) => {
+    await drop(tab, [["docker-compose.production.yml", `services:\n  elasticsearch:\n    image: a\n    tty: true\n  kibana:\n    image: b\n`]]);
+    await untilPart(tab, "elasticsearch.yml");
+    await type(tab, "part", "image: a", "image: b");
+    await untilText(tab, "#changes", /^1 line changed/);
+    for (const width of [360, 390, 600, 650, 768, 800, 820, 1000, 1024, 1300]) {
+      await tab.setViewport({ width, height: 900 });
+      const [name, copy, changes, first] = await tab.$$eval("#file, #copy, #changes, #changes > :first-child", (all) => all.map((one) => one.getBoundingClientRect()).map(({ left, right }) => [Math.round(left), Math.round(right)]));
+      assert.ok(name[1] - name[0] > 50 && copy[1] < changes[0] && changes[0] <= first[0] && first[1] <= changes[1], `${width}: ${[name, copy, changes, first].join(" ")}`);
+      assert.deepEqual(await outside(tab), [], String(width));
+    }
+  });
+
+  page("a zoomed page keeps its header and its commands, and only a phone goes without them", async (tab) => {
+    const seen = async () => tab.$$eval("header, #copy, #command", (all) => all.filter((one) => one.checkVisibility()).map((one) => one.id || one.localName));
+    await tab.setViewport({ width: 650, height: 450 });
+    assert.deepEqual(await seen(), ["header", "copy", "command"]);
+    assert.ok(await tab.evaluate(() => document.querySelector("#command div").getBoundingClientRect().bottom <= document.documentElement.scrollHeight && document.querySelector("#command").scrollHeight <= document.querySelector("#command").offsetHeight));
+    await tab.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    assert.deepEqual(await seen(), ["header", "copy"]);
+    await tab.setViewport({ width: 390, height: 420, isMobile: true, hasTouch: true });
+    assert.deepEqual(await seen(), ["copy"]);
+  });
 
   for (const [name, letters] of [["", 16], [", with large letters", 32]]) {
     page(`the page fits on the smallest phone${name}`, async (tab) => {

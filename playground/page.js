@@ -254,8 +254,9 @@ const showWhole = (answer) => {
   whole.open = (!answer.broken && open?.lines) || null;
   byId("changes").hidden = !change;
   const pieces = change?.summary.split(/(?=, )/) ?? [];
-  // the first piece is never cut
-  byId("changes").style.minWidth = `${pieces[0]?.replace(/ lines?/, "").length}ch`;
+  // the first piece is never cut, and on a phone it has no " line"
+  byId("changes").style.setProperty("--first", pieces[0]?.length);
+  byId("changes").style.setProperty("--long", pieces[0]?.match(/ lines?/)[0].length);
   byId("changes").replaceChildren(...pieces.map((words) => create("span", {}, ...words.split(/( lines?)/).map((word) => (word.startsWith(" line") ? create("span", { className: "long" }, word) : word)))));
   byId("traps").hidden = !findings.length && !remark;
   byId("traps").textContent = findings.length ? plural(findings.length, "trap") : "template";
@@ -305,7 +306,8 @@ whole.onchange = (text, replacedBy) => {
 const showOpen = () => {
   const { parts, places, at, folder } = view;
   const nameOf = ({ shown, kind }) => (kind === "folder" ? `${shown}/` : shown);
-  byId("path").hidden = byId("command").hidden = part.box.hidden = !open;
+  byId("path").hidden = part.box.hidden = !open;
+  byId("command").hidden = !open || !view.apart;
   byId("link").hidden = !whole.text.trim();
   if (!open) return;
   file.part = open.name;
@@ -531,9 +533,12 @@ const copy = async ({ target: button }, make) => {
   const label = button.textContent === "Copied" ? labels.get(button) : button.textContent;
   labels.set(button, label);
   const text = settled().then(() => make(label));
+  const given = text.then((words) => new Blob([words], { type: "text/plain" }));
+  // the browser can look at it after it has failed
+  given.catch(() => undefined);
   try {
     // Safari only allows this right after the click, so the text comes later
-    await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((words) => new Blob([words], { type: "text/plain" })) })]);
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": given })]);
     button.textContent = "Copied";
     say("Copied.");
     setTimeout(() => button.textContent === "Copied" && (button.textContent = label), 1200);
