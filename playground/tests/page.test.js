@@ -417,17 +417,17 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
   });
 
   page("traps are marked, counted and explained at their line", async (tab) => {
-    assert.deepEqual([await all(tab, "#whole .trap"), await text(tab, "#traps")], [["no"], "1 trap"]);
+    assert.deepEqual([await all(tab, "#whole .trap"), await text(tab, "#traps")], [["3.10"], "1 trap"]);
     await tab.click("#traps");
     await untilPart(tab, "migrate.yml");
-    assert.match(await text(tab, "#whole .note"), /^Programs with YAML 1\.1 read no as false/);
+    assert.match(await text(tab, "#whole .note"), /^This is read as a number, so 3\.10 becomes 3\.1/);
     assert.deepEqual(await covered(tab), []);
-    await untilText(tab, "#status", /^migrate\.yml\. Programs with YAML 1\.1 read no as false/);
-    await until(tab, () => all(tab, "#part .trap"), ["no"]);
+    await untilText(tab, "#status", /^migrate\.yml\. This is read as a number, so 3\.10 becomes 3\.1/);
+    await until(tab, () => all(tab, "#part .trap"), ["3.10"]);
     await tab.focus("#part textarea");
     assert.equal(await isHidden(tab, "#whole .note"), true);
     await tab.click("#traps");
-    await tab.keyboard.type('"no"');
+    await tab.keyboard.type('"3.10"');
     await until(tab, () => isHidden(tab, "#traps"), true);
     assert.equal(await isHidden(tab, "#whole .note"), true);
   });
