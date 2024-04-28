@@ -72,7 +72,7 @@ const describe = (file, body) => {
   return shortened(spoken(body.split("\n\n").filter(isText).slice(0, isCommand(file) ? 2 : 1).join(" ")));
 };
 
-/** `ymlio help` ends with the examples. A page has them below the first paragraph, and the rest of the text after them. */
+/** The examples come right after the first paragraph, and not at the end as in the terminal. */
 const withExamplesFirst = (body) => {
   const [text, examples, flags = ""] = body.split(/^## (?:Examples|Flags)\n\n/m).map((part) => part.trim());
   const pieces = text.split("\n\n");

@@ -1,4 +1,4 @@
-// A normal text field with transparent letters, so that phones and screen readers know it. The coloured text is behind it.
+// A text field with transparent letters, and the coloured text behind it.
 
 const classes = ["is-key", "is-text", "is-number", "is-word", "is-alias", "is-comment", "is-template"];
 const linesAround = 40;
@@ -46,7 +46,7 @@ export class Editor {
   #text = "";
   /** Where every line starts. */
   #starts = [0];
-  /** Pieces of the text in order, each with start, end and class: colours, traps, changed words and the mistake. */
+  /** Pieces of the text in order, each with start, end and class. */
   #layers = [[], [], [], []];
   /** The words that were there before, by the start of a changed line. */
   #changed = new Map();
@@ -248,7 +248,7 @@ export class Editor {
     }
   }
 
-  /** Old lines stand above the line that has taken their place, everything else below its line. The numbers of the lines stay. */
+  /** Old lines stand above the line that has taken their place, everything else below its line. */
   #putBetween(line, isOld) {
     const { note, box } = this;
     const height = this.#lineHeight();
