@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 /** Without the search, and without scripts and styles in the text, which the playground forbids. */
 const headerOf = (page) => {
   const [header] = page.match(/<header[\s\S]*?<\/header>/);
-  const rest = header.split(/<site-search[\s\S]*?<\/site-search>|<script[\s\S]*?<\/script>/).join("");
+  const rest = header.split(/<site-search[\s\S]*?<\/site-search>|<script[\s\S]*?<\/script[^>]*>/i).join("");
   return rest.replace(/ (?:style|data-astro-cid-\w+)(?:="[^"]*")?/g, "");
 };
 
