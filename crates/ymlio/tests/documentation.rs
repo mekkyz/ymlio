@@ -179,9 +179,9 @@ fn with_version(mut page: String) -> String {
         let mut pieces = page.split(start);
         let mut renewed = pieces.next().unwrap().to_owned();
         for piece in pieces {
-            let rest = piece.trim_start_matches(|letter: char| letter.is_ascii_digit() || letter == '.');
-            let is_version = piece[..piece.len() - rest.len()].split('.').count() == 3;
-            let (version, rest) = if is_version {
+            let is_number = |letter: char| letter.is_ascii_digit() || letter == '.';
+            let rest = piece.trim_start_matches(is_number);
+            let (version, rest) = if piece.strip_suffix(rest).unwrap().matches('.').count() == 2 {
                 (env!("CARGO_PKG_VERSION"), rest)
             } else {
                 ("", piece)
