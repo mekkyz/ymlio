@@ -596,7 +596,7 @@ fn an_answer_that_cannot_be_written_is_an_error() {
 /// The file of the examples, the same as on the pages about the commands.
 #[cfg(unix)]
 const SHOP: &str = "services:\n  web:\n    image: nginx:1.27   # the page\n    ports: [\"80:80\"]\n    environment: {DEBUG: no}\n  \
-                    db:\n    image: postgres:17\n";
+                    db:\n    image: postgres:17\n    privileged: true\n";
 
 /// Runs every example of the help. Small scripts stand in for other programs.
 #[cfg(unix)]

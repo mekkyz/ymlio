@@ -11,7 +11,9 @@ All entries are removed or none. If nothing is left in a map or a list, it becom
 
 Comments above, beside and directly below an entry go with it, and a note names the ones below. If the next entry follows them without a blank line, the ones in its column belong to it and stay. Comments after a blank line always stay.
 
-All paths refer to the file as it is now, so `a[0]` `a[1]` are the first two items. `FILE` can be a folder or a pattern in quotes, then the entries are removed in all files that have them, or in none. `--where` chooses documents.
+All paths refer to the file as it is now, so `a[0]` `a[1]` are the first two items, and `a[*]` is every item. `FILE` can be a folder or a pattern in quotes, then the entries are removed in all files that have them, or in none.
+
+`--where` and `--without` choose documents, or entries if they start with the same `[*]` as `PATH`.
 
 With `-` as `FILE`, the changed text is printed. `FILE:LINE` is the value on this line.
 
@@ -24,11 +26,17 @@ services:
     image: nginx:1.27   # the page
     ports: ["80:80"]
     environment: {DEBUG: no}
+    privileged: true
   db:
     image: postgres:17
+    privileged: true
 ```
 
 ```console
+$ ymlio delete compose.yml 'services[*].privileged'
+compose.yml:6  services.web.privileged  removed: true
+compose.yml:9  services.db.privileged   removed: true
+changed compose.yml (2 lines removed, 7 stay exactly as they are)
 $ ymlio delete compose.yml services.db --dry-run
 --- compose.yml
 +++ compose.yml (changed)
@@ -91,7 +99,13 @@ One of several documents: a number, or a name such as `Deployment/web`.
 
 `--where <PATH=VALUE>`
 
-All documents with this value, such as `kind=Deployment`. It can be given again.
+Only where this value is, such as `kind=Deployment`. It can be given again.
+
+### `--without`
+
+`--without <PATH[=VALUE]>`
+
+Only where this key or value is not.
 
 ### `--all-documents`
 

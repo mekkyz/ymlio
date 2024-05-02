@@ -23,24 +23,23 @@ ways for all values. A text over several lines keeps its form and its lines.
 
 If only the last key of PATH is missing, it is added at the end of its map. A
 new key that looks like a typo needs --create. [+] adds an item at the end of a
-list, and [name=web] is the item with this name.
+list, [name=web] is the item with this name, and [*] is every entry.
 
 FILE can be a folder or a pattern in quotes. Then all values at PATH are changed
-in all files, or none, and the list of them is shown. Templates with lines such
-as '{{- if }}' are left out and named. --create needs --where for several files.
+in all files, or none, and a list shows them. --create then needs --where or a
+[*]. Templates with lines such as '{{- if }}' are left out and named.
 
---where chooses the documents that have a value. It compares texts, so port=80
-finds 80 and \"80\", but not 0x50.
+--where and --without choose documents, or entries if they start with the same
+[*] as PATH. They compare texts: port=80 finds 80 and \"80\", but not 0x50.
 
-With - as FILE, the changed text is printed. FILE:LINE is the value on this
-line.",
+With - as FILE, the changed text is printed. FILE:LINE is the value there.",
     usage: "FILE PATH VALUE [PATH VALUE]... [OPTIONS]\nFILE:LINE VALUE [OPTIONS]",
     examples: "
   ymlio set compose.yml services.web.image nginx:1.29
-  ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always
   ymlio set compose.yml:7 postgres:18   # the value on line 7
   ymlio set compose.yml 'services.web.ports[+]' 8443:443 --dry-run
   ymlio set compose.yml services.web.deploy.replicas 2 --create
+  ymlio set compose.yml 'services[*].restart' always   # every service
   ymlio set k8s spec.replicas 3 --where kind=Deployment   # all files in k8s
   ymlio set - metadata.name test < service.yml | kubectl apply -f -",
     define,

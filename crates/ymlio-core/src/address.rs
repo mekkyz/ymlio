@@ -247,7 +247,12 @@ impl Tree<'_> {
             let message = format!("the key on line {line} is a map or a list, so no path leads there");
             return Err(Problem::new("no-value", message, ""));
         }
-        Ok((self.node(entry.value).document as usize, path_of(self, entry.value)))
+        Ok(self.locate_value(entry.value))
+    }
+
+    /// The document and the own path of a value, also if it was found through an alias.
+    pub fn locate_value(&self, value: NodeId) -> (usize, Path) {
+        (self.node(value).document as usize, path_of(self, value))
     }
 
     fn entries_in(&self, range: &Range<usize>) -> Vec<OnLine> {

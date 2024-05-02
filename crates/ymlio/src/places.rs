@@ -1,7 +1,7 @@
 //! Finds the value that is meant: by its path or its line, and in one of several documents.
 
 use crate::command_line::{Call, completion, shell_word};
-use crate::conditions::Conditions;
+use crate::conditions::{Conditions, Fit};
 use crate::failure::{Failure, Result};
 use crate::files::read_content;
 use crate::input::{Source, is_same_file, shown_name};
@@ -66,6 +66,14 @@ pub(crate) enum Wanted {
 }
 
 impl Wanted {
+    /// `None` for a line.
+    pub(crate) fn address(&self) -> Option<&Address> {
+        match self {
+            Wanted::Path { address, .. } => Some(address),
+            Wanted::Line { .. } => None,
+        }
+    }
+
     pub(crate) fn path(call: &Call, typed: &str) -> Result<Wanted> {
         let address = typed.parse().map_err(|problem| {
             let failure = wrong_path(problem);
@@ -210,6 +218,10 @@ pub(crate) struct Places {
     pub(crate) found: Vec<(usize, Match)>,
     /// How many entries the conditions were asked for, or how many documents if the path has no `[*]`.
     pub(crate) looked_at: usize,
+    /// The ones that only `--without` leaves out.
+    pub(crate) left_out: Vec<(usize, Match)>,
+    /// How many documents fit the conditions with `--where` about documents.
+    pub(crate) documents: usize,
     /// Why no document has the part of the path in front of its first `[*]`.
     pub(crate) problem: Option<Problem>,
 }
@@ -227,21 +239,12 @@ impl Choice {
     }
 
     pub(crate) fn flags_for_changes(command: Command) -> Command {
-        Choice::flag(command)
-            .arg(
-                Arg::new("where")
-                    .long("where")
-                    .value_name("PATH=VALUE")
-                    .action(ArgAction::Append)
-                    .allow_hyphen_values(true)
-                    .help("All documents with this value, such as\nkind=Deployment. It can be given again"),
-            )
-            .arg(
-                Arg::new("all-documents")
-                    .long("all-documents")
-                    .action(ArgAction::SetTrue)
-                    .help("Every document that has the path"),
-            )
+        Choice::flags_for_questions(command).arg(
+            Arg::new("all-documents")
+                .long("all-documents")
+                .action(ArgAction::SetTrue)
+                .help("Every document that has the path"),
+        )
     }
 
     pub(crate) fn flags_for_questions(command: Command) -> Command {
@@ -269,11 +272,9 @@ impl Choice {
 
     pub(crate) fn of_changes(call: &Call) -> Result<Choice> {
         call.only_one("document", "all-documents")?;
-        call.only_one("document", "where")?;
         Ok(Choice {
             has_all: call.has("all-documents"),
-            conditions: Conditions::of_where(call)?,
-            ..Choice::of(call)?
+            ..Choice::of_questions(call)?
         })
     }
 
@@ -290,8 +291,8 @@ impl Choice {
         &self.conditions
     }
 
-    /// All places that a path leads to and for which the conditions are true.
-    pub(crate) fn places(&self, tree: &Tree, address: &Address) -> ymlio_core::Result<Places> {
+    /// All places that a path leads to and for which the conditions are true. They are about the text `before` any change.
+    pub(crate) fn places(&self, tree: &Tree, before: Option<&Tree>, address: &Address) -> ymlio_core::Result<Places> {
         let numbers = match self.document.as_deref() {
             Some(wanted) => {
                 let number = tree.choose_document(&Path::default(), Some(wanted))?;
@@ -302,7 +303,8 @@ impl Choice {
         let mut places = Places::default();
         let (mut problem, mut has_start) = (None, false);
         for number in numbers {
-            let is_meant = self.conditions.fit_document(tree, number, address)?;
+            let document_fit = self.conditions.fit_document(before.unwrap_or(tree), number, address)?;
+            places.documents += usize::from(document_fit > Fit::No);
             let found = match tree.matches(number, address) {
                 Ok(found) => found,
                 Err(missing) if missing.is_missing() => {
@@ -319,8 +321,11 @@ impl Choice {
             }
             places.looked_at += if is_document { 1 } else { found.len() };
             for place in found {
-                if is_meant && self.conditions.fit_entry(tree, address, &place)? {
-                    places.found.push((number, place));
+                let entry_fit = self.conditions.fit_entry((tree, before), address, (number, &place))?;
+                match document_fit.min(entry_fit) {
+                    Fit::Yes => places.found.push((number, place)),
+                    Fit::LeftOut => places.left_out.push((number, place)),
+                    Fit::No => {}
                 }
             }
         }
@@ -367,27 +372,49 @@ impl Choice {
         found.map_err(|problem| self.explain(call, source, tree, wanted, problem))
     }
 
-    /// All places that a change is for, more than one only with `--where` or `--all-documents`.
+    /// All places that a change is for, more than one only with conditions or `--all-documents`.
+    /// None if `--without` leaves everything out. The conditions are about the text `before` any change.
     pub(crate) fn several(
         &self,
         call: &Call,
         source: &Source,
-        tree: &Tree,
+        (tree, before): (&Tree, &Tree),
         wanted: &Wanted,
         creates: bool,
     ) -> Result<Vec<(usize, Path)>> {
-        let Wanted::Path { typed, address } = wanted else {
-            return Ok(vec![self.one(call, source, tree, wanted)?]);
-        };
         let wrong = |problem| self.explain(call, source, tree, wanted, problem);
+        let (typed, address) = match wanted {
+            Wanted::Path { typed, address } => (typed, address),
+            Wanted::Line { typed, .. } => {
+                let found = self.one(call, source, tree, wanted)?;
+                let whole = Address::default();
+                let fit = self.conditions.fit_document(before, found.0, &whole).map_err(wrong)?;
+                return match fit {
+                    Fit::Yes => Ok(vec![found]),
+                    Fit::LeftOut => Ok(Vec::new()),
+                    Fit::No => {
+                        let conditions = self.conditions.wanted();
+                        let message = format!("{typed} is in a document without {conditions}");
+                        Err(Failure::new(message))
+                    }
+                };
+            }
+        };
         let exact = |number: usize| Ok((number, tree.locate(number, address)?));
         // a new item has no value yet, so its list is looked for
         let list = address.list_of_new_item();
         let looked_for = list.as_ref().unwrap_or(address);
-        if self.has_conditions() {
-            let matching = self.conditions.documents(tree, address).map_err(wrong)?;
+        let wanted_values = self.conditions.wanted();
+        // a file without a document lacks everything
+        if self.has_conditions() && !(tree.documents().is_empty() && wanted_values.is_empty()) {
+            let matching = |fit| self.conditions.documents(before, address, fit).map_err(wrong);
+            let left_out = matching(Fit::LeftOut)?;
+            let matching = matching(Fit::Yes)?;
             let Some(first) = matching.first().copied() else {
-                let message = format!("no document has {}", self.conditions.shown());
+                if !left_out.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let message = format!("no document has {wanted_values}");
                 let similar = self.conditions.similar(call, tree).unwrap_or_default();
                 return Err(Failure::new(message).in_file(source.shown_name()).tip(similar));
             };
@@ -398,6 +425,11 @@ impl Choice {
                 }
             }
             if found.is_empty() {
+                for number in left_out {
+                    if has_value(tree, number, looked_for).map_err(wrong)? {
+                        return Ok(Vec::new());
+                    }
+                }
                 let failure = self.nothing_to_change(call, tree, first, typed, looked_for);
                 return Err(failure.in_file(source.shown_name()));
             }

@@ -26,7 +26,8 @@ impl Tree<'_> {
         self.only_document(self.documents_with(path)?)
     }
 
-    pub(crate) fn only_document(&self, found: Vec<usize>) -> Result<usize> {
+    /// The only one of some documents. Otherwise the problem lists them.
+    pub fn only_document(&self, found: Vec<usize>) -> Result<usize> {
         match found.as_slice() {
             [number] => Ok(*number),
             _ => {

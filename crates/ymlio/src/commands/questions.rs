@@ -193,7 +193,7 @@ impl<'call> Question<'call> {
             let choice = &self.choice;
             choice.explain_missing(self.call, source, tree, &self.wanted, problem)
         };
-        let places = self.choice.places(tree, &self.address).map_err(explain)?;
+        let places = self.choice.places(tree, None, &self.address).map_err(explain)?;
         match &places.problem {
             Some(problem) if !self.is_folder => Err(explain(problem.clone())),
             _ => Ok(places),

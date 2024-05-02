@@ -11,6 +11,9 @@ What changed for users of ymlio, the newest version first.
   all manifests. `paths` does the same with the file and the line in front.
 - `get` and `paths` have `--where PATH=VALUE` and `--without PATH[=VALUE]`:
   `ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'` names the services without `restart`.
+- `set` and `delete` change every entry that a path with `[*]` or `[**]` leads to, in one file or in a folder, and list what changed: `ymlio
+  set compose.yml 'services[*].restart' always`. Either all of them change or none.
+- `set` and `delete` have `--without` too: with `--without 'services[*].restart'`, only the services that do not have the key yet change.
 
 ### Changed
 
@@ -37,6 +40,11 @@ What changed for users of ymlio, the newest version first.
 - The last column of `paths` is the number of a document if another one has the same kind and name, because `--document` needs the number
   then.
 - `set` names the aliases that also get a new key. Before, it only named them for a value that was there.
+- `--where` is about the file as it is before the call. Before, `set` with two pairs stopped if the first one changed the value that
+  `--where` asks for.
+- `set FILE:LINE` and `delete FILE:LINE` stop if the document of this line does not have the value of `--where`. Before, they did not look
+  at `--where`.
+- `delete` in a folder counts an entry only once if its path is named twice.
 
 ## 1.0.0, 2026-12-22
 

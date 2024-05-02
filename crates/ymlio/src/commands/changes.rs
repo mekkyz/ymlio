@@ -1,17 +1,18 @@
 //! Changes of values, for `set` and `delete`.
 
 use super::many;
+use super::one_file::Count;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
-use crate::output::{one_line, plural, print_text, say_notes};
+use crate::output::{one_line, plural, print_text, say_line, say_notes};
 use crate::places::{Choice, Wanted, misses_star};
 use crate::preview::Changes;
 use crate::writing::save;
 use std::collections::BTreeMap;
 use ymlio_core::suggest::{from_other_tools, typing_mistake};
 use ymlio_core::{
-    Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree, delete_order,
+    Address, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree, delete_order,
     is_go_action, json, parse,
 };
 
@@ -25,6 +26,23 @@ impl Work {
         let (Work::Set { wanted, .. } | Work::Delete { wanted }) = self;
         wanted
     }
+
+    pub(super) fn has_star(&self) -> bool {
+        self.wanted().address().is_some_and(|address| address.count_stars() > 0)
+    }
+
+    /// `[**]` leads only to what is there.
+    pub(super) fn can_add(&self) -> bool {
+        let is_for_existing = |address: &Address| address.is_only_for_existing();
+        matches!(self, Work::Set { .. }) && !self.wanted().address().is_some_and(is_for_existing)
+    }
+
+    /// True if one file gets this value also where it is missing.
+    pub(super) fn creates(&self, request: &Request) -> bool {
+        let wants_missing = |address| request.choice.conditions().wants_missing(address);
+        let is_set = matches!(self, Work::Set { .. });
+        is_set && (request.options.creates_path || self.wanted().address().is_some_and(wants_missing))
+    }
 }
 
 pub(super) struct Request {
@@ -32,6 +50,27 @@ pub(super) struct Request {
     pub(super) choice: Choice,
     pub(super) options: SetOptions,
     pub(super) is_trial: bool,
+}
+
+impl Request {
+    pub(super) fn has_star(&self) -> bool {
+        self.steps.iter().any(Work::has_star)
+    }
+
+    pub(super) fn check_conditions(&self) -> Result<()> {
+        let addresses: Vec<_> = self.steps.iter().filter_map(|work| work.wanted().address()).collect();
+        self.choice.conditions().check(&addresses)
+    }
+}
+
+/// One file that changes, alone or as one of several.
+#[derive(Clone, Copy)]
+pub(super) struct Changing<'file> {
+    pub(super) call: &'file Call,
+    pub(super) source: &'file Source,
+    pub(super) tree: &'file Tree<'file>,
+    pub(super) request: &'file Request,
+    pub(super) is_one_of_several: bool,
 }
 
 /// One line in the list of changes in many files.
@@ -45,6 +84,7 @@ pub(super) struct ChangedValue {
 
 /// Changes one file, or all files of a folder or a pattern.
 pub(super) fn change(call: &Call, word: &str, request: &Request) -> Result<Answer> {
+    request.check_conditions()?;
     if many::is_several(word) {
         many::change_files(call, word, request)
     } else {
@@ -58,8 +98,29 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     }
     let source = Source::read(call, name)?;
     let tree = source.tree()?;
-    let changed = apply(call, &source, &tree, request)?;
-    finish(&source, &tree, changed, request.is_trial)
+    let mut count = Count::new(request);
+    let changing = Changing {
+        call,
+        source: &source,
+        tree: &tree,
+        request,
+        is_one_of_several: false,
+    };
+    if !request.has_star() {
+        changing.look_at_conditions(&mut count)?;
+        let changed = changing.apply()?;
+        return finish(&source, &tree, changed, request.is_trial);
+    }
+    let change = changing.prepare(&mut count)?;
+    Failure::all(count.failures(call, request, (name, None)))?;
+    let Some(change) = change else {
+        let same = Editor::new(&tree).and_then(Editor::finish).map_err(Failure::from)?;
+        return finish(&source, &tree, same, request.is_trial);
+    };
+    if !request.is_trial {
+        say_line(many::as_list(std::slice::from_ref(&change)).trim_end_matches('\n'));
+    }
+    finish(&source, &tree, change.after, request.is_trial)
 }
 
 /// Saves the new text, prints it for standard input, or only shows what would change.
@@ -86,45 +147,80 @@ pub(super) fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
     notes
 }
 
-fn apply(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result<Changed> {
-    let in_file = |problem: Problem| Failure::from(problem).in_file(source.shown_name());
-    let mut editor = Editor::new(tree).map_err(in_file)?;
-    let mut deleted: Vec<(usize, Path)> = Vec::new();
-    for (number, step) in request.steps.iter().enumerate() {
-        match step {
-            Work::Set { wanted, value } => {
-                // an earlier step may have added the place of this one
-                let text = editor.text().to_string();
-                let again = (number > 0).then(|| parse(&text));
-                let now = again.as_ref().unwrap_or(tree);
-                let found = request
-                    .choice
-                    .several(call, source, now, wanted, request.options.creates_path)?;
-                for (document, path) in &found {
-                    check_value(call, source, now, (*document, path), wanted, value, request.options)?;
-                }
-                let result = editor.set_in_documents(&found, value, request.options).map(drop);
-                result.map_err(|(document, problem)| {
-                    if let Some(failure) = broken_value(call, source, request, value, &problem) {
-                        return failure;
+impl Changing<'_> {
+    fn apply(&self) -> Result<Changed> {
+        let Changing {
+            call,
+            source,
+            tree,
+            request,
+            ..
+        } = *self;
+        let in_file = |problem: Problem| Failure::from(problem).in_file(source.shown_name());
+        let mut editor = Editor::new(tree).map_err(in_file)?;
+        let mut deleted: Vec<(usize, Path)> = Vec::new();
+        for (number, step) in request.steps.iter().enumerate() {
+            match step {
+                Work::Set { wanted, value } => {
+                    // an earlier step may have added the place of this one
+                    let text = editor.text().to_string();
+                    let again = (number > 0).then(|| parse(&text));
+                    let now = again.as_ref().unwrap_or(tree);
+                    let creates = step.creates(request);
+                    let found = request.choice.several(call, source, (now, tree), wanted, creates)?;
+                    for (document, path) in &found {
+                        check_value(call, source, now, (*document, path), wanted, value, request.options)?;
                     }
-                    let problem = about_value(call, request, value, problem);
-                    explain(call, source, now, request, wanted, (found.len(), document), problem)
-                })?;
-            }
-            // paths to delete belong to the old text
-            Work::Delete { wanted } => {
-                let found = request.choice.several(call, source, tree, wanted, false)?;
-                for (document, path) in found {
-                    tree.find(document, &path)
-                        .map_err(|problem| request.choice.explain(call, source, tree, wanted, problem))?;
-                    deleted.push((document, path));
+                    let result = editor.set_in_documents(&found, value, request.options).map(drop);
+                    result.map_err(|place| self.cannot_set(now, step, &found, place))?;
+                }
+                // paths to delete belong to the old text
+                Work::Delete { wanted } => {
+                    let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
+                    for (document, path) in found {
+                        tree.find(document, &path)
+                            .map_err(|problem| request.choice.explain(call, source, tree, wanted, problem))?;
+                        deleted.push((document, path));
+                    }
                 }
             }
         }
+        delete_all(&mut editor, deleted).map_err(in_file)?;
+        editor.finish().map_err(in_file)
     }
-    delete_all(&mut editor, deleted).map_err(in_file)?;
-    editor.finish().map_err(in_file)
+
+    /// Why a value could not be written in one of the places.
+    pub(super) fn cannot_set(
+        &self,
+        now: &Tree,
+        work: &Work,
+        places: &[(usize, Path)],
+        (document, problem): (usize, Problem),
+    ) -> Failure {
+        let Changing {
+            call, source, request, ..
+        } = *self;
+        let Work::Set { wanted, value } = work else {
+            return Failure::from(problem);
+        };
+        if let Some(failure) = broken_value(call, source, request, value, &problem) {
+            return failure;
+        }
+        let mut problem = about_value(call, request, value, problem);
+        if problem.code == "missing-steps" {
+            let is_star = matches!(wanted, Wanted::Path { address, .. } if misses_star(now, document, address));
+            let advice = if is_star { "" } else { ", --create adds all of it" };
+            problem = Problem {
+                code: "no-such-key",
+                message: format!("{}{advice}", problem.message),
+                place: None,
+                hint: String::new(),
+            };
+        } else if places.iter().any(|(other, _)| *other != document) {
+            problem.message = format!("document {}: {}", document + 1, problem.message);
+        }
+        request.choice.explain(call, source, now, wanted, problem)
+    }
 }
 
 /// Deletes from the end, so that the numbers of the other list items stay right.
@@ -148,37 +244,6 @@ pub(super) fn delete_all(editor: &mut Editor, deleted: Vec<(usize, Path)>) -> ym
         }
         editor.delete_in_documents(&next).map_err(|(_, problem)| problem)?;
     }
-}
-
-fn explain(
-    call: &Call,
-    source: &Source,
-    tree: &Tree,
-    request: &Request,
-    wanted: &Wanted,
-    (count, document): (usize, usize),
-    problem: Problem,
-) -> Failure {
-    if problem.code == "missing-steps" {
-        let is_star = matches!(wanted, Wanted::Path { address, .. } if misses_star(tree, document, address));
-        let advice = if is_star { "" } else { ", --create adds all of it" };
-        let similar = Problem {
-            code: "no-such-key",
-            message: format!("{}{advice}", problem.message),
-            place: None,
-            hint: String::new(),
-        };
-        return request.choice.explain(call, source, tree, wanted, similar);
-    }
-    let problem = if count > 1 {
-        Problem {
-            message: format!("document {}: {}", document + 1, problem.message),
-            ..problem
-        }
-    } else {
-        problem
-    };
-    request.choice.explain(call, source, tree, wanted, problem)
 }
 
 /// The failure if the new value itself is broken, and not the file.
