@@ -268,10 +268,10 @@ fn each_law_lets_a_right_result_pass_and_stops_a_wrong_one() {
 /// Each kind of mistake that a merge can make. The proof has to find it without knowing how the text was made.
 #[test]
 fn a_broken_merge_is_never_proved() {
-    let base = "# head\nimage:\n  tag: 1 # why\n  pull: x\n\n# how many\nreplicas: 1\nold: 1\nenv:\n  - name: A\n    value: 1\n  - name: B\n    value: 1\nend: 1\n";
-    let ours = "# head\nimage:\n  tag: 2 # why\n  pull: x\n\n# how many\nreplicas: 1\nlimit: 5\nenv:\n  - name: A\n    value: 1\n  - name: B\n    value: 1\nend: 1\n";
-    let theirs = "# head\nimage:\n  tag: 1 # why\n  pull: x\n\n# how many, at least\nreplicas: 3\nold: 1\nenv:\n  - name: A\n    value: 7\n  - name: B\n    value: 1\n  - name: C\n    value: 1\nend: 1\n";
-    let right = "# head\nimage:\n  tag: 2 # why\n  pull: x\n\n# how many, at least\nreplicas: 3\nlimit: 5\nenv:\n  - name: A\n    value: 7\n  - name: B\n    value: 1\n  - name: C\n    value: 1\nend: 1\n";
+    let base = "# head\nimage:\n  tag: 1 # why\n  pull: x\n\n# how many\nreplicas: 1\n\nold: 1\nenv:\n  - name: A\n    value: 1\n  - name: B\n    value: 1\nend: 1\n";
+    let ours = "# head\nimage:\n  tag: 2 # why\n  pull: x\n\n# how many\nreplicas: 1\n\nlimit: 5\nenv:\n  - name: A\n    value: 1\n  - name: B\n    value: 1\nend: 1\n";
+    let theirs = "# head\nimage:\n  tag: 1 # why\n  pull: x\n\n# how many, at least\nreplicas: 3\n\nold: 1\nenv:\n  - name: A\n    value: 7\n  - name: B\n    value: 1\n  - name: C\n    value: 1\nend: 1\n";
+    let right = "# head\nimage:\n  tag: 2 # why\n  pull: x\n\n# how many, at least\nreplicas: 3\n\nlimit: 5\nenv:\n  - name: A\n    value: 7\n  - name: B\n    value: 1\n  - name: C\n    value: 1\nend: 1\n";
     assert_eq!(merged(base, ours, theirs), right);
     assert_eq!(merged(base, theirs, ours), right);
     for (mistake, from, to) in [

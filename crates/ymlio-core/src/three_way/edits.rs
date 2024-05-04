@@ -44,11 +44,19 @@ impl Edit<'_> {
 
     /// True if the text below could belong to it.
     fn has_open_end(&self) -> bool {
-        self.new.last().is_some_and(|line| {
-            let line = line.trim_start();
-            line.is_empty() || line.starts_with('#')
-        })
+        self.new.last().is_some_and(is_free)
     }
+
+    /// True if what stands below it is in a new part of the block.
+    fn starts_a_part(&self) -> bool {
+        self.new.first().is_some_and(is_free)
+    }
+}
+
+/// True for an empty line or a comment.
+fn is_free(line: &&str) -> bool {
+    let line = line.trim_start();
+    line.is_empty() || line.starts_with('#')
 }
 
 /// Puts the changes of both sides into the base. Of two new entries at one place ours comes first.
@@ -68,6 +76,7 @@ pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<String> {
             edit.last,
             std::cmp::Reverse(edit.depth),
             edit.has_open_end(),
+            edit.starts_a_part(),
         )
     });
     let mut lines: Vec<&str> = Vec::with_capacity(b.lines.len());
