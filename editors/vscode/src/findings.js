@@ -79,7 +79,9 @@ export class Findings {
   }
 
   async now(document) {
-    clearTimeout(this.#timers.get(String(document.uri)));
+    const key = String(document.uri);
+    clearTimeout(this.#timers.get(key));
+    this.#timers.delete(key);
     await this.#check(document);
     return this.of(document);
   }

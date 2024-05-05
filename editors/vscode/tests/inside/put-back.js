@@ -344,6 +344,14 @@ module.exports = {
     }
   },
 
+  "files of the system and of other programs are no parts": async () => {
+    const { folder, document } = await open("data:\n  a.txt: {__RAW: one}\n  b.txt: {__RAW: two}\n", "texts.yml");
+    await run("split", document.uri);
+    for (const name of [".DS_Store", "a.txt~", ".a.txt.swp"]) await save(folder, `data/${name}`, "x");
+    const nothing = "texts.yml and its parts are the same, there is nothing to put back.";
+    assert.deepEqual(await run("putBack", document.uri), [nothing]);
+  },
+
   "without its folder a split has no button, and with it the button is back": async () => {
     const { folder, document } = await splitShop();
     const { executeCommand } = vscode.commands;

@@ -71,6 +71,9 @@ module.exports = {
     assert.deepEqual(vscode.window.activeTextEditor.selection.active, new vscode.Position(1, 3));
     await open("a: 1\n{{ if x }}\nb: 1\n{{ end }}\n");
     assert.deepEqual(await run("repair"), ["This is a template, so it is not checked."]);
+    await open(`a: no\n${"# a comment\n".repeat(700_000)}`);
+    assert.deepEqual(await run("repair"), ["This file is too large to be checked."]);
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
   },
 
   "nothing is repaired on save": async () => {

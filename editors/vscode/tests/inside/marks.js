@@ -79,9 +79,13 @@ module.exports = {
     await write("  envi");
     await staysQuiet(document, 1200);
     await expectMarks(document, ["3:3 envi syntax error"]);
-    await write("ro");
-    await until("no mark", () => marksOf(document).length === 0, 450);
-    await write("nment:\nport 80");
+    // it goes away at once, not only after the next pause
+    for (const letter of "ronment") {
+      await write(letter);
+      await wait(150);
+    }
+    assert.equal(marksOf(document).length, 0);
+    await write(":\nport 80");
     await staysQuiet(document, 1000);
     moveTo(1, 1);
     await until("the mark", () => marksOf(document).length === 1, 400);
