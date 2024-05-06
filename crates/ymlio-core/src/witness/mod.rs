@@ -17,6 +17,10 @@ impl Doubt {
     fn new(reason: impl Into<String>) -> Doubt {
         Doubt(reason.into())
     }
+
+    fn other_version() -> Doubt {
+        Doubt::new("the line %YAML is another one")
+    }
 }
 
 /// Who changed an entry.

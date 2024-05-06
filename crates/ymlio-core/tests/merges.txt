@@ -3993,6 +3993,71 @@ a: 1
 debug: true
 trace: true
 -> like git: trace would be in another part of its block
+=== a number and a word that are one key in Python
+a: 1
+b: 2
+-> ours
+a: 1
+1: x
+b: 2
+-> theirs
+a: 1
+yes: y
+b: 2
+-> like git: the key yes is there twice (lines 2 and 3)
+=== one time as a key in two ways
+a: 1
+b: 2
+-> ours
+a: 1
+2024-01-01T00:00:00Z: x
+b: 2
+-> theirs
+a: 1
+2024-01-01 00:00:00Z: y
+b: 2
+-> like git: the key 2024-01-01 00:00:00Z is there twice (lines 2 and 3)
+=== two times as keys
+a: 1
+b: 2
+-> ours
+a: 1
+2024-01-01 01:00:00Z: x
+b: 2
+-> theirs
+a: 1
+2024-01-01 02:00:00Z: y
+b: 2
+-> merged
+a: 1
+2024-01-01 01:00:00Z: x
+2024-01-01 02:00:00Z: y
+b: 2
+-> merged the other way round
+a: 1
+2024-01-01 02:00:00Z: y
+2024-01-01 01:00:00Z: x
+b: 2
+=== another version of YAML, and a word that changes its meaning
+%YAML 1.1
+---
+a: 1
+b: 1
+c: 1
+-> ours
+%YAML 1.2
+---
+a: 1
+b: 1
+c: 5
+-> theirs
+%YAML 1.1
+---
+a: 1
+b: 6
+debug: yes
+c: 1
+-> like git: the line %YAML is another one
 === two neighbours in a list without names
 x: 1
 l:
