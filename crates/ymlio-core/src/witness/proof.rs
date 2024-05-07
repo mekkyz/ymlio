@@ -2,13 +2,16 @@
 
 use super::data::Data;
 use super::tables::{Names, Place, Tables, Text, Value, is_comment};
-use super::{Change, Doubt, Side, rule};
+use super::{Change, Doubt, Side, allowed, rule};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Proves that the result has exactly the changes of both sides, each one at its place. Returns these changes.
 pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Result<Vec<Change>, Doubt> {
     let [b, o, t, r] = [base, ours, theirs, result].map(Text::read);
     let texts = [&b?, &o?, &t?, &r?];
+    if texts.iter().any(|text| text.documents.is_empty()) {
+        return Err(Doubt::no_data());
+    }
     let [first, others @ ..] = texts;
     if others.iter().any(|text| text.source.shape != first.source.shape) {
         return Err(Doubt::new(
@@ -21,7 +24,7 @@ pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Resul
     {
         return Err(Doubt::other_version());
     }
-    if let Some((name, lines)) = texts.iter().find_map(|text| text.source.double_anchor.as_ref()) {
+    if let Some((name, lines)) = texts.iter().find_map(|text| text.source.double_anchors.first()) {
         return Err(Doubt::new(super::data::twice("anchor", name, *lines)));
     }
     check_documents(texts, base, ours, theirs)?;
@@ -269,7 +272,7 @@ fn check_new_places(b: &Tables, side: &Tables, other: &Tables, names: &Names) ->
 
 /// The fifth law knows nothing about YAML: each line is there as often as both sides together want it.
 fn count_lines(texts: [&Text<'_>; 4]) -> Result<(), Doubt> {
-    let mut counts: HashMap<&str, [i64; 4]> = HashMap::new();
+    let mut counts: HashMap<&str, [usize; 4]> = HashMap::new();
     for (number, text) in texts.iter().enumerate() {
         for line in &text.source.lines {
             if let Some(count) = counts.entry(line).or_default().get_mut(number) {
@@ -278,14 +281,7 @@ fn count_lines(texts: [&Text<'_>; 4]) -> Result<(), Doubt> {
         }
     }
     for (line, [base, ours, theirs, result]) in counts {
-        let (by_ours, by_theirs) = (ours - base, theirs - base);
-        let sum = base + by_ours + by_theirs;
-        let once = match by_ours.signum() * by_theirs.signum() {
-            1 if by_ours > 0 => base + by_ours.max(by_theirs),
-            1 => base + by_ours.min(by_theirs),
-            _ => sum,
-        };
-        if !(sum.min(once)..=sum.max(once)).contains(&result) {
+        if !allowed([base, ours, theirs]).contains(&result) {
             let line = crate::text::excerpt(line.trim());
             let times = match result {
                 0 => "be lost".into(),

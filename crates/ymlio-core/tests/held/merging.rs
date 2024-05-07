@@ -500,6 +500,31 @@ fn stays_in_its_part(base: &Facts, side: &(Facts, Vec<Place>), result: &(Facts, 
     })
 }
 
+/// If at most one version is new, every other data in the result is a mistake.
+fn finds_other_data(judges: &[Judge], choices: &mut Choices, base: &str, side: &str) {
+    const MISTAKES: usize = 4;
+    for _ in 0..MISTAKES {
+        let kind = choices.below(PLANTED);
+        let wrong = plant(choices, kind, side, [base, side, side]);
+        let is_other = judges.iter().any(|judge| {
+            let data =
+                |text: &str| documents(*judge, text).map(|all| all.iter().map(|one| whole(one)).collect::<Vec<_>>());
+            match (data(side), data(&wrong)) {
+                (Some(one), Some(two)) => one != two && !one.contains(&None) && !two.contains(&None),
+                _ => false,
+            }
+        });
+        if is_other {
+            let (ours, theirs) = *choices.one(&[(side, side), (side, base), (base, side)]);
+            let found = find_mistake(base, ours, theirs, &wrong);
+            assert!(
+                matches!(found, Ok(Some(_))),
+                "{found:?}\nbase\n{base}\nours\n{ours}\ntheirs\n{theirs}\nresult\n{wrong}"
+            );
+        }
+    }
+}
+
 /// How a planted mistake changes a merged text.
 const PLANTED: usize = 13;
 
@@ -620,5 +645,6 @@ pub fn known_changes(judges: &[Judge], input: &[u8]) -> Known {
             assert!(is_right(&wrong), "a planted mistake is proved\n{what}\nresult\n{wrong}");
         }
     }
+    finds_other_data(judges, &mut choices, base, ours);
     if there.is_ok() { Known::Merged } else { Known::Refused }
 }
