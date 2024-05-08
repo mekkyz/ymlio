@@ -29,12 +29,19 @@ pub(super) struct Names {
 
 impl Names {
     fn place(&mut self, parent: Option<Place>, name: Name) -> Place {
-        let next = Place(self.places.len());
-        let place = *self.known.entry((parent, name.clone())).or_insert(next);
-        if place == next {
-            self.places.push((parent, name));
+        let address = (parent, name);
+        if let Some(place) = self.known.get(&address) {
+            return *place;
         }
+        let place = Place(self.places.len());
+        self.places.push(address.clone());
+        self.known.insert(address, place);
         place
+    }
+
+    /// All places, in the order in which they were found.
+    pub(super) fn all(&self) -> impl Iterator<Item = Place> {
+        (0..self.places.len()).map(Place)
     }
 
     pub(super) fn parent(&self, place: Place) -> Option<Place> {

@@ -251,6 +251,10 @@ impl<'data> Search<'data> {
             let keys: BTreeSet<&Key> = data.into_iter().flat_map(Data::keys).collect();
             self.around.push(versions);
             let found = keys.into_iter().find_map(|key| {
+                let [b, o, t, r] = versions.map(|one| one.data.and_then(|data| data.entry(key)));
+                if rule(b, o, t) == Some(r) {
+                    return None;
+                }
                 let step = Typed::Step(Step::Key(key.text.clone()));
                 self.below(Ok(step), versions.map(|one| one.entry(key)))
             });
@@ -743,7 +747,11 @@ fn double_comment(b: &Tables, o: &Tables, t: &Tables, r: &Tables, names: &Names)
         counts
     };
     r.order.iter().copied().find_map(|place| {
-        let [old, one, two, all] = [b, o, t, r].map(|tables| comments(tables, place));
+        let all = comments(r, place);
+        if all.is_empty() {
+            return None;
+        }
+        let [old, one, two] = [b, o, t].map(|tables| comments(tables, place));
         let new = |side: &HashMap<String, usize>| -> HashMap<String, usize> {
             let count = |line: &String| old.get(line).copied().unwrap_or_default();
             let more = side

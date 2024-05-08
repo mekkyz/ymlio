@@ -11,7 +11,7 @@
 
 mod edits;
 
-use crate::parser::parse;
+use crate::parser::{parse, template::has_marks};
 use crate::problem::Result;
 use crate::witness::{self, Doubt};
 pub use crate::witness::{Change, Side};
@@ -32,11 +32,12 @@ pub struct Merged {
 /// Merges by entries. It refuses, with a reason, whatever it cannot prove.
 pub fn merge(base: &str, ours: &str, theirs: &str) -> Result<Merged> {
     check_length(&[base, ours, theirs])?;
-    let text = join(base, ours, theirs)?;
+    let [text, swapped] = join(base, ours, theirs)?;
     let changes = prove(base, ours, theirs, &text)?;
     // the answer may not depend on which side is called ours
-    let swapped = join(base, theirs, ours)?;
-    prove(base, theirs, ours, &swapped)?;
+    if swapped != text {
+        prove(base, theirs, ours, &swapped)?;
+    }
     Ok(Merged { text, changes })
 }
 
@@ -49,7 +50,8 @@ pub fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Result<Vec<C
 pub fn find_mistake(base: &str, ours: &str, theirs: &str, joined: &str) -> Result<Option<String>> {
     let texts = [base, ours, theirs];
     check_length(&texts)?;
-    if texts.iter().any(|text| parse(text).is_template()) {
+    let is_template = |text: &&str| has_marks(text) && parse(text).is_template();
+    if texts.iter().any(is_template) {
         return Err(refuse("it is a template"));
     }
     witness::find_mistake(base, ours, theirs, joined).map_err(|Doubt(reason)| refuse(reason))
