@@ -26,16 +26,16 @@ const start = (longest, change = (code) => code) => {
   return new module.exports.Library(extension, longest);
 };
 
-test("only the question that takes too long is given up", async () => {
+test("only the question that takes too long is given up", async (context) => {
   const library = start(3000);
-  const slow = Array.from({ length: 200_000 }, (_, index) => `k${index}: &a${index} {b: *a0}\n`).join("");
+  context.after(() => library.dispose());
+  const slow = Array.from({ length: 200_000 }, (_, index) => `k${index}: &a${index} {b: *a${Math.max(0, index - 1)}}\n`).join("");
   const answers = await Promise.allSettled([library.ask("check", slow, ""), library.ask("check", "a: no\n", "")]);
   assert.equal(answers[0].reason?.message, "the check took too long");
   assert.equal(answers[1].value?.findings.length, 1);
-  library.dispose();
 });
 
-test("after a crash the library is a new one", async () => {
+test("after a crash the library is a new one", async (context) => {
   // a library that has crashed once never works again
   const crash = `const { instantiate } = WebAssembly;
     WebAssembly.instantiate = async (module) => {
@@ -49,7 +49,7 @@ test("after a crash the library is a new one", async () => {
       return { exports: { ...exports, ask } };
     };`;
   const library = start(30_000, (code) => crash + code);
+  context.after(() => library.dispose());
   await assert.rejects(library.ask("repairs", "a: 1\n"), /crash/);
   assert.equal((await library.ask("check", "a: no\n", "")).findings.length, 1);
-  library.dispose();
 });
