@@ -2,7 +2,7 @@
 
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
-use crate::places::wrong_path;
+use crate::spelling::read_path;
 use clap::{Arg, ArgAction, Command};
 use ymlio_core::suggest::closest;
 use ymlio_core::{Address, Kind, Match, NodeId, Tree};
@@ -50,7 +50,9 @@ impl Conditions {
     pub(crate) fn of(call: &Call) -> Result<Conditions> {
         let with = call.values("where").into_iter().map(|typed| (typed, false));
         let without = call.values("without").into_iter().map(|typed| (typed, true));
-        let read = |(typed, is_without): (String, bool)| Condition::read(&typed, is_without);
+        let read = |(typed, is_without): (String, bool)| {
+            Condition::read(&typed, is_without, |path, end| read_path(call, path, end))
+        };
         with.chain(without).map(read).collect::<Result<_>>().map(Conditions)
     }
 
@@ -189,7 +191,8 @@ impl Conditions {
 }
 
 impl Condition {
-    fn read(typed: &str, is_without: bool) -> Result<Condition> {
+    /// `read` gets the path and what stands behind it.
+    fn read(typed: &str, is_without: bool, read: impl Fn(&str, &str) -> Result<Address>) -> Result<Condition> {
         // brackets of the path can hold an = of their own
         let end = typed.rfind(']').unwrap_or(0);
         let at = typed.get(end..).and_then(|rest| rest.find('=')).map(|at| end + at);
@@ -207,7 +210,7 @@ impl Condition {
         }
         Ok(Condition {
             typed: typed.to_string(),
-            address: path.parse().map_err(wrong_path)?,
+            address: read(path, typed.get(path.len()..).unwrap_or_default())?,
             value,
             is_without,
         })
@@ -289,11 +292,15 @@ pub(crate) fn text_of(tree: &Tree, value: NodeId) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn condition(typed: &str, is_without: bool) -> Result<Condition> {
+        Condition::read(typed, is_without, |path, _| path.parse().map_err(Failure::from))
+    }
+
     fn conditions(with: &[&str], without: &[&str]) -> Conditions {
         let read = |typed: &[&str], is_without| -> Vec<Condition> {
             typed
                 .iter()
-                .map(|typed| Condition::read(typed, is_without).unwrap())
+                .map(|typed| condition(typed, is_without).unwrap())
                 .collect()
         };
         Conditions([read(with, false), read(without, true)].concat())
@@ -308,19 +315,19 @@ mod tests {
             ("a=", "a", ""),
             ("a[*].b=1", "a[*].b", "1"),
         ] {
-            let condition = Condition::read(typed, false).unwrap();
+            let condition = condition(typed, false).unwrap();
             assert_eq!(
                 (condition.address.to_string().as_str(), condition.value.as_deref()),
                 (path, Some(value))
             );
         }
         for typed in ["kind", "=x", "", "list[name=web].on"] {
-            assert!(Condition::read(typed, false).is_err(), "{typed}");
+            assert!(condition(typed, false).is_err(), "{typed}");
         }
         for (typed, value) in [("list[name=web].on", None), ("a=", Some("")), ("a", None)] {
-            assert_eq!(Condition::read(typed, true).unwrap().value.as_deref(), value, "{typed}");
+            assert_eq!(condition(typed, true).unwrap().value.as_deref(), value, "{typed}");
         }
-        assert!(Condition::read("", true).is_err() && Condition::read("=x", true).is_err());
+        assert!(condition("", true).is_err() && condition("=x", true).is_err());
     }
 
     #[test]

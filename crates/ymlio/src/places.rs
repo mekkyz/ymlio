@@ -3,12 +3,11 @@
 use crate::command_line::{Call, completion, shell_word};
 use crate::conditions::{Conditions, Fit};
 use crate::failure::{Failure, Result};
-use crate::files::read_content;
 use crate::input::{Source, is_same_file, shown_name};
-use crate::spelling::with_other_start;
+use crate::spelling::{has_entries, instead_of, no_language, read_path, with_other_start};
 use clap::{Arg, ArgAction, Command};
 use std::collections::HashMap;
-use ymlio_core::suggest::{closest, closest_address, from_other_tools, paths};
+use ymlio_core::suggest::{closest, closest_address, from_other_tools, needs_language, paths};
 use ymlio_core::text::visible;
 use ymlio_core::{Address, DocumentTitle, Match, NodeId, Path, Problem, Style, Tree, is_yaml_name};
 
@@ -75,16 +74,9 @@ impl Wanted {
     }
 
     pub(crate) fn path(call: &Call, typed: &str) -> Result<Wanted> {
-        let address = typed.parse().map_err(|problem| {
-            let failure = wrong_path(problem);
-            match in_named_file(call, typed) {
-                Some(path) => failure.only_tip(call.did_you_mean(typed, &path.to_string())),
-                None => failure,
-            }
-        })?;
         Ok(Wanted::Path {
             typed: typed.to_string(),
-            address,
+            address: read_path(call, typed, "")?,
         })
     }
 
@@ -132,20 +124,6 @@ fn needs_one_value(call: &Call, file: &str, address: &Address) -> Failure {
     let words = [file, &address.to_string()].map(shell_word).join(" ");
     let tip = format!("ymlio get --path {words} lists them");
     Failure::new(message).in_file(shown_name(file)).tip(tip)
-}
-
-/// A path as other tools write it, if the file on the command line has a value there.
-fn in_named_file(call: &Call, typed: &str) -> Option<Path> {
-    let path = from_other_tools(typed)?;
-    let content = read_content(std::path::Path::new(&Named::read(&call.value("file")?).file)).ok()?;
-    let tree = ymlio_core::parse(std::str::from_utf8(&content).ok()?);
-    let is_there = |number| tree.find(number, &path).is_ok();
-    (0..tree.documents().len()).any(is_there).then_some(path)
-}
-
-/// A mistake in a path is wrong use and no problem of the file.
-pub(crate) fn wrong_path(problem: Problem) -> Failure {
-    Failure::wrong_use(problem.message).tip(problem.hint)
 }
 
 /// An error if it is not clear, such as for a key that appears twice.
@@ -499,11 +477,12 @@ impl Choice {
         let similar = match wanted {
             Wanted::Path { typed, .. }
                 if problem.is_missing()
-                    && let Some(path) = from_other_tools(typed)
-                    && tree.find(self.document_of(tree, &Address::default()), &path).is_ok() =>
+                    && let Some(right) = from_other_tools(typed)
+                    && has_entries(tree, self.document_of(tree, &Address::default()), &right) =>
             {
-                vec![call.did_you_mean(typed, &path.to_string())]
+                vec![instead_of(call, typed, &right)]
             }
+            Wanted::Path { typed, .. } if problem.is_missing() && needs_language(typed) => return no_language(),
             Wanted::Path { typed, address } if problem.is_missing() && address.count_stars() > 0 => {
                 let similar = closest_address(tree, address).or_else(|| with_other_start(tree, address));
                 let tip = similar.map(|similar| call.did_you_mean(typed, &similar.to_string()));

@@ -381,6 +381,134 @@ fn a_folder_answers_for_all_its_files() {
 }
 
 #[test]
+fn a_path_for_yq_gets_the_one_for_ymlio() {
+    let place = place();
+    place.write("dot.yml", ".hidden: {script: x}\nbuild: {extends: .hidden}\n");
+    let before = place.all();
+    for (arguments, message, tips) in [
+        (
+            vec!["get", "compose.yml", ".services[].image"],
+            "the path .services[].image is written as for yq",
+            vec!["did you mean ymlio get compose.yml 'services[*].image'"],
+        ),
+        (
+            vec!["get", "compose.yml", "$..image"],
+            "the path $..image is written as for JSONPath",
+            vec!["did you mean ymlio get compose.yml '[**].image'"],
+        ),
+        (
+            vec!["get", "compose.yml", "$.services[*].image"],
+            "compose.yml: there is nothing at $: the keys are services",
+            vec!["did you mean ymlio get compose.yml 'services[*].image'"],
+        ),
+        (
+            vec!["set", "compose.yml", ".services[].restart", "always"],
+            "the path .services[].restart is written as for yq",
+            vec!["did you mean ymlio set compose.yml 'services[*].restart' always"],
+        ),
+        (
+            vec!["set", "compose.yml", ".services.db.image = \"x\""],
+            "VALUE is missing",
+            vec!["did you mean ymlio set compose.yml services.db.image x"],
+        ),
+        (
+            vec!["set", "compose.yml", "services.*.restart", "always"],
+            "compose.yml: there is nothing at services.*: there is no key *",
+            vec!["every entry is [*]: ymlio set compose.yml 'services[*].restart' always"],
+        ),
+        (
+            vec!["get", "k8s", "spec.*.image"],
+            "none of the 2 files has spec.*.image",
+            vec!["every entry is [*]: ymlio get k8s 'spec[*].image'"],
+        ),
+        (
+            vec!["delete", "k8s", "spec.*.image"],
+            "none of the 2 files has spec.*.image",
+            vec!["every entry is [*]: ymlio delete k8s 'spec[*].image'"],
+        ),
+        (
+            vec!["get", "k8s", ".metadata.name"],
+            "the path .metadata.name is written as for yq",
+            vec![
+                "did you mean ymlio get k8s metadata.name",
+                "put a key that starts with a dot in double quotes",
+            ],
+        ),
+        (
+            vec![
+                "get",
+                "--path",
+                "compose.yml",
+                "services[*]",
+                "--where",
+                ".services[].restart=no",
+            ],
+            "the path .services[].restart is written as for yq",
+            vec!["did you mean ymlio get --path compose.yml 'services[*]' --where 'services[*].restart=no'"],
+        ),
+        (
+            vec![
+                "get",
+                "--path",
+                "compose.yml",
+                "services[*]",
+                "--without",
+                "services.*.restart",
+            ],
+            "compose.yml: nothing here has services.*.restart, but there is services[*].restart",
+            vec!["did you mean ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'"],
+        ),
+        (
+            vec!["get", "dot.yml", ".hidden.script"],
+            "the path .hidden.script must not start with a dot",
+            vec!["did you mean ymlio get dot.yml '\".hidden\".script'"],
+        ),
+        (
+            vec!["get", "dot.yml", ".build.extends"],
+            "the path .build.extends is written as for yq",
+            vec!["did you mean ymlio get dot.yml build.extends"],
+        ),
+        (
+            vec!["get", "compose.yml", "."],
+            "the path . is written as for yq",
+            vec!["did you mean ymlio get compose.yml ''"],
+        ),
+        (
+            vec!["get", "compose.yml", "services.web.ports[-1]"],
+            "the path services.web.ports[-1] needs a number such as [0] in place of [-1]",
+            vec!["items count from the first one, which is [0]"],
+        ),
+    ] {
+        let ran = place.run(&arguments);
+        ran.expect(2, "", &[&format!("error: {message}")]);
+        let found: Vec<_> = ran
+            .messages
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix("tip: "))
+            .collect();
+        assert_eq!(found, tips, "{arguments:?}");
+    }
+    for arguments in [
+        vec!["get", "compose.yml", ".services | keys"],
+        vec!["get", "compose.yml", ".services[] | select(.restart == null)"],
+        vec!["get", "compose.yml", "services.web.x // 1"],
+        vec!["get", "k8s", "kind | length"],
+        vec!["set", "k8s", "kind | length", "x"],
+        vec!["delete", "compose.yml", "services[?(@.image)]"],
+    ] {
+        place.run(&arguments).expect(
+            2,
+            "",
+            &[
+                "error: ymlio has paths, but no language like the one of yq\n",
+                "tip: https://github.com/mikefarah/yq can do this\n",
+            ],
+        );
+    }
+    assert_eq!(place.all(), before);
+}
+
+#[test]
 fn each_line_is_listed_once() {
     let place = Workplace::new(&[("a.yml", "labels:\n  labels: {x: 1}\n  y: 2\n")]);
     place

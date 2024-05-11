@@ -189,12 +189,13 @@ fn corrected(tree: &Tree, wrong: &Address, only_typing_mistakes: bool) -> Option
     Some(Address(steps)).filter(|address| address != wrong)
 }
 
-/// Converts a path written for yq, jq, JSONPath or as a folder. `None` for anything else.
-pub fn from_other_tools(typed: &str) -> Option<Path> {
+/// Converts a path written for yq, jq, JSONPath or as a folder, also with `*` as every entry. `None` for anything else.
+pub fn from_other_tools(typed: &str) -> Option<Address> {
     let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     let step = |text: &str| match text.parse() {
-        Ok(index) if is_number(text) => Step::Index(index),
-        _ => Step::Key(text.to_string()),
+        _ if text == "*" => Typed::Every,
+        Ok(index) if is_number(text) => Typed::Step(Step::Index(index)),
+        _ => Typed::Step(Step::Key(text.to_string())),
     };
     if typed.contains('/') {
         let parts: Vec<&str> = typed.trim_end_matches('/').split('/').collect();
@@ -202,36 +203,62 @@ pub fn from_other_tools(typed: &str) -> Option<Path> {
             && parts
                 .iter()
                 .all(|part| !part.is_empty() && !part.contains(['.', '[', '"']));
-        return is_folder.then(|| parts.into_iter().map(step).collect());
+        return is_folder.then(|| Address(parts.into_iter().map(step).collect()));
     }
-    let body = typed.strip_prefix('$').unwrap_or(typed);
+    // yq can write a.b as a | .b, and any depth as ..
+    let joined = typed.replace(".. | .", "..").replace(" | .", ".");
+    let body = joined.strip_prefix('$').unwrap_or(&joined);
     let mut rest = body;
     let (mut steps, mut is_other) = (Vec::new(), body.len() < typed.len() || body.starts_with('.'));
     while !rest.is_empty() {
-        rest = rest.strip_prefix('.').unwrap_or(rest);
+        if let Some(after) = rest
+            .strip_prefix("..")
+            .filter(|after| !after.starts_with(['.', '[', '*']))
+        {
+            is_other = true;
+            steps.push(Typed::Anywhere);
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix('.') {
+            is_other |= after.starts_with('[');
+            rest = after;
+        }
         if let Some(inside) = rest.strip_prefix('[') {
             let quote = inside.chars().next().filter(|quote| matches!(quote, '"' | '\''));
             let (text, after) = match quote {
                 Some(quote) => inside.get(1..)?.split_once(&format!("{quote}]"))?,
-                None => inside.split_once(']').filter(|(number, _)| is_number(number))?,
+                None => inside.split_once(']')?,
             };
-            is_other |= quote.is_some();
-            steps.push(if quote.is_some() {
-                Step::Key(text.into())
-            } else {
-                step(text)
-            });
+            is_other |= quote.is_some() || text.is_empty();
+            match quote {
+                Some(_) => steps.push(Typed::Step(Step::Key(text.into()))),
+                None if text.is_empty() => steps.push(Typed::Every),
+                None if text == "*" || is_number(text) => steps.push(step(text)),
+                // such as [name=web]
+                None => steps.extend(format!("[{text}]").parse::<Address>().ok()?.0),
+            }
             rest = after;
             continue;
         }
         let (key, after) = rest.split_at(rest.find(['.', '[']).unwrap_or(rest.len()));
-        if key.is_empty() || key.contains(['"', '\'', '*', '|', '(']) {
+        if key.is_empty() || key != "*" && key.contains(['"', '\'', '*', '|', '(']) {
             return None;
         }
-        steps.push(Step::Key(key.into()));
+        is_other |= key == "*";
+        steps.push(if key == "*" {
+            Typed::Every
+        } else {
+            Typed::Step(Step::Key(key.into()))
+        });
         rest = after;
     }
-    (is_other && !steps.is_empty()).then(|| steps.into_iter().collect())
+    (is_other && !steps.is_empty()).then_some(Address(steps))
+}
+
+/// True for an expression of yq, jq or JSONPath that is more than a path.
+pub fn needs_language(typed: &str) -> bool {
+    ["|", "select(", " // ", "[?", " == ", " = "]
+        .iter()
+        .any(|part| typed.contains(part))
 }
 
 fn as_pointer(path: &Path) -> Path {
@@ -447,11 +474,58 @@ mod tests {
             "$.services.web.ports[0]",
             "services[\"web\"].ports[0]",
             "services/web/ports/0",
+            ".services.web.ports.[0]",
+            ".services | .web.ports[0]",
+            "$['services']['web'].ports[0]",
         ] {
             assert_eq!(from_other_tools(typed).unwrap().to_string(), "services.web.ports[0]");
         }
-        for typed in ["services.web", "services[0]", ".a | keys", "a//b"] {
+        for (typed, expected) in [
+            (".services[].image", "services[*].image"),
+            ("services[].image", "services[*].image"),
+            ("services.*.image", "services[*].image"),
+            ("services/*/image", "services[*].image"),
+            (".services[] | .image", "services[*].image"),
+            ("$.services[*].image", "services[*].image"),
+            (".services.*.ports[]", "services[*].ports[*]"),
+            (".[]", "[*]"),
+            ("..image", "[**].image"),
+            ("$..image", "[**].image"),
+            (".. | .image", "[**].image"),
+            ("$.spec..containers[*].image", "spec[**].containers[*].image"),
+            (".spec.containers[name=web].image", "spec.containers[name=web].image"),
+        ] {
+            let found = from_other_tools(typed).map(|address| address.to_string());
+            assert_eq!(found.as_deref(), Some(expected), "{typed}");
+            assert_eq!(expected.parse::<Address>().ok(), from_other_tools(typed), "{typed}");
+        }
+        for typed in [
+            "services.web",
+            "services[0]",
+            "services[*].image",
+            "[**].image",
+            "a[name=b].c",
+            ".a | keys",
+            "a//b",
+            "web-*",
+            ".a.web-*",
+            ".",
+            "$",
+            "..",
+            "...a",
+            ".a[-1]",
+            ".a[1:2]",
+            ".a[?(@.b)]",
+            "a[",
+            "",
+        ] {
             assert_eq!(from_other_tools(typed), None, "{typed}");
+        }
+        for typed in [".a | keys", ".[] | select(.b)", ".a // 1", "a[?(@.b)]", ".a = 1"] {
+            assert!(needs_language(typed), "{typed}");
+        }
+        for typed in ["a.b", "https://x.y", "a=b", "a[b=c]"] {
+            assert!(!needs_language(typed), "{typed}");
         }
     }
 

@@ -8,6 +8,7 @@ use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::output::{one_line, plural, print_text, say_line, say_notes};
 use crate::places::{Choice, Wanted, misses_star};
 use crate::preview::Changes;
+use crate::spelling::has_entries;
 use crate::writing::save;
 use std::collections::BTreeMap;
 use ymlio_core::suggest::{from_other_tools, typing_mistake};
@@ -209,10 +210,14 @@ impl Changing<'_> {
         let mut problem = about_value(call, request, value, problem);
         if problem.code == "missing-steps" {
             let is_star = matches!(wanted, Wanted::Path { address, .. } if misses_star(now, document, address));
-            let advice = if is_star { "" } else { ", --create adds all of it" };
+            let (reason, _) = problem.message.split_once(". The rest").unwrap_or_default();
             problem = Problem {
                 code: "no-such-key",
-                message: format!("{}{advice}", problem.message),
+                message: if is_star {
+                    reason.to_string()
+                } else {
+                    format!("{}, --create adds all of it", problem.message)
+                },
                 place: None,
                 hint: String::new(),
             };
@@ -375,7 +380,8 @@ fn check_new_key(
     let typed = match wanted {
         Wanted::Path { typed, .. } | Wanted::Line { typed, .. } => typed,
     };
-    if let Some(meant) = from_other_tools(typed).filter(|meant| tree.find(document, meant).is_ok()) {
+    let is_meant = |meant: &Address| meant.count_stars() == 0 && has_entries(tree, document, meant);
+    if let Some(meant) = from_other_tools(typed).filter(is_meant) {
         return Err(
             Failure::new(format!("there is no key {path}, but there is something at {meant}"))
                 .in_file(name)

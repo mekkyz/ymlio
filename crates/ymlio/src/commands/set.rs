@@ -6,6 +6,7 @@ use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
+use ymlio_core::suggest::from_other_tools;
 use ymlio_core::{ReadAs, SetOptions};
 
 pub(super) const ENTRY: Entry = Entry {
@@ -125,11 +126,15 @@ fn without_value(call: &Call, path: &str) -> Failure {
         .split_once('=')
         .filter(|(path, _)| !path.is_empty() && !path.contains('['))
     {
-        Some((left, value)) => failure.tip(format!(
-            "did you mean {} {}",
-            call.corrected(path, left),
-            shell_word(value)
-        )),
+        Some((left, value)) => {
+            // yq writes .a = "b"
+            let value = value.trim();
+            let text = value.strip_prefix('"').and_then(|text| text.strip_suffix('"'));
+            let left = left.trim();
+            let right = from_other_tools(left).map_or(left.to_string(), |right| right.to_string());
+            let command = call.corrected(path, &right);
+            failure.tip(format!("did you mean {command} {}", shell_word(text.unwrap_or(value))))
+        }
         None => failure,
     }
 }

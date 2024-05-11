@@ -163,7 +163,15 @@ pub(crate) enum Typed {
 
 fn no_number(path: &str, inside: &str) -> Problem {
     let message = format!("the path {path} needs a number such as [0] in place of [{inside}]");
-    Problem::new("wrong-path", message, "put a key with brackets in double quotes")
+    let is_from_end = inside
+        .strip_prefix('-')
+        .is_some_and(|number| number.parse::<usize>().is_ok());
+    let hint = if is_from_end {
+        "items count from the first one, which is [0]"
+    } else {
+        "put a key with brackets in double quotes"
+    };
+    Problem::new("wrong-path", message, hint)
 }
 
 pub(crate) fn read_steps(text: &str) -> Result<Vec<Typed>> {
@@ -405,6 +413,7 @@ mod tests {
             ("a[x]", "needs a number"),
             ("a[-1]", "needs a number"),
             ("a[name=web]", "needs a number such as [0] in place of [name=web]"),
+            ("a[-1]", "needs a number such as [0] in place of [-1]"),
             ("a[PORT=]", "needs a number such as [0] in place of [PORT=]"),
             ("a[+1]", "needs a number"),
             ("a[99999999999999999999999]", "needs a number"),

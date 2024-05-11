@@ -7,7 +7,8 @@ use crate::input::{Source, shown_name};
 use crate::output::{plural, say_note};
 use crate::places::{Choice, Named, Places, Wanted};
 use crate::search::find_most_yaml;
-use crate::spelling::Spelling;
+use crate::spelling::{Spelling, no_language};
+use ymlio_core::suggest::needs_language;
 use ymlio_core::{Address, NodeId, Path, Problem, Tree};
 
 pub(super) struct Question<'call> {
@@ -170,6 +171,10 @@ impl<'call> Question<'call> {
         let mistakes = [&path].into_iter().chain(&conditions);
         if let Some(mistake) = mistakes.filter_map(|spelling| spelling.mistake(self.call)).next() {
             rest.failures.push(mistake.in_file(shown_name(&self.word)));
+            return Err(rest.into_failure());
+        }
+        if !has_start && needs_language(&typed) {
+            rest.failures.push(no_language());
             return Err(rest.into_failure());
         }
         if !has_start {

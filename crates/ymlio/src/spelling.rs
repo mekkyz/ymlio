@@ -2,9 +2,11 @@
 
 use crate::command_line::Call;
 use crate::conditions::Condition;
-use crate::failure::Failure;
-use ymlio_core::suggest::{address_without_typing_mistakes, closest_address};
-use ymlio_core::{Address, Tree};
+use crate::failure::{Failure, Result};
+use crate::files::read_content;
+use crate::places::Named;
+use ymlio_core::suggest::{address_without_typing_mistakes, closest_address, from_other_tools, needs_language};
+use ymlio_core::{Address, Step, Tree};
 
 /// A path or a condition on the command line.
 pub(crate) struct Spelling {
@@ -25,6 +27,86 @@ pub(crate) struct Spelling {
 pub(crate) fn with_other_start(tree: &Tree, path: &Address) -> Option<Address> {
     let (start, rest) = path.split_before_stars();
     closest_address(tree, &start).map(|start| start.join(&rest))
+}
+
+/// Reads a path of the command line. `end` stands behind it in the same word, such as `=nginx:1.27`.
+pub(crate) fn read_path(call: &Call, typed: &str, end: &str) -> Result<Address> {
+    let problem = match typed.parse() {
+        Ok(address) => return Ok(address),
+        Err(problem) => problem,
+    };
+    // a mistake in a path is wrong use and no problem of the file
+    let failure = Failure::wrong_use(problem.message);
+    let tip = |right: &Address| call.did_you_mean(&format!("{typed}{end}"), &format!("{right}{end}"));
+    let with_dot = with_quoted_dot(typed);
+    // the whole file
+    let other = from_other_tools(typed).or_else(|| (typed == ".").then(Address::default));
+    let is_known = |address: &Option<Address>| is_in_named_file(call, address.as_ref()?);
+    let is_dot_in_file = is_known(&with_dot);
+    if is_dot_in_file == Some(true)
+        && is_known(&other) != Some(true)
+        && let Some(right) = &with_dot
+    {
+        return Err(failure.tip(tip(right)));
+    }
+    let Some(right) = other else {
+        return Err(if needs_language(typed) {
+            no_language()
+        } else {
+            failure.tip(problem.hint)
+        });
+    };
+    let is_there = is_known(&Some(right.clone()));
+    // a..b has one dot too many, unless there is a b below a
+    let is_slip = right.count_stars() == 0 || typed.trim_start_matches('.').contains("..");
+    if is_there == Some(false) && is_slip && !typed.starts_with('$') {
+        return Err(failure.tip(problem.hint));
+    }
+    let program = if typed.starts_with('$') { "JSONPath" } else { "yq" };
+    let failure = Failure::wrong_use(format!("the path {typed} is written as for {program}")).tip(tip(&right));
+    // nobody has looked into the files of a folder yet
+    Err(if is_there.is_none() && with_dot.is_some() {
+        failure.tip(problem.hint)
+    } else {
+        failure
+    })
+}
+
+/// A key such as `.hidden` needs quotes.
+fn with_quoted_dot(typed: &str) -> Option<Address> {
+    let name = typed.strip_prefix('.')?;
+    let (name, rest) = name.split_at(name.find(['.', '[']).unwrap_or(name.len()));
+    let key: Address = format!("\".{name}\"").parse().ok().filter(|_| !name.is_empty())?;
+    let whole = format!("{key}{rest}");
+    whole.parse().ok()
+}
+
+/// `None` if the command line does not name one file that can be read.
+fn is_in_named_file(call: &Call, address: &Address) -> Option<bool> {
+    let content = read_content(std::path::Path::new(&Named::read(&call.value("file")?).file)).ok()?;
+    let tree = ymlio_core::parse(std::str::from_utf8(&content).ok()?);
+    Some((0..tree.documents().len()).any(|number| has_entries(&tree, number, address)))
+}
+
+/// True if there is a value, or an entry that could have it.
+pub(crate) fn has_entries(tree: &Tree, document: usize, address: &Address) -> bool {
+    tree.matches(document, address).is_ok_and(|places| !places.is_empty())
+}
+
+/// The command with a path in place of one that was written for another program.
+pub(crate) fn instead_of(call: &Call, typed: &str, right: &Address) -> String {
+    let is_star = |step: &Step| step.as_key() == Some("*");
+    let path: ymlio_core::Result<ymlio_core::Path> = typed.parse();
+    if path.is_ok_and(|path| path.steps().iter().any(is_star)) {
+        format!("every entry is [*]: {}", call.corrected(typed, &right.to_string()))
+    } else {
+        call.did_you_mean(typed, &right.to_string())
+    }
+}
+
+pub(crate) fn no_language() -> Failure {
+    Failure::wrong_use("ymlio has paths, but no language like the one of yq")
+        .tip("https://github.com/mikefarah/yq can do this")
 }
 
 impl Spelling {
@@ -56,8 +138,11 @@ impl Spelling {
             return;
         }
         let below_entries = self.entries.as_ref().map(|entries| entries.join(&self.address));
-        self.meant = address_without_typing_mistakes(tree, &self.address)
-            .or(below_entries.filter(|address| leads_somewhere(tree, address)));
+        let other = from_other_tools(&self.address.to_string());
+        self.meant = address_without_typing_mistakes(tree, &self.address).or_else(|| {
+            let mut others = below_entries.into_iter().chain(other);
+            others.find(|address| leads_somewhere(tree, address))
+        });
         if self.similar.is_none() {
             self.similar = self.meant.clone().or_else(|| closest_address(tree, &self.address));
         }
@@ -76,7 +161,13 @@ impl Spelling {
     /// The command with another path if this one starts with a key that is nowhere.
     pub(crate) fn advice(&self, call: &Call) -> String {
         let similar = self.similar.as_ref().or(self.other_start.as_ref());
-        similar.map(|similar| self.tip(call, similar)).unwrap_or_default()
+        if let Some(similar) = similar {
+            return self.tip(call, similar);
+        }
+        let other = from_other_tools(&self.typed).filter(|right| right.count_stars() > 0);
+        other
+            .map(|right| instead_of(call, &self.typed, &right))
+            .unwrap_or_default()
     }
 
     /// The closest path, if this one leads nowhere.
