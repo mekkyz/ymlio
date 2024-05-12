@@ -31,3 +31,6 @@ export const offer = (message, actions = {}) => {
 
 /** A question that has to be answered. Returns the button, `undefined` for none. */
 export const ask = (question, ...buttons) => window.showWarningMessage(plain(question), { modal: true }, ...buttons);
+
+/** The same without a window in front of the texts. Only errors stay there until somebody answers. */
+export const askBeside = (question, ...buttons) => window.showErrorMessage(plain(question), ...buttons);

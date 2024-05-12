@@ -219,7 +219,8 @@ module.exports = {
     await edit("1.27", "1.30");
     await change("web.yml", "1.27", "1.28");
     const messages = await run("putBack", document.uri, "Compare", "Take the Part");
-    assert.deepEqual(messages.slice(1), [["Take the Part", "Keep compose.yml"], isBack("web.yml")]);
+    const question = "On the left is web.yml in compose.yml, on the right is the part. Which one is right?";
+    assert.deepEqual(messages.slice(1), [question, isBack("web.yml")]);
     const tabs = vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs).map(({ input }) => input);
     const { original, modified } = tabs.find((input) => input instanceof vscode.TabInputTextDiff);
     assert.match((await vscode.workspace.openTextDocument(original)).getText(), /1\.30/);
@@ -236,6 +237,7 @@ module.exports = {
     await change("db.yml", ":17", ":18");
     const messages = await run("putBack", document.uri, "Compare Each", "Keep compose.yml", "Take the Part");
     assert.equal(messages[0], "web.yml, db.yml and compose.yml have both changed since the split.");
+    assert.match(messages[2], /^On the left is db\.yml in compose\.yml, .* \(2 of 2\)$/);
     assert.equal(messages.at(-1), `${isBack("db.yml")} web.yml is older than compose.yml and stayed out.`);
     assert.equal(document.getText(), shop.replace("1.27", "1.30").replace(":17", ":18"));
     await document.save();

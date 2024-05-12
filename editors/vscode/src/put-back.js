@@ -19,7 +19,7 @@ import {
 } from "./files.js";
 import { isSame, match, sort } from "./match.js";
 import { print, printsOf, withNewName } from "./memory.js";
-import { about, are, ask, offer, report, some } from "./messages.js";
+import { about, are, ask, askBeside, offer, report, some } from "./messages.js";
 import { documentOf, share } from "./split.js";
 
 const { Directory } = vscode.FileType;
@@ -141,17 +141,14 @@ const decide = async (pair, { both, back, older, missing }, decided) => {
 
 /** Fills `decided`. False if somebody stops. */
 const compareEach = async ({ file, folder }, both, decided) => {
-  const choices = [
-    { label: "Take the Part", state: "back" },
-    { label: `Keep ${nameOf(file)}`, state: "older" },
-  ];
+  const name = nameOf(file);
+  const [take, keep] = ["Take the Part", `Keep ${name}`];
   for (const [index, side] of both.entries()) {
     await showDifference(file, folder, side);
-    const title = both.length === 1 ? side.shown : `${side.shown}, ${index + 1} of ${both.length}`;
-    // it stays open while somebody looks at both texts
-    const choice = await vscode.window.showQuickPick(choices, { title, ignoreFocusOut: true });
-    if (!choice) return false;
-    decided.set(side.shown, choice.state);
+    const count = both.length === 1 ? "" : ` (${index + 1} of ${both.length})`;
+    const answer = await askBeside(`On the left is ${side.shown} in ${name}, on the right is the part. Which one is right?${count}`, take, keep);
+    if (!answer) return false;
+    decided.set(side.shown, answer === take ? "back" : "older");
   }
   return true;
 };
