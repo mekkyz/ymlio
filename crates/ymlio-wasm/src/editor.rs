@@ -318,11 +318,11 @@ fn rename(text: &str, at: &Path, old: &str, new: &str) -> Option<String> {
     let part = &before.files().iter().find(|file| file.name == old)?.part;
     let key = tree.find(part.document, &part.path).ok()?.key?;
     let fits = |after: &Plan| {
-        let pairs = before.files().iter().zip(after.files());
+        let mut pairs = before.files().iter().zip(after.files());
         let is_same = |(one, two): (&PlannedFile, &PlannedFile)| {
             two.name == if one.name == old { new } else { &one.name } && one.part.text == two.part.text
         };
-        before.files().len() == after.files().len() && pairs.map(is_same).all(|is_same| is_same)
+        before.files().len() == after.files().len() && pairs.all(is_same)
     };
     let last = new.rsplit('/').next()?;
     let names = [last, new].map(|name| [name.strip_suffix(".yml").unwrap_or(name), name]);
