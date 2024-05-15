@@ -284,6 +284,14 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     assert.deepEqual(found, []);
   });
 
+  test("the columns of ymlio log can be read on a normal screen", async () => {
+    for (const path of ["docs/log/", "docs/commands/log/"]) {
+      const tab = await open(path);
+      const heights = await tab.$$eval('[data-language="console"], [data-language="text"]', (blocks) => blocks.flatMap((block) => [...block.querySelectorAll(".ec-line")].map((line) => line.offsetHeight)));
+      assert.ok(heights.length > 10 && heights.every((height) => height === Math.min(...heights)), `${path}: ${heights.join(" ")}`);
+    }
+  });
+
   test("a wrong address leads to a page with a way out", async () => {
     const tab = await open("nothing/here/");
     const links = await tab.$$eval("main a", (all) => all.map((link) => link.pathname));
