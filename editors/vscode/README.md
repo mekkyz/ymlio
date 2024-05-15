@@ -57,6 +57,7 @@ workflows of GitHub, and `{{ }}` without quotes in files that a program fills in
 ## What it does not do
 
 - Files with templates, such as those of Helm, are not checked for mistakes. The same goes for files with more than 8 MB.
+- At most 1,000 values of a file are marked.
 - In a folder that you do not trust, files are checked and repaired, but not split.
 - It checks open files only. For a whole folder, for git hooks and for GitHub Actions there is
   [ymlio lint](https://ymlio.com/docs/commands/ymlio-lint/), part of the [program for the terminal](https://ymlio.com/).
