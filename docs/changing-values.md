@@ -155,6 +155,39 @@ note: compose.yml: services.web.deploy is a new key
 changed compose.yml (2 lines added, 12 stay exactly as they are)
 ```
 
+## At every service
+
+`[*]` in a path means every entry of a map or a list, here every service. `--without` leaves out the ones that have the key already:
+
+<!-- file: server.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27
+    restart: unless-stopped
+  worker:
+    image: shop/worker:2.1
+  db:
+    image: postgres:17
+    restart: "no"
+```
+
+```console
+$ ymlio set server.yml 'services[*].restart' always --without 'services[*].restart'
+server.yml:7  services.worker.restart  new: always
+changed server.yml (1 line added, 9 stay exactly as they are)
+$ ymlio set server.yml 'services[*].restart' always
+server.yml:4   services.web.restart  unless-stopped -> always
+server.yml:10  services.db.restart   "no" -> "always"
+changed server.yml (2 lines changed, 8 stay exactly as they are)
+$ ymlio delete server.yml 'services[*].restart' --where 'services[*].image=nginx:1.27'
+server.yml:4  services.web.restart  removed: always
+changed server.yml (1 line removed, 9 stay exactly as they are)
+```
+
+Either all of them are changed or none. `[**]` is any depth, and [how to write a path](path-syntax.md#several-values-at-once) says what a
+condition is about.
+
 ## In many files at once
 
 Name a folder instead of a file. `--where` picks the objects by one of their values:
@@ -177,7 +210,8 @@ But templates with lines such as `{{- if }}` are only left out and named, so [ch
 A pattern such as `'k8s/*.yml'` takes only the `.yml` files in `k8s` itself, and `'k8s/**/*.yml'` goes deeper. Write it in quotes, so that
 your shell leaves it alone.
 
-A file without this path stays as it is. If you want to add a key everywhere, `--create` needs a `--where` that says which objects get it.
+A file without this path stays as it is. If you want to add a key everywhere, `--create` needs a `--where` or a `[*]` that says which
+objects or entries get it.
 
 ## Edit one part in your editor
 
@@ -234,8 +268,8 @@ If another place still uses the entry with an alias (`*name`), it is not deleted
 
 ## If another tool fits better
 
-[yq](https://github.com/mikefarah/yq) is the better choice for searching in files, for a value that has to be computed, and for JSON, XML
-or TOML. It writes the whole file again, so blank lines and spaces can change. In a Python script,
+[yq](https://github.com/mikefarah/yq) is the better choice for a value that has to be computed, for questions with "or" or "larger than",
+and for JSON, XML or TOML. It writes the whole file again, so blank lines and spaces can change. In a Python script,
 [ruamel.yaml](https://pypi.org/project/ruamel.yaml/) keeps the comments and PyYAML drops them. `sed` changes only what you tell it to, but
 it does not know which `image:` belongs to which service.
 

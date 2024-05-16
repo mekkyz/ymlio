@@ -37,6 +37,8 @@ All commands take the same forms:
 | `web.ports.0` | the same, and the shell leaves it alone |
 | `containers[name=log]` | the item with this `name` |
 | `web.env[PORT=]` | the item that starts with `PORT=`, here `PORT=80` |
+| `services[*].image` | the image of every service, [several values at once](#several-values-at-once) |
+| `[**].image` | every image, however deep |
 | `containers[+]` | a new item at the end, only for `set` |
 | `''` | the whole document |
 
@@ -47,6 +49,38 @@ Put a path with brackets in single quotes, because shells such as zsh give `[ ]`
 
 If a file has several documents, `--document` says in which one the path is:
 [Change one document](documents.md#change-one-document).
+
+## Several values at once
+
+`[*]` is every entry of a map or a list. `[**]` is any depth, and a key has to follow it:
+
+```console
+$ ymlio get shop.yml 'containers[*].name'
+web
+log
+$ ymlio paths shop.yml '[**].image'
+web.image	nginx:1.27
+containers[0].image	nginx:1.27
+containers[1].image	fluent-bit:3.1
+```
+
+`get`, `paths`, `set` and `delete` take such a path, for a file, a folder or a pattern such as `'k8s/*.yml'`. `--where` keeps the entries
+in which a condition is true, and `--without` the others:
+
+```console
+$ ymlio get --path shop.yml 'containers[*]' --where 'containers[*].image=nginx:1.27'
+containers[0]
+$ ymlio get --path shop.yml 'containers[*]' --without 'containers[*].image=nginx:1.27'
+containers[1]
+```
+
+`--without 'containers[*].image'`, with no value behind it, finds the containers that have no `image` at all.
+
+If a condition starts with the same `[*]` as the path, it is about the same entry. With the same `[**]`, it is about the map in which the
+key was found, so `'[**].image' --without '[**].restart'` finds each image that has no `restart` next to it. Any other condition is about
+the whole document, and one place that fits is enough. If you give several conditions, all of them must be true.
+
+In a path that starts with a `/`, a `*` is always a normal key.
 
 ## Keys with dots and slashes
 
@@ -125,8 +159,14 @@ tab key completes the keys of the file while you type.
 | `.spec.replicas` | `spec.replicas` |
 | `.ports[0]` | `ports[0]` |
 | `.containers[] \| select(.name == "web") \| .image` | `containers[name=web].image` |
+| `.containers[].image` | `containers[*].image` |
+| `.. \| select(has("image")) \| .image` | `[**].image` |
+| `.services[] \| select(has("restart") \| not) \| path` | `get --path FILE 'services[*]' --without 'services[*].restart'` |
 | `.["database.yml"].production` | `'"database.yml".production'` or `/database.yml/production` |
 | `strenv(TAG)` | `"$TAG"`, the shell puts the value in |
 
-A path in ymlio leads to one value, so there is no `*`, no `..` and nothing that computes. `[-1]` for the last item does not exist either.
-One call cannot list all images of a folder. Take [yq](https://github.com/mikefarah/yq) for that, or `ymlio paths` for each file.
+ymlio has paths and conditions, and no language. A second `--where` means "and". For "or", larger and smaller, parts of a text, a new value
+made from the old one, or two values side by side, take [yq](https://github.com/mikefarah/yq). `[-1]` for the last item does not exist
+either.
+
+Conditions compare texts, so `privileged=true` does not find `yes`. `ymlio lint` finds [such words](lint.md#boolean-word).

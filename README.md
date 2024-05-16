@@ -63,14 +63,14 @@ first ([what to do then](docs/way-back.md#the-parts-win)).
 ## What else it does
 
 - `ymlio split k8s.yml -o k8s` writes [one file for each object](docs/documents.md) of a Kubernetes manifest.
-- `ymlio set k8s 'spec.template.spec.containers[name=web].image' shop/web:1.10.0` changes
+- `ymlio set k8s '[**].containers[name=web].image' shop/web:1.10.0` changes
   [an image version in a whole folder](docs/image-versions.md) of manifests.
 - `ymlio log compose.yml services.web.image` shows [who changed a value](docs/log.md) in git, even if somebody formatted the file later.
 - `ymlio lint .` finds [broken files](docs/problems.md) and [values such as `no` and `3.10`](docs/surprising-values.md), also
   [in GitHub Actions](docs/github-actions.md).
 - `ymlio compose.yml` opens the file as in the recording ([all keys](docs/view.md)).
 
-For queries, and for JSON, XML or TOML, [yq](https://github.com/mikefarah/yq) is the better tool.
+For calculations, and for JSON, XML or TOML, [yq](https://github.com/mikefarah/yq) is the better tool.
 
 ## Is it safe?
 
