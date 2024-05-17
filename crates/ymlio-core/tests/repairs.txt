@@ -1054,7 +1054,7 @@ services:
   db:
 <TAB>environment:
 <TAB><TAB>TZ: UTC
--> 1) 3:1 tab: a tab is used for the indentation, but YAML allows only spaces there
+-> 1) 3:1 tab: a tab is used for the indentation, but YAML allows only spaces there, here and on 4 more lines
    write 4 spaces and no tab
 -> 2) 3:1 tab: a tab is used for the indentation, but YAML allows only spaces there, here and on 4 more lines
    write 2 spaces and no tab
