@@ -30,7 +30,7 @@ const part = new Editor(byId("part"));
 /** Every file of this visit: its name, its text, and the text that it is compared with. */
 const files = [];
 let file;
-/** What the library said about the file, and its parts as they are now. Changed parts are put back into `base`. */
+/** What the library said about the file, and its parts as they are now. */
 const nothing = { parts: [], findings: [], notes: [], change: null };
 let view = nothing;
 let open = null;
@@ -119,8 +119,10 @@ const showBusy = (isShown) => {
   if (isShown) {
     slow = setTimeout(() => {
       byId("busy").hidden = false;
-      // the old part belongs to another text
-      if (!open) showOpen();
+      if (open) return;
+      // the old part and the old numbers belong to another text
+      showOpen();
+      byId("changes").hidden = byId("traps").hidden = true;
     }, pause);
   } else byId("busy").hidden = true;
 };
@@ -256,7 +258,7 @@ const showWhole = (answer) => {
   const pieces = change?.summary.split(/(?=, )/) ?? [];
   // the first piece is never cut, and on a phone it has no " line"
   byId("changes").style.setProperty("--first", pieces[0]?.length);
-  byId("changes").style.setProperty("--long", pieces[0]?.match(/ lines?/)[0].length);
+  byId("changes").style.setProperty("--long", pieces[0]?.match(/ lines?|$/)[0].length);
   byId("changes").replaceChildren(...pieces.map((words) => create("span", {}, ...words.split(/( lines?)/).map((word) => (word.startsWith(" line") ? create("span", { className: "long" }, word) : word)))));
   byId("traps").hidden = !findings.length && !remark;
   byId("traps").textContent = findings.length ? plural(findings.length, "trap") : "template";
@@ -565,17 +567,45 @@ const showLink = (link) => {
   history.replaceState(null, "", link ? `#${link}` : location.pathname + location.search);
 };
 
-const openLink = async () => {
-  const link = location.hash.slice(1);
+const openLink = async (link) => {
+  if (!link) return;
   const given = await unpack(link);
-  if (given) show(add({ ...given, known: given.before, link }));
-  return Boolean(given);
+  if (given) return show(add({ ...given, known: given.before, link }));
+  showLink(file.link);
+  notify("This link is not complete. Ask for it again.");
 };
-addEventListener("hashchange", openLink);
+addEventListener("hashchange", () => openLink(location.hash.slice(1)));
+
+/** The files stay in this tab when the page is loaded again, without the steps back. */
+const keep = () => {
+  if (!file) return;
+  const kept = files.map((one) => ({ ...one, ...(one === file && state()), steps: [], undone: [] }));
+  try {
+    sessionStorage.removeItem("files");
+    sessionStorage.setItem("files", JSON.stringify([files.indexOf(file), kept]));
+  } catch {
+    // too many large files, or a browser without storage
+  }
+};
+const kept = () => {
+  try {
+    return JSON.parse(sessionStorage.getItem("files"));
+  } catch {
+    return null;
+  }
+};
+addEventListener("pagehide", keep);
+document.addEventListener("visibilitychange", () => document.hidden && keep());
 
 const theme = document.querySelector("header select");
 if (theme) {
   theme.value = root.dataset.theme ?? "auto";
+  // a page from the memory of the browser does not know what was chosen after it
+  addEventListener("pageshow", ({ persisted }) => {
+    if (!persisted) return;
+    theme.value = localStorage.getItem("starlight-theme") || "auto";
+    theme.dispatchEvent(new Event("change"));
+  });
   theme.addEventListener("change", () => {
     const value = theme.value === "auto" ? "" : theme.value;
     if (value) root.dataset.theme = value;
@@ -612,11 +642,17 @@ const start = async () => {
   showBusy(true);
   const library = load("ymlio.wasm").then((answer) => answer.arrayBuffer());
   startWorker();
-  const names = ["compose.yml", "kubernetes.yml", "broken.yml"];
-  const texts = await Promise.all(names.map(async (name) => (await load(`examples/${name}`)).text()));
-  names.forEach((name, number) => add({ name, text: texts[number], known: texts[number] }));
-  files[0].text = files[0].text.replace("nginx:1.27", "nginx:1.29");
-  if (!(await openLink())) show(files[0]);
+  const link = location.hash.slice(1);
+  const [number, before] = kept() ?? [0];
+  if (before) files.push(...before);
+  else {
+    const names = ["compose.yml", "kubernetes.yml", "broken.yml"];
+    const texts = await Promise.all(names.map(async (name) => (await load(`examples/${name}`)).text()));
+    names.forEach((name, number) => add({ name, text: texts[number], known: texts[number] }));
+    files[0].text = files[0].text.replace("nginx:1.27", "nginx:1.29");
+  }
+  show(files[number]);
+  if (link !== file.link) await openLink(link);
   document.querySelector("main").classList.add("ready");
   await startLibrary(await library);
   isReady = true;

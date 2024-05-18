@@ -37,7 +37,7 @@ test("a changed part changes one line, and the places in it are right", async ()
   const pieces = back.change.new.flatMap(([, pieces]) => pieces.map(([start, end]) => back.text.slice(start, end)));
   assert.deepEqual(pieces, ["🎉", "18"]);
   assert.deepEqual(back.change.new.map(([line, , was]) => [line, was]), [[16, "postgres://shop:shop@db/shop"], [26, "postgres:17"]]);
-  assert.deepEqual(back.findings.map(({ start, end }) => back.text.slice(start, end)), ["no"]);
+  assert.deepEqual(back.findings.map(({ start, end }) => back.text.slice(start, end)), ["3.10"]);
 });
 
 test("the lines of each part are the ones it was made of", async () => {

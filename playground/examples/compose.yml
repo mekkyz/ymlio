@@ -19,8 +19,8 @@ services:
 
   migrate:
     build: .
+    environment: {PYTHON_VERSION: 3.10}
     command: python manage.py migrate
-    restart: no
 
   db:
     image: postgres:17 # 18 wants the volume one folder up
