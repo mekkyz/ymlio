@@ -111,6 +111,13 @@ fn each_law_lets_a_right_result_pass_and_stops_a_wrong_one() {
             "a: &x 2\nb: *x\nc: 2\n",
             "",
         ),
+        (
+            "- name: a\n  v: 1\n",
+            "- name: a\n",
+            "a:\n- name: a\n",
+            "a:\n- name: a\n",
+            "both sides changed the file",
+        ),
         // a line
         (
             "a: 1\nb: 1\n",
@@ -179,6 +186,36 @@ fn each_law_lets_a_right_result_pass_and_stops_a_wrong_one() {
             "a: 1\n# x\nb: 1\n",
             "n: 1\na: 1\n# x\nb: 1\n",
             "",
+        ),
+        // a new entry stays in its part of a block, below the same heading
+        (
+            "# x\na: 1\n",
+            "# x\na: 1\n\n# y\nb: 1\n",
+            "# x\na: 1\n\nn: 1\n",
+            "# x\na: 1\n\nn: 1\n\n# y\nb: 1\n",
+            "",
+        ),
+        (
+            "# x\na: 1\n",
+            "# x\na: 1\n\n# y\nb: 1\n",
+            "# x\na: 1\n\nn: 1\n",
+            "# x\na: 1\n\n# y\nb: 1\n\nn: 1\n",
+            "n would be in another part",
+        ),
+        // and beside the entry that it was written to
+        (
+            "a: 1\nz: 1\n",
+            "b: 1\nz: 1\n",
+            "a: 1\nz: 1\nn: 1\n",
+            "b: 1\nz: 1\nn: 1\n",
+            "",
+        ),
+        (
+            "a: 1\nz: 1\n",
+            "a: 1\ny: 1\n",
+            "a: 1\nz: 1\nn: 1\n",
+            "a: 1\ny: 1\nn: 1\n",
+            "the entry beside n is replaced",
         ),
         // a new name
         ("a: 1\nz: 1\n", "b: 1\nz: 1\n", "a: 1\nz: 2\n", "b: 1\nz: 2\n", ""),

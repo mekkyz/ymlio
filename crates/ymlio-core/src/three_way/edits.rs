@@ -51,6 +51,12 @@ impl Edit<'_> {
     fn starts_a_part(&self) -> bool {
         self.new.first().is_some_and(is_free)
     }
+
+    /// True if what stands below it has a new heading.
+    fn starts_with_comment(&self) -> bool {
+        let mut start = self.new.iter().take_while(|line| is_free(line));
+        start.any(|line| !line.trim().is_empty())
+    }
 }
 
 /// True for an empty line or a comment.
@@ -79,6 +85,7 @@ fn put_in(base: &str, b: &Version, first: &[Edit], second: &[Edit]) -> Result<St
             edit.last,
             std::cmp::Reverse(edit.depth),
             edit.has_open_end(),
+            edit.starts_with_comment(),
             edit.starts_a_part(),
         )
     });

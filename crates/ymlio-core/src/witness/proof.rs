@@ -70,14 +70,14 @@ fn one_rule<T: PartialEq>(tables: [&BTreeMap<Place, T>; 4], names: &Names) -> Re
 fn check_kinds(tables: [&Tables; 3], names: &Names) -> Result<(), Doubt> {
     let [b, o, t] = tables;
     for place in names.all() {
-        let has = |is_wanted: fn(&Value) -> bool| {
-            tables
-                .iter()
-                .filter_map(|tables| tables.values.get(&place))
-                .any(is_wanted)
-        };
-        let is_mixed = has(|value| !matches!(value, Value::Whole(_)))
-            && has(|value| matches!(value, Value::Whole(data) if !data.is_nothing()));
+        let kinds: [fn(&Value) -> bool; 3] = [
+            |value| matches!(value, Value::Map),
+            |value| matches!(value, Value::List(_)),
+            |value| matches!(value, Value::Whole(data) if !data.is_nothing()),
+        ];
+        let values = tables.map(|tables| tables.values.get(&place));
+        let has = |is_kind: &&fn(&Value) -> bool| values.iter().flatten().any(|value| is_kind(value));
+        let is_mixed = kinds.iter().filter(has).count() > 1;
         let [b, o, t] = [b, o, t].map(|tables| tables.whole.get(&place));
         if is_mixed && rule(b, o, t).is_none() {
             return Err(Doubt::new(format!("both sides changed {}", names.show(place))));
@@ -169,6 +169,8 @@ struct Beside {
     below: Option<Place>,
     /// The last entry up to this one with a comment or an empty line above it.
     start: Option<Place>,
+    /// The last one with a comment.
+    heading: Option<Place>,
 }
 
 fn neighbours(tables: &Tables, names: &Names) -> HashMap<Place, Beside> {
@@ -177,18 +179,19 @@ fn neighbours(tables: &Tables, names: &Names) -> HashMap<Place, Beside> {
     for place in tables.order.iter().copied() {
         let above = last.insert(names.parent(place), place);
         let before = above.and_then(|above| found.get_mut(&above));
-        let start = before.and_then(|before| {
+        let (start, heading) = before.map_or((None, None), |before| {
             before.below = Some(place);
-            before.start
+            (before.start, before.heading)
         });
-        let is_start =
-            tables.above.get(&place).is_some_and(|lines| !lines.is_empty()) || !tables.comments(place).is_empty();
+        let free = tables.above.get(&place).copied().unwrap_or_default();
+        let has_comment = !tables.comments(place).is_empty() || free.iter().any(is_comment);
         found.insert(
             place,
             Beside {
                 above,
                 below: None,
-                start: if is_start { Some(place) } else { start },
+                start: Some(place).filter(|_| has_comment || !free.is_empty()).or(start),
+                heading: Some(place).filter(|_| has_comment).or(heading),
             },
         );
     }
@@ -204,13 +207,13 @@ fn check_parts(b: &Tables, side: &Tables, r: &Tables, names: &Names) -> Result<(
         let (Some(here), Some(there)) = (here.get(&place), there.get(&place)) else {
             continue;
         };
-        let is_same_part = match (here.start, there.start) {
+        let has_same_start = match (here.start, there.start) {
             (Some(one), Some(two)) => {
                 one == two && side.above.get(&one) == r.above.get(&two) && side.comments(one) == r.comments(two)
             }
             (one, two) => one == two,
         };
-        if !is_same_part {
+        if !has_same_start || here.heading != there.heading {
             return Err(Doubt::new(format!(
                 "{} would be in another part of its block",
                 names.show(place)
