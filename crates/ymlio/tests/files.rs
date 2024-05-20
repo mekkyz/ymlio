@@ -711,7 +711,7 @@ fn lint_says_each_cause_once() {
     ]);
     let tab = place.run(&["lint", "tab.yml"]);
     let finding = "tab.yml:2:1: This is not valid YAML: a tab is used for the indentation. Use spaces, YAML does not allow tabs here. (syntax)\n";
-    let repair = "tab.yml:2: possible repair: write spaces and no tab\n  - 2 | \tb: 1\n  - 3 | \tc: 2\n  + 2 |   b: 1\n  + 3 |   c: 2\n\n  \
+    let repair = "tab.yml:2: possible repair: write 2 spaces and no tab\n  - 2 | \tb: 1\n  - 3 | \tc: 2\n  + 2 |   b: 1\n  + 3 |   c: 2\n\n  \
                   With this change the file can be read. Nothing was written.\n\n1 finding in 1 file\n";
     tab.expect(1, finding, &[]);
     assert_eq!(tab.messages, repair);
