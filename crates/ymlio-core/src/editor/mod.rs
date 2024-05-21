@@ -293,14 +293,17 @@ pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, op
     let number = gap.collection.map_or(0, |id| places.tree.children(id).count());
     let (text, checked) = match gap.collection {
         Some(collection) => {
-            template::check(
+            template::check_collection(
                 places,
                 collection,
                 &path.steps().iter().take(gap.depth).cloned().collect(),
             )?;
             insert(places, collection, &[entry], false)
         }
-        None => first_in_document(places, &entry),
+        None => {
+            template::check_empty(places)?;
+            first_in_document(places, &entry)
+        }
     }
     .map_err(|problem| problem.during(format!("{path} cannot be added")))?;
     if is_new_key {

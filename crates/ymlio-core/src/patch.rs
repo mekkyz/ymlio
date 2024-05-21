@@ -331,7 +331,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
     if let Some(alias) = found.alias.or((collection != found.value).then_some(found.value)) {
         return Err(template::comes_from_alias(places, alias, &around));
     }
-    template::check(places, collection, &around)?;
+    template::check_collection(places, collection, &around)?;
     let count = places.tree.children(collection).count();
     let key = position
         .is_none()

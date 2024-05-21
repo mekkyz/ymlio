@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.2
+
+### Fixed
+
+- `set` and `patch` add no key to a value that is only `{{ name }}`, and none to a template of Helm or Jinja without a value that ymlio can
+  read. Before, the result was a broken template or a key that was there twice.
+
 ## Not released yet
 
 ### Fixed
