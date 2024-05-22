@@ -32,7 +32,7 @@ const isHidden = (tab, selector) => tab.$eval(selector, (found) => !found.checkV
 const until = async (tab, read, expected) => {
   let found;
   for (const end = Date.now() + 15_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 20))) {
-    found = await read(tab);
+    found = await read(tab).catch(({ message }) => message);
     if (expected instanceof RegExp ? expected.test(found) : JSON.stringify(found) === JSON.stringify(expected)) return;
   }
   if (expected instanceof RegExp) assert.match(found, expected);
