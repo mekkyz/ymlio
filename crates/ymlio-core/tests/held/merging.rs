@@ -517,8 +517,7 @@ fn finds_other_data(judges: &[Judge], choices: &mut Choices, base: &str, side: &
         let kind = choices.below(PLANTED);
         let wrong = plant(choices, kind, side, [base, side, side]);
         let is_other = judges.iter().any(|judge| {
-            let data =
-                |text: &str| documents(*judge, text).map(|all| all.iter().map(|one| whole(one)).collect::<Vec<_>>());
+            let data = |text: &str| documents(*judge, text).map(|all| all.iter().map(whole).collect::<Vec<_>>());
             match (data(side), data(&wrong)) {
                 (Some(one), Some(two)) => one != two && !one.contains(&None) && !two.contains(&None),
                 _ => false,

@@ -190,8 +190,8 @@ fn neighbours(tables: &Tables, names: &Names) -> HashMap<Place, Beside> {
             Beside {
                 above,
                 below: None,
-                start: Some(place).filter(|_| has_comment || !free.is_empty()).or(start),
-                heading: Some(place).filter(|_| has_comment).or(heading),
+                start: (has_comment || !free.is_empty()).then_some(place).or(start),
+                heading: has_comment.then_some(place).or(heading),
             },
         );
     }
