@@ -7,11 +7,11 @@ updates:
     groups:
       crates: { patterns: ["*"] }
   - package-ecosystem: npm
-    directory: /playground
+    directories: [/playground, /website]
     schedule: { interval: monthly }
     cooldown: { default-days: 7 }
     groups:
-      playground: { patterns: ["*"] }
+      website: { patterns: ["*"] }
   - package-ecosystem: github-actions
     directories: [/, /packaging/apt]
     schedule: { interval: monthly }

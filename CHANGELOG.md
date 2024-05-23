@@ -1,14 +1,16 @@
 # Changelog
 
+What changed for users of ymlio, the newest version first.
+
 ## Not released yet
 
 ### Fixed
 
 - `set` with a list or a map that has a comment, such as `'- 80 # web'`, no longer adds the comment once more every time. A comment on its
   last line takes the place of the one on the last line of the old list or map, as it already did for single values.
-- An action of Jinja with a text over several lines ends at the right `}}`, also if another `}}` stands in quotes behind that text.
+- An action of Jinja with a text over several lines ends at the right `}}`, also if another `}}` stands in quotes after that text.
 - A line with a tab in the indentation and one more mistake, such as a quote that is not closed, now gets a suggested repair.
-- One tab too many behind the right indentation gets the right suggestion.
+- One tab too many after the right indentation gets the right suggestion.
 - `combine --into` can put a document of only comments back again, also if it has a `...` above its line with `%YAML` or `%TAG`.
 - `edit` puts a key such as `:b` in quotes if it has to stand in brackets, because many programs cannot read it there.
 - `edit` leaves no blanks and tabs in place of a document that becomes empty, because many programs refuse such a line.
@@ -49,7 +51,7 @@ ymlio is rewritten in Rust. The calls of version 0.1 still work, see [coming fro
 - Tab completion for commands, flags, files and the keys of a file.
 - Programs for Linux, macOS and Windows on x86_64 and aarch64, an install script, and `.deb`, `.rpm` and `.apk` packages.
 - `lint` as a GitHub Action and as a hook for pre-commit, which uses the installed ymlio.
-- A [page to try ymlio in the browser](https://mekkyz.github.io/ymlio/).
+- A [page to try ymlio in the browser](https://ymlio.com/playground/).
 
 ### Removed
 

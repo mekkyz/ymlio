@@ -21,7 +21,8 @@ operation touches stays the same, comments too.
 If a test in the patch fails, nothing is changed and the exit code is 1.",
     usage: "FILE PATCH [OPTIONS]",
     examples: "
-  ymlio patch compose.yml patch.json --dry-run
+  ymlio patch compose.yml patch.yml --dry-run
+  ymlio patch compose.yml patch.yml
   echo '[{op: remove, path: /services/db}]' | ymlio patch compose.yml -",
     define,
     run,

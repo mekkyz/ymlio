@@ -1,50 +1,110 @@
 # ymlio lint
 
-Find values that programs read differently than people.
+Find mistakes, and values that programs read differently than people.
 
 ```text
 ymlio lint FILE... [OPTIONS]
 ```
 
-## Description
+If a file cannot be read, the line, the reason and a possible repair are shown. The repair is a guess, so it is never written.
+
+In all other files it finds values that programs read differently than people: words such as no and on without quotes, versions such as `1.10` that become `1.1`, numbers with a zero at the start, times that become numbers, keys that appear twice, aliases without an anchor and invisible characters. Each finding says what happens and how to fix it.
+
+If you name a folder, all `.yml` and `.yaml` files in it and below it are checked. The exit code is 1 if something is found, so a build server can stop there.
+
+A comment allows a value that is right as it is:
 
 ```text
-Finds traps: words such as no and on without quotes, versions such as 1.10 that
-become 1.1, numbers with a zero at the start, times that become numbers, keys
-that appear twice, aliases without an anchor and invisible characters.
-
-Each finding has its line and column, says what happens and how to fix it.
-Nothing is changed. A folder means all .yml and .yaml files in it. The exit
-code is 1 if there is a finding.
-
-  # ymlio: ignore boolean-word        beside a line or above it: allowed there
-  # ymlio: ignore file boolean-word   anywhere: allowed in the whole file
-
-Templates (Helm, Jinja) only become YAML when they run, so they are named and not
-checked.
-
-If a file cannot be read, a possible repair is shown, as in every other command.
-It is a guess, so it is never written.
+# ymlio: ignore boolean-word        beside a line or above it: allowed there
+# ymlio: ignore file boolean-word   anywhere: allowed in the whole file
 ```
+
+Templates (Helm, Jinja) only become YAML when they run, so they are named and not checked.
 
 ## Examples
 
+<!-- file: compose.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27   # the page
+    ports: ["80:80"]
+    environment: {DEBUG: no}
+  db:
+    image: postgres:17
+```
+
+```console
+$ ymlio lint compose.yml
+compose.yml:5:26: Programs with YAML 1.1 read no as false, others read it as text. Write "no" in quotes if it is a text, or false if it is a switch. (boolean-word)
+1 finding in 1 file
+$ ymlio lint --ignore boolean-word,lost-zero compose.yml
+no findings in 1 file
+```
+
+With a folder, all files in it are checked. `--exclude` leaves some of them out:
+
+<!-- run
+mkdir vendor && printf 'version: 1.10\n' > vendor/chart.yml
+-->
+```console
+$ ymlio lint .
+compose.yml:5:26: Programs with YAML 1.1 read no as false, others read it as text. Write "no" in quotes if it is a text, or false if it is a switch. (boolean-word)
+vendor/chart.yml:1:10: This is read as a number, so 1.10 becomes 1.1. Write "1.10" in quotes if it is a version or a name. (lost-zero)
+2 findings in 2 files
+$ ymlio lint --exclude vendor,node_modules .
+compose.yml:5:26: Programs with YAML 1.1 read no as false, others read it as text. Write "no" in quotes if it is a text, or false if it is a switch. (boolean-word)
+1 finding in 1 file
+```
+
+If a file cannot be read, you see what is wrong and a possible repair:
+
+<!-- file: broken.yml -->
+```yaml
+title: Note: read this
+```
+
+```console
+$ ymlio lint broken.yml
+broken.yml:1:12: This is not valid YAML: "Note: read this" has a colon with a space, so it looks like a second key. Put the whole value in quotes: "Note: read this". (syntax)
+broken.yml:1: possible repair: write "Note: read this"
+  - 1 | title: Note: read this
+  + 1 | title: "Note: read this"
+
+  With this change the file can be read. Nothing was written.
+  Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line
+
+1 finding in 1 file
+```
+
+For a build server there are two other forms, and `-` checks what another program prints:
+
+<!-- not run: made for GitHub, and the last one needs helm -->
 ```sh
-ymlio lint compose.yml
-ymlio lint conf k8s
-ymlio lint --format github .        notes at the lines of a pull request
+ymlio lint --format github .   # notes at the lines of a pull request
 ymlio lint --format sarif . > lint.sarif || true
-ymlio lint --ignore boolean-word,lost-zero conf
-ymlio lint --exclude vendor,node_modules .
 helm template . | ymlio lint -
 ```
 
+[The rules of ymlio lint](../lint.md) has an example for each rule. If the message comes from another program, look into
+[YAML error messages and what to do](../problems.md).
+
 ## Flags
 
-```text
-      --format <FORMAT>     text, json, github or sarif
-      --ignore <RULE,...>   Leave out the findings of these rules
-      --exclude <NAME,...>  Leave out files and folders with these names,
-                            also patterns and paths such as charts/*/templates
-  -h, --help                Show this help
-```
+### `--format`
+
+`--format <FORMAT>`
+
+How to show it: text, json, github or sarif.
+
+### `--ignore`
+
+`--ignore <RULE,...>`
+
+Leave out the findings of these rules.
+
+### `--exclude`
+
+`--exclude <NAME,...>`
+
+Leave out files and folders with these names, also patterns and paths such as `charts/*/templates`.

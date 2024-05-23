@@ -1,6 +1,9 @@
-# Scripts, git, pre-commit and GitHub Actions
+# Exit codes, JSON and JSON Patch for scripts
 
-## Exit codes and output
+A script can read the answers of ymlio from its exit code and from JSON. For whole workflows see
+[GitHub Actions and pre-commit](github-actions.md).
+
+## Exit codes
 
 | Code | Meaning |
 |---|---|
@@ -8,8 +11,7 @@
 | 1 | a difference, a finding or a failed test of a patch |
 | 2 | wrong use or an error, nothing was written |
 
-Data goes to standard output and messages to standard error. There are no colours and no questions in a pipe, on a build server (`CI`)
-or with `NO_COLOR`.
+Data goes to standard output and messages to standard error. In a pipe there are no colours, and without a terminal ymlio asks nothing.
 
 <!-- file: compose.yml -->
 ```yaml
@@ -32,9 +34,21 @@ $ ymlio lint compose.yml > /dev/null 2>&1 || echo "exit code $?"
 exit code 1
 ```
 
+## Environment variables
+
+| Variable | What it does |
+|---|---|
+| `VISUAL`, `EDITOR` | the editor for `ymlio edit`, `VISUAL` counts first |
+| `NO_COLOR` | no colours |
+| `CI` | no colours, and `ymlio compose.yml` prints paths |
+| `TERM=dumb` | no colours, and the interactive view works line by line |
+| `YMLIO_PLAIN` | the interactive view works line by line |
+| `XDG_STATE_HOME` | another folder than `~/.local/state` for [the key of ymlio](files.md#if-a-run-is-stopped) |
+| `TMPDIR` | the folder for the text that is open in your editor |
+
 ## JSON
 
-`--format json` works for `split --dry-run`, `check`, `diff`, `lint` and `log`:
+`--format json` works for `split --dry-run`, `check`, `diff`, `lint` and `log`. `new.yml` is `compose.yml` with `nginx:1.29`:
 
 <!-- run
 printf 'services:\n  web:\n    image: nginx:1.29\n    environment: {DEBUG: no}\n  db:\n    image: postgres:17\n' > new.yml
@@ -47,6 +61,13 @@ $ ymlio diff compose.yml new.yml --format json
     {"change": "changed", "path": "services.web.image", "old": "nginx:1.27", "old_line": 3, "new": "nginx:1.29", "new_line": 3}
   ]
 }
+```
+
+`change` is `changed`, `added`, `removed` or `moved`, with the new position in `to`. With several documents there is also
+`document`. `old` and `new` have at most 60 characters. A longer text is cut around the first difference, with `…` where something is missing,
+so read the whole value with `ymlio get`. After 1000 differences the list stops and `complete` is false.
+
+```console
 $ ymlio split compose.yml --at services -o services
 created services/web.yml
 created services/db.yml
@@ -67,6 +88,12 @@ $ ymlio check compose.yml services --at services --format json 2> /dev/null
     }
   ]
 }
+```
+
+`problem` is `different`, `missing` (there is no such part), `new` (there is no entry in `compose.yml`) or `unreadable`. A part that is
+plain text has `line` in place of `differences`.
+
+```console
 $ ymlio split compose.yml --dry-run --format json
 {
   "files": [
@@ -79,6 +106,11 @@ $ ymlio split compose.yml --dry-run --format json
     }
   ]
 }
+```
+
+`action` is `create`, `overwrite` or `unchanged`.
+
+```console
 $ ymlio lint compose.yml --format json 2> /dev/null
 [
   {
@@ -92,87 +124,73 @@ $ ymlio lint compose.yml --format json 2> /dev/null
 ]
 ```
 
-Lines and columns start at 1. A minor version can add fields, so ignore the ones you do not know.
-
-Look at the exit code too: with 2, something could not be read. `check` then names such a part with the problem `unreadable`, and
-`lint` lists only the findings in the other files.
-
-`ymlio lint --format sarif` writes SARIF 2.1.0 for GitHub code scanning.
-
-## git diff by meaning
+If a file cannot be opened, the list has the findings of the others, and the exit code is 2. GitHub code scanning wants `--format sarif`.
 
 <!-- run
-git init -q
+git init -q && git add compose.yml
+export GIT_AUTHOR_NAME=Ada GIT_AUTHOR_EMAIL=ada@example.org GIT_COMMITTER_NAME=Ada GIT_COMMITTER_EMAIL=ada@example.org
+export GIT_AUTHOR_DATE='2026-12-01 10:00:00 +0100' GIT_COMMITTER_DATE='2026-12-01 10:00:00 +0100'
+git commit -q -m 'start the shop'
 -->
 ```console
-$ echo '*.yml diff=ymlio' >> .gitattributes
-$ git config diff.ymlio.command 'ymlio diff --'
-$ git add compose.yml
-$ ymlio set compose.yml services.db.image postgres:18
-changed compose.yml (1 line changed, 5 stay exactly as they are)
-$ git diff
-ymlio diff compose.yml
-~ services.db.image: postgres:17 -> postgres:18
+$ ymlio log compose.yml services.web.image --format json
+{
+  "file": "compose.yml",
+  "document": null,
+  "path": "services.web.image",
+  "changes": [
+    {
+      "commit": "1a299ea81f82d281c206bd0d0f5e4a2ee2e01fe6",
+      "author": "Ada",
+      "email": "ada@example.org",
+      "date": "2026-12-01T10:00:00+01:00",
+      "committed": "2026-12-01T10:00:00+01:00",
+      "subject": "start the shop",
+      "change": "added",
+      "file": "compose.yml",
+      "document": null,
+      "path": "services.web.image",
+      "new": {
+        "value": "nginx:1.27",
+        "type": "str",
+        "raw": "nginx:1.27",
+        "values": 1,
+        "line": 3
+      }
+    }
+  ],
+  "skipped": [],
+  "ends_at": [],
+  "notes": []
+}
 ```
 
-Templates and broken files have no meaning to compare, so their changed lines are shown. `git diff --no-ext-diff` shows the lines of
-all files.
+`change` is `added`, `changed`, `removed`, `renamed`, `moved`, `copied`, `comment` or `present`. `comment` only comes with `--comments`, and
+`present` means that the value was there already where the history ends, as in a shallow clone.
+
+`commit` is null for changes that are not committed. A `renamed`, `moved` or `copied` value has its old place in `from`, and a `removed` one
+its new place in `to` if there is one. `old` and `new` are complete here. `skipped` names versions that could not be read, and `ends_at` the
+oldest commits of a shallow clone.
+
+Lines and columns start at 1. A minor version can add fields, so ignore the ones you do not know.
 
 ## JSON Patch
 
-`ymlio patch` applies all operations of a [JSON Patch](https://www.rfc-editor.org/rfc/rfc6902) or none. The patch can be JSON or YAML.
-Its paths, such as `/services/web`, work in all other commands too:
+`ymlio patch` applies all operations of a [JSON Patch](https://www.rfc-editor.org/rfc/rfc6902) or none. The patch can be JSON or YAML:
 
 <!-- file: patch.yml -->
 ```yaml
-- {op: test, path: /services/db/image, value: postgres:18}
+- {op: test, path: /services/db/image, value: postgres:17}
+- {op: replace, path: /services/web/image, value: nginx:1.29}
 - {op: remove, path: /services/web/environment}
 ```
 
 ```console
 $ ymlio patch compose.yml patch.yml
-changed compose.yml (1 line removed, 5 stay exactly as they are)
+changed compose.yml (1 line changed, 1 removed, 4 stay exactly as they are)
 $ ymlio get compose.yml /services/web
-image: nginx:1.27
+image: nginx:1.29
 ```
 
-Each operation is checked on its own, so a patch with 1000 operations for a file of 100 KB takes several seconds.
-
-## pre-commit and GitHub Actions
-
-With [pre-commit](https://pre-commit.com), your installed ymlio checks the files before each commit:
-
-```yaml
-repos:
-  - repo: local
-    hooks:
-      - id: ymlio-lint
-        name: ymlio lint
-        entry: ymlio lint --
-        language: system
-        types: [yaml]
-```
-
-Flags such as `--ignore boolean-word` go before the `--`. Keep it, or a file named `-h.yml` is read as a flag.
-
-The hook `ymlio-lint` of this repository does the same. It installs nothing, so its `rev` does not choose the version of ymlio.
-
-In GitHub Actions, the findings appear next to the lines of the pull request:
-
-```yaml
-- uses: actions/checkout@v7
-- uses: mekkyz/ymlio@v1.0.0
-  with:
-    files: .
-    exclude: vendor,node_modules
-```
-
-`files: .` checks all `.yml` and `.yaml` files, also in hidden folders such as `.github`. `ignore: boolean-word` turns a rule off.
-Without `files`, the action only installs ymlio for the next steps.
-
-To check only the files that git tracks:
-
-<!-- not run: needs a repository with such files -->
-```sh
-git ls-files -z '*.yml' '*.yaml' | xargs -0 ymlio lint --
-```
+Its paths work in all other commands too. If a `test` fails, nothing is written and the exit code is 1. A patch with 1000 operations can
+[take 10 to 20 seconds](how-it-works.md#limits).

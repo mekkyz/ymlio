@@ -6,7 +6,9 @@ mod colours;
 #[cfg(target_family = "wasm")]
 mod exchange;
 mod json;
+mod lines;
+mod names;
 mod units;
 
-pub use answers::{Given, colours, look, put_back};
+pub use answers::{Given, look, part, put_back};
 pub use broken::repairs;

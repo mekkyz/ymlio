@@ -8,6 +8,7 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT"
 authors = ["Mostafa Mekky"]
+homepage = "https://ymlio.com"
 repository = "https://github.com/mekkyz/ymlio"
 
 [workspace.dependencies]

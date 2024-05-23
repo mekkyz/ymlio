@@ -181,7 +181,7 @@ impl Choice {
                     .value_name("PATH=VALUE")
                     .action(ArgAction::Append)
                     .allow_hyphen_values(true)
-                    .help("All documents with this value, such as\nkind=Deployment; can be given again"),
+                    .help("All documents with this value, such as\nkind=Deployment. It can be given again"),
             )
             .arg(
                 Arg::new("all-documents")
