@@ -1,7 +1,7 @@
 # Install ymlio
 
-Install ymlio on Linux, macOS or Windows with the script, Homebrew, Scoop, npm or Cargo. Afterwards, `ymlio version` shows whether it
-worked.
+Install ymlio on Linux, macOS or Windows with the script, Homebrew, Scoop, npm, pipx, uv or Cargo. Afterwards, `ymlio version` shows
+whether it worked.
 
 ## Linux and macOS
 
@@ -68,6 +68,19 @@ installing it:
 ```sh
 npx @ymlio/cli compose.yml
 ```
+
+## pipx and uv
+
+On Linux, macOS and Windows, with [pipx](https://pipx.pypa.io) or with [uv](https://docs.astral.sh/uv/), one of the two lines:
+
+<!-- not run: loads from the internet -->
+```sh
+pipx install ymlio
+uv tool install ymlio
+```
+
+`pipx upgrade ymlio` or `uv tool upgrade ymlio` updates it, and `pipx uninstall ymlio` or `uv tool uninstall ymlio` removes it. In a
+virtual environment, `pip install ymlio` works too.
 
 ## Cargo
 
