@@ -217,6 +217,20 @@ fn each_law_lets_a_right_result_pass_and_stops_a_wrong_one() {
             "a: 1\ny: 1\nn: 1\n",
             "the entry beside n is replaced",
         ),
+        (
+            "a: 1\nz: 1\n",
+            "a: 1\ny: 1\n",
+            "a: 1\nz: 1\n\nn: 1\n",
+            "a: 1\ny: 1\n\nn: 1\n",
+            "the entry beside n is replaced",
+        ),
+        (
+            "a: 1\nz: 1\n",
+            "a: 1\ny: 1\n",
+            "a: 1\nz: 1\n# x\nn: 1\n",
+            "a: 1\ny: 1\n# x\nn: 1\n",
+            "",
+        ),
         // a new name
         ("a: 1\nz: 1\n", "b: 1\nz: 1\n", "a: 1\nz: 2\n", "b: 1\nz: 2\n", ""),
         (
