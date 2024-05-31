@@ -4207,6 +4207,45 @@ a: 2
 b: 1
 c: 2
 -> nobody can say: the key o is there twice (lines 1 and 2)
+=== an old double key behind an alias, in a block with a new name
+d: &d
+  k: 1
+  k: 2
+old:
+  m: 1
+  n: 1
+  o: 1
+  p: 1
+-> ours
+d: &d
+  k: 1
+  k: 2
+new:
+  m: 1
+  n: 1
+  o: 1
+  p: 1
+-> theirs
+d: &d
+  k: 1
+  k: 2
+old:
+  m: 1
+  n: 1
+  o: 1
+  p: 1
+  x: *d
+-> git joins them
+d: &d
+  k: 1
+  k: 2
+new:
+  m: 1
+  n: 1
+  o: 1
+  p: 1
+  x: *d
+-> nobody can say: the key k is there twice (lines 2 and 3)
 === a new double anchor beside an old one
 o: &o 1
 o2: &o 1
@@ -4619,6 +4658,20 @@ timeout: 3
 
 # database
 host: db
+=== an empty line starts a new part too
+port: 80
+-> ours
+port: 80
+
+host: db
+-> theirs
+port: 80
+timeout: 3
+-> merged
+port: 80
+timeout: 3
+
+host: db
 === a key goes with its comment, a new key comes below it
 a: 1
 # only for tests
@@ -4655,6 +4708,18 @@ a: 1
 2024-01-01 00:00:00Z: y
 b: 2
 -> like git: the key 2024-01-01 00:00:00Z is there twice (lines 2 and 3)
+=== one time in two zones
+a: 1
+b: 2
+-> ours
+a: 1
+2024-01-01 02:00:00 +02:00: x
+b: 2
+-> theirs
+a: 1
+2023-12-31 19:00:00 -5: y
+b: 2
+-> like git: the key 2023-12-31 19:00:00 -5 is there twice (lines 2 and 3)
 === two times as keys
 a: 1
 b: 2
