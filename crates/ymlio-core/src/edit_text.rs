@@ -223,6 +223,7 @@ mod tests {
             ),
             ("a: &a 1\nb:\n  c: *a\n", "b", "c: *a\n"),
             ("a: 80 # http\n", "a", "80 # http\n"),
+            ("a: 80 # http\n... # c\n", "a", "80 # http\n"),
             ("a: {b: [1, 2]} # c\n", "a.b", "[1, 2]\n"),
             ("a:\nb: 1\n", "a", ""),
             ("a:\n  b: |\n    x", "a", "b: |-\n  x\n"),

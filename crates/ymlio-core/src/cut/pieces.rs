@@ -56,7 +56,7 @@ impl<'t> Places<'t> {
             return Pieces::default();
         };
         let range = self.comment_range(entries, index);
-        let (from, to) = (range.start as usize, range.end as usize);
+        let (from, mut to) = (range.start as usize, range.end as usize);
         let mut pieces = Pieces::default();
         let (start, value_start, value_end) = (entry.start, self.start(entry.value), self.end(entry.value));
         if self.is_absent(entry.value) {
@@ -100,7 +100,6 @@ impl<'t> Places<'t> {
         }
         self.add_comments(&mut pieces, from, start, head_column);
         self.add_comments(&mut pieces, start, mark, self.least_comment_column(start, mark));
-        let mut to = to;
         if self.is_block_text(entry.value) && self.tree.value(entry.value).trim_matches('\n').is_empty() {
             // below an empty | a comment would become its text, so it goes above
             let below = next_line(self.text, self.header_end(entry.value)).max(value_end);
@@ -115,8 +114,10 @@ impl<'t> Places<'t> {
             }
         }
         pieces.head = pieces.list.len();
-        let area = self.value_area(entry.value, mark, to);
+        let content_end = self.end_of_content(entry.value);
+        let area = self.value_area(entry.value, mark, to.min(content_end));
         self.add_lines(&mut pieces, &area);
+        self.add_comments(&mut pieces, content_end, to, 0);
         let has_full_line = pieces
             .list
             .iter()
@@ -224,7 +225,7 @@ impl<'t> Places<'t> {
             return (pieces, end);
         }
         let entries = self.entries(entry.owner);
-        let to = self.comment_range(&entries, entry.index).end as usize;
+        let to = self.range_in_document(&entries, entry.index).end as usize;
         let column = self.column(entry.start);
         let mut comments = self.comments_between(end, to).iter();
         let belongs = |comment: &&Comment| !comment.has_own_line || self.column(comment.span.start as usize) > column;

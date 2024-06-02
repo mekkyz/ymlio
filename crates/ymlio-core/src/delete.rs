@@ -150,7 +150,11 @@ pub(crate) fn end_of_top_comment(places: &Places, entry: &Entry) -> Option<usize
 }
 
 fn comments_of<'p>(places: &'p Places, entries: &[Entry], index: usize, takes_all: bool) -> &'p [Comment] {
-    let range = places.comment_range(entries, index);
+    let range = if takes_all {
+        places.comment_range(entries, index)
+    } else {
+        places.range_in_document(entries, index)
+    };
     let found = places.comments_between(range.start as usize, range.end as usize);
     let Some(entry) = entries.get(index).filter(|_| !takes_all) else {
         return found;
@@ -196,18 +200,18 @@ struct Removal<'a, 't> {
 }
 
 impl Removal<'_, '_> {
-    /// Comments on the line of the key above or before the `---`, which can belong to the first entry.
+    /// Comments on the line of the key above, before the `---` or behind the `...`.
     fn beside(&self) -> Vec<Edit> {
         let is_beside = |comment: &&Comment| {
-            !comment.has_own_line && (comment.span.start as usize) < self.entry.start || self.is_above_mark(comment)
+            !comment.has_own_line && (comment.span.start as usize) < self.entry.start || self.is_outside_marks(comment)
         };
         let beside = self.comments.iter().filter(is_beside);
         beside.map(|comment| self.places.removal(comment.span, 0)).collect()
     }
 
-    fn is_above_mark(&self, comment: &Comment) -> bool {
-        let document = self.places.node(self.entry.owner).document as usize;
-        (comment.span.start as usize) < self.places.region(document).content_start
+    fn is_outside_marks(&self, comment: &Comment) -> bool {
+        let region = self.places.region(self.places.node(self.entry.owner).document as usize);
+        !(region.content_start..region.content_end).contains(&(comment.span.start as usize))
     }
 
     fn lines(&self, way: EmptyLines) -> Edit {
@@ -256,8 +260,8 @@ impl Removal<'_, '_> {
         let (places, text) = (self.places, self.places.text);
         let mut start = line_start_of_text(text, self.entry.start);
         let mut end = places.end(self.entry.value).max(self.entry.mark.unwrap_or(0));
-        for comment in self.comments {
-            if comment.has_own_line && (comment.span.start as usize) < start && !self.is_above_mark(comment) {
+        for comment in self.comments.iter().filter(|comment| !self.is_outside_marks(comment)) {
+            if comment.has_own_line && (comment.span.start as usize) < start {
                 start = line_start_of_text(text, comment.span.start as usize);
             }
             end = end.max(comment.span.end as usize);
@@ -393,6 +397,13 @@ mod tests {
                 "a:\n  b:\n    c: 1\n    d: 2\n  e: 3\nf: 4\n",
                 "a.b",
                 "a:\n  e: 3\nf: 4\n",
+            ),
+            ("three dots with a comment", "a: 1\n... # c\n", "a", "{}\n... # c\n"),
+            (
+                "last above three dots",
+                "a: 1\nb: 2 # b\n... # c\n# d\n",
+                "b",
+                "a: 1\n... # c\n# d\n",
             ),
             (
                 "comments next to it",
