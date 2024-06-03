@@ -385,7 +385,7 @@ impl<'t> Places<'t> {
                 at + indent,
                 &tags,
             );
-            let needs_guard = (pieces.list.is_empty() || tabs.is_some()) && is_mark(&line);
+            let needs_guard = (!is_full || pieces.list.is_empty() || tabs.is_some()) && is_mark(&line);
             let is_guarded = needs_guard && self.is_in_value(at + indent);
             pieces.list.push(Piece {
                 source: Span::new(at, next),
