@@ -877,6 +877,24 @@ fn combine_names_an_alias_that_changes_with_a_part() {
 }
 
 #[test]
+fn a_place_in_several_documents_is_not_split() {
+    let place = Workplace::new(&[("two.yml", "a: 1\n---\na: 2\n"), ("parts/a.yml", "1\n")]);
+    let expected = [
+        "error: two.yml: the text has several documents\n",
+        "tip: split it by document first",
+    ];
+    for arguments in [
+        &["split", "two.yml", "--at", "a", "-o", "new"][..],
+        &["check", "two.yml", "parts", "--at", "a"],
+        &["combine", "parts", "--into", "two.yml", "--at", "a"],
+    ] {
+        let ran = place.run(arguments);
+        ran.says(2, &expected);
+        assert!(!ran.messages.contains("--document"), "{}", ran.messages);
+    }
+}
+
+#[test]
 fn an_empty_document_is_left_out_with_a_note() {
     let place = Workplace::new(&[("empty.yml", "a: 1\n---\n"), ("b.yml", "1\n")]);
     place.run(&["combine", "empty.yml", "b.yml", "--stdout"]).expect(
