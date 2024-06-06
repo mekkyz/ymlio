@@ -201,15 +201,12 @@ fn with_properties(places: &Places, old: Option<NodeId>, text: &str) -> String {
         return text.to_string();
     };
     let node = places.node(old);
-    let mut properties = String::new();
-    if let Some(anchor) = node.anchor {
-        properties = format!("{} ", places.tree.raw(anchor));
-    }
-    if let Some(tag) = written_tag(places.tree, old).filter(|_| keeps_tag(places.tree, old)) {
-        properties.push_str(&tag);
-        properties.push(' ');
-    }
-    properties + text
+    let anchor = node.anchor.map(|span| (span.start, places.tree.raw(span).to_string()));
+    let tag = written_tag(places.tree, old).filter(|_| keeps_tag(places.tree, old));
+    let tag = node.tag.zip(tag).map(|(span, tag)| (span.start, tag.to_string()));
+    let mut properties: Vec<_> = anchor.into_iter().chain(tag).collect();
+    properties.sort_unstable();
+    properties.into_iter().map(|(_, word)| word + " ").collect::<String>() + text
 }
 
 fn is_quoted_alone(text: &str) -> bool {
