@@ -14,6 +14,7 @@
 - `split`, `check` and `combine --into` no longer name the flag `--document`, which they do not have, if `--at` names a place in a file with
   several documents.
 - `set` and `patch` keep the blanks behind an anchor, a tag and a `|`, and also the order of the anchor and the tag.
+- `set` and `patch` keep a blank line between a key and its value.
 - `get` reads a value that is only an anchor, such as `a: &x`, as an empty value. Before, it stopped with an error.
 
 ## Not released yet
