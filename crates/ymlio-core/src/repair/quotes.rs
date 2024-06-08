@@ -458,13 +458,20 @@ pub(super) fn block_text(attempts: &mut Attempts, number: usize) {
         };
         let Some(end) = page.line(*last) else { continue };
         let message = "the text below this line needs spaces at its start, so that it belongs to this key";
-        let hint = format!("write {wanted} spaces before each line of the text, down to line {LINE}");
+        // many programs refuse a tab before the first word of the text
+        let and_no_tab = if first.has_tab() { " and no tab" } else { "" };
+        let hint = format!("write {wanted} spaces{and_no_tab} before each line of the text, down to line {LINE}");
         let mut attempt = Attempt::new(first.at(), "text-not-indented", cost, message, hint).name_line(end.start);
         for line in (number + 1..=*last)
             .filter_map(|number| page.line(number))
             .filter(|line| !line.is_blank())
         {
-            attempt = attempt.insert(line.start, spaces(wanted - first.column.min(wanted)));
+            attempt = if first.has_tab() {
+                let more = line.width(page.step).saturating_sub(first.width(page.step));
+                attempt.replace(line.start, line.content_at(), spaces(wanted + more))
+            } else {
+                attempt.insert(line.start, spaces(wanted - first.column.min(wanted)))
+            };
         }
         attempts.add(attempt);
     }
