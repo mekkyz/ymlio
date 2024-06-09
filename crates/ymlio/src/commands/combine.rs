@@ -135,19 +135,17 @@ fn run(call: &Call) -> Result<Answer> {
     if is_also_input && (call.has("extend") || call.has("documents") || found.is_empty()) {
         return Err(also_input(&target.output));
     }
-    let changed = combined(call, &found, &target.output, before.as_deref())?;
+    let files = read_files(call, &found)?;
+    let changed = combined(call, &found, &files, &target.output, before.as_deref())?;
     if let Some(before) = before.as_deref().filter(|_| !call.has("extend")) {
         let has_force = call.has("force");
-        match lost_with(
-            &String::from_utf8_lossy(before),
-            &changed.text,
-            &found,
-            call.has("documents"),
-        ) {
+        let before = String::from_utf8_lossy(before);
+        match lost_with(&before, &changed.text, &found, call.has("documents")) {
             None if is_also_input => return Err(also_input(&target.output)),
             None if !has_force => return Err(not_from_ymlio(call, &target)),
             Some(lost) if lost != Lost::default() && !has_force => {
-                return Err(would_lose(call, &target, &lost));
+                let can_extend = !call.has("documents") && extend(&before, &files).is_ok();
+                return Err(would_lose(call, &target, &lost, can_extend));
             }
             _ => {}
         }
@@ -279,13 +277,13 @@ struct Lost {
     comments: Vec<String>,
 }
 
-fn would_lose(call: &Call, target: &Target, lost: &Lost) -> Failure {
+fn would_lose(call: &Call, target: &Target, lost: &Lost, can_extend: bool) -> Failure {
     const MOST_SHOWN: usize = 5;
     let names = some_of(&[&lost.entries[..], &lost.comments].concat(), MOST_SHOWN);
-    let for_entries = if lost.entries.is_empty() || call.has("documents") {
-        ""
+    let for_entries = if can_extend {
+        format!("{} adds the files at the end and keeps the rest", call.with("--extend"))
     } else {
-        "--extend only adds new files and keeps the rest"
+        String::new()
     };
     let for_comments = if lost.comments.is_empty() {
         ""
@@ -425,7 +423,7 @@ fn lost_comments(before: &Tree, after: &Tree) -> Vec<String> {
         .collect()
 }
 
-fn combined(call: &Call, found: &[FoundFile], output: &str, before: Option<&[u8]>) -> Result<Changed> {
+fn read_files(call: &Call, found: &[FoundFile]) -> Result<Vec<File>> {
     let has_documents = call.has("documents");
     let mut files = Vec::new();
     for file in found {
@@ -459,16 +457,20 @@ fn combined(call: &Call, found: &[FoundFile], output: &str, before: Option<&[u8]
             file.key = None;
         }
     }
+    Ok(files)
+}
+
+fn combined(call: &Call, found: &[FoundFile], files: &[File], output: &str, before: Option<&[u8]>) -> Result<Changed> {
     let explain_part = |problem: Problem| {
-        let parts = found.iter().zip(&files).filter(|(_, file)| !file.is_text);
+        let parts = found.iter().zip(files).filter(|(_, file)| !file.is_text);
         let broken = broken_one(parts.map(|(found, file)| (found.place.as_str(), file.text.as_str())));
         broken.unwrap_or_else(|| Failure::from(problem))
     };
-    if has_documents {
-        return combine_documents(&files).map_err(explain_part);
+    if call.has("documents") {
+        return combine_documents(files).map_err(explain_part);
     }
     if !call.has("extend") {
-        return ymlio_core::combine(&files).map_err(explain_part);
+        return ymlio_core::combine(files).map_err(explain_part);
     }
     let existing = match before {
         Some(before) => decode(output, before)?,
@@ -477,7 +479,7 @@ fn combined(call: &Call, found: &[FoundFile], output: &str, before: Option<&[u8]
             _ => "",
         },
     };
-    extend(existing, &files).map_err(|problem| {
+    extend(existing, files).map_err(|problem| {
         let mut failure = explain_part(problem);
         for message in &mut failure.messages {
             message.text = format!("nothing was added to {output}: {}", message.text);
