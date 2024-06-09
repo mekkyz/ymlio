@@ -113,17 +113,22 @@ fn reading_goes_on_after_a_mistake() {
 
 #[test]
 fn what_only_the_rules_forbid_is_a_remark() {
-    let text = "a:\n  b: [1,\n  2]\n";
-    let tree = parse(text).valid().unwrap();
-    assert_eq!(first(tree.remarks()), ("flow-indentation", 3, 3));
-    let strict = parse_with(
-        text,
-        Options {
-            is_strict: true,
-            ..Options::default()
-        },
-    );
-    assert_eq!(first(strict.problems()), ("flow-indentation", 3, 3));
+    for (text, expected) in [
+        ("a:\n  b: [1,\n  2]\n", ("flow-indentation", 3, 3)),
+        ("{a:{b: 1}}\n", ("no-space-after-colon", 1, 4)),
+        ("[1, a:[2]]\n", ("no-space-after-colon", 1, 7)),
+    ] {
+        let tree = parse(text).valid().unwrap();
+        assert_eq!(first(tree.remarks()), expected);
+        let strict = parse_with(
+            text,
+            Options {
+                is_strict: true,
+                ..Options::default()
+            },
+        );
+        assert_eq!(first(strict.problems()), expected);
+    }
 }
 
 const CHART: &str = "\
@@ -286,6 +291,8 @@ fn what_other_programs_read_differently_is_a_remark_in_both_modes() {
         "a: &x-y_1 1\n",
         "a?: ?b\n",
         "[a?b]\n",
+        "{a:}\n",
+        "{\"a\":{b: 1}, [c]:[2]}\n",
         "--- |\n a\n",
         "--- |\n",
     ] {
