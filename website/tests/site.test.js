@@ -248,6 +248,19 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     }
   });
 
+  test("the way back does not bring the open menu", async () => {
+    const tab = await open("docs/view/", { width: 390, height: 844, isPhone: true });
+    await tab.evaluate(() => (window.isKept = true));
+    await tab.click(".sl-menu-button");
+    await Promise.all([tab.waitForNavigation(), tab.click(`nav.sidebar a[href="${base}docs/log/"]`)]);
+    await tab.goBack();
+    await tab.waitForFunction(() => !document.querySelector(".main-frame").inert);
+    assert.deepEqual(await tab.evaluate(() => [isKept, document.querySelectorAll(":popover-open").length]), [true, 0]);
+    await tab.click(".sl-menu-button");
+    await tab.waitForFunction(() => document.querySelector(":popover-open") && document.querySelector(".main-frame").inert);
+    assert.deepEqual(tab.mistakes, []);
+  });
+
   test("a short command in the text stays on one line", async () => {
     for (const path of ["docs/way-back/", "docs/problems/"]) {
       const tab = await open(path, { width: 390, height: 844, isPhone: true });
