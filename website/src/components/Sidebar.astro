@@ -17,4 +17,9 @@ const { sidebar } = Astro.locals.starlightRoute;
   addEventListener("pageshow", ({ persisted }) => {
     if (persisted && menu.popover) menu.hidePopover?.();
   });
+
+  // Firefox and Safari do not always say that this closed the menu, and the page would stay locked
+  const unlock = () => document.querySelectorAll<HTMLElement>(".main-frame, .sl-skip-link").forEach((part) => (part.inert = false));
+  matchMedia("(min-width: 50em)").addEventListener("change", unlock);
+  document.querySelector("site-search dialog")!.addEventListener("close", unlock);
 </script>

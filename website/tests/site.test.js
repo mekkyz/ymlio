@@ -1,6 +1,7 @@
 // The built site: what search engines read, and how it behaves in a browser.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -261,6 +262,17 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     assert.deepEqual(tab.mistakes, []);
   });
 
+  test("the page can be used after a search from the open menu", async () => {
+    const tab = await open("docs/view/", { width: 390, height: 844, isPhone: true });
+    await tab.click(".sl-menu-button");
+    await tab.click("button[data-open-modal]");
+    await tab.waitForSelector("#starlight__search input:focus");
+    // Safari leaves it like this
+    await tab.$eval(".main-frame", (page) => (page.inert = true));
+    await tab.click("button[data-close-modal]");
+    await tab.waitForFunction(() => !document.querySelector(".main-frame").inert);
+  });
+
   test("a short command in the text stays on one line", async () => {
     for (const path of ["docs/way-back/", "docs/problems/"]) {
       const tab = await open(path, { width: 390, height: 844, isPhone: true });
@@ -385,4 +397,31 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
       });
     }
   }
+});
+
+describe("in Firefox", () => {
+  let server, browser;
+  before(async () => {
+    server = await serve(folder, base);
+    const puppeteer = createRequire(new URL("../../playground/package.json", import.meta.url))("puppeteer-core");
+    browser = await puppeteer.launch({ browser: "firefox", executablePath: process.env.FIREFOX ?? "/usr/bin/firefox", headless: true });
+  });
+  after(async () => {
+    await browser?.close();
+    server.stop();
+  });
+  const open = async (path, width) => {
+    const tab = await browser.newPage();
+    await tab.setViewport({ width, height: 844 });
+    await tab.goto(server.address + path, { waitUntil: "load" });
+    return tab;
+  };
+
+  test("the page can be used after the window became wide with the menu open", async () => {
+    const tab = await open("docs/view/", 390);
+    await tab.click(".sl-menu-button");
+    await tab.waitForFunction(() => document.querySelector(".main-frame").inert);
+    await tab.setViewport({ width: 900, height: 844 });
+    await tab.waitForFunction(() => innerWidth === 900 && !document.querySelector(".main-frame[inert], .sl-skip-link[inert]"));
+  });
 });

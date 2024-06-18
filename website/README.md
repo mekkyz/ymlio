@@ -30,9 +30,9 @@ npm run build --prefix website
 
 ## Test it
 
-The tests use the browser and the axe-core of the playground:
+The tests use the browser and the axe-core of the playground, and Firefox. `FIREFOX` names another one than `/usr/bin/firefox`:
 
-<!-- not run: needs Node.js and Chrome -->
+<!-- not run: needs Node.js, Chrome and Firefox -->
 ```sh
 npm ci --prefix playground
 npm test --prefix website
