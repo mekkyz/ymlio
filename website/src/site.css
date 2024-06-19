@@ -227,6 +227,18 @@ nav.sidebar .caret {
   border-bottom: 1px solid var(--line);
   padding: 0 0 0.5rem;
 }
+/* Safari before 17 cannot open and close it */
+@supports not selector(:popover-open) {
+  .sl-menu-button,
+  .sidebar-pane {
+    display: none;
+  }
+  @media (min-width: 50rem) {
+    .sidebar-pane {
+      display: block;
+    }
+  }
+}
 
 .right-sidebar {
   border: 0;

@@ -273,6 +273,25 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     await tab.waitForFunction(() => !document.querySelector(".main-frame").inert);
   });
 
+  test("a browser that cannot open the menu shows neither the menu nor its button", async () => {
+    const tab = await open("docs/view/", { width: 390, height: 844, isPhone: true });
+    await tab.evaluateOnNewDocument(() => ["popover", "hidePopover"].forEach((name) => delete HTMLElement.prototype[name]));
+    await tab.setRequestInterception(true);
+    tab.on("request", async (request) => {
+      if (!["document", "stylesheet"].includes(request.resourceType())) return request.continue();
+      const answer = await fetch(request.url());
+      const body = (await answer.text()).replaceAll(":popover-open", ":unknown").replace("<sl-sidebar-pane popover", "<sl-sidebar-pane");
+      await request.respond({ contentType: answer.headers.get("content-type"), body });
+    });
+    const shown = () => tab.$$eval(".sidebar-pane, .sl-menu-button", (all) => all.map((part) => part.checkVisibility()));
+    await tab.reload();
+    assert.deepEqual(await shown(), [false, false]);
+    await tab.setViewport({ width: 1300, height: 900 });
+    await tab.reload();
+    assert.deepEqual(await shown(), [false, true]);
+    assert.deepEqual(tab.mistakes, []);
+  });
+
   test("a short command in the text stays on one line", async () => {
     for (const path of ["docs/way-back/", "docs/problems/"]) {
       const tab = await open(path, { width: 390, height: 844, isPhone: true });
