@@ -292,6 +292,13 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     assert.deepEqual(tab.mistakes, []);
   });
 
+  test("the copy buttons have the same picture on phones, with and without a title", async () => {
+    const tab = await open("docs/first-steps/", { width: 390, height: 844, isPhone: true });
+    const sizes = await tab.$$eval(".copy button", (all) => all.map((button) => ["width", "height"].map((side) => Math.floor(parseFloat(getComputedStyle(button, "::after")[side])))));
+    assert.ok(sizes.length > 5);
+    assert.deepEqual(sizes.filter(([width, height]) => width !== 16 || height !== 16), []);
+  });
+
   test("a short command in the text stays on one line", async () => {
     for (const path of ["docs/way-back/", "docs/problems/"]) {
       const tab = await open(path, { width: 390, height: 844, isPhone: true });
