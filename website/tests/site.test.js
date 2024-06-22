@@ -108,6 +108,29 @@ const difference = (tab, ...pictures) =>
     return one.reduce((most, value, place) => Math.max(most, Math.abs(value - two[place])), 0);
   }, pictures);
 
+/** The words in code that are not on one line. */
+const cutWords = (tab, selector, pattern) =>
+  tab.evaluate(
+    (selector, pattern, options) => {
+      const range = document.createRange();
+      const top = ([node, place]) => {
+        range.setStart(node, place);
+        range.setEnd(node, place + 1);
+        return range.getBoundingClientRect().top;
+      };
+      return [...document.querySelectorAll(selector)].flatMap((part) => {
+        const letters = [];
+        const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+        for (let node; (node = walker.nextNode()); ) letters.push(...[...node.data].map((_, place) => [node, place]));
+        const words = [...part.textContent.matchAll(new RegExp(pattern, options))];
+        return words.filter(({ index, 0: text }) => top(letters[index + text.length - 1]) > top(letters[index]) + 5).map(([text]) => text);
+      });
+    },
+    selector,
+    pattern.source,
+    pattern.flags,
+  );
+
 describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () => {
   let server, browser, stop;
   before(async () => {
@@ -318,24 +341,20 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     const found = [];
     for (const { path } of docs) {
       await tab.goto(server.address + path, { waitUntil: "load" });
-      const cut = await tab.evaluate(() => {
-        const range = document.createRange();
-        const top = ([node, place]) => {
-          range.setStart(node, place);
-          range.setEnd(node, place + 1);
-          return range.getBoundingClientRect().top;
-        };
-        const cutIn = (selector, pattern) =>
-          [...document.querySelectorAll(selector)].flatMap((part) => {
-            const letters = [];
-            const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
-            for (let node; (node = walker.nextNode()); ) letters.push(...[...node.data].map((_, place) => [node, place]));
-            return [...part.textContent.matchAll(pattern)].filter(({ index, 0: text }) => top(letters[index + text.length - 1]) > top(letters[index]) + 5).map(([text]) => text);
-          });
-        const wide = [...document.querySelectorAll("table")].filter((table) => table.scrollWidth > table.clientWidth).map((table) => table.textContent.slice(0, 40));
-        return [...cutIn(".ec-line, :not(pre) > code", /(?<!\S)--?[a-z][\w-]*/g), ...cutIn("td code", /\w+/g), ...wide];
-      });
-      found.push(...cut.map((text) => `${path}: ${text}`));
+      const flags = await cutWords(tab, ".ec-line, :not(pre) > code", /(?<!\S)--?[a-z][\w-]*/g);
+      const inTables = await cutWords(tab, "td code", /\w+/g);
+      const wide = await tab.$$eval("table", (all) => all.filter((table) => table.scrollWidth > table.clientWidth).map((table) => table.textContent.slice(0, 40)));
+      found.push(...[...flags, ...inTables, ...wide].map((text) => `${path}: ${text}`));
+    }
+    assert.deepEqual(found, []);
+  });
+
+  test("on a small phone no line of code makes a page or a block wider", async () => {
+    const tab = await open("", { width: 320, height: 568, isPhone: true });
+    const found = [];
+    for (const path of ["", ...docs.map(({ path }) => path)]) {
+      await tab.goto(server.address + path, { waitUntil: "load" });
+      found.push(...(await tab.$$eval("html, pre", (all) => all.filter((part) => part.scrollWidth > part.clientWidth).map((part) => part.tagName))).map((name) => `${path}: ${name}`));
     }
     assert.deepEqual(found, []);
   });
@@ -454,5 +473,12 @@ describe("in Firefox", () => {
     await tab.waitForFunction(() => document.querySelector(".main-frame").inert);
     await tab.setViewport({ width: 900, height: 844 });
     await tab.waitForFunction(() => innerWidth === 900 && !document.querySelector(".main-frame[inert], .sl-skip-link[inert]"));
+  });
+
+  test("on a small phone no path is cut after a slash", async () => {
+    for (const path of ["", "docs/installation/", "docs/first-steps/", "docs/image-versions/"]) {
+      const tab = await open(path, 320);
+      assert.deepEqual(await cutWords(tab, ".ec-line, :is(p, li) code", /(?<!\S)(?=\S*\/)\S{1,30}(?!\S)/g), [], path);
+    }
   });
 });
