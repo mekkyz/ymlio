@@ -15,22 +15,24 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Print one value",
     text: "
 A single value is printed without its quotes, a map or a list as it is in the
-file. Values that come from aliases and merge keys (<<) are found too.
+file. Values that come from aliases and merge keys (<<) are found too. If an
+alias in a map leads out of it, its value is written out in full.
 
-Keys are separated by dots, and items of a list are counted from [0]: ports[0] or
-ports.0, or containers[name=web] for the item with this name. Keys with dots need
-double quotes. A path that starts with / is a JSON Pointer.
+Keys are separated by dots, and items of a list are counted from [0]: ports[0]
+or ports.0, or containers[name=web] for the item with this name. Keys with dots
+need double quotes. A path that starts with / is a JSON Pointer.
 
-FILE:LINE is the value on this line, and --path prints the path that leads there.
-If several documents (---) have the path, --document chooses one. In a template
-(Helm, Jinja), only values without a template action can be printed.",
+FILE:LINE is the value on this line, and --path prints the path that leads
+there. If several documents (---) have the path, --document chooses one. In a
+template (Helm, Jinja), only values without a template action can be printed.",
     usage: "FILE PATH [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
     examples: "
   ymlio get compose.yml services.web.image
+  ymlio get compose.yml services.web
   ymlio get compose.yml 'services.web.ports[0]'
-  ymlio get all.yml '\"database.yml\".production'
-  ymlio get --path compose.yml:4
+  ymlio get --path compose.yml:7   # the path of the value on line 7
   ymlio get k8s.yml metadata.name --document 2
+  ymlio get config.yml '\"database.yml\".port'
   kubectl get service web -o yaml | ymlio get - spec.clusterIP",
     define,
     run,

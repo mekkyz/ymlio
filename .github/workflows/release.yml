@@ -95,7 +95,7 @@ jobs:
 
   crates:
     needs: sign
-    if: vars.PUBLISH_EVERYWHERE == 'true'
+    if: contains(vars.PUBLISH_TO, 'crates')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -119,7 +119,7 @@ jobs:
 
   pypi:
     needs: sign
-    if: vars.PUBLISH_EVERYWHERE == 'true'
+    if: contains(vars.PUBLISH_TO, 'pypi')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -134,7 +134,7 @@ jobs:
 
   npm:
     needs: sign
-    if: vars.PUBLISH_EVERYWHERE == 'true'
+    if: contains(vars.PUBLISH_TO, 'npm')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -148,16 +148,17 @@ jobs:
       - run: tar -xf files/registries.tar
       # The main package comes last, because it needs the others.
       - run: |
-          for folder in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64 win32-arm64 ymlio; do
+          for folder in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64 win32-arm64 cli; do
             name=$(node -p "require('./registries/npm/$folder/package.json').name")
             known=$(npm view "$name@${VERSION_TAG#v}" version 2>/dev/null || true)
             if [ -n "$known" ]; then echo "$name is already there"; continue; fi
-            npm publish "./registries/npm/$folder"
+            # Only the verbose log has the reason if npm refuses the login.
+            npm publish --loglevel=verbose "./registries/npm/$folder"
           done
 
   image:
     needs: sign
-    if: vars.PUBLISH_EVERYWHERE == 'true'
+    if: contains(vars.PUBLISH_TO, 'image')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -202,7 +203,8 @@ jobs:
 
   other-repositories:
     needs: github
-    if: vars.PUBLISH_EVERYWHERE == 'true'
+    # a skipped job further up would skip this one too
+    if: ${{ !cancelled() && !failure() && needs.github.result == 'success' && contains(vars.PUBLISH_TO, 'homebrew') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
@@ -210,7 +212,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        repository: [homebrew-tap, apt]
+        repository: ${{ fromJSON(contains(vars.PUBLISH_TO, 'apt') && '["homebrew-tap", "apt"]' || '["homebrew-tap"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
