@@ -760,6 +760,18 @@ fn lint_says_each_cause_once() {
     }
 }
 
+#[test]
+fn lint_says_in_a_note_that_a_list_is_one_text() {
+    let place = Workplace::new(&[("a.yml", "ports:\n  -\"443:443\"\n  -\"80:80\"\n"), ("b.yml", "b: 1\n")]);
+    let ran = place.run(&["lint", "a.yml", "b.yml"]);
+    ran.expect(0, "", &[]);
+    let note = "note: a.yml: line 2: a space is missing after the dash of \"-\"443:443\"\", so this is a text and not a list\n";
+    assert_eq!(ran.messages, format!("{note}no findings in 2 files\n"));
+    place
+        .run(&["lint", "a.yml", "--format", "json"])
+        .expect(0, "[]\n", &[note]);
+}
+
 /// Git calls the program with seven words, and stops if the exit code is not 0.
 #[cfg(unix)]
 #[test]
