@@ -12,6 +12,8 @@ What changed for users of ymlio, the newest version first.
   `"\u00e4"`.
 - The line `...` at the end of a document stays if the last value above it is changed with `combine --into`, and it is no longer part of
   that value in `split` and `edit`. `set`, `delete` and `combine --into --delete` no longer refuse such a file if a comment follows `...`.
+- `combine --into --delete` can remove a document above a line with `%YAML` or `%TAG`. Before, the message was about a value that starts with
+  `%`.
 - `split`, `check` and `combine --into` no longer refuse a file with a text such as `...` or `--- x` that has a comment above its key.
 - `split`, `check` and `combine --into` no longer name the flag `--document`, which they do not have, if `--at` names a place in a file with
   several documents.
