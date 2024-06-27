@@ -3,6 +3,7 @@
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::Meaning;
+use crate::template::unreadable_definition;
 use crate::text::{MOST_SHOWN, excerpt, listed};
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::HashSet;
@@ -24,6 +25,9 @@ impl Tree<'_> {
     /// Resolves a path in a document, counted from 0. Aliases and merge keys are followed.
     pub fn find(&self, document: usize, path: &Path) -> Result<Found> {
         let Some(root) = self.documents().get(document).and_then(|document| document.root) else {
+            if let Some(problem) = unreadable_definition(self).filter(|_| self.documents().is_empty()) {
+                return Err(problem);
+            }
             let message = format!(
                 "there is no document {}, the text has {}",
                 document + 1,

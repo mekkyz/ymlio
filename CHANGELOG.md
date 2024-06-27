@@ -7,7 +7,8 @@ What changed for users of ymlio, the newest version first.
 ### Fixed
 
 - `set` and `patch` add no key to a value that is only `{{ name }}`, and none to a template of Helm or Jinja without a value that ymlio can
-  read. Before, the result was a broken template or a key that was there twice.
+  read. Before, the result was a broken template or a key that was there twice. The message names the definition that cannot be read, in
+  `get`, `delete` and `edit` too.
 - `set` with the text that is there already changes nothing, also if it stands behind `>` or `|-`, goes over several lines or is written like
   `"\u00e4"`.
 - The line `...` at the end of a document stays if the last value above it is changed with `combine --into`, and it is no longer part of
