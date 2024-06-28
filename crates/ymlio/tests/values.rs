@@ -242,6 +242,16 @@ fn several_documents_are_changed_only_if_somebody_asks() {
         "db: 1\n",
         &["note: standard input: line 2: the comment below web goes with it: # cache: and 1 more line\n"],
     );
+    let line = "k8s.yml:4";
+    for (choice, reason) in [
+        (["--where", "kind=Service"], "is in a document without kind=Service"),
+        (["--document", "2"], "is not in document 2"),
+    ] {
+        for call in [&["set", line, "9"][..], &["delete", line]] {
+            let ran = place.run(&[call, &choice].concat());
+            ran.expect(2, "", &[&format!("error: {line} {reason}")]);
+        }
+    }
     let deleted = place.run(&["delete", "k8s.yml", "port", "--where", "kind=Deployment"]);
     deleted.expect(2, "", &["no document with kind=Deployment has port"]);
     assert!(!deleted.messages.contains("--create"), "{}", deleted.messages);

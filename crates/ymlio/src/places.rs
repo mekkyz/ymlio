@@ -293,10 +293,23 @@ impl Choice {
         wanted: &Wanted,
         creates: bool,
     ) -> Result<Vec<(usize, Path)>> {
-        let Wanted::Path { typed, address } = wanted else {
-            return Ok(vec![self.one(call, source, tree, wanted)?]);
-        };
         let wrong = |problem| self.explain(call, source, tree, wanted, problem);
+        let (typed, address) = match wanted {
+            Wanted::Path { typed, address } => (typed, address),
+            Wanted::Line { typed, .. } => {
+                let found = self.one(call, source, tree, wanted)?;
+                if !self.matching(tree).map_err(wrong)?.contains(&found.0) {
+                    let conditions = self.shown_conditions();
+                    return Err(Failure::new(format!("{typed} is in a document without {conditions}")));
+                }
+                if let Some(document) = &self.document
+                    && tree.choose_document(&Path::default(), Some(document)).map_err(wrong)? != found.0
+                {
+                    return Err(Failure::new(format!("{typed} is not in document {document}")));
+                }
+                return Ok(vec![found]);
+            }
+        };
         let exact = |number: usize| Ok((number, tree.locate(number, address)?));
         // a new item has no value yet, so its list is looked for
         let list = address.list_of_new_item();
