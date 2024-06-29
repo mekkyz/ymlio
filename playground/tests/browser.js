@@ -60,10 +60,13 @@ export const servePage = async () => {
   return { ...server, address: `${server.address}playground/` };
 };
 
-export const launch = async (more = []) => {
+const programs = { chrome: process.env.CHROME ?? "/usr/bin/google-chrome", firefox: process.env.FIREFOX ?? "/usr/bin/firefox" };
+
+export const launch = async (more = [], name = "chrome") => {
   const profile = await mkdtemp(join(process.env.PROFILES ?? tmpdir(), "playground-"));
   const browser = await puppeteer.launch({
-    executablePath: process.env.CHROME ?? "/usr/bin/google-chrome",
+    browser: name,
+    executablePath: programs[name],
     headless: true,
     userDataDir: profile,
     args: ["--no-first-run", "--disable-background-networking", "--disable-component-update", ...more],
@@ -84,7 +87,8 @@ export const open = async (browser, address, { scheme = "light", width = 1280, h
   tab.on("pageerror", (error) => tab.mistakes.push(String(error)));
   tab.on("console", (message) => message.type() === "error" && tab.mistakes.push(message.text()));
   await tab.setViewport({ width, height, isMobile: isPhone, hasTouch: isPhone, deviceScaleFactor: isPhone ? 2 : 1 });
-  await tab.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
+  // puppeteer cannot do this in Firefox
+  if (scheme) await tab.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
   await tab.goto(address);
   await tab.waitForSelector("#part .is-key", { timeout: 20_000 });
   return tab;

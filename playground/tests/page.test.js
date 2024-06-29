@@ -14,7 +14,7 @@ after(() => server.stop());
 
 const page = (name, work, options) =>
   test(name, async () => {
-    const { browser, stop } = await launch(options?.browser);
+    const { browser, stop } = await launch(options?.browser, options?.program);
     try {
       const tab = await open(browser, server.address + (options?.hash ?? ""), options);
       await work(tab, browser);
@@ -496,6 +496,48 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await until(tab, async () => (await changed(tab))[1], "1");
     assert.ok(await isSeen("#whole .line.changed"));
   });
+
+  for (const program of ["chrome", "firefox"]) {
+    page(`the keys for a screen and for both ends move the cursor and the text, ${program}`, async (tab) => {
+      await drop(tab, [["long.yml", `trap: no\n${long}end: ${"word ".repeat(200)}`]]);
+      await untilPart(tab, "key-0.yml");
+      /** The lines of the selection, the first and the last whole line on the screen, and how far it is scrolled sideways. */
+      const look = () =>
+        tab.$eval("#whole", (box) => {
+          const { value, selectionStart, selectionEnd } = box.querySelector("textarea");
+          const height = box.querySelector(".line").offsetHeight;
+          const lines = [selectionStart, selectionEnd].map((place) => value.slice(0, place).split("\n").length);
+          return [...lines, Math.ceil(box.scrollTop / height) + 1, Math.floor((box.scrollTop + box.clientHeight) / height), box.scrollLeft];
+        });
+      await tab.$eval("#whole textarea", (field) => {
+        field.focus();
+        field.setSelectionRange(0, 0);
+      });
+      const rows = (await look())[3];
+      const end = 2 * rows - 1;
+      assert.ok(rows > 20);
+      const press = async (keys, expected) => {
+        for (const key of keys) await tab.keyboard.down(key);
+        for (const key of keys.toReversed()) await tab.keyboard.up(key);
+        await until(tab, look, expected);
+      };
+      await press(["PageDown"], [rows, rows, rows, end, 0]);
+      await press(["PageUp"], [1, 1, 1, rows, 0]);
+      // the note about the trap in line 1 does not bring the first screen back
+      await press(["Shift", "PageDown"], [1, rows, rows, end, 0]);
+      await press(["Shift", "PageUp"], [1, 1, 1, rows, 0]);
+      await tab.keyboard.down("Control");
+      await tab.keyboard.press("End");
+      await tab.keyboard.up("Control");
+      await until(tab, async () => {
+        const [first, last, , bottom, left] = await look();
+        return [first, last, bottom >= last, left > 1000];
+      }, [3002, 3002, true, true]);
+      await tab.keyboard.press("PageUp");
+      assert.ok((await look())[4] < 200);
+      await press(["Control", "Home"], [1, 1, 1, rows, 0]);
+    }, { program, scheme: program === "chrome" ? "light" : null });
+  }
 
   page("files can be dropped and opened, and each one stays in the list", async (tab) => {
     await drop(tab, [["other.yml", "c: 1\n"], ["my file.yml", "\ufeffa:\r\n  x: ü\r\nb: 2\r\n"]]);
