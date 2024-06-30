@@ -755,6 +755,13 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.ok(page.indexOf("Content-Security-Policy") < page.search(/<(script|link|style)/));
   });
 
+  test("the browser knows all scripts early, and only a script asks for the library, because Safari would load it twice", async () => {
+    const [page, script] = await Promise.all(["", "page.js"].map(async (name) => (await fetch(new URL(name, server.address))).text()));
+    const early = [...page.matchAll(/<link rel="modulepreload" href="(.*?)"/g)].map(([, name]) => `./${name}`);
+    assert.deepEqual(early.sort(), [...script.matchAll(/^import .* from "(.*)";$/gm)].map(([, name]) => name).sort());
+    assert.doesNotMatch(page, /wasm"/);
+  });
+
   page("a text that is too large is not read", async (tab) => {
     await tab.focus("#whole textarea");
     await withControl(tab, "End");
