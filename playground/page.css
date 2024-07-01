@@ -234,6 +234,7 @@ button:disabled { color: var(--faint) !important; text-decoration: none; cursor:
 @media (pointer: coarse) {
   :root { --size: 1rem; --height: 1.5rem; --bar: 2.75rem; }
   .bar button { height: 2.75rem; }
+  #changes { height: 2.75rem; line-height: 2.75rem; }
   header a, #cause > button { min-height: 2.75rem; }
   #cause p button { margin: -0.875rem 0; padding: 0.875rem 0; }
 }
