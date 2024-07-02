@@ -102,7 +102,7 @@ main:not(.ready) :is(.bar > :not(#busy), .editor) { visibility: hidden; }
 .pick:has(:disabled)::after { display: none; }
 .pick:hover { color: var(--key); }
 .pick:has(:disabled) { color: inherit; }
-.pick:has(select:focus-visible) { outline: 2px solid var(--key); }
+.pick:has(select:focus-visible) { z-index: 3; outline: 2px solid var(--key); }
 #path { display: flex; min-width: 0; }
 #place { flex: none; }
 #names::before { padding: 0 0.5rem; color: var(--faint); content: "/"; }

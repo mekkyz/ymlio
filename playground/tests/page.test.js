@@ -933,7 +933,12 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
       "Split at", "Part", "Copy link", "web.yml, a part of compose.yml",
       "ymlio split compose.yml --at services -o services", "ymlio combine services --into compose.yml --at services", "Install",
     ]);
-    await tab.focus("#names select");
+    for (const id of ["file", "place", "names"]) {
+      await tab.focus(`#${id} select`);
+      const { x, top, bottom } = await tab.$eval(`#${id}`, (list) => list.getBoundingClientRect().toJSON());
+      const edge = (y) => tab.screenshot({ clip: { x, y, width: 40, height: 2 } });
+      assert.deepEqual(await edge(bottom), await edge(top - 2), `the text covers the frame of the list ${id}`);
+    }
     await tab.keyboard.press("ArrowDown");
     await untilPart(tab, "app.yml");
     // the arrow keys in the file open its parts, and Tab leaves the field
