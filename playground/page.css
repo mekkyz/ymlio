@@ -143,8 +143,8 @@ textarea::selection { background: var(--selected); color: transparent; }
 .is-word, .is-template { color: var(--word); }
 .is-alias { color: var(--alias); }
 .is-comment { color: var(--comment); font-style: italic; }
-.trap { color: var(--warning); text-decoration: underline 2px; text-underline-offset: 3px; }
-.mistake { text-decoration: underline wavy 1px; text-underline-offset: 3px; }
+.trap { color: var(--warning); text-decoration-line: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.mistake { text-decoration-line: underline; text-decoration-style: wavy; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .mistake, .line del { color: var(--bad); }
 
 .changed, .plus { background: var(--new); }
@@ -243,6 +243,6 @@ button:disabled { color: var(--faint) !important; text-decoration: none; cursor:
   textarea { caret-color: CanvasText; forced-color-adjust: none; }
   textarea::selection { background: Highlight; color: HighlightText; }
   #right { border-left: 1px solid; }
-  mark, .words { text-decoration: underline 2px; }
+  mark, .words { text-decoration-line: underline; text-decoration-thickness: 2px; }
   .number.changed { color: Highlight; }
 }

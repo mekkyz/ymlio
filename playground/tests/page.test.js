@@ -755,6 +755,11 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.ok(page.indexOf("Content-Security-Policy") < page.search(/<(script|link|style)/));
   });
 
+  test("Safari before 26.2 knows only one word in text-decoration", async () => {
+    const styles = await (await fetch(new URL("page.css", server.address))).text();
+    assert.deepEqual(styles.match(/text-decoration: [^;]* [^;]*;/g), null);
+  });
+
   test("the browser knows all scripts early, and only a script asks for the library, because Safari would load it twice", async () => {
     const [page, script] = await Promise.all(["", "page.js"].map(async (name) => (await fetch(new URL(name, server.address))).text()));
     const early = [...page.matchAll(/<link rel="modulepreload" href="(.*?)"/g)].map(([, name]) => `./${name}`);
