@@ -96,14 +96,14 @@ mod tests {
         };
         let changes = [
             set("a", "1", ReadAs::LikeBefore),
-            set("list[+]", "x y", ReadAs::LikeBefore),
+            set("list[+]", "it's", ReadAs::LikeBefore),
             set("c", "no", ReadAs::Text),
             delete,
         ];
         assert_eq!(
             for_changes(Some("my file.yml"), &changes, false),
             [
-                "ymlio set 'my file.yml' a 1 'list[+]' 'x y'",
+                "ymlio set 'my file.yml' a 1 'list[+]' \"it's\"",
                 "ymlio set --text 'my file.yml' c no",
                 "ymlio delete 'my file.yml' b"
             ]
