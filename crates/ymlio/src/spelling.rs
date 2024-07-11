@@ -5,13 +5,22 @@ use crate::conditions::Condition;
 use crate::failure::{Failure, Result};
 use crate::files::read_content;
 use crate::places::Named;
-use ymlio_core::suggest::{address_without_typing_mistakes, closest_address, from_other_tools, needs_language};
+use ymlio_core::suggest::{
+    address_without_slips, address_without_typing_mistakes, closest_address, from_other_tools, needs_language,
+    with_forgotten_star,
+};
 use ymlio_core::{Address, Step, Tree};
 
 /// A path or a condition on the command line.
 pub(crate) struct Spelling {
     typed: String,
     address: Address,
+    /// `None` for a path.
+    condition: Option<Condition>,
+    /// The `--without` of this condition has a value that no file has so far.
+    is_idle: bool,
+    /// The same `--without` with a value that is there.
+    other_value: Option<String>,
     /// What stands behind the address, such as `=nginx:1.27`.
     end: String,
     /// The entries of the path, for a condition that is not about them.
@@ -114,6 +123,9 @@ impl Spelling {
         Spelling {
             typed: typed.to_string(),
             address: address.clone(),
+            condition: None,
+            is_idle: true,
+            other_value: None,
             end: String::new(),
             entries: None,
             is_there: false,
@@ -128,18 +140,29 @@ impl Spelling {
         Spelling {
             end: condition.end(),
             entries: has_entries.then(|| path.split_at_star(path.count_stars()).0),
+            condition: Some(condition.clone()),
             ..Spelling::of_path(&condition.typed, &condition.address)
         }
     }
 
     pub(crate) fn look(&mut self, tree: &Tree) {
+        if let Some(condition) = &self.condition {
+            self.is_idle = self.is_idle && condition.is_idle(tree);
+            if self.is_idle && self.other_value.is_none() {
+                self.other_value = condition.similar(tree);
+            }
+        }
         self.is_there = self.is_there || leads_somewhere(tree, &self.address);
         if self.is_there || self.meant.is_some() {
             return;
         }
         let below_entries = self.entries.as_ref().map(|entries| entries.join(&self.address));
         let other = from_other_tools(&self.address.to_string());
-        self.meant = address_without_typing_mistakes(tree, &self.address).or_else(|| {
+        let without_mistakes = match self.condition {
+            Some(_) => address_without_slips(tree, &self.address).or_else(|| with_forgotten_star(tree, &self.address)),
+            None => address_without_typing_mistakes(tree, &self.address),
+        };
+        self.meant = without_mistakes.or_else(|| {
             let mut others = below_entries.into_iter().chain(other);
             others.find(|address| leads_somewhere(tree, address))
         });
@@ -156,6 +179,20 @@ impl Spelling {
         let meant = self.meant.as_ref().filter(|_| !self.is_there)?;
         let message = format!("nothing here has {}, but there is {meant}", self.address);
         Some(Failure::new(message).tip(self.tip(call, meant)))
+    }
+
+    /// What to say about a `--without` that leaves out nothing because its value is nowhere, and what was probably meant.
+    pub(crate) fn idle(&self, call: &Call) -> Option<(String, String)> {
+        let condition = self.condition.as_ref().filter(|_| self.is_idle)?;
+        let tip = |other: &String| call.did_you_mean_everywhere(&self.typed, other);
+        let message = nothing_has(&condition.typed);
+        Some((message, self.other_value.as_ref().map(tip).unwrap_or_default()))
+    }
+
+    /// The same for a key that is nowhere. This can be right, so it is no error.
+    pub(crate) fn idle_key(&self) -> Option<String> {
+        let condition = self.condition.as_ref().filter(|one| one.is_without && !self.is_there)?;
+        Some(nothing_has(&condition.typed))
     }
 
     /// The command with another path if this one starts with a key that is nowhere.
@@ -184,6 +221,10 @@ impl Spelling {
             call.did_you_mean(&self.typed, &right)
         }
     }
+}
+
+fn nothing_has(typed: &str) -> String {
+    format!("nothing here has {typed}, so --without leaves out nothing")
 }
 
 fn leads_somewhere(tree: &Tree, address: &Address) -> bool {

@@ -110,10 +110,12 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     if !request.has_star() {
         changing.look_at_conditions(&mut count)?;
         let changed = changing.apply()?;
+        count.say_idle(request, source.shown_name());
         return finish(&source, &tree, changed, request.is_trial);
     }
     let change = changing.prepare(&mut count)?;
     Failure::all(count.failures(call, request, (name, None)))?;
+    count.say_idle(request, source.shown_name());
     let Some(change) = change else {
         let same = Editor::new(&tree).and_then(Editor::finish).map_err(Failure::from)?;
         return finish(&source, &tree, same, request.is_trial);

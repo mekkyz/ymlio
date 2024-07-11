@@ -2,7 +2,7 @@
 
 use crate::address::Address;
 use crate::path::{Path, Step, Typed};
-use crate::tree::{Kind, NodeId, Tree};
+use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::HashSet;
 
 const MOST_SUGGESTIONS: usize = 3;
@@ -45,6 +45,22 @@ pub fn typing_mistake<'name>(new: &str, known: impl IntoIterator<Item = &'name s
         let other: Vec<char> = name.chars().collect();
         is_one_slip(&letters, &other)
     })
+}
+
+/// Like [`typing_mistake`], but also with one letter missing or too many at the end, such as `port` for `ports`.
+/// Only for names that have to be there, because a new key can differ in its last letter.
+pub fn slip<'name>(wrong: &str, known: &[&'name str]) -> Option<&'name str> {
+    const SHORTEST: usize = 3;
+    let is_longer = |long: &str, short: &str| {
+        let mut rest = long.strip_prefix(short).unwrap_or_default().chars();
+        short.len() >= SHORTEST && rest.next().is_some_and(char::is_alphabetic) && rest.next().is_none()
+    };
+    let at_end = || {
+        known
+            .iter()
+            .find(|name| is_longer(name, wrong) || is_longer(wrong, name))
+    };
+    typing_mistake(wrong, known.iter().copied()).or_else(|| at_end().copied())
 }
 
 /// One typo inside the word, not at its end.
@@ -128,15 +144,57 @@ pub fn paths(tree: &Tree, document: usize, wrong: &Path) -> Vec<Path> {
 
 /// The same address with the closest key in place of each one that leads nowhere. `None` if no such address leads anywhere.
 pub fn closest_address(tree: &Tree, wrong: &Address) -> Option<Address> {
-    corrected(tree, wrong, false)
+    corrected(tree, wrong, |key, known| closest(key, known.iter().copied()))
 }
 
 /// Like [`closest_address`], but only for keys that are a [`typing_mistake`].
 pub fn address_without_typing_mistakes(tree: &Tree, wrong: &Address) -> Option<Address> {
-    corrected(tree, wrong, true)
+    corrected(tree, wrong, |key, known| typing_mistake(key, known.iter().copied()))
 }
 
-fn corrected(tree: &Tree, wrong: &Address, only_typing_mistakes: bool) -> Option<Address> {
+/// Like [`closest_address`], but only for keys that are a [`slip`].
+pub fn address_without_slips(tree: &Tree, wrong: &Address) -> Option<Address> {
+    corrected(tree, wrong, slip)
+}
+
+/// The same address with a `[*]` that was forgotten, such as `services[*].image` for `services.image`.
+/// `None` if it leads nowhere then, or only through a map that has single values too.
+pub fn with_forgotten_star(tree: &Tree, wrong: &Address) -> Option<Address> {
+    let is_star = |typed: Option<&Typed>| matches!(typed, Some(Typed::Every | Typed::Anywhere));
+    let has_only_entries = |id: &NodeId| {
+        let is_single = |child: NodeId| tree.node(child).kind == Kind::Scalar && tree.node(child).style != Style::Empty;
+        tree.node(*id).kind == Kind::List || !tree.entries(*id).any(|(_, value)| is_single(value))
+    };
+    if wrong
+        .0
+        .iter()
+        .any(|typed| matches!(typed, Typed::Step(Step::Pointer(_))))
+    {
+        return None;
+    }
+    (1..wrong.0.len()).find_map(|at| {
+        let (start, rest) = wrong.0.split_at(at);
+        if is_star(start.last()) || is_star(rest.first()) {
+            return None;
+        }
+        let start = Address(start.to_vec());
+        let rest = Address([&[Typed::Every], rest].concat());
+        let around = tree.roots().filter_map(|root| tree.values_below(root, &start).ok());
+        let mut around = around
+            .flatten()
+            .filter_map(|id| tree.resolve(id).ok())
+            .filter(has_only_entries);
+        around
+            .any(|id| tree.values_below(id, &rest).is_ok_and(|found| !found.is_empty()))
+            .then(|| start.join(&rest))
+    })
+}
+
+fn corrected(
+    tree: &Tree,
+    wrong: &Address,
+    similar: impl for<'name> Fn(&str, &[&'name str]) -> Option<&'name str>,
+) -> Option<Address> {
     let mut steps: Vec<Typed> = Vec::new();
     let mut here: Vec<NodeId> = tree.roots().collect();
     for typed in &wrong.0 {
@@ -172,12 +230,7 @@ fn corrected(tree: &Tree, wrong: &Address, only_typing_mistakes: bool) -> Option
             };
             let mut known: Vec<&str> = known.iter().map(String::as_str).collect();
             known.sort_unstable();
-            let similar = if only_typing_mistakes {
-                typing_mistake(key, known)
-            } else {
-                closest(key, known)
-            };
-            step = Typed::Step(Step::Key(similar?.to_string()));
+            step = Typed::Step(Step::Key(similar(key, &known)?.to_string()));
             next = follow(&step);
         }
         if next.is_empty() {
@@ -446,6 +499,44 @@ mod tests {
         ] {
             let others = names.into_iter().filter(|name| *name != new);
             assert_eq!(typing_mistake(new, others), expected, "{new}");
+        }
+    }
+
+    #[test]
+    fn a_letter_too_many_at_the_end_is_a_slip() {
+        let names = ["ports", "image", "web1", "env", "a"];
+        for (wrong, expected) in [
+            ("port", Some("ports")),
+            ("images", Some("image")),
+            ("imgae", Some("image")),
+            ("envs", Some("env")),
+            ("web12", None),
+            ("web", None),
+            ("portal", None),
+            ("ab", None),
+        ] {
+            assert_eq!(slip(wrong, &names), expected, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_forgotten_star_is_found() {
+        let text = "services:\n  web: {image: nginx, build: {args: [{name: a}]}}\n  db:\n\
+                    metadata: {name: x, labels: {app: y}}\n---\njobs: {test: {steps: [{run: x}]}}\n";
+        let tree = parse(text).valid().unwrap();
+        for (wrong, expected) in [
+            ("services.image", Some("services[*].image")),
+            ("services[*].build.args.name", Some("services[*].build.args[*].name")),
+            ("[**].args.name", Some("[**].args[*].name")),
+            ("jobs.steps", Some("jobs[*].steps")),
+            ("services.args", None),
+            ("services[*].args", None),
+            ("metadata.app", None),
+            ("image", None),
+            ("/services/image", None),
+        ] {
+            let found = with_forgotten_star(&tree, &wrong.parse().unwrap());
+            assert_eq!(found.map(|found| found.to_string()).as_deref(), expected, "{wrong}");
         }
     }
 

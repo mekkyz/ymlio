@@ -13,7 +13,7 @@ pub(crate) struct Condition {
     pub(crate) address: Address,
     /// `None` if any value counts.
     value: Option<String>,
-    is_without: bool,
+    pub(crate) is_without: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
@@ -179,14 +179,7 @@ impl Conditions {
         self.0
             .iter()
             .filter(|condition| !condition.is_without)
-            .find_map(|condition| {
-                let wanted = condition.value.as_deref()?;
-                let ids = (0..tree.documents().len()).filter_map(|number| condition.values_in(tree, number).ok());
-                let values: Vec<_> = ids.flatten().filter_map(|id| text_of(tree, id)).collect();
-                let value = closest(wanted, values.iter().map(String::as_str)).filter(|value| *value != wanted)?;
-                let path = condition.typed.strip_suffix(wanted)?;
-                Some(call.did_you_mean(&condition.typed, &format!("{path}{value}")))
-            })
+            .find_map(|condition| Some(call.did_you_mean(&condition.typed, &condition.similar(tree)?)))
     }
 }
 
@@ -214,6 +207,24 @@ impl Condition {
             value,
             is_without,
         })
+    }
+
+    /// True if this is a `--without` with a value that is nowhere in the file, so that it leaves out nothing.
+    pub(crate) fn is_idle(&self, tree: &Tree) -> bool {
+        let is_nowhere = |number| {
+            let values = self.values_in(tree, number);
+            values.is_ok_and(|values| self.is_true(tree, &values))
+        };
+        self.is_without && self.value.is_some() && (0..tree.documents().len()).all(is_nowhere)
+    }
+
+    /// The same condition with a value of the file that is close to this one.
+    pub(crate) fn similar(&self, tree: &Tree) -> Option<String> {
+        let wanted = self.value.as_deref()?;
+        let ids = (0..tree.documents().len()).filter_map(|number| self.values_in(tree, number).ok());
+        let values: Vec<_> = ids.flatten().filter_map(|id| text_of(tree, id)).collect();
+        let value = closest(wanted, values.iter().map(String::as_str)).filter(|value| *value != wanted)?;
+        Some(format!("{}{value}", self.typed.strip_suffix(wanted)?))
     }
 
     fn is_about_entries(&self, path: &Address) -> bool {

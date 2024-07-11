@@ -5,6 +5,7 @@ use super::targets::{Seen, Targets, several_documents};
 use crate::command_line::Call;
 use crate::conditions::Fit;
 use crate::failure::{Failure, Result};
+use crate::output::say_note;
 use crate::places::{Wanted, has_value};
 use crate::spelling::Spelling;
 use std::collections::BTreeSet;
@@ -66,7 +67,13 @@ impl Count {
 
     /// The failure if a key of a condition or a path is most likely a mistake.
     pub(super) fn mistake(&self, call: &Call, request: &Request) -> Option<Failure> {
-        let condition = self.conditions.iter().find_map(|spelling| spelling.mistake(call));
+        let idle = |spelling: &Spelling| {
+            let (message, tip) = spelling.idle(call)?;
+            let tip = Some(tip).filter(|tip| !tip.is_empty());
+            Some(Failure::new(message).tip(tip.unwrap_or_else(|| "take this --without away if that is right".into())))
+        };
+        let of_condition = |spelling: &Spelling| spelling.mistake(call).or_else(|| idle(spelling));
+        let condition = self.conditions.iter().find_map(of_condition);
         if condition.is_some() || request.options.creates_path {
             return condition;
         }
@@ -79,6 +86,21 @@ impl Count {
             })
         };
         self.paths.iter().zip(&request.steps).find_map(path)
+    }
+
+    /// Names each `--without` with a key that is nowhere, unless it asks for the places that get this key.
+    pub(super) fn say_idle(&self, request: &Request, place: &str) {
+        let is_new = |address: &Address| {
+            request
+                .steps
+                .iter()
+                .any(|work| work.wanted().address() == Some(address))
+        };
+        for (spelling, condition) in self.conditions.iter().zip(request.choice.conditions().iter()) {
+            if let Some(message) = spelling.idle_key().filter(|_| !is_new(&condition.address)) {
+                say_note(format!("{place}: {message}"));
+            }
+        }
     }
 
     /// Why nothing changes at one of the paths with a star. `files` is `None` for one file.
