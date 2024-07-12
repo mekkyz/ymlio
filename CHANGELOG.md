@@ -8,7 +8,8 @@ What changed for users of ymlio, the newest version first.
 
 - A path can lead to several values: `services[*].image` is the image of every service, and `[**].image` is every image, however deep.
 - `get` prints one line for each of them, and also takes a folder or a pattern in quotes: `ymlio get k8s '[**].image'` lists the images of
-  all manifests. `paths` does the same with the file and the line in front.
+  all manifests. Maps and lists between them are left out, and a note counts them. `paths` does the same with the file and the line in
+  front.
 - `get` and `paths` have `--where PATH=VALUE` and `--without PATH[=VALUE]`:
   `ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'` names the services without `restart`.
 - `set` and `delete` change every entry that a path with `[*]` or `[**]` leads to, in one file or in a folder, and list what changed: `ymlio
