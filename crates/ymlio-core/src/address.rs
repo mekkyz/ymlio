@@ -1,10 +1,12 @@
 //! Addresses: paths the way people type them, and `line:column`.
 
+use crate::entries::is_gap;
+use crate::find::Found;
 use crate::path::{Path, Step, Typed, read_steps};
 use crate::problem::{Problem, Result};
 use crate::suggest::path_of;
 use crate::text::{MOST_SHOWN, break_length, excerpt, listed};
-use crate::tree::{Kind, NodeId, Tree, Visit};
+use crate::tree::{Kind, NodeId, TokenKind, Tree, Visit};
 use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
@@ -250,6 +252,33 @@ impl Tree<'_> {
         Ok(self.locate_value(entry.value))
     }
 
+    /// The line of a value, and its column if the line alone leads to another one. [`Tree::locate_line`] finds it again there.
+    /// A map or a list is where its key or its dash is.
+    pub fn line_of(&self, found: &Found) -> (usize, Option<usize>) {
+        let value = self.node(found.value);
+        let is_single = !value.is_collection() || self.children(found.value).next().is_none();
+        if is_single || self.parent(found.value).is_none() {
+            return (self.place(value.outer_start).line, None);
+        }
+        let start = self.place(match found.key {
+            Some(key) => self.node(key).outer_start,
+            None => self.start_of_item(found.value),
+        });
+        let has_values_beside = self.place(value.span.start).line == start.line;
+        (start.line, has_values_beside.then_some(start.column))
+    }
+
+    /// The dash of an item, or its own start in brackets.
+    fn start_of_item(&self, item: NodeId) -> u32 {
+        let start = self.node(item).outer_start;
+        let tokens = self.tokens();
+        let before = tokens.partition_point(|token| token.span.start < start);
+        let mut before = tokens.get(..before).unwrap_or_default().iter().rev();
+        let mark = before.find(|token| !is_gap(token.kind));
+        mark.filter(|token| token.kind == TokenKind::Dash)
+            .map_or(start, |dash| dash.span.start)
+    }
+
     /// The document and the own path of a value, also if it was found through an alias.
     pub fn locate_value(&self, value: NodeId) -> (usize, Path) {
         (self.node(value).document as usize, path_of(self, value))
@@ -294,7 +323,10 @@ impl Tree<'_> {
         let node = self.node(value);
         let key = key.map(|key| self.node(key).outer().range());
         let span = node.outer().range();
-        let starts_here = range.contains(&key.as_ref().map_or(span.start, |key| key.start));
+        let start = key
+            .as_ref()
+            .map_or_else(|| self.start_of_item(value) as usize, |key| key.start);
+        let starts_here = range.contains(&start);
         let is_single = !node.is_collection() || self.children(value).next().is_none();
         // an empty value has no position of its own, so it counts where its key is
         let has_value = is_single
@@ -303,9 +335,9 @@ impl Tree<'_> {
             } else {
                 touches(&span) && span.end > range.start
             });
-        (starts_here || has_value).then(|| OnLine {
+        (starts_here || has_value).then_some(OnLine {
             value,
-            start: key.as_ref().map_or(span.start, |key| key.start),
+            start,
             key,
             span,
             is_single: has_value,
@@ -339,6 +371,7 @@ impl Tree<'_> {
 /// An entry as seen from one line.
 struct OnLine {
     value: NodeId,
+    /// The start of its key or its dash.
     start: usize,
     key: Option<Range<usize>>,
     span: Range<usize>,
@@ -565,7 +598,9 @@ mod tests {
             (11, None, "0 services.web.empty"),
             (12, None, "0 services.web.none"),
             (14, None, "0 services.list[0].a"),
+            (14, Some(5), "0 services.list[0]"),
             (15, None, "0 services.list[0].b"),
+            (16, None, "0 services.list[1]"),
             (17, None, "0 services.list[1].c"),
             (18, None, "0 services.list[2]"),
             (19, None, "0 services.list[2]"),
@@ -583,7 +618,6 @@ mod tests {
                 "several-values",
                 "line 10 has 2 values: services.web.ports[0] (column 13), services.web.ports[1] (column 17)",
             ),
-            (16, "no-value", "there is no value on line 16"),
             (20, "no-value", "there is no value on line 20"),
             (22, "no-such-line", "there is no line 22, the last one is 21"),
             (0, "no-such-line", "there is no line 0, the last one is 21"),

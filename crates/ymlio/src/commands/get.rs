@@ -1,12 +1,12 @@
 //! `ymlio get`: print values.
 
-use super::questions::{Answers, Found, Question};
+use super::questions::{Answered, Answers, Question};
 use super::{Entry, Group, path_word, switch, yaml_files};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
 use crate::output::{print_text, say_note};
-use crate::places::{Choice, Named, Wanted, document_name, document_names};
+use crate::places::{Choice, Named, Wanted, document_name, document_names, line_of};
 use clap::Command;
 use ymlio_core::Kind;
 
@@ -123,9 +123,9 @@ fn paths(file: &Answers, is_folder: bool) -> String {
         [_, _, ..] if !is_folder => document_names(file.tree),
         _ => Vec::new(),
     };
-    let line = |found: &Found| {
+    let line = |found: &Answered| {
         if is_folder {
-            let line = file.tree.place(file.tree.node(found.value).outer_start).line;
+            let line = line_of(file.tree, &found.found);
             return format!("{}:{line}\t{}\n", file.name, found.path);
         }
         match names.get(found.document) {
@@ -137,9 +137,9 @@ fn paths(file: &Answers, is_folder: bool) -> String {
 }
 
 /// An error for everything that needs more than one line, because nobody could tell the values apart.
-fn one_line(file: &Answers, found: &Found, question: &Question) -> Result<String> {
+fn one_line(file: &Answers, found: &Answered, question: &Question) -> Result<String> {
     let wrong = |problem| Failure::from(problem).in_file(file.name);
-    let value = file.tree.resolve(found.value).map_err(wrong)?;
+    let value = file.tree.resolve(found.found.value).map_err(wrong)?;
     let what = match file.tree.node(value).kind {
         Kind::Map | Kind::List => format!("is {}", file.tree.describe(value)),
         Kind::Scalar | Kind::Alias => {

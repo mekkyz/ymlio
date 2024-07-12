@@ -9,7 +9,7 @@ use crate::places::{Choice, Named, Places, Wanted};
 use crate::search::find_most_yaml;
 use crate::spelling::{Spelling, no_language};
 use ymlio_core::suggest::needs_language;
-use ymlio_core::{Address, NodeId, Path, Problem, Tree};
+use ymlio_core::{Address, Found, Path, Problem, Tree};
 
 pub(super) struct Question<'call> {
     call: &'call Call,
@@ -22,18 +22,17 @@ pub(super) struct Question<'call> {
 }
 
 /// A value that was found.
-pub(super) struct Found {
+pub(super) struct Answered {
     pub(super) document: usize,
     pub(super) path: Path,
-    /// Can be an alias.
-    pub(super) value: NodeId,
+    pub(super) found: Found,
 }
 
 /// What one file answers.
 pub(super) struct Answers<'file> {
     pub(super) name: &'file str,
     pub(super) tree: &'file Tree<'file>,
-    pub(super) found: Vec<Found>,
+    pub(super) found: Vec<Answered>,
 }
 
 /// What is left to say after the answers are printed.
@@ -149,10 +148,10 @@ impl<'call> Question<'call> {
             looked_at += places.looked_at;
             has_start |= places.problem.is_none();
             let found = places.found.into_iter().filter_map(|(document, place)| {
-                Some(Found {
+                Some(Answered {
                     document,
                     path: place.path,
-                    value: place.found?.value,
+                    found: place.found?,
                 })
             });
             let answers = Answers {

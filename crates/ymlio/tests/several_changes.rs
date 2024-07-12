@@ -501,6 +501,32 @@ fn a_key_that_nobody_has_can_stand_behind_without() {
 }
 
 #[test]
+fn the_list_of_changes_has_the_line_of_the_key() {
+    let place = place();
+    place
+        .run(&["delete", "compose.yml", "services[*]", "--where", "services[*].build=."])
+        .says(0, &["compose.yml:6  services.worker  removed: build: ."]);
+    place
+        .run(&[
+            "delete",
+            "k8s",
+            "[**].containers[*]",
+            "--where",
+            "[**].containers[*].name=log",
+        ])
+        .says(
+            0,
+            &[
+                "k8s/backup.yml:10:9  spec.jobTemplate.spec.containers[1]  removed: {name: log, image: fluent:1}\n",
+                "k8s/shop.yml:10:5    spec.containers[1]                   removed: name: log image: fluent:1\n",
+            ],
+        );
+    place
+        .run(&["set", "compose.yml", "services[*].deploy", "{replicas: 2}"])
+        .says(0, &["compose.yml:5:5   services.web.deploy  new: {replicas: 2}\n"]);
+}
+
+#[test]
 fn a_change_with_two_meanings_is_refused() {
     let place = place();
     place.write("nest.yml", "labels:\n  labels: x\n  a: 1\n");
@@ -580,7 +606,7 @@ fn a_change_with_two_meanings_is_refused() {
     // the outer one takes the inner one with it
     place
         .run(&["delete", "nest.yml", "[**].labels"])
-        .expect(0, "", &["nest.yml:2  labels  removed: "]);
+        .expect(0, "", &["nest.yml:1  labels  removed: "]);
     assert_eq!(place.read("nest.yml"), "{}\n");
 }
 

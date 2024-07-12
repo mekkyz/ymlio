@@ -9,7 +9,7 @@ use clap::{Arg, ArgAction, Command};
 use std::collections::HashMap;
 use ymlio_core::suggest::{closest, closest_address, from_other_tools, needs_language, paths};
 use ymlio_core::text::visible;
-use ymlio_core::{Address, DocumentTitle, Match, NodeId, Path, Problem, Style, Tree, is_yaml_name};
+use ymlio_core::{Address, DocumentTitle, Found, Match, NodeId, Path, Problem, Style, Tree, is_yaml_name};
 
 /// A file with a line and a column if they are given, as in `compose.yml:14:7`.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -135,6 +135,14 @@ pub(crate) fn has_value(tree: &Tree, document: usize, address: &Address) -> ymli
         Ok(_) => Ok(true),
         Err(problem) if problem.is_missing() => Ok(false),
         Err(problem) => Err(problem),
+    }
+}
+
+/// The line that leads to a value, or `14:7` if the line alone leads to another one.
+pub(crate) fn line_of(tree: &Tree, found: &Found) -> String {
+    match tree.line_of(found) {
+        (line, None) => line.to_string(),
+        (line, Some(column)) => format!("{line}:{column}"),
     }
 }
 

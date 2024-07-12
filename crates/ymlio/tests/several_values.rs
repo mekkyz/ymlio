@@ -591,6 +591,42 @@ fn printed_paths_lead_to_the_same_values() {
     assert_eq!((count, singles), (27, 20));
 }
 
+#[test]
+fn printed_lines_lead_back_to_the_printed_path() {
+    let forms = "services:\n  web:\n    build:\n      context: a\n  short: {image: x}\n  tag: !x &y\n    image: x\n  long:\n\n    \
+                 # above\n    image: x\nlist:\n  - name: a\n    env: {A: 1, B: 2}\n  -\n    name: b\n  - # none\n    name: c\n  - - 1\n    \
+                 - {x: 1}\n  - &z\n    name: d\n  - {name: e}\nflow: [{a: 1}, {b: 2}, [3], {}]\n---\n? list\n: - ? name\n    : \u{e4}\n";
+    let place = Workplace::new(&[("k/compose.yml", COMPOSE), ("k/forms.yml", forms), ("k/shop.yml", SHOP)]);
+    let mut count = 0;
+    for path in [
+        "[*]",
+        "[*][*]",
+        "[*][*][*]",
+        "[**].build",
+        "[**].containers",
+        "[**].containers[*]",
+    ] {
+        for line in place.run(&["get", "--path", "k", path]).output.lines() {
+            let (place_of_value, path) = line.split_once('\t').unwrap();
+            let one = place.run(&["get", "--path", place_of_value]);
+            // several values on a line need a column, and the message has it
+            if one.code == 2 && one.messages.contains(" values: ") && one.messages.contains(&format!("{path} (column "))
+            {
+                continue;
+            }
+            assert_eq!((one.code, one.output.trim_end()), (0, path), "{line}: {}", one.messages);
+            count += 1;
+        }
+    }
+    assert_eq!(count, 61);
+    place.run(&["get", "--path", "k", "services[*]"]).expect(
+        0,
+        "k/compose.yml:2\tservices.web\nk/compose.yml:6\tservices.worker\nk/compose.yml:11\tservices.db\n\
+         k/forms.yml:2\tservices.web\nk/forms.yml:5:3\tservices.short\nk/forms.yml:6\tservices.tag\nk/forms.yml:8\tservices.long\n",
+        &[],
+    );
+}
+
 /// Small files that are always the same.
 fn random_services(number: &mut u64) -> String {
     let mut below = |limit: u64| {

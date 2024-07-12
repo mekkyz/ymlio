@@ -76,8 +76,8 @@ pub(super) struct Changing<'file> {
 
 /// One line in the list of changes in many files.
 pub(super) struct ChangedValue {
-    /// Its line in the old text, or in the new one if it is new.
-    pub(super) line: usize,
+    /// Its line in the old text, or in the new one if it is new. See [`line_of`](crate::places::line_of).
+    pub(super) line: String,
     pub(super) path: String,
     pub(super) old: Option<String>,
     pub(super) new: Option<String>,
