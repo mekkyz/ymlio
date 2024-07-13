@@ -298,10 +298,19 @@ fn messages_say_what_happens_and_what_helps() {
             "Programs with YAML 1.1 read 12:30:00 as the number 45000.",
             "Write \"12:30:00\" in quotes.",
         ),
-        ("a: -1:30\n", "Programs with YAML 1.1 read -1:30 as the number -90.", ""),
+        (
+            "a: 22:22\n",
+            "Programs with YAML 1.1 read 22:22 as a number, such as 1342.",
+            "Write \"22:22\" in quotes.",
+        ),
+        (
+            "a: -1:30\n",
+            "Programs with YAML 1.1 read -1:30 as a number, such as -90.",
+            "",
+        ),
         (
             "a: 12:30.5\n",
-            "Programs with YAML 1.1 read 12:30.5 as the number 750.5.",
+            "Programs with YAML 1.1 read 12:30.5 as a number, such as 750.5.",
             "",
         ),
         (

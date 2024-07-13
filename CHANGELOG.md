@@ -24,6 +24,7 @@ What changed for users of ymlio, the newest version first.
 - `set` and `patch` keep a blank line between a key and its value.
 - A suggested repair for the text below a `|` no longer starts with a tab, because many programs refuse that.
 - `get` reads a value that is only an anchor, such as `a: &x`, as an empty value. Before, it stopped with an error.
+- `why` and `lint` know how Ruby reads words such as `22:22`, which is another number there than for PyYAML.
 - `combine` names `--extend` only if it really adds the files, and then with the whole command.
 - `delete` names a comment that goes with an entry because it stands directly below it, such as a service that is commented out.
 - `combine --into --delete` names the comments that go with a part.
