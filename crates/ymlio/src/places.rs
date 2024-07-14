@@ -136,6 +136,19 @@ pub(crate) fn has_value(tree: &Tree, document: usize, address: &Address) -> ymli
     }
 }
 
+/// True if a key `*` is missing. Whoever types it hardly wants a new key with this name.
+pub(crate) fn misses_star(tree: &Tree, document: usize, address: &Address) -> bool {
+    let path = tree.locate(document, address).unwrap_or_default();
+    let mut around = Path::default();
+    for step in path.steps() {
+        around = around.join(step.clone());
+        if tree.find(document, &around).is_err() {
+            return step.as_key() == Some("*");
+        }
+    }
+    false
+}
+
 /// The name that `--document` takes: `kind/name`, or the number if a document has none.
 pub(crate) fn document_name(title: &DocumentTitle, number: usize) -> String {
     if title.kind.is_empty() || title.name.is_empty() {
@@ -352,7 +365,9 @@ impl Choice {
         let similar = path.map(|path| paths(tree, first, &path)).unwrap_or_default();
         match similar.first() {
             Some(similar) => failure.tip(call.did_you_mean(typed, &similar.to_string())),
-            None if call.command() == "ymlio set" => failure.tip(format!("{} adds it", call.with("--create"))),
+            None if call.command() == "ymlio set" && !misses_star(tree, first, address) => {
+                failure.tip(format!("{} adds it", call.with("--create")))
+            }
             None => failure,
         }
     }
