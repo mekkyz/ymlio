@@ -1,11 +1,18 @@
-# <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/logo-dark.svg"><img alt="ymlio" src="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/logo.svg" width="186" height="42"></picture>
+<h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/logo-dark.svg"><img alt="ymlio" src="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/logo.svg" width="310" height="70"></picture></h1>
 
-**Take big YAML files apart. Put them back. Nothing else changes.**
+<p align="center"><b>Take big YAML files apart. Put them back. Nothing else changes.</b></p>
+
+<p align="center">
+  <a href="https://github.com/mekkyz/ymlio/releases/latest"><img alt="newest version" src="https://img.shields.io/github/v/release/mekkyz/ymlio?label=version&style=flat-square&labelColor=24292e&color=0f4c6e"></a>
+  <a href="https://github.com/mekkyz/ymlio/actions/workflows/test.yml?query=branch%3Amain"><img alt="tests" src="https://img.shields.io/github/actions/workflow/status/mekkyz/ymlio/test.yml?branch=main&label=tests&style=flat-square&labelColor=24292e"></a>
+  <a href="https://github.com/mekkyz/ymlio/blob/main/LICENSE"><img alt="licence MIT" src="https://img.shields.io/github/license/mekkyz/ymlio?label=licence&style=flat-square&labelColor=24292e&color=0f4c6e"></a>
+</p>
+
+<p align="center"><a href="https://ymlio.com/">Website</a> · <a href="https://ymlio.com/docs/">Documentation</a> · <a href="https://ymlio.com/playground/">Try it in your browser</a></p>
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/apart-dark.gif"><img alt="A recording of a terminal: ymlio takes a compose.yml with 636 lines apart into 11 files, three lines are changed in one of them in an editor, ymlio puts everything back, and git diff shows only these three lines." src="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/apart-light.gif" width="620"></picture></p>
 
 ymlio splits a file into small parts, changes single values and repairs mistakes. Your comments, blank lines and order stay where they are.
-[Website](https://ymlio.com/), [documentation](https://ymlio.com/docs/), [try it in your browser](https://ymlio.com/playground/)
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/apart-dark.gif"><img alt="A recording of a terminal: ymlio takes a compose.yml with 636 lines apart into 11 files, three lines are changed in one of them in an editor, ymlio puts everything back, and git diff shows only these three lines." src="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/apart-light.gif" width="720"></picture>
 
 ## Install
 
