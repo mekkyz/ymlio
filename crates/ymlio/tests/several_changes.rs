@@ -235,6 +235,95 @@ fn a_folder_gets_new_keys_only_with_create() {
 }
 
 #[test]
+fn a_star_means_all_documents() {
+    let two = SHOP.replace("Service", "Deployment");
+    for (arguments, count, after) in [
+        (vec!["set", "[**].name", "x"], 5, two.replace("name: wait", "name: x")),
+        (vec!["delete", "metadata[*]"], 2, two.replace("\n  name: web", " {}")),
+        (
+            vec!["set", "metadata[*]", "x", "--all-documents"],
+            2,
+            two.replace("  name: web", "  name: x"),
+        ),
+    ] {
+        let after = if arguments[1] == "[**].name" {
+            after.replace("name: web", "name: x").replace("name: log", "name: x")
+        } else {
+            after
+        };
+        for file in ["k8s/shop.yml", "k8s"] {
+            let place = Workplace::new(&[("k8s/shop.yml", &two)]);
+            let ran = place.run(&[&arguments[..1], &[file], &arguments[1..]].concat());
+            ran.says(0, &[]);
+            let changed = ran.messages.lines().filter(|line| line.starts_with("k8s/shop.yml:"));
+            assert_eq!(changed.count(), count, "{}", ran.messages);
+            assert_eq!(place.read("k8s/shop.yml"), after, "{arguments:?}");
+        }
+    }
+    // without a star, somebody has to say that all of them are meant
+    let place = Workplace::new(&[("k8s/shop.yml", &two)]);
+    place
+        .run(&["set", "k8s", "metadata.name", "x"])
+        .says(2, &["k8s/shop.yml: 2 documents have metadata.name", "--all-documents"]);
+}
+
+#[test]
+fn only_a_call_that_works_is_a_tip() {
+    let place = Workplace::new(&[
+        (
+            "a.yml",
+            "services:\n  web:\n    environment: {A: 1}\n  api:\n    environment: [A=1]\n",
+        ),
+        ("b.yml", "services:\n  web: {build: {context: a}}\n  db: {build: .}\n"),
+        (
+            "k/crd.yml",
+            "kind: Definition\nspec:\n  containers:\n    items: {imagePullPolicy: {type: string}}\n",
+        ),
+        (
+            "k/web.yml",
+            "kind: Deployment\nspec:\n  containers:\n    - {name: a, imagePullPolicy: Never}\n",
+        ),
+    ]);
+    let before = place.all();
+    let policy = ["set", "k", "[**].containers[*].imagePullPolicy", "Always"];
+    for (arguments, message) in [
+        (
+            vec!["set", "a.yml", "services[*].environment[+]", "TZ=UTC"],
+            "a.yml: there is nothing at services.web.environment[+]: this is a map, not a list",
+        ),
+        (
+            vec!["set", "a.yml", "services[*].environment[+]", "TZ=UTC", "--create"],
+            "a.yml: there is nothing at services.web.environment[+]: this is a map, not a list",
+        ),
+        (
+            [&policy[..], &["--create"]].concat(),
+            "k/crd.yml: spec.containers.items.imagePullPolicy is a map with 1 key, and Always would replace all of it",
+        ),
+    ] {
+        let ran = place.run(&arguments);
+        ran.expect(2, "", &[message]);
+        assert!(
+            !ran.messages.contains("[**].environment") && !ran.messages.contains("containers[**]"),
+            "{}",
+            ran.messages
+        );
+        assert!(!ran.messages.contains("--yaml"), "{}", ran.messages);
+    }
+    let context = ["set", "b.yml", "services[*].build.context", "b", "--create"];
+    place.run(&context).says(
+        2,
+        &["tip: ymlio set b.yml 'services[**].build.context' b changes only the ones that are there, however deep\n"],
+    );
+    assert_eq!(place.all(), before);
+    place
+        .run(&["set", "b.yml", "services[**].build.context", "b"])
+        .says(0, &["changed b.yml"]);
+    place
+        .run(&[&policy[..], &["--where", "kind=Deployment"]].concat())
+        .says(0, &["1 value in 1 file changed"]);
+}
+
+#[test]
 fn a_new_item_needs_only_its_list() {
     let place = Workplace::new(&[
         ("a/1.yml", "web:\n  ports:\n    - 1\ndb: {image: x}\n"),
@@ -578,16 +667,6 @@ fn a_change_with_two_meanings_is_refused() {
             "name one of them\n",
         ),
         (
-            vec!["set", "k8s/shop.yml", "[**].name", "x"],
-            "k8s/shop.yml: 2 documents have this path, choose one with --document:",
-            "--all-documents changes all of them\n",
-        ),
-        (
-            vec!["set", "k8s", "[**].name", "x"],
-            "k8s/shop.yml: 2 documents have [**].name",
-            "--all-documents changes all of them\n",
-        ),
-        (
             vec!["set", "chart.yml", "services[*]", "x"],
             "chart.yml: services[*] needs all entries, and only the running template knows them",
             "",
@@ -595,7 +674,7 @@ fn a_change_with_two_meanings_is_refused() {
         (
             vec!["set", "compose.yml", "services[*]", "x"],
             "compose.yml: services.web is a map with 2 keys, and x would replace all of it",
-            "--yaml replaces it\n",
+            "tip: leave it out with --where or --without, such as --where kind=Deployment\n",
         ),
     ] {
         place

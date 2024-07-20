@@ -138,7 +138,8 @@ error: k8s.yml: 2 documents have this path, choose one with --document:
   tip: ymlio set k8s.yml spec.replicas 3 --document Deployment/web
 ```
 
-`--document` picks one by kind and name, or by its number. `--all-documents` changes every document that has the path:
+`--document` picks one by kind and name, or by its number. `--all-documents` changes every document that has the path. A path with `[*]`
+or `[**]` is about all documents without it:
 
 ```console
 $ ymlio set k8s.yml spec.replicas 3 --document Deployment/web

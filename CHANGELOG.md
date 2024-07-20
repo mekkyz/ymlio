@@ -13,7 +13,7 @@ What changed for users of ymlio, the newest version first.
 - `get` and `paths` have `--where PATH=VALUE` and `--without PATH[=VALUE]`:
   `ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'` names the services without `restart`.
 - `set` and `delete` change every entry that a path with `[*]` or `[**]` leads to, in one file or in a folder, and list what changed: `ymlio
-  set compose.yml 'services[*].restart' always`. Either all of them change or none.
+  set compose.yml 'services[*].restart' always`. Either all of them change or none. Such a path is about all documents of a file.
 - `set` and `delete` have `--without` too: with `--without 'services[*].restart'`, only the services that do not have the key yet change.
   If it has a value that is nowhere, or a `[*]` was forgotten, they stop, because it would leave out nothing.
 - A path that is written for yq, jq or JSONPath, such as `.services[].image` or `$..image`, gets the whole command with the path for ymlio
