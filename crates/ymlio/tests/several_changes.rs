@@ -499,11 +499,6 @@ fn a_without_that_leaves_out_nothing_changes_nothing() {
         ("services[*].images", star, "services[*].image"),
         ("services[*].image=postgres", nothing, "services[*].image=postgres:17"),
         (
-            "services[*].image==postgres:17",
-            nothing,
-            "services[*].image=postgres:17",
-        ),
-        (
             "services[*].image=Postgres:17",
             nothing,
             "services[*].image=postgres:17",

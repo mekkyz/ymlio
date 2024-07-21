@@ -168,8 +168,8 @@ $ ymlio set k8s.yml spec.replicas 2 --where kind=Deployment --where metadata.nam
 dry run, nothing was written (1 line changed, 19 stay exactly as they are)
 ```
 
-`--where` compares texts, so `--where spec.replicas=1` finds the number `1` and also `"1"` in quotes. `--without spec.replicas` picks the
-documents that have no such key, and `--without kind=Deployment` those of another kind.
+`--where` compares texts, so `--where spec.replicas=1` finds the number `1` and also `"1"` in quotes. `--where spec.replicas` picks the
+documents that have this key, `--without spec.replicas` those that do not, and `--without kind=Deployment` those of another kind.
 
 ---
 

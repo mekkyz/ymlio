@@ -41,8 +41,8 @@ impl Conditions {
         command
             .arg(flag(
                 "where",
-                "PATH=VALUE",
-                "Only where this value is, such as\nkind=Deployment. It can be given again",
+                "PATH[=VALUE]",
+                "Only where this key or value is, such as\nkind=Deployment. Several must all be true",
             ))
             .arg(flag("without", "PATH[=VALUE]", "Only where this key or value is not"))
     }
@@ -193,13 +193,10 @@ impl Condition {
             Some((path, value)) => (path, Some(value.to_string())),
             None => (typed, None),
         };
-        if path.is_empty() || value.is_none() && !is_without {
-            let (flag, what) = if is_without {
-                ("--without", "a path such as spec.replicas")
-            } else {
-                ("--where", "a path and a value such as kind=Deployment")
-            };
-            return Err(Failure::wrong_use(format!("{flag} needs {what}, not \"{typed}\"")));
+        if path.is_empty() {
+            let flag = if is_without { "--without" } else { "--where" };
+            let message = format!("{flag} needs a path, such as kind=Deployment or spec.replicas, not \"{typed}\"");
+            return Err(Failure::wrong_use(message));
         }
         Ok(Condition {
             typed: typed.to_string(),
@@ -209,13 +206,36 @@ impl Condition {
         })
     }
 
-    /// True if this is a `--without` with a value that is nowhere in the file, so that it leaves out nothing.
-    pub(crate) fn is_idle(&self, tree: &Tree) -> bool {
-        let is_nowhere = |number| {
+    /// True if a document has this key or value somewhere.
+    pub(crate) fn is_somewhere(&self, tree: &Tree) -> bool {
+        let is_in = |number| {
             let values = self.values_in(tree, number);
-            values.is_ok_and(|values| self.is_true(tree, &values))
+            values.map_or(true, |values| self.is_true(tree, &values) != self.is_without)
         };
-        self.is_without && self.value.is_some() && (0..tree.documents().len()).all(is_nowhere)
+        (0..tree.documents().len()).any(is_in)
+    }
+
+    /// The operator of another language, such as `!=`, and the condition with the flag that says the same if there is one.
+    pub(crate) fn operator(&self) -> Option<(&'static str, Option<(&'static str, String)>)> {
+        let Some(value) = &self.value else {
+            let operator = ["<", ">"].into_iter().find(|one| self.typed.contains(one))?;
+            return Some((operator, None));
+        };
+        let path = self.typed.strip_suffix(value.as_str())?.strip_suffix('=')?.trim_end();
+        let with = |path: &str, value: &str| format!("{}={}", path.trim_end(), value.trim());
+        if let Some(path) = path.strip_suffix('!') {
+            return Some(("!=", Some((self.opposite_flag(), with(path, value)))));
+        }
+        if let Some(value) = value.trim_start().strip_prefix('=') {
+            return Some(("==", Some((self.flag(), with(path, value)))));
+        }
+        let operators = [('<', "<="), ('>', ">="), ('~', "~=")];
+        let found = operators.into_iter().find(|(end, _)| path.ends_with(*end))?;
+        Some((found.1, None))
+    }
+
+    fn opposite_flag(&self) -> &'static str {
+        if self.is_without { "--where" } else { "--without" }
     }
 
     /// The same condition with a value of the file that is close to this one.
@@ -231,7 +251,7 @@ impl Condition {
         path.count_shared_stars(&self.address) > 0
     }
 
-    fn flag(&self) -> &'static str {
+    pub(crate) fn flag(&self) -> &'static str {
         if self.is_without { "--without" } else { "--where" }
     }
 
@@ -242,6 +262,10 @@ impl Condition {
     /// Ready to paste into a shell.
     pub(crate) fn as_words(&self) -> String {
         format!("{} {}", self.flag(), shell_word(&self.typed))
+    }
+
+    pub(crate) fn has_value(&self) -> bool {
+        self.value.is_some()
     }
 
     /// `=VALUE` as it was typed.
@@ -332,13 +356,13 @@ mod tests {
                 (path, Some(value))
             );
         }
-        for typed in ["kind", "=x", "", "list[name=web].on"] {
-            assert!(condition(typed, false).is_err(), "{typed}");
+        for is_without in [false, true] {
+            for (typed, value) in [("list[name=web].on", None), ("a=", Some("")), ("a", None)] {
+                let found = condition(typed, is_without).unwrap();
+                assert_eq!(found.value.as_deref(), value, "{typed}");
+            }
+            assert!(condition("", is_without).is_err() && condition("=x", is_without).is_err());
         }
-        for (typed, value) in [("list[name=web].on", None), ("a=", Some("")), ("a", None)] {
-            assert_eq!(condition(typed, true).unwrap().value.as_deref(), value, "{typed}");
-        }
-        assert!(condition("", true).is_err() && condition("=x", true).is_err());
     }
 
     #[test]

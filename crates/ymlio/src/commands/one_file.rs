@@ -52,7 +52,7 @@ impl Count {
         let entries = paths().flatten().find(with_star).cloned().unwrap_or_default();
         let path_of = |address: Option<&Address>| {
             let address = address.filter(with_star)?;
-            Some(Spelling::of_path(&address.to_string(), address))
+            Some(Spelling::of_changed_path(address))
         };
         let conditions = request.choice.conditions().iter();
         Count {

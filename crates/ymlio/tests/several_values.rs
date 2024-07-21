@@ -104,8 +104,8 @@ fn a_question_that_finds_nothing_is_no_error() {
             "note: compose.yml: nothing found, 3 entries looked at\n",
         ),
         (
-            vec!["get", "compose.yml", "services[*].port"],
-            "note: compose.yml: nothing found, 3 entries looked at, but there is services[*].ports\n",
+            vec!["get", "compose.yml", "services[*].imaaage"],
+            "note: compose.yml: nothing found, 3 entries looked at, close to it is services[*].image\n",
         ),
         (
             vec![
@@ -186,6 +186,16 @@ fn a_misspelled_key_is_an_error() {
             "did you mean ymlio get k8s metadata.name --where=kind=Service\n",
         ),
         (
+            vec!["get", "compose.yml", "services[*].port"],
+            "error: compose.yml: nothing here has services[*].port, but there is services[*].ports\n",
+            "did you mean ymlio get compose.yml 'services[*].ports'\n",
+        ),
+        (
+            vec!["get", "k8s", "[**].container[*].name"],
+            "error: k8s: nothing here has [**].container[*].name, but there is [**].containers[*].name\n",
+            "did you mean ymlio get k8s '[**].containers[*].name'\n",
+        ),
+        (
             vec!["get", "compose.yml", "service[*].image"],
             "error: compose.yml: there is nothing at service: the keys are services\n",
             "did you mean ymlio get compose.yml 'services[*].image'\n",
@@ -202,7 +212,7 @@ fn a_misspelled_key_is_an_error() {
         ),
         (
             vec!["get", "k8s", "spec.container"],
-            "error: none of the 2 files has spec.container\n",
+            "error: k8s: nothing here has spec.container, but there is spec.containers\n",
             "did you mean ymlio get k8s spec.containers\n",
         ),
         (
@@ -213,6 +223,117 @@ fn a_misspelled_key_is_an_error() {
     ] {
         place.run(&arguments).expect(2, "", &[message, tip]);
     }
+}
+
+#[test]
+fn a_condition_without_a_value_asks_for_the_key() {
+    let place = place();
+    for (arguments, expected) in [
+        (
+            vec!["compose.yml", "services[*]", "--where", "services[*].restart"],
+            "services.web\nservices.db\n",
+        ),
+        (
+            vec![
+                "compose.yml",
+                "services[*]",
+                "--where",
+                "services[*].image",
+                "--without",
+                "services[*].ports",
+            ],
+            "services.db\n",
+        ),
+        (
+            vec!["k8s", "kind", "--where", "spec.jobTemplate"],
+            "k8s/backup.yml:1\tkind\n",
+        ),
+        (vec!["k8s", "kind", "--where", "spec.nothing"], ""),
+    ] {
+        place
+            .run(&[&["get", "--path"], &arguments[..]].concat())
+            .expect(0, expected, &[]);
+    }
+    place
+        .run(&[
+            "set",
+            "compose.yml",
+            "services[*].init",
+            "true",
+            "--where",
+            "services[*].build",
+        ])
+        .says(0, &["changed compose.yml (2 lines added"]);
+    place
+        .run(&["delete", "k8s", "spec", "--where", "metadata.labels"])
+        .says(2, &["none of the 2 files has a document with metadata.labels"]);
+}
+
+#[test]
+fn operators_of_other_programs_are_no_conditions() {
+    let place = place();
+    place.write("odd.yml", "a!: 1\nb: =2\n\"c>\": 3\n");
+    let before = place.all();
+    for (flag, condition, operator, right) in [
+        (
+            "--where",
+            "services[*].restart!=always",
+            "!=",
+            "--without 'services[*].restart=always'",
+        ),
+        (
+            "--without",
+            "services[*].restart!=no",
+            "!=",
+            "--where 'services[*].restart=no'",
+        ),
+        (
+            "--where",
+            "services[*].restart==no",
+            "==",
+            "--where 'services[*].restart=no'",
+        ),
+        (
+            "--without",
+            "services[*].restart == no",
+            "==",
+            "--without 'services[*].restart=no'",
+        ),
+        (
+            "--where",
+            "services[*].cpus>=2",
+            ">=",
+            "https://github.com/mikefarah/yq can do this",
+        ),
+        (
+            "--where",
+            "services[*].cpus<2",
+            "<",
+            "https://github.com/mikefarah/yq can do this",
+        ),
+    ] {
+        let message = format!("{flag} compares with = and knows no {operator}\n");
+        for command in ["get", "paths", "set", "delete"] {
+            for file in ["compose.yml", "."] {
+                let mut arguments = vec![command, file, "services[*].image"];
+                if command == "set" {
+                    arguments.push("x");
+                }
+                for ran in [
+                    place.run(&[&arguments[..], &[flag, condition]].concat()),
+                    place.run(&[&arguments[..], &[&format!("{flag}={condition}")]].concat()),
+                ] {
+                    ran.expect(2, "", &[&message, &format!("{right}\n")]);
+                }
+            }
+        }
+    }
+    for (condition, expected) in [("a!=1", "1\n"), ("b==2", "1\n"), ("c>=3", "1\n"), ("c>", "1\n")] {
+        place
+            .run(&["get", "odd.yml", "a!", "--where", condition])
+            .expect(0, expected, &[]);
+    }
+    assert_eq!(place.all(), before);
 }
 
 #[test]
@@ -247,8 +368,8 @@ fn a_question_with_two_meanings_is_refused() {
             "",
         ),
         (
-            vec!["get", "compose.yml", "services[*]", "--where", "services[*].image"],
-            "error: --where needs a path and a value such as kind=Deployment, not \"services[*].image\"\n",
+            vec!["get", "compose.yml", "services[*]", "--where", "=x"],
+            "error: --where needs a path, such as kind=Deployment or spec.replicas, not \"=x\"\n",
             "",
         ),
         (

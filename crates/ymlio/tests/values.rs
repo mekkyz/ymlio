@@ -269,8 +269,8 @@ fn several_documents_are_changed_only_if_somebody_asks() {
         .run(&["set", "k8s.yml", "spec.replicas", "9", "--where", "kind=Pod"])
         .expect(2, "", &["no document has kind=Pod"]);
     place
-        .run(&["set", "k8s.yml", "spec.replicas", "9", "--where", "kind"])
-        .expect(2, "", &["--where needs a path and a value"]);
+        .run(&["set", "k8s.yml", "spec.replicas", "9", "--where", "=Pod"])
+        .expect(2, "", &["--where needs a path, such as kind=Deployment"]);
     place
         .run(&["set", "k8s.yml", "port", "9", "--where", "kind=Deployment"])
         .expect(
