@@ -268,6 +268,44 @@ fn a_star_means_all_documents() {
 }
 
 #[test]
+fn a_file_with_several_documents_is_answered_like_a_folder() {
+    let app = |name: &str, spec: &str| format!("kind: Deployment\nmetadata:\n  name: {name}\nspec:{spec}\n");
+    let text = ["a", "b", "c", "d", "e", "f", "g"]
+        .map(|name| app(name, " {}"))
+        .join("---\n");
+    let text = format!("{}---\n{text}---\nkind: Service\n", app("web", "\n  replicas: 1"));
+    let place = Workplace::new(&[("k/all.yml", &text)]);
+    let set = ["spec.replicas", "2", "--where", "kind=Deployment"];
+    for word in ["k/all.yml", "k"] {
+        place.write("k/all.yml", &text);
+        let ran = place.run(&[&["set", word], &set[..]].concat());
+        ran.expect(
+            0,
+            "",
+            &[
+                "note: k/all.yml:7 does not have this value and stays as it is, --create adds it\n",
+                "note: k/all.yml:27 does not have this value",
+                "note: 2 more do not have it\n",
+                "k/all.yml:5  spec.replicas  1 -> 2\n",
+            ],
+        );
+        assert!(!ran.messages.contains("Service"), "{}", ran.messages);
+        let ran = place.run(&[&["set", word], &set[..], &["--create"]].concat());
+        ran.says(
+            0,
+            &[
+                "k/all.yml:11  spec.replicas  new: 2\n",
+                "k/all.yml:47  spec.replicas  new: 2\n",
+            ],
+        );
+        assert!(!ran.messages.contains("is a new key"), "{}", ran.messages);
+        let ran = place.run(&["delete", word, "spec.replicas", "--all-documents"]);
+        ran.says(0, &["k/all.yml:5   spec.replicas  removed: 2\n"]);
+        assert_eq!(ran.messages.matches("removed: 2").count(), 8, "{}", ran.messages);
+    }
+}
+
+#[test]
 fn only_a_call_that_works_is_a_tip() {
     let place = Workplace::new(&[
         (

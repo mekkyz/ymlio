@@ -213,10 +213,8 @@ impl Changing<'_> {
             let (creates, choice) = (work.creates(self.request), &self.request.choice);
             let found = choice.several(self.call, self.source, (now, self.tree), work.wanted(), creates)?;
             seen.left_out = usize::from(found.is_empty());
-            Targets {
-                found,
-                ..Targets::default()
-            }
+            let lacking = self.documents_without(work, &found)?;
+            Targets { found, lacking }
         };
         seen.has_target |= !targets.found.is_empty();
         if let Some(all) = count.seen.get_mut(number) {
@@ -302,6 +300,22 @@ impl Changing<'_> {
             Some(mistake) => Err(mistake.in_file(self.source.shown_name())),
             None => Ok(()),
         }
+    }
+
+    /// The documents of a single file that the conditions mean, but that do not have the value.
+    fn documents_without(&self, work: &Work, found: &[(usize, Path)]) -> Result<Vec<(usize, Path)>> {
+        let choice = &self.request.choice;
+        let Some(address) = work.wanted().address().filter(|_| choice.has_conditions()) else {
+            return Ok(Vec::new());
+        };
+        let meant = choice.conditions().documents(self.tree, address, Fit::Yes);
+        let meant = meant.map_err(|problem| Failure::from(problem).in_file(self.source.shown_name()))?;
+        let is_lacking = |number: &usize| !found.iter().any(|(document, _)| document == number);
+        Ok(meant
+            .into_iter()
+            .filter(is_lacking)
+            .map(|number| (number, Path::default()))
+            .collect())
     }
 
     /// The documents of one of several files that a path without a star means.
