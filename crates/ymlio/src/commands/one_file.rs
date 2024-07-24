@@ -1,11 +1,12 @@
 //! The changes of one file, alone or as one of several.
 
-use super::changes::{ChangedValue, Changing, Request, Work, check_value, delete_all};
+use super::changes::{ChangedValue, Changing, Request, Work, check_value, delete_all, say_typed_break};
+use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
 use crate::command_line::Call;
 use crate::conditions::Fit;
 use crate::failure::{Failure, Result};
-use crate::output::say_note;
+use crate::output::{plural, say_note};
 use crate::places::{Wanted, has_value, line_of};
 use crate::spelling::Spelling;
 use std::collections::BTreeSet;
@@ -100,6 +101,24 @@ impl Count {
             if let Some(message) = spelling.idle_key().filter(|_| !is_new(&condition.address)) {
                 say_note(format!("{place}: {message}"));
             }
+        }
+    }
+
+    /// Says that only `--without` is the reason why nothing changes.
+    pub(super) fn say_left_out(&self, request: &Request, place: &str) {
+        for (seen, work) in self.seen.iter().zip(&request.steps) {
+            let count = seen.left_out;
+            if seen.has_target || count == 0 {
+                continue;
+            }
+            let (all, verb) = (count == seen.entries, if count == 1 { "is" } else { "are" });
+            let what = match (work.has_star(), all) {
+                (true, true) if count == 1 => "the only entry".to_string(),
+                (true, true) => format!("all {}", entries(count)),
+                (true, false) => entries(count),
+                (false, _) => plural(count, "document"),
+            };
+            say_note(format!("{place}: {what} {verb} left out by --without"));
         }
     }
 
@@ -253,6 +272,7 @@ impl Changing<'_> {
                 check_value(self.call, self.source, now, (*document, path), wanted, value, options)?;
             }
         }
+        say_typed_break(self.source, now, &places, value, options);
         let result = editor.set_in_documents(&places, value, options).map(drop);
         result.map_err(|(document, problem)| {
             let is_stop = problem.is_missing() || problem.code == "missing-steps";

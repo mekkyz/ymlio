@@ -3,6 +3,7 @@
 use super::call::corrected;
 use crate::commands::Entry;
 use crate::failure::Failure;
+use crate::places::file_as_path;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use ymlio_core::suggest::closest;
 
@@ -18,7 +19,8 @@ pub(super) fn explain(error: &clap::Error, entry: &Entry, arguments: &[String]) 
         ErrorKind::UnknownArgument if word.starts_with('-') && word.len() > 1 => {
             Failure::wrong_use(format!("unknown shorthand flag: {word}"))
         }
-        ErrorKind::UnknownArgument => Failure::wrong_use(format!("\"{word}\" is one argument too many")),
+        ErrorKind::UnknownArgument => files_of_shell(entry, arguments)
+            .unwrap_or_else(|| Failure::wrong_use(format!("\"{word}\" is one argument too many"))),
         ErrorKind::InvalidValue if context(ContextKind::InvalidValue).is_empty() => {
             let flag = word.split_whitespace().next().unwrap_or_default();
             Failure::wrong_use(format!("flag needs an argument: {flag}"))
@@ -39,6 +41,16 @@ pub(super) fn explain(error: &clap::Error, entry: &Entry, arguments: &[String]) 
     failure
 }
 
+/// Without quotes, a shell puts several files in place of a pattern.
+fn files_of_shell(entry: &Entry, arguments: &[String]) -> Option<Failure> {
+    let words = arguments.iter().skip(1).filter(|word| !word.starts_with('-'));
+    let words: Vec<String> = words.cloned().collect();
+    let (file, others) = words.split_first()?;
+    let takes_patterns = matches!(entry.name, "get" | "paths");
+    let command = format!("ymlio {}", entry.name);
+    takes_patterns.then(|| file_as_path(&command, file, others)).flatten()
+}
+
 fn unknown_flag(word: &str, entry: &Entry, arguments: &[String]) -> Failure {
     let failure = Failure::wrong_use(format!("unknown flag: {word}"));
     let command = (entry.define)(clap::Command::new(entry.name));
@@ -49,7 +61,10 @@ fn unknown_flag(word: &str, entry: &Entry, arguments: &[String]) -> Failure {
     let typed = arguments
         .iter()
         .find(|argument| argument.split('=').next() == Some(word));
-    match (closest(word, flags.iter().map(String::as_str)), typed) {
+    // --with is the start of --without, and only looks like --path
+    let is_start = |flag: &&str| word.len() > "--no".len() && flag.starts_with(word);
+    let known = || flags.iter().map(String::as_str);
+    match (known().find(is_start).or_else(|| closest(word, known())), typed) {
         (Some(flag), Some(typed)) => {
             let right = typed.replacen(word, flag, 1);
             failure.tip(format!("did you mean {}", corrected(arguments, typed, &right)))

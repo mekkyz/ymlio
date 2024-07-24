@@ -457,6 +457,13 @@ impl Choice {
         problem: Problem,
     ) -> Failure {
         let name = source.shown_name();
+        if let Wanted::Path { typed, .. } = wanted
+            && problem.is_missing()
+            && matches!(call.command().as_str(), "ymlio get" | "ymlio paths")
+            && let Err(failure) = refuse_files_as_paths(call, &source.name, std::slice::from_ref(typed))
+        {
+            return failure;
+        }
         if problem.code == "several-documents" {
             return self.several_documents(call, name, &problem);
         }
@@ -553,17 +560,15 @@ fn is_nothing(tree: &Tree, value: NodeId) -> bool {
 
 /// Without quotes, the shell puts names of files in place of a pattern.
 pub(crate) fn refuse_files_as_paths(call: &Call, file: &str, words: &[String]) -> Result<()> {
+    file_as_path(&call.command(), file, words).map_or(Ok(()), Err)
+}
+
+pub(crate) fn file_as_path(command: &str, file: &str, words: &[String]) -> Option<Failure> {
     let is_file =
         |word: &&String| is_yaml_name(word) && std::path::Path::new(word).is_file() && !is_same_file(word, file);
-    let Some(word) = words.iter().find(is_file) else {
-        return Ok(());
-    };
-    let command = call.command();
-    Err(
-        Failure::wrong_use(format!("{word} is a file and not a path")).tip(format!(
-            "put a pattern for several files in quotes: {command} '*.yml' PATH …"
-        )),
-    )
+    let word = words.iter().find(is_file)?;
+    let tip = format!("put a pattern for several files in quotes: {command} '*.yml' PATH …");
+    Some(Failure::wrong_use(format!("{word} is a file and not a path")).tip(tip))
 }
 
 #[cfg(test)]

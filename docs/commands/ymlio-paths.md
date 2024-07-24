@@ -10,6 +10,8 @@ Each line has the path, a tab and the value. A line break in a value is shown as
 
 For a folder or a pattern in quotes, FILE:LINE and a tab come first. In a terminal, the line number comes first. `ymlio FILE` does the same in a pipe.
 
+`--where` and `--without` choose documents, or entries if they start with the same `[*]` as `PATH`.
+
 ## Examples
 
 <!-- file: compose.yml -->

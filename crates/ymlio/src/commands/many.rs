@@ -97,6 +97,9 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         write(&folder, &changes)?;
         say_line(list.trim_end_matches('\n'));
     }
+    if changes.is_empty() {
+        count.say_left_out(request, word);
+    }
     say(summary(&changes, &count, request, files.len()));
     Ok(Answer::Fine)
 }
