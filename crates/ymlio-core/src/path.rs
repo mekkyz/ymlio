@@ -252,6 +252,24 @@ pub(crate) fn read_steps(text: &str) -> Result<Vec<Typed>> {
     }
 }
 
+/// Splits `path=value` at the first `=` that is not part of the path, as in `list[name=web].on=a[0]`.
+pub(crate) fn split_value(text: &str) -> Option<(&str, &str)> {
+    let mut rest = text;
+    while !text.starts_with('/') && !rest.starts_with('=') {
+        rest = if rest.starts_with('"') {
+            quoted_key(rest)?.1
+        } else if let Some(inside) = rest.strip_prefix('[') {
+            read_item(inside).map_or_else(|| Some(inside.split_once(']')?.1), |(_, after)| Some(after))?
+        } else if let Some(after) = rest.strip_prefix('.') {
+            after
+        } else {
+            rest.get(rest.find(['.', '[', '='])?..)?
+        };
+    }
+    let end = text.len() - rest.len() + rest.find('=')?;
+    Some((text.get(..end)?, text.get(end + 1..)?))
+}
+
 /// Parses `name=web]` and returns the rest. Both parts may be in double quotes.
 fn read_item(text: &str) -> Option<(Typed, &str)> {
     let (key, rest) = if text.starts_with('"') {
@@ -402,6 +420,34 @@ mod tests {
                 path,
                 "{text} is written as {path}"
             );
+        }
+    }
+
+    #[test]
+    fn a_value_begins_behind_its_whole_path() {
+        for (text, expected) in [
+            ("kind=Deployment", Some(("kind", "Deployment"))),
+            ("a.b=c=d", Some(("a.b", "c=d"))),
+            ("list[name=web].on=x", Some(("list[name=web].on", "x"))),
+            (
+                "a[*].path=spec.rules[0].name",
+                Some(("a[*].path", "spec.rules[0].name")),
+            ),
+            ("a[*].path=x[k=v]", Some(("a[*].path", "x[k=v]"))),
+            ("command=[\"a\", \"b\"]", Some(("command", "[\"a\", \"b\"]"))),
+            ("[**].\"a=b]\".c=\"d", Some(("[**].\"a=b]\".c", "\"d"))),
+            ("env[\"a]=b\"=].x=1", Some(("env[\"a]=b\"=].x", "1"))),
+            ("a[0]=]", Some(("a[0]", "]"))),
+            ("/a[0/b=c]=d", Some(("/a[0/b", "c]=d"))),
+            ("a=", Some(("a", ""))),
+            ("=a", Some(("", "a"))),
+            ("list[name=web].on", None),
+            ("\"a=b\"", None),
+            ("a[b=c", None),
+            ("a", None),
+            ("", None),
+        ] {
+            assert_eq!(split_value(text), expected, "{text}");
         }
     }
 

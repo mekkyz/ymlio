@@ -2,7 +2,7 @@
 
 use crate::entries::is_gap;
 use crate::find::Found;
-use crate::path::{Path, Step, Typed, read_steps};
+use crate::path::{Path, Step, Typed, read_steps, split_value};
 use crate::problem::{Problem, Result};
 use crate::suggest::path_of;
 use crate::text::{MOST_SHOWN, break_length, excerpt, listed};
@@ -78,6 +78,11 @@ fn item(key: &str, value: &str) -> String {
 }
 
 impl Address {
+    /// Splits a condition such as `kind=Deployment` into its path and its value. `None` if there is only a path.
+    pub fn split_value(text: &str) -> Option<(&str, &str)> {
+        split_value(text)
+    }
+
     /// True for a whole document.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
