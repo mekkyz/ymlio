@@ -32,10 +32,15 @@ pub fn closest<'name>(wrong: &str, known: impl IntoIterator<Item = &'name str>) 
 /// The known name that a new one probably misspells, also with a colon, an equals sign or a blank behind it.
 /// Names that differ only in a digit or the last letter do not count.
 pub fn typing_mistake<'name>(new: &str, known: impl IntoIterator<Item = &'name str>) -> Option<&'name str> {
+    // a Helm chart has both
+    const TWO_KEYS: [&str; 2] = ["apiVersion", "appVersion"];
     let letters: Vec<char> = new.chars().collect();
     let lower = new.to_lowercase();
     let without_marks = new.trim_start().trim_end_matches([':', '=', ' ']);
     known.into_iter().find(|name| {
+        if TWO_KEYS.contains(name) && TWO_KEYS.contains(&new) {
+            return false;
+        }
         if name.to_lowercase() == lower {
             return *name != new;
         }
@@ -500,6 +505,13 @@ mod tests {
             let others = names.into_iter().filter(|name| *name != new);
             assert_eq!(typing_mistake(new, others), expected, "{new}");
         }
+    }
+
+    #[test]
+    fn both_versions_of_a_chart_are_no_typing_mistakes() {
+        assert_eq!(typing_mistake("appVersion", ["apiVersion"]), None);
+        assert_eq!(typing_mistake("apiVersion", ["appVersion"]), None);
+        assert_eq!(typing_mistake("apVersion", ["apiVersion"]), Some("apiVersion"));
     }
 
     #[test]

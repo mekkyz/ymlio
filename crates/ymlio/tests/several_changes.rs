@@ -648,6 +648,7 @@ fn a_value_with_brackets_belongs_to_its_condition() {
 #[test]
 fn what_is_gone_can_be_deleted_again() {
     let place = place();
+    place.write("chart.yml", "apiVersion: v2\nappVersion: \"1\"\n");
     for (arguments, again) in [
         (
             vec!["delete", "compose.yml", EVERY],
@@ -674,6 +675,10 @@ fn what_is_gone_can_be_deleted_again() {
         (
             vec!["delete", "k8s", "[**].image"],
             "note: none of the 2 files has [**].image\n",
+        ),
+        (
+            vec!["delete", "chart.yml", "[**].appVersion"],
+            "note: chart.yml: nothing here has [**].appVersion, close to it is [**].apiVersion\n",
         ),
         (
             vec!["delete", "k8s", "[*]", "--where", "kind=Service"],
