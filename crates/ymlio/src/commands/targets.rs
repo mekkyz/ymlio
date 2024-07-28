@@ -89,17 +89,19 @@ impl Changing<'_> {
 
     /// A value can be reached several times through aliases, but it changes only once.
     fn without_doubles(&self, tree: &Tree, targets: Vec<Target>, work: &Work, editor: &Editor) -> Vec<Target> {
-        let mut own: HashMap<Option<NodeId>, bool> = HashMap::new();
+        // an entry that gets a new key is not the value that another path replaces
+        let place = |target: &Target| (target.node, target.is_there);
+        let mut own: HashMap<_, bool> = HashMap::new();
         for target in &targets {
-            *own.entry(target.node).or_default() |= !target.is_shared;
+            *own.entry(place(target)).or_default() |= !target.is_shared;
         }
         let mut known = HashSet::new();
         let is_needed = |target: &Target| {
             if !target.is_shared {
                 return true;
             }
-            let is_first = known.insert(target.node);
-            own.get(&target.node) != Some(&true) && is_first && !self.is_right(tree, target, work, editor)
+            let is_first = known.insert(place(target));
+            own.get(&place(target)) != Some(&true) && is_first && !self.is_right(tree, target, work, editor)
         };
         targets.into_iter().filter(is_needed).collect()
     }

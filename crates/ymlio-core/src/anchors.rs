@@ -150,6 +150,8 @@ const REFUSED_ELSEWHERE: [&str; 2] = ["letter-in-tag", "long-key"];
 pub(crate) struct Unreadable<'text> {
     aliases: HashMap<&'text str, usize>,
     remarks: HashMap<&'static str, usize>,
+    /// The merge keys without a map.
+    merge_keys: usize,
 }
 
 impl<'text> Unreadable<'text> {
@@ -162,6 +164,7 @@ impl<'text> Unreadable<'text> {
             for remark in tree.remarks() {
                 *found.remarks.entry(remark.code).or_default() += 1;
             }
+            found.merge_keys += tree.merge_keys_without_map().len();
         }
         found
     }
@@ -227,7 +230,30 @@ impl<'text> Tree<'text> {
             let mut remarks = self.remarks().iter().filter(|remark| remark.code == *code);
             remarks.nth(known(code)).filter(|_| !is_full).cloned()
         });
-        self.new_unknown_alias(before).or(new_remark)
+        let new_merge_key = || {
+            let merge_keys = self.merge_keys_without_map();
+            let key = merge_keys.get(before.merge_keys)?;
+            let message = "the merge key << needs a map, and it would have none any more";
+            let hint = "change or delete the merge key first";
+            Some(Problem::new("merge-without-map", message, hint).at(self.place_of(*key)))
+        };
+        self.new_unknown_alias(before).or(new_remark).or_else(new_merge_key)
+    }
+
+    /// Each `<<` that has something else than a map or a list of maps. An alias without an anchor is another problem.
+    fn merge_keys_without_map(&self) -> Vec<NodeId> {
+        if !self.text().contains("<<") {
+            return Vec::new();
+        }
+        let is_map = |id: NodeId| self.resolve(id).map_or(true, |id| self.node(id).kind == Kind::Map);
+        let is_right = |value: NodeId| match self.resolve(value) {
+            Ok(list) if self.node(list).kind == Kind::List => self.children(list).all(is_map),
+            _ => is_map(value),
+        };
+        let maps = self.roots().flat_map(|root| self.below(root));
+        let entries = maps.flat_map(|map| self.entries(map));
+        let wrong = entries.filter(|(key, value)| self.is_merge_key(*key) && !is_right(*value));
+        wrong.map(|(key, _)| key).collect()
     }
 
     fn new_unknown_alias(&self, before: &Unreadable) -> Option<Problem> {
@@ -316,6 +342,19 @@ mod tests {
             ("a: *x\n", "a: [*x, *x]\n", Some("unknown-alias")),
             ("a: [1\n", "a: [2\n", None),
             ("a: [1\n", "a: *x\n", None),
+            (
+                "a: &a {}\nb: {<<: *a}\n",
+                "a: &a 1\nb: {<<: *a}\n",
+                Some("merge-without-map"),
+            ),
+            (
+                "a: &a {}\nb: {<<: [*a]}\n",
+                "a: &a 1\nb: {<<: [*a]}\n",
+                Some("merge-without-map"),
+            ),
+            ("a: &a 1\nb: {<<: *a}\n", "a: &a 2\nb: {<<: *a}\n", None),
+            ("a: &a {}\nb: {<<: *a}\n", "a: &a {c: 1}\nb: {<<: *a}\n", None),
+            ("a: &a {}\nb: {'<<': *a}\n", "a: &a 1\nb: {'<<': *a}\n", None),
         ] {
             let found = parse(after).check_after(&parse(before)).err();
             assert_eq!(found.map(|problem| problem.code), expected, "{before:?} to {after:?}");
