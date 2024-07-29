@@ -102,7 +102,7 @@ main:not(.ready) :is(.bar > :not(#busy), .editor) { visibility: hidden; }
 .pick:has(:disabled)::after { display: none; }
 .pick:hover { color: var(--key); }
 .pick:has(:disabled) { color: inherit; }
-.pick:has(select:focus-visible) { outline: 2px solid var(--key); }
+.pick:has(select:focus-visible) { z-index: 3; outline: 2px solid var(--key); }
 #path { display: flex; min-width: 0; }
 #place { flex: none; }
 #names::before { padding: 0 0.5rem; color: var(--faint); content: "/"; }
@@ -115,6 +115,8 @@ main:not(.ready) :is(.bar > :not(#busy), .editor) { visibility: hidden; }
 .sizer { height: 0; overflow: hidden; visibility: hidden; white-space: pre; }
 .paint { position: relative; grid-area: 1 / 2; color: var(--faint); white-space: pre; }
 .paint .sizer, .line { padding: 0 5ch 0 0.5ch; }
+/* Chrome rounds up the width of every piece, and in a line with many of them that adds up */
+.sheet:has(.line > :nth-child(30)) :is(.paint, textarea) { letter-spacing: calc(round(1ch, 1px / 64 / var(--ratio)) - 1ch); }
 .lines { position: absolute; top: calc(var(--first, 0) * var(--height)); right: 0; left: 0; }
 .line, .number, .name { height: var(--height); }
 .line del { margin-left: 2ch; }
@@ -143,8 +145,8 @@ textarea::selection { background: var(--selected); color: transparent; }
 .is-word, .is-template { color: var(--word); }
 .is-alias { color: var(--alias); }
 .is-comment { color: var(--comment); font-style: italic; }
-.trap { color: var(--warning); text-decoration: underline 2px; text-underline-offset: 3px; }
-.mistake { text-decoration: underline wavy 1px; text-underline-offset: 3px; }
+.trap { color: var(--warning); text-decoration-line: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.mistake { text-decoration-line: underline; text-decoration-style: wavy; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .mistake, .line del { color: var(--bad); }
 
 .changed, .plus { background: var(--new); }
@@ -234,6 +236,7 @@ button:disabled { color: var(--faint) !important; text-decoration: none; cursor:
 @media (pointer: coarse) {
   :root { --size: 1rem; --height: 1.5rem; --bar: 2.75rem; }
   .bar button { height: 2.75rem; }
+  #changes { height: 2.75rem; line-height: 2.75rem; }
   header a, #cause > button { min-height: 2.75rem; }
   #cause p button { margin: -0.875rem 0; padding: 0.875rem 0; }
 }
@@ -242,6 +245,6 @@ button:disabled { color: var(--faint) !important; text-decoration: none; cursor:
   textarea { caret-color: CanvasText; forced-color-adjust: none; }
   textarea::selection { background: Highlight; color: HighlightText; }
   #right { border-left: 1px solid; }
-  mark, .words { text-decoration: underline 2px; }
+  mark, .words { text-decoration-line: underline; text-decoration-thickness: 2px; }
   .number.changed { color: Highlight; }
 }
