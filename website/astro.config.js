@@ -24,6 +24,7 @@ export default defineConfig({
       favicon: "/playground/icon.svg",
       customCss: ["./src/site.css"],
       components: {
+        Hero: "./src/components/Hero.astro",
         Search: "./src/components/Search.astro",
         Sidebar: "./src/components/Sidebar.astro",
         SiteTitle: "./src/components/SiteTitle.astro",

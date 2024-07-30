@@ -612,6 +612,12 @@ if (theme) {
     else delete root.dataset.theme;
     localStorage.setItem("starlight-theme", value);
   });
+  // chosen in the page around this one, or in another tab
+  addEventListener("storage", ({ key, newValue }) => {
+    if (key !== "starlight-theme") return;
+    theme.value = newValue || "auto";
+    theme.dispatchEvent(new Event("change"));
+  });
 }
 
 // a frame around the whole field only helps people who use the keyboard

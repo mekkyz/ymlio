@@ -164,12 +164,14 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
 
   test("the recording plays and stops with the button", async () => {
     const tab = await open("");
+    const show = () => tab.$eval(".recording", (part) => part.scrollIntoView());
+    await show();
     await tab.waitForFunction(() => document.querySelector(".recording video").currentTime > 0, { polling: 100 });
     assert.equal(await label(tab), "Pause");
     await tab.click(".recording button");
     assert.deepEqual([await isPlaying(tab), await label(tab)], [false, "Play"]);
-    await tab.evaluate(() => scrollTo(0, document.body.scrollHeight));
     await tab.evaluate(() => scrollTo(0, 0));
+    await show();
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal(await isPlaying(tab), false);
     assert.deepEqual(tab.mistakes, []);
@@ -177,11 +179,36 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
 
   test("the recording waits for people who want less motion", async () => {
     const tab = await open("", { motion: "reduce" });
+    await tab.$eval(".recording", (part) => part.scrollIntoView());
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.deepEqual([await isPlaying(tab), await label(tab)], [false, "Play"]);
     assert.ok(!tab.asked.some((address) => address.endsWith(".mp4")));
     await tab.click(".recording button");
     await tab.waitForFunction(() => document.querySelector(".recording video").currentTime > 0, { polling: 100 });
+  });
+
+  test("the start page has the real playground, which comes when it is seen and follows the choice of colours", async () => {
+    const tab = await open("", { height: 400 });
+    assert.ok(!tab.asked.some((address) => address.endsWith(".wasm")));
+    await tab.$eval(".live", (part) => part.scrollIntoView());
+    const inside = await (await tab.waitForSelector(".live iframe[src]")).contentFrame();
+    await inside.waitForSelector("#part .is-key");
+    assert.equal(await inside.$eval("header", (header) => header.checkVisibility()), false);
+    await inside.focus("#part textarea");
+    await tab.keyboard.type("# mine\n");
+    await inside.waitForFunction(() => document.querySelector("#whole textarea").value.includes("# mine"));
+    await tab.select("starlight-theme-select select", "dark");
+    await inside.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+    await Promise.all([tab.waitForNavigation(), inside.$eval("#command a", (link) => link.click())]);
+    assert.equal(tab.url(), `${server.address}docs/installation/`);
+    assert.deepEqual(tab.mistakes, []);
+  });
+
+  test("a phone does not load the playground on the start page", async () => {
+    const tab = await open("", { width: 390, height: 800, isPhone: true });
+    await tab.$eval(".live", (part) => part.scrollIntoView());
+    await tab.waitForNetworkIdle();
+    assert.ok(!tab.asked.some((address) => address.includes("/playground/page.js")));
   });
 
   test("the copy buttons take the command, without the $ and the output", async () => {
@@ -194,7 +221,7 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     };
     assert.match(await copied(".install .frame"), /^curl .*install\.sh \| sh$/);
     assert.equal(
-      await copied("#change ~ .expressive-code .frame"),
+      await copied(".job:has(#change) .frame"),
       "ymlio set compose.yml services.web.image nginx:1.29\ngrep nginx compose.yml",
     );
   });
