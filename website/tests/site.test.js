@@ -191,7 +191,7 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     const tab = await open("", { height: 400 });
     assert.ok(!tab.asked.some((address) => address.endsWith(".wasm")));
     await tab.$eval(".live", (part) => part.scrollIntoView());
-    const inside = await (await tab.waitForSelector(".live iframe[src]")).contentFrame();
+    const inside = await (await tab.waitForSelector(".live iframe[data-is-loaded]")).contentFrame();
     await inside.waitForSelector("#part .is-key");
     assert.equal(await inside.$eval("header", (header) => header.checkVisibility()), false);
     await inside.focus("#part textarea");
@@ -202,6 +202,47 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     await Promise.all([tab.waitForNavigation(), inside.$eval("#command a", (link) => link.click())]);
     assert.equal(tab.url(), `${server.address}docs/installation/`);
     assert.deepEqual(tab.mistakes, []);
+  });
+
+  test("a file that was opened in the playground is still there after a visit to the start page", async () => {
+    const tab = await open("");
+    const link = '.live a[href$="playground/"]';
+    const names = () => tab.$$eval("#file option", (options) => options.map((option) => option.textContent));
+    await tab.$eval(".live", (part) => part.scrollIntoView());
+    await (await (await tab.waitForSelector(".live iframe[data-is-loaded]")).contentFrame()).waitForSelector("#part .is-key");
+    await Promise.all([tab.waitForNavigation(), tab.click(link)]);
+    await tab.waitForSelector("#part .is-key");
+    await tab.evaluate(() => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["a: 1\nb: 2\n"], "mine.yml"));
+      document.querySelector("#whole textarea").dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
+    });
+    await tab.waitForFunction(() => document.querySelector("#whole textarea").value.startsWith("a: 1"));
+    await tab.goBack();
+    await tab.click(link);
+    let found = [];
+    for (const end = Date.now() + 10_000; !found.length && Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) {
+      found = await names().catch(() => []);
+    }
+    assert.ok(found.includes("mine.yml"), found.join(", "));
+  });
+
+  test("on the narrowest phones no name covers the text of the file at the top", async () => {
+    for (const width of [320, 360, 390]) {
+      const tab = await open("", { width, height: 700, isPhone: true });
+      const outside = await tab.$$eval(".top .part", (parts) =>
+        parts.flatMap((part) => {
+          const range = document.createRange();
+          const name = part.querySelector(".name").getBoundingClientRect();
+          return [...part.querySelectorAll(".line")].filter((line) => {
+            range.selectNodeContents(line);
+            const { right, top, bottom } = range.getBoundingClientRect();
+            return right > part.getBoundingClientRect().right || (right > name.left && top < name.bottom && bottom > name.top);
+          }).map((line) => line.textContent);
+        }),
+      );
+      assert.deepEqual(outside, [], `${width} pixels`);
+    }
   });
 
   test("a phone does not load the playground on the start page", async () => {

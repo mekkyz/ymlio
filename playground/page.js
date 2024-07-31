@@ -15,7 +15,11 @@ const fill = (id, label, options) => {
   const list = byId(id).querySelector("select");
   list.previousElementSibling.textContent = label;
   list.disabled = options.length < 2;
-  list.replaceChildren(...options.map(([text, value, selected]) => create("option", { value, selected }, text)));
+  // with thousands of parts, new entries take Safari seconds
+  const old = [...list.options];
+  if (old.length === options.length && options.every(([text, value], at) => old[at].value === value && old[at].textContent === text)) {
+    list.selectedIndex = Math.max(0, options.findIndex(([, , selected]) => selected));
+  } else list.replaceChildren(...options.map(([text, value, selected]) => create("option", { value, selected }, text)));
 };
 const plural = (count, word) => `${count.toLocaleString("en")} ${word}${count === 1 ? "" : "s"}`;
 const sentence = ({ message, hint }) => {
@@ -576,24 +580,39 @@ const openLink = async (link) => {
 };
 addEventListener("hashchange", () => openLink(location.hash.slice(1)));
 
+/** What this page has read or written last. The start page has a playground too, and its files are the same ones. */
+let stored = null;
 /** The files stay in this tab when the page is loaded again, without the steps back. */
 const keep = () => {
   if (!file) return;
   const kept = files.map((one) => ({ ...one, ...(one === file && state()), steps: [], undone: [] }));
   try {
+    if (sessionStorage.getItem("files") !== stored) return;
+    stored = null;
     sessionStorage.removeItem("files");
-    sessionStorage.setItem("files", JSON.stringify([files.indexOf(file), kept]));
+    const now = JSON.stringify([files.indexOf(file), kept]);
+    sessionStorage.setItem("files", now);
+    stored = now;
   } catch {
     // too many large files, or a browser without storage
   }
 };
 const kept = () => {
   try {
-    return JSON.parse(sessionStorage.getItem("files"));
+    stored = sessionStorage.getItem("files");
+    return JSON.parse(stored);
   } catch {
     return null;
   }
 };
+// a page from the memory of the browser can have older files
+addEventListener("pageshow", ({ persisted }) => {
+  try {
+    if (persisted && sessionStorage.getItem("files") !== stored) location.reload();
+  } catch {
+    // a browser without storage has nothing newer
+  }
+});
 addEventListener("pagehide", keep);
 document.addEventListener("visibilitychange", () => document.hidden && keep());
 
@@ -601,11 +620,11 @@ const theme = document.querySelector("header select");
 if (theme) {
   theme.value = root.dataset.theme ?? "auto";
   // a page from the memory of the browser does not know what was chosen after it
-  addEventListener("pageshow", ({ persisted }) => {
-    if (!persisted) return;
+  const follow = () => {
     theme.value = localStorage.getItem("starlight-theme") || "auto";
     theme.dispatchEvent(new Event("change"));
-  });
+  };
+  addEventListener("pageshow", ({ persisted }) => persisted && follow());
   theme.addEventListener("change", () => {
     const value = theme.value === "auto" ? "" : theme.value;
     if (value) root.dataset.theme = value;
@@ -613,11 +632,13 @@ if (theme) {
     localStorage.setItem("starlight-theme", value);
   });
   // chosen in the page around this one, or in another tab
-  addEventListener("storage", ({ key, newValue }) => {
-    if (key !== "starlight-theme") return;
-    theme.value = newValue || "auto";
-    theme.dispatchEvent(new Event("change"));
-  });
+  addEventListener("storage", ({ key }) => key === "starlight-theme" && follow());
+  try {
+    // or while this page was still loading
+    if ((localStorage.getItem("starlight-theme") || "") !== (root.dataset.theme ?? "")) follow();
+  } catch {
+    // a browser without storage follows the system
+  }
 }
 
 // a frame around the whole field only helps people who use the keyboard
