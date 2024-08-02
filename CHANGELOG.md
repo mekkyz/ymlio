@@ -18,6 +18,8 @@ What changed for users of ymlio, the newest version first.
 - `combine --into --delete` can remove a document above a line with `%YAML` or `%TAG`. Before, the message was about a value that starts with
   `%`.
 - `split`, `check` and `combine --into` no longer refuse a file with a text such as `...` or `--- x` that has a comment above its key.
+- `split`, `check` and `combine --into` no longer refuse a document that ends with a text below `|` if an indented comment follows its
+  `...`.
 - `split`, `check` and `combine --into` no longer name the flag `--document`, which they do not have, if `--at` names a place in a file with
   several documents.
 - `set` and `patch` keep the blanks behind an anchor, a tag and a `|`, and also the order of the anchor and the tag.

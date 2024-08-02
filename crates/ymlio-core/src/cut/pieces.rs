@@ -117,7 +117,7 @@ impl<'t> Places<'t> {
         let content_end = self.end_of_content(entry.value);
         let area = self.value_area(entry.value, mark, to.min(content_end));
         self.add_lines(&mut pieces, &area);
-        self.add_comments(&mut pieces, content_end, to, 0);
+        self.add_comments_behind_dots(&mut pieces, content_end, to);
         let has_full_line = pieces
             .list
             .iter()
@@ -172,7 +172,7 @@ impl<'t> Places<'t> {
                 },
             );
         }
-        self.add_comments(&mut pieces, region.content_end, region.span.end as usize, 0);
+        self.add_comments_behind_dots(&mut pieces, region.content_end, region.span.end as usize);
         pieces
     }
 
@@ -314,6 +314,13 @@ impl<'t> Places<'t> {
             .map(|comment| self.column(comment.span.start as usize))
             .min()
             .unwrap_or(0)
+    }
+
+    /// The first one starts at the first column, because in a deeper one it would become part of a text above.
+    fn add_comments_behind_dots(&self, pieces: &mut Pieces<'t>, start: usize, end: usize) {
+        let first = self.comments_between(start, end).first();
+        let column = first.map_or(0, |comment| self.column(comment.span.start as usize));
+        self.add_comments(pieces, start, end, column);
     }
 
     /// Puts each comment on a line of its own and keeps the empty lines after it.
