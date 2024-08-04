@@ -3,7 +3,7 @@
 use crate::change::{Action, Change};
 use crate::cut::{Cutter, Piece, Pieces};
 use crate::delete;
-use crate::delete::end_of_top_comment;
+use crate::delete::{comments_of, end_of_top_comment};
 use crate::editor::{
     Done, Editor, NewEntry, SetOptions, adapted_breaks, alias_notes, entry_text, explain_anchor, first_proven,
     flow_text, insert, put_value, read_again, set,
@@ -184,8 +184,8 @@ impl Operation<'_> {
         // the comments move too, and aliases stay if they still resolve to the same anchors
         let cut = Cutter::new(places).found(document, &found)?;
         let [with_aliases, text] =
-            [&cut.with_aliases, &cut.text].map(|text| below_top(places, &found, &cut.pieces, text));
-        let [with_aliases, text] = [with_aliases, text].map(|text| adapted_breaks(text, places.newline));
+            [&cut.with_aliases, &cut.text].map(|text| with_own_comments(places, &found, &cut.pieces, text));
+        let [with_aliases, text] = [with_aliases, text].map(|text| adapted_breaks(&text, places.newline));
         let removed = remove(places, document, from)?;
         let tree = read_again(&removed.text, places.tree.is_template());
         let after = Places::new(&tree);
@@ -215,31 +215,25 @@ fn written(places: &Places, tree: &Tree, value: NodeId) -> Option<String> {
     written.or_else(|| in_braces(tree, value, Braces::Yaml))
 }
 
-/// Leaves out comments that stay behind: at the top of the file and outside the brackets around the value.
-fn below_top<'c>(places: &Places, found: &Found, pieces: &Pieces, text: &'c str) -> &'c str {
+/// Leaves out the comments that a deletion does not take.
+fn with_own_comments(places: &Places, found: &Found, pieces: &Pieces, text: &str) -> String {
     let Some(entry) = places.entry_of(found.value) else {
-        return text;
+        return text.into();
     };
-    let is_flow = places.is_flow(entry.owner);
-    let start = if is_flow {
-        Some(places.start(entry.owner))
-    } else {
-        end_of_top_comment(places, &entry)
-    };
-    let stays_above = |piece: &&Piece| start.is_some_and(|start| (piece.source.start as usize) < start);
-    let above = pieces.list.iter().take_while(stays_above).count();
-    let end = if is_flow {
-        places.end(entry.owner)
-    } else {
-        places.end_of_content(entry.value)
-    };
-    let stays_below = |piece: &&Piece| piece.source.start as usize >= end;
-    let below = pieces.list.iter().rev().take_while(stays_below).count();
+    let comments = comments_of(places, &places.entries(entry.owner), entry.index, false);
+    let start = comments
+        .first()
+        .map_or(entry.start, |first| entry.start.min(first.span.start as usize));
+    let last = comments.last().map_or(0, |last| last.span.end as usize);
+    let end = last.max(places.end(entry.value));
+    let stays = |piece: &Piece| piece.source.end as usize <= start || piece.source.start as usize >= end;
+    let (head, value) = pieces.list.split_at_checked(pieces.head).unwrap_or_default();
+    let below = value.iter().rev().take_while(|piece| stays(piece)).count();
     let all: Vec<&str> = lines(text).collect();
-    let length = |lines: &[&str]| lines.iter().map(|line| line.len()).sum::<usize>();
-    let start = length(all.get(..above).unwrap_or_default());
-    let end = text.len() - length(all.get(all.len().saturating_sub(below)..).unwrap_or_default());
-    text.get(start..end).unwrap_or(text)
+    let all = all.get(..all.len().saturating_sub(below)).unwrap_or_default();
+    let is_gone = |number: usize| head.get(number).is_some_and(stays);
+    let kept = all.iter().enumerate().filter(|(number, _)| !is_gone(*number));
+    kept.map(|(_, line)| *line).collect()
 }
 
 fn unchanged(places: &Places) -> Done {
@@ -691,6 +685,12 @@ mod tests {
                 "# top\n{b: 2, z: 1} # side\n# end\n",
             ),
             ("a: 1 # x\n...\n# end\n", "z: 1 # x\n...\n# end\n"),
+            ("# top\n\na: 1\n", "# top\n\nz: 1\n"),
+            (
+                "b: 1\n\n# apart\n\n# near\na: 1\n  # below\n",
+                "b: 1\nz:\n  # near\n  1\n  # below\n\n# apart\n",
+            ),
+            ("a: |\n\n...\n# end\n", "z: |\n\n...\n# end\n"),
         ] {
             assert_eq!(patch(text, r#"[{"op": "move", "from": "/a", "path": "/z"}]"#), moved);
         }
