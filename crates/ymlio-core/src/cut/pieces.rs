@@ -182,8 +182,9 @@ impl<'t> Places<'t> {
         let entry = self.entry_of(value);
         let mut pieces = Pieces::default();
         let Some(entry) = entry else {
-            let region = self.region(document);
-            let comments = self.comments_between(region.content_start, region.content_end);
+            // comments beside or below a %YAML are not shown
+            let content_end = self.region(document).content_end;
+            let comments = self.comments_between(self.after_start_mark(document), content_end);
             let start = comments.first().map_or(self.start(value), |first| {
                 self.start(value).min(first.span.start as usize)
             });

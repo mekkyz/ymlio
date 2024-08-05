@@ -27,6 +27,7 @@ What changed for users of ymlio, the newest version first.
 - A suggested repair for the text below a `|` no longer starts with a tab, because many programs refuse that.
 - `get` reads a value that is only an anchor, such as `a: &x`, as an empty value. Before, it stopped with an error.
 - `patch` with `move` takes only the comments along that belong to the entry. Before, the ones at the top of the file could be there twice.
+- `edit FILE ""` no longer refuses a document with a comment between `%YAML` and `---`.
 - `why` and `lint` know how Ruby reads words such as `22:22`, which is another number there than for PyYAML.
 - `combine` names `--extend` only if it really adds the files, and then with the whole command.
 - `delete` no longer refuses an entry in brackets that has a comment on its line if the entry above it has one too.
