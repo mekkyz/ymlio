@@ -143,8 +143,14 @@ fn has_tag(text: &str) -> bool {
 
 fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs) -> Result<(String, Vec<Note>)> {
     if read_as == ReadAs::LikeBefore && is_quoted_alone(text) {
+        let word = Some(text.trim()).filter(|word| count_breaks(word) == 0);
+        let note = word.map(|word| {
+            let shown = shortened(word);
+            let message = format!("the quotes of {shown} are read as YAML and are not part of the text");
+            Note::new(message).advise(Advice::KeepQuotes)
+        });
         let text = adapted_breaks(text, places.newline);
-        return Ok((with_properties(places, old, &text), Vec::new()));
+        return Ok((with_properties(places, old, &text), note.into_iter().collect()));
     }
     for candidate in text_styles(places, old, text) {
         let value = with_properties(places, old, &adapted_breaks(&candidate, places.newline));

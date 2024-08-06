@@ -34,6 +34,7 @@ What changed for users of ymlio, the newest version first.
 - `delete` names a comment that goes with an entry because it stands directly below it, such as a service that is commented out.
 - `combine --into --delete` names the comments that go with a part.
 - `set` names the aliases that also get a new key. Before, it only named them for a value that was there.
+- `set` says in a note that quotes around the new value, as in `'"hi"'`, are not part of the text. `--text` keeps them.
 - `set` no longer advises `--create` for `services.*.restart`, because that adds a key with the name `*`.
 - `lint` says in a note if a list is one text because no item has a space after its dash, as in `-"443:443"`, and if a space is missing
   after a colon in brackets, as in `{a:{b: 1}}`, which many programs refuse. The exit code stays 0.
