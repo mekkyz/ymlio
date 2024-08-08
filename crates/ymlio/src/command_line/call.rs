@@ -147,7 +147,10 @@ pub(crate) fn shell_word(word: &str) -> String {
     // PowerShell also takes the curly ones as quotes
     let is_single = |letter: char| "'‘’‚‛".contains(letter);
     let is_plain = |letter: char| letter.is_alphanumeric() || "._-/:@%+=,".contains(letter);
-    if !word.is_empty() && !word.starts_with('@') && word.chars().all(is_plain) {
+    // it splits -Da.b, and a comma at an end is an error
+    let is_split = word.starts_with('-') && !word.starts_with("--") && word.contains(['.', ',']);
+    let is_operator = word.starts_with(['@', ',']) || word.ends_with(',');
+    if !word.is_empty() && !is_split && !is_operator && word.chars().all(is_plain) {
         word.to_string()
     } else if !word.contains(is_single) {
         format!("'{word}'")
@@ -180,6 +183,10 @@ mod tests {
             ("“a”", "'“a”'"),
             ("@home", "'@home'"),
             ("a@b", "a@b"),
+            ("-n", "-n"),
+            ("--output=a.yml", "--output=a.yml"),
+            ("-Dfile.encoding=UTF-8", "'-Dfile.encoding=UTF-8'"),
+            ("a,", "'a,'"),
             ("größe", "größe"),
             ("a\u{a0}b", "'a\u{a0}b'"),
         ] {
