@@ -829,6 +829,15 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
             "removed conf/b.yml|removed conf/".into(),
         ),
         (
+            "last file of a folder below a comment",
+            "a: 1\n\n# c\n\nconf/:\n  b: 2\n",
+            whole,
+            vec!["conf/b.yml"],
+            &[],
+            "a: 1\n".into(),
+            "removed conf/b.yml|removed conf/|note: this comment goes too, because it was in conf/: # c".into(),
+        ),
+        (
             "last file of a folder that stays",
             "a: 1\nconf/:\n  b: 2\n",
             whole,

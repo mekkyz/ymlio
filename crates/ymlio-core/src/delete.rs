@@ -555,6 +555,12 @@ mod tests {
                 "{\n  a: 1 # a\n}\n",
             ),
             (
+                "last in brackets with a comment only on its own line",
+                "{\n  a: 1,\n  b: 2 # b\n}\n",
+                "b",
+                "{\n  a: 1\n}\n",
+            ),
+            (
                 "comment before the comma",
                 "{\n  a: 1 # a\n  , b: 2 # b\n}\n",
                 "a",

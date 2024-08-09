@@ -45,6 +45,13 @@ fn values_are_changed_and_nothing_else() {
         ),
         ("a text in one line", "a: |   # c\n  x\n", "a", "y", "a: y   # c\n"),
         (
+            "a whole document in one line",
+            "|   # c\n  x\n",
+            "",
+            "y z",
+            "y z   # c\n",
+        ),
+        (
             "blanks at the end of the first line",
             "a: >  \n  x\n",
             "a",
