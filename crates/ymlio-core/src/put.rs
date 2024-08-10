@@ -465,7 +465,9 @@ impl<'t> Put<'t> {
             && new.comments.is_empty()
             && !content.is_empty()
             && count_breaks(content) == 0;
-        let is_apart = has_blank_line(places.text, places.start(self.old), old.span.start as usize);
+        let mark = places.entry_of(self.old).and_then(|entry| entry.mark);
+        let from = mark.unwrap_or(places.start(self.old));
+        let is_apart = has_blank_line(places.text, from, old.span.start as usize);
         let is_below = self.area_end.is_none() && (is_apart || !places.header_comments(self.old).is_empty());
         (fits && is_below).then(|| self.change(old.span.start as usize, old.span.end as usize, content.into()))
     }
