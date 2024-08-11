@@ -847,6 +847,15 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
             "removed conf/b.yml".into(),
         ),
         (
+            "last part in brackets with a comment behind them",
+            "{a: 1, b: 1} # c\n",
+            whole,
+            vec!["b.yml"],
+            &[],
+            "{a: 1}\n".into(),
+            "removed b.yml|note: this comment goes too, because it was in b.yml: # c".into(),
+        ),
+        (
             "last part above three dots",
             "a: 1\nb: 1\n...\n# c\n",
             whole,

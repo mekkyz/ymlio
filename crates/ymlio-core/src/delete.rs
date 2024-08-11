@@ -360,7 +360,7 @@ impl Removal<'_, '_> {
         let mut edits = Vec::new();
         for comment in self.comments {
             let start = comment.span.start as usize;
-            if start >= after && start < line_end(text, after) {
+            if start >= after && start < line_end(text, after).min(owner_end) {
                 after = comment.span.end as usize;
             } else if start < entry.start || start >= after {
                 edits.push(places.removal(comment.span, 0));
