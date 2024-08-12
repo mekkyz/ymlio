@@ -77,8 +77,11 @@ pub(super) fn remove_document(places: &Places, number: usize) -> Result<(String,
         end = next_line(text, end);
     }
     let above = number.checked_sub(1).and_then(|above| documents.get(above));
-    if above.is_some_and(|above| !above.has_end_mark) && places.has_directives(number + 1) {
-        // a line with % needs the ... above it
+    let next = places.region(number + 1);
+    let has_own_comments = || !places.comments_between(end, next.content_start).is_empty();
+    let needs_mark = number + 1 < documents.len() && (places.has_directives(number + 1) || has_own_comments());
+    if above.is_some_and(|above| !above.has_end_mark) && needs_mark {
+        // without the ... a line with % is an error, and a comment goes to the document above
         end = content_end;
     }
     let mut expected = Expected::like(places);

@@ -84,6 +84,20 @@ fn the_three_dots_above_a_percent_sign_stay_without_their_document() {
 }
 
 #[test]
+fn a_comment_of_the_next_document_is_kept() {
+    let options = PutBackOptions {
+        deletes_missing: true,
+        ..Default::default()
+    };
+    let text = "a: 1\n---\nb: 1\n...\n# c\n---\nc: 1\n";
+    let second = ("document-2.yml", "gone");
+    let found = back(text, &options, &[second]).unwrap();
+    assert_eq!(found.changed.text, "a: 1\n...\n# c\n---\nc: 1\n");
+    let found = back(text, &options, &[("document-1.yml", "gone"), second]).unwrap();
+    assert_eq!(found.changed.text, "# c\n---\nc: 1\n");
+}
+
+#[test]
 fn changed_parts_go_back_to_their_place() {
     let services: Path = "services".parse().unwrap();
     let volumes: Path = "volumes".parse().unwrap();

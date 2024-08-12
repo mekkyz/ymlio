@@ -17,6 +17,8 @@ What changed for users of ymlio, the newest version first.
   that value in `split` and `edit`. `set`, `delete` and `combine --into --delete` no longer refuse such a file if a comment follows `...`.
 - `combine --into --delete` can remove a document above a line with `%YAML` or `%TAG`. Before, the message was about a value that starts with
   `%`.
+- `combine --into --delete` keeps the comment above a `---` if the document before it goes. Before, it was lost without a note if the first
+  documents went together.
 - `split`, `check` and `combine --into` no longer refuse a file with a text such as `...` or `--- x` that has a comment above its key.
 - `split`, `check` and `combine --into` no longer refuse a document that ends with a text below `|` if an indented comment follows its
   `...`.
