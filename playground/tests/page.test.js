@@ -14,7 +14,7 @@ after(() => server.stop());
 
 const page = (name, work, options) =>
   test(name, async () => {
-    const { browser, stop } = await launch(options?.browser);
+    const { browser, stop } = await launch(options?.browser, options?.program);
     try {
       const tab = await open(browser, server.address + (options?.hash ?? ""), options);
       await work(tab, browser);
@@ -497,6 +497,48 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.ok(await isSeen("#whole .line.changed"));
   });
 
+  for (const program of ["chrome", "firefox"]) {
+    page(`the keys for a screen and for both ends move the cursor and the text, ${program}`, async (tab) => {
+      await drop(tab, [["long.yml", `trap: no\n${long}end: ${"word ".repeat(200)}`]]);
+      await untilPart(tab, "key-0.yml");
+      /** The lines of the selection, the first and the last whole line on the screen, and how far it is scrolled sideways. */
+      const look = () =>
+        tab.$eval("#whole", (box) => {
+          const { value, selectionStart, selectionEnd } = box.querySelector("textarea");
+          const height = box.querySelector(".line").offsetHeight;
+          const lines = [selectionStart, selectionEnd].map((place) => value.slice(0, place).split("\n").length);
+          return [...lines, Math.ceil(box.scrollTop / height) + 1, Math.floor((box.scrollTop + box.clientHeight) / height), box.scrollLeft];
+        });
+      await tab.$eval("#whole textarea", (field) => {
+        field.focus();
+        field.setSelectionRange(0, 0);
+      });
+      const rows = (await look())[3];
+      const end = 2 * rows - 1;
+      assert.ok(rows > 20);
+      const press = async (keys, expected) => {
+        for (const key of keys) await tab.keyboard.down(key);
+        for (const key of keys.toReversed()) await tab.keyboard.up(key);
+        await until(tab, look, expected);
+      };
+      await press(["PageDown"], [rows, rows, rows - 1, end - 1, 0]);
+      await press(["PageUp"], [1, 1, 1, rows, 0]);
+      // the note about the trap in line 1 does not bring the first screen back
+      await press(["Shift", "PageDown"], [1, rows, rows - 1, end - 1, 0]);
+      await press(["Shift", "PageUp"], [1, 1, 1, rows, 0]);
+      await tab.keyboard.down("Control");
+      await tab.keyboard.press("End");
+      await tab.keyboard.up("Control");
+      await until(tab, async () => {
+        const [first, last, , bottom, left] = await look();
+        return [first, last, bottom >= last, left > 1000];
+      }, [3002, 3002, true, true]);
+      await tab.keyboard.press("PageUp");
+      assert.ok((await look())[4] < 200);
+      await press(["Control", "Home"], [1, 1, 1, rows, 0]);
+    }, { program, scheme: program === "chrome" ? "light" : null });
+  }
+
   page("files can be dropped and opened, and each one stays in the list", async (tab) => {
     await drop(tab, [["other.yml", "c: 1\n"], ["my file.yml", "\ufeffa:\r\n  x: ü\r\nb: 2\r\n"]]);
     await until(tab, listed, ["a.yml", "b.yml"]);
@@ -713,6 +755,18 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.ok(page.indexOf("Content-Security-Policy") < page.search(/<(script|link|style)/));
   });
 
+  test("Safari before 26.2 knows only one word in text-decoration", async () => {
+    const styles = await (await fetch(new URL("page.css", server.address))).text();
+    assert.deepEqual(styles.match(/text-decoration: [^;]* [^;]*;/g), null);
+  });
+
+  test("the browser knows all scripts early, and only a script asks for the library, because Safari would load it twice", async () => {
+    const [page, script] = await Promise.all(["", "page.js"].map(async (name) => (await fetch(new URL(name, server.address))).text()));
+    const early = [...page.matchAll(/<link rel="modulepreload" href="(.*?)"/g)].map(([, name]) => `./${name}`);
+    assert.deepEqual(early.sort(), [...script.matchAll(/^import .* from "(.*)";$/gm)].map(([, name]) => name).sort());
+    assert.doesNotMatch(page, /wasm"/);
+  });
+
   page("a text that is too large is not read", async (tab) => {
     await tab.focus("#whole textarea");
     await withControl(tab, "End");
@@ -813,6 +867,28 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.deepEqual(difference, { left: 0, top: 0, same: true, cut: 0 });
   });
 
+  page("the coloured letters are as wide as the ones in the field", async (tab) => {
+    const [painted, typed] = await tab.$$eval("#whole :is(.paint, textarea)", (both) => both.map((one) => getComputedStyle(one).letterSpacing));
+    assert.notEqual(painted, "normal");
+    assert.equal(typed, painted);
+  });
+
+  page("a click into a line with many values lands at its letter, also with a zoom of 110 %", async (tab) => {
+    // a chosen size would have no zoom
+    await tab.setViewport(null);
+    const line = `a: [${Array.from({ length: 480 }, (_, number) => number % 10).join(", ")}]`;
+    await drop(tab, [["a.yml", line]]);
+    await until(tab, () => tab.$$eval("#whole .is-number", (found) => found.length), 480);
+    const { x, y, width, height } = await tab.$eval("#whole", (box) => {
+      box.scrollLeft = box.scrollWidth;
+      return [...box.querySelectorAll(".is-number")].at(-1).getBoundingClientRect().toJSON();
+    });
+    for (const [part, place] of [[0.25, line.length - 2], [0.75, line.length - 1]]) {
+      await tab.mouse.click(x + part * width, y + height / 2);
+      assert.equal(await tab.$eval("#whole textarea", (field) => field.selectionStart), place);
+    }
+  }, { browser: ["--force-device-scale-factor=1.1"] });
+
   page("the page can be in a folder, and loads only what is in it and the font of the website", async (tab) => {
     await tab.waitForNetworkIdle();
     assert.ok(tab.asked.length > 5, tab.asked.join("\n"));
@@ -875,6 +951,10 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
       });
       if (!stop) break;
       stops.push(stop);
+      const list = await tab.evaluate(() => document.activeElement.closest(".pick")?.getBoundingClientRect().toJSON());
+      if (!list) continue;
+      const edge = (y) => tab.screenshot({ clip: { x: list.x, y, width: 40, height: 2 } });
+      assert.deepEqual(await edge(list.bottom), await edge(list.top - 2), `the text covers the frame of ${stop}`);
     }
     assert.ok(stops.every((stop) => stop.endsWith(" (solid 2px)")), stops.join("\n"));
     // the header of the website has more links
@@ -969,6 +1049,9 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     const isCut = (selector) => tab.$eval(selector, (name) => name.scrollWidth > name.clientWidth);
     assert.deepEqual([await isCut("#file b"), await isCut("#names b")], [false, false]);
     assert.equal(await tab.$eval("#changes span", (words) => words.innerText), "1 changed");
+    const [height, below] = await tab.$eval("#changes", (button) => [button.offsetHeight, button.children[1].getBoundingClientRect().top - button.getBoundingClientRect().bottom]);
+    assert.equal(height, 44);
+    assert.ok(below >= 0, `the rest of the sentence is ${below}px below the button`);
     assert.deepEqual(await outside(tab), []);
     // without the font of the website the words can be wider
   }, { width: process.env.SITE ? 360 : 412, height: 740, isPhone: true });

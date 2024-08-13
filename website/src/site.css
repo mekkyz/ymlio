@@ -166,6 +166,12 @@ nav.sidebar .large {
 .whole {
   white-space: nowrap;
 }
+/* a phone with a large zoom */
+@media (max-width: 18rem) {
+  .whole {
+    white-space: inherit;
+  }
+}
 
 footer .meta {
   margin-top: 1.5rem;
@@ -225,6 +231,18 @@ nav.sidebar .caret {
   border: 0;
   border-bottom: 1px solid var(--line);
   padding: 0 0 0.5rem;
+}
+/* Safari before 17 cannot open and close it */
+@supports not selector(:popover-open) {
+  .sl-menu-button,
+  .sidebar-pane {
+    display: none;
+  }
+  @media (min-width: 50rem) {
+    .sidebar-pane {
+      display: block;
+    }
+  }
 }
 
 .right-sidebar {
@@ -292,6 +310,9 @@ site-search dialog::backdrop {
   .expressive-code .frame:not(.has-title) .copy button {
     width: 2.25rem;
     height: 1.5rem;
+  }
+  .expressive-code .frame:not(.has-title) .copy button::after {
+    margin: 0.25rem 0.625rem;
   }
 }
 

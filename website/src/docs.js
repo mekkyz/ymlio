@@ -81,8 +81,10 @@ const withExamplesFirst = (body) => {
   return [...pieces, ...parts.map(([heading, part]) => `## ${heading}\n\n${part}`)].join("\n\n");
 };
 
+const textOf = (root, file) => withoutComments(withFileNames(readFileSync(new URL(file, root), "utf8")));
+
 const read = (root, file) => {
-  const text = withoutComments(withFileNames(readFileSync(new URL(file, root), "utf8")));
+  const text = textOf(root, file);
   const [, title, body] = text.match(/^# (.+)\n([\s\S]*)$/) ?? [];
   if (!title) throw new Error(`${file}: the first line is no heading`);
   if (file === allCommands) return { title: "All commands", body: body.trim() };
@@ -112,8 +114,7 @@ export const pages = (root, site) => {
 /** The parts of the README, each by its heading. */
 export const partsOfReadme = (root, site) => {
   const { pathname } = new URL(site);
-  const { body } = read(root, "README.md");
-  const [, ...parts] = withLinks(body, { root, file: "README.md", known: new Set(files(root)), site: pathname, pageOf: (id) => `${pathname}${id}/` }).split(/^## /m);
+  const [, ...parts] = withLinks(textOf(root, "README.md"), { root, file: "README.md", known: new Set(files(root)), site: pathname, pageOf: (id) => `${pathname}${id}/` }).split(/^## /m);
   return parts.map((part) => ({ heading: part.slice(0, part.indexOf("\n")), body: part.slice(part.indexOf("\n")).trim() }));
 };
 

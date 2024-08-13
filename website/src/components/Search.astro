@@ -12,5 +12,6 @@ import Search from "@astrojs/starlight/components/Search.astro";
     if (!field) return;
     observer.disconnect();
     if (dialog.open) field.focus();
+    dialog.querySelector(".pagefind-ui__search-clear")!.addEventListener("click", () => field.focus());
   }).observe(dialog, { childList: true, subtree: true });
 </script>
