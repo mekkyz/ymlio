@@ -56,7 +56,7 @@ impl<'t> Places<'t> {
             return Pieces::default();
         };
         let range = self.comment_range(entries, index);
-        let (from, to) = (range.start as usize, range.end as usize);
+        let (from, mut to) = (range.start as usize, range.end as usize);
         let mut pieces = Pieces::default();
         let (start, value_start, value_end) = (entry.start, self.start(entry.value), self.end(entry.value));
         if self.is_absent(entry.value) {
@@ -100,7 +100,6 @@ impl<'t> Places<'t> {
         }
         self.add_comments(&mut pieces, from, start, head_column);
         self.add_comments(&mut pieces, start, mark, self.least_comment_column(start, mark));
-        let mut to = to;
         if self.is_block_text(entry.value) && self.tree.value(entry.value).trim_matches('\n').is_empty() {
             // below an empty | a comment would become its text, so it goes above
             let below = next_line(self.text, self.header_end(entry.value)).max(value_end);
@@ -115,8 +114,10 @@ impl<'t> Places<'t> {
             }
         }
         pieces.head = pieces.list.len();
-        let area = self.value_area(entry.value, mark, to);
+        let content_end = self.end_of_content(entry.value);
+        let area = self.value_area(entry.value, mark, to.min(content_end));
         self.add_lines(&mut pieces, &area);
+        self.add_comments_behind_dots(&mut pieces, content_end, to);
         let has_full_line = pieces
             .list
             .iter()
@@ -171,7 +172,7 @@ impl<'t> Places<'t> {
                 },
             );
         }
-        self.add_comments(&mut pieces, region.content_end, region.span.end as usize, 0);
+        self.add_comments_behind_dots(&mut pieces, region.content_end, region.span.end as usize);
         pieces
     }
 
@@ -181,8 +182,9 @@ impl<'t> Places<'t> {
         let entry = self.entry_of(value);
         let mut pieces = Pieces::default();
         let Some(entry) = entry else {
-            let region = self.region(document);
-            let comments = self.comments_between(region.content_start, region.content_end);
+            // comments beside or below a %YAML are not shown
+            let content_end = self.region(document).content_end;
+            let comments = self.comments_between(self.after_start_mark(document), content_end);
             let start = comments.first().map_or(self.start(value), |first| {
                 self.start(value).min(first.span.start as usize)
             });
@@ -224,7 +226,7 @@ impl<'t> Places<'t> {
             return (pieces, end);
         }
         let entries = self.entries(entry.owner);
-        let to = self.comment_range(&entries, entry.index).end as usize;
+        let to = self.range_in_document(&entries, entry.index).end as usize;
         let column = self.column(entry.start);
         let mut comments = self.comments_between(end, to).iter();
         let belongs = |comment: &&Comment| !comment.has_own_line || self.column(comment.span.start as usize) > column;
@@ -315,6 +317,13 @@ impl<'t> Places<'t> {
             .unwrap_or(0)
     }
 
+    /// The first one starts at the first column, because in a deeper one it would become part of a text above.
+    fn add_comments_behind_dots(&self, pieces: &mut Pieces<'t>, start: usize, end: usize) {
+        let first = self.comments_between(start, end).first();
+        let column = first.map_or(0, |comment| self.column(comment.span.start as usize));
+        self.add_comments(pieces, start, end, column);
+    }
+
     /// Puts each comment on a line of its own and keeps the empty lines after it.
     fn add_comments(&self, pieces: &mut Pieces<'t>, start: usize, end: usize, column: usize) {
         let comments = self.comments_between(start, end);
@@ -384,7 +393,7 @@ impl<'t> Places<'t> {
                 at + indent,
                 &tags,
             );
-            let needs_guard = (pieces.list.is_empty() || tabs.is_some()) && is_mark(&line);
+            let needs_guard = (!is_full || pieces.list.is_empty() || tabs.is_some()) && is_mark(&line);
             let is_guarded = needs_guard && self.is_in_value(at + indent);
             pieces.list.push(Piece {
                 source: Span::new(at, next),

@@ -47,7 +47,7 @@ If a command changes many files, it changes all of them or none. If it is killed
 
 ## Limits
 
-- On a laptop, a change in a file of 1 MB takes less than a second, and in one of 10 MB about six.
+- On a laptop, a change in a file of 1 MB takes less than half a second, and in one of 10 MB one to two seconds.
 - ymlio reads UTF-8. A file in UTF-16 or in an old Windows encoding is refused until you save it as UTF-8.
 - A possible repair is only shown for files up to 8 MB.
 - `split` writes out the aliases that lead to another part. It stops if that makes more than 10 MB plus ten times the size of the file,

@@ -4,6 +4,7 @@ mod exceptions;
 mod format;
 mod hidden;
 mod line_hash;
+mod notes;
 mod plain;
 
 pub use format::{Checked, Format};
@@ -12,7 +13,7 @@ pub(crate) use plain::{check as trap_in_word, show_float};
 use crate::double_keys::DoubleKey;
 use crate::parser::template::has_marks;
 use crate::parser::{Options, Templates, parse_with};
-use crate::problem::{Problem, Result};
+use crate::problem::{Note, Problem, Result};
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
@@ -205,6 +206,8 @@ pub struct Report {
     pub findings: Vec<Finding>,
     /// Set if the file is a template that only becomes YAML when it runs. Then nothing is checked.
     pub template: Option<Place>,
+    /// What is allowed, but probably a mistake or a problem for other programs. No rule belongs to it.
+    pub notes: Vec<Note>,
 }
 
 /// Checks a file, without `ignored` rules and those disabled by comments. Only a wrong rule name is an error.
@@ -217,7 +220,7 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
             findings.retain(|finding| !is_ignored(finding));
             return Ok(Report {
                 findings,
-                template: None,
+                ..Report::default()
             });
         }
     };
@@ -235,21 +238,21 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
         let template = read(Templates::Always);
         if template.problems().first() != Some(problem) {
             return Ok(Report {
-                findings: Vec::new(),
                 template: problem.place,
+                ..Report::default()
             });
         }
     }
     if let Some(place) = only_for_a_template(&tree) {
         return Ok(Report {
-            findings: Vec::new(),
             template: Some(place),
+            ..Report::default()
         });
     }
     let exceptions = Exceptions::read(&tree)?;
-    let mut findings = match tree.looks_like() {
-        Some(words) => vec![foreign(words)],
-        None => check(&tree),
+    let (mut findings, notes) = match tree.looks_like() {
+        Some(words) => (vec![foreign(words)], Vec::new()),
+        None => (check(&tree), notes::notes(&tree)),
     };
     findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(finding));
     if !findings.is_empty() {
@@ -262,6 +265,7 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
     Ok(Report {
         findings,
         template: None,
+        notes,
     })
 }
 

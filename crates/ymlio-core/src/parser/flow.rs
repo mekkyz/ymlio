@@ -100,6 +100,7 @@ impl Parser<'_> {
         match frame.next {
             Next::Comma => self.after_entry(at, is_close, is_colon),
             Next::Colon if is_colon => {
+                self.check_space_after_colon(at, frame.is_key_closed)?;
                 self.take(TokenKind::Colon, at + 1);
                 self.set_next(Next::Value);
                 Ok(())
@@ -170,6 +171,7 @@ impl Parser<'_> {
                 let hint = "put it on one line, or put braces around the pair";
                 return fault(start, "key-over-lines", message, hint);
             }
+            self.check_space_after_colon(at, key.is_closed)?;
             self.open_pair(self.nodes[key.node].outer_start as usize, Next::Entry);
             self.attach(key.node);
             self.set_next(Next::Value);
@@ -201,6 +203,21 @@ impl Parser<'_> {
         }
         let hint = "add a comma, or put the whole text in quotes";
         fault(at, "missing-comma", "a comma is missing between two entries", hint)
+    }
+
+    /// `{a:{b: 1}}` is only allowed if the key is in quotes or brackets.
+    fn check_space_after_colon(&mut self, at: usize, is_key_closed: bool) -> Parsed {
+        let is_bracket = matches!(self.byte(at + 1), Some(b'{' | b'['));
+        if is_key_closed || !is_bracket || self.action_end(at + 1).is_some() {
+            return Ok(());
+        }
+        let message = "a space is missing after the colon";
+        self.remark(
+            at + 1,
+            "no-space-after-colon",
+            message,
+            "add it, many programs refuse the text without it",
+        )
     }
 
     /// `{a: 1 b: 2}` has no comma before the second key.

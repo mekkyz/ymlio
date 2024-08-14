@@ -293,6 +293,18 @@ fn a_broken_file_opens_at_its_mistake_and_is_repaired() {
 }
 
 #[test]
+fn a_possible_repair_at_the_bottom_is_seen_as_a_whole() {
+    let text = format!("a:\n{}  - b: \"80\n  - c: 1\n", "  - x\n".repeat(40));
+    for height in 8..30 {
+        let mut player = Player::with(&text, (110, height), Options::default());
+        player
+            .has("× 42 ┃   - b: \"80")
+            .has("possible repair, r makes it: write \" at the end of the")
+            .has("│         value");
+    }
+}
+
+#[test]
 fn a_possible_repair_is_made_by_a_key_and_undone() {
     let text = "name: shop\nweb: a: b\ndb:\n  image: x\n";
     let mut player = Player::new(text);

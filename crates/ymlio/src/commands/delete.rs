@@ -17,9 +17,9 @@ pub(super) const ENTRY: Entry = Entry {
 All entries are removed or none. If nothing is left in a map or a list, it
 becomes {} or [].
 
-Comments above, beside and directly below an entry go with it. If the next entry
-follows them without a blank line, the ones in its column belong to it and stay.
-Comments after a blank line always stay.
+Comments above, beside and directly below an entry go with it, and a note names
+the ones below. If the next entry follows them without a blank line, the ones in
+its column belong to it and stay. Comments after a blank line always stay.
 
 All paths refer to the file as it is now, so 'a[0]' 'a[1]' are the first two
 items. FILE can be a folder or a pattern in quotes, then the entries are removed
