@@ -10,11 +10,12 @@ use crate::places::{Choice, Wanted, misses_star};
 use crate::preview::Changes;
 use crate::spelling::has_entries;
 use crate::writing::save;
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use ymlio_core::suggest::{from_other_tools, typing_mistake};
 use ymlio_core::{
-    Address, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree, delete_order,
-    is_go_action, json, parse,
+    Address, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree, is_go_action,
+    json, parse,
 };
 
 /// For one entry of several that cannot change.
@@ -193,7 +194,7 @@ impl Changing<'_> {
         } = *self;
         let in_file = |problem: Problem| Failure::from(problem).in_file(source.shown_name());
         let mut editor = Editor::new(tree).map_err(in_file)?;
-        let mut deleted: Vec<(usize, Path)> = Vec::new();
+        let mut deleted = Deleted::default();
         for (number, step) in request.steps.iter().enumerate() {
             match step {
                 Work::Set { wanted, value } => {
@@ -214,14 +215,14 @@ impl Changing<'_> {
                 Work::Delete { wanted } => {
                     let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
                     for (document, path) in found {
-                        tree.find(document, &path)
+                        deleted
+                            .add(tree, document, path)
                             .map_err(|problem| request.choice.explain(call, source, tree, wanted, problem))?;
-                        deleted.push((document, path));
                     }
                 }
             }
         }
-        delete_all(&mut editor, deleted).map_err(in_file)?;
+        deleted.delete(&mut editor).map_err(in_file)?;
         editor.finish().map_err(in_file)
     }
 
@@ -263,26 +264,29 @@ impl Changing<'_> {
     }
 }
 
-/// Deletes from the end, so that the numbers of the other list items stay right.
-pub(super) fn delete_all(editor: &mut Editor, deleted: Vec<(usize, Path)>) -> ymlio_core::Result<()> {
-    let mut paths: BTreeMap<usize, Vec<Path>> = BTreeMap::new();
-    for (document, path) in deleted {
-        paths.entry(document).or_default().push(path);
+/// Where a value starts, the length of its path, and the value.
+type Position = (u32, usize, NodeId);
+
+/// The places to delete, each one once however its path is written.
+#[derive(Default)]
+pub(super) struct Deleted(BTreeMap<Reverse<Position>, (usize, Path)>);
+
+impl Deleted {
+    /// False if the place is there already.
+    pub(super) fn add(&mut self, tree: &Tree, document: usize, path: Path) -> ymlio_core::Result<bool> {
+        let found = tree.find(document, &path)?;
+        let start = tree.node(found.alias.unwrap_or(found.value)).span.start;
+        let place = Reverse((start, path.steps().len(), found.value));
+        Ok(self.0.insert(place, (document, path)).is_none())
     }
-    for paths in paths.values_mut() {
-        *paths = delete_order(paths);
-        paths.reverse();
-    }
-    loop {
-        // one path of each document at a time
-        let documents = paths.iter_mut().rev();
-        let next: Vec<_> = documents
-            .filter_map(|(document, paths)| Some((*document, paths.pop()?)))
-            .collect();
-        if next.is_empty() {
-            return Ok(());
-        }
-        editor.delete_in_documents(&next).map_err(|(_, problem)| problem)?;
+
+    /// From the end, so that the numbers of the other list items stay right and no entry becomes the first one too early.
+    pub(super) fn delete(self, editor: &mut Editor) -> ymlio_core::Result<()> {
+        let places: Vec<_> = self.0.into_values().collect();
+        editor
+            .delete_in_documents(&places)
+            .map(drop)
+            .map_err(|(_, problem)| problem)
     }
 }
 

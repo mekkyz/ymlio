@@ -16,7 +16,8 @@ use crate::template;
 use crate::text::{Span, break_length, line_start};
 use crate::tree::{Comment, Kind, NodeId};
 
-/// Sorts and deduplicates paths so that deleting one does not shift the index of the next.
+/// Sorts and deduplicates paths so that deleting one does not shift the index of the next. A JSON Pointer and a path with dots for
+/// the same place count as two.
 pub fn delete_order(paths: &[Path]) -> Vec<Path> {
     let mut sorted = paths.to_vec();
     sorted.sort_by(|one, two| two.cmp(one));

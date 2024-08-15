@@ -1,6 +1,6 @@
 //! The changes of one file, alone or as one of several.
 
-use super::changes::{ChangedValue, Changing, LEAVE_OUT, Request, Work, check_value, delete_all, say_typed_break};
+use super::changes::{ChangedValue, Changing, Deleted, LEAVE_OUT, Request, Work, check_value, say_typed_break};
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
 use crate::command_line::Call;
@@ -9,7 +9,6 @@ use crate::failure::{Failure, Result};
 use crate::output::{plural, say_note};
 use crate::places::{Wanted, has_value, line_of};
 use crate::spelling::Spelling;
-use std::collections::BTreeSet;
 use ymlio_core::{Address, Changed, Editor, Note, Path, Problem, Step, Tree, parse};
 
 pub(super) struct FileChange {
@@ -162,7 +161,7 @@ impl Changing<'_> {
         }
         let mut editor = Editor::new(self.tree).map_err(in_file)?;
         let mut values = Vec::new();
-        let (mut is_meant, mut deleted) = (false, BTreeSet::new());
+        let (mut is_meant, mut deleted) = (false, Deleted::default());
         for (number, work) in self.request.steps.iter().enumerate() {
             let is_set = matches!(work, Work::Set { .. });
             // an earlier step may have added the place of this one, but paths to delete belong to the old text
@@ -177,10 +176,11 @@ impl Changing<'_> {
             }
             for (document, path) in found {
                 let (line, old) = old_value(self.tree, document, &path).unzip();
-                if deleted.insert((document, path.clone())) {
+                let name = path.to_string();
+                if deleted.add(self.tree, document, path).map_err(in_file)? {
                     values.push(ChangedValue {
                         line: line.unwrap_or_default(),
-                        path: path.to_string(),
+                        path: name,
                         old,
                         new: None,
                     });
@@ -191,7 +191,7 @@ impl Changing<'_> {
         if values.is_empty() {
             return Ok(None);
         }
-        delete_all(&mut editor, deleted.into_iter().collect()).map_err(in_file)?;
+        deleted.delete(&mut editor).map_err(in_file)?;
         let mut after = editor.finish().map_err(in_file)?;
         let mut notes: Vec<Note> = Vec::new();
         for note in after.notes {
