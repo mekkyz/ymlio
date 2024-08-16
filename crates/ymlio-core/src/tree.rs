@@ -1,6 +1,7 @@
 //! The parsed text: tokens, nodes, comments and documents with their positions.
 
 use crate::anchors::Anchors;
+use crate::find::LargeMaps;
 use crate::problem::Problem;
 use crate::text::{Lines, Place, Span, line_start};
 use std::num::NonZeroU32;
@@ -257,6 +258,7 @@ pub struct Tree<'text> {
     pub(crate) lines: OnceLock<Lines>,
     pub(crate) anchors: OnceLock<Anchors>,
     pub(crate) comments: OnceLock<Vec<Comment>>,
+    pub(crate) large_maps: OnceLock<LargeMaps>,
 }
 
 impl<'text> Tree<'text> {
