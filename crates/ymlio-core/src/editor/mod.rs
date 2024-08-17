@@ -11,6 +11,7 @@ mod words;
 
 pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_text, insert};
 pub(crate) use new_value::{adapted_breaks, as_json, check_value};
+pub(crate) use together::TruePath;
 
 use crate::change::{Action, Change, Changed, Edit};
 use crate::delete;
@@ -314,7 +315,7 @@ pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, op
     }
     .map_err(|problem| problem.during(format!("{path} cannot be added")))?;
     if is_new_key {
-        notes.insert(0, Note::new(format!("{here} is a new key")));
+        notes.insert(0, Note::new(format!("{} is a new key", places.true_path.of(&here))));
     }
     notes.extend(gap.collection.into_iter().flat_map(|id| alias_notes(places, id)));
     let path = if is_new_key {

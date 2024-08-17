@@ -1,124 +1,644 @@
-//! The same step in many documents, without reading the whole text again for each of them.
+//! The same step in many places, without reading the whole text again for each of them.
+//!
+//! Each entry changes in a small text of its own, together with the entries beside it, and each document alone.
+//! The whole text is proven once, after all of these pieces are back in it.
 
 use super::{Done, Editor, SetOptions, read_again, set};
+use crate::change::{Edit, apply};
 use crate::delete;
-use crate::entries::Places;
-use crate::expected::{Checked, Expected, Item};
-use crate::lines::slice;
-use crate::path::Path;
+use crate::entries::{Entry, Places};
+use crate::expected::{Expected, Item, Source};
+use crate::lines::{first_break, is_first_on_line, is_line_start, lines, next_line, slice, spaces};
+use crate::path::{Path, Position, Step};
 use crate::problem::Problem;
-use crate::tree::Tree;
-use std::collections::BTreeMap;
+use crate::text::{Lines, Place, Span, line_start};
+use crate::tree::{Kind, NodeId, Tree};
+use std::collections::{BTreeMap, HashMap};
 
 /// A problem comes with the number of its document.
 type Result<T> = std::result::Result<T, (usize, Problem)>;
 
+type Change<'c> = &'c dyn Fn(&Places, usize, &Path) -> crate::Result<Done>;
+
+/// So many places change one after the other.
+const FEW: usize = 8;
+
+/// The true path of a place in a piece, for messages.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TruePath {
+    start: Vec<Step>,
+    /// How many steps of the other path stand for this start.
+    replaced: usize,
+}
+
+impl TruePath {
+    pub(crate) fn of(&self, path: &Path) -> Path {
+        let steps = path.steps();
+        let missing = self.replaced.saturating_sub(steps.len());
+        let start = self.start.iter().take(self.start.len().saturating_sub(missing));
+        start.chain(steps.iter().skip(self.replaced)).cloned().collect()
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Target {
+    /// Its place in the list of all targets.
+    number: usize,
+    document: usize,
+    path: Path,
+    true_path: TruePath,
+    /// How far the document indents before the first change.
+    indent_step: Option<usize>,
+}
+
+/// What a step did besides the text, sorted by the number of its target at the end.
+type Remarks = BTreeMap<usize, Done>;
+
 impl Editor<'_> {
-    /// Like [`Editor::set`] in several documents, in all of them or in none.
+    /// Like [`Editor::set`] in several places, in all of them or in none.
     pub fn set_in_documents(
         &mut self,
         places: &[(usize, Path)],
         value: &str,
         options: SetOptions,
     ) -> Result<&mut Self> {
-        self.step_in_documents(places, |text, document, path| set(text, document, path, value, options))
+        let change = |text: &Places, document, path: &Path| set(text, document, path, value, options);
+        self.step_in_places(places, &change, FEW)
     }
 
-    /// Like [`Editor::delete`] in several documents, in all of them or in none.
+    /// Like [`Editor::delete`] in several places, in all of them or in none. Items of a list need the order of [`crate::delete_order`].
     pub fn delete_in_documents(&mut self, places: &[(usize, Path)]) -> Result<&mut Self> {
-        self.step_in_documents(places, delete::delete)
+        self.step_in_places(places, &delete::delete, FEW)
     }
 
-    fn step_in_documents(
-        &mut self,
-        targets: &[(usize, Path)],
-        change: impl Fn(&Places, usize, &Path) -> crate::Result<Done>,
-    ) -> Result<&mut Self> {
-        if targets.len() > 1
-            && !self.is_template
-            && let Some(done) = self.together(targets, &change)?
-        {
-            self.take(done);
-            return Ok(self);
-        }
+    fn step_in_places(&mut self, places: &[(usize, Path)], change: Change, few: usize) -> Result<&mut Self> {
+        let tree = (places.len() > 1).then(|| read_again(&self.text, self.is_template));
+        let text = tree.as_ref().map(Places::new);
+        let target = |(number, (document, path)): (usize, &(usize, Path))| Target {
+            number,
+            document: *document,
+            path: path.clone(),
+            true_path: TruePath::default(),
+            indent_step: text.as_ref().map(|text| text.indent_step(*document)),
+        };
+        let mut open: Vec<Target> = places.iter().enumerate().map(target).collect();
         let before = self.clone();
-        for (document, path) in targets {
-            if let Err(problem) = self.step(|places| change(places, *document, path)) {
-                *self = before;
-                return Err((*document, problem));
+        let mut moves = Moves::of(&before.text);
+        let mut remarks = Remarks::new();
+        let mut steps = || {
+            while open.len() > few && !self.is_template {
+                let Some(rest) = self.pieces(&open, change, &mut remarks, &mut moves)? else {
+                    break;
+                };
+                open = rest;
             }
+            for target in &open {
+                let done = self.one(target, change, &mut moves);
+                let done = done.map_err(|problem| (target.document, problem))?;
+                remarks.insert(target.number, done);
+            }
+            Ok(())
+        };
+        if let Err(problem) = steps() {
+            *self = before;
+            return Err(problem);
+        }
+        for done in remarks.into_values() {
+            self.changes.extend(done.changes);
+            self.notes.extend(done.notes);
         }
         Ok(self)
     }
 
-    /// Proves each document alone and the whole text at the end. `None` if that is not possible.
-    fn together(
-        &self,
-        targets: &[(usize, Path)],
-        change: impl Fn(&Places, usize, &Path) -> crate::Result<Done>,
-    ) -> Result<Option<Done>> {
+    /// Changes one place in the whole text. Returns the changes and the notes with their true paths and lines.
+    fn one(&mut self, target: &Target, change: Change, moves: &mut Moves) -> crate::Result<Done> {
         let tree = read_again(&self.text, self.is_template);
         let mut places = Places::new(&tree);
-        let mut new_texts = BTreeMap::new();
-        let (mut changes, mut notes) = (Vec::new(), Vec::new());
-        for (document, path) in targets {
-            places.only = Some(*document);
-            let Ok(done) = change(&places, *document, path) else {
-                places.only = None;
-                let whole = change(&places, *document, path);
-                return whole.map(|_| None).map_err(|problem| (*document, problem));
+        places.true_path = target.true_path.clone();
+        if let Some(step) = target.indent_step {
+            places.keep_indent_step(target.document, step);
+        }
+        let done = change(&places, target.document, &target.path);
+        let mut done = done.map_err(|problem| moves.true_problem(problem))?;
+        for note in &mut done.notes {
+            note.place = note.place.map(|place| moves.true_place(place));
+        }
+        moves.add(&[changed_lines(&self.text, &done.text)]);
+        self.text = std::mem::take(&mut done.text);
+        self.checked += done.checked;
+        for change in &mut done.changes {
+            change.path = target.true_path.of(&change.path);
+        }
+        Ok(done)
+    }
+
+    /// Changes as many places as possible in pieces of the text, and returns the others.
+    /// `None` if nothing is left for it, or if the pieces do not fit together.
+    fn pieces(
+        &mut self,
+        open: &[Target],
+        change: Change,
+        remarks: &mut Remarks,
+        moves: &mut Moves,
+    ) -> Result<Option<Vec<Target>>> {
+        let tree = read_again(&self.text, self.is_template);
+        let places = Places::new(&tree);
+        let Some(Plan { pieces, mut rest }) = Plan::of(&places, open) else {
+            return Ok(None);
+        };
+        let mut finished: Vec<(&Piece, Finished)> = Vec::new();
+        let mut end = 0;
+        for piece in &pieces {
+            let done = match piece.change(&places, change, moves) {
+                Ok(done) => done,
+                Err(target) => {
+                    let whole = change(&places, target.document, &target.path);
+                    let failed = |problem| (target.document, moves.true_problem(problem));
+                    return whole.map(|_| None).map_err(failed);
+                }
             };
-            if new_texts.insert(*document, done.text).is_some() {
-                return Ok(None);
+            // two entries can both change what is between them
+            match done.filter(|done| done.edit.span.start as usize >= end) {
+                Some(done) => {
+                    end = done.edit.span.end as usize;
+                    finished.push((piece, done));
+                }
+                None => rest.extend(
+                    piece
+                        .targets
+                        .iter()
+                        .map(|(target, _)| (target.clone(), piece.way.clone())),
+                ),
             }
-            changes.extend(done.changes);
-            notes.extend(done.notes);
         }
-        places.only = None;
-        let mut text = String::with_capacity(self.text.len());
-        let mut at = 0;
-        for (document, new) in &new_texts {
-            let span = places.region(*document).span;
-            text.push_str(slice(&self.text, at, span.start as usize));
-            text.push_str(new);
-            at = span.end as usize;
+        if finished.is_empty() {
+            return Ok(None);
         }
-        text.push_str(slice(&self.text, at, self.text.len()));
-        let checked = prove_all(&places, &new_texts, &text);
-        Ok(checked.map(|checked| Done {
-            text,
-            checked,
-            changes,
-            notes,
-        }))
+        let edits: Vec<Edit> = finished.iter().map(|(_, done)| done.edit.clone()).collect();
+        let Ok(text) = apply(&self.text, &edits) else {
+            return Ok(None);
+        };
+        let trees: Vec<_> = finished
+            .iter()
+            .map(|(_, done)| (read_again(&done.before, false), read_again(&done.after, false)))
+            .collect();
+        let mut expected = Expected::like(&places);
+        let mut removed: HashMap<NodeId, Vec<usize>> = HashMap::new();
+        for ((piece, _), (before, after)) in finished.iter().zip(&trees) {
+            expected.comments_change(before, after);
+            for alias in after.roots().flat_map(|root| after.below(root)) {
+                if let Some(target) = piece.aliases.get(after.alias(alias)) {
+                    expected.lead(after, alias, *target);
+                }
+            }
+            match piece.result(after) {
+                Some(PieceResult::Document(number, item)) => {
+                    let Some(document) = expected.documents.get_mut(number) else {
+                        return Ok(None);
+                    };
+                    *document = item;
+                }
+                Some(PieceResult::Entry(entry, Some(item))) => expected.replace(entry.value, item),
+                Some(PieceResult::Entry(entry, None)) => {
+                    expected.delete(entry.key, entry.value);
+                    removed.entry(entry.owner).or_default().push(entry.index);
+                }
+                None => return Ok(None),
+            }
+        }
+        let Ok(checked) = expected.check(&read_again(&text, false)) else {
+            return Ok(None);
+        };
+        rest.sort_by_key(|(target, _)| target.number);
+        let rest = rest
+            .into_iter()
+            .map(|(target, way)| target.after_removal(&places, &way, &removed));
+        let rest = rest.collect();
+        remarks.extend(finished.into_iter().flat_map(|(_, done)| done.remarks));
+        moves.add(&edits);
+        self.text = text;
+        self.checked += checked;
+        Ok(Some(rest))
     }
 }
 
-/// The new text has the new documents and all others as they were.
-fn prove_all(places: &Places, new_texts: &BTreeMap<usize, String>, text: &str) -> Option<Checked> {
-    let new_trees: BTreeMap<usize, Tree> = new_texts
-        .iter()
-        .map(|(document, text)| (*document, read_again(text, false)))
-        .collect();
-    let mut expected = Expected::like(places);
-    if expected.documents.len() != places.tree.documents().len() {
-        return None;
-    }
-    expected.comments.clear();
-    for (document, item) in expected.documents.iter_mut().enumerate() {
-        if let Some(tree) = new_trees.get(&document) {
-            *item = Item::whole(tree);
-            expected.comments.extend(tree.comment_texts());
-        } else {
-            expected.comments.extend(places.comments_in(document));
+/// Leads from the text as it is now back to the text before the call, because messages name lines of that one.
+struct Moves<'o> {
+    original: &'o str,
+    lines: Lines,
+    /// What each round has replaced, as the span now and the span before, in the order of the text.
+    rounds: Vec<Vec<(Span, Span)>>,
+}
+
+impl<'o> Moves<'o> {
+    fn of(original: &'o str) -> Moves<'o> {
+        Moves {
+            original,
+            lines: Lines::new(original),
+            rounds: Vec::new(),
         }
     }
-    expected.check(&read_again(text, false)).ok()
+
+    /// The edits are sorted.
+    fn add(&mut self, edits: &[Edit]) {
+        let (mut old, mut new) = (0, 0);
+        let spans = edits.iter().map(|edit| {
+            let start = new + edit.span.start as usize - old;
+            (old, new) = (edit.span.end as usize, start + edit.text.len());
+            (Span::new(start, new), edit.span)
+        });
+        self.rounds.push(spans.collect());
+    }
+
+    fn origin(&self, at: usize) -> Place {
+        let back = |at: usize, spans: &Vec<(Span, Span)>| {
+            let count = spans.partition_point(|(now, _)| now.start as usize <= at);
+            let Some((now, before)) = count.checked_sub(1).and_then(|last| spans.get(last)) else {
+                return at;
+            };
+            let [now, before] = [now.range(), before.range()];
+            match at.checked_sub(now.end) {
+                Some(behind) => before.end + behind,
+                None => before.end.min(before.start + at - now.start),
+            }
+        };
+        let at = self.rounds.iter().rev().fold(at, back);
+        self.lines.place(self.original, at)
+    }
+
+    /// A place can also be one in the new value, so it only changes if it has to.
+    fn true_place(&self, place: Place) -> Place {
+        if self.rounds.is_empty() {
+            place
+        } else {
+            self.origin(place.offset)
+        }
+    }
+
+    fn true_problem(&self, problem: Problem) -> Problem {
+        let place = problem.place.map(|place| self.true_place(place));
+        Problem { place, ..problem }
+    }
+}
+
+/// The entries that lead to a place, each with its map or list.
+type Way = Vec<(NodeId, usize)>;
+
+impl Target {
+    /// The same place if items before it are gone.
+    fn after_removal(mut self, places: &Places, way: &Way, removed: &HashMap<NodeId, Vec<usize>>) -> Target {
+        let start: Path = self.path.steps().iter().take(way.len()).cloned().collect();
+        if way.len() > self.true_path.replaced {
+            self.true_path = TruePath {
+                start: self.true_path.of(&start).steps().to_vec(),
+                replaced: way.len(),
+            };
+        }
+        let steps = self.path.steps().iter().enumerate().map(|(depth, step)| {
+            let list = way
+                .get(depth)
+                .filter(|(owner, _)| places.node(*owner).kind == Kind::List);
+            let Some((owner, index)) = list else {
+                return step.clone();
+            };
+            let gone = removed.get(owner).into_iter().flatten().filter(|gone| *gone < index);
+            Step::Index(index - gone.count())
+        });
+        self.path = steps.collect();
+        self
+    }
+}
+
+/// A part of the text that can change alone.
+struct Piece {
+    targets: Vec<(Target, Target)>,
+    way: Way,
+    /// `None` for a whole document.
+    entry: Option<Entry>,
+    document: usize,
+    /// What the piece needs in front of it and behind it to be read as in the whole text.
+    before: String,
+    after: String,
+    span: Span,
+    /// Where the aliases of the entry lead to.
+    aliases: HashMap<String, NodeId>,
+}
+
+struct Finished {
+    before: String,
+    after: String,
+    /// In the whole text.
+    edit: Edit,
+    remarks: Remarks,
+}
+
+enum PieceResult<'t> {
+    Document(usize, Item<'t>),
+    /// `None` if it is gone.
+    Entry(Entry, Option<Item<'t>>),
+}
+
+impl Piece {
+    /// A document between two others.
+    fn document(places: &Places, number: usize, targets: Vec<Target>) -> Piece {
+        let documents = places.tree.documents();
+        let newline = places.newline;
+        let mark = |number: usize| documents.get(number).is_some_and(|document| document.has_end_mark);
+        let before = match number.checked_sub(1) {
+            None => String::new(),
+            Some(previous) if mark(previous) => format!("--- 1{newline}..."),
+            Some(_) => format!("--- 1{newline}"),
+        };
+        let span = places.region(number).span;
+        let is_last = number + 1 == documents.len();
+        let is_complete = is_line_start(places.text, span.end as usize);
+        let after = match (is_last, is_complete) {
+            (true, _) => String::new(),
+            (false, true) => format!("--- 1{newline}"),
+            (false, false) => format!("{newline}--- 1{newline}"),
+        };
+        let inside = |target: Target| {
+            let document = usize::from(number > 0);
+            (target.clone(), Target { document, ..target })
+        };
+        Piece {
+            targets: targets.into_iter().map(inside).collect(),
+            way: Way::new(),
+            entry: None,
+            document: number,
+            before,
+            after,
+            span,
+            aliases: HashMap::new(),
+        }
+    }
+
+    /// An entry between two others. `None` if it is the first or the last one, or if something outside is needed to read it.
+    fn entry(places: &Places, entries: &[Entry], index: usize, way: &Way, targets: &[Target]) -> Option<Piece> {
+        let entry = entries.get(index)?;
+        let (previous, next) = (entries.get(index.checked_sub(1)?)?, entries.get(index + 1)?);
+        let aliases = aliases_in(places, entry, targets)?;
+        let (start, before) = if is_first_on_line(places.text, previous.start) {
+            (line_start(places.text, previous.start), String::new())
+        } else {
+            (previous.start, spaces(places.column(previous.start)))
+        };
+        let end = places.end(next.value).max(next.mark.unwrap_or(0));
+        let end = if is_line_start(places.text, end) {
+            end
+        } else {
+            next_line(places.text, end)
+        };
+        let inside = |target: &Target| {
+            let depth = way.len();
+            let start: Path = target.path.steps().iter().take(depth).cloned().collect();
+            let (step, rest) = target.path.steps().get(depth - 1..)?.split_first()?;
+            let step = if entry.key.is_some() {
+                step.clone()
+            } else {
+                Step::Index(1)
+            };
+            let sub = Target {
+                number: target.number,
+                document: 0,
+                path: [step].into_iter().chain(rest.iter().cloned()).collect(),
+                true_path: target.true_path.behind(&start),
+                indent_step: target.indent_step,
+            };
+            Some((target.clone(), sub))
+        };
+        Some(Piece {
+            targets: targets.iter().map(inside).collect::<Option<_>>()?,
+            way: way.clone(),
+            entry: Some(*entry),
+            document: places.node(entry.value).document as usize,
+            before,
+            after: String::new(),
+            span: Span::new(start, end),
+            aliases,
+        })
+    }
+
+    /// Makes all changes of this piece. `Ok(None)` if they do not fit into it, and the target that fails as an error.
+    fn change(&self, places: &Places, change: Change, moves: &Moves) -> std::result::Result<Option<Finished>, Target> {
+        let inside = places.tree.raw(self.span);
+        let before = format!("{}{inside}{}", self.before, self.after);
+        if first_break(&before) != places.newline {
+            return Ok(None);
+        }
+        let mut editor = Editor {
+            original: "",
+            is_template: false,
+            text: before.clone(),
+            changes: Vec::new(),
+            notes: Vec::new(),
+            checked: crate::expected::Checked::default(),
+        };
+        let in_text = |at: usize| at.saturating_sub(self.before.len()) + self.span.start as usize;
+        let mut inner_moves = Moves::of(&before);
+        let mut remarks = Remarks::new();
+        for (target, sub) in &self.targets {
+            let done = editor.one(sub, change, &mut inner_moves);
+            let mut done = done.map_err(|_| target.clone())?;
+            for change in &mut done.changes {
+                change.document = target.document;
+            }
+            for note in &mut done.notes {
+                note.place = note.place.map(|place| moves.origin(in_text(place.offset)));
+            }
+            remarks.insert(target.number, done);
+        }
+        let after = editor.text;
+        let edit = changed_lines(&before, &after);
+        let (start, end) = (edit.span.start as usize, edit.span.end as usize);
+        if start < self.before.len() || end > self.before.len() + inside.len() {
+            return Ok(None);
+        }
+        let edit = Edit {
+            span: Span::new(in_text(start), in_text(end)),
+            text: edit.text,
+        };
+        Ok(Some(Finished {
+            before,
+            after,
+            edit,
+            remarks,
+        }))
+    }
+
+    /// What is there now, in the changed text of this piece.
+    fn result<'t>(&self, tree: &'t Tree<'t>) -> Option<PieceResult<'t>> {
+        let value = |node| Item::Value(Source { tree, node });
+        let Some(entry) = self.entry else {
+            let number = usize::from(self.document > 0);
+            let root = tree.documents().get(number)?.root?;
+            return Some(PieceResult::Document(self.document, value(root)));
+        };
+        let places = Places::new(tree);
+        let item = match places.entries(tree.first_root()?).as_ref() {
+            [_, _] => None,
+            [_, found, _] => Some(value(found.value)),
+            _ => return None,
+        };
+        Some(PieceResult::Entry(entry, item))
+    }
+}
+
+/// Where the aliases of an entry lead to. `None` if it cannot change alone, because of an anchor in it or because a place is
+/// reached through an alias.
+fn aliases_in(places: &Places, entry: &Entry, targets: &[Target]) -> Option<HashMap<String, NodeId>> {
+    let (tree, mut aliases) = (places.tree, HashMap::new());
+    if tree.anchors().are_unused() && tree.anchors().unknown().is_empty() {
+        return Some(aliases);
+    }
+    for id in entry.key.into_iter().chain(tree.below(entry.value)) {
+        if tree.node(id).anchor.is_some() || entry.key == Some(id) && tree.node(id).kind == Kind::Alias {
+            return None;
+        }
+        if let Some(target) = tree.anchors().target(id) {
+            aliases.insert(tree.alias(id).to_string(), target);
+        }
+    }
+    let is_own = |target: &Target| match tree.find(target.document, &target.path) {
+        Ok(found) => found.alias.is_none() && tree.node(found.value).kind != Kind::Alias,
+        Err(problem) => problem.is_missing(),
+    };
+    (aliases.is_empty() || targets.iter().all(is_own)).then_some(aliases)
+}
+
+impl TruePath {
+    /// For a path that begins with the last step of `start`.
+    fn behind(&self, start: &Path) -> TruePath {
+        TruePath {
+            start: self.of(start).steps().to_vec(),
+            replaced: 1,
+        }
+    }
+}
+
+/// A change in a value with an anchor is also one for its aliases.
+fn can_be_divided(places: &Places, id: NodeId) -> bool {
+    places.is_block_collection(id) && (places.node(id).anchor.is_none() || places.tree.anchors().are_unused())
+}
+
+/// The lines from the first to the last one that is different.
+fn changed_lines(before: &str, after: &str) -> Edit {
+    let same = lines(before).zip(lines(after)).take_while(|(old, new)| old == new);
+    let start: usize = same.map(|(line, _)| line.len()).sum();
+    let (old, new) = (slice(before, start, before.len()), slice(after, start, after.len()));
+    let [old_lines, new_lines] = [old, new].map(|text| lines(text).collect::<Vec<_>>());
+    let same = old_lines
+        .iter()
+        .rev()
+        .zip(new_lines.iter().rev())
+        .take_while(|(old, new)| old == new);
+    let end: usize = same.map(|(line, _)| line.len()).sum();
+    Edit {
+        span: Span::new(start, before.len() - end),
+        text: slice(new, 0, new.len() - end).to_string(),
+    }
+}
+
+/// Which places change in a piece, and which ones need the whole text.
+struct Plan {
+    /// In the order of the text.
+    pieces: Vec<Piece>,
+    rest: Vec<(Target, Way)>,
+}
+
+impl Plan {
+    /// `None` if one place is inside of another one.
+    fn of(places: &Places, open: &[Target]) -> Option<Plan> {
+        let mut plan = Plan {
+            pieces: Vec::new(),
+            rest: Vec::new(),
+        };
+        let documents = places.tree.documents().len();
+        let mut groups: BTreeMap<usize, Vec<Target>> = BTreeMap::new();
+        for target in open {
+            groups.entry(target.document).or_default().push(target.clone());
+        }
+        let mut collections = Vec::new();
+        for (document, targets) in groups {
+            let has_own_text = places.newline == first_break(places.tree.raw(places.region(document).span));
+            match places.root(document) {
+                Some(_) if documents > 1 && targets.len() <= FEW && has_own_text => {
+                    plan.pieces.push(Piece::document(places, document, targets));
+                }
+                Some(root) if can_be_divided(places, root) => collections.push((root, Way::new(), targets)),
+                _ => plan.leave(targets, &Way::new()),
+            }
+        }
+        while let Some((collection, way, targets)) = collections.pop() {
+            let entries = places.entries(collection);
+            for (index, targets) in plan.by_entry(places, collection, &way, targets)? {
+                let Some(entry) = entries.get(index) else { continue };
+                let way: Way = way.iter().copied().chain([(collection, index)]).collect();
+                let is_below = targets.iter().all(|target| target.path.steps().len() > way.len());
+                let is_open = can_be_divided(places, entry.value);
+                let piece = || Piece::entry(places, &entries, index, &way, &targets);
+                match (is_below && is_open, targets.len() <= FEW) {
+                    (true, false) => collections.push((entry.value, way, targets)),
+                    (can_go_down, _) => match piece() {
+                        Some(piece) => plan.pieces.push(piece),
+                        None if can_go_down => collections.push((entry.value, way, targets)),
+                        None => plan.leave(targets, &way),
+                    },
+                }
+            }
+        }
+        plan.pieces.sort_by_key(|piece| piece.span.start);
+        Some(plan)
+    }
+
+    fn leave(&mut self, targets: Vec<Target>, way: &Way) {
+        self.rest
+            .extend(targets.into_iter().map(|target| (target, way.clone())));
+    }
+
+    /// The targets of each entry. Those without an entry of this map or list need the whole text.
+    fn by_entry(
+        &mut self,
+        places: &Places,
+        collection: NodeId,
+        way: &Way,
+        targets: Vec<Target>,
+    ) -> Option<BTreeMap<usize, Vec<Target>>> {
+        let entries = places.entries(collection);
+        let is_map = places.node(collection).kind == Kind::Map;
+        let mut names: HashMap<String, Option<usize>> = HashMap::new();
+        for entry in entries.iter() {
+            let key = entry.key.filter(|key| places.node(*key).kind == Kind::Scalar);
+            if let Some(key) = key {
+                // a key that appears twice is a problem
+                let name = places.tree.value(key).into_owned();
+                names
+                    .entry(name)
+                    .and_modify(|index| *index = None)
+                    .or_insert(Some(entry.index));
+            }
+        }
+        let mut groups: BTreeMap<usize, Vec<Target>> = BTreeMap::new();
+        for target in targets {
+            let step = target.path.steps().get(way.len())?;
+            let index = match (is_map, step.as_key(), step.as_position()) {
+                (true, Some(key), _) => names.get(key).copied().flatten(),
+                (false, _, Some(Position::At(index))) => Some(index).filter(|index| *index < entries.len()),
+                _ => None,
+            };
+            match index {
+                Some(index) => groups.entry(index).or_default().push(target),
+                None => self.leave(vec![target], way),
+            }
+        }
+        Some(groups)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{Editor, Path, SetOptions, parse};
+    use super::*;
+    use crate::{Address, Changed, parse};
 
     const OPTIONS: SetOptions = SetOptions {
         read_as: crate::ReadAs::LikeBefore,
@@ -130,58 +650,137 @@ mod tests {
         documents.into_iter().map(|document| (document, path.clone())).collect()
     }
 
-    #[test]
-    fn many_documents_get_the_same_text_as_one_after_the_other() {
-        let text = "\u{FEFF}# first\na: 1 # one\nb: |+\n  x\n\n---\n# second\na: &x 1\nc: *x\n...\n# between\n%YAML 1.2\n---\na: 3\n--- {a: 4, d: 'e'}\n---\n# only a comment\n---\na: 5 # last";
-        let tree = parse(text).valid().unwrap();
-        let documents = [0, 1, 2, 3, 5];
-        for (path, value) in [
-            ("a", "9"),
-            ("a", "[1, 2]"),
-            ("a", "x: |+\n  1\n\ny: 2"),
-            ("new", "|+\n  1\n\n"),
-            ("new.b", "{x: 1}"),
-        ] {
-            let (mut one, mut other) = (Editor::new(&tree).unwrap(), Editor::new(&tree).unwrap());
-            let targets = targets(path, documents);
-            assert!(
-                one.together(&targets, |text, document, path| super::set(
-                    text, document, path, value, OPTIONS
-                ))
-                .unwrap()
-                .is_some()
-            );
-            one.set_in_documents(&targets, value, OPTIONS).unwrap();
-            for (document, path) in &targets {
-                other.set(*document, path, value, OPTIONS).unwrap();
+    /// Everything that a path with a star leads to, from the end.
+    fn every(tree: &Tree, path: &str) -> Vec<(usize, Path)> {
+        let address: Address = path.parse().unwrap();
+        let (_, rest) = address.split_at_star(address.count_stars());
+        let mut found = Vec::new();
+        for document in 0..tree.documents().len() {
+            for place in tree.matches(document, &address).unwrap_or_default() {
+                let whole = Address::from(place.path.clone()).join(&rest);
+                let path = if place.found.is_some() {
+                    place.path
+                } else {
+                    tree.locate(document, &whole).unwrap()
+                };
+                found.push((document, path));
             }
-            assert_eq!(one.text(), other.text(), "{path} {value}");
-            assert_eq!(one.finish().unwrap().changes, other.finish().unwrap().changes);
         }
-        let (mut one, mut other) = (Editor::new(&tree).unwrap(), Editor::new(&tree).unwrap());
-        let targets = targets("a", [5, 3, 2, 0]);
-        one.delete_in_documents(&targets).unwrap();
-        for (document, path) in &targets {
-            other.delete(*document, path).unwrap();
+        found.reverse();
+        found
+    }
+
+    /// In pieces if there are more than `few` places. A value of `None` deletes.
+    fn changed(text: &str, targets: &[(usize, Path)], value: Option<&str>, few: usize) -> crate::Result<Changed> {
+        let tree = parse(text).valid()?;
+        let mut editor = Editor::new(&tree)?;
+        let set = |text: &Places, document, path: &Path| set(text, document, path, value.unwrap_or_default(), OPTIONS);
+        let change: Change = if value.is_some() { &set } else { &delete::delete };
+        editor
+            .step_in_places(targets, change, few)
+            .map_err(|(_, problem)| problem)?;
+        editor.finish()
+    }
+
+    const TEXTS: [&str; 7] = [
+        "# the shop\nservices:\n  # one\n  web:\n    image: a # x\n    ports: [80, 443]\n    restart: no\n\n  # two\n  db:\n    \
+         image: 'b'\n    # below\n\n  log:\n    image: \"c\"\n    run: |+\n      a\n      b\n\n  # last\n  end:\n    image: d\nnetworks: {a: 1}\n",
+        "- name: a\n  image: x\n- name: b\n  image: y\n  # c\n\n- name: c\n-\n  image: z\n- {name: d, image: q}\n- &e\n  image: w\n- *e\n",
+        "a: &a {image: 1}\nb:\n  <<: *a\n  image: 2\nc: {image: *a}\nd:\n  image: 3\ne:\n  image: 4\nf:\n  image: 5\n",
+        "x:\r\n    a:\r\n        image: 1\r\n    b:\r\n        image: 2\r\n    c:\r\n        image: >\r\n            one\r\n            two\r\n    \
+         d:\r\n        image: 4",
+        "\u{FEFF}# first\na: 1 # one\nimage: |+\n  x\n\n---\n# second\na: &x 1\nimage: *x\n...\n# between\n%YAML 1.2\n---\na: 3\nimage: 1\n--- \
+         {a: 4, image: 'e'}\n---\n# only a comment\n---\na: 5\nimage: 6 # last",
+        "l:\n- - image: 1\n  - image: 2\n  - image: 3\n- [{image: 1}, {image: 2}, {image: 3}]\n- a: 1\n  image: 2\n  b: 3\n",
+        "a:\n  b:\n    c:\n      image: 1\n      d: 2\n      image2: 3\n    e: {image: 1}\n  f: 1\ng: {image: 2}\n",
+    ];
+
+    #[test]
+    fn pieces_give_the_same_text_as_one_place_after_the_other() {
+        let mut count = 0;
+        for text in TEXTS {
+            let tree = parse(text).valid().unwrap();
+            for path in [
+                "[**].image",
+                "[*]",
+                "[*][*]",
+                "[*][*][*]",
+                "[*].image",
+                "[*][*].new",
+                "services[*].ports[*]",
+            ] {
+                let targets = every(&tree, path);
+                for value in [
+                    None,
+                    Some("9"),
+                    Some("[1, 2]"),
+                    Some("x: |+\n  1\n\ny: 2"),
+                    Some("one\ntwo\n"),
+                ] {
+                    if value.is_none() && path.ends_with("new") {
+                        continue;
+                    }
+                    let one = changed(text, &targets, value, usize::MAX);
+                    let other = changed(text, &targets, value, 1);
+                    let shown = format!("{path} {value:?} in {text:?}");
+                    match (one, other) {
+                        (Ok(one), Ok(other)) => {
+                            assert_eq!(one.text, other.text, "{shown}");
+                            assert_eq!(one.changes, other.changes, "{shown}");
+                            let messages = |changed: &Changed| -> Vec<String> {
+                                changed.notes.iter().map(ToString::to_string).collect()
+                            };
+                            assert_eq!(messages(&one), messages(&other), "{shown}");
+                            count += targets.len();
+                        }
+                        (one, other) => assert_eq!(one.is_err(), other.is_err(), "{shown}"),
+                    }
+                }
+            }
         }
-        assert_eq!(one.text(), other.text());
+        assert!(count > 400, "{count} places");
+    }
+
+    #[test]
+    fn messages_have_the_true_path_and_the_line_of_the_old_text() {
+        let item = "  - b: 1\n    c: 1\n    # x\n\n    d: 1\n";
+        let text = format!("a:\n{}  - 3\nc: 1\n# y\n", item.repeat(3));
+        let from_start = ["a[0].c", "a[1].c", "a[2].c", "c"].map(|path| (0, path.parse().unwrap()));
+        for few in [1, FEW] {
+            let done = changed(&text, &from_start, None, few).unwrap();
+            let notes: Vec<_> = done.notes.iter().map(ToString::to_string).collect();
+            assert_eq!(
+                notes,
+                [
+                    "line 4, column 5: the comment below a[0].c goes with it: # x",
+                    "line 9, column 5: the comment below a[1].c goes with it: # x",
+                    "line 14, column 5: the comment below a[2].c goes with it: # x",
+                    "line 19, column 1: the comment below c goes with it: # y",
+                ]
+            );
+        }
     }
 
     #[test]
     fn a_problem_names_its_document_and_changes_nothing() {
         let text = "a: 1\n---\na: &x 1\nb: *x\n---\na: 1\n";
         let tree = parse(text).valid().unwrap();
+        for few in [1, FEW] {
+            let mut editor = Editor::new(&tree).unwrap();
+            let failed = editor.step_in_places(&targets("a", 0..3), &delete::delete, few);
+            let (document, problem) = failed.unwrap_err();
+            assert_eq!((document, problem.code), (1, "lost-anchor"));
+            assert_eq!(problem.place.unwrap().line, 4);
+            assert_eq!(editor.text(), text);
+        }
         let mut editor = Editor::new(&tree).unwrap();
-        let (document, problem) = editor.delete_in_documents(&targets("a", 0..3)).unwrap_err();
-        assert_eq!((document, problem.code, editor.text()), (1, "lost-anchor", text));
-        assert_eq!(problem.place.unwrap().line, 4);
         let twice = [targets("a", [0]), targets("b", [0])].concat();
         editor.set_in_documents(&twice, "2", OPTIONS).unwrap();
         assert!(editor.text().starts_with("a: 2\nb: 2\n---\n"));
     }
 
     #[test]
-    fn many_documents_are_changed_quickly() {
+    fn many_places_are_changed_quickly() {
         let start = std::time::Instant::now();
         let text = "---\nkind: A\nmetadata: {name: x}\n# c\nv: 1\n".repeat(3_000);
         let tree = parse(&text).valid().unwrap();
@@ -191,6 +790,16 @@ mod tests {
         assert_eq!(
             editor.finish().unwrap().text,
             "---\nmetadata: {name: x}\n# c\nv: 2\n".repeat(3_000)
+        );
+        let entry = |number: usize| format!("  s{number}:\n    kind: A\n    v: 1 # c\n    l: [1]\n\n");
+        let text = format!("s:\n{}", (0..3_000).map(entry).collect::<String>());
+        let tree = parse(&text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.set_in_documents(&every(&tree, "s[*].v"), "2", OPTIONS).unwrap();
+        editor.delete_in_documents(&every(&tree, "s[*].kind")).unwrap();
+        assert_eq!(
+            editor.finish().unwrap().text,
+            text.replace("v: 1", "v: 2").replace("    kind: A\n", "")
         );
         assert!(start.elapsed().as_secs() < 20);
     }
