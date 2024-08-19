@@ -158,6 +158,12 @@ nav.sidebar .large {
     width: 100%;
   }
 }
+/* one with many columns still has to scroll beside the menus */
+@media (max-width: 75rem) {
+  .sl-markdown-content table[tabindex] {
+    display: block;
+  }
+}
 .sl-markdown-content th {
   color: var(--sl-color-gray-3);
   font-size: var(--sl-text-label);

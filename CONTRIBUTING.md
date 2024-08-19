@@ -27,6 +27,7 @@ cargo build -p ymlio-core --target wasm32-unknown-unknown
 | `crates/ymlio-wasm`, `playground` | the library for a browser, and the [page](https://ymlio.com/playground/) that uses it ([how to build it](playground/README.md)) |
 | `docs` | the pages. Those in `docs/commands` are made from the help texts in `src/commands` |
 | `website` | the [site](https://ymlio.com/) with these pages ([how to build it](website/README.md)) |
+| `comparison` | the script and the lists of files behind the [comparison with other tools](docs/comparison.md) |
 | `packaging` | everything for a [release](packaging/README.md) |
 
 ## Rules
