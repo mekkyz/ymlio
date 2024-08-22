@@ -9,19 +9,33 @@ use crate::lines::{
     blanks_before, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, next_line,
     skip_blanks, slice, text_start,
 };
-use crate::path::Path;
+use crate::path::{Path, Position};
 use crate::problem::{Note, Problem, Result};
 use crate::put::{edit, no_way};
 use crate::template;
 use crate::text::{Span, break_length, line_start};
 use crate::tree::{Comment, Kind, NodeId};
+use std::cmp::Reverse;
 
 /// Sorts and deduplicates paths so that deleting one does not shift the index of the next.
 pub fn delete_order(paths: &[Path]) -> Vec<Path> {
     let mut sorted = paths.to_vec();
-    sorted.sort_by(|one, two| two.cmp(one));
-    sorted.dedup();
+    sorted.sort_by_cached_key(|path| Reverse(place(path)));
+    sorted.dedup_by_key(|path| place(path));
     sorted
+}
+
+/// The same for `[10]` and `/10`, and greater than for `/2`.
+fn place(path: &Path) -> Vec<(Option<usize>, String)> {
+    let names = path
+        .steps()
+        .iter()
+        .map(|step| match (step.as_key(), step.as_position()) {
+            (Some(key), _) => key.to_string(),
+            (None, Some(Position::At(index))) => index.to_string(),
+            (None, _) => String::new(),
+        });
+    names.map(|name| (name.parse().ok(), name)).collect()
 }
 
 pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Done> {
@@ -783,11 +797,18 @@ mod tests {
 
     #[test]
     fn items_are_deleted_from_the_end() {
-        let paths: Vec<Path> = ["a[0]", "b", "a[10]", "a[2]", "b"]
-            .iter()
-            .map(|path| path.parse().unwrap())
-            .collect();
-        let sorted: Vec<_> = delete_order(&paths).iter().map(ToString::to_string).collect();
-        assert_eq!(sorted, ["b", "a[10]", "a[2]", "a[0]"]);
+        for (paths, expected) in [
+            (
+                vec!["a[0]", "b", "a[10]", "a[2]", "b"],
+                vec!["b", "a[10]", "a[2]", "a[0]"],
+            ),
+            (vec!["/a/2", "/a/10", "/a/9/x"], vec!["/a/10", "/a/9/x", "/a/2"]),
+            (vec!["/a/1", "a[2]", "a[10]"], vec!["a[10]", "a[2]", "/a/1"]),
+            (vec!["a[2]", "/a/2", "/a", "a"], vec!["a[2]", "/a"]),
+        ] {
+            let paths: Vec<Path> = paths.iter().map(|path| path.parse().unwrap()).collect();
+            let sorted: Vec<_> = delete_order(&paths).iter().map(ToString::to_string).collect();
+            assert_eq!(sorted, expected);
+        }
     }
 }

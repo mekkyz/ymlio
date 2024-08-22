@@ -1058,3 +1058,29 @@ mod editing {
         assert!(!place.path("../started").exists(), "the editor was started");
     }
 }
+
+#[test]
+fn delete_removes_exactly_the_named_items() {
+    let list = |items: &str| -> String {
+        let lines = items.chars().map(|item| format!("  - {item}\n"));
+        format!("l:\n{}", lines.collect::<String>())
+    };
+    for (paths, left) in [
+        (["l[2]", "/l/2"], "abdefghijkl"),
+        (["/l/2", "l[2]"], "abdefghijkl"),
+        (["/l/1", "l[2]"], "adefghijkl"),
+        (["l[1]", "/l/2"], "adefghijkl"),
+        (["/l/1", "l.2"], "adefghijkl"),
+        (["l[2]", "l[10]"], "abdefghijl"),
+        (["/l/2", "/l/10"], "abdefghijl"),
+        (["/l/10", "l[9]"], "abcdefghil"),
+    ] {
+        let all = list("abcdefghijkl");
+        let place = Workplace::new(&[("a.yml", &all), ("b/a.yml", &all)]);
+        for (name, file) in [("a.yml", "a.yml"), ("b", "b/a.yml")] {
+            let shown = place.run(&["delete", name, paths[0], paths[1]]);
+            assert_eq!(shown.code, 0, "{}", shown.messages);
+            assert_eq!(place.read(file), list(left), "{file} without {paths:?}");
+        }
+    }
+}
