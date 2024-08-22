@@ -2,7 +2,7 @@
 
 `ymlio lint` ends each finding with the name of a rule. Here you can look up what the rule means and how to correct the line.
 
-If the value is meant like that, [allow it with a comment](#exceptions). Dates, `y` and `n` are not reported. Some programs read them
+If the value is right as it is, [allow it with a comment](#exceptions). Dates, `y` and `n` are not reported. Some programs read them
 differently too, but they are nearly always written that way on purpose.
 
 ## boolean-word

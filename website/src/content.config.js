@@ -1,11 +1,36 @@
 import { docsSchema, i18nSchema } from "@astrojs/starlight/schema";
 import { defineCollection } from "astro:content";
 import { pages, partsOfReadme } from "./docs.js";
+import { withWholeWords } from "./flags.js";
 
-/** Short commands stay on one line, see .short in site.css. */
-const withShortCode = (rendered) => ({ ...rendered, html: rendered.html.replace(/<code(?= [^<>]*>[^<]{1,24}<\/code>)/g, '<code class="short"') });
+const code = /(?<=<code [^<>]*>)[^<]+(?=<\/code>)/g;
+
+/** A long path in a table breaks before its next part. */
+const inParts = (text) => {
+  const parts = text.length > 20 ? text.split(/(?<=[\]"])(?=\.)|(?<=\w)(?=[[/])/) : [];
+  return parts.length > 1 ? parts.map(withWholeWords).join("<wbr>") : text;
+};
+
+/** Short commands stay on one line. */
+const withBreaks = (rendered) => ({
+  ...rendered,
+  html: rendered.html
+    .replace(/<td>.*?<\/td>/gs, (cell) => cell.replace(code, inParts))
+    .replace(/<code(?= [^<>]*>[^<]{1,24}<\/code>)/g, '<code class="short"')
+    .replace(code, (text) => withWholeWords(text)),
+});
 
 const siteOf = ({ site, base }) => new URL(base.replace(/\/?$/, "/"), site).href;
+
+/** A table with many columns scrolls on phones, also with the keys, and its numbers stay on one line. */
+const withWideTables = (rendered) => ({
+  ...rendered,
+  html: rendered.html.replace(/<table>.*?<\/table>/gs, (table) =>
+    table.split("<th>").length > 4
+      ? table.replace("<table>", '<table tabindex="0">').replace(/\d[\d.]* (?:of \d+|ms|s|MB)\b/g, '<span class="whole">$&</span>')
+      : table,
+  ),
+});
 
 const docs = {
   name: "docs",
@@ -22,7 +47,7 @@ const docs = {
           editUrl: isGenerated ? false : `https://github.com/mekkyz/ymlio/edit/main/${file}`,
           head: [{ tag: "link", attrs: { rel: "alternate", type: "text/markdown", href: `${site}${id}.md` } }],
         };
-        const rendered = withShortCode(await renderMarkdown(body, { fileURL: new URL(file, root) }));
+        const rendered = withWideTables(withBreaks(await renderMarkdown(body, { fileURL: new URL(file, root) })));
         store.set({
           id,
           data: await parseData({ id, data }),
@@ -46,7 +71,7 @@ const readme = {
     const root = new URL("../", config.root);
     store.clear();
     for (const { heading, body } of partsOfReadme(root, siteOf(config))) {
-      store.set({ id: heading, data: {}, body, rendered: withShortCode(await renderMarkdown(body, { fileURL: new URL("README.md", root) })) });
+      store.set({ id: heading, data: {}, body, rendered: withBreaks(await renderMarkdown(body, { fileURL: new URL("README.md", root) })) });
     }
   },
 };

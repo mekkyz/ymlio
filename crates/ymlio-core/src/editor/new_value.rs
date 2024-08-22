@@ -119,7 +119,7 @@ pub(crate) fn adapted_breaks(text: &str, newline: &str) -> String {
 }
 
 /// Also true for a custom tag such as `!Sub`. Not for `yes`, which some programs read as a switch.
-fn is_text(places: &Places, id: NodeId) -> bool {
+pub(super) fn is_text(places: &Places, id: NodeId) -> bool {
     let tree = places.tree;
     let id = tree.resolve(id).unwrap_or(id);
     let reading = tree.reading(id);
@@ -144,8 +144,14 @@ fn has_tag(text: &str) -> bool {
 
 fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs) -> Result<(String, Vec<Note>)> {
     if read_as == ReadAs::LikeBefore && is_quoted_alone(text) {
+        let word = Some(text.trim()).filter(|word| count_breaks(word) == 0);
+        let note = word.map(|word| {
+            let shown = shortened(word);
+            let message = format!("the quotes of {shown} are read as YAML and are not part of the text");
+            Note::new(message).advise(Advice::KeepQuotes)
+        });
         let text = adapted_breaks(text, places.newline);
-        return Ok((with_properties(places, old, &text), Vec::new()));
+        return Ok((with_properties(places, old, &text), note.into_iter().collect()));
     }
     for candidate in text_styles(places, old, text) {
         let value = with_properties(places, old, &adapted_breaks(&candidate, places.newline));
@@ -202,15 +208,12 @@ fn with_properties(places: &Places, old: Option<NodeId>, text: &str) -> String {
         return text.to_string();
     };
     let node = places.node(old);
-    let mut properties = String::new();
-    if let Some(anchor) = node.anchor {
-        properties = format!("{} ", places.tree.raw(anchor));
-    }
-    if let Some(tag) = written_tag(places.tree, old).filter(|_| keeps_tag(places.tree, old)) {
-        properties.push_str(&tag);
-        properties.push(' ');
-    }
-    properties + text
+    let anchor = node.anchor.map(|span| (span.start, places.tree.raw(span).to_string()));
+    let tag = written_tag(places.tree, old).filter(|_| keeps_tag(places.tree, old));
+    let tag = node.tag.zip(tag).map(|(span, tag)| (span.start, tag.to_string()));
+    let mut properties: Vec<_> = anchor.into_iter().chain(tag).collect();
+    properties.sort_unstable();
+    properties.into_iter().map(|(_, word)| word + " ").collect::<String>() + text
 }
 
 fn is_quoted_alone(text: &str) -> bool {

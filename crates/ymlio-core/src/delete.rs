@@ -9,20 +9,33 @@ use crate::lines::{
     blanks_before, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, next_line,
     skip_blanks, slice, text_start,
 };
-use crate::path::Path;
+use crate::path::{Path, Position};
 use crate::problem::{Note, Problem, Result};
 use crate::put::{edit, no_way};
 use crate::template;
 use crate::text::{Span, break_length, line_start};
 use crate::tree::{Comment, Kind, NodeId};
+use std::cmp::Reverse;
 
-/// Sorts and deduplicates paths so that deleting one does not shift the index of the next. A JSON Pointer and a path with dots for
-/// the same place count as two.
+/// Sorts and deduplicates paths so that deleting one does not shift the index of the next.
 pub fn delete_order(paths: &[Path]) -> Vec<Path> {
     let mut sorted = paths.to_vec();
-    sorted.sort_by(|one, two| two.cmp(one));
-    sorted.dedup();
+    sorted.sort_by_cached_key(|path| Reverse(place(path)));
+    sorted.dedup_by_key(|path| place(path));
     sorted
+}
+
+/// The same for `[10]` and `/10`, and greater than for `/2`.
+fn place(path: &Path) -> Vec<(Option<usize>, String)> {
+    let names = path
+        .steps()
+        .iter()
+        .map(|step| match (step.as_key(), step.as_position()) {
+            (Some(key), _) => key.to_string(),
+            (None, Some(Position::At(index))) => index.to_string(),
+            (None, _) => String::new(),
+        });
+    names.map(|name| (name.parse().ok(), name)).collect()
 }
 
 pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Done> {
@@ -189,8 +202,13 @@ pub(crate) fn end_of_top_comment(places: &Places, entry: &Entry) -> Option<usize
     above.last().filter(|_| is_whole).map(|last| last.span.end as usize)
 }
 
-fn comments_of<'p>(places: &'p Places, entries: &[Entry], index: usize, takes_all: bool) -> &'p [Comment] {
-    let range = places.comment_range(entries, index);
+/// The comments that go with an entry, or all up to the next one.
+pub(crate) fn comments_of<'p>(places: &'p Places, entries: &[Entry], index: usize, takes_all: bool) -> &'p [Comment] {
+    let range = if takes_all {
+        places.comment_range(entries, index)
+    } else {
+        places.range_in_document(entries, index)
+    };
     let found = places.comments_between(range.start as usize, range.end as usize);
     let Some(entry) = entries.get(index).filter(|_| !takes_all) else {
         return found;
@@ -236,18 +254,18 @@ struct Removal<'a, 't> {
 }
 
 impl Removal<'_, '_> {
-    /// Comments on the line of the key above or before the `---`, which can belong to the first entry.
+    /// Comments on the line of the key above, before the `---` or behind the `...`.
     fn beside(&self) -> Vec<Edit> {
         let is_beside = |comment: &&Comment| {
-            !comment.has_own_line && (comment.span.start as usize) < self.entry.start || self.is_above_mark(comment)
+            !comment.has_own_line && (comment.span.start as usize) < self.entry.start || self.is_outside_marks(comment)
         };
         let beside = self.comments.iter().filter(is_beside);
         beside.map(|comment| self.places.removal(comment.span, 0)).collect()
     }
 
-    fn is_above_mark(&self, comment: &Comment) -> bool {
-        let document = self.places.node(self.entry.owner).document as usize;
-        (comment.span.start as usize) < self.places.region(document).content_start
+    fn is_outside_marks(&self, comment: &Comment) -> bool {
+        let region = self.places.region(self.places.node(self.entry.owner).document as usize);
+        !(region.content_start..region.content_end).contains(&(comment.span.start as usize))
     }
 
     fn lines(&self, way: EmptyLines) -> Edit {
@@ -296,8 +314,8 @@ impl Removal<'_, '_> {
         let (places, text) = (self.places, self.places.text);
         let mut start = line_start_of_text(text, self.entry.start);
         let mut end = places.end(self.entry.value).max(self.entry.mark.unwrap_or(0));
-        for comment in self.comments {
-            if comment.has_own_line && (comment.span.start as usize) < start && !self.is_above_mark(comment) {
+        for comment in self.comments.iter().filter(|comment| !self.is_outside_marks(comment)) {
+            if comment.has_own_line && (comment.span.start as usize) < start {
                 start = line_start_of_text(text, comment.span.start as usize);
             }
             end = end.max(comment.span.end as usize);
@@ -356,9 +374,9 @@ impl Removal<'_, '_> {
         let mut edits = Vec::new();
         for comment in self.comments {
             let start = comment.span.start as usize;
-            if comma.is_some_and(|comma| start > comma && start < line_end(text, comma)) {
+            if start >= after && start < line_end(text, after).min(owner_end) {
                 after = comment.span.end as usize;
-            } else if start < entry.start || start >= end {
+            } else if start < entry.start || start >= after {
                 edits.push(places.removal(comment.span, 0));
             }
         }
@@ -381,7 +399,7 @@ impl Removal<'_, '_> {
         let Some((previous_end, comma)) =
             previous_end.and_then(|end| Some((end, comma_after(places, end, entry.start)?)))
         else {
-            edits.push(edit(entry.start, end, ""));
+            edits.push(edit(entry.start, after, ""));
             return edits;
         };
         if places.comments_between(previous_end, entry.start).is_empty() {
@@ -390,12 +408,12 @@ impl Removal<'_, '_> {
             let kept = if is_before_bracket && places.ends_with_tag(previous_end) {
                 " "
             } else {
-                places.comma_before_tab(entry.owner, previous, end)
+                places.comma_before_tab(entry.owner, previous, after)
             };
-            edits.push(edit(comma, end, kept));
+            edits.push(edit(comma, after, kept));
         } else {
             edits.push(edit(comma, comma + 1, ""));
-            edits.push(places.removal(Span::new(entry.start, end), 0));
+            edits.push(places.removal(Span::new(entry.start, after), 0));
         }
         edits
     }
@@ -472,6 +490,13 @@ mod tests {
                 "a.b",
                 "a:\n  e: 3\nf: 4\n",
             ),
+            ("three dots with a comment", "a: 1\n... # c\n", "a", "{}\n... # c\n"),
+            (
+                "last above three dots",
+                "a: 1\nb: 2 # b\n... # c\n# d\n",
+                "b",
+                "a: 1\n... # c\n# d\n",
+            ),
             (
                 "comments next to it",
                 "a: 1\n# above\nb: 2 # beside\n  # below\nc: 3\n",
@@ -536,6 +561,24 @@ mod tests {
                 "a:\n  # above\n  [1, 2] # side\n  # below\nb: 1\n",
                 "a[1]",
                 "a:\n  # above\n  [1] # side\n  # below\nb: 1\n",
+            ),
+            (
+                "last in brackets with a comment on each line",
+                "{\n  a: 1, # a\n  b: 2 # b\n}\n",
+                "b",
+                "{\n  a: 1 # a\n}\n",
+            ),
+            (
+                "last in brackets with a comment only on its own line",
+                "{\n  a: 1,\n  b: 2 # b\n}\n",
+                "b",
+                "{\n  a: 1\n}\n",
+            ),
+            (
+                "comment before the comma",
+                "{\n  a: 1 # a\n  , b: 2 # b\n}\n",
+                "a",
+                "{\n  b: 2 # b\n}\n",
             ),
             ("the only one in brackets", "# top\n{a: 1}\n", "a", "# top\n{}\n"),
             ("after a tag", "{a: !!null, b: 1}\n", "b", "{a: !!null }\n"),
@@ -754,11 +797,18 @@ mod tests {
 
     #[test]
     fn items_are_deleted_from_the_end() {
-        let paths: Vec<Path> = ["a[0]", "b", "a[10]", "a[2]", "b"]
-            .iter()
-            .map(|path| path.parse().unwrap())
-            .collect();
-        let sorted: Vec<_> = delete_order(&paths).iter().map(ToString::to_string).collect();
-        assert_eq!(sorted, ["b", "a[10]", "a[2]", "a[0]"]);
+        for (paths, expected) in [
+            (
+                vec!["a[0]", "b", "a[10]", "a[2]", "b"],
+                vec!["b", "a[10]", "a[2]", "a[0]"],
+            ),
+            (vec!["/a/2", "/a/10", "/a/9/x"], vec!["/a/10", "/a/9/x", "/a/2"]),
+            (vec!["/a/1", "a[2]", "a[10]"], vec!["a[10]", "a[2]", "/a/1"]),
+            (vec!["a[2]", "/a/2", "/a", "a"], vec!["a[2]", "/a"]),
+        ] {
+            let paths: Vec<Path> = paths.iter().map(|path| path.parse().unwrap()).collect();
+            let sorted: Vec<_> = delete_order(&paths).iter().map(ToString::to_string).collect();
+            assert_eq!(sorted, expected);
+        }
     }
 }

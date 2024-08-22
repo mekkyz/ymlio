@@ -1,12 +1,14 @@
 # The playground
 
-<https://ymlio.com/playground/> shows in the browser what ymlio does: open a YAML file, change one of its parts and see that only this change
-comes back into the file. It also marks traps and shows a possible repair for a broken file.
+<https://ymlio.com/playground/> shows a YAML file on the left and one of its parts on the right. Change the part, and only these lines of the
+file change. The page also marks traps and repairs broken files.
 
-The library of ymlio runs in the browser, and nothing is sent: the `Content-Security-Policy` of the page forbids every other address.
+The library of ymlio runs in the browser, and nothing is sent: the `Content-Security-Policy` of the page forbids every other address. A copied
+link has the text behind its `#`, a part of the address that stays in the browser. Words that were there before are not in the link. The open
+files stay in the tab until somebody closes it.
 
-It is a part of the [website](../website/README.md), which takes the finished page from `playground/dist`. Every push to `main` tests both
-and puts them online ([pages.yml](../.github/workflows/pages.yml)).
+It is a part of the [website](../website/README.md), which takes the finished page from `playground/dist` and puts its own header on top.
+Each pull request tests both, and every push to `main` puts them online ([pages.yml](../.github/workflows/pages.yml)).
 
 ## Build it
 
@@ -18,14 +20,15 @@ playground/build.sh
 python3 -m http.server --directory playground/dist
 ```
 
-A visitor downloads about 360 KB, nearly all of it the wasm file. The page takes files up to 1 MB.
+A visitor downloads about 420 KB, nearly all of it the wasm file. The page takes files up to 1 MB.
 
 ## Test it
 
-This needs Node.js 22.12 or newer and Chrome. `CHROME` names a browser other than `/usr/bin/google-chrome`. With `YMLIO`, the tests also
-run the commands from the page with the real program. `PLAYGROUND` names another folder than `playground/dist`:
+This needs Node.js 22.12 or newer, Chrome and Firefox. `CHROME` names a browser other than `/usr/bin/google-chrome`, `FIREFOX` another
+one than `/usr/bin/firefox`. With `YMLIO`, the tests also run the commands from the page with the real program. With
+`SITE=$PWD/website/dist`, they open the page in the built website:
 
-<!-- not run: needs Node.js and Chrome -->
+<!-- not run: needs Node.js, Chrome and Firefox -->
 ```sh
 npm ci --prefix playground
 YMLIO=$PWD/target/debug/ymlio npm test --prefix playground

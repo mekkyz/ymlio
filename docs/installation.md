@@ -1,7 +1,7 @@
 # Install ymlio
 
-Install ymlio on Linux, macOS or Windows with the script, Homebrew, Scoop, npm or Cargo. Afterwards, `ymlio version` shows whether it
-worked.
+Install ymlio on Linux, macOS or Windows with the script, Homebrew, Scoop, npm, pipx, uv or Cargo. Afterwards, `ymlio version` shows
+whether it worked.
 
 ## Linux and macOS
 
@@ -18,11 +18,11 @@ and delete the program to remove it. You can also choose the version and the fol
 
 <!-- not run: loads from the internet, packaging/test-install.sh tries it with a small server -->
 ```sh
-curl -fsSL https://ymlio.com/install.sh | YMLIO_VERSION=1.0.0 YMLIO_FOLDER=~/bin sh
+curl -fsSL https://ymlio.com/install.sh | YMLIO_VERSION=1.0.3 YMLIO_FOLDER=~/bin sh
 ```
 
 This works on macOS 11 or newer. If you download a file with a browser instead, macOS probably blocks it, because ymlio is not notarised by
-Apple. Take the script or Homebrew, or allow the file with `xattr -d com.apple.quarantine ymlio`.
+Apple. Use the script or Homebrew, or allow the file with `xattr -d com.apple.quarantine ymlio`.
 
 ## Homebrew
 
@@ -69,6 +69,19 @@ installing it:
 npx @ymlio/cli compose.yml
 ```
 
+## pipx and uv
+
+On Linux, macOS and Windows, with [pipx](https://pipx.pypa.io) or with [uv](https://docs.astral.sh/uv/), one of the two lines:
+
+<!-- not run: loads from the internet -->
+```sh
+pipx install ymlio
+uv tool install ymlio
+```
+
+`pipx upgrade ymlio` or `uv tool upgrade ymlio` updates it, and `pipx uninstall ymlio` or `uv tool uninstall ymlio` removes it. In a
+virtual environment, `pip install ymlio` works too.
+
 ## Cargo
 
 This compiles the program, with Rust 1.95 or newer. The same line updates it, and `cargo uninstall ymlio` removes it.
@@ -86,10 +99,10 @@ with the newer file in the same way.
 
 <!-- not run: changes the system -->
 ```sh
-sudo apt install ./ymlio_1.0.0_amd64.deb
-sudo dnf install ./ymlio-1.0.0-1.x86_64.rpm
-sudo zypper install --allow-unsigned-rpm ./ymlio-1.0.0-1.x86_64.rpm
-sudo apk add --allow-untrusted ./ymlio_1.0.0_x86_64.apk
+sudo apt install ./ymlio_1.0.3_amd64.deb
+sudo dnf install ./ymlio-1.0.3-1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./ymlio-1.0.3-1.x86_64.rpm
+sudo apk add --allow-untrusted ./ymlio_1.0.3_x86_64.apk
 ```
 
 ## mise
@@ -99,20 +112,45 @@ sudo apk add --allow-untrusted ./ymlio_1.0.0_x86_64.apk
 mise use --global github:mekkyz/ymlio
 ```
 
-mise takes a new version only a day after its release. If you name the version, as in `github:mekkyz/ymlio@1.0.0`, you get it at once.
+mise takes a new version only a day after its release. If you name the version, as in `github:mekkyz/ymlio@1.0.3`, you get it at once.
 `mise upgrade` updates it, and `mise unuse` with the same name removes it.
 
 ## Tab completion
 
-The packages for Linux set it up. Otherwise add a line to the settings of your shell:
+The packages for Linux set it up. Otherwise add a line to the settings of your shell. For bash, in `~/.bashrc`:
 
-| Shell | Line |
-|---|---|
-| bash, in `~/.bashrc` | `eval "$(ymlio completion bash)"` |
-| zsh, in `~/.zshrc`, below `compinit` | `source <(ymlio completion zsh)` |
-| fish, in `~/.config/fish/config.fish` | `ymlio completion fish \| source` |
-| elvish, in `~/.config/elvish/rc.elv` | `eval (ymlio completion elvish \| slurp)` |
-| PowerShell, in `$PROFILE` | `ymlio completion powershell \| Out-String \| Invoke-Expression` |
+<!-- not run: belongs into the settings of a shell -->
+```sh
+eval "$(ymlio completion bash)"
+```
+
+For zsh, in `~/.zshrc` below `compinit`:
+
+<!-- not run: belongs into the settings of a shell -->
+```sh
+source <(ymlio completion zsh)
+```
+
+For fish, in `~/.config/fish/config.fish`:
+
+<!-- not run: belongs into the settings of a shell -->
+```sh
+ymlio completion fish | source
+```
+
+For elvish, in `~/.config/elvish/rc.elv`:
+
+<!-- not run: belongs into the settings of a shell -->
+```sh
+eval (ymlio completion elvish | slurp)
+```
+
+For PowerShell, in the file `$PROFILE`:
+
+<!-- not run: belongs into the settings of a shell -->
+```powershell
+ymlio completion powershell | Out-String | Invoke-Expression
+```
 
 It also completes the keys of a file: press tab after `ymlio get compose.yml services.` to see the services.
 
@@ -131,7 +169,7 @@ Each file is signed on GitHub while it is built. [gh](https://cli.github.com) te
 
 <!-- not run: needs a release -->
 ```sh
-gh attestation verify ymlio-1.0.0-linux-x86_64.tar.gz --repo mekkyz/ymlio
+gh attestation verify ymlio-1.0.3-linux-x86_64.tar.gz --repo mekkyz/ymlio
 ```
 
 You can also [build the same file yourself or look for known vulnerabilities](../SECURITY.md#check-what-is-in-a-release).

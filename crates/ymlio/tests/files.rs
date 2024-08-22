@@ -760,6 +760,18 @@ fn lint_says_each_cause_once() {
     }
 }
 
+#[test]
+fn lint_says_in_a_note_that_a_list_is_one_text() {
+    let place = Workplace::new(&[("a.yml", "ports:\n  -\"443:443\"\n  -\"80:80\"\n"), ("b.yml", "b: 1\n")]);
+    let ran = place.run(&["lint", "a.yml", "b.yml"]);
+    ran.expect(0, "", &[]);
+    let note = "note: a.yml: line 2: a space is missing after the dash of \"-\"443:443\"\", so this is a text and not a list\n";
+    assert_eq!(ran.messages, format!("{note}no findings in 2 files\n"));
+    place
+        .run(&["lint", "a.yml", "--format", "json"])
+        .expect(0, "[]\n", &[note]);
+}
+
 /// Git calls the program with seven words, and stops if the exit code is not 0.
 #[cfg(unix)]
 #[test]
@@ -900,6 +912,24 @@ fn combine_names_an_alias_that_changes_with_a_part() {
             &["note: compose.yml: line 3: the alias *web gets the new value too\n"],
         );
     assert_eq!(place.read("compose.yml"), text.replace("port: 1", "port: 2"));
+}
+
+#[test]
+fn a_place_in_several_documents_is_not_split() {
+    let place = Workplace::new(&[("two.yml", "a: 1\n---\na: 2\n"), ("parts/a.yml", "1\n")]);
+    let expected = [
+        "error: two.yml: the text has several documents\n",
+        "tip: split it by document first",
+    ];
+    for arguments in [
+        &["split", "two.yml", "--at", "a", "-o", "new"][..],
+        &["check", "two.yml", "parts", "--at", "a"],
+        &["combine", "parts", "--into", "two.yml", "--at", "a"],
+    ] {
+        let ran = place.run(arguments);
+        ran.says(2, &expected);
+        assert!(!ran.messages.contains("--document"), "{}", ran.messages);
+    }
 }
 
 #[test]

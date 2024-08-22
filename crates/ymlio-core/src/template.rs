@@ -3,6 +3,7 @@
 use crate::entries::{Places, is_gap};
 use crate::find::Found;
 use crate::lines::{count_breaks, is_line_start, line_end, lines};
+use crate::parser::problem_in_definition;
 use crate::parser::template::find_actions;
 use crate::path::Path;
 use crate::problem::{Problem, Result};
@@ -89,6 +90,39 @@ pub(crate) fn check(places: &Places, value: NodeId, path: &Path) -> Result<()> {
     check_actions(places, value, path, is_open)
 }
 
+/// Why a template has no values, although there is text in one of its definitions.
+pub(crate) fn unreadable_definition(tree: &Tree) -> Option<Problem> {
+    let problem = problem_in_definition(tree.text()).filter(|_| tree.is_template())?;
+    let line = problem.place.map_or(1, |place| place.line);
+    let hint = "change the template itself".into();
+    Some(Problem { hint, ..problem }.during(format!("the definition around line {line} cannot be read")))
+}
+
+/// Refuses a text without a value if a definition or an action can have one.
+pub(crate) fn check_empty(places: &Places) -> Result<()> {
+    if !places.tree.is_template() {
+        return Ok(());
+    }
+    if let Some(problem) = unreadable_definition(places.tree) {
+        return Err(problem);
+    }
+    let actions = find_actions(places.text.as_bytes());
+    let writes = |action: &&Span| !is_silent(places.tree.raw(**action)) && !is_in_comment(places, **action);
+    match actions.iter().find(writes) {
+        Some(action) => Err(belongs_to_template(places, *action, &Path::default(), CAN_ADD)),
+        None => Ok(()),
+    }
+}
+
+/// Refuses to add to a value that is only `{{ name }}`.
+pub(crate) fn check_collection(places: &Places, collection: NodeId, path: &Path) -> Result<()> {
+    if places.tree.bare_action(collection).is_some() {
+        let action = places.node(collection).span;
+        return Err(belongs_to_template(places, action, path, BELONGS));
+    }
+    check(places, collection, path)
+}
+
 /// Refuses a value that would absorb the output of an action after it.
 pub(crate) fn check_new_value(places: &Places, old: NodeId, path: &Path, new: &str) -> Result<()> {
     let tree = parse_plain(new);
@@ -109,28 +143,32 @@ fn check_actions(places: &Places, value: NodeId, path: &Path, is_open: bool) -> 
         return Ok(());
     }
     let actions = find_actions(places.text.as_bytes());
-    let wrong = |action: &Span, effect: &str| {
-        let name = path.name();
-        let place = places.tree.place(action.start);
-        let shown = shortened_action(places.tree.raw(*action));
-        let line = place.line;
-        let message = format!(
-            "{name}: the template action {shown} on line {line} {effect}, so only the template decides what it is"
-        );
-        Err(Problem::new("template-action", message, "change the template itself").at(place))
-    };
+    let wrong = |action: &Span, effect: &str| Err(belongs_to_template(places, *action, path, effect));
     let (start, end) = own_range(places, value);
     let overlaps = |action: &&Span| (action.start as usize) < end && action.end as usize > start;
     if let Some(action) = actions.iter().find(overlaps) {
-        return wrong(action, "belongs to this value");
+        return wrong(action, BELONGS);
     }
     let next = next_content(places, end);
     let behind = |action: &&Span| action.start as usize >= end && (action.start as usize) < next;
     let can_add = |action: &&Span| !is_silent(places.tree.raw(**action)) && !is_in_comment(places, **action);
     match actions.iter().filter(behind).find(can_add).filter(|_| is_open) {
-        Some(action) => wrong(action, "can add something to this value"),
+        Some(action) => wrong(action, CAN_ADD),
         None => Ok(()),
     }
+}
+
+const BELONGS: &str = "belongs to this value";
+const CAN_ADD: &str = "can add something to this value";
+
+fn belongs_to_template(places: &Places, action: Span, path: &Path, effect: &str) -> Problem {
+    let name = path.name();
+    let place = places.tree.place(action.start);
+    let shown = shortened_action(places.tree.raw(action));
+    let line = place.line;
+    let message =
+        format!("{name}: the template action {shown} on line {line} {effect}, so only the template decides what it is");
+    Problem::new("template-action", message, "change the template itself").at(place)
 }
 
 /// From the colon or the dash to the end of the last line, without a comment there.

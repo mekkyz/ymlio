@@ -278,6 +278,9 @@ pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, op
     };
     let Some(gap) = gap else {
         let found = template::target(places, document, path)?;
+        if has_text(places, found.value, value, options.read_as) {
+            return keep_text(places, document, path, found.value, value, options.read_as);
+        }
         return set_existing(places, document, path, &found, value, options.read_as);
     };
     let missing = path.steps().get(gap.depth..).unwrap_or_default();
@@ -304,14 +307,17 @@ pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &str, op
     let number = gap.collection.map_or(0, |id| places.tree.children(id).count());
     let (text, checked) = match gap.collection {
         Some(collection) => {
-            template::check(
+            template::check_collection(
                 places,
                 collection,
                 &path.steps().iter().take(gap.depth).cloned().collect(),
             )?;
             insert(places, collection, &[entry], false)
         }
-        None => first_in_document(places, &entry),
+        None => {
+            template::check_empty(places)?;
+            first_in_document(places, &entry)
+        }
     }
     .map_err(|problem| problem.during(format!("{path} cannot be added")))?;
     if is_new_key {
@@ -441,6 +447,31 @@ fn set_existing(
         checked,
         changes,
         notes: all_notes,
+    })
+}
+
+fn has_text(places: &Places, old: NodeId, text: &str, read_as: ReadAs) -> bool {
+    let is_same = places.node(old).kind == Kind::Scalar && places.tree.value(old) == text;
+    is_same && new_value::is_text(places, old) && is_given_as_text(places, old, text, read_as)
+}
+
+/// The same text keeps its form, such as `>` or `"\u00e4"`.
+fn keep_text(places: &Places, document: usize, path: &Path, old: NodeId, value: &str, read_as: ReadAs) -> Result<Done> {
+    let (value, new_notes) = new_value(places, Some(old), value, read_as)?;
+    let (text, checked) = Expected::like(places).prove(places, &[])?;
+    let place = places.tree.place_of(old);
+    let mut notes = alias_notes(places, old);
+    notes.extend(new_notes.into_iter().map(|note| note.at(place)));
+    let changes = vec![Change {
+        document,
+        path: path.clone(),
+        action: Action::Replace(value),
+    }];
+    Ok(Done {
+        text,
+        checked,
+        changes,
+        notes,
     })
 }
 

@@ -116,6 +116,13 @@ fn set_keeps_texts_and_all_other_lines() {
         "a: \"3.10\"\n",
         &["use --yaml if it is something else"],
     );
+    let note = "line 1: the quotes of \"hi\" are read as YAML and are not part of the text, use --text to keep them";
+    place
+        .run_with("say: hello\n", &["set", "-", "say", "\"hi\""])
+        .expect(0, "say: \"hi\"\n", &[note]);
+    place
+        .run_with("say: hello\n", &["set", "-", "say", "\"hi\"", "--text"])
+        .expect(0, "say: \"\\\"hi\\\"\"\n", &[]);
     place
         .run_with("a: 3.9\n", &["set", "-", "a", "3.10"])
         .expect(0, "a: 3.10\n", &["use --text to keep it a text"]);
@@ -284,6 +291,21 @@ fn several_documents_are_changed_only_if_somebody_asks() {
         "db: 1\n",
         &["note: standard input: line 2: the comment below web goes with it: # cache: and 1 more line\n"],
     );
+    let line = "k8s.yml:4";
+    for (choice, reason) in [
+        (["--where", "kind=Service"], "is in a document without kind=Service"),
+        (["--document", "2"], "is not in document 2"),
+    ] {
+        for call in [&["set", line, "9"][..], &["delete", line]] {
+            let ran = place.run(&[call, &choice].concat());
+            ran.expect(2, "", &[&format!("error: {line} {reason}")]);
+        }
+    }
+    for command in ["get", "why", "edit", "log"] {
+        place
+            .run(&[command, line, "--document", "2"])
+            .expect(2, "", &[&format!("error: {line} is not in document 2")]);
+    }
     let deleted = place.run(&["delete", "k8s.yml", "port", "--where", "kind=Deployment"]);
     deleted.expect(2, "", &["no document with kind=Deployment has port"]);
     assert!(!deleted.messages.contains("--create"), "{}", deleted.messages);
@@ -467,7 +489,12 @@ fn a_tip_for_a_value_works_if_it_is_copied() {
             "'' --text writes an empty text, null with",
             "port: \"\"",
         ),
-        ("web.new", "@ops", "@ops --text writes it as a text\n", "new: \"@ops\""),
+        (
+            "web.new",
+            "@ops",
+            "'@ops' --text writes it as a text\n",
+            "new: \"@ops\"",
+        ),
         (
             "web.new",
             "%d.%m",
@@ -516,7 +543,7 @@ fn a_tip_for_a_value_works_if_it_is_copied() {
     place.write("k8s/a.yml", text);
     for (path, value, shown) in [
         ("web.image", "", "'' --text writes an empty text"),
-        ("web.port", "@ops", "@ops --text writes it as a text"),
+        ("web.port", "@ops", "'@ops' --text writes it as a text"),
         ("web.port", "*x", "'*x' --text writes it as a text"),
     ] {
         let tip = format!("  tip: ymlio set k8s {path} {shown}");
@@ -1029,5 +1056,31 @@ mod editing {
             .run(&["edit", "compose.yml", "services.web"])
             .expect(2, "", &["compose.yml is read-only"]);
         assert!(!place.path("../started").exists(), "the editor was started");
+    }
+}
+
+#[test]
+fn delete_removes_exactly_the_named_items() {
+    let list = |items: &str| -> String {
+        let lines = items.chars().map(|item| format!("  - {item}\n"));
+        format!("l:\n{}", lines.collect::<String>())
+    };
+    for (paths, left) in [
+        (["l[2]", "/l/2"], "abdefghijkl"),
+        (["/l/2", "l[2]"], "abdefghijkl"),
+        (["/l/1", "l[2]"], "adefghijkl"),
+        (["l[1]", "/l/2"], "adefghijkl"),
+        (["/l/1", "l.2"], "adefghijkl"),
+        (["l[2]", "l[10]"], "abdefghijl"),
+        (["/l/2", "/l/10"], "abdefghijl"),
+        (["/l/10", "l[9]"], "abcdefghil"),
+    ] {
+        let all = list("abcdefghijkl");
+        let place = Workplace::new(&[("a.yml", &all), ("b/a.yml", &all)]);
+        for (name, file) in [("a.yml", "a.yml"), ("b", "b/a.yml")] {
+            let shown = place.run(&["delete", name, paths[0], paths[1]]);
+            assert_eq!(shown.code, 0, "{}", shown.messages);
+            assert_eq!(place.read(file), list(left), "{file} without {paths:?}");
+        }
     }
 }

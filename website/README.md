@@ -6,9 +6,10 @@ made with [Astro](https://astro.build) and [Starlight](https://starlight.astro.b
 - The files in `docs` stay as they are. While building, title and description are read from the heading and the first paragraph, and a link
   to another file becomes a link to its page. A link that leads nowhere stops the build.
 - The lists in [docs/README.md](../docs/README.md) are the menu, in the same groups and order. A page that is missing there stops the build
-  too. The commands come from [docs/commands/ymlio.md](../docs/commands/ymlio.md).
-- The start page reads the parts "Split, edit, combine, check" and "Is it safe?" from the [README.md](../README.md) of the project, and the
-  commands to install from [docs/installation.md](../docs/installation.md). If one of the headings has another name, the build stops.
+  too. The commands come from [docs/commands/ymlio.md](../docs/commands/ymlio.md). Their pages have the examples right after the first
+  paragraph.
+- The start page reads its three examples and "Is it safe?" from the [README.md](../README.md) of the project, and the commands to install
+  from [docs/installation.md](../docs/installation.md). If one of the headings has another name, the build stops.
 - `install.sh` of the project is at <https://ymlio.com/install.sh>.
 - The search index is made while building and searched in the browser.
 - The font is [Source Sans 3](https://github.com/adobe-fonts/source-sans), one file of 29 KB in `public/fonts` with its licence. Code has the
@@ -29,17 +30,17 @@ npm run build --prefix website
 
 ## Test it
 
-The tests use the browser and the axe-core of the playground:
+The tests use the browser and the axe-core of the playground, and Firefox. `FIREFOX` names another one than `/usr/bin/firefox`:
 
-<!-- not run: needs Node.js and Chrome -->
+<!-- not run: needs Node.js, Chrome and Firefox -->
 ```sh
 npm ci --prefix playground
 npm test --prefix website
 ```
 
-Every push to `main` runs these tests and puts the site online ([pages.yml](../.github/workflows/pages.yml)). For this, "GitHub Actions" has
-to be the source under "Pages" in the settings of the repository, and `ymlio.com` the domain. The old address, `mekkyz.github.io/ymlio`,
-leads there.
+Each pull request runs these tests ([test.yml](../.github/workflows/test.yml)), and every push to `main` puts the site online
+([pages.yml](../.github/workflows/pages.yml)). For this, "GitHub Actions" has to be the source under "Pages" in the settings of the
+repository, and `ymlio.com` the domain. The old address, `mekkyz.github.io/ymlio`, leads there.
 
 ## Another address
 

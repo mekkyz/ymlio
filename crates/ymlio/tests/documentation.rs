@@ -173,6 +173,26 @@ fn played(name: &str, page: &str) -> String {
     result
 }
 
+/// Names of files and calls get the version of today.
+fn with_version(mut page: String) -> String {
+    for start in ["ymlio@v", "ymlio@", "ymlio-", "ymlio_", "YMLIO_VERSION="] {
+        let mut pieces = page.split(start);
+        let mut renewed = pieces.next().unwrap().to_owned();
+        for piece in pieces {
+            let is_number = |letter: char| letter.is_ascii_digit() || letter == '.';
+            let rest = piece.trim_start_matches(is_number);
+            let (version, rest) = if piece.strip_suffix(rest).unwrap().matches('.').count() == 2 {
+                (env!("CARGO_PKG_VERSION"), rest)
+            } else {
+                ("", piece)
+            };
+            renewed.extend([start, version, rest]);
+        }
+        page = renewed;
+    }
+    page
+}
+
 /// Some versions of git show 8 letters of a commit, others 7.
 fn with_short_ids(text: &str) -> String {
     let short = |word: &str| -> String {
@@ -188,7 +208,7 @@ fn every_command_gives_the_output_of_the_page() {
     let mut count = 0;
     let mut wrong = Vec::new();
     for (name, page) in pages() {
-        let played = played(&name, &page);
+        let played = with_version(played(&name, &page));
         count += page.matches("\n$ ").count();
         if with_short_ids(&played) == with_short_ids(&page) {
             continue;
@@ -205,7 +225,7 @@ fn every_command_gives_the_output_of_the_page() {
         let shown: Vec<&str> = page.lines().skip(first).take(6).collect();
         let real: Vec<&str> = played.lines().skip(first).take(6).collect();
         wrong.push(format!(
-            "{name}:{} shows\n{}\nbut the program says\n{}\n",
+            "{name}:{} shows\n{}\nbut it should be\n{}\n",
             first + 1,
             shown.join("\n"),
             real.join("\n")
@@ -311,6 +331,24 @@ fn anchor(heading: &str) -> String {
         .collect()
 }
 
+/// The file of the project behind an address of the site or of GitHub.
+fn file_at(address: &str) -> Option<String> {
+    let Some(page) = address.strip_prefix("https://ymlio.com/docs/") else {
+        let file = address.strip_prefix("https://github.com/mekkyz/ymlio/blob/main/");
+        return file
+            .or_else(|| address.strip_prefix("https://raw.githubusercontent.com/mekkyz/ymlio/main/"))
+            .map(String::from);
+    };
+    let page = page.trim_end_matches('/');
+    Some(match page.strip_prefix("commands/") {
+        Some(command) => format!("docs/commands/ymlio-{command}.md"),
+        None if page.is_empty() => "docs/README.md".into(),
+        None if page == "changelog" => "CHANGELOG.md".into(),
+        None if page == "commands" => "docs/commands/ymlio.md".into(),
+        None => format!("docs/{page}.md"),
+    })
+}
+
 #[test]
 fn every_link_leads_to_a_place_that_is_there() {
     let anchors = |page: &str| -> BTreeSet<String> {
@@ -334,13 +372,18 @@ fn every_link_leads_to_a_place_that_is_there() {
         let folder = project().join(&name).parent().unwrap().to_owned();
         for link in text.split("](").skip(1) {
             let link = link.split(')').next().unwrap();
-            if link.starts_with("https://") {
-                continue;
-            }
             let (file, place) = link.split_once('#').unwrap_or((link, ""));
-            let target = if file.is_empty() {
+            let target = if let Some(file) = file_at(file) {
+                project().join(file)
+            } else if link.starts_with("https://") {
+                continue;
+            } else if file.is_empty() {
                 project().join(&name)
             } else {
+                assert_ne!(
+                    name, "README.md",
+                    "crates.io, npm and PyPI need the whole address of {link}"
+                );
                 folder.join(file)
             };
             assert!(target.exists(), "{name}: there is no {link}");

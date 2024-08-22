@@ -83,12 +83,12 @@ also turns an error into a success.
 | `CI` | no colours, and `ymlio compose.yml` prints paths |
 | `TERM=dumb` | no colours, and the interactive view works line by line |
 | `YMLIO_PLAIN` | the interactive view works line by line |
-| `XDG_STATE_HOME` | another folder than `~/.local/state` for [the key of ymlio](how-it-works.md#what-happens-before-a-file-is-written) |
+| `XDG_STATE_HOME` | another folder than `~/.local/state` for [the key of ymlio](files.md#if-a-run-is-stopped) |
 | `TMPDIR` | the folder for the text that is open in your editor |
 
 ## JSON
 
-`--format json` works for `split --dry-run`, `check`, `diff`, `lint` and `log`:
+`--format json` works for `split --dry-run`, `check`, `diff`, `lint` and `log`. `new.yml` is `compose.yml` with `nginx:1.29`:
 
 <!-- run
 printf 'services:\n  web:\n    image: nginx:1.29\n    environment: {DEBUG: no}\n  db:\n    image: postgres:17\n' > new.yml
@@ -104,7 +104,8 @@ $ ymlio diff compose.yml new.yml --format json
 ```
 
 `change` is `changed`, `added`, `removed` or `moved`, with the new position in `to`. With several documents there is also
-`document`. `old` and `new` are cut at 60 characters. After 1000 differences the list stops and `complete` is false.
+`document`. `old` and `new` have at most 60 characters. A longer text is cut around the first difference, with `…` where something is missing,
+so read the whole value with `ymlio get`. After 1000 differences the list stops and `complete` is false.
 
 ```console
 $ ymlio split compose.yml --at services -o services
@@ -168,7 +169,7 @@ If a file cannot be opened, the list has the findings of the others, and the exi
 <!-- run
 git init -q && git add compose.yml
 export GIT_AUTHOR_NAME=Ada GIT_AUTHOR_EMAIL=ada@example.org GIT_COMMITTER_NAME=Ada GIT_COMMITTER_EMAIL=ada@example.org
-export GIT_AUTHOR_DATE='2026-12-01 10:00:00 +0000' GIT_COMMITTER_DATE='2026-12-01 10:00:00 +0000'
+export GIT_AUTHOR_DATE='2026-12-01 10:00:00 +0100' GIT_COMMITTER_DATE='2026-12-01 10:00:00 +0100'
 git commit -q -m 'start the shop'
 -->
 ```console
@@ -179,11 +180,11 @@ $ ymlio log compose.yml services.web.image --format json
   "path": "services.web.image",
   "changes": [
     {
-      "commit": "1c158b5363806bfc3fc4c919942e1ba2b8616903",
+      "commit": "1a299ea81f82d281c206bd0d0f5e4a2ee2e01fe6",
       "author": "Ada",
       "email": "ada@example.org",
-      "date": "2026-12-01T10:00:00+00:00",
-      "committed": "2026-12-01T10:00:00+00:00",
+      "date": "2026-12-01T10:00:00+01:00",
+      "committed": "2026-12-01T10:00:00+01:00",
       "subject": "start the shop",
       "change": "added",
       "file": "compose.yml",

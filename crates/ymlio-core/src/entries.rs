@@ -259,6 +259,18 @@ impl<'text> Places<'text> {
         self.entry_of(id).is_some_and(|entry| entry.key == Some(id))
     }
 
+    /// Up to the `...`. Only a split counts the comments behind it to the last entry.
+    pub(crate) fn range_in_document(&self, entries: &[Entry], index: usize) -> Span {
+        let range = self.comment_range(entries, index);
+        let end = entries.get(index).map_or(0, |entry| self.end_of_content(entry.value));
+        Span::new(range.start as usize, end.min(range.end as usize))
+    }
+
+    /// The start of the `...` or of the next document.
+    pub(crate) fn end_of_content(&self, id: NodeId) -> usize {
+        self.region(self.node(id).document as usize).content_end
+    }
+
     /// From the first comment above the entry to the last one after it.
     pub(crate) fn comment_range(&self, entries: &[Entry], index: usize) -> Span {
         let (Some(entry), next) = (entries.get(index), entries.get(index + 1)) else {
