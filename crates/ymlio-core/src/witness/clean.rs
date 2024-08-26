@@ -59,11 +59,17 @@ pub(crate) fn find_mistake(base: &str, ours: &str, theirs: &str, joined: &str) -
         return Err(Doubt::other_version());
     }
     let mut places = Names::default();
-    let tables = texts.map(|text| Tables::of(text, false, &mut places));
+    let count = r.documents.len();
+    let by_title = count > 1 && texts.iter().all(|text| text.titles().is_some());
+    let has_same_documents = by_title || sides.iter().all(|text| text.documents.len() == count);
+    let tables = texts.map(|text| Tables::of(text, by_title, &mut places));
     let [Ok(b), Ok(o), Ok(t), Ok(r)] = tables else {
         return Ok(None);
     };
-    Ok(returned_block(&b, &o, &t, &places).or_else(|| double_comment(&b, &o, &t, &r, &places)))
+    let tables = [&b, &o, &t, &r];
+    Ok(returned_block(&b, &o, &t, &places)
+        .or_else(|| double_comment(&b, &o, &t, &r, &places))
+        .or_else(|| moved_line(tables, &places).filter(|_| has_same_documents)))
 }
 
 /// A key or an anchor that is there twice, but at this place in none of the sides.
@@ -763,5 +769,33 @@ fn double_comment(b: &Tables, o: &Tables, t: &Tables, r: &Tables, names: &Names)
         let is_double = |line: &String| all.get(line) > one.get(line);
         let is_found = !ours.is_empty() && ours == theirs && ours.keys().all(is_double);
         is_found.then(|| format!("the comment above {} is there twice", names.show(place)))
+    })
+}
+
+/// Only one side changed the lines of an entry, and git changed another entry that looks alike.
+fn moved_line(tables: [&Tables; 4], names: &Names) -> Option<String> {
+    let mut counts: HashMap<&str, [usize; 4]> = HashMap::new();
+    for (number, table) in tables.iter().enumerate() {
+        for line in table.lines.values().chain(table.above.values()).copied().flatten() {
+            let count = counts.entry(line).or_default().get_mut(number);
+            count.into_iter().for_each(|count| *count += 1);
+        }
+    }
+    let is_changed = |line: &&&str| counts.get(**line).is_some_and(|[b, o, t, _]| b != o || b != t);
+    // the lines of an entry in one piece hold everything inside of it
+    let is_divided = |table: &Tables, place: &Place| {
+        let below = table.below.get(place);
+        below.is_some_and(|below| below.iter().any(|place| table.lines.contains_key(place)))
+    };
+    let [.., result] = tables;
+    result.order.iter().find_map(|place| {
+        let [b, others @ ..] = tables.map(|table| is_divided(table, place));
+        let [old, ours, theirs, found] = tables.map(|table| table.lines.get(place).copied());
+        let (wanted, found) = (rule(old?, ours?, theirs?)?, found.filter(|_| others == [b; 3])?);
+        let count = |lines: &[&str], line: &str| lines.iter().filter(|other| **other == line).count();
+        let mut lines = wanted.iter().chain(found).filter(is_changed);
+        let odd = lines.find(|line| count(wanted, line) != count(found, line))?;
+        let (place, line) = (names.show(*place), excerpt(odd.trim()));
+        Some(format!("a change at {place} is at another place: {line}"))
     })
 }
