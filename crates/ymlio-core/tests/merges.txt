@@ -5213,3 +5213,171 @@ tasks:
     # last
     - y
 -> fine
+=== a change of an item comes into a new item that looks alike
+- port: 80
+  protocol: TCP
+  exposed: false
+-> ours
+- port: 80
+  protocol: TCP
+  exposed: true
+-> theirs
+- port: 80
+  protocol: UDP
+  exposed: false
+- port: 5432
+  protocol: TCP
+  exposed: false
+-> git joins them
+- port: 80
+  protocol: UDP
+  exposed: false
+- port: 5432
+  protocol: TCP
+  exposed: true
+-> stop: the file has other items than the two sides wrote
+=== the same with another key that names the items
+- alert: Down
+  for: 5m
+  severity: critical
+-> ours
+- alert: Down
+  for: 5m
+  severity: page
+-> theirs
+- alert: Down
+  severity: critical
+- alert: Slow
+  for: 5m
+  severity: critical
+-> git joins them
+- alert: Down
+  severity: critical
+- alert: Slow
+  for: 5m
+  severity: page
+-> stop: the file has other items than the two sides wrote
+=== the same with an item that goes
+- action: allow
+  proto: tcp
+  port: 22
+- action: allow
+  proto: tcp
+  port: 80
+-> ours
+- action: deny
+  proto: tcp
+  port: 22
+- action: allow
+  proto: tcp
+  port: 80
+-> theirs
+- action: allow
+  proto: tcp
+  port: 80
+  from: lan
+-> git joins them
+- action: deny
+  proto: tcp
+  port: 80
+  from: lan
+-> stop: the file has other items than the two sides wrote
+=== the same with documents without names
+action: allow
+proto: tcp
+port: 22
+---
+action: allow
+proto: tcp
+port: 80
+-> ours
+action: deny
+proto: tcp
+port: 22
+---
+action: allow
+proto: tcp
+port: 80
+-> theirs
+action: allow
+proto: tcp
+port: 80
+from: lan
+---
+action: allow
+proto: udp
+port: 53
+-> git joins them
+action: deny
+proto: tcp
+port: 80
+from: lan
+---
+action: allow
+proto: udp
+port: 53
+-> stop: the file has other items than the two sides wrote
+=== a new key comes into the new item above
+- alert: Down
+  for: 5m
+  severity: critical
+  team: web
+-> ours
+- alert: Slow
+  for: 5m
+  severity: critical
+  team: web
+- alert: Down
+  for: 5m
+  severity: critical
+  team: db
+-> theirs
+- alert: Down
+  for: 5m
+  after: 1m
+  severity: critical
+  team: web
+-> git joins them
+- alert: Slow
+  for: 5m
+  after: 1m
+  severity: critical
+  team: web
+- alert: Down
+  for: 5m
+  severity: critical
+  team: db
+-> stop: the file has other items than the two sides wrote
+=== both change the same item, and a new one has another key first
+- run: test
+  shell: sh
+  if: a
+  env: b
+- run: build
+  shell: sh
+-> ours
+- run: test
+  shell: bash
+  if: a
+  env: b
+- run: build
+  shell: sh
+- run: lint
+  shell: sh
+-> theirs
+- run: test
+  shell: sh
+  if: a
+  env: c
+- run: build
+  shell: sh
+-> git joins them
+- run: test
+  shell: bash
+  if: a
+  env: c
+- run: build
+  shell: sh
+- run: lint
+  shell: sh
+-> fine

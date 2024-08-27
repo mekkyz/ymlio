@@ -1,5 +1,6 @@
 //! Proves a merge from the four texts alone. It shares no code with [`three_way`](crate::three_way), which makes the merge.
 
+mod alike;
 mod clean;
 mod data;
 mod proof;
