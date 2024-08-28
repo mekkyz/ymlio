@@ -383,10 +383,14 @@ impl<'data> Search<'data> {
         if self.is_right_by_place(lists, group, &counted) {
             return None;
         }
-        if wanted.is_none() && group == Group::Items && self.is_explained(&mut counted) {
+        // each side took out another one of two equal items
+        if o.len().max(t.len()) < b.len() && counted.iter().any(Counted::is_lost) {
+            return Some(format!("{place} has lost an item that both sides kept"));
+        }
+        if wanted.is_none() && mistake.is_none() && group == Group::Items && self.is_explained(&mut counted) {
             return None;
         }
-        if wanted.is_none() && counted.iter().all(Counted::is_right) {
+        if wanted.is_none() && mistake.is_none() && counted.iter().all(Counted::is_right) {
             return None;
         }
         if mistake.is_some() {
@@ -573,6 +577,12 @@ impl Counted<'_> {
     fn is_right(&self) -> bool {
         let [b, o, t, r] = self.counts;
         allowed([b, o, t]).contains(&r) && r <= o.max(t)
+    }
+
+    /// Both sides still have it.
+    fn is_lost(&self) -> bool {
+        let [_, o, t, r] = self.counts;
+        r < o.min(t)
     }
 
     /// Neither side has it as often as the result.
