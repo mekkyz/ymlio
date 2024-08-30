@@ -2093,7 +2093,7 @@ a: 1
 # one
 # two
 b: 1
--> stop: the comment above b is there twice
+-> stop: the comment "# one" is there twice
 === one side changes the indentation, the other one a value
 l:
   - k: "b"
@@ -5516,4 +5516,182 @@ l:
 # - y
 - c
 - d
+-> fine
+=== both move the same comment to another place
+# note
+a: 1
+b: 1
+c: 1
+-> ours
+a: 1
+# note
+b: 1
+c: 1
+-> theirs
+a: 1
+b: 1
+# note
+c: 1
+-> git joins them
+a: 1
+# note
+b: 1
+# note
+c: 1
+-> stop: the comment "# note" is there twice
+=== the same new comment in a list of words
+- a
+
+- b
+-> ours
+- a
+# note
+
+- b
+-> theirs
+- a
+
+# note
+- b
+-> git joins them
+- a
+# note
+
+# note
+- b
+-> stop: the comment "# note" is there twice
+=== the same new comment, and one side has one more line
+a: 1
+
+b: 1
+-> ours
+a: 1
+# note
+
+b: 1
+-> theirs
+a: 1
+
+# note
+# more
+b: 1
+-> git joins them
+a: 1
+# note
+
+# note
+# more
+b: 1
+-> stop: the comment "# note" is there twice
+=== two switched-off items with an equal line
+- a
+
+- b
+-> ours
+- a
+# - name: x
+#   on: 1
+
+- b
+-> theirs
+- a
+
+# - name: y
+#   on: 1
+- b
+-> git joins them
+- a
+# - name: x
+#   on: 1
+
+# - name: y
+#   on: 1
+- b
+-> fine
+=== a key over two lines, and the same new comment
+? a
+  b
+: 1
+a: 1
+
+b: 1
+-> ours
+? a
+  b
+: 1
+a: 1
+# note
+
+b: 1
+-> theirs
+? a
+  b
+: 1
+a: 1
+
+# note
+b: 1
+-> git joins them
+? a
+  b
+: 1
+a: 1
+# note
+
+# note
+b: 1
+-> stop: the comment "# note" is there twice
+=== a key over two lines, and nothing wrong
+? a
+  b
+: 1
+a: 1
+b: 1
+c: 1
+-> ours
+? a
+  b
+: 1
+a: 2
+b: 1
+c: 1
+-> theirs
+? a
+  b
+: 1
+a: 1
+b: 1
+c: 2
+-> git joins them
+? a
+  b
+: 1
+a: 2
+b: 1
+c: 2
+-> nobody can say: the key in line 1 is no plain word
+=== one side adds a document in front, the other takes the last one out
+a: {x: 1}
+---
+b: {x: 1}
+---
+c: {x: 1}
+-> ours
+n: {x: 1}
+---
+a: {x: 1}
+---
+b: {x: 1}
+---
+c: {x: 1}
+-> theirs
+a: {x: 1}
+---
+b: {x: 1}
+-> git joins them
+n: {x: 1}
+---
+a: {x: 1}
+---
+b: {x: 1}
 -> fine
