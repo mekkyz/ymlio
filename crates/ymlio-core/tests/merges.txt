@@ -5695,3 +5695,68 @@ a: {x: 1}
 ---
 b: {x: 1}
 -> fine
+=== a text loses its first line, and the other side indents the last one
+a: |
+  x
+
+  y
+-> ours
+a: |
+
+  y
+-> theirs
+a: |
+  x
+
+    y
+-> git joins them
+a: |
+
+    y
+-> stop: both sides changed a
+=== a script is cut down to one word, and the other side adds a line
+run: |-
+  one
+  two
+-> ours
+run: |-
+  two
+-> theirs
+run: |-
+  one
+  two
+  three
+-> git joins them
+run: |-
+  two
+  three
+-> fine
+=== both change an indented script
+run: |
+  if a
+    b
+    c
+  end
+  x
+-> ours
+run: |
+  if a
+    bb
+    c
+  end
+  x
+-> theirs
+run: |
+  if a
+    b
+    c
+  end
+  y
+-> git joins them
+run: |
+  if a
+    bb
+    c
+  end
+  y
+-> fine

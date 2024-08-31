@@ -287,8 +287,9 @@ impl<'data> Search<'data> {
             Data::Text { value: new, .. },
         ] = data
             && wanted.is_none()
-            && has_blank(ours)
-            && has_blank(theirs)
+            && data
+                .iter()
+                .any(|data| matches!(data, Data::Text { value, .. } if has_blank(value)))
             && is_joined([if b.is_some() { old } else { "" }, ours, theirs, new])
         {
             // a longer text that git joined by lines
@@ -707,12 +708,20 @@ fn has_blank(text: &str) -> bool {
 fn is_joined(texts: [&str; 4]) -> bool {
     let mut counts: HashMap<&str, [usize; 4]> = HashMap::new();
     for (number, text) in texts.into_iter().enumerate() {
-        for word in text.split_whitespace() {
+        for word in text.split('\n').flat_map(words_with_indentation) {
             let count = counts.entry(word).or_default().get_mut(number);
             count.into_iter().for_each(|count| *count += 1);
         }
     }
     counts.values().all(|[b, o, t, r]| allowed([*b, *o, *t]).contains(r))
+}
+
+/// The first word keeps the blanks in front of it, because they are a part of the text.
+fn words_with_indentation(line: &str) -> impl Iterator<Item = &str> {
+    let indentation = line.len() - line.trim_start().len();
+    let mut words = line.split_whitespace();
+    let first = words.next().and_then(|word| line.get(..indentation + word.len()));
+    first.into_iter().chain(words)
 }
 
 /// The name of an item, which can stand one level deeper as in `- job: {name: web}`.
