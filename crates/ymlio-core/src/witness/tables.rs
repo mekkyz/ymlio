@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 pub(super) struct Place(usize);
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-enum Name {
+pub(super) enum Name {
     Document(usize),
     Titled(Title),
     Key(Key),
@@ -48,7 +48,7 @@ impl Names {
         self.places.get(place.0)?.0
     }
 
-    fn name(&self, place: Place) -> Option<&Name> {
+    pub(super) fn name(&self, place: Place) -> Option<&Name> {
         self.places.get(place.0).map(|(_, name)| name)
     }
 

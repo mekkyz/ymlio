@@ -235,11 +235,11 @@ fn check_parts(b: &Tables, side: &Tables, r: &Tables, names: &Names) -> Result<(
 
 /// The fourth law: an entry that goes can have a new name or a new place.
 fn check_new_places(b: &Tables, side: &Tables, other: &Tables, names: &Names) -> Result<(), Doubt> {
-    let mut new: HashMap<&Data, Vec<Place>> = HashMap::new();
-    for (place, data) in &side.whole {
-        if !b.whole.contains_key(place) {
-            new.entry(data).or_default().push(*place);
-        }
+    // a single value is only known together with its name
+    let known_by = |place: Place, data| (data, names.name(place).filter(|_| !Data::is_open(data)));
+    let mut new = HashMap::new();
+    for (place, data) in side.whole.iter().filter(|(place, _)| !b.whole.contains_key(place)) {
+        new.entry(known_by(*place, *data)).or_insert(*place);
     }
     let none = Vec::new();
     for (around, below) in &b.below {
@@ -251,6 +251,7 @@ fn check_new_places(b: &Tables, side: &Tables, other: &Tables, names: &Names) ->
         };
         let (old, own, others) = (entries(b), entries(side), entries(other));
         let is_same_news = own.difference(&old).eq(others.difference(&old));
+        let has_news = others != old;
         for gone in below.iter().filter(|place| !side.values.contains_key(place)) {
             if !other.values.contains_key(gone) && !is_same_news {
                 let place = names.show(*gone);
@@ -258,11 +259,10 @@ fn check_new_places(b: &Tables, side: &Tables, other: &Tables, names: &Names) ->
                     "both sides took {place} out, and something new is beside it"
                 )));
             }
-            let Some(data) = b.whole.get(gone).filter(|_| others != old) else {
+            let Some(data) = b.whole.get(gone).filter(|_| has_news) else {
                 continue;
             };
-            let is_moved = |place: &&Place| data.is_open() || names.has_same_name(**place, *gone);
-            if let Some(place) = new.get(data).unwrap_or(&none).iter().find(is_moved) {
+            if let Some(place) = new.get(&known_by(*gone, *data)) {
                 let (old, new) = (names.show(*gone), names.show(*place));
                 return Err(Doubt::new(format!("one side moved {old} to {new}")));
             }
