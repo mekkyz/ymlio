@@ -1,7 +1,7 @@
 //! Which of several items without a name is the changed one.
 
 use super::data::Data;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 /// A key, with the one around it if the item has only this entry.
 type Field<'data> = [&'data str; 2];
@@ -14,8 +14,8 @@ type Words<'data> = HashMap<(Vec<&'data str>, &'data str), usize>;
 pub(super) struct Look<'data> {
     data: Option<&'data Data>,
     fields: HashMap<Field<'data>, &'data str>,
-    /// Its values of the keys that tell all items of the list apart.
-    marks: Vec<Option<&'data str>>,
+    /// Its values of the keys that tell all items of the list apart, and which lists have an item with it.
+    marks: Vec<Option<(&'data str, [bool; 3])>>,
     words: Words<'data>,
 }
 
@@ -38,8 +38,12 @@ impl<'data> Look<'data> {
     }
 
     /// Gets it ready for the questions below. Items that nobody changed need no words.
-    pub(super) fn prepare(&mut self, marks: &[Field], is_changed: bool) {
-        self.marks = marks.iter().map(|field| self.fields.get(field).copied()).collect();
+    pub(super) fn prepare(&mut self, marks: &[Mark<'data>], is_changed: bool) {
+        let value = |mark: &Mark<'data>| {
+            let value = self.fields.get(&mark.field)?;
+            Some((*value, mark.there.get(value).copied().unwrap_or_default()))
+        };
+        self.marks = marks.iter().map(value).collect();
         if let Some(data) = self.data.filter(|_| is_changed) {
             add_words(data, &mut Vec::new(), &mut self.words);
         }
@@ -50,12 +54,10 @@ impl<'data> Look<'data> {
         marks.any(|(one, two)| one.is_some() && one == two)
     }
 
-    /// True if one of `others` has a mark of this item, and `new` has it not.
-    pub(super) fn is_known_as_other<'a>(&self, new: &Look, mut others: impl Iterator<Item = &'a Look<'a>>) -> bool {
-        others.any(|other| {
-            let mut marks = self.marks.iter().zip(&other.marks).zip(&new.marks);
-            marks.any(|((one, two), new)| one.is_some() && one == two && one != new)
-        })
+    /// True if an item in this list has a mark of this one, and `new` has it not.
+    pub(super) fn is_known_as_other(&self, new: &Look, list: usize) -> bool {
+        let mut marks = self.marks.iter().zip(&new.marks);
+        marks.any(|(one, two)| one != two && one.is_some_and(|(_, there)| there.get(list) == Some(&true)))
     }
 
     /// How many words both share.
@@ -84,20 +86,36 @@ fn add_words<'data>(data: &'data Data, path: &mut Vec<&'data str>, found: &mut W
     }
 }
 
-/// The keys that tell all items of a list apart in the base and in both sides, such as `alert` or `job_name`.
-pub(super) fn marks<'data>(items: &[(&Look<'data>, [usize; 4])]) -> Vec<Field<'data>> {
+/// A key that tells all items of a list apart in the base and in both sides, such as `alert` or `job_name`.
+#[derive(Debug)]
+pub(super) struct Mark<'data> {
+    field: Field<'data>,
+    /// Which of the three lists have an item with this value.
+    there: HashMap<&'data str, [bool; 3]>,
+}
+
+pub(super) fn marks<'data>(items: &[(&Look<'data>, [usize; 4])]) -> Vec<Mark<'data>> {
     let fields: BTreeSet<Field> = items.iter().flat_map(|(look, _)| look.fields.keys().copied()).collect();
-    let is_mark = |field: &Field| {
+    let mark = |field: Field<'data>| {
         let [around, _] = field;
-        (0..3).all(|list| {
-            let mut seen = HashSet::new();
-            let count = |counts: &[usize; 4]| counts.get(list).copied().unwrap_or_default();
-            let mut there = items.iter().filter(|(_, counts)| count(counts) > 0);
-            there.all(|(look, counts)| match look.fields.get(field) {
-                Some(value) => count(counts) == 1 && seen.insert(*value),
-                None => !around.is_empty() && look.fields.keys().all(|[other, _]| other != around),
-            })
-        })
+        let mut there: HashMap<_, [bool; 3]> = HashMap::new();
+        for (look, counts) in items {
+            let Some(value) = look.fields.get(&field) else {
+                // the ones without the key around it are of another kind
+                let is_other = !around.is_empty() && look.fields.keys().all(|[other, _]| *other != around);
+                if is_other || counts.iter().take(3).all(|count| *count == 0) {
+                    continue;
+                }
+                return None;
+            };
+            for (is_there, count) in there.entry(*value).or_default().iter_mut().zip(counts) {
+                if *count > 1 || *count == 1 && *is_there {
+                    return None;
+                }
+                *is_there |= *count == 1;
+            }
+        }
+        Some(Mark { field, there })
     };
-    fields.into_iter().filter(is_mark).collect()
+    fields.into_iter().filter_map(mark).collect()
 }
