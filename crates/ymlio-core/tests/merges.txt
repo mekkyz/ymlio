@@ -5869,3 +5869,53 @@ volumes:
   - b
 end: 1
 -> nobody can say: line 6 cannot be read
+=== an item gets its first name, the other side changes something in it
+steps:
+- uses: node
+  with:
+    version: 18
+-> ours
+steps:
+- uses: node
+  with:
+    version: 20
+-> theirs
+steps:
+- name: set up node
+  uses: node
+  with:
+    version: 18
+-> git joins them
+steps:
+- name: set up node
+  uses: node
+  with:
+    version: 20
+-> fine
+=== two items get names, and a change comes into the other one
+- run: a
+  x: 1
+  y: 1
+-> ours
+- name: one
+  run: a
+  x: 1
+  y: 1
+- name: two
+  run: b
+  x: 1
+  y: 1
+-> theirs
+- run: a
+  x: 1
+  y: 2
+-> git joins them
+- name: one
+  run: a
+  x: 1
+  y: 1
+- name: two
+  run: b
+  x: 1
+  y: 2
+-> stop: the file has other items than the two sides wrote

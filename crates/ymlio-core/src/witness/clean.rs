@@ -790,9 +790,14 @@ impl<'data> NamesOf<'data> {
         }
     }
 
-    /// False if they show that these are two items.
+    /// False if they show that these are two items. One of them can have a name that the other one did not get.
     fn fit(&self, other: &NamesOf) -> bool {
-        self.own == other.own && (self.deeper.is_none() || other.deeper.is_none() || self.deeper == other.deeper)
+        let is_same = |one: &[Option<&str>], two: &[Option<&str>]| {
+            let mut names = one.iter().zip(two);
+            names.all(|(one, two)| one.is_none() || two.is_none() || one == two)
+        };
+        let deeper = self.deeper.as_deref().zip(other.deeper.as_deref());
+        is_same(&self.own, &other.own) && deeper.is_none_or(|(one, two)| is_same(one, two))
     }
 }
 
