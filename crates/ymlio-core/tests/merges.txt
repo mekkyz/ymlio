@@ -5919,3 +5919,107 @@ steps:
   x: 1
   y: 2
 -> stop: the file has other items than the two sides wrote
+=== a new double key in another item than the old one
+l:
+- x: 1
+  x: 2
+- p: 1
+  q: 1
+-> ours
+l:
+- x: 1
+  x: 2
+- x: 7
+  p: 1
+  q: 1
+-> theirs
+l:
+- x: 1
+  x: 2
+- p: 1
+  q: 1
+  x: 8
+-> git joins them
+l:
+- x: 1
+  x: 2
+- x: 7
+  p: 1
+  q: 1
+  x: 8
+-> stop: the key x is there twice (lines 4 and 7)
+=== an old double key in another item, and nothing new
+l:
+- x: 1
+  x: 2
+- p: 1
+  q: 1
+  r: 1
+-> ours
+l:
+- x: 1
+  x: 2
+- p: 2
+  q: 1
+  r: 1
+-> theirs
+l:
+- x: 1
+  x: 2
+- p: 1
+  q: 1
+  r: 2
+-> git joins them
+l:
+- x: 1
+  x: 2
+- p: 2
+  q: 1
+  r: 2
+-> nobody can say: the key x is there twice (lines 2 and 3)
+=== both change a document without a name, and a new one comes
+a: 1
+b: 1
+c: 1
+-> ours
+a: 2
+b: 1
+c: 1
+-> theirs
+a: 1
+b: 1
+c: 2
+---
+x: 1
+-> git joins them
+a: 2
+b: 1
+c: 2
+---
+x: 1
+-> fine
+=== a change comes into a new document that looks alike
+a: 1
+b: 1
+c: 1
+-> ours
+a: 1
+b: 1
+c: 2
+-> theirs
+a: 1
+b: 2
+c: 1
+---
+a: 5
+b: 1
+c: 1
+-> git joins them
+a: 1
+b: 2
+c: 1
+---
+a: 5
+b: 1
+c: 2
+-> stop: the file has other items than the two sides wrote

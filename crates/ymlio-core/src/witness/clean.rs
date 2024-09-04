@@ -1,7 +1,7 @@
 //! Looks for data in a clean result of git that neither side wrote. It only speaks if it is certain.
 
 use super::alike::{Look, marks};
-use super::data::{Data, Key, Title, twice};
+use super::data::{Data, DoubleKey, Key, Title, twice};
 use super::read::LineKind;
 use super::tables::{Item, Names, Place, Tables, Text};
 use super::{Doubt, allowed, rule};
@@ -79,14 +79,25 @@ pub(crate) fn find_mistake(base: &str, ours: &str, theirs: &str, joined: &str) -
     Ok(moved.filter(|_| has_same_documents))
 }
 
-/// A key or an anchor that is there twice, but at this place in none of the sides.
+/// A key or an anchor that is there twice, but not in one of the sides.
 fn new_double(sides: [&Text; 2], r: &Text) -> Option<String> {
-    let old: HashSet<&Vec<String>> = sides
-        .iter()
-        .flat_map(|text| &text.double_keys)
-        .map(|double| &double.place)
-        .collect();
-    if let Some(double) = r.double_keys.iter().find(|double| !old.contains(&double.place)) {
+    // the place of a key does not say in which item it is, so an old one can have the same
+    let count =
+        |text: &Text, place: &Vec<String>| text.double_keys.iter().filter(|double| double.place == *place).count();
+    let is_new = |double: &&DoubleKey| {
+        sides
+            .iter()
+            .all(|text| count(text, &double.place) < count(r, &double.place))
+    };
+    let written = |text: &Text, double: &DoubleKey| double.lines.map(|line| text.source.line(line).trim().to_string());
+    let is_known = |double: &&DoubleKey| {
+        let mut old = sides
+            .iter()
+            .flat_map(|text| text.double_keys.iter().map(|old| written(text, old)));
+        old.any(|old| old == written(r, double))
+    };
+    let new: Vec<_> = r.double_keys.iter().filter(is_new).collect();
+    if let Some(double) = new.iter().find(|double| !is_known(double)).or(new.first()) {
         return Some(double.show());
     }
     let old: HashSet<&String> = sides
@@ -431,7 +442,7 @@ impl<'data> Search<'data> {
         if o.len().max(t.len()) < b.len() && counted.iter().any(Counted::is_lost) {
             return Some(format!("{place} has lost an item that both sides kept"));
         }
-        if wanted.is_none() && mistake.is_none() && group == Group::Items && self.is_explained(&mut counted) {
+        if wanted.is_none() && mistake.is_none() && self.is_explained(&mut counted) {
             return None;
         }
         if wanted.is_none() && mistake.is_none() && counted.iter().all(Counted::is_right) {
