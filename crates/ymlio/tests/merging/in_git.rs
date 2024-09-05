@@ -1,6 +1,6 @@
 //! git calls ymlio when it merges, rebases, picks a commit or takes a stash back.
 
-use super::Place;
+use super::{API, Place, WEB, WEB_AND_API};
 
 const BASE: &str = "a: 1\nb: 1\n";
 const OURS: &str = "a: 2\nb: 1\n";
@@ -133,34 +133,40 @@ fn a_file_without_a_base_and_binary_data_stay_a_conflict() {
     );
 }
 
-#[test]
-fn without_ymlio_git_merges_the_lines() {
-    let mut place = Place::with_branches("f.yml", BASE, OURS, THEIRS);
+/// Takes ymlio out of PATH.
+fn without_ymlio(place: &mut Place) {
     let folder = std::path::Path::new(env!("CARGO_BIN_EXE_ymlio")).parent().unwrap();
     let search = std::env::var_os("PATH").unwrap();
     let folders = std::env::split_paths(&search).filter(|other| other != folder && !other.join("ymlio").exists());
     let search = std::env::join_paths(folders).unwrap();
     place.0.set("PATH", search.to_str().unwrap());
+}
+
+#[test]
+fn without_ymlio_git_merges_the_lines() {
+    let mut place = Place::with_branches("f.yml", BASE, OURS, THEIRS);
+    without_ymlio(&mut place);
     let ran = place.git(&["merge", "other"]);
     ran.says(1, &[]);
     assert!(place.0.read("f.yml").contains(BOTH), "{}", ran.messages);
     assert_eq!(place.unmerged(), "f.yml\n");
 }
 
-/// Stands in for ymlio in PATH.
-#[cfg(unix)]
-fn with_program(place: &mut Place, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    let program = place.0.home().join("bin/ymlio");
-    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-    std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
-    let search = format!(
-        "{}:{}",
-        program.parent().unwrap().display(),
-        std::env::var("PATH").unwrap()
-    );
-    place.0.set("PATH", &search);
+#[test]
+fn a_new_block_above_a_changed_one_is_joined_as_git_does_it() {
+    let place = Place::with_branches("f.yml", WEB, &WEB.replace("s: 1\n  m", "s: 9\n  m"), API);
+    place.git(&["merge", "other"]).says(0, &[]);
+    assert_eq!(place.0.read("f.yml"), WEB_AND_API);
+
+    let mut place = Place::with_branches("f.yml", WEB, &WEB.replace("s: 1\n  m", "s: 9\n  m"), API);
+    without_ymlio(&mut place);
+    place.0.write("a", "");
+    let ran = place.git(&["merge-file", "-p", "--diff-algorithm=histogram", "a", "a", "a"]);
+    // a git before 2.44 cannot do it alone
+    if ran.code != 129 {
+        place.git(&["merge", "other"]).says(0, &[]);
+        assert_eq!(place.0.read("f.yml"), WEB_AND_API);
+    }
 }
 
 #[cfg(unix)]
@@ -175,7 +181,7 @@ fn whatever_happens_to_ymlio_git_gets_a_whole_file() {
         "kill -9 $PPID",
     ] {
         let mut place = Place::with_branches("f.yml", BASE, OURS, THEIRS);
-        with_program(&mut place, script);
+        place.with_program("ymlio", script);
         let ran = place.git(&["merge", "other"]);
         assert_ne!(ran.code, 0, "{script}");
         let text = place.0.read("f.yml");
@@ -202,8 +208,8 @@ fn the_merge_of_two_common_versions_is_left_to_git() {
         &LONG.replace("a: 1", "a: 3"),
     );
     let calls = place.0.home().join("calls");
-    with_program(
-        &mut place,
+    place.with_program(
+        "ymlio",
         &format!(
             "echo called >> '{}'\nexec '{}' \"$@\"",
             calls.display(),
