@@ -138,11 +138,15 @@ services:
 ymlio changes nothing in such a file. The exit code is 1, and in a repository git shows the file as a conflict, without marks in
 it. Repair the place and `git add` the file.
 
+It also stops if a change stands at another entry than the one where it was written. That happens if one side adds a block or an item
+that looks like the one beside it.
+
 This check is careful. Sometimes it stops although the result can be right:
 
 - One side renamed an item, and the other one changed something in it.
 - Both sides added the same item to a list, but at different places. It is then there twice.
 - One side changed what stands behind an anchor, and the other one uses it at a new place, such as with `<<: *common`.
+- Both sides changed an item without a name, and a new item is as much like the old one.
 
 ## What is left to git
 
@@ -150,8 +154,10 @@ This check is careful. Sometimes it stops although the result can be right:
 - New entries, if the other side replaced the entry beside them, or the comment above their part of the block.
 - Lists that both sides changed, unless every item has its own `name`. Everything in brackets counts as one value.
 - Lists with names too, if both sides added or removed items and git has a conflict anywhere in the file.
-- Templates, files over 5 MB, and files with a key that is there twice or with other mistakes. In these files, ymlio does not look at
-  what git joined either. By hand, it says why. If a key was there twice before, it still names a new one.
+- Templates, files over 5 MB, with more than 200,000 values or with two kinds of line ends, and files with a key that is there twice or
+  with other mistakes. In these files, ymlio does not look at what git joined either. By hand, it says why. If a key was there twice
+  before, it still names a new one.
+- Merges of more than two branches at once, and those with `git merge -s resolve`. git does not ask ymlio there.
 
 ymlio cannot know whether two changes fit together. If one side changes the name of an image and the other one its tag, both are in the
 result. It does not know what a comment means either.
