@@ -168,9 +168,6 @@ struct Writer<'a, 'names> {
 
 impl<'a> Tables<'a> {
     pub(super) fn of(text: &'a Text<'a>, by_title: bool, names: &mut Names) -> Result<Tables<'a>, Doubt> {
-        if let Some(double) = text.double_keys.first() {
-            return Err(Doubt::new(double.show()));
-        }
         let titles = text.titles().filter(|_| by_title);
         let mut writer = Writer {
             text,

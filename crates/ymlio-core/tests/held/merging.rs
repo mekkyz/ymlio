@@ -13,7 +13,7 @@
 
 use crate::held::{Judge, Value, documents, parts};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use ymlio_core::three_way::{find_mistake, merge, prove};
+use ymlio_core::three_way::{Finding, judge, merge, prove};
 use ymlio_core::{Kind, Style};
 
 /// Merges three texts, and lets the proof judge a fourth one.
@@ -34,7 +34,7 @@ pub fn merging(judges: &[Judge], input: &[u8]) {
     if prove(base, ours, theirs, other).is_ok() {
         is_kept(judges, [base, ours, theirs, other]);
     }
-    let _ = find_mistake(base, ours, theirs, other);
+    let _ = judge(base, ours, theirs, other);
 }
 
 /// The value after a merge, `None` if both sides changed it in different ways.
@@ -525,9 +525,9 @@ fn finds_other_data(judges: &[Judge], choices: &mut Choices, base: &str, side: &
         });
         if is_other {
             let (ours, theirs) = *choices.one(&[(side, side), (side, base), (base, side)]);
-            let found = find_mistake(base, ours, theirs, &wrong);
+            let found = judge(base, ours, theirs, &wrong);
             assert!(
-                matches!(found, Ok(Some(_))),
+                matches!(found, Ok(Some(Finding::Mistake(_)))),
                 "{found:?}\nbase\n{base}\nours\n{ours}\ntheirs\n{theirs}\nresult\n{wrong}"
             );
         }

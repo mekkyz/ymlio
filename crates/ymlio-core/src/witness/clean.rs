@@ -1,6 +1,6 @@
 //! Looks for data in a clean result of git that neither side wrote. It only speaks if it is certain.
 
-use super::alike::{Look, marks};
+use super::alike::{Lone, Look, marks, pairs};
 use super::data::{Data, DoubleKey, Key, Title, twice};
 use super::read::LineKind;
 use super::tables::{Item, Names, Place, Tables, Text};
@@ -18,8 +18,36 @@ const NAMING_FIELDS: [&str; 7] = ["name", "id", "key", "path", "alias", "title",
 const MOST_STEPS: usize = 2_000_000;
 const MOST_TRIES: usize = 500_000;
 
-/// Names the first mistake in a text that git joined from the lines of both sides. `Err` if the texts cannot be judged.
-pub(crate) fn find_mistake(base: &str, ours: &str, theirs: &str, joined: &str) -> Result<Option<String>, Doubt> {
+/// What a text has that git joined.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Finding {
+    /// Neither side wrote it like this.
+    Mistake(String),
+    /// It is right as far as anybody can tell, but both sides changed the same place in it.
+    Look(String),
+}
+
+/// Judges a text that git joined from the lines of both sides. `Err` if not everything in it can be judged.
+pub(crate) fn judge(base: &str, ours: &str, theirs: &str, joined: &str) -> Result<Option<Finding>, Doubt> {
+    let mut places = Vec::new();
+    if let Some(mistake) = find_mistake([base, ours, theirs], joined, &mut places)? {
+        return Ok(Some(Finding::Mistake(mistake)));
+    }
+    places.dedup();
+    let more = match places.len() {
+        0 | 1 => String::new(),
+        2 => " (and one more place)".into(),
+        count => format!(" (and {} more places)", count - 1),
+    };
+    Ok(places.first().map(|first| Finding::Look(format!("{first}{more}"))))
+}
+
+/// The first mistake. `places` gets what both sides changed.
+fn find_mistake(
+    [base, ours, theirs]: [&str; 3],
+    joined: &str,
+    places: &mut Vec<String>,
+) -> Result<Option<String>, Doubt> {
     let [b, o, t] = [base, ours, theirs].map(Text::read);
     let (o, t) = (o?, t?);
     if o.documents.is_empty() || t.documents.is_empty() {
@@ -37,14 +65,10 @@ pub(crate) fn find_mistake(base: &str, ours: &str, theirs: &str, joined: &str) -
     if let Some(double) = new_double([&o, &t], &r) {
         return Ok(Some(double));
     }
-    if let Some(double) = [&o, &t].iter().find_map(|text| text.double_keys.first()) {
-        return Err(Doubt::new(double.show()));
+    let b = b?;
+    if b.documents.is_empty() {
+        return Err(Doubt::no_data());
     }
-    // git can make the base itself, with marks and double keys in it
-    let b = match usable_base(b) {
-        Ok(base) => base,
-        Err(doubt) => return lost_key([&o, &t, &r]).map(Some).ok_or(doubt),
-    };
     let sides = [&b, &o, &t];
     let texts = [&b, &o, &t, &r];
     let [b_lines, o_lines, t_lines, r_lines] = texts.map(Text::with_aliases);
@@ -68,15 +92,23 @@ pub(crate) fn find_mistake(base: &str, ours: &str, theirs: &str, joined: &str) -
     if let Some(double) = double_comment(texts) {
         return Ok(Some(double));
     }
-    let mut places = Names::default();
+    let mut names = Names::default();
     let count = r.documents.len();
     let by_title = count > 1 && texts.iter().all(|text| text.titles().is_some());
     let has_same_documents = by_title || sides.iter().all(|text| text.documents.len() == count);
-    let tables = texts.map(|text| Tables::of(text, by_title, &mut places));
+    let tables = texts.map(|text| Tables::of(text, by_title, &mut names));
     let [b, o, t, r] = tables;
     let tables = [&b?, &o?, &t?, &r?];
-    let moved = returned_block(tables, &places).or_else(|| moved_line(tables, &places));
-    Ok(moved.filter(|_| has_same_documents))
+    let moved = returned_block(tables, &names).or_else(|| moved_line(tables, &names));
+    if let Some(moved) = moved.filter(|_| has_same_documents) {
+        return Ok(Some(moved));
+    }
+    places.append(&mut search.places);
+    if !places.is_empty() {
+        return Ok(None);
+    }
+    let double = sides.iter().find_map(|text| text.double_keys.first());
+    double.map_or(Ok(None), |double| Err(Doubt::new(double.show())))
 }
 
 /// A key or an anchor that is there twice, but not in one of the sides.
@@ -107,43 +139,6 @@ fn new_double(sides: [&Text; 2], r: &Text) -> Option<String> {
         .collect();
     let double = r.source.double_anchors.iter().find(|(name, _)| !old.contains(name));
     double.map(|(name, lines)| twice("anchor", name, *lines))
-}
-
-fn usable_base(base: Result<Text, Doubt>) -> Result<Text, Doubt> {
-    let base = base?;
-    if base.documents.is_empty() {
-        return Err(Doubt::no_data());
-    }
-    match base.double_keys.first() {
-        Some(double) => Err(Doubt::new(double.show())),
-        None => Ok(base),
-    }
-}
-
-/// A key that both sides have, and the result has not.
-fn lost_key(texts: [&Text; 3]) -> Option<String> {
-    fn find(data: [&Data; 3], path: &mut Vec<Typed>) -> bool {
-        let [ours, theirs, result] = data;
-        ours.keys().any(|key| {
-            let (Some(ours), Some(theirs)) = (ours.entry(key), theirs.entry(key)) else {
-                return false;
-            };
-            path.push(Typed::Step(Step::Key(key.text.clone())));
-            let is_lost = result
-                .entry(key)
-                .is_none_or(|result| find([ours, theirs, result], path));
-            if !is_lost {
-                path.pop();
-            }
-            is_lost
-        })
-    }
-    let [[o], [t], [r]] = texts.map(|text| text.documents.as_slice()) else {
-        return None;
-    };
-    let mut path = Vec::new();
-    let is_map = matches!(r, Data::Map { .. });
-    (is_map && find([o, t, r], &mut path)).then(|| format!("{} is lost", Address::from_steps(path)))
 }
 
 /// What the lines at a place say, with their aliases and merge keys as they stand.
@@ -245,8 +240,35 @@ enum Group {
     Documents,
 }
 
+/// The names that a side can have changed.
+fn new_names(entries: &[Entry]) -> Vec<[usize; 2]> {
+    let is_in = |entry: &Entry, list: usize| entry.versions.get(list).is_some_and(|one| one.data.is_some());
+    let only_in = |list: usize, other: usize| -> Vec<Lone> {
+        let entries = entries.iter().enumerate();
+        let lone = entries.filter(|(_, entry)| is_in(entry, list) && !is_in(entry, other));
+        let lone = lone.map(|(place, entry)| Lone {
+            place,
+            number: entry.numbers.and_then(|numbers| numbers.get(list).copied()),
+            look: Look::with_name(entry.versions.get(list).and_then(|one| one.data), entry.name),
+        });
+        lone.collect()
+    };
+    let sides = [1, 2].map(|side| pairs(&only_in(0, side), &only_in(side, 0)));
+    sides.concat()
+}
+
 /// The versions of an entry in the base, ours, theirs and the result.
 type Versions<'data> = [One<'data>; 4];
+
+/// An entry with a name: a key of a map, an item, or a document.
+struct Entry<'name, 'data> {
+    name: &'name str,
+    /// A document if it is `Err`.
+    step: Result<Typed, String>,
+    versions: Versions<'data>,
+    /// Its number in each list. A map has no order.
+    numbers: Option<[usize; 4]>,
+}
 
 #[derive(Debug, Default)]
 struct Search<'data> {
@@ -260,6 +282,8 @@ struct Search<'data> {
     steps: usize,
     /// The attempts to explain an item as a merge.
     tries: usize,
+    /// What both sides changed although the result can be right.
+    places: Vec<String>,
 }
 
 impl<'data> Search<'data> {
@@ -301,6 +325,9 @@ impl<'data> Search<'data> {
         if wanted == Some(r) || self.steps > MOST_STEPS {
             return None;
         }
+        if [b, o, t, r].contains(&Some(&Data::Unclear)) {
+            return None;
+        }
         let (Some(o), Some(t), Some(r)) = (o, t, r) else {
             return self.wrong(versions);
         };
@@ -311,14 +338,13 @@ impl<'data> Search<'data> {
         if data.iter().all(|data| matches!(data, Data::Map { .. })) {
             let keys: BTreeSet<&Key> = data.into_iter().flat_map(Data::keys).collect();
             self.around.push(versions);
-            let found = keys.into_iter().find_map(|key| {
-                let [b, o, t, r] = versions.map(|one| one.data.and_then(|data| data.entry(key)));
-                if rule(b, o, t) == Some(r) {
-                    return None;
-                }
-                let step = Typed::Step(Step::Key(key.text.clone()));
-                self.below(Ok(step), versions.map(|one| one.entry(key)))
+            let entries = keys.into_iter().map(|key| Entry {
+                name: &key.text,
+                step: Ok(Typed::Step(Step::Key(key.text.clone()))),
+                versions: versions.map(|one| one.entry(key)),
+                numbers: None,
             });
+            let found = self.entries(&entries.collect::<Vec<_>>());
             self.around.pop();
             return found;
         }
@@ -327,12 +353,21 @@ impl<'data> Search<'data> {
             if let Some(known) = self.lists.get(&same) {
                 return known.clone();
             }
+            let known = self.places.len();
             self.around.push(versions);
-            let found = self.items(&versions.map(One::items), Group::Items);
+            let mut found = self.items(&versions.map(One::items), Group::Items);
             self.around.pop();
-            let found = found.filter(|_| !self.is_as_written(versions));
+            if self.is_as_written(versions) {
+                self.places.truncate(known);
+                found = None;
+            }
             self.lists.insert(same, found.clone());
             return found;
+        }
+        let kinds = [data[0], o, t].map(std::mem::discriminant);
+        if wanted.is_none() && kinds != [kinds[0]; 3] {
+            self.places.push(format!("both sides changed {}", self.place()));
+            return None;
         }
         if let [
             Data::Text { value: old, .. },
@@ -343,7 +378,7 @@ impl<'data> Search<'data> {
             && wanted.is_none()
             && data
                 .iter()
-                .any(|data| matches!(data, Data::Text { value, .. } if has_blank(value)))
+                .any(|data| matches!(data, Data::Text { value, .. } if value.contains(is_gap)))
             && is_joined([if b.is_some() { old } else { "" }, ours, theirs, new])
         {
             // a longer text that git joined by lines
@@ -353,8 +388,22 @@ impl<'data> Search<'data> {
     }
 
     /// Names the place, except if a side wrote it like this and the other one only changed what an alias led to before.
-    fn wrong(&self, versions: Versions<'data>) -> Option<String> {
-        (!self.is_as_written(versions)).then(|| self.reason(versions))
+    fn wrong(&mut self, versions: Versions<'data>) -> Option<String> {
+        let [.., r] = versions;
+        if self.is_as_written(versions) {
+            return None;
+        }
+        if !r.written.is_complete() && (follows(versions) || self.is_inside_of_one_change()) {
+            self.uses_changed_anchor();
+            return None;
+        }
+        Some(self.reason(versions))
+    }
+
+    fn uses_changed_anchor(&mut self) {
+        let place = self.place();
+        self.places
+            .push(format!("{place} uses an anchor that the other side changed"));
     }
 
     fn is_as_written(&self, versions: Versions<'data>) -> bool {
@@ -365,10 +414,6 @@ impl<'data> Search<'data> {
     fn reason(&self, versions: Versions<'data>) -> String {
         let place = self.place();
         let [b, o, t, r] = versions.map(|one| one.data);
-        let [.., result] = versions;
-        if !result.written.is_complete() && (follows(versions) || self.is_inside_of_one_change()) {
-            return format!("{place} uses an anchor that the other side changed");
-        }
         match (rule(b, o, t), r) {
             (None, _) if o.is_some() && t.is_some() => format!("both sides changed {place}"),
             (None, _) => format!("one side took {place} out, the other one changed it"),
@@ -380,6 +425,56 @@ impl<'data> Search<'data> {
 
     fn is_inside_of_one_change(&self) -> bool {
         self.around.iter().any(|around| follows(*around))
+    }
+
+    /// Compares entries that have names. One that got another name on a side is still the same entry.
+    fn entries(&mut self, entries: &[Entry<'_, 'data>]) -> Option<String> {
+        let mut known: HashSet<usize> = HashSet::new();
+        let mut pairs = None;
+        for (place, entry) in entries.iter().enumerate() {
+            if known.contains(&place) {
+                continue;
+            }
+            if let Some(mistake) = self.below(entry.step.clone(), entry.versions) {
+                let pairs = pairs.get_or_insert_with(|| new_names(entries));
+                let mut pairs = pairs.iter().filter(|pair| pair.contains(&place));
+                let Some(pair) = pairs.find(|pair| self.is_same_entry(entries, **pair)) else {
+                    return Some(mistake);
+                };
+                known.extend(pair);
+            }
+        }
+        None
+    }
+
+    /// True if the result is right with the old and the new name of this entry.
+    fn is_same_entry(&mut self, entries: &[Entry<'_, 'data>], pair: [usize; 2]) -> bool {
+        let [Some(before), Some(after)] = pair.map(|place| entries.get(place)) else {
+            return false;
+        };
+        let newer = |old: One<'data>, new: One<'data>| if new.data.is_some() { new } else { old };
+        let ([b, o, t, gone], [_, ours, theirs, r]) = (before.versions, after.versions);
+        let count = self.places.len();
+        let is_right =
+            gone.data.is_none() && r.data.is_some() && self.compare([b, newer(o, ours), newer(t, theirs), r]).is_none();
+        if !is_right {
+            self.places.truncate(count);
+        } else if ours.data.is_none() || theirs.data.is_none() {
+            let depth = self.path.len();
+            let document = self.document.clone();
+            match before.step.clone() {
+                Ok(step) => self.path.push(step),
+                Err(old) => self.document = old,
+            }
+            let old = self.place();
+            self.path.truncate(depth);
+            self.document = document;
+            let new = after.name;
+            self.places.push(format!(
+                "one side renamed {old} to {new}, the other one changed something in it"
+            ));
+        }
+        is_right
     }
 
     /// Fine if one explanation holds: by names, by place, or by counting equal items.
@@ -412,16 +507,19 @@ impl<'data> Search<'data> {
             };
             let named = [&b, &o, &t, &r];
             let known: BTreeSet<&String> = named.iter().flat_map(|named| &named.order).collect();
-            mistake = known.into_iter().find_map(|name| {
-                let step = match group {
+            let entries = known.into_iter().map(|name| Entry {
+                name,
+                step: match group {
                     Group::Items => Ok(Typed::Item {
                         key: (*field).into(),
                         value: name.clone(),
                     }),
                     Group::Documents => Err(name.clone()),
-                };
-                self.below(step, named.map(|named| named.item(name)))
+                },
+                versions: named.map(|named| named.item(name)),
+                numbers: Some(named.map(|named| named.numbers.get(name).copied().unwrap_or_default())),
             });
+            mistake = self.entries(&entries.collect::<Vec<_>>());
             if mistake.is_none() {
                 let order = rule(&b.order, &o.order, &t.order);
                 let is_other = order.is_some_and(|order| *order != r.order);
@@ -435,9 +533,11 @@ impl<'data> Search<'data> {
             let [b, o, t, _] = item.before;
             item.look.prepare(&marks, b != o || b != t);
         }
+        let known = self.places.len();
         if self.is_right_by_place(lists, group, &counted) {
             return None;
         }
+        self.places.truncate(known);
         // each side took out another one of two equal items
         if o.len().max(t.len()) < b.len() && counted.iter().any(Counted::is_lost) {
             return Some(format!("{place} has lost an item that both sides kept"));
@@ -459,7 +559,8 @@ impl<'data> Search<'data> {
             Written::Elsewhere => None,
         });
         if as_written.iter().all(Counted::is_right) {
-            return Some(format!("{place} uses an anchor that the other side changed"));
+            self.uses_changed_anchor();
+            return None;
         }
         Some(format!("{place} has other items than the two sides wrote"))
     }
@@ -581,8 +682,11 @@ impl<'data> Search<'data> {
                     let is_sure = [(1, our), (2, their)]
                         .iter()
                         .all(|(side, new)| self.is_changed_into(counted, *side, [old, *new], false));
+                    let count = self.places.len();
                     if is_sure && self.compare(versions).is_none() && !found.contains(&places) {
                         found.push(places);
+                    } else {
+                        self.places.truncate(count);
                     }
                 }
                 if self.tries > MOST_TRIES {
@@ -635,7 +739,7 @@ impl<'data> Search<'data> {
             return false;
         };
         let is_open = |data: &Data| match data {
-            Data::Text { value, .. } => has_blank(value),
+            Data::Text { value, .. } => value.contains(is_gap),
             _ => true,
         };
         let is_kept = |key: &Key| {
@@ -756,8 +860,9 @@ fn follows(versions: Versions) -> bool {
     ![b, o, t, r].contains(&Written::Elsewhere) && rule(b, o, t) == Some(r)
 }
 
-fn has_blank(text: &str) -> bool {
-    text.contains(char::is_whitespace)
+/// Between two words.
+fn is_gap(letter: char) -> bool {
+    letter.is_whitespace() || letter == ','
 }
 
 /// True if a longer text has the words of both sides.
@@ -775,7 +880,7 @@ fn is_joined(texts: [&str; 4]) -> bool {
 /// The first word keeps the blanks in front of it, because they are a part of the text.
 fn words_with_indentation(line: &str) -> impl Iterator<Item = &str> {
     let indentation = line.len() - line.trim_start().len();
-    let mut words = line.split_whitespace();
+    let mut words = line.split(is_gap).filter(|word| !word.is_empty());
     let first = words.next().and_then(|word| line.get(..indentation + word.len()));
     first.into_iter().chain(words)
 }
@@ -819,6 +924,7 @@ fn title(data: Option<&Data>) -> Option<Title> {
 /// The items by one of their fields, or documents by their titles.
 struct Named<'data> {
     order: Vec<String>,
+    numbers: HashMap<String, usize>,
     items: HashMap<String, One<'data>>,
     missing: One<'data>,
 }
@@ -828,6 +934,7 @@ impl<'data> Named<'data> {
     fn of(list: &List<'data>, field: &str, group: Group) -> Option<Named<'data>> {
         let mut named = Named {
             order: Vec::new(),
+            numbers: HashMap::new(),
             items: HashMap::new(),
             missing: list.missing,
         };
@@ -837,6 +944,7 @@ impl<'data> Named<'data> {
                 Group::Items => name_of(data, field)?.to_string(),
                 Group::Documents => data.title()?.show(),
             };
+            named.numbers.insert(name.clone(), named.order.len());
             named.order.push(name.clone());
             if named.items.insert(name, *one).is_some() {
                 return None;

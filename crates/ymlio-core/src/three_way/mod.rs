@@ -14,7 +14,7 @@ mod edits;
 use crate::parser::{parse, template::has_marks};
 use crate::problem::Result;
 use crate::witness::{self, Doubt};
-pub use crate::witness::{Change, Side};
+pub use crate::witness::{Change, Finding, Side};
 use edits::{join, refuse};
 
 /// Longer texts are left to git.
@@ -46,15 +46,15 @@ pub fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Result<Vec<C
     witness::prove(base, ours, theirs, result).map_err(|Doubt(reason)| refuse(reason))
 }
 
-/// Looks for data that neither side wrote in a text that git joined from their lines. An error means that nobody can say.
-pub fn find_mistake(base: &str, ours: &str, theirs: &str, joined: &str) -> Result<Option<String>> {
+/// Looks at a text that git joined from the lines of both sides. An error means that not everything in it can be judged.
+pub fn judge(base: &str, ours: &str, theirs: &str, joined: &str) -> Result<Option<Finding>> {
     let texts = [base, ours, theirs];
     check_length(&texts)?;
     let is_template = |text: &&str| has_marks(text) && parse(text).is_template();
     if texts.iter().any(is_template) {
         return Err(refuse("it is a template"));
     }
-    witness::find_mistake(base, ours, theirs, joined).map_err(|Doubt(reason)| refuse(reason))
+    witness::judge(base, ours, theirs, joined).map_err(|Doubt(reason)| refuse(reason))
 }
 
 fn check_length(texts: &[&str]) -> Result<()> {

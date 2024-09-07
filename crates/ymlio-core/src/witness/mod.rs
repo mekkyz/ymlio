@@ -10,7 +10,8 @@ mod tables;
 use std::cmp::Ordering;
 use std::ops::RangeInclusive;
 
-pub(crate) use clean::find_mistake;
+pub use clean::Finding;
+pub(crate) use clean::judge;
 pub(crate) use proof::prove;
 
 /// Why something is not proved, for people.

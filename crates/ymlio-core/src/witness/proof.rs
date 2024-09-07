@@ -24,6 +24,9 @@ pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Resul
     {
         return Err(Doubt::other_version());
     }
+    if let Some(double) = texts.iter().find_map(|text| text.double_keys.first()) {
+        return Err(Doubt::new(double.show()));
+    }
     if let Some((name, lines)) = texts.iter().find_map(|text| text.source.double_anchors.first()) {
         return Err(Doubt::new(super::data::twice("anchor", name, *lines)));
     }

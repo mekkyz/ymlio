@@ -868,7 +868,7 @@ features:
   - name: login
     enabled: true
 -> like git: both sides changed features[name=search].enabled
-=== the same with more defaults, so that git is clean and wrong
+=== the same with more defaults, so that it looks like a new name
 features:
   - name: search
     owner: web
@@ -904,7 +904,7 @@ features:
     enabled: false
   - name: login
     enabled: true
--> stop: features[name=export] is not as the two sides wrote it
+-> look: one side renamed features[name=search] to export, the other one changed something in it
 === a block gets a new name, the other side changes something inside
 web:
   a: 1
@@ -933,7 +933,7 @@ front:
   c: 1
   d: 2
   e: 1
--> stop: front is not as the two sides wrote it
+-> look: one side renamed web to front, the other one changed something in it
 === a service is replaced by another one
 services:
   redis:
@@ -1705,7 +1705,7 @@ prod: &d
   cpu: 8
 z: 1
 test: *d
--> stop: test.cpu uses an anchor that the other side changed
+-> look: test.cpu uses an anchor that the other side changed
 === a new alias right behind a value that changes
 a: &x 1
 -> ours
@@ -1747,7 +1747,7 @@ base: &b
   k: 2
 web:
   <<: *b
--> stop: web.k uses an anchor that the other side changed
+-> look: web.k uses an anchor that the other side changed
 === a value disappears behind an alias
 d: &d
   m: 2
@@ -1770,7 +1770,7 @@ u:
 d: &d
   k: 3
 u: *d
--> stop: u.m uses an anchor that the other side changed
+-> look: u.m uses an anchor that the other side changed
 === a value comes in through a merge key
 base: &b
   k: 1
@@ -1797,7 +1797,7 @@ base: &b
 web:
   <<: *b
   z: 1
--> stop: web.secret uses an anchor that the other side changed
+-> look: web.secret uses an anchor that the other side changed
 === another order of two merge keys
 a: &a
   k: 1
@@ -1826,7 +1826,7 @@ b: &b
   k: 2
 web:
   <<: [*b, *a]
--> stop: web.k uses an anchor that the other side changed
+-> look: web.k uses an anchor that the other side changed
 === both add an anchor with the same name
 a: 1
 b: 2
@@ -1897,7 +1897,7 @@ a: &x 1
 b: &x 2
 c: 1
 d: *x
--> stop: d uses an anchor that the other side changed
+-> look: d uses an anchor that the other side changed
 === a new alias to a value that the other side changes
 a: &x 1
 b: 1
@@ -1916,7 +1916,7 @@ a: &x 2
 b: 1
 c: 1
 d: *x
--> stop: d uses an anchor that the other side changed
+-> look: d uses an anchor that the other side changed
 === both add a merge key to the same map
 b1: &b1
   k: 1
@@ -4156,7 +4156,7 @@ services:
   db:
     <<: *common
     image: pg
--> stop: services.db uses an anchor that the other side changed
+-> look: services.db uses an anchor that the other side changed
 === a new double key beside an old one
 o: 1
 o: 1
@@ -4245,7 +4245,7 @@ new:
   o: 1
   p: 1
   x: *d
--> nobody can say: the key k is there twice (lines 2 and 3)
+-> look: one side renamed old to new, the other one changed something in it
 === a new double anchor beside an old one
 o: &o 1
 o2: &o 1
@@ -4910,7 +4910,7 @@ theme: x
 - job:
     name: c
     vars: *v
--> stop: the file uses an anchor that the other side changed
+-> look: the file uses an anchor that the other side changed
 === one side changes the key of an item, the other one takes the entry beside it out
 l:
 - old:
@@ -5784,7 +5784,7 @@ web:
   image: nginx
   replicas: 1
   cpu: 1
--> stop: web.restart is lost
+-> nobody can say: the key restart is there twice (lines 2 and 6)
 === git made a base with marks, and both add the same key at other places
 web:
   image: nginx
@@ -6023,3 +6023,328 @@ a: 5
 b: 1
 c: 2
 -> stop: the file has other items than the two sides wrote
+=== an item gets a new name and the other side changes it, in a file with a copy of it
+- name: a
+  image: x
+  v: 1
+  w: 1
+- name: z
+  image: x
+  v: 1
+  w: 1
+-> ours
+- name: b
+  image: x
+  v: 1
+  w: 1
+- name: z
+  image: x
+  v: 1
+  w: 1
+-> theirs
+- name: a
+  image: x
+  v: 1
+  w: 2
+- name: z
+  image: x
+  v: 1
+  w: 1
+-> git joins them
+- name: b
+  image: x
+  v: 1
+  w: 2
+- name: z
+  image: x
+  v: 1
+  w: 1
+-> look: one side renamed [name=a] to b, the other one changed something in it
+=== a block gets a new name and has an equal one beside it now
+web:
+  image: x
+  v: 1
+  w: 1
+-> ours
+page:
+  image: x
+  v: 1
+  w: 1
+copy:
+  image: x
+  v: 1
+  w: 1
+-> theirs
+web:
+  image: x
+  v: 2
+  w: 1
+-> git joins them
+page:
+  image: x
+  v: 1
+  w: 1
+copy:
+  image: x
+  v: 2
+  w: 1
+-> stop: copy is not as the two sides wrote it
+=== a block gets a new name, and a smaller copy comes in front of it
+web:
+  image: x
+  v: 1
+  w: 1
+  z: 5
+-> ours
+copy:
+  image: x
+  v: 1
+  w: 1
+page:
+  image: x
+  v: 1
+  w: 1
+  z: 5
+-> theirs
+web:
+  image: x
+  v: 2
+  w: 1
+  z: 5
+-> git joins them
+copy:
+  image: x
+  v: 1
+  w: 1
+page:
+  image: x
+  v: 2
+  w: 1
+  z: 5
+-> look: one side renamed web to page, the other one changed something in it
+=== three items get the number of the next one, and the other side changes one
+- name: k-1
+  image: x
+  v: 1
+  w: 1
+- name: k-2
+  image: x
+  v: 1
+  w: 1
+- name: k-3
+  image: x
+  v: 1
+  w: 1
+-> ours
+- name: k-2
+  image: x
+  v: 1
+  w: 1
+- name: k-3
+  image: x
+  v: 1
+  w: 1
+- name: k-4
+  image: x
+  v: 1
+  w: 1
+-> theirs
+- name: k-1
+  image: x
+  v: 1
+  w: 1
+- name: k-2
+  image: x
+  v: 1
+  w: 2
+- name: k-3
+  image: x
+  v: 1
+  w: 1
+-> merged
+- name: k-2
+  image: x
+  v: 1
+  w: 2
+- name: k-3
+  image: x
+  v: 1
+  w: 1
+- name: k-4
+  image: x
+  v: 1
+  w: 1
+=== two items get other names, and the other side changes both
+- name: k-1-a
+  image: x
+  w: 1
+  z: 1
+- name: k-2-b
+  image: x
+  w: 1
+  z: 1
+-> ours
+- name: k-3-b
+  image: x
+  w: 1
+  z: 1
+- name: k-4-a
+  image: x
+  w: 1
+  z: 1
+-> theirs
+- name: k-1-a
+  image: x
+  w: 2
+  z: 1
+- name: k-2-b
+  image: x
+  w: 3
+  z: 1
+-> git joins them
+- name: k-3-b
+  image: x
+  w: 2
+  z: 1
+- name: k-4-a
+  image: x
+  w: 3
+  z: 1
+-> look: one side renamed [name=k-1-a] to k-3-b, the other one changed something in it (and one more place)
+=== a key gets a new name on both sides, and one takes something out
+es-AR:
+  a: 1
+  b: 1
+  c: 1
+-> ours
+es:
+  a: 1
+  b: 1
+-> theirs
+es:
+  a: 1
+  b: 1
+  c: 1
+-> git joins them
+es:
+  a: 1
+  b: 1
+-> fine
+=== a list becomes a map, and the other side changes a value in it
+x:
+  - k: 1
+    v: 1
+    w: 1
+-> ours
+x:
+  a:
+    k: 1
+    v: 1
+    w: 1
+-> theirs
+x:
+  - k: 1
+    v: 1
+    w: 2
+-> git joins them
+x:
+  a:
+    k: 1
+    v: 1
+    w: 2
+-> look: both sides changed x
+=== a long word over several lines
+k: "a,\
+  b,\
+  c,\
+  d"
+-> ours
+k: "a,\
+  b,\
+  b2,\
+  c,\
+  d"
+-> theirs
+k: "a,\
+  b,\
+  c,\
+  c2,\
+  d"
+-> git joins them
+k: "a,\
+  b,\
+  b2,\
+  c,\
+  c2,\
+  d"
+-> fine
+=== an old double key, and a new mistake in another map
+x:
+  k: 1
+  k: 2
+m:
+  a: 1
+  b: 1
+  c: 1
+-> ours
+x:
+  k: 1
+  k: 2
+m:
+  n: 1
+  a: 1
+  b: 1
+  c: 1
+-> theirs
+x:
+  k: 1
+  k: 2
+m:
+  a: 1
+  b: 1
+  c: 1
+  n: 2
+-> git joins them
+x:
+  k: 1
+  k: 2
+m:
+  n: 1
+  a: 1
+  b: 1
+  c: 1
+  n: 2
+-> stop: the key n is there twice (lines 5 and 9)
+=== an old double key, and a change that comes into a copy
+x:
+  k: 1
+  k: 2
+a:
+  p: 1
+  q: 1
+-> ours
+x:
+  k: 1
+  k: 2
+a:
+  q: 1
+n:
+  p: 1
+  q: 1
+-> theirs
+x:
+  k: 1
+  k: 2
+a:
+  p: 1
+  q: 2
+-> git joins them
+x:
+  k: 1
+  k: 2
+a:
+  q: 1
+n:
+  p: 1
+  q: 2
+-> stop: a.q is not as the two sides wrote it
