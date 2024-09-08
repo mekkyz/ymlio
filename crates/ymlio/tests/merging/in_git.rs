@@ -162,11 +162,36 @@ fn a_new_block_above_a_changed_one_is_joined_as_git_does_it() {
     without_ymlio(&mut place);
     place.0.write("a", "");
     let ran = place.git(&["merge-file", "-p", "--diff-algorithm=histogram", "a", "a", "a"]);
-    // a git before 2.44 cannot do it alone
-    if ran.code != 129 {
+    // a git before 2.44 could join other lines
+    if ran.code == 129 {
+        place.git(&["merge", "other"]).says(1, &[]);
+        assert_eq!(place.unmerged(), "f.yml\n");
+    } else {
         place.git(&["merge", "other"]).says(0, &[]);
         assert_eq!(place.0.read("f.yml"), WEB_AND_API);
     }
+}
+
+#[test]
+fn git_shows_what_was_not_checked_and_what_both_sides_changed() {
+    let place = Place::with_branches("f.yml", WEB, &WEB.replace("s: 1\n  m", "s: 9\n  m"), API);
+    let told = "f.yml: git joined the lines, and ymlio could not check all of them: it is a template\n";
+    place.git(&["merge", "other"]).says(0, &[told]);
+    let block = |name: &str, memory: usize| format!("{name}:\n  image: x\n  port: 1\n  memory: {memory}\n");
+    let place = Place::with_branches("f.yml", &block("web", 1), &block("page", 1), &block("web", 2));
+    let told = "f.yml: git joined the lines, have a look: one side renamed web to page, the other one changed something in it\n";
+    place.git(&["merge", "other"]).says(0, &[told]);
+    assert_eq!(place.0.read("f.yml"), block("page", 2));
+    // nothing to say, so nothing is said
+    let place = Place::with_branches(
+        "f.yml",
+        LONG,
+        &LONG.replace("a: 1", "a: 2"),
+        &LONG.replace("e: 1", "e: 2"),
+    );
+    let ran = place.git(&["merge", "other"]);
+    ran.says(0, &[]);
+    assert!(!ran.messages.contains("f.yml"), "{}", ran.messages);
 }
 
 #[cfg(unix)]

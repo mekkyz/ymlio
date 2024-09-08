@@ -117,7 +117,7 @@ fn a_file_with_other_bytes_gets_the_answer_of_git() {
         (output.status.code(), output.stdout),
         (Some(0), b"n: \xFC\na: 2\nb: 1\nc: 1\nd: 2\n".to_vec())
     );
-    assert!(String::from_utf8_lossy(&output.stderr).contains("could not check them: it is not UTF-8 text"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("could not check all of them: it is not UTF-8 text"));
     write("theirs.yml", b"n: \xFC\na: 3\nb: 1\nc: 1\nd: 1\n");
     let output = run();
     assert_eq!(output.status.code(), Some(1));
@@ -190,7 +190,7 @@ fn an_old_git_joins_the_same_lines_as_a_new_one() {
         place.0.run(&["merge", "base.yml", "ours.yml", "theirs.yml"])
     };
     let changed = WEB.replace("s: 1\n  m", "s: 9\n  m");
-    run(WEB, &changed, API).expect(0, WEB_AND_API, &["could not check them: it is a template"]);
+    run(WEB, &changed, API).expect(0, WEB_AND_API, &["could not check all of them: it is a template"]);
     let returns = |text: &str| text.replace('\n', "\r\n");
     run(&returns(WEB), &returns(&changed), &returns(API)).expect(0, &returns(WEB_AND_API), &[]);
     // the other algorithm has no conflict here, and puts the memory of `old` into `new`
