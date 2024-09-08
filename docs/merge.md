@@ -98,7 +98,7 @@ Merge made by the 'ort' strategy.
 - It has to be set up on each computer. The merge button on a website such as GitHub does not use it.
 - The lines `*.yml merge=ymlio` and `*.yaml merge=ymlio` go into your own attributes file, mostly `~/.config/git/attributes`. A rule
   about `merge` in the `.gitattributes` of a project counts more. In repositories without `--install`, the two lines do nothing.
-- If ymlio is missing later, git merges these files alone.
+- If ymlio is missing later, git merges these files alone. A git before 2.44 then has a conflict in each file that both sides changed.
 - `-X ours`, `-X ignore-all-space` and `git checkout --conflict=diff3` do nothing for these files, because git does not tell ymlio about
   them. The setting `merge.conflictStyle` works.
 
@@ -136,16 +136,29 @@ services:
 ```
 
 ymlio changes nothing in such a file. The exit code is 1, and in a repository git shows the file as a conflict, without marks in
-it. Repair the place and `git add` the file.
+it. Repair the place and `git add` the file. It stops like this if
 
-It also stops if a change stands at another entry than the one where it was written. That happens if one side adds a block or an item
-that looks like the one beside it.
+- a key, an anchor, an item, a document or a comment is there twice, and neither side wrote it twice,
+- the file cannot be read any more, or no entry is left in it,
+- a change stands at another entry than the one where it was written, or an entry is lost or there again,
+- one side took an entry out, and the other one changed something in it.
 
-This check is careful. Sometimes it stops although the result can be right:
+If both sides changed the same place and the result can still be right, the exit code is 0, and one line says where to look:
 
-- One side renamed an item, and the other one changed something in it.
-- Both sides added the same item to a list, but at different places. It is then there twice.
+- One side renamed an entry, and the other one changed something in it.
 - One side changed what stands behind an anchor, and the other one uses it at a new place, such as with `<<: *common`.
+- One side made a map out of a list, or the other way round, and the other one changed something in it.
+
+This is a check and no proof. A change can still stand at the wrong place, as with git alone. ymlio cannot see it if
+
+- nothing tells two items or documents apart, or only the order of single words in a list is wrong,
+- it is inside of a text over several lines,
+- the two branches merged each other before. git then makes the common version itself, sometimes with marks of a conflict in it.
+
+Sometimes ymlio stops although the result can be right:
+
+- One side moved an entry below another key or made two out of it, and the other one changed something in it.
+- Both sides added the same item to a list, but at different places. It is then there twice.
 - Both sides changed an item without a name, and a new item is as much like the old one.
 
 ## What is left to git
@@ -155,8 +168,8 @@ This check is careful. Sometimes it stops although the result can be right:
 - Lists that both sides changed, unless every item has its own `name`. Everything in brackets counts as one value.
 - Lists with names too, if both sides added or removed items and git has a conflict anywhere in the file.
 - Templates, files over 5 MB, with more than 200,000 values or with two kinds of line ends, and files with a key that is there twice or
-  with other mistakes. In these files, ymlio does not look at what git joined either. By hand, it says why. If a key was there twice
-  before, it still names a new one.
+  with other mistakes. In these files, ymlio does not check what git joined either, and says so in one line. If only a key was there
+  twice before, it leaves out the map with this key and checks the others.
 - Merges of more than two branches at once, and those with `git merge -s resolve`. git does not ask ymlio there.
 
 ymlio cannot know whether two changes fit together. If one side changes the name of an image and the other one its tag, both are in the
