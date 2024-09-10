@@ -193,6 +193,17 @@ fn an_old_git_joins_the_same_lines_as_a_new_one() {
     run(WEB, &changed, API).expect(0, WEB_AND_API, &["could not check all of them: it is a template"]);
     let returns = |text: &str| text.replace('\n', "\r\n");
     run(&returns(WEB), &returns(&changed), &returns(API)).expect(0, &returns(WEB_AND_API), &[]);
+    // git looks at the end of the files in another way if it is the same over more than 1024 bytes
+    let block = |name: &str, cpu: usize| format!("{name}:\n  image: nginx\n  replicas: 1\n  memory: 1\n  cpu: {cpu}\n");
+    for length in 960..1040 {
+        let end = format!("notes: {}\n", "x".repeat(length));
+        let ran = run(
+            &format!("{{{{ x }}}}\n{}{end}", block("web", 1)),
+            &format!("{{{{ x }}}}\n{}{}{end}", block("web", 1), block("api", 1)),
+            &format!("{{{{ x }}}}\n{}{end}", block("web", 5)),
+        );
+        ran.says(1, &["a conflict is left"]);
+    }
     // the other algorithm has no conflict here, and puts the memory of `old` into `new`
     let block = |name: &str, memory: usize| format!("{name}:\n  image: 1\n  memory: {memory}\n");
     let (web, old, new) = (block("web", 1), block("old", 1), block("new", 1));
