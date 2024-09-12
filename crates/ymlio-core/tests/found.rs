@@ -49,7 +49,10 @@ fn a_deleted_entry_changes_nothing_else() {
 #[cfg(feature = "second-opinion")]
 #[test]
 fn a_merge_has_the_changes_of_both_sides() {
-    each("merge", |input| merging::merging(JUDGES, input));
+    each("merge", |input| {
+        merging::merging(JUDGES, input);
+        merging::known_changes(JUDGES, input);
+    });
 }
 
 #[test]
