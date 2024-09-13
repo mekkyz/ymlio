@@ -179,7 +179,7 @@ fn git_shows_what_was_not_checked_and_what_both_sides_changed() {
     place.git(&["merge", "other"]).says(0, &[told]);
     let block = |name: &str, memory: usize| format!("{name}:\n  image: x\n  port: 1\n  memory: {memory}\n");
     let place = Place::with_branches("f.yml", &block("web", 1), &block("page", 1), &block("web", 2));
-    let told = "f.yml: git joined the lines, have a look: one side renamed web to page, the other one changed something in it\n";
+    let told = "f.yml: git joined the lines, have a look: web is gone on one side, and what the other side changed in it is in page now\n";
     place.git(&["merge", "other"]).says(0, &[told]);
     assert_eq!(place.0.read("f.yml"), block("page", 2));
     // nothing to say, so nothing is said

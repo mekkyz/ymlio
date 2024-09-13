@@ -904,7 +904,7 @@ features:
     enabled: false
   - name: login
     enabled: true
--> look: one side renamed features[name=search] to export, the other one changed something in it
+-> look: features[name=search] is gone on one side, and what the other side changed in it is in export now
 === a block gets a new name, the other side changes something inside
 web:
   a: 1
@@ -933,7 +933,7 @@ front:
   c: 1
   d: 2
   e: 1
--> look: one side renamed web to front, the other one changed something in it
+-> look: web is gone on one side, and what the other side changed in it is in front now
 === a service is replaced by another one
 services:
   redis:
@@ -3216,7 +3216,7 @@ x: &x
   p: 5
 m:
   q: 1
--> stop: one side took m.p out, the other one changed it
+-> fine
 === both add the same item with a name and other values
 l:
 - name: a
@@ -3922,7 +3922,7 @@ steps:
 - uses: cache
   with: x
 - run: c
--> stop: steps has the item "uses: cache" twice, which neither side wrote
+-> stop: steps has the same item twice, which neither side wrote
 === both add the same document at two places
 a: 1
 ---
@@ -4245,7 +4245,7 @@ new:
   o: 1
   p: 1
   x: *d
--> look: one side renamed old to new, the other one changed something in it
+-> look: old is gone on one side, and what the other side changed in it is in new now, and ymlio could not check all lines: the key k is there twice (lines 2 and 3)
 === a new double anchor beside an old one
 o: &o 1
 o2: &o 1
@@ -6059,7 +6059,7 @@ c: 2
   image: x
   v: 1
   w: 1
--> look: one side renamed [name=a] to b, the other one changed something in it
+-> look: [name=a] is gone on one side, and what the other side changed in it is in b now
 === a block gets a new name and has an equal one beside it now
 web:
   image: x
@@ -6121,7 +6121,7 @@ page:
   v: 2
   w: 1
   z: 5
--> look: one side renamed web to page, the other one changed something in it
+-> look: web is gone on one side, and what the other side changed in it is in page now
 === three items get the number of the next one, and the other side changes one
 - name: k-1
   image: x
@@ -6210,7 +6210,7 @@ page:
   image: x
   w: 3
   z: 1
--> look: one side renamed [name=k-1-a] to k-3-b, the other one changed something in it (and one more place)
+-> look: [name=k-1-a] is gone on one side, and what the other side changed in it is in k-3-b now (and one more place)
 === a key gets a new name on both sides, and one takes something out
 es-AR:
   a: 1
@@ -6252,7 +6252,7 @@ x:
     k: 1
     v: 1
     w: 2
--> look: both sides changed x
+-> stop: both sides changed x
 === a long word over several lines
 k: "a,\
   b,\
@@ -7002,3 +7002,629 @@ mode: fast
   t: 0
   r: 5
 -> stop: in the file, more than one item can be the changed one
+=== a list becomes a map, and a change comes one level higher
+hosts:
+- name: web
+  user: www
+  port: 22
+  key: main
+  jump:
+    user: www
+    port: 22
+    key: main
+-> ours
+hosts:
+  web:
+    user: www
+    port: 22
+    key: main
+    jump:
+      user: www
+      port: 22
+      key: main
+-> theirs
+hosts:
+- name: web
+  user: www
+  port: 22
+  key: main
+  jump:
+    user: www
+    port: 2222
+    key: main
+-> git joins them
+hosts:
+  web:
+    user: www
+    port: 2222
+    key: main
+    jump:
+      user: www
+      port: 22
+      key: main
+-> stop: both sides changed hosts
+=== both fill an empty key with the same item
+env:
+  # database
+-> ours
+env:
+  - name: URL
+    value: a
+  # database
+-> theirs
+env:
+  # database
+  - name: URL
+    value: b
+-> git joins them
+env:
+  - name: URL
+    value: a
+  # database
+  - name: URL
+    value: b
+-> stop: both sides changed env
+=== an item with a map first moves and changes, the other side takes it out
+ingress:
+  - from: {app: db}
+    port: 70
+  - from: {app: web}
+    port: 80
+-> ours
+ingress:
+  - from: {app: web}
+    port: 80
+-> theirs
+ingress:
+  - from: {app: web}
+    port: 80
+  - from: {app: db}
+    port: 71
+-> git joins them
+ingress:
+  - from: {app: web}
+    port: 80
+  - from: {app: db}
+    port: 71
+-> stop: one side took ingress[from=app: db] out, the other one changed it
+=== one block becomes two, and the other side changes it
+services:
+  web:
+    image: shop:1.4
+    restart: always
+    replicas: 2
+    memory: 1g
+-> ours
+services:
+  web-blue:
+    image: shop:1.4
+    restart: always
+    replicas: 2
+    memory: 2g
+  web-green:
+    image: shop:1.4
+    restart: always
+    replicas: 2
+    memory: 1g
+-> theirs
+services:
+  web:
+    image: shop:1.4
+    restart: always
+    replicas: 5
+    memory: 1g
+-> git joins them
+services:
+  web-blue:
+    image: shop:1.4
+    restart: always
+    replicas: 2
+    memory: 2g
+  web-green:
+    image: shop:1.4
+    restart: always
+    replicas: 5
+    memory: 1g
+-> look: services.web is gone on one side, and what the other side changed in it is in web-green now
+=== one rule becomes two, and the other side changes it
+rules:
+  - alert: DiskFull
+    expr: disk_free < 5
+    for: 5m
+    severity: page
+-> ours
+rules:
+  - alert: DiskFullWarning
+    expr: disk_free < 20
+    for: 5m
+    severity: mail
+  - alert: DiskFullCritical
+    expr: disk_free < 5
+    for: 5m
+    severity: page
+-> theirs
+rules:
+  - alert: DiskFull
+    expr: disk_free < 5
+    for: 15m
+    severity: page
+-> git joins them
+rules:
+  - alert: DiskFullWarning
+    expr: disk_free < 20
+    for: 5m
+    severity: mail
+  - alert: DiskFullCritical
+    expr: disk_free < 5
+    for: 15m
+    severity: page
+-> look: rules[alert=DiskFull] is gone on one side, and what the other side changed in it is in alert: DiskFullCritical now
+=== a name in metadata changes, and the other side changes the size
+volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      storage: 1Gi
+-> ours
+volumeClaimTemplates:
+  - metadata:
+      name: data-v2
+    spec:
+      storage: 1Gi
+-> theirs
+volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      storage: 9Gi
+-> git joins them
+volumeClaimTemplates:
+  - metadata:
+      name: data-v2
+    spec:
+      storage: 9Gi
+-> look: volumeClaimTemplates[name=data] is gone on one side, and what the other side changed in it is in name: data-v2 now
+=== the defaults change with something else in the block that uses them now
+x-common: &common
+  restart: always
+  timeout: 10
+services:
+  web:
+    <<: *common
+    image: shop
+  db:
+    image: postgres
+    port: 5432
+    user: pg
+-> ours
+x-common: &common
+  restart: always
+  timeout: 30
+services:
+  web:
+    <<: *common
+    image: shop
+  db:
+    image: postgres
+    port: 5432
+    user: admin
+-> theirs
+x-common: &common
+  restart: always
+  timeout: 10
+services:
+  web:
+    <<: *common
+    image: shop
+  db:
+    <<: *common
+    image: postgres
+    port: 5432
+    user: pg
+-> git joins them
+x-common: &common
+  restart: always
+  timeout: 30
+services:
+  web:
+    <<: *common
+    image: shop
+  db:
+    <<: *common
+    image: postgres
+    port: 5432
+    user: admin
+-> look: services.db.timeout uses an anchor that the other side changed
+=== one side takes the defaults out of a block, the other one changes them
+base: &base
+  tries: 1
+web:
+  <<: *base
+  port: 80
+-> ours
+base: &base
+  tries: 2
+web:
+  <<: *base
+  port: 80
+-> theirs
+base: &base
+  tries: 1
+web:
+  port: 80
+-> git joins them
+base: &base
+  tries: 2
+web:
+  port: 80
+-> fine
+=== one item stops using the defaults, and they change
+x-common: &common
+  timeout: 10
+jobs:
+  - match: {branch: main}
+    <<: *common
+-> ours
+x-common: &common
+  timeout: 30
+jobs:
+  - match: {branch: dev}
+  - match: {branch: main}
+    <<: *common
+-> theirs
+x-common: &common
+  timeout: 10
+jobs:
+  - match: {branch: main}
+-> git joins them
+x-common: &common
+  timeout: 30
+jobs:
+  - match: {branch: dev}
+  - match: {branch: main}
+-> fine
+=== both copy an item with an old double key
+l:
+  - name: a
+    x: 1
+    x: 2
+  - name: z
+-> ours
+l:
+  - name: b
+    x: 1
+    x: 2
+  - name: a
+    x: 1
+    x: 2
+  - name: z
+-> theirs
+l:
+  - name: a
+    x: 1
+    x: 2
+  - name: z
+  - name: c
+    x: 1
+    x: 2
+-> git joins them
+l:
+  - name: b
+    x: 1
+    x: 2
+  - name: a
+    x: 1
+    x: 2
+  - name: z
+  - name: c
+    x: 1
+    x: 2
+-> nobody can say: the key x is there twice (lines 3 and 4)
+=== the only container gets a new image, and the other side changes its command
+c:
+- image: x:1
+  a: 1
+  command: run
+-> ours
+c:
+- image: x:2
+  a: 1
+  command: run
+-> theirs
+c:
+- image: x:1
+  a: 1
+  command: stop
+-> git joins them
+c:
+- image: x:2
+  a: 1
+  command: stop
+-> fine
+=== both change something in a play that starts with its tasks
+- block:
+  - run: a
+    x: 1
+  - run: b
+    x: 1
+  - run: c
+    x: 1
+  when: q
+- hosts: h
+-> ours
+- block:
+  - run: a
+    x: 2
+  - run: b
+    x: 1
+  - run: c
+    x: 1
+  when: q
+- hosts: h
+-> theirs
+- block:
+  - run: a
+    x: 1
+  - run: b
+    x: 1
+  - run: c
+    x: 2
+  when: q
+- hosts: h
+-> git joins them
+- block:
+  - run: a
+    x: 2
+  - run: b
+    x: 1
+  - run: c
+    x: 2
+  when: q
+- hosts: h
+-> fine
+=== both add a step that starts alike, and they are two different ones
+steps:
+  - uses: actions/checkout@v4
+  - run: npm ci
+  - run: npm test
+  - run: npm run build
+-> ours
+steps:
+  - uses: actions/checkout@v4
+  - run: npm ci
+  - run: npm test
+  - uses: actions/upload-artifact@v4
+    with:
+      name: coverage
+  - run: npm run build
+-> theirs
+steps:
+  - uses: actions/checkout@v4
+  - run: npm ci
+  - run: npm test
+  - run: npm run build
+  - uses: actions/upload-artifact@v4
+    with:
+      name: site
+-> git joins them
+steps:
+  - uses: actions/checkout@v4
+  - run: npm ci
+  - run: npm test
+  - uses: actions/upload-artifact@v4
+    with:
+      name: coverage
+  - run: npm run build
+  - uses: actions/upload-artifact@v4
+    with:
+      name: site
+-> fine
+=== both only move words in a list
+- a
+- b
+- c
+- d
+- e
+- f
+-> ours
+- b
+- a
+- c
+- d
+- e
+- f
+-> theirs
+- a
+- b
+- c
+- e
+- d
+- f
+-> git joins them
+- b
+- a
+- c
+- e
+- d
+- f
+-> fine
+=== both take out the same word, and one moves another one
+- a
+- b
+- c
+- d
+- e
+-> ours
+- a
+- b
+- c
+- d
+-> theirs
+- b
+- a
+- c
+- d
+-> git joins them
+- b
+- a
+- c
+- d
+-> fine
+=== a comment in a play that the other side copies
+- hosts: web
+  tasks:
+    - apt: nginx
+      when: a
+      become: true
+-> ours
+- hosts: web
+  tasks:
+    - apt: nginx
+      # only there
+      when: a
+      become: true
+-> theirs
+- hosts: web
+  tasks:
+    - apt: nginx
+      when: a
+      become: false
+- hosts: mail
+  tasks:
+    - apt: nginx
+      when: a
+      become: true
+-> git joins them
+- hosts: web
+  tasks:
+    - apt: nginx
+      # only there
+      when: a
+      become: false
+- hosts: mail
+  tasks:
+    - apt: nginx
+      when: a
+      become: true
+-> fine
+=== a step with a new name, and another step without any
+steps:
+  - uses: actions/checkout@v4
+  - name: Test
+    run: make test
+    env:
+      CI: 1
+-> ours
+steps:
+  - uses: actions/checkout@v4
+  - name: Test all
+    run: make test
+    env:
+      CI: 1
+-> theirs
+steps:
+  - uses: actions/checkout@v4
+  - name: Test
+    run: make test
+    env:
+      CI: 2
+-> git joins them
+steps:
+  - uses: actions/checkout@v4
+  - name: Test all
+    run: make test
+    env:
+      CI: 2
+-> look: steps[name=Test] is gone on one side, and what the other side changed in it is in name: Test all now
+=== a new name, and an old double key at another place
+a:
+  k: 1
+  k: 2
+x: 1
+y: 1
+z: 1
+web:
+  p: 1
+  q: 1
+  r: 1
+  s: 1
+-> ours
+a:
+  k: 1
+  k: 2
+  c: 1
+x: 1
+y: 1
+z: 1
+site:
+  p: 1
+  q: 1
+  r: 1
+  s: 1
+-> theirs
+a:
+  k: 1
+  k: 2
+x: 1
+y: 1
+z: 1
+web:
+  p: 1
+  q: 1
+  r: 1
+  s: 2
+-> git joins them
+a:
+  k: 1
+  k: 2
+  c: 1
+x: 1
+y: 1
+z: 1
+site:
+  p: 1
+  q: 1
+  r: 1
+  s: 2
+-> look: web is gone on one side, and what the other side changed in it is in site now, and ymlio could not check all lines: the key k is there twice (lines 2 and 3)
+=== two equal blocks get new names
+services:
+  web:
+    image: node
+    mem_limit: 256M
+    init: true
+  db:
+    image: node
+    mem_limit: 256M
+    init: true
+-> ours
+services:
+  web2:
+    image: node
+    mem_limit: 256M
+    init: true
+  db2:
+    image: node
+    mem_limit: 256M
+    init: true
+-> theirs
+services:
+  web:
+    image: node
+    mem_limit: 512M
+    init: true
+  db:
+    image: node
+    mem_limit: 256M
+    init: true
+-> git joins them
+services:
+  web2:
+    image: node
+    mem_limit: 512M
+    init: true
+  db2:
+    image: node
+    mem_limit: 256M
+    init: true
+-> look: services.web is gone on one side, and what the other side changed in it is in web2 now

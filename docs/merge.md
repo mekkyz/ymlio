@@ -138,16 +138,16 @@ services:
 ymlio changes nothing in such a file. The exit code is 1, and in a repository git shows the file as a conflict, without marks in
 it. Repair the place and `git add` the file. It stops like this if
 
-- a key, an anchor, an item, a document or a comment is there twice, and neither side wrote it twice,
+- a key, an anchor, an item or a document is there twice, or a comment twice at one place, and neither side wrote it twice,
 - the file cannot be read any more, or no entry is left in it,
 - a change stands at another entry than the one where it was written, or an entry is lost or there again,
 - one side took an entry out, and the other one changed something in it.
 
 If both sides changed the same place and the result can still be right, the exit code is 0, and one line says where to look:
 
-- One side renamed an entry, and the other one changed something in it.
+- One side gave an entry another name or made two out of it, and the other one changed something in it. The line says where this change
+  is now. A new first entry, such as `- image: nginx:1.29`, is only told if the list also grew.
 - One side changed what stands behind an anchor, and the other one uses it at a new place, such as with `<<: *common`.
-- One side made a map out of a list, or the other way round, and the other one changed something in it.
 
 This is a check and no proof. A change can still stand at the wrong place, as with git alone. ymlio cannot see it if
 
@@ -158,7 +158,8 @@ This is a check and no proof. A change can still stand at the wrong place, as wi
 
 Sometimes ymlio stops although the result can be right:
 
-- One side moved an entry below another key or made two out of it, and the other one changed something in it.
+- One side moved an entry below another key, made a map out of a list, or gave an entry a new name beside another one that looks just
+  like it, and the other one changed something in it.
 - Both sides added the same item to a list, but at different places. It is then there twice.
 - Both sides changed the same item, and nothing tells it apart from a new one that looks like it.
 

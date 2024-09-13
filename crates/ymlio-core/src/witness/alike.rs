@@ -109,7 +109,7 @@ pub(super) fn count_names(items: &mut [(&mut Look, [usize; 3])]) {
 #[derive(Debug)]
 pub(super) struct Lone<'data> {
     pub(super) place: usize,
-    /// Its number in the list. A map has no order.
+    /// Its number in the list.
     pub(super) number: Option<usize>,
     pub(super) look: Look<'data>,
 }
@@ -117,8 +117,16 @@ pub(super) struct Lone<'data> {
 /// More comparisons than this are not made for one block.
 const MOST_PAIRS: usize = 100_000;
 
-/// The old and the new names that can only belong together: no other one is as much alike, or all have the same order.
-pub(super) fn pairs(olds: &[Lone], news: &[Lone]) -> Vec<[usize; 2]> {
+/// An old and a new name that can only belong together.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Pair {
+    pub(super) places: [usize; 2],
+    /// There are more new names than old ones.
+    pub(super) has_more: bool,
+}
+
+/// The names of which no other one is as much alike, or that all have the same order.
+pub(super) fn pairs(olds: &[Lone], news: &[Lone]) -> Vec<Pair> {
     if olds.len() * news.len() > MOST_PAIRS {
         return Vec::new();
     }
@@ -142,7 +150,10 @@ pub(super) fn pairs(olds: &[Lone], news: &[Lone]) -> Vec<[usize; 2]> {
             let has_same_rank =
                 old.number.is_some() && olds.len() == news.len() && rank(&old_numbers, old) == rank(&new_numbers, new);
             if is_like || has_same_rank {
-                found.push([old.place, new.place]);
+                found.push(Pair {
+                    places: [old.place, new.place],
+                    has_more: news.len() > olds.len(),
+                });
             }
         }
     }
