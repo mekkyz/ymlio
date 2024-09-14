@@ -604,7 +604,10 @@ impl<'data> Search<'data> {
             return Some(show_double(double, &place, group));
         }
         if counted.iter().all(Counted::is_right) {
-            return Some(format!("{place} has another order than the two sides wrote"));
+            // the ones that are not counted can be the reason
+            let is_clear = |one: &One| one.data != Some(&Data::Unclear);
+            let are_clear = lists.iter().flat_map(|list| &list.items).all(is_clear);
+            return are_clear.then(|| format!("{place} has another order than the two sides wrote"));
         }
         // only what an alias leads to can differ from what a side wrote
         let as_written = lists
