@@ -168,7 +168,7 @@ tab key completes the keys of the file while you type.
 | `.spec.replicas` | `spec.replicas` |
 | `.ports[0]` | `ports[0]` |
 | `.containers[] \| select(.name == "web") \| .image` | `containers[name=web].image` |
-| `.containers[].image` | `containers[*].image` |
+| `.ports[].name` | `ports[*].name` |
 | `.. \| select(has("image")) \| .image` | `[**].image` |
 | `.services[] \| select(has("restart") \| not) \| path` | `get --path FILE 'services[*]' --without 'services[*].restart'` |
 | `.["database.yml"].production` | `'"database.yml".production'` or `/database.yml/production` |
