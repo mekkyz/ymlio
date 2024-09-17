@@ -5,9 +5,9 @@ import { withWholeWords } from "./flags.js";
 
 const code = /(?<=<code [^<>]*>)[^<]+(?=<\/code>)/g;
 
-/** A long path in a table breaks before its next part. */
+/** A long path in a table breaks before its next part, and an expression after a bracket. */
 const inParts = (text) => {
-  const parts = text.length > 20 ? text.split(/(?<=[\]"])(?=\.)|(?<=\w)(?=[[/])/) : [];
+  const parts = text.length > 20 ? text.split(/(?<=[\]"])(?=\.)|(?<=\w)(?=[[/])|(?<=\()(?=\w)/) : [];
   return parts.length > 1 ? parts.map(withWholeWords).join("<wbr>") : text;
 };
 
