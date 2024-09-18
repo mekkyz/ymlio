@@ -27,10 +27,12 @@ need double quotes. A path that starts with / is a JSON Pointer.
 [*] is every entry of a map or a list, and [**] is any depth. Then, and for a
 folder or a pattern in quotes as FILE, each value is one line, from all
 documents. Maps and lists between them are left out, and a note says so. If
-nothing is found, a note says that, and the exit code is 0.
+nothing is found, a note says that, and the exit code is 0. 'ymlio paths' has
+the file, the line and the path in front of each value.
 
---where and --without choose documents, or entries if they start with the same
-[*] as PATH.
+--where and --without choose documents. If they start with the same [*] as PATH,
+they choose entries: with the path 'services[*].image', --without
+'services[*].restart' leaves the services that have no restart.
 
 FILE:LINE is the value on this line, and --path prints the path that leads
 there. If several documents (---) have the path, --document chooses one. In a

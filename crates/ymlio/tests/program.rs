@@ -267,7 +267,7 @@ fn mistakes_come_with_the_whole_corrected_command() {
             ],
         ),
         (vec!["completion", "tcsh"], vec!["SHELL is one of bash"]),
-        (vec!["why", ".", "a"], vec![". is a folder", "name a file in it"]),
+        (vec!["why", ".", "a"], vec![". is a folder", "ymlio paths ."]),
         (vec!["get", ".", "a"], vec!["the only file in . has no a"]),
     ] {
         place.run(&arguments).expect(2, "", &messages);

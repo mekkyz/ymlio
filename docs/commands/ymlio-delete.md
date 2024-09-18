@@ -13,7 +13,7 @@ Comments above, beside and directly below an entry go with it, and a note names 
 
 All paths refer to the file as it is now, so `a[0]` `a[1]` are the first two items, and `a[*]` is every item. `FILE` can be a folder or a pattern in quotes, then the entries are removed in all files that have them, or in none.
 
-`--where` and `--without` choose documents, or entries if they start with the same `[*]` as `PATH`.
+`--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries: with the path `services[*].ports`, `--without` `services[*].restart` is about the services that have no restart.
 
 With `-` as `FILE`, the changed text is printed. `FILE:LINE` is the value on this line.
 

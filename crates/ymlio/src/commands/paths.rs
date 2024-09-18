@@ -25,8 +25,9 @@ Each line has the path, a tab and the value. A line break in a value is shown as
 For a folder or a pattern in quotes, FILE:LINE and a tab come first. In a
 terminal, the line number comes first. 'ymlio FILE' does the same in a pipe.
 
---where and --without choose documents, or entries if they start with the same
-[*] as PATH.",
+--where and --without choose documents. If they start with the same [*] as PATH,
+they choose entries: with the path 'services[*].image', --without
+'services[*].restart' leaves the services that have no restart.",
     usage: "FILE [PATH] [OPTIONS]",
     examples: "
   ymlio paths compose.yml | grep image

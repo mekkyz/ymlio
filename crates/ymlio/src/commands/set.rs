@@ -30,8 +30,8 @@ FILE can be a folder or a pattern in quotes. Then all values at PATH are changed
 in all files, or none, and a list shows them. --create then needs --where or a
 [*]. Templates with lines such as '{{- if }}' are left out and named.
 
---where and --without choose documents, or entries if they start with the same
-[*] as PATH. They compare texts: port=80 finds 80 and \"80\", but not 0x50.
+--where and --without choose documents. If they start with the same [*] as PATH,
+they choose entries, such as single services. =80 finds 80 and \"80\", not 8080.
 
 With - as FILE, the changed text is printed. FILE:LINE is the value there.",
     usage: "FILE PATH VALUE [PATH VALUE]... [OPTIONS]\nFILE:LINE VALUE [OPTIONS]",
@@ -59,7 +59,7 @@ fn define(command: Command) -> Command {
         )
         .arg(dry_run("Show the changed lines, write nothing"))
         .arg(switch("text", "Write every VALUE as a text, exactly as given"))
-        .arg(switch("yaml", "Read every VALUE as YAML, also in place of a text"))
+        .arg(switch("yaml", "Read every VALUE as YAML, with its # comment"))
         .arg(switch(
             "create",
             "Add all maps and lists that are missing, and keys\nthat look like a typo",
