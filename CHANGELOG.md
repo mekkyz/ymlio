@@ -8,6 +8,8 @@ What changed for users of ymlio, the newest version first.
 
 - `ymlio log` also works in a copy made with `git clone --filter=blob:none` if git is older, such as the one of Ubuntu 24.04. Before, it
   stopped with `unexpected end of file`.
+- The tip for a path that several documents have names one of these documents. Before, it could name another one, and a copied command
+  changed the wrong place.
 
 ## 1.0.3, 2026-12-23
 

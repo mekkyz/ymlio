@@ -203,6 +203,27 @@ fn set_refuses_what_is_probably_a_mistake() {
 }
 
 #[test]
+fn a_tip_for_several_documents_leads_to_the_first_one_that_has_the_path() {
+    for title in [
+        "",
+        "kind: Pod\n",
+        "kind: Pod\nmetadata: {name: web}\n",
+        "kind: Pod\nmetadata: {name: my web}\n",
+        "kind: Pod\nmetadata: {name: \"{{ x }}\"}\n",
+    ] {
+        let text = format!("a: 1\n---\n{title}b: 1\n---\n{title}b: 2\n");
+        let place = Workplace::new(&[("d.yml", &text)]);
+        let ran = place.run(&["set", "d.yml", "b", "3"]);
+        ran.expect(2, "", &["2 documents have this path"]);
+        let (_, document) = ran.messages.rsplit_once(" --document ").unwrap();
+        place
+            .run(&["set", "d.yml", "b", "3", "--document", document.trim()])
+            .expect(0, "", &["1 line changed"]);
+        assert_eq!(place.read("d.yml"), text.replace("b: 1", "b: 3"));
+    }
+}
+
+#[test]
 fn a_new_key_called_star_is_never_advised() {
     let place = Workplace::new(&[("compose.yml", COMPOSE), ("cors.yml", "cors:\n  '*':\n    allow: no\n")]);
     let before = place.all();
