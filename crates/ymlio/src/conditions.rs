@@ -4,6 +4,7 @@ use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::spelling::read_path;
 use clap::{Arg, ArgAction, Command};
+use std::collections::BTreeSet;
 use ymlio_core::suggest::closest;
 use ymlio_core::{Address, Kind, Match, NodeId, Tree};
 
@@ -233,12 +234,12 @@ impl Condition {
         if self.is_without { "--where" } else { "--without" }
     }
 
-    /// The same condition with a value of the file that is close to this one.
+    /// The same condition with the value of the file that was probably meant.
     pub(crate) fn similar(&self, tree: &Tree) -> Option<String> {
         let wanted = self.value.as_deref()?;
         let ids = (0..tree.documents().len()).filter_map(|number| self.values_in(tree, number).ok());
-        let values: Vec<_> = ids.flatten().filter_map(|id| text_of(tree, id)).collect();
-        let value = closest(wanted, values.iter().map(String::as_str)).filter(|value| *value != wanted)?;
+        let values: BTreeSet<_> = ids.flatten().filter_map(|id| text_of(tree, id)).collect();
+        let value = similar_value(wanted, &values)?;
         Some(format!("{}{value}", self.typed.strip_suffix(wanted)?))
     }
 
@@ -310,6 +311,28 @@ fn fit<'conditions>(
         }
     }
     Ok(fit)
+}
+
+/// The only value that starts with the wanted one, otherwise the closest one. Another number is no slip: `postgres:14` is not
+/// what somebody means with `postgres:16`.
+fn similar_value<'value>(wanted: &str, values: &'value BTreeSet<String>) -> Option<&'value str> {
+    let digits = |text: &str| {
+        let mut digits: Vec<char> = text.chars().filter(char::is_ascii_digit).collect();
+        digits.sort_unstable();
+        digits
+    };
+    let rest = |text: &str| text.replace(|letter: char| letter.is_ascii_digit(), "");
+    let is_other_number = |value: &str| rest(value) == rest(wanted) && digits(value) != digits(wanted);
+    let known = || {
+        let values = values.iter().map(String::as_str);
+        values.filter(|value| *value != wanted && !is_other_number(value))
+    };
+    let mut longer = known().filter(|value| !wanted.is_empty() && value.starts_with(wanted));
+    match (longer.next(), longer.next()) {
+        (Some(only), None) => Some(only),
+        (Some(_), Some(_)) => None,
+        (None, _) => closest(wanted, known()),
+    }
 }
 
 /// `None` for a map or a list.

@@ -757,6 +757,36 @@ fn a_key_that_nobody_has_can_stand_behind_without() {
 }
 
 #[test]
+fn a_tip_offers_a_value_that_was_probably_meant() {
+    let text = "a: {image: \"postgres:14\"}\nb: {image: \"postgres:16-alpine\"}\nc: {image: \"redis:7\"}\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    for (typed, right) in [
+        ("postgres:16", Some("postgres:16-alpine")),
+        ("redis", Some("redis:7")),
+        ("postgers:14", Some("postgres:14")),
+        ("Redis:7", Some("redis:7")),
+        // another version, or two that fit
+        ("postgres:15", None),
+        ("postgres", None),
+        ("redis:77", None),
+    ] {
+        for flag in ["--where", "--without"] {
+            let condition = format!("[*].image={typed}");
+            let ran = place.run(&["set", "a.yml", "[*].image", "x", flag, &condition]);
+            assert_eq!(ran.code, 2, "{}", ran.messages);
+            match right {
+                Some(right) => {
+                    let tip = format!("did you mean ymlio set a.yml '[*].image' x {flag} '[*].image={right}'\n");
+                    assert!(ran.messages.contains(&tip), "{typed}: {}", ran.messages);
+                }
+                None => assert!(!ran.messages.contains("did you mean"), "{typed}: {}", ran.messages),
+            }
+        }
+    }
+    assert_eq!(place.read("a.yml"), text);
+}
+
+#[test]
 fn the_list_of_changes_has_the_line_of_the_key() {
     let place = place();
     place
