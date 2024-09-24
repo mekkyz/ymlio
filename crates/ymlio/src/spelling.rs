@@ -1,7 +1,7 @@
 //! Keys that none of the files has, and the ones that were probably meant.
 
 use crate::command_line::Call;
-use crate::conditions::Condition;
+use crate::conditions::{AtEntries, Condition};
 use crate::failure::{Failure, Result};
 use crate::files::read_content;
 use crate::places::Named;
@@ -21,6 +21,11 @@ pub(crate) struct Spelling {
     can_be_missing: bool,
     /// True if a file has the key and the value of the condition.
     fits: bool,
+    /// The path, and what its entries have of the condition.
+    path: Address,
+    at_entries: AtEntries,
+    /// The way from the entries on, if the key and the value are deeper there.
+    deeper: Option<Address>,
     /// The same `--without` with a value that is there.
     other_value: Option<String>,
     /// What stands behind the address, such as `=nginx:1.27`.
@@ -131,6 +136,9 @@ impl Spelling {
             condition: None,
             can_be_missing: false,
             fits: false,
+            path: Address::default(),
+            at_entries: AtEntries::default(),
+            deeper: None,
             other_value: None,
             end: String::new(),
             entries: None,
@@ -155,6 +163,7 @@ impl Spelling {
             end: condition.end(),
             entries: has_entries.then(|| path.split_at_star(path.count_stars()).0),
             condition: Some(condition.clone()),
+            path: path.clone(),
             ..Spelling::of_path(&condition.typed, &condition.address)
         }
     }
@@ -162,6 +171,10 @@ impl Spelling {
     pub(crate) fn look(&mut self, tree: &Tree) {
         if let Some(condition) = &self.condition {
             self.fits = self.fits || condition.is_somewhere(tree);
+            self.at_entries = self.at_entries.max(condition.at_entries(tree, &self.path));
+            if self.at_entries == AtEntries::Nothing && self.deeper.is_none() {
+                self.deeper = condition.deeper(tree, &self.path);
+            }
             if !self.fits && self.other_value.is_none() {
                 self.other_value = condition.similar(tree);
             }
@@ -202,24 +215,50 @@ impl Spelling {
                 None => failure.tip(YQ),
             });
         }
+        if let Some(deeper) = self.deeper() {
+            let message = format!("no entry here has {}{}", self.typed, self.but_deeper());
+            return Some(Failure::new(message).tip(self.tip(call, deeper)));
+        }
         let meant = self.meant.as_ref().filter(|_| !self.is_there)?;
         let message = format!("nothing here has {}, but there is {meant}", self.address);
         Some(Failure::new(message).tip(self.tip(call, meant)))
     }
 
-    /// What to say about a `--without` that leaves out nothing because its value is nowhere, and what was probably meant.
+    fn deeper(&self) -> Option<&Address> {
+        self.deeper.as_ref().filter(|_| self.at_entries == AtEntries::Nothing)
+    }
+
+    /// For the end of a message, empty if the key is not deeper than the condition says.
+    pub(crate) fn but_deeper(&self) -> String {
+        let deeper = self.deeper();
+        deeper.map_or_else(String::new, |deeper| format!(", but there is {deeper}{}", self.end))
+    }
+
+    /// What to say about a `--without` that leaves out nothing because no entry has its value, and what was probably meant.
     pub(crate) fn idle(&self, call: &Call) -> Option<(String, String)> {
-        let condition = self.condition.as_ref().filter(|one| one.is_without && !self.fits)?;
-        condition.has_value().then_some(())?;
+        let condition = self
+            .condition
+            .as_ref()
+            .filter(|one| one.is_without && one.has_value())?;
+        let has = match self.at_entries {
+            _ if !self.fits => "nothing here",
+            AtEntries::Nothing | AtEntries::Key => "no entry here",
+            AtEntries::NoEntry | AtEntries::Value => return None,
+        };
         let tip = |other: &String| call.did_you_mean_everywhere(&self.typed, other);
-        let message = nothing_has(&condition.typed);
+        let message = leaves_out_nothing(has, &condition.typed);
         Some((message, self.other_value.as_ref().map(tip).unwrap_or_default()))
     }
 
-    /// The same for a key that is nowhere. This can be right, so it is no error.
+    /// The same for a key alone. This can be right, so it is no error for every command.
     pub(crate) fn idle_key(&self) -> Option<String> {
-        let condition = self.condition.as_ref().filter(|one| one.is_without && !self.is_there)?;
-        Some(nothing_has(&condition.typed))
+        let condition = self.condition.as_ref().filter(|one| one.is_without)?;
+        let has = match self.at_entries {
+            _ if !self.is_there => "nothing here",
+            AtEntries::Nothing => "no entry here",
+            _ => return None,
+        };
+        Some(leaves_out_nothing(has, &condition.typed))
     }
 
     /// The command with another path if this one starts with a key that is nowhere.
@@ -251,8 +290,8 @@ impl Spelling {
     }
 }
 
-fn nothing_has(typed: &str) -> String {
-    format!("nothing here has {typed}, so --without leaves out nothing")
+fn leaves_out_nothing(who: &str, typed: &str) -> String {
+    format!("{who} has {typed}, so --without leaves out nothing")
 }
 
 fn leads_somewhere(tree: &Tree, address: &Address) -> bool {
