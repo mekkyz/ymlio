@@ -732,14 +732,15 @@ fn a_key_that_nobody_has_can_stand_behind_without() {
     let ran = place.run(&same);
     ran.says(0, &["changed compose.yml (3 lines added"]);
     assert!(!ran.messages.contains(note), "{}", ran.messages);
-    let delete = [
-        "delete",
+    let set = [
+        "set",
         "compose.yml",
         "services[*].init",
+        "1",
         "--without",
         "services[*].keep",
     ];
-    place.run(&delete).says(
+    place.run(&set).says(
         0,
         &["note: compose.yml: nothing here has services[*].keep, so --without leaves out nothing\n"],
     );
@@ -759,6 +760,39 @@ fn a_key_that_nobody_has_can_stand_behind_without() {
                 "5 values in 2 files changed",
             ],
         );
+}
+
+#[test]
+fn delete_stops_if_the_key_behind_without_is_nowhere() {
+    let place = place();
+    let before = place.all();
+    for (file, path, key, has) in [
+        ("compose.yml", "services[*].image", "services[*].keep", "nothing here"),
+        ("compose.yml", "services[*].image", "keep", "nothing here"),
+        ("compose.yml", "services.db", "keep", "nothing here"),
+        ("compose.yml:3", "", "keep", "nothing here"),
+        (".", "[**].image", "[**].keep", "nothing here"),
+        ("k8s", "[**].image", "[**].metadata", "no entry here"),
+    ] {
+        let mut arguments = vec!["delete", file, path, "--without", key];
+        arguments.retain(|word| !word.is_empty());
+        let name = file.split(':').next().unwrap();
+        let message = format!(
+            "error: {name}: {has} has {key}, so --without leaves out nothing\n\n  \
+             tip: take this --without away if that is right\n"
+        );
+        place.run(&arguments).expect(2, "", &[&message]);
+    }
+    // nothing would go, so a script can run it again
+    let gone = [
+        "delete",
+        "compose.yml",
+        "services[*].gone",
+        "--without",
+        "services[*].keep",
+    ];
+    place.run(&gone).says(0, &["compose.yml stays as it is"]);
+    assert_eq!(place.all(), before);
 }
 
 #[test]
