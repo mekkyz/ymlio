@@ -15,6 +15,8 @@ What changed for users of ymlio, the newest version first.
 - `combine --into --delete` names the comments that go with a document, such as a copyright line at the top of the file.
 - `set` with a folder leaves out a template that it cannot read, as it does with other templates, and changes the other files. Before, one
   such file stopped everything.
+- For a path below a value that a template writes, such as `resources.limits` below `{{ toYaml .Values.resources }}`, the message names this
+  action. Before, it said `this is an empty value`.
 
 ## 1.0.3, 2026-12-23
 

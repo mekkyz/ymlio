@@ -184,6 +184,18 @@ fn what_only_the_template_knows_is_refused() {
             "a",
             "on line 3 can add something to this value",
         ),
+        (
+            HELM,
+            0,
+            "spec.template.spec.containers[0].resources.limits",
+            "resources: the template action {{ toYaml .Values.resources | indent 12 }} on line 40",
+        ),
+        (
+            JINJA,
+            0,
+            "users[0].name.first",
+            "users[0].name: the template action {{ user.name }} on line 4",
+        ),
         (JINJA, 0, "users", "on line 3"),
         (JINJA, 0, "users[0].name", "on line 4"),
         (JINJA, 0, "level", "on line 9 and on line 11"),
