@@ -17,6 +17,8 @@ What changed for users of ymlio, the newest version first.
   such file stopped everything.
 - For a path below a value that a template writes, such as `resources.limits` below `{{ toYaml .Values.resources }}`, the message names this
   action. Before, it said `this is an empty value`.
+- If a second entry got a dash and the first one has none, as with `trigger:` in Home Assistant, the suggested repair is the dash for the first
+  one. Before, it was to remove the dash, and then a key was there twice.
 
 ## 1.0.3, 2026-12-23
 
