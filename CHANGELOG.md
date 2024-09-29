@@ -19,6 +19,8 @@ What changed for users of ymlio, the newest version first.
   action. Before, it said `this is an empty value`.
 - If a second entry got a dash and the first one has none, as with `trigger:` in Home Assistant, the suggested repair is the dash for the first
   one. Before, it was to remove the dash, and then a key was there twice.
+- `set` says it if a `# comment` in VALUE becomes a part of the text, as with `'actions/checkout@v7 # v7'`, and names `--yaml`, which writes a
+  comment. It also names a comment that is only a version, such as `# v6`, if only the value in front of it changes.
 
 ## 1.0.3, 2026-12-23
 

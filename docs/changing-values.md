@@ -87,7 +87,9 @@ note: compose.yml: line 4: # the slim one works now is read as a comment, use --
 dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 ```
 
-The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line.
+The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line. Without `--yaml`, the
+`#` becomes a part of the text, and a note says so. If you only change the value and the comment behind it is a version, as in
+`uses: actions/checkout@1af3b93 # v6`, a note reminds you of the comment.
 
 ## A text over several lines
 
