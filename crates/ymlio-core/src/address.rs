@@ -216,7 +216,7 @@ impl Tree<'_> {
             Some(wanted) => self.document_named(wanted)?,
             None => {
                 let found = self.locate_all(address)?;
-                self.only_document(found.into_iter().map(|(number, _)| number).collect())?
+                self.only_document(found)?
             }
         };
         Ok((number, self.locate(number, address)?))
