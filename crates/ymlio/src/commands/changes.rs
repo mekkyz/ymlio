@@ -138,7 +138,9 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     let choice = &request.choice;
     let is_for_several = choice.conditions().has_without()
         || tree.documents().len() > 1 && (choice.has_conditions() || choice.has_all());
-    if !request.has_star() && !is_for_several {
+    // nobody has typed the path that belongs to a line
+    let is_line = request.steps.iter().any(|work| work.wanted().address().is_none());
+    if !request.has_star() && !is_for_several && !is_line {
         changing.look_at_conditions(&mut count)?;
         let changed = changing.apply()?;
         count.say_idle(request, source.shown_name());
