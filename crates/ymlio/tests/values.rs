@@ -1149,3 +1149,18 @@ fn a_new_key_at_the_top_names_the_same_one_further_down() {
         }
     }
 }
+
+#[test]
+fn a_new_item_where_there_is_no_list_gets_a_way_on() {
+    let text = "- triggers:\n    trigger: sun\n  mode: single\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    let dash = "tip: every item of a list has a dash in front of it";
+    for path in ["[0].triggers", "[0].mode"] {
+        let ran = place.run(&["set", "a.yml", &format!("{path}[+]"), "x"]);
+        let tip = format!("{dash}, ymlio edit a.yml '{path}' opens this part\n");
+        ran.expect(2, "", &["not a list", &tip]);
+    }
+    let ran = place.run_with(text, &["set", "-", "[0].mode[+]", "x"]);
+    ran.expect(2, "", &[&format!("{dash}\n")]);
+    assert_eq!(place.read("a.yml"), text);
+}
