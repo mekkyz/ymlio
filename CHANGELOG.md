@@ -22,6 +22,8 @@ What changed for users of ymlio, the newest version first.
 - The tab key completes the keys behind `[*]` and `[**]`, such as `services[*].image`.
 - A path that is written for yq, jq or JSONPath, such as `.services[].image` or `$..image`, gets the whole command with the path for ymlio
   as a tip. For an expression such as `.services | keys`, a tip names yq.
+- `ymlio merge` joins two changed versions of a file by their entries where git has a conflict, and `ymlio merge --install` lets git use it
+  ([more](docs/merge.md)).
 
 ### Changed
 

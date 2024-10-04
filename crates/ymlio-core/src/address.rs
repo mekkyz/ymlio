@@ -83,6 +83,11 @@ impl Address {
         split_value(text)
     }
 
+    #[cfg(feature = "second-opinion")]
+    pub(crate) fn from_steps(steps: Vec<Typed>) -> Address {
+        Address(steps)
+    }
+
     /// True for a whole document.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()

@@ -1,0 +1,20 @@
+- name: !t z
+  v: 1
+  w: 1
+
+====
+- name: z
+  v: 1
+  w: 1
+
+====
+- name: b
+  v: 1
+- name: z
+  x: 1
+
+====
+- name: b
+  v: 1
+- name: z
+  x: 1

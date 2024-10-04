@@ -83,7 +83,7 @@ fn run(call: &Call) -> Result<Answer> {
         dry_run: true,
         ..Options::default()
     };
-    write_named(&source.name, &format!("{}\n", source.text), None, &trial)?;
+    write_named(&source.name, format!("{}\n", source.text), None, &trial)?;
     let ending = listen(ENDING);
     // some editors have a use of their own for Ctrl-C, so it must not end the program
     let interrupt = listen(&[SIGINT]);

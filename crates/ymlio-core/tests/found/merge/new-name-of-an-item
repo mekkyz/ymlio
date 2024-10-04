@@ -1,0 +1,18 @@
+- name: search
+  on: true
+- name: x
+
+====
+- name: export
+  on: true
+- name: x
+
+====
+- name: search
+  on: false
+- name: x
+
+====
+- name: export
+  on: false
+- name: x
