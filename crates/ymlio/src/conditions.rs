@@ -4,7 +4,8 @@ use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::spelling::read_path;
 use clap::{Arg, ArgAction, Command};
-use ymlio_core::suggest::closest;
+use std::collections::BTreeSet;
+use ymlio_core::suggest::{closest, deeper_below_entries};
 use ymlio_core::{Address, Kind, Match, NodeId, Tree};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -26,6 +27,17 @@ pub(crate) enum Fit {
     /// Only `--without` leaves it out.
     LeftOut,
     Yes,
+}
+
+/// How much of a condition is true for at least one entry of the path.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Debug)]
+pub(crate) enum AtEntries {
+    #[default]
+    NoEntry,
+    Nothing,
+    /// With another value.
+    Key,
+    Value,
 }
 
 impl Conditions {
@@ -205,9 +217,31 @@ impl Condition {
     pub(crate) fn is_somewhere(&self, tree: &Tree) -> bool {
         let is_in = |number| {
             let values = self.values_in(tree, number);
-            values.map_or(true, |values| self.is_true(tree, &values) != self.is_without)
+            values.map_or(true, |values| self.has(tree, &values))
         };
         (0..tree.documents().len()).any(is_in)
+    }
+
+    /// What the entries of the path have, for a condition about the map in which `[**]` finds the path.
+    pub(crate) fn at_entries(&self, tree: &Tree, path: &Address) -> AtEntries {
+        let star = path.count_shared_stars(&self.address);
+        if star == 0 || !path.split_at_star(star).0.is_only_for_existing() {
+            return AtEntries::Value;
+        }
+        let (_, rest) = self.address.split_at_star(star);
+        let of_entry = |entry| match tree.values_below(entry, &rest) {
+            Ok(values) if values.is_empty() => AtEntries::Nothing,
+            Ok(values) if !self.has(tree, &values) => AtEntries::Key,
+            _ => AtEntries::Value,
+        };
+        let places = (0..tree.documents().len()).filter_map(|number| tree.matches(number, path).ok());
+        let entries = places.flatten().filter_map(|place| place.entry(star));
+        entries.map(of_entry).max().unwrap_or_default()
+    }
+
+    /// The way to the same key or value from the entries of the path on, if it is deeper there.
+    pub(crate) fn deeper(&self, tree: &Tree, path: &Address) -> Option<Address> {
+        deeper_below_entries(tree, path, &self.address, |value| self.has(tree, &[value]))
     }
 
     /// The operator of another language, such as `!=`, and the condition with the flag that says the same if there is one.
@@ -233,12 +267,12 @@ impl Condition {
         if self.is_without { "--where" } else { "--without" }
     }
 
-    /// The same condition with a value of the file that is close to this one.
+    /// The same condition with the value of the file that was probably meant.
     pub(crate) fn similar(&self, tree: &Tree) -> Option<String> {
         let wanted = self.value.as_deref()?;
         let ids = (0..tree.documents().len()).filter_map(|number| self.values_in(tree, number).ok());
-        let values: Vec<_> = ids.flatten().filter_map(|id| text_of(tree, id)).collect();
-        let value = closest(wanted, values.iter().map(String::as_str)).filter(|value| *value != wanted)?;
+        let values: BTreeSet<_> = ids.flatten().filter_map(|id| text_of(tree, id)).collect();
+        let value = similar_value(wanted, &values)?;
         Some(format!("{}{value}", self.typed.strip_suffix(wanted)?))
     }
 
@@ -289,13 +323,17 @@ impl Condition {
     }
 
     fn is_true(&self, tree: &Tree, values: &[NodeId]) -> bool {
-        let is_there = match &self.value {
+        self.has(tree, values) != self.is_without
+    }
+
+    /// True if one of the values is the wanted one.
+    fn has(&self, tree: &Tree, values: &[NodeId]) -> bool {
+        match &self.value {
             Some(wanted) => values
                 .iter()
                 .any(|value| text_of(tree, *value).as_ref() == Some(wanted)),
             None => !values.is_empty(),
-        };
-        is_there != self.is_without
+        }
     }
 }
 
@@ -310,6 +348,28 @@ fn fit<'conditions>(
         }
     }
     Ok(fit)
+}
+
+/// The only value that starts with the wanted one, otherwise the closest one. Another number is no slip: `postgres:14` is not
+/// what somebody means with `postgres:16`.
+fn similar_value<'value>(wanted: &str, values: &'value BTreeSet<String>) -> Option<&'value str> {
+    let digits = |text: &str| {
+        let mut digits: Vec<char> = text.chars().filter(char::is_ascii_digit).collect();
+        digits.sort_unstable();
+        digits
+    };
+    let rest = |text: &str| text.replace(|letter: char| letter.is_ascii_digit(), "");
+    let is_other_number = |value: &str| rest(value) == rest(wanted) && digits(value) != digits(wanted);
+    let known = || {
+        let values = values.iter().map(String::as_str);
+        values.filter(|value| *value != wanted && !is_other_number(value))
+    };
+    let mut longer = known().filter(|value| !wanted.is_empty() && value.starts_with(wanted));
+    match (longer.next(), longer.next()) {
+        (Some(only), None) => Some(only),
+        (Some(_), Some(_)) => None,
+        (None, _) => closest(wanted, known()),
+    }
 }
 
 /// `None` for a map or a list.

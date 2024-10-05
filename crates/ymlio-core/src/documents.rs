@@ -23,18 +23,28 @@ impl Tree<'_> {
         if let Some(wanted) = wanted {
             return self.document_named(wanted);
         }
-        self.only_document(self.documents_with(path)?)
+        let found = self.documents_with(path)?;
+        self.only_document(found.into_iter().map(|number| (number, path.clone())).collect())
     }
 
-    /// The only one of some documents. Otherwise the problem lists them.
-    pub fn only_document(&self, found: Vec<usize>) -> Result<usize> {
+    /// The only one of some documents. Otherwise the problem lists them with the lines of their values.
+    pub fn only_document(&self, found: Vec<(usize, Path)>) -> Result<usize> {
         match found.as_slice() {
-            [number] => Ok(*number),
+            [(number, _)] => Ok(*number),
             _ => {
+                let line = |number: usize| {
+                    let path = found.iter().find(|(other, path)| *other == number && !path.is_empty());
+                    let value = path.and_then(|(_, path)| self.find(number, path).ok())?;
+                    Some(match self.line_of(&value) {
+                        (line, None) => line.to_string(),
+                        (line, Some(column)) => format!("{line}:{column}"),
+                    })
+                };
+                let numbers: Vec<usize> = found.iter().map(|(number, _)| *number).collect();
                 let message = format!(
                     "{} documents have this path:\n{}",
                     found.len(),
-                    self.list_documents(&found)
+                    self.list_documents(&numbers, line)
                 );
                 Err(Problem::new(
                     "several-documents",
@@ -95,7 +105,7 @@ impl Tree<'_> {
                 Some(number) => Ok(number),
                 None => wrong(format!(
                     "there is no document {number}, the documents are:\n{}",
-                    self.list_documents(&all)
+                    self.list_documents(&all, |_| None)
                 )),
             };
         }
@@ -116,13 +126,13 @@ impl Tree<'_> {
             [number] => Ok(*number),
             [] => wrong(format!(
                 "there is no document {wanted}, the documents are:\n{}",
-                self.list_documents(&all)
+                self.list_documents(&all, |_| None)
             )),
             _ => {
                 let message = format!(
                     "{wanted} appears {} times, choose by number:\n{}",
                     found.len(),
-                    self.list_documents(&found)
+                    self.list_documents(&found, |_| None)
                 );
                 Err(Problem::new("several-documents", message, ""))
             }
@@ -158,7 +168,8 @@ impl Tree<'_> {
         }
     }
 
-    fn list_documents(&self, numbers: &[usize]) -> String {
+    /// With the lines where the documents start, or with other ones.
+    fn list_documents(&self, numbers: &[usize], line: impl Fn(usize) -> Option<String>) -> String {
         const MOST_SHOWN: usize = 20;
         let titles: Vec<_> = numbers
             .iter()
@@ -183,7 +194,8 @@ impl Tree<'_> {
                 } else {
                     String::new()
                 };
-                format!("  {number:<3} {name}line {}", title.line)
+                let line = line(number - 1).unwrap_or_else(|| title.line.to_string());
+                format!("  {number:<3} {name}line {line}")
             })
             .collect();
         if numbers.len() > MOST_SHOWN {
@@ -209,7 +221,7 @@ mod tests {
         let problem = choose("spec.replicas", None).unwrap_err();
         assert_eq!(
             problem.message,
-            "2 documents have this path:\n  1   Deployment/web     line 1\n  2   Deployment/worker  line 7"
+            "2 documents have this path:\n  1   Deployment/web     line 5\n  2   Deployment/worker  line 11"
         );
         for (path, wanted, expected) in [
             (

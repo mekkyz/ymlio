@@ -216,8 +216,7 @@ impl Work<'_> {
     fn remove_parts(&mut self, before: &Places) -> Result<()> {
         let gone = |file: &&PlannedFile| !self.given.contains_key(&file.name);
         let mut missing: Vec<_> = self.plan.files().iter().filter(gone).map(removed_file).collect();
-        let tree = parse_plain(&self.text);
-        missing.extend(self.missing_folders(self.plan, &Places::new(&tree)));
+        missing.extend(self.missing_folders(self.plan, before));
         if missing.is_empty() {
             return Ok(());
         }
@@ -234,7 +233,7 @@ impl Work<'_> {
             let Ok(planned) = plan(&places, &self.options.split) else {
                 return Ok(());
             };
-            let empty = self.missing_folders(&planned.plan, &places);
+            let empty = self.missing_folders(&planned.plan, before);
             if empty.is_empty() {
                 return Ok(());
             }
@@ -244,7 +243,7 @@ impl Work<'_> {
         Ok(())
     }
 
-    fn missing_folders(&self, plan: &Plan, places: &Places) -> Vec<PartChange> {
+    fn missing_folders(&self, plan: &Plan, before: &Places) -> Vec<PartChange> {
         let is_there = |folder: &String| {
             let start = format!("{folder}/");
             let has_folder = || {
@@ -262,14 +261,14 @@ impl Work<'_> {
         missing
             .filter_map(|folder| origins.get(folder).map(|origin| (folder, origin)))
             .map(|(folder, origin)| {
-                let found = places.tree.find(origin.document, &origin.path).ok();
+                let found = before.tree.find(origin.document, &origin.path).ok();
                 let key = found.and_then(|found| found.key);
                 PartChange {
                     name: format!("{folder}/"),
                     action: PartAction::Removed,
                     document: origin.document,
                     path: origin.path.clone(),
-                    place: key.map(|key| places.tree.place_of(key)),
+                    place: key.map(|key| before.tree.place_of(key)),
                 }
             })
             .collect()

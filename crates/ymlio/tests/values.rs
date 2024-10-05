@@ -51,7 +51,7 @@ fn get_takes_paths_lines_and_names_of_items() {
         (
             vec!["k8s.yml", "spec.replicas"],
             vec![
-                "2 documents have this path, choose one with --document:\n  1   Deployment/web     line 1\n  2   Deployment/worker  line 6",
+                "2 documents have this path, choose one with --document:\n  1   Deployment/web     line 4\n  2   Deployment/worker  line 9",
                 "tip: ymlio get k8s.yml spec.replicas --document Deployment/web",
             ],
         ),
@@ -1083,4 +1083,84 @@ fn delete_removes_exactly_the_named_items() {
             assert_eq!(place.read(file), list(left), "{file} without {paths:?}");
         }
     }
+}
+
+#[test]
+fn the_list_of_documents_has_the_lines_of_the_value() {
+    let place = Workplace::new(&[("k8s.yml", STREAM)]);
+    for (path, lines) in [
+        ("spec.replicas", ["4", "9"]),
+        ("spec", ["3", "8"]),
+        ("metadata", ["2:1", "7:1"]),
+    ] {
+        let ran = place.run(&["get", "k8s.yml", path]);
+        for (name, line) in [("Deployment/web", lines[0]), ("Deployment/worker", lines[1])] {
+            let shown = ran.messages.lines().find(|shown| shown.contains(name)).unwrap();
+            assert!(shown.ends_with(&format!(" line {line}")), "{shown}");
+            // the line leads to the value
+            let named = place.run(&["get", "--path", &format!("k8s.yml:{line}")]);
+            assert_eq!(named.output, format!("{path}\n"));
+        }
+    }
+}
+
+#[test]
+fn a_changed_line_says_which_value_it_was() {
+    let text = "- alias: one\n  mode: single\n- alias: two\n";
+    for (arguments, message) in [
+        (vec!["delete", "a.yml:1"], "a.yml:1  [0].alias  removed: one\n"),
+        (vec!["delete", "a.yml:3:1"], "a.yml:3:1  [1]  removed: alias: two\n"),
+        (
+            vec!["set", "a.yml:2", "queued"],
+            "a.yml:2  [0].mode  single -> queued\nchanged a.yml (1 line changed",
+        ),
+        (
+            vec!["set", "a.yml:2", "single"],
+            "a.yml stays as it is, nothing is different",
+        ),
+    ] {
+        let place = Workplace::new(&[("a.yml", text)]);
+        let ran = place.run(&arguments);
+        assert_eq!(ran.code, 0, "{}", ran.messages);
+        assert!(
+            ran.output.is_empty() && ran.messages.contains(message),
+            "{}",
+            ran.messages
+        );
+    }
+}
+
+#[test]
+fn a_new_key_at_the_top_names_the_same_one_further_down() {
+    let text = "alias: x\nactions:\n  - entity_id: a\n    target: {area: b}\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    for (arguments, other) in [
+        (vec!["entity_id", "light.b"], Some("actions[0].entity_id")),
+        (vec!["target.area", "c", "--create"], Some("actions[0].target")),
+        (vec!["mode", "single"], None),
+        (vec!["actions[0].alias", "y"], None),
+    ] {
+        let ran = place.run(&[&["set", "a.yml"][..], &arguments, &["--dry-run"]].concat());
+        ran.says(0, &[" is a new key\n"]);
+        if let Some(other) = other {
+            ran.says(0, &[&format!("note: a.yml: there is {other} already\n")]);
+        } else {
+            assert!(!ran.messages.contains("already"), "{}", ran.messages);
+        }
+    }
+}
+
+#[test]
+fn a_new_item_where_there_is_no_list_gets_a_way_on() {
+    let text = "- triggers:\n    trigger: sun\n  mode: single\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    let dash = "tip: every item of a list has a dash in front of it";
+    for path in ["[0].triggers", "[0].mode"] {
+        let ran = place.run(&["set", "a.yml", &format!("{path}[+]"), "x"]);
+        let tip = format!("{dash}, ymlio edit a.yml '{path}' opens this part\n");
+        ran.expect(2, "", &["not a list", &tip]);
+    }
+    let ran = place.run_with(text, &["set", "-", "[0].mode[+]", "x"]);
+    ran.expect(2, "", &[&format!("{dash}\n")]);
+    assert_eq!(place.read("a.yml"), text);
 }
