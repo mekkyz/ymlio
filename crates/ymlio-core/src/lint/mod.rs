@@ -236,7 +236,8 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
         && has_marks(text)
     {
         let template = read(Templates::Always);
-        if template.problems().first() != Some(problem) {
+        let other = template.problems().first();
+        if !other.is_some_and(|other| is_wrong_in_any_case(text, problem, other)) {
             return Ok(Report {
                 template: problem.place,
                 ..Report::default()
@@ -267,6 +268,18 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
         template: None,
         notes,
     })
+}
+
+/// True if the line is wrong in both readings, no action is in it, and none above joins it to its line with `-}}`.
+fn is_wrong_in_any_case(text: &str, problem: &Problem, in_template: &Problem) -> bool {
+    let (Some(place), Some(other)) = (problem.place, in_template.place) else {
+        return problem == in_template;
+    };
+    let start = line_start(text, place.offset);
+    let (before, rest) = text.split_at_checked(start).unwrap_or_default();
+    let has_action = rest.lines().next().is_some_and(has_marks);
+    let is_joined = ["-}}", "-%}"].iter().any(|end| before.trim_end().ends_with(end));
+    (problem == in_template || place.line == other.line && !has_action) && !is_joined
 }
 
 /// The first Helm action in place of a value, or the first mistake in a file with `<% %>`.

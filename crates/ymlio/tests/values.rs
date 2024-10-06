@@ -123,6 +123,20 @@ fn set_keeps_texts_and_all_other_lines() {
     place
         .run_with("say: hello\n", &["set", "-", "say", "\"hi\"", "--text"])
         .expect(0, "say: \"\\\"hi\\\"\"\n", &[]);
+    let action = "uses: x@1f # v7\n";
+    place.run_with(action, &["set", "-", "uses", "x@2e # v8"]).expect(
+        0,
+        "uses: \"x@2e # v8\" # v7\n",
+        &["# v8 is a part of the text and not a comment, use --yaml to write a comment"],
+    );
+    place.run_with(action, &["set", "-", "uses", "x@2e"]).expect(
+        0,
+        "uses: x@2e # v7\n",
+        &["'VALUE # COMMENT' with --yaml changes both"],
+    );
+    place
+        .run_with(action, &["set", "-", "uses", "x@2e # v8", "--yaml"])
+        .expect(0, "uses: x@2e # v8\n", &["# v8 is read as a comment"]);
     place
         .run_with("a: 3.9\n", &["set", "-", "a", "3.10"])
         .expect(0, "a: 3.10\n", &["use --text to keep it a text"]);
@@ -200,6 +214,27 @@ fn set_refuses_what_is_probably_a_mistake() {
         .run(&["set", "compose.yml", "services.db", "x", "--yaml"])
         .expect(0, "", &["changed compose.yml"]);
     assert!(place.read("compose.yml").ends_with("  db: x\n"));
+}
+
+#[test]
+fn a_tip_for_several_documents_leads_to_the_first_one_that_has_the_path() {
+    for title in [
+        "",
+        "kind: Pod\n",
+        "kind: Pod\nmetadata: {name: web}\n",
+        "kind: Pod\nmetadata: {name: my web}\n",
+        "kind: Pod\nmetadata: {name: \"{{ x }}\"}\n",
+    ] {
+        let text = format!("a: 1\n---\n{title}b: 1\n---\n{title}b: 2\n");
+        let place = Workplace::new(&[("d.yml", &text)]);
+        let ran = place.run(&["set", "d.yml", "b", "3"]);
+        ran.expect(2, "", &["2 documents have this path"]);
+        let (_, document) = ran.messages.rsplit_once(" --document ").unwrap();
+        place
+            .run(&["set", "d.yml", "b", "3", "--document", document.trim()])
+            .expect(0, "", &["1 line changed"]);
+        assert_eq!(place.read("d.yml"), text.replace("b: 1", "b: 3"));
+    }
 }
 
 #[test]

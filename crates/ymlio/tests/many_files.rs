@@ -285,6 +285,22 @@ fn a_change_of_many_files_is_never_a_guess() {
             "k8s/deep/mail.yaml:4  spec.replicas  2 -> 5\nk8s/shop.yml:4        spec.replicas  1 -> 5\n",
             &["k8s/chart.yaml is a template and is left out"],
         );
+    // this one is not even readable as a template
+    place.write(
+        "k8s/chart.yaml",
+        "apiVersion: autoscaling/{{ if .x -}}\nv2\n{{- else -}}\nv1\n{{- end }}\nkind: Deployment\n",
+    );
+    place
+        .run(&["set", "k8s", "spec.replicas", "5", "--where", "kind=Deployment", "-n"])
+        .expect(
+            0,
+            "k8s/deep/mail.yaml:4  spec.replicas  2 -> 5\nk8s/shop.yml:4        spec.replicas  1 -> 5\n",
+            &["k8s/chart.yaml is a template and is left out"],
+        );
+    place.write("k8s/chart.yaml", "a: \"{{ .x }}\"\nb: \"c\nd: 1\n");
+    place
+        .run(&["set", "k8s", "spec.replicas", "5", "--where", "kind=Deployment", "-n"])
+        .expect(2, "", &["nothing was written, because of 1 file"]);
     place
         .run(&[
             "set",
