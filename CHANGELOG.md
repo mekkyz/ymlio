@@ -51,6 +51,19 @@ What changed for users of ymlio, the newest version first.
   column of a dash is the whole item, not its first value.
 - `ymlio log` also works in a copy made with `git clone --filter=blob:none` if git is older, such as the one of Ubuntu 24.04. Before, it
   stopped with `unexpected end of file`.
+- The tip for a path that several documents have names one of these documents. Before, it could name another one, and a copied command
+  changed the wrong place.
+- `lint` reports a mistake such as a missing quote also in a file with `{{ }}`, if its line has none. Before, it could take the file for a
+  template, skip it and end with 0. A line that Helm joins to the one above with `-}}` is no finding any more.
+- `combine --into --delete` names the comments that go with a document, such as a copyright line at the top of the file.
+- `set` with a folder leaves out a template that it cannot read, as it does with other templates, and changes the other files. Before, one
+  such file stopped everything.
+- For a path below a value that a template writes, such as `resources.limits` below `{{ toYaml .Values.resources }}`, the message names this
+  action. Before, it said `this is an empty value`.
+- If a second entry got a dash and the first one has none, as with `trigger:` in Home Assistant, the suggested repair is the dash for the first
+  one. Before, it was to remove the dash, and then a key was there twice.
+- `set` says it if a `# comment` in VALUE becomes a part of the text, as with `'actions/checkout@v7 # v7'`, and names `--yaml`, which writes a
+  comment. It also names a comment that is only a version, such as `# v6`, if only the value in front of it changes.
 
 ## 1.0.3, 2026-12-23
 

@@ -463,6 +463,11 @@ fn templates_are_not_checked_but_broken_workflows_are() {
     assert_eq!(template("a: <%= ENV['X'] %>\nb: \"{{ .x }}\"\n"), None);
     assert_eq!(places(&findings("a: \"{{ x }}\"\nb: c: d\n")), ["2:5 syntax"]);
     assert_eq!(places(&findings("if: ${{ contains(x, 'a: b') }}\n")), ["1:23 syntax"]);
+    let lamp = "- alias: \"Lamp\n  when: >\n    {{ is_state(\"a\", \"b\") }}\n  to: \"on\"\n";
+    assert_eq!(places(&findings(lamp)), ["1:10 syntax"]);
+    // the lines around the action become one line
+    let joined = "a: x/{{ if .x -}}\nv2\n{{- else -}}\nv1\n{{- end }}\nb: 1\n";
+    assert_eq!(template(joined), Some(2));
     // a program that shows a template can still ask for what is certain
     let tree = parse("{{- if .x }}\na: no\n{{- else }}\na: {{ .no }}\n{{- end }}\n");
     assert!(tree.is_template() && tree.problems().is_empty());

@@ -22,13 +22,13 @@ use crate::find::Found;
 use crate::lines::{line_end, slice};
 use crate::parser::{Options, Templates, parse_with};
 use crate::path::{Path, Position, Step};
-use crate::problem::{Note, Problem, Result};
+use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::Proof;
 use crate::put::{Put, Value, Way, first_possible, with_value};
 use crate::template;
 use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Tree};
-use crate::write::parse_plain;
+use crate::write::{parse_plain, shortened};
 use new_entry::{first_in_document, wrapped};
 use new_value::{is_given_as_text, new_value};
 use same_comments::with_same_comments;
@@ -437,6 +437,7 @@ fn set_existing(
     let place = places.tree.place_of(old);
     let mut all_notes = alias_notes(places, old);
     all_notes.extend(notes.into_iter().map(|note| note.at(place)));
+    all_notes.extend(old_version_note(places, old, &value, &text).map(|note| note.at(place)));
     let changes = vec![Change {
         document,
         path: path.clone(),
@@ -448,6 +449,22 @@ fn set_existing(
         changes,
         notes: all_notes,
     })
+}
+
+/// `uses: actions/checkout@1af3b93 # v6` gets a new value and still says v6.
+fn old_version_note(places: &Places, old: NodeId, value: &str, text: &str) -> Option<Note> {
+    let comment = places.comment_text(comment_behind(places, old)?);
+    let word = comment.trim_start_matches('#').trim_start();
+    let version = word.rsplit('@').next()?.trim_start_matches('v');
+    let is_version = version.starts_with(|first: char| first.is_ascii_digit()) && !word.contains(char::is_whitespace);
+    if !is_version || value.contains(" #") || text == places.text {
+        return None;
+    }
+    let message = format!(
+        "{} behind the value stays, so it can still be about the old one",
+        shortened(comment)
+    );
+    Some(Note::new(message).advise(Advice::ChangeComment))
 }
 
 fn has_text(places: &Places, old: NodeId, text: &str, read_as: ReadAs) -> bool {
