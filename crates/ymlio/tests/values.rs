@@ -134,6 +134,23 @@ fn set_keeps_texts_and_all_other_lines() {
         "uses: x@2e # v7\n",
         &["'VALUE # COMMENT' with --yaml changes both"],
     );
+    // the same note comes once for all lines
+    let actions = "- uses: x@1f # v7\n- uses: x@1f # v7\n- uses: x@1f # v7\n- uses: y@1f # v3\n";
+    let ran = place.run_with(actions, &["set", "-", "[*].uses", "x@2e", "--all-documents"]);
+    ran.expect(
+        0,
+        &actions.replace("x@1f", "x@2e").replace("y@1f", "x@2e"),
+        &[
+            "lines 1, 2, 3: # v7 behind the value stays",
+            "line 4: # v3 behind the value stays",
+        ],
+    );
+    assert_eq!(
+        ran.messages.matches("behind the value stays").count(),
+        2,
+        "{}",
+        ran.messages
+    );
     place
         .run_with(action, &["set", "-", "uses", "x@2e # v8", "--yaml"])
         .expect(0, "uses: x@2e # v8\n", &["# v8 is read as a comment"]);

@@ -42,8 +42,7 @@ services:
 
 ```console
 $ ymlio split compose.yml --at services -o services
-note: compose.yml: line 10: the alias *defaults leads to another part, its value is written out in full
-note: compose.yml: line 14: the alias *defaults leads to another part, its value is written out in full
+note: compose.yml: lines 10, 14: the alias *defaults leads to another part, its value is written out in full
 created services/web.yml
 created services/cart.yml
 created services/db.yml
@@ -123,8 +122,7 @@ Here only `compose.yml` was changed:
 
 ```console
 $ ymlio split compose.yml --at services -o services --force
-note: compose.yml: line 10: the alias *defaults leads to another part, its value is written out in full
-note: compose.yml: line 14: the alias *defaults leads to another part, its value is written out in full
+note: compose.yml: lines 10, 14: the alias *defaults leads to another part, its value is written out in full
 changed services/web.yml
 2 files stayed as before
 the way back: ymlio combine services --into compose.yml --at services
@@ -152,8 +150,7 @@ shared block after the split:
 
 ```console
 $ ymlio set compose.yml x-defaults.environment.DB_PORT 5433
-note: compose.yml: line 10: the alias *defaults gets the new value too
-note: compose.yml: line 14: the alias *defaults gets the new value too
+note: compose.yml: lines 10, 14: the alias *defaults gets the new value too
 changed compose.yml (1 line changed, 18 stay exactly as they are)
 $ ymlio combine services --into compose.yml --at services --dry-run
 replaced: services.web (line 10) with services/web.yml
