@@ -1216,3 +1216,42 @@ fn a_new_item_where_there_is_no_list_gets_a_way_on() {
     ran.expect(2, "", &[&format!("{dash}\n")]);
     assert_eq!(place.read("a.yml"), text);
 }
+
+#[test]
+fn a_new_key_with_another_last_letter_is_added_and_the_known_one_is_named() {
+    let text = "spec:\n  replicas: 1\n  port: 80\n  env: a\n  on: b\n  v1: c\n";
+    for (key, known) in [
+        ("replica", Some("replicas")),
+        ("ports", Some("port")),
+        ("envs", Some("env")),
+        // two letters, another letter, a short word and a number are other keys
+        ("portal", None),
+        ("pord", None),
+        ("one", None),
+        ("v11", None),
+        ("image", None),
+    ] {
+        let place = Workplace::new(&[("a.yml", text)]);
+        let path = format!("spec.{key}");
+        let ran = place.run(&["set", "a.yml", &path, "3"]);
+        ran.says(
+            0,
+            &[
+                &format!("note: a.yml: {path} is a new key\n"),
+                "changed a.yml (1 line added",
+            ],
+        );
+        match known {
+            Some(known) => assert!(
+                ran.messages
+                    .contains(&format!("note: a.yml: there is spec.{known} already\n"))
+            ),
+            None => assert!(!ran.messages.contains("already"), "{}", ran.messages),
+        }
+        assert_eq!(place.read("a.yml"), format!("{text}  {key}: 3\n"));
+        // whoever says that it is new knows it
+        place.write("a.yml", text);
+        let ran = place.run(&["set", "a.yml", &path, "3", "--create"]);
+        assert!(ran.code == 0 && !ran.messages.contains("already"), "{}", ran.messages);
+    }
+}

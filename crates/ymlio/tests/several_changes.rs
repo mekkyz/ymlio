@@ -1383,3 +1383,21 @@ fn one_item_with_two_names_is_deleted_once() {
         }
     }
 }
+
+#[test]
+fn a_new_key_at_every_entry_names_a_close_one_once() {
+    let text = "services:\n  a: {image: x, deploy: {replicas: 1}}\n  b: {image: y, deploy: {replicas: 1}}\n";
+    for (path, known) in [
+        ("services[*].images", Some("services[*].image")),
+        ("services[*].deploy.replica", Some("services[*].deploy.replicas")),
+        ("services[*].init", None),
+    ] {
+        let place = Workplace::new(&[("a.yml", text)]);
+        let ran = place.run(&["set", "a.yml", path, "z"]);
+        let shown = known.map(|known| format!("note: a.yml: there is {known} already\n"));
+        assert_eq!(ran.code, 0, "{}", ran.messages);
+        assert_eq!(ran.messages.matches("already").count(), usize::from(known.is_some()));
+        assert!(ran.messages.contains(&shown.unwrap_or_default()), "{}", ran.messages);
+        assert_eq!(place.read("a.yml").matches(": z").count(), 2);
+    }
+}

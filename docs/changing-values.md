@@ -172,7 +172,8 @@ note: compose.yml: services.db.user is a new key
 changed compose.yml (2 lines added, 10 stay exactly as they are)
 ```
 
-If more than the last key is missing, it could be a typo, so `set` stops. `--create` adds all of it:
+If there is a key beside it with one letter more or less at its end, such as `replicas` for a new `replica`, the new one is still added, and
+a note names the other one. If more than the last key is missing, it could be a typo, so `set` stops. `--create` adds all of it:
 
 ```console
 $ ymlio set compose.yml services.web.deploy.replicas 2

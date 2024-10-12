@@ -1,6 +1,8 @@
 //! The changes of one file, alone or as one of several.
 
-use super::changes::{ChangedValue, Changing, Deleted, LEAVE_OUT, Request, Work, check_value, say_typed_break};
+use super::changes::{
+    ChangedValue, Changing, Deleted, LEAVE_OUT, Request, Work, check_value, close_key, say_typed_break, there_is,
+};
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
 use crate::command_line::Call;
@@ -10,7 +12,7 @@ use crate::input::shown_name;
 use crate::output::{plural, say_note};
 use crate::places::{Wanted, has_value, line_of};
 use crate::spelling::Spelling;
-use ymlio_core::{Address, Changed, Editor, Note, Path, Problem, Step, Tree, parse};
+use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, Tree, parse};
 
 pub(super) struct FileChange {
     pub(super) place: String,
@@ -219,6 +221,10 @@ impl Changing<'_> {
                 notes.push(note);
             }
         }
+        if !self.request.options.creates_path {
+            let close = |work| self.close_to_new_key(work, &after.changes);
+            notes.extend(self.request.steps.iter().filter_map(close));
+        }
         after.notes = notes;
         Ok(Some(FileChange {
             place: self.source.shown_name().to_string(),
@@ -226,6 +232,20 @@ impl Changing<'_> {
             after,
             values,
         }))
+    }
+
+    /// Names a key such as `services[*].image` if a path with a star adds `images` next to it.
+    fn close_to_new_key(&self, work: &Work, changes: &[Change]) -> Option<Note> {
+        let address = work.wanted().address().filter(|_| work.has_star())?;
+        let (entries, rest) = address.split_at_star(address.count_stars());
+        let rest: Path = rest.to_string().parse().ok()?;
+        let (around, last) = rest.split_last()?;
+        let mut new = changes
+            .iter()
+            .filter(|change| matches!(change.action, Action::Add(_)) && change.path.steps().last() == Some(last));
+        let key = new.find_map(|change| close_key(self.tree, change.document, &change.path))?;
+        let path = entries.join(&Address::from(around.join(Step::Key(key))));
+        Some(there_is(&path.to_string()))
     }
 
     /// The places that change with this step. `again` is the text after the earlier ones.
