@@ -304,8 +304,12 @@ impl Deleted {
 fn already_there(tree: &Tree, change: &Change, is_wanted: bool) -> Option<Note> {
     let Action::Add(_) = &change.action else { return None };
     let (path, new) = (&change.path, change.path.steps());
-    let similar = paths(tree, change.document, path);
-    let deeper = similar.into_iter().find(|path| path.steps().ends_with(new));
+    let deeper = match tree.find(change.document, &Path::from_iter(new.first().cloned())) {
+        Ok(_) => None,
+        Err(_) => paths(tree, change.document, path)
+            .into_iter()
+            .find(|path| path.steps().ends_with(new)),
+    };
     let beside = || {
         let key = close_key(tree, change.document, path).filter(|_| !is_wanted)?;
         Some(path.split_last()?.0.join(Step::Key(key)))
