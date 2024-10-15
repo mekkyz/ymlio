@@ -54,7 +54,7 @@ A second run stops at the test, because the image has changed:
 
 ```console
 $ ymlio patch compose.yml patch.yml
-error: compose.yml: operation 1 of the patch: /services/web/image has another value than the test wants (line 3)
+error: compose.yml: operation 1 of the patch: /services/web/image has another value than the test wants: nginx:1.29 and not nginx:1.27 (line 3)
 
   tip: nothing was changed
 ```
