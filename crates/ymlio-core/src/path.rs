@@ -171,6 +171,10 @@ fn no_number(path: &str, inside: &str) -> Problem {
         "items count from the first one, which is [0]"
     } else if is_star {
         "[*] is every entry, and [**] is any depth"
+    } else if inside.starts_with('+') || inside.ends_with('+') {
+        "[+] adds an item at the end, and add in a JSON Patch puts one in front of another"
+    } else if inside.starts_with('=') || !inside.contains('=') {
+        "[name=web] is the item with this name, and a key with brackets needs double quotes"
     } else {
         "put a key with brackets in double quotes"
     };
@@ -464,7 +468,7 @@ mod tests {
             ("a[name=web]", "needs a number such as [0] in place of [name=web]"),
             ("a[-1]", "needs a number such as [0] in place of [-1]"),
             ("a[PORT=]", "needs a number such as [0] in place of [PORT=]"),
-            ("a[+1]", "needs a number"),
+            ("a[+1]", "needs a number such as [0] in place of [+1]"),
             ("a[99999999999999999999999]", "needs a number"),
             ("a[0", "without a ]"),
             (r#""a.b"#, "without a closing one"),

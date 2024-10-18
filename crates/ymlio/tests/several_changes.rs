@@ -401,10 +401,7 @@ fn only_a_call_that_works_is_a_tip() {
             ran.messages
         );
         assert!(!ran.messages.contains("--yaml"), "{}", ran.messages);
-        ran.says(
-            2,
-            &["tip: leave it out with --where or --without, such as --where kind=Deployment\n"],
-        );
+        ran.says(2, &["tip: leave it out with --where or --without"]);
     }
     let context = ["set", "b.yml", "services[*].build.context", "b", "--create"];
     place.run(&context).says(
@@ -999,7 +996,7 @@ fn a_change_with_two_meanings_is_refused() {
         (
             vec!["set", "compose.yml", "services[*]", "x"],
             "compose.yml: services.web is a map with 2 keys, and x would replace all of it",
-            "tip: leave it out with --where or --without, such as --where kind=Deployment\n",
+            "tip: leave it out with --where or --without\n",
         ),
     ] {
         place
@@ -1399,5 +1396,77 @@ fn a_new_key_at_every_entry_names_a_close_one_once() {
         assert_eq!(ran.messages.matches("already").count(), usize::from(known.is_some()));
         assert!(ran.messages.contains(&shown.unwrap_or_default()), "{}", ran.messages);
         assert_eq!(place.read("a.yml").matches(": z").count(), 2);
+    }
+}
+
+#[test]
+fn the_tip_for_an_entry_that_cannot_change_fits_the_file() {
+    let place = Workplace::new(&[
+        (
+            "api.yml",
+            "paths:\n  /a:\n    summary: S\n    get: {responses: {200: x}}\n",
+        ),
+        (
+            "k8s.yml",
+            "kind: Deployment\nspec: {a: {b: 1}}\n---\nkind: Service\nspec: {a: x}\n",
+        ),
+    ]);
+    let set = ["set", "api.yml", "paths[*][*].responses.429", "y"];
+    let ran = place.run(&set);
+    ran.says(2, &["such as --where 'paths[*][*].responses'\n"]);
+    assert!(!ran.messages.contains("Deployment"), "{}", ran.messages);
+    place
+        .run(&[&set[..], &["--where", "paths[*][*].responses"]].concat())
+        .says(0, &[]);
+    let set = ["set", "k8s.yml", "spec[*].b", "2", "--create"];
+    place.run(&set).says(2, &["such as --where kind=Deployment\n"]);
+}
+
+#[test]
+fn a_value_from_a_merge_key_can_change_for_one_entry() {
+    let shared = "a: &a {x: 1}\nb:\n  c:\n    <<: *a\n";
+    let place = Workplace::new(&[
+        ("one.yml", shared),
+        ("two.yml", &format!("z: 1\n---\n{shared}")),
+        ("alias.yml", "a: &a {x: 1}\nb: *a\n"),
+    ]);
+    for (arguments, tip) in [
+        (vec!["set", "one.yml", "b.c.x", "2"], "ymlio edit one.yml b.c opens b.c"),
+        (
+            vec!["set", "two.yml", "b.c.x", "2"],
+            "ymlio edit two.yml b.c --document 2 opens b.c",
+        ),
+    ] {
+        place.run(&arguments).says(2, &["change it at the anchor &a", tip]);
+    }
+    for arguments in [["set", "alias.yml", "b.x", "2"], ["set", "-", "b.c.x", "2"]] {
+        let ran = place.run_with(shared, &arguments);
+        ran.says(2, &["change it at the anchor &a"]);
+        assert!(!ran.messages.contains("ymlio edit"), "{}", ran.messages);
+    }
+    let ran = place.run(&["delete", "one.yml", "b.c.x"]);
+    assert!(!ran.messages.contains("ymlio edit"), "{}", ran.messages);
+}
+
+#[test]
+fn a_new_item_in_the_middle_of_a_list_gets_the_whole_command() {
+    let place = Workplace::new(&[("a.yml", "- l: [a, b]\n")]);
+    for (path, position) in [("[0].l[+1]", 1), ("[0].l[0+]", 1), ("[0].l[1+]", 2)] {
+        let command = format!("echo '[{{op: add, path: /0/l/{position}, value: VALUE}}]' | ymlio patch a.yml -\n");
+        place.run(&["set", "a.yml", path, "x"]).says(2, &[&command]);
+        let patch = format!("[{{op: add, path: /0/l/{position}, value: VALUE}}]");
+        place
+            .run_with(&patch, &["patch", "a.yml", "-", "--dry-run"])
+            .says(0, &["1 line changed"]);
+    }
+    for (arguments, tip) in [
+        (vec!["get", "a.yml", "[0].l[+1]"], "add in a JSON Patch"),
+        (vec!["set", "a.yml", "[0].\"x y\"[+1]", "x"], "add in a JSON Patch"),
+        (
+            vec!["set", "a.yml", "[0].l[=b]", "x"],
+            "[name=web] is the item with this name",
+        ),
+    ] {
+        place.run(&arguments).says(2, &[tip]);
     }
 }

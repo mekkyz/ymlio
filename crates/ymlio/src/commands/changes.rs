@@ -6,7 +6,7 @@ use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::output::{one_line, plural, print_text, say_line, say_note, say_notes};
-use crate::places::{Choice, Wanted, misses_star};
+use crate::places::{Choice, Wanted, document_names, misses_star};
 use crate::preview::Changes;
 use crate::spelling::has_entries;
 use crate::writing::save;
@@ -18,8 +18,30 @@ use ymlio_core::{
     is_go_action, json, parse,
 };
 
-/// For one entry of several that cannot change.
-pub(super) const LEAVE_OUT: &str = "leave it out with --where or --without, such as --where kind=Deployment";
+/// The tip for one entry of several that cannot change.
+pub(super) fn leave_out(tree: &Tree, address: &Address, places: &[(usize, Path)]) -> String {
+    let tip = "leave it out with --where or --without";
+    let (mut address, mut places) = (address.clone(), places.to_vec());
+    while let Some(parent) = address.parent_behind_stars() {
+        address = parent;
+        let above = |(document, path): &(usize, Path)| Some((*document, path.split_last()?.0));
+        places = places.iter().filter_map(above).collect();
+        let count = places
+            .iter()
+            .filter(|(document, path)| tree.find(*document, path).is_ok())
+            .count();
+        if count > 0 && count < places.len() {
+            return format!("{tip}, such as --where {}", shell_word(&address.to_string()));
+        }
+    }
+    let has_kind = (0..tree.documents().len()).any(|number| !tree.document_title(number).kind.is_empty());
+    let example = if has_kind {
+        ", such as --where kind=Deployment"
+    } else {
+        ""
+    };
+    format!("{tip}{example}")
+}
 
 #[derive(Clone)]
 pub(super) enum Work {
@@ -269,8 +291,37 @@ impl Changing<'_> {
         } else if places.iter().any(|(other, _)| *other != document) {
             problem.message = format!("document {}: {}", document + 1, problem.message);
         }
-        request.choice.explain(call, source, now, wanted, problem)
+        let tip = (problem.code == "through-alias")
+            .then(|| own_value_tip(source, now, places, &problem))
+            .flatten();
+        let failure = request.choice.explain(call, source, now, wanted, problem);
+        failure.tip(tip.unwrap_or_default())
     }
+}
+
+/// The command that opens the only map which should get another value than the one from its merge key.
+fn own_value_tip(source: &Source, tree: &Tree, places: &[(usize, Path)], problem: &Problem) -> Option<String> {
+    let (document, path) = places
+        .iter()
+        .find(|(_, path)| problem.message.contains(&format!("{path} comes from ")))?;
+    let (mut map, _) = path.split_last()?;
+    while tree.find(*document, &map).ok()?.alias.is_some() {
+        map = map.split_last()?.0;
+    }
+    let value = tree.find(*document, &map).ok()?.value;
+    if tree.node(value).kind != Kind::Map || source.name == STANDARD_INPUT || map.is_empty() {
+        return None;
+    }
+    let mut command = format!(
+        "ymlio edit {} {}",
+        shell_word(&source.name),
+        shell_word(&map.to_string())
+    );
+    if tree.documents().len() > 1 {
+        let names = document_names(tree);
+        command = format!("{command} --document {}", shell_word(names.get(*document)?));
+    }
+    Some(format!("{command} opens {map}, for a value only there"))
 }
 
 /// Where a value starts, the length of its path, and the value.
@@ -461,7 +512,7 @@ fn check_collection(
     let value = one_line(value, 30);
     let message = format!("{path} is {what} with {count}, and {value} would replace all of it");
     let tip = if wanted.address().is_some_and(|address| address.count_stars() > 0) {
-        LEAVE_OUT.to_string()
+        leave_out(tree, &Address::default(), &[])
     } else {
         format!("{} replaces it", call.with("--yaml"))
     };
