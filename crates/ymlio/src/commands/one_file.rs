@@ -64,7 +64,7 @@ impl Count {
             seen: request.steps.iter().map(|_| Seen::default()).collect(),
             paths: paths().map(path_of).collect(),
             conditions: conditions
-                .map(|condition| Spelling::of_condition(condition, &entries))
+                .map(|condition| Spelling::of_changed_places(condition, &entries))
                 .collect(),
             ..Count::default()
         }
@@ -77,13 +77,9 @@ impl Count {
             let tip = Some(tip).filter(|tip| !tip.is_empty());
             Some(Failure::new(message).tip(tip.unwrap_or_else(|| TAKE_AWAY.into())))
         };
-        // what no --where fits is not deleted, and a script can run it again
-        let is_harmless = |condition: &Condition, spelling: &Spelling| {
-            let only_deletes = request.steps.iter().all(|work| matches!(work, Work::Delete { .. }));
-            only_deletes && !condition.is_without && !spelling.but_deeper().is_empty()
-        };
         let of_condition = |(spelling, condition): (&Spelling, &Condition)| {
-            let mistake = spelling.mistake(call).filter(|_| !is_harmless(condition, spelling));
+            let mistake = spelling.mistake(call);
+            let mistake = mistake.or_else(|| only_deeper(call, request, spelling, condition));
             mistake.or_else(|| idle(spelling))
         };
         let mut conditions = self.conditions.iter().zip(request.choice.conditions().iter());
@@ -168,6 +164,42 @@ impl Count {
         }
         failures
     }
+}
+
+/// The failure if a key is only deeper than its condition says. It can be meant that way, so the first tip asks the same.
+fn only_deeper(call: &Call, request: &Request, spelling: &Spelling, condition: &Condition) -> Option<Failure> {
+    let (message, deeper) = spelling.only_deeper(call)?;
+    let failure = Failure::new(message);
+    let only_deletes = request.steps.iter().all(|work| matches!(work, Work::Delete { .. }));
+    if !condition.is_without {
+        // what no --where fits is not deleted, and a script can run it again
+        return (!only_deletes).then(|| failure.tip(deeper));
+    }
+    let same = || {
+        let conditions = request.choice.conditions().iter();
+        let has_other = conditions.filter(|one| one.address.count_stars() > 0).count() > 1;
+        let [
+            Work::Set {
+                wanted: Wanted::Path { typed, .. },
+                ..
+            },
+        ] = request.steps.as_slice()
+        else {
+            return None;
+        };
+        // [*] with --create adds the key everywhere, and with a value that is nowhere it stops again
+        if has_other || condition.has_value() || request.options.creates_path {
+            return None;
+        }
+        let (path, right) = spelling.with_star()?;
+        let words = [
+            (typed.as_str(), &*path.to_string()),
+            (&condition.typed, &right.to_string()),
+        ];
+        let command = call.corrected_words(&words);
+        Some(format!("if that is right: {command}"))
+    };
+    Some(failure.tip(same().unwrap_or_else(|| TAKE_AWAY.into())).tip(deeper))
 }
 
 impl Changing<'_> {

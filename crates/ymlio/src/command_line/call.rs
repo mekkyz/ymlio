@@ -98,6 +98,26 @@ impl Call {
         }
     }
 
+    /// The whole command with several other words, each in place of the first one that is the wrong one.
+    pub(crate) fn corrected_words(&self, words: &[(&str, &str)]) -> String {
+        let mut arguments = self.arguments.clone();
+        for (wrong, right) in words {
+            // the word alone, or behind a flag such as --without=
+            let flag = |word: &String| {
+                let flag = word.strip_suffix(wrong)?;
+                let is_flag = flag.is_empty() || (flag.starts_with("--") && flag.ends_with('='));
+                is_flag.then(|| flag.to_string())
+            };
+            if let Some((word, flag)) = arguments
+                .iter_mut()
+                .find_map(|word| flag(word).map(|flag| (word, flag)))
+            {
+                *word = flag + right;
+            }
+        }
+        corrected(&arguments, "", "")
+    }
+
     /// The whole command with another flag and word in place of a flag and its value.
     pub(crate) fn did_you_mean_flag(&self, (flag, word): (&str, &str), (other, right): (&str, &str)) -> String {
         let mut arguments = self.arguments.clone();

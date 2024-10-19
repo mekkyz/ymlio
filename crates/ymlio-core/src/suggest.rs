@@ -232,6 +232,29 @@ pub fn deeper_below_entries(
     })
 }
 
+/// The same address with a `[*]`, such as `services[*].image` for `[**].image`. `None` if that leads to other places, or also to
+/// entries that lack the key.
+pub fn with_star_for_any_depth(tree: &Tree, address: &Address) -> Option<Address> {
+    let places = |address: &Address| {
+        let of_document = |document| {
+            let found = tree.matches(document, address).unwrap_or_default().into_iter();
+            found.map(move |place| (document, place))
+        };
+        (0..tree.documents().len()).flat_map(of_document).collect::<Vec<_>>()
+    };
+    let same = |places: &[(usize, Match)]| -> Vec<(usize, Path, bool)> {
+        let parts = |(document, place): &(usize, Match)| (*document, place.path.clone(), place.found.is_some());
+        places.iter().map(parts).collect()
+    };
+    let found = places(address);
+    let (_, first) = found.first()?;
+    let entry = first.entry_path(1)?;
+    let (around, _) = entry.split_last()?;
+    let (_, key) = address.split_at_star(1);
+    let with_star = Address::from(around).join(&Address(vec![Typed::Every])).join(&key);
+    (address.count_stars() == 1 && same(&found) == same(&places(&with_star))).then_some(with_star)
+}
+
 fn corrected(
     tree: &Tree,
     wrong: &Address,
