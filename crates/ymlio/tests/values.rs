@@ -1255,3 +1255,45 @@ fn a_new_key_with_another_last_letter_is_added_and_the_known_one_is_named() {
         assert!(ran.code == 0 && !ran.messages.contains("already"), "{}", ran.messages);
     }
 }
+
+#[test]
+fn a_failed_test_of_a_patch_does_not_show_the_value() {
+    let place = Workplace::new(&[
+        ("one.yml", "db: {password: hunter2}\n"),
+        ("two.yml", "a: 1\n---\ndb: {password: hunter2}\n"),
+        ("first.yml", "[{op: test, path: /db/password, value: secret}]\n"),
+        (
+            "second.yml",
+            "[{op: add, path: /db/user, value: ada}, {op: test, path: /db/user, value: bob}]\n",
+        ),
+        ("whole.yml", "[{op: test, path: \"\", value: secret}]\n"),
+    ]);
+    let before = place.all();
+    for (arguments, tip) in [
+        (
+            vec!["one.yml", "first.yml"],
+            "tip: ymlio get one.yml /db/password shows the value\n",
+        ),
+        (
+            vec!["two.yml", "first.yml", "--document", "2"],
+            "tip: ymlio get two.yml /db/password --document 2 shows the value\n",
+        ),
+        (
+            vec!["one.yml", "whole.yml"],
+            "tip: ymlio get one.yml '' shows the value\n",
+        ),
+        // the value is not the one in the file
+        (vec!["one.yml", "second.yml"], "wants, after the operations before it"),
+    ] {
+        let ran = place.run(&[&["patch"], &arguments[..]].concat());
+        ran.expect(1, "", &["has another value than the test wants", tip]);
+        for value in ["hunter2", "secret", "ada", "bob"] {
+            assert!(!ran.messages.contains(value), "{}", ran.messages);
+        }
+        assert_eq!(ran.messages.contains("ymlio get"), tip.contains("ymlio get"));
+    }
+    let ran = place.run_with("db: {password: hunter2}\n", &["patch", "-", "first.yml"]);
+    ran.expect(1, "", &["has another value"]);
+    assert!(!ran.messages.contains("ymlio get") && !ran.messages.contains("hunter2"));
+    assert_eq!(place.all(), before);
+}
