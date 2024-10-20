@@ -11,7 +11,8 @@ What changed for users of ymlio, the newest version first.
   all manifests. Maps and lists between them are left out, and a note counts them. `paths` does the same with the file and the line in
   front.
 - `get` and `paths` have `--where PATH[=VALUE]` and `--without PATH[=VALUE]`. Without a value, they ask for the key:
-  `ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'` names the services without `restart`.
+  `ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'` names the services without `restart`. If nothing has the
+  value of a `--where`, a note names the one that was probably meant.
 - `set` and `delete` change every entry that a path with `[*]` or `[**]` leads to, in one file or in a folder, and list what changed: `ymlio
   set compose.yml 'services[*].restart' always`. Either all of them change or none. Such a path is about all documents of a file.
 - `delete` with such a path ends with 0 if nothing is left to delete, so a script can run it again.

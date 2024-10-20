@@ -1574,3 +1574,26 @@ fn a_change_with_a_deeper_key_keeps_the_question_in_its_tip() {
     let two = ["set", "a.yml", "[**].image", "q", "[**].deploy", "r"];
     assert_eq!(ask(&place, &two, &[])[0], take_away);
 }
+
+#[test]
+fn a_question_that_finds_nothing_names_a_value_that_was_probably_meant() {
+    let place = Workplace::new(&[("lab.yml", DEEPER), ("k/a.yml", DEEPER), ("k/b.yml", DEEPER)]);
+    let tip = "--where 'services[*].image=x:1'\n";
+    for (file, start) in [
+        (
+            "lab.yml",
+            "note: lab.yml: nothing found, 2 entries looked at, did you mean ymlio ",
+        ),
+        ("k", "note: nothing found in 2 files, did you mean ymlio "),
+    ] {
+        for command in ["get", "paths"] {
+            let ask = |condition| place.run(&[command, file, "services[*].image", "--where", condition]);
+            let ran = ask("services[*].image=x");
+            ran.expect(0, "", &[start, tip]);
+            let changed = place.run(&["set", file, "services[*].image", "q", "--where", "services[*].image=x"]);
+            changed.expect(2, "", &[tip]);
+            // nothing is close to this one
+            assert!(!ask("services[*].image=redis").messages.contains("did you mean"));
+        }
+    }
+}
