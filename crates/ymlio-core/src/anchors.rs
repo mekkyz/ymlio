@@ -150,8 +150,8 @@ const REFUSED_ELSEWHERE: [&str; 2] = ["letter-in-tag", "long-key"];
 pub(crate) struct Unreadable<'text> {
     aliases: HashMap<&'text str, usize>,
     remarks: HashMap<&'static str, usize>,
-    /// The merge keys without a map.
     merge_keys: usize,
+    merge_keys_without_map: usize,
 }
 
 impl<'text> Unreadable<'text> {
@@ -164,7 +164,9 @@ impl<'text> Unreadable<'text> {
             for remark in tree.remarks() {
                 *found.remarks.entry(remark.code).or_default() += 1;
             }
-            found.merge_keys += tree.merge_keys_without_map().len();
+            let (count, without_map) = tree.merge_keys();
+            found.merge_keys += count;
+            found.merge_keys_without_map += without_map.len();
         }
         found
     }
@@ -231,8 +233,10 @@ impl<'text> Tree<'text> {
             remarks.nth(known(code)).filter(|_| !is_full).cloned()
         });
         let new_merge_key = || {
-            let merge_keys = self.merge_keys_without_map();
-            let key = merge_keys.get(before.merge_keys)?;
+            let (count, without_map) = self.merge_keys();
+            // a new one never had a map that it could lose
+            let new = count.saturating_sub(before.merge_keys);
+            let key = without_map.get(before.merge_keys_without_map + new)?;
             let message = "the merge key << needs a map, and it would have none any more";
             let hint = "change or delete the merge key first";
             Some(Problem::new("merge-without-map", message, hint).at(self.place_of(*key)))
@@ -240,20 +244,27 @@ impl<'text> Tree<'text> {
         self.new_unknown_alias(before).or(new_remark).or_else(new_merge_key)
     }
 
-    /// Each `<<` that has something else than a map or a list of maps. An alias without an anchor is another problem.
-    fn merge_keys_without_map(&self) -> Vec<NodeId> {
+    /// How many `<<` there are, and each one that has something else than a map or a list of maps. An alias without an anchor is
+    /// another problem.
+    fn merge_keys(&self) -> (usize, Vec<NodeId>) {
         if !self.text().contains("<<") {
-            return Vec::new();
+            return (0, Vec::new());
         }
-        let is_map = |id: NodeId| self.resolve(id).map_or(true, |id| self.node(id).kind == Kind::Map);
+        let is_map = |id: NodeId| {
+            let id = self.resolve(id);
+            id.map_or(true, |id| self.node(id).kind == Kind::Map || self.has_own_tag(id))
+        };
         let is_right = |value: NodeId| match self.resolve(value) {
-            Ok(list) if self.node(list).kind == Kind::List => self.children(list).all(is_map),
+            Ok(list) if self.node(list).kind == Kind::List && !self.has_own_tag(list) => {
+                self.children(list).all(is_map)
+            }
             _ => is_map(value),
         };
         let maps = self.roots().flat_map(|root| self.below(root));
         let entries = maps.flat_map(|map| self.entries(map));
-        let wrong = entries.filter(|(key, value)| self.is_merge_key(*key) && !is_right(*value));
-        wrong.map(|(key, _)| key).collect()
+        let found: Vec<_> = entries.filter(|(key, _)| self.is_merge_key(*key)).collect();
+        let without_map = found.iter().filter(|(_, value)| !is_right(*value));
+        (found.len(), without_map.map(|(key, _)| *key).collect())
     }
 
     fn new_unknown_alias(&self, before: &Unreadable) -> Option<Problem> {
@@ -355,6 +366,15 @@ mod tests {
             ("a: &a 1\nb: {<<: *a}\n", "a: &a 2\nb: {<<: *a}\n", None),
             ("a: &a {}\nb: {<<: *a}\n", "a: &a {c: 1}\nb: {<<: *a}\n", None),
             ("a: &a {}\nb: {'<<': *a}\n", "a: &a 1\nb: {'<<': *a}\n", None),
+            // only the program behind such a tag knows what it becomes
+            ("a: &a {}\nb: {<<: *a}\n", "a: &a !include a.yml\nb: {<<: *a}\n", None),
+            ("b: {<<: {}}\n", "b: {<<: [!include a.yml, !ref [x]]}\n", None),
+            ("b: {<<: {}}\n", "b: {<<: !!str x}\n", Some("merge-without-map")),
+            ("b: {<<: {}}\n", "b: {<<: ! x}\n", Some("merge-without-map")),
+            // a new key loses no map
+            ("a: 1\n", "a: 1\nb: {<<: x}\n", None),
+            ("b: {<<: {}}\n", "b: {<<: {}}\nc: {<<: }\n", None),
+            ("b: {<<: {}}\n", "b: {<<: }\n", Some("merge-without-map")),
         ] {
             let found = parse(after).check_after(&parse(before)).err();
             assert_eq!(found.map(|problem| problem.code), expected, "{before:?} to {after:?}");
