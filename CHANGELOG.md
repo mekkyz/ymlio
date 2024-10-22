@@ -61,6 +61,8 @@ What changed for users of ymlio, the newest version first.
   changed the wrong place.
 - `lint` reports a mistake such as a missing quote also in a file with `{{ }}`, if its line has none. Before, it could take the file for a
   template, skip it and end with 0. A line that Helm joins to the one above with `-}}` is no finding any more.
+- `lint` always reports a merge conflict that git left in a template. Before, it could miss it if another line only becomes YAML when the
+  template runs.
 - `combine --into --delete` names the comments that go with a document, such as a copyright line at the top of the file.
 - `set` with a folder leaves out a template that it cannot read, as it does with other templates, and changes the other files. Before, one
   such file stopped everything.
