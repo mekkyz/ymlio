@@ -74,6 +74,7 @@ What changed for users of ymlio, the newest version first.
   comment. It also names a comment that is only a version, such as `# v6`, if only the value in front of it changes.
 - In the interactive view, the tree on the left opens the part that you are in on the right. Before, `d` after `i` and Esc could delete an
   entry that the tree did not show.
+- If the last entry of a file is deleted in the interactive view, the one above it is chosen. Before, the next key worked at the whole file.
 
 ## 1.0.3, 2026-12-23
 

@@ -460,7 +460,7 @@ impl Outline {
     }
 
     /// The same entry, or the first one in it if it is not shown itself.
-    fn shown(&self, id: EntryId) -> EntryId {
+    pub(super) fn shown(&self, id: EntryId) -> EntryId {
         if self.is_hidden(id) && self.entry(id).count > 0 {
             id + 1
         } else {
