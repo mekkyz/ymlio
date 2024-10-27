@@ -385,9 +385,10 @@ error: compose.yml: there is nothing at services.wbe: the keys are web (line 2)
   tip: did you mean ymlio get compose.yml services.web.image
 ```
 
-A key with a dot in it, such as `database.yml`, needs [double quotes in the path](path-syntax.md#keys-with-dots-and-slashes). If you are
-used to yq, leave out the dot at the start. `ymlio set` says "it looks like a typo of image" for the same reason. If you do want a new key
-with that name, add `--create`.
+`ymlio set` says "it looks like a typo of image" for the same reason. If you do want a new key with that name, add `--create`.
+
+A key with a dot in it, such as `database.yml`, needs [double quotes in the path](path-syntax.md#keys-with-dots-and-slashes). If you type a
+path as for yq, such as `.services.web`, the tip has the [form for ymlio](path-syntax.md#if-you-know-yq).
 
 ### 2 documents have this path
 
@@ -397,7 +398,7 @@ The file holds several objects with `---` between them. Say which one you mean w
 ### exists and is not from ymlio
 
 `combine -o compose.yml` wants to write a new file over one that ymlio did not make. If you want to put parts back, you need `--into` in
-place of `-o`.
+place of `-o`. If the parts look like they are from this file, a tip has the whole command. `--force` would remove everything else in it.
 
 ### services.yml: the file is missing
 

@@ -84,7 +84,8 @@ normal text for ymlio.
 
 ## Check what the template produces
 
-`ymlio lint` does not check templates. Let Helm fill them in and check the result. The `-` stands for standard input:
+In a template, `ymlio lint` only looks for a merge conflict that git left. Let Helm fill it in and check the result. The `-` stands for
+standard input:
 
 <!-- not run: needs Helm and a chart -->
 ```sh
