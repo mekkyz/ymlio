@@ -12,6 +12,7 @@ use crate::input::shown_name;
 use crate::output::{plural, say_note};
 use crate::places::{Wanted, has_value, line_of};
 use crate::spelling::Spelling;
+use std::collections::HashSet;
 use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, Tree, parse};
 
 pub(super) struct FileChange {
@@ -405,12 +406,7 @@ impl Changing<'_> {
         };
         let meant = choice.conditions().documents(self.tree, address, Fit::Yes);
         let meant = meant.map_err(|problem| Failure::from(problem).in_file(self.source.shown_name()))?;
-        let is_lacking = |number: &usize| !found.iter().any(|(document, _)| document == number);
-        Ok(meant
-            .into_iter()
-            .filter(is_lacking)
-            .map(|number| (number, Path::default()))
-            .collect())
+        Ok(not_among(meant, found))
     }
 
     /// The documents of one of several files that a path without a star means.
@@ -490,4 +486,28 @@ fn document_text<'text>(tree: &Tree<'text>, number: usize) -> &'text str {
     };
     let end = start(number + 1).unwrap_or(tree.text().len());
     tree.text().get(start(number).unwrap_or(0)..end).unwrap_or_default()
+}
+
+fn not_among(documents: Vec<usize>, found: &[(usize, Path)]) -> Vec<(usize, Path)> {
+    let found: HashSet<usize> = found.iter().map(|(document, _)| *document).collect();
+    let others = documents.into_iter().filter(|number| !found.contains(number));
+    others.map(|number| (number, Path::default())).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_other_ones_of_many_documents_are_found_quickly() {
+        let start = std::time::Instant::now();
+        let found: Vec<_> = (0..120_000)
+            .step_by(2)
+            .map(|number| (number, Path::default()))
+            .collect();
+        let others = not_among((0..120_000).collect(), &found);
+        assert!(others.len() == 60_000 && others.iter().all(|(number, _)| number % 2 == 1));
+        let seconds = start.elapsed().as_secs_f32();
+        assert!(seconds < 5.0, "{seconds} seconds");
+    }
 }
