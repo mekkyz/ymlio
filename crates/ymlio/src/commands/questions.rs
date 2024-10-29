@@ -244,6 +244,15 @@ pub(super) fn none_has(word: &str, files: usize, path: &str) -> String {
     }
 }
 
+/// Says that no document in the files fits these conditions.
+pub(super) fn none_has_document(word: &str, files: usize, conditions: &str) -> String {
+    if files == 1 {
+        format!("the only file in {word} has no document with {conditions}")
+    } else {
+        format!("none of the {files} files has a document with {conditions}")
+    }
+}
+
 /// `1 entry`, `2 entries`
 pub(super) fn entries(count: usize) -> String {
     if count == 1 {
