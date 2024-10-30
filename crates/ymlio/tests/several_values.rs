@@ -884,3 +884,104 @@ fn where_and_without_share_all_entries() {
         }
     }
 }
+
+const RULES: &str = "rules:\n  - {alert: A, for: 5m}\n  - {alert: B}\n  - {record: c}\n  - alert: D\n    for:\n  - {alert: E, for: null}\n  \
+                     - {alert: F, for: \"\"}\n  - {record: g, for: ~}\n";
+
+#[test]
+fn a_key_with_nothing_behind_it_is_there_and_a_note_counts_it() {
+    let documents =
+        "kind: A\nspec: {x: 1, replicas: }\n---\nkind: A\nspec: {x: 2}\n---\nkind: B\nspec: {x: 3, replicas: }\n";
+    let place = Workplace::new(&[
+        ("r.yml", RULES),
+        ("k/a.yml", RULES),
+        ("k/b.yml", RULES),
+        ("d.yml", documents),
+    ]);
+    let alert = ["rules[*].alert", "--without", "rules[*].for"];
+    let empty = "have null or nothing behind rules[*].for, so --without leaves them out\n";
+    for (command, file, output, note) in [
+        ("get", "r.yml", "B\n", format!("note: r.yml: 2 entries {empty}")),
+        (
+            "paths",
+            "r.yml",
+            "rules[1].alert\tB\n",
+            format!("note: r.yml: 2 entries {empty}"),
+        ),
+        ("get", "k", "B\nB\n", format!("note: k: 4 entries {empty}")),
+    ] {
+        place
+            .run(&[&[command, file], &alert[..]].concat())
+            .expect(0, output, &[&note]);
+    }
+    let any_depth = ["get", "r.yml", "[**].alert", "--without", "[**].for"];
+    place
+        .run(&any_depth)
+        .expect(0, "B\n", &["r.yml: 2 entries have null or nothing behind [**].for,"]);
+    // whole documents, and only the ones that the other conditions fit
+    let ask = [
+        "get",
+        "d.yml",
+        "spec.x",
+        "--where",
+        "kind=A",
+        "--without",
+        "spec.replicas",
+    ];
+    let one = "d.yml: 1 document has null or nothing behind spec.replicas, so --without leaves it out\n";
+    place.run(&ask).expect(0, "2\n", &[one]);
+    let set = [
+        "set",
+        "d.yml",
+        "spec.x",
+        "9",
+        "--where",
+        "kind=A",
+        "--without",
+        "spec.replicas",
+        "--dry-run",
+    ];
+    place.run(&set).says(0, &[one]);
+    // one file gets the key also at entries that lack it, a folder does not
+    let set = ["rules[*].alert", "z", "--without", "rules[*].for", "--dry-run"];
+    place
+        .run(&[&["set", "r.yml"], &set[..]].concat())
+        .says(0, &[&format!("r.yml: 3 entries {empty}")]);
+    place
+        .run(&[&["set", "k"], &set[..]].concat())
+        .says(0, &[&format!("k: 4 entries {empty}")]);
+    let fill = [
+        "set",
+        "r.yml",
+        "rules[*].for",
+        "1m",
+        "rules[*].x",
+        "1",
+        "--without",
+        "rules[*].for",
+        "--dry-run",
+    ];
+    place.run(&fill).says(0, &[&format!("r.yml: 3 entries {empty}")]);
+    let delete = [
+        "delete",
+        "r.yml",
+        "rules[*].alert",
+        "--without",
+        "rules[*].for",
+        "--dry-run",
+    ];
+    place.run(&delete).says(0, &[&format!("r.yml: 2 entries {empty}")]);
+    // --where finds them, a value is no question for the key, and a text can be empty
+    for arguments in [
+        ["rules[*].alert", "--where", "rules[*].for"],
+        ["rules[*].alert", "--without", "rules[*].for=5m"],
+        ["rules[5].alert", "--without", "rules[5].for"],
+    ] {
+        let ran = place.run(&[&["get", "r.yml"], &arguments[..]].concat());
+        assert!(
+            ran.code == 0 && !ran.messages.contains("null or nothing"),
+            "{}",
+            ran.messages
+        );
+    }
+}

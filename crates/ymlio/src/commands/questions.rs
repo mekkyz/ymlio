@@ -2,6 +2,7 @@
 
 use super::many::{is_several, say_templates};
 use crate::command_line::{Call, shell_word};
+use crate::conditions::EmptyKeys;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, shown_name};
 use crate::output::{plural, say_note};
@@ -38,7 +39,7 @@ pub(super) struct Answers<'file> {
 /// What is left to say after the answers are printed.
 pub(super) struct Rest {
     templates: Vec<String>,
-    note: Option<String>,
+    notes: Vec<String>,
     failures: Vec<Failure>,
 }
 
@@ -94,7 +95,7 @@ impl<'call> Question<'call> {
     pub(super) fn ask(&self, mut show: impl FnMut(&Answers) -> Result<()>) -> Result<Rest> {
         let mut rest = Rest {
             templates: Vec::new(),
-            note: None,
+            notes: Vec::new(),
             failures: Vec::new(),
         };
         let files: Vec<String> = if self.is_folder {
@@ -114,6 +115,7 @@ impl<'call> Question<'call> {
             .map(|condition| Spelling::of_condition(condition, &self.address))
             .collect();
         let (mut looked_at, mut files_looked_at) = (0, 0);
+        let mut empty = EmptyKeys::default();
         let (mut has_start, mut has_answer) = (false, false);
         for name in &files {
             let read = Source::read(self.call, name);
@@ -152,6 +154,13 @@ impl<'call> Question<'call> {
             files_looked_at += 1;
             looked_at += places.looked_at;
             has_start |= places.problem.is_none();
+            for (document, place) in places.left_out.iter().filter(|(_, place)| place.found.is_some()) {
+                let file = (name.as_str(), &tree);
+                let place = (*document, Some(place));
+                self.choice
+                    .conditions()
+                    .add_empty(&mut empty, file, &self.address, place);
+            }
             let found = places.found.into_iter().filter_map(|(document, place)| {
                 Some(Answered {
                     document,
@@ -197,11 +206,14 @@ impl<'call> Question<'call> {
             rest.failures.push(Failure::new(message).tip(path.advice(self.call)));
             return Err(rest.into_failure());
         }
+        let place = shown_name(&self.word);
         if !has_answer {
             let meant = conditions.iter().find_map(|condition| condition.meant_value(self.call));
             let meant = meant.map(|tip| format!(", {tip}")).unwrap_or_default();
-            rest.note = Some(self.nothing_found(looked_at, files_looked_at) + &path.close() + &meant);
+            rest.notes
+                .push(self.nothing_found(looked_at, files_looked_at) + &path.close() + &meant);
         }
+        rest.notes.extend(empty.notes().map(|note| format!("{place}: {note}")));
         Ok(rest)
     }
 
@@ -274,9 +286,7 @@ impl Rest {
 
     pub(super) fn finish(self) -> Result<Answer> {
         say_templates(&self.templates);
-        if let Some(note) = &self.note {
-            say_note(note);
-        }
+        self.notes.iter().for_each(say_note);
         Failure::all(self.failures)?;
         Ok(Answer::Fine)
     }

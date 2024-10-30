@@ -129,7 +129,7 @@ Only where this key or value is, such as `kind=Deployment`. Several must all be 
 
 `--without <PATH[=VALUE]>`
 
-Only where this key or value is not.
+Only where it is not. A key with null is there.
 
 ### `--all-documents`
 

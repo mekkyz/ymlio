@@ -21,6 +21,7 @@ A script for 1.0 works with 1.1 too, with [four small exceptions](docs/stability
 - `set` and `delete` list every value that a path with `[*]` or `[**]` changes. Either all of them change or none. `delete` ends with 0 if
   nothing is left to delete, so a script can run it again.
 - `paths` with a folder names the file and the line of each value.
+- A key with `null` or nothing behind it is there for `--where` and `--without`. A note says how many of these a `--without` leaves out.
 - The tab key completes the keys behind `[*]` and `[**]`.
 - A path that is written for yq, jq or JSONPath, such as `.services[].image` or `$..image`, gets a tip with the right command.
 
