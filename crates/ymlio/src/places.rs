@@ -206,6 +206,8 @@ pub(crate) struct Places {
     pub(crate) looked_at: usize,
     /// The ones that only `--without` leaves out.
     pub(crate) left_out: Vec<(usize, Match)>,
+    /// How many documents fit, but do not have the path, which has no `[*]`.
+    pub(crate) lacking: usize,
     /// How many documents fit the conditions with `--where` about documents.
     pub(crate) documents: usize,
     /// Why no document has the part of the path in front of its first `[*]`.
@@ -294,6 +296,7 @@ impl Choice {
             let found = match tree.matches(number, address) {
                 Ok(found) => found,
                 Err(missing) if missing.is_missing() => {
+                    places.lacking += usize::from(address.count_stars() == 0 && document_fit == Fit::Yes);
                     problem.get_or_insert(missing);
                     continue;
                 }

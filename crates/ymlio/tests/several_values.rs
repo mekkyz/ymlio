@@ -985,3 +985,45 @@ fn a_key_with_nothing_behind_it_is_there_and_a_note_counts_it() {
         );
     }
 }
+
+#[test]
+fn a_note_counts_what_fits_but_does_not_have_the_path() {
+    let documents = "kind: A\nspec: {x: 1}\n---\nkind: A\nspec: {y: 2}\n---\nkind: B\nspec: {}\n";
+    let place = Workplace::new(&[("r.yml", RULES), ("k/a.yml", documents), ("k/b.yml", documents)]);
+    let without = ["rules[*].alert", "--without", "rules[*].for"];
+    let one = "note: r.yml: 1 more entry fits, but has no alert\n";
+    for command in ["get", "paths"] {
+        place.run(&[&[command, "r.yml"], &without[..]].concat()).says(0, &[one]);
+    }
+    for (arguments, output, note) in [
+        (["r.yml", "rules[*].alert", "--where", "rules[*].for=5m"], "A\n", None),
+        (
+            ["r.yml", "rules[*].alert", "--where", "rules[*].record=c"],
+            "",
+            Some("r.yml: 1 entry fits, but has no alert\n"),
+        ),
+        (
+            ["r.yml", "rules[*].for", "--without", "rules[*].for"],
+            "",
+            Some("r.yml: 2 entries fit, but have no for\n"),
+        ),
+        (
+            ["k", "spec.x", "--where", "kind=A"],
+            "1\n1\n",
+            Some("k: 2 more documents fit, but have no spec.x\n"),
+        ),
+        (
+            ["k/a.yml", "spec.x", "--where", "kind=B"],
+            "",
+            Some("k/a.yml: 1 document fits, but has no spec.x\n"),
+        ),
+        (["r.yml", "[**].alert", "--without", "[**].for"], "B\n", None),
+    ] {
+        let ran = place.run(&[&["get"], &arguments[..]].concat());
+        ran.expect(0, output, &[note.unwrap_or_default()]);
+        assert_eq!(ran.messages.contains("but ha"), note.is_some(), "{}", ran.messages);
+    }
+    // without a condition nobody asked which entries fit
+    let ran = place.run(&["get", "r.yml", "rules[*].alert"]);
+    assert_eq!((ran.code, ran.messages.as_str()), (0, ""));
+}

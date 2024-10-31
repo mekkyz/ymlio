@@ -341,7 +341,7 @@ impl Condition {
         Some(format!("{}{value}", self.typed.strip_suffix(wanted)?))
     }
 
-    fn is_about_entries(&self, path: &Address) -> bool {
+    pub(crate) fn is_about_entries(&self, path: &Address) -> bool {
         path.count_shared_stars(&self.address) > 0
     }
 
