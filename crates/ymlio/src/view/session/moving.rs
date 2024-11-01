@@ -13,7 +13,7 @@ impl Session {
     pub(crate) fn choose(&mut self, entry: EntryId) {
         let entry = self.outline.shown(entry);
         self.open_around(entry);
-        self.here = Some(entry);
+        self.here = Some(entry).filter(|entry| *entry < self.outline.entries.len());
         self.line = self.outline.lines_of(entry).0;
         self.refresh();
     }
@@ -278,7 +278,9 @@ impl Session {
     pub(crate) fn go_to_trap(&mut self) {
         let traps = self.trapped.clone();
         self.go_to_next(&traps, true, "trap");
-        if let (Some((_, text)), Some(warning)) = (self.message.take(), self.here.and_then(|here| self.warning(here))) {
+        // a file with only a comment has no entry to choose
+        let warning = self.warning(self.here.unwrap_or(0));
+        if let (Some((_, text)), Some(warning)) = (self.message.take(), warning) {
             self.say(Tone::Warning, format!("{text}: {warning}"));
         } else if traps.is_empty() {
             self.say(Tone::Information, "no trap in this file");
