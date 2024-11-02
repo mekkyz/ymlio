@@ -62,7 +62,8 @@ impl Editor<'_> {
         value: &str,
         options: SetOptions,
     ) -> Result<&mut Self> {
-        let change = |text: &Places, document, path: &Path| set(text, document, path, value, options);
+        let value = self.given(value);
+        let change = |text: &Places, document, path: &Path| set(text, document, path, &value, options);
         self.step_in_places(places, &change, FEW)
     }
 
@@ -429,6 +430,7 @@ impl Piece {
         let mut editor = Editor {
             original: "",
             is_template: false,
+            needs_quotes: false,
             text: before.clone(),
             changes: Vec::new(),
             notes: Vec::new(),
@@ -682,7 +684,8 @@ mod tests {
     fn changed(text: &str, targets: &[(usize, Path)], value: Option<&str>, few: usize) -> crate::Result<Changed> {
         let tree = parse(text).valid()?;
         let mut editor = Editor::new(&tree)?;
-        let set = |text: &Places, document, path: &Path| set(text, document, path, value.unwrap_or_default(), OPTIONS);
+        let new = value.unwrap_or_default().into();
+        let set = |text: &Places, document, path: &Path| set(text, document, path, &new, OPTIONS);
         let change: Change = if value.is_some() { &set } else { &delete::delete };
         editor
             .step_in_places(targets, change, few)

@@ -44,6 +44,8 @@ A script for 1.0 works with 1.1 too, with [four small exceptions](docs/stability
 - In the interactive view, `d` only deletes what the tree on the left shows. Before, it could be a hidden entry after `i` and Esc, or the
   whole file after its last entry was gone.
 - `set` with a folder leaves out a template that it cannot read, and changes the other files. Before, one such file stopped everything.
+- `set` puts a value such as `{{ name }}` for Ansible in quotes. Before, it did so only in place of a text, and many programs could not read
+  the file. `--yaml` leaves the quotes out, and a template of Helm gets none.
 - `set` stops if a merge key such as `<<: *base` would get something else than a map, because other programs cannot read such a file.
 - `--where` is about the file before the call, also if `set` gets several pairs. A new `appVersion` is no typo of `apiVersion` any more.
 - `combine --into --delete` names the comments that go with a document, such as a copyright line, and the right line of a removed folder.
