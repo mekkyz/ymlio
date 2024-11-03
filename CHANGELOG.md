@@ -55,6 +55,8 @@ A script for 1.0 works with 1.1 too, with [four small exceptions](docs/stability
 - If a template writes a value, such as `{{ toYaml .Values.resources }}`, the message for a path below it names this action.
 - `edit` leaves no blanks and tabs in place of a document that becomes empty, because many programs refuse such a line.
 - `log` also works in a copy made with `git clone --filter=blob:none` if git is older, such as the one of Ubuntu 24.04.
+- `log --since` says which time git understood if the text is no clear time, such as `3 monhts ago`. For a tag or a commit, the note has the
+  command with its date.
 
 ## 1.0.3, 2026-12-23
 
