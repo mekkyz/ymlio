@@ -39,9 +39,9 @@ fn every_entry_gets_the_value() {
     place.run(&set).expect(
         0,
         "",
-        &["compose.yml:4   services.web.restart     unless-stopped -> always\n\
-           compose.yml:8   services.worker.restart  new: always\n\
-           compose.yml:11  services.db.restart      \"no\" -> \"always\"\n\
+        &["compose.yml:4   services.web.restart     changed\n\
+           compose.yml:8   services.worker.restart  new\n\
+           compose.yml:11  services.db.restart      changed\n\
            changed compose.yml (2 lines changed, 1 added, 9 stay exactly as they are)\n"],
     );
     let expected = COMPOSE
@@ -54,11 +54,7 @@ fn every_entry_gets_the_value() {
         .expect(0, "", &["compose.yml stays as it is, nothing is different\n"]);
     assert_eq!(place.read("compose.yml"), expected);
     let changed = place.run_with(COMPOSE, &["set", "-", EVERY, "always"]);
-    changed.expect(
-        0,
-        &expected,
-        &["standard input:4   services.web.restart     unless-stopped -> always\n"],
-    );
+    changed.expect(0, &expected, &["standard input:4   services.web.restart     changed\n"]);
 }
 
 #[test]
@@ -155,6 +151,7 @@ fn a_folder_changes_at_any_depth() {
         list,
         &["2 values in 2 files would change. Nothing was written.\n"],
     );
+    let list = list.replace("fluent:1 -> fluent:2", "changed");
     place
         .run(&set)
         .expect(0, "", &[&format!("{list}2 values in 2 files changed\n")]);
@@ -218,7 +215,7 @@ fn a_folder_gets_new_keys_only_with_create() {
     assert_eq!(place.all(), before);
     place
         .run(&["set", "k8s", key, "Always", "--create"])
-        .says(0, &["new: Always\n", "4 values in 2 files changed\n"]);
+        .says(0, &["  new\n", "4 values in 2 files changed\n"]);
     let after = place.all();
     place
         .run(&["set", "k8s", key, "Never", "--create", "--without", key])
@@ -286,7 +283,7 @@ fn a_file_with_several_documents_is_answered_like_a_folder() {
                 "note: k/all.yml:7 does not have this value and stays as it is, --create adds it\n",
                 "note: k/all.yml:27 does not have this value",
                 "note: 2 more do not have it\n",
-                "k/all.yml:5  spec.replicas  1 -> 2\n",
+                "k/all.yml:5  spec.replicas  changed\n",
             ],
         );
         assert!(!ran.messages.contains("Service"), "{}", ran.messages);
@@ -294,14 +291,14 @@ fn a_file_with_several_documents_is_answered_like_a_folder() {
         ran.says(
             0,
             &[
-                "k/all.yml:11  spec.replicas  new: 2\n",
-                "k/all.yml:47  spec.replicas  new: 2\n",
+                "k/all.yml:11  spec.replicas  new\n",
+                "k/all.yml:47  spec.replicas  new\n",
             ],
         );
         assert!(!ran.messages.contains("is a new key"), "{}", ran.messages);
         let ran = place.run(&["delete", word, "spec.replicas", "--all-documents"]);
-        ran.says(0, &["k/all.yml:5   spec.replicas  removed: 2\n"]);
-        assert_eq!(ran.messages.matches("removed: 2").count(), 8, "{}", ran.messages);
+        ran.says(0, &["k/all.yml:5   spec.replicas  removed\n"]);
+        assert_eq!(ran.messages.matches("  removed\n").count(), 8, "{}", ran.messages);
     }
 }
 
@@ -428,12 +425,12 @@ fn a_new_item_needs_only_its_list() {
         "",
         &[
             "note: a/1.yml: db does not have this value and stays as it is, --create adds it\n",
-            "a/1.yml:4  web.ports[1]  new: 9\na/2.yml:2  web.ports[2]  new: 9\n2 values in 2 files changed\n",
+            "a/1.yml:4  web.ports[1]  new\na/2.yml:2  web.ports[2]  new\n2 values in 2 files changed\n",
         ],
     );
     place
         .run(&["set", "a/1.yml", "[**].ports[+]", "10"])
-        .expect(0, "", &["a/1.yml:5  web.ports[2]  new: 10\n"]);
+        .expect(0, "", &["a/1.yml:5  web.ports[2]  new\n"]);
     assert_eq!(
         place.read("a/1.yml"),
         "web:\n  ports:\n    - 1\n    - 9\n    - 10\ndb: {image: x}\n"
@@ -687,7 +684,7 @@ fn what_is_gone_can_be_deleted_again() {
         ),
     ] {
         let before = place.all();
-        place.run(&arguments).says(0, &["removed: "]);
+        place.run(&arguments).says(0, &["  removed\n"]);
         let after = place.all();
         assert_ne!(after, before);
         let ran = place.run(&arguments);
@@ -921,29 +918,81 @@ fn a_tip_offers_a_value_that_was_probably_meant() {
 }
 
 #[test]
+fn the_list_of_changes_does_not_show_a_password() {
+    let secret = "kind: Secret\nstringData:\n  password: hunter2\n  user: ada\n";
+    let several = format!("{secret}---\n{secret}");
+    let path = "stringData.password";
+    for (call, places) in [
+        (vec!["one.yml:3"], vec!["one.yml:3"]),
+        (vec!["one.yml", "[**].password"], vec!["one.yml:3"]),
+        (
+            vec!["two.yml", path, "--where", "kind=Secret"],
+            vec!["two.yml:3", "two.yml:8"],
+        ),
+        (vec!["two.yml", path, "--all-documents"], vec!["two.yml:3", "two.yml:8"]),
+        (vec!["k", path], vec!["k/a.yml:3", "k/b.yml:3"]),
+        (vec!["k", "[*].password"], vec!["k/a.yml:3", "k/b.yml:3"]),
+    ] {
+        let list = |what: &str| -> String {
+            places
+                .iter()
+                .map(|place| format!("{place}  {path}  {what}\n"))
+                .collect()
+        };
+        // the value follows the place
+        let end = if call.len() == 1 { 1 } else { 2 };
+        let set = [&["set"], &call[..end], &["swordfish"], &call[end..]].concat();
+        let delete = [&["delete"], &call[..]].concat();
+        for (arguments, what, with_values) in [
+            (set, "changed", "hunter2 -> swordfish"),
+            (delete, "removed", "removed: hunter2"),
+        ] {
+            let files = [
+                ("one.yml", secret),
+                ("two.yml", &several),
+                ("k/a.yml", secret),
+                ("k/b.yml", secret),
+            ];
+            let place = Workplace::new(&files.map(|(name, text)| (name, text)));
+            let shown = place.run(&[&arguments[..], &["-n"]].concat());
+            if call[0] == "k" {
+                assert_eq!(shown.output, list(with_values));
+            }
+            let ran = place.run(&arguments);
+            ran.expect(0, "", &[&list(what)]);
+            for value in ["hunter2", "swordfish"] {
+                assert!(!ran.messages.contains(value), "{arguments:?}: {}", ran.messages);
+            }
+        }
+    }
+}
+
+#[test]
 fn the_list_of_changes_has_the_line_of_the_key() {
     let place = place();
     place
         .run(&["delete", "compose.yml", "services[*]", "--where", "services[*].build=."])
-        .says(0, &["compose.yml:6  services.worker  removed: build: ."]);
-    place
-        .run(&[
-            "delete",
-            "k8s",
-            "[**].containers[*]",
-            "--where",
-            "[**].containers[*].name=log",
-        ])
-        .says(
-            0,
-            &[
-                "k8s/backup.yml:10:9  spec.jobTemplate.spec.containers[1]  removed: {name: log, image: fluent:1}\n",
-                "k8s/shop.yml:10:5    spec.containers[1]                   removed: name: log image: fluent:1\n",
-            ],
-        );
+        .says(0, &["compose.yml:6  services.worker  removed\n"]);
+    let delete = [
+        "delete",
+        "k8s",
+        "[**].containers[*]",
+        "--where",
+        "[**].containers[*].name=log",
+    ];
+    let list = "k8s/backup.yml:10:9  spec.jobTemplate.spec.containers[1]  removed: {name: log, image: fluent:1}\n\
+                k8s/shop.yml:10:5    spec.containers[1]                   removed: name: log image: fluent:1\n";
+    place.run(&[&delete[..], &["-n"]].concat()).expect(0, list, &[]);
+    place.run(&delete).says(
+        0,
+        &[
+            "k8s/backup.yml:10:9  spec.jobTemplate.spec.containers[1]  removed\n",
+            "k8s/shop.yml:10:5    spec.containers[1]                   removed\n",
+        ],
+    );
     place
         .run(&["set", "compose.yml", "services[*].deploy", "{replicas: 2}"])
-        .says(0, &["compose.yml:5:5   services.web.deploy  new: {replicas: 2}\n"]);
+        .says(0, &["compose.yml:5:5   services.web.deploy  new\n"]);
 }
 
 #[test]
@@ -1016,7 +1065,7 @@ fn a_change_with_two_meanings_is_refused() {
     // the outer one takes the inner one with it
     place
         .run(&["delete", "nest.yml", "[**].labels"])
-        .expect(0, "", &["nest.yml:1  labels  removed: "]);
+        .expect(0, "", &["nest.yml:1  labels  removed\n"]);
     assert_eq!(place.read("nest.yml"), "{}\n");
 }
 
@@ -1107,7 +1156,7 @@ fn shared_values_change_once_and_a_second_run_changes_nothing() {
     // the shared value is already right
     place
         .run(&["set", "shared.yml", "services[*].x", "1"])
-        .says(0, &["services.b.x  2 -> 1\n"]);
+        .says(0, &["services.b.x  changed\n"]);
     assert_eq!(place.read("shared.yml"), outside.replace("x: 2", "x: 1"));
 }
 
@@ -1245,7 +1294,7 @@ fn calls_without_a_star_mean_the_same_as_before() {
     );
     place
         .run(&["set", "comment.yml", "a", "1", "--without", "a"])
-        .says(0, &["comment.yml:2  a  new: 1\n"]);
+        .says(0, &["comment.yml:2  a  new\n"]);
     for (arguments, old, new) in [
         (
             vec!["set", "a.yml", "cors.*.allow", "2"],

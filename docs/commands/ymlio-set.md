@@ -39,7 +39,7 @@ $ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always
 note: compose.yml: services.db.restart is a new key
 changed compose.yml (1 line added, 7 stay exactly as they are)
 $ ymlio set compose.yml:7 postgres:18
-compose.yml:7  services.db.image  postgres:17 -> postgres:18
+compose.yml:7  services.db.image  changed
 changed compose.yml (1 line changed, 7 stay exactly as they are)
 $ ymlio set compose.yml 'services.web.ports[+]' 8443:443 --dry-run
 --- compose.yml
@@ -63,7 +63,7 @@ With `[*]`, every service gets the value, also the ones without this key. The li
 
 ```console
 $ ymlio set compose.yml 'services[*].restart' always
-compose.yml:8  services.web.restart  new: always
+compose.yml:8  services.web.restart  new
 changed compose.yml (1 line added, 10 stay exactly as they are)
 ```
 
@@ -78,8 +78,8 @@ printf 'kind: Deployment\nmetadata: {name: cart}\nspec:\n  replicas: 1\n---\nkin
 -->
 ```console
 $ ymlio set k8s spec.replicas 3 --where kind=Deployment
-k8s/cart.yml:4  spec.replicas  1 -> 3
-k8s/web.yml:4   spec.replicas  1 -> 3
+k8s/cart.yml:4  spec.replicas  changed
+k8s/web.yml:4   spec.replicas  changed
 2 values in 2 files changed
 ```
 

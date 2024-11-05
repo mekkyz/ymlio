@@ -157,8 +157,8 @@ changed k8s.yml (1 line changed, 19 stay exactly as they are)
 $ ymlio get k8s.yml spec.replicas --document 1
 3
 $ ymlio set k8s.yml spec.replicas 0 --all-documents
-k8s.yml:6   spec.replicas  3 -> 0
-k8s.yml:13  spec.replicas  2 -> 0
+k8s.yml:6   spec.replicas  changed
+k8s.yml:13  spec.replicas  changed
 changed k8s.yml (2 lines changed, 18 stay exactly as they are)
 ```
 

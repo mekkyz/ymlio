@@ -95,9 +95,9 @@ Y
 -->
 ```console
 $ ymlio set k8s '[**].containers[name=log].image' fluent/fluent-bit:3.1.9
-k8s/cart/all.yaml:12        spec.template.spec.containers[1].image                   fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
-k8s/report.yaml:13          spec.jobTemplate.spec.template.spec.containers[0].image  fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
-k8s/web/deployment.yaml:12  spec.template.spec.containers[1].image                   fluent/fluent-bit:3.1.0 -> fluent/fluent-bit:3.1.9
+k8s/cart/all.yaml:12        spec.template.spec.containers[1].image                   changed
+k8s/report.yaml:13          spec.jobTemplate.spec.template.spec.containers[0].image  changed
+k8s/web/deployment.yaml:12  spec.template.spec.containers[1].image                   changed
 3 values in 3 files changed
 $ ymlio get k8s '[**].image' | sort -u
 fluent/fluent-bit:3.1.9
