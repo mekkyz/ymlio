@@ -43,7 +43,7 @@ $ ymlio get compose.yml services.web.environment
 Quotes around the new value, as in `'"hi"'`, are read as YAML and are not part of the text, and a note says so. `--text` keeps them.
 
 A value such as `{{ name }}` for Ansible gets quotes too, because [many programs refuse the file without them](lint.md#template-braces).
-A note says so, and `--yaml` leaves them out. A file with an action of Helm, such as `image: {{ .Values.image }}`, needs no quotes and gets none.
+A note says so, and `--yaml` leaves them out. A value for Helm, such as `{{ .Values.image }}`, and a file that has one get none.
 
 If the old value is something else, or the key is new, the new value is read as YAML. A version would lose its zero there, and a note says
 so. `--text` keeps it a text:

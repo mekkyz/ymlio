@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
     Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree,
-    is_go_action, json, parse,
+    is_go_action, is_helm_action, json, parse,
 };
 
 /// The tip for one entry of several that cannot change.
@@ -488,9 +488,12 @@ fn check_action(call: &Call, source: &Source, tree: &Tree, path: &Path, old: Nod
         return Err(failure.tip("change the template itself"));
     }
     let words = [name, &path.to_string(), action].map(shell_word).join(" ");
-    Err(failure
-        .tip(format!("ymlio set {words} --text puts it in quotes"))
-        .tip(format!("{} replaces it", call.with("--yaml"))))
+    let other = if is_helm_action(action) {
+        "change the template itself".to_string()
+    } else {
+        format!("ymlio set {words} --text puts it in quotes")
+    };
+    Err(failure.tip(other).tip(format!("{} replaces it", call.with("--yaml"))))
 }
 
 fn check_collection(

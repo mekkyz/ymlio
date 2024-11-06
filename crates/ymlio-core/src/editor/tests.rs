@@ -282,6 +282,10 @@ fn braces_get_quotes_where_lint_would_report_them() {
         ("a: 1\nb: {{ .y }}\n", "{{ x }}", "a: {{ x }}\nb: {{ .y }}\n"),
         ("a: 1\n", "{{ .x }}", "a: {{ .x }}\n"),
         ("a: 1\n", "[{{ .x }}, {{ y }}]", "a: [{{ .x }}, {{ y }}]\n"),
+        ("a: {}\n", "{{ toYaml .Values.a }}", "a: {{ toYaml .Values.a }}\n"),
+        ("a: 1\nb: {{ int .y }}\n", "{{ x }}", "a: {{ x }}\nb: {{ int .y }}\n"),
+        ("a: 1\nb: \"{{ .y }}\"\n", "{{ x }}", "a: {{ x }}\nb: \"{{ .y }}\"\n"),
+        ("# {{ .y }}\na: 1\n", "{{ x }}", "# {{ .y }}\na: {{ x }}\n"),
     ] {
         let changed = set_with(text, "a", value, options).unwrap();
         assert_eq!((changed.text.as_str(), changed.notes.len()), (expected, 0));

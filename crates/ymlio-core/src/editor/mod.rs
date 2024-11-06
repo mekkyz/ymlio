@@ -20,13 +20,12 @@ use crate::entries::Places;
 use crate::expected::{Checked, Expected, Item};
 use crate::find::Found;
 use crate::lines::{line_end, slice};
-use crate::lint::only_for_a_template;
 use crate::parser::{Options, Templates, parse_with};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::Proof;
 use crate::put::{Put, Value, Way, first_possible, with_value};
-use crate::template;
+use crate::template::{self, has_helm_action};
 use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Tree};
 use crate::write::{parse_plain, shortened};
@@ -61,8 +60,6 @@ pub struct SetOptions {
 pub struct Editor<'t> {
     original: &'t str,
     is_template: bool,
-    /// False if `{{ name }}` without quotes is right here.
-    needs_quotes: bool,
     text: String,
     changes: Vec<Change>,
     notes: Vec<Note>,
@@ -83,7 +80,6 @@ impl<'t> Editor<'t> {
         Ok(Editor {
             original: tree.text(),
             is_template: tree.is_template(),
-            needs_quotes: !tree.is_template() && only_for_a_template(tree).is_none(),
             text: tree.text().to_string(),
             changes: Vec::new(),
             notes: Vec::new(),
@@ -103,7 +99,7 @@ impl<'t> Editor<'t> {
     }
 
     fn given<'v>(&self, value: &'v str) -> Given<'v> {
-        let quoted = quoted_braces(value).filter(|_| self.needs_quotes);
+        let quoted = quoted_braces(value).filter(|_| !self.is_template && !has_helm_action(self.original));
         Given { text: value, quoted }
     }
 

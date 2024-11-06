@@ -430,7 +430,6 @@ impl Piece {
         let mut editor = Editor {
             original: "",
             is_template: false,
-            needs_quotes: false,
             text: before.clone(),
             changes: Vec::new(),
             notes: Vec::new(),
