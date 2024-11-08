@@ -275,7 +275,7 @@ impl Seen {
         if self.documents == 0 && !of_documents.is_empty() {
             let message = match files {
                 None => format!("no document has {of_documents}"),
-                Some(files) => none_has_document(word, files, &of_documents),
+                Some(files) => none_has_document(word, files, &format!("with {of_documents}")),
             };
             return Some(new(message).tip(similar));
         }

@@ -241,11 +241,11 @@ fn a_change_of_many_files_is_never_a_guess() {
         ),
         (
             vec!["set", "k8s", "nothing.here", "1"],
-            vec!["none of the 4 files has nothing.here"],
+            vec!["none of the 3 files has nothing.here"],
         ),
         (
             vec!["set", "k8s", "spec.replicas", "1", "--where", "kind=Pod"],
-            vec!["none of the 4 files has a document with kind=Pod"],
+            vec!["none of the 3 files has a document with kind=Pod"],
         ),
         (
             vec!["set", "k8s", "spec.replica", "1", "--where", "kind=Deployment"],

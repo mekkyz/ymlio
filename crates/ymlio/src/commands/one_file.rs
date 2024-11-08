@@ -29,6 +29,8 @@ pub(super) struct Lacking {
     /// The line where the document starts, if the file has several.
     pub(super) line: Option<usize>,
     pub(super) entry: Option<Path>,
+    /// The path that was asked for.
+    wanted: String,
 }
 
 /// What was found in all files together.
@@ -113,6 +115,28 @@ impl Count {
     pub(super) fn say_idle(&self, request: &Request, place: &str) {
         for message in self.idle(request).chain(self.empty.notes()) {
             say_note(format!("{place}: {message}"));
+        }
+    }
+
+    /// Counts the documents of one file that fit and stay without a value, for each path that `set` changes.
+    pub(super) fn say_lacking_in_file(&self, request: &Request, place: &str) {
+        for work in &request.steps {
+            let path = work.wanted().address().map(ToString::to_string).unwrap_or_default();
+            let count = self.lacking.iter().filter(|lacking| lacking.wanted == path).count();
+            if count == 0 || matches!(work, Work::Delete { .. }) {
+                continue;
+            }
+            let (have, stay) = if count == 1 {
+                ("has", "stays as it is")
+            } else {
+                ("have", "stay as they are")
+            };
+            let what = format!(
+                "{} {}",
+                plural(count, "document"),
+                request.choice.conditions().in_words()
+            );
+            say_note(format!("{place}: {what} {have} no {path} and {stay}"));
         }
     }
 
@@ -304,7 +328,11 @@ impl Changing<'_> {
         } else {
             let (creates, choice) = (work.creates(self.request), &self.request.choice);
             let found = choice.several(self.call, self.source, (now, self.tree), work.wanted(), creates)?;
-            seen.left_out = usize::from(found.is_empty());
+            seen.left_out = if found.is_empty() {
+                self.count_left_out(now, work)?
+            } else {
+                0
+            };
             let lacking = self.documents_without(work, &found)?;
             Targets { found, lacking }
         };
@@ -328,6 +356,7 @@ impl Changing<'_> {
                     document,
                     line: has_several.then(|| self.tree.document_title(document).line),
                     entry: work.has_star().then_some(entry),
+                    wanted: work.wanted().address().map(ToString::to_string).unwrap_or_default(),
                 }));
         }
         Ok(targets.found)
@@ -415,6 +444,24 @@ impl Changing<'_> {
         let meant = choice.conditions().documents(self.tree, address, Fit::Yes);
         let meant = meant.map_err(|problem| Failure::from(problem).in_file(self.source.shown_name()))?;
         Ok(not_among(meant, found))
+    }
+
+    /// How many documents `--without` leaves out, or only the ones with the value if there are some.
+    fn count_left_out(&self, now: &Tree, work: &Work) -> Result<usize> {
+        let Some(address) = work.wanted().address() else {
+            return Ok(1);
+        };
+        let with_value = self.documents_left_out(now, work, address)?.len();
+        if with_value > 0 {
+            return Ok(with_value);
+        }
+        let all = self
+            .request
+            .choice
+            .conditions()
+            .documents(self.tree, address, Fit::LeftOut);
+        let all = all.map_err(|problem| Failure::from(problem).in_file(self.source.shown_name()))?;
+        Ok(all.len())
     }
 
     /// The documents that would change if `--without` did not leave them out.

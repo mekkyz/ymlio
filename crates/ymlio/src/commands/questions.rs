@@ -289,19 +289,19 @@ impl<'call> Question<'call> {
 
 /// Says that a path is in none of the files.
 pub(super) fn none_has(word: &str, files: usize, path: &str) -> String {
-    if files == 1 {
-        format!("the only file in {word} has no {path}")
-    } else {
-        format!("none of the {files} files has {path}")
+    match files {
+        0 => format!("no file in {word} could be looked at"),
+        1 => format!("the only file in {word} has no {path}"),
+        _ => format!("none of the {files} files has {path}"),
     }
 }
 
-/// Says that no document in the files fits these conditions.
+/// Says that no document in the files fits these conditions, such as `with kind=Deployment`.
 pub(super) fn none_has_document(word: &str, files: usize, conditions: &str) -> String {
-    if files == 1 {
-        format!("the only file in {word} has no document with {conditions}")
-    } else {
-        format!("none of the {files} files has a document with {conditions}")
+    match files {
+        0 => format!("no file in {word} could be looked at"),
+        1 => format!("the only file in {word} has no document {conditions}"),
+        _ => format!("none of the {files} files has a document {conditions}"),
     }
 }
 
