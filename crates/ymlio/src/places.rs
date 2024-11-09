@@ -121,9 +121,22 @@ impl Wanted {
 fn needs_one_value(call: &Call, file: &str, address: &Address) -> Failure {
     let command = call.command().replace("ymlio ", "");
     let message = format!("{address} means several values, and {command} needs one");
-    let words = [file, &address.to_string()].map(shell_word).join(" ");
-    let tip = format!("ymlio get --path {words} lists them");
-    Failure::new(message).in_file(shown_name(file)).tip(tip)
+    Failure::new(message)
+        .in_file(shown_name(file))
+        .tip(lists_them(file, address))
+}
+
+pub(crate) fn lists_them(file: &str, address: &Address) -> String {
+    let typed = address.to_string();
+    let address = from_other_tools(&typed).filter(|_| typed.starts_with('$'));
+    let address = address.map_or(typed, |address| address.to_string());
+    let words = [file, &address].map(shell_word).join(" ");
+    format!("ymlio get --path {words} lists them")
+}
+
+/// True for a command such as `why`, which refuses a path with `[*]`.
+pub(crate) fn takes_one_value(call: &Call) -> bool {
+    !["ymlio get", "ymlio paths", "ymlio set", "ymlio delete"].contains(&call.command().as_str())
 }
 
 /// An error if it is not clear, such as for a key that appears twice.
@@ -499,6 +512,18 @@ impl Choice {
                     .map(|similar| call.did_you_mean(wrong, similar))
                     .unwrap_or_default(),
             );
+        }
+        if let Wanted::Path { typed, address } = wanted
+            && takes_one_value(call)
+            && (problem.hint.contains("[*") || from_other_tools(typed).is_some_and(|right| right.count_stars() > 0))
+        {
+            // the message names the keys, but not the ones behind a $
+            let hint = if typed.starts_with('$') {
+                lists_them(&source.name, address)
+            } else {
+                String::new()
+            };
+            return Failure::from(Problem { hint, ..problem }).in_file(name);
         }
         let similar = match wanted {
             Wanted::Path { typed, .. }

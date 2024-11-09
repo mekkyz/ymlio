@@ -759,3 +759,17 @@ fn the_list_has_the_line_and_the_spelling_of_today() {
     assert_eq!(shown(&one[0]).1, "nginx");
     assert_eq!(one[0].new.as_ref().unwrap().line, 2);
 }
+
+#[test]
+fn log_names_the_keys_and_no_star() {
+    let repository = Repository::new("log-star");
+    repository.commit("Ann", "one", &[("a.yml", "s:\n  web: {i: 1}\n  db: {i: 2}\n")]);
+    for path in ["s.*", "s.*.i", "s.**"] {
+        let (code, _, messages) = repository.log("", &["a.yml", path]);
+        assert!(
+            code == Some(2) && messages.contains(": the keys are web, db"),
+            "{messages}"
+        );
+        assert!(!messages.contains("[*"), "{messages}");
+    }
+}

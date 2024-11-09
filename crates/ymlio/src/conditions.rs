@@ -329,7 +329,14 @@ impl Condition {
             return Some((operator, None));
         };
         let path = self.typed.strip_suffix(value.as_str())?.strip_suffix('=')?.trim_end();
-        let with = |path: &str, value: &str| format!("{}={}", path.trim_end(), value.trim());
+        // other languages have quotes around a text
+        let bare = |value: &str| {
+            let inside = |quote| value.strip_prefix(quote)?.strip_suffix(quote).map(str::to_string);
+            inside('"')
+                .or_else(|| inside('\''))
+                .unwrap_or_else(|| value.to_string())
+        };
+        let with = |path: &str, value: &str| format!("{}={}", path.trim_end(), bare(value.trim()));
         if let Some(path) = path.strip_suffix('!') {
             return Some(("!=", Some((self.opposite_flag(), with(path, value)))));
         }
