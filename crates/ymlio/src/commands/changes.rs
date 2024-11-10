@@ -1,6 +1,6 @@
 //! Changes of values, for `set` and `delete`.
 
-use super::many;
+use super::many::{self, is_several};
 use super::one_file::Count;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
@@ -18,29 +18,36 @@ use ymlio_core::{
     is_go_action, is_helm_action, json, parse,
 };
 
-/// The tip for one entry of several that cannot change.
-pub(super) fn leave_out(tree: &Tree, address: &Address, places: &[(usize, Path)]) -> String {
+/// The tip for the one of several entries that cannot change. An example has to leave it out.
+pub(super) fn leave_out(
+    call: &Call,
+    tree: &Tree,
+    address: &Address,
+    places: &[(usize, Path)],
+    stopped: &(usize, Path),
+) -> String {
     let tip = "leave it out with --where or --without";
-    let (mut address, mut places) = (address.clone(), places.to_vec());
+    let above = |(document, path): &(usize, Path)| Some((*document, path.split_last()?.0));
+    let is_there = |(document, path): &(usize, Path)| tree.find(*document, path).is_ok();
+    let (mut address, mut places, mut here) = (address.clone(), places.to_vec(), Some(stopped.clone()));
     while let Some(parent) = address.parent_behind_stars() {
         address = parent;
-        let above = |(document, path): &(usize, Path)| Some((*document, path.split_last()?.0));
         places = places.iter().filter_map(above).collect();
-        let count = places
-            .iter()
-            .filter(|(document, path)| tree.find(*document, path).is_ok())
-            .count();
-        if count > 0 && count < places.len() {
+        here = here.as_ref().and_then(above);
+        if places.iter().any(is_there) && here.as_ref().is_some_and(|here| !is_there(here)) {
             return format!("{tip}, such as --where {}", shell_word(&address.to_string()));
         }
     }
-    let has_kind = (0..tree.documents().len()).any(|number| !tree.document_title(number).kind.is_empty());
-    let example = if has_kind {
-        ", such as --where kind=Deployment"
-    } else {
-        ""
-    };
-    format!("{tip}{example}")
+    let kind = |number| tree.document_title(number).kind;
+    let own = kind(stopped.0);
+    let mut others = (0..tree.documents().len()).map(kind);
+    let other = others.find(|kind| !kind.is_empty() && *kind != own);
+    let is_folder = call.file().is_some_and(|word| is_several(&word));
+    let usual = || (is_folder && !own.is_empty() && own != "Deployment").then(|| "Deployment".into());
+    match other.or_else(usual) {
+        Some(kind) => format!("{tip}, such as --where {}", shell_word(&format!("kind={kind}"))),
+        None => tip.to_string(),
+    }
 }
 
 #[derive(Clone)]
@@ -441,7 +448,7 @@ pub(super) fn check_value(
         Ok(found) => {
             check_action(call, source, tree, path, found.value, options.read_as)?;
             if options.read_as == ReadAs::LikeBefore && !path.is_empty() {
-                check_collection(call, source, tree, path, found.value, (wanted, value))?;
+                check_collection(call, source, tree, (document, path), found.value, (wanted, value))?;
             }
             Ok(())
         }
@@ -500,7 +507,7 @@ fn check_collection(
     call: &Call,
     source: &Source,
     tree: &Tree,
-    path: &Path,
+    (document, path): (usize, &Path),
     old: NodeId,
     (wanted, value): (&Wanted, &str),
 ) -> Result<()> {
@@ -515,7 +522,7 @@ fn check_collection(
     let value = one_line(value, 30);
     let message = format!("{path} is {what} with {count}, and {value} would replace all of it");
     let tip = if wanted.address().is_some_and(|address| address.count_stars() > 0) {
-        leave_out(tree, &Address::default(), &[])
+        leave_out(call, tree, &Address::default(), &[], &(document, path.clone()))
     } else {
         format!("{} replaces it", call.with("--yaml"))
     };

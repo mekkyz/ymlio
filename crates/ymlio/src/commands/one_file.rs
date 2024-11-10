@@ -11,7 +11,7 @@ use crate::failure::{Failure, Result};
 use crate::input::shown_name;
 use crate::output::{plural, say_note};
 use crate::places::{Wanted, has_value, line_of};
-use crate::spelling::Spelling;
+use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
 use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, Tree, parse};
 
@@ -81,8 +81,13 @@ impl Count {
             let tip = Some(tip).filter(|tip| !tip.is_empty());
             Some(Failure::new(message).tip(tip.unwrap_or_else(|| TAKE_AWAY.into())))
         };
+        let paths = request.steps.iter().filter_map(|work| match work.wanted() {
+            Wanted::Path { typed, address } => Some((typed.as_str(), address, "")),
+            Wanted::Line { .. } => None,
+        });
+        let words: Vec<Word> = paths.chain(self.conditions.iter().map(Spelling::word)).collect();
         let of_condition = |(spelling, condition): (&Spelling, &Condition)| {
-            let mistake = spelling.mistake(call);
+            let mistake = spelling.mistake(call, &words);
             let mistake = mistake.or_else(|| only_deeper(call, request, spelling, condition));
             mistake.or_else(|| idle(spelling))
         };
@@ -92,7 +97,7 @@ impl Count {
             return condition;
         }
         let path = |(spelling, work): (&Option<Spelling>, &Work)| {
-            let failure = spelling.as_ref()?.mistake(call)?;
+            let failure = spelling.as_ref()?.mistake(call, &words)?;
             Some(if work.can_add() {
                 failure.tip("--create adds it as a new key")
             } else {
@@ -384,11 +389,12 @@ impl Changing<'_> {
         say_typed_break(self.source, now, &places, value, options);
         let result = editor.set_in_documents(&places, value, options).map(drop);
         result.map_err(|(document, problem)| {
+            let stopped = named_place(&places, document, &problem.message);
             let (is_missing, needs_steps) = (problem.is_missing(), problem.code == "missing-steps");
             let failure = self.cannot_set(now, work, &places, (document, problem));
             match wanted.address().filter(|_| work.has_star()) {
                 Some(address) if is_missing => {
-                    let tip = leave_out(now, address, &places);
+                    let tip = leave_out(self.call, now, address, &places, &stopped);
                     self.with_only_existing(failure, address).tip(tip)
                 }
                 Some(address) if needs_steps => self.with_only_existing(failure, address),
@@ -559,6 +565,23 @@ fn document_text<'text>(tree: &Tree<'text>, number: usize) -> &'text str {
     };
     let end = start(number + 1).unwrap_or(tree.text().len());
     tree.text().get(start(number).unwrap_or(0)..end).unwrap_or_default()
+}
+
+/// The one of these places that a message names, or whose first steps it names.
+fn named_place(places: &[(usize, Path)], document: usize, message: &str) -> (usize, Path) {
+    let named = |path: &Path| {
+        let mut here = Some(path.clone());
+        while let Some(path) = here.filter(|path| !path.is_empty()) {
+            if [":", " "].iter().any(|end| message.contains(&format!("{path}{end}"))) {
+                return path.steps().len();
+            }
+            here = path.split_last().map(|(around, _)| around);
+        }
+        0
+    };
+    let in_document = places.iter().filter(|(number, _)| *number == document);
+    let found = in_document.max_by_key(|(_, path)| named(path));
+    found.cloned().unwrap_or((document, Path::default()))
 }
 
 fn not_among(documents: Vec<usize>, found: &[(usize, Path)]) -> Vec<(usize, Path)> {

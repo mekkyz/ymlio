@@ -1818,3 +1818,106 @@ fn one_note_counts_the_documents_of_a_file_that_lack_the_value() {
     );
     assert!(!two.messages.contains("--create"));
 }
+
+/// Runs the first command of ymlio in the tips, as somebody would copy it.
+#[track_caller]
+fn run_tip(place: &Workplace, messages: &str) -> workplace::Ran {
+    let (_, tips) = messages.split_once("  tip: ").unwrap_or_default();
+    let (_, command) = tips.split_once("ymlio ").unwrap_or_default();
+    let mut words = Vec::new();
+    for (number, part) in command.lines().next().unwrap_or_default().split('\'').enumerate() {
+        // every second part stands in quotes
+        if number % 2 == 1 {
+            words.push(part);
+        } else {
+            words.extend(part.split_whitespace());
+        }
+    }
+    place.run(&words)
+}
+
+#[test]
+fn a_tip_corrects_the_same_typo_in_path_and_condition() {
+    let text =
+        "kind: A\nspec: {replicas: 1, paused: true}\nservices:\n  a: {image: x, tag: 1}\n  b: {image: y, tag: 2}\n";
+    let files = [("a.yml", text), ("k/a.yml", text), ("k/b.yml", text)];
+    for file in ["a.yml", "k"] {
+        for (path, conditions) in [
+            ("spec.replica", vec!["--where", "spec.replica"]),
+            ("spec.replica", vec!["--where", "spec.replica=1"]),
+            ("spec.replica", vec!["--where=spec.replica=1"]),
+            ("sepc.replicas", vec!["--where", "sepc.paused=true"]),
+            ("servces[*].image", vec!["--where", "servces[*].tag=1"]),
+            ("services[*].imgae", vec!["--without", "services[*].imgae=x"]),
+            (
+                "spec.replica",
+                vec!["--where", "spec.replica", "--where=spec.replica=1"],
+            ),
+        ] {
+            for start in [vec!["get"], vec!["paths"], vec!["set"], vec!["delete"]] {
+                let place = Workplace::new(&files);
+                let value = if start == ["set"] { vec!["9"] } else { vec![] };
+                let ran = place.run(&[&start[..], &[file, path], &value, &conditions].concat());
+                ran.says(2, &["did you mean ymlio "]);
+                let ran = run_tip(&place, &ran.messages);
+                assert!(ran.code == 0 && !ran.messages.contains("nothing "), "{}", ran.messages);
+            }
+        }
+    }
+    // another typo in the condition gets a tip of its own
+    let place = Workplace::new(&files);
+    let ran = place.run(&["get", "a.yml", "spec.replicas", "--where", "spec.pausd=true"]);
+    ran.says(
+        2,
+        &["did you mean ymlio get a.yml spec.replicas --where spec.paused=true\n"],
+    );
+}
+
+#[test]
+fn an_example_for_an_entry_that_cannot_change_leaves_it_out() {
+    let map_of_others = "s:\n  a: {e: {A: 1}}\n  b: {e: [B]}\n  c: {i: z}\n";
+    let place = Workplace::new(&[
+        ("map.yml", map_of_others),
+        ("deep.yml", "s:\n  a:\n    sum: S\n    get: {r: {200: x}}\n"),
+        ("same.yml", "kind: Deployment\ns: {a: {b: 1}, c: x}\n"),
+        (
+            "kinds.yml",
+            "kind: Job\ns: {a: x}\n---\nkind: Service\ns: {a: {b: 1}}\n",
+        ),
+    ]);
+    for (file, path) in [("map.yml", "s[*].e[+]"), ("same.yml", "s[*].b")] {
+        let ran = place.run(&["set", file, path, "9"]);
+        ran.says(2, &["tip: leave it out with --where or --without\n"]);
+    }
+    for (file, path, example) in [
+        ("deep.yml", "s[*][*].r.429", "--where 's[*][*].r'\n"),
+        ("kinds.yml", "s[*].b", "--where kind=Service\n"),
+    ] {
+        let set = ["set", file, path, "9"];
+        place.run(&set).says(
+            2,
+            &[&format!("leave it out with --where or --without, such as {example}")],
+        );
+        let condition = example.trim_end().trim_start_matches("--where ").trim_matches('\'');
+        place.run(&[&set[..], &["--where", condition]].concat()).says(0, &[]);
+    }
+}
+
+#[test]
+fn a_problem_names_the_line_of_the_file_and_not_of_the_new_text() {
+    let entries: String = (0..40).map(|number| format!("  e{number}:\n    image: i\n")).collect();
+    let last = 1 + 1 + 80 + 1;
+    let place = Workplace::new(&[
+        ("few.yml", "x: &x {tag: 0}\ns:\n  a:\n    image: i\n  b: {<<: *x}\n"),
+        ("many.yml", &format!("x: &x {{tag: 0}}\ns:\n{entries}  b: {{<<: *x}}\n")),
+    ]);
+    for (file, line) in [("few.yml", 5), ("many.yml", last)] {
+        let ran = place.run(&["set", file, "s[*].tag", "1"]);
+        ran.says(
+            2,
+            &[&format!(
+                "s.b.tag comes from the alias on line {line}, change it at the anchor &x on line 1\n"
+            )],
+        );
+    }
+}

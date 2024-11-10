@@ -1,10 +1,10 @@
 //! Finds the value that is meant: by its path or its line, and in one of several documents.
 
 use crate::command_line::{Call, completion, shell_word};
-use crate::conditions::{Conditions, Fit};
+use crate::conditions::{Condition, Conditions, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, is_same_file, shown_name};
-use crate::spelling::{has_entries, instead_of, no_language, read_path, with_other_start};
+use crate::spelling::{Word, corrected_everywhere, has_entries, instead_of, no_language, read_path, with_other_start};
 use clap::{Arg, ArgAction, Command};
 use std::collections::HashMap;
 use ymlio_core::suggest::{closest, closest_address, from_other_tools, needs_language, paths};
@@ -536,7 +536,7 @@ impl Choice {
             Wanted::Path { typed, .. } if problem.is_missing() && needs_language(typed) => return no_language(),
             Wanted::Path { typed, address } if problem.is_missing() && address.count_stars() > 0 => {
                 let similar = closest_address(tree, address).or_else(|| with_other_start(tree, address));
-                let tip = similar.map(|similar| call.did_you_mean(typed, &similar.to_string()));
+                let tip = similar.map(|similar| self.did_you_mean(call, (typed, address), &similar));
                 tip.into_iter().collect()
             }
             Wanted::Path { typed, address }
@@ -545,10 +545,8 @@ impl Choice {
                 let document = self.document_of(tree, address);
                 let exact = tree.locate(document, address).ok().or_else(|| typed.parse().ok());
                 let similar = exact.map(|path| paths(tree, document, &path)).unwrap_or_default();
-                similar
-                    .iter()
-                    .map(|path| call.did_you_mean(typed, &path.to_string()))
-                    .collect()
+                let tip = |path: &Path| self.did_you_mean(call, (typed, address), &Address::from(path.clone()));
+                similar.iter().map(tip).collect()
             }
             _ => Vec::new(),
         };
@@ -566,6 +564,16 @@ impl Choice {
                 .fold(failure.only_tip(first), |failure, tip| failure.tip(tip)),
             None => failure,
         }
+    }
+
+    /// The command with another path, and with the same correction in its conditions.
+    fn did_you_mean(&self, call: &Call, (typed, address): (&str, &Address), right: &Address) -> String {
+        let ends: Vec<_> = self.conditions.iter().map(Condition::end).collect();
+        let conditions = self.conditions.iter().zip(&ends);
+        let conditions = conditions.map(|(one, end)| (one.typed.as_str(), &one.address, end.as_str()));
+        let words: Vec<Word> = [(typed, address, "")].into_iter().chain(conditions).collect();
+        let everywhere = corrected_everywhere(call, &words, address, right);
+        everywhere.unwrap_or_else(|| call.did_you_mean(typed, &right.to_string()))
     }
 
     fn several_documents(&self, call: &Call, name: &str, tree: &Tree, problem: &Problem) -> Failure {

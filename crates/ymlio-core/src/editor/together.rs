@@ -86,6 +86,7 @@ impl Editor<'_> {
         let before = self.clone();
         let mut moves = Moves::of(&before.text);
         let mut remarks = Remarks::new();
+        let mut stopped = None;
         let mut steps = || {
             while open.len() > few && !self.is_template {
                 let Some(rest) = self.pieces(&open, change, &mut remarks, &mut moves)? else {
@@ -95,14 +96,22 @@ impl Editor<'_> {
             }
             for target in &open {
                 let done = self.one(target, change, &mut moves);
-                let done = done.map_err(|problem| (target.document, problem))?;
+                let done = done.map_err(|problem| {
+                    stopped = Some(target.path.clone());
+                    (target.document, problem)
+                })?;
                 remarks.insert(target.number, done);
             }
             Ok(())
         };
-        if let Err(problem) = steps() {
+        if let Err((document, problem)) = steps() {
             *self = before;
-            return Err(problem);
+            // the message names lines, and they have to be the ones of the text before this step
+            let again = stopped.filter(|_| problem.code == "through-alias").and_then(|path| {
+                let tree = read_again(&self.text, self.is_template);
+                change(&Places::new(&tree), document, &path).err()
+            });
+            return Err((document, again.unwrap_or(problem)));
         }
         for done in remarks.into_values() {
             self.changes.extend(done.changes);
