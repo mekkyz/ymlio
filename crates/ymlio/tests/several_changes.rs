@@ -1553,12 +1553,49 @@ fn a_value_from_a_merge_key_can_change_for_one_entry() {
 fn a_new_item_in_the_middle_of_a_list_gets_the_whole_command() {
     let place = Workplace::new(&[("a.yml", "- l: [a, b]\n")]);
     for (path, position) in [("[0].l[+1]", 1), ("[0].l[0+]", 1), ("[0].l[1+]", 2)] {
-        let command = format!("echo '[{{op: add, path: /0/l/{position}, value: VALUE}}]' | ymlio patch a.yml -\n");
-        place.run(&["set", "a.yml", path, "x"]).says(2, &[&command]);
-        let patch = format!("[{{op: add, path: /0/l/{position}, value: VALUE}}]");
-        place
-            .run_with(&patch, &["patch", "a.yml", "-", "--dry-run"])
-            .says(0, &["1 line changed"]);
+        for (value, shown) in [
+            ("x", "\"x\""),
+            ("9", "9"),
+            ("true", "true"),
+            ("x, y", "\"x, y\""),
+            ("[1, 2]", "[1, 2]"),
+        ] {
+            let patch = format!("[{{op: add, path: /0/l/{position}, value: {shown}}}]");
+            let command = format!("echo '{patch}' | ymlio patch a.yml -\n");
+            place.run(&["set", "a.yml", path, value]).says(2, &[&command]);
+            let ran = place.run_with(&patch, &["patch", "a.yml", "-", "--dry-run"]);
+            ran.says(0, &["1 line changed"]);
+            let is_there = [value.to_string(), shown.to_string()]
+                .iter()
+                .any(|item| ran.output.contains(&format!(" {item}")));
+            assert!(is_there, "{}", ran.output);
+        }
+    }
+    // the same document, only a trial, a number as a text, and a sign that echo would read
+    for (arguments, command) in [
+        (
+            vec!["9", "--document", "2", "--dry-run"],
+            "value: 9}]' | ymlio patch a.yml - --document 2 --dry-run\n",
+        ),
+        (vec!["9", "--text"], "value: \"9\"}]' | ymlio patch a.yml -\n"),
+        (vec!["{{ x }}"], "value: \"{{ x }}\"}]' | ymlio patch a.yml -\n"),
+        (
+            vec!["a\\b"],
+            "printf '%s\\n' '[{op: add, path: /0/l/1, value: \"a\\\\b\"}]' | ymlio patch a.yml -\n",
+        ),
+    ] {
+        let ran = place.run(&[&["set", "a.yml", "[0].l[+1]"], &arguments[..]].concat());
+        assert!(ran.code == 2 && ran.messages.contains(command), "{}", ran.messages);
+    }
+    // no safe command for these
+    for value in ["a: b", "- x", "*x", "&a b"] {
+        let ran = place.run(&["set", "a.yml", "[0].l[+1]", value]);
+        assert!(
+            ran.code == 2 && !ran.messages.contains("VALUE") && !ran.messages.contains("echo"),
+            "{}",
+            ran.messages
+        );
+        ran.says(2, &["add in a JSON Patch"]);
     }
     for (arguments, tip) in [
         (vec!["get", "a.yml", "[0].l[+1]"], "add in a JSON Patch"),
