@@ -992,7 +992,7 @@ fn the_list_of_changes_has_the_line_of_the_key() {
     );
     place
         .run(&["set", "compose.yml", "services[*].deploy", "{replicas: 2}"])
-        .says(0, &["compose.yml:5:5   services.web.deploy  new\n"]);
+        .says(0, &["compose.yml:5   services.web.deploy  new\n"]);
 }
 
 #[test]

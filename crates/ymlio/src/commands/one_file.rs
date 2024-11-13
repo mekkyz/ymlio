@@ -10,10 +10,10 @@ use crate::conditions::{Condition, EmptyKeys, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::shown_name;
 use crate::output::{plural, say_note};
-use crate::places::{Wanted, has_value, line_of};
+use crate::places::{Wanted, has_value, line_in_list};
 use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
-use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, Tree, parse};
+use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, TokenKind, Tree, parse};
 
 pub(super) struct FileChange {
     pub(super) place: String,
@@ -272,7 +272,7 @@ impl Changing<'_> {
             }
         }
         count.other_files += usize::from(!is_meant);
-        if values.is_empty() {
+        if values.is_empty() && editor.text() == self.tree.text() {
             return Ok(None);
         }
         deleted.delete(&mut editor).map_err(in_file)?;
@@ -403,6 +403,10 @@ impl Changing<'_> {
         })?;
         let after = editor.text().to_string();
         let after = parse(&after);
+        if after.text() == now.text() {
+            count.same += places.len();
+            return Ok(Vec::new());
+        }
         let mut values = Vec::new();
         for (document, path) in places {
             if is_same(now, &after, document, &path) {
@@ -411,7 +415,7 @@ impl Changing<'_> {
             }
             let (line, old) = old_value(now, document, &path).unzip();
             let path = new_path(&after, document, &path);
-            let added = || after.find(document, &path).map(|found| line_of(&after, &found));
+            let added = || after.find(document, &path).map(|found| line_in_list(&after, &found));
             values.push(ChangedValue {
                 line: line.or_else(|| added().ok()).unwrap_or_default(),
                 path: path.to_string(),
@@ -526,7 +530,7 @@ impl Changing<'_> {
 
 fn old_value(tree: &Tree, document: usize, path: &Path) -> Option<(String, String)> {
     let found = tree.find(document, path).ok()?;
-    Some((line_of(tree, &found), text_of(tree, document, path)))
+    Some((line_in_list(tree, &found), text_of(tree, document, path)))
 }
 
 /// The place of a new item is only known after it is there.
@@ -543,28 +547,26 @@ fn text_of(tree: &Tree, document: usize, path: &Path) -> String {
     tree.get(document, path).map(|shown| shown.text).unwrap_or_default()
 }
 
-/// True if a value is written as before.
+/// True if a value is written as before, with the comment behind it.
 fn is_same(before: &Tree, after: &Tree, document: usize, path: &Path) -> bool {
-    if document_text(before, document) == document_text(after, document) {
-        return true;
-    }
     let written = |tree: &Tree| {
-        let node = tree.node(tree.find(document, path).ok()?.value);
-        let span = node.outer_start as usize..node.span.end as usize;
-        tree.text().get(span).map(str::to_string)
+        let found = tree.find(document, path).ok()?;
+        let value = tree.node(found.value);
+        let start = found.key.map_or(value.outer_start, |key| tree.node(key).outer_start);
+        let end = value.span.end as usize;
+        let text = tree.text().get(start as usize..end)?.to_string();
+        Some((text, comment_behind(tree, end).map(str::to_string)))
     };
     written(before).is_some_and(|text| written(after) == Some(text))
 }
 
-/// Everything up to the next document, also the comments behind the last value.
-fn document_text<'text>(tree: &Tree<'text>, number: usize) -> &'text str {
-    let start = |number: usize| {
-        tree.documents()
-            .get(number)
-            .map(|document| document.span.start as usize)
-    };
-    let end = start(number + 1).unwrap_or(tree.text().len());
-    tree.text().get(start(number).unwrap_or(0)..end).unwrap_or_default()
+/// The comment on the rest of this line.
+fn comment_behind<'text>(tree: &Tree<'text>, at: usize) -> Option<&'text str> {
+    let first = tree.tokens().partition_point(|token| (token.span.start as usize) < at);
+    let line = tree.tokens().get(first..)?.iter();
+    let mut line = line.take_while(|token| token.kind != TokenKind::Break);
+    let comment = line.find(|token| token.kind == TokenKind::Comment)?;
+    tree.text().get(comment.span.range())
 }
 
 /// The one of these places that a message names, or whose first steps it names.

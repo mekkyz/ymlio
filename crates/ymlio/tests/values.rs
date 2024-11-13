@@ -1172,6 +1172,83 @@ fn the_list_of_documents_has_the_lines_of_the_value() {
 }
 
 #[test]
+fn a_new_comment_is_a_change_too() {
+    let place = Workplace::new(&[]);
+    for (text, arguments, expected, message) in [
+        (
+            "steps:\n  - uses: a@1f # v6\n",
+            vec!["a.yml:2", "a@1f # v7"],
+            "steps:\n  - uses: a@1f # v7\n",
+            "a.yml:2  steps[0].uses  changed\n",
+        ),
+        (
+            "a: 1 # old\n",
+            vec!["a.yml:1", "1 # new"],
+            "a: 1 # new\n",
+            "1 line changed",
+        ),
+        ("a: 1\n", vec!["a.yml:1", "1 # new"], "a: 1 # new\n", "1 line changed"),
+        (
+            "a: 1 # old\n---\na: 1\n---\na: 1 # new\n",
+            vec!["a.yml", "a", "1 # new", "--all-documents"],
+            "a: 1 # new\n---\na: 1 # new\n---\na: 1 # new\n",
+            "2 lines changed",
+        ),
+        (
+            "a: 1 # old\nb: 1 # new\nc: 2\n",
+            vec!["a.yml", "[*]", "1 # new"],
+            "a: 1 # new\nb: 1 # new\nc: 1 # new\n",
+            "2 lines changed",
+        ),
+        (
+            "kind: x\na: 1 # old\n",
+            vec![".", "a", "1 # new", "--where", "kind=x"],
+            "kind: x\na: 1 # new\n",
+            "1 value in 1 file changed",
+        ),
+        (
+            "a:\n  b: 1 # old\n",
+            vec!["a.yml:1", "{b: 1} # new"],
+            "a: # old\n  {b: 1} # new\n",
+            "changed a.yml",
+        ),
+        (
+            "a:\n  b: 1 # old\n",
+            vec![".", "a", "b: 1 # new"],
+            "a:\n  b: 1 # new\n",
+            "1 value in 1 file changed",
+        ),
+        (
+            "a: 1 # new\n",
+            vec!["a.yml:1", "1 # new"],
+            "a: 1 # new\n",
+            "nothing is different",
+        ),
+        ("a: 1 # old\n", vec![".", "a", "1"], "a: 1 # old\n", "1 is so already"),
+    ] {
+        place.write("a.yml", text);
+        let ran = place.run(&[&["set"], arguments.as_slice(), &["--yaml"]].concat());
+        assert_eq!(ran.code, 0, "{arguments:?}: {}", ran.messages);
+        assert_eq!(place.read("a.yml"), expected, "{arguments:?}: {}", ran.messages);
+        assert!(ran.messages.contains(message), "{arguments:?}: {}", ran.messages);
+    }
+}
+
+/// As in 1.0, where a script could read it.
+#[test]
+fn only_an_item_of_a_list_has_its_column_in_a_list_of_changes() {
+    let text = "a: 5\nb: {c: 1}\nl: [1, 2]\nm:\n  x: 1\nn:\n  - y: 1\n  - [1]\n  - 5\n";
+    let place = Workplace::new(&[("k/a.yml", text)]);
+    let ran = place.run(&["delete", "k", "a", "b", "l", "m", "n[0]", "n[1]", "n[2]", "-n"]);
+    let places = ran.output.lines().filter_map(|line| line.split("  ").next());
+    let expected = ["1", "2", "3", "4", "7:3", "8:3", "9"].map(|line| format!("k/a.yml:{line}"));
+    assert_eq!(places.collect::<Vec<_>>(), expected);
+    let ran = place.run(&["set", "k", "b", "{c: 2}", "n[1]", "[3]", "--yaml", "-n"]);
+    let expected = "k/a.yml:2    b     {c: 1} -> {c: 2}\nk/a.yml:8:3  n[1]  [1] -> [3]\n";
+    assert_eq!(ran.output, expected);
+}
+
+#[test]
 fn a_changed_line_says_which_value_it_was() {
     let text = "- alias: one\n  mode: single\n- alias: two\n";
     for (arguments, message) in [

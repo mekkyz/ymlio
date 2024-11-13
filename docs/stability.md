@@ -5,7 +5,7 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 **Version 1.1 makes five exceptions**
 - `FILE:LINE:COLUMN` with exactly the column of a dash means the whole list item, also in `set` and `delete`. In 1.0, it meant the first
   value in the item.
-- In a folder, `set -n` and `delete -n` list a map or a list with the line of its key, and an item that is a map with its column too, as in
+- In a folder, `set -n` and `delete -n` list a map or a list with the line of its key, and an item that is one with its column too, as in
   `k8s/web.yml:9:5`. In 1.0, it was the first line inside. An entry that is named twice is listed once.
 - The last column of `paths` is a number if another document has the same kind and name. In 1.0, it was the name, but `--document` refused it.
 - A change is refused if a merge key such as `<<: *base` would have no map any more, because other programs cannot read such a file.
