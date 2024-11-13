@@ -433,8 +433,8 @@ impl Choice {
                     return Ok(Vec::new());
                 }
                 let message = format!("no document has {wanted_values}");
-                let similar = self.conditions.similar(call, tree).unwrap_or_default();
-                return Err(Failure::new(message).in_file(source.shown_name()).tip(similar));
+                let tip = self.conditions.other_value(call, tree).unwrap_or_default();
+                return Err(Failure::new(message).in_file(source.shown_name()).tip(tip));
             };
             let mut found = Vec::new();
             for number in matching {

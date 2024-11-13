@@ -241,7 +241,7 @@ impl Changing<'_> {
         let conditions = self.request.choice.conditions();
         let others = conditions.documents(self.tree, &Address::default(), Fit::No);
         if count.similar.is_none() && others.map_err(in_file)?.len() == self.tree.documents().len() {
-            count.similar = conditions.similar(self.call, self.tree);
+            count.similar = conditions.other_value(self.call, self.tree);
         }
         let mut editor = Editor::new(self.tree).map_err(in_file)?;
         let mut values = Vec::new();

@@ -1,7 +1,7 @@
 //! Keys that none of the files has, and the ones that were probably meant.
 
 use crate::command_line::{Call, shell_word};
-use crate::conditions::{AtEntries, Condition};
+use crate::conditions::{AtEntries, Condition, OtherValue};
 use crate::failure::{Failure, Result};
 use crate::files::read_content;
 use crate::input::STANDARD_INPUT;
@@ -31,7 +31,7 @@ pub(crate) struct Spelling {
     /// places, `Some(None)` if there are none or if nobody needs them.
     with_star: Option<Option<(Address, Address)>>,
     /// The same condition with a value that is there.
-    other_value: Option<String>,
+    other_value: Option<OtherValue>,
     /// What stands behind the address, such as `=nginx:1.27`.
     end: String,
     /// The entries of the path, for a condition that is not about them.
@@ -278,7 +278,7 @@ impl Spelling {
                 self.deeper = self.deeper.take().or_else(|| condition.deeper(tree, &self.path));
             }
             if !self.fits && self.other_value.is_none() {
-                self.other_value = condition.similar(tree);
+                self.other_value = condition.other_value(tree);
             }
         }
         if self.at_entries == AtEntries::Nothing {
@@ -363,7 +363,7 @@ impl Spelling {
     /// The command with another value for a `--where` that nothing fits.
     pub(crate) fn meant_value(&self, call: &Call) -> Option<String> {
         let condition = self.condition.as_ref().filter(|one| !one.is_without && !self.fits)?;
-        Some(call.did_you_mean_everywhere(&condition.typed, self.other_value.as_ref()?))
+        self.other_value.as_ref()?.tip(call, &condition.typed)
     }
 
     fn deeper(&self) -> Option<&Address> {
@@ -387,9 +387,8 @@ impl Spelling {
             AtEntries::Nothing | AtEntries::Key => "no entry here",
             AtEntries::NoEntry | AtEntries::Value => return None,
         };
-        let tip = |other: &String| call.did_you_mean_everywhere(&self.typed, other);
-        let message = leaves_out_nothing(has, &condition.typed);
-        Some((message, self.other_value.as_ref().map(tip).unwrap_or_default()))
+        let tip = self.other_value.as_ref().and_then(|other| other.tip(call, &self.typed));
+        Some((leaves_out_nothing(has, &condition.typed), tip.unwrap_or_default()))
     }
 
     /// The same for a key alone. This can be right, so it is no error for every command.

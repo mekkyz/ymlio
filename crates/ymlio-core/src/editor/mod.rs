@@ -28,7 +28,7 @@ use crate::put::{Put, Value, Way, first_possible, with_value};
 use crate::template::{self, has_helm_action};
 use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Tree};
-use crate::write::{parse_plain, shortened};
+use crate::write::parse_plain;
 use new_entry::{first_in_document, wrapped};
 use new_value::{Given, is_given_as_text, new_value, quoted_braces};
 use same_comments::with_same_comments;
@@ -475,10 +475,7 @@ fn old_version_note(places: &Places, old: NodeId, value: &str, text: &str) -> Op
     if !is_version || value.contains(" #") || text == places.text {
         return None;
     }
-    let message = format!(
-        "{} behind the value stays, so it can still be about the old one",
-        shortened(comment)
-    );
+    let message = "the comment behind the value stays, so it can still be about the old one";
     Some(Note::new(message).advise(Advice::ChangeComment))
 }
 

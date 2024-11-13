@@ -77,7 +77,18 @@ fn item(key: &str, value: &str) -> String {
     format!("[{key}={value}]")
 }
 
+/// True if a message can show the values of this key. Any other value could be a password in a public log.
+fn has_open_values(key: &str) -> bool {
+    matches!(key, "kind" | "name" | "id")
+}
+
 impl Address {
+    /// True if a message can show the values that are there, because the last key is `kind`, `name` or `id`.
+    pub fn has_open_values(&self) -> bool {
+        let last = self.0.last();
+        last.is_some_and(|last| matches!(last, Typed::Step(step) if step.as_key().is_some_and(has_open_values)))
+    }
+
     /// Splits a condition such as `kind=Deployment` into its path and its value. `None` if there is only a path.
     pub fn split_value(text: &str) -> Option<(&str, &str)> {
         split_value(text)
@@ -189,8 +200,10 @@ impl Tree<'_> {
             }
             (None, _) => {
                 let known: Vec<_> = values.iter().flatten().map(|value| excerpt(value)).collect();
-                let message = if !known.is_empty() {
+                let message = if !known.is_empty() && has_open_values(key) {
                     format!("the items have the {key} {}", listed(&known, MOST_SHOWN))
+                } else if !known.is_empty() {
+                    format!("no item of the list has this {key}")
                 } else if wanted.is_empty() {
                     format!("no item of the list is the text {key} or starts with {key}=")
                 } else {

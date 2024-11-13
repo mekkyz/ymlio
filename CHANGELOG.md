@@ -18,11 +18,11 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
 
 ### Added
 
-- `set` and `delete` list every value that a path with `[*]` or `[**]` changes. Either all of them change or none. `delete` ends with 0 if
+- `set` and `delete` list every place that a path with `[*]` or `[**]` changes. Either all of them change or none. `delete` ends with 0 if
   nothing is left to delete, so a script can run it again.
 - `paths` with a folder names the file and the line of each value.
-- A key with `null` or nothing behind it is there for `--where` and `--without`. A note says how many of these a `--without` leaves out.
-  With `get` and `paths`, another note counts the entries that fit, but do not have the path.
+- For `--where` and `--without`, a key with `null` or nothing behind it counts as there. A note says how many of these a `--without` leaves
+  out. With `get` and `paths`, another note counts the entries that fit, but do not have the path.
 - The tab key completes the keys behind `[*]` and `[**]`.
 - A path that is written for yq, jq or JSONPath, such as `.services[].image` or `$..image`, gets a tip with the right command.
 
@@ -32,6 +32,9 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
   also does so if a `# comment` or a `\n` becomes a part of the text, and if an old version such as `# v6` stays behind the new value.
 - `set` and `delete` list what changed in a file with several documents too, and for `FILE:LINE` they say which value it was. After a
   change, the list has the line and the path and no value any more, because that could be a password in a public log. `-n` still shows it.
+- If a `--where` or an item such as `users[role=x]` finds nothing, the message names the values that are there only for the keys `kind`,
+  `name` and `id`, because any other could be a password. For a `--where`, it names the command that shows them. A template action is shown
+  without the texts in it, such as the one of `default "..."`.
 - If several documents have a path, the list of them has the line of each value. Before, it was the line where the document starts.
 - More tips name the whole next command, for example for a new item in the middle of a list or for a value from a merge key such as
   `<<: *base`. The same note about several lines comes only once.
