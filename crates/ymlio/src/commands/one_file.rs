@@ -417,7 +417,8 @@ impl Changing<'_> {
             let path = new_path(&after, document, &path);
             let added = || after.find(document, &path).map(|found| line_in_list(&after, &found));
             values.push(ChangedValue {
-                line: line.or_else(|| added().ok()).unwrap_or_default(),
+                // a place such as `users[+].name` is not found again
+                line: line.or_else(|| added().ok()).unwrap_or_else(|| "1".into()),
                 path: path.to_string(),
                 old,
                 new: Some(text_of(&after, document, &path)),
