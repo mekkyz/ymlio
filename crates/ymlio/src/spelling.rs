@@ -244,10 +244,10 @@ impl Spelling {
     }
 
     /// A path of a change.
-    pub(crate) fn of_changed_path(address: &Address) -> Spelling {
+    pub(crate) fn of_changed_path(typed: &str, address: &Address) -> Spelling {
         Spelling {
             can_be_missing: true,
-            ..Spelling::of_path(&address.to_string(), address)
+            ..Spelling::of_path(typed, address)
         }
     }
 
@@ -289,7 +289,8 @@ impl Spelling {
             return;
         }
         let below_entries = self.entries.as_ref().map(|entries| entries.join(&self.address));
-        let other = from_other_tools(&self.address.to_string());
+        // a key in quotes, such as "*", is meant as it is
+        let other = from_other_tools(self.typed.strip_suffix(self.end.as_str()).unwrap_or(&self.typed));
         let without_mistakes = if self.can_be_missing {
             address_without_typing_mistakes(tree, &self.address)
         } else {
