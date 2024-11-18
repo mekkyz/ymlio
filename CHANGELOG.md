@@ -20,8 +20,8 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
 ### Added
 
 - `set` and `delete` list every place that a path with `[*]` or `[**]` changes. Either all of them change or none. `delete` ends with 0 if
-  nothing is left to delete, so a script can run it again. But it stops if a very similar key is there, such as `stage` for `state`,
-  because that looks like a typo.
+  nothing is left to delete, so a script can run it again, unless a key that is left looks like the deleted one, such as `https_proxy` for
+  `http_proxy`, or comes from a merge key.
 - `paths` with a folder names the file and the line of each value.
 - For `--where` and `--without`, a key with `null` or nothing behind it counts as there. A note says how many of these a `--without` leaves
   out. With `get` and `paths`, another note counts the entries that fit, but do not have the path.
@@ -39,8 +39,9 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
   without the texts in it, such as the one of `default "..."`. For a line with too many spaces, `lint` names the line of the value above and
   not the value.
 - If several documents have a path, the list of them has the line of each value. Before, it was the line where the document starts.
-- More tips name the whole next command, for example for a new item in the middle of a list or for a value from a merge key such as
-  `<<: *base`. The same note about several lines comes only once.
+- More tips name the whole next command, with your value and the document, so you can copy it. Examples are a new item in the middle of a
+  list and a value from a merge key such as `<<: *base`. If a typo is there several times, the tip corrects all of them. The same note about
+  several lines comes only once.
 
 ### Fixed
 
