@@ -413,6 +413,38 @@ fn delete_means_the_paths_of_the_file_as_it_is() {
 }
 
 #[test]
+fn several_paths_are_deleted_in_the_order_of_version_1_0() {
+    let place = Workplace::new(&[]);
+    for (text, paths, left) in [
+        (
+            "version: 3\n# the shop\nname: shop\nservices: {}\n",
+            "version name",
+            "# the shop\nservices: {}\n",
+        ),
+        ("cmd: |\n  run\nargs: 1\n\n  # old\n", "cmd args", "{}\n\n  # old\n"),
+        (
+            "a: 1\nb:\n\n  - 0\n  - 1\n  - 2\n  - 3\n  - 4\n  - 5\n  - 6\n  - 7\n\nc: 1\n",
+            "b[0] b[1] b[2] b[3] b[4] b[5] b[6] b[7] a c",
+            "b: []\n\n",
+        ),
+        // only the other order works
+        ("b: &x 1\na: *x\nc: 1\n", "a b", "c: 1\n"),
+        (
+            "jobs:\n  a:\n    cmd: |\n      run\n    args: 1\n\n      # old\n",
+            "jobs[*].cmd jobs[*].args",
+            "jobs:\n  a: {}\n\n      # old\n",
+        ),
+    ] {
+        place
+            .run_with(
+                text,
+                &[&["delete", "-"], &*paths.split(' ').collect::<Vec<_>>()].concat(),
+            )
+            .expect(0, left, &[]);
+    }
+}
+
+#[test]
 fn a_patch_is_applied_as_a_whole() {
     let place = Workplace::new(&[
         ("compose.yml", COMPOSE),

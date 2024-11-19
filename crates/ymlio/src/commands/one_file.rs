@@ -276,7 +276,8 @@ impl Changing<'_> {
         if values.is_empty() && editor.text() == self.tree.text() {
             return Ok(None);
         }
-        deleted.delete(&mut editor).map_err(in_file)?;
+        let has_star = self.request.has_star();
+        deleted.delete(&mut editor, has_star).map_err(in_file)?;
         let mut after = editor.finish().map_err(in_file)?;
         let mut notes: Vec<Note> = Vec::new();
         for note in after.notes {
