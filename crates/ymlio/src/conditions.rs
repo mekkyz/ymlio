@@ -475,7 +475,11 @@ fn fit<'conditions>(
     let mut fit = Fit::Yes;
     for condition in conditions {
         if !is_true(condition)? {
-            fit = fit.min(if condition.is_without { Fit::LeftOut } else { Fit::No });
+            if !condition.is_without {
+                // the next condition can be about something that this document does not have
+                return Ok(Fit::No);
+            }
+            fit = Fit::LeftOut;
         }
     }
     Ok(fit)
