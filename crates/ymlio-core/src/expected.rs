@@ -813,7 +813,7 @@ mod tests {
     #[test]
     fn a_wrong_value_is_found() {
         for (path, value, edits, expected) in [
-            ("a", "2", ("1", "3"), "the value changes from \"2\" to \"3\""),
+            ("a", "2", ("1", "3"), "the value of a changes"),
             ("a", "2", ("1", "'2'"), "the type changes"),
             ("a", "no", ("1", "\"no\""), "means something else with quotes"),
             ("a", "\"no\"", ("1", "no"), "means something else with quotes"),

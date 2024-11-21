@@ -4,6 +4,7 @@ use crate::anchors::Unreadable;
 use crate::expected::Checked;
 use crate::problem::{Note, Problem, Result};
 use crate::second_opinion::{self, SecondOpinion};
+use crate::suggest::path_of;
 use crate::text::excerpt;
 use crate::tree::{Node, NodeId, Style, Tree, Visit};
 
@@ -160,15 +161,13 @@ fn other_content(before: &Tree, old: NodeId, after: &Tree, new: NodeId) -> Optio
     }
     let (old_value, new_value) = (before.value(old), after.value(new));
     let is_null = before.is_tagged(old, "null");
+    // the value itself can be a password
+    let path = || path_of(after, new).name();
     if old_value != new_value && !is_null {
-        return Some(format!(
-            "the value changes from {} to {}",
-            excerpt(&old_value),
-            excerpt(&new_value)
-        ));
+        return Some(format!("the value of {} changes", path()));
     }
     let has_other_form = before.reading(old).form != after.reading(new).form && !is_null;
-    has_other_form.then(|| format!("{} means something else with quotes than without", excerpt(&old_value)))
+    has_other_form.then(|| format!("the value of {} means something else with quotes than without", path()))
 }
 
 fn same_comments(before: &Tree, after: &Tree) -> Result<usize> {
@@ -213,11 +212,11 @@ mod tests {
     #[test]
     fn every_change_of_the_data_is_found() {
         for (before, after, expected) in [
-            ("a: 1", "a: 2", "the value changes"),
+            ("a: 1", "a: 2", "the value of a changes"),
             ("a: 1", "a: '1'", "the type changes"),
             ("a: 1", "a: 1.0", "the type changes"),
             ("a: x", "a: [x]", "a single value becomes a list"),
-            ("a: 1\nb: 2", "b: 2\na: 1", "the value changes"),
+            ("a: 1\nb: 2", "b: 2\na: 1", "the value of b changes"),
             ("a: [1, 2]", "a: [1]", "the number of entries"),
             ("a: [1]", "a: [1, 2]", "the number of entries"),
             ("a: 1", "a: 1\nb: 2", "the number of entries"),
@@ -225,11 +224,11 @@ mod tests {
             (
                 "a: &x 1\nb: &y 1\nc: *x",
                 "a: &x 1\nb: &y 1\nc: *y",
-                "the value changes",
+                "the value of c changes",
             ),
             ("a: !x 1", "a: 1", "the type changes"),
             // only the end is the same as in the tag of YAML
-            ("a: !my:null x", "a: !my:null y", "the value changes"),
+            ("a: !my:null x", "a: !my:null y", "the value of a changes"),
             ("a: 1", "a: 1\n---\nb: 1", "the number of documents"),
             ("a: 1 # x", "a: 1", "the comment \"# x\" is lost"),
             ("a: 1 # x", "a: 1 # y", "is lost or changed"),
