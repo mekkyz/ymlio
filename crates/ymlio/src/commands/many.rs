@@ -7,7 +7,7 @@ use super::targets::needs_create;
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
-use crate::input::{Source, settle, settle_folder};
+use crate::input::{STANDARD_INPUT, Source, settle, settle_folder};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
@@ -21,7 +21,7 @@ use ymlio_core::{Path, Step, Tree, parse};
 /// True if the word means several files.
 pub(super) fn is_several(word: &str) -> bool {
     let place = Folder::new(word);
-    place.is_dir() || is_pattern(word) && !place.exists()
+    word != STANDARD_INPUT && place.is_dir() || is_pattern(word) && !place.exists()
 }
 
 /// Changes all YAML files of a folder or a pattern.
