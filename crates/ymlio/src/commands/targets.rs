@@ -194,7 +194,7 @@ fn target(tree: &Tree, address: &Address, document: usize, place: Match) -> ymli
         path: tree.locate(document, &Address::from(place.path.clone()).join(&rest))?,
         node,
         is_there: false,
-        is_shared: node.is_some_and(|node| tree.locate_value(node) != (document, place.path)),
+        is_shared: place.is_shared_entry(star),
     })
 }
 
