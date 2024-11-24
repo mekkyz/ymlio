@@ -235,7 +235,9 @@ impl<'text> Tree<'text> {
             return Ok(());
         }
         self.check()?;
-        self.new_unreadable(&Unreadable::of(&[before])).map_or(Ok(()), Err)
+        let before = Unreadable::of(&[before]);
+        let problem = self.new_unreadable(&before).or_else(|| self.lost_map(&before));
+        problem.map_or(Ok(()), Err)
     }
 
     /// The first new thing that other programs refuse.
@@ -247,20 +249,22 @@ impl<'text> Tree<'text> {
             let mut remarks = self.remarks().iter().filter(|remark| remark.code == *code);
             remarks.nth(known(code)).filter(|_| !is_full).cloned()
         });
-        let new_merge_key = || {
-            let all = self.merge_keys();
-            let wrong: Vec<_> = all.iter().filter(|one| !one.has_map).collect();
-            let had_map = |one: &&&MergeKey| before.maps.contains(&self.locate_value(one.value));
-            let lost = wrong.iter().find(had_map);
-            let lost = lost.filter(|_| wrong.len() > before.merge_keys_without_map);
-            // a new one never had a map that it could lose
-            let new = all.len().saturating_sub(before.merge_keys);
-            let one = lost.or_else(|| wrong.get(before.merge_keys_without_map + new))?;
-            let message = "the merge key << needs a map, and it would have none any more";
-            let hint = "change or delete the merge key first";
-            Some(Problem::new("merge-without-map", message, hint).at(self.place_of(one.key)))
-        };
-        self.new_unknown_alias(before).or(new_remark).or_else(new_merge_key)
+        self.new_unknown_alias(before).or(new_remark)
+    }
+
+    /// The first merge key that has no map any more. A later step of a call can give it one again.
+    pub(crate) fn lost_map(&self, before: &Unreadable) -> Option<Problem> {
+        let all = self.merge_keys();
+        let wrong: Vec<_> = all.iter().filter(|one| !one.has_map).collect();
+        let had_map = |one: &&&MergeKey| before.maps.contains(&self.locate_value(one.value));
+        let lost = wrong.iter().find(had_map);
+        let lost = lost.filter(|_| wrong.len() > before.merge_keys_without_map);
+        // a new one never had a map that it could lose
+        let new = all.len().saturating_sub(before.merge_keys);
+        let one = lost.or_else(|| wrong.get(before.merge_keys_without_map + new))?;
+        let message = "the merge key << needs a map, and it would have none any more";
+        let hint = "change or delete the merge key first";
+        Some(Problem::new("merge-without-map", message, hint).at(self.place_of(one.key)))
     }
 
     fn merge_keys(&self) -> Vec<MergeKey> {
