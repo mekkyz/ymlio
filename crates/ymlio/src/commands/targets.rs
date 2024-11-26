@@ -239,8 +239,7 @@ impl Seen {
         self.documents += other.documents;
     }
 
-    /// Why nothing changes at a path with a star, `None` if something does or if that is fine.
-    /// `files` is `None` for one file.
+    /// Why nothing changes at a path with a star, `None` if that is fine.
     pub(super) fn failure(
         &self,
         call: &Call,

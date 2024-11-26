@@ -266,8 +266,7 @@ impl Conditions {
         })
     }
 
-    /// Remembers a place that `--without` leaves out, if every key that is the reason has `null` or nothing behind it.
-    /// Without `place`, the whole document is meant.
+    /// Remembers a place, or a whole document, that `--without` leaves out only because of keys with `null` or nothing.
     pub(crate) fn add_empty(
         &self,
         empty: &mut EmptyKeys,
@@ -485,8 +484,7 @@ fn fit<'conditions>(
     Ok(fit)
 }
 
-/// The only value that starts with the wanted one, otherwise the closest one. Another number is no slip: `postgres:14` is not
-/// what somebody means with `postgres:16`.
+/// The only value that starts with the wanted one, otherwise the closest one, but not `x:14` for `x:16`.
 fn similar_value<'value>(wanted: &str, values: &'value BTreeSet<String>) -> Option<&'value str> {
     let digits = |text: &str| {
         let mut digits: Vec<char> = text.chars().filter(char::is_ascii_digit).collect();

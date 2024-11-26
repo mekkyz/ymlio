@@ -27,8 +27,7 @@ pub(crate) struct Spelling {
     at_entries: AtEntries,
     /// The way from the entries on, if the key and the value are deeper there.
     deeper: Option<Address>,
-    /// The path and the condition with a `[*]` that ask the same in all files so far. `None` before the first file with such
-    /// places, `Some(None)` if there are none or if nobody needs them.
+    /// The path and the condition with a `[*]` that ask the same in all files. `Some(None)` if there are none.
     with_star: Option<Option<(Address, Address)>>,
     /// The same condition with a value that is there.
     other_value: Option<OtherValue>,
@@ -314,8 +313,7 @@ impl Spelling {
         (&self.typed, &self.address, &self.end)
     }
 
-    /// The failure if the key is most likely a mistake, or if a condition is written as for another program.
-    /// `words` are all paths and conditions of the call, so that the tip corrects the same mistake in each of them.
+    /// The failure if the key is most likely a mistake. The tip corrects it in all `words`, the paths and conditions.
     pub(crate) fn mistake(&self, call: &Call, words: &[Word]) -> Option<Failure> {
         if let Some(condition) = self.condition.as_ref().filter(|_| !self.fits)
             && let Some((operator, right)) = condition.operator()

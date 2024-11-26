@@ -171,8 +171,7 @@ impl Bytes<'_> {
     }
 }
 
-/// A text that can be read stays one, what is written is what is shown, keys work at a place that is shown, and everything can be
-/// undone.
+/// The text can still be read, what is written is what is shown, and everything can be undone.
 pub(super) fn play(text: &str, keys: &[u8], file: &Path, options: Options) {
     std::fs::write(file, text).unwrap();
     let session = Session::new(Some(file.into()), "shop.yml".into(), text.into()).unwrap();
