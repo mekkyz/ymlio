@@ -4,7 +4,7 @@ use crate::entries::Places;
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::Meaning;
-use crate::template::{check, unreadable_definition};
+use crate::template::{check_collection, unreadable_definition};
 use crate::text::{MOST_SHOWN, excerpt, listed};
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::{HashMap, HashSet};
@@ -52,7 +52,8 @@ impl Tree<'_> {
         for (depth, step) in path.steps().iter().enumerate() {
             found = self.next(found, step).map_err(|problem| {
                 let part = |depth: usize| -> Path { path.steps().iter().take(depth).cloned().collect() };
-                if matches!(problem.code, "not-a-map" | "not-a-list")
+                let is_bare = self.bare_action(found.value).is_some();
+                if (is_bare || matches!(problem.code, "not-a-map" | "not-a-list"))
                     && let Some(action) = self.action_in_value(found.value, &part(depth))
                 {
                     return Problem {
@@ -81,11 +82,11 @@ impl Tree<'_> {
         })
     }
 
-    /// Why nobody can know what is in a single or empty value of a template.
+    /// Why nobody can know what is in a value that a template writes.
     fn action_in_value(&self, value: NodeId, path: &Path) -> Option<Problem> {
         let is_single = self.is_template() && self.node(value).kind == Kind::Scalar;
-        is_single
-            .then(|| check(&Places::new(self), value, path).err())
+        (is_single || self.bare_action(value).is_some())
+            .then(|| check_collection(&Places::new(self), value, path).err())
             .flatten()
     }
 
@@ -407,6 +408,13 @@ mod tests {
         let many: String = (0..10).map(|number| format!("k{number}: 1\n")).collect();
         assert!(find(&many, "x").unwrap_err().ends_with("k6, k7 and 2 more"));
         assert!(find("{}", "x").unwrap_err().ends_with("the map is empty"));
+        for path in ["a.b", "a.b.c", "a[0]"] {
+            let problem = find("a: {{ toYaml .Values.a }}\n", path).unwrap_err();
+            assert!(
+                problem.contains("a: the template action {{ toYaml .Values.a }} on line 1 belongs to this value"),
+                "{path}: {problem}"
+            );
+        }
         let tree = parse("a: 1\n");
         let hint = |path: &str| tree.find(0, &path.parse().unwrap()).unwrap_err().hint;
         assert_eq!(
