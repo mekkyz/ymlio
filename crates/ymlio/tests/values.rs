@@ -1292,6 +1292,20 @@ fn a_new_comment_is_a_change_too() {
     }
 }
 
+#[test]
+fn a_place_in_a_folder_leads_back_to_its_value() {
+    let text = "a: {x: 1, y: 2}\nl: [1, {z: 3}]\nb:\n  - name: q\n    ports: [80,\n      443]\n";
+    let place = Workplace::new(&[("k/a.yml", text)]);
+    for path in ["a[*]", "l[*]", "[**].z", "b[*]", "b[*].ports[*]", "[*]"] {
+        let ran = place.run(&["get", "--path", "k", path]);
+        assert!(ran.code == 0 && !ran.output.is_empty(), "{path}: {}", ran.messages);
+        for line in ran.output.lines() {
+            let (at, path) = line.split_once('\t').unwrap();
+            place.run(&["get", "--path", at]).expect(0, &format!("{path}\n"), &[]);
+        }
+    }
+}
+
 /// As in 1.0, where a script could read it.
 #[test]
 fn only_an_item_of_a_list_has_its_column_in_a_list_of_changes() {

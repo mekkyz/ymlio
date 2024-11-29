@@ -161,7 +161,8 @@ pub(crate) fn line_of(tree: &Tree, found: &Found) -> String {
 
 /// The same for a list of changes. As in 1.0, a key has no column there.
 pub(crate) fn line_in_list(tree: &Tree, found: &Found) -> String {
-    if found.key.is_some() {
+    let is_single = tree.children(found.value).next().is_none();
+    if found.key.is_some() || is_single {
         return tree.line_of(found).0.to_string();
     }
     line_of(tree, found)
