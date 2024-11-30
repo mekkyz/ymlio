@@ -468,6 +468,27 @@ fn templates_are_not_checked_but_broken_workflows_are() {
     // the lines around the action become one line
     let joined = "a: x/{{ if .x -}}\nv2\n{{- else -}}\nv1\n{{- end }}\nb: 1\n";
     assert_eq!(template(joined), Some(2));
+    // git leaves these lines, and they are right in no template
+    for (text, line) in [
+        ("a: >\n  {% if x -%}\n<<<<<<< HEAD\n", "3:1 syntax"),
+        (
+            "{{- if .x }}\na: 1\n<<<<<<< HEAD\nb: 1\n=======\nb: 2\n>>>>>>> x\n{{- end }}\n",
+            "3:1 syntax",
+        ),
+        ("a: {{ .x -}}\n<<<<<<< HEAD\nb: 1\n", "2:1 syntax"),
+    ] {
+        assert_eq!(
+            (places(&findings(text)), template(text)),
+            (vec![line.to_string()], None),
+            "{text:?}"
+        );
+        let mark = findings(text).remove(0);
+        assert!(mark.message.contains("a mark of a merge conflict in git") && !mark.line_hash.is_empty());
+    }
+    assert_eq!(
+        template("{{- /*\n=======\nweb\n======= */}}\n{{ if x }}\na: |\n  =======\n{{ end }}\n"),
+        Some(1)
+    );
     // a program that shows a template can still ask for what is certain
     let tree = parse("{{- if .x }}\na: no\n{{- else }}\na: {{ .no }}\n{{- end }}\n");
     assert!(tree.is_template() && tree.problems().is_empty());

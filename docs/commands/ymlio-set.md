@@ -9,7 +9,7 @@ ymlio set FILE:LINE VALUE [OPTIONS]
 
 All changes are made or none. Comments and blank lines stay as they are.
 
-A text stays a text and keeps its quotes: `"3.9"` becomes `"3.10"` and not the number `3.1`. In place of anything else, and for a new key, `VALUE` is read as YAML: 8080 is a number, `[a, b]` is a list. `--text` and `--yaml` choose one of the two ways for all values. A text over several lines keeps its form and its lines.
+A text stays a text and keeps its quotes: `"3.9"` becomes `"3.10"` and not the number `3.1`. In place of anything else, and for a new key, `VALUE` is read as YAML: 8080 is a number, `[a, b]` is a list. `--text` and `--yaml` choose one of the two ways for all values. A text of several lines keeps its form unless most is new.
 
 If only the last key of `PATH` is missing, it is added at the end of its map. A new key that looks like a typo needs `--create`. `[+]` adds an item at the end of a list, `[name=web]` is the item with this name, `[*]` every entry of all documents.
 
@@ -39,7 +39,7 @@ $ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always
 note: compose.yml: services.db.restart is a new key
 changed compose.yml (1 line added, 7 stay exactly as they are)
 $ ymlio set compose.yml:7 postgres:18
-compose.yml:7  services.db.image  postgres:17 -> postgres:18
+compose.yml:7  services.db.image  changed
 changed compose.yml (1 line changed, 7 stay exactly as they are)
 $ ymlio set compose.yml 'services.web.ports[+]' 8443:443 --dry-run
 --- compose.yml
@@ -63,7 +63,7 @@ With `[*]`, every service gets the value, also the ones without this key. The li
 
 ```console
 $ ymlio set compose.yml 'services[*].restart' always
-compose.yml:8  services.web.restart  new: always
+compose.yml:8  services.web.restart  new
 changed compose.yml (1 line added, 10 stay exactly as they are)
 ```
 
@@ -78,8 +78,8 @@ printf 'kind: Deployment\nmetadata: {name: cart}\nspec:\n  replicas: 1\n---\nkin
 -->
 ```console
 $ ymlio set k8s spec.replicas 3 --where kind=Deployment
-k8s/cart.yml:4  spec.replicas  1 -> 3
-k8s/web.yml:4   spec.replicas  1 -> 3
+k8s/cart.yml:4  spec.replicas  changed
+k8s/web.yml:4   spec.replicas  changed
 2 values in 2 files changed
 ```
 
@@ -129,7 +129,7 @@ Only where this key or value is, such as `kind=Deployment`. Several must all be 
 
 `--without <PATH[=VALUE]>`
 
-Only where this key or value is not.
+Only where it is not. A key with null is there.
 
 ### `--all-documents`
 

@@ -2,11 +2,12 @@
 
 use super::changes::{ChangedValue, Changing, Request, Work, similar_key};
 use super::one_file::{Count, FileChange, Lacking};
+use super::questions::{none_has, none_has_document};
 use super::targets::needs_create;
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
-use crate::input::{Source, settle, settle_folder};
+use crate::input::{STANDARD_INPUT, Source, settle, settle_folder};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
@@ -20,7 +21,7 @@ use ymlio_core::{Path, Step, Tree, parse};
 /// True if the word means several files.
 pub(super) fn is_several(word: &str) -> bool {
     let place = Folder::new(word);
-    place.is_dir() || is_pattern(word) && !place.exists()
+    word != STANDARD_INPUT && place.is_dir() || is_pattern(word) && !place.exists()
 }
 
 /// Changes all YAML files of a folder or a pattern.
@@ -58,8 +59,10 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         return Err(Failure::new(format!("there are no .yml or .yaml files in {word}")));
     }
     let (mut changes, mut failures, mut count) = (Vec::new(), Vec::new(), Count::new(request));
+    let mut links = 0;
     for file in &files {
         if std::fs::symlink_metadata(&file.place).is_ok_and(|found| found.file_type().is_symlink()) {
+            links += 1;
             say_note(format!(
                 "{} is a symbolic link and is left out, name it alone to change it",
                 file.place
@@ -72,6 +75,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         }
     }
     say_templates(&count.templates);
+    let looked_at = files.len() - links - count.templates.len();
     if !failures.is_empty() {
         say(format!(
             "nothing was written, because of {}",
@@ -82,25 +86,24 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     if let Some(mistake) = count.mistake(call, request) {
         return Err(mistake.in_file(word));
     }
-    let mut missing = count.failures(call, request, (word, Some(files.len())));
-    missing.extend(not_found(call, request, &count, files.len()));
+    let mut missing = count.failures(call, request, (word, Some(looked_at)));
+    missing.extend(not_found(call, request, &count, (word, looked_at)));
     Failure::all(missing)?;
     count.say_idle(request, word);
     for change in &changes {
         say_notes(&change.place, &change.after.notes);
     }
     say_lacking(&count.lacking, request);
-    let list = as_list(&changes);
     if request.is_trial {
-        print_bytes(list.as_bytes())?;
+        print_bytes(as_list(&changes, with_values).as_bytes())?;
     } else if !changes.is_empty() {
         write(&folder, &changes)?;
-        say_line(list.trim_end_matches('\n'));
+        say_changes(&changes);
     }
     if changes.is_empty() {
         count.say_left_out(request, word);
     }
-    say(summary(&changes, &count, request, files.len()));
+    say(summary(&changes, &count, request, looked_at));
     Ok(Answer::Fine)
 }
 
@@ -148,7 +151,7 @@ fn prepare(call: &Call, file: &FoundFile, request: &Request, count: &mut Count) 
 }
 
 /// The failure if none of the files has one of the paths without a star.
-fn not_found(call: &Call, request: &Request, count: &Count, files: usize) -> Option<Failure> {
+fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str, usize)) -> Option<Failure> {
     let conditions = request.choice.conditions();
     let mut missing = Vec::new();
     for (seen, work) in count.seen.iter().zip(&request.steps) {
@@ -166,25 +169,22 @@ fn not_found(call: &Call, request: &Request, count: &Count, files: usize) -> Opt
             missing.push(typed.as_str());
         }
     }
-    let (files, wanted) = (plural(files, "file"), missing.join(", "));
+    let wanted = missing.join(", ");
     let first = missing.first().copied()?;
     if needs_language(first) {
         return Some(no_language());
     }
     if conditions.is_empty() {
-        let failure = Failure::new(format!("none of the {files} has {wanted}"));
+        let failure = Failure::new(none_has(word, files, &wanted));
         let other = from_other_tools(first).filter(|right| right.count_stars() > 0);
         let tip = other.map(|right| instead_of(call, first, &right));
         return Some(failure.tip(tip.unwrap_or_else(|| "check the path with 'ymlio paths FILE'".into())));
     }
     let Some(lacking) = count.lacking.iter().find(|lacking| lacking.entry.is_none()) else {
-        let failure = Failure::new(format!(
-            "none of the {files} has a document with {}",
-            conditions.shown()
-        ));
+        let failure = Failure::new(none_has_document(word, files, &conditions.in_words()));
         return Some(failure.tip(count.similar.clone().unwrap_or_default()));
     };
-    let failure = Failure::new(format!("no document with {} has {wanted}", conditions.shown()));
+    let failure = Failure::new(conditions.no_document_has(&wanted));
     let adds = request.steps.iter().any(|work| matches!(work, Work::Set { .. }));
     let text = std::fs::read_to_string(&lacking.file).unwrap_or_default();
     let tree = parse(&text);
@@ -210,8 +210,18 @@ fn similar_path(tree: &Tree, document: usize, wanted: &str) -> Option<String> {
     similar.first().map(ToString::to_string)
 }
 
+/// Lists what was changed. The values are not shown, because one could be a password in the public log of a build server.
+pub(super) fn say_changes(changes: &[FileChange]) {
+    let word = |value: &ChangedValue| match (&value.old, &value.new) {
+        (Some(_), Some(_)) => "changed".into(),
+        (None, _) => "new".into(),
+        (Some(_), None) => "removed".into(),
+    };
+    say_line(as_list(changes, word).trim_end_matches('\n'));
+}
+
 /// One line for each value, such as `k8s/shop.yml:12  spec.replicas  1 -> 3`.
-pub(super) fn as_list(changes: &[FileChange]) -> String {
+fn as_list(changes: &[FileChange], what_changed: fn(&ChangedValue) -> String) -> String {
     let in_file = |change: &'_ FileChange| {
         let place = change.place.clone();
         let rows = change.values.iter();
@@ -237,7 +247,7 @@ pub(super) fn as_list(changes: &[FileChange]) -> String {
 
 const LONGEST: usize = 60;
 
-fn what_changed(value: &ChangedValue) -> String {
+fn with_values(value: &ChangedValue) -> String {
     match (&value.old, &value.new) {
         (Some(old), Some(new)) => old_and_new(old, new),
         (None, Some(new)) => format!("new: {}", one_line(new, LONGEST)),
@@ -296,7 +306,7 @@ fn summary(changes: &[FileChange], count: &Count, request: &Request, files: usiz
         } else if conditions.has_without() || request.has_star() {
             "nothing to change".to_string()
         } else {
-            format!("no document with {}", conditions.shown())
+            format!("no document {}", conditions.in_words())
         };
         parts.push(format!("{} {verb} {what}", plural(count.other_files, "file")));
     }

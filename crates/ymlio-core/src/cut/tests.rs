@@ -450,3 +450,16 @@ fn values_are_shown_without_anchors() {
         );
     }
 }
+
+#[test]
+fn the_values_of_many_documents_are_shown_quickly() {
+    let start = std::time::Instant::now();
+    let text = "---\nv: 1\n".repeat(100_000);
+    let tree = parse(&text).valid().unwrap();
+    let path = "v".parse().unwrap();
+    for number in 0..100_000 {
+        assert_eq!(tree.get(number, &path).unwrap().text, "1");
+    }
+    let seconds = start.elapsed().as_secs_f32();
+    assert!(seconds < 15.0, "{seconds} seconds");
+}

@@ -2,8 +2,9 @@
 
 use super::changes::{Changing, Request, Work};
 use super::one_file::Count;
-use super::questions::{entries, none_has};
+use super::questions::{entries, none_has, none_has_document};
 use crate::command_line::Call;
+use crate::conditions::EmptyKeys;
 use crate::failure::{Failure, Result};
 use crate::input::shown_name;
 use crate::places::Wanted;
@@ -47,7 +48,14 @@ struct Target {
 
 impl Changing<'_> {
     /// `now` is the text after the changes that were already made.
-    pub(super) fn targets(&self, now: Option<&Tree>, work: &Work, editor: &Editor, seen: &mut Seen) -> Result<Targets> {
+    pub(super) fn targets(
+        &self,
+        now: Option<&Tree>,
+        work: &Work,
+        editor: &Editor,
+        seen: &mut Seen,
+        empty: &mut EmptyKeys,
+    ) -> Result<Targets> {
         let Wanted::Path { address, .. } = work.wanted() else {
             return Ok(Targets::default());
         };
@@ -68,7 +76,13 @@ impl Changing<'_> {
         seen.has_start = true;
         seen.entries += places.looked_at;
         seen.documents += places.documents;
-        seen.left_out += places.left_out.iter().filter(|(_, place)| counts(place)).count();
+        for (document, place) in places.left_out.iter().filter(|(_, place)| counts(place)) {
+            seen.left_out += 1;
+            let file = (self.source.shown_name(), tree);
+            choice
+                .conditions()
+                .add_empty(empty, file, address, (*document, Some(place)));
+        }
         let (targets, lacking): (Vec<_>, Vec<_>) = places.found.into_iter().partition(|(_, place)| counts(place));
         seen.has_target |= !targets.is_empty();
         seen.lacking += lacking.len();
@@ -180,7 +194,7 @@ fn target(tree: &Tree, address: &Address, document: usize, place: Match) -> ymli
         path: tree.locate(document, &Address::from(place.path.clone()).join(&rest))?,
         node,
         is_there: false,
-        is_shared: node.is_some_and(|node| tree.locate_value(node) != (document, place.path)),
+        is_shared: place.is_shared_entry(star),
     })
 }
 
@@ -225,8 +239,7 @@ impl Seen {
         self.documents += other.documents;
     }
 
-    /// Why nothing changes at a path with a star, `None` if something does or if that is fine.
-    /// `files` is `None` for one file.
+    /// Why nothing changes at a path with a star, `None` if that is fine.
     pub(super) fn failure(
         &self,
         call: &Call,
@@ -261,8 +274,7 @@ impl Seen {
         if self.documents == 0 && !of_documents.is_empty() {
             let message = match files {
                 None => format!("no document has {of_documents}"),
-                Some(1) => format!("the only file in {word} has no document with {of_documents}"),
-                Some(files) => format!("none of the {files} files has a document with {of_documents}"),
+                Some(files) => none_has_document(word, files, &format!("with {of_documents}")),
             };
             return Some(new(message).tip(similar));
         }

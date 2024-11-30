@@ -76,16 +76,25 @@ containers[1]
 ```
 
 With no value after it, `--where 'containers[*].image'` finds the containers that have an `image`, and `--without 'containers[*].image'`
-those that have none. `=` is the only comparison, so take `--without` in place of `!=`. If the value after a `--without` is nowhere, it
-would leave out nothing. Then `set` and `delete` stop, and `get` and `paths` say so in a note. `delete` also stops if the key is nowhere.
+those that have none. A key with `null` or nothing behind it is there too, and a note says how many of these a `--without` leaves out.
+`get` and `paths` also note how many entries fit, but do not have the path that you ask for.
 
-If a condition starts with the same `[*]` as the path, it is about the same entry. With the same `[**]`, it is about the map in which the
-key was found, so `'[**].image' --without '[**].restart'` finds each image that has no `restart` next to it. If that key is only deeper,
-ymlio stops and names the whole path to it. Any other condition is about the whole document, and one place that fits is enough. If you
-give several conditions, all of them must be true.
+`=` is the only comparison, so take `--without` in place of `!=`. If the value after a `--without` is nowhere, it would leave out nothing.
+Then `set` and `delete` stop, and `get` and `paths` say so in a note. `delete` also stops if the key is nowhere.
+
+What a condition is about depends on how it starts:
+
+- With the same `[*]` as the path, it is about the same entry, as in the examples above.
+- With the same `[**]`, it is about the map in which the key was found. So `'[**].image' --without '[**].restart'` finds each image that has
+  no `restart` next to it.
+- With anything else, it is about the whole document, and one place that fits is enough: `'[**].image' --where kind=Deployment`.
+
+If you give several conditions, all of them must be true. If the key of a condition with `[**]` is only deeper in the file, `get` and
+`paths` name the whole path to it in a note. `set` stops then, and `delete` stops if the condition is a `--without`.
 
 `get` prints one line for each single value. Maps and lists between them are left out, and a note says how many. In a folder with Helm
-charts, for example, some `image` keys have a map with `repository` and `tag`. `ymlio paths` lists what is in them.
+charts, for example, some `image` keys have a map with `repository` and `tag`. `ymlio paths` lists what is in them. A text over several
+lines stops `get`, because you could not tell the values apart. `ymlio paths` shows it in one line, with `\n` for each line break.
 
 In a path that starts with a `/`, a `*` is always a normal key.
 
@@ -148,7 +157,8 @@ $ ymlio get shop.yml:6:23
 ```
 
 `get --path` and the lists of `set` and `delete` name a value in a folder in the same way. For a map or a list, this is the line of its
-key or its dash. The column is there too if a value stands on this line, as in `web: {image: nginx:1.27}` or `- name: web`.
+key or its dash. If a value stands on this line, as in `- name: web`, the column is there too. For a key, as in
+`web: {image: nginx:1.27}`, and for one of several values in brackets, as in `[80, 443]`, only `get --path` has it.
 
 For standard input it is `-:5`.
 

@@ -42,6 +42,11 @@ impl Call {
             .map(|value| super::numbers::restore(value))
     }
 
+    /// The file that a path of this command is about.
+    pub(crate) fn file(&self) -> Option<String> {
+        self.value(if self.name == "combine" { "into" } else { "file" })
+    }
+
     pub(crate) fn values(&self, name: &str) -> Vec<String> {
         let values = self.matches.get_many::<String>(name).into_iter().flatten();
         values.map(|value| super::numbers::restore(value)).collect()
@@ -96,6 +101,26 @@ impl Call {
         } else {
             self.did_you_mean(wrong, right)
         }
+    }
+
+    /// The whole command with several other words, each in place of the first one that is the wrong one.
+    pub(crate) fn corrected_words(&self, words: &[(&str, &str)]) -> String {
+        let mut arguments = self.arguments.clone();
+        for (wrong, right) in words {
+            // the word alone, or behind a flag such as --without=
+            let flag = |word: &String| {
+                let flag = word.strip_suffix(wrong)?;
+                let is_flag = flag.is_empty() || (flag.starts_with("--") && flag.ends_with('='));
+                is_flag.then(|| flag.to_string())
+            };
+            if let Some((word, flag)) = arguments
+                .iter_mut()
+                .find_map(|word| flag(word).map(|flag| (word, flag)))
+            {
+                *word = flag + right;
+            }
+        }
+        corrected(&arguments, "", "")
     }
 
     /// The whole command with another flag and word in place of a flag and its value.
