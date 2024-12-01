@@ -2,6 +2,12 @@
 
 What changed for users of ymlio, the newest version first.
 
+## After 1.1
+
+### Changed
+
+- If only the key of a line is different, the messages and the preview count it as one changed line, and not as one removed and one added.
+
 ## Not released yet
 
 The most important changes:

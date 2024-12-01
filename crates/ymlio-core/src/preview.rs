@@ -286,7 +286,7 @@ fn partners(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
         if old_end - old_start == new_end - new_start {
             let between = (old_start..old_end).zip(new_start..new_end);
             partners.extend(between.filter(|(one, two)| match (old.get(*one), new.get(*two)) {
-                (Some(one), Some(two)) => is_alike(one, two),
+                (Some(one), Some(two)) => is_alike(one, two) || is_renamed(one, two),
                 _ => false,
             }));
         }
@@ -305,6 +305,17 @@ fn key(line: &str) -> &str {
         Some((key, _)) => key,
         None => text.strip_suffix(':').unwrap_or(text),
     }
+}
+
+/// True if only the key differs.
+fn is_renamed(one: &str, two: &str) -> bool {
+    let around = |line: &'_ str| {
+        let (before, behind) = line.split_once(key(line))?;
+        behind
+            .starts_with(':')
+            .then(|| (before.to_string(), behind.to_string()))
+    };
+    around(one).is_some_and(|one| around(two) == Some(one))
 }
 
 /// Runs of letters and digits, runs of blanks, and every other character alone.
@@ -545,6 +556,24 @@ mod tests {
                 preview.same,
                 common(&lines(&old).collect::<Vec<_>>(), &lines(&new).collect::<Vec<_>>()).len()
             );
+        }
+    }
+
+    #[test]
+    fn a_line_with_only_another_key_is_changed() {
+        for (old, new, expected) in [
+            ("  db: # x\n", "  database: # x\n", "1 line changed"),
+            ("- old: 1\n", "- other: 1\n", "1 line changed"),
+            (
+                "a: 1\nb: 2\n",
+                "a: 1\nlonger: 2\n",
+                "1 line changed, 1 stays exactly as it is",
+            ),
+            ("  a: 1\n", "    other: 1\n", "1 line added, 1 removed"),
+            ("a: 1\n", "other: 2\n", "1 line added, 1 removed"),
+            ("a\n", "other\n", "1 line added, 1 removed"),
+        ] {
+            assert_eq!(Preview::new(old, new, 0).summary(), expected, "{old}");
         }
     }
 }
