@@ -34,6 +34,7 @@ use new_entry::{first_in_document, wrapped};
 use new_value::{Given, is_given_as_text, new_value, quoted_braces};
 use same_comments::with_same_comments;
 use same_form::in_same_form;
+use std::collections::HashSet;
 
 /// How the text of a new value is read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -114,7 +115,10 @@ impl<'t> Editor<'t> {
         self.step(|places| edit_text::replace(places, document, path, edited))
     }
 
-    pub(crate) fn step(&mut self, change: impl FnOnce(&Places) -> Result<Done>) -> Result<&mut Self> {
+    pub(crate) fn step<E>(
+        &mut self,
+        change: impl FnOnce(&Places) -> std::result::Result<Done, E>,
+    ) -> std::result::Result<&mut Self, E> {
         let tree = read_again(&self.text, self.is_template);
         let done = change(&Places::new(&tree))?;
         self.take(done);
@@ -547,14 +551,19 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
 
 /// A change inside an anchored value also affects its aliases.
 pub(crate) fn alias_notes(places: &Places, changed: NodeId) -> Vec<Note> {
+    notes_at_aliases(places, &[changed], "value")
+}
+
+/// `what` is what the aliases get.
+pub(crate) fn notes_at_aliases(places: &Places, changed: &[NodeId], what: &str) -> Vec<Note> {
     let tree = places.tree;
     if tree.anchors().are_unused() {
         return Vec::new();
     }
-    let around = std::iter::successors(Some(changed), |id| tree.parent(*id));
-    let anchored: Vec<_> = around.filter(|id| tree.node(*id).anchor.is_some()).collect();
-    let root = places.root(tree.node(changed).document as usize);
-    let aliases = root.into_iter().flat_map(|root| tree.below(root));
+    let around = |id: &NodeId| std::iter::successors(Some(*id), |id| tree.parent(*id));
+    let is_anchored = |id: &NodeId| tree.node(*id).anchor.is_some();
+    let anchored: HashSet<_> = changed.iter().flat_map(around).filter(is_anchored).collect();
+    let aliases = tree.roots().flat_map(|root| tree.aliases_below(root));
     aliases
         .filter(|id| {
             tree.anchors()
@@ -562,7 +571,7 @@ pub(crate) fn alias_notes(places: &Places, changed: NodeId) -> Vec<Note> {
                 .is_some_and(|target| anchored.contains(&target))
         })
         .map(|id| {
-            let message = format!("the alias *{} gets the new value too", tree.alias(id));
+            let message = format!("the alias *{} gets the new {what} too", tree.alias(id));
             Note::new(message).at(tree.place_of(id))
         })
         .collect()

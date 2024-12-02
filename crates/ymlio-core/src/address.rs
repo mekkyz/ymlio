@@ -99,6 +99,22 @@ impl Address {
         self.0.is_empty()
     }
 
+    /// The last key, if the steps in front of it are the ones of the other address: `front` in `services.front` for `services.web`.
+    pub fn key_beside(&self, other: &Address) -> Option<&str> {
+        let is_same = |(one, two): (&Typed, &Typed)| match (one, two) {
+            (Typed::Every | Typed::Anywhere, _) | (_, Typed::Every | Typed::Anywhere) => true,
+            _ => one == two,
+        };
+        let ((last, around), (_, other)) = (self.0.split_last()?, other.0.split_last()?);
+        let is_beside = around.len() == other.len() && around.iter().zip(other).all(is_same);
+        // [**].old is no reason to refuse a.b
+        let has_same = around.iter().zip(other).any(|(one, two)| one == two);
+        match last {
+            Typed::Step(step) if is_beside && has_same => step.as_key(),
+            _ => None,
+        }
+    }
+
     /// The list that gets a new item, if the address ends with `[+]`.
     pub fn list_of_new_item(&self) -> Option<Address> {
         match self.0.split_last() {
@@ -237,6 +253,10 @@ impl Tree<'_> {
 
     /// The document and path of the value at a line and column, both counted from 1.
     pub fn locate_line(&self, line: usize, column: Option<usize>) -> Result<(usize, Path)> {
+        Ok(self.locate_value(self.value_on_line(line, column)?))
+    }
+
+    pub(crate) fn value_on_line(&self, line: usize, column: Option<usize>) -> Result<NodeId> {
         let Some(range) = range_of_line(self.text(), line) else {
             let count = self.place(u32::try_from(self.text().len()).unwrap_or(u32::MAX)).line;
             let count = count - usize::from(count > 1 && self.text().ends_with(['\n', '\r']));
@@ -274,7 +294,7 @@ impl Tree<'_> {
             let message = format!("the key on line {line} is a map or a list, so no path leads there");
             return Err(Problem::new("no-value", message, ""));
         }
-        Ok(self.locate_value(entry.value))
+        Ok(entry.value)
     }
 
     /// The line of a value, and its column if the line alone leads to another one. [`Tree::locate_line`] finds it again there.

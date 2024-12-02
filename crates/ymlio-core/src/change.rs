@@ -14,6 +14,8 @@ pub enum Action {
     Add(String),
     /// Deleted together with its key and comments.
     Delete,
+    /// The key gets this name, and its value stays.
+    Rename(String),
 }
 
 /// One change to the data.

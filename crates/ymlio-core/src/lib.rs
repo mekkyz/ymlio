@@ -49,6 +49,7 @@ mod proof;
 mod put;
 mod put_back;
 pub mod reader;
+mod rename;
 mod repair;
 pub mod second_opinion;
 mod sequence;

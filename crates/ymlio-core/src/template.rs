@@ -83,12 +83,18 @@ pub fn first_ruby_action(text: &str) -> Option<usize> {
 
 /// Refuses values behind an alias and values with an action.
 pub(crate) fn target(places: &Places, document: usize, path: &Path) -> Result<Found> {
-    let found = places.tree.find(document, path)?;
-    if let Some(alias) = found.alias {
-        return Err(comes_from_alias(places, alias, path));
-    }
+    let found = own_value(places, document, path)?;
     check(places, found.value, path)?;
     Ok(found)
+}
+
+/// Refuses only values behind an alias.
+pub(crate) fn own_value(places: &Places, document: usize, path: &Path) -> Result<Found> {
+    let found = places.tree.find(document, path)?;
+    match found.alias {
+        Some(alias) => Err(comes_from_alias(places, alias, path)),
+        None => Ok(found),
+    }
 }
 
 pub(crate) fn comes_from_alias(places: &Places, alias: NodeId, path: &Path) -> Problem {
