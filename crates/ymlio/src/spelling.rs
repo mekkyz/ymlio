@@ -308,6 +308,11 @@ impl Spelling {
         }
     }
 
+    /// True if this path was probably meant instead.
+    pub(crate) fn means(&self, is_meant: impl FnOnce(&Address) -> bool) -> bool {
+        self.meant.as_ref().is_some_and(is_meant)
+    }
+
     /// The word on the command line, its address and what stands behind it.
     pub(crate) fn word(&self) -> Word<'_> {
         (&self.typed, &self.address, &self.end)

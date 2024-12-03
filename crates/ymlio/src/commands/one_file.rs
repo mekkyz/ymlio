@@ -98,7 +98,14 @@ impl Count {
             return condition;
         }
         let path = |(spelling, work): (&Option<Spelling>, &Work)| {
-            let failure = spelling.as_ref()?.mistake(call, &words)?;
+            let spelling = spelling.as_ref()?;
+            if let Work::Rename { wanted, name } = work
+                && spelling.means(|meant| wanted.address().and_then(|old| meant.key_beside(old)) == Some(name))
+            {
+                // an earlier call has renamed it
+                return None;
+            }
+            let failure = spelling.mistake(call, &words)?;
             Some(if work.can_add() {
                 failure.tip("--create adds it as a new key")
             } else {
@@ -129,7 +136,7 @@ impl Count {
         for work in &request.steps {
             let path = work.wanted().address().map(ToString::to_string).unwrap_or_default();
             let count = self.lacking.iter().filter(|lacking| lacking.wanted == path).count();
-            if count == 0 || matches!(work, Work::Delete { .. }) {
+            if count == 0 || !work.is_set() {
                 continue;
             }
             let (have, stay) = if count == 1 {
@@ -169,7 +176,7 @@ impl Count {
         let (mut failures, mut gone) = (Vec::new(), Vec::new());
         let deeper: String = self.conditions.iter().map(Spelling::but_deeper).collect();
         let mut works = self.seen.iter().zip(&request.steps);
-        if works.any(|(seen, work)| seen.has_target && matches!(work, Work::Delete { .. })) {
+        if works.any(|(seen, work)| seen.has_target && !work.is_set()) {
             let stop = |message| Failure::new(message).in_file(shown_name(place.0)).tip(TAKE_AWAY);
             failures.extend(self.idle(request).map(stop));
         }
@@ -179,7 +186,7 @@ impl Count {
             let Some(failure) = seen.failure(call, request, work, place, spelling, similar) else {
                 continue;
             };
-            if seen.has_start && matches!(work, Work::Delete { .. }) {
+            if seen.has_start && !work.is_set() {
                 gone.extend(
                     failure
                         .messages
@@ -201,10 +208,10 @@ impl Count {
 fn only_deeper(call: &Call, request: &Request, spelling: &Spelling, condition: &Condition) -> Option<Failure> {
     let (message, deeper) = spelling.only_deeper(call)?;
     let failure = Failure::new(message);
-    let only_deletes = request.steps.iter().all(|work| matches!(work, Work::Delete { .. }));
+    let only_takes = !request.steps.iter().any(Work::is_set);
     if !condition.is_without {
         // what no --where fits is not deleted, and a script can run it again
-        return (!only_deletes).then(|| failure.tip(deeper));
+        return (!only_takes).then(|| failure.tip(deeper));
     }
     let same = || {
         let conditions = request.choice.conditions().iter();
@@ -247,7 +254,7 @@ impl Changing<'_> {
         let mut values = Vec::new();
         let (mut is_meant, mut deleted) = (false, Deleted::default());
         for (number, work) in self.request.steps.iter().enumerate() {
-            let is_set = matches!(work, Work::Set { .. });
+            let is_set = work.is_set();
             // an earlier step may have added the place of this one, but paths to delete belong to the old text
             let text = editor.text().to_string();
             let again = (number > 0 && is_set).then(|| parse(&text));
@@ -256,6 +263,10 @@ impl Changing<'_> {
             is_meant |= seen.has_target || seen.lacking > 0;
             if is_set {
                 values.extend(self.set(work, again.as_ref().unwrap_or(self.tree), found, &mut editor, count)?);
+                continue;
+            }
+            if let Work::Rename { wanted, name } = work {
+                values.extend(self.new_names(wanted, found, name, &mut editor)?);
                 continue;
             }
             for (document, path) in found {
@@ -267,6 +278,7 @@ impl Changing<'_> {
                         path: name,
                         old,
                         new: None,
+                        name: None,
                     });
                 }
             }
@@ -302,6 +314,30 @@ impl Changing<'_> {
             after,
             values,
         }))
+    }
+
+    /// Renames the keys, each one once however its path is written, and lists them.
+    fn new_names(
+        &self,
+        wanted: &Wanted,
+        found: Vec<(usize, Path)>,
+        name: &str,
+        editor: &mut Editor,
+    ) -> Result<Vec<ChangedValue>> {
+        self.rename(wanted, &found, name, editor)?;
+        let is_new = |(_, path): &&(usize, Path)| path.steps().last().and_then(Step::as_key) != Some(name);
+        let line = |(document, path): &(usize, Path)| match wanted {
+            Wanted::Line { line, .. } => line.to_string(),
+            Wanted::Path { .. } => old_value(self.tree, *document, path).unzip().0.unwrap_or_default(),
+        };
+        let value = |place: &(usize, Path)| ChangedValue {
+            line: line(place),
+            path: place.1.to_string(),
+            old: None,
+            new: None,
+            name: Some(name.to_string()),
+        };
+        Ok(found.iter().filter(is_new).map(value).collect())
     }
 
     /// Names a key such as `services[*].image` if a path with a star adds `images` next to it.
@@ -429,6 +465,7 @@ impl Changing<'_> {
                 path: path.to_string(),
                 old,
                 new: Some(text_of(&after, document, &path)),
+                name: None,
             });
         }
         Ok(values)

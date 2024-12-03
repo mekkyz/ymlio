@@ -19,6 +19,7 @@ mod patch;
 mod paths;
 mod put_back;
 mod questions;
+mod rename;
 mod set;
 mod split;
 mod targets;
@@ -83,6 +84,7 @@ pub(crate) const ALL: &[Entry] = &[
     get::ENTRY,
     set::ENTRY,
     delete::ENTRY,
+    rename::ENTRY,
     edit::ENTRY,
     patch::ENTRY,
     paths::ENTRY,

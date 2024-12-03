@@ -325,8 +325,31 @@ If another place still uses the entry with an alias (`*name`), it is not deleted
 
 ## Rename a key
 
-Open the map around the key, here with `ymlio edit compose.yml services`, and write `frontend:` in place of `web:`. The rest stays as it is,
-also other places that name the service, such as `depends_on`. Change those yourself.
+`ymlio rename` gives a key another name. Only the characters of the key change, so its value, its comments and its place stay.
+
+<!-- file: shop.yml -->
+```yaml
+services:
+  web:   # the page
+    image: nginx:1.27
+    depends_on: [db]
+  db:
+    image: postgres:17
+```
+
+```console
+$ ymlio rename shop.yml services.db database
+note: shop.yml: line 4: db is also at services.web.depends_on[0], which stays as it is
+changed shop.yml (1 line changed, 5 stay exactly as they are)
+$ ymlio set shop.yml 'services.web.depends_on[0]' database
+changed shop.yml (1 line changed, 5 stay exactly as they are)
+```
+
+The note counts all places where the old name is a whole key or value. They stay as they are, because only you know which ones mean the
+same service. A name inside of a longer text, such as in `http://db:5432`, is not counted.
+
+If the map has a key with the new name already, `rename` stops. `'services[*].container-name'` is this key in every service, and a folder
+works as with `set`. If a map has the same key twice, `ymlio rename shop.yml:5 cache` renames the one on line 5.
 
 ## If another tool fits better
 

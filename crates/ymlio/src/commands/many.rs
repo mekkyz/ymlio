@@ -16,7 +16,10 @@ use crate::writing::write_all;
 use std::path::Path as Folder;
 use ymlio_core::suggest::{from_other_tools, needs_language};
 use ymlio_core::text::visible;
-use ymlio_core::{Path, Step, Tree, parse};
+use ymlio_core::{Note, Path, Step, Tree, parse};
+
+/// How many notes of the same kind there are at most.
+const MOST_SHOWN: usize = 5;
 
 /// True if the word means several files.
 pub(super) fn is_several(word: &str) -> bool {
@@ -75,6 +78,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         }
     }
     say_templates(&count.templates);
+    let is_rename = request.steps.iter().any(|work| matches!(work, Work::Rename { .. }));
     let looked_at = files.len() - links - count.templates.len();
     if !failures.is_empty() {
         say(format!(
@@ -90,8 +94,18 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     missing.extend(not_found(call, request, &count, (word, looked_at)));
     Failure::all(missing)?;
     count.say_idle(request, word);
+    let mut elsewhere = 0;
     for change in &changes {
-        say_notes(&change.place, &change.after.notes);
+        let is_shown = |note: &&Note| {
+            let is_elsewhere = is_rename && note.message.contains(" is also at ");
+            elsewhere += usize::from(is_elsewhere);
+            !is_elsewhere || elsewhere <= MOST_SHOWN
+        };
+        say_notes(&change.place, change.after.notes.iter().filter(is_shown));
+    }
+    if elsewhere > MOST_SHOWN {
+        let more = plural(elsewhere - MOST_SHOWN, "more file");
+        say_note(format!("{more} with the old name in other places"));
     }
     say_lacking(&count.lacking, request);
     if request.is_trial {
@@ -117,8 +131,7 @@ pub(super) fn say_templates(templates: &[String]) {
 
 /// Names the documents and entries that are meant and do not have the value.
 pub(super) fn say_lacking(documents: &[Lacking], request: &Request) {
-    const MOST_SHOWN: usize = 5;
-    let adds = request.steps.iter().any(|work| matches!(work, Work::Set { .. }));
+    let adds = request.steps.iter().any(Work::is_set);
     let advice = if adds { ", --create adds it" } else { "" };
     for lacking in documents.iter().take(MOST_SHOWN) {
         let line = lacking.line.map(|line| format!(":{line}")).unwrap_or_default();
@@ -185,7 +198,7 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
         return Some(failure.tip(count.similar.clone().unwrap_or_default()));
     };
     let failure = Failure::new(conditions.no_document_has(&wanted));
-    let adds = request.steps.iter().any(|work| matches!(work, Work::Set { .. }));
+    let adds = request.steps.iter().any(Work::is_set);
     let text = std::fs::read_to_string(&lacking.file).unwrap_or_default();
     let tree = parse(&text);
     let is_star = || {
@@ -213,6 +226,7 @@ fn similar_path(tree: &Tree, document: usize, wanted: &str) -> Option<String> {
 /// Lists what was changed. The values are not shown, because one could be a password in the public log of a build server.
 pub(super) fn say_changes(changes: &[FileChange]) {
     let word = |value: &ChangedValue| match (&value.old, &value.new) {
+        _ if value.name.is_some() => with_values(value),
         (Some(_), Some(_)) => "changed".into(),
         (None, _) => "new".into(),
         (Some(_), None) => "removed".into(),
@@ -248,6 +262,9 @@ fn as_list(changes: &[FileChange], what_changed: fn(&ChangedValue) -> String) ->
 const LONGEST: usize = 60;
 
 fn with_values(value: &ChangedValue) -> String {
+    if let Some(name) = &value.name {
+        return format!("renamed to {}", one_line(name, LONGEST));
+    }
     match (&value.old, &value.new) {
         (Some(old), Some(new)) => old_and_new(old, new),
         (None, Some(new)) => format!("new: {}", one_line(new, LONGEST)),

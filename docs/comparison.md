@@ -102,8 +102,6 @@ yqr refuses a block text if one of its lines starts with a space. edikt cannot c
 
 ## Where the other tools are better
 
-- **Rename a key**: yq, yqr, yaml-rt and yerba have a command for it, and the last three change only this line. ymlio has none, you do it
-  in an editor with `ymlio edit`.
 - **yq**: conditions, regular expressions, calculating, sorting, merging, and JSON, XML, TOML, CSV and more. It is also older and much
   more widely used. Once yq has written a file, the next change hardly touches other lines. So if everybody in a project uses yq,
   its layout is no problem. With sed for the change, it is about twice as fast as ymlio for the three largest files.

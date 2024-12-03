@@ -327,6 +327,14 @@ twice.yml:3:3: The key image is already on line 2, so one of the two values is l
 1 finding in 1 file
 ```
 
+If both values are meant, give the key on one of the lines another name:
+
+```console
+$ ymlio rename twice.yml:3 image_proxy
+twice.yml:3  web.image  renamed to image_proxy
+changed twice.yml (1 line changed, 2 stay exactly as they are)
+```
+
 ### invalid leading UTF-8 octet
 
 The file was saved in the old Windows encoding, and it has a letter such as `ü` in it. PyYAML says

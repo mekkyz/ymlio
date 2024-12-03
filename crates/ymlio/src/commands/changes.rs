@@ -54,12 +54,18 @@ pub(super) fn leave_out(
 pub(super) enum Work {
     Set { wanted: Wanted, value: String },
     Delete { wanted: Wanted },
+    Rename { wanted: Wanted, name: String },
 }
 
 impl Work {
     pub(super) fn wanted(&self) -> &Wanted {
-        let (Work::Set { wanted, .. } | Work::Delete { wanted }) = self;
+        let (Work::Set { wanted, .. } | Work::Delete { wanted } | Work::Rename { wanted, .. }) = self;
         wanted
+    }
+
+    /// The other ones take something away that is gone the second time.
+    pub(super) fn is_set(&self) -> bool {
+        matches!(self, Work::Set { .. })
     }
 
     pub(super) fn has_star(&self) -> bool {
@@ -69,14 +75,13 @@ impl Work {
     /// `[**]` leads only to what is there.
     pub(super) fn can_add(&self) -> bool {
         let is_for_existing = |address: &Address| address.is_only_for_existing();
-        matches!(self, Work::Set { .. }) && !self.wanted().address().is_some_and(is_for_existing)
+        self.is_set() && !self.wanted().address().is_some_and(is_for_existing)
     }
 
     /// True if one file gets this value also where it is missing.
     pub(super) fn creates(&self, request: &Request) -> bool {
         let wants_missing = |address| request.choice.conditions().wants_missing(address);
-        let is_set = matches!(self, Work::Set { .. });
-        is_set && (request.options.creates_path || self.wanted().address().is_some_and(wants_missing))
+        self.is_set() && (request.options.creates_path || self.wanted().address().is_some_and(wants_missing))
     }
 }
 
@@ -96,7 +101,7 @@ impl Request {
     pub(super) fn with_other_path(&self, path: &Address, other: &Address) -> Request {
         let mut steps = self.steps.clone();
         for work in &mut steps {
-            let (Work::Set { wanted, .. } | Work::Delete { wanted }) = work;
+            let (Work::Set { wanted, .. } | Work::Delete { wanted } | Work::Rename { wanted, .. }) = work;
             if wanted.address() == Some(path) {
                 *wanted = Wanted::Path {
                     typed: other.to_string(),
@@ -138,6 +143,8 @@ pub(super) struct ChangedValue {
     pub(super) path: String,
     pub(super) old: Option<String>,
     pub(super) new: Option<String>,
+    /// The new name of its key.
+    pub(super) name: Option<String>,
 }
 
 /// Changes one file, or all files of a folder or a pattern.
@@ -251,6 +258,10 @@ impl Changing<'_> {
                             .map_err(|problem| request.choice.explain(call, source, tree, wanted, problem))?;
                     }
                 }
+                Work::Rename { wanted, name } => {
+                    let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
+                    self.rename(wanted, &found, name, &mut editor)?;
+                }
             }
         }
         deleted.delete(&mut editor, request.has_star()).map_err(in_file)?;
@@ -262,6 +273,31 @@ impl Changing<'_> {
         let elsewhere: Vec<Note> = elsewhere.collect();
         changed.notes.extend(elsewhere);
         Ok(changed)
+    }
+
+    /// Only the key on the line of `FILE:LINE`, also if its map has it twice.
+    pub(super) fn rename(
+        &self,
+        wanted: &Wanted,
+        places: &[(usize, Path)],
+        name: &str,
+        editor: &mut Editor,
+    ) -> Result<()> {
+        let result = match wanted {
+            Wanted::Line { line, column, .. } if !places.is_empty() => {
+                let renamed = editor.rename_on_line(*line, *column, name).map(drop);
+                renamed.map_err(|problem| (0, problem))
+            }
+            _ => editor.rename(places, name).map(drop),
+        };
+        result.map_err(|(document, mut problem)| {
+            if places.iter().any(|(other, _)| *other != document) && problem.place.is_none() {
+                problem.message = format!("document {}: {}", document + 1, problem.message);
+            }
+            self.request
+                .choice
+                .explain(self.call, self.source, self.tree, wanted, problem)
+        })
     }
 
     /// Why a value could not be written in one of the places.

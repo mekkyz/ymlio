@@ -76,6 +76,9 @@ error: deployment.yaml: this is a template and stays in one piece, because a cut
   tip: split what the template produces
 ```
 
+`ymlio rename` also gives a key another name if its value is an action, such as `image` in `image: {{ .Values.image }}`. It only stops if the
+action is in the key.
+
 `[0]` is the first item of a list as you see it in the template. If there is an `if` or a `range` around it, the first item of the result
 can be another one.
 

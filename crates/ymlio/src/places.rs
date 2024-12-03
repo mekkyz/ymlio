@@ -136,7 +136,7 @@ pub(crate) fn lists_them(file: &str, address: &Address) -> String {
 
 /// True for a command such as `why`, which refuses a path with `[*]`.
 pub(crate) fn takes_one_value(call: &Call) -> bool {
-    !["ymlio get", "ymlio paths", "ymlio set", "ymlio delete"].contains(&call.command().as_str())
+    !["ymlio get", "ymlio paths", "ymlio set", "ymlio delete", "ymlio rename"].contains(&call.command().as_str())
 }
 
 /// An error if it is not clear, such as for a key that appears twice.

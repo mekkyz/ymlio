@@ -4,6 +4,12 @@ What changed for users of ymlio, the newest version first.
 
 ## After 1.1
 
+### Added
+
+- `ymlio rename` gives a key another name: `ymlio rename compose.yml services.web frontend`. Only the characters of the key change, so its
+  value, its comments and its place stay. It stops if the name is there already, and a note counts the other places with the old name, such
+  as in `depends_on`. `[*]`, folders, `--where` and `--without` work as in `set`, and `FILE:LINE` is also one of two equal keys.
+
 ### Changed
 
 - If only the key of a line is different, the messages and the preview count it as one changed line, and not as one removed and one added.
