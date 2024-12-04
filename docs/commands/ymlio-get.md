@@ -11,7 +11,7 @@ A single value is printed without its quotes, a map or a list as it is in the fi
 
 Keys are separated by dots, and items of a list are counted from `[0]`: `ports[0]` or `ports.0`, or `containers[name=web]` for the item with this name. Keys with dots need double quotes. A path that starts with `/` is a JSON Pointer.
 
-`[*]` is every entry of a map or a list, and `[**]` is any depth. Then, and for a folder or a pattern in quotes as `FILE`, each value is one line, from all documents. Maps and lists between them are left out, and a note says so. If nothing is found, a note says that, and the exit code is 0. A text over several lines is an error there. `ymlio paths` shows it in one line, and has the file, the line and the path in front of each value.
+`[*]` is every entry of a map or a list, and `[**]` is any depth. Then, and for a folder or a pattern in quotes as `FILE`, each value is one line, from all documents. Maps and lists between them are left out, and a note says so. If a star finds nothing, a note says that, and the exit code is 0. It is 2 if the keys in front of it are missing or a key is most likely a typo. A text over several lines is an error there. `ymlio paths` shows it in one line, and has the file, the line and the path in front of each value.
 
 `--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries: with the path `services[*].image`, `--without` `services[*].restart` leaves the services that have no restart.
 

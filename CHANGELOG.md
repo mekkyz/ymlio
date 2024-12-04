@@ -30,8 +30,9 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
 
 ### Changed
 
-- `set` tells you if a new key looks like the one beside it, such as `replica` next to `replicas`, or is further down in the file already. It
-  also does so if a `# comment` or a `\n` becomes a part of the text, and if an old version such as `# v6` stays behind the new value.
+- `set` tells you if a new key looks like the one beside it, such as `replica` next to `replicas`, or if a new key at the top level is
+  inside of another key already. It also does so if a `# comment` becomes a part of the text, if `\n` stays two characters in place of a
+  text with line breaks, and if an old version such as `# v6` stays behind the new value.
 - `set` and `delete` list what changed in a file with several documents too, and for `FILE:LINE` they say which value it was. After a
   change, the list has the line and the path and no value any more, because that could be a password in a public log. `-n` still shows it.
 - If a `--where` or an item such as `users[role=x]` finds nothing, the message names the values that are there only for the keys `kind`,
@@ -40,8 +41,8 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
   not the value.
 - If several documents have a path, the list of them has the line of each value. Before, it was the line where the document starts.
 - More tips name the whole next command, with your value and the document, so you can copy it. Examples are a new item in the middle of a
-  list and a value from a merge key such as `<<: *base`. If a typo is there several times, the tip corrects all of them. The same note about
-  several lines comes only once.
+  list and a value from a merge key such as `<<: *base`. If the same typo is in the path and in `--where`, the tip corrects both. The same
+  note about several lines comes only once.
 
 ### Fixed
 
@@ -50,8 +51,8 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
 - `lint` reports a merge conflict in a template of Helm or Jinja too. In a file with `{{ }}`, it reports a missing quote if this is the
   first mistake there. Before, it could take such a file for a template, skip it and end with 0. A line that Helm joins to the one above
   with `-}}` is no finding any more.
-- In the interactive view, `d` only deletes what the tree on the left shows. Before, it could be a hidden entry after `i` and Esc, or the
-  whole file after its last entry was gone.
+- In the interactive view, `d` only deletes what the tree on the left shows. Before, it could be a hidden entry after `i` and Esc. If the
+  last key at the top level of a file is deleted, the key above it is chosen now.
 - `set` with a folder leaves out a template that it cannot read, and changes the other files. Before, one such file stopped everything.
 - `set` puts a value such as `{{ name }}` for Ansible in quotes. Before, it did so only in place of a text, and many programs could not read
   the file. `--yaml` leaves the quotes out, and a template of Helm gets none.
@@ -61,8 +62,10 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
 - `combine --into --delete` names the comments that go with a document, such as a copyright line, and the right line of a removed folder.
 - The lists of `set` and `delete` in a folder and of `paths` name some places in another way, see
   [the exceptions](docs/stability.md).
-- `delete` keeps a comment at the end of the file, also if the deleted entry above it is a text behind `|` or `>`. Before, the comment was
-  lost without a word. It also works if one of several paths has an anchor that another one uses.
+- `delete` keeps a comment at the end of the file if it has fewer spaces in front than the deleted entry above it, also if this entry is a
+  text behind `|` or `>`. Before, such a comment could be lost without a word. A comment directly below in the same column still goes with
+  the entry, and a note says so.
+- `delete` with several paths also works if one of them has an anchor that another one uses. Before, it could stop with an error.
 - `set` and `delete` with `-` always read standard input, also next to a folder with this name.
 - If the first entry of a list has no dash, as often with `trigger:` in Home Assistant, the suggested repair adds it.
 - If a template writes a value, such as `{{ toYaml .Values.resources }}`, the message for a path below it names this action.
