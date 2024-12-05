@@ -13,7 +13,8 @@ A script can read the answers of ymlio from its exit code and from JSON. For who
 
 So `ymlio delete . 'services[*].container_name'` can run twice, unless a key that is left looks like the deleted one, such as `https_proxy`
 for `http_proxy`, or comes from a merge key. `set` ends with 2 if it finds nothing to change, but not if everything is right already. A key
-that is most likely a typo, such as `iamge`, always gives 2.
+that is most likely a typo, such as `iamge`, gives 2. If only a letter at its end is missing or too many, `set` just has a note, and
+so does `delete` with a star. `get` and `paths` also give 0 if nothing fits `--where`.
 
 Data goes to standard output and messages to standard error. In a pipe there are no colours, and without a terminal ymlio asks nothing.
 
