@@ -13,6 +13,7 @@ What changed for users of ymlio, the newest version first.
 ### Changed
 
 - If only the key of a line is different, the messages and the preview count it as one changed line, and not as one removed and one added.
+- The tip for a path of jq with a question mark, such as `.. | .image?`, has the right path.
 
 ### Fixed
 
