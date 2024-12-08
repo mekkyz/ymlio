@@ -19,6 +19,8 @@ What changed for users of ymlio, the newest version first.
 
 ### Fixed
 
+- After more than about 500 changes in one file, the messages count only the lines that changed. Before, they could count nearly every line,
+  and `-n` showed the other ones as removed and added.
 - In a file that starts with a byte order mark, as some Windows editors write it, a place with a column on line 1 leads to the value that
   `get --path` printed it for. Before, it could be the one next to it.
 

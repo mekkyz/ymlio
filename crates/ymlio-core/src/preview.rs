@@ -560,6 +560,18 @@ mod tests {
     }
 
     #[test]
+    fn many_changed_lines_are_counted_one_by_one() {
+        let text = |key: &str| {
+            (0..1500)
+                .map(|number| format!("{key}: {number}\nz: 1\n"))
+                .collect::<String>()
+        };
+        let (old, new) = (text("old"), text("new"));
+        let expected = "1500 lines changed, 1500 stay exactly as they are";
+        assert_eq!(Preview::new(&old, &new, 0).summary(), expected);
+    }
+
+    #[test]
     fn a_line_with_only_another_key_is_changed() {
         for (old, new, expected) in [
             ("  db: # x\n", "  database: # x\n", "1 line changed"),
