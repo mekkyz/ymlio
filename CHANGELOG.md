@@ -13,6 +13,8 @@ What changed for users of ymlio, the newest version first.
 ### Changed
 
 - If only the key of a line is different, the messages and the preview count it as one changed line, and not as one removed and one added.
+- If `set` gets several pairs, its notes no longer say that a document or a file without one of the values stays as it is, because another
+  pair can change it.
 - The tip for a path of jq with a question mark, such as `.. | .image?`, has the right path.
 
 ### Fixed

@@ -139,7 +139,12 @@ pub(super) fn say_lacking(documents: &[Lacking], request: &Request) {
             Some(entry) => format!("{}: {entry}", lacking.file),
             None => format!("{}{line}", lacking.file),
         };
-        say_note(format!("{place} does not have this value and stays as it is{advice}"));
+        say_note(if request.steps.len() == 1 {
+            format!("{place} does not have this value and stays as it is{advice}")
+        } else {
+            // another path of the same call can change it
+            format!("{place} has no {}{advice}", lacking.wanted)
+        });
     }
     if documents.len() > MOST_SHOWN {
         say_note(format!("{} more do not have it", documents.len() - MOST_SHOWN));

@@ -31,7 +31,7 @@ pub(super) struct Lacking {
     pub(super) line: Option<usize>,
     pub(super) entry: Option<Path>,
     /// The path that was asked for.
-    wanted: String,
+    pub(super) wanted: String,
 }
 
 /// What was found in all files together.
@@ -139,17 +139,19 @@ impl Count {
             if count == 0 || !work.is_set() {
                 continue;
             }
-            let (have, stay) = if count == 1 {
-                ("has", "stays as it is")
-            } else {
-                ("have", "stay as they are")
+            let have = if count == 1 { "has" } else { "have" };
+            // another path of the same call can change them
+            let stay = match (request.steps.len(), count) {
+                (1, 1) => " and stays as it is",
+                (1, _) => " and stay as they are",
+                _ => "",
             };
             let what = format!(
                 "{} {}",
                 plural(count, "document"),
                 request.choice.conditions().in_words()
             );
-            say_note(format!("{place}: {what} {have} no {path} and {stay}"));
+            say_note(format!("{place}: {what} {have} no {path}{stay}"));
         }
     }
 
