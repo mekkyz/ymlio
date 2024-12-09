@@ -27,7 +27,7 @@ fn only_the_key_changes() {
     let place = place();
     let call = ["rename", "compose.yml", "services.db", "data"];
     let before = place.all();
-    let noted = "note: compose.yml: line 5: db is also at services.web.depends_on[0], which stays as it is\n";
+    let noted = "note: compose.yml: line 5: db is also at services.web.depends_on[0], nothing changes there\n";
     let shown = place.run(&[&call[..], &["-n"]].concat());
     shown.says(
         0,

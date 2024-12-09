@@ -339,7 +339,7 @@ services:
 
 ```console
 $ ymlio rename shop.yml services.db database
-note: shop.yml: line 4: db is also at services.web.depends_on[0], which stays as it is
+note: shop.yml: line 4: db is also at services.web.depends_on[0], nothing changes there
 changed shop.yml (1 line changed, 5 stay exactly as they are)
 $ ymlio set shop.yml 'services.web.depends_on[0]' database
 changed shop.yml (1 line changed, 5 stay exactly as they are)

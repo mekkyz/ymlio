@@ -121,6 +121,8 @@ pub enum Advice {
     ChangeComment,
     /// Split by document from now on.
     SplitByDocument,
+    /// Look at the other places with the old name of a key.
+    ChangeOthers,
 }
 
 fn write_with_place(formatter: &mut fmt::Formatter<'_>, place: Option<Place>, message: &str) -> fmt::Result {

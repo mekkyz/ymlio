@@ -16,7 +16,7 @@ use crate::writing::write_all;
 use std::path::Path as Folder;
 use ymlio_core::suggest::{from_other_tools, needs_language};
 use ymlio_core::text::visible;
-use ymlio_core::{Note, Path, Step, Tree, parse};
+use ymlio_core::{Advice, Note, Path, Step, Tree, json, parse};
 
 /// How many notes of the same kind there are at most.
 const MOST_SHOWN: usize = 5;
@@ -78,7 +78,6 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         }
     }
     say_templates(&count.templates);
-    let is_rename = request.steps.iter().any(|work| matches!(work, Work::Rename { .. }));
     let looked_at = files.len() - links - count.templates.len();
     if !failures.is_empty() {
         say(format!(
@@ -97,7 +96,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     let mut elsewhere = 0;
     for change in &changes {
         let is_shown = |note: &&Note| {
-            let is_elsewhere = is_rename && note.message.contains(" is also at ");
+            let is_elsewhere = note.advice == Some(Advice::ChangeOthers);
             elsewhere += usize::from(is_elsewhere);
             !is_elsewhere || elsewhere <= MOST_SHOWN
         };
@@ -268,7 +267,9 @@ const LONGEST: usize = 60;
 
 fn with_values(value: &ChangedValue) -> String {
     if let Some(name) = &value.name {
-        return format!("renamed to {}", one_line(name, LONGEST));
+        let has_blanks = name.trim() != name || name.contains(char::is_control);
+        let shown = if has_blanks { json::string(name) } else { name.clone() };
+        return format!("renamed to {}", one_line(&shown, LONGEST));
     }
     match (&value.old, &value.new) {
         (Some(old), Some(new)) => old_and_new(old, new),

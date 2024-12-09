@@ -168,6 +168,7 @@ fn note_text(note: &Note, lines: &BTreeSet<usize>) -> String {
         Some(Advice::WriteComment) => ", use --yaml to write a comment",
         Some(Advice::ChangeComment) => ", 'VALUE # COMMENT' with --yaml changes both",
         Some(Advice::SplitByDocument) => ", so use --by document from now on",
+        Some(Advice::ChangeOthers) => ", nothing changes there",
         None => "",
     };
     format!("{place}{}{advice}", note.message)

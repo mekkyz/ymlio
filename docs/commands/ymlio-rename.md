@@ -35,7 +35,7 @@ services:
 
 ```console
 $ ymlio rename compose.yml services.db database --dry-run
-note: compose.yml: line 5: db is also at services.web.depends_on[0], which stays as it is
+note: compose.yml: line 5: db is also at services.web.depends_on[0], nothing changes there
 --- compose.yml
 +++ compose.yml (changed)
 @@ -3,6 +3,6 @@

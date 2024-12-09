@@ -1,18 +1,21 @@
 //! Renames keys. Only the characters of a key change, so everything else stays where it is.
 
 use crate::change::{Action, Change, Edit};
-use crate::editor::{Done, Editor, notes_at_aliases};
+use crate::editor::{Done, Editor, notes_at_aliases, read_again};
 use crate::entries::Places;
 use crate::expected::{Checked, Expected, Item};
 use crate::find::plural;
 use crate::json;
+use crate::lines::slice;
+use crate::parser::LONGEST_KEY;
 use crate::path::{Path, Step};
-use crate::problem::{Note, Problem, Result};
+use crate::problem::{Advice, Note, Problem, Result};
+use crate::reader::{Meaning, read};
 use crate::suggest::path_of;
 use crate::template;
 use crate::tree::{Kind, NodeId, Style, Tree};
 use crate::write::{Spot, double_quoted, is_json, is_unsafe, parse_plain, quoted_if_needed, single_quoted};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// A problem comes with the number of its document.
 type InDocument<T> = std::result::Result<T, (usize, Problem)>;
@@ -23,96 +26,109 @@ impl Editor<'_> {
         self.step(|text| {
             let key = |(document, path): &(usize, Path)| {
                 let found = template::own_value(text, *document, path);
-                let found = found.and_then(|found| named_key(text, found.value));
+                let found = found.and_then(|found| named_key(text, found.value, path.clone()));
                 found.map_err(|problem| (*document, problem))
             };
             let keys: Vec<_> = places.iter().map(key).collect::<InDocument<_>>()?;
-            rename(text, &keys, name)
+            rename(text, keys, name)
         })
     }
 
     /// Gives the key on a line another name, also if its map has the same key twice. Lines and columns count from 1.
     pub fn rename_on_line(&mut self, line: usize, column: Option<usize>, name: &str) -> Result<&mut Self> {
         self.step(|text| {
-            let value = text.tree.value_on_line(line, column)?;
-            let key = named_key(text, value)?;
-            let place = text.tree.place_of(key.id);
-            if place.line != line {
-                // such as a line of a text below |
-                let path = path_of(text.tree, value);
-                let message = format!("there is no key on line {line}, it belongs to {path}");
-                let hint = format!("the key is on line {}", place.line);
-                return Err(Problem::new("wrong-key", message, hint));
-            }
-            rename(text, &[key], name).map_err(|(_, problem)| problem)
+            let value = text.tree.value_of_key(line, column)?;
+            let key = named_key(text, value, path_of(text.tree, value))?;
+            rename(text, vec![key], name).map_err(|(_, problem)| problem)
         })
     }
 }
 
-#[derive(Clone, Copy)]
 struct Key {
     id: NodeId,
-    value: NodeId,
     map: NodeId,
+    path: Path,
 }
 
 /// The key of a value, if it is one that can get another name.
-fn named_key(places: &Places, value: NodeId) -> Result<Key> {
+fn named_key(places: &Places, value: NodeId, path: Path) -> Result<Key> {
     let tree = places.tree;
     let Some((id, map)) = places.entry_of(value).and_then(|entry| Some((entry.key?, entry.owner))) else {
-        let message = format!("{} has no key, so it cannot be renamed", path_of(tree, value).name());
+        let message = format!("{} has no key, so it cannot be renamed", path.name());
         return Err(Problem::new("wrong-key", message, "").at(tree.place_of(value)));
     };
     let node = tree.node(id);
     let reason = if tree.is_merge_key(id) {
         "<< takes in other maps and is no name".to_string()
     } else if node.has_action {
-        format!("only the template decides the name of {}", path_of(tree, value).name())
+        format!("only the template decides the name of {}", path.name())
     } else if node.style == Style::Empty {
         "this key has no text that could be replaced".to_string()
     } else if matches!(node.style, Style::Literal | Style::Folded) || node.kind != Kind::Scalar {
         "this key is not written on one line".to_string()
     } else {
-        return Ok(Key { id, value, map });
+        return Ok(Key { id, map, path });
     };
     Err(Problem::new("wrong-key", reason, "").at(tree.place_of(id)))
 }
 
-fn rename(places: &Places, keys: &[Key], name: &str) -> InDocument<Done> {
+fn rename(places: &Places, keys: Vec<Key>, name: &str) -> InDocument<Done> {
     let tree = places.tree;
     let document = |key: &Key| tree.node(key.id).document as usize;
-    let keys: Vec<Key> = keys.iter().copied().filter(|key| tree.value(key.id) != name).collect();
+    let keys: Vec<Key> = keys.into_iter().filter(|key| tree.value(key.id) != name).collect();
     let mut maps = HashSet::new();
+    let has_anchor = keys.iter().any(|key| tree.node(key.id).anchor.is_some());
+    let aliases = tree
+        .roots()
+        .filter(|_| has_anchor)
+        .flat_map(|root| tree.aliases_below(root));
+    let used: HashMap<NodeId, NodeId> = aliases
+        .filter_map(|alias| Some((tree.anchors().target(alias)?, alias)))
+        .collect();
     for key in &keys {
-        let checked = check(places, *key, name, maps.insert(key.map));
+        let checked = check(places, key, name, maps.insert(key.map), &used);
         checked.map_err(|problem| (document(key), problem))?;
     }
     let (text, checked) = match written(places, &keys, name) {
         Ok(done) => done,
         // names the one that does not work
         Err(problem) => {
-            let alone = |key: &Key| Some((document(key), written(places, &[*key], name).err()?));
+            let alone = |key: &Key| Some((document(key), written(places, std::slice::from_ref(key), name).err()?));
             return Err(keys.iter().find_map(alone).unwrap_or((0, problem)));
         }
     };
-    let change = |key: &Key| Change {
-        document: document(key),
-        path: path_of(tree, key.value),
-        action: Action::Rename(name.to_string()),
-    };
+    // the same nodes as before, because only keys have other characters
+    let after = read_again(&text, tree.is_template());
+    refuse_equal_keys(tree, &after, &keys, name)?;
     let maps: Vec<NodeId> = keys.iter().map(|key| key.map).collect();
     let mut notes = notes_at_aliases(places, &maps, "key");
-    notes.extend(keys.iter().flat_map(|key| merge_notes(tree, *key, name)));
-    notes.extend(note_elsewhere(tree, &keys));
+    notes.extend(merge_notes((tree, &after), &keys, name));
+    notes.extend(note_elsewhere((tree, &after), &keys));
+    let change = |key: Key| Change {
+        document: document(&key),
+        path: key.path,
+        action: Action::Rename(name.to_string()),
+    };
     Ok(Done {
-        text,
-        checked,
-        changes: keys.iter().map(change).collect(),
+        changes: keys.into_iter().map(change).collect(),
         notes,
+        checked,
+        text,
     })
 }
 
-fn check(places: &Places, key: Key, name: &str, is_first: bool) -> Result<()> {
+/// In quotes if it is not a simple word.
+fn shown(name: &str) -> String {
+    Path::from_iter([Step::Key(name.to_string())]).to_string()
+}
+
+fn cannot(tree: &Tree, key: &Key, reason: &str) -> Problem {
+    let message = format!("{} cannot be renamed: {reason}", key.path);
+    Problem::new("wrong-key", message, "").at(tree.place_of(key.id))
+}
+
+/// `used` has an alias for each anchor.
+fn check(places: &Places, key: &Key, name: &str, is_first: bool, used: &HashMap<NodeId, NodeId>) -> Result<()> {
     let tree = places.tree;
     template::check_new_text(places, name).map_err(|problem| Problem {
         message: problem.message.replacen("the new value", "the new key", 1),
@@ -123,25 +139,42 @@ fn check(places: &Places, key: Key, name: &str, is_first: bool) -> Result<()> {
         .find(|(other, _)| *other != key.id && tree.node(*other).kind == Kind::Scalar && tree.value(*other) == name);
     if let Some((same, _)) = same {
         let line = tree.place_of(same).line;
-        let path = path_of(tree, key.value);
-        let message = format!("{path} cannot be renamed: the key {name} is there already, on line {line}");
-        return Err(Problem::new("double-key", message, "").at(tree.place_of(key.id)));
+        let reason = format!("the key {} is there already, on line {line}", shown(name));
+        return Err(cannot(tree, key, &reason));
     }
     if !is_first {
-        let path = path_of(tree, key.value);
-        let message = format!("{path} cannot be renamed: another key of the same map would get this name too");
-        return Err(Problem::new("double-key", message, "").at(tree.place_of(key.id)));
+        return Err(cannot(tree, key, "another key of the same map would get this name too"));
     }
-    if tree.node(key.id).anchor.is_some() {
-        let mut aliases = tree.roots().flat_map(|root| tree.aliases_below(root));
-        if let Some(alias) = aliases.find(|alias| tree.anchors().target(*alias) == Some(key.id)) {
-            let line = tree.place_of(alias).line;
-            let message = format!(
-                "{} cannot be renamed: line {line} uses the anchor &{} of this key",
-                path_of(tree, key.value),
-                tree.alias(alias)
+    if let Some(alias) = used.get(&key.id) {
+        let line = tree.place_of(*alias).line;
+        let reason = format!("line {line} uses the anchor &{} of this key", tree.alias(*alias));
+        return Err(Problem {
+            hint: "change that line first".into(),
+            ..cannot(tree, key, &reason)
+        });
+    }
+    // such as !!int in front of 200
+    let tag = tree.tag(key.id);
+    let is_number = |tag: &str| tag != Meaning::Text.tag() && tag.starts_with("tag:yaml.org,2002:");
+    if tree.node(key.id).tag.is_some() && is_number(&tag) && read(name).yaml12.tag() != tag {
+        return Err(cannot(tree, key, "the new name does not fit the tag of this key"));
+    }
+    Ok(())
+}
+
+/// `1.1` and `1.10` are the same key, and so are a text and its alias.
+fn refuse_equal_keys(tree: &Tree, after: &Tree, keys: &[Key], name: &str) -> InDocument<()> {
+    let renamed = |id: NodeId| keys.iter().find(|key| key.id == id);
+    for twins in after.double_keys() {
+        for (id, other) in [(twins.second, twins.first), (twins.first, twins.second)] {
+            let Some(key) = renamed(id) else { continue };
+            let line = tree.place_of(other).line;
+            let written = tree.raw(tree.node(other).span);
+            let reason = format!(
+                "programs read {} as the same key as {written} on line {line}",
+                shown(name)
             );
-            return Err(Problem::new("lost-anchor", message, "change that line first").at(tree.place_of(alias)));
+            return Err((tree.node(id).document as usize, cannot(tree, key, &reason)));
         }
     }
     Ok(())
@@ -151,7 +184,7 @@ fn written(places: &Places, keys: &[Key], name: &str) -> Result<(String, Checked
     let tree = places.tree;
     let is_double = |key: &Key| tree.node(key.id).style == Style::Double;
     let is_json = keys.iter().any(is_double) && is_json(places);
-    let text = |key: &Key| key_text(places, *key, name, is_json);
+    let text = |key: &Key| key_text(places, key, name, is_json);
     let as_before = keys.iter().map(text).collect();
     // such as a dash with a blank in front of the colon
     let quoted = |key: &Key| match tree.node(key.id).style {
@@ -161,11 +194,22 @@ fn written(places: &Places, keys: &[Key], name: &str) -> Result<(String, Checked
     let in_quotes = keys.iter().map(quoted).collect();
     let ways: [Vec<String>; 2] = [as_before, in_quotes];
     let prove = |texts: &Vec<String>| {
+        if texts.iter().any(|text| text.chars().count() > LONGEST_KEY) {
+            let message = format!("a key longer than {LONGEST_KEY} characters is refused by many programs");
+            return Err(Problem::new("long-key", message, ""));
+        }
         // an anchor and a tag stay in front of the key
         let whole = |(key, text): (&Key, &String)| {
             let node = tree.node(key.id);
-            let start = tree.text().get(node.outer_start as usize..node.span.start as usize);
-            format!("{}{text}", start.unwrap_or_default())
+            let number = node.document as usize;
+            let start = slice(places.text, node.outer_start as usize, node.span.start as usize);
+            let directives = if node.tag.is_some() && places.has_directives(number) {
+                let start = places.region(number).span.start as usize;
+                slice(places.text, start, places.after_start_mark(number)).to_string() + "\n"
+            } else {
+                String::new()
+            };
+            format!("{directives}{start}{text}")
         };
         let whole: Vec<String> = keys.iter().zip(texts).map(whole).collect();
         let trees: Vec<Tree> = whole.iter().map(|text| parse_plain(text)).collect();
@@ -187,7 +231,7 @@ fn written(places: &Places, keys: &[Key], name: &str) -> Result<(String, Checked
 }
 
 /// The new key with the quotes of the old one. A text without quotes gets some if other programs would read something else.
-fn key_text(places: &Places, key: Key, name: &str, is_json: bool) -> String {
+fn key_text(places: &Places, key: &Key, name: &str, is_json: bool) -> String {
     let tree = places.tree;
     let has_line = name.contains(|letter: char| letter.is_control() || is_unsafe(letter));
     match tree.node(key.id).style {
@@ -201,46 +245,78 @@ fn key_text(places: &Places, key: Key, name: &str, is_json: bool) -> String {
     }
 }
 
-/// True for 201 in place of 200, which is a number and stays one.
+/// True for 201 in place of 200, which is a number and stays one. Not for 0201 or 2.10, which programs read as another text.
 fn is_same_type(tree: &Tree, old: NodeId, text: &str) -> bool {
     let node = tree.node(old);
-    if node.style != Style::Plain || node.tag.is_some() || tree.is_tagged(old, "str") {
-        return false;
-    }
-    let new = parse_plain(text);
-    let root = new.first_root().filter(|_| new.problems().is_empty());
-    root.is_some_and(|root| {
-        new.node(root).style == Style::Plain && new.value(root) == text && new.tag(root) == tree.tag(old)
-    })
+    let reading = read(text);
+    let is_exact = match reading.yaml12 {
+        Meaning::Integer(Some(number)) => number.to_string() == text,
+        Meaning::Float(number) => number.to_string() == text,
+        Meaning::Boolean(is_true) => is_true.to_string() == text,
+        Meaning::Null => matches!(text, "null" | "~"),
+        _ => false,
+    };
+    node.style == Style::Plain
+        && node.tag.is_none()
+        && is_exact
+        && !reading.is_ambiguous()
+        && reading.yaml12.tag() == tree.tag(old)
 }
 
-/// A key that comes from `<<` counts only if the map does not have it itself.
-fn merge_notes(tree: &Tree, key: Key, name: &str) -> Vec<Note> {
-    let mut notes = Vec::new();
-    let path = || path_of(tree, key.value);
-    let merges = tree.entries(key.map).filter(|(key, _)| tree.is_merge_key(*key));
-    for (merge, value) in merges {
-        let has = |name: &str| {
-            let maps = tree.merged_maps(value);
-            maps.iter().any(|map| tree.child(*map, &Step::Key(name.into())).is_ok())
+/// The new name can hide a key that comes from `<<`, or let one count, in each map that takes in a renamed key.
+fn merge_notes((tree, after): (&Tree, &Tree), keys: &[Key], name: &str) -> Vec<Note> {
+    let mut names: Vec<_> = keys.iter().map(|key| tree.value(key.id)).collect();
+    names.dedup();
+    let own: HashSet<NodeId> = keys.iter().map(|key| key.map).collect();
+    let mut notes: Vec<Note> = Vec::new();
+    let maps = tree.roots().flat_map(|root| tree.below(root));
+    for map in maps.filter(|id| tree.node(*id).kind == Kind::Map) {
+        let Some((merge, _)) = tree.entries(map).find(|(key, _)| tree.is_merge_key(*key)) else {
+            continue;
         };
-        let place = tree.place_of(merge);
-        if has(&tree.value(key.id)) {
-            notes.push(Note::new(format!("{} is now the one from <<", path())).at(place));
-        }
-        if has(name) {
-            let new = path()
-                .split_last()
-                .map(|(around, _)| around.join(Step::Key(name.into())));
-            let new = new.unwrap_or_default();
-            notes.push(Note::new(format!("{new} from << does not count any more")).at(place));
+        let value = |tree: &Tree, name: &str| match tree.child(map, &Step::Key(name.to_string())) {
+            Ok(found) => Some(found.value),
+            // a key that is there twice
+            Err(problem) => (!problem.is_missing()).then_some(map),
+        };
+        let shown = |name: &str| path_of(after, map).join(Step::Key(name.to_string()));
+        let is_own = own.contains(&map);
+        for old in &names {
+            let (before, now) = (
+                [value(tree, old), value(tree, name)],
+                [value(after, old), value(after, name)],
+            );
+            let ([old_before, new_before], [old_now, new_now]) = (before, now);
+            let which = if is_own { "the" } else { "another" };
+            let mut add = |message: String| {
+                if !notes.iter().any(|note| note.message == message) {
+                    notes.push(Note::new(message).at(tree.place_of(merge)));
+                }
+            };
+            if old_before.is_some() && old_now.is_some() && old_before != old_now {
+                add(format!("{} is now {which} one from <<", shown(old)));
+            }
+            if new_before.is_some() && new_before != new_now {
+                add(if is_own {
+                    format!("{} from << does not count any more", shown(name))
+                } else {
+                    format!("{} is now another one from <<", shown(name))
+                });
+            }
+            if old_before.is_some() && old_now.is_none() && old_before != new_now {
+                add(format!(
+                    "{} is gone, because {} is there already",
+                    shown(old),
+                    shown(name)
+                ));
+            }
         }
     }
     notes
 }
 
 /// Another part of the file can use the old name, such as `depends_on`.
-fn note_elsewhere(tree: &Tree, keys: &[Key]) -> Option<Note> {
+fn note_elsewhere((tree, after): (&Tree, &Tree), keys: &[Key]) -> Option<Note> {
     // the same key a second time in its map is no other place
     let twice = |key: &Key| tree.entries(key.map).map(|(key, _)| key).collect::<Vec<_>>();
     let left_out: HashSet<NodeId> = keys.iter().flat_map(twice).collect();
@@ -250,11 +326,11 @@ fn note_elsewhere(tree: &Tree, keys: &[Key]) -> Option<Note> {
     let mut found = tree.roots().flat_map(|root| tree.below(root)).filter(is_name);
     let first = found.next()?;
     let more = match found.count() {
-        0 => ", which stays as it is".to_string(),
-        count => format!(" and in {}, which stay as they are", plural(count, "more place")),
+        0 => String::new(),
+        count => format!(" and in {}", plural(count, "more place")),
     };
-    let note = Note::new(format!("{name} is also at {}{more}", path_of(tree, first)));
-    Some(note.at(tree.place_of(first)))
+    let note = Note::new(format!("{} is also at {}{more}", shown(&name), path_of(after, first)));
+    Some(note.at(tree.place_of(first)).advise(Advice::ChangeOthers))
 }
 
 #[cfg(test)]
@@ -349,6 +425,14 @@ mod tests {
             ("200: x\n", "/200", "201", "201: x\n"),
             ("200: x\n", "/200", "ok", "ok: x\n"),
             ("200: x\n", "/200", "2e1", "\"2e1\": x\n"),
+            ("200: x\n", "/200", "0201", "\"0201\": x\n"),
+            ("1.5: x\n", "/1.5", "2.5", "2.5: x\n"),
+            (
+                "%TAG !e! tag:x,2000:\n---\n!e!q a: 1\n",
+                "a",
+                "b",
+                "%TAG !e! tag:x,2000:\n---\n!e!q b: 1\n",
+            ),
             ("'200': x\n", "/200", "201", "'201': x\n"),
             ("true: x\n", "/true", "false", "false: x\n"),
         ] {
@@ -413,10 +497,56 @@ mod tests {
             shown(editor, result, text)
         };
         assert_eq!(on_line(3, Some(1), "d"), "a: 1\nb: 2\nd: {c: 3}\n");
-        assert_eq!(on_line(3, None, "d"), "a: 1\nb: 2\na: {d: 3}\n");
+        assert_eq!(on_line(3, Some(5), "d"), "a: 1\nb: 2\na: {d: 3}\n");
+        assert!(on_line(3, None, "d").contains("line 3 has 2 keys: a (column 1), a.c (column 5)"));
         assert_eq!(on_line(1, None, "a2"), "a2: 1\nb: 2\na: {c: 3}\n");
         assert!(on_line(1, None, "b").contains("the key b is there already, on line 2"));
         assert!(on_line(9, None, "b").contains("there is no line 9"));
+    }
+
+    #[test]
+    fn a_line_with_one_key_names_it_whatever_its_value_is() {
+        for (text, line, expected) in [
+            ("a:\n  b: [x]\n", 2, "a:\n  c: [x]\n"),
+            ("b: [x, y]\n", 1, "c: [x, y]\n"),
+            ("- b: &x !!seq [x, y]\n", 1, "- c: &x !!seq [x, y]\n"),
+            (
+                "{\"a\": [\n], \"b\": {\n  \"d\": 1\n}}\n",
+                2,
+                "{\"a\": [\n], \"c\": {\n  \"d\": 1\n}}\n",
+            ),
+        ] {
+            let tree = parse(text).valid().unwrap();
+            let mut editor = Editor::new(&tree).unwrap();
+            let result = editor.rename_on_line(line, None, "c").map(drop);
+            assert_eq!(shown(editor, result, text), expected);
+        }
+    }
+
+    #[test]
+    fn keys_that_programs_read_as_equal_are_refused() {
+        for (text, path, name, expected) in [
+            (
+                "0x1F: a\n200: b\n",
+                "/200",
+                "31",
+                "programs read 31 as the same key as 0x1F on line 1",
+            ),
+            ("~: a\nnull: b\nc: 5\n", "c", "d", "~: a\nnull: b\nd: 5\n"),
+            (
+                "k: &x web\nm:\n  *x : 1\n  db: 2\n",
+                "m.db",
+                "web",
+                "the same key as *x on line 3",
+            ),
+            ("1: a\n2: b\n", "/2", "1", "the key 1 is there already, on line 1"),
+            // quotes keep them apart
+            ("1.1: a\n1.9: b\n", "/1.9", "1.10", "1.1: a\n\"1.10\": b\n"),
+            ("true: a\nfalse: b\n", "/false", "True", "true: a\n\"True\": b\n"),
+        ] {
+            let found = rename(text, &[path], name);
+            assert!(found.contains(expected), "{text} {name}: {found}");
+        }
     }
 
     #[test]
@@ -438,23 +568,67 @@ mod tests {
     }
 
     #[test]
-    fn notes_name_the_old_name_and_what_a_merge_key_does() {
+    fn notes_name_the_other_places_with_the_old_name() {
         let text = "s:\n  web: {}\n  db:\n    needs: [web]\nnets: {web: 1}\nx: a web\n";
-        let expected =
-            "# line 4, column 13: web is also at s.db.needs[0] and in 1 more place, which stay as they are\n";
+        let expected = "# line 4, column 13: web is also at s.db.needs[0] and in 1 more place\n";
         assert!(rename(text, &["s.web"], "front").ends_with(expected));
+        // the path after the change
+        let found = rename("web:\n  name: web\n", &["web"], "front");
+        assert!(
+            found.ends_with("# line 2, column 9: web is also at front.name\n"),
+            "{found}"
+        );
         let text = "b: &b {old: 1}\nc: *b\n";
         let expected = "b: &b {new: 1}\nc: *b\n# line 2, column 4: the alias *b gets the new key too\n";
         assert_eq!(rename(text, &["b.old"], "new"), expected);
-        let text = "b: &b {old: 1, new: 2}\nc:\n  <<: *b\n  old: 3\n";
-        let found = rename(text, &["c.old"], "new");
-        assert!(
-            found.contains("# line 3, column 3: c.old is now the one from <<\n"),
-            "{found}"
-        );
-        assert!(
-            found.contains("# line 3, column 3: c.new from << does not count any more\n"),
-            "{found}"
-        );
+    }
+
+    #[test]
+    fn notes_name_each_map_that_reads_something_else_from_a_merge_key() {
+        let one = "b: &b {old: 1, new: 2}\nc: {<<: *b, old: 3}\n";
+        let two = "a: &a {old: 1}\nb: &b {old: 2, new: 3}\nc: {<<: [*a, *b]}\n";
+        let own = "a: &a {old: 1}\nc: {<<: *a, new: 2}\n";
+        let cases: &[(&str, &[&str], &[&str])] = &[
+            (
+                one,
+                &["c.old"],
+                &["c.old is now the one from <<", "c.new from << does not count any more"],
+            ),
+            (
+                "b: &b {old: 1, old: 2}\nc: {<<: *b, old: 3}\n",
+                &["c.old"],
+                &["c.old is now the one from <<"],
+            ),
+            (
+                two,
+                &["a.old"],
+                &["c.old is now another one from <<", "c.new is now another one from <<"],
+            ),
+            (own, &["a.old"], &["c.old is gone, because c.new is there already"]),
+            (
+                "c: {<<: {old: 1}, new: 2}\n",
+                &["/c/<</old"],
+                &["c.old is gone, because c.new is there already"],
+            ),
+            // nothing is left that could count
+            ("b: &b {old: 1}\nc: {<<: *b, old: 3}\n", &["b.old", "c.old"], &[]),
+            ("b: &b {old: 1}\nc: {<<: *b}\n", &["b.old"], &[]),
+        ];
+        for (text, paths, expected) in cases {
+            let found = rename(text, paths, "new");
+            let notes: Vec<_> = found
+                .lines()
+                .filter(|line| line.contains("<<") || line.contains("gone"))
+                .collect();
+            let notes: Vec<_> = notes
+                .iter()
+                .filter_map(|line| line.strip_prefix("# ")?.split_once(": "))
+                .collect();
+            assert_eq!(
+                notes.iter().map(|(_, note)| *note).collect::<Vec<_>>(),
+                *expected,
+                "{text}"
+            );
+        }
     }
 }
