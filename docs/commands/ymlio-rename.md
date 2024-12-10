@@ -4,7 +4,7 @@ Rename keys, every other character stays the same.
 
 ```text
 ymlio rename FILE PATH NEW-KEY [OPTIONS]
-ymlio rename FILE:LINE NEW-KEY [OPTIONS]
+ymlio rename FILE:LINE[:COLUMN] NEW-KEY [OPTIONS]
 ```
 
 Only the characters of the key change. Its value, its comments, its anchor and its place in the map stay. All keys are renamed or none.
@@ -17,7 +17,7 @@ A note counts the other places of the file with the old name, such as in `depend
 
 `--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries, such as single services.
 
-`FILE:LINE` is the key on this line, also if its map has the same key twice. With `-` as `FILE`, the changed text is printed.
+`FILE:LINE` is the key on this line, also if its map has the same key twice. If the line has several keys, `FILE:LINE:COLUMN` is one of them. With `-` as `FILE`, the changed text is printed.
 
 ## Examples
 

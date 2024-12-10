@@ -109,9 +109,19 @@ fn conditions_choose_entries_and_documents() {
 #[test]
 fn a_line_names_one_of_two_equal_keys() {
     let place = place();
-    place
-        .run(&["rename", "twice.yml", "a", "x"])
-        .expect(2, "", &["the key a appears twice, on line 1 and on line 3"]);
+    place.run(&["rename", "twice.yml", "a", "x"]).expect(
+        2,
+        "",
+        &["tip: ymlio rename twice.yml:3 x takes the one on line 3\n"],
+    );
+    place.run(&["rename", "twice.yml:3", "x"]).expect(
+        2,
+        "",
+        &[
+            "line 3 has 2 keys: a (column 1), a.c (column 5)",
+            "twice.yml:3:1 x takes the first",
+        ],
+    );
     let changed = "twice.yml:3  a  renamed to x\nchanged twice.yml (1 line changed, 2 stay exactly as they are)\n";
     place.run(&["rename", "twice.yml:3:1", "x"]).expect(0, "", &[changed]);
     assert_eq!(place.read("twice.yml"), "a: 1\nb: 2\nx: {c: 3}\n");
@@ -157,6 +167,23 @@ fn nothing_is_written_if_one_key_cannot_be_renamed() {
         (
             &["compose.yml", "services.db", "x", "y"],
             &["so \"y\" is one argument too many"],
+        ),
+        (
+            &["compose.yml", "services.db", "\"db\""],
+            &["rename does not change the quotes around a key"],
+        ),
+        (&["compose.yml", "services.db", "\"\""], &["NEW-KEY is empty"]),
+        (
+            &["compose.yml", "services.db", "-x"],
+            &["if -x is the new key, put -- in front of it"],
+        ),
+        (
+            &["compose.yml:2", "services.db", "x"],
+            &["compose.yml:2 already names a key, so \"services.db\" is one"],
+        ),
+        (
+            &["compose.yml", "twice.yml", "a", "x"],
+            &["twice.yml is a file and not a path"],
         ),
         (
             &["compose.yml", "services.db", "\"x\""],
@@ -225,6 +252,11 @@ fn a_whole_path_is_no_new_name() {
             "'services[*].container-name' name",
         ),
         ("data.yml", "data.config", "data.json", "data.config json"),
+        ("data.yml", ".data.config", ".data.json", "data.config json"),
+        ("data.yml", "data.config", ".data.json", "data.config json"),
+        ("data.yml", "data[\"config\"]", "data[\"json\"]", "data.config json"),
+        ("data.yml", "data.config", "data.-x", "data.config -- -x"),
+        ("data.yml", "data.config", "data.config", "data.config config"),
     ];
     for (file, path, name, right) in whole {
         let tip = format!("did you mean ymlio rename {file} {right}\n");
@@ -240,6 +272,10 @@ fn a_whole_path_is_no_new_name() {
         .run(&["rename", "data.yml:2", "data.json"])
         .says(0, &["renamed to data.json\n"]);
     assert_eq!(place.read("data.yml"), "data:\n  data.json: 1\n");
+    // the key of a ConfigMap is often the name of a file beside it
+    place
+        .run(&["rename", "data.yml:2", "twice.yml"])
+        .says(0, &["renamed to twice.yml\n"]);
     for (path, name) in [
         ("services.db", "a.b"),
         ("services.db", "/services/x"),

@@ -35,8 +35,13 @@ pub(super) fn explain(error: &clap::Error, entry: &Entry, arguments: &[String]) 
             Failure::wrong_use(sentence.strip_prefix("error: ").unwrap_or(sentence))
         }
     };
-    if entry.name == "set" && error.kind() == ErrorKind::UnknownArgument && word.starts_with('-') {
-        return failure.tip(format!("if {word} is the value, put -- in front of it"));
+    let what = match entry.name {
+        "set" => "value",
+        "rename" => "new key",
+        _ => return failure,
+    };
+    if error.kind() == ErrorKind::UnknownArgument && word.starts_with('-') {
+        return failure.tip(format!("if {word} is the {what}, put -- in front of it"));
     }
     failure
 }

@@ -7,6 +7,7 @@ use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
+use ymlio_core::suggest::from_other_tools;
 use ymlio_core::{Address, SetOptions};
 
 pub(super) const ENTRY: Entry = Entry {
@@ -32,9 +33,10 @@ none.
 --where and --without choose documents. If they start with the same [*] as PATH,
 they choose entries, such as single services.
 
-FILE:LINE is the key on this line, also if its map has the same key twice. With
-- as FILE, the changed text is printed.",
-    usage: "FILE PATH NEW-KEY [OPTIONS]\nFILE:LINE NEW-KEY [OPTIONS]",
+FILE:LINE is the key on this line, also if its map has the same key twice. If the
+line has several keys, FILE:LINE:COLUMN is one of them. With - as FILE, the
+changed text is printed.",
+    usage: "FILE PATH NEW-KEY [OPTIONS]\nFILE:LINE[:COLUMN] NEW-KEY [OPTIONS]",
     examples: "
   ymlio rename compose.yml services.db database --dry-run
   ymlio rename compose.yml services.web frontend
@@ -62,29 +64,45 @@ fn define(command: Command) -> Command {
 fn run(call: &Call) -> Result<Answer> {
     let word = call.needed("file", "FILE")?;
     let words = call.values("words");
-    refuse_files_as_paths(call, &word, &words)?;
     let named = Named::read(&word);
-    let (wanted, name) = match (Wanted::line(&word, &named), words.as_slice()) {
-        (Some(wanted), [name]) => (wanted, name),
-        (None, [path, name]) => (Wanted::path(call, path)?, name),
+    let line = Wanted::key_on_line(&word, &named);
+    // the last word can be the name of a file that is a key, as in a ConfigMap
+    let is_complete = words.len() == if line.is_some() { 1 } else { 2 };
+    let paths = words.split_last().map_or(&[][..], |(_, before)| before);
+    refuse_files_as_paths(call, &word, if is_complete { paths } else { &words })?;
+    let (wanted, name) = match (line, words.as_slice()) {
+        (Some(line), [name]) => (line, name),
+        (None, [path, name]) => {
+            refuse_whole_path(call, path, name)?;
+            (Wanted::path(call, path)?, name)
+        }
         (None, []) => return Err(Failure::wrong_use("PATH is missing")),
         (Some(_), []) | (None, [_]) => return Err(Failure::wrong_use("NEW-KEY is missing")),
-        (_, [.., last]) => {
+        (Some(_), [path, ..]) => {
+            let message = format!("{word} already names a key, so \"{path}\" is one argument too many");
+            return Err(Failure::wrong_use(message));
+        }
+        (None, [.., last]) => {
             let message = format!("rename takes one PATH and one NEW-KEY, so \"{last}\" is one argument too many");
             return Err(Failure::wrong_use(message));
         }
     };
-    if name.is_empty() {
+    let bare = name.strip_prefix('"').and_then(|name| name.strip_suffix('"'));
+    if bare.unwrap_or(name).is_empty() {
         return Err(Failure::wrong_use("NEW-KEY is empty"));
     }
-    if let Some(bare) = name.strip_prefix('"').and_then(|name| name.strip_suffix('"')) {
+    if let Some(bare) = bare {
+        let is_same = |path: &String| path == bare || path.ends_with(&format!(".{bare}"));
+        if words.len() == 2 && words.first().is_some_and(is_same) {
+            return Err(Failure::wrong_use("rename does not change the quotes around a key"));
+        }
         let message = format!("the quotes in {name} would be a part of the new key");
-        return Err(Failure::wrong_use(message).tip(call.did_you_mean(name, bare)));
+        let command = call.corrected_from_the_end(&[(name, bare)]);
+        return Err(Failure::wrong_use(message).tip(format!("did you mean {command}")));
     }
-    if let Wanted::Path { typed, address } = &wanted {
-        refuse_whole_path(call, (typed, address), name)?;
+    if let Some(address) = wanted.address().filter(|address| address.count_stars() > 0) {
         let (entries, rest) = address.split_at_star(address.count_stars());
-        if address.count_stars() > 0 && rest.is_empty() {
+        if rest.is_empty() {
             let message = format!("all entries at {entries} would get the same name");
             return Err(Failure::wrong_use(message).tip("name one of them, or a key in each of them"));
         }
@@ -102,15 +120,23 @@ fn run(call: &Call) -> Result<Answer> {
 }
 
 /// Stops if the new name is written as the whole path, which would become one key. A line takes such a name.
-fn refuse_whole_path(call: &Call, (typed, old): (&str, &Address), name: &str) -> Result<()> {
-    let address: Option<Address> = name.parse().ok();
-    let key = address.as_ref().and_then(|address| address.key_beside(old));
+fn refuse_whole_path(call: &Call, typed: &str, name: &str) -> Result<()> {
+    let read = |text: &str| text.parse().ok().or_else(|| from_other_tools(text));
+    let addresses: Option<(Address, Address)> = read(typed).zip(read(name));
     // a key such as /users is no path for people who write dots
-    let Some(key) = key.filter(|_| typed.starts_with('/') || !name.starts_with('/')) else {
+    let is_alike = typed.starts_with('/') || !name.starts_with('/');
+    let Some((old, new)) = addresses.filter(|_| is_alike) else {
         return Ok(());
     };
+    let Some(key) = new.key_beside(&old) else { return Ok(()) };
+    let path = if typed.parse::<Address>().is_ok() {
+        typed.to_string()
+    } else {
+        old.to_string()
+    };
     let message = format!("NEW-KEY is only the new name and not a path such as {name}");
-    let failure = Failure::wrong_use(message).tip(call.did_you_mean(name, key));
+    let command = call.corrected_from_the_end(&[(name, key), (typed, &path)]);
+    let failure = Failure::wrong_use(message).tip(format!("did you mean {command}"));
     let file = call.file().unwrap_or_default();
     Err(if is_several(&file) {
         failure

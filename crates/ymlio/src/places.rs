@@ -61,6 +61,8 @@ pub(crate) enum Wanted {
         typed: String,
         line: usize,
         column: Option<usize>,
+        /// The key on the line is meant and not the value.
+        is_key: bool,
     },
 }
 
@@ -87,6 +89,18 @@ impl Wanted {
             typed: typed.to_string(),
             line,
             column,
+            is_key: false,
+        })
+    }
+
+    /// The key of `FILE:LINE`.
+    pub(crate) fn key_on_line(typed: &str, named: &Named) -> Option<Wanted> {
+        let (line, column) = named.line?;
+        Some(Wanted::Line {
+            typed: typed.to_string(),
+            line,
+            column,
+            is_key: true,
         })
     }
 
@@ -378,11 +392,19 @@ impl Choice {
     pub(crate) fn one(&self, call: &Call, source: &Source, tree: &Tree, wanted: &Wanted) -> Result<(usize, Path)> {
         let wrong = |problem| self.explain(call, source, tree, wanted, problem);
         let document = self.document.as_deref();
-        let (typed, line, column) = match wanted {
-            Wanted::Line { typed, line, column } => (typed, line, column),
+        let (typed, found) = match wanted {
             Wanted::Path { address, .. } => return tree.choose(address, document).map_err(wrong),
+            Wanted::Line {
+                typed,
+                line,
+                column,
+                is_key: true,
+            } => (typed, tree.locate_key(*line, *column)),
+            Wanted::Line {
+                typed, line, column, ..
+            } => (typed, tree.locate_line(*line, *column)),
         };
-        let found = tree.locate_line(*line, *column).map_err(wrong)?;
+        let found = found.map_err(wrong)?;
         if let Some(document) = document
             && tree.choose_document(&Path::default(), Some(document)).map_err(wrong)? != found.0
         {
@@ -509,6 +531,13 @@ impl Choice {
             let with_column = format!("{typed}:{}", place.column);
             let failure = Failure::new(problem.message).in_file(name);
             return failure.tip(format!("{} takes the first one", call.corrected(typed, &with_column)));
+        }
+        if let ("ymlio rename", "double-key", Some(place)) = (call.command().as_str(), problem.code, problem.place)
+            && let Some(key) = call.values("words").last()
+        {
+            let (file, line, key) = (shell_word(&source.name), place.line, shell_word(key));
+            let failure = Failure::new(problem.message).in_file(name);
+            return failure.tip(format!("ymlio rename {file}:{line} {key} takes the one on line {line}"));
         }
         if problem.code == "no-such-document"
             && let Some(wrong) = &self.document

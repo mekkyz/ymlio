@@ -291,7 +291,8 @@ impl Changing<'_> {
             _ => editor.rename(places, name).map(drop),
         };
         result.map_err(|(document, mut problem)| {
-            if places.iter().any(|(other, _)| *other != document) && problem.place.is_none() {
+            let is_path = matches!(wanted, Wanted::Path { .. });
+            if is_path && places.iter().any(|(other, _)| *other != document) && problem.place.is_none() {
                 problem.message = format!("document {}: {}", document + 1, problem.message);
             }
             self.request
