@@ -3,7 +3,7 @@
 use super::many::{self, is_several};
 use super::one_file::Count;
 use crate::command_line::{Call, shell_word};
-use crate::failure::{Answer, Failure, Result};
+use crate::failure::{Answer, Cause, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::output::{one_line, plural, print_text, say_note, say_notes};
 use crate::places::{Choice, Wanted, document_names, misses_star};
@@ -156,11 +156,17 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     }
     let source = Source::read(call, name)?;
     let tree = source.tree()?;
+    let changed = change_text(call, &source, &tree, request)?;
+    finish(&source, &tree, changed, request.is_trial)
+}
+
+/// The new text of one file. Nothing is written yet.
+pub(super) fn change_text(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result<Changed> {
     let mut count = Count::new(request);
     let changing = Changing {
         call,
-        source: &source,
-        tree: &tree,
+        source,
+        tree,
         request,
         is_one_of_several: false,
     };
@@ -173,21 +179,20 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
         changing.look_at_conditions(&mut count)?;
         let changed = changing.apply()?;
         count.say_idle(request, source.shown_name());
-        return finish(&source, &tree, changed, request.is_trial);
+        return Ok(changed);
     }
     let change = changing.prepare(&mut count)?;
-    Failure::all(count.failures(call, request, (name, None)))?;
+    Failure::all(count.failures(call, request, (&source.name, None)))?;
     count.say_idle(request, source.shown_name());
     count.say_lacking_in_file(request, source.shown_name());
     let Some(change) = change else {
         count.say_left_out(request, source.shown_name());
-        let same = Editor::new(&tree).and_then(Editor::finish).map_err(Failure::from)?;
-        return finish(&source, &tree, same, request.is_trial);
+        return Editor::new(tree).and_then(Editor::finish).map_err(Failure::from);
     };
     if !request.is_trial {
         many::say_changes(std::slice::from_ref(&change));
     }
-    finish(&source, &tree, change.after, request.is_trial)
+    Ok(change.after)
 }
 
 /// Saves the new text, prints it for standard input, or only shows what would change.
@@ -431,7 +436,11 @@ pub(super) fn broken_value(
         return None;
     }
     let message = format!("the new value: this is not valid YAML: {first}");
-    let failure = Failure::new(message).in_file(source.shown_name());
+    let cause = Cause {
+        code: "broken-value",
+        ..Cause::default()
+    };
+    let failure = Failure::new(message).in_file(source.shown_name()).because(cause);
     if value.contains(['\n', '\r']) {
         return Some(failure.tip(&first.hint));
     }
@@ -491,7 +500,10 @@ pub(super) fn check_value(
             Ok(())
         }
         Err(_) if options.creates_path => Ok(()),
-        Err(_) => check_new_key(call, source, tree, (document, path), wanted),
+        Err(problem) => {
+            let checked = check_new_key(call, source, tree, (document, path), wanted);
+            checked.map_err(|failure| failure.because(&problem))
+        }
     }
 }
 
@@ -528,7 +540,12 @@ fn check_action(call: &Call, source: &Source, tree: &Tree, path: &Path, old: Nod
         shown_action(action)
     );
     let name = source.shown_name();
-    let failure = Failure::new(message).in_file(name);
+    let cause = Cause {
+        code: "template-action",
+        line: Some(line),
+        is_missing: false,
+    };
+    let failure = Failure::new(message).in_file(name).because(cause);
     if is_go {
         return Err(failure.tip("change the template itself"));
     }

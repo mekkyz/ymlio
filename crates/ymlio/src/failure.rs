@@ -22,6 +22,35 @@ pub(crate) struct Message {
     /// Lines that show more, such as a possible repair.
     pub(crate) rows: Vec<Row>,
     pub(crate) tips: Vec<String>,
+    pub(crate) cause: Cause,
+}
+
+/// What a program has to know about a message.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) struct Cause {
+    /// As in a [`Problem`], empty if the message only names paths.
+    pub(crate) code: &'static str,
+    pub(crate) line: Option<usize>,
+    /// True if a path leads to nothing.
+    pub(crate) is_missing: bool,
+}
+
+impl Cause {
+    pub(crate) const MISSING: Cause = Cause {
+        code: "",
+        line: None,
+        is_missing: true,
+    };
+}
+
+impl From<&Problem> for Cause {
+    fn from(problem: &Problem) -> Cause {
+        Cause {
+            code: problem.code,
+            line: problem.place.map(|place| place.line),
+            is_missing: problem.is_missing(),
+        }
+    }
 }
 
 impl Message {
@@ -52,6 +81,7 @@ impl Failure {
             text: text.into(),
             rows: Vec::new(),
             tips: Vec::new(),
+            cause: Cause::default(),
         };
         Failure {
             messages: vec![message],
@@ -64,6 +94,13 @@ impl Failure {
             is_wrong_use: true,
             ..Failure::new(text)
         }
+    }
+
+    pub(crate) fn because(mut self, cause: impl Into<Cause>) -> Failure {
+        if let Some(message) = self.messages.last_mut() {
+            message.cause = cause.into();
+        }
+        self
     }
 
     /// Adds a tip, unless it is empty.
@@ -124,20 +161,25 @@ impl Failure {
 
 impl From<Problem> for Failure {
     fn from(problem: Problem) -> Failure {
-        let line = problem.place.map(|place| place.line);
+        let cause = Cause::from(&problem);
         // a message that names a line already says enough
-        let place = line.filter(|_| !problem.message.contains("line "));
+        let place = cause.line.filter(|_| !problem.message.contains("line "));
         let text = match place {
             Some(line) if line > 1 => format!("{} (line {line})", problem.message),
             _ => problem.message,
         };
-        Failure::new(text).tip(problem.hint)
+        Failure::new(text).tip(problem.hint).because(cause)
     }
 }
 
 impl From<Broken> for Failure {
     fn from(broken: Broken) -> Failure {
-        let mut failure = Failure::new(broken.message);
+        let cause = Cause {
+            code: "broken",
+            line: Some(broken.line),
+            is_missing: false,
+        };
+        let mut failure = Failure::new(broken.message).because(cause);
         if let Some(message) = failure.messages.last_mut() {
             message.rows = broken.rows;
         }
@@ -184,7 +226,17 @@ mod tests {
             let failure = Failure::from(Problem::new("code", message, "").at(place(line)));
             assert_eq!(failure.messages[0].text, expected);
             assert!(failure.messages[0].tips.is_empty());
+            assert_eq!(failure.messages[0].cause.line, Some(line));
         }
+    }
+
+    #[test]
+    fn a_failure_keeps_its_cause_with_another_name_and_tips() {
+        let problem = Problem::new("no-such-key", "there is nothing at a", "add it");
+        let failure = Failure::from(problem).in_file("web.yml").only_tip("look at it");
+        let cause = failure.messages[0].cause;
+        assert_eq!((cause.code, cause.is_missing), ("no-such-key", true));
+        assert_eq!(Failure::new("nothing").messages[0].cause, Cause::default());
     }
 
     #[test]
