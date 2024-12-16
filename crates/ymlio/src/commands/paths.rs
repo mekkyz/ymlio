@@ -7,6 +7,7 @@ use crate::failure::{Answer, Result};
 use crate::input::Source;
 use crate::output::{Colour, Ink, is_person_reading, one_line, print_bytes};
 use crate::places::{Choice, Named, Wanted, document_names};
+use crate::spelling::Spelling;
 use clap::Command;
 use std::collections::HashSet;
 use ymlio_core::text::visible;
@@ -64,13 +65,52 @@ fn run(call: &Call) -> Result<Answer> {
         Wanted::of(call, &word, &named)?
     };
     let tree = source.tree()?;
-    let (document, path) = choice.one(call, &source, &tree, &wanted)?;
-    let found = tree.find(document, &path);
-    let value = found
-        .map_err(|problem| choice.explain(call, &source, &tree, &wanted, problem))?
-        .value;
-    print(&tree, vec![(document, lines(&tree, value, &path))])?;
+    print(&tree, vec![below(call, &choice, &source, &tree, &wanted)?])?;
     Ok(Answer::Fine)
+}
+
+/// The document of a value and all lines below it.
+fn below(call: &Call, choice: &Choice, source: &Source, tree: &Tree, wanted: &Wanted) -> Result<(usize, Vec<Line>)> {
+    let (document, path) = choice.one(call, source, tree, wanted)?;
+    let found = tree.find(document, &path);
+    let found = found.map_err(|problem| choice.explain(call, source, tree, wanted, problem))?;
+    Ok((document, own_lines(tree, found.value, &path)))
+}
+
+/// The lines of a text for another program, each part with its document.
+pub(super) fn listed(
+    call: &Call,
+    choice: &Choice,
+    source: &Source,
+    tree: &Tree,
+    wanted: &Wanted,
+) -> Result<Vec<(usize, Vec<Line>)>> {
+    let Wanted::Path { typed, address } = wanted else {
+        return Ok(Vec::new());
+    };
+    if address.is_empty() && !choice.has_document() {
+        return Ok(all(tree));
+    }
+    if address.count_stars() == 0 {
+        return Ok(vec![below(call, choice, source, tree, wanted)?]);
+    }
+    let explain = |problem| choice.explain_missing(call, source, tree, wanted, problem);
+    let places = choice.places(tree, None, address).map_err(explain)?;
+    if let Some(problem) = places.problem {
+        return Err(explain(problem));
+    }
+    let mut spelling = Spelling::of_path(typed, address);
+    spelling.look(tree);
+    if let Some(mistake) = spelling.mistake(call, &[spelling.word()]) {
+        return Err(mistake.in_file(source.shown_name()));
+    }
+    let mut known = HashSet::new();
+    let found = places.found.into_iter().filter_map(|(document, place)| {
+        let mut lines = own_lines(tree, place.found?.value, &place.path);
+        lines.retain(|line| known.insert((document, line.path.clone())));
+        Some((document, lines))
+    });
+    Ok(found.collect())
 }
 
 fn print_several(question: &Question) -> Result<Answer> {
@@ -117,15 +157,34 @@ fn parts_of(file: &Answers, is_folder: bool) -> Vec<Part> {
 
 pub(crate) fn print_all(source: &Source) -> Result<()> {
     let tree = source.tree()?;
-    let documents = tree.documents().iter().enumerate();
-    let all = documents.filter_map(|(number, document)| Some((number, lines(&tree, document.root?, &Path::default()))));
-    print(&tree, all.collect())
+    print(&tree, all(&tree))
 }
 
-struct Line {
-    number: usize,
-    path: String,
+/// The lines of all documents.
+fn all(tree: &Tree) -> Vec<(usize, Vec<Line>)> {
+    let documents = tree.documents().iter().enumerate();
+    let all =
+        documents.filter_map(|(number, document)| Some((number, own_lines(tree, document.root?, &Path::default()))));
+    all.collect()
+}
+
+pub(super) struct Line {
+    pub(super) number: usize,
+    pub(super) path: String,
     value: String,
+    pub(super) id: NodeId,
+}
+
+impl Line {
+    /// With escapes, so that it stays one line in a terminal.
+    fn shown(self) -> Line {
+        let value = self.value.replace('\n', "\\n").replace('\t', "\\t");
+        Line {
+            path: visible(&self.path).into_owned(),
+            value: visible(&value).into_owned(),
+            ..self
+        }
+    }
 }
 
 /// Lines that belong together.
@@ -146,8 +205,12 @@ enum Task {
     Up,
 }
 
-/// All single values below one, and empty maps and lists.
 fn lines(tree: &Tree, start: NodeId, path: &Path) -> Vec<Line> {
+    own_lines(tree, start, path).into_iter().map(Line::shown).collect()
+}
+
+/// All single values below one, and empty maps and lists.
+fn own_lines(tree: &Tree, start: NodeId, path: &Path) -> Vec<Line> {
     let mut found = Vec::new();
     let mut steps = path.steps().to_vec();
     let mut tasks = vec![Task::Value(start)];
@@ -179,8 +242,9 @@ fn lines(tree: &Tree, start: NodeId, path: &Path) -> Vec<Line> {
         if below.is_empty() {
             found.push(Line {
                 number: tree.place(node.outer_start).line,
-                path: visible(&steps.iter().cloned().collect::<Path>().to_string()).into_owned(),
-                value: shown_value(tree, id),
+                path: steps.iter().cloned().collect::<Path>().to_string(),
+                value: value_of(tree, id),
+                id,
             });
         }
         for (step, value) in below.into_iter().rev() {
@@ -200,14 +264,13 @@ fn key_name(tree: &Tree, key: NodeId) -> String {
     }
 }
 
-fn shown_value(tree: &Tree, id: NodeId) -> String {
-    let text = match tree.node(id).kind {
+fn value_of(tree: &Tree, id: NodeId) -> String {
+    match tree.node(id).kind {
         Kind::Map => "{}".into(),
         Kind::List => "[]".into(),
         Kind::Alias => format!("*{}", tree.alias(id)),
         Kind::Scalar => tree.value(id).into_owned(),
-    };
-    visible(&text.replace('\n', "\\n").replace('\t', "\\t")).into_owned()
+    }
 }
 
 fn print(tree: &Tree, documents: Vec<(usize, Vec<Line>)>) -> Result<()> {
@@ -219,7 +282,7 @@ fn print(tree: &Tree, documents: Vec<(usize, Vec<Line>)>) -> Result<()> {
             heading: name.as_ref().map(|name| format!("document {name}")),
             file: None,
             name,
-            lines,
+            lines: lines.into_iter().map(Line::shown).collect(),
         }
     };
     print_parts(&documents.into_iter().map(part).collect::<Vec<_>>())

@@ -9,6 +9,7 @@ mod diff;
 mod docs;
 mod edit;
 mod get;
+pub(crate) mod library;
 mod lint;
 mod log;
 pub(crate) mod look;

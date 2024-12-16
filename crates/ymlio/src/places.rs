@@ -274,10 +274,15 @@ impl Choice {
                 )));
             }
         }
-        Ok(Choice {
+        Ok(Choice::of_document(document))
+    }
+
+    /// Without a look at the name. Whoever searches for this document says what is wrong with it.
+    pub(crate) fn of_document(document: Option<String>) -> Choice {
+        Choice {
             document,
             ..Choice::default()
-        })
+        }
     }
 
     pub(crate) fn of_changes(call: &Call) -> Result<Choice> {

@@ -1,0 +1,171 @@
+//! Writes a value of the file as JSON, as YAML 1.2 reads it.
+
+use std::collections::HashSet;
+use ymlio_core::json::string;
+use ymlio_core::reader::{Meaning, read};
+use ymlio_core::{Kind, NodeId, Problem, Result, Tree};
+
+/// Python reads JSON only a little deeper.
+const DEEPEST: usize = 400;
+/// Aliases and merge keys can make a small file endless.
+const MOST_VALUES: usize = 1_000_000;
+
+pub(super) fn value_as_json(tree: &Tree, value: NodeId) -> Result<String> {
+    let mut writer = Writer {
+        tree,
+        json: String::new(),
+        count: 0,
+    };
+    writer.write(value, 0)?;
+    Ok(writer.json)
+}
+
+/// A single value. A number has the form that Python would give it.
+pub(super) fn single_as_json(tree: &Tree, value: NodeId) -> String {
+    let (tag, text) = (tree.tag(value), tree.value(value));
+    match tag.strip_prefix("tag:yaml.org,2002:") {
+        Some("float") => word_as_json(&text).map(|word| match read(&text).yaml12 {
+            Meaning::Integer(_) => word + ".0",
+            _ => word,
+        }),
+        Some("null" | "bool" | "int") => word_as_json(&text),
+        _ => None,
+    }
+    .unwrap_or_else(|| string(&text))
+}
+
+/// `None` for a text. Python also reads `NaN` and `Infinity`.
+pub(super) fn word_as_json(word: &str) -> Option<String> {
+    match read(word).yaml12 {
+        Meaning::Null => Some("null".into()),
+        Meaning::Boolean(is_true) => Some(is_true.to_string()),
+        Meaning::Integer(Some(number)) => Some(number.to_string()),
+        Meaning::Integer(None) => long_number(word),
+        Meaning::Float(number) if number.is_nan() => Some("NaN".into()),
+        Meaning::Float(number) if number.is_infinite() => {
+            let sign = if number < 0.0 { "-" } else { "" };
+            Some(format!("{sign}Infinity"))
+        }
+        Meaning::Float(number) => Some(format!("{number:?}")),
+        _ => None,
+    }
+}
+
+/// JSON has no plus sign and no zeros in front.
+fn long_number(word: &str) -> Option<String> {
+    let sign = if word.starts_with('-') { "-" } else { "" };
+    let digits = word.trim_start_matches(['-', '+']).trim_start_matches('0');
+    let is_decimal = digits.bytes().all(|byte| byte.is_ascii_digit());
+    is_decimal.then(|| format!("{sign}{digits}"))
+}
+
+struct Writer<'t> {
+    tree: &'t Tree<'t>,
+    json: String,
+    count: usize,
+}
+
+impl Writer<'_> {
+    /// Follows an alias, and stops before there is too much.
+    fn enter(&mut self, value: NodeId, depth: usize) -> Result<NodeId> {
+        let value = self.tree.resolve(value)?;
+        self.count += 1;
+        if depth <= DEEPEST && self.count <= MOST_VALUES {
+            return Ok(value);
+        }
+        Err(self.problem("too-large", "this value is too large or too deep to read", value))
+    }
+
+    fn write(&mut self, value: NodeId, depth: usize) -> Result<()> {
+        let tree = self.tree;
+        let value = self.enter(value, depth)?;
+        match tree.node(value).kind {
+            Kind::Map => {
+                let entries = self.entries(value, depth)?;
+                self.json.push('{');
+                for (number, (key, value)) in entries.into_iter().enumerate() {
+                    let comma = if number > 0 { ", " } else { "" };
+                    self.json.push_str(&format!("{comma}{}: ", string(&key)));
+                    self.write(value, depth + 1)?;
+                }
+                self.json.push('}');
+            }
+            Kind::List => {
+                self.json.push('[');
+                for (number, item) in tree.children(value).enumerate() {
+                    self.json.push_str(if number > 0 { ", " } else { "" });
+                    self.write(item, depth + 1)?;
+                }
+                self.json.push(']');
+            }
+            Kind::Scalar | Kind::Alias => self.json.push_str(&single_as_json(tree, value)),
+        }
+        Ok(())
+    }
+
+    /// The entries of a map. The ones behind `<<` come first and lose against its own.
+    fn entries(&mut self, map: NodeId, depth: usize) -> Result<Vec<(String, NodeId)>> {
+        let tree = self.tree;
+        let (mut own, mut merged) = (Entries::default(), Entries::default());
+        for (key, value) in tree.entries(map) {
+            if tree.is_merge_key(key) {
+                self.merge(key, value, depth + 1, &mut merged)?;
+                continue;
+            }
+            let key = tree.resolve(key)?;
+            let name = match tree.node(key).kind {
+                Kind::Scalar => tree.value(key).into_owned(),
+                _ => tree.raw(tree.node(key).span).to_string(),
+            };
+            if !own.add(name.clone(), value) {
+                let message = format!("the key {} appears twice", string(&name));
+                return Err(self.problem("double-key", message, key));
+            }
+        }
+        merged.list.retain(|(name, _)| !own.names.contains(name));
+        merged.list.append(&mut own.list);
+        Ok(merged.list)
+    }
+
+    /// One map, or several in a list. The first one with a key wins.
+    fn merge(&mut self, key: NodeId, value: NodeId, depth: usize, merged: &mut Entries) -> Result<()> {
+        let source = self.enter(value, depth)?;
+        let maps = match self.tree.node(source).kind {
+            Kind::List => self.tree.children(source).collect(),
+            _ => vec![source],
+        };
+        for map in maps {
+            let map = self.enter(map, depth)?;
+            if self.tree.node(map).kind != Kind::Map {
+                return Err(self.problem("merge-without-map", "a merge key << has no map", key));
+            }
+            for (name, value) in self.entries(map, depth)? {
+                self.enter(value, depth)?;
+                merged.add(name, value);
+            }
+        }
+        Ok(())
+    }
+
+    fn problem(&self, code: &'static str, message: impl Into<String>, at: NodeId) -> Problem {
+        let place = self.tree.place(self.tree.node(at).span.start);
+        Problem::new(code, message, "").at(place)
+    }
+}
+
+#[derive(Default)]
+struct Entries {
+    names: HashSet<String>,
+    list: Vec<(String, NodeId)>,
+}
+
+impl Entries {
+    /// False if there is one with this name.
+    fn add(&mut self, name: String, value: NodeId) -> bool {
+        let is_new = self.names.insert(name.clone());
+        if is_new {
+            self.list.push((name, value));
+        }
+        is_new
+    }
+}

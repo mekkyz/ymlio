@@ -1,0 +1,291 @@
+//! `ymlio --library`: answers one request of the Python module. It is no command and can change with every version.
+
+mod request;
+mod value;
+mod words;
+
+use super::changes::{Request as Changes, Work, change_text, plain_notes};
+use super::{paths, set};
+use crate::command_line::{Call, empty_call};
+use crate::failure::{Answer, Cause, Failure, Result};
+use crate::files::Options;
+use crate::input::{Source, settle, shown_name};
+use crate::output::{keep_notes, plural, print_bytes, take_notes};
+use crate::places::{Choice, Wanted, document_names};
+use crate::writing::write_named;
+use request::{Request, Step, Task, Value, Way, has_half_character, parse_json};
+use std::io::{IsTerminal, Read};
+use value::{single_as_json, value_as_json, word_as_json};
+use words::{error, error_text, note, note_text, without_values};
+use ymlio_core::reader::Meaning;
+use ymlio_core::{Action, Changed, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, json};
+
+/// Prints the answer as one line of JSON. Only a request that cannot be understood is a failure.
+pub(crate) fn answer(words: &[String]) -> Result<Answer> {
+    if !words.is_empty() {
+        return Err(Failure::new(
+            "--library reads its request from standard input and takes no words",
+        ));
+    }
+    let mut input = std::io::stdin().lock();
+    if input.is_terminal() {
+        return Err(Failure::new(
+            "--library is for the Python module, which sends a request in a pipe",
+        ));
+    }
+    let mut json = String::new();
+    let read = input.read_to_string(&mut json);
+    read.map_err(|error| Failure::new(format!("the request cannot be read: {error}")))?;
+    let tree = parse_json(&json);
+    let answer = if has_half_character(&tree) {
+        let message = "a text has half of a character, such as \\ud800, and no file can hold that";
+        error(message, Cause::default())
+    } else {
+        let request = Request::read(&tree)?;
+        keep_notes();
+        request.answer().unwrap_or_else(|failure| request.explain(&failure))
+    };
+    print_bytes(format!("{answer}\n").as_bytes())?;
+    Ok(Answer::Fine)
+}
+
+impl Request {
+    fn answer(&self) -> Result<String> {
+        // these functions need a call for their tips, which are not in the answer
+        let call = empty_call(&set::ENTRY);
+        match &self.task {
+            Task::Change { steps, way } => self.change(&call, steps, *way),
+            Task::Get { path, is_source } => {
+                let answer = self.get(&call, path, *is_source);
+                answer.map_err(|failure| without_values(failure, path))
+            }
+            Task::Paths(path) => {
+                let answer = self.paths(&call, path);
+                answer.map_err(|failure| without_values(failure, path))
+            }
+            Task::Save(before) => self.save(before),
+        }
+    }
+
+    fn source(&self) -> Source {
+        Source {
+            name: self.file.clone().unwrap_or_default(),
+            text: self.text.clone(),
+        }
+    }
+
+    fn choice(&self) -> Choice {
+        Choice::of_document(self.document.clone())
+    }
+
+    /// Each step sees the text after the one before it, like one call of the program after the other.
+    fn change(&self, call: &Call, steps: &[Step], way: Way) -> Result<String> {
+        let mut source = self.source();
+        if steps.is_empty() {
+            source.tree().map_err(|failure| without_values(failure, ""))?;
+        }
+        let mut notes = Vec::new();
+        for step in steps {
+            let changed = self.make(call, &source, step, way);
+            let Some(changed) = changed.map_err(|failure| without_values(failure, &step.path))? else {
+                continue;
+            };
+            let said = take_notes().into_iter().map(Note::new);
+            for new in said.chain(changed.notes) {
+                let line = new.place.map(|place| place.line);
+                let new = note(&self.named(&note_text(&new)), line);
+                if !notes.contains(&new) {
+                    notes.push(new);
+                }
+            }
+            source.text = changed.text;
+        }
+        let (text, notes) = (json::string(&source.text), notes.join(", "));
+        Ok(format!("{{\"text\": {text}, \"notes\": [{notes}]}}"))
+    }
+
+    /// True for a value that `get` gives now. To write it again could turn 1.10 into 1.1.
+    fn is_there_already(&self, call: &Call, source: &Source, tree: &Tree, wanted: &Wanted, new: &Value) -> bool {
+        if wanted.address().is_none_or(|address| address.count_stars() > 0) {
+            return false;
+        }
+        let Ok((document, path)) = self.choice().one(call, source, tree, wanted) else {
+            return false;
+        };
+        let found = tree.find(document, &path).and_then(|found| tree.resolve(found.value));
+        let Some(old) = found.ok().filter(|old| tree.node(*old).kind == Kind::Scalar) else {
+            return false;
+        };
+        match new {
+            Value::Word(json) => word_as_json(json).is_some_and(|new| new == single_as_json(tree, old)),
+            Value::Text(text) => is_date(tree, old) && *text == tree.value(old),
+            Value::Several(_) => false,
+        }
+    }
+
+    /// `None` if nothing changes.
+    fn make(&self, call: &Call, source: &Source, step: &Step, way: Way) -> Result<Option<Changed>> {
+        let tree = source.tree()?;
+        let wanted = Wanted::path(call, &step.path)?;
+        let new = step.value.as_ref().filter(|_| !way.is_yaml);
+        if new.is_some_and(|new| self.is_there_already(call, source, &tree, &wanted, new)) {
+            return Ok(None);
+        }
+        let (work, read_as) = match &step.value {
+            None => (Work::Delete { wanted }, ReadAs::Text),
+            Some(Value::Text(text)) => {
+                let (value, read_as) = (text.clone(), if way.is_yaml { ReadAs::Yaml } else { ReadAs::Text });
+                (Work::Set { wanted, value }, read_as)
+            }
+            Some(_) if way.is_yaml => {
+                let message = "yaml=True reads a text as YAML, and the new value is no text";
+                return Err(Failure::new(message));
+            }
+            Some(Value::Word(json) | Value::Several(json)) => {
+                let value = tree.write_json(&parse_json(json)).unwrap_or_default();
+                (Work::Set { wanted, value }, ReadAs::Yaml)
+            }
+        };
+        let request = Changes {
+            steps: vec![work],
+            choice: self.choice(),
+            options: SetOptions {
+                read_as,
+                creates_path: way.creates_path,
+            },
+            // the program shows a list of changes otherwise
+            is_trial: true,
+        };
+        let mut changed = change_text(call, source, &tree, &request)?;
+        if let Some(new) = new.filter(|_| !way.replaces) {
+            check_kinds(&tree, &changed, new)?;
+        }
+        changed.notes = plain_notes(&tree, changed.notes);
+        Ok(Some(changed))
+    }
+
+    /// The value for Python, or the text of it.
+    fn get(&self, call: &Call, path: &str, is_source: bool) -> Result<String> {
+        let (source, choice) = (self.source(), self.choice());
+        let tree = source.tree()?;
+        let wanted = Wanted::path(call, path)?;
+        if wanted.address().is_some_and(|address| address.count_stars() > 0) {
+            let message = format!("{path} means several values and get gives only one, paths lists all of them");
+            return Err(Failure::new(message));
+        }
+        let (document, path) = choice.one(call, &source, &tree, &wanted)?;
+        // this refuses what only a template knows
+        let shown = tree.get(document, &path);
+        let answer = shown.and_then(|shown| {
+            if is_source {
+                let text = json::string(&shown.single.unwrap_or(shown.text));
+                return Ok(format!("{{\"source\": {text}}}"));
+            }
+            let value = value_as_json(&tree, tree.find(document, &path)?.value)?;
+            Ok(format!("{{\"value\": {value}}}"))
+        });
+        answer.map_err(|problem| choice.explain(call, &source, &tree, &wanted, problem))
+    }
+
+    fn paths(&self, call: &Call, path: &str) -> Result<String> {
+        let source = self.source();
+        let tree = source.tree()?;
+        let found = paths::listed(call, &self.choice(), &source, &tree, &Wanted::path(call, path)?)?;
+        let names = document_names(&tree);
+        let mut entries = Vec::new();
+        for (document, lines) in found {
+            let document = json::string(names.get(document).map_or("", String::as_str));
+            for line in lines {
+                let (path, value) = (json::string(&line.path), value_as_json(&tree, line.id)?);
+                let line = line.number;
+                entries.push(format!(
+                    "{{\"path\": {path}, \"value\": {value}, \"line\": {line}, \"document\": {document}}}"
+                ));
+            }
+        }
+        Ok(format!("{{\"entries\": [{}]}}", entries.join(", ")))
+    }
+
+    fn save(&self, before: &str) -> Result<String> {
+        let name = self.file.as_deref().unwrap_or_default();
+        let options = Options {
+            force: true,
+            ..Options::default()
+        };
+        settle(name)?;
+        write_named(name, &self.text, Some(before.as_bytes()), &options)?;
+        let notes: Vec<String> = take_notes().iter().map(|text| note(text, None)).collect();
+        Ok(format!("{{\"notes\": [{}]}}", notes.join(", ")))
+    }
+
+    /// The text with the name of the file in front, once.
+    fn named(&self, text: &str) -> String {
+        let name = self.file.as_deref().unwrap_or_default();
+        let text = text.strip_prefix(&format!("{}: ", shown_name(name))).unwrap_or(text);
+        // the messages about writing name the file in their sentence
+        if name.is_empty() || matches!(self.task, Task::Save(_)) {
+            text.to_string()
+        } else {
+            format!("{name}: {text}")
+        }
+    }
+
+    fn explain(&self, failure: &Failure) -> String {
+        let texts = failure.messages.iter().map(|message| self.named(&error_text(message)));
+        let first = failure.messages.first();
+        let cause = first.map(|message| message.cause).unwrap_or_default();
+        error(&texts.collect::<Vec<_>>().join("\n"), cause)
+    }
+}
+
+/// What a value is in YAML 1.2.
+fn kind(tree: &Tree, value: NodeId) -> &'static str {
+    let is = |name| tree.is_tagged(value, name);
+    match tree.node(value).kind {
+        Kind::Map => "map",
+        Kind::List => "list",
+        _ if is("null") => "null",
+        _ if is("bool") => "bool",
+        _ if is("int") || is("float") => "number",
+        _ => "text",
+    }
+}
+
+/// YAML 1.2 has no dates, but many programs read them.
+fn is_date(tree: &Tree, value: NodeId) -> bool {
+    tree.reading(value).yaml11 == Meaning::Date || tree.is_tagged(value, "timestamp")
+}
+
+/// Stops at what nobody would see in a script: a text in place of a number, or a single value in place of many.
+fn check_kinds(tree: &Tree, changed: &Changed, new: &Value) -> Result<()> {
+    let (is_text, is_single) = (matches!(new, Value::Text(_)), !matches!(new, Value::Several(_)));
+    for change in &changed.changes {
+        let Ok(found) = tree.find(change.document, &change.path) else {
+            continue;
+        };
+        let old = tree.resolve(found.value).unwrap_or(found.value);
+        let count = tree.children(old).count();
+        let what = match kind(tree, old) {
+            _ if !matches!(change.action, Action::Replace(_)) => continue,
+            "map" | "list" if !is_single || count == 0 => continue,
+            "map" if tree.bare_action(old).is_some() => "a template action".into(),
+            "map" => format!("a map with {}", plural(count / 2, "key")),
+            "list" => format!("a list with {}", plural(count, "item")),
+            "number" if is_text => "a number".into(),
+            "bool" if is_text => "true or false".into(),
+            "text" if is_text && is_date(tree, old) => "a date".into(),
+            _ => continue,
+        };
+        let danger = if count > 0 {
+            "a single value would replace all of it"
+        } else {
+            "the new value is a text"
+        };
+        let path = change.path.to_string();
+        let path = if path.is_empty() { "the document" } else { &path };
+        let message = format!("{path} is {what} and {danger}, only replace=True allows that");
+        let place = tree.place(tree.node(found.key.unwrap_or(found.value)).outer_start);
+        return Err(Problem::new("", message, "").at(place).into());
+    }
+    Ok(())
+}
