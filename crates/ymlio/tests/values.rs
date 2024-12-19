@@ -1510,3 +1510,28 @@ fn a_line_with_an_action_shows_no_text_of_it() {
         &["pw: the template action {{ x | default(\"...\") }} on line 1 belongs to this value"],
     );
 }
+
+#[test]
+fn lint_shows_no_text_of_an_action() {
+    let place = Workplace::new(&[("a.yml", "pw: {{ x | default(\"hunter2\") }}\nimage: {{ image }}\n")]);
+    for format in ["text", "json", "sarif", "github"] {
+        let ran = place.run(&["lint", "a.yml", "--format", format]);
+        assert!(!ran.output.contains("hunter2"), "{format}: {}", ran.output);
+        assert!(
+            ran.output.contains("{{ image }} without quotes"),
+            "{format}: {}",
+            ran.output
+        );
+    }
+    let ran = place.run(&["lint", "a.yml"]);
+    assert!(
+        ran.output.contains("Write '{{ x | default(\"...\") }}' in quotes."),
+        "{}",
+        ran.output
+    );
+    assert!(
+        ran.output.contains("Write \"{{ image }}\" in quotes."),
+        "{}",
+        ran.output
+    );
+}
