@@ -278,13 +278,11 @@ impl Changing<'_> {
         let has_star = self.request.has_star();
         deleted.delete(&mut editor, has_star).map_err(in_file)?;
         let mut after = editor.finish().map_err(in_file)?;
-        let mut notes: Vec<Note> = Vec::new();
-        for note in after.notes {
-            // the list of all values shows the new ones
-            if !note.message.ends_with("is a new key") && !notes.contains(&note) {
-                notes.push(note);
-            }
-        }
+        // the list of all values shows the new ones
+        let is_other = |note: &Note| !note.message.ends_with("is a new key");
+        let mut seen = HashSet::new();
+        let first = after.notes.into_iter().filter(is_other);
+        let mut notes: Vec<Note> = first.filter(|note| seen.insert(note.clone())).collect();
         if !self.request.options.creates_path {
             let close = |work| self.close_to_new_key(work, &after.changes);
             notes.extend(self.request.steps.iter().filter_map(close));
@@ -292,7 +290,7 @@ impl Changing<'_> {
         if !self.is_one_of_several && !self.request.has_star() {
             for change in &after.changes {
                 let note = already_there(self.tree, change, self.request.options.creates_path);
-                notes.extend(note.filter(|note| !notes.contains(note)));
+                notes.extend(note.filter(|note| seen.insert(note.clone())));
             }
         }
         after.notes = notes;
