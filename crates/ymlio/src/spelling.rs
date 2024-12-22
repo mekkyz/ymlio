@@ -111,22 +111,25 @@ fn insert_command(call: &Call, typed: &str) -> Option<String> {
 
 /// The value as it can stand between other ones in `{ }`. `None` if it needs lines of its own, an anchor or a tag.
 fn value_in_patch(value: &str, is_text: bool) -> Option<String> {
+    let typed = value.trim();
     // YAML reads {{ x }} as a map in a map
+    let is_action = typed.starts_with("{{") || !typed.starts_with(['[', '{']);
     if is_text || value.contains("{{") {
-        return Some(json::string(value));
+        return (is_text || is_action).then(|| json::string(value));
     }
     let tree = parse(value).valid().ok()?;
     let [document] = tree.documents() else { return None };
     let root = document.root?;
     let node = tree.node(root);
-    if node.tag.is_some() || node.anchor.is_some() || value.trim().contains('\n') {
+    if node.tag.is_some() || node.anchor.is_some() || typed.contains('\n') {
         return None;
     }
-    let is_short = value.trim_start().starts_with(['[', '{']);
+    // without its comment, which would take in the rest of the patch
+    let written = || tree.raw(node.span).to_string();
     match node.kind {
         Kind::Scalar if tree.is_tagged(root, "str") => Some(json::string(&tree.value(root))),
-        Kind::Scalar => Some(value.trim().to_string()),
-        Kind::Map | Kind::List => is_short.then(|| value.trim().to_string()),
+        Kind::Scalar => Some(written()),
+        Kind::Map | Kind::List => typed.starts_with(['[', '{']).then(written),
         Kind::Alias => None,
     }
 }
