@@ -19,7 +19,8 @@ becomes {} or [].
 
 Comments above, beside and directly below an entry go with it, and a note names
 the ones below. If the next entry follows them without a blank line, the ones in
-its column belong to it and stay. Comments after a blank line always stay.
+its column belong to it and stay. Comments after a blank line always stay, but a
+blank line at the end of a text behind |+ or >+ is a part of the text.
 
 All paths refer to the file as it is now, so 'a[0]' 'a[1]' are the first two
 items, and 'a[*]' is every item. FILE can be a folder or a pattern in quotes,
