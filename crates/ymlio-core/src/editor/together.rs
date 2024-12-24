@@ -544,6 +544,20 @@ impl Piece {
     }
 }
 
+/// False if a part of the way to the place comes through an alias or a merge key, also if the rest is missing.
+fn is_own(tree: &Tree, target: &Target) -> bool {
+    let root = tree.documents().get(target.document).and_then(|document| document.root);
+    let Some(mut here) = root else { return false };
+    for step in target.path.steps() {
+        match tree.child(here, step) {
+            Ok(found) if found.alias.is_none() && tree.node(found.value).kind != Kind::Alias => here = found.value,
+            Ok(_) => return false,
+            Err(problem) => return problem.is_missing(),
+        }
+    }
+    true
+}
+
 /// Where the aliases of an entry lead to. `None` if an anchor or an alias connects it with other places.
 fn aliases_in(places: &Places, entry: &Entry, targets: &[Target]) -> Option<HashMap<String, NodeId>> {
     let (tree, mut aliases) = (places.tree, HashMap::new());
@@ -558,11 +572,7 @@ fn aliases_in(places: &Places, entry: &Entry, targets: &[Target]) -> Option<Hash
             aliases.insert(tree.alias(id).to_string(), target);
         }
     }
-    let is_own = |target: &Target| match tree.find(target.document, &target.path) {
-        Ok(found) => found.alias.is_none() && tree.node(found.value).kind != Kind::Alias,
-        Err(problem) => problem.is_missing(),
-    };
-    (aliases.is_empty() || targets.iter().all(is_own)).then_some(aliases)
+    (aliases.is_empty() || targets.iter().all(|target| is_own(tree, target))).then_some(aliases)
 }
 
 impl TruePath {
