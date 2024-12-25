@@ -83,6 +83,13 @@ def npm(version, programs, output):
     write(main / "README.md", (ROOT / "README.md").read_bytes())
 
 
+def module(version):
+    """The Python module, which asks only a program with the same version."""
+    for name in ("__init__.py", "_program.py", "py.typed"):
+        content = (ROOT / "packaging" / "python" / NAME / name).read_bytes()
+        yield f"{NAME}/{name}", content.replace(b'VERSION = "0.0.0"', f'VERSION = "{version}"'.encode()), 0o644
+
+
 def wheel(version, target, binary, data, output):
     tags = TARGETS[target][2]
     info = f"{NAME}-{version}.dist-info"
@@ -93,6 +100,7 @@ def wheel(version, target, binary, data, output):
         f"Project-URL: Homepage, {HOMEPAGE}\nProject-URL: Source, {REPOSITORY}\nDescription-Content-Type: text/markdown\n\n"
     )
     files = [
+        *module(version),
         (f"{NAME}-{version}.data/scripts/{binary}", data, 0o755),
         (f"{info}/METADATA", metadata.encode() + (ROOT / "README.md").read_bytes(), 0o644),
         (f"{info}/WHEEL", f"Wheel-Version: 1.0\nGenerator: {NAME}\nRoot-Is-Purelib: false\n{wheel_tags}".encode(), 0o644),

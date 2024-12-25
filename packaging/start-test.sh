@@ -66,3 +66,14 @@ bin=environment/bin
 [ -d "$bin" ] || bin=environment/Scripts
 "$bin/python" -m pip install --quiet --no-index --find-links registries/pypi ymlio
 check wheel "$bin/$program"
+
+printf 'a: x # one\r\nb: 2\r\n' > module.yml
+"$bin/python" - <<'EOF'
+import ymlio
+
+doc = ymlio.open("module.yml")
+doc.set("a", "no")
+doc.save()
+EOF
+printf 'a: "no" # one\r\nb: 2\r\n' | cmp - module.yml
+echo "Python module: fine"
