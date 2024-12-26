@@ -45,6 +45,7 @@ mistake in ymlio", the proof has stopped something. Nothing was written then, bu
 | Templates of Helm and Jinja | `template.rs`, `parser/template.rs` |
 | The interactive view | `ymlio/src/view` |
 | The history of a value | `ymlio/src/history` |
+| The Python module | `packaging/python`, and `ymlio/src/commands/library.rs` for its questions to the program |
 
 ## Where to add something
 

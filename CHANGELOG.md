@@ -2,6 +2,13 @@
 
 What changed for users of ymlio, the newest version first.
 
+## The Python module, not released yet
+
+### Added
+
+- `import ymlio` changes a YAML file [from a Python script](docs/python.md) and keeps everything else, also the comments. The module comes
+  with `pip install ymlio` and needs Python 3.8 or newer. It is new, so [it can still change with every update](docs/stability.md).
+
 ## Not released yet
 
 The most important changes:

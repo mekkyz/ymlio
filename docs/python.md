@@ -1,0 +1,208 @@
+# Change a YAML file from Python
+
+`import ymlio` changes values in a YAML file from a Python script. Every other byte of the file stays as it is, also comments, quotes and
+line ends.
+
+<!-- not run: loads from the internet -->
+```sh
+pip install ymlio
+```
+
+You need Python 3.8 or newer. The program `ymlio` comes with it.
+
+<!-- file: compose.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27 # the page
+    replicas: 3
+    ports:
+      - 8080:80
+  db:
+    image: postgres:17
+```
+
+```python
+import ymlio
+
+doc = ymlio.open("compose.yml")
+doc.set("services.web.image", "nginx:1.29")
+doc.set("services.web.replicas", 4)
+doc.set("services.web.ports[+]", "8443:443")  # a new item at the end of the list
+doc.set("services[*].restart", "no")  # at every service, also where it is missing
+doc.save()
+```
+
+Only `save` writes the file. Now it is:
+
+<!-- now: compose.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.29 # the page
+    replicas: 4
+    ports:
+      - 8080:80
+      - 8443:443
+    restart: "no"
+  db:
+    image: postgres:17
+    restart: "no"
+```
+
+`doc.delete("services.db")` would remove a service, with everything below it. `set`, `delete` and `save` return nothing.
+
+## What a value becomes
+
+The type decides. A `str` is always a text in the file. It only gets quotes if YAML would read something else without them:
+
+```python
+doc.set("services.db.version", "3.10")
+doc.set("services.db.size", 1.5)
+doc.set("services.db.debug", False)
+doc.set("services.db.command", None)
+doc.set("services.db.environment", {"LANG": "C", "PORT": "5432"})
+print(doc.source("services.db"))
+```
+
+```text
+image: postgres:17
+restart: "no"
+version: "3.10"
+size: 1.5
+debug: false
+command: null
+environment:
+  LANG: C
+  PORT: "5432"
+```
+
+A list or a dict replaces everything that was at the path. To change one entry, name it: `services.db.environment.PORT`.
+
+## Read values
+
+`get` gives a normal value of Python: a `str`, a number, `True`, `None`, a list or a dict. It is a copy, so only `set` changes the document.
+The second argument is for a path that is not there. A key with nothing behind it is there, and gives `None`:
+
+```python
+print(doc.get("services.web.replicas") + 1)
+print(doc.get("services.web.ports"))
+print(doc.get("services.web.volumes", []))
+for entry in doc.paths("services[*].image"):
+    print(entry.line, entry.path, entry.value)
+```
+
+```text
+5
+['8080:80', '8443:443']
+[]
+3 services.web.image nginx:1.29
+10 services.db.image postgres:17
+```
+
+A number loses its form: `1.10` in a file is the number `1.1`. `doc.source(path)` gives the text as it is there, and
+`doc.set(other, doc.source(path), yaml=True)` copies it like that.
+
+A date is a `str`, and so are the words `yes` and `no`, [which some programs read as true and false](surprising-values.md). So a `no` counts
+as true in an `if`.
+
+## If something is wrong
+
+Every mistake is a `ymlio.Problem`. A file that is no valid YAML gives one in `open`. If a call stops, only this call changes nothing. The
+changes before it stay in `doc`, and `save` would write them:
+
+```python
+try:
+    doc.set("services.web.image", "nginx:1.30")
+    doc.set("services.web.replicas", "5")
+except ymlio.Problem as problem:
+    print(problem)
+    print("look at line", problem.line)
+print(doc.get("services.web.image"))
+```
+
+```text
+compose.yml: services.web.replicas is a number and the new value is a text, only replace=True allows that (line 4)
+look at line 4
+nginx:1.30
+```
+
+Here, `5` without quotes was meant. If you do not catch the error, the script ends before `save`, and the file stays as it was. If you catch
+it, open the file again to drop the changes.
+
+`set` stops in these cases, because nobody watches a script. The words on the right are arguments of `set`:
+
+| It stops at | If it is right |
+|---|---|
+| a text in place of a number, a date, true or false | `replace=True` |
+| a single value in place of a whole list or map | `replace=True` |
+| a new key that is most likely a typo, such as `iamge` | `create=True` |
+| a new key below one that is missing too, such as `services.cache.image` | `create=True` adds all of them |
+
+Any other new key is added without a question. `doc.notes` lists what you may want to know about the changes, such as a new key.
+
+If a path leads to nothing, the error is a `ymlio.Missing`, which is a `Problem` too:
+
+```python
+try:
+    doc.delete("services.cache")
+except ymlio.Missing as missing:
+    print(missing)
+```
+
+```text
+compose.yml: there is nothing at services.cache: the keys are web, db (line 2)
+```
+
+If somebody else has changed the file since `open`, `save` gives a `Problem` too and writes nothing.
+
+## Several documents, and a key with a dot
+
+If several documents have a path, `get`, `set` and `delete` stop and list them. Choose one with `document=`. It is a number, counted from 1,
+or `kind` and `metadata.name`:
+
+<!-- file: k8s.yml -->
+```yaml
+kind: Deployment
+metadata:
+  name: web
+  labels: {app.kubernetes.io/version: "1.9"}
+spec:
+  replicas: 1
+---
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  replicas: 1
+```
+
+```python
+doc = ymlio.open("k8s.yml")
+doc.set("spec.replicas", 2, document="Deployment/web")
+doc.set("spec.replicas", 3, document=2)
+for entry in doc.paths("[**].replicas"):  # however deep, in all documents
+    print(entry.document, entry.value)
+print(doc.get('metadata.labels."app.kubernetes.io/version"'))  # a key with dots
+```
+
+```text
+Deployment/web 2
+Deployment/worker 3
+1.9
+```
+
+[How to write a path](path-syntax.md) has more, such as `containers[name=web]`.
+
+## Good to know
+
+- `ymlio.Yaml(text)` is a document without a file. `doc.text` is the whole text with all changes.
+- `yaml=True` reads a `str` as YAML. This is the way to write a date without quotes, or a value with a comment:
+  `doc.set("since", "2026-01-02 # new", yaml=True)`.
+- Each call starts the program `ymlio`. That takes a few milliseconds, and in a large file longer. `[*]` changes many values in one call.
+- No message shows a value from the file, because it could be a password in a log.
+- The module is new and [can change with every update](stability.md), so name a fixed version in your requirements.
+
+---
+
+Next: [how to write a path](path-syntax.md)

@@ -1,8 +1,10 @@
 """Installs target/debug/ymlio with its module from a wheel. Usage: cargo build && python3 packaging/python/test_ymlio.py"""
 
 import concurrent.futures
+import contextlib
 import copy
 import datetime
+import io
 import os
 import pathlib
 import pickle
@@ -332,6 +334,32 @@ class Problems(Case):
             for other in [pickle.loads(pickle.dumps(error)), copy.copy(error), copy.deepcopy(error)]:
                 self.assertEqual((type(other), str(other), other.line), (type(error), str(error), error.line))
         self.assertTrue(issubclass(ymlio.Missing, ymlio.Problem))
+
+
+class Page(Case):
+    def test_every_example_of_the_page(self):
+        """`file: NAME` above a block writes a file, `now: NAME` compares it. `text` is what the script above it prints."""
+        page = (ROOT / "docs" / "python.md").read_text(encoding="utf-8")
+        blocks = re.findall(r"^(?:<!-- ([\w ]+): ([^\n]+) -->\n)?```(\w+)\n(.*?)^```$", page, re.DOTALL | re.MULTILINE)
+        self.assertEqual(len(blocks), page.count("\n```") // 2)
+        names, printed = {}, ""
+        for mark, name, language, text in blocks:
+            if language == "text":
+                self.assertEqual(printed.rstrip(), text.rstrip())
+                printed = ""
+                continue
+            self.assertEqual(printed, "", "the page does not show this")
+            if language == "python":
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    exec(text, names)
+                printed = output.getvalue()
+            elif mark == "file":
+                self.write(name, text)
+            elif mark == "now":
+                self.assertEqual(self.read(name), text)
+            else:
+                self.assertEqual(mark, "not run", f"nobody looks at this block:\n{text}")
+        self.assertEqual(printed, "", "the page does not show this")
 
 
 class Program(Case):

@@ -36,6 +36,7 @@ It may also write a changed value in another form, such as `|`, `>` or quotes. W
 - the interactive view, its keys and colours
 - which repair is shown for a broken file
 - the library `ymlio-core`
+- the [Python module](python.md), because it is new
 - the oldest Rust version that can compile it
 
 A bug that damages or loses data is fixed right away, even if somebody relies on it.
