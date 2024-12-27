@@ -102,6 +102,9 @@ pub(super) fn error_text(message: &Message) -> String {
     if text.ends_with(MORE_DOCUMENTS) {
         text = "the new value has more than one document".into();
     }
+    if text.contains(" in place of [-") {
+        text.push_str(", items cannot be counted from the end");
+    }
     let names_the_right_one = text.contains(" typo of ") || text.contains(", but there is ");
     for tip in &message.tips {
         if tip.starts_with("--create adds") {
