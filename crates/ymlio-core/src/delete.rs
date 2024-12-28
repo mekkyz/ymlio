@@ -3,7 +3,7 @@
 use crate::change::{Action, Change, Edit};
 use crate::editor::{Done, alias_notes, comma_after};
 use crate::entries::{Entry, Places};
-use crate::expected::{Checked, Expected};
+use crate::expected::{Checked, Expected, Source};
 use crate::find::plural;
 use crate::lines::{
     blanks_before, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, next_line,
@@ -12,6 +12,7 @@ use crate::lines::{
 use crate::path::{Path, Position};
 use crate::problem::{Note, Problem, Result};
 use crate::put::{edit, no_way};
+use crate::suggest::path_of;
 use crate::template;
 use crate::text::{Span, break_length, line_start};
 use crate::tree::{Comment, Kind, NodeId};
@@ -44,7 +45,51 @@ pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Do
         return Err(Problem::new("wrong-path", message, "name a key or an item in it"));
     }
     let found = template::target(places, document, path)?;
-    let Some(entry) = places.entry_of(found.value) else {
+    delete_value(places, found.value, path)
+}
+
+/// Deletes the entry on a line, also if its map has the same key twice.
+pub(crate) fn delete_on_line(places: &Places, line: usize, column: Option<usize>) -> Result<Done> {
+    let tree = places.tree;
+    let value = tree.value_on_line(line, column)?;
+    let path = path_of(tree, value);
+    let document = tree.node(value).document as usize;
+    match tree.find(document, &path) {
+        // both can be right in a template
+        Err(problem) if problem.code == "double-key" && !tree.is_template() => {}
+        Err(problem) => return Err(problem),
+        Ok(_) => return delete(places, document, &path),
+    }
+    template::check(places, value, &path)?;
+    let mut done = delete_value(places, value, &path)?;
+    done.notes.extend(note_about_twin(places, value));
+    Ok(done)
+}
+
+/// Says so if the last one of several equal keys goes, because many programs read only that one.
+fn note_about_twin(places: &Places, value: NodeId) -> Option<Note> {
+    let (tree, entry) = (places.tree, places.entry_of(value)?);
+    let key = entry.key?;
+    let last = *tree.twins(entry.owner, key).last()?;
+    let (_, other) = tree.entries(entry.owner).find(|(key, _)| *key == last)?;
+    if tree.node(last).span.start > tree.node(key).span.start
+        || (Source { tree, node: value }).has_same_data(tree, other)
+    {
+        return None;
+    }
+    let [place, other] = [key, last].map(|key| tree.place_of(key));
+    let other = if other.line == place.line {
+        "the other one".to_string()
+    } else {
+        format!("the one on line {}", other.line)
+    };
+    let message = format!("until now this value counted for most programs, now {other} does");
+    Some(Note::new(message).at(place))
+}
+
+fn delete_value(places: &Places, value: NodeId, path: &Path) -> Result<Done> {
+    let document = places.tree.node(value).document as usize;
+    let Some(entry) = places.entry_of(value) else {
         return Err(Problem::new("wrong-path", "this is not in a map or a list", ""));
     };
     let is_only = places.tree.children(entry.owner).count() <= 1 + usize::from(entry.key.is_some());
@@ -456,6 +501,68 @@ mod tests {
         let mut editor = Editor::new(&tree)?;
         editor.delete(0, &path.parse()?)?;
         Ok(editor.finish()?.text)
+    }
+
+    #[test]
+    fn one_of_two_equal_keys_goes_by_its_line() {
+        let on_line = |text: &str, line, column| {
+            let tree = parse(text);
+            let mut editor = Editor::new(&tree)?;
+            editor.delete_on_line(line, column)?;
+            let changed = editor.finish()?;
+            let notes = changed.notes.iter().map(|note| format!("{note}\n"));
+            Ok::<_, Problem>(changed.text + &notes.collect::<String>())
+        };
+        let web = "web:\n  a: 1\n  # new\n  b: 2\nweb:\n  c: 3\n";
+        for (text, line, column, expected) in [
+            ("a: 1\nb: 2\na: 3\n", 1, None, "b: 2\na: 3\n"),
+            ("a: 1\nb: 2\na: 1\n", 3, None, "a: 1\nb: 2\n"),
+            (web, 1, None, "web:\n  c: 3\n"),
+            (web, 4, None, "web:\n  a: 1\nweb:\n  c: 3\n"),
+            (web, 6, None, "web:\n  a: 1\n  # new\n  b: 2\nweb: {}\n"),
+            ("{a: 1, b: 2, a: 3}\n", 1, Some(2), "{b: 2, a: 3}\n"),
+            ("a: 1\na: 2\na: 3\n", 2, None, "a: 1\na: 3\n"),
+            (
+                "x: &x {}\ny: {<<: *x, <<: {z: 1}}\n",
+                2,
+                Some(5),
+                "x: &x {}\ny: {<<: {z: 1}}\n",
+            ),
+            // everything else as with a path
+            ("a: 1\nb: [2, 3]\n", 2, Some(8), "a: 1\nb: [2]\n"),
+        ] {
+            assert_eq!(on_line(text, line, column).unwrap(), expected, "{text} {line}");
+        }
+        for (text, line, column, expected) in [
+            (
+                "a: 1\nb: 2\na: 3\n",
+                3,
+                None,
+                "for most programs, now the one on line 1 does",
+            ),
+            (
+                "a: 1\na: 2\na: 3\n",
+                3,
+                None,
+                "for most programs, now the one on line 2 does",
+            ),
+            (
+                "{a: 1, a: 3}\n",
+                1,
+                Some(8),
+                "for most programs, now the other one does",
+            ),
+        ] {
+            let found = on_line(text, line, column).unwrap();
+            assert!(found.contains(expected), "{text} {line}: {found}");
+        }
+        let template = "{{- if .x }}\na: 1\n{{- else }}\na: 2\n{{- end }}\n";
+        for (text, line, code) in [
+            ("a: &x 1\na: 2\nb: *x\n", 1, "lost-anchor"),
+            (template, 2, "double-key"),
+        ] {
+            assert_eq!(on_line(text, line, None).unwrap_err().code, code, "{text}");
+        }
     }
 
     #[test]

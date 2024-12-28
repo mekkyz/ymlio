@@ -254,7 +254,7 @@ impl Changing<'_> {
                     let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
                     for (document, path) in found {
                         deleted
-                            .add(tree, document, path)
+                            .add(tree, document, path, wanted)
                             .map_err(|problem| request.choice.explain(call, source, tree, wanted, problem))?;
                     }
                 }
@@ -380,19 +380,41 @@ type Position = (u32, usize, NodeId);
 
 /// The places to delete, each one once however its path is written.
 #[derive(Default)]
-pub(super) struct Deleted(BTreeMap<Reverse<Position>, (usize, Path)>);
+pub(super) struct Deleted {
+    places: BTreeMap<Reverse<Position>, (usize, Path)>,
+    /// The line and the column of one of two equal keys, which no path can name.
+    double: Option<(usize, Option<usize>)>,
+}
 
 impl Deleted {
     /// False if the place is there already.
-    pub(super) fn add(&mut self, tree: &Tree, document: usize, path: Path) -> ymlio_core::Result<bool> {
-        let found = tree.find(document, &path)?;
+    pub(super) fn add(
+        &mut self,
+        tree: &Tree,
+        document: usize,
+        path: Path,
+        wanted: &Wanted,
+    ) -> ymlio_core::Result<bool> {
+        let found = match (tree.find(document, &path), wanted) {
+            (Err(problem), Wanted::Line { line, column, .. })
+                if problem.code == "double-key" && !tree.is_template() =>
+            {
+                self.double = Some((*line, *column));
+                return Ok(true);
+            }
+            (found, _) => found?,
+        };
         let start = tree.node(found.alias.unwrap_or(found.value)).span.start;
         let place = Reverse((start, path.steps().len(), found.value));
-        Ok(self.0.insert(place, (document, path)).is_none())
+        Ok(self.places.insert(place, (document, path)).is_none())
     }
 
     /// The order can decide which comments stay, so calls that 1.0 knows try its order first.
     pub(super) fn delete(self, editor: &mut Editor, has_star: bool) -> ymlio_core::Result<()> {
+        if let Some((line, column)) = self.double {
+            // no number of a list item changes, because this is an entry of a map
+            editor.delete_on_line(line, column)?;
+        }
         let before = editor.clone();
         let mut delete = |from_end: bool| {
             *editor = before.clone();
@@ -411,13 +433,13 @@ impl Deleted {
 
     /// The numbers of the other list items stay right, and no entry becomes the first one too early.
     fn in_one_round(&self) -> Vec<Vec<(usize, Path)>> {
-        vec![self.0.values().cloned().collect()]
+        vec![self.places.values().cloned().collect()]
     }
 
     /// In rounds with one place of each document.
     fn in_rounds(&self) -> Vec<Vec<(usize, Path)>> {
         let mut documents: BTreeMap<usize, Vec<Path>> = BTreeMap::new();
-        for (document, path) in self.0.values() {
+        for (document, path) in self.places.values() {
             documents.entry(*document).or_default().push(path.clone());
         }
         let mut rounds: Vec<Vec<(usize, Path)>> = Vec::new();

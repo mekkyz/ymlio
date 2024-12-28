@@ -296,7 +296,7 @@ impl Tree<'_> {
         })
     }
 
-    fn value_on_line(&self, line: usize, column: Option<usize>) -> Result<NodeId> {
+    pub(crate) fn value_on_line(&self, line: usize, column: Option<usize>) -> Result<NodeId> {
         let range = self.range_of_line(line)?;
         let on_line = self.entries_in(&range);
         let entry = match column {

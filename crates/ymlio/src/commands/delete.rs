@@ -30,7 +30,7 @@ they choose entries: with the path 'services[*].ports', --without
 'services[*].restart' is about the services that have no restart.
 
 With - as FILE, the changed text is printed. FILE:LINE is the value on this
-line.",
+line, also if its map has the same key twice.",
     usage: "FILE PATH... [OPTIONS]\nFILE:LINE [OPTIONS]",
     examples: "
   ymlio delete compose.yml services.db --dry-run

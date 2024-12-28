@@ -110,6 +110,11 @@ impl<'t> Editor<'t> {
         self.step(|places| delete::delete(places, document, path))
     }
 
+    /// Deletes the entry on a line, also if its map has the same key twice. Lines and columns count from 1.
+    pub fn delete_on_line(&mut self, line: usize, column: Option<usize>) -> Result<&mut Self> {
+        self.step(|places| delete::delete_on_line(places, line, column))
+    }
+
     /// Replaces a value by the edited text from [`Tree::edit_text`]. Lines that were not edited stay the same.
     pub fn replace(&mut self, document: usize, path: &Path, edited: &str) -> Result<&mut Self> {
         self.step(|places| edit_text::replace(places, document, path, edited))

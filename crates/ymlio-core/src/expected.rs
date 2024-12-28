@@ -46,6 +46,15 @@ pub(crate) enum Aliases {
     Gone,
 }
 
+impl Source<'_> {
+    /// Compares two values with what their aliases lead to, and without comments.
+    pub(crate) fn has_same_data(self, tree: &Tree, other: NodeId) -> bool {
+        let mut expected = Expected::documents(vec![Item::Value(self)]);
+        expected.aliases = Aliases::Gone;
+        expected.is_value(tree, other)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Expected<'a> {
     pub(crate) documents: Vec<Item<'a>>,

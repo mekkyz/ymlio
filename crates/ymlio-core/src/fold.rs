@@ -3,7 +3,7 @@
 use crate::change::{Edit, apply};
 use crate::cut::Cut;
 use crate::entries::Places;
-use crate::expected::{Aliases, Expected, Item, Source};
+use crate::expected::{Expected, Source};
 use crate::lines::{is_blank_line, line_end, skip_blanks, slice};
 use crate::problem::Result;
 use crate::put::{Put, Way, edit};
@@ -219,9 +219,7 @@ impl Folder<'_, '_, '_> {
             tree: self.places.tree,
             node: old,
         };
-        let mut expected = Expected::documents(vec![Item::Value(source)]);
-        expected.aliases = Aliases::Gone;
-        expected.is_value(self.part.tree, new)
+        source.has_same_data(self.part.tree, new)
     }
 
     fn had_comment(&self, alias: NodeId) -> bool {

@@ -274,11 +274,12 @@ impl Changing<'_> {
             for (document, path) in found {
                 let (line, old) = old_value(self.tree, document, &path).unzip();
                 let name = path.to_string();
-                if deleted.add(self.tree, document, path).map_err(in_file)? {
+                if deleted.add(self.tree, document, path, work.wanted()).map_err(in_file)? {
                     values.push(ChangedValue {
-                        line: line.unwrap_or_default(),
+                        line: line.unwrap_or_else(|| typed_line(work.wanted())),
                         path: name,
-                        old,
+                        // one of two equal keys has no path
+                        old: Some(old.unwrap_or_default()),
                         new: None,
                         name: None,
                     });
@@ -329,7 +330,7 @@ impl Changing<'_> {
         self.rename(wanted, &found, name, editor)?;
         let is_new = |(_, path): &&(usize, Path)| path.steps().last().and_then(Step::as_key) != Some(name);
         let line = |(document, path): &(usize, Path)| match wanted {
-            Wanted::Line { line, .. } => line.to_string(),
+            Wanted::Line { .. } => typed_line(wanted),
             Wanted::Path { .. } => old_value(self.tree, *document, path).unzip().0.unwrap_or_default(),
         };
         let value = |place: &(usize, Path)| ChangedValue {
@@ -572,6 +573,13 @@ impl Changing<'_> {
             return Err(several_documents(targets.found.len(), work).in_file(self.source.shown_name()));
         }
         Ok(targets)
+    }
+}
+
+fn typed_line(wanted: &Wanted) -> String {
+    match wanted {
+        Wanted::Line { line, .. } => line.to_string(),
+        Wanted::Path { .. } => String::new(),
     }
 }
 

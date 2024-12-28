@@ -10,6 +10,9 @@ What changed for users of ymlio, the newest version first.
   value, its comments and its place stay. It stops if the name is there already, and a note counts the other places with the old name, such
   as in `depends_on`. `[*]`, folders, `--where` and `--without` work as in `set`, and `FILE:LINE` is also one of two equal keys.
 
+- `ymlio delete FILE:LINE` also takes one of two equal keys, which every command refused before. A note says so if it is the last one, which
+  most programs read.
+
 ### Changed
 
 - If only the key of a line is different, the messages and the preview count it as one changed line, and not as one removed and one added.

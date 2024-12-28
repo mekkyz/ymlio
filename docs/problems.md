@@ -330,9 +330,23 @@ twice.yml:3:3: The key image is already on line 2, so one of the two values is l
 If both values are meant, give the key on one of the lines another name:
 
 ```console
-$ ymlio rename twice.yml:3 image_proxy
-twice.yml:3  web.image  renamed to image_proxy
-changed twice.yml (1 line changed, 2 stay exactly as they are)
+$ ymlio rename twice.yml:3 image_proxy --dry-run
+--- twice.yml
++++ twice.yml (changed)
+@@ -1,3 +1,3 @@
+ web:
+   image: nginx
+-  image: caddy
++  image_proxy: caddy
+dry run, nothing was written (1 line changed, 2 stay exactly as they are)
+```
+
+If one of them is a mistake, delete it by its line. Without the first one, nothing changes for programs that take the last one:
+
+```console
+$ ymlio delete twice.yml:2
+twice.yml:2  web.image  removed
+changed twice.yml (1 line removed, 2 stay exactly as they are)
 ```
 
 ### invalid leading UTF-8 octet

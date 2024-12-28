@@ -1485,3 +1485,31 @@ fn patch_names_add_only_where_it_works() {
         assert_eq!(added.code == 0, is_right, "{}", added.messages);
     }
 }
+
+#[test]
+fn delete_with_a_line_takes_one_of_two_equal_keys() {
+    let text = "web:\n  image: a\n  ports: [1]\n  image: b\nx: 1\n";
+    let note = "note: a.yml: line 4: until now this value counted for most programs, now the one on line 2 does";
+    for (line, more, left, messages) in [
+        (
+            "a.yml:2",
+            "",
+            "web:\n  ports: [1]\n  image: b\nx: 1\n",
+            "a.yml:2  web.image  removed\n",
+        ),
+        ("a.yml:4", "", "web:\n  image: a\n  ports: [1]\nx: 1\n", note),
+        (
+            "a.yml:4",
+            "x",
+            "web:\n  image: a\n  ports: [1]\n",
+            "a.yml:4  web.image  removed\n",
+        ),
+        ("a.yml:4", "[*].ports", "web:\n  image: a\nx: 1\n", note),
+    ] {
+        let place = Workplace::new(&[("a.yml", text)]);
+        let words = ["delete", line, more];
+        let ran = place.run(words.split_at(if more.is_empty() { 2 } else { 3 }).0);
+        ran.says(0, &[messages]);
+        assert_eq!(place.read("a.yml"), left);
+    }
+}
