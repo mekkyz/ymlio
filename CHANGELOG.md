@@ -11,7 +11,7 @@ What changed for users of ymlio, the newest version first.
   as in `depends_on`. `[*]`, folders, `--where` and `--without` work as in `set`, and `FILE:LINE` is also one of two equal keys.
 
 - `ymlio delete FILE:LINE` also takes one of two equal keys, which every command refused before. A note says so if it is the last one, which
-  most programs read.
+  most programs read. The message about two equal keys names the command.
 
 ### Changed
 

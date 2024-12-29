@@ -1513,3 +1513,32 @@ fn delete_with_a_line_takes_one_of_two_equal_keys() {
         assert_eq!(place.read("a.yml"), left);
     }
 }
+
+#[test]
+fn the_tip_for_two_equal_keys_removes_the_one_that_most_programs_do_not_read() {
+    let place = Workplace::new(&[
+        ("a.yml", "web:\n  image: a\n  image: b\n"),
+        ("one.yml", "{a: 1, b: 2, a: 3}\n"),
+        ("t.yml", "{{ if .x }}\na: 1\n{{ else }}\na: 2\n{{ end }}\n"),
+    ]);
+    for (command, tip) in [
+        (
+            ["set", "a.yml", "web.image", "c"],
+            "tip: ymlio delete a.yml:2 removes the first one",
+        ),
+        (
+            ["get", "a.yml", "web.image", ""],
+            "tip: ymlio delete a.yml:2 removes the first one",
+        ),
+        (
+            ["delete", "one.yml", "a", ""],
+            "tip: ymlio delete one.yml:1:2 removes the first one",
+        ),
+        (["delete", "t.yml:2", "", ""], "tip: change it in the template yourself"),
+    ] {
+        let words: Vec<_> = command.into_iter().filter(|word| !word.is_empty()).collect();
+        place.run(&words).says(2, &[tip]);
+    }
+    let ran = place.run(&["delete", "one.yml:1:2"]);
+    assert_eq!((ran.code, place.read("one.yml").as_str()), (0, "{b: 2, a: 3}\n"));
+}
