@@ -35,6 +35,7 @@ mod find;
 mod fold;
 mod invisible;
 pub mod json;
+mod layout;
 mod lines;
 pub mod lint;
 mod merge;

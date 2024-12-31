@@ -3,6 +3,7 @@
 use crate::anchors::Unreadable;
 use crate::change::Edit;
 use crate::entries::{Places, is_gap};
+use crate::layout::{Layout, check_order};
 use crate::lines::line_end;
 use crate::parser::template::find_actions;
 use crate::parser::{Options, Templates, parse_with};
@@ -64,6 +65,8 @@ pub(crate) struct Expected<'a> {
     deleted: HashSet<NodeId>,
     before: HashMap<NodeId, Vec<Item<'a>>>,
     added: HashMap<NodeId, Vec<Item<'a>>>,
+    /// The old indexes of the entries of a map or a list in their new order.
+    orders: HashMap<NodeId, Vec<usize>>,
     /// Where aliases without an anchor of their own have to point in the old text.
     targets: HashMap<(*const Tree<'a>, NodeId), NodeId>,
     pub(crate) aliases: Aliases,
@@ -99,6 +102,7 @@ impl<'a> Expected<'a> {
             deleted: HashSet::new(),
             before: HashMap::new(),
             added: HashMap::new(),
+            orders: HashMap::new(),
             targets: HashMap::new(),
             aliases: Aliases::Stay,
             inner_anchors_move: false,
@@ -133,6 +137,11 @@ impl<'a> Expected<'a> {
 
     pub(crate) fn add(&mut self, collection: NodeId, new: impl IntoIterator<Item = Item<'a>>) {
         self.added.entry(collection).or_default().extend(new);
+    }
+
+    /// The entries of a map or a list change their places, and each one keeps its lines and comments.
+    pub(crate) fn reorder(&mut self, collection: NodeId, order: Vec<usize>) {
+        self.orders.insert(collection, order);
     }
 
     /// An alias in a new value must point to an anchor of the old text.
@@ -279,6 +288,10 @@ impl<'a> Expected<'a> {
         };
         let tree = parse_with(after, options);
         let checked = self.check(&tree)?;
+        let after_places = Places::new(&tree);
+        for (owner, order) in &self.orders {
+            check_order(places, &after_places, *owner, order)?;
+        }
         let words = words_before_tabs(&tree);
         if let Some(word) = words
             .last()
@@ -293,7 +306,7 @@ impl<'a> Expected<'a> {
             ));
         }
         let changes_end = edits.iter().any(|edit| edit.span.end as usize == places.text.len());
-        if changes_end && Places::new(&tree).ends_with_open_line() {
+        if changes_end && after_places.ends_with_open_line() {
             let message = "other programs do not count the last line, which has only blanks";
             return Err(Problem::new("open-line", message, "add a line break at the end"));
         }
@@ -370,6 +383,11 @@ impl<'a> Expected<'a> {
                 areas.push(Span::new(start, places.end(owner)));
             }
         }
+        let layouts = self.orders.keys().filter_map(|id| Layout::of(places, *id).ok());
+        areas.extend(layouts.filter_map(|layout| {
+            let (first, last) = (layout.parts.first()?, layout.parts.last()?);
+            Some(Span::new(first.start as usize, last.end as usize))
+        }));
         for id in self.before.keys() {
             // a new item may go above the comments of the next one
             let Some(entry) = places.entry_of(*id) else { continue };
@@ -502,6 +520,8 @@ enum Frame<'a> {
 #[derive(Clone, Copy)]
 enum Pending<'a> {
     Item(Item<'a>, Option<NodeId>),
+    /// A collection without its entries.
+    Enter(Source<'a>),
     Leave(Source<'a>),
 }
 
@@ -548,6 +568,13 @@ impl<'a> Iterator for Steps<'a, '_> {
                     match items.next() {
                         None => drop(self.open.pop()),
                         Some(Pending::Leave(source)) => return Some(Step::Leave(source)),
+                        Some(Pending::Enter(source)) => {
+                            return Some(Step::Node {
+                                source,
+                                is_copy: false,
+                                stands_for: None,
+                            });
+                        }
                         Some(Pending::Item(Item::Key(key), _)) => return Some(Step::Key(key)),
                         Some(Pending::Item(Item::Nothing, _)) => return Some(Step::Nothing),
                         Some(Pending::Item(Item::Value(source), stands_for)) => self.push(source, false, stands_for),
@@ -570,6 +597,7 @@ impl<'a> Iterator for Steps<'a, '_> {
                         && !*is_copy
                         && (expected.deleted.contains(&id)
                             || expected.replaced.contains_key(&id)
+                            || expected.orders.contains_key(&id)
                             || expected.before.contains_key(&id) && id != *root)
                     {
                         walk.leave_out(id);
@@ -597,6 +625,13 @@ impl<'a> Iterator for Steps<'a, '_> {
                     self.push_items(items.chain([Pending::Item(Item::Value(source), None)]).collect());
                     continue;
                 }
+                if let Some(order) = expected.orders.get(&id) {
+                    let items = in_order(tree, id, order).map(|node| Item::Value(Source { tree, node }));
+                    let items = items.map(|item| Pending::Item(item, None));
+                    let around = [Pending::Enter(source)].into_iter().chain(items);
+                    self.push_items(around.chain([Pending::Leave(source)]).collect());
+                    continue;
+                }
                 if let Some(new) = expected.replaced.get(&id) {
                     self.push_items(vec![Pending::Item(*new, Some(id))]);
                     continue;
@@ -616,6 +651,15 @@ impl<'a> Iterator for Steps<'a, '_> {
             });
         }
     }
+}
+
+/// The keys and values of a map, or the items of a list.
+fn in_order(tree: &Tree, collection: NodeId, order: &[usize]) -> impl Iterator<Item = NodeId> {
+    let children: Vec<NodeId> = tree.children(collection).collect();
+    let width = if tree.node(collection).kind == Kind::Map { 2 } else { 1 };
+    let entries = order.iter().map(move |index| index * width..(index + 1) * width);
+    let nodes = entries.map(move |entry| children.get(entry).unwrap_or_default().to_vec());
+    nodes.collect::<Vec<_>>().into_iter().flatten()
 }
 
 impl Expected<'_> {

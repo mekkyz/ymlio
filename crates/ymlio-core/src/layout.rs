@@ -1,0 +1,632 @@
+//! Which lines belong to each entry of a map or a list, and which ones stand between them. An entry moves with its lines.
+
+use crate::entries::{Entry, Places, is_gap};
+use crate::lines::{is_blank_line, is_first_on_line, is_line_start, lines, next_line, skip_blanks, slice, spaces};
+use crate::problem::{Problem, Result};
+use crate::text::{Span, line_start};
+use crate::tree::{Comment, NodeId};
+use std::ops::Range;
+
+/// Comments that touch each other.
+type Block = Span;
+
+#[derive(Clone, Debug)]
+pub(crate) struct Layout {
+    pub(crate) entries: Vec<Entry>,
+    /// The lines of each entry with its own comments. In brackets, only its characters.
+    pub(crate) parts: Vec<Span>,
+    /// Entries can only change places inside of a group.
+    pub(crate) groups: Vec<Range<usize>>,
+    /// The comments for which a rule decides, because it is not obvious whether they stay.
+    pub(crate) fixed: Vec<Fixed>,
+    /// The column of the entries if the first one stands behind a dash.
+    pub(crate) behind_dash: Option<usize>,
+}
+
+/// A comment that touches an entry.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Fixed {
+    pub(crate) comment: Span,
+    /// The entry that it touches.
+    pub(crate) index: usize,
+    pub(crate) why: Why,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Why {
+    /// It can be about the whole file.
+    Top,
+    /// More entries follow, and none of them has a comment of its own.
+    Heading,
+    /// Nothing follows, such as for an entry that is commented out.
+    End,
+    /// It goes with the entry above, because it looks like switched-off lines of it.
+    SwitchedOff,
+}
+
+/// The comments between two entries.
+#[derive(Default)]
+struct Between {
+    /// The end of the lines above, with the comments that belong to them.
+    end: usize,
+    /// The comments directly above the next entry.
+    above: Option<Block>,
+    has_blank_above: bool,
+    /// Comments that touch no entry.
+    has_others: bool,
+    /// The comments directly below the last entry.
+    below: Option<Block>,
+    /// The first line that is switched off in the entry above.
+    switched_off: Option<Block>,
+}
+
+impl Layout {
+    pub(crate) fn of(places: &Places, owner: NodeId) -> Result<Layout> {
+        Layout::with(places, owner, |_, _| true)
+    }
+
+    /// `stays` is false if a comment that touches an entry in this way belongs to it.
+    fn with(places: &Places, owner: NodeId, stays: impl Fn(Why, usize) -> bool) -> Result<Layout> {
+        let entries = places.entries(owner).to_vec();
+        if places.is_flow(owner) {
+            Layout::in_brackets(places, owner, entries)
+        } else {
+            Ok(Layout::of_lines(places, entries, stays))
+        }
+    }
+
+    fn in_brackets(places: &Places, owner: NodeId, entries: Vec<Entry>) -> Result<Layout> {
+        let node = places.node(owner);
+        if let Some(comment) = places
+            .comments_between(node.span.start as usize, places.end(owner))
+            .first()
+        {
+            let message = "it is not clear which entry a comment in brackets belongs to";
+            return Err(Problem::new("unclear-comment", message, "").at(places.tree.place(comment.span.start)));
+        }
+        let part = |entry: &Entry| Span::new(entry.start, end_of(places, entry));
+        Ok(Layout {
+            parts: entries.iter().map(part).collect(),
+            groups: groups(places, &entries, |_| false),
+            fixed: Vec::new(),
+            behind_dash: None,
+            entries,
+        })
+    }
+
+    fn of_lines(places: &Places, entries: Vec<Entry>, stays: impl Fn(Why, usize) -> bool) -> Layout {
+        let mut around: Vec<Between> = (0..=entries.len())
+            .map(|index| between(places, &entries, index))
+            .collect();
+        if let Some(last) = around.last_mut().filter(|_| !stays(Why::End, 0))
+            && let Some(below) = last.below.take()
+        {
+            last.end = next_line(places.text, below.end as usize);
+        }
+        let has_top = stays(Why::Top, 0) && is_top_comment(places, &entries, around.first());
+        let mut has_heading = false;
+        // from the end, because a heading ends the group above it
+        let mut fixed = Vec::new();
+        let mut is_fixed = vec![false; entries.len()];
+        let mut is_named = false;
+        for (index, (entry, here)) in entries.iter().zip(&around).enumerate().rev() {
+            let next = around.get(index + 1).filter(|_| index + 1 < entries.len());
+            let follows = next.is_some_and(|next| !next.has_blank_above_entry(places, entries.get(index + 1)));
+            let is_merge = is_merge(places, entry);
+            let why = if has_top && index == 0 {
+                Some(Why::Top)
+            } else if (here.has_blank_above || index == 0 && has_heading)
+                && follows
+                && !is_named
+                && !is_merge
+                && stays(Why::Heading, index)
+            {
+                has_heading |= here.above.is_some();
+                Some(Why::Heading)
+            } else {
+                None
+            };
+            match (here.above, why) {
+                (Some(comment), Some(why)) => {
+                    fixed.push(Fixed { comment, index, why });
+                    if let Some(is_fixed) = is_fixed.get_mut(index) {
+                        *is_fixed = true;
+                    }
+                    is_named = false;
+                }
+                (Some(_), None) => is_named = true,
+                (None, _) => {}
+            }
+            is_named &= !here.has_others && !is_merge;
+        }
+        fixed.reverse();
+        let is_fixed = |index: usize| is_fixed.get(index) == Some(&true);
+        let part = |(index, entry): (usize, &Entry)| {
+            let above = around
+                .get(index)
+                .and_then(|here| here.above)
+                .filter(|_| !is_fixed(index));
+            let start = above.map_or(entry.start, |above| above.start as usize);
+            let start = if is_first_on_line(places.text, start) {
+                places.line_start(start)
+            } else {
+                start
+            };
+            Span::new(start, around.get(index + 1).map_or(start, |next| next.end))
+        };
+        let parts = entries.iter().enumerate().map(part).collect();
+        let is_border = |index: usize| is_fixed(index) || around.get(index).is_some_and(|here| here.has_others);
+        let groups = groups(places, &entries, is_border);
+        if let Some(comment) = around.last().and_then(|last| last.below)
+            && let Some(index) = entries.len().checked_sub(1)
+        {
+            let why = Why::End;
+            fixed.push(Fixed { comment, index, why });
+        }
+        let switched_off = around.iter().skip(1).enumerate();
+        fixed.extend(switched_off.filter_map(|(index, here)| {
+            let (comment, why) = (here.switched_off?, Why::SwitchedOff);
+            Some(Fixed { comment, index, why })
+        }));
+        let first = entries
+            .first()
+            .filter(|first| !is_first_on_line(places.text, first.start));
+        Layout {
+            parts,
+            groups,
+            fixed,
+            behind_dash: first.map(|first| places.column(first.start)),
+            entries,
+        }
+    }
+
+    /// The blanks in front of an entry behind a dash, and the lines of the entry.
+    pub(crate) fn lines<'t>(&self, places: &Places<'t>, index: usize) -> (String, &'t str) {
+        let part = self.parts.get(index).copied().unwrap_or_default();
+        let text = slice(places.text, part.start as usize, part.end as usize);
+        let column = self.behind_dash.filter(|_| index == 0).unwrap_or_default();
+        (spaces(column), text)
+    }
+
+    /// What stands between an entry and the one above it.
+    pub(crate) fn gap<'t>(&self, places: &Places<'t>, index: usize) -> &'t str {
+        let end = index.checked_sub(1).and_then(|index| self.parts.get(index));
+        let (Some(end), Some(start)) = (end, self.parts.get(index)) else {
+            return "";
+        };
+        slice(places.text, end.end as usize, start.start as usize)
+    }
+}
+
+/// Checks that entries only changed their places: each one has the lines and the comments that it had, no one has left its
+/// group, and what stands between the groups still does. `order` has the old index of each entry.
+pub(crate) fn check_order(before: &Places, after: &Places, owner: NodeId, order: &[usize]) -> Result<()> {
+    let old = Layout::of(before, owner)?;
+    if !after.tree.has_node(owner) {
+        return Err(Problem::new("other-lines", "the number of entries changes", ""));
+    }
+    // an entry with a comment can become the first one or the last one of the file or of a group
+    let is_known = |why: Why, index: usize| {
+        let is_same = |fixed: &Fixed| fixed.why == why && (why != Why::Heading || fixed.index == index);
+        old.fixed.iter().any(is_same)
+    };
+    let new = Layout::with(after, owner, is_known)?;
+    let wrong = |index: usize, message: &str| {
+        let place = old
+            .entries
+            .get(index)
+            .map(|entry| before.tree.place(entry.start as u32));
+        let problem = Problem::new("other-lines", message, "");
+        place.map_or(problem.clone(), |place| problem.at(place))
+    };
+    if new.parts.len() != order.len() || old.parts.len() != order.len() {
+        return Err(wrong(0, "the number of entries changes"));
+    }
+    for group in &old.groups {
+        let mut found: Vec<_> = order.get(group.clone()).unwrap_or_default().to_vec();
+        found.sort_unstable();
+        if !found.iter().copied().eq(group.clone()) {
+            return Err(wrong(group.start, "an entry would leave its group"));
+        }
+    }
+    for (index, from) in order.iter().enumerate() {
+        let ((old_start, old_text), (new_start, new_text)) = (old.lines(before, *from), new.lines(after, index));
+        let is_same_break = old_text.ends_with(['\n', '\r']) != new_text.ends_with(['\n', '\r'])
+            || old_text.ends_with("\r\n") == new_text.ends_with("\r\n");
+        let [old_lines, new_lines] = [old_text, new_text].map(without_last_break);
+        if old_start + old_lines != new_start + new_lines || !is_same_break {
+            return Err(wrong(*from, "an entry would get other lines or comments"));
+        }
+    }
+    let gaps = |layout: &Layout, places: &Places| -> (Vec<Vec<String>>, usize) {
+        let gaps: Vec<&str> = (1..order.len()).map(|index| layout.gap(places, index)).collect();
+        let is_text = |line: &&str| !is_blank_line(line, 0);
+        let texts = gaps
+            .iter()
+            .map(|gap| lines(gap).filter(is_text).map(|line| line.trim().to_string()).collect());
+        (texts.collect(), gaps.iter().map(|gap| lines(gap).count()).sum())
+    };
+    if gaps(&old, before) != gaps(&new, after) {
+        return Err(wrong(0, "something between the entries would change"));
+    }
+    Ok(())
+}
+
+impl Between {
+    fn has_blank_above_entry(&self, places: &Places, entry: Option<&Entry>) -> bool {
+        let start = self
+            .above
+            .map(|above| above.start as usize)
+            .or(entry.map(|entry| entry.start));
+        start.is_some_and(|start| has_blank_line(places.text, self.end, start))
+    }
+}
+
+/// Entries between two borders. A merge key never moves, and nothing goes past it.
+fn groups(places: &Places, entries: &[Entry], is_border: impl Fn(usize) -> bool) -> Vec<Range<usize>> {
+    let mut groups: Vec<Range<usize>> = Vec::new();
+    let mut is_after_merge = false;
+    for (index, entry) in entries.iter().enumerate() {
+        let is_merge = is_merge(places, entry);
+        match groups.last_mut() {
+            Some(last) if !is_border(index) && !is_merge && !is_after_merge => last.end = index + 1,
+            _ => groups.push(index..index + 1),
+        }
+        is_after_merge = is_merge;
+    }
+    groups
+}
+
+fn is_merge(places: &Places, entry: &Entry) -> bool {
+    entry.key.is_some_and(|key| places.tree.is_merge_key(key))
+}
+
+/// The end of the value, or of the key if it has none.
+fn end_of(places: &Places, entry: &Entry) -> usize {
+    let key = entry.key.map_or(entry.start, |key| places.end(key));
+    places.end(entry.value).max(key).max(entry.mark.unwrap_or_default())
+}
+
+/// Looks at the lines between the entry `index` and the one above it.
+fn between(places: &Places, entries: &[Entry], index: usize) -> Between {
+    let text = places.text;
+    let (previous, next) = (
+        index.checked_sub(1).and_then(|index| entries.get(index)),
+        entries.get(index),
+    );
+    let Some(entry) = previous.or(next) else {
+        return Between::default();
+    };
+    let column = places.column(entry.start);
+    let mut end = match previous {
+        Some(previous) => {
+            let end = end_of(places, previous);
+            if is_line_start(text, end) {
+                end
+            } else {
+                next_line(text, end)
+            }
+        }
+        None => {
+            let document = places.node(entry.owner).document as usize;
+            let start = places.range_in_document(entries, 0).start as usize;
+            let is_root = places.root(document) == Some(entry.owner);
+            start.max(if is_root { places.after_start_mark(document) } else { 0 })
+        }
+    };
+    // comments that count for a map around this one can still be about its last entry
+    let (limit, next_content) = next.map_or_else(
+        || {
+            let limit = places.range_in_document(entries, index - 1).end as usize;
+            (limit, next_content(places, end))
+        },
+        |next| (next.start, next.start),
+    );
+    let comments: Vec<&Comment> = places
+        .comments_between(end, next_content)
+        .iter()
+        .filter(|comment| comment.has_own_line)
+        .collect();
+    let is_deeper = |comment: &&Comment| {
+        let start = comment.span.start as usize;
+        start < limit && places.column(start) > column
+    };
+    let deeper = comments.iter().rposition(is_deeper).filter(|_| previous.is_some());
+    let deeper = deeper.map_or(0, |last| last + 1);
+    let mut line = deeper
+        .checked_sub(1)
+        .and_then(|last| comments.get(last))
+        .map_or(end, |last| next_line(text, last.span.end as usize));
+    let is_off = |comment: &&&Comment| {
+        let touches = !has_blank_line(text, line, comment.span.start as usize);
+        line = next_line(text, comment.span.end as usize);
+        touches && previous.is_some_and(|previous| is_off_in(places, previous, comment))
+    };
+    let off = comments.iter().skip(deeper).take_while(is_off).count();
+    let switched_off = comments.get(deeper).filter(|_| off > 0).map(|comment| comment.span);
+    let (inside, rest) = comments.split_at(deeper + off);
+    if let Some(last) = inside.last() {
+        end = next_line(text, last.span.end as usize);
+    }
+    let mut blocks: Vec<Block> = Vec::new();
+    for comment in rest.iter().filter(|comment| (comment.span.start as usize) < limit) {
+        match blocks.last_mut() {
+            Some(block) if !has_blank_line(text, next_line(text, block.end as usize), comment.span.start as usize) => {
+                block.end = comment.span.end;
+            }
+            _ => blocks.push(comment.span),
+        }
+    }
+    let touches_next =
+        |block: &Block| next.is_some_and(|next| !has_blank_line(text, next_line(text, block.end as usize), next.start));
+    let above = blocks.last().copied().filter(touches_next);
+    blocks.truncate(blocks.len() - usize::from(above.is_some()));
+    let touches_previous = |block: &Block| {
+        previous.is_some()
+            && places.column(block.start as usize) == column
+            && !has_blank_line(text, end, block.start as usize)
+    };
+    let first = blocks.first().copied().filter(touches_previous);
+    let off_here = rest.first().filter(|comment| {
+        let is_near = !has_blank_line(text, end, comment.span.start as usize);
+        next.is_none() && is_near && is_off_beside(places, entry, column, comment)
+    });
+    let first = first.or(off_here.map(|comment| comment.span));
+    if let (Some(first), Some(_)) = (first, next) {
+        end = next_line(text, first.end as usize);
+        blocks.remove(0);
+    }
+    // the line of the key or the dash above counts as a line
+    let from = if previous.is_none() && !is_line_start(text, end) {
+        next_line(text, end)
+    } else {
+        end
+    };
+    Between {
+        end,
+        has_blank_above: above.is_some_and(|above| {
+            let from = blocks.last().map_or(from, |block| next_line(text, block.end as usize));
+            has_blank_line(text, from, above.start as usize)
+        }),
+        above,
+        has_others: !blocks.is_empty(),
+        below: first.filter(|_| next.is_none()),
+        switched_off,
+    }
+}
+
+/// The next token that is no blank, no comment and no action.
+fn next_content(places: &Places, at: usize) -> usize {
+    let tokens = places.tree.tokens();
+    let first = tokens.partition_point(|token| (token.span.start as usize) < at);
+    let mut rest = tokens.get(first..).unwrap_or_default().iter();
+    rest.find(|token| !is_gap(token.kind))
+        .map_or(places.text.len(), |token| token.span.start as usize)
+}
+
+/// A comment that looks like a key or an item without its `#`.
+struct Code {
+    column: usize,
+    has_indent: bool,
+    is_item: bool,
+}
+
+impl Code {
+    fn of(places: &Places, comment: &Comment) -> Option<Code> {
+        let text = places.comment_text(comment);
+        let behind = text.trim_start_matches('#');
+        let code = behind.trim_start_matches(' ');
+        let is_item = code == "-" || code.starts_with("- ");
+        let is_key = code.split_once(':').is_some_and(|(key, value)| {
+            !key.is_empty() && !key.contains([' ', '\t']) && (value.is_empty() || value.starts_with(' '))
+        });
+        (is_item || is_key).then(|| Code {
+            column: places.column(comment.span.start as usize) + text.len() - code.len(),
+            has_indent: behind.len() > code.len() + 1,
+            is_item,
+        })
+    }
+}
+
+/// True for a switched-off line inside of the value of an entry, such as `#    restart: always` below a service.
+fn is_off_in(places: &Places, entry: &Entry, comment: &Comment) -> bool {
+    let Some(inner) = places.entries(entry.value).first().copied() else {
+        return false;
+    };
+    let column = places.column(inner.start);
+    let is_block = places.is_block_collection(entry.value);
+    // the items of a list can stand in the column of its key
+    let is_list_below = column == places.column(entry.start) && inner.key.is_none();
+    is_block
+        && Code::of(places, comment).is_some_and(|code| {
+            code.has_indent && code.column >= column.max(1)
+                || is_list_below && code.is_item && places.column(comment.span.start as usize) == column
+        })
+}
+
+/// True for a switched-off entry below the last one, although its `#` stands further left.
+fn is_off_beside(places: &Places, last: &Entry, column: usize, comment: &Comment) -> bool {
+    Code::of(places, comment).is_some_and(|code| {
+        code.has_indent && code.column >= column
+            || last.key.is_none() && code.is_item && places.column(comment.span.start as usize) == column
+    })
+}
+
+/// True if there is a blank line between the start of a line and a place on another line. It can also be the end of a text
+/// behind `|+`.
+fn has_blank_line(text: &str, mut at: usize, end: usize) -> bool {
+    let above = without_last_break(slice(text, 0, at));
+    if at > 0 && is_line_start(text, at) && is_blank_line(text, line_start(text, above.len())) {
+        return true;
+    }
+    while at < end {
+        if is_blank_line(text, at) && skip_blanks(text, at) < end {
+            return true;
+        }
+        at = next_line(text, at);
+    }
+    false
+}
+
+/// The first comment of a document can be about all of it.
+fn is_top_comment(places: &Places, entries: &[Entry], first: Option<&Between>) -> bool {
+    let is_root = |entry: &Entry| places.tree.parent(entry.owner).is_none();
+    entries.first().is_some_and(is_root) && first.is_some_and(|first| first.above.is_some() && !first.has_others)
+}
+
+pub(crate) fn without_last_break(text: &str) -> &str {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    text.strip_suffix('\r').unwrap_or(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::change::Edit;
+    use crate::expected::Expected;
+    use crate::parse;
+
+    /// Each entry with its lines, `|` between two groups, and the comments that stay.
+    fn shown(text: &str, path: &str) -> String {
+        let tree = parse(text).valid().unwrap();
+        let places = Places::new(&tree);
+        let owner = tree.find(0, &path.parse().unwrap()).unwrap().value;
+        let layout = match Layout::of(&places, owner) {
+            Ok(layout) => layout,
+            Err(problem) => return problem.to_string(),
+        };
+        let part = |index| {
+            let (start, text) = layout.lines(&places, index);
+            (start + without_last_break(text)).replace('\n', "~")
+        };
+        let groups = layout
+            .groups
+            .iter()
+            .map(|group| group.clone().map(part).collect::<Vec<_>>());
+        let groups: Vec<String> = groups.map(|group| group.join(" + ")).collect();
+        let fixed = layout.fixed.iter();
+        let fixed: String = fixed
+            .map(|fixed| format!(" {:?} {}", fixed.why, tree.raw(fixed.comment).replace('\n', "~")))
+            .collect();
+        groups.join(" | ") + &fixed
+    }
+
+    #[test]
+    fn an_entry_has_its_comments() {
+        for (text, path, expected) in [
+            ("b: 1\na: 2\n", "", "b: 1 + a: 2"),
+            ("b: 1 # b\n# a\na: 2\n", "", "b: 1 # b + # a~a: 2"),
+            ("s:\n  # b\n  b: 1\n  a: 2\nz: 1\n", "s", "  # b~  b: 1 +   a: 2"),
+            (
+                "b:\n  x: 1\n  # x\n\n  # y\na: 2\n",
+                "",
+                "b:~  x: 1~  # x~~  # y + a: 2",
+            ),
+            // below, if a blank line follows
+            ("b: 1\n# b\n\na: 2\n", "", "b: 1~# b + a: 2"),
+            (
+                "b: |\n  x\n\n\na: |+\n  y\n\nc: 1\n",
+                "",
+                "b: |~  x + a: |+~  y~ + c: 1",
+            ),
+            ("- b: 1\n  # a\n  a: 2\n", "[0]", "  b: 1 +   # a~  a: 2"),
+            ("x: {b: 1, a: [1, 2]}\n", "x", "b: 1 + a: [1, 2]"),
+            ("x: [b, , a: 1]\n", "x", "line 1, column 7: "),
+        ] {
+            if !expected.starts_with("line") {
+                assert_eq!(shown(text, path), expected, "{text}");
+            }
+        }
+        let unclear = shown("x: [b, # b\n  a]\n", "x");
+        assert!(unclear.contains("a comment in brackets"), "{unclear}");
+    }
+
+    #[test]
+    fn some_comments_stay_and_divide_the_entries() {
+        for (text, path, expected) in [
+            // alone
+            ("b: 1\n\n# x\n\na: 2\n", "", "b: 1 | a: 2"),
+            ("s:\n  b: 1\n# x\n\n  a: 2\n", "s", "  b: 1 |   a: 2"),
+            // a heading above several entries
+            ("c: 1\n\n# x\nb: 1\na: 2\n", "", "c: 1 | b: 1 + a: 2 Heading # x"),
+            ("s:\n\n  # x\n  b: 1\n  a: 2\n", "s", "  b: 1 +   a: 2 Heading # x"),
+            // the only entry, or each one has a comment
+            ("c: 1\n\n# x\nb: 1\n\na: 2\n", "", "c: 1 + # x~b: 1 + a: 2"),
+            ("c: 1\n\n# b\nb: 1\n# a\na: 2\n", "", "c: 1 + # b~b: 1 + # a~a: 2"),
+            (
+                "c: 1\n\n# x\nb: 1\na: 1\n\n# y\nd: 1\ne: 1\n",
+                "",
+                "c: 1 | b: 1 + a: 1 | d: 1 + e: 1 Heading # x Heading # y",
+            ),
+            // at the top and at the end
+            ("# x\n# y\nb: 1\n\na: 2\n", "", "b: 1 + a: 2 Top # x~# y"),
+            ("# x\n\n# y\nb: 1\n\na: 2\n", "", "# y~b: 1 + a: 2"),
+            (
+                "s:\n  b: 1\n  a: 2\n  # x: 3\nz: 1\n",
+                "s",
+                "  b: 1 +   a: 2 End # x: 3",
+            ),
+            ("---\n# x\nb: 1\na: 2\n...\n", "", "b: 1 + a: 2 Top # x"),
+            // nothing goes past a merge key
+            (
+                "x: &x {}\ns:\n  c: 1\n  <<: *x\n  b: 1\n  a: 1\n",
+                "s",
+                "  c: 1 |   <<: *x |   b: 1 +   a: 1",
+            ),
+        ] {
+            assert_eq!(shown(text, path), expected, "{text}");
+        }
+    }
+
+    fn proven(before: &str, after: &str, order: &[usize]) -> Result<()> {
+        let tree = parse(before).valid().unwrap();
+        let places = Places::new(&tree);
+        let mut expected = Expected::like(&places);
+        expected.reorder(tree.first_root().unwrap(), order.to_vec());
+        let whole = Edit {
+            span: Span::new(0, before.len()),
+            text: after.into(),
+        };
+        expected.prove(&places, &[whole]).map(drop)
+    }
+
+    #[test]
+    fn the_proof_sees_a_line_or_a_comment_at_another_entry() {
+        for (before, after, order) in [
+            ("b: 1 # b\n# a\na: 2\n", "# a\na: 2\nb: 1 # b\n", [1, 0]),
+            ("b: 1\n\na: 2\n", "a: 2\n\nb: 1\n", [1, 0]),
+            ("b: 1\n# b\n\na: 2\n", "a: 2\n\nb: 1\n# b\n", [1, 0]),
+            ("b: 1\na: 2", "a: 2\nb: 1", [1, 0]),
+            ("{b: 1, a: 2}\n", "{a: 2, b: 1}\n", [1, 0]),
+        ] {
+            proven(before, after, &order).unwrap();
+        }
+        let two = "b: 1 # b\n# a\na: 2\n";
+        for (before, after, order, code) in [
+            // the comments change their entry
+            (two, "# a\nb: 1\na: 2 # b\n", [0, 1], "other-lines"),
+            (two, "a: 2\n# a\nb: 1 # b\n", [1, 0], "other-lines"),
+            (two, "a: 2 # b\n# a\nb: 1\n", [1, 0], "other-lines"),
+            ("b: 1\n# a\na: 2\n", "a: 2\nb: 1\n# a\n", [1, 0], "other-lines"),
+            // another order than the one that was asked for
+            (two, "# a\na: 2\nb: 1 # b\n", [0, 1], "other-data"),
+            // other characters with the same meaning
+            ("b: 1\na: 2\n", "a: 2\nb:  1\n", [1, 0], "other-lines"),
+            ("b: 1\na: x\n", "a: 'x'\nb: 1\n", [1, 0], "other-lines"),
+            ("b: 1\na: 2\n", "a: 2\n\nb: 1\n", [1, 0], "other-lines"),
+            ("b: 1\na: 2\n", "a: 2\n", [1, 0], "other-data"),
+            // the comment would be a part of the one at the top
+            (
+                "# x\nb: 1\n# a\na: 2\n",
+                "# x\n# a\na: 2\nb: 1\n",
+                [1, 0],
+                "other-lines",
+            ),
+            // past a comment that stands alone
+            ("b: 1\n\n# x\n\na: 2\n", "a: 2\n\n# x\n\nb: 1\n", [1, 0], "other-lines"),
+        ] {
+            let problem = proven(before, after, &order).unwrap_err();
+            assert_eq!(problem.code, code, "{after}: {problem}");
+        }
+    }
+}
