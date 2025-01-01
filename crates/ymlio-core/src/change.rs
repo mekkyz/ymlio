@@ -16,6 +16,8 @@ pub enum Action {
     Delete,
     /// The key gets this name, and its value stays.
     Rename(String),
+    /// The entries of a map or a list have another order.
+    Sort,
 }
 
 /// One change to the data.
