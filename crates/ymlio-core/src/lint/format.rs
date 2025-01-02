@@ -1,6 +1,6 @@
 //! Output formats for findings.
 
-use super::{Finding, Rule};
+use super::{AnyRule, Finding, Rule};
 use crate::json;
 use crate::problem::{Problem, Result};
 use crate::text::{excerpt, on_one_line, visible};
@@ -9,11 +9,11 @@ use std::str::FromStr;
 
 /// The findings of one file.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Checked {
+pub struct Checked<AnyRule = Rule> {
     /// The file name, with `/` between folders.
     pub name: String,
     /// What was found in it.
-    pub findings: Vec<Finding>,
+    pub findings: Vec<Finding<AnyRule>>,
 }
 
 /// An output format.
@@ -45,7 +45,7 @@ impl Format {
     }
 
     /// Formats the findings of all files.
-    pub fn write(self, files: &[Checked]) -> String {
+    pub fn write<Rule: AnyRule>(self, files: &[Checked<Rule>]) -> String {
         match self {
             Format::Text => for_each_finding(files, "", text_line),
             Format::GitHub => for_each_finding(files, "", github_line),
@@ -70,15 +70,15 @@ impl FromStr for Format {
     }
 }
 
-fn for_each_finding(files: &[Checked], between: &str, write: fn(&str, &Finding) -> String) -> String {
-    let in_file = |file: &Checked| {
+fn for_each_finding<Rule>(files: &[Checked<Rule>], between: &str, write: fn(&str, &Finding<Rule>) -> String) -> String {
+    let in_file = |file: &Checked<Rule>| {
         let lines = file.findings.iter().map(|finding| write(&file.name, finding));
         lines.collect::<Vec<_>>()
     };
     files.iter().flat_map(in_file).collect::<Vec<_>>().join(between)
 }
 
-fn text_line(name: &str, finding: &Finding) -> String {
+fn text_line<Rule: AnyRule>(name: &str, finding: &Finding<Rule>) -> String {
     let (line, column) = (finding.place.line, finding.place.column);
     let text = format!(
         "{name}:{line}:{column}: {} {} ({})",
@@ -87,7 +87,7 @@ fn text_line(name: &str, finding: &Finding) -> String {
     on_one_line(&visible(&text)).into_owned() + "\n"
 }
 
-fn github_line(name: &str, finding: &Finding) -> String {
+fn github_line<Rule: AnyRule>(name: &str, finding: &Finding<Rule>) -> String {
     let in_text = |text: &str| {
         on_one_line(&visible(
             &text.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A"),
@@ -106,7 +106,7 @@ fn github_line(name: &str, finding: &Finding) -> String {
     )
 }
 
-fn json_object(name: &str, finding: &Finding) -> String {
+fn json_object<Rule: AnyRule>(name: &str, finding: &Finding<Rule>) -> String {
     format!(
         "  {{\n    \"file\": {},\n    \"line\": {},\n    \"column\": {},\n    \"rule\": \"{}\",\n    \"message\": {},\n    \
          \"fix\": {}\n  }}",
@@ -119,8 +119,9 @@ fn json_object(name: &str, finding: &Finding) -> String {
     )
 }
 
-fn sarif(files: &[Checked]) -> String {
-    let rules = Rule::ALL.map(sarif_rule).join(",\n");
+fn sarif<Rule: AnyRule>(files: &[Checked<Rule>]) -> String {
+    let rules = Rule::RULES.iter().copied().map(sarif_rule);
+    let rules = rules.collect::<Vec<_>>().join(",\n");
     let results = for_each_finding(files, ",\n", sarif_result);
     let results = if results.is_empty() {
         "[]".to_string()
@@ -153,11 +154,11 @@ fn sarif(files: &[Checked]) -> String {
     )
 }
 
-fn sarif_level(rule: Rule) -> &'static str {
+fn sarif_level<Rule: AnyRule>(rule: Rule) -> &'static str {
     if rule.is_error() { "error" } else { "warning" }
 }
 
-fn sarif_rule(rule: Rule) -> String {
+fn sarif_rule<Rule: AnyRule>(rule: Rule) -> String {
     format!(
         "            {{\"id\": \"{rule}\", \"shortDescription\": {{\"text\": {}}}, \"fullDescription\": {{\"text\": {}}}, \
          \"help\": {{\"text\": {}}}, \"defaultConfiguration\": {{\"level\": \"{}\"}}}}",
@@ -168,9 +169,9 @@ fn sarif_rule(rule: Rule) -> String {
     )
 }
 
-fn sarif_result(name: &str, finding: &Finding) -> String {
+fn sarif_result<Rule: AnyRule>(name: &str, finding: &Finding<Rule>) -> String {
     let rule = finding.rule;
-    let index = Rule::ALL.iter().position(|one| *one == rule).unwrap_or_default();
+    let index = Rule::RULES.iter().position(|one| *one == rule).unwrap_or_default();
     // brackets followed by parentheses would become a link
     let message = format!("{} {}", finding.message, finding.fix).replace("](", "] (");
     let (start, end) = (finding.place, finding.end);

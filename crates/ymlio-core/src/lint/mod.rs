@@ -24,6 +24,37 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
 
+/// What the output [`Format`]s need to know about a rule.
+pub trait AnyRule: Copy + PartialEq + fmt::Display + 'static {
+    /// All rules of this kind.
+    const RULES: &'static [Self];
+
+    /// What the rule finds, in a few words.
+    fn summary(self) -> &'static str;
+
+    /// What happens and what helps.
+    fn explanation(self) -> &'static str;
+
+    /// True if programs cannot read the file because of it.
+    fn is_error(self) -> bool;
+}
+
+impl AnyRule for Rule {
+    const RULES: &'static [Rule] = &Rule::ALL;
+
+    fn summary(self) -> &'static str {
+        self.summary()
+    }
+
+    fn explanation(self) -> &'static str {
+        self.explanation()
+    }
+
+    fn is_error(self) -> bool {
+        self.is_error()
+    }
+}
+
 /// A lint rule.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Rule {
@@ -184,9 +215,9 @@ impl FromStr for Rule {
 
 /// One finding.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Finding {
+pub struct Finding<AnyRule = Rule> {
     /// The rule.
-    pub rule: Rule,
+    pub rule: AnyRule,
     /// The start.
     pub place: Place,
     /// The end.
@@ -274,7 +305,7 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
     })
 }
 
-fn add_line_hashes(text: &str, findings: &mut [Finding]) {
+pub(crate) fn add_line_hashes<Rule>(text: &str, findings: &mut [Finding<Rule>]) {
     if findings.is_empty() {
         return;
     }
