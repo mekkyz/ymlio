@@ -221,7 +221,7 @@ fn without_nested(targets: Vec<Target>, work: &Work) -> Result<Vec<(usize, Path)
             (None, _) => outer.push(target.clone()),
             (Some(_), Work::Delete { .. }) => {}
             // only the characters of the keys change, and they do not overlap
-            (Some(_), Work::Rename { .. }) => outer.push(target.clone()),
+            (Some(_), Work::Rename { .. } | Work::Sort { .. }) => outer.push(target.clone()),
             (Some(around), Work::Set { .. }) => {
                 let message = format!("{} is inside of {around}, so both cannot be set", target.1);
                 return Err(Failure::new(message).tip("name one of them"));

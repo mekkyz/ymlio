@@ -28,6 +28,7 @@ every path with its value.
 - [set](ymlio-set.md): change or add values
 - [delete](ymlio-delete.md): remove entries
 - [rename](ymlio-rename.md): give a key another name
+- [sort](ymlio-sort.md): put keys or items in order
 - [edit](ymlio-edit.md): open one part in your editor
 - [patch](ymlio-patch.md): apply a JSON Patch
 

@@ -14,7 +14,9 @@ use crate::output::{plural, say_note};
 use crate::places::{Wanted, has_value, line_in_list};
 use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
-use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, TokenKind, Tree, parse};
+use ymlio_core::{
+    Action, Address, Change, Changed, Editor, Kind, Note, Path, Problem, SortOptions, Step, TokenKind, Tree, parse,
+};
 
 pub(super) struct FileChange {
     pub(super) place: String,
@@ -255,6 +257,7 @@ impl Changing<'_> {
         let mut editor = Editor::new(self.tree).map_err(in_file)?;
         let mut values = Vec::new();
         let (mut is_meant, mut deleted) = (false, Deleted::default());
+        let mut sorted = Vec::new();
         for (number, work) in self.request.steps.iter().enumerate() {
             let is_set = work.is_set();
             // an earlier step may have added the place of this one, but paths to delete belong to the old text
@@ -269,6 +272,16 @@ impl Changing<'_> {
             }
             if let Work::Rename { wanted, name } = work {
                 values.extend(self.new_names(wanted, found, name, &mut editor)?);
+                continue;
+            }
+            if let Work::Sort { options, .. } = work {
+                let count = found.len();
+                let found = found.into_iter().filter(|place| self.can_sort(work, options, place));
+                let found: Vec<_> = found.collect();
+                if found.is_empty() && count > 0 && !self.is_one_of_several {
+                    return Err(nothing_to_sort(work, count).in_file(self.source.shown_name()));
+                }
+                sorted.extend(found);
                 continue;
             }
             for (document, path) in found {
@@ -287,12 +300,14 @@ impl Changing<'_> {
             }
         }
         count.other_files += usize::from(!is_meant);
+        self.sort(&sorted, &mut editor)?;
         if values.is_empty() && editor.text() == self.tree.text() {
             return Ok(None);
         }
         let has_star = self.request.has_star();
         deleted.delete(&mut editor, has_star).map_err(in_file)?;
         let mut after = editor.finish().map_err(in_file)?;
+        values.extend(self.new_orders(&after.changes));
         let mut notes: Vec<Note> = Vec::new();
         for note in after.notes {
             // the list of all values shows the new ones
@@ -317,6 +332,34 @@ impl Changing<'_> {
             after,
             values,
         }))
+    }
+
+    /// The maps and lists with another order, from the top of the file to its end.
+    fn new_orders(&self, changes: &[Change]) -> Vec<ChangedValue> {
+        let sorted = changes.iter().filter(|change| change.action == Action::Sort);
+        let mut found: Vec<_> = sorted
+            .filter_map(|change| Some((change, self.tree.find(change.document, &change.path).ok()?)))
+            .collect();
+        found.sort_by_key(|(_, found)| self.tree.node(found.value).span.start);
+        let value = |(change, found): (&Change, ymlio_core::Found)| ChangedValue {
+            line: line_in_list(self.tree, &found),
+            path: change.path.to_string(),
+            old: None,
+            new: None,
+            name: None,
+        };
+        found.into_iter().map(value).collect()
+    }
+
+    /// A star leads to single values too, and `[**]` to lists that nobody thought of.
+    fn can_sort(&self, work: &Work, options: &SortOptions, (document, path): &(usize, Path)) -> bool {
+        let kind = self
+            .tree
+            .find(*document, path)
+            .map(|found| self.tree.node(found.value).kind);
+        let is_deep = work.wanted().address().is_some_and(Address::is_only_for_existing);
+        let takes_lists = !is_deep || options.values || options.by.is_some();
+        !work.has_star() || kind.is_ok_and(|kind| kind == Kind::Map || kind == Kind::List && takes_lists)
     }
 
     /// Renames the keys, each one once however its path is written, and lists them.
@@ -573,6 +616,20 @@ impl Changing<'_> {
             return Err(several_documents(targets.found.len(), work).in_file(self.source.shown_name()));
         }
         Ok(targets)
+    }
+}
+
+/// The failure if a path with a star leads only to values that are not sorted.
+fn nothing_to_sort(work: &Work, count: usize) -> Failure {
+    let path = work.wanted().address().map(ToString::to_string).unwrap_or_default();
+    let failure = Failure::new(format!(
+        "{} at {path}, but no map that can be sorted",
+        plural(count, "value")
+    ));
+    if work.wanted().address().is_some_and(Address::is_only_for_existing) {
+        failure.tip("--by or --values also sorts lists")
+    } else {
+        failure
     }
 }
 

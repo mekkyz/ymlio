@@ -13,6 +13,7 @@ const COMMANDS: &[&str] = &[
     "set",
     "delete",
     "rename",
+    "sort",
     "edit",
     "patch",
     "paths",

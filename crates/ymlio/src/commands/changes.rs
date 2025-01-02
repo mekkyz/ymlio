@@ -14,8 +14,8 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
-    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree,
-    delete_order, is_go_action, is_helm_action, json, parse, shown_action,
+    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, SortOptions, Step,
+    Style, Tree, delete_order, is_go_action, is_helm_action, json, parse, shown_action,
 };
 
 /// The tip for the one of several entries that cannot change. An example has to leave it out.
@@ -55,15 +55,19 @@ pub(super) enum Work {
     Set { wanted: Wanted, value: String },
     Delete { wanted: Wanted },
     Rename { wanted: Wanted, name: String },
+    Sort { wanted: Wanted, options: SortOptions },
 }
 
 impl Work {
     pub(super) fn wanted(&self) -> &Wanted {
-        let (Work::Set { wanted, .. } | Work::Delete { wanted } | Work::Rename { wanted, .. }) = self;
+        let (Work::Set { wanted, .. }
+        | Work::Delete { wanted }
+        | Work::Rename { wanted, .. }
+        | Work::Sort { wanted, .. }) = self;
         wanted
     }
 
-    /// The other ones take something away that is gone the second time.
+    /// The other ones never add a value.
     pub(super) fn is_set(&self) -> bool {
         matches!(self, Work::Set { .. })
     }
@@ -101,7 +105,10 @@ impl Request {
     pub(super) fn with_other_path(&self, path: &Address, other: &Address) -> Request {
         let mut steps = self.steps.clone();
         for work in &mut steps {
-            let (Work::Set { wanted, .. } | Work::Delete { wanted } | Work::Rename { wanted, .. }) = work;
+            let (Work::Set { wanted, .. }
+            | Work::Delete { wanted }
+            | Work::Rename { wanted, .. }
+            | Work::Sort { wanted, .. }) = work;
             if wanted.address() == Some(path) {
                 *wanted = Wanted::Path {
                     typed: other.to_string(),
@@ -233,6 +240,7 @@ impl Changing<'_> {
         let in_file = |problem: Problem| Failure::from(problem).in_file(source.shown_name());
         let mut editor = Editor::new(tree).map_err(in_file)?;
         let mut deleted = Deleted::default();
+        let mut sorted = Vec::new();
         for (number, step) in request.steps.iter().enumerate() {
             match step {
                 Work::Set { wanted, value } => {
@@ -262,8 +270,12 @@ impl Changing<'_> {
                     let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
                     self.rename(wanted, &found, name, &mut editor)?;
                 }
+                Work::Sort { wanted, .. } => {
+                    sorted.extend(request.choice.several(call, source, (tree, tree), wanted, false)?);
+                }
             }
         }
+        self.sort(&sorted, &mut editor)?;
         deleted.delete(&mut editor, request.has_star()).map_err(in_file)?;
         let mut changed = editor.finish().map_err(in_file)?;
         let elsewhere = changed
@@ -273,6 +285,43 @@ impl Changing<'_> {
         let elsewhere: Vec<Note> = elsewhere.collect();
         changed.notes.extend(elsewhere);
         Ok(changed)
+    }
+
+    /// The paths of all steps belong to the text before the call, so all of them are sorted together.
+    pub(super) fn sort(&self, places: &[(usize, Path)], editor: &mut Editor) -> Result<()> {
+        let Some(Work::Sort { wanted, options }) = self.request.steps.first() else {
+            return Ok(());
+        };
+        editor.sort(places, options).map(drop).map_err(|(document, problem)| {
+            let tip = match problem.code {
+                "list-of-values" => format!("{} sorts it", self.call.with("--values")),
+                "list-of-maps" => {
+                    let keys = problem.message.split_once(" have ").map_or("", |(_, keys)| keys);
+                    let keys: Vec<&str> = keys.split(", ").filter(|key| !key.is_empty()).collect();
+                    let key = keys.iter().find(|key| **key == "name").or(keys.first());
+                    let with_key = |key: &&str| self.call.with(&format!("--by {}", shell_word(key)));
+                    key.map(with_key).unwrap_or_default()
+                }
+                _ => String::new(),
+            };
+            self.explained(wanted, places, (document, problem)).tip(tip)
+        })
+    }
+
+    /// Names the document if several of them would change.
+    fn explained(
+        &self,
+        wanted: &Wanted,
+        places: &[(usize, Path)],
+        (document, mut problem): (usize, Problem),
+    ) -> Failure {
+        let is_path = matches!(wanted, Wanted::Path { .. });
+        if is_path && places.iter().any(|(other, _)| *other != document) && problem.place.is_none() {
+            problem.message = format!("document {}: {}", document + 1, problem.message);
+        }
+        self.request
+            .choice
+            .explain(self.call, self.source, self.tree, wanted, problem)
     }
 
     /// Only the key on the line of `FILE:LINE`, also if its map has it twice.
@@ -290,15 +339,7 @@ impl Changing<'_> {
             }
             _ => editor.rename(places, name).map(drop),
         };
-        result.map_err(|(document, mut problem)| {
-            let is_path = matches!(wanted, Wanted::Path { .. });
-            if is_path && places.iter().any(|(other, _)| *other != document) && problem.place.is_none() {
-                problem.message = format!("document {}: {}", document + 1, problem.message);
-            }
-            self.request
-                .choice
-                .explain(self.call, self.source, self.tree, wanted, problem)
-        })
+        result.map_err(|problem| self.explained(wanted, places, problem))
     }
 
     /// Why a value could not be written in one of the places.

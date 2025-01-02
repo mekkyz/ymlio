@@ -65,8 +65,8 @@ containers[0].image	nginx:1.27
 containers[1].image	fluent-bit:3.1
 ```
 
-`get`, `paths`, `set`, `delete` and `rename` take such a path, for a file, a folder or a pattern such as `'k8s/*.yml'`. If a file has
-several documents, it is about all of them. `--where` keeps the entries in which a condition is true, and `--without` the others:
+`get`, `paths`, `set`, `delete`, `rename` and `sort` take such a path, for a file, a folder or a pattern such as `'k8s/*.yml'`. If a file
+has several documents, it is about all of them. `--where` keeps the entries in which a condition is true, and `--without` the others:
 
 ```console
 $ ymlio get --path shop.yml 'containers[*]' --where 'containers[*].image=nginx:1.27'
@@ -156,8 +156,8 @@ $ ymlio get shop.yml:6:23
 8443:443
 ```
 
-`get --path` and the lists of `set`, `delete` and `rename` name a value in a folder in the same way. For a map or a list, this is the line
-of its key or its dash. If a value stands on this line, as in `- name: web`, the column is there too. For a key, as in
+`get --path` and the lists of `set`, `delete`, `rename` and `sort` name a value in a folder in the same way. For a map or a list, this is
+the line of its key or its dash. If a value stands on this line, as in `- name: web`, the column is there too. For a key, as in
 `web: {image: nginx:1.27}`, and for one of several values in brackets, as in `[80, 443]`, only `get --path` has it.
 
 For standard input it is `-:5`.

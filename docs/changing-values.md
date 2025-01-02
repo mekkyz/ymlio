@@ -351,6 +351,63 @@ same service. A name inside of a longer text, such as in `http://db:5432`, is no
 If the map has a key with the new name already, `rename` stops. `'services[*].container-name'` is this key in every service, and a folder
 works as with `set`. If a map has the same key twice, `ymlio rename shop.yml:5 cache` renames the one on line 5.
 
+## Put keys or items in order
+
+`ymlio sort` sorts the keys of one map or the items of one list. Each entry moves with its lines and its comments, and no character in them
+changes.
+
+<!-- file: order.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27
+  # The data is in the volume db.
+  db:
+    image: postgres:17
+
+  # Tools
+  mailer:
+    image: mailpit:1
+  cron:
+    image: cron:2
+```
+
+```console
+$ ymlio sort order.yml services
+note: order.yml: line 1: services has 2 parts with a comment between them, and each part is sorted on its own
+note: order.yml: line 8: "# Tools" stays as a heading, it was above "mailer" and is now above "cron"
+changed order.yml (4 lines added, 4 removed, 8 stay exactly as they are)
+$ cat order.yml
+services:
+  # The data is in the volume db.
+  db:
+    image: postgres:17
+  web:
+    image: nginx:1.27
+
+  # Tools
+  cron:
+    image: cron:2
+  mailer:
+    image: mailpit:1
+```
+
+- **Order:** it is the one of the characters, as the rule `key-ordering` of yamllint checks it. Capital letters come first, and `web10`
+  comes before `web2`. Only values that are numbers have the order of numbers.
+- **Which map:** only the one at the path, not the ones inside of it. `''` is the whole file, and `'services[*]'` is every service.
+- **Lists:** `--by name` sorts a list of maps by this key. A list of single values is only sorted with `--values`, because its order can
+  have a meaning, as in `command: [serve, --port, "80"]`.
+- **What stays:** nothing goes past a comment that stands alone between two blank lines, or past a merge key (`<<`). A comment above
+  several entries is their heading, if there is a blank line above it and none of these entries has a comment of its own. The first heading
+  of a map needs no blank line if another heading follows. The comment at the top of a document stays there, and so does one below the last
+  entry. A note names each of these comments if another entry is next to it now. If such a comment is about one entry only, put a blank
+  line below this entry, or above the comment at the end.
+- **Switched-off lines:** a line such as `#    restart: always` below a service goes with this service, although its `#` stands further
+  left.
+- **Anchors:** an entry with an anchor stays above the ones that use it.
+
+If it is not clear where a comment belongs, `sort` stops and says what would help. Lines with `{{ }}` in a template are not sorted.
+
 ## If another tool fits better
 
 [yq](https://github.com/mikefarah/yq) is the better choice for a value that has to be computed, for questions with "or" or "larger than",

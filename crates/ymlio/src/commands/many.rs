@@ -232,6 +232,7 @@ pub(super) fn say_changes(changes: &[FileChange]) {
     let word = |value: &ChangedValue| match (&value.old, &value.new) {
         _ if value.name.is_some() => with_values(value),
         (Some(_), Some(_)) => "changed".into(),
+        (None, None) => "sorted".into(),
         (None, _) => "new".into(),
         (Some(_), None) => "removed".into(),
     };
@@ -275,7 +276,7 @@ fn with_values(value: &ChangedValue) -> String {
         (Some(old), Some(new)) => old_and_new(old, new),
         (None, Some(new)) => format!("new: {}", one_line(new, LONGEST)),
         (Some(old), None) => format!("removed: {}", one_line(old, LONGEST)),
-        (None, None) => String::new(),
+        (None, None) => "sorted".into(),
     }
 }
 
