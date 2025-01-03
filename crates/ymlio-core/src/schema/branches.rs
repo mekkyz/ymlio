@@ -1,0 +1,114 @@
+//! Which part of `anyOf` and `oneOf` people probably meant if none fits.
+
+use super::checker::{Found, Mistake, Outcome};
+use super::rules::Type;
+use crate::tree::{NodeId, Tree};
+use std::cmp::Reverse;
+
+/// First the parts for the right type, then the one that knows the most keys.
+pub(super) fn nearest(tree: &Tree, node: NodeId, parts: Vec<Outcome>) -> Outcome {
+    let types = other_types(node, &parts);
+    let parts: Vec<Outcome> = match parts.iter().any(|part| is_for_type(node, part)) {
+        true => parts.into_iter().filter(|part| is_for_type(node, part)).collect(),
+        false if !types.is_empty() => return Outcome::only(node, Mistake::WrongType(types)),
+        false => parts,
+    };
+    // such as a number or the text ${{ ... }}
+    let has_only_other_form =
+        |part: &Outcome| matches!(part.found.as_slice(), [found] if found.mistake == Mistake::WrongForm);
+    if !types.is_empty() && parts.iter().all(has_only_other_form) {
+        return Outcome::only(node, Mistake::WrongType(types));
+    }
+    if let Some(values) = only_values(node, &parts) {
+        return Outcome::only(node, Mistake::WrongValue(values));
+    }
+    let (parts, wrong_words) = with_fewest_wrong_words(tree, node, parts);
+    if !wrong_words.found.is_empty() {
+        return wrong_words;
+    }
+    let mut parts = parts;
+    let nearest = (0..parts.len()).min_by_key(|index| parts.get(*index).map(|part| distance(tree, node, part)));
+    nearest.map(|index| parts.swap_remove(index)).unwrap_or_default()
+}
+
+/// What is wrong with the value itself, and not with something in it.
+fn own(node: NodeId, part: &Outcome) -> impl Iterator<Item = &Mistake> {
+    let own = part.found.iter().filter(move |found| found.node == node);
+    own.map(|found| &found.mistake)
+}
+
+fn is_for_type(node: NodeId, part: &Outcome) -> bool {
+    !own(node, part).any(|mistake| matches!(mistake, Mistake::WrongType(_) | Mistake::Forbidden))
+}
+
+fn other_types(node: NodeId, parts: &[Outcome]) -> Vec<Type> {
+    let mut types: Vec<Type> = Vec::new();
+    for mistake in parts.iter().flat_map(|part| own(node, part)) {
+        if let Mistake::WrongType(wanted) = mistake {
+            let new: Vec<Type> = wanted.iter().filter(|one| !types.contains(one)).copied().collect();
+            types.extend(new);
+        }
+    }
+    types
+}
+
+/// The values of all parts if nothing but the value is wrong in each of them.
+fn only_values(node: NodeId, parts: &[Outcome]) -> Option<Vec<Option<String>>> {
+    let mut values = Vec::new();
+    for part in parts {
+        match part.found.as_slice() {
+            [
+                Found {
+                    node: found,
+                    mistake: Mistake::WrongValue(allowed),
+                    ..
+                },
+            ] if *found == node => {
+                values.extend(allowed.iter().cloned());
+            }
+            _ => return None,
+        }
+    }
+    (!values.is_empty()).then_some(values)
+}
+
+/// A word such as `kind: Service` says which part is meant. If it is wrong in all of them, nothing else is worth saying.
+fn with_fewest_wrong_words(tree: &Tree, node: NodeId, mut parts: Vec<Outcome>) -> (Vec<Outcome>, Outcome) {
+    let is_word =
+        |found: &&Found| tree.parent(found.node) == Some(node) && matches!(found.mistake, Mistake::WrongValue(_));
+    let count = |part: &Outcome| part.found.iter().filter(is_word).count();
+    let fewest = parts.iter().map(count).min().unwrap_or_default();
+    parts.retain(|part| count(part) == fewest);
+    let mut wrong = Outcome::unknown();
+    let first = parts
+        .first()
+        .into_iter()
+        .flat_map(|part| part.found.iter().filter(is_word));
+    for Found { node: word, .. } in first {
+        let in_part = |part: &Outcome| {
+            part.found.iter().find_map(|found| match &found.mistake {
+                Mistake::WrongValue(allowed) if found.node == *word => Some(allowed.clone()),
+                _ => None,
+            })
+        };
+        if let Some(allowed) = parts.iter().map(in_part).collect::<Option<Vec<_>>>() {
+            let mut all = allowed.concat();
+            all.sort();
+            all.dedup();
+            wrong.found.push(Found {
+                node: *word,
+                mistake: Mistake::WrongValue(all),
+            });
+        }
+    }
+    (parts, wrong)
+}
+
+/// Many known keys, few mistakes.
+fn distance(tree: &Tree, node: NodeId, part: &Outcome) -> (Reverse<usize>, usize) {
+    let is_unknown =
+        |found: &&Found| tree.parent(found.node) == Some(node) && matches!(found.mistake, Mistake::UnknownKey(..));
+    let unknown = part.found.iter().filter(is_unknown).count();
+    let known = part.seen.keys.len().saturating_sub(unknown);
+    (Reverse(known), part.found.len())
+}

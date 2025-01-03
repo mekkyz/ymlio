@@ -193,6 +193,17 @@ impl Rule {
     }
 }
 
+/// The rule with this name, otherwise an error with all names.
+pub(crate) fn rule_named<Rule: AnyRule>(text: &str) -> Result<Rule> {
+    let mut rules = Rule::RULES.iter().copied();
+    rules.find(|rule| rule.to_string() == text).ok_or_else(|| {
+        let names: Vec<String> = Rule::RULES.iter().map(ToString::to_string).collect();
+        let message = format!("there is no rule {}, the rules are {}", excerpt(text), names.join(", "));
+        let hint = closest(text, names.iter().map(String::as_str)).map(|name| format!("did you mean {name}"));
+        Problem::new("no-such-rule", message, hint.unwrap_or_default())
+    })
+}
+
 impl fmt::Display for Rule {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.name())
@@ -203,13 +214,7 @@ impl FromStr for Rule {
     type Err = Problem;
 
     fn from_str(text: &str) -> Result<Rule> {
-        let names = || Rule::ALL.into_iter().map(Rule::name);
-        Rule::ALL.into_iter().find(|rule| rule.name() == text).ok_or_else(|| {
-            let known = names().collect::<Vec<_>>().join(", ");
-            let message = format!("there is no rule {}, the rules are {known}", excerpt(text));
-            let hint = closest(text, names()).map(|name| format!("did you mean {name}"));
-            Problem::new("no-such-rule", message, hint.unwrap_or_default())
-        })
+        rule_named(text)
     }
 }
 
