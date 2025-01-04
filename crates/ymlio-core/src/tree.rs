@@ -320,6 +320,11 @@ impl<'text> Tree<'text> {
             .place(self.text, at as usize)
     }
 
+    /// Only the line of an offset. The column takes long if everything is on one line.
+    pub fn line(&self, at: u32) -> usize {
+        self.lines.get_or_init(|| Lines::new(self.text)).line(at as usize)
+    }
+
     pub(crate) fn place_of(&self, id: NodeId) -> Place {
         self.place(self.node(id).span.start)
     }

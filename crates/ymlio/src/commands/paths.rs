@@ -178,7 +178,7 @@ fn lines(tree: &Tree, start: NodeId, path: &Path) -> Vec<Line> {
         };
         if below.is_empty() {
             found.push(Line {
-                number: tree.place(node.outer_start).line,
+                number: tree.line(node.outer_start),
                 path: visible(&steps.iter().cloned().collect::<Path>().to_string()).into_owned(),
                 value: shown_value(tree, id),
             });
