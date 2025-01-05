@@ -8,6 +8,7 @@ mod delete;
 mod diff;
 mod docs;
 mod edit;
+mod findings;
 mod get;
 mod lint;
 mod log;
