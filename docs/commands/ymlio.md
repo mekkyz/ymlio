@@ -37,6 +37,7 @@ every path with its value.
 - [log](ymlio-log.md): who changed a value, when and why, from git
 - [diff](ymlio-diff.md): what is different in meaning
 - [lint](ymlio-lint.md): mistakes, and values that programs read differently than people
+- [validate](ymlio-validate.md): do files fit a JSON Schema?
 
 ### More
 

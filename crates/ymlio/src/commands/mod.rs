@@ -23,6 +23,7 @@ mod questions;
 mod set;
 mod split;
 mod targets;
+mod validate;
 mod version;
 mod why;
 
@@ -91,6 +92,7 @@ pub(crate) const ALL: &[Entry] = &[
     log::ENTRY,
     diff::ENTRY,
     lint::ENTRY,
+    validate::ENTRY,
     completion::ENTRY,
     version::ENTRY,
     docs::ENTRY,

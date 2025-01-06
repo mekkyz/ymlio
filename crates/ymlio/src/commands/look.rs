@@ -148,7 +148,7 @@ const OTHER_NAMES: [(&str, &[&str]); 7] = [
     ("set", &["add", "put", "change", "update", "replace"]),
     ("get", &["read", "query", "eval"]),
     ("paths", &["list", "ls", "keys", "search", "find", "grep"]),
-    ("lint", &["validate", "verify", "test"]),
+    ("lint", &["verify", "test"]),
     ("combine", &["join", "concat", "cat"]),
     ("", &["view", "open", "show", "look"]),
 ];
