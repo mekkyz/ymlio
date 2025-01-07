@@ -110,6 +110,11 @@ fn each_finding_says_what_is_wrong_and_what_helps() {
             "image: x\nlabels:\n  a: 1\n  b: x\n",
             "3:6 labels.a is a number, but it has to be a text. Write it in quotes. (wrong-type)",
         ),
+        (
+            "image: x\nlabels:\nname: y\n",
+            "2:8 labels is empty, but it has to be a map. If the next line belongs to it, indent that line more. Otherwise add \
+             the value, or remove the key. (wrong-type)",
+        ),
         // the map is meant, not the text
         (
             "image: x\nbuild:\n  contxt: .\n",
@@ -168,6 +173,10 @@ fn the_nearest_form_is_meant() {
         (
             "step: {run: x, shell: x, uses: x}\n",
             "1:26 uses is no key of step. It belongs to another form of this map. (unknown-key)",
+        ),
+        (
+            "step: {usse: x}\n",
+            "1:8 usse is no key of step. Did you mean uses? (unknown-key)",
         ),
         // wrong in all forms, so no form is meant
         (

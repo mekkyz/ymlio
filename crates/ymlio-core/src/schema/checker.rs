@@ -255,6 +255,7 @@ impl<'s, 't> Checker<'s, 't> {
         }
         if !rules.types.is_empty() && !rules.types.iter().any(|one| self.is_a(node, *one)) {
             outcome.found.push(found(Mistake::WrongType(rules.types.clone())));
+            return outcome;
         }
         for allowed in &rules.allowed {
             if !self.is_allowed(node, allowed) {
@@ -517,7 +518,7 @@ impl<'s, 't> Checker<'s, 't> {
             let parts: Vec<_> = schemas.iter().map(|schema| self.check(*schema, node)).collect();
             let (fitting, others): (Vec<_>, Vec<_>) = parts.into_iter().partition(Outcome::fits);
             if fitting.is_empty() {
-                outcome.add(nearest(self.tree, node, others));
+                outcome.add(nearest(self, node, others));
                 continue;
             }
             let sure = fitting.iter().filter(|part| part.surely_fits()).count();

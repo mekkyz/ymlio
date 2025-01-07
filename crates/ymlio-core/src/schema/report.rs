@@ -376,6 +376,13 @@ impl Words<'_, '_, '_> {
         }
     }
 
+    /// True if another entry stands behind this one.
+    fn has_next(&self, value: NodeId) -> bool {
+        let around = self.tree.parent(value);
+        let last = around.and_then(|around| self.tree.children(around).last());
+        last != Some(value)
+    }
+
     fn fix_of_type(&self, node: NodeId, mistake: &Mistake) -> String {
         let Mistake::WrongType(wanted) = mistake else {
             return String::new();
@@ -386,6 +393,9 @@ impl Words<'_, '_, '_> {
         let is_quoted = matches!(own.style, Style::Single | Style::Double);
         let without_quotes = || Single::of(self.tree, node, read(&text).yaml12);
         match own.kind {
+            _ if own.style == Style::Empty && self.has_next(node) && (wants(Type::Map) || wants(Type::List)) => {
+                "If the next line belongs to it, indent that line more. Otherwise add the value, or remove the key."
+            }
             _ if self.tree.is_tagged(node, "null") => "Add the value, or remove the key.",
             Kind::Scalar if own.style == Style::Plain && wants(Type::Text) => "Write it in quotes.",
             Kind::Scalar if is_quoted && wanted.iter().any(|one| one.is(&without_quotes())) => "Remove the quotes.",

@@ -1,12 +1,14 @@
 //! Which part of `anyOf` and `oneOf` people probably meant if none fits.
 
-use super::checker::{Found, Mistake, Outcome};
+use super::checker::{Checker, Found, Mistake, Outcome};
 use super::rules::Type;
+use crate::suggest::typing_mistake;
 use crate::tree::{NodeId, Tree};
 use std::cmp::Reverse;
 
 /// First the parts for the right type, then the one that knows the most keys.
-pub(super) fn nearest(tree: &Tree, node: NodeId, parts: Vec<Outcome>) -> Outcome {
+pub(super) fn nearest(checker: &Checker, node: NodeId, parts: Vec<Outcome>) -> Outcome {
+    let tree = checker.tree;
     let types = other_types(node, &parts);
     let parts: Vec<Outcome> = match parts.iter().any(|part| is_for_type(node, part)) {
         true => parts.into_iter().filter(|part| is_for_type(node, part)).collect(),
@@ -27,7 +29,7 @@ pub(super) fn nearest(tree: &Tree, node: NodeId, parts: Vec<Outcome>) -> Outcome
         return wrong_words;
     }
     let mut parts = parts;
-    let nearest = (0..parts.len()).min_by_key(|index| parts.get(*index).map(|part| distance(tree, node, part)));
+    let nearest = (0..parts.len()).min_by_key(|index| parts.get(*index).map(|part| distance(checker, node, part)));
     nearest.map(|index| parts.swap_remove(index)).unwrap_or_default()
 }
 
@@ -104,11 +106,19 @@ fn with_fewest_wrong_words(tree: &Tree, node: NodeId, mut parts: Vec<Outcome>) -
     (parts, wrong)
 }
 
-/// Many known keys, few mistakes.
-fn distance(tree: &Tree, node: NodeId, part: &Outcome) -> (Reverse<usize>, usize) {
-    let is_unknown =
-        |found: &&Found| tree.parent(found.node) == Some(node) && matches!(found.mistake, Mistake::UnknownKey(..));
-    let unknown = part.found.iter().filter(is_unknown).count();
+/// Many known keys, few mistakes. A key with a typing mistake is nearly known.
+fn distance(checker: &Checker, node: NodeId, part: &Outcome) -> (Reverse<usize>, usize) {
+    let (mut unknown, mut misspelled) = (0, 0);
+    for found in &part.found {
+        let Mistake::UnknownKey(key, schemas) = &found.mistake else {
+            continue;
+        };
+        if checker.tree.parent(found.node) == Some(node) {
+            let names = checker.names(schemas);
+            unknown += 1;
+            misspelled += usize::from(typing_mistake(key, names.iter().map(String::as_str)).is_some());
+        }
+    }
     let known = part.seen.keys.len().saturating_sub(unknown);
-    (Reverse(known), part.found.len())
+    (Reverse(known + misspelled), part.found.len())
 }
