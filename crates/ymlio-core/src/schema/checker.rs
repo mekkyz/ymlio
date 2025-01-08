@@ -5,7 +5,9 @@ use super::rules::{Allowed, Count, Limit, Rules, Type};
 use super::sources::At;
 use super::values::Single;
 use super::{DEEPEST, INSTANCE, Schema};
+use crate::parser::template::definitions;
 use crate::reader::Meaning;
+use crate::text::Span;
 use crate::tree::{Kind, NodeId, Tree};
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -76,6 +78,10 @@ pub(super) struct Outcome {
     pub(super) seen: Seen,
     /// A part of the schema or of the value could not be read, so there can be more.
     is_guess: bool,
+    /// The value has to be one of a few words, and a template writes it.
+    is_open_word: bool,
+    /// A map has such a value, so nobody knows which form of `anyOf` or `oneOf` it is.
+    pub(super) has_open_word: bool,
 }
 
 impl Outcome {
@@ -110,6 +116,8 @@ impl Outcome {
     /// Of the same value.
     fn add(&mut self, other: Outcome) {
         self.seen.add(&other.seen);
+        self.is_open_word |= other.is_open_word;
+        self.has_open_word |= other.has_open_word;
         self.add_inner(other);
     }
 
@@ -152,6 +160,8 @@ pub(super) struct Checker<'s, 't> {
     /// Values that a `$ref` or an alias leads to are looked at only once. `None` while this is going on.
     done: HashMap<(At, NodeId, Option<Reading>), Option<Outcome>>,
     reading: Option<Reading>,
+    /// What a template writes in another place.
+    definitions: Vec<Span>,
     depth: usize,
     pub(super) is_too_deep: bool,
 }
@@ -164,6 +174,11 @@ impl<'s, 't> Checker<'s, 't> {
             maps: HashMap::new(),
             done: HashMap::new(),
             reading: None,
+            definitions: if tree.is_template() {
+                definitions(tree.text())
+            } else {
+                Vec::new()
+            },
             depth: 0,
             is_too_deep: false,
         }
@@ -251,9 +266,14 @@ impl<'s, 't> Checker<'s, 't> {
         }
         if self.stands_for_something(node) {
             outcome.add(Outcome::unknown());
+            outcome.is_open_word |= !rules.allowed.is_empty();
             return outcome;
         }
         if !rules.types.is_empty() && !rules.types.iter().any(|one| self.is_a(node, *one)) {
+            if self.is_behind_action(node) {
+                outcome.add(Outcome::unknown());
+                return outcome;
+            }
             outcome.found.push(found(Mistake::WrongType(rules.types.clone())));
             return outcome;
         }
@@ -295,6 +315,25 @@ impl<'s, 't> Checker<'s, 't> {
         let own = self.tree.node(node);
         let has_marks = || own.kind == Kind::Scalar && self.tree.raw(own.span).contains("{{");
         self.tree.has_own_tag(node) || own.has_action || self.tree.bare_action(node).is_some() || has_marks()
+    }
+
+    /// True if a template writes something between the key and its value, such as the first items of a list.
+    fn is_behind_action(&self, node: NodeId) -> bool {
+        let around = self.tree.parent(node).filter(|_| self.tree.is_template());
+        let mut entries = around.into_iter().flat_map(|around| self.tree.entries(around));
+        let key = entries.find(|(_, value)| *value == node).map(|(key, _)| key);
+        key.is_some_and(|key| {
+            let between = Span {
+                start: self.tree.node(key).span.end,
+                end: self.tree.node(node).outer_start,
+            };
+            self.tree.raw(between).contains("{{")
+        })
+    }
+
+    fn is_defined_for_elsewhere(&self, node: NodeId) -> bool {
+        let span = self.tree.node(node).outer();
+        self.definitions.iter().any(|definition| definition.contains(span))
     }
 
     fn is_a(&self, node: NodeId, wanted: Type) -> bool {
@@ -380,6 +419,7 @@ impl<'s, 't> Checker<'s, 't> {
             if let Some(schema) = rules.properties.get(&*entry.name) {
                 is_known = true;
                 let value = self.check(*schema, entry.value);
+                outcome.has_open_word |= value.is_open_word;
                 outcome.add_inner(value);
             }
             for (pattern, schema) in &rules.patterns {
@@ -557,7 +597,8 @@ impl<'s, 't> Checker<'s, 't> {
 
     fn items(&self, list: NodeId) -> Vec<NodeId> {
         let is_list = self.tree.node(list).kind == Kind::List;
-        self.tree.children(list).filter(|_| is_list).collect()
+        let items = self.tree.children(list).filter(|_| is_list);
+        items.filter(|item| !self.is_defined_for_elsewhere(*item)).collect()
     }
 
     /// Also the entries that a merge key brings along. The keys of the map itself come first.
@@ -571,6 +612,9 @@ impl<'s, 't> Checker<'s, 't> {
             let mut merged = Vec::new();
             let is_first = visited.len() == 1;
             for (key, value) in self.tree.entries(map) {
+                if self.is_defined_for_elsewhere(key) {
+                    continue;
+                }
                 if self.tree.is_merge_key(key) {
                     merged.extend(self.tree.merged_maps(value));
                     continue;

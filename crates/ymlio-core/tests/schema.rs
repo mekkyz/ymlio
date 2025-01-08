@@ -260,6 +260,35 @@ size:
 }
 
 #[test]
+fn a_template_can_leave_the_form_open() {
+    let form = |kind: &str, key: &str| {
+        format!("{{properties: {{kind: {{enum: [{kind}]}}, {key}: {{type: array}}}}, additionalProperties: false}}")
+    };
+    let schema = format!("anyOf: [{}, {}]\n", form("A", "ports"), form("B", "rules"));
+    let expected = "2:1 prots is no key of this file. Did you mean ports? (unknown-key)";
+    for (text, expected) in [
+        ("kind: A\nprots: []\n{{- if .x }}\n{{- end }}\n", vec![expected]),
+        ("kind: {{ .kind }}\nprots: []\n", vec![]),
+        (
+            "{{- if .x }}\nkind: A\n{{- else }}\nkind: C\n{{- end }}\nprots: []\n",
+            vec![],
+        ),
+        (
+            "{{- if .x }}\nkind: A\n{{- else }}\nkind: B\n{{- end }}\nprots: []\n",
+            vec![],
+        ),
+        // the list can have items before this one
+        ("kind: A\nports:\n  {{- include \"first\" . }}\n  name: x\n", vec![]),
+        (
+            "kind: A\nports: []\n{{- define \"labels\" }}\nprots: []\n{{- end }}\n",
+            vec![],
+        ),
+    ] {
+        assert_eq!(findings(&schema, text), expected, "{text}");
+    }
+}
+
+#[test]
 fn one_form_that_fits_is_enough() {
     let schema = "properties: {a: {not: {anyOf: [{$ref: 'other.json'}, {type: string}]}}}\n";
     let expected = "1:1 a is not allowed like this. Remove it, or what does not go with it. (forbidden)";

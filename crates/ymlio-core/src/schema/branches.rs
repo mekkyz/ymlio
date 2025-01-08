@@ -25,8 +25,16 @@ pub(super) fn nearest(checker: &Checker, node: NodeId, parts: Vec<Outcome>) -> O
         return Outcome::only(node, Mistake::WrongValue(values));
     }
     let (parts, wrong_words) = with_fewest_wrong_words(tree, node, parts);
+    // an if and its else can both have the key
+    let is_twice = |found: &Found| is_wrong_word(tree, node, found) && stands_twice(tree, node, found.node);
+    if tree.is_template() && parts.iter().any(|part| part.found.iter().any(is_twice)) {
+        return Outcome::unknown();
+    }
     if !wrong_words.found.is_empty() {
         return wrong_words;
+    }
+    if parts.iter().any(|part| part.has_open_word) {
+        return Outcome::unknown();
     }
     let mut parts = parts;
     let nearest = (0..parts.len()).min_by_key(|index| parts.get(*index).map(|part| distance(checker, node, part)));
@@ -76,8 +84,7 @@ fn only_values(node: NodeId, parts: &[Outcome]) -> Option<Vec<Option<String>>> {
 
 /// A word such as `kind: Service` says which part is meant. If it is wrong in all of them, nothing else is worth saying.
 fn with_fewest_wrong_words(tree: &Tree, node: NodeId, mut parts: Vec<Outcome>) -> (Vec<Outcome>, Outcome) {
-    let is_word =
-        |found: &&Found| tree.parent(found.node) == Some(node) && matches!(found.mistake, Mistake::WrongValue(_));
+    let is_word = |found: &&Found| is_wrong_word(tree, node, found);
     let count = |part: &Outcome| part.found.iter().filter(is_word).count();
     let fewest = parts.iter().map(count).min().unwrap_or_default();
     parts.retain(|part| count(part) == fewest);
@@ -104,6 +111,21 @@ fn with_fewest_wrong_words(tree: &Tree, node: NodeId, mut parts: Vec<Outcome>) -
         }
     }
     (parts, wrong)
+}
+
+fn is_wrong_word(tree: &Tree, map: NodeId, found: &Found) -> bool {
+    tree.parent(found.node) == Some(map) && matches!(found.mistake, Mistake::WrongValue(_))
+}
+
+fn stands_twice(tree: &Tree, map: NodeId, value: NodeId) -> bool {
+    let name = tree
+        .entries(map)
+        .find(|(_, other)| *other == value)
+        .map(|(key, _)| tree.value(key));
+    tree.entries(map)
+        .filter(|(key, _)| Some(tree.value(*key)) == name)
+        .count()
+        > 1
 }
 
 /// Many known keys, few mistakes. A key with a typing mistake is nearly known.
