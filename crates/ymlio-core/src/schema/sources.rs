@@ -48,6 +48,8 @@ struct Resource {
     address: String,
     draft: Draft,
     at: At,
+    /// The schema of a CustomResourceDefinition.
+    is_structural: bool,
 }
 
 #[derive(Debug, Default)]
@@ -116,6 +118,49 @@ impl<'t> Sources<'t> {
         Some(at)
     }
 
+    /// Adds the schema of a CustomResourceDefinition, which has no address.
+    pub(super) fn add_structural(&mut self, tree: &'t Tree<'t>, node: NodeId) -> At {
+        let at = At {
+            file: self.files.len(),
+            node,
+        };
+        self.files.push(tree);
+        // OpenAPI 3.0 has the exclusiveMinimum of draft 4
+        let number = self.start(at, String::new(), Draft::Four);
+        if let Some(resource) = self.resources.get_mut(number) {
+            resource.is_structural = true;
+        }
+        at
+    }
+
+    pub(super) fn is_start(&self, at: At) -> bool {
+        self.starts.contains_key(&at)
+    }
+
+    pub(super) fn is_structural(&self, at: At) -> bool {
+        self.resource_of(at).is_some_and(|resource| resource.is_structural)
+    }
+
+    /// True inside of `anyOf` and the like, which only add conditions to the schema of a CustomResourceDefinition.
+    pub(super) fn is_condition(&self, at: At) -> bool {
+        let tree = self.tree(at);
+        let (mut steps, mut node) = (Vec::new(), at.node);
+        while let Some(around) = tree.parent(node).filter(|_| !self.is_start(At { node, ..at })) {
+            let key = tree.entries(around).find(|(_, value)| *value == node);
+            steps.push(key.map(|(key, _)| tree.value(key)));
+            node = around;
+        }
+        while let Some(step) = steps.pop() {
+            match step.as_deref() {
+                // the next step is the name of a key
+                Some("properties") => drop(steps.pop()),
+                Some("allOf" | "anyOf" | "oneOf" | "not") => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
     #[expect(
         clippy::indexing_slicing,
         reason = "only Sources::add makes an At, after it has added the file"
@@ -127,7 +172,13 @@ impl<'t> Sources<'t> {
     fn start(&mut self, at: At, address: String, draft: Draft) -> usize {
         let number = self.resources.len();
         self.by_address.entry(address.clone()).or_insert(number);
-        self.resources.push(Resource { address, draft, at });
+        let is_structural = false;
+        self.resources.push(Resource {
+            address,
+            draft,
+            at,
+            is_structural,
+        });
         self.starts.insert(at, number);
         number
     }
@@ -186,10 +237,10 @@ impl<'t> Sources<'t> {
 
     /// What stands behind a key.
     pub(super) fn get(&self, at: At, wanted: &str) -> Option<At> {
-        self.entries(at)
-            .into_iter()
-            .find(|(key, _)| key == wanted)
-            .map(|(_, value)| value)
+        let tree = self.tree(at);
+        let (_, value) = tree.entries(at.node).find(|(key, _)| tree.value(*key) == wanted)?;
+        let node = tree.resolve(value).ok()?;
+        Some(At { node, ..at })
     }
 
     pub(super) fn entries(&self, at: At) -> Vec<(String, At)> {

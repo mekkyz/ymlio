@@ -153,7 +153,7 @@ impl Words<'_, '_, '_> {
         let (rule, place, message, fix) = match &found.mistake {
             Mistake::UnknownKey(key, schemas) => {
                 let around = self.tree.parent(node)?;
-                let message = format!("{} is no key of {}.", shown(key), self.name(around));
+                let message = format!("{} is no key of {}.", shown(key), self.place_name(around));
                 (
                     Rule::UnknownKey,
                     node,
@@ -275,8 +275,20 @@ impl Words<'_, '_, '_> {
         }
     }
 
+    /// Such as `spec in a Deployment`.
+    fn place_name(&self, node: NodeId) -> String {
+        match &self.checker.object {
+            Some((object, kind)) if *object == node => with_article(kind),
+            Some((_, kind)) => format!("{} in {}", self.name(node), with_article(kind)),
+            None => self.name(node),
+        }
+    }
+
     /// The path of a value, or words for the whole file.
     fn name(&self, node: NodeId) -> String {
+        if let Some((_, kind)) = self.checker.object.as_ref().filter(|(object, _)| *object == node) {
+            return format!("this {}", shown(kind));
+        }
         let path = path_of(self.tree, node);
         match (path.is_empty(), self.tree.documents().len()) {
             (true, 0 | 1) => "this file".into(),
@@ -450,6 +462,15 @@ fn one_of(words: impl Iterator<Item = &'static str>) -> String {
         Some((last, others)) => format!("{} or {last}", others.join(", ")),
         None => String::new(),
     }
+}
+
+fn with_article(kind: &str) -> String {
+    let article = if kind.starts_with(['A', 'E', 'I', 'O', 'U']) {
+        "an"
+    } else {
+        "a"
+    };
+    format!("{article} {}", shown(kind))
 }
 
 fn capital(message: String) -> String {

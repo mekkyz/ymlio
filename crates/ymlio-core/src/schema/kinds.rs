@@ -1,0 +1,210 @@
+//! Objects of Kubernetes. Their `apiVersion` and `kind` say which schema belongs to them.
+
+use super::Book;
+use super::checker::{Checker, Outcome};
+use super::report::{Rule, findings};
+use super::sources::{At, Draft, Sources};
+use crate::lint::{Finding, add_line_hashes};
+use crate::problem::{Note, Problem, Result};
+use crate::suggest::typing_mistake;
+use crate::tree::{Kind, NodeId, Style, Tree};
+use std::collections::HashMap;
+
+/// The schemas of many kinds.
+#[derive(Debug)]
+pub struct Kinds<'t> {
+    book: Book<'t>,
+    /// By words such as `apps/v1 Deployment`.
+    known: HashMap<String, At>,
+    /// For the `metadata` of a kind that somebody else has defined.
+    metadata: Option<At>,
+}
+
+/// What came out for a document. It can have several objects, as in a `List`.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Compared {
+    /// From top to bottom.
+    pub findings: Vec<Finding<Rule>>,
+    /// The number of objects with a schema.
+    pub objects: usize,
+    /// The kind of each object without a schema, such as `argoproj.io/v1alpha1 Application`.
+    pub without_schema: Vec<String>,
+    /// The number of objects whose kind a template writes.
+    pub open: usize,
+    /// The number of documents that are no object of Kubernetes.
+    pub others: usize,
+}
+
+/// The `apiVersion` or the `kind` of an object.
+enum Word {
+    Missing,
+    /// A template writes it, or it stands there twice.
+    Open,
+    Is(String),
+}
+
+impl<'t> Kinds<'t> {
+    /// Each file has `kinds` and `definitions`, or it is a CustomResourceDefinition or a list of them. If two files have the same
+    /// kind, the later one counts.
+    pub fn new(files: &[&'t Tree<'t>]) -> Result<Kinds<'t>> {
+        let mut sources = Sources::default();
+        let mut known = HashMap::new();
+        let mut metadata = None;
+        for tree in files {
+            tree.check()?;
+            let Some(start) = sources.add("", tree, Draft::Seven) else {
+                continue;
+            };
+            if let (Some(kinds), Some(definitions)) = (sources.get(start, "kinds"), sources.get(start, "definitions")) {
+                let definitions: HashMap<String, At> = sources.entries(definitions).into_iter().collect();
+                metadata = metadata.or(definitions.get("meta.v1.ObjectMeta").copied());
+                for (name, definition) in sources.entries(kinds) {
+                    let definition = tree.value(definition.node);
+                    known.extend(definitions.get(&*definition).map(|at| (name, *at)));
+                }
+                continue;
+            }
+            for (name, node) in definitions_in(tree) {
+                known.insert(name, sources.add_structural(tree, node));
+            }
+        }
+        if known.is_empty() {
+            return Err(Problem::new("no-schema", "no kind of Kubernetes is defined there", ""));
+        }
+        Ok(Kinds {
+            book: Book::new(sources, true),
+            known,
+            metadata,
+        })
+    }
+
+    /// The kind that was probably meant by one without a schema, such as `apps/v1 Deployment` for `apps/v1 Deploymnt`.
+    pub fn similar(&self, name: &str) -> Option<String> {
+        let (version, kind) = name.split_once(' ')?;
+        let known = self.known.keys().filter_map(|known| known.split_once(' '));
+        let of_version = known.filter(|(other, _)| *other == version).map(|(_, kind)| kind);
+        typing_mistake(kind, of_version).map(|kind| format!("{version} {kind}"))
+    }
+
+    /// What could not be checked so far, because a part of a schema cannot be read.
+    pub fn notes(&self) -> Vec<Note> {
+        self.book.notes()
+    }
+
+    /// What does not fit in a document. No message shows a value of the file.
+    pub fn check(&self, tree: &Tree, document: usize) -> Compared {
+        let mut compared = Compared::default();
+        let root = tree.documents().get(document).and_then(|document| document.root);
+        if let Some(root) = root.filter(|root| tree.node(*root).style != Style::Empty) {
+            self.add(tree, root, &mut compared);
+        }
+        add_line_hashes(tree.text(), &mut compared.findings);
+        compared
+    }
+
+    fn add(&self, tree: &Tree, object: NodeId, compared: &mut Compared) {
+        let object = tree.resolve(object).unwrap_or(object);
+        let (version, kind) = match (word(tree, object, "apiVersion"), word(tree, object, "kind")) {
+            (Word::Missing, _) | (_, Word::Missing) => {
+                compared.others += 1;
+                return;
+            }
+            (Word::Is(version), Word::Is(kind)) => (version, kind),
+            _ => {
+                compared.open += 1;
+                return;
+            }
+        };
+        let name = format!("{version} {kind}");
+        if name == "v1 List" {
+            let items = tree.entries(object).filter(|(key, _)| tree.value(*key) == "items");
+            let items = items.filter_map(|(_, items)| tree.resolve(items).ok());
+            let items = items.filter(|items| tree.node(*items).kind == Kind::List);
+            for item in items.flat_map(|items| tree.children(items)) {
+                self.add(tree, item, compared);
+            }
+            return;
+        }
+        let Some(schema) = self.known.get(&name) else {
+            compared.without_schema.push(name);
+            return;
+        };
+        let mut checker = self.book.checker(tree);
+        checker.object = Some((object, kind));
+        let mut outcome = checker.check(*schema, object);
+        if self.book.sources.is_structural(*schema) {
+            self.add_metadata(&mut checker, object, &mut outcome);
+        }
+        compared.objects += 1;
+        compared.findings.extend(findings(&checker, outcome.found));
+    }
+
+    /// A CustomResourceDefinition says nothing about it.
+    fn add_metadata(&self, checker: &mut Checker, object: NodeId, outcome: &mut Outcome) {
+        let mut entries = checker.tree.entries(object);
+        let metadata = entries.find(|(key, _)| checker.tree.value(*key) == "metadata");
+        if let (Some(schema), Some((_, metadata))) = (self.metadata, metadata) {
+            outcome.found.extend(checker.check(schema, metadata).found);
+        }
+    }
+}
+
+/// True if the file defines kinds with CustomResourceDefinitions.
+pub fn defines_kinds(tree: &Tree) -> bool {
+    !definitions_in(tree).is_empty()
+}
+
+fn word(tree: &Tree, map: NodeId, wanted: &str) -> Word {
+    let mut values = tree.entries(map).filter(|(key, _)| tree.value(*key) == wanted);
+    let (Some((_, value)), None) = (values.next(), values.next()) else {
+        let is_missing = !tree.entries(map).any(|(key, _)| tree.value(key) == wanted);
+        return if is_missing { Word::Missing } else { Word::Open };
+    };
+    let value = tree.resolve(value).unwrap_or(value);
+    let node = tree.node(value);
+    if node.kind != Kind::Scalar || node.has_action || tree.value(value).contains("{{") {
+        return Word::Open;
+    }
+    Word::Is(tree.value(value).into_owned())
+}
+
+/// The kinds in the CustomResourceDefinitions of a file, each with its schema.
+fn definitions_in(tree: &Tree) -> Vec<(String, NodeId)> {
+    let mut found = Vec::new();
+    let mut open: Vec<NodeId> = tree.roots().collect();
+    open.reverse();
+    while let Some(object) = open.pop() {
+        let get = |map: NodeId, wanted: &str| {
+            let mut entries = tree.entries(map);
+            let (_, value) = entries.find(|(key, _)| tree.value(*key) == wanted)?;
+            tree.resolve(value).ok()
+        };
+        let text = |map, wanted| get(map, wanted).map(|value| tree.value(value).into_owned());
+        let list = |map, wanted| -> Vec<NodeId> {
+            get(map, wanted)
+                .map(|list| tree.children(list).collect())
+                .unwrap_or_default()
+        };
+        match text(object, "kind").as_deref() {
+            Some("List" | "CustomResourceDefinitionList") => open.extend(list(object, "items").into_iter().rev()),
+            Some("CustomResourceDefinition") => {
+                let Some(spec) = get(object, "spec") else { continue };
+                let kind = get(spec, "names").and_then(|names| text(names, "kind"));
+                let (Some(group), Some(kind)) = (text(spec, "group"), kind) else {
+                    continue;
+                };
+                let schema = |place, around| get(get(place, around)?, "openAPIV3Schema");
+                let shared = schema(spec, "validation");
+                for version in list(spec, "versions") {
+                    let schema = schema(version, "schema").or(shared);
+                    let name = text(version, "name").map(|version| format!("{group}/{version} {kind}"));
+                    found.extend(name.zip(schema));
+                }
+                let only = text(spec, "version").map(|version| format!("{group}/{version} {kind}"));
+                found.extend(only.zip(shared));
+            }
+            _ => {}
+        }
+    }
+    found
+}

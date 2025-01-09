@@ -73,6 +73,8 @@ pub(super) struct Rules {
     pub(super) properties: HashMap<String, At>,
     pub(super) patterns: Vec<(Pattern, At)>,
     pub(super) other_properties: Option<At>,
+    /// No other keys are allowed than these and the ones in `properties`.
+    pub(super) closed: Option<Vec<String>>,
     pub(super) names: Option<At>,
     pub(super) required: Vec<String>,
     /// If the first key is there, the other ones have to be there too.
@@ -127,12 +129,20 @@ impl Rules {
             rules.add(sources, draft, keyword, *value, values);
         }
         rules.add_limits(sources, at, draft);
+        if sources.is_structural(at) {
+            rules.add_structure(sources, at);
+        }
         rules
     }
 
     /// The address of a file or a schema that is nowhere.
     pub(super) fn missing(&self) -> Option<&String> {
         self.reference.as_ref()?.as_ref().err()
+    }
+
+    pub(super) fn names(&self) -> Vec<String> {
+        let names = self.properties.keys().chain(self.closed.iter().flatten());
+        names.cloned().collect()
     }
 
     pub(super) fn unread_patterns(&self) -> usize {
@@ -215,6 +225,32 @@ impl Rules {
             "unevaluatedProperties" if draft >= Draft::Of2019 => self.unseen_properties = schema(),
             "unevaluatedItems" if draft >= Draft::Of2019 => self.unseen_items = schema(),
             _ => {}
+        }
+    }
+
+    /// The API server drops keys that a CustomResourceDefinition does not name.
+    fn add_structure(&mut self, sources: &Sources, at: At) {
+        let is_true = |keyword| {
+            let value = sources.get(at, keyword);
+            value.is_some_and(|value| boolean(sources.tree(value), value) == Some(true))
+        };
+        if is_true("x-kubernetes-int-or-string") {
+            self.types = vec![Type::Text, Type::Integer];
+        }
+        if is_true("nullable") && !self.types.is_empty() {
+            self.types.push(Type::Null);
+        }
+        let is_object = sources.is_start(at) || is_true("x-kubernetes-embedded-resource");
+        let is_open = self.properties.is_empty()
+            || self.other_properties.is_some()
+            || is_true("x-kubernetes-preserve-unknown-fields");
+        if !is_open && !sources.is_condition(at) {
+            let names: &[&str] = if is_object {
+                &["apiVersion", "kind", "metadata"]
+            } else {
+                &[]
+            };
+            self.closed = Some(names.iter().map(ToString::to_string).collect());
         }
     }
 

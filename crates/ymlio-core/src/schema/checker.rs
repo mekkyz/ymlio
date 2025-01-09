@@ -4,7 +4,7 @@ use super::branches::nearest;
 use super::rules::{Allowed, Count, Limit, Rules, Type};
 use super::sources::At;
 use super::values::Single;
-use super::{DEEPEST, INSTANCE, Schema};
+use super::{Book, DEEPEST, INSTANCE};
 use crate::parser::template::definitions;
 use crate::reader::Meaning;
 use crate::text::Span;
@@ -153,8 +153,10 @@ struct Entry<'t> {
 }
 
 pub(super) struct Checker<'s, 't> {
-    schema: &'s Schema<'s>,
+    book: &'s Book<'s>,
     pub(super) tree: &'t Tree<'t>,
+    /// The object of Kubernetes that is compared, and its kind.
+    pub(super) object: Option<(NodeId, String)>,
     /// For each map the schemas that it was compared with.
     maps: HashMap<NodeId, HashSet<At>>,
     /// Values that a `$ref` or an alias leads to are looked at only once. `None` while this is going on.
@@ -167,10 +169,11 @@ pub(super) struct Checker<'s, 't> {
 }
 
 impl<'s, 't> Checker<'s, 't> {
-    pub(super) fn new(schema: &'s Schema<'s>, tree: &'t Tree<'t>) -> Checker<'s, 't> {
+    pub(super) fn new(book: &'s Book<'s>, tree: &'t Tree<'t>) -> Checker<'s, 't> {
         Checker {
-            schema,
+            book,
             tree,
+            object: None,
             maps: HashMap::new(),
             done: HashMap::new(),
             reading: None,
@@ -245,7 +248,7 @@ impl<'s, 't> Checker<'s, 't> {
     }
 
     fn compare(&mut self, at: At, node: NodeId) -> Outcome {
-        let rules = self.schema.rules(at);
+        let rules = self.book.rules(at);
         let mut outcome = Outcome::default();
         let found = |mistake| Found { node, mistake };
         match rules.always {
@@ -317,6 +320,10 @@ impl<'s, 't> Checker<'s, 't> {
         self.tree.has_own_tag(node) || own.has_action || self.tree.bare_action(node).is_some() || has_marks()
     }
 
+    fn is_null(&self, value: NodeId) -> bool {
+        !self.stands_for_something(value) && self.tree.is_tagged(value, "null")
+    }
+
     /// True if a template writes something between the key and its value, such as the first items of a list.
     fn is_behind_action(&self, node: NodeId) -> bool {
         let around = self.tree.parent(node).filter(|_| self.tree.is_template());
@@ -346,7 +353,7 @@ impl<'s, 't> Checker<'s, 't> {
     }
 
     fn is_allowed(&self, node: NodeId, allowed: &Allowed) -> bool {
-        let mut values = self.schema.values.borrow_mut();
+        let mut values = self.book.values.borrow_mut();
         let number = if self.tree.node(node).kind == Kind::Scalar {
             values.of_single(self.single(node))
         } else {
@@ -394,9 +401,7 @@ impl<'s, 't> Checker<'s, 't> {
     }
 
     pub(super) fn names<'a>(&self, schemas: impl IntoIterator<Item = &'a At>) -> BTreeSet<String> {
-        let names = schemas
-            .into_iter()
-            .flat_map(|at| self.schema.rules(*at).properties.keys().cloned().collect::<Vec<_>>());
+        let names = schemas.into_iter().flat_map(|at| self.book.rules(*at).names());
         names.collect()
     }
 
@@ -407,7 +412,11 @@ impl<'s, 't> Checker<'s, 't> {
         }
         let mut entries = self.entries(map);
         let all = entries.len();
-        entries.retain(|entry| !self.stands_for_something(entry.key));
+        // in a patch for Kustomize, $patch and the like say what happens to the rest
+        let is_direction = |entry: &Entry| {
+            self.book.is_kubernetes && entry.name.starts_with('$') && !rules.properties.contains_key(&*entry.name)
+        };
+        entries.retain(|entry| !self.stands_for_something(entry.key) && !is_direction(entry));
         let is_complete = !self.tree.is_template() && entries.len() == all;
         let found = |mistake| Found { node: map, mistake };
         if !rules.keys.allows(entries.len()) {
@@ -416,6 +425,19 @@ impl<'s, 't> Checker<'s, 't> {
         }
         for entry in &entries {
             let mut is_known = false;
+            // the API server takes null for a key that is not there
+            if self.book.is_kubernetes
+                && self.is_null(entry.value)
+                && !rules.required.iter().any(|key| *key == entry.name)
+            {
+                let is_unknown = rules
+                    .other_properties
+                    .is_some_and(|at| self.book.rules(at).always == Some(false));
+                if !is_unknown || rules.properties.contains_key(&*entry.name) {
+                    outcome.seen.keys.insert(entry.key);
+                    continue;
+                }
+            }
             if let Some(schema) = rules.properties.get(&*entry.name) {
                 is_known = true;
                 let value = self.check(*schema, entry.value);
@@ -434,6 +456,15 @@ impl<'s, 't> Checker<'s, 't> {
             if let Some(schema) = rules.other_properties.filter(|_| !is_known) {
                 is_known = true;
                 self.other_entry(schema, entry, vec![at], outcome);
+            }
+            if let Some(names) = rules.closed.as_ref().filter(|_| !is_known) {
+                is_known = true;
+                if !names.iter().any(|name| *name == entry.name) {
+                    outcome.found.push(Found {
+                        node: entry.key,
+                        mistake: Mistake::UnknownKey(entry.name.to_string(), vec![at]),
+                    });
+                }
             }
             if is_known {
                 outcome.seen.keys.insert(entry.key);
@@ -470,7 +501,7 @@ impl<'s, 't> Checker<'s, 't> {
 
     /// An entry that no other keyword knows.
     fn other_entry(&mut self, schema: At, entry: &Entry, around: Vec<At>, outcome: &mut Outcome) {
-        if self.schema.rules(schema).always == Some(false) {
+        if self.book.rules(schema).always == Some(false) {
             outcome.found.push(Found {
                 node: entry.key,
                 mistake: Mistake::UnknownKey(entry.name.to_string(), around),
@@ -499,7 +530,7 @@ impl<'s, 't> Checker<'s, 't> {
                 continue;
             };
             outcome.seen.items.insert(*item);
-            if index >= first && first > 0 && self.schema.rules(schema).always == Some(false) {
+            if index >= first && first > 0 && self.book.rules(schema).always == Some(false) {
                 outcome.found.push(Found {
                     node: *item,
                     mistake: Mistake::TooManyItems(first),
@@ -515,7 +546,7 @@ impl<'s, 't> Checker<'s, 't> {
         if rules.is_unique {
             let mut known: HashMap<usize, usize> = HashMap::new();
             for (index, item) in items.iter().enumerate() {
-                let number = self.schema.values.borrow_mut().number(self.tree, INSTANCE, *item);
+                let number = self.book.values.borrow_mut().number(self.tree, INSTANCE, *item);
                 if let Some(first) = known.insert(number, index) {
                     let mistake = Mistake::SameItem(first);
                     outcome.add_if_complete(is_complete, Found { node: *item, mistake });

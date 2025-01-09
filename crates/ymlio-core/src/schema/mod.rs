@@ -2,6 +2,7 @@
 
 mod branches;
 mod checker;
+mod kinds;
 mod number;
 mod pattern;
 mod report;
@@ -10,6 +11,7 @@ mod sources;
 mod uri;
 mod values;
 
+pub use kinds::{Compared, Kinds, defines_kinds};
 pub use report::Rule;
 pub use sources::Draft;
 
@@ -30,42 +32,42 @@ const DEEPEST: usize = 200;
 /// The file that is compared, next to the numbers of the schema files.
 const INSTANCE: usize = usize::MAX;
 
-/// A JSON Schema, read from JSON or YAML.
+/// The rules of some schema files, each read when it is needed.
 #[derive(Debug)]
-pub struct Schema<'t> {
+struct Book<'t> {
     sources: Sources<'t>,
-    root: At,
+    /// Null counts as a key that is not there.
+    is_kubernetes: bool,
     rules: RefCell<HashMap<At, Rc<Rules>>>,
     values: RefCell<Values>,
 }
 
-impl<'t> Schema<'t> {
-    /// The first file is the schema, a `$ref` in it can lead to the other ones. Each comes with its address. `draft` counts for
-    /// files without a `$schema`.
-    pub fn new(files: &[(&str, &'t Tree<'t>)], draft: Draft) -> Result<Schema<'t>> {
-        let mut sources = Sources::default();
-        let mut root = None;
-        for (address, tree) in files {
-            tree.check()?;
-            let start = sources.add(address, tree, draft);
-            root = root.or(start);
-        }
-        let root = root.ok_or_else(|| Problem::new("no-schema", "there is no schema", "name its file"))?;
-        Ok(Schema {
+impl<'t> Book<'t> {
+    fn new(sources: Sources<'t>, is_kubernetes: bool) -> Book<'t> {
+        Book {
             sources,
-            root,
+            is_kubernetes,
             rules: RefCell::default(),
             values: RefCell::default(),
-        })
+        }
     }
 
-    /// The addresses of the files that a `$ref` needs and that are not there. What they say is not checked.
-    pub fn missing_files(&self) -> BTreeSet<String> {
-        self.sources.missing()
+    fn rules(&self, at: At) -> Rc<Rules> {
+        if let Some(rules) = self.rules.borrow().get(&at) {
+            return Rc::clone(rules);
+        }
+        let rules = Rc::new(Rules::read(&self.sources, at, &mut self.values.borrow_mut()));
+        self.rules.borrow_mut().insert(at, Rc::clone(&rules));
+        rules
+    }
+
+    fn checker<'c>(&'c self, tree: &'c Tree<'c>) -> Checker<'c, 'c> {
+        self.values.borrow_mut().forget(INSTANCE);
+        Checker::new(self, tree)
     }
 
     /// What could not be checked so far, because a part of the schema cannot be read.
-    pub fn notes(&self) -> Vec<Note> {
+    fn notes(&self) -> Vec<Note> {
         let rules = self.rules.borrow();
         let missing = rules.values().filter_map(|rules| rules.missing());
         let missing: BTreeSet<&str> = missing.map(|address| self.sources.missing_part(address)).collect();
@@ -81,6 +83,40 @@ impl<'t> Schema<'t> {
             )),
         };
         missing.chain(unread).map(Note::new).collect()
+    }
+}
+
+/// A JSON Schema, read from JSON or YAML.
+#[derive(Debug)]
+pub struct Schema<'t> {
+    book: Book<'t>,
+    root: At,
+}
+
+impl<'t> Schema<'t> {
+    /// The first file is the schema, a `$ref` in it can lead to the other ones. Each comes with its address. `draft` counts for
+    /// files without a `$schema`.
+    pub fn new(files: &[(&str, &'t Tree<'t>)], draft: Draft) -> Result<Schema<'t>> {
+        let mut sources = Sources::default();
+        let mut root = None;
+        for (address, tree) in files {
+            tree.check()?;
+            let start = sources.add(address, tree, draft);
+            root = root.or(start);
+        }
+        let root = root.ok_or_else(|| Problem::new("no-schema", "there is no schema", "name its file"))?;
+        let book = Book::new(sources, false);
+        Ok(Schema { book, root })
+    }
+
+    /// The addresses of the files that a `$ref` needs and that are not there. What they say is not checked.
+    pub fn missing_files(&self) -> BTreeSet<String> {
+        self.book.sources.missing()
+    }
+
+    /// What could not be checked so far, because a part of the schema cannot be read.
+    pub fn notes(&self) -> Vec<Note> {
+        self.book.notes()
     }
 
     /// True if a document fits the schema, as far as ymlio understands both.
@@ -98,21 +134,11 @@ impl<'t> Schema<'t> {
     }
 
     fn compare<'c>(&'c self, tree: &'c Tree<'c>, document: usize) -> (Checker<'c, 'c>, Outcome) {
-        self.values.borrow_mut().forget(INSTANCE);
-        let mut checker = Checker::new(self, tree);
+        let mut checker = self.book.checker(tree);
         let root = tree.documents().get(document).and_then(|document| document.root);
         // nothing between two --- is no mistake
         let root = root.filter(|root| tree.node(*root).style != Style::Empty);
         let outcome = root.map(|root| checker.check(self.root, root));
         (checker, outcome.unwrap_or_default())
-    }
-
-    fn rules(&self, at: At) -> Rc<Rules> {
-        if let Some(rules) = self.rules.borrow().get(&at) {
-            return Rc::clone(rules);
-        }
-        let rules = Rc::new(Rules::read(&self.sources, at, &mut self.values.borrow_mut()));
-        self.rules.borrow_mut().insert(at, Rc::clone(&rules));
-        rules
     }
 }

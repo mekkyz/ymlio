@@ -1,23 +1,25 @@
 //! What the comparison with a JSON Schema finds.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
 
+use ymlio_core::lint::Finding;
 use ymlio_core::parse;
-use ymlio_core::schema::{Draft, Schema};
+use ymlio_core::schema::{Compared, Draft, Kinds, Rule, Schema, defines_kinds};
 
-/// Each finding as `LINE:COLUMN MESSAGE FIX (RULE)`.
+/// `LINE:COLUMN MESSAGE FIX (RULE)`
+fn line(finding: &Finding<Rule>) -> String {
+    let place = finding.place;
+    format!(
+        "{}:{} {} {} ({})",
+        place.line, place.column, finding.message, finding.fix, finding.rule
+    )
+}
+
 fn findings(schema: &str, text: &str) -> Vec<String> {
     let schema = parse(schema).valid().unwrap();
     let schema = Schema::new(&[("", &schema)], Draft::Seven).unwrap();
     let tree = parse(text).valid().unwrap();
     let found = (0..tree.documents().len()).flat_map(|document| schema.check(&tree, document));
-    let line = |finding: ymlio_core::lint::Finding<_>| {
-        let (place, rule): (_, ymlio_core::schema::Rule) = (finding.place, finding.rule);
-        format!(
-            "{}:{} {} {} ({rule})",
-            place.line, place.column, finding.message, finding.fix
-        )
-    };
-    found.map(line).collect()
+    found.map(|finding| line(&finding)).collect()
 }
 
 const SERVICE: &str = "type: object
@@ -346,4 +348,186 @@ fn no_file_takes_long() {
     assert_eq!(findings(lists, &deep), [""; 0]);
     findings("additionalProperties: {enum: [1], uniqueItems: true}\n", &deep);
     assert_eq!(findings(lists, "a: &a [*a, *a]\n"), [""; 0]);
+}
+
+#[test]
+fn up_to_draft_7_nothing_beside_a_reference_counts() {
+    let schema = |draft: &str| {
+        format!(
+            "$schema: '{draft}'\nproperties: {{a: {{$ref: '#/definitions/n', type: string}}}}\ndefinitions: {{n: {{type: integer}}}}\n"
+        )
+    };
+    assert_eq!(
+        findings(&schema("http://json-schema.org/draft-07/schema#"), "a: 1\n"),
+        [""; 0]
+    );
+    let found = findings(&schema("https://json-schema.org/draft/2020-12/schema"), "a: 1\n");
+    assert_eq!(
+        found,
+        ["1:4 a is a number, but it has to be a text. Write it in quotes. (wrong-type)"]
+    );
+}
+
+#[test]
+fn a_mistake_that_was_found_before_still_counts() {
+    // the second look at the same schema has to give the same answer
+    let schema = "definitions: {t: {type: string}}
+properties:
+  a: {allOf: [{$ref: '#/definitions/t'}, {not: {allOf: [{$ref: '#/definitions/t'}, {$ref: '#/definitions/t'}]}}]}
+  b: {not: {anyOf: [{$ref: '#/definitions/t'}, {$ref: '#/definitions/t'}]}}
+";
+    assert_eq!(findings(schema, "b: 1\n"), [""; 0]);
+    let found = findings(schema, "a: 1\n");
+    assert_eq!(
+        found,
+        ["1:4 a is a number, but it has to be a text. Write it in quotes. (wrong-type)"]
+    );
+}
+
+const KINDS: &str = "kinds: {apps/v1 Deployment: apps.Deployment, v1 Pod: core.Pod}
+definitions:
+  meta.v1.ObjectMeta: {type: object, properties: {name: {type: string}, labels: {type: object}}, additionalProperties: false}
+  apps.Deployment:
+    type: object
+    required: [spec]
+    additionalProperties: false
+    properties:
+      apiVersion: {type: string}
+      kind: {type: string}
+      metadata: {$ref: '#/definitions/meta.v1.ObjectMeta'}
+      spec: {type: object, properties: {replicas: {type: integer}}, additionalProperties: false}
+  core.Pod: {type: object}
+";
+
+const DEFINITION: &str = "apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+spec:
+  group: example.com
+  names: {kind: Shop}
+  versions:
+    - name: v1
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [port]
+              properties:
+                port: {x-kubernetes-int-or-string: true}
+                size: {type: integer, minimum: 1, exclusiveMinimum: true}
+                note: {type: string, nullable: true}
+                free: {type: object, x-kubernetes-preserve-unknown-fields: true, properties: {a: {type: string}}}
+                properties: {type: object, properties: {not: {type: object, properties: {a: {type: string}}}}}
+                one: {type: object, properties: {a: {}, b: {}}, oneOf: [{properties: {a: {}}, required: [a]}, {required: [b]}]}
+";
+
+fn compared(files: &[&str], text: &str) -> Compared {
+    let files: Vec<_> = files.iter().map(|text| parse(text).valid().unwrap()).collect();
+    let kinds = Kinds::new(&files.iter().collect::<Vec<_>>()).unwrap();
+    let tree = parse(text);
+    let mut all = Compared::default();
+    for document in 0..tree.documents().len() {
+        let one = kinds.check(&tree, document);
+        all.findings.extend(one.findings);
+        all.without_schema.extend(one.without_schema);
+        (all.objects, all.open, all.others) = (all.objects + one.objects, all.open + one.open, all.others + one.others);
+    }
+    all
+}
+
+#[test]
+fn the_kind_says_which_schema_belongs_to_an_object() {
+    let text = "apiVersion: apps/v1
+kind: Deployment
+metadata: {name: a, lables: {}}
+spec: {replcias: 2}
+---
+apiVersion: v1
+kind: List
+items:
+  - {apiVersion: apps/v1, kind: Deployment, specs: {}}
+  - {apiVersion: shop.com/v1, kind: Shop}
+---
+# nothing
+---
+name: no object
+";
+    let found = compared(&[KINDS], text);
+    let lines: Vec<_> = found.findings.iter().map(line).collect();
+    let expected = [
+        "3:21 lables is no key of metadata in a Deployment. Did you mean labels? (unknown-key)",
+        "4:8 replcias is no key of spec in a Deployment. Did you mean replicas? (unknown-key)",
+        "9:45 specs is no key of a Deployment. Did you mean spec? (unknown-key)",
+    ];
+    assert_eq!(lines, expected);
+    assert_eq!((found.objects, found.open, found.others), (2, 0, 1));
+    assert_eq!(found.without_schema, ["shop.com/v1 Shop"]);
+}
+
+#[test]
+fn null_is_no_value_for_kubernetes() {
+    let start = "apiVersion: apps/v1\nkind: Deployment\n";
+    let lines = |rest: &str| -> Vec<String> {
+        let found = compared(&[KINDS], &format!("{start}{rest}"));
+        found.findings.iter().map(line).collect()
+    };
+    assert_eq!(lines("spec: {replicas: null}\nmetadata:\n"), [""; 0]);
+    let expected = "3:6 spec is empty, but it has to be a map. Add the value, or remove the key. (wrong-type)";
+    assert_eq!(lines("spec:\n"), [expected]);
+    assert_eq!(lines("spec: {replica: null}\n").len(), 1);
+    // a patch for Kustomize names only what changes
+    assert_eq!(lines("$patch: delete\n"), [""; 0]);
+}
+
+#[test]
+fn a_template_that_writes_the_kind_leaves_the_object_out() {
+    for start in [
+        "apiVersion: {{ .v }}\nkind: Deployment\n",
+        "{{- if .x }}\nkind: Pod\n{{- else }}\nkind: Deployment\n{{- end }}\napiVersion: apps/v1\n",
+    ] {
+        let found = compared(&[KINDS], &format!("{start}specs: 1\n"));
+        assert_eq!((found.findings.len(), found.objects, found.open), (0, 0, 1), "{start}");
+    }
+}
+
+#[test]
+fn a_definition_of_a_kind_is_a_schema() {
+    let list = format!(
+        "kind: List\nitems:\n  - {}",
+        DEFINITION.trim_end().replace('\n', "\n    ")
+    );
+    let text = "apiVersion: example.com/v1
+kind: Shop
+metadata: {name: a, lables: {}}
+spec:
+  port: http
+  size: 1
+  sizes: 2
+  note: null
+  free: {b: 1}
+  properties: {not: {b: 1}}
+  one: {a: 1, c: 1}
+---
+apiVersion: example.com/v1
+kind: Shop
+spec: {}
+status: {}
+";
+    let expected = [
+        "3:21 lables is no key of metadata in a Shop. Did you mean labels? (unknown-key)",
+        "6:9 spec.size is too small. It has to be more than 1. (wrong-number)",
+        "7:3 sizes is no key of spec in a Shop. The keys there are free, note, one, port, properties, size. (unknown-key)",
+        "10:22 b is no key of spec.properties.not in a Shop. The only key there is a. (unknown-key)",
+        "11:15 c is no key of spec.one in a Shop. The keys there are a, b. (unknown-key)",
+        "15:1 spec needs the key port. Add it. (missing-key)",
+        "16:1 status is no key of a Shop. The keys there are apiVersion, kind, metadata, spec. (unknown-key)",
+    ];
+    for definition in [DEFINITION, &list] {
+        assert!(defines_kinds(&parse(definition)));
+        let mut lines: Vec<_> = compared(&[KINDS, definition], text).findings.iter().map(line).collect();
+        lines.sort_by_key(|line| line.split(':').next().unwrap().parse::<usize>().unwrap());
+        assert_eq!(lines, expected);
+    }
+    assert!(!defines_kinds(&parse(KINDS)) && !defines_kinds(&parse(text)));
 }
