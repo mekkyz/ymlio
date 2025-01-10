@@ -9,7 +9,7 @@ authors.workspace = true
 homepage.workspace = true
 repository.workspace = true
 readme = "../../README.md"
-include = ["/src", "/LICENSE"]
+include = ["/src", "/schemas", "/LICENSE"]
 keywords = ["yaml", "split", "combine", "cli"]
 categories = ["command-line-utilities"]
 
