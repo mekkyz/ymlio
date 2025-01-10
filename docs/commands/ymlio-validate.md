@@ -1,24 +1,82 @@
 # ymlio validate
 
-Compare files with a JSON Schema.
+Compare files with the schemas of the programs that read them.
 
 ```text
-ymlio validate FILE... --schema FILE [OPTIONS]
+ymlio validate FILE... [--schema FILE] [OPTIONS]
 ```
 
-A JSON Schema says which keys and values a program knows. ymlio compares your files with it, names the line of each key or value that does not fit, and says what was probably meant. No message shows a value of your files, because it could be a password.
+Names the line of each key or value that does not fit, and says what was probably meant. No message shows a value of your files, because it could be a password.
 
-The schema is a file in JSON or YAML, in one of the drafts 4, 6, 7, 2019-09 and 2020-12. ymlio never goes online, so download it first. If it needs other files, they have to be next to it. A note names what is missing.
+ymlio has these schemas inside and never goes online:
 
-If you name a folder, all `.yml` and `.yaml` files in it and below it are compared. In a file with several documents, each one is compared. The exit code is 1 if something does not fit, so a build server can stop there.
+```text
+Kubernetes 1.31 to 1.38   each object, by its apiVersion and kind
+Compose                   files such as compose.yml
+GitHub                    .github/workflows and action.yml
+```
 
-ymlio does not look at `format` in a schema. Words such as yes fit a text and true or false, because programs read them in two ways. Values with a tag such as !include are left out.
+A key of Kubernetes is only unknown if none of these versions has it.
 
-In a template (Helm, Jinja), only the keys and values that stand there are compared. What an action writes is not known, so nothing is called missing.
+For other files, `--schema` names a JSON Schema, in JSON or YAML and in the drafts 4 to 2020-12. For your own kinds of Kubernetes, it names a CustomResourceDefinition or a folder with some. A file can also name its schema in a comment at its top:
+
+```text
+# yaml-language-server: $schema=schema.json
+```
+
+Next to a `values.yaml`, `values.schema.json` is the schema, as in Helm. Notes name what has no schema and what could not be compared.
+
+If you name a folder, all `.yml` and `.yaml` files in it and below it are compared. The exit code is 1 if something does not fit, so a build server can stop there.
+
+In a template (Helm, Jinja), only the keys and values that stand there are compared. What an action writes is not known, so nothing is called missing. ymlio does not look at `format` in a schema, and not at the rules in the language CEL.
 
 ## Examples
 
-This schema knows three keys:
+For objects of Kubernetes, you only name the file or the folder:
+
+<!-- file: k8s/web.yml -->
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replcias: 2
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web}
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.29
+          ports:
+            - containerPort: "80"
+---
+apiVersion: example.com/v1
+kind: Shop
+```
+
+```console
+$ ymlio validate k8s
+note: 1 object without a schema, not compared: example.com/v1 Shop
+k8s/web.yml:6:3: replcias is no key of spec in a Deployment. Did you mean replicas? (unknown-key)
+k8s/web.yml:17:30: spec.template.spec.containers[0].ports[0].containerPort is a text, but it has to be a whole number. Remove the quotes. (wrong-type)
+2 findings in 1 file, compared with Kubernetes 1.31 to 1.38
+```
+
+If you have the CustomResourceDefinition of such a kind, `--schema` takes it as it is, or a folder with many. This fetches them all from a
+cluster:
+
+<!-- not run: needs a cluster -->
+```sh
+kubectl get crds -o yaml > crds.yaml
+ymlio validate k8s --schema crds.yaml
+helm template . | ymlio validate -
+```
+
+For your own files, you can write a JSON Schema. This one knows three keys:
 
 <!-- file: schema.json -->
 ```json
@@ -56,12 +114,12 @@ $ ymlio validate web.yml --schema schema.json --ignore wrong-value --format gith
 1 finding in 1 file, compared with schema.json
 ```
 
-Many schemas are at [schemastore.org](https://www.schemastore.org), for example for the workflows of GitHub. Download one and name it:
+Many schemas are at [schemastore.org](https://www.schemastore.org). Download one and name it, or write a comment into the file:
 
 <!-- not run: needs the internet -->
 ```sh
-curl -fLO https://json.schemastore.org/github-workflow.json
-ymlio validate .github/workflows --schema github-workflow.json
+curl -fLO https://json.schemastore.org/pre-commit-config.json
+ymlio validate .pre-commit-config.yaml --schema pre-commit-config.json
 ```
 
 ## Flags
@@ -70,7 +128,7 @@ ymlio validate .github/workflows --schema github-workflow.json
 
 `--schema <FILE>`
 
-The JSON Schema, a file in JSON or YAML.
+A JSON Schema, or CustomResourceDefinitions.
 
 ### `--format`
 

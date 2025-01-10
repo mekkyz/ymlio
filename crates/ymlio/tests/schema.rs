@@ -99,7 +99,7 @@ fn a_missing_or_wrong_schema_is_explained() {
     let place = place();
     place.write("broken.json", "{\"type\": \n");
     for (words, expected) in [
-        (vec!["a.yml"], "--schema is missing"),
+        (vec!["a.yml"], "no file has a schema, so nothing was compared"),
         (vec!["--schema", "schema.json"], "FILE is missing"),
         (
             vec!["a.yml", "--schema", "nothing.json"],
@@ -114,4 +114,199 @@ fn a_missing_or_wrong_schema_is_explained() {
     ] {
         place.run(&[&["validate"], &*words].concat()).expect(2, "", &[expected]);
     }
+}
+
+const DEPLOYMENT: &str = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nspec:\n  replcias: 2\n  selector: {}\n  \
+                          template: {}\n";
+
+#[test]
+fn objects_of_kubernetes_need_no_schema_file() {
+    let place = Workplace::new(&[
+        ("k8s/web.yml", DEPLOYMENT),
+        (
+            "k8s/shop.yml",
+            "apiVersion: example.com/v1\nkind: Shop\n---\napiVersion: apps/v1\nkind: Deploymnt\n",
+        ),
+        ("k8s/values.yaml", "services: {web: {imagee: x}}\n"),
+        (
+            "k8s/open.yml",
+            "apiVersion: {{ .Values.version }}\nkind: Deployment\nspecs: {}\n",
+        ),
+    ]);
+    let line = "k8s/web.yml:5:3: replcias is no key of spec in a Deployment. Did you mean replicas? (unknown-key)\n";
+    let messages = [
+        "there is no apps/v1 Deploymnt, did you mean apps/v1 Deployment?",
+        "2 objects without a schema, not compared: apps/v1 Deploymnt, example.com/v1 Shop",
+        "1 object whose kind a template writes, not compared",
+        // a key called services makes no Compose file
+        "1 file without a schema, not compared: k8s/values.yaml",
+        "1 finding in 1 file, compared with Kubernetes 1.31 to 1.38",
+    ];
+    place.run(&["validate", "k8s"]).expect(1, line, &messages);
+    let right = DEPLOYMENT.replace("replcias", "replicas");
+    let ran = place.run_with(&right, &["validate", "-"]);
+    ran.expect(0, "", &["no findings in 1 file, compared with Kubernetes 1.31 to 1.38"]);
+    let ran = place.run(&["validate", "k8s/shop.yml"]);
+    ran.expect(0, "", &["nothing was compared, because no object has a schema"]);
+    let ran = place.run(&["validate", "k8s/values.yaml"]);
+    ran.expect(
+        2,
+        "",
+        &[
+            "no file has a schema, so nothing was compared",
+            "--schema FILE names one",
+        ],
+    );
+}
+
+#[test]
+fn nothing_is_missing_in_a_patch_for_kustomize() {
+    let patch = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nspec: {replicas: 3}\n";
+    let place = Workplace::new(&[
+        ("base/other.yml", patch),
+        ("prod/more/replicas.yml", patch),
+        ("prod/wrong.yml", &patch.replace("replicas", "replcias")),
+        (
+            "prod/kustomization.yaml",
+            "patches:\n  - path: ./more/replicas.yml\n  - wrong.yml\n",
+        ),
+    ]);
+    let missing = "base/other.yml:4:1: spec needs the keys selector, template. Add them. (missing-key)\n";
+    let wrong =
+        "prod/wrong.yml:4:8: replcias is no key of spec in a Deployment. Did you mean replicas? (unknown-key)\n";
+    let ran = place.run(&["validate", "."]);
+    ran.expect(1, &format!("{missing}{wrong}"), &["2 findings in 2 of 3 files"]);
+    place
+        .run(&["validate", "prod/more/replicas.yml"])
+        .expect(0, "", &["no findings in 1 file"]);
+}
+
+#[test]
+fn the_name_of_a_file_chooses_its_schema() {
+    let place = Workplace::new(&[
+        ("compose.yml", "services:\n  web: {imagee: x}\n"),
+        (
+            ".github/workflows/test.yml",
+            "on: push\njobs:\n  a: {runs_on: x, steps: [{run: x}]}\n",
+        ),
+        (
+            "action.yml",
+            "name: x\ndescription: x\nruns: {using: composite, stepz: []}\n",
+        ),
+        ("k8s.yml", DEPLOYMENT),
+    ]);
+    let ran = place.run(&["validate", "."]);
+    ran.says(
+        1,
+        &["compared with Kubernetes 1.31 to 1.38, the Compose Specification, the schema for GitHub workflows"],
+    );
+    for part in [
+        "test.yml:3:7: runs_on is no key of jobs.a. Did you mean runs-on?",
+        "action.yml:3:26: stepz is no key of runs. Did you mean steps?",
+        "compose.yml:2:9: imagee is no key of services.web. Did you mean image?",
+        "k8s.yml:5:3: replcias is no key",
+    ] {
+        assert!(ran.output.contains(part), "{part} is not in {}", ran.output);
+    }
+    let both = place.run(&["validate", "compose.yml", "k8s.yml"]);
+    both.says(
+        1,
+        &["compared with Kubernetes 1.31 to 1.38 and the Compose Specification"],
+    );
+}
+
+#[test]
+fn a_definition_of_a_kind_can_be_the_schema() {
+    let definition = "kind: CustomResourceDefinition
+spec:
+  group: example.com
+  names: {kind: Shop}
+  versions:
+    - name: v1
+      schema: {openAPIV3Schema: {type: object, properties: {spec: {type: object, properties: {size: {type: integer}}}}}}
+";
+    let place = Workplace::new(&[
+        ("crds/shop.yml", definition),
+        ("crds/other.yml", "a: {{ x }}\n{{- if }}\n"),
+        (
+            "k8s/shop.yml",
+            "apiVersion: example.com/v1\nkind: Shop\nspec: {sizes: 1}\n",
+        ),
+        ("k8s/web.yml", DEPLOYMENT),
+        ("empty/a.yml", "a: 1\n"),
+    ]);
+    let shop = "k8s/shop.yml:3:8: sizes is no key of spec in a Shop. Did you mean size? (unknown-key)\n";
+    let web = "k8s/web.yml:5:3: replcias is no key of spec in a Deployment. Did you mean replicas? (unknown-key)\n";
+    for schema in ["crds", "crds/shop.yml"] {
+        let ran = place.run(&["validate", "k8s", "--schema", schema]);
+        let last = format!("2 findings in 2 files, compared with Kubernetes 1.31 to 1.38 and {schema}");
+        ran.expect(1, &format!("{shop}{web}"), &[&last]);
+    }
+    let ran = place.run(&["validate", "k8s", "--schema", "empty"]);
+    ran.expect(2, "", &["there is no CustomResourceDefinition in empty"]);
+}
+
+#[test]
+fn a_file_can_name_its_own_schema() {
+    let with = |comment: &str, rest: &str| format!("# hello\n{comment}\n{rest}");
+    let place = Workplace::new(&[
+        ("schema.json", SCHEMA),
+        ("parts/ports.json", PORTS),
+        (
+            "conf/a.yml",
+            &with("# yaml-language-server: $schema=../schema.json", "imagee: x\n"),
+        ),
+        ("conf/b.yml", &with("# $schema: ../schema.json", "imagee: x\n")),
+        (
+            "conf/c.yml",
+            &with(
+                "# yaml-language-server: $schema=https://json.schemastore.org/github-action.json",
+                "nam: x\n",
+            ),
+        ),
+        (
+            "conf/d.yml",
+            &with(
+                "# yaml-language-server: $schema=https://example.com/a.json?x=1&y=$(id)",
+                "a: 1\n",
+            ),
+        ),
+        (
+            "conf/e.yml",
+            &with("# yaml-language-server: $schema=nothing.json", "a: 1\n"),
+        ),
+        (
+            "conf/f.yml",
+            &with("# yaml-language-server: $schema=../secret.txt", "a: 1\n"),
+        ),
+        ("secret.txt", "password: [hunter2\n"),
+        ("chart/values.yaml", "imagee: x\n"),
+        ("chart/values.schema.json", SCHEMA),
+        ("chart/values-prod.yaml", "imagee: x\n"),
+    ]);
+    let ran = place.run(&["validate", "."]);
+    ran.says(1, &[
+        "conf/d.yml names a schema on the internet, and ymlio never goes online: curl -fLO 'https://example.com/a.json?x=1&y=$(id)'",
+        "conf/e.yml names the schema conf/nothing.json, which is not there",
+        "names the schema conf/../secret.txt, which cannot be read",
+        "4 files without a schema, not compared: chart/values-prod.yaml, conf/d.yml, conf/e.yml, conf/f.yml",
+    ]);
+    assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
+    for file in ["conf/a.yml:3:1", "conf/b.yml:3:1", "chart/values.yaml:1:1"] {
+        let line = format!("{file}: imagee is no key of this file. Did you mean image?");
+        assert!(ran.output.contains(&line), "{line} is not in {}", ran.output);
+    }
+    assert!(
+        ran.output
+            .contains("conf/c.yml:3:1: nam is no key of this file. Did you mean name?"),
+        "{}",
+        ran.output
+    );
+    // the word of the user counts more
+    let ran = place.run(&["validate", "conf/c.yml", "--schema", "schema.json"]);
+    ran.expect(
+        1,
+        "conf/c.yml:3:1: nam is no key of this file. The keys there are image, ports. (unknown-key)\n",
+        &[],
+    );
 }

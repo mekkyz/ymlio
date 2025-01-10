@@ -1,5 +1,6 @@
 //! The list of all commands. Each one has a file of its own.
 
+mod built_in;
 mod changes;
 mod check;
 mod combine;
@@ -10,6 +11,8 @@ mod docs;
 mod edit;
 mod findings;
 mod get;
+mod judges;
+mod kustomize;
 mod lint;
 mod log;
 pub(crate) mod look;
@@ -20,6 +23,7 @@ mod patch;
 mod paths;
 mod put_back;
 mod questions;
+mod schema_files;
 mod set;
 mod split;
 mod targets;

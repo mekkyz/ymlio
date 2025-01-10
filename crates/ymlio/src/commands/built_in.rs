@@ -1,0 +1,121 @@
+//! The schemas inside of ymlio, made by `packaging/schemas.py`, and the files that they are for.
+
+use std::path::Path;
+
+/// A schema for files with a certain name.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) enum BuiltIn {
+    Kubernetes,
+    Compose,
+    Workflow,
+    Action,
+}
+
+impl BuiltIn {
+    pub(super) const ALL: [BuiltIn; 4] = [
+        BuiltIn::Kubernetes,
+        BuiltIn::Compose,
+        BuiltIn::Workflow,
+        BuiltIn::Action,
+    ];
+
+    pub(super) fn text(self) -> &'static str {
+        match self {
+            BuiltIn::Kubernetes => include_str!("../../schemas/kubernetes.json"),
+            BuiltIn::Compose => include_str!("../../schemas/compose.json"),
+            BuiltIn::Workflow => include_str!("../../schemas/github-workflow.json"),
+            BuiltIn::Action => include_str!("../../schemas/github-action.json"),
+        }
+    }
+
+    /// For the last line of the answer.
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            BuiltIn::Kubernetes => "Kubernetes 1.31 to 1.38",
+            BuiltIn::Compose => "the Compose Specification",
+            BuiltIn::Workflow => "the schema for GitHub workflows",
+            BuiltIn::Action => "the schema for GitHub actions",
+        }
+    }
+
+    /// The one behind an address on the internet, whatever version is there.
+    pub(super) fn of_address(address: &str) -> Option<BuiltIn> {
+        let (_, place) = address.split_once("://")?;
+        let name = place.rsplit('/').next()?.split(['#', '?']).next()?;
+        match name.strip_suffix(".json").unwrap_or(name) {
+            _ if place.contains("kubernetes-json-schema/") => Some(BuiltIn::Kubernetes),
+            "compose-spec" => Some(BuiltIn::Compose),
+            "github-workflow" if place.contains("schemastore") => Some(BuiltIn::Workflow),
+            "github-action" if place.contains("schemastore") => Some(BuiltIn::Action),
+            _ => None,
+        }
+    }
+
+    /// The one that the name or the folder of a file asks for. The content is no reason, because a `values.yaml` can have
+    /// `services` too.
+    pub(super) fn of_file(file: &str) -> Option<BuiltIn> {
+        let place = std::path::absolute(file).ok()?;
+        let name = place.file_name()?.to_str()?;
+        let stem = name.strip_suffix(".yml").or(name.strip_suffix(".yaml"))?;
+        if place
+            .parent()
+            .is_some_and(|folder| folder.ends_with(Path::new(".github/workflows")))
+        {
+            return Some(BuiltIn::Workflow);
+        }
+        if stem == "action" {
+            return Some(BuiltIn::Action);
+        }
+        let rest = stem.strip_prefix("docker-").unwrap_or(stem).strip_prefix("compose")?;
+        (rest.is_empty() || rest.starts_with(['.', '-', '_'])).then_some(BuiltIn::Compose)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BuiltIn;
+
+    #[test]
+    fn the_name_or_the_folder_chooses_the_schema() {
+        for (file, expected) in [
+            ("compose.yml", Some(BuiltIn::Compose)),
+            ("a/docker-compose.prod.yaml", Some(BuiltIn::Compose)),
+            ("compose-dev.yml", Some(BuiltIn::Compose)),
+            ("composer.yml", None),
+            ("compose.json", None),
+            ("my-compose.yml", None),
+            (".github/workflows/test.yml", Some(BuiltIn::Workflow)),
+            ("x/.github/workflows/compose.yaml", Some(BuiltIn::Workflow)),
+            (".github/workflows/lint/action.yml", Some(BuiltIn::Action)),
+            (".github/dependabot.yml", None),
+            ("workflows/test.yml", None),
+            ("action.yaml", Some(BuiltIn::Action)),
+            ("chart/values.yaml", None),
+        ] {
+            assert_eq!(BuiltIn::of_file(file), expected, "{file}");
+        }
+    }
+
+    #[test]
+    fn known_addresses_lead_to_the_schemas_inside() {
+        for (address, expected) in [
+            (
+                "https://json.schemastore.org/github-workflow.json",
+                Some(BuiltIn::Workflow),
+            ),
+            ("https://www.schemastore.org/github-action", Some(BuiltIn::Action)),
+            (
+                "https://raw.githubusercontent.com/compose-spec/compose-spec/master/schema/compose-spec.json#",
+                Some(BuiltIn::Compose),
+            ),
+            (
+                "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/v1.29.0/deployment-apps-v1.json",
+                Some(BuiltIn::Kubernetes),
+            ),
+            ("https://json.schemastore.org/prettierrc.json", None),
+            ("https://example.com/github-workflow.json", None),
+        ] {
+            assert_eq!(BuiltIn::of_address(address), expected, "{address}");
+        }
+    }
+}
