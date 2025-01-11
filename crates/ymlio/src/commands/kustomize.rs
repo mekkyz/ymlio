@@ -1,4 +1,4 @@
-//! Patches for Kustomize. They only name what changes, so nothing is missing in them.
+//! Files that Kustomize completes, such as patches. Nothing is missing in them.
 
 use crate::input::joined;
 use std::collections::{HashMap, HashSet};
@@ -12,7 +12,8 @@ const NAMES: [&str; 3] = ["kustomization.yaml", "kustomization.yml", "Kustomizat
 pub(super) struct Patches(HashMap<PathBuf, HashSet<PathBuf>>);
 
 impl Patches {
-    /// True if a file of Kustomize in its folder, or in one of the two folders around it, takes this file for a patch.
+    /// True if a file of Kustomize in its folder, or in one of the two folders around it, uses this file as a patch or adds a selector
+    /// to it.
     pub(super) fn has(&mut self, file: &str) -> bool {
         let file = Path::new(file);
         let folders = file.ancestors().skip(1).take(3);
@@ -31,7 +32,13 @@ fn patches_in(folder: &Path) -> HashSet<PathBuf> {
     };
     let tree = parse(&text);
     let named = ["patches[*].path", "patches[*]", "patchesStrategicMerge[*]"];
-    let names = named.iter().flat_map(|path| values(&tree, path));
+    // both add the selector to the resources
+    let has_labels = !values(&tree, "commonLabels").is_empty()
+        || values(&tree, "labels[*].includeSelectors")
+            .iter()
+            .any(|word| word == "true");
+    let resources = has_labels.then(|| values(&tree, "resources[*]")).into_iter().flatten();
+    let names = named.iter().flat_map(|path| values(&tree, path)).chain(resources);
     let folder = folder.to_string_lossy();
     names.map(|name| plain(Path::new(&joined(&folder, &name)))).collect()
 }

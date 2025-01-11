@@ -46,8 +46,9 @@ If you name a folder, all .yml and .yaml files in it and below it are compared.
 The exit code is 1 if something does not fit, so a build server can stop there.
 
 In a template (Helm, Jinja), only the keys and values that stand there are
-compared. What an action writes is not known, so nothing is called missing. ymlio
-does not look at 'format' in a schema, and not at the rules in the language CEL.",
+compared. What an action writes is not known, so nothing is called missing. A
+variable such as ${PORT} can be any value. ymlio does not look at 'format' in a
+schema, and not at the rules in the language CEL.",
     usage: "FILE... [--schema FILE] [OPTIONS]",
     examples: "
   ymlio validate k8s

@@ -5,7 +5,7 @@ use super::rules::{Allowed, Count, Limit, Rules, Type};
 use super::sources::At;
 use super::values::Single;
 use super::{Book, DEEPEST, INSTANCE};
-use crate::parser::template::definitions;
+use crate::parser::template::{branches, definitions};
 use crate::reader::Meaning;
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Tree};
@@ -164,12 +164,17 @@ pub(super) struct Checker<'s, 't> {
     reading: Option<Reading>,
     /// What a template writes in another place.
     definitions: Vec<Span>,
+    branches: Vec<Span>,
     depth: usize,
     pub(super) is_too_deep: bool,
 }
 
 impl<'s, 't> Checker<'s, 't> {
     pub(super) fn new(book: &'s Book<'s>, tree: &'t Tree<'t>) -> Checker<'s, 't> {
+        let in_template = |find: fn(&str) -> Vec<Span>| match tree.is_template() {
+            true => find(tree.text()),
+            false => Vec::new(),
+        };
         Checker {
             book,
             tree,
@@ -177,11 +182,8 @@ impl<'s, 't> Checker<'s, 't> {
             maps: HashMap::new(),
             done: HashMap::new(),
             reading: None,
-            definitions: if tree.is_template() {
-                definitions(tree.text())
-            } else {
-                Vec::new()
-            },
+            definitions: in_template(definitions),
+            branches: in_template(branches),
             depth: 0,
             is_too_deep: false,
         }
@@ -313,11 +315,21 @@ impl<'s, 't> Checker<'s, 't> {
         outcome
     }
 
-    /// True for a tag such as `!include` and for a template action, because only another program knows the value.
+    /// True for a tag such as `!include`, a template action and a variable, because only another program knows the value.
     fn stands_for_something(&self, node: NodeId) -> bool {
         let own = self.tree.node(node);
         let has_marks = || own.kind == Kind::Scalar && self.tree.raw(own.span).contains("{{");
-        self.tree.has_own_tag(node) || own.has_action || self.tree.bare_action(node).is_some() || has_marks()
+        let has_variable = || own.kind == Kind::Scalar && has_variable(&self.tree.value(node));
+        self.tree.has_own_tag(node)
+            || own.has_action
+            || self.tree.bare_action(node).is_some()
+            || has_marks()
+            || has_variable()
+    }
+
+    /// Unlike a value, a key such as `$ref` can really have this name.
+    fn is_open_key(&self, key: NodeId) -> bool {
+        self.stands_for_something(key) && !self.tree.value(key).strip_prefix('$').is_some_and(is_name)
     }
 
     fn is_null(&self, value: NodeId) -> bool {
@@ -338,9 +350,27 @@ impl<'s, 't> Checker<'s, 't> {
         })
     }
 
-    fn is_defined_for_elsewhere(&self, node: NodeId) -> bool {
-        let span = self.tree.node(node).outer();
+    /// True for a part of `collection` that the template writes in another place.
+    fn is_elsewhere(&self, collection: NodeId, part: NodeId) -> bool {
+        let span = self.tree.node(part).outer();
         self.definitions.iter().any(|definition| definition.contains(span))
+            || self.branch_end(collection).is_some_and(|end| span.start >= end)
+    }
+
+    /// Where the branch ends in which the key of a map or a list stands. What follows at the same indentation, such as in the
+    /// `else`, belongs to something else.
+    fn branch_end(&self, collection: NodeId) -> Option<u32> {
+        if self.branches.is_empty() {
+            return None;
+        }
+        let around = self.tree.parent(collection)?;
+        let key = self.tree.entries(around).find(|(_, value)| *value == collection);
+        let start = self.tree.node(key.map_or(collection, |(key, _)| key)).outer_start;
+        let around = self
+            .branches
+            .iter()
+            .filter(|branch| branch.range().contains(&(start as usize)));
+        around.map(|branch| branch.end).min()
     }
 
     fn is_a(&self, node: NodeId, wanted: Type) -> bool {
@@ -395,6 +425,13 @@ impl<'s, 't> Checker<'s, 't> {
         }
     }
 
+    /// True for `$patch` and the like in a patch for Kustomize, and for what SOPS adds to an encrypted object.
+    fn is_for_tools(&self, map: NodeId, entry: &Entry, rules: &Rules) -> bool {
+        let is_object = || self.object.as_ref().is_some_and(|(object, _)| *object == map);
+        let is_other = self.book.is_kubernetes && !rules.properties.contains_key(&*entry.name);
+        is_other && (entry.name.starts_with('$') || entry.name == "sops" && is_object())
+    }
+
     /// All keys that the schemas of a map know, whatever form is meant.
     pub(super) fn all_names(&self, map: NodeId) -> BTreeSet<String> {
         self.names(self.maps.get(&map).into_iter().flatten())
@@ -412,11 +449,7 @@ impl<'s, 't> Checker<'s, 't> {
         }
         let mut entries = self.entries(map);
         let all = entries.len();
-        // in a patch for Kustomize, $patch and the like say what happens to the rest
-        let is_direction = |entry: &Entry| {
-            self.book.is_kubernetes && entry.name.starts_with('$') && !rules.properties.contains_key(&*entry.name)
-        };
-        entries.retain(|entry| !self.stands_for_something(entry.key) && !is_direction(entry));
+        entries.retain(|entry| !self.is_open_key(entry.key) && !self.is_for_tools(map, entry, rules));
         let is_complete = !self.tree.is_template() && entries.len() == all;
         let found = |mistake| Found { node: map, mistake };
         if !rules.keys.allows(entries.len()) {
@@ -629,7 +662,7 @@ impl<'s, 't> Checker<'s, 't> {
     fn items(&self, list: NodeId) -> Vec<NodeId> {
         let is_list = self.tree.node(list).kind == Kind::List;
         let items = self.tree.children(list).filter(|_| is_list);
-        items.filter(|item| !self.is_defined_for_elsewhere(*item)).collect()
+        items.filter(|item| !self.is_elsewhere(list, *item)).collect()
     }
 
     /// Also the entries that a merge key brings along. The keys of the map itself come first.
@@ -643,7 +676,7 @@ impl<'s, 't> Checker<'s, 't> {
             let mut merged = Vec::new();
             let is_first = visited.len() == 1;
             for (key, value) in self.tree.entries(map) {
-                if self.is_defined_for_elsewhere(key) {
+                if self.is_elsewhere(map, key) {
                     continue;
                 }
                 if self.tree.is_merge_key(key) {
@@ -659,6 +692,16 @@ impl<'s, 't> Checker<'s, 't> {
         }
         found
     }
+}
+
+/// Such as `${PORT:-80}` and `$PORT`, which Compose, Flux or envsubst fill in.
+fn has_variable(text: &str) -> bool {
+    text.contains("${") || text.strip_prefix('$').is_some_and(is_name)
+}
+
+fn is_name(text: &str) -> bool {
+    text.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_')
+        && text.chars().all(|sign| sign.is_ascii_alphanumeric() || sign == '_')
 }
 
 impl Count {

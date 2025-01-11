@@ -110,6 +110,9 @@ impl<'t> Kinds<'t> {
                 return;
             }
             (Word::Is(version), Word::Is(kind)) => (version, kind),
+            (Word::Open, Word::Is(kind)) if version_of(&kind).is_some() => {
+                (version_of(&kind).unwrap_or_default().to_string(), kind)
+            }
             _ => {
                 compared.open += 1;
                 return;
@@ -152,6 +155,15 @@ impl<'t> Kinds<'t> {
 /// True if the file defines kinds with CustomResourceDefinitions.
 pub fn defines_kinds(tree: &Tree) -> bool {
     !definitions_in(tree).is_empty()
+}
+
+/// Charts often ask the cluster for the version. These kinds had the same keys in all of them.
+fn version_of(kind: &str) -> Option<&'static str> {
+    match kind {
+        "Deployment" | "StatefulSet" | "DaemonSet" => Some("apps/v1"),
+        "Job" | "CronJob" => Some("batch/v1"),
+        _ => None,
+    }
 }
 
 fn word(tree: &Tree, map: NodeId, wanted: &str) -> Word {

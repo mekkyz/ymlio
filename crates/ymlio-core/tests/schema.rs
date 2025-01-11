@@ -291,11 +291,57 @@ fn a_template_can_leave_the_form_open() {
 }
 
 #[test]
+fn what_follows_an_else_belongs_to_another_list() {
+    let schema = "additionalProperties: false\nproperties: {args: {type: array, items: {type: string}}, ports: {type: array, items: \
+                  {type: integer}}, one: {type: array, items: {type: integer}}}\n";
+    let text = "args:
+  - a
+{{- if .x }}
+  - b
+ports:
+  - 1
+{{- else }}
+  - c
+ports:
+  - d
+{{- end }}
+one:
+{{- if .x }}
+  - 1
+{{- else }}
+  - e
+{{- end }}
+";
+    let line = |place: &str, name: &str| {
+        format!(
+            "{place} {name} is a text, but it has to be a whole number. Look for a wrong indentation or a typing mistake. (wrong-type)"
+        )
+    };
+    assert_eq!(
+        findings(schema, text),
+        [line("10:5", "ports[0]"), line("16:5", "one[1]")]
+    );
+}
+
+#[test]
 fn one_form_that_fits_is_enough() {
     let schema = "properties: {a: {not: {anyOf: [{$ref: 'other.json'}, {type: string}]}}}\n";
     let expected = "1:1 a is not allowed like this. Remove it, or what does not go with it. (forbidden)";
     assert_eq!(findings(schema, "a: x\n"), [expected]);
     assert_eq!(findings(schema, "a: 1\n"), [""; 0]);
+}
+
+#[test]
+fn a_variable_can_be_any_value() {
+    let schema =
+        "properties: {a: {type: integer}, b: {enum: [x]}, c: {type: string, pattern: '^x$'}, d: {type: integer}}\n";
+    assert_eq!(
+        findings(schema, "a: ${PORT:-80}\nb: \"$NAME\"\nc: x${NAME}\nd: '${N}'\n"),
+        [""; 0]
+    );
+    assert_eq!(findings(schema, "a: $5\nb: $x-y\nc: $\n").len(), 3);
+    let closed = "additionalProperties: false\nproperties: {$ref: {type: string}}\n";
+    assert_eq!(findings(closed, "$ref: 1\n$re: 1\n${key}: 1\n").len(), 2);
 }
 
 #[test]
@@ -476,6 +522,8 @@ fn null_is_no_value_for_kubernetes() {
     let expected = "3:6 spec is empty, but it has to be a map. Add the value, or remove the key. (wrong-type)";
     assert_eq!(lines("spec:\n"), [expected]);
     assert_eq!(lines("spec: {replica: null}\n").len(), 1);
+    let encrypted = "spec: {replicas: ENC[x]}\nsops: {version: 3}\nmetadata: {sops: 1}\n";
+    assert_eq!(lines(encrypted).len(), 2, "{:?}", lines(encrypted));
     // a patch for Kustomize names only what changes
     assert_eq!(lines("$patch: delete\n"), [""; 0]);
 }
@@ -483,12 +531,14 @@ fn null_is_no_value_for_kubernetes() {
 #[test]
 fn a_template_that_writes_the_kind_leaves_the_object_out() {
     for start in [
-        "apiVersion: {{ .v }}\nkind: Deployment\n",
+        "apiVersion: {{ .v }}\nkind: Pod\n",
         "{{- if .x }}\nkind: Pod\n{{- else }}\nkind: Deployment\n{{- end }}\napiVersion: apps/v1\n",
     ] {
         let found = compared(&[KINDS], &format!("{start}specs: 1\n"));
         assert_eq!((found.findings.len(), found.objects, found.open), (0, 0, 1), "{start}");
     }
+    let found = compared(&[KINDS], "apiVersion: {{ .v }}\nkind: Deployment\nspecs: 1\n");
+    assert_eq!((found.findings.len(), found.objects, found.open), (1, 1, 0));
 }
 
 #[test]

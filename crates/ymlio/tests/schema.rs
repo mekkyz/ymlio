@@ -130,7 +130,7 @@ fn objects_of_kubernetes_need_no_schema_file() {
         ("k8s/values.yaml", "services: {web: {imagee: x}}\n"),
         (
             "k8s/open.yml",
-            "apiVersion: {{ .Values.version }}\nkind: Deployment\nspecs: {}\n",
+            "apiVersion: {{ .Values.version }}\nkind: Ingress\nspecs: {}\n",
         ),
     ]);
     let line = "k8s/web.yml:5:3: replcias is no key of spec in a Deployment. Did you mean replicas? (unknown-key)\n";
@@ -170,12 +170,17 @@ fn nothing_is_missing_in_a_patch_for_kustomize() {
             "prod/kustomization.yaml",
             "patches:\n  - path: ./more/replicas.yml\n  - wrong.yml\n",
         ),
+        ("labels/web.yml", patch),
+        (
+            "labels/kustomization.yaml",
+            "commonLabels: {app: web}\nresources:\n  - web.yml\n",
+        ),
     ]);
     let missing = "base/other.yml:4:1: spec needs the keys selector, template. Add them. (missing-key)\n";
     let wrong =
         "prod/wrong.yml:4:8: replcias is no key of spec in a Deployment. Did you mean replicas? (unknown-key)\n";
     let ran = place.run(&["validate", "."]);
-    ran.expect(1, &format!("{missing}{wrong}"), &["2 findings in 2 of 3 files"]);
+    ran.expect(1, &format!("{missing}{wrong}"), &["2 findings in 2 of 4 files"]);
     place
         .run(&["validate", "prod/more/replicas.yml"])
         .expect(0, "", &["no findings in 1 file"]);

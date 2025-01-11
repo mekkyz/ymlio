@@ -80,7 +80,12 @@ impl<'t> Judges<'t> {
         if let Some(found) = place.and_then(|place| compare_with_file(call, source, tree, &place, remarks)) {
             return Some(found);
         }
-        let wanted = wanted.or_else(|| BuiltIn::of_file(&source.name));
+        let has_key = |wanted: &str| {
+            let roots = tree.documents().iter().filter_map(|document| document.root);
+            let mut keys = roots.flat_map(|root| tree.entries(root));
+            keys.any(|(key, _)| tree.value(key) == wanted)
+        };
+        let wanted = wanted.or_else(|| BuiltIn::of_file(&source.name, has_key));
         if let Some((wanted, schema)) = others.iter().find(|(schema, _)| Some(*schema) == wanted) {
             remarks.add_built_in(*wanted);
             return Some(all_documents(schema, tree));
