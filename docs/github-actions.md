@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: mekkyz/ymlio@v1.0.3
+      - uses: mekkyz/ymlio@v1.1.0
         with:
           files: .
           exclude: vendor,node_modules
@@ -44,14 +44,15 @@ compose.yml:4:26: Programs with YAML 1.1 read no as false, others read it as tex
 exit code 1
 ```
 
-ymlio does not know which keys a program allows in its file. [Other tools check that](problems.md#what-ymlio-does-not-check).
+ymlio does not know which keys a program allows in its file. [Other tools check that](problems.md#what-ymlio-does-not-check). If every
+service needs a key such as `restart`, [a script of three lines](programs.md#stop-if-something-is-missing) finds the ones without it.
 
 ## Do a file and its parts still match?
 
 If `compose.yml` and its [parts](way-back.md) are both in git, somebody will change only one of them. This step finds it:
 
 ```yaml
-      - uses: mekkyz/ymlio@v1.0.3
+      - uses: mekkyz/ymlio@v1.1.0
       - run: ymlio check compose.yml services --at services
 ```
 

@@ -52,7 +52,7 @@ fn start_behind(tree: &Tree, node: NodeId) -> Option<usize> {
 }
 
 /// Compares everything except one place, which goes to `other`.
-fn same(old: &Value, new: &Value, at: Option<&[usize]>, what: &str, other: &mut dyn FnMut(&Value, &Value)) {
+pub(super) fn same(old: &Value, new: &Value, at: Option<&[usize]>, what: &str, other: &mut dyn FnMut(&Value, &Value)) {
     if at.is_some_and(<[usize]>::is_empty) {
         return other(old, new);
     }

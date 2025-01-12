@@ -16,8 +16,10 @@
 pub mod changes;
 pub mod circle;
 pub mod data;
+pub mod long_texts;
 pub mod places;
 pub mod repairs;
+pub mod several;
 pub mod templates;
 
 use std::collections::HashMap;
@@ -326,6 +328,31 @@ pub fn none_is_lost(wanted: &[String], found: &[String], what: &str) {
             Some(number) => drop(left.swap_remove(number)),
             None => panic!("{one:?} is lost, {what}"),
         }
+    }
+}
+
+/// Every byte of the input decides something.
+pub struct Decisions<'i>(pub std::slice::Iter<'i, u8>);
+
+impl Decisions<'_> {
+    pub fn below(&mut self, limit: usize) -> usize {
+        self.0.next().map_or(0, |byte| *byte as usize) % limit.max(1)
+    }
+
+    pub fn pick<T: Copy>(&mut self, parts: &[T]) -> T {
+        parts[self.below(parts.len())]
+    }
+}
+
+/// The same inputs every time.
+pub fn random_inputs(count: usize, check: impl Fn(&[u8])) {
+    let mut number = 7_u64;
+    for _ in 0..count {
+        let input = std::array::from_fn::<u8, 60, _>(|_| {
+            number = number.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (number >> 40) as u8
+        });
+        check(&input);
     }
 }
 

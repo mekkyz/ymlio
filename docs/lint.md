@@ -226,7 +226,7 @@ host: "*.example.com"
 
 ## template-braces
 
-YAML reads `{{ name }}` without quotes as a map in a map. This is a common mistake in Ansible files.
+YAML reads `{{ name }}` without quotes as a map in a map. This is a common mistake in Ansible files. `ymlio set` writes the quotes itself.
 
 <!-- file: template-braces.yml -->
 ```yaml
@@ -360,7 +360,7 @@ for both. If a file cannot be opened, `lint` names it, checks the others and end
 ## Templates
 
 A template of Helm or Jinja, or one of Ruby on Rails with lines such as `<% if %>`, only becomes YAML when it runs. So `lint` does not
-check it:
+check it, and a note says so:
 
 <!-- file: deployment.yaml -->
 ```yaml
@@ -375,5 +375,6 @@ note: deployment.yaml: template, not checked (line 1 only becomes YAML when the 
 no findings in 0 files
 ```
 
-Check what it produces instead, with `helm template . | ymlio lint -`. If you see this note for a normal file, such as an Ansible playbook,
-a value that starts with `{{` needs quotes.
+In a template of Helm or Jinja, it only reports a merge conflict that git left, and a missing quote above the first line such as
+`{{- if }}`. Check what the template produces instead, with `helm template . | ymlio lint -`. If you see this note for a normal file, such as an
+Ansible playbook, a value that starts with `{{` needs quotes.

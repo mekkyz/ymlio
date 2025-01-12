@@ -9,6 +9,7 @@ use ymlio_core::suggest::closest;
 const TRY: &[&str] = &[
     "ymlio compose.yml",
     "ymlio get compose.yml services.web.image",
+    "ymlio get k8s '[**].containers[*].image'",
     "ymlio set compose.yml services.web.image nginx:1.29",
     "ymlio split compose.yml --at services -o services",
 ];
@@ -46,6 +47,7 @@ pub(crate) fn front_page(ink: Ink) -> String {
     }
     page.push_str(&format!(
         "\n{}\n  A path such as services.web.ports[0] leads to a value, and so does a line: compose.yml:14\n  \
+         [*] is every entry and [**] any depth, in a file or a folder.\n  \
          The file name - is standard input. Data and messages never mix.\n  \
          ymlio FILE takes --theme dark|light|terminal and --no-mouse too.\n  \
          Exit codes: 0 fine, 1 a difference or a finding, 2 wrong use or an error.\n  \

@@ -13,12 +13,15 @@ mod lint;
 mod log;
 pub(crate) mod look;
 mod many;
+mod one_file;
 mod parts;
 mod patch;
 mod paths;
 mod put_back;
+mod questions;
 mod set;
 mod split;
+mod targets;
 mod version;
 mod why;
 
@@ -101,6 +104,14 @@ fn file_word(name: &'static str, shown: &'static str, help: &'static str) -> Arg
         .value_name(shown)
         .value_hint(ValueHint::FilePath)
         .help(help)
+}
+
+fn yaml_files() -> Arg {
+    file_word(
+        "file",
+        "FILE",
+        "The YAML file, a folder or a pattern in quotes, - is standard input",
+    )
 }
 
 fn yaml_file() -> Arg {

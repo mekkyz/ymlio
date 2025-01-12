@@ -65,7 +65,8 @@ $ ymlio log services/site.yml '' --since 2026-04-15
   changed  image  "nginx:1.27" -> "nginx:1.29"
 ```
 
-`--since` also takes words, such as `'2 weeks ago'`. `--patch` shows the changed lines below each commit, and `--comments` adds the commits
+`--since` also takes words, such as `'2 weeks ago'`. If the text is no clear time, a note shows which time git understood, and for a tag or a
+commit also the command with its date. `--patch` shows the changed lines below each commit, and `--comments` adds the commits
 that only changed a comment. For scripts there is [JSON](programs.md#json). If you have the file open with `ymlio FILE`, `h` shows the older
 values.
 

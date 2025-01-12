@@ -86,3 +86,17 @@ path = "fuzz_targets/changed_templates.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "long_texts"
+path = "fuzz_targets/long_texts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "several"
+path = "fuzz_targets/several.rs"
+test = false
+doc = false
+bench = false

@@ -2,6 +2,7 @@
 
 use crate::failure::{Failure, Result};
 use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{ErrorKind, IsTerminal, Write};
 use ymlio_core::text::visible;
 use ymlio_core::{Advice, Note};
@@ -136,25 +137,40 @@ pub(crate) fn tip_line(text: &str, ink: Ink) -> String {
     format!("  {} {}", ink.paint(Colour::Green, "tip:"), visible(text))
 }
 
-/// Notes about a file, with their line and the flag that gives the other result.
+/// Notes about a file, with their lines and the flag that gives the other result. The same note comes only once.
 pub(crate) fn say_notes<'note>(name: &str, notes: impl IntoIterator<Item = &'note Note>) {
+    let notes: Vec<&Note> = notes.into_iter().collect();
+    let mut lines: HashMap<&str, BTreeSet<usize>> = HashMap::new();
+    for note in &notes {
+        let same = lines.entry(&note.message).or_default();
+        same.extend(note.place.map(|place| place.line));
+    }
     for note in notes {
-        say_note(format!("{name}: {}", note_text(note)));
+        if let Some(lines) = lines.remove(note.message.as_str()) {
+            say_note(format!("{name}: {}", note_text(note, &lines)));
+        }
     }
 }
 
-fn note_text(note: &Note) -> String {
-    let place = note.place.map(|place| format!("line {}: ", place.line));
+fn note_text(note: &Note, lines: &BTreeSet<usize>) -> String {
+    const MOST_SHOWN: usize = 3;
+    let names: Vec<String> = lines.iter().map(usize::to_string).collect();
+    let place = match names.as_slice() {
+        [] => String::new(),
+        [line] => format!("line {line}: "),
+        _ => format!("lines {}: ", some_of(&names, MOST_SHOWN)),
+    };
     let advice = match note.advice {
         Some(Advice::ReadAsYaml) => ", use --yaml if it is something else",
         Some(Advice::KeepAsText) => ", use --text to keep it a text",
         Some(Advice::KeepQuotes) => ", use --text to keep them",
+        Some(Advice::LeaveQuotesOut) => ", use --yaml to leave them out",
         Some(Advice::WriteComment) => ", use --yaml to write a comment",
         Some(Advice::ChangeComment) => ", 'VALUE # COMMENT' with --yaml changes both",
         Some(Advice::SplitByDocument) => ", so use --by document from now on",
         None => "",
     };
-    format!("{}{}{advice}", place.unwrap_or_default(), note.message)
+    format!("{place}{}{advice}", note.message)
 }
 
 /// Such as `1 file` and `2 files`.
@@ -186,22 +202,22 @@ pub(crate) fn one_line(text: &str, longest: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ymlio_core::Place;
 
     #[test]
-    fn notes_name_their_line_and_the_other_way() {
-        let place = Place {
-            offset: 3,
-            line: 8,
-            column: 4,
-        };
-        let note = Note::new("8.10 is read as the number 8.1")
-            .at(place)
-            .advise(Advice::KeepAsText);
-        assert_eq!(
-            note_text(&note),
-            "line 8: 8.10 is read as the number 8.1, use --text to keep it a text"
-        );
+    fn notes_name_their_lines_and_the_other_way() {
+        let note = Note::new("8.10 is read as the number 8.1").advise(Advice::KeepAsText);
+        for (lines, expected) in [
+            (vec![], ""),
+            (vec![8], "line 8: "),
+            (vec![8, 12], "lines 8, 12: "),
+            (vec![8, 12, 13, 14], "lines 8, 12, 13, 14: "),
+            (vec![8, 12, 13, 14, 20], "lines 8, 12, 13 and 2 more: "),
+        ] {
+            assert_eq!(
+                note_text(&note, &lines.into_iter().collect()),
+                format!("{expected}8.10 is read as the number 8.1, use --text to keep it a text")
+            );
+        }
     }
 
     #[test]

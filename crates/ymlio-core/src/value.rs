@@ -76,6 +76,12 @@ impl Tree<'_> {
         self.tag(id).strip_prefix("tag:yaml.org,2002:") == Some(name)
     }
 
+    /// True for a tag such as `!include`. Only the program that reads the file knows what it makes of the value.
+    pub(crate) fn has_own_tag(&self, id: NodeId) -> bool {
+        let tag = self.explicit_tag(id);
+        tag.is_some_and(|tag| tag != "!" && !tag.starts_with("tag:yaml.org,2002:"))
+    }
+
     /// How programs read a scalar. Quoted and tagged scalars are text unless they contain an old line break.
     pub fn reading(&self, id: NodeId) -> Reading {
         let node = self.node(id);
