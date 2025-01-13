@@ -1,8 +1,8 @@
 //! What is said about the chosen entry, and the line above the keys.
 
 use super::{Cursor, Layout, Page};
+use crate::command_line::shell_word;
 use crate::view::app::Mode;
-use crate::view::commands::quoted;
 use crate::view::field::Field;
 use crate::view::outline::Holds;
 use crate::view::pen::{clean, width, width16, wrap};
@@ -64,7 +64,7 @@ impl Page<'_, '_> {
             facts.push(("points to", outline.path_for_people(target), theme.alias));
         }
         if let Some(path) = outline.path(here).filter(|path| !path.is_empty() && !entry.is_double) {
-            let (file, path) = (quoted(&session.name), quoted(&path.to_string()));
+            let (file, path) = (shell_word(&session.name), shell_word(&path.to_string()));
             facts.push(("command", format!("ymlio get {file} {path}"), theme.faint));
         }
         let mut y = rows.start + 1;

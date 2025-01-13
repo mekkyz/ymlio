@@ -8,7 +8,9 @@ ymlio paths FILE [PATH] [OPTIONS]
 
 Each line has the path, a tab and the value. A line break in a value is shown as `\n`. With several documents (`---`), a third column names the document for `--document`. With `PATH`, only the values below it are listed.
 
-In a terminal, the line number comes first. `ymlio FILE` does the same in a pipe.
+For a folder or a pattern in quotes, FILE:LINE and a tab come first. In a terminal, the line number comes first. `ymlio FILE` does the same in a pipe.
+
+`--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries: with the path `services[*].image`, `--without` `services[*].restart` leaves the services that have no restart.
 
 ## Examples
 
@@ -31,11 +33,34 @@ $ ymlio paths compose.yml services.web
 services.web.image	nginx:1.27
 services.web.ports[0]	80:80
 services.web.environment.DEBUG	no
+$ ymlio paths compose.yml 'services[*].image'
+services.web.image	nginx:1.27
+services.db.image	postgres:17
 $ ymlio paths compose.yml | cut -f 1
 services.web.image
 services.web.ports[0]
 services.web.environment.DEBUG
 services.db.image
+```
+
+For a folder, each line starts with the file and the line:
+
+<!-- file: k8s/shop.yml -->
+```yaml
+kind: Deployment
+metadata: {name: web}
+spec:
+  template:
+    spec:
+      containers:
+        - {name: web, image: nginx:1.27}
+        - {name: log, image: fluent-bit:3.1}
+```
+
+```console
+$ ymlio paths k8s '[**].image'
+k8s/shop.yml:7	spec.template.spec.containers[0].image	nginx:1.27
+k8s/shop.yml:8	spec.template.spec.containers[1].image	fluent-bit:3.1
 ```
 
 With [fzf](https://github.com/junegunn/fzf) you choose a line from the list and get its value:
@@ -54,3 +79,15 @@ What the paths mean is in [How to write a path](../path-syntax.md).
 `--document <NUMBER|NAME>`
 
 One of several documents: a number, or a name such as `Deployment/web`.
+
+### `--where`
+
+`--where <PATH[=VALUE]>`
+
+Only where this key or value is, such as `kind=Deployment`. Several must all be true.
+
+### `--without`
+
+`--without <PATH[=VALUE]>`
+
+Only where it is not. A key with null is there.

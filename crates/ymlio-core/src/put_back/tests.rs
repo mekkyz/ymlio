@@ -64,6 +64,72 @@ fn nothing_is_left_of_the_first_document() {
 }
 
 #[test]
+fn the_three_dots_above_a_percent_sign_stay_without_their_document() {
+    let options = PutBackOptions {
+        deletes_missing: true,
+        ..Default::default()
+    };
+    let end = "%YAML 1.2\n---\nc: 1\n";
+    let last = back("a: 1\n...\n---\nb: 1\n", &options, &[("document-2.yml", "gone")]).unwrap();
+    assert_eq!(last.changed.text, "a: 1\n...\n");
+    for (text, expected) in [
+        ("a: 1\n---\nb: 1\n...\n", "a: 1\n...\n"),
+        ("a: 1\n--- # b\nb: 1\n... # c\n# d\n", "a: 1\n... # c\n# d\n"),
+        ("a: 1\n...\n---\nb: 1\n...\n", "a: 1\n...\n"),
+        ("a: 1\n...\n%YAML 1.2\n---\nb: 1\n...\n", "a: 1\n...\n"),
+    ] {
+        let found = back(&format!("{text}{end}"), &options, &[("document-2.yml", "gone")]).unwrap();
+        assert_eq!(found.changed.text, format!("{expected}{end}"), "{text:?}");
+    }
+}
+
+#[test]
+fn comments_that_go_with_a_document_are_named() {
+    let options = PutBackOptions {
+        deletes_missing: true,
+        ..Default::default()
+    };
+    for (text, gone, expected) in [
+        (
+            "# top\n\n# web\na: 1\n---\nb: 1\n",
+            1,
+            Some((1, "document-1.yml: # top")),
+        ),
+        ("# top\na: 1\n---\nb: 1\n", 1, Some((1, "document-1.yml: # top"))),
+        (
+            "a: 1\n---\n# x\n\n# db\nb: 1 # y\n# z\n",
+            2,
+            Some((3, "document-2.yml: # x and 1 more line")),
+        ),
+        ("a: 1\n---\n# x\n---\nb: 1\n", 2, Some((3, "document-2.yml: # x"))),
+        ("# top\n\na: 1\n---\n# db\nb: 1 # y\n", 2, None),
+        ("a: 1\n---\nb: 1\n... # x\n# c\n---\nc: 1\n", 2, None),
+    ] {
+        let name = format!("document-{gone}.yml");
+        let found = back(text, &options, &[(&name, "gone")]).unwrap();
+        let notes = found.changed.notes.iter().filter_map(|note| {
+            let (_, comment) = note.message.split_once("because it was in ")?;
+            Some((note.place?.line, comment))
+        });
+        assert_eq!(notes.collect::<Vec<_>>(), Vec::from_iter(expected), "{text:?}");
+    }
+}
+
+#[test]
+fn a_comment_of_the_next_document_is_kept() {
+    let options = PutBackOptions {
+        deletes_missing: true,
+        ..Default::default()
+    };
+    let text = "a: 1\n---\nb: 1\n...\n# c\n---\nc: 1\n";
+    let second = ("document-2.yml", "gone");
+    let found = back(text, &options, &[second]).unwrap();
+    assert_eq!(found.changed.text, "a: 1\n...\n# c\n---\nc: 1\n");
+    let found = back(text, &options, &[("document-1.yml", "gone"), second]).unwrap();
+    assert_eq!(found.changed.text, "# c\n---\nc: 1\n");
+}
+
+#[test]
 fn changed_parts_go_back_to_their_place() {
     let services: Path = "services".parse().unwrap();
     let volumes: Path = "volumes".parse().unwrap();
@@ -99,6 +165,30 @@ fn changed_parts_go_back_to_their_place() {
             )],
             SITE.replace("1.25", "1.29"),
             "replaced web.yml".to_string(),
+        ),
+        (
+            "dots below a comment",
+            "# c\na: ...\nb: --- x\n",
+            whole,
+            vec![("a.yml", "# d\n ...\n"), ("b.yml", " --- y\n")],
+            "# d\na: ...\nb: --- y\n".to_string(),
+            "replaced a.yml|replaced b.yml".to_string(),
+        ),
+        (
+            "three dots stay",
+            "a: 1\n...\n\n# end\n",
+            whole,
+            vec![("a.yml", "2\n# end\n")],
+            "a: 2\n...\n\n# end\n".to_string(),
+            "replaced a.yml".to_string(),
+        ),
+        (
+            "a comment behind three dots changes",
+            "a:\n  b: 1\n... # one\n# two\n",
+            whole,
+            vec![("a.yml", "b: 2\n# new\n# two\n")],
+            "a:\n  b: 2\n... # new\n# two\n".to_string(),
+            "replaced a.yml".to_string(),
         ),
         (
             "aliases outside of the parts",
@@ -727,7 +817,7 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
             vec!["a.yml"],
             &[],
             "---\nb: 2\n".into(),
-            "removed a.yml".into(),
+            "removed a.yml|note: this comment goes too, because it was in a.yml: # one and 2 more lines".into(),
         ),
         (
             "part with the comment beside the key",
@@ -736,7 +826,7 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
             vec!["web.yml"],
             &[],
             "# file\nname: demo\n\nservices:\n  db:\n      image: postgres\n      # - below\n\n# end\nvolumes:\n  data:\n".into(),
-            "removed web.yml".into(),
+            "removed web.yml|note: this comment goes too, because it was in web.yml: # all".into(),
         ),
         (
             "items",
@@ -785,6 +875,15 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
             "removed conf/b.yml|removed conf/".into(),
         ),
         (
+            "last file of a folder below a comment",
+            "a: 1\n\n# c\n\nconf/:\n  b: 2\n",
+            whole,
+            vec!["conf/b.yml"],
+            &[],
+            "a: 1\n".into(),
+            "removed conf/b.yml|removed conf/|note: this comment goes too, because it was in conf/: # c".into(),
+        ),
+        (
             "last file of a folder that stays",
             "a: 1\nconf/:\n  b: 2\n",
             whole,
@@ -792,6 +891,24 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
             &conf,
             "a: 1\nconf/: {}\n".into(),
             "removed conf/b.yml".into(),
+        ),
+        (
+            "last part in brackets with a comment behind them",
+            "{a: 1, b: 1} # c\n",
+            whole,
+            vec!["b.yml"],
+            &[],
+            "{a: 1}\n".into(),
+            "removed b.yml|note: this comment goes too, because it was in b.yml: # c".into(),
+        ),
+        (
+            "last part above three dots",
+            "a: 1\nb: 1\n...\n# c\n",
+            whole,
+            vec!["b.yml"],
+            &[],
+            "a: 1\n...\n".into(),
+            "removed b.yml|note: this comment goes too, because it was in b.yml: # c".into(),
         ),
     ] {
         let changes: Vec<_> = gone.iter().map(|name| (*name, "gone")).collect();
@@ -801,6 +918,33 @@ fn missing_parts_are_deleted_if_somebody_asks_for_it() {
         let result = result.unwrap_or_else(|problem| panic!("{name}: {problem}"));
         assert_eq!((result.changed.text.as_str(), report(&result)), (expected.as_str(), expected_report), "{name}");
     }
+}
+
+#[test]
+fn comments_that_go_with_a_missing_part_are_named_with_their_old_line() {
+    let options = PutBackOptions {
+        deletes_missing: true,
+        ..Default::default()
+    };
+    let text = "web:\n  a: 1\n  b: 2\n\n# --- databases ---\n\ndb:\n  c: 3\n# cache:\n\nend: 1\n";
+    let found = back(text, &options, &[("web.yml", "a: 1\n"), ("db.yml", "gone")]).unwrap();
+    assert_eq!(found.changed.text, "web:\n  a: 1\n\nend: 1\n");
+    let notes: Vec<_> = found
+        .changed
+        .notes
+        .iter()
+        .map(|note| (note.place.unwrap().line, note.message.as_str()))
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            (
+                5,
+                "this comment goes too, because it was in db.yml: # --- databases ---"
+            ),
+            (9, "the comment below db goes with it: # cache:"),
+        ]
+    );
 }
 
 #[test]

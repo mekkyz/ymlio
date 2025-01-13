@@ -670,6 +670,18 @@ run: |
   echo one
   echo two
 next: 1
+=== a text below a bar that starts with a tab
+run: |
+	echo one
+echo two
+next: 1
+-> 1) 2:1 text-not-indented: the text below this line needs spaces at its start, so that it belongs to this key
+   write 2 spaces and no tab before each line of the text, down to line 3
+-> text
+run: |
+  echo one
+  echo two
+next: 1
 === a long value that goes on at the start of the line
 data:
   key: TFMwdExTTFMwdExTTFMwdExTTFMwdExTTFMwdExTTFMwdExTTFMwdExT
@@ -1031,6 +1043,36 @@ table: [ ${self:custom.table}, name ]
    put quotes around it
 -> text
 table: [ "${self:custom.table}", name ]
+=== a second entry got a dash, but the first one has none
+triggers:
+  trigger: state
+  # the lamp
+  to: x
+
+  - trigger: sun
+    at: 5
+-> 1) 2:3 missing-dash: this line belongs to the first item of the list below, but it has no dash
+   write - and a space before it, and indent its other lines too
+-> text
+triggers:
+  - trigger: state
+    # the lamp
+    to: x
+
+  - trigger: sun
+    at: 5
+=== the same with one key
+env:
+  name: A
+  - name: B
+  - name: C
+-> 1) 2:3 missing-dash: this line belongs to the first item of the list below, but it has no dash
+   write - and a space before it
+-> text
+env:
+  - name: A
+  - name: B
+  - name: C
 === keys below the dash of two items, one space too few
 steps:
   - name: one

@@ -1,7 +1,7 @@
 //! Reading files, folders and standard input.
 
 use crate::broken;
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
 use crate::output::say_messages;
@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use ymlio_core::lint::lint;
 use ymlio_core::suggest::closest;
 use ymlio_core::{Tree, is_yaml_name, parse, text};
 
@@ -78,7 +79,11 @@ pub(crate) fn check_input(call: &Call) -> Result<()> {
 
 pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     if Path::new(name).is_dir() {
-        return Failure::new(format!("{name} is a folder")).tip("name a file in it");
+        let paths = format!(
+            "name a file in it, or list the values of all files with ymlio paths {}",
+            shell_word(name)
+        );
+        return Failure::new(format!("{name} is a folder")).tip(paths);
     }
     match error.kind() {
         ErrorKind::NotFound => {
@@ -140,6 +145,16 @@ impl Source {
 
     pub(crate) fn tree(&self) -> Result<Tree<'_>> {
         valid(self.shown_name(), &self.text)
+    }
+
+    /// For one of many files. `None` for a template, also if it can only be read after it has run.
+    pub(crate) fn tree_unless_template(&self) -> Result<Option<Tree<'_>>> {
+        let is_for_later = || lint(self.text.as_bytes(), &[]).is_ok_and(|report| report.template.is_some());
+        match self.tree() {
+            Ok(tree) => Ok(Some(tree).filter(|tree| !tree.is_template())),
+            Err(_) if is_for_later() => Ok(None),
+            Err(failure) => Err(failure),
+        }
     }
 }
 

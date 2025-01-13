@@ -1,7 +1,10 @@
-// A normal text field with transparent letters, so that phones and screen readers know it. The coloured text is behind it.
+// A text field with transparent letters, and the coloured text behind it.
 
 const classes = ["is-key", "is-text", "is-number", "is-word", "is-alias", "is-comment", "is-template"];
 const linesAround = 40;
+/** Limits for one line. The time for its pieces grows with the square of them. */
+const mostPieces = 500;
+const mostNotes = 20;
 
 export const create = (name, properties = {}, ...content) => {
   const made = Object.assign(document.createElement(name), properties);
@@ -43,12 +46,11 @@ export class Editor {
   #text = "";
   /** Where every line starts. */
   #starts = [0];
-  /** Pieces of the text, each with start, end and class. The colours are in order. */
-  #colours = [];
-  #marks = [];
+  /** Pieces of the text in order, each with start, end and class. */
+  #layers = [[], [], [], []];
   /** The words that were there before, by the start of a changed line. */
   #changed = new Map();
-  /** By the number of the line. */
+  /** By the number of the line. Each note is the name of an element and its text. */
   #notes = new Map();
   #names = new Map();
   #gone = new Set();
@@ -58,6 +60,8 @@ export class Editor {
   #drawn = "";
   #first = 0;
   #wanted = 1;
+  /** Where the last page key put the cursor, and the column that it had at first. */
+  #paged = {};
 
   constructor(box, placeholder = "") {
     this.box = box;
@@ -79,15 +83,14 @@ export class Editor {
 
   #listen() {
     const { box, field } = this;
-    let isAll = false, isTouch = false, height = 0;
-    field.addEventListener("beforeinput", () => (isAll = field.selectionStart === 0 && field.selectionEnd === field.value.length));
-    field.addEventListener("input", ({ inputType }) => {
-      const old = this.#text;
-      this.#take(field.value);
-      this.#wanted = this.line;
-      this.onchange?.(this.#text, isAll && { old, inputType });
-      isAll = false;
+    let selected = [0, 0], isTouch = false, height = 0;
+    field.addEventListener("beforeinput", (event) => {
+      selected = [field.selectionStart, field.selectionEnd];
+      if (!event.inputType.startsWith("history")) return;
+      event.preventDefault();
+      this.onstep?.(event.inputType === "historyUndo");
     });
+    field.addEventListener("input", ({ inputType }) => this.#change(field.value, inputType, selected));
     field.addEventListener("pointermove", (event) => event.pointerType === "mouse" && !event.buttons && this.#hover(this.#lineUnder(event)));
     field.addEventListener("pointerleave", () => this.#hover(0));
     field.addEventListener("pointerdown", ({ pointerType }) => (isTouch = pointerType === "touch"));
@@ -99,10 +102,21 @@ export class Editor {
     field.addEventListener("click", (event) => {
       if (field.selectionStart === field.selectionEnd || isTouch) this.place(this.#lineUnder(event));
     });
+    field.addEventListener("keydown", (event) => {
+      const { key, shiftKey, ctrlKey, metaKey } = event;
+      if (event.altKey || event.isComposing) return;
+      if (/^Page(Up|Down)$/.test(key) && !ctrlKey && !metaKey) {
+        event.preventDefault();
+        this.#turnPage(key === "PageDown", shiftKey);
+      }
+      // Firefox moves only the cursor
+      if (ctrlKey ? /^(Home|End)$/.test(key) : metaKey && /^Arrow(Up|Down)$/.test(key)) setTimeout(() => this.#follow());
+    });
     field.addEventListener("keyup", ({ key }) => {
-      if (/^(Arrow|Page|Home|End)/.test(key)) this.place();
+      if (/^(Arrow|Page|Home|End)/.test(key)) this.place(this.#lineOf(this.#cursor));
       if (key === "Escape") this.explain(0);
     });
+    field.addEventListener("blur", () => this.explain(0));
     // the box around it scrolls, never the field itself
     field.addEventListener("scroll", () => field.scrollTo(0, 0));
     box.addEventListener("scroll", () => this.draw(), { passive: true });
@@ -123,19 +137,26 @@ export class Editor {
   set text(text) {
     if (text === this.#text) return;
     const [start, end] = this.#common(text);
-    this.field.setRangeText(text.slice(start, text.length - end), start, this.#text.length - end, "preserve");
-    this.#take(text);
+    if (this.field.value !== text) this.field.setRangeText(text.slice(start, text.length - end), start, this.#text.length - end, "preserve");
+    this.#take(text, start, end);
   }
 
-  /** Like typing, so that the keys for undo take it back. */
-  replace(text) {
-    const [start, end] = this.#common(text);
-    const piece = text.slice(start, text.length - end);
-    this.field.focus({ preventScroll: true });
-    this.field.setSelectionRange(start, this.#text.length - end);
-    if (document.execCommand(piece ? "insertText" : "delete", false, piece)) return;
+  /** Somebody has changed the text. */
+  #change(text, kind, selected) {
+    if (text === this.#text) return;
+    const isAll = selected[0] === 0 && selected[1] === this.#text.length;
+    this.onbefore?.(kind, selected);
     this.text = text;
-    this.onchange?.(text);
+    this.#wanted = this.line;
+    this.onchange?.(text, isAll && kind);
+  }
+
+  /** Changes the text like somebody who types, and puts the cursor behind the change. */
+  replace(text) {
+    const { selectionStart, selectionEnd } = this.field;
+    const end = text.length - this.#common(text)[1];
+    this.#change(text, "repair", [selectionStart, selectionEnd]);
+    this.select(end);
   }
 
   get lineCount() {
@@ -145,8 +166,17 @@ export class Editor {
 
   /** The line of the cursor, the first one is 1. */
   get line() {
-    const { selectionStart } = this.field;
-    return firstIndex(this.#starts.length, (line) => this.#starts[line] > selectionStart);
+    return this.#lineOf(this.field.selectionStart);
+  }
+
+  #lineOf(place) {
+    return firstIndex(this.#starts.length, (line) => this.#starts[line] > place);
+  }
+
+  /** The end of the selection that the keys move. */
+  get #cursor() {
+    const { selectionStart, selectionEnd, selectionDirection } = this.field;
+    return selectionDirection === "backward" ? selectionStart : selectionEnd;
   }
 
   /** The start of a line without its spaces. */
@@ -174,49 +204,80 @@ export class Editor {
   }
 
   /** `colours` has start, end and class in turn. A mark has a place and a message, a note only a line. */
-  show({ colours = [], marks = [], notes = [], names = [], change }) {
+  show({ colours = [], traps = [], mistake, notes = [], names = [], change }) {
     const { new: changed, old } = change ?? { new: [], old: [] };
-    this.#colours = Array.from({ length: colours.length / 3 }, (_, i) => [colours[3 * i], colours[3 * i + 1], classes[colours[3 * i + 2]]]);
-    this.#marks = [...marks.map(({ start, end, kind }) => [start, end, kind]), ...changed.flatMap(([, pieces]) => pieces.map((piece) => [...piece, "words"]))];
+    const words = changed.flatMap(([, pieces]) => pieces.map((piece) => [...piece, "words"]));
+    this.#layers = [
+      Array.from({ length: colours.length / 3 }, (_, i) => [colours[3 * i], colours[3 * i + 1], classes[colours[3 * i + 2]]]),
+      traps.map(({ start, end }) => [start, end, "trap"]).sort(([one], [two]) => one - two),
+      words,
+      mistake ? [[mistake.start, mistake.end, "mistake"]] : [],
+    ];
     this.#changed = new Map(changed.map(([line, , was]) => [this.#starts[line - 1], was]));
     this.#names = new Map(names);
     this.#notes = new Map();
     this.#gone = new Set();
-    const add = (line, name, ...content) => this.#notes.set(line, [...(this.#notes.get(line) ?? []), create(name, {}, ...content)]);
-    for (const { line, message } of [...marks, ...notes]) if (message) add(line, "p", message);
+    const add = (line, ...note) => {
+      const all = this.#notes.get(line) ?? [];
+      if (all.length < mostNotes) all.push(note);
+      this.#notes.set(line, all);
+    };
+    for (const { line, message } of [...traps, ...notes]) add(line, "p", message);
+    const changedLines = new Set(changed.map(([line]) => line));
     for (const [after, texts, more] of old) {
       const line = Math.min(after, this.lineCount);
-      if (!changed.some(([other]) => other === line)) this.#gone.add(line);
-      for (const text of texts) add(line, "del", text);
+      if (!changedLines.has(line)) this.#gone.add(line);
+      const indent = Math.min(...texts.map((text) => text.search(/\S|$/)));
+      for (const text of texts) add(line, "del", text.slice(indent));
       if (more) add(line, "p", `and ${more} more`);
     }
     this.draw(true);
   }
 
   markMistake({ start, end }) {
-    this.#marks = [...this.#marks.filter(([, , kind]) => kind !== "mistake"), [start, end, "mistake"]];
+    this.#layers[3] = [[start, end, "mistake"]];
     this.draw(true);
   }
 
-  /** Shows what there is to say about a line: beside it, or below it where there is no room. */
+  /** Shows what there is to say about a line. */
   explain(line) {
     const { note, box } = this;
     const content = this.#notes.get(line);
     note.hidden = !content;
     if (!content) return "";
-    note.replaceChildren(...content);
-    const { left, right } = box.getBoundingClientRect();
-    const near = ({ children }) => [...children].slice(line - 1 - this.#first, line + 4 - this.#first);
-    const start = 24 + Math.max(...near(this.lines).map(endOf));
-    const room = Math.min(right, ...near(this.names).map((one) => (one.firstChild ?? one).getBoundingClientRect().left)) - start - 8;
-    const isBelow = room < 260 || content.some(({ localName }) => localName === "del");
-    note.classList.toggle("below", isBelow);
-    note.style.top = `${(line - !isBelow) * this.#lineHeight()}px`;
-    note.style.left = `${box.scrollLeft + (isBelow ? 0 : start - left)}px`;
-    note.style.width = `${isBelow ? box.clientWidth : Math.min(room, 480)}px`;
-    note.style.setProperty("--start", `${this.field.offsetLeft}px`);
-    box.scrollTop += Math.max(0, note.offsetTop + note.offsetHeight - box.scrollTop - box.clientHeight);
+    note.replaceChildren(...content.map(([name, text]) => create(name, {}, text)));
+    const top = this.#putBeside(line) ?? this.#putBetween(line, content.some(([name]) => name === "del"));
+    note.style.top = `${top}px`;
+    box.scrollTop = Math.min(Math.max(box.scrollTop, top + note.offsetHeight - box.clientHeight), top);
     return note.textContent;
+  }
+
+  /** Beside the lines that it needs, `undefined` where there is no room. */
+  #putBeside(line) {
+    const { note, box } = this;
+    const height = this.#lineHeight();
+    const { left, right } = box.getBoundingClientRect();
+    const at = line - 1 - this.#first;
+    note.classList.remove("between");
+    for (let count = 1; ; count++) {
+      const near = ({ children }) => [...children].slice(at, at + count);
+      const start = 24 + Math.max(...near(this.lines).map(endOf));
+      const room = Math.min(right, ...near(this.names).map((one) => (one.firstChild ?? one).getBoundingClientRect().left)) - start - 8;
+      if (room < 260) return undefined;
+      Object.assign(note.style, { left: `${box.scrollLeft + start - left}px`, width: "", maxWidth: `${Math.min(room, 480)}px` });
+      if (note.offsetHeight <= count * height) return (line - 1) * height;
+    }
+  }
+
+  /** Old lines stand above the line that has taken their place, everything else below its line. */
+  #putBetween(line, isOld) {
+    const { note, box } = this;
+    const height = this.#lineHeight();
+    note.classList.add("between");
+    const start = this.field.offsetLeft;
+    Object.assign(note.style, { left: `${box.scrollLeft + start}px`, width: `${box.clientWidth - start}px`, maxWidth: "" });
+    const above = (line - 1) * height - note.offsetHeight;
+    return isOld && above >= 0 ? above : line * height;
   }
 
   /** The cursor or a finger is on a line. */
@@ -244,7 +305,46 @@ export class Editor {
     }
     this.draw();
     const mistake = this.lines.children[line - 1 - this.#first]?.querySelector(".mistake");
-    if (mistake) box.scrollLeft += mistake.getBoundingClientRect().left + 160 - box.getBoundingClientRect().right;
+    if (!mistake) return;
+    const { left, width } = mistake.getBoundingClientRect();
+    box.scrollLeft += left + Math.min(width, 160) - box.getBoundingClientRect().right;
+  }
+
+  /** Moves the cursor and the text by one screen, and one line stays. */
+  #turnPage(isDown, isSelecting) {
+    const { box, field } = this;
+    const { selectionStart, selectionEnd } = field;
+    const cursor = this.#cursor;
+    const height = this.#lineHeight();
+    const by = Math.max(1, Math.floor(box.clientHeight / height) - 1) * (isDown ? 1 : -1);
+    const from = this.#lineOf(cursor);
+    const line = Math.min(Math.max(from + by, 1), this.#starts.length);
+    const start = this.#starts[line - 1];
+    const end = (this.#starts[line] ?? this.#text.length + 1) - 1;
+    // a short line on the way does not change the column
+    const column = this.#paged.to === cursor ? this.#paged.column : cursor - this.#starts[from - 1];
+    const before = this.#text.slice(start, Math.min(start + column, end));
+    // not into the middle of an emoji
+    const to = start + before.replace(/[\ud800-\udbff]$/, "").length;
+    this.#paged = { to, column };
+    const other = !isSelecting ? to : cursor === selectionStart ? selectionEnd : selectionStart;
+    field.setSelectionRange(Math.min(to, other), Math.max(to, other), to < other ? "backward" : "forward");
+    box.scrollTop += by * height;
+    this.#follow();
+  }
+
+  /** Scrolls only as far as the cursor needs it, with one line around it. */
+  #follow() {
+    const { box } = this;
+    const height = this.#lineHeight();
+    const line = this.#lineOf(this.#cursor);
+    const top = (line - 1) * height;
+    box.scrollTop = Math.min(Math.max(box.scrollTop, top + 2 * height - box.clientHeight), top - height);
+    const before = div("line", `${this.#text.slice(this.#starts[line - 1], this.#cursor)}|`);
+    this.lines.append(before);
+    const left = endOf(before) - this.sheet.getBoundingClientRect().left;
+    before.remove();
+    box.scrollLeft = Math.min(Math.max(box.scrollLeft, left + 24 - box.clientWidth), left - this.gutter.offsetWidth - 24);
   }
 
   /** The last line if the mouse is below the text. */
@@ -261,7 +361,9 @@ export class Editor {
     }
     if (line === this.#under) return;
     this.#under = line;
-    this.explain(line || (this.field === document.activeElement ? this.line : 0));
+    const { scrollTop } = this.box;
+    this.explain(line || (this.field === document.activeElement ? this.#lineOf(this.#cursor) : 0));
+    if (!line) this.box.scrollTop = scrollTop;
   }
 
   /** How many letters two texts have in common at the start and at the end. */
@@ -276,16 +378,14 @@ export class Editor {
   }
 
   /** Until the new colours are there, the old ones move with the text. */
-  #take(text) {
-    const [start, sameEnd] = this.#common(text);
+  #take(text, start, sameEnd) {
     const end = this.#text.length - sameEnd;
     const by = text.length - this.#text.length;
     const move = (pieces) =>
       pieces
         .map(([from, to, name]) => [from <= start ? from : from >= end ? from + by : start, to < start ? to : to >= end ? to + by : start, name])
         .filter(([from, to]) => from < to);
-    this.#colours = move(this.#colours);
-    this.#marks = move(this.#marks);
+    this.#layers = this.#layers.map(move);
     this.#changed = new Map(move([...this.#changed].map(([at, was]) => [at, at + 1, was])).map(([at, , was]) => [at, was]));
     this.#notes = new Map();
     this.#gone = new Set();
@@ -331,6 +431,7 @@ export class Editor {
       names.push(div(`name${kind}`, ...(name ? [create("span", {}, name)] : [])));
     }
     this.sheet.style.setProperty("--first", first);
+    this.sheet.style.setProperty("--ratio", devicePixelRatio);
     this.numbers.replaceChildren(...numbers);
     this.lines.replaceChildren(...lines);
     this.names.replaceChildren(...names);
@@ -355,9 +456,12 @@ export class Editor {
   #line(line, kind) {
     const start = this.#starts[line - 1];
     const end = (this.#starts[line] ?? this.#text.length + 1) - 1;
-    const pieces = this.#marks.filter(([from, to]) => from < end && to > start);
-    const colours = this.#colours;
-    for (let i = firstIndex(colours.length, (run) => colours[run][1] > start); colours[i]?.[0] < end; i++) pieces.push(colours[i]);
+    const pieces = this.#layers.flatMap((layer) => {
+      const first = firstIndex(layer.length, (piece) => layer[piece][1] > start);
+      let last = first;
+      while (layer[last]?.[0] < end) last++;
+      return last - first > mostPieces ? [] : layer.slice(first, last);
+    });
     const cuts = new Set([start, end, ...pieces.flatMap(([from, to]) => [Math.max(from, start), Math.min(to, end)])]);
     const places = [...cuts].sort((one, two) => one - two);
     const shown = div(`line${kind}`);

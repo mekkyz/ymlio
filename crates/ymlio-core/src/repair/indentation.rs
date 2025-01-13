@@ -367,19 +367,13 @@ fn spaces_and_no_tab(column: usize) -> String {
     format!("write {} and no tab", plural(column, "space"))
 }
 
-/// The column of the text if a tab is this wide.
-fn width(line: &Line, tab: usize) -> usize {
-    let before = line.text.get(..line.margin()).unwrap_or_default();
-    before.bytes().map(|byte| if byte == b'\t' { tab } else { 1 }).sum()
-}
-
 fn replace_tabs(attempts: &mut Attempts, number: usize, line: &Line) {
     let page = attempts.page;
     tabs_below_keys(attempts, number, line);
     for (place, tab) in [page.step, 2, 4, 8].into_iter().enumerate() {
         let cost = 60 + 3 * u32::try_from(place).unwrap_or(0);
         attempts.add_everywhere(number, move |line| {
-            let column = width(line, tab);
+            let column = line.width(tab);
             let attempt = Attempt::new(line.at(), "tab", cost, TAB, spaces_and_no_tab(column));
             line.has_tab()
                 .then(|| attempt.replace(line.start, line.content_at(), spaces(column)))
@@ -418,7 +412,7 @@ fn tabs_below_keys(attempts: &mut Attempts, number: usize, line: &Line) {
             more = 0;
             continue;
         }
-        let usual = width(other, page.step);
+        let usual = other.width(page.step);
         if let Some(key) = above
             .take()
             .filter(|above| above.pair().is_some_and(|pair| pair.value.is_empty()))

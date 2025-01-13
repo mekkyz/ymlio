@@ -95,7 +95,7 @@ jobs:
       - name: The playground in a browser, and its commands with the real program
         run: npm test --prefix playground
         env:
-          PLAYGROUND: ${{ github.workspace }}/website/dist/playground
+          SITE: ${{ github.workspace }}/website/dist
           YMLIO: ${{ github.workspace }}/target/debug/ymlio
       - name: The website also works below a folder of a domain
         run: |
@@ -174,3 +174,5 @@ jobs:
       - run: shellcheck install.sh packaging/*.sh packaging/apt/*.sh playground/*.sh
       - name: install.sh with good, wrong and broken downloads
         run: packaging/test-install.sh
+      - name: The counting of the comparison with other tools
+        run: python3 comparison/test_compare.py

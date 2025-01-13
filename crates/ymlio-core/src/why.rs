@@ -4,7 +4,7 @@ use crate::find::{Found, plural};
 use crate::lint::{Rule, show_float, trap_in_word};
 use crate::path::{Path, Step};
 use crate::problem::Result;
-use crate::reader::{Meaning, Reading};
+use crate::reader::{Meaning, Reading, number_in_ruby};
 use crate::text::{Lines, Place, Span, excerpt, visible};
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::{HashMap, HashSet};
@@ -73,6 +73,8 @@ pub struct Why {
 
 const EVERY_PROGRAM: &str = "every program";
 const YAML_11: &str = "YAML 1.1 (PyYAML, Ansible, Ruby)";
+const YAML_11_WITHOUT_RUBY: &str = "YAML 1.1 (PyYAML, Ansible)";
+const RUBY: &str = "Ruby";
 const YAML_12: &str = "YAML 1.2 (npm yaml)";
 const SOME_YAML_11: &str = "some programs with YAML 1.1";
 const OTHERS: &str = "all others";
@@ -304,7 +306,16 @@ fn readers(tree: &Tree, id: NodeId) -> Vec<Reader> {
         programs,
         reads: reads(meaning, &text),
     };
-    vec![reader(one, reading.yaml11), reader(two, reading.yaml12)]
+    let ruby = number_in_ruby(&text).filter(|ruby| !ruby.is_same(reading.yaml11));
+    let Some(ruby) = ruby else {
+        return vec![reader(one, reading.yaml11), reader(two, reading.yaml12)];
+    };
+    let one = if reading.is_rare { one } else { YAML_11_WITHOUT_RUBY };
+    vec![
+        reader(one, reading.yaml11),
+        reader(RUBY, ruby),
+        reader(two, reading.yaml12),
+    ]
 }
 
 /// With `<<` the number of keys depends on the program.

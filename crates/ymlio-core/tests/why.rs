@@ -52,6 +52,29 @@ fn each_group_of_programs_says_what_it_reads() {
             "y",
             vec!["some programs with YAML 1.1: true", "all others: the text \"y\""],
         ),
+        (
+            "22:22",
+            vec![
+                "YAML 1.1 (PyYAML, Ansible): the number 1342",
+                "Ruby: the number 80520",
+                "YAML 1.2 (npm yaml): the text \"22:22\"",
+            ],
+        ),
+        (
+            "12:30:00",
+            vec![
+                "YAML 1.1 (PyYAML, Ansible, Ruby): the number 45000",
+                "YAML 1.2 (npm yaml): the text \"12:30:00\"",
+            ],
+        ),
+        (
+            "01:30",
+            vec![
+                "some programs with YAML 1.1: the number 90",
+                "Ruby: the number 5400",
+                "all others: the text \"01:30\"",
+            ],
+        ),
         ("\"no\"", vec!["every program: the text \"no\""]),
         ("3.10", vec!["every program: the number 3.1"]),
         ("1.5e+300", vec!["every program: the number 1.5e300"]),

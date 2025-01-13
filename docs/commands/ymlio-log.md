@@ -19,34 +19,34 @@ The history is read with the program git. Nothing is changed.
 commit() { GIT_AUTHOR_NAME=$1 GIT_COMMITTER_NAME=$1 GIT_AUTHOR_EMAIL=$1@example.org GIT_COMMITTER_EMAIL=$1@example.org GIT_AUTHOR_DATE="$2 10:00:00 +0000" GIT_COMMITTER_DATE="$2 10:00:00 +0000" git commit -q -m "$3"; }
 git init -q
 printf 'services:\n  web:\n    image: nginx:1.25\n    ports: [80:80]\n  db:\n    image: postgres:17\n' > compose.yml
-git add -A && commit Ada 2026-01-12 "start the shop"
+git add -A && commit Ada 2026-01-12 "the shop"
 printf 'services:\n  web:\n    image: nginx:1.27\n    ports: [80:80]\n  db:\n    image: postgres:17\n' > compose.yml
-git add -A && commit Sam 2026-02-03 "fix the security hole in nginx"
+git add -A && commit Sam 2026-02-03 "new nginx"
 printf 'services:\n  web:\n    image: nginx:1.27   # the page\n    ports: ["80:80"]\n    environment: {DEBUG: no}\n  db:\n    image: postgres:17\n' > compose.yml
-git add -A && commit Sam 2026-03-20 "format, and no debug output"
+git add -A && commit Sam 2026-03-20 "add DEBUG"
 -->
 ```console
 $ git log --oneline -- compose.yml
-01777b2 format, and no debug output
-289ce42 fix the security hole in nginx
-7fe9e42 start the shop
+a5f1cf9 add DEBUG
+a13eab0 new nginx
+9b9feb0 the shop
 $ ymlio log compose.yml services.web.image
-2026-02-03  289ce429  Sam  changed  nginx:1.25 -> nginx:1.27  fix the security hole in nginx
-2026-01-12  7fe9e42e  Ada  added    nginx:1.25                start the shop
+2026-02-03  a13eab04  Sam  changed  nginx:1.25 -> nginx:1.27  new nginx
+2026-01-12  9b9feb00  Ada  added    nginx:1.25                the shop
 $ ymlio log compose.yml:3 --patch
 compose.yml services.web.image
-2026-02-03  289ce429  Sam  changed  nginx:1.25 -> nginx:1.27  fix the security hole in nginx
+2026-02-03  a13eab04  Sam  changed  nginx:1.25 -> nginx:1.27  new nginx
     compose.yml:3
     -    image: nginx:1.25
     +    image: nginx:1.27
-2026-01-12  7fe9e42e  Ada  added    nginx:1.25                start the shop
+2026-01-12  9b9feb00  Ada  added    nginx:1.25                the shop
     compose.yml:3
     +    image: nginx:1.25
 $ ymlio log compose.yml
-2026-03-20  01777b2e  Sam  services.web.environment.DEBUG  no  format, and no debug output
-2026-02-03  289ce429  Sam  services.web.image              nginx:1.27  fix the security hole in nginx
-2026-01-12  7fe9e42e  Ada  services.web.ports[0]           "80:80"  start the shop
-2026-01-12  7fe9e42e  Ada  services.db.image               postgres:17  start the shop
+2026-03-20  a5f1cf99  Sam  services.web.environment.DEBUG  no  add DEBUG
+2026-02-03  a13eab04  Sam  services.web.image              nginx:1.27  new nginx
+2026-01-12  9b9feb00  Ada  services.web.ports[0]           "80:80"  the shop
+2026-01-12  9b9feb00  Ada  services.db.image               postgres:17  the shop
 ```
 
 `--since` takes a date or a text such as `yesterday`. With `''` you also see values that were removed:

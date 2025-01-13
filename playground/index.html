@@ -6,13 +6,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
-<title>ymlio playground</title>
+<title>ymlio playground: split a YAML file in your browser</title>
 <meta name="description" content="Split a YAML file in your browser, change a part and see which lines of the file change. Nothing is sent anywhere.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <script src="theme.js"></script>
 <link rel="stylesheet" href="page.css">
-<link rel="preload" href="ymlio.wasm" as="fetch" crossorigin>
 <link rel="modulepreload" href="editor.js">
+<link rel="modulepreload" href="ask.js">
+<link rel="modulepreload" href="link.js">
 <script type="module" src="page.js"></script>
 </head>
 <body>
@@ -25,7 +26,7 @@
     <div class="bar">
       <span class="pick" id="file"><b aria-hidden="true"></b><select aria-label="File" autocomplete="off"></select></span>
       <button type="button" id="open" title="The file stays in your browser">Open<span class="long"> a file</span></button>
-      <button type="button" id="copy" class="long">Copy</button>
+      <button type="button" id="copy">Copy</button>
       <button type="button" id="changes" hidden></button>
       <button type="button" id="traps" hidden></button>
     </div>
@@ -43,7 +44,7 @@
     </div>
     <div class="editor" id="part"></div>
     <div id="cause" hidden></div>
-    <p id="command" hidden><button type="button" title="Copy"></button> <a href="../docs/installation/">Install</a></p>
+    <div id="command" hidden><div></div><a href="../docs/installation/">Install</a></div>
   </section>
   <input type="file" id="chooser" accept=".yml,.yaml,.json,text/yaml,text/plain" tabindex="-1" aria-hidden="true" hidden>
   <p role="status" class="unseen" id="status"></p>

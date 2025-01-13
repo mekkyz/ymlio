@@ -7,6 +7,7 @@ const github = "https://github.com/mekkyz/ymlio";
 const raw = "https://raw.githubusercontent.com/mekkyz/ymlio/main";
 const overview = "docs/README.md";
 const allCommands = "docs/commands/ymlio.md";
+const isCommand = (file) => file.startsWith("docs/commands/") && file !== allCommands;
 
 /** The file for a page, seen from the root of the repository. */
 export const files = (root) => {
@@ -31,7 +32,7 @@ const outsideOfCode = (markdown, change) =>
     .join("");
 
 const withFileNames = (markdown) => markdown.replace(/^<!-- file: (\S+) -->\n(```\w+)$/gm, '$2 title="$1"');
-const withoutComments = (markdown) => outsideOfCode(markdown, (text) => text.replace(/<!--[\s\S]*?-->\n?/g, ""));
+const withoutComments = (markdown) => outsideOfCode(markdown, (text) => text.split(/<!--[\s\S]*?-->\n?/).join(""));
 
 /** Leads a link to `pageOf(id)`, or to GitHub if the file is no page. */
 const withLinks = (markdown, { root, file, known, pageOf, site, isPlain }) =>
@@ -68,15 +69,26 @@ const shortened = (text, most = 160) => {
 /** The first paragraph, and for a command also the one below its usage. */
 const describe = (file, body) => {
   const isText = (paragraph) => /^[^#\s<>|!*-]/.test(paragraph) && !paragraph.startsWith("```");
-  const isCommand = file.startsWith("docs/commands/") && file !== allCommands;
-  return shortened(spoken(body.split("\n\n").filter(isText).slice(0, isCommand ? 2 : 1).join(" ")));
+  return shortened(spoken(body.split("\n\n").filter(isText).slice(0, isCommand(file) ? 2 : 1).join(" ")));
 };
 
+/** The examples come right after the first paragraph, and not at the end as in the terminal. */
+const withExamplesFirst = (body) => {
+  const [text, examples, flags = ""] = body.split(/^## (?:Examples|Flags)\n\n/m).map((part) => part.trim());
+  const pieces = text.split("\n\n");
+  const details = pieces.splice(pieces[3]?.startsWith("```") ? 4 : 3).join("\n\n");
+  const parts = Object.entries({ Examples: examples, Details: details, Flags: flags }).filter(([, part]) => part);
+  return [...pieces, ...parts.map(([heading, part]) => `## ${heading}\n\n${part}`)].join("\n\n");
+};
+
+const textOf = (root, file) => withoutComments(withFileNames(readFileSync(new URL(file, root), "utf8")));
+
 const read = (root, file) => {
-  const text = withoutComments(withFileNames(readFileSync(new URL(file, root), "utf8")));
+  const text = textOf(root, file);
   const [, title, body] = text.match(/^# (.+)\n([\s\S]*)$/) ?? [];
   if (!title) throw new Error(`${file}: the first line is no heading`);
-  return { title: spoken(title), body: body.trim() };
+  if (file === allCommands) return { title: "All commands", body: body.trim() };
+  return { title: spoken(title), body: isCommand(file) ? withExamplesFirst(body) : body.trim() };
 };
 
 /** All pages: `body` for the site, and `plain` with full addresses for the same page as Markdown. */
@@ -102,8 +114,7 @@ export const pages = (root, site) => {
 /** The parts of the README, each by its heading. */
 export const partsOfReadme = (root, site) => {
   const { pathname } = new URL(site);
-  const { body } = read(root, "README.md");
-  const [, ...parts] = withLinks(body, { root, file: "README.md", known: new Set(files(root)), site: pathname, pageOf: (id) => `${pathname}${id}/` }).split(/^## /m);
+  const [, ...parts] = withLinks(textOf(root, "README.md"), { root, file: "README.md", known: new Set(files(root)), site: pathname, pageOf: (id) => `${pathname}${id}/` }).split(/^## /m);
   return parts.map((part) => ({ heading: part.slice(0, part.indexOf("\n")), body: part.slice(part.indexOf("\n")).trim() }));
 };
 

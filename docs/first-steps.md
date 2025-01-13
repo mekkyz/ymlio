@@ -42,7 +42,7 @@ services:
       POSTGRES_PASSWORD: only-for-my-laptop
 ```
 
-The comments and the odd spaces are there on purpose. After the way back you can see that they are still the same.
+The comments and the odd spaces are there on purpose. When everything is back in one file, you can see that they are still there.
 
 ## Look at it and change a value
 
@@ -153,7 +153,7 @@ services:
     environment: {PYTHON_VERSION: "3.10"}
 ```
 
-Your comments, the empty lines and the three spaces behind `nginx:1.29` are still there.
+Your comments, the empty lines and the three spaces after `nginx:1.29` are still there.
 
 ## Let git watch over it
 
@@ -193,7 +193,7 @@ compose.yml: 1 of 3 parts is missing or different
   tip: ymlio split compose.yml -o services --force --at services writes the parts again
 ```
 
-There is no commit, because `compose.yml` still has the old database. The hook looks at the files in your folder and not at what you added,
+Git stops the commit, because `compose.yml` still has the old database. The hook looks at the files in your folder and not at what you added,
 so always add `compose.yml` and the parts together, as `git add .` does. Put the part back and try again:
 
 ```console

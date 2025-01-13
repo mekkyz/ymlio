@@ -1,81 +1,84 @@
-# ymlio
+<h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/logo-dark.svg"><img alt="ymlio" src="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/logo.svg" width="310" height="70"></picture></h1>
 
-ymlio takes big YAML files apart and puts them together again without changing anything you did not touch.
+<p align="center"><b>Take big YAML files apart. Put them back. Nothing else changes.</b></p>
 
-[Documentation](https://ymlio.com/docs/), or [try it in your browser](https://ymlio.com/playground/)
+<p align="center">
+  <a href="https://github.com/mekkyz/ymlio/releases/latest"><img alt="newest version" src="https://img.shields.io/github/v/release/mekkyz/ymlio?label=version&style=flat-square&labelColor=24292e&color=0f4c6e"></a>
+  <a href="https://github.com/mekkyz/ymlio/actions/workflows/test.yml?query=branch%3Amain"><img alt="tests" src="https://img.shields.io/github/actions/workflow/status/mekkyz/ymlio/test.yml?branch=main&label=tests&style=flat-square&labelColor=24292e"></a>
+  <a href="https://github.com/mekkyz/ymlio/blob/main/LICENSE"><img alt="licence MIT" src="https://img.shields.io/github/license/mekkyz/ymlio?label=licence&style=flat-square&labelColor=24292e&color=0f4c6e"></a>
+</p>
 
-![A recording of ymlio in a terminal: compose.yml is open, an image is changed from nginx:1.27 to nginx:1.29, the changed line is shown, the file is saved.](docs/pictures/view.gif)
+<p align="center"><a href="https://ymlio.com/">Website</a> · <a href="https://ymlio.com/docs/">Documentation</a> · <a href="https://ymlio.com/playground/">Try it in your browser</a></p>
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/apart-dark.gif"><img alt="A recording of a terminal: ymlio takes a compose.yml with 636 lines apart into 11 files, three lines are changed in one of them in an editor, ymlio puts everything back, and git diff shows only these three lines." src="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/apart-light.gif" width="620"></picture></p>
+
+ymlio splits a file into small parts, changes single values and repairs mistakes. Your comments, blank lines and order stay where they are.
 
 ## Install
 
-| System | Command |
-|---|---|
-| Linux, macOS | `curl -fsSL https://ymlio.com/install.sh \| sh` |
-| Homebrew | `brew install mekkyz/tap/ymlio` |
-| Windows, with [Scoop](https://scoop.sh) | `scoop bucket add mekkyz https://github.com/mekkyz/homebrew-tap`, then `scoop install mekkyz/ymlio` |
-| npm | `npm install --global @ymlio/cli` |
-| Cargo | `cargo install --locked ymlio` |
-
-[Other ways to install it](docs/installation.md), such as `.deb`, `.rpm` and `.zip` files.
-
-## Split, edit, combine, check
-
-<!-- file: compose.yml -->
-```yaml
-# The shop
-services:
-  web:
-    image: nginx:1.27   # the page
-    ports: ["80:80"]
-
-  # the nightly backup needs this name
-  db:
-    image: 'postgres:17'
+<!-- not run: loads the program -->
+```sh
+curl -fsSL https://ymlio.com/install.sh | sh
 ```
 
-`split` writes one file for each service and prints the command for the way back:
+Or with `brew install mekkyz/tap/ymlio`, `npm install --global @ymlio/cli` or `cargo install --locked ymlio`.
+[All ways, also for Windows](https://ymlio.com/docs/installation/)
 
+## Take a file apart and put it back
+
+One small file for each service. Afterwards, only what you changed goes back.
+[Kubernetes manifests](https://ymlio.com/docs/documents/) become one file for each object.
+
+<!-- run
+printf '%s\n' '# The shop' 'services:' '  web:' '    image: nginx:1.27   # the page' '    environment: {APP_VERSION: 1.10}' '' '  # the nightly backup needs this name' '  db:' "    image: 'postgres:17'" > compose.yml
+-->
 ```console
 $ ymlio split compose.yml --at services -o services
 created services/web.yml
 created services/db.yml
 the way back: ymlio combine services --into compose.yml --at services
-$ cat services/db.yml
-# the nightly backup needs this name
-image: 'postgres:17'
+$ ymlio set services/db.yml image postgres:18
+changed services/db.yml (1 line changed, 1 stays exactly as it is)
+$ ymlio combine services --into compose.yml --at services
+replaced: services.db (line 9) with services/db.yml
+changed compose.yml (1 line changed, 8 stay exactly as they are)
 ```
 
-Change a part and put it back. Only the line that you changed is different:
+If somebody else changes `compose.yml` in between, `combine` brings the older text back
+([what to do then](https://ymlio.com/docs/way-back/#the-parts-win)).
+
+## Change a value
+
+In one file, [at every service](https://ymlio.com/docs/changing-values/#at-every-service), in
+[a whole folder](https://ymlio.com/docs/image-versions/) or in [a Helm template](https://ymlio.com/docs/templates/).
+`ymlio log` shows [who changed a value](https://ymlio.com/docs/log/). For calculations, use [yq](https://github.com/mikefarah/yq).
 
 ```console
-$ ymlio set services/web.yml image nginx:1.29
-changed services/web.yml (1 line changed, 1 stays exactly as it is)
-$ ymlio combine services --into compose.yml --at services
-replaced: services.web (line 4) with services/web.yml
+$ ymlio set compose.yml services.web.image nginx:1.29
 changed compose.yml (1 line changed, 8 stay exactly as they are)
-$ ymlio check compose.yml services --at services
-compose.yml fits, 2 parts checked
+$ grep nginx compose.yml
+    image: nginx:1.29   # the page
 ```
 
-The parts win. If somebody else changed `compose.yml` after your split, `combine` brings the older text back, so look at it with `--dry-run`
-first ([what to do then](docs/way-back.md#the-parts-win)).
+## Find and repair mistakes
 
-## What else it does
+`lint` finds [values that surprise](https://ymlio.com/docs/surprising-values/), also [in GitHub Actions](https://ymlio.com/docs/github-actions/).
+For a broken file, ymlio shows the line and [a possible repair](https://ymlio.com/docs/problems/).
 
-- `ymlio split k8s.yml -o k8s` writes [one file for each object](docs/documents.md) of a Kubernetes manifest.
-- `ymlio set k8s 'spec.template.spec.containers[name=web].image' shop/web:1.10.0` changes
-  [an image version in a whole folder](docs/image-versions.md) of manifests.
-- `ymlio log compose.yml services.web.image` shows [who changed a value](docs/log.md) in git, even if somebody formatted the file later.
-- `ymlio lint .` finds [broken files](docs/problems.md) and [values such as `no` and `3.10`](docs/surprising-values.md), also
-  [in GitHub Actions](docs/github-actions.md).
-- `ymlio compose.yml` opens the file as in the recording ([all keys](docs/view.md)).
-
-For queries, and for JSON, XML or TOML, [yq](https://github.com/mikefarah/yq) is the better tool.
+```console
+$ ymlio lint compose.yml
+compose.yml:5:32: This is read as a number, so 1.10 becomes 1.1. Write "1.10" in quotes if it is a version or a name. (lost-zero)
+1 finding in 1 file
+```
 
 ## Is it safe?
 
 ymlio changes only the characters it has to and does not write the whole file again. Before it saves, two independent parsers read the
 new text, in a template only one. If anything else changed, nothing is written. ymlio never connects to the internet.
-[How ymlio keeps your file as it is](docs/how-it-works.md) has the details and the limits.
+[How ymlio keeps your file as it is](https://ymlio.com/docs/how-it-works/) has the details and the limits.
 
-[Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [report a vulnerability](SECURITY.md), licence: [MIT](LICENSE)
+## More
+
+[Comparison with yq and other tools](https://ymlio.com/docs/comparison/), [changelog](https://ymlio.com/docs/changelog/),
+[contributing](https://github.com/mekkyz/ymlio/blob/main/CONTRIBUTING.md), [report a vulnerability](https://github.com/mekkyz/ymlio/blob/main/SECURITY.md),
+licence: [MIT](https://github.com/mekkyz/ymlio/blob/main/LICENSE)

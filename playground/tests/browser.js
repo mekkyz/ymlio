@@ -9,8 +9,10 @@ import { gzipSync } from "node:zlib";
 const require = createRequire(import.meta.url);
 const puppeteer = require("puppeteer-core");
 
-/** The folder that build.sh has filled. */
-export const folder = process.env.PLAYGROUND ?? new URL("../dist", import.meta.url).pathname;
+const { SITE } = process.env;
+
+/** The folder that build.sh has filled, or its copy in a built website. */
+export const folder = SITE ? join(SITE, "playground") : new URL("../dist", import.meta.url).pathname;
 export const axe = () => readFile(process.env.AXE ?? require.resolve("axe-core/axe.min.js"), "utf8");
 
 const types = {
@@ -29,7 +31,7 @@ const types = {
 };
 
 /** Serves the files below a place, with gzip like GitHub. */
-export const serve = async (files = folder, place = "/playground/") => {
+export const serve = async (files, place = "/playground/") => {
   const asked = [];
   const server = createServer(async (request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, "http://localhost").pathname));
@@ -51,10 +53,20 @@ export const serve = async (files = folder, place = "/playground/") => {
   return { address: `http://127.0.0.1:${server.address().port}${place}`, asked, stop: () => server.close() };
 };
 
-export const launch = async (more = []) => {
+/** The page alone, or with the website around it, which has its font. */
+export const servePage = async () => {
+  if (!SITE) return serve(folder);
+  const server = await serve(SITE, "/");
+  return { ...server, address: `${server.address}playground/` };
+};
+
+const programs = { chrome: process.env.CHROME ?? "/usr/bin/google-chrome", firefox: process.env.FIREFOX ?? "/usr/bin/firefox" };
+
+export const launch = async (more = [], name = "chrome") => {
   const profile = await mkdtemp(join(process.env.PROFILES ?? tmpdir(), "playground-"));
   const browser = await puppeteer.launch({
-    executablePath: process.env.CHROME ?? "/usr/bin/google-chrome",
+    browser: name,
+    executablePath: programs[name],
     headless: true,
     userDataDir: profile,
     args: ["--no-first-run", "--disable-background-networking", "--disable-component-update", ...more],
@@ -75,7 +87,8 @@ export const open = async (browser, address, { scheme = "light", width = 1280, h
   tab.on("pageerror", (error) => tab.mistakes.push(String(error)));
   tab.on("console", (message) => message.type() === "error" && tab.mistakes.push(message.text()));
   await tab.setViewport({ width, height, isMobile: isPhone, hasTouch: isPhone, deviceScaleFactor: isPhone ? 2 : 1 });
-  await tab.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
+  // puppeteer cannot do this in Firefox
+  if (scheme) await tab.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
   await tab.goto(address);
   await tab.waitForSelector("#part .is-key", { timeout: 20_000 });
   return tab;

@@ -299,10 +299,19 @@ fn messages_say_what_happens_and_what_helps() {
             "Programs with YAML 1.1 read 12:30:00 as the number 45000.",
             "Write \"12:30:00\" in quotes.",
         ),
-        ("a: -1:30\n", "Programs with YAML 1.1 read -1:30 as the number -90.", ""),
+        (
+            "a: 22:22\n",
+            "Programs with YAML 1.1 read 22:22 as a number, such as 1342.",
+            "Write \"22:22\" in quotes.",
+        ),
+        (
+            "a: -1:30\n",
+            "Programs with YAML 1.1 read -1:30 as a number, such as -90.",
+            "",
+        ),
         (
             "a: 12:30.5\n",
-            "Programs with YAML 1.1 read 12:30.5 as the number 750.5.",
+            "Programs with YAML 1.1 read 12:30.5 as a number, such as 750.5.",
             "",
         ),
         (
@@ -405,6 +414,41 @@ fn files_that_are_no_text_or_no_yaml_give_one_finding() {
 }
 
 #[test]
+fn a_missing_space_gets_a_note_where_the_text_can_be_read() {
+    let dash = |line: usize| {
+        (
+            line,
+            "a space is missing after the dash of \"-\"a\"\", so this is a text and not a list",
+        )
+    };
+    let colon = |line: usize| {
+        let message = "a space is missing after the colon, add it, many programs refuse the text without it";
+        (line, message)
+    };
+    for (text, expected) in [
+        ("x:\n  -\"a\"\n  -\"b\"\n", vec![dash(2)]),
+        ("x:\n  # c\n  -\"a\"\n\n  -'b' # d\ny:\n  -\"c\"\n", vec![dash(3)]),
+        ("- x:\r\n    -\"a\"\r\n    - b\r\n", vec![dash(2)]),
+        ("-\"a\"\n", vec![dash(1)]),
+        ("x: 1\ny: {a:{b: 1}, c:[2]}\nz:\n  -\"a\"\n", vec![dash(4), colon(2)]),
+        ("x:\n  -Xmx1g\n  -Xms2g\n", vec![]),
+        ("x:\n  -\"a\"\n  or b\n", vec![]),
+        ("x:\n  -\"a\": 1\n", vec![]),
+        ("x: -\"a\" -\"b\"\n", vec![]),
+        ("x: |\n  -\"a\"\n", vec![]),
+        ("x: [\n  -\"a\",\n  \"b\":{c: 1}]\n", vec![]),
+        ("x:\n  -\"a\"\ny: \"\n", vec![]),
+    ] {
+        let report = lint(text.as_bytes(), &[]).unwrap();
+        let notes = report.notes.iter();
+        let notes: Vec<_> = notes
+            .map(|note| (note.place.unwrap().line, note.message.as_str()))
+            .collect();
+        assert_eq!(notes, expected, "{text:?}");
+    }
+}
+
+#[test]
 fn templates_are_not_checked_but_broken_workflows_are() {
     let template = |text: &str| lint(text.as_bytes(), &[]).unwrap().template.map(|place| place.line);
     assert_eq!(template("a: no\n{{- if .x }}\nb: no\n{{- end }}\n"), Some(2));
@@ -420,6 +464,32 @@ fn templates_are_not_checked_but_broken_workflows_are() {
     assert_eq!(template("a: <%= ENV['X'] %>\nb: \"{{ .x }}\"\n"), None);
     assert_eq!(places(&findings("a: \"{{ x }}\"\nb: c: d\n")), ["2:5 syntax"]);
     assert_eq!(places(&findings("if: ${{ contains(x, 'a: b') }}\n")), ["1:23 syntax"]);
+    let lamp = "- alias: \"Lamp\n  when: >\n    {{ is_state(\"a\", \"b\") }}\n  to: \"on\"\n";
+    assert_eq!(places(&findings(lamp)), ["1:10 syntax"]);
+    // the lines around the action become one line
+    let joined = "a: x/{{ if .x -}}\nv2\n{{- else -}}\nv1\n{{- end }}\nb: 1\n";
+    assert_eq!(template(joined), Some(2));
+    // git leaves these lines, and they are right in no template
+    for (text, line) in [
+        ("a: >\n  {% if x -%}\n<<<<<<< HEAD\n", "3:1 syntax"),
+        (
+            "{{- if .x }}\na: 1\n<<<<<<< HEAD\nb: 1\n=======\nb: 2\n>>>>>>> x\n{{- end }}\n",
+            "3:1 syntax",
+        ),
+        ("a: {{ .x -}}\n<<<<<<< HEAD\nb: 1\n", "2:1 syntax"),
+    ] {
+        assert_eq!(
+            (places(&findings(text)), template(text)),
+            (vec![line.to_string()], None),
+            "{text:?}"
+        );
+        let mark = findings(text).remove(0);
+        assert!(mark.message.contains("a mark of a merge conflict in git") && !mark.line_hash.is_empty());
+    }
+    assert_eq!(
+        template("{{- /*\n=======\nweb\n======= */}}\n{{ if x }}\na: |\n  =======\n{{ end }}\n"),
+        Some(1)
+    );
     // a program that shows a template can still ask for what is certain
     let tree = parse("{{- if .x }}\na: no\n{{- else }}\na: {{ .no }}\n{{- end }}\n");
     assert!(tree.is_template() && tree.problems().is_empty());

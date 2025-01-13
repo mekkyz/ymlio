@@ -38,16 +38,6 @@ def program(folder, version, target):
         return NAME, archive.extractfile(f"{base}/{NAME}").read()
 
 
-def readme(version):
-    """The README with full links, because relative ones do not work on npm and PyPI."""
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
-    place = f"github.com/mekkyz/{NAME}/blob/v{version}"
-    raw = f"raw.githubusercontent.com/mekkyz/{NAME}/v{version}"
-    text = re.sub(r"(!\[[^]]*\]\()(?!https?:|#)", rf"\g<1>https://{raw}/", text)
-    text = re.sub(r"((?<!!)\[[^]]*\]\()(?!https?:|#)", rf"\g<1>https://{place}/", text)
-    return text.encode()
-
-
 def write(path, data, mode=0o644):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data if isinstance(data, bytes) else data.encode())
@@ -90,7 +80,7 @@ def npm(version, programs, output):
         optionalDependencies=dict.fromkeys(names, version),
     )
     write(main / "bin" / f"{NAME}.js", (ROOT / "packaging" / "npm" / f"{NAME}.js").read_bytes(), 0o755)
-    write(main / "README.md", readme(version))
+    write(main / "README.md", (ROOT / "README.md").read_bytes())
 
 
 def wheel(version, target, binary, data, output):
@@ -104,7 +94,7 @@ def wheel(version, target, binary, data, output):
     )
     files = [
         (f"{NAME}-{version}.data/scripts/{binary}", data, 0o755),
-        (f"{info}/METADATA", metadata.encode() + readme(version), 0o644),
+        (f"{info}/METADATA", metadata.encode() + (ROOT / "README.md").read_bytes(), 0o644),
         (f"{info}/WHEEL", f"Wheel-Version: 1.0\nGenerator: {NAME}\nRoot-Is-Purelib: false\n{wheel_tags}".encode(), 0o644),
         (f"{info}/licenses/LICENSE", (ROOT / "LICENSE").read_bytes(), 0o644),
     ]

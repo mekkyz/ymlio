@@ -17,13 +17,18 @@ pub(super) const ENTRY: Entry = Entry {
 All entries are removed or none. If nothing is left in a map or a list, it
 becomes {} or [].
 
-Comments above, beside and directly below an entry go with it. If the next entry
-follows them without a blank line, the ones in its column belong to it and stay.
-Comments after a blank line always stay.
+Comments above, beside and directly below an entry go with it, and a note names
+the ones below. If the next entry follows them without a blank line, the ones in
+its column belong to it and stay. Comments after a blank line always stay, but a
+blank line at the end of a text behind |+ or >+ is a part of the text.
 
 All paths refer to the file as it is now, so 'a[0]' 'a[1]' are the first two
-items. FILE can be a folder or a pattern in quotes, then the entries are removed
-in all files that have them, or in none. --where chooses documents.
+items, and 'a[*]' is every item. FILE can be a folder or a pattern in quotes,
+then the entries are removed in all files that have them, or in none.
+
+--where and --without choose documents. If they start with the same [*] as PATH,
+they choose entries: with the path 'services[*].ports', --without
+'services[*].restart' is about the services that have no restart.
 
 With - as FILE, the changed text is printed. FILE:LINE is the value on this
 line.",
@@ -32,6 +37,7 @@ line.",
   ymlio delete compose.yml services.db --dry-run
   ymlio delete compose.yml services.db
   ymlio delete compose.yml 'services.web.ports[0]' services.web.environment
+  ymlio delete compose.yml 'services[*].privileged'   # in every service
   ymlio delete k8s spec.replicas --where kind=Deployment   # all files in k8s
   kubectl get service web -o yaml | ymlio delete - status metadata.uid",
     define,

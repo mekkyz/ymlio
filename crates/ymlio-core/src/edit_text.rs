@@ -15,6 +15,7 @@ use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::put::Put;
 use crate::template;
+use crate::template::shown_action;
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::{NodeId, Style, Tree};
 use crate::write::{double_quoted, is_json, is_refused_in_brackets, parse_plain};
@@ -51,7 +52,7 @@ fn area<'t>(places: &Places<'t>, document: usize, path: &Path, found: &Found) ->
         let place = places.tree.place(action.start);
         let message = format!(
             "{path}: the template action {} on line {} is in a comment of this value",
-            places.tree.raw(*action),
+            shown_action(places.tree.raw(*action)),
             place.line
         );
         return Err(Problem::new("template-action", message, "change the template itself").at(place));
@@ -223,12 +224,14 @@ mod tests {
             ),
             ("a: &a 1\nb:\n  c: *a\n", "b", "c: *a\n"),
             ("a: 80 # http\n", "a", "80 # http\n"),
+            ("a: 80 # http\n... # c\n", "a", "80 # http\n"),
             ("a: {b: [1, 2]} # c\n", "a.b", "[1, 2]\n"),
             ("a:\nb: 1\n", "a", ""),
             ("a:\n  b: |\n    x", "a", "b: |-\n  x\n"),
             ("a:\n  b: |\n    x\n      ", "a", "b: |\n  x\n    \n"),
             ("- a: 1\n  b: 2\n- c\n", "[0]", "a: 1\nb: 2\n"),
             ("# c\na: 1\n# d\n", "", "# c\na: 1\n# d\n"),
+            ("%YAML 1.2 # b\n# c\n---\n# d\na: 1\n", "", "# d\na: 1\n"),
         ] {
             let tree = parse(text).valid().unwrap();
             assert_eq!(
@@ -298,8 +301,22 @@ mod tests {
                 "b: 1\n",
                 "a:\n  b: 1\nc: 2\n",
             ),
+            (
+                "comment beside a percent sign",
+                "%YAML 1.2 # c\n---\n",
+                "",
+                "a: 1\n",
+                "%YAML 1.2 # c\n---\na: 1\n",
+            ),
             ("nothing", "a:\n  b: 1\nc: 2\n", "a", "", "a:\nc: 2\n"),
             ("nothing in the whole file", "a: 1\n", "", "", ""),
+            (
+                "comment below a line with a percent sign",
+                "%YAML 1.2\n# c\n---\na: 1\n",
+                "",
+                "a: 2\n",
+                "%YAML 1.2\n# c\n---\na: 2\n",
+            ),
             (
                 "nothing in place of a value before a tab",
                 "---\na \t \n",

@@ -2,24 +2,171 @@
 
 What changed for users of ymlio, the newest version first.
 
-## Not released yet
+## After 1.1
+
+### Fixed
+
+- Several lines with tabs below a key such as `web:` get a repair that puts them below this key, and not beside it.
+- Two repairs with the same result are only shown once. A line such as `kind Service` only gets the missing colon, and no other
+  indentation.
+- `lint` no longer advises quotes for `{{ .Release.Name }}` in a chart of Helm that has a mistake in another line.
+
+## 1.1.0, 2026-12-24
+
+The most important changes:
+
+- One path can lead to many values. `ymlio get k8s '[**].image'` lists every image in a folder, however deep, and `services[*].image` is the
+  image of every service. `get`, `paths`, `set` and `delete` take such a path, for a file, a folder or a pattern in quotes.
+- `--where` and `--without` choose by a key or a value. `ymlio set compose.yml 'services[*].restart' always --without 'services[*].restart'`
+  changes only the services without `restart`, and `ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'` names them.
+- `set` keeps the form of a text over several lines, such as `>`, `|` or quotes, and every line in it that stays the same, unless most of
+  the text is new.
+- Three mistakes are repaired that could lead you to the wrong place: in a tip, in `lint` and in the interactive view. They are the first
+  ones below "Fixed".
+
+A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability.md).
+
+### Added
+
+- `set` and `delete` list every place that a path with `[*]` or `[**]` changes. Either all of them change or none. With such a
+  path, `delete` ends with 0 if nothing is left to delete, so a script can run it again, unless a key that is left looks like the deleted
+  one, such as `https_proxy` for `http_proxy`, or comes from a merge key.
+- `paths` with a folder names the file and the line of each value.
+- For `--where` and `--without`, a key with `null` or nothing behind it counts as there. A note says how many of these a `--without` leaves
+  out. With `get` and `paths`, another note counts the entries that fit, but do not have the path.
+- The tab key completes the keys behind `[*]` and `[**]`.
+- A path that is written for yq, jq or JSONPath, such as `.services[].image` or `$..image`, gets a tip with the right command.
+
+### Changed
+
+- `set` tells you if a new key looks like the one beside it, such as `replica` next to `replicas`, or if a new key at the top level is
+  inside of another key already. It also does so if a `# comment` becomes a part of the text, if `\n` stays two characters in place of a
+  text with line breaks, and if an old version such as `# v6` stays behind the new value.
+- With `--where` or `--all-documents`, `set` and `delete` list what changed in a file with several documents too, and for `FILE:LINE` they
+  say which value it was. After a change, the list has the line and the path and no value any more, because that could be a password in a
+  public log. `-n` still shows it.
+- If a `--where` or an item such as `users[role=x]` finds nothing, the message shows values of the file only for the keys `kind`, `name` and
+  `id`, because any other could be a password. For another key in a `--where`, it usually names the command that shows them. A template
+  action is shown without the texts in it, such as the one of `default "..."`. For a line with too many spaces, `lint` names the line of the
+  value above and not the value.
+- If several documents have a path, the list of them has the line of each value. Before, it was the line where the document starts, as it
+  still is in `patch`.
+- More tips name the whole next command, so you can copy it. For a new item in the middle of a list, it has your value and your
+  `--document`. For a value from a merge key such as `<<: *base`, it opens the right place in your editor. If the same typo is in the path
+  and in `--where`, the tip corrects both. The same note about several lines comes only once.
+
+### Fixed
+
+- The tip for a path that several documents have names one of these documents. Before, it could name another one, and a copied command
+  changed the wrong place.
+- `lint` reports a merge conflict in a template of Helm or Jinja too. In a file with `{{ }}`, it reports a missing quote above the first
+  line that only becomes YAML when the template runs, such as `{{- if }}`. Before, it could take such a file for a template, skip it and end
+  with 0. A line that Helm joins to the one above with `-}}` is no finding any more.
+- In the interactive view, `d` only deletes what the tree on the left shows. Before, it could be a hidden entry after `i` and Esc. If the
+  last key at the top level of a file is deleted, the key above it is chosen now.
+- `set` with a folder leaves out a template that it cannot read, and changes the other files. Before, one such file stopped everything.
+- `set` puts a value such as `{{ name }}` for Ansible in quotes. Before, it did so only in place of a text, and many programs could not read
+  the file. `--yaml` leaves the quotes out. A value for Helm, such as `{{ .Values.image }}`, still gets them only in place of a text.
+- `set` stops if a merge key such as `<<: *base` would get something else than a map, because other programs cannot read such a file.
+- `--where` is about the file before the call, also if `set` gets several pairs. Before, `set` stopped if the first pair changed the value
+  that `--where` asks for, or it left out a document without a word. A new `appVersion` is no typo of `apiVersion` any more.
+- `FILE:LINE` takes a value such as `{{ name }}` without quotes as one value. Before, the message was that the line has two.
+- In a file that starts with a byte order mark, as some Windows editors write it, a place with a column on line 1 leads to the value that
+  `get --path` printed it for. Before, it could be the one next to it.
+- `combine --into --delete` names a comment at the top of the file, such as a copyright line, and one at the end of a document, if they go
+  with it. It also names the right line of a removed folder.
+- The lists of `set` and `delete` in a folder and of `paths` name some places in another way, see
+  [the exceptions](docs/stability.md).
+- `delete` and `patch` keep a comment below the deleted entry if it has fewer spaces in front, also if this entry is a text behind `|` or
+  `>`. Before, such a comment could be lost without a word, at the end of the file or above a blank line. A comment directly below in the
+  same column still goes with the entry, and a note says so.
+- `delete` with several paths also works if one of them has an anchor that another one uses. Before, it could stop with an error.
+- `set` and `delete` with `-` always read standard input, also next to a folder with this name.
+- If the first entry of a list has no dash, as often with `trigger:` in Home Assistant, the suggested repair adds it.
+- If a template writes a value, such as `{{ toYaml .Values.resources }}`, the message for a path below it names this action.
+- `log` no longer stops with an error in a copy made with `git clone --filter=blob:none` if git is older, such as the one of Ubuntu 24.04.
+  It shows the versions that are in this copy, and a note says if older ones are missing.
+- `log --since` says which time git understood if the text is no clear time, such as `3 monhts ago`. For a tag or a commit, the note has the
+  command with its date.
+
+## 1.0.3, 2026-12-23
+
+### Fixed
+
+- `delete` with several list items in one call removes the right ones. Before, it could remove others without a message, if the paths were
+  JSON Pointers with a number of 10 or more, such as `/l/2 /l/10`, or written in two ways, such as `/l/1 'l[2]'`. Paths such as
+  `'l[2]' 'l[10]'` were always right.
+
+## 1.0.2, 2026-12-23
+
+### Fixed
+
+- `set` and `patch` add no key to a value that is only `{{ name }}`, and none to a template of Helm or Jinja without a value that ymlio can
+  read. Before, the result was a broken template or a key that was there twice. The message names the definition that cannot be read, in
+  `get`, `delete` and `edit` too.
+- `set` with the text that is there already changes nothing, also if it stands behind `>` or `|-`, goes over several lines or is written like
+  `"\u00e4"`.
+- `set FILE:LINE` and `delete FILE:LINE` stop if the line is in another document than `--where` or `--document` says, and so do `get`,
+  `edit`, `why` and `log` with `--document`. Before, they did not look at these flags.
+- The line `...` at the end of a document stays if the last value above it is changed with `combine --into`, and it is no longer part of
+  that value in `split` and `edit`. `set`, `delete` and `combine --into --delete` no longer refuse such a file if a comment follows `...`.
+- `combine --into --delete` can remove a document above a line with `%YAML` or `%TAG`. Before, the message was about a value that starts with
+  `%`.
+- `combine --into --delete` keeps the comment above a `---` if the document before it goes. Before, it was lost without a note if the first
+  documents went together.
+- `split`, `check` and `combine --into` no longer refuse a file with a text such as `...` or `--- x` that has a comment above its key.
+- `split`, `check` and `combine --into` no longer refuse a document that ends with a text below `|` if an indented comment follows its
+  `...`.
+- `split`, `check` and `combine --into` no longer name the flag `--document`, which they do not have, if `--at` names a place in a file with
+  several documents.
+- `set` and `patch` keep the blanks behind an anchor, a tag and a `|`, and also the order of the anchor and the tag.
+- `set` and `patch` keep a blank line between a key and its value if nothing but a comment stands behind the key and the new value does not
+  start with `|` or `>`.
+- A suggested repair for the text below a `|` no longer starts with a tab, because many programs refuse that.
+- `get` reads a value that is only an anchor, such as `a: &x`, as an empty value. Before, it stopped with an error.
+- `patch` with `move` takes only the comments along that belong to the entry. Before, the ones at the top of the file could be there twice.
+- `edit FILE ""` no longer refuses a document with a comment between `%YAML` and `---`.
+- `why` and `lint` know how Ruby reads words such as `22:22`, which is another number there than for PyYAML.
+- `combine` names `--extend` only if it really adds the files, and then with the whole command.
+- `delete` no longer refuses an entry in brackets that has a comment on its line if the entry above it has one too.
+- `delete` names a comment that goes with an entry because it stands directly below it, such as a service that is commented out.
+- `combine --into --delete` names the comments that go with a part.
+- `set` names the aliases that also get a new key. Before, it only named them for a value that was there.
+- `set` says in a note that quotes around the new value, as in `'"hi"'`, are not part of the text. `--text` keeps them.
+- `set` no longer advises `--create` for `services.*.restart`, because that adds a key with the name `*`.
+- `lint` says in a note if a list is one text because no item has a space after its dash, as in `-"443:443"`, and if a space is missing
+  after a colon in brackets, as in `{a:{b: 1}}`, which many programs refuse. The exit code stays 0.
+- A command that ymlio prints means the same in PowerShell, also if a word in it has an apostrophe or is one such as `@home` or
+  `-Dfile.encoding=UTF-8`.
+- `ymlio log` shows the reason for a guess in the normal colour, because grey was hard to read.
+- The view of a broken file always shows the whole possible repair, also if the mistake is on the last line of the window.
+
+## 1.0.1, 2026-12-23
+
+### Added
+
+- ymlio is also on npm, PyPI and crates.io, and there are packages for Homebrew and Scoop, see
+  [how to install it](docs/installation.md).
+- The documentation is a [website](https://ymlio.com/docs/) with a search, and the install script is at `https://ymlio.com/install.sh`.
+- The [page to try ymlio in the browser](https://ymlio.com/playground/) shows a file and one of its parts side by side. A copied link can
+  carry the file.
+
+### Changed
+
+- The help texts say more, for example which comments `delete` takes along, and how `combine --dry-run` shows a changed comment that
+  `check` leaves out.
 
 ### Fixed
 
 - `set` with a list or a map that has a comment, such as `'- 80 # web'`, no longer adds the comment once more every time. A comment on its
   last line takes the place of the one on the last line of the old list or map, as it already did for single values.
-- An action of Jinja with a text over several lines ends at the right `}}`, also if another `}}` stands in quotes behind that text.
+- An action of Jinja with a text over several lines ends at the right `}}`, also if another `}}` stands in quotes after that text.
 - A line with a tab in the indentation and one more mistake, such as a quote that is not closed, now gets a suggested repair.
-- One tab too many behind the right indentation gets the right suggestion.
+- One tab too many after the right indentation gets the right suggestion.
 - `combine --into` can put a document of only comments back again, also if it has a `...` above its line with `%YAML` or `%TAG`.
 - `edit` puts a key such as `:b` in quotes if it has to stand in brackets, because many programs cannot read it there.
-- `edit` leaves no blanks and tabs in place of a document that becomes empty, because many programs refuse such a line.
 - A text after `|` or `>` that ends with a line of blanks gets the line break that other programs need at the end of a file. Without it,
   they read one line less.
-- Several lines with tabs below a key such as `web:` get a repair that puts them below this key, and not beside it.
-- Two repairs with the same result are only shown once. A line such as `kind Service` only gets the missing colon, and no other
-  indentation.
-- `lint` no longer advises quotes for `{{ .Release.Name }}` in a chart of Helm that has a mistake in another line.
 
 ## 1.0.0, 2026-12-22
 

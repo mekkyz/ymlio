@@ -1,9 +1,9 @@
 //! Finds out which marks, comments and lines belong to an entry.
 
 use crate::change::{Edit, apply};
+use crate::editor::TruePath;
 use crate::lines::{count_breaks, first_break, is_first_on_line, line_end, next_line, slice, text_start};
-use crate::problem::{Problem, Result};
-use crate::proof::MISTAKE;
+use crate::problem::Result;
 use crate::text::Span;
 use crate::tree::{Comment, Kind, Node, NodeId, Style, TokenKind, Tree};
 use std::cell::RefCell;
@@ -41,8 +41,8 @@ pub(crate) struct Places<'text> {
     pub(crate) comments: &'text [Comment],
     /// The first line break of the text.
     pub(crate) newline: &'text str,
-    /// The only document that a proof compares, `None` for all.
-    pub(crate) only: Option<usize>,
+    /// Where a piece of a text belongs, see `together.rs`.
+    pub(crate) true_path: TruePath,
     /// Many questions are about the same map.
     known: RefCell<Known>,
 }
@@ -62,7 +62,7 @@ impl<'text> Places<'text> {
             text: tree.text(),
             comments: tree.all_comments(),
             newline: first_break(tree.text()),
-            only: None,
+            true_path: TruePath::default(),
             known: RefCell::default(),
         }
     }
@@ -172,32 +172,9 @@ impl<'text> Places<'text> {
         self.tree.raw(comment.span).trim_end_matches([' ', '\t'])
     }
 
-    /// The comments of one document without trailing blanks.
-    pub(crate) fn comments_in(&self, document: usize) -> impl Iterator<Item = &'text str> {
-        let span = self.region(document).span;
-        let comments = self.comments_between(span.start as usize, span.end as usize);
-        comments.iter().map(|comment| self.comment_text(comment))
-    }
-
-    /// The text with these edits, or only the document that is compared.
+    /// The text with these edits.
     pub(crate) fn edited(&self, edits: &[Edit]) -> Result<String> {
-        let Some(document) = self.only else {
-            return apply(self.text, edits);
-        };
-        let region = self.region(document).span;
-        let mut inside = edits.to_vec();
-        for edit in &mut inside {
-            let starts = [edit.span.start, edit.span.end].map(|at| at.checked_sub(region.start));
-            let [Some(start), Some(end)] = starts else {
-                return Err(Problem::new(
-                    "other-bytes",
-                    "another document would be different",
-                    MISTAKE,
-                ));
-            };
-            edit.span = Span { start, end };
-        }
-        apply(self.tree.raw(region), &inside)
+        apply(self.text, edits)
     }
 
     /// Empty for a scalar.
@@ -280,6 +257,18 @@ impl<'text> Places<'text> {
 
     pub(crate) fn is_key(&self, id: NodeId) -> bool {
         self.entry_of(id).is_some_and(|entry| entry.key == Some(id))
+    }
+
+    /// Up to the `...`. Only a split counts the comments behind it to the last entry.
+    pub(crate) fn range_in_document(&self, entries: &[Entry], index: usize) -> Span {
+        let range = self.comment_range(entries, index);
+        let end = entries.get(index).map_or(0, |entry| self.end_of_content(entry.value));
+        Span::new(range.start as usize, end.min(range.end as usize))
+    }
+
+    /// The start of the `...` or of the next document.
+    pub(crate) fn end_of_content(&self, id: NodeId) -> usize {
+        self.region(self.node(id).document as usize).content_end
     }
 
     /// From the first comment above the entry to the last one after it.
@@ -484,6 +473,11 @@ impl<'text> Places<'text> {
         let step = self.find_indent_step(document);
         self.known.borrow_mut().indent_steps.insert(document, step);
         step
+    }
+
+    /// For a piece of a document, which can be too short to see it.
+    pub(crate) fn keep_indent_step(&self, document: usize, step: usize) {
+        self.known.borrow_mut().indent_steps.insert(document, step);
     }
 
     fn find_indent_step(&self, document: usize) -> usize {

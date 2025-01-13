@@ -3,6 +3,7 @@
 use crate::entries::{Places, is_gap};
 use crate::find::Found;
 use crate::lines::{count_breaks, is_line_start, line_end, lines};
+use crate::parser::problem_in_definition;
 use crate::parser::template::find_actions;
 use crate::path::Path;
 use crate::problem::{Problem, Result};
@@ -36,6 +37,36 @@ pub fn is_go_action(action: &str) -> bool {
     let content = action.trim_start_matches(['{', '-']).trim_start();
     let first = content.split([' ', '\t', '}']).next().unwrap_or_default();
     content.starts_with(['.', '$', '(']) || FUNCTIONS.contains(&first)
+}
+
+/// Also finds the other actions of Helm, by a name such as `.Values.x` or `$name` in them.
+pub fn is_helm_action(action: &str) -> bool {
+    let mut quote = None;
+    let mut is_start = true;
+    let mut characters = action.trim_start_matches(['{', '-']).chars();
+    while let Some(character) = characters.next() {
+        match quote {
+            Some('"' | '\'') if character == '\\' => drop(characters.next()),
+            Some(open) if open == character => quote = None,
+            Some(_) => {}
+            None if is_start && matches!(character, '.' | '$') => return true,
+            None if matches!(character, '"' | '\'' | '`') => quote = Some(character),
+            None => {}
+        }
+        is_start = character.is_whitespace() || matches!(character, '(' | '|' | ',');
+    }
+    is_go_action(action)
+}
+
+/// Also in quotes and in comments.
+pub(crate) fn has_helm_action(text: &str) -> bool {
+    if !text.contains("{{") {
+        return false;
+    }
+    let mut actions = find_actions(text.as_bytes())
+        .into_iter()
+        .filter_map(|span| text.get(span.range()));
+    actions.any(|action| action.starts_with("{{") && is_helm_action(action))
 }
 
 /// True if actions have lines of their own. Then only the rendered text has to be YAML.
@@ -89,6 +120,39 @@ pub(crate) fn check(places: &Places, value: NodeId, path: &Path) -> Result<()> {
     check_actions(places, value, path, is_open)
 }
 
+/// Why a template has no values, although there is text in one of its definitions.
+pub(crate) fn unreadable_definition(tree: &Tree) -> Option<Problem> {
+    let problem = problem_in_definition(tree.text()).filter(|_| tree.is_template())?;
+    let line = problem.place.map_or(1, |place| place.line);
+    let hint = "change the template itself".into();
+    Some(Problem { hint, ..problem }.during(format!("the definition around line {line} cannot be read")))
+}
+
+/// Refuses a text without a value if a definition or an action can have one.
+pub(crate) fn check_empty(places: &Places) -> Result<()> {
+    if !places.tree.is_template() {
+        return Ok(());
+    }
+    if let Some(problem) = unreadable_definition(places.tree) {
+        return Err(problem);
+    }
+    let actions = find_actions(places.text.as_bytes());
+    let writes = |action: &&Span| !is_silent(places.tree.raw(**action)) && !is_in_comment(places, **action);
+    match actions.iter().find(writes) {
+        Some(action) => Err(belongs_to_template(places, *action, &Path::default(), CAN_ADD)),
+        None => Ok(()),
+    }
+}
+
+/// Refuses to add to a value that is only `{{ name }}`.
+pub(crate) fn check_collection(places: &Places, collection: NodeId, path: &Path) -> Result<()> {
+    if places.tree.bare_action(collection).is_some() {
+        let action = places.node(collection).span;
+        return Err(belongs_to_template(places, action, path, BELONGS));
+    }
+    check(places, collection, path)
+}
+
 /// Refuses a value that would absorb the output of an action after it.
 pub(crate) fn check_new_value(places: &Places, old: NodeId, path: &Path, new: &str) -> Result<()> {
     let tree = parse_plain(new);
@@ -109,28 +173,32 @@ fn check_actions(places: &Places, value: NodeId, path: &Path, is_open: bool) -> 
         return Ok(());
     }
     let actions = find_actions(places.text.as_bytes());
-    let wrong = |action: &Span, effect: &str| {
-        let name = path.name();
-        let place = places.tree.place(action.start);
-        let shown = shortened_action(places.tree.raw(*action));
-        let line = place.line;
-        let message = format!(
-            "{name}: the template action {shown} on line {line} {effect}, so only the template decides what it is"
-        );
-        Err(Problem::new("template-action", message, "change the template itself").at(place))
-    };
+    let wrong = |action: &Span, effect: &str| Err(belongs_to_template(places, *action, path, effect));
     let (start, end) = own_range(places, value);
     let overlaps = |action: &&Span| (action.start as usize) < end && action.end as usize > start;
     if let Some(action) = actions.iter().find(overlaps) {
-        return wrong(action, "belongs to this value");
+        return wrong(action, BELONGS);
     }
     let next = next_content(places, end);
     let behind = |action: &&Span| action.start as usize >= end && (action.start as usize) < next;
     let can_add = |action: &&Span| !is_silent(places.tree.raw(**action)) && !is_in_comment(places, **action);
     match actions.iter().filter(behind).find(can_add).filter(|_| is_open) {
-        Some(action) => wrong(action, "can add something to this value"),
+        Some(action) => wrong(action, CAN_ADD),
         None => Ok(()),
     }
+}
+
+const BELONGS: &str = "belongs to this value";
+const CAN_ADD: &str = "can add something to this value";
+
+fn belongs_to_template(places: &Places, action: Span, path: &Path, effect: &str) -> Problem {
+    let name = path.name();
+    let place = places.tree.place(action.start);
+    let shown = shown_action(places.tree.raw(action));
+    let line = place.line;
+    let message =
+        format!("{name}: the template action {shown} on line {line} {effect}, so only the template decides what it is");
+    Problem::new("template-action", message, "change the template itself").at(place)
 }
 
 /// From the colon or the dash to the end of the last line, without a comment there.
@@ -199,8 +267,34 @@ fn is_silent(action: &str) -> bool {
     rest.starts_with("/*") || first_word(rest, &GO) || sets_variable()
 }
 
-fn shortened_action(action: &str) -> String {
-    let words = action.split_whitespace().collect::<Vec<_>>().join(" ");
+/// A template action for a message. Its texts are left out, because the one of `default` could be a password.
+pub fn shown_action(action: &str) -> String {
+    let mut open = String::new();
+    let mut rest = action;
+    while let Some(start) = rest.find(['"', '\'', '`']) {
+        let (before, text) = rest.split_at(start);
+        let quote = text.chars().next().unwrap_or_default();
+        let mut is_escaped = false;
+        let end = text.char_indices().skip(1).find(|(_, letter)| {
+            let is_end = *letter == quote && !is_escaped;
+            is_escaped = *letter == '\\' && !is_escaped && quote != '`';
+            is_end
+        });
+        let (text, after) = text.split_at(end.map_or(text.len(), |(end, _)| end + 1));
+        open.push_str(before);
+        // the name of another template
+        let is_name = ["include", "template"]
+            .iter()
+            .any(|word| before.trim_end().ends_with(word));
+        if is_name {
+            open.push_str(text);
+        } else {
+            open.push_str(&format!("{quote}...{quote}"));
+        }
+        rest = after;
+    }
+    open.push_str(rest);
+    let words = open.split_whitespace().collect::<Vec<_>>().join(" ");
     if words.chars().count() > 60 {
         words.chars().take(60).chain("...".chars()).collect()
     } else {
@@ -242,6 +336,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_action_in_a_message_has_no_texts() {
+        for (action, shown) in [
+            ("{{ .Values.pw }}", "{{ .Values.pw }}"),
+            (
+                "{{ .Values.pw | default \"hunter2\" | quote }}",
+                "{{ .Values.pw | default \"...\" | quote }}",
+            ),
+            ("{{ pw | default('hunter2') }}", "{{ pw | default('...') }}"),
+            (r#"{{ "it's \"hunter2\"" }}"#, r#"{{ "..." }}"#),
+            (r"{{ `\` | hunter }}", "{{ `...` | hunter }}"),
+            ("{{ default 'hunter2 }}", "{{ default '...'"),
+            (
+                "{{- include \"web.labels\" . | nindent 4 }}",
+                "{{- include \"web.labels\" . | nindent 4 }}",
+            ),
+        ] {
+            assert_eq!(shown_action(action), shown);
+        }
+        assert_eq!(shown_action(&format!("{{{{ .{} }}}}", "x".repeat(80))).len(), 63);
+    }
+
+    #[test]
     fn braces_without_quotes_are_noticed() {
         let text = "a: {{ name }}\nb: {{name}} \nc: [{{ x | y }}]\nd: {{ a: 1 }: 2}\ne: {a: {b: 1}}\nf: {{ a }, b}\n\
                     g: \"{{ x }}\"\nh: { { x } }\n";
@@ -261,6 +377,35 @@ mod tests {
         for action in ["{{ name }}", "{{ x | default(1) }}", "{{ included }}", "{{ a.b }}"] {
             assert!(!is_go_action(action), "{action}");
         }
+    }
+
+    #[test]
+    fn an_action_of_helm_has_a_name_with_a_dot_or_a_dollar_sign() {
+        for action in [
+            "{{ toYaml .Values.resources }}",
+            "{{- upper .Values.x -}}",
+            "{{ b64enc $name }}",
+            "{{ int (.Values.x) }}",
+            "{{ ternary \"a\" 'b' .Values.x }}",
+            "{{ lookup \"v1\" \"Secret\" .Release.Namespace \"x\" }}",
+            "{{ toYaml . }}",
+            "{{ replace \"\\\"\" \"\" .x }}",
+            "{{ replace `\\` \"/\" .x }}",
+            "{{ include \"name\" }}",
+        ] {
+            assert!(is_helm_action(action), "{action}");
+        }
+        for action in [
+            "{{ name }}",
+            "{{ user.name | default('.x') }}",
+            "{{ lookup('env', '$HOME') }}",
+            "{{ x ~ \" .y \\\" .z\" }}",
+            "{{ a.b }}",
+        ] {
+            assert!(!is_helm_action(action), "{action}");
+        }
+        assert!(has_helm_action("# {{ .Values.x }}\n") && has_helm_action("a: {{ y }}\nb: \"{{ .x }}\"\n"));
+        assert!(!has_helm_action("a: {{ y }}\nb: .x\nc: '{% if .x %}'\n"));
     }
 
     #[test]

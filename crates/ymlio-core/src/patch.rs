@@ -3,7 +3,7 @@
 use crate::change::{Action, Change};
 use crate::cut::{Cutter, Piece, Pieces};
 use crate::delete;
-use crate::delete::end_of_top_comment;
+use crate::delete::{comments_of, end_of_top_comment};
 use crate::editor::{
     Done, Editor, NewEntry, SetOptions, adapted_breaks, alias_notes, entry_text, explain_anchor, first_proven,
     flow_text, insert, put_value, read_again, set,
@@ -40,7 +40,10 @@ impl Editor<'_> {
             let result = read_operation(&tree, operation);
             let result =
                 result.and_then(|operation| self.step(|places| operation.apply(places, document, most)).map(drop));
-            if let Err(problem) = result {
+            if let Err(mut problem) = result {
+                if problem.code == "test-failed" && self.text() != before.text() {
+                    problem.message.push_str(", after the operations before it");
+                }
                 *self = before;
                 return Err(problem.during(format!("operation {} of the patch", number + 1)));
             }
@@ -123,7 +126,19 @@ impl Operation<'_> {
             ("test", _, Some(value)) => self.test(places, document, value),
             ("remove", ..) => remove(places, document, &self.path),
             ("replace", _, Some(value)) => {
-                places.tree.find(document, &self.path)?;
+                // add needs the map around the key too
+                let has_map = || {
+                    let around = self.path.split_last().map(|(around, _)| around);
+                    around.is_some_and(|around| places.tree.find(document, &around).is_ok())
+                };
+                places.tree.find(document, &self.path).map_err(|problem| Problem {
+                    hint: if problem.code == "no-such-key" && problem.hint.is_empty() && has_map() {
+                        "the operation add makes a new key".into()
+                    } else {
+                        problem.hint
+                    },
+                    ..problem
+                })?;
                 replace(places, document, &self.path, &small(self.written(places, value)?)?)
             }
             ("add", _, Some(value)) => add(places, document, &self.path, &small(self.written(places, value)?)?),
@@ -164,8 +179,8 @@ impl Operation<'_> {
     fn test(&self, places: &Places, document: usize, value: NodeId) -> Result<Done> {
         let found = places.tree.find(document, &self.path)?;
         if !is_equal(places.tree, places.tree.resolve(found.value)?, self.tree, value) {
-            let name = self.path.name();
-            let message = format!("{name} has another value than the test wants");
+            // the value itself could be a password
+            let message = format!("{} has another value than the test wants", self.path.name());
             let place = places.tree.place_of(found.value);
             return Err(Problem::new("test-failed", message, "nothing was changed").at(place));
         }
@@ -184,8 +199,8 @@ impl Operation<'_> {
         // the comments move too, and aliases stay if they still resolve to the same anchors
         let cut = Cutter::new(places).found(document, &found)?;
         let [with_aliases, text] =
-            [&cut.with_aliases, &cut.text].map(|text| below_top(places, &found, &cut.pieces, text));
-        let [with_aliases, text] = [with_aliases, text].map(|text| adapted_breaks(text, places.newline));
+            [&cut.with_aliases, &cut.text].map(|text| with_own_comments(places, &found, &cut.pieces, text));
+        let [with_aliases, text] = [with_aliases, text].map(|text| adapted_breaks(&text, places.newline));
         let removed = remove(places, document, from)?;
         let tree = read_again(&removed.text, places.tree.is_template());
         let after = Places::new(&tree);
@@ -215,26 +230,25 @@ fn written(places: &Places, tree: &Tree, value: NodeId) -> Option<String> {
     written.or_else(|| in_braces(tree, value, Braces::Yaml))
 }
 
-/// Leaves out comments that stay behind: at the top of the file and outside the brackets around the value.
-fn below_top<'c>(places: &Places, found: &Found, pieces: &Pieces, text: &'c str) -> &'c str {
+/// Leaves out the comments that a deletion does not take.
+fn with_own_comments(places: &Places, found: &Found, pieces: &Pieces, text: &str) -> String {
     let Some(entry) = places.entry_of(found.value) else {
-        return text;
+        return text.into();
     };
-    let is_flow = places.is_flow(entry.owner);
-    let start = if is_flow {
-        Some(places.start(entry.owner))
-    } else {
-        end_of_top_comment(places, &entry)
-    };
-    let stays_above = |piece: &&Piece| start.is_some_and(|start| (piece.source.start as usize) < start);
-    let above = pieces.list.iter().take_while(stays_above).count();
-    let stays_below = |piece: &&Piece| is_flow && piece.source.start as usize >= places.end(entry.owner);
-    let below = pieces.list.iter().rev().take_while(stays_below).count();
+    let comments = comments_of(places, &places.entries(entry.owner), entry.index, false);
+    let start = comments
+        .first()
+        .map_or(entry.start, |first| entry.start.min(first.span.start as usize));
+    let last = comments.last().map_or(0, |last| last.span.end as usize);
+    let end = last.max(places.end(entry.value));
+    let stays = |piece: &Piece| piece.source.end as usize <= start || piece.source.start as usize >= end;
+    let (head, value) = pieces.list.split_at_checked(pieces.head).unwrap_or_default();
+    let below = value.iter().rev().take_while(|piece| stays(piece)).count();
     let all: Vec<&str> = lines(text).collect();
-    let length = |lines: &[&str]| lines.iter().map(|line| line.len()).sum::<usize>();
-    let start = length(all.get(..above).unwrap_or_default());
-    let end = text.len() - length(all.get(all.len().saturating_sub(below)..).unwrap_or_default());
-    text.get(start..end).unwrap_or(text)
+    let all = all.get(..all.len().saturating_sub(below)).unwrap_or_default();
+    let is_gone = |number: usize| head.get(number).is_some_and(stays);
+    let kept = all.iter().enumerate().filter(|(number, _)| !is_gone(*number));
+    kept.map(|(_, line)| *line).collect()
 }
 
 fn unchanged(places: &Places) -> Done {
@@ -299,7 +313,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
             places,
             document,
             path,
-            value,
+            &value.into(),
             SetOptions {
                 read_as: crate::ReadAs::Yaml,
                 creates_path: false,
@@ -331,7 +345,7 @@ fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Don
     if let Some(alias) = found.alias.or((collection != found.value).then_some(found.value)) {
         return Err(template::comes_from_alias(places, alias, &around));
     }
-    template::check(places, collection, &around)?;
+    template::check_collection(places, collection, &around)?;
     let count = places.tree.children(collection).count();
     let key = position
         .is_none()
@@ -685,6 +699,13 @@ mod tests {
                 "# top\n{a: 1, b: 2} # side\n# end\n",
                 "# top\n{b: 2, z: 1} # side\n# end\n",
             ),
+            ("a: 1 # x\n...\n# end\n", "z: 1 # x\n...\n# end\n"),
+            ("# top\n\na: 1\n", "# top\n\nz: 1\n"),
+            (
+                "b: 1\n\n# apart\n\n# near\na: 1\n  # below\n",
+                "b: 1\nz:\n  # near\n  1\n  # below\n\n# apart\n",
+            ),
+            ("a: |\n\n...\n# end\n", "z: |\n\n...\n# end\n"),
         ] {
             assert_eq!(patch(text, r#"[{"op": "move", "from": "/a", "path": "/z"}]"#), moved);
         }
@@ -704,7 +725,7 @@ mod tests {
             (r#"{"op": "add"}"#, "a list of operations"),
             (
                 r#"[{"op": "replace", "path": "/a", "value": 5}, {"op": "test", "path": "/a", "value": 1}]"#,
-                "operation 2 of the patch: /a has another",
+                "operation 2 of the patch: /a has another value than the test wants, after the operations before it",
             ),
             (r#"[{"op": "test", "path": "/a", "value": "1"}]"#, "another value"),
             (r#"[{"op": "remove", "path": "/x"}]"#, "there is nothing at /x"),

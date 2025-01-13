@@ -7,7 +7,7 @@ use crate::units::Units;
 use std::collections::HashMap;
 use ymlio_core::lint::{Rule, lint};
 use ymlio_core::preview::{Preview, Row, Side};
-use ymlio_core::text::Lines;
+use ymlio_core::text::{Lines, visible};
 use ymlio_core::{
     File, NodeId, Note, Path, Place, Plan, Problem, PutBackOptions, SplitOptions, Step, TokenKind, Tree, is_yaml_name,
     parse,
@@ -52,8 +52,14 @@ pub fn look(text: &str, name: &str, before: &str, at: Option<&str>) -> String {
         ("files", optional(plan.map(|plan| files(&tree, plan, earlier.as_ref())))),
         ("change", optional(plan.and_then(|_| change(before, text, &units)))),
         ("notes", notes(plan.into_iter().flat_map(Plan::notes))),
-        ("apart", raw(&command("split", name, &at, &folder))),
-        ("back", raw(&command("combine", name, &at, &folder))),
+        (
+            "apart",
+            optional(command("split", name, &at, &folder).as_deref().map(raw)),
+        ),
+        (
+            "back",
+            optional(command("combine", name, &at, &folder).as_deref().map(raw)),
+        ),
     ])
 }
 
@@ -406,32 +412,35 @@ pub(crate) fn folder_of(at: &Path) -> Option<&str> {
     key.filter(|key| !is_yaml_name(key))
 }
 
-/// The same split as a command for the terminal.
-fn command(name: &str, file: &str, at: &Path, folder: &str) -> String {
+/// The same split as a command for the terminal, if every shell reads it the same way.
+fn command(name: &str, file: &str, at: &Path, folder: &str) -> Option<String> {
     let file = if file.starts_with('-') {
         format!("./{file}")
     } else {
         file.to_string()
     };
-    let file = shell_word(&file);
+    let file = shell_word(&file)?;
     let at = if at.is_empty() {
         String::new()
     } else {
-        format!(" --at {}", shell_word(&at.to_string()))
+        format!(" --at {}", shell_word(&at.to_string())?)
     };
-    match name {
+    Some(match name {
         "split" => format!("ymlio split {file}{at} -o {folder}"),
         _ => format!("ymlio combine {folder} --into {file}{at}"),
-    }
+    })
 }
 
-fn shell_word(word: &str) -> String {
-    let is_simple =
-        |letter: char| letter.is_ascii_alphanumeric() || "._-/:@%+=,".contains(letter) || !letter.is_ascii();
-    if !word.is_empty() && word.chars().all(is_simple) {
-        word.to_string()
+/// `None` if PowerShell, `cmd.exe` or fish would read something else than bash. The word can come from a stranger's link.
+fn shell_word(word: &str) -> Option<String> {
+    let is_special = |letter: char| letter.is_control() || r"'‘’‚‛“”„`$;&|<>^%\".contains(letter);
+    let is_simple = |letter: char| letter.is_alphanumeric() || "._-/:@+=,".contains(letter);
+    if word.contains(is_special) || visible(word) != word {
+        None
+    } else if !word.is_empty() && word.chars().all(is_simple) {
+        Some(word.to_string())
     } else {
-        format!("'{}'", word.replace('\'', r"'\''"))
+        Some(format!("'{word}'"))
     }
 }
 
@@ -487,6 +496,26 @@ mod tests {
         let word: Vec<u16> = "no\n".encode_utf16().collect();
         let start = at.windows(3).rposition(|piece| piece == word).unwrap();
         has(&answer, &format!(r#"{{"line":5,"start":{start},"end":{}"#, start + 2));
+    }
+
+    #[test]
+    fn a_name_that_a_shell_could_run_has_no_command() {
+        for name in [
+            "compose.yml';New-Item PROOF;#.yml",
+            "compose.yml\u{15}touch PROOF\n",
+            "compose.yml&calc.exe&rem ",
+            "compose.yml’;New-Item PROOF;#",
+            "compose\\",
+            "compose\u{202E}lmy.exe",
+        ] {
+            has(&look_at(SHOP, name, ""), r#""apart":null,"back":null"#);
+        }
+        let key = "\"a';New-Item PROOF;#\": {b: {c: 1}, d: {e: 2}}\n";
+        has(&look(key, "a.yml", key, None), r#""apart":null,"back":null"#);
+        has(
+            &look_at("\"a.b\": {c: 1}\n", "my file.yml", "\"a.b\""),
+            r#""apart":"ymlio split 'my file.yml' --at '\"a.b\"' -o parts""#,
+        );
     }
 
     #[test]
@@ -656,10 +685,13 @@ mod tests {
         let command = |file, at: &str| command("split", file, &at.parse().unwrap(), &folder_for(&at.parse().unwrap()));
         assert_eq!(
             command("my file.yml", "a[0]"),
-            "ymlio split 'my file.yml' --at 'a[0]' -o parts"
+            Some("ymlio split 'my file.yml' --at 'a[0]' -o parts".into())
         );
-        assert_eq!(command("-x.yml", "a.b"), "ymlio split ./-x.yml --at a.b -o b");
-        assert_eq!(command("it's.yml", ""), r"ymlio split 'it'\''s.yml' -o parts");
+        assert_eq!(
+            command("-x.yml", "a.b"),
+            Some("ymlio split ./-x.yml --at a.b -o b".into())
+        );
+        assert_eq!(command("it's.yml", ""), None);
         assert_eq!(folder_for(&r#""a.yml""#.parse().unwrap()), "parts");
     }
 

@@ -1,6 +1,7 @@
 // The built site: what search engines read, and how it behaves in a browser.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -36,7 +37,11 @@ describe("for search engines", () => {
   test("the list of all addresses is complete, and robots.txt names it", () => {
     const listed = [...read("sitemap-0.xml").matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, address]) => address);
     assert.deepEqual(listed.sort(), pages.map(({ path }) => site + path).sort());
-    assert.equal(read("robots.txt"), `User-agent: *\nAllow: /\n\nSitemap: ${site}sitemap-index.xml\n`);
+    assert.ok(read("robots.txt").endsWith(`User-agent: *\nAllow: /\n\nSitemap: ${site}sitemap-index.xml\n`));
+  });
+
+  test("the search engines take the pages, and not their Markdown copies", () => {
+    assert.match(read("robots.txt"), /^User-agent: Googlebot\nUser-agent: Bingbot\nDisallow: \/\*\.md\$\n\n/);
   });
 
   test("the facts about the program are the ones of Cargo.toml", () => {
@@ -45,10 +50,12 @@ describe("for search engines", () => {
     assert.deepEqual([facts["@type"], facts.name, facts.url, facts.softwareVersion], ["SoftwareApplication", "ymlio", site, version]);
   });
 
-  test("the picture for links is there in the usual size", () => {
+  test("a link to any page has a preview with the picture in the usual size", () => {
+    const names = (text) => [...text.matchAll(/<meta (?:property|name)="((?:og|twitter):[^"]+)"/g)].map(([, name]) => name).sort();
     for (const { path, text } of pages) {
-      const address = first(text, /<meta property="og:image" content="([^"]+)"/);
-      assert.equal(address, `${site}preview.png`, path);
+      assert.equal(first(text, /<meta property="og:image" content="([^"]+)"/), `${site}preview.png`, path);
+      assert.equal(first(text, /<meta property="og:url" content="([^"]+)"/), site + path);
+      assert.deepEqual(names(text), names(read("index.html")), path);
     }
     const picture = readFileSync(join(folder, "preview.png"));
     assert.deepEqual([picture.readUInt32BE(16), picture.readUInt32BE(20)], [1200, 630]);
@@ -61,7 +68,7 @@ describe("for search engines", () => {
   test("the start page, the README and the docs install ymlio with the same lines", () => {
     const lines = [`curl -fsSL ${homepage}install.sh | sh`, "npm install --global @ymlio/cli", "cargo install --locked ymlio"];
     for (const page of [read("index.html"), inProject("README.md"), inProject("docs/installation.md")]) {
-      const text = page.replaceAll("\\|", "|");
+      const text = page.replaceAll("\\|", "|").replace(/<\/?span[^>]*>/g, "");
       assert.deepEqual(lines.filter((line) => !text.includes(line)), []);
       for (const [address] of text.matchAll(/https:[^ ]*install\.sh(?= \|)/g)) assert.equal(address, `${homepage}install.sh`);
     }
@@ -101,6 +108,29 @@ const difference = (tab, ...pictures) =>
     return one.reduce((most, value, place) => Math.max(most, Math.abs(value - two[place])), 0);
   }, pictures);
 
+/** The words in code that are not on one line. */
+const cutWords = (tab, selector, pattern) =>
+  tab.evaluate(
+    (selector, pattern, options) => {
+      const range = document.createRange();
+      const top = ([node, place]) => {
+        range.setStart(node, place);
+        range.setEnd(node, place + 1);
+        return range.getBoundingClientRect().top;
+      };
+      return [...document.querySelectorAll(selector)].flatMap((part) => {
+        const letters = [];
+        const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+        for (let node; (node = walker.nextNode()); ) letters.push(...[...node.data].map((_, place) => [node, place]));
+        const words = [...part.textContent.matchAll(new RegExp(pattern, options))];
+        return words.filter(({ index, 0: text }) => top(letters[index + text.length - 1]) > top(letters[index]) + 5).map(([text]) => text);
+      });
+    },
+    selector,
+    pattern.source,
+    pattern.flags,
+  );
+
 describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () => {
   let server, browser, stop;
   before(async () => {
@@ -134,12 +164,14 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
 
   test("the recording plays and stops with the button", async () => {
     const tab = await open("");
+    const show = () => tab.$eval(".recording", (part) => part.scrollIntoView());
+    await show();
     await tab.waitForFunction(() => document.querySelector(".recording video").currentTime > 0, { polling: 100 });
     assert.equal(await label(tab), "Pause");
     await tab.click(".recording button");
     assert.deepEqual([await isPlaying(tab), await label(tab)], [false, "Play"]);
-    await tab.evaluate(() => scrollTo(0, document.body.scrollHeight));
     await tab.evaluate(() => scrollTo(0, 0));
+    await show();
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal(await isPlaying(tab), false);
     assert.deepEqual(tab.mistakes, []);
@@ -147,11 +179,77 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
 
   test("the recording waits for people who want less motion", async () => {
     const tab = await open("", { motion: "reduce" });
+    await tab.$eval(".recording", (part) => part.scrollIntoView());
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.deepEqual([await isPlaying(tab), await label(tab)], [false, "Play"]);
     assert.ok(!tab.asked.some((address) => address.endsWith(".mp4")));
     await tab.click(".recording button");
     await tab.waitForFunction(() => document.querySelector(".recording video").currentTime > 0, { polling: 100 });
+  });
+
+  test("the start page has the real playground, which comes when it is seen and follows the choice of colours", async () => {
+    const tab = await open("", { height: 400 });
+    assert.ok(!tab.asked.some((address) => address.endsWith(".wasm")));
+    await tab.$eval(".live", (part) => part.scrollIntoView());
+    const inside = await (await tab.waitForSelector(".live iframe[data-is-loaded]")).contentFrame();
+    await inside.waitForSelector("#part .is-key");
+    assert.equal(await inside.$eval("header", (header) => header.checkVisibility()), false);
+    await inside.focus("#part textarea");
+    await tab.keyboard.type("# mine\n");
+    await inside.waitForFunction(() => document.querySelector("#whole textarea").value.includes("# mine"));
+    await tab.select("starlight-theme-select select", "dark");
+    await inside.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+    await Promise.all([tab.waitForNavigation(), inside.$eval("#command a", (link) => link.click())]);
+    assert.equal(tab.url(), `${server.address}docs/installation/`);
+    assert.deepEqual(tab.mistakes, []);
+  });
+
+  test("a file that was opened in the playground is still there after a visit to the start page", async () => {
+    const tab = await open("");
+    const link = '.live a[href$="playground/"]';
+    const names = () => tab.$$eval("#file option", (options) => options.map((option) => option.textContent));
+    await tab.$eval(".live", (part) => part.scrollIntoView());
+    await (await (await tab.waitForSelector(".live iframe[data-is-loaded]")).contentFrame()).waitForSelector("#part .is-key");
+    await Promise.all([tab.waitForNavigation(), tab.click(link)]);
+    await tab.waitForSelector("#part .is-key");
+    await tab.evaluate(() => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["a: 1\nb: 2\n"], "mine.yml"));
+      document.querySelector("#whole textarea").dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
+    });
+    await tab.waitForFunction(() => document.querySelector("#whole textarea").value.startsWith("a: 1"));
+    await tab.goBack();
+    await tab.click(link);
+    let found = [];
+    for (const end = Date.now() + 10_000; !found.length && Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) {
+      found = await names().catch(() => []);
+    }
+    assert.ok(found.includes("mine.yml"), found.join(", "));
+  });
+
+  test("on the narrowest phones no name covers the text of the file at the top", async () => {
+    for (const width of [320, 360, 390]) {
+      const tab = await open("", { width, height: 700, isPhone: true });
+      const outside = await tab.$$eval(".top .part", (parts) =>
+        parts.flatMap((part) => {
+          const range = document.createRange();
+          const name = part.querySelector(".name").getBoundingClientRect();
+          return [...part.querySelectorAll(".line")].filter((line) => {
+            range.selectNodeContents(line);
+            const { right, top, bottom } = range.getBoundingClientRect();
+            return right > part.getBoundingClientRect().right || (right > name.left && top < name.bottom && bottom > name.top);
+          }).map((line) => line.textContent);
+        }),
+      );
+      assert.deepEqual(outside, [], `${width} pixels`);
+    }
+  });
+
+  test("a phone does not load the playground on the start page", async () => {
+    const tab = await open("", { width: 390, height: 800, isPhone: true });
+    await tab.$eval(".live", (part) => part.scrollIntoView());
+    await tab.waitForNetworkIdle();
+    assert.ok(!tab.asked.some((address) => address.includes("/playground/page.js")));
   });
 
   test("the copy buttons take the command, without the $ and the output", async () => {
@@ -164,9 +262,24 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     };
     assert.match(await copied(".install .frame"), /^curl .*install\.sh \| sh$/);
     assert.equal(
-      await copied("#example ~ .expressive-code ~ .expressive-code .frame"),
-      "ymlio split compose.yml --at services -o services\ncat services/db.yml",
+      await copied(".job:has(#change) .frame"),
+      "ymlio set compose.yml services.web.image nginx:1.29\ngrep nginx compose.yml",
     );
+  });
+
+  test("the search keeps every letter, also right after the page has come", async () => {
+    const tab = await open("docs/", { waitUntil: "domcontentloaded" });
+    await tab.keyboard.down("Control");
+    await tab.keyboard.press("k");
+    await tab.keyboard.up("Control");
+    await tab.waitForSelector("#starlight__search input:focus");
+    await tab.keyboard.type("helm");
+    const text = () => tab.$eval("#starlight__search input", (field) => field.value);
+    assert.equal(await text(), "helm");
+    await tab.click(".pagefind-ui__search-clear");
+    assert.equal(await text(), "");
+    await tab.keyboard.type("diff");
+    assert.equal(await text(), "diff");
   });
 
   test("the search finds a page, and nothing comes from another server", async () => {
@@ -174,11 +287,12 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     await tab.click("button[data-open-modal]");
     await tab.waitForSelector("#starlight__search input", { visible: true });
     await tab.type("#starlight__search input", "kubernetes");
-    const result = await tab.waitForSelector(".pagefind-ui__result-link", { visible: true });
+    await tab.waitForSelector(".pagefind-ui__result-link", { visible: true });
     await tab.evaluate(await axe());
     const { violations } = await tab.evaluate((values) => axe.run("dialog[open]", { runOnly: { type: "tag", values } }), wcag);
     assert.deepEqual(violations.map(({ id, nodes }) => `${id}: ${nodes[0].html}`), []);
-    await Promise.all([tab.waitForNavigation(), result.click()]);
+    // the list is drawn again after each letter
+    await Promise.all([tab.waitForNavigation(), tab.click(".pagefind-ui__result-link")]);
     assert.match(tab.url(), /\/docs\/(documents|image-versions|commands\/split)\//);
     assert.deepEqual(tab.asked.filter((address) => !address.startsWith(server.address) && !address.startsWith("data:")), []);
     assert.deepEqual(await tab.browserContext().cookies(), []);
@@ -203,7 +317,7 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
       ["indentation", "problems"],
       ["image tag", "image-versions"],
       ["homebrew", "installation"],
-      ["yq", "changing-values"],
+      ["yq", "comparison"],
       ["anchor", "way-back"],
       ["string", "surprising-values"],
       ["unexpected end of stream", "problems"],
@@ -231,11 +345,94 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     }
   });
 
+  test("the way back does not bring the open menu", async () => {
+    const tab = await open("docs/view/", { width: 390, height: 844, isPhone: true });
+    await tab.evaluate(() => (window.isKept = true));
+    await tab.click(".sl-menu-button");
+    await Promise.all([tab.waitForNavigation(), tab.click(`nav.sidebar a[href="${base}docs/log/"]`)]);
+    await tab.goBack();
+    await tab.waitForFunction(() => !document.querySelector(".main-frame").inert);
+    assert.deepEqual(await tab.evaluate(() => [isKept, document.querySelectorAll(":popover-open").length]), [true, 0]);
+    await tab.click(".sl-menu-button");
+    await tab.waitForFunction(() => document.querySelector(":popover-open") && document.querySelector(".main-frame").inert);
+    assert.deepEqual(tab.mistakes, []);
+  });
+
+  test("the page can be used after a search from the open menu", async () => {
+    const tab = await open("docs/view/", { width: 390, height: 844, isPhone: true });
+    await tab.click(".sl-menu-button");
+    await tab.click("button[data-open-modal]");
+    await tab.waitForSelector("#starlight__search input:focus");
+    // Safari leaves it like this
+    await tab.$eval(".main-frame", (page) => (page.inert = true));
+    await tab.click("button[data-close-modal]");
+    await tab.waitForFunction(() => !document.querySelector(".main-frame").inert);
+  });
+
+  test("a browser that cannot open the menu shows neither the menu nor its button", async () => {
+    const tab = await open("docs/view/", { width: 390, height: 844, isPhone: true });
+    await tab.evaluateOnNewDocument(() => ["popover", "hidePopover"].forEach((name) => delete HTMLElement.prototype[name]));
+    await tab.setRequestInterception(true);
+    tab.on("request", async (request) => {
+      if (!["document", "stylesheet"].includes(request.resourceType())) return request.continue();
+      const answer = await fetch(request.url());
+      const body = (await answer.text()).replaceAll(":popover-open", ":unknown").replace("<sl-sidebar-pane popover", "<sl-sidebar-pane");
+      await request.respond({ contentType: answer.headers.get("content-type"), body });
+    });
+    const shown = () => tab.$$eval(".sidebar-pane, .sl-menu-button", (all) => all.map((part) => part.checkVisibility()));
+    await tab.reload();
+    assert.deepEqual(await shown(), [false, false]);
+    await tab.setViewport({ width: 1300, height: 900 });
+    await tab.reload();
+    assert.deepEqual(await shown(), [false, true]);
+    assert.deepEqual(tab.mistakes, []);
+  });
+
+  test("the copy buttons have the same picture on phones, with and without a title", async () => {
+    const tab = await open("docs/first-steps/", { width: 390, height: 844, isPhone: true });
+    const sizes = await tab.$$eval(".copy button", (all) => all.map((button) => ["width", "height"].map((side) => Math.floor(parseFloat(getComputedStyle(button, "::after")[side])))));
+    assert.ok(sizes.length > 5);
+    assert.deepEqual(sizes.filter(([width, height]) => width !== 16 || height !== 16), []);
+  });
+
   test("a short command in the text stays on one line", async () => {
-    const tab = await open("docs/way-back/", { width: 390, height: 844, isPhone: true });
-    const lines = await tab.$$eval(".sl-markdown-content p > .short", (all) => all.map((code) => code.getClientRects().length));
-    assert.ok(lines.length > 10, `${lines.length} commands`);
-    assert.ok(lines.every((count) => count === 1), lines.join(" "));
+    for (const path of ["docs/way-back/", "docs/problems/"]) {
+      const tab = await open(path, { width: 390, height: 844, isPhone: true });
+      const lines = await tab.$$eval(".sl-markdown-content p .short", (all) => all.map((code) => code.getClientRects().length));
+      assert.ok(lines.length > 10, `${lines.length} commands`);
+      assert.ok(lines.every((count) => count === 1), `${path}: ${lines.join(" ")}`);
+    }
+  });
+
+  test("on phones no flag and no word in a table is cut, and only a table with many columns scrolls", async () => {
+    const tab = await open("docs/", { width: 360, height: 780, isPhone: true });
+    const found = [];
+    for (const { path } of docs) {
+      await tab.goto(server.address + path, { waitUntil: "load" });
+      const flags = await cutWords(tab, ".ec-line, :not(pre) > code", /(?<!\S)--?[a-z][\w-]*/g);
+      const inTables = await cutWords(tab, "td code", /\w+/g);
+      const wide = await tab.$$eval("table", (all) => all.filter((table) => table.tabIndex < 0 && table.scrollWidth > table.clientWidth).map((table) => table.textContent.slice(0, 40)));
+      found.push(...[...flags, ...inTables, ...wide].map((text) => `${path}: ${text}`));
+    }
+    assert.deepEqual(found, []);
+  });
+
+  test("on a small phone no line of code makes a page or a block wider", async () => {
+    const tab = await open("", { width: 320, height: 568, isPhone: true });
+    const found = [];
+    for (const path of ["", ...docs.map(({ path }) => path)]) {
+      await tab.goto(server.address + path, { waitUntil: "load" });
+      found.push(...(await tab.$$eval("html, pre", (all) => all.filter((part) => part.scrollWidth > part.clientWidth).map((part) => part.tagName))).map((name) => `${path}: ${name}`));
+    }
+    assert.deepEqual(found, []);
+  });
+
+  test("the columns of ymlio log can be read on a normal screen", async () => {
+    for (const path of ["docs/log/", "docs/commands/log/"]) {
+      const tab = await open(path);
+      const heights = await tab.$$eval('[data-language="console"], [data-language="text"]', (blocks) => blocks.flatMap((block) => [...block.querySelectorAll(".ec-line")].map((line) => line.offsetHeight)));
+      assert.ok(heights.length > 10 && heights.every((height) => height === Math.min(...heights)), `${path}: ${heights.join(" ")}`);
+    }
   });
 
   test("a wrong address leads to a page with a way out", async () => {
@@ -266,6 +463,19 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
     assert.deepEqual(await theme(), ["light", "rgb(255, 255, 255)"]);
     await tab.select("header select", "auto");
     assert.deepEqual(await theme(), [null, "rgb(255, 255, 255)"]);
+  });
+
+  test("the way back does not bring the old colours", async () => {
+    for (const path of ["docs/", "playground/"]) {
+      const tab = await open(path);
+      const theme = () => tab.evaluate(() => [document.documentElement.dataset.theme, document.querySelector("header select").value, isKept]);
+      await tab.evaluate(() => (window.isKept = true));
+      await tab.select("starlight-theme-select select", "dark");
+      await tab.goto(`${server.address}docs/view/`);
+      await tab.select("starlight-theme-select select", "light");
+      await tab.goBack();
+      assert.deepEqual(await theme(), ["light", "light", true], path);
+    }
   });
 
   test("the header of the playground looks like the one of the docs", async () => {
@@ -305,4 +515,38 @@ describe("in a browser", { concurrency: Number(process.env.BROWSERS ?? 4) }, () 
       });
     }
   }
+});
+
+describe("in Firefox", () => {
+  let server, browser;
+  before(async () => {
+    server = await serve(folder, base);
+    const puppeteer = createRequire(new URL("../../playground/package.json", import.meta.url))("puppeteer-core");
+    browser = await puppeteer.launch({ browser: "firefox", executablePath: process.env.FIREFOX ?? "/usr/bin/firefox", headless: true });
+  });
+  after(async () => {
+    await browser?.close();
+    server.stop();
+  });
+  const open = async (path, width) => {
+    const tab = await browser.newPage();
+    await tab.setViewport({ width, height: 844 });
+    await tab.goto(server.address + path, { waitUntil: "load" });
+    return tab;
+  };
+
+  test("the page can be used after the window became wide with the menu open", async () => {
+    const tab = await open("docs/view/", 390);
+    await tab.click(".sl-menu-button");
+    await tab.waitForFunction(() => document.querySelector(".main-frame").inert);
+    await tab.setViewport({ width: 900, height: 844 });
+    await tab.waitForFunction(() => innerWidth === 900 && !document.querySelector(".main-frame[inert], .sl-skip-link[inert]"));
+  });
+
+  test("on a small phone no path is cut after a slash", async () => {
+    for (const path of ["", "docs/installation/", "docs/first-steps/", "docs/image-versions/"]) {
+      const tab = await open(path, 320);
+      assert.deepEqual(await cutWords(tab, ".ec-line, :is(p, li) code", /(?<!\S)(?=\S*\/)\S{1,30}(?!\S)/g), [], path);
+    }
+  });
 });

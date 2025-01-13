@@ -5,3 +5,13 @@ pub mod held;
 pub mod libyaml;
 
 pub const JUDGES: &[held::Judge] = &[held::OURSELVES, libyaml::JUDGE];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_changed_word_changes_only_its_line() {
+        held::random_inputs(3000, |input| held::long_texts::long_texts(JUDGES, input));
+    }
+}

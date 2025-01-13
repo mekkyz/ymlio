@@ -1,8 +1,8 @@
-//! `ymlio check`: do a file and its parts still say the same?
+//! `ymlio check`: do a file and its parts still match?
 
 use super::parts::{PartFiles, PartOptions, about_twin, open_folder, parts_of, read_part};
 use super::{Entry, Group, json_format, wants_json, yaml_file};
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, joined, valid, without_old_header};
 use crate::output::{plural, print_bytes, say, say_tip};
@@ -16,18 +16,18 @@ use ymlio_core::{PlannedFile, json};
 pub(super) const ENTRY: Entry = Entry {
     name: "check",
     group: Some(Group::TakeApart),
-    line: "do a file and its parts still say the same?",
-    summary: "Check that a file and its parts say the same",
+    line: "do a file and its parts still match?",
+    summary: "Check that a file and its parts match",
     text: "
 Compares the parts in DIR with the ones that 'ymlio split' would write. Use the
 same --at, --by and --name as for the split. Without DIR it is this folder.
 
+  ~ the value in FILE -> the value in the part
+  + only in the part    - only in FILE    > at another place
+
 YAML parts are compared by meaning, so a changed comment is no difference here.
 'ymlio combine' with --into and --dry-run shows it. Other texts have to be the
 same. Nothing is written.
-
-  ~ the value in FILE -> the value in the part
-  + only in the part    - only in FILE    > at another place
 
 The exit code is 1 if a part is missing or different, or if a file in DIR has no
 entry in FILE. 'ymlio combine DIR --into FILE' brings FILE to the state of DIR,
@@ -119,6 +119,22 @@ fn run(call: &Call) -> Result<Answer> {
         }));
     }
     let name = source.shown_name();
+    let is_nothing_there = different == plan.files().len() + plan.folders().len()
+        && misfits
+            .iter()
+            .all(|misfit| matches!(misfit, Misfit::Missing { .. } | Misfit::New { .. }));
+    let is_other_split = failures.is_empty() && is_nothing_there && misfits.len() > different;
+    if is_other_split {
+        let place = options.probable_place(&source, &tree, &folder).flatten();
+        let command = place.map(|place| {
+            let place = shell_word(&place.to_string());
+            format!(", here probably {}", call.with(&format!("--at {place}")))
+        });
+        say_tip(format!(
+            "use the same --at, --by and --name as for the split{}",
+            command.unwrap_or_default()
+        ));
+    }
     if has_json {
         print_bytes(as_json(&misfits, plan.files().len() + plan.folders().len()).as_bytes())?;
     } else {
@@ -139,13 +155,7 @@ fn run(call: &Call) -> Result<Answer> {
         say(format!("{} in {folder} {} new", plural(added, "file"), verb(added)));
     }
     if !misfits.is_empty() {
-        let is_nothing_there = different == plan.files().len() + plan.folders().len()
-            && misfits
-                .iter()
-                .all(|misfit| matches!(misfit, Misfit::Missing { .. } | Misfit::New { .. }));
-        if is_nothing_there && added > 0 {
-            say_tip("use the same --at, --by and --name as for the split");
-        } else if source.name != STANDARD_INPUT {
+        if !is_other_split && source.name != STANDARD_INPUT {
             let place = options.place(call, &source, &tree)?;
             let (back, again) = (
                 options.way_back(&source.name, &folder, place.as_ref()),

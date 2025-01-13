@@ -184,6 +184,18 @@ fn what_only_the_template_knows_is_refused() {
             "a",
             "on line 3 can add something to this value",
         ),
+        (
+            HELM,
+            0,
+            "spec.template.spec.containers[0].resources.limits",
+            "resources: the template action {{ toYaml .Values.resources | indent 12 }} on line 40",
+        ),
+        (
+            JINJA,
+            0,
+            "users[0].name.first",
+            "users[0].name: the template action {{ user.name }} on line 4",
+        ),
         (JINJA, 0, "users", "on line 3"),
         (JINJA, 0, "users[0].name", "on line 4"),
         (JINJA, 0, "level", "on line 9 and on line 11"),
@@ -331,6 +343,50 @@ fn new_actions_are_refused() {
     }
     assert_eq!(set(text, 0, "b", "[x]"), Ok(text.replace("{c: 1}", "[x]")));
     assert_eq!(set(text, 0, "b.c", "'{#'"), Ok(text.replace("c: 1", "c: '{#'")));
+}
+
+#[test]
+fn a_new_key_needs_a_place_that_can_be_read() {
+    let add = |text: &str, path: &str| -> Result<String> {
+        let tree = parse(text).valid()?;
+        let pointer = format!("/{}", path.replace('.', "/"));
+        let patch = format!("[{{op: add, path: {pointer}, value: 9}}]");
+        Ok(Editor::new(&tree)?.patch(0, &patch)?.text().to_string())
+    };
+    let definition = "{{ define \"x\" }}\nb: 2\n{{ x }}\n  d: 1\n{{ end }}\n";
+    for (text, path, expected) in [
+        (definition, "b", "the definition around line 4 cannot be read"),
+        ("a: {{ x }}\n", "a.c", "the template action {{ x }} on line 1"),
+        ("- {{ x }}\n", "[0].c", "the template action {{ x }} on line 1"),
+        (
+            "{{ include \"x\" . }}\n",
+            "b",
+            "the template action {{ include \"x\" . }} on line 1",
+        ),
+        (
+            "# c\n{{- include \"x\" . }}\n",
+            "b",
+            "the template action {{- include \"x\" . }} on line 2",
+        ),
+    ] {
+        for changed in [set(text, 0, path, "9"), add(text, &path.replace("[0]", "0"))] {
+            let problem = changed.err().unwrap_or_else(|| panic!("{text:?} is changed"));
+            assert!(problem.message.contains(expected), "{text:?}: {problem}");
+        }
+    }
+    let tree = parse(definition).valid().unwrap();
+    let problem = tree.find(0, &"b".parse().unwrap()).unwrap_err();
+    assert!(
+        problem.message.starts_with("the definition around line 4 "),
+        "{problem}"
+    );
+    for text in [
+        "{{/* a: b: c */}}\n",
+        "{{- if .x }}\n{{- end }}\n",
+        "{{ define \"x\" }}{{ end }}\n",
+    ] {
+        assert_eq!(set(text, 0, "b", "9"), Ok(format!("{text}b: 9\n")));
+    }
 }
 
 #[test]

@@ -1,13 +1,19 @@
 //! Resolves paths.
 
+use crate::entries::Places;
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::Meaning;
+use crate::template::{check_collection, unreadable_definition};
 use crate::text::{MOST_SHOWN, excerpt, listed};
 use crate::tree::{Kind, NodeId, Style, Tree};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const THE_KEY: &str = "the key";
+const MANY_ENTRIES: usize = 32;
+
+/// For each large map its entries by their keys. A key can appear twice.
+pub(crate) type LargeMaps = HashMap<NodeId, HashMap<String, Vec<(NodeId, NodeId)>>>;
 
 /// The target of a path.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -24,6 +30,9 @@ impl Tree<'_> {
     /// Resolves a path in a document, counted from 0. Aliases and merge keys are followed.
     pub fn find(&self, document: usize, path: &Path) -> Result<Found> {
         let Some(root) = self.documents().get(document).and_then(|document| document.root) else {
+            if let Some(problem) = unreadable_definition(self).filter(|_| self.documents().is_empty()) {
+                return Err(problem);
+            }
             let message = format!(
                 "there is no document {}, the text has {}",
                 document + 1,
@@ -41,16 +50,18 @@ impl Tree<'_> {
             alias: None,
         };
         for (depth, step) in path.steps().iter().enumerate() {
-            let next = self.resolve(found.value).and_then(|collection| {
-                let next = self.child(collection, step)?;
-                let alias = next
-                    .alias
-                    .or((collection != found.value).then_some(found.value))
-                    .or(found.alias);
-                Ok(Found { alias, ..next })
-            });
-            found = next.map_err(|problem| {
-                let here: Path = path.steps().iter().take(depth + 1).cloned().collect();
+            found = self.next(found, step).map_err(|problem| {
+                let part = |depth: usize| -> Path { path.steps().iter().take(depth).cloned().collect() };
+                let is_bare = self.bare_action(found.value).is_some();
+                if (is_bare || matches!(problem.code, "not-a-map" | "not-a-list"))
+                    && let Some(action) = self.action_in_value(found.value, &part(depth))
+                {
+                    return Problem {
+                        code: problem.code,
+                        ..action
+                    };
+                }
+                let here = part(depth + 1);
                 let message = match problem.message.strip_prefix(THE_KEY) {
                     Some(twice) if problem.code == "double-key" => format!("{THE_KEY} {here}{twice}"),
                     _ => format!("there is nothing at {here}: {}", problem.message),
@@ -59,6 +70,24 @@ impl Tree<'_> {
             })?;
         }
         Ok(found)
+    }
+
+    pub(crate) fn next(&self, found: Found, step: &Step) -> Result<Found> {
+        let collection = self.resolve(found.value)?;
+        let next = self.child(collection, step)?;
+        let through_alias = (collection != found.value).then_some(found.value);
+        Ok(Found {
+            alias: next.alias.or(through_alias).or(found.alias),
+            ..next
+        })
+    }
+
+    /// Why nobody can know what is in a value that a template writes.
+    fn action_in_value(&self, value: NodeId, path: &Path) -> Option<Problem> {
+        let is_single = self.is_template() && self.node(value).kind == Kind::Scalar;
+        (is_single || self.bare_action(value).is_some())
+            .then(|| check_collection(&Places::new(self), value, path).err())
+            .flatten()
     }
 
     /// Follows an alias to its value. Returns any other node unchanged.
@@ -151,6 +180,14 @@ impl Tree<'_> {
 
     /// A duplicate key is an error, because programs disagree on which one counts.
     fn entry(&self, map: NodeId, wanted: &str) -> Result<Option<(NodeId, NodeId)>> {
+        if self.entries(map).nth(MANY_ENTRIES).is_some() {
+            let keys = self.large_maps().get(&map).and_then(|keys| keys.get(wanted));
+            return match keys.map(Vec::as_slice) {
+                Some([first, (second, _), ..]) => Err(self.double_key_problem(THE_KEY, first.0, *second)),
+                Some([only]) => Ok(Some(*only)),
+                _ => Ok(None),
+            };
+        }
         let mut entries = self
             .entries(map)
             .filter(|(key, _)| self.node(*key).kind == Kind::Scalar && self.value(*key) == wanted);
@@ -161,8 +198,28 @@ impl Tree<'_> {
         Ok(first)
     }
 
+    /// The entries of each large map by their keys, because many searches would go through all of them again.
+    fn large_maps(&self) -> &LargeMaps {
+        self.large_maps.get_or_init(|| {
+            let maps = self.roots().flat_map(|root| self.below(root));
+            let large = maps.filter(|map| self.entries(*map).nth(MANY_ENTRIES).is_some());
+            let keys = |map: NodeId| {
+                let mut keys: HashMap<String, Vec<(NodeId, NodeId)>> = HashMap::new();
+                for (key, value) in self
+                    .entries(map)
+                    .filter(|(key, _)| self.node(*key).kind == Kind::Scalar)
+                {
+                    let name = self.value(key).into_owned();
+                    keys.entry(name).or_default().push((key, value));
+                }
+                (map, keys)
+            };
+            large.map(keys).collect()
+        })
+    }
+
     /// A merge key has a map or a list of maps.
-    fn merged_maps(&self, value: NodeId) -> Vec<NodeId> {
+    pub(crate) fn merged_maps(&self, value: NodeId) -> Vec<NodeId> {
         let resolve = |id| self.resolve(id).ok();
         let is_map = |id: &NodeId| self.node(*id).kind == Kind::Map;
         match resolve(value) {
@@ -180,6 +237,11 @@ impl Tree<'_> {
         let keys: Vec<_> = single.map(|(key, _)| self.value(key)).collect();
         let show = |key: &str| Path::from_iter([Step::Key(key.into())]).to_string();
         let place = self.place_of(map);
+        let hint = match wanted {
+            "*" => "every entry is [*]",
+            "**" => "any depth is [**]",
+            _ => "",
+        };
         if let Some(key) = keys
             .iter()
             .find(|key| key.strip_prefix(wanted).is_some_and(|rest| rest.starts_with('.')))
@@ -196,7 +258,7 @@ impl Tree<'_> {
         } else {
             format!("the keys are {}", listed(&shown, MOST_SHOWN))
         };
-        Problem::new("no-such-key", message, "").at(place)
+        Problem::new("no-such-key", message, hint).at(place)
     }
 
     /// The kind of a node, in words for a message.
@@ -245,6 +307,23 @@ mod tests {
             ("", text.trim_end()),
         ] {
             assert_eq!(find(text, path), Ok((expected.into(), false)), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_large_map_is_searched_like_a_small_one() {
+        for count in [3, 32, 33, 34, 500] {
+            let keys: String = (0..count).map(|number| format!("k{number}: {number}\n")).collect();
+            let text = format!("{keys}\"a b\": x\n<<: {{merged: y}}\n? [c]\n: z\ntwice: 1\ntwice: 2\n");
+            assert_eq!(find(&text, "k2"), Ok(("2".into(), false)));
+            assert_eq!(
+                find(&text, &format!("k{}", count - 1)),
+                Ok(((count - 1).to_string(), false))
+            );
+            assert_eq!(find(&text, "\"a b\""), Ok(("x".into(), false)));
+            assert_eq!(find(&text, "merged"), Ok(("y".into(), true)));
+            assert!(find(&text, "twice").unwrap_err().starts_with("double-key: "), "{count}");
+            assert!(find(&text, "none").unwrap_err().starts_with("no-such-key: "), "{count}");
         }
     }
 
@@ -300,6 +379,16 @@ mod tests {
             ("empty.x", "not-a-map", "this is an empty value"),
             ("nothing", "no-such-key", r#"the keys are "database.yml", list, name"#),
             (
+                "*",
+                "no-such-key",
+                r#"there is nothing at *: the keys are "database.yml", list"#,
+            ),
+            (
+                "/**",
+                "no-such-key",
+                r#"there is nothing at /**: the keys are "database.yml", list"#,
+            ),
+            (
                 "twice",
                 "double-key",
                 "line 9, column 1: the key twice appears twice, on line 8 and on line 9",
@@ -319,7 +408,19 @@ mod tests {
         let many: String = (0..10).map(|number| format!("k{number}: 1\n")).collect();
         assert!(find(&many, "x").unwrap_err().ends_with("k6, k7 and 2 more"));
         assert!(find("{}", "x").unwrap_err().ends_with("the map is empty"));
+        for path in ["a.b", "a.b.c", "a[0]"] {
+            let problem = find("a: {{ toYaml .Values.a }}\n", path).unwrap_err();
+            assert!(
+                problem.contains("a: the template action {{ toYaml .Values.a }} on line 1 belongs to this value"),
+                "{path}: {problem}"
+            );
+        }
         let tree = parse("a: 1\n");
+        let hint = |path: &str| tree.find(0, &path.parse().unwrap()).unwrap_err().hint;
+        assert_eq!(
+            (hint("*"), hint("**")),
+            ("every entry is [*]".into(), "any depth is [**]".into())
+        );
         assert_eq!(
             tree.find(1, &"a".parse().unwrap()).unwrap_err().code,
             "no-such-document"

@@ -5,12 +5,13 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::history::{Layout, Report, Request, has_key_number, history, to_json, to_text};
 use crate::input::{STANDARD_INPUT, Source, explain};
-use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_note};
-use crate::places::{Choice, Named, Wanted};
+use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_note, some_of};
+use crate::places::{Choice, Named, Wanted, document_names, has_value};
 use clap::Command;
 use std::io::{Error, ErrorKind};
 use std::time::{SystemTime, UNIX_EPOCH};
-use ymlio_core::Problem;
+use ymlio_core::text::excerpt;
+use ymlio_core::{Problem, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "log",
@@ -92,8 +93,9 @@ fn run(call: &Call) -> Result<Answer> {
         }
     }
     let mut report = history(&request).map_err(|problem| wrong(call, &choice, &named, wanted.as_ref(), problem))?;
+    let time = explain_time(call, &report);
     let removed = explain_removed(call, &report);
-    report.notes.extend(removed);
+    report.notes.extend(time.into_iter().chain(removed));
     if has_json {
         print_bytes(to_json(&report).as_bytes())?;
         return Ok(Answer::Fine);
@@ -110,6 +112,20 @@ fn run(call: &Call) -> Result<Answer> {
     }
     report.notes.iter().for_each(say_note);
     Ok(Answer::Fine)
+}
+
+/// Git takes nearly every text as a time.
+fn explain_time(call: &Call, report: &Report) -> Option<String> {
+    let (time, typed) = report.unclear_time.as_ref().zip(call.value("since"))?;
+    let commit = time.committed.as_ref().map(|date| {
+        let right = call.did_you_mean_flag(("--since", &typed), ("--since", date));
+        format!(", {} starts at this commit", right.trim_start_matches("did you mean "))
+    });
+    let (typed, read_as) = (excerpt(&typed), &time.read_as);
+    Some(format!(
+        "--since {typed} is read as {read_as}{}",
+        commit.unwrap_or_default()
+    ))
 }
 
 fn explain_removed(call: &Call, report: &Report) -> Option<String> {
@@ -146,6 +162,23 @@ fn width() -> usize {
     const USUAL: usize = 80;
     let asked = crossterm::terminal::size().ok().filter(|(columns, _)| *columns > 0);
     asked.map_or(USUAL, |(columns, _)| usize::from(columns)).max(LEAST)
+}
+
+/// The command for the only other document that has the path, or the names of all that have it.
+fn in_other_documents(call: &Call, tree: &Tree, wanted: &Wanted) -> Option<String> {
+    const MOST_SHOWN: usize = 5;
+    let address = wanted.address()?;
+    let names = document_names(tree).into_iter().enumerate();
+    let has_path = |number: usize| has_value(tree, number, address).unwrap_or_default();
+    let names: Vec<String> = names
+        .filter(|(number, _)| has_path(*number))
+        .map(|(_, name)| name)
+        .collect();
+    match names.as_slice() {
+        [] => None,
+        [name] => Some(call.did_you_mean_flag(("--document", &call.value("document")?), ("--document", name))),
+        _ => Some(format!("these documents have it: {}", some_of(&names, MOST_SHOWN))),
+    }
 }
 
 /// Explains a problem in the same words as the other commands, if possible.
@@ -185,6 +218,9 @@ fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, p
         if let Err(mut failure) = found {
             if let Some(message) = failure.messages.first_mut().filter(|_| problem.code == "no-such-key") {
                 message.text.push_str(", and no older version has it");
+            }
+            if similar == Some(typed.as_str()) {
+                return failure.only_tip(in_other_documents(call, &tree, wanted).unwrap_or_default());
             }
             return match similar {
                 Some(similar) if !has_similar(&failure) => failure.only_tip(call.did_you_mean(&typed, similar)),

@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { deflateRawSync } from "node:zlib";
 import { Library } from "../library.js";
+import { pack, unpack } from "../link.js";
 import { folder } from "./browser.js";
 
 const library = await Library.from(await readFile(join(folder, "ymlio.wasm")));
@@ -35,7 +37,7 @@ test("a changed part changes one line, and the places in it are right", async ()
   const pieces = back.change.new.flatMap(([, pieces]) => pieces.map(([start, end]) => back.text.slice(start, end)));
   assert.deepEqual(pieces, ["🎉", "18"]);
   assert.deepEqual(back.change.new.map(([line, , was]) => [line, was]), [[16, "postgres://shop:shop@db/shop"], [26, "postgres:17"]]);
-  assert.deepEqual(back.findings.map(({ start, end }) => back.text.slice(start, end)), ["no"]);
+  assert.deepEqual(back.findings.map(({ start, end }) => back.text.slice(start, end)), ["3.10"]);
 });
 
 test("the lines of each part are the ones it was made of", async () => {
@@ -68,4 +70,37 @@ test("colours cover every letter only once and in order", async () => {
       assert.ok(i === 0 || colours[i] >= colours[i - 2]);
     }
   }
+});
+
+test("the worker starts a new library after a crash", async () => {
+  const start = Library.from;
+  const answers = [];
+  let count = 0;
+  Library.from = (bytes) => {
+    count++;
+    return start(bytes);
+  };
+  Object.assign(globalThis, { onmessage: null, postMessage: (answer) => answers.push(answer) });
+  await import("../worker.js");
+  const ask = (kind, ...texts) => globalThis.onmessage({ data: { id: answers.length, kind, texts } });
+  await ask("start", await readFile(join(folder, "ymlio.wasm")));
+  await ask("nothing");
+  await ask("part", "a: 1\n", "a: 2\n");
+  assert.equal(count, 2);
+  assert.match(answers[1].error, /not a function/);
+  assert.equal(answers[2].answer.change.new.length, 1);
+});
+
+test("a link that somebody has made up is not taken", async () => {
+  const good = { name: "a.yml", text: "a: 1\n", before: "a: 2\n", at: "", part: "a.yml" };
+  assert.deepEqual(await unpack(await pack(good)), good);
+  assert.deepEqual(await unpack(await pack({ name: "a.yml", text: "a: 1\n" })), { name: "a.yml", text: "a: 1\n", before: undefined, at: undefined, part: undefined });
+  const long = "a".repeat(1_000_001);
+  for (const wrong of [{ name: 1 }, { name: "a".repeat(256) }, { text: undefined }, { text: long }, { before: 1 }, { before: long }, { at: { toString: 1 } }, { at: long }, { part: ["a"] }]) {
+    assert.equal(await unpack(await pack({ ...good, ...wrong })), null, Object.keys(wrong)[0]);
+  }
+  for (const wrong of ["", "x", "damaged", "a".repeat(17_000)]) assert.equal(await unpack(wrong), null);
+  const large = { ...good, text: Array.from({ length: 9000 }, (_, i) => (i * 104729) % 1299709).join() };
+  assert.equal(await pack(large), null);
+  assert.equal(await unpack(deflateRawSync(JSON.stringify(large)).toString("base64url")), null);
 });

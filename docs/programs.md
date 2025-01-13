@@ -7,9 +7,14 @@ A script can read the answers of ymlio from its exit code and from JSON. For who
 
 | Code | Meaning |
 |---|---|
-| 0 | fine |
+| 0 | fine. For `get`, `paths` and `delete` also if `[*]` or `[**]` finds nothing, as long as the keys in front of it are there |
 | 1 | a difference, a finding or a failed test of a patch |
 | 2 | wrong use or an error, nothing was written |
+
+So `ymlio delete . 'services[*].container_name'` can run twice, unless a key that is left looks like the deleted one, such as `https_proxy`
+for `http_proxy`, or comes from a merge key. `set` ends with 2 if it finds nothing to change, but not if everything is right already. A key
+that is most likely a typo, such as `iamge`, gives 2. If only a letter at its end is missing or too many, `set` just has a note, and
+so does `delete` with a star. `get` and `paths` also give 0 if nothing fits `--where`.
 
 Data goes to standard output and messages to standard error. In a pipe there are no colours, and without a terminal ymlio asks nothing.
 
@@ -34,6 +39,43 @@ $ ymlio lint compose.yml > /dev/null 2>&1 || echo "exit code $?"
 exit code 1
 ```
 
+## Stop if something is missing
+
+If `[*]` finds nothing, the output is empty, a note says so and the exit code is 0. It is 2 if `services` is missing, or if the key is
+most likely a typo. So a script looks at the output. This one stops if a service has no `restart`:
+
+<!-- file: server.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27
+    restart: always
+  worker:
+    image: shop/worker:2.1
+```
+
+<!-- file: check-restart.sh -->
+```sh
+set -e
+found=$(ymlio get --path server.yml 'services[*]' --without 'services[*].restart')
+test -z "$found" || { echo "no restart: $found"; exit 1; }
+```
+
+```console
+$ sh check-restart.sh || echo "exit code $?"
+no restart: services.worker
+exit code 1
+$ ymlio set server.yml services.worker.restart always
+note: server.yml: services.worker.restart is a new key
+changed server.yml (1 line added, 6 stay exactly as they are)
+$ sh check-restart.sh && echo "exit code $?"
+note: server.yml: nothing found, 2 entries looked at
+exit code 0
+```
+
+If `server.yml` cannot be read, ymlio ends with 2, and `set -e` stops the script there. Do not put a `!` in front of the call, because it
+also turns an error into a success.
+
 ## Environment variables
 
 | Variable | What it does |
@@ -43,12 +85,12 @@ exit code 1
 | `CI` | no colours, and `ymlio compose.yml` prints paths |
 | `TERM=dumb` | no colours, and the interactive view works line by line |
 | `YMLIO_PLAIN` | the interactive view works line by line |
-| `XDG_STATE_HOME` | another folder than `~/.local/state` for [the key of ymlio](how-it-works.md#what-happens-before-a-file-is-written) |
+| `XDG_STATE_HOME` | another folder than `~/.local/state` for [the key of ymlio](files.md#if-a-run-is-stopped) |
 | `TMPDIR` | the folder for the text that is open in your editor |
 
 ## JSON
 
-`--format json` works for `split --dry-run`, `check`, `diff`, `lint` and `log`:
+`--format json` works for `split --dry-run`, `check`, `diff`, `lint` and `log`. `new.yml` is `compose.yml` with `nginx:1.29`:
 
 <!-- run
 printf 'services:\n  web:\n    image: nginx:1.29\n    environment: {DEBUG: no}\n  db:\n    image: postgres:17\n' > new.yml
@@ -64,7 +106,8 @@ $ ymlio diff compose.yml new.yml --format json
 ```
 
 `change` is `changed`, `added`, `removed` or `moved`, with the new position in `to`. With several documents there is also
-`document`. `old` and `new` are cut at 60 characters. After 1000 differences the list stops and `complete` is false.
+`document`. `old` and `new` have at most 60 characters. A longer text is cut around the first difference, with `…` where something is missing,
+so read the whole value with `ymlio get`. After 1000 differences the list stops and `complete` is false.
 
 ```console
 $ ymlio split compose.yml --at services -o services
@@ -128,7 +171,7 @@ If a file cannot be opened, the list has the findings of the others, and the exi
 <!-- run
 git init -q && git add compose.yml
 export GIT_AUTHOR_NAME=Ada GIT_AUTHOR_EMAIL=ada@example.org GIT_COMMITTER_NAME=Ada GIT_COMMITTER_EMAIL=ada@example.org
-export GIT_AUTHOR_DATE='2026-12-01 10:00:00 +0000' GIT_COMMITTER_DATE='2026-12-01 10:00:00 +0000'
+export GIT_AUTHOR_DATE='2026-12-01 10:00:00 +0100' GIT_COMMITTER_DATE='2026-12-01 10:00:00 +0100'
 git commit -q -m 'start the shop'
 -->
 ```console
@@ -139,11 +182,11 @@ $ ymlio log compose.yml services.web.image --format json
   "path": "services.web.image",
   "changes": [
     {
-      "commit": "1c158b5363806bfc3fc4c919942e1ba2b8616903",
+      "commit": "1a299ea81f82d281c206bd0d0f5e4a2ee2e01fe6",
       "author": "Ada",
       "email": "ada@example.org",
-      "date": "2026-12-01T10:00:00+00:00",
-      "committed": "2026-12-01T10:00:00+00:00",
+      "date": "2026-12-01T10:00:00+01:00",
+      "committed": "2026-12-01T10:00:00+01:00",
       "subject": "start the shop",
       "change": "added",
       "file": "compose.yml",

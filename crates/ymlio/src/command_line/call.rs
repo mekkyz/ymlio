@@ -3,6 +3,7 @@
 use crate::failure::{Failure, Result};
 use clap::ArgMatches;
 use clap::parser::ValueSource;
+use std::iter::repeat_n;
 use ymlio_core::suggest::closest;
 
 pub(crate) struct Call {
@@ -41,6 +42,11 @@ impl Call {
             .map(|value| super::numbers::restore(value))
     }
 
+    /// The file that a path of this command is about.
+    pub(crate) fn file(&self) -> Option<String> {
+        self.value(if self.name == "combine" { "into" } else { "file" })
+    }
+
     pub(crate) fn values(&self, name: &str) -> Vec<String> {
         let values = self.matches.get_many::<String>(name).into_iter().flatten();
         values.map(|value| super::numbers::restore(value)).collect()
@@ -62,6 +68,12 @@ impl Call {
         corrected(&self.arguments, wrong, right)
     }
 
+    /// The same without one flag.
+    pub(crate) fn corrected_without(&self, flag: &str, wrong: &str, right: &str) -> String {
+        let others = self.arguments.iter().filter(|word| *word != flag).cloned();
+        corrected(&others.collect::<Vec<_>>(), wrong, right)
+    }
+
     pub(crate) fn unknown_word(&self, message: String, typed: &str, known: &[&str]) -> Failure {
         let failure = Failure::wrong_use(message);
         match closest(typed, known.iter().copied()) {
@@ -77,6 +89,50 @@ impl Call {
             return format!("did you mean {}", shell_word(right));
         }
         format!("did you mean {command}")
+    }
+
+    /// The whole command with all words that are the wrong one corrected.
+    pub(crate) fn did_you_mean_everywhere(&self, wrong: &str, right: &str) -> String {
+        let count = self.arguments.iter().filter(|word| *word == wrong).count();
+        let correct = |word: &String| if word == wrong { right } else { word }.to_string();
+        let arguments: Vec<String> = self.arguments.iter().map(correct).collect();
+        if count > 1 {
+            format!("did you mean {}", corrected(&arguments, "", ""))
+        } else {
+            self.did_you_mean(wrong, right)
+        }
+    }
+
+    /// The whole command with several other words, each in place of the first one that is the wrong one.
+    pub(crate) fn corrected_words(&self, words: &[(&str, &str)]) -> String {
+        let mut arguments = self.arguments.clone();
+        for (wrong, right) in words {
+            // the word alone, or behind a flag such as --without=
+            let flag = |word: &String| {
+                let flag = word.strip_suffix(wrong)?;
+                let is_flag = flag.is_empty() || (flag.starts_with("--") && flag.ends_with('='));
+                is_flag.then(|| flag.to_string())
+            };
+            if let Some((word, flag)) = arguments
+                .iter_mut()
+                .find_map(|word| flag(word).map(|flag| (word, flag)))
+            {
+                *word = flag + right;
+            }
+        }
+        corrected(&arguments, "", "")
+    }
+
+    /// The whole command with another flag and word in place of a flag and its value.
+    pub(crate) fn did_you_mean_flag(&self, (flag, word): (&str, &str), (other, right): (&str, &str)) -> String {
+        let mut arguments = self.arguments.clone();
+        let joined = format!("{flag}={word}");
+        if let Some(at) = arguments.iter().position(|argument| *argument == joined) {
+            arguments.splice(at..=at, [other.to_string(), right.to_string()]);
+        } else if let Some(at) = arguments.windows(2).position(|pair| pair == [flag, word]) {
+            arguments.splice(at..at + 2, [other.to_string(), right.to_string()]);
+        }
+        format!("did you mean {}", corrected(&arguments, "", ""))
     }
 
     /// The whole command with a flag in front of one of its words.
@@ -141,10 +197,24 @@ pub(super) fn is_simple(letter: char) -> bool {
     letter.is_ascii_alphanumeric() || "._-/:@%+=,".contains(letter) || !letter.is_ascii()
 }
 
-/// Puts a word in quotes if a shell needs them.
+/// Puts a word in quotes if a shell needs them, if possible in a form that PowerShell reads in the same way.
 pub(crate) fn shell_word(word: &str) -> String {
-    if !word.is_empty() && word.chars().all(is_simple) {
+    // PowerShell also takes the curly ones as quotes
+    let is_single = |letter: char| "'‘’‚‛".contains(letter);
+    let is_plain = |letter: char| letter.is_alphanumeric() || "._-/:@%+=,".contains(letter);
+    // it splits -Da.b, and a comma at an end is an error
+    let is_split = word.starts_with('-') && !word.starts_with("--") && word.contains(['.', ',']);
+    let is_operator = word.starts_with(['@', ',']) || word.ends_with(',');
+    if !word.is_empty() && !is_split && !is_operator && word.chars().all(is_plain) {
         word.to_string()
+    } else if !word.contains(is_single) {
+        format!("'{word}'")
+    } else if !word.contains(|letter| "\"“”„$`\\!%".contains(letter)) {
+        format!("\"{word}\"")
+    } else if cfg!(windows) {
+        let times = |letter| 1 + usize::from(is_single(letter));
+        let doubled = word.chars().flat_map(|letter| repeat_n(letter, times(letter)));
+        format!("'{}'", doubled.collect::<String>())
     } else {
         format!("'{}'", word.replace('\'', r"'\''"))
     }
@@ -155,6 +225,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_word_means_the_same_in_every_shell() {
+        for (word, expected) in [
+            ("nginx:1.29", "nginx:1.29"),
+            ("boolean-word,lost-zero", "boolean-word,lost-zero"),
+            ("", "''"),
+            ("a b", "'a b'"),
+            ("a[0]", "'a[0]'"),
+            ("$HOME", "'$HOME'"),
+            ("it's", "\"it's\""),
+            ("don’t", "\"don’t\""),
+            ("“a”", "'“a”'"),
+            ("@home", "'@home'"),
+            ("a@b", "a@b"),
+            ("-n", "-n"),
+            ("--output=a.yml", "--output=a.yml"),
+            ("-Dfile.encoding=UTF-8", "'-Dfile.encoding=UTF-8'"),
+            ("a,", "'a,'"),
+            ("größe", "größe"),
+            ("a\u{a0}b", "'a\u{a0}b'"),
+        ] {
+            assert_eq!(shell_word(word), expected);
+        }
+        let price = if cfg!(windows) { "'it''s $5'" } else { r"'it'\''s $5'" };
+        assert_eq!(shell_word("it's $5"), price);
+    }
+
+    #[test]
     fn a_corrected_command_can_be_pasted() {
         let arguments = |text: &str| text.split(' ').map(str::to_string).collect::<Vec<_>>();
         for (typed, wrong, right, expected) in [
@@ -162,7 +259,7 @@ mod tests {
             ("get a.yml web", "web", "a[0]", "ymlio get a.yml 'a[0]'"),
             ("split a.yml --at=web", "web", "b", "ymlio split a.yml --at=b"),
             ("set a.yml x x", "x", "y", "ymlio set a.yml y x"),
-            ("set a.yml b it's", "", "", r"ymlio set a.yml b 'it'\''s'"),
+            ("set a.yml b it's", "", "", "ymlio set a.yml b \"it's\""),
         ] {
             assert_eq!(corrected(&arguments(typed), wrong, right), expected);
         }

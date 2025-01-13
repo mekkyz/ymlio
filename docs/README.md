@@ -1,6 +1,7 @@
 # Documentation
 
-ymlio takes big YAML files apart and puts them together again without changing anything you did not touch.
+ymlio takes big YAML files apart and puts them back together, changes values and repairs mistakes.
+Everything you did not touch stays as it is.
 
 New here? Start with [your first split](first-steps.md), or try it in the [playground](https://ymlio.com/playground/).
 
@@ -9,15 +10,14 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Install ymlio](installation.md): on Linux, macOS or Windows
 - [Your first split in ten minutes](first-steps.md): a small Compose file, from the first command to a commit hook
 - [How ymlio keeps your file as it is](how-it-works.md): how it changes a file, and what it checks before it writes
-
-<!-- the page comparison.md comes here -->
+- [Why not yq? A comparison with numbers](comparison.md): what ymlio and other tools do with the same 278 real files
 
 ## Guides
 
 - [Split a Compose file and put it back](way-back.md): your `compose.yml` has become too long
 - [Split a Kubernetes manifest](documents.md): one file holds many objects with `---` between them
-- [Change a value and keep the comments](changing-values.md): one line should change and nothing else
-- [Update an image version from a script](image-versions.md): your build made a new image and the manifests have to follow
+- [Change a value and keep the comments](changing-values.md): one line should change and nothing else, or the same key at every service
+- [Update an image version from a script](image-versions.md): your build made a new image, and the manifests need its version
 - [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
 - [Find out who changed a value](log.md): `git blame` only shows who formatted the file
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
@@ -36,10 +36,15 @@ Every command with its flags, the same text as in `--help`.
 
 ## Reference
 
-- [How to write a path](path-syntax.md): a key has a dot in it, or you want one item of a list
+- [How to write a path](path-syntax.md): a key has a dot in it, or you want one item of a list or all of them
 - [Keys of the interactive view](view.md): you have opened a file with `ymlio FILE`
 - [The rules of lint](lint.md): you want to know why something is reported, or allow it
 - [Exit codes, JSON and JSON Patch](programs.md): a script works with the answers of ymlio
+- [Links, permissions and stopped runs](files.md): a file is a link or read-only, or ymlio was killed
 - [What stays stable](stability.md): what an update can change, and what it cannot
 - [Coming from version 0.1](coming-from-0.1.md): your scripts use the old commands
 - [Changelog](../CHANGELOG.md): what is new in each version
+
+## Take part
+
+- [How ymlio works inside](inside.md): you want to repair something or add a feature

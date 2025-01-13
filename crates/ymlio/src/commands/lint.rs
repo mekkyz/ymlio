@@ -5,7 +5,7 @@ use crate::broken::{Broken, Row, explain};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, read, shown_name};
-use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, some_of};
+use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::find_most_yaml;
 use clap::{Arg, ArgAction, Command, ValueHint};
 use ymlio_core::lint::{Checked, Finding, Format, Rule, lint};
@@ -19,7 +19,8 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Find mistakes, and values that programs read differently than people",
     text: "
 If a file cannot be read, the line, the reason and a possible repair are shown.
-The repair is a guess, so it is never written.
+The repair is a guess, so it is not written here. 'ymlio FILE' opens the file at
+the mistake, and the key r makes the repair there.
 
 In all other files it finds values that programs read differently than people:
 words such as no and on without quotes, versions such as 1.10 that become 1.1,
@@ -36,7 +37,7 @@ A comment allows a value that is right as it is:
   # ymlio: ignore file boolean-word   anywhere: allowed in the whole file
 
 Templates (Helm, Jinja) only become YAML when they run, so they are named and
-not checked.",
+only checked for a merge conflict.",
     usage: "FILE... [OPTIONS]",
     examples: "
   ymlio lint compose.yml
@@ -94,7 +95,7 @@ fn run(call: &Call) -> Result<Answer> {
         return Err(Failure::new("there are no .yml or .yaml files to look at"));
     }
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
-    let (mut excerpts, mut broken) = (Vec::new(), Vec::new());
+    let (mut excerpts, mut broken, mut notes) = (Vec::new(), Vec::new(), Vec::new());
     for name in &names {
         let content = match read(call, name) {
             Ok(content) => content,
@@ -120,6 +121,7 @@ fn run(call: &Call) -> Result<Answer> {
             templates.push((name.to_string(), place.line));
             continue;
         }
+        notes.extend(report.notes.into_iter().map(|note| (name.to_string(), note)));
         let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
         if !lines.is_empty() {
@@ -141,6 +143,7 @@ fn run(call: &Call) -> Result<Answer> {
         });
     }
     say_templates(&templates);
+    notes.iter().for_each(|(name, note)| say_notes(name, [note]));
     if excerpts.is_empty() {
         print_bytes(format.write(&checked).as_bytes())?;
     } else {

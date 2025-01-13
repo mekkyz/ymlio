@@ -95,7 +95,12 @@ fn explain(call: &Call, source: &Source, folder: &str, problem: Problem) -> Fail
             };
             let message =
                 format!("in {folder}: {what}. Bring {them} back, or use --delete to remove {entries} from {name}");
-            Failure::new(message).tip(format!("{} shows what would go", call.with("--delete --dry-run")))
+            let flags = if call.has("dry-run") {
+                "--delete"
+            } else {
+                "--delete --dry-run"
+            };
+            Failure::new(message).tip(format!("{} shows what would go", call.with(flags)))
         }
         _ => Failure::from(problem).in_file(name),
     }
