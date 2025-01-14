@@ -60,7 +60,7 @@ python3 packaging/schemas.py
 ```
 
 The schemas have the Apache License 2.0. Its text and the names of the projects are in
-[crates/ymlio/schemas](../crates/ymlio/schemas).
+[crates/ymlio/schemas](../crates/ymlio/schemas), and every package with the program brings both files.
 
 ## Record the view again
 
