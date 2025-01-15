@@ -127,26 +127,31 @@ fn objects_of_kubernetes_need_no_schema_file() {
             "k8s/shop.yml",
             "apiVersion: example.com/v1\nkind: Shop\n---\napiVersion: apps/v1\nkind: Deploymnt\n",
         ),
+        (
+            "k8s/claim.yml",
+            "apiVersion: resource.k8s.io/v1beta1\nkind: ResourceClam\n",
+        ),
         ("k8s/values.yaml", "services: {web: {imagee: x}}\n"),
         (
             "k8s/open.yml",
             "apiVersion: {{ .Values.version }}\nkind: Ingress\nspecs: {}\n",
         ),
     ]);
-    let line = "k8s/web.yml:5:3: replcias is no key of spec in a Deployment. Did you mean replicas? (unknown-key)\n";
+    let line = "k8s/shop.yml:5:7: There is no such kind in apps/v1. Did you mean Deployment? (wrong-value)
+k8s/web.yml:5:3: replcias is no key of spec in a Deployment. Did you mean replicas? (unknown-key)\n";
     let messages = [
-        "there is no apps/v1 Deploymnt, did you mean apps/v1 Deployment?",
-        "2 objects without a schema, not compared: apps/v1 Deploymnt, example.com/v1 Shop",
+        "there is no resource.k8s.io/v1beta1 ResourceClam, did you mean resource.k8s.io/v1beta1 ResourceClaim?",
+        "2 objects without a schema, not compared: example.com/v1 Shop, resource.k8s.io/v1beta1 ResourceClam",
         "1 object whose kind a template writes, not compared",
         // a key called services makes no Compose file
         "1 file without a schema, not compared: k8s/values.yaml",
-        "1 finding in 1 file, compared with Kubernetes 1.31 to 1.38",
+        "2 findings in 2 files, compared with Kubernetes 1.31 to 1.38",
     ];
     place.run(&["validate", "k8s"]).expect(1, line, &messages);
     let right = DEPLOYMENT.replace("replcias", "replicas");
     let ran = place.run_with(&right, &["validate", "-"]);
     ran.expect(0, "", &["no findings in 1 file, compared with Kubernetes 1.31 to 1.38"]);
-    let ran = place.run(&["validate", "k8s/shop.yml"]);
+    let ran = place.run(&["validate", "k8s/claim.yml"]);
     ran.expect(0, "", &["nothing was compared, because no object has a schema"]);
     let ran = place.run(&["validate", "k8s/values.yaml"]);
     ran.expect(

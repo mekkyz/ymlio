@@ -512,6 +512,40 @@ name: no object
 }
 
 #[test]
+fn nobody_can_add_a_kind_to_a_stable_version_of_kubernetes() {
+    let lines = |files: &[&str], text: &str| -> (Vec<String>, usize) {
+        let found = compared(files, text);
+        (found.findings.iter().map(line).collect(), found.without_schema.len())
+    };
+    for (kind, meant) in [
+        ("Deploymnt", "Deployment"),
+        ("deployment", "Deployment"),
+        ("Deployments", "Deployment"),
+    ] {
+        let text = format!("apiVersion: apps/v1\nkind: {kind}\nmetadata: {{name: {{{{ .x }}}}}}\n");
+        let expected = format!("2:7 There is no such kind in apps/v1. Did you mean {meant}? (wrong-value)");
+        assert_eq!(lines(&[KINDS], &text), (vec![expected], 0));
+    }
+    // OpenShift had other kinds in v1, and a beta version can have had more
+    assert_eq!(lines(&[KINDS], "apiVersion: v1\nkind: Route\n"), (vec![], 1));
+    let beta = KINDS.replace("apps/v1 ", "apps/v1beta1 ");
+    assert_eq!(
+        lines(&[&beta], "apiVersion: apps/v1beta1\nkind: Deploymnt\n"),
+        (vec![], 1)
+    );
+    // a kind of another version is spelled right
+    let both = KINDS.replace("v1 Pod:", "v1 Pod: core.Pod, batch/v1 Pods:");
+    assert_eq!(lines(&[&both], "apiVersion: v1\nkind: Pods\n"), (vec![], 1));
+    let own = "kind: CustomResourceDefinition
+spec: {group: example.com, names: {kind: Shop}, versions: [{name: v1, schema: {openAPIV3Schema: {type: object}}}]}
+";
+    assert_eq!(
+        lines(&[KINDS, own], "apiVersion: example.com/v1\nkind: Shp\n"),
+        (vec![], 1)
+    );
+}
+
+#[test]
 fn null_is_no_value_for_kubernetes() {
     let start = "apiVersion: apps/v1\nkind: Deployment\n";
     let lines = |rest: &str| -> Vec<String> {

@@ -2,13 +2,13 @@
 
 use super::Book;
 use super::checker::{Checker, Outcome};
-use super::report::{Rule, findings};
+use super::report::{Rule, findings, wrong_kind};
 use super::sources::{At, Draft, Sources};
 use crate::lint::{Finding, add_line_hashes};
 use crate::problem::{Note, Problem, Result};
-use crate::suggest::typing_mistake;
+use crate::suggest::{slip, typing_mistake};
 use crate::tree::{Kind, NodeId, Style, Tree};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// The schemas of many kinds.
 #[derive(Debug)]
@@ -16,6 +16,8 @@ pub struct Kinds<'t> {
     book: Book<'t>,
     /// By words such as `apps/v1 Deployment`.
     known: HashMap<String, At>,
+    /// Stable versions of Kubernetes itself, such as `apps/v1`. Nobody else can add a kind there.
+    closed: BTreeSet<String>,
     /// For the `metadata` of a kind that somebody else has defined.
     metadata: Option<At>,
 }
@@ -49,6 +51,7 @@ impl<'t> Kinds<'t> {
     pub fn new(files: &[&'t Tree<'t>]) -> Result<Kinds<'t>> {
         let mut sources = Sources::default();
         let mut known = HashMap::new();
+        let mut closed = BTreeSet::new();
         let mut metadata = None;
         for tree in files {
             tree.check()?;
@@ -59,6 +62,10 @@ impl<'t> Kinds<'t> {
                 let definitions: HashMap<String, At> = sources.entries(definitions).into_iter().collect();
                 metadata = metadata.or(definitions.get("meta.v1.ObjectMeta").copied());
                 for (name, definition) in sources.entries(kinds) {
+                    let version = name.split(' ').next().unwrap_or_default();
+                    if !version.contains("alpha") && !version.contains("beta") {
+                        closed.insert(version.to_string());
+                    }
                     let definition = tree.value(definition.node);
                     known.extend(definitions.get(&*definition).map(|at| (name, *at)));
                 }
@@ -74,8 +81,23 @@ impl<'t> Kinds<'t> {
         Ok(Kinds {
             book: Book::new(sources, true),
             known,
+            closed,
             metadata,
         })
+    }
+
+    /// The kind that was surely meant by one that cannot exist. A kind that is only unknown, such as one of a newer version, has no
+    /// similar one.
+    fn meant(&self, version: &str, kind: &str) -> Option<&str> {
+        let known = || self.known.keys().filter_map(|known| known.split_once(' '));
+        if !self.closed.contains(version) || known().any(|(_, other)| other == kind) {
+            return None;
+        }
+        let of_version: BTreeSet<&str> = known()
+            .filter(|(other, _)| *other == version)
+            .map(|(_, kind)| kind)
+            .collect();
+        slip(kind, &Vec::from_iter(of_version))
     }
 
     /// The kind that was probably meant by one without a schema, such as `apps/v1 Deployment` for `apps/v1 Deploymnt`.
@@ -129,7 +151,17 @@ impl<'t> Kinds<'t> {
             return;
         }
         let Some(schema) = self.known.get(&name) else {
-            compared.without_schema.push(name);
+            let mut entries = tree.entries(object);
+            let place = entries
+                .find(|(key, _)| tree.value(*key) == "kind")
+                .map(|(_, value)| value);
+            match self.meant(&version, &kind).zip(place) {
+                Some((meant, place)) => {
+                    compared.objects += 1;
+                    compared.findings.push(wrong_kind(tree, place, &version, meant));
+                }
+                None => compared.without_schema.push(name),
+            }
             return;
         };
         let mut checker = self.book.checker(tree);

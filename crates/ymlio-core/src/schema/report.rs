@@ -139,6 +139,25 @@ pub(super) fn findings(checker: &Checker, found: Vec<Found>) -> Vec<Finding<Rule
     findings
 }
 
+pub(super) fn wrong_kind(tree: &Tree, kind: NodeId, version: &str, meant: &str) -> Finding<Rule> {
+    let message = format!("There is no such kind in {version}.");
+    finding_at(tree, Rule::WrongValue, kind, message, format!("Did you mean {meant}?"))
+}
+
+fn finding_at(tree: &Tree, rule: Rule, node: NodeId, message: String, fix: String) -> Finding<Rule> {
+    let span = tree.node(node).span;
+    let is_single = !tree.node(node).is_collection();
+    let place = tree.place(span.start);
+    Finding {
+        rule,
+        place,
+        end: if is_single { tree.place(span.end) } else { place },
+        message: capital(message),
+        fix,
+        line_hash: String::new(),
+    }
+}
+
 struct Words<'c, 's, 't> {
     checker: &'c Checker<'s, 't>,
     tree: &'t Tree<'t>,
@@ -258,21 +277,7 @@ impl Words<'_, '_, '_> {
                 )
             }
         };
-        Some(self.at(rule, place, message, fix))
-    }
-
-    fn at(&self, rule: Rule, node: NodeId, message: String, fix: String) -> Finding<Rule> {
-        let span = self.tree.node(node).span;
-        let is_single = !self.tree.node(node).is_collection();
-        let place = self.tree.place(span.start);
-        Finding {
-            rule,
-            place,
-            end: if is_single { self.tree.place(span.end) } else { place },
-            message: capital(message),
-            fix,
-            line_hash: String::new(),
-        }
+        Some(finding_at(self.tree, rule, place, message, fix))
     }
 
     /// Such as `spec in a Deployment`.
@@ -339,7 +344,7 @@ impl Words<'_, '_, '_> {
             None if rest.len() == 1 => "Add it.".into(),
             None => "Add them.".into(),
         };
-        Some(self.at(Rule::MissingKey, self.start(map), message, fix))
+        Some(finding_at(self.tree, Rule::MissingKey, self.start(map), message, fix))
     }
 
     fn fix_of_unknown(&self, map: NodeId, key: &str, schemas: &[At]) -> String {
