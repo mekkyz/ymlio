@@ -42,7 +42,7 @@ pub(super) struct Limit {
 }
 
 /// How many letters, items or keys there have to be.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub(super) struct Count {
     pub(super) least: Option<usize>,
     pub(super) most: Option<usize>,

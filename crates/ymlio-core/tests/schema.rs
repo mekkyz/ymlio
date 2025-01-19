@@ -396,6 +396,41 @@ fn no_file_takes_long() {
     assert_eq!(findings(lists, "a: &a [*a, *a]\n"), [""; 0]);
 }
 
+/// Each name stands for ten times the one before.
+fn doubled(first: &str, next: impl Fn(&str) -> String) -> String {
+    let line = |number: usize| {
+        let ten = vec![format!("*x{number}"); 10].join(", ");
+        format!("  x{}: &x{} {}\n", number + 1, number + 1, next(&ten))
+    };
+    format!("  x0: &x0 {first}\n{}", (0..12).map(line).collect::<String>())
+}
+
+#[test]
+fn a_schema_that_contains_itself_comes_to_an_end() {
+    assert_eq!(findings("&a {not: *a}\n", "a: 1\n"), [""; 0]);
+    let many = doubled("{type: integer}", |ten| format!("{{anyOf: [{ten}]}}"));
+    let schema = format!("definitions:\n{many}properties: {{a: *x12}}\n");
+    assert_eq!(findings(&schema, "a: x\n").len(), 1);
+    let all = doubled("{properties: {b: {type: integer}}}", |ten| {
+        format!("{{allOf: [{ten}]}}")
+    });
+    let schema = format!("definitions:\n{all}properties: {{a: *x12}}\n");
+    assert_eq!(findings(&schema, "a: {b: x}\n").len(), 1);
+    // one wrong value that very many aliases lead to
+    let lists = "additionalProperties: {$ref: '#/definitions/n'}\ndefinitions: {n: {type: [array, integer], items: {$ref: \
+                 '#/definitions/n'}}}\n";
+    let text = doubled("x", |ten| format!("[{ten}]"));
+    assert_eq!(findings(lists, &text).len(), 1);
+    // the address of a schema is the one of the place where it is written
+    let schema = "$id: http://a.com/root.json
+definitions:
+  one: {$id: one/, properties: {p: &s {$id: s.json, type: integer}}}
+  two: {$id: two/, properties: {p: *s}}
+properties: {a: {$ref: one/s.json}}
+";
+    assert_eq!(findings(schema, "a: x\n").len(), 1);
+}
+
 #[test]
 fn up_to_draft_7_nothing_beside_a_reference_counts() {
     let schema = |draft: &str| {
@@ -543,6 +578,31 @@ spec: {group: example.com, names: {kind: Shop}, versions: [{name: v1, schema: {o
         lines(&[KINDS, own], "apiVersion: example.com/v1\nkind: Shp\n"),
         (vec![], 1)
     );
+}
+
+#[test]
+fn a_list_of_objects_that_contains_itself_comes_to_an_end() {
+    let wrong = "{apiVersion: apps/v1, kind: Deployment, spec: {}, specs: {}}";
+    let list = |items: &str| format!("{{apiVersion: v1, kind: List, items: [{items}]}}");
+    let text = format!("&a\napiVersion: v1\nkind: List\nitems: [*a, {wrong}]\n");
+    assert_eq!(compared(&[KINDS], &text).findings.len(), 1);
+    // an object has one place, however many aliases lead to it
+    let text = doubled(wrong, list) + "  apiVersion: v1\n  kind: List\n  items: [*x12]\n";
+    let found = compared(&[KINDS], &text);
+    assert_eq!((found.findings.len(), found.objects), (1, 1));
+    let deep = (0..20_000).fold(wrong.to_string(), |inner, _| list(&inner));
+    assert_eq!(compared(&[KINDS], &deep).findings.len(), 1);
+}
+
+#[test]
+fn a_file_of_definitions_that_contains_itself_comes_to_an_end() {
+    let shop = "{kind: CustomResourceDefinition, spec: {group: a.com, names: {kind: Shop}, versions: [{name: v1, schema: \
+                {openAPIV3Schema: {type: object, properties: {size: {type: integer}}}}}]}}";
+    let text = "apiVersion: a.com/v1\nkind: Shop\nsizes: 1\n";
+    let own = format!("&a\nkind: List\nitems: [*a, {shop}]\n");
+    assert_eq!(compared(&[&own], text).findings.len(), 1);
+    let many = doubled(shop, |ten| format!("{{kind: List, items: [{ten}]}}")) + "  kind: List\n  items: [*x12]\n";
+    assert_eq!(compared(&[&many], text).findings.len(), 1);
 }
 
 #[test]

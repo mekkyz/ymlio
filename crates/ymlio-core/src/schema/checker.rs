@@ -14,7 +14,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// What does not fit.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Mistake {
     /// The key, and the schemas that know other ones.
     UnknownKey(String, Vec<At>),
@@ -39,7 +39,7 @@ pub(super) enum Mistake {
     Forbidden,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Counted {
     Letters,
     Items,
@@ -47,7 +47,7 @@ pub(super) enum Counted {
 }
 
 /// A mistake with its place in the file.
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(super) struct Found {
     pub(super) node: NodeId,
     pub(super) mistake: Mistake,
@@ -59,7 +59,7 @@ pub(super) struct Seen {
     all: bool,
     pub(super) keys: HashSet<NodeId>,
     /// The schemas with these keys.
-    schemas: Vec<At>,
+    schemas: BTreeSet<At>,
     items: HashSet<NodeId>,
 }
 
@@ -193,9 +193,15 @@ impl<'s, 't> Checker<'s, 't> {
         let Ok(node) = self.tree.resolve(value) else {
             return Outcome::unknown();
         };
-        if node != value {
+        // only what has an anchor can contain itself or be there many times
+        let has_anchor = |tree: &Tree, node| tree.node(node).anchor.is_some();
+        if has_anchor(self.tree, node) || has_anchor(self.book.sources.tree(at), at.node) {
             return self.once(at, node);
         }
+        self.at_depth(at, node)
+    }
+
+    fn at_depth(&mut self, at: At, node: NodeId) -> Outcome {
         if self.depth >= DEEPEST {
             self.is_too_deep = true;
             return Outcome::unknown();
@@ -214,7 +220,10 @@ impl<'s, 't> Checker<'s, 't> {
             None => {}
         }
         self.done.insert(key, None);
-        let outcome = self.check(at, node);
+        let mut outcome = self.at_depth(at, node);
+        // ten aliases of a value with a mistake find it ten times
+        let mut known = HashSet::new();
+        outcome.found.retain(|found| known.insert(found.clone()));
         self.done.insert(key, Some(outcome.clone()));
         outcome
     }
@@ -298,7 +307,7 @@ impl<'s, 't> Checker<'s, 't> {
         if let Some(schema) = rules.unseen_properties {
             for entry in self.entries(node) {
                 if !outcome.seen.all && outcome.seen.keys.insert(entry.key) {
-                    let schemas = outcome.seen.schemas.clone();
+                    let schemas = outcome.seen.schemas.iter().copied().collect();
                     self.other_entry(schema, &entry, schemas, &mut outcome);
                 }
             }
@@ -445,7 +454,7 @@ impl<'s, 't> Checker<'s, 't> {
     fn compare_map(&mut self, rules: &Rules, at: At, map: NodeId, outcome: &mut Outcome) {
         if !rules.properties.is_empty() {
             self.maps.entry(map).or_default().insert(at);
-            outcome.seen.schemas.push(at);
+            outcome.seen.schemas.insert(at);
         }
         let mut entries = self.entries(map);
         let all = entries.len();

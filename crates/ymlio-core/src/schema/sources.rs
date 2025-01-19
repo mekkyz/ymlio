@@ -2,7 +2,7 @@
 
 use super::uri::{decoded, join, split};
 use crate::tree::{Kind, NodeId, Tree};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A version of JSON Schema.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -36,7 +36,7 @@ impl Draft {
 }
 
 /// A place in one of the files.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(super) struct At {
     pub(super) file: usize,
     pub(super) node: NodeId,
@@ -110,10 +110,13 @@ impl<'t> Sources<'t> {
         let first = self.resources.len();
         let draft = self.named_draft(at).unwrap_or(draft);
         self.start(at, address.to_string(), draft);
-        let mut open = vec![(at, first)];
+        let (mut open, mut visited) = (vec![(at, first)], HashSet::new());
         while let Some((at, resource)) = open.pop() {
-            let resource = self.enter(at, resource);
-            open.extend(self.schemas_in(at).into_iter().map(|at| (at, resource)));
+            // an alias comes later than the place that it leads to, and that place says which address counts
+            if visited.insert(at) {
+                let resource = self.enter(at, resource);
+                open.extend(self.schemas_in(at).into_iter().rev().map(|at| (at, resource)));
+            }
         }
         Some(at)
     }

@@ -8,7 +8,7 @@ use crate::lint::{Finding, add_line_hashes};
 use crate::problem::{Note, Problem, Result};
 use crate::suggest::{slip, typing_mistake};
 use crate::tree::{Kind, NodeId, Style, Tree};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The schemas of many kinds.
 #[derive(Debug)]
@@ -117,15 +117,20 @@ impl<'t> Kinds<'t> {
     pub fn check(&self, tree: &Tree, document: usize) -> Compared {
         let mut compared = Compared::default();
         let root = tree.documents().get(document).and_then(|document| document.root);
-        if let Some(root) = root.filter(|root| tree.node(*root).style != Style::Empty) {
-            self.add(tree, root, &mut compared);
+        let root = root.filter(|root| tree.node(*root).style != Style::Empty);
+        let (mut open, mut visited) = (Vec::from_iter(root), HashSet::new());
+        while let Some(object) = open.pop() {
+            let object = tree.resolve(object).unwrap_or(object);
+            if visited.insert(object) {
+                self.add(tree, object, &mut open, &mut compared);
+            }
         }
         add_line_hashes(tree.text(), &mut compared.findings);
         compared
     }
 
-    fn add(&self, tree: &Tree, object: NodeId, compared: &mut Compared) {
-        let object = tree.resolve(object).unwrap_or(object);
+    /// The objects in a `List` go to the `open` ones.
+    fn add(&self, tree: &Tree, object: NodeId, open: &mut Vec<NodeId>, compared: &mut Compared) {
         let (version, kind) = match (word(tree, object, "apiVersion"), word(tree, object, "kind")) {
             (Word::Missing, _) | (_, Word::Missing) => {
                 compared.others += 1;
@@ -145,9 +150,8 @@ impl<'t> Kinds<'t> {
             let items = tree.entries(object).filter(|(key, _)| tree.value(*key) == "items");
             let items = items.filter_map(|(_, items)| tree.resolve(items).ok());
             let items = items.filter(|items| tree.node(*items).kind == Kind::List);
-            for item in items.flat_map(|items| tree.children(items)) {
-                self.add(tree, item, compared);
-            }
+            let items: Vec<_> = items.flat_map(|items| tree.children(items)).collect();
+            open.extend(items.into_iter().rev());
             return;
         }
         let Some(schema) = self.known.get(&name) else {
@@ -217,7 +221,12 @@ fn definitions_in(tree: &Tree) -> Vec<(String, NodeId)> {
     let mut found = Vec::new();
     let mut open: Vec<NodeId> = tree.roots().collect();
     open.reverse();
+    let mut visited = HashSet::new();
     while let Some(object) = open.pop() {
+        let object = tree.resolve(object).unwrap_or(object);
+        if !visited.insert(object) {
+            continue;
+        }
         let get = |map: NodeId, wanted: &str| {
             let mut entries = tree.entries(map);
             let (_, value) = entries.find(|(key, _)| tree.value(*key) == wanted)?;
