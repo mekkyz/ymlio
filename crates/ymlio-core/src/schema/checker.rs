@@ -513,9 +513,10 @@ impl<'s, 't> Checker<'s, 't> {
             }
             if let Some(schema) = rules.names {
                 let around = self.reading.replace(Reading::Text);
-                let is_wrong = !self.check(schema, entry.key).fits();
+                let name = self.check(schema, entry.key);
                 self.reading = around;
-                if is_wrong {
+                outcome.is_guess |= name.is_guess;
+                if !name.fits() {
                     outcome.found.push(Found {
                         node: entry.key,
                         mistake: Mistake::WrongName(entry.name.to_string()),
@@ -614,6 +615,8 @@ impl<'s, 't> Checker<'s, 't> {
                 most,
             });
             outcome.add_if_complete(!self.tree.is_template(), Found { node: list, mistake });
+        } else {
+            outcome.is_guess |= sure < least || most.is_some_and(|most| possible > most);
         }
     }
 
@@ -644,10 +647,13 @@ impl<'s, 't> Checker<'s, 't> {
                 outcome.add(part);
             }
         }
-        if let Some(schema) = rules.not
-            && self.check(schema, node).surely_fits()
-        {
-            outcome.found.push(found(Mistake::Forbidden));
+        if let Some(schema) = rules.not {
+            let part = self.check(schema, node);
+            if part.surely_fits() {
+                outcome.found.push(found(Mistake::Forbidden));
+            } else {
+                outcome.is_guess |= part.fits();
+            }
         }
         if let Some(schema) = rules.condition {
             let condition = self.check(schema, node);

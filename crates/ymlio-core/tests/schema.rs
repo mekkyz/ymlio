@@ -216,6 +216,24 @@ properties:
 }
 
 #[test]
+fn not_makes_no_mistake_of_what_nobody_knows() {
+    for (unknown, value) in [
+        ("{not: {$ref: nowhere.json}}", "1"),
+        ("{contains: {$ref: nowhere.json}}", "[1]"),
+        (
+            "{contains: {$ref: nowhere.json}, minContains: 0, maxContains: 0}",
+            "[1]",
+        ),
+        ("{propertyNames: {$ref: nowhere.json}}", "{b: 1}"),
+    ] {
+        let draft = "$schema: https://json-schema.org/draft/2020-12/schema";
+        let schema = format!("{draft}\nproperties: {{a: {{not: {unknown}}}}}\n");
+        assert_eq!(findings(&schema, &format!("a: {value}\n")), [""; 0], "{unknown}");
+    }
+    assert_eq!(findings("not: {$ref: '#'}\n", "a: 1\n"), [""; 0]);
+}
+
+#[test]
 fn in_a_template_only_what_stands_there_is_compared() {
     let schema = "type: object
 additionalProperties: false
