@@ -14,11 +14,14 @@ export const folderOf = (uri) => vscode.Uri.joinPath(uri, "..");
 export const below = (folder, name) => vscode.Uri.joinPath(folder, ...name.split("/"));
 export const isYamlName = (name) => /\.ya?ml$/i.test(name);
 
+/** VS Code writes the letter of a drive large or small. */
+const pathOf = (uri) => uri.path.replace(/^\/[A-Z]:/, (drive) => drive.toLowerCase());
+
 /** The name of a file as seen from a folder, `undefined` if it is somewhere else. */
 export const nameIn = (folder, uri) => {
-  const start = `${folder.path}/`;
+  const [start, path] = [`${pathOf(folder)}/`, pathOf(uri)];
   const isSamePlace = folder.scheme === uri.scheme && folder.authority === uri.authority;
-  return isSamePlace && uri.path.startsWith(start) ? uri.path.slice(start.length) : undefined;
+  return isSamePlace && path.startsWith(start) ? path.slice(start.length) : undefined;
 };
 
 /** The folders above a name, such as `a` and `a/b` for `a/b/c.yml`. */
