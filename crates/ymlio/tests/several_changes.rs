@@ -1687,6 +1687,8 @@ fn a_new_item_in_the_middle_of_a_list_gets_the_whole_command() {
             ("true", "true"),
             ("x, y", "\"x, y\""),
             ("[1, 2]", "[1, 2]"),
+            ("5 # c", "5"),
+            ("[1, 2] # c", "[1, 2]"),
         ] {
             let patch = format!("[{{op: add, path: /0/l/{position}, value: {shown}}}]");
             let command = format!("echo '{patch}' | ymlio patch a.yml -\n");
@@ -1716,7 +1718,7 @@ fn a_new_item_in_the_middle_of_a_list_gets_the_whole_command() {
         assert!(ran.code == 2 && ran.messages.contains(command), "{}", ran.messages);
     }
     // no safe command for these
-    for value in ["a: b", "- x", "*x", "&a b"] {
+    for value in ["a: b", "- x", "*x", "&a b", "[{{ a }}]", "{a: {{ b }}}"] {
         let ran = place.run(&["set", "a.yml", "[0].l[+1]", value]);
         assert!(
             ran.code == 2 && !ran.messages.contains("VALUE") && !ran.messages.contains("echo"),
@@ -2168,5 +2170,89 @@ fn a_new_key_in_several_documents_names_the_known_one_too() {
         if let Some(known) = known {
             ran.says(0, &[&format!("note: m.yml: there is {known} already\n")]);
         }
+    }
+}
+
+#[test]
+fn a_new_key_in_a_merged_map_does_not_stop_the_other_entries() {
+    let text = "services:\n  web: &web\n    image: a\n  worker:\n    <<: *web\n    command: run\n";
+    let place = Workplace::new(&[("c.yml", text)]);
+    let set = ["set", "c.yml", "services[*].restart", "always"];
+    let changed = "c.yml:4  services.web.restart     new\nc.yml:8  services.worker.restart  new\n";
+    place.run(&set).expect(0, "", &[changed]);
+    let expected = text
+        .replace("image: a\n", "image: a\n    restart: always\n")
+        .replace("command: run\n", "command: run\n    restart: always\n");
+    assert_eq!(place.read("c.yml"), expected);
+    // a key that is really there through the alias still stops
+    let shared = place.run_with(
+        "a: &a {x: {k: 1}}\nb: {<<: *a}\n",
+        &["set", "-", "[*].x.new", "1", "--create"],
+    );
+    shared.says(2, &["b.x comes from the alias on line 2"]);
+}
+
+/// Entry by entry, this takes most of a minute.
+#[test]
+fn a_refused_delete_with_a_star_is_fast() {
+    let anchor = |number: usize| if number == 300 { "&x " } else { "" };
+    let entry = |number: usize| format!("  s{number}:\n    k: 1\n    a: {}1\n", anchor(number));
+    let text = format!("l:\n{}u: *x\n", (0..2500).map(entry).collect::<String>());
+    let place = Workplace::new(&[("c.yml", &text)]);
+    let start = std::time::Instant::now();
+    let refused = place.run(&["delete", "c.yml", "l[*].a"]);
+    refused.expect(
+        2,
+        "",
+        &["l.s300.a cannot be deleted: line 5004 uses the anchor &x in it"],
+    );
+    assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
+}
+
+/// Many entries change in pieces, and each piece alone does not know what the alias brings.
+#[test]
+fn a_map_from_a_merge_key_is_not_hidden_by_a_new_one() {
+    let entries: String = (0..12).map(|number| format!("  s{number}:\n    <<: *base\n")).collect();
+    let text = format!("x: &base\n  deploy: {{memory: 4G}}\ns:\n  first: {{i: 1}}\n{entries}  last: {{i: 1}}\n");
+    let place = Workplace::new(&[("c.yml", &text)]);
+    let ran = place.run(&["set", "c.yml", "s[*].deploy.replicas", "2", "--create"]);
+    ran.expect(
+        2,
+        "",
+        &["s.s0.deploy comes from the alias on line 6, change it at the anchor &base"],
+    );
+    assert_eq!(place.read("c.yml"), text);
+}
+
+#[test]
+fn notes_and_errors_have_the_lines_of_the_file_if_many_entries_change() {
+    let few = "s:\n  a: &a\n    i: 1\n  b:\n    <<: *a\n  c:\n    <<: *a\n";
+    let more: String = (1..9).map(|number| format!("  p{number}: {{i: 1}}\n")).collect();
+    let files = [
+        ("docs.yml", [few; 5].join("---\n")),
+        (
+            "one.yml",
+            "s:\n  a: &a {i: 1}\n  b: {d: {<<: *a}, <<: *a}\n".to_string(),
+        ),
+        (
+            "stop.yml",
+            format!("z: &z {{i: 0}}\ns:\n  a:\n    <<: *z\n  b: *z\n{more}"),
+        ),
+    ];
+    let files: Vec<(&str, &str)> = files.iter().map(|(name, text)| (*name, text.as_str())).collect();
+    let place = Workplace::new(&files);
+    for (file, path, code, message) in [
+        (
+            "docs.yml",
+            "s[*].k",
+            0,
+            "docs.yml: lines 5, 7, 13 and 7 more: the alias *a gets",
+        ),
+        ("one.yml", "s[*].d.k", 0, "one.yml: line 3: the alias *a gets"),
+        ("stop.yml", "s[*].k", 2, "s.b comes from the alias on line 5, change it"),
+    ] {
+        place
+            .run(&["set", file, path, "v", "--create", "-n"])
+            .says(code, &[message]);
     }
 }
