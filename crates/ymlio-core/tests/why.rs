@@ -17,6 +17,14 @@ fn lines(text: &str, path: &str) -> Vec<String> {
         .collect()
 }
 
+fn readers(text: &str, path: &str) -> Vec<String> {
+    let readers = ask(text, path).readers;
+    let shown = readers
+        .iter()
+        .map(|reader| format!("{}: {}", reader.programs, reader.reads));
+    shown.collect()
+}
+
 #[test]
 fn each_group_of_programs_says_what_it_reads() {
     for (value, expected) in [
@@ -88,12 +96,7 @@ fn each_group_of_programs_says_what_it_reads() {
         ("!Ref web", vec!["only programs that know its tag: \"web\""]),
         ("\"a\\tb\"", vec!["every program: the text \"a\\tb\""]),
     ] {
-        let readers: Vec<_> = ask(&format!("k: {value}\n"), "k")
-            .readers
-            .iter()
-            .map(|reader| format!("{}: {}", reader.programs, reader.reads))
-            .collect();
-        assert_eq!(readers, expected, "{value}");
+        assert_eq!(readers(&format!("k: {value}\n"), "k"), expected, "{value}");
     }
 }
 
@@ -118,7 +121,10 @@ fn maps_say_how_many_keys_programs_find() {
         ("base", vec!["every program: a map with 2 keys"]),
         (
             "web",
-            vec!["every program: a map with 4 keys, 2 of them through << on line 6"],
+            vec![
+                "most programs: a map with 4 keys, 2 of them through << on line 6",
+                "js-yaml 5 and npm yaml without an option: a map with 3 keys, because << is a normal key there",
+            ],
         ),
         (
             "play",
@@ -137,6 +143,118 @@ fn maps_say_how_many_keys_programs_find() {
 }
 
 #[test]
+fn a_merge_key_is_a_normal_key_for_some_programs() {
+    let text = "base: &base {port: 80, debug: no, last: y, env: {A: 1}}\nweb: &web\n  <<: *base\n  image: x\n\
+                list:\n  <<: [*base]\ncopy: *web\n";
+    let no_key = "js-yaml 5 and npm yaml without an option: no such key, because << is a normal key there";
+    for (path, expected) in [
+        ("web.port", vec!["most programs: the number 80", no_key]),
+        ("web.env.A", vec!["most programs: the number 1", no_key]),
+        ("list.port", vec!["most programs: the number 80", no_key]),
+        ("copy.port", vec!["most programs: the number 80", no_key]),
+        (
+            "web.debug",
+            vec![
+                "YAML 1.1 (PyYAML, Ansible, Ruby): false",
+                "YAML 1.2 (npm yaml with merge: true): the text \"no\"",
+                no_key,
+            ],
+        ),
+        (
+            "web.last",
+            vec![
+                "some programs with YAML 1.1: true",
+                "most others: the text \"y\"",
+                no_key,
+            ],
+        ),
+        (
+            "copy",
+            vec![
+                "most programs: a map with 5 keys, 4 of them through << on line 3",
+                "js-yaml 5 and npm yaml without an option: a map with 2 keys, because << is a normal key there",
+            ],
+        ),
+        ("web.image", vec!["every program: the text \"x\""]),
+        ("copy.image", vec!["every program: the text \"x\""]),
+        ("base.port", vec!["every program: the number 80"]),
+        ("web.<<.port", vec!["every program: the number 80"]),
+    ] {
+        assert_eq!(readers(text, path), expected, "{path}");
+    }
+}
+
+#[test]
+fn a_merge_key_with_a_tag_is_no_normal_key() {
+    let text = "base: &base {port: 80, debug: no}\nweb:\n  !!merge <<: *base\n  image: x\n";
+    let error = "js-yaml 5: an error, because it does not know the tag !!merge";
+    for (path, expected) in [
+        ("web.port", vec!["most programs: the number 80", error]),
+        (
+            "web.debug",
+            vec![
+                "YAML 1.1 (PyYAML, Ansible, Ruby): false",
+                "YAML 1.2 (npm yaml): the text \"no\"",
+                error,
+            ],
+        ),
+        (
+            "web",
+            vec![
+                "most programs: a map with 3 keys, 2 of them through << on line 3",
+                error,
+            ],
+        ),
+    ] {
+        assert_eq!(readers(text, path), expected, "{path}");
+    }
+}
+
+#[test]
+fn programs_disagree_about_several_merge_keys_in_one_map() {
+    let text = "a: &a {tag: \"1\"}\nb: &b {tag: \"2\"}\nweb:\n  <<: *a\n  <<: *b\n  own: x\nlast: {<<: {<<: *a, <<: *b, <<: *a, c: 3}}\n";
+    let others =
+        |lines: &str| format!("all others: another value or an error, because << is there more than once, on {lines}");
+    for (path, expected) in [
+        (
+            "web.tag",
+            ["some programs: the text \"1\"".into(), others("lines 4 and 5")],
+        ),
+        (
+            "web",
+            [
+                "some programs: a map with 2 keys, 1 of them through << on line 4".into(),
+                others("lines 4 and 5"),
+            ],
+        ),
+        ("last.tag", ["some programs: the text \"1\"".into(), others("line 7")]),
+    ] {
+        assert_eq!(readers(text, path), expected, "{path}");
+    }
+    assert_eq!(readers(text, "web.own"), ["every program: the text \"x\""]);
+    assert_eq!(readers(text, "last.c")[0], "most programs: the number 3");
+    // no name, because PyYAML and Ruby take the value of the second one
+    let text =
+        "a: &a {x: no, y: 010, z: 22:22}\nb: &b {x: yes, y: 5, z: 1}\nc: &c\n  <<: *a\n  <<: *b\nweb: {<<: *c}\n";
+    for (path, expected) in [
+        ("c.x", "the text \"no\" or false"),
+        ("c.y", "the number 10 or the number 8"),
+        ("web.z", "the text \"22:22\" or the number 80520 or the number 1342"),
+        ("web", "a map with 3 keys, 3 of them through << on line 6"),
+    ] {
+        let expected = [format!("some programs: {expected}"), others("lines 4 and 5")];
+        assert_eq!(readers(text, path), expected, "{path}");
+    }
+}
+
+#[test]
+fn a_template_can_have_a_merge_key_for_each_case() {
+    let text = "a: &a {x: 1}\nb: &b {x: {{ .Values.x }}}\nweb:\n  {{- if .Values.b }}\n  <<: *a\n  {{- else }}\n  <<: *b\n  {{- end }}\n";
+    let no_key = "js-yaml 5 and npm yaml without an option: no such key, because << is a normal key there";
+    assert_eq!(readers(text, "web.x"), ["most programs: the number 1", no_key]);
+}
+
+#[test]
 fn the_way_of_a_value_has_lines() {
     assert_eq!(
         lines(SHARED, "web.debug"),
@@ -144,7 +262,8 @@ fn the_way_of_a_value_has_lines() {
             "web.debug: no",
             "line 2, column 10",
             "YAML 1.1 (PyYAML, Ansible, Ruby): false",
-            "YAML 1.2 (npm yaml): the text \"no\"",
+            "YAML 1.2 (npm yaml with merge: true): the text \"no\"",
+            "js-yaml 5 and npm yaml without an option: no such key, because << is a normal key there",
             "comes from &base on line 1, through << on line 6",
             "&base is used on line 9 too, so a change here changes it there",
             "Write \"no\" in quotes if it is a text, or false if it is a switch.",

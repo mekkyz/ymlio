@@ -78,13 +78,19 @@ const RUBY: &str = "Ruby";
 const YAML_12: &str = "YAML 1.2 (npm yaml)";
 const SOME_YAML_11: &str = "some programs with YAML 1.1";
 const OTHERS: &str = "all others";
+const MOST_PROGRAMS: &str = "most programs";
+const MOST_OTHERS: &str = "most others";
+const SOME_PROGRAMS: &str = "some programs";
+const WITHOUT_MERGE: &str = "js-yaml 5 and npm yaml without an option";
+const YAML_12_WITH_MERGE: &str = "YAML 1.2 (npm yaml with merge: true)";
+const JS_YAML_5: &str = "js-yaml 5";
 
 /// Explains the value at a path in a document, counted from 0.
 pub fn why(tree: &Tree, document: usize, path: &Path) -> Result<Why> {
     // gives the usual errors for a wrong path
     let found = tree.find(document, path)?;
     let (mut way, mut hidden) = (Vec::new(), Vec::new());
-    let mut taken = HashSet::new();
+    let (mut taken, mut merge_keys) = (HashSet::new(), Vec::new());
     let mut at = tree.find(document, &Path::default())?.value;
     let last = path.steps().len().saturating_sub(1);
     for (depth, step) in path.steps().iter().enumerate() {
@@ -97,6 +103,7 @@ pub fn why(tree: &Tree, document: usize, path: &Path) -> Result<Why> {
             let entry = entry.map(|entry| {
                 taken.extend(entry.aliases);
                 way.extend(entry.way);
+                merge_keys.extend(entry.merge_keys);
                 entry.value
             });
             entry.unwrap_or(found.value)
@@ -109,12 +116,79 @@ pub fn why(tree: &Tree, document: usize, path: &Path) -> Result<Why> {
         path: path.clone(),
         place: place(tree, value),
         written: written(tree, value),
-        readers: readers(tree, value),
+        readers: with_merge_keys(tree, value, &merge_keys),
         way,
         hidden,
         shared: shared(tree, document, value, &taken),
         advice: advice(tree, value, path, &found),
     })
+}
+
+/// Some programs do not know `<<`, and they disagree if a map has more than one.
+fn with_merge_keys(tree: &Tree, value: NodeId, on_the_way: &[NodeId]) -> Vec<Reader> {
+    let mut readers = readers(tree, value);
+    let own = merge_keys(tree, value);
+    if on_the_way.is_empty() && own.is_empty() {
+        return readers;
+    }
+    let mut maps: Vec<_> = on_the_way.iter().filter_map(|key| tree.parent(*key)).collect();
+    maps.extend([value].into_iter().chain(merged_maps(tree, value)));
+    let mut keys_of_each = maps.into_iter().map(|map| merge_keys(tree, map));
+    // a template can have one for each case
+    if let Some(keys) = keys_of_each.find(|keys| keys.len() > 1 && !tree.is_template()) {
+        let places: Vec<_> = keys.into_iter().map(|key| place(tree, key)).collect();
+        let lines = show_lines(&places);
+        let error = format!("another value or an error, because << is there more than once, on {lines}");
+        let any: Vec<_> = readers.into_iter().rev().map(|reader| reader.reads).collect();
+        return [(SOME_PROGRAMS, any.join(" or ")), (OTHERS, error)]
+            .map(|(programs, reads)| Reader { programs, reads })
+            .into();
+    }
+    let has_tag = on_the_way.iter().chain(&own).any(|key| tree.node(*key).tag.is_some());
+    let (programs, reads) = if has_tag {
+        (JS_YAML_5, "an error, because it does not know the tag !!merge".into())
+    } else {
+        let reads = if on_the_way.is_empty() {
+            format!("a map with {}", plural(tree.entries(value).count(), "key"))
+        } else {
+            "no such key".into()
+        };
+        (WITHOUT_MERGE, format!("{reads}, because << is a normal key there"))
+    };
+    for reader in &mut readers {
+        reader.programs = match reader.programs {
+            EVERY_PROGRAM => MOST_PROGRAMS,
+            YAML_12 if !has_tag => YAML_12_WITH_MERGE,
+            OTHERS => MOST_OTHERS,
+            programs => programs,
+        };
+    }
+    readers.push(Reader { programs, reads });
+    readers
+}
+
+fn merge_keys(tree: &Tree, map: NodeId) -> Vec<NodeId> {
+    let keys = tree.entries(map).map(|(key, _)| key);
+    keys.filter(|key| tree.is_merge_key(*key)).collect()
+}
+
+/// The maps that `<<` brings, also through other maps.
+fn merged_maps(tree: &Tree, map: NodeId) -> Vec<NodeId> {
+    let sources = |map| tree.entries(map).filter(|(key, _)| tree.is_merge_key(*key));
+    let mut open: Vec<NodeId> = sources(map).map(|(_, value)| value).collect();
+    let (mut visited, mut maps) = (HashSet::new(), Vec::new());
+    while let Some(value) = open.pop() {
+        let Some(source) = tree.resolve(value).ok().filter(|source| visited.insert(*source)) else {
+            continue;
+        };
+        if tree.node(source).kind == Kind::List {
+            open.extend(tree.children(source));
+        } else {
+            open.extend(sources(source).map(|(_, value)| value));
+            maps.push(source);
+        }
+    }
+    maps
 }
 
 fn place(tree: &Tree, id: NodeId) -> Place {
@@ -143,6 +217,7 @@ struct Entry {
     value: NodeId,
     way: Vec<Hop>,
     aliases: Vec<NodeId>,
+    merge_keys: Vec<NodeId>,
     /// The same key in maps with lower priority.
     hidden: Vec<NodeId>,
 }
@@ -207,10 +282,11 @@ impl Entry {
     }
 
     fn new(tree: &Tree, value: NodeId, merges: &[Merge], mut last: Option<usize>) -> Entry {
-        let (mut way, mut aliases) = (Vec::new(), Vec::new());
+        let (mut way, mut aliases, mut merge_keys) = (Vec::new(), Vec::new(), Vec::new());
         while let Some(merge) = last.and_then(|last| merges.get(last)) {
             way.push(hop(tree, Way::Merge, merge.key, merge.alias, merge.map));
             aliases.extend(merge.alias);
+            merge_keys.push(merge.key);
             last = merge.before;
         }
         way.reverse();
@@ -218,6 +294,7 @@ impl Entry {
             value,
             way,
             aliases,
+            merge_keys,
             hidden: Vec::new(),
         }
     }
@@ -320,32 +397,19 @@ fn readers(tree: &Tree, id: NodeId) -> Vec<Reader> {
 
 /// With `<<` the number of keys depends on the program.
 fn keys(tree: &Tree, map: NodeId) -> String {
-    let own: Vec<_> = tree.entries(map).filter(|(key, _)| !tree.is_merge_key(*key)).collect();
-    let merges: Vec<_> = tree.entries(map).filter(|(key, _)| tree.is_merge_key(*key)).collect();
-    let count = plural(own.len(), "key");
-    let Some((first, _)) = merges.first() else {
-        return format!("a map with {count}");
+    let merges = merge_keys(tree, map);
+    let own = tree.entries(map).count() - merges.len();
+    let Some(first) = merges.first() else {
+        return format!("a map with {}", plural(own, "key"));
     };
-    let mut names: HashSet<_> = own.iter().map(|(key, _)| tree.value(*key)).collect();
-    let mut visited = HashSet::new();
-    let mut open: Vec<NodeId> = merges.iter().map(|(_, value)| *value).collect();
-    while let Some(value) = open.pop() {
-        let Some(source) = tree.resolve(value).ok().filter(|source| visited.insert(*source)) else {
-            continue;
-        };
-        if tree.node(source).kind == Kind::List {
-            open.extend(tree.children(source));
-        }
-        for (key, value) in tree.entries(source) {
-            if tree.is_merge_key(key) {
-                open.push(value);
-            } else {
-                names.insert(tree.value(key));
-            }
-        }
-    }
+    let maps = [map].into_iter().chain(merged_maps(tree, map));
+    let keys = maps.flat_map(|map| tree.entries(map)).map(|(key, _)| key);
+    let names: HashSet<_> = keys
+        .filter(|key| !tree.is_merge_key(*key))
+        .map(|key| tree.value(key))
+        .collect();
     let line = place(tree, *first).line;
-    let more = names.len().saturating_sub(own.len());
+    let more = names.len().saturating_sub(own);
     format!(
         "a map with {}, {more} of them through << on line {line}",
         plural(names.len(), "key")
