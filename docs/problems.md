@@ -327,6 +327,9 @@ twice.yml:3:3: The key image is already on line 2, so one of the two values is l
 1 finding in 1 file
 ```
 
+Two merge keys in one map are refused as well: Docker Compose says `mapping key "<<" already defined`, js-yaml 5 `duplicated mapping key`,
+and the npm package `yaml` `Map keys must be unique`. `lint` shows how to [write one `<<` with a list](lint.md#duplicate-key).
+
 ### invalid leading UTF-8 octet
 
 The file was saved in the old Windows encoding, and it has a letter such as `ü` in it. PyYAML says
