@@ -88,6 +88,43 @@ them, and says what is not reported. If a value such as `become: yes` is what yo
 [yamllint](https://yamllint.readthedocs.io) finds `no` too, and `01234` if you turn on its rule `octal-values`. It also checks the style of
 your files.
 
+## Merge keys
+
+`<<: *base` takes over the keys of another map. That is from YAML 1.1, so some programs do not know it:
+
+<!-- file: shop.yml -->
+```yaml
+base: &base {restart: always}
+web:
+  <<: *base
+  image: nginx
+```
+
+```console
+$ ymlio why shop.yml web.restart
+web.restart: always
+  line 1, column 23
+  most programs: the text "always"
+  js-yaml 5 and npm yaml without an option: no such key, because << is a normal key there
+  comes from &base on line 1, through << on line 3
+```
+
+| Program | `<<: *base` | two `<<` in one map |
+|---|---|---|
+| Docker Compose | the keys of `base` | refuses the file |
+| PyYAML 6.0.5, and Ansible with it | the keys of `base` | reads only the last one, the keys of the first are lost |
+| Ruby, Helm, and PyYAML up to 6.0.4 | the keys of `base` | reads both, the last one counts |
+| js-yaml 3 and 4 | the keys of `base` | reads both, the first one counts |
+| js-yaml 5, the npm package `yaml`, serde_yaml 0.9 (Rust) | a key with the name `<<` | refuses the file |
+
+With the option `YAML11_SCHEMA` in js-yaml 5 and `merge: true` in `yaml`, these two read `<<` like js-yaml 4. But `YAML11_SCHEMA` also reads
+`no` as false, and a key `y` as true.
+
+- For several maps, write one `<<` with a list, such as `<<: [*a, *b]`. If both have the same key, the first one counts in most programs.
+  PyYAML 6.0.4, goccy/go-yaml 1.19.2, and yq 4.55.1 without `--yaml-fix-merge-anchor-to-spec` take the last one.
+- `ymlio lint` [finds two `<<`](lint.md#duplicate-key), and `ymlio get` reads them like js-yaml 4.
+- Write `<<` above the other keys of the map. In Ruby and Helm, it wins over a key above it.
+
 ---
 
 Next: [let GitHub find such values in each pull request](github-actions.md)

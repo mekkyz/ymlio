@@ -71,7 +71,7 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
 - `set` with a folder leaves out a template that it cannot read, and changes the other files. Before, one such file stopped everything.
 - `set` puts a value such as `{{ name }}` for Ansible in quotes. Before, it did so only in place of a text, and many programs could not read
   the file. `--yaml` leaves the quotes out. A value for Helm, such as `{{ .Values.image }}`, still gets them only in place of a text.
-- `set` stops if a merge key such as `<<: *base` would get something else than a map, because other programs cannot read such a file.
+- `set` stops if a merge key such as `<<: *base` would get something else than a map, because many programs cannot read such a file.
 - `--where` is about the file before the call, also if `set` gets several pairs. Before, `set` stopped if the first pair changed the value
   that `--where` asks for, or it left out a document without a word. A new `appVersion` is no typo of `apiVersion` any more.
 - `FILE:LINE` takes a value such as `{{ name }}` without quotes as one value. Before, the message was that the line has two.
