@@ -1140,6 +1140,10 @@ fn moved_line(tables: [&Tables; 4], names: &Names) -> Option<String> {
         let [b, o, t, _] = counts.get(line).copied().unwrap_or_default();
         line.contains(char::is_alphanumeric) && (by[0] && b != o || by[1] && b != t)
     };
+    let is_elsewhere = |place: Place, line: &str| {
+        let (place, line) = (names.show(place), excerpt(line.trim()));
+        format!("a change at {place} is at another place: {line}")
+    };
     let find = |place: Place, versions: [&[&str]; 4]| {
         let [old, ours, theirs, found] = versions.map(without_marks);
         let wanted = rule(old, ours, theirs).filter(|wanted| *wanted != found)?;
@@ -1150,8 +1154,10 @@ fn moved_line(tables: [&Tables; 4], names: &Names) -> Option<String> {
         found.iter().for_each(|line| *missing.entry(line).or_default() -= 1);
         let mut lines = wanted.iter().chain(found);
         let odd = lines.find(|line| missing.get(**line) != Some(&0) && is_changed(line, by))?;
-        let (place, line) = (names.show(place), excerpt(odd.trim()));
-        Some(format!("a change at {place} is at another place: {line}"))
+        Some(is_elsewhere(place, odd))
+    };
+    let find_own = |place: Place, versions: [&[&str]; 4]| {
+        find(place, versions).or_else(|| Some(is_elsewhere(place, lost_comment(versions)?)))
     };
     // the lines of an entry in one piece hold everything inside of it
     let is_divided = |table: &Tables, place: Place| {
@@ -1168,7 +1174,7 @@ fn moved_line(tables: [&Tables; 4], names: &Names) -> Option<String> {
         let [Some(b), Some(o), Some(t), Some(r)] = lines else {
             return None;
         };
-        let own = find(place, [b.0, o.0, t.0, r.0]).filter(|_| is_same_kind(place));
+        let own = find_own(place, [b.0, o.0, t.0, r.0]).filter(|_| is_same_kind(place));
         own.or_else(|| find(place, [b.1, o.1, t.1, r.1]))
     });
     let items = tables.map(items_with_lines);
@@ -1176,8 +1182,26 @@ fn moved_line(tables: [&Tables; 4], names: &Names) -> Option<String> {
     entry.or_else(|| {
         order.find_map(|(item, _)| {
             let [b, o, t, r] = items.each_ref().map(|items| items.get(item).copied().flatten());
-            find(item.0, [b?, o?, t?, r?])
+            find_own(item.0, [b?, o?, t?, r?])
         })
+    })
+}
+
+/// The first line with a comment that is not there as often as both sides together want it, if both changed these lines.
+fn lost_comment<'text>(versions: [&[&'text str]; 4]) -> Option<&'text str> {
+    let [old, ours, theirs, _] = versions;
+    if rule(old, ours, theirs).is_some() {
+        return None;
+    }
+    let count = |line: &str| versions.map(|lines| lines.iter().filter(|other| **other == line).count());
+    let mut lines = versions
+        .into_iter()
+        .flatten()
+        .copied()
+        .filter(|line| line.contains('#'));
+    lines.find(|line| {
+        let [b, o, t, r] = count(line);
+        line.contains(char::is_alphanumeric) && !allowed([b, o, t]).contains(&r)
     })
 }
 

@@ -5097,6 +5097,145 @@ b:
   # open
   port: 1
 -> stop: a change at a.port is at another place: "# open"
+=== a comment of each side at an item with an id, and a copy of the item
+- id: a
+  x: 1
+  y: 2
+-> ours
+- id: a
+  x: 1
+  # c1
+  y: 2
+-> theirs
+- id: b
+  x: 1
+  y: 2
+- id: a
+  x: 1
+  # c2
+  y: 2
+-> git joins them
+- id: b
+  x: 1
+  # c1
+  y: 2
+- id: a
+  x: 1
+  # c2
+  y: 2
+-> stop: a change at the file is at another place: "# c1"
+=== a comment of each side at one entry, and a copy of its block above it
+web:
+  a: 1
+  d: 2
+-> ours
+web:
+  a: 1
+  # c1
+  d: 2
+-> theirs
+api:
+  a: 1
+  d: 2
+web:
+  a: 1
+  # c2
+  d: 2
+-> git joins them
+api:
+  a: 1
+  # c1
+  d: 2
+web:
+  a: 1
+  # c2
+  d: 2
+-> stop: a change at web.d is at another place: "# c1"
+=== a comment that one side took out, and a copy of its block above it
+web:
+  env:
+    # keep
+    a: 1
+-> ours
+web:
+  env:
+    a: 1
+-> theirs
+api:
+  env:
+    # keep
+    a: 1
+web:
+  env:
+    # keep
+    a: 2
+-> git joins them
+api:
+  env:
+    a: 1
+web:
+  env:
+    # keep
+    a: 2
+-> stop: a change at web.env.a is at another place: "# keep"
+=== a comment behind a value, and one above it in a copy
+web:
+  a: 1
+  port: 80
+  z: 1
+-> ours
+web:
+  a: 1
+  port: 80 # open
+  z: 1
+-> theirs
+api:
+  a: 1
+  port: 80
+  z: 1
+web:
+  a: 1
+  # inside
+  port: 80
+  z: 1
+-> git joins them
+api:
+  a: 1
+  port: 80 # open
+  z: 1
+web:
+  a: 1
+  # inside
+  port: 80
+  z: 1
+-> stop: a change at web.port is at another place: "port: 80 # open"
+=== a comment of each side at an item with a name, and a copy of the item
+- name: a
+  x: 1
+  y: 2
+-> ours
+- name: a
+  x: 1
+  # note
+  y: 2
+-> theirs
+- name: b
+  x: 1
+  y: 2
+- name: a
+  x: 1
+  # other
+  y: 2
+-> git joins them
+- name: b
+  x: 1
+  # note
+  y: 2
+- name: a
+  x: 1
+  # other
+  y: 2
+-> stop: a change at [name=a].y is at another place: "# note"
 === a new document between two others, and a comment in the last one
 kind: A
 metadata:
