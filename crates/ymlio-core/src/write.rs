@@ -169,6 +169,13 @@ pub(crate) enum Braces {
     Json,
 }
 
+impl Braces {
+    /// How the file writes its values in brackets.
+    pub(crate) fn of(places: &Places) -> Braces {
+        if is_json(places) { Braces::Json } else { Braces::Yaml }
+    }
+}
+
 /// Writes a whole value on one line. `None` if that would change it.
 pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<String> {
     let mut written = String::new();

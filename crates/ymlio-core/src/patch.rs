@@ -6,7 +6,7 @@ use crate::delete;
 use crate::delete::{comments_of, end_of_top_comment};
 use crate::editor::{
     Done, Editor, NewEntry, SetOptions, adapted_breaks, alias_notes, entry_text, explain_anchor, first_proven,
-    flow_text, insert, put_value, read_again, set,
+    flow_pieces, insert, put_value, read_again, set,
 };
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
@@ -18,7 +18,7 @@ use crate::put::{Site, edit, no_way, with_value};
 use crate::reader::Meaning;
 use crate::template;
 use crate::tree::{Kind, NodeId, Tree};
-use crate::write::{Braces, in_braces, in_lines, is_json, parse_plain};
+use crate::write::{Braces, in_braces, in_lines, parse_plain};
 
 /// Limit for the new text, on top of ten times the size of the file and the patch.
 const MOST_WRITTEN: usize = 1 << 20;
@@ -222,10 +222,9 @@ impl Operation<'_> {
 }
 
 fn written(places: &Places, tree: &Tree, value: NodeId) -> Option<String> {
-    let written = if is_json(places) {
-        in_braces(tree, value, Braces::Json)
-    } else {
-        in_lines(tree, value)
+    let written = match Braces::of(places) {
+        Braces::Json => in_braces(tree, value, Braces::Json),
+        Braces::Yaml => in_lines(tree, value),
     };
     written.or_else(|| in_braces(tree, value, Braces::Yaml))
 }
@@ -417,8 +416,7 @@ fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str)
     first_proven(places, &expected, |way| {
         let text = places.text;
         if places.is_flow(collection) {
-            let written = flow_text(&entry, way, is_json(places))?;
-            let written = places.without_tabs(collection, &written);
+            let written = flow_pieces(places, collection, std::slice::from_ref(&entry), way)?.concat();
             let has_own_line = is_first_on_line(text, next.start);
             let gap = if has_own_line {
                 format!(
