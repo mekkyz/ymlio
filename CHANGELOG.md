@@ -4,6 +4,11 @@ What changed for users of ymlio, the newest version first.
 
 ## After 1.1, not released yet
 
+### Changed
+
+- In [KYAML](docs/changing-values.md#in-kyaml), `set`, `patch` and `combine --into` write a new text in double quotes, as `kubectl` does.
+  Before, a new `tier: "front",` became `tier: front,`.
+
 ### Fixed
 
 - If you type a value with quotes for a JSON file, `set` writes it as JSON, also for single quotes, as in `ymlio set a.json port "'8080'"`,

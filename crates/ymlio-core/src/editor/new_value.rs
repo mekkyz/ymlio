@@ -66,20 +66,22 @@ pub(super) fn quoted_braces(value: &str) -> Option<Quoted> {
     })
 }
 
-/// `old` is `None` for a new entry.
+/// `old` is `None` for a new entry, and `around` gets the value.
 pub(super) fn new_value(
     places: &Places,
     old: Option<NodeId>,
+    around: Option<NodeId>,
     given: &Given,
     read_as: ReadAs,
 ) -> Result<(String, Vec<Note>)> {
     let text = given.text;
+    let braces = Braces::of(places, around);
     let replaces_text = read_as == ReadAs::LikeBefore && old.is_some_and(|old| stays_text(places, old, text));
     if read_as == ReadAs::Text || replaces_text {
         if text.trim().is_empty() && read_as == ReadAs::LikeBefore {
             return Err(empty_value());
         }
-        return text_value(places, old, text, read_as);
+        return text_value(places, old, text, read_as, braces);
     }
     let quoted = given.quoted.as_ref().filter(|_| read_as == ReadAs::LikeBefore);
     let text = quoted.map_or(text, |quoted| &quoted.text);
@@ -91,7 +93,7 @@ pub(super) fn new_value(
             return Err(Problem::new("empty-value", "the new value is only a comment", hint));
         }
         None => return Err(empty_value()),
-        Some(_) => in_file_form(Braces::of(places), &tree).unwrap_or_else(|| value.clone()),
+        Some(_) => in_file_form(braces, &tree).unwrap_or_else(|| value.clone()),
     };
     let tree = parse_plain(&value);
     let Some(root) = tree.first_root() else {
@@ -197,7 +199,13 @@ fn has_tag(text: &str) -> bool {
     tree.problems().is_empty() && tree.first_root().is_some_and(is_tagged)
 }
 
-fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs) -> Result<(String, Vec<Note>)> {
+fn text_value(
+    places: &Places,
+    old: Option<NodeId>,
+    text: &str,
+    read_as: ReadAs,
+    braces: Braces,
+) -> Result<(String, Vec<Note>)> {
     if read_as == ReadAs::LikeBefore && is_quoted_alone(text) {
         let word = Some(text.trim()).filter(|word| count_breaks(word) == 0);
         let note = word.map(|word| {
@@ -205,7 +213,6 @@ fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs)
             let message = format!("the quotes of {shown} are read as YAML and are not part of the text");
             Note::new(message).advise(Advice::KeepQuotes)
         });
-        let braces = Braces::of(places);
         let has_file_form = match braces {
             Braces::Json => json::is_string(text.trim()),
             _ => text.trim_start().starts_with('"'),
@@ -214,7 +221,7 @@ fn text_value(places: &Places, old: Option<NodeId>, text: &str, read_as: ReadAs)
         let text = in_form.unwrap_or_else(|| adapted_breaks(text, places.newline));
         return Ok((with_properties(places, old, &text), note.into_iter().collect()));
     }
-    for candidate in text_styles(places, old, text) {
+    for candidate in text_styles(places, old, text, braces) {
         let value = with_properties(places, old, &adapted_breaks(&candidate, places.newline));
         if !holds_text(&value, text) {
             continue;
@@ -249,17 +256,17 @@ fn comment_in(text: &str) -> Option<&str> {
 }
 
 /// The style of the old value comes first.
-fn text_styles(places: &Places, old: Option<NodeId>, text: &str) -> Vec<String> {
+fn text_styles(places: &Places, old: Option<NodeId>, text: &str, braces: Braces) -> Vec<String> {
     let style = old.map(|old| places.node(old).style);
     let is_in_brackets = old.is_some_and(|old| places.is_in_brackets(old));
     let spot = if is_in_brackets { Spot::Brackets } else { Spot::Value };
     let is_one_line = count_breaks(text) == 0;
     let has_own_tag = old.is_some_and(|old| keeps_tag(places.tree, old));
     let mut styles = Vec::new();
-    if Braces::of(places) == Braces::Json {
+    if braces == Braces::Json {
         return vec![json::string_for_file(text)];
     }
-    if text.contains(is_unsafe) {
+    if braces == Braces::Kyaml && !has_own_tag || text.contains(is_unsafe) {
         return vec![double_quoted(text)];
     }
     match style {
@@ -387,7 +394,7 @@ fn type_note(old_tree: &Tree, old: NodeId, tree: &Tree, new: NodeId) -> Option<N
     })
 }
 
-/// The value as JSON if the file is JSON.
+/// The value as JSON or KYAML if the file is written so.
 pub(crate) fn in_file_form(braces: Braces, value: &Tree) -> Option<String> {
     let root = value.documents().first()?.root?;
     (braces != Braces::Yaml && value.comments().next().is_none()).then(|| in_braces(value, root, braces))?

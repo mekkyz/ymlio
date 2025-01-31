@@ -1,5 +1,6 @@
 //! Writes scalars and flow collections.
 
+use crate::editor::comma_after;
 use crate::entries::Places;
 use crate::json;
 use crate::lines::{is_mark, lines, move_right, without_break};
@@ -167,13 +168,44 @@ pub(crate) fn double_quoted_lines(text: &str) -> String {
 pub(crate) enum Braces {
     Yaml,
     Json,
+    /// Each text has double quotes.
+    Kyaml,
 }
 
 impl Braces {
-    /// How the file writes its values in brackets.
-    pub(crate) fn of(places: &Places) -> Braces {
-        if is_json(places) { Braces::Json } else { Braces::Yaml }
+    /// How the file writes a new value in this map or list, `None` for a value that is the whole document.
+    pub(crate) fn of(places: &Places, around: Option<NodeId>) -> Braces {
+        let root = around.and_then(|id| places.root(places.node(id).document as usize));
+        match root {
+            _ if is_json(places) => Braces::Json,
+            Some(root) if is_kyaml(places, root) => Braces::Kyaml,
+            _ => Braces::Yaml,
+        }
     }
+}
+
+/// One map in braces with a comma behind its last entry and double quotes around each text, as kubectl prints it.
+fn is_kyaml(places: &Places, root: NodeId) -> bool {
+    let tree = places.tree;
+    if !places.is_flow(root) || places.node(root).kind != Kind::Map {
+        return false;
+    }
+    let last = places.entries(root).last().map(|last| places.end(last.value));
+    let has_last_comma = last.is_some_and(|end| comma_after(places, end, places.end(root)).is_some());
+    let collections = tree.below(root).filter(|id| places.node(*id).is_collection());
+    let values = collections.flat_map(|id| {
+        let step = if places.node(id).kind == Kind::Map { 2 } else { 1 };
+        tree.children(id).skip(step - 1).step_by(step)
+    });
+    let mut texts = values.filter(|id| is_quoted_in_kyaml(tree, *id)).peekable();
+    has_last_comma && texts.peek().is_some() && texts.all(|id| places.node(id).style == Style::Double)
+}
+
+/// Not for a word such as `no`, which stays as it was typed.
+fn is_quoted_in_kyaml(tree: &Tree, id: NodeId) -> bool {
+    let node = tree.node(id);
+    let is_text = node.kind == Kind::Scalar && node.tag.is_none() && tree.is_tagged(id, "str");
+    is_text && !node.has_action && !(node.is_plain() && tree.reading(id).needs_quotes())
 }
 
 /// Writes a whole value on one line. `None` if that would change it.
@@ -206,11 +238,14 @@ pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<Strin
                 }
             }
             written.push_str(separator);
-            if is_key && braces == Braces::Yaml && tree.node(id).outer().len() > LONGEST_KEY {
+            if is_key && braces != Braces::Json && tree.node(id).outer().len() > LONGEST_KEY {
                 // other programs read such a key only after a question mark
                 written.push_str("? ");
             }
             *count += 1;
+        }
+        if braces == Braces::Kyaml && tree.bare_action(id).is_some() {
+            return None;
         }
         let node = tree.node(id);
         if braces == Braces::Json {
@@ -236,6 +271,9 @@ pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<Strin
             Kind::Alias if braces == Braces::Json => return None,
             Kind::Alias => written.push_str(tree.raw(node.span)),
             Kind::Scalar if braces == Braces::Json => written.push_str(&json_scalar(tree, id)?),
+            Kind::Scalar if braces == Braces::Kyaml && !is_key && is_quoted_in_kyaml(tree, id) => {
+                written.push_str(&double_quoted(&tree.value(id)));
+            }
             Kind::Scalar => written.push_str(&flow_scalar(tree, id)),
         }
     }

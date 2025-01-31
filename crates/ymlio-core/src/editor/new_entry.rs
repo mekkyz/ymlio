@@ -147,7 +147,7 @@ pub(crate) fn insert(
 fn value_with_entries(places: &Places, collection: NodeId, entries: &[NewEntry]) -> Result<String> {
     let text = entries_text(places, places.node(collection).document as usize, entries)?;
     let tree = parse_plain(&text);
-    let text = in_file_form(Braces::of(places), &tree).unwrap_or_else(|| text.clone());
+    let text = in_file_form(Braces::of(places, Some(collection)), &tree).unwrap_or_else(|| text.clone());
     let tree = parse_plain(&text);
     let Some(root) = tree.first_root() else {
         return Err(empty_value());
@@ -186,7 +186,7 @@ fn between_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], w
 }
 
 pub(crate) fn flow_pieces(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way) -> Result<Vec<String>> {
-    let braces = Braces::of(places);
+    let braces = Braces::of(places, Some(collection));
     let piece = |entry| {
         Ok(places
             .without_tabs(collection, &flow_text(entry, way, braces)?)
