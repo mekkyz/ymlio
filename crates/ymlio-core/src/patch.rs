@@ -11,7 +11,7 @@ use crate::editor::{
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
 use crate::find::{Found, plural};
-use crate::lines::{is_first_on_line, is_line_start, line_end, line_start_of_text, lines, slice, spaces};
+use crate::lines::{count_spaces, is_first_on_line, is_line_start, line_end, line_start_of_text, lines, slice, spaces};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
 use crate::put::{Site, edit, no_way, with_value};
@@ -270,8 +270,8 @@ fn remove(places: &Places, document: usize, path: &Path) -> Result<Done> {
 fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
     let found = template::target(places, document, path)?;
     let old = found.value;
-    let braces = Some(Braces::of(places, places.tree.parent(old))).filter(|braces| *braces == Braces::Kyaml);
-    let in_form = braces.and_then(|braces| in_file_form(braces, &parse_plain(value)));
+    let braces = Braces::of(places, places.tree.parent(old));
+    let in_form = in_file_form(places, braces, &parse_plain(value)).filter(|_| braces != Braces::Json);
     let value = with_anchor(places, old, in_form.as_deref().unwrap_or(value));
     let (text, checked) = put_value(places, old, &value).map_err(|problem| explain_anchor(places, old, problem))?;
     let changes = vec![Change {
@@ -418,7 +418,8 @@ fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str)
     first_proven(places, &expected, |way| {
         let text = places.text;
         if places.is_flow(collection) {
-            let written = flow_pieces(places, collection, std::slice::from_ref(&entry), way)?.concat();
+            let margin = count_spaces(text, line_start_of_text(text, next.start));
+            let written = flow_pieces(places, collection, std::slice::from_ref(&entry), way, margin)?.concat();
             let has_own_line = is_first_on_line(text, next.start);
             let gap = if has_own_line {
                 format!(
@@ -608,6 +609,25 @@ mod tests {
         ] {
             let found = patch("{a: \"x\", l: [\"y\"],}\n", &format!("[{operation}]"));
             assert_eq!(found, expected, "{operation}");
+        }
+        let text = "{\n  a: \"x\",\n  l: [{\n    b: \"y\",\n  }],\n}\n";
+        for (operation, old, new) in [
+            (
+                "{op: add, path: /l/0, value: {b: z}}",
+                "[{",
+                "[{\n    b: \"z\",\n  }, {",
+            ),
+            (
+                "{op: add, path: /l/-, value: {b: z}}",
+                "}]",
+                "}, {\n    b: \"z\",\n  }]",
+            ),
+            ("{op: replace, path: /a, value: [z]}", "\"x\"", "[\n    \"z\",\n  ]"),
+            ("{op: replace, path: /l/0, value: {}}", "{\n    b: \"y\",\n  }", "{}"),
+            ("{op: copy, from: /l, path: /a}", "\"x\"", "[{\n    b: \"y\",\n  }]"),
+        ] {
+            let found = patch(text, &format!("[{operation}]"));
+            assert_eq!(found, text.replacen(old, new, 1), "{operation}");
         }
         // in JSON, a copied value keeps its lines
         let copied = patch(

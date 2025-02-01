@@ -385,6 +385,104 @@ fn a_new_text_in_kyaml_gets_double_quotes() {
 }
 
 #[test]
+fn a_new_map_in_kyaml_has_one_entry_per_line() {
+    const TEXT: &str = "---\n{\n  a: \"x\",\n  m: {},\n  l: [{\n    b: \"y\", # c\n  }],\n  s: [\"z\", 1],\n}\n";
+    for (path, value, old, new) in [
+        ("m.b", "z", "  m: {},\n", "  m: {\n    b: \"z\",\n  },\n"),
+        (
+            "m.b.c",
+            "[z, 1]",
+            "  m: {},\n",
+            "  m: {\n    b: {\n      c: [\n        \"z\",\n        1,\n      ],\n    },\n  },\n",
+        ),
+        (
+            "m",
+            "{b: {}, c: [], d: [{}]}",
+            "  m: {},\n",
+            "  m: {\n    b: {},\n    c: [],\n    d: [{}],\n  },\n",
+        ),
+        (
+            "m",
+            "[{b: 1}, {c: 2}]",
+            "  m: {},\n",
+            "  m: [{\n    b: 1,\n  }, {\n    c: 2,\n  }],\n",
+        ),
+        (
+            "m",
+            "[1, {c: 2}]",
+            "  m: {},\n",
+            "  m: [\n    1,\n    {\n      c: 2,\n    },\n  ],\n",
+        ),
+        ("a", "{b: z}", "  a: \"x\",\n", "  a: \"{b: z}\",\n"),
+        ("l[+]", "{b: z}", "  }],\n", "  }, {\n    b: \"z\",\n  }],\n"),
+        ("l[+]", "z", "  }],\n", "  }, \"z\"],\n"),
+        (
+            "l[0].d",
+            "{e: z}",
+            " # c\n",
+            " # c\n    d: {\n      e: \"z\",\n    },\n",
+        ),
+        ("s[+]", "{b: z}", "1],", "1, {b: \"z\"}],"),
+        ("s[1]", "{b: z}", "1],", "{b: \"z\"}],"),
+        (
+            "m",
+            "b: 1\nc: [z]\n",
+            "  m: {},\n",
+            "  m: {\n    b: 1,\n    c: [\n      \"z\",\n    ],\n  },\n",
+        ),
+        (
+            "m",
+            "{b: {{ name }}}",
+            "  m: {},\n",
+            "  m: {\n    b: \"{{ name }}\",\n  },\n",
+        ),
+        ("m", "{[b]: z}", "{}", "{[b]: z}"),
+    ] {
+        let options = SetOptions {
+            read_as: ReadAs::LikeBefore,
+            creates_path: true,
+        };
+        // the same with wider indentation and with the line breaks of Windows
+        for (step, newline) in [("  ", "\n"), ("    ", "\n"), ("  ", "\r\n")] {
+            let form = |text: &str| text.replace("  ", step).replace('\n', newline);
+            let changed = set_with(&form(TEXT), path, value, options);
+            let expected = form(&TEXT.replacen(old, new, 1));
+            assert_eq!(changed.unwrap().text, expected, "{path} becomes {value:?}");
+        }
+    }
+    let on_one_line = "{a: \"x\", m: {},}\n";
+    assert_eq!(
+        set(on_one_line, "m", "{b: [z]}", ReadAs::Yaml),
+        "{a: \"x\", m: {b: [\"z\"]},}\n"
+    );
+    let first_line = "{a: \"x\",\n m: {},}\n";
+    assert_eq!(
+        set(first_line, "m", "{b: 1}", ReadAs::Yaml),
+        "{a: \"x\",\n m: {\n   b: 1,\n },}\n"
+    );
+    let with_comment = "{\n  a: \"x\",\n  m: { # c\n  },\n}\n";
+    assert_eq!(
+        set(with_comment, "m.b", "{d: 1}", ReadAs::Yaml),
+        "{\n  a: \"x\",\n  m: { # c\n    b: {\n      d: 1,\n    },\n  },\n}\n"
+    );
+    let with_tabs = "{\n\ta: \"x\",\n\tm: {\n\t\tb: 1,\n\t},\n}\n";
+    assert_eq!(
+        set(with_tabs, "m.c", "{d: z}", ReadAs::Yaml),
+        with_tabs.replace("b: 1,\n", "b: 1,\n\t\tc: {d: \"z\"},\n")
+    );
+    // other programs read such a key only after a question mark
+    let long = "k".repeat(1100);
+    let changed = set(TEXT, "m", &format!("{{? {long} : z}}"), ReadAs::Yaml);
+    assert_eq!(
+        changed,
+        TEXT.replace("m: {}", &format!("m: {{\n    ? {long}: \"z\",\n  }}"))
+    );
+    let deep = format!("{}1{}", "{a: ".repeat(3000), "}".repeat(3000));
+    let changed = set(TEXT, "m", &deep, ReadAs::Yaml);
+    assert_eq!(changed, TEXT.replace("m: {}", &format!("m: {deep}")));
+}
+
+#[test]
 fn only_kyaml_gets_double_quotes() {
     for (text, path, expected) in [
         ("command: [\"a\"]\n", "command[+]", "command: [\"a\", z]\n"),

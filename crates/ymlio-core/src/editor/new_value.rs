@@ -93,7 +93,7 @@ pub(super) fn new_value(
             return Err(Problem::new("empty-value", "the new value is only a comment", hint));
         }
         None => return Err(empty_value()),
-        Some(_) => in_file_form(braces, &tree).unwrap_or_else(|| value.clone()),
+        Some(_) => in_file_form(places, braces, &tree).unwrap_or_else(|| value.clone()),
     };
     let tree = parse_plain(&value);
     let Some(root) = tree.first_root() else {
@@ -217,7 +217,7 @@ fn text_value(
             Braces::Json => json::is_string(text.trim()),
             _ => text.trim_start().starts_with('"'),
         };
-        let in_form = in_file_form(braces, &parse_plain(text)).filter(|_| !has_file_form);
+        let in_form = in_file_form(places, braces, &parse_plain(text)).filter(|_| !has_file_form);
         let text = in_form.unwrap_or_else(|| adapted_breaks(text, places.newline));
         return Ok((with_properties(places, old, &text), note.into_iter().collect()));
     }
@@ -266,7 +266,7 @@ fn text_styles(places: &Places, old: Option<NodeId>, text: &str, braces: Braces)
     if braces == Braces::Json {
         return vec![json::string_for_file(text)];
     }
-    if braces == Braces::Kyaml && !has_own_tag || text.contains(is_unsafe) {
+    if matches!(braces, Braces::Kyaml(_)) && !has_own_tag || text.contains(is_unsafe) {
         return vec![double_quoted(text)];
     }
     match style {
@@ -395,9 +395,12 @@ fn type_note(old_tree: &Tree, old: NodeId, tree: &Tree, new: NodeId) -> Option<N
 }
 
 /// The value as JSON or KYAML if the file is written so.
-pub(crate) fn in_file_form(braces: Braces, value: &Tree) -> Option<String> {
+pub(crate) fn in_file_form(places: &Places, braces: Braces, value: &Tree) -> Option<String> {
     let root = value.documents().first()?.root?;
-    (braces != Braces::Yaml && value.comments().next().is_none()).then(|| in_braces(value, root, braces))?
+    if braces == Braces::Yaml || value.comments().next().is_some() {
+        return None;
+    }
+    Some(with_breaks(&in_braces(value, root, braces)?, places.newline))
 }
 
 /// Keeps the old anchor, and the old quotes if both values are text.

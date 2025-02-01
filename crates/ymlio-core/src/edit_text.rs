@@ -94,7 +94,8 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     check_value(&tree, "")?;
     // then no line of the old value has to stay as it is
     let is_one_line = [&area.text, &edited].iter().any(|text| count_breaks(text.trim()) == 0);
-    let json = in_file_form(Braces::of(places, None), &tree).filter(|_| is_one_line && !is_json(&Places::new(&tree)));
+    let json =
+        in_file_form(places, Braces::of(places, None), &tree).filter(|_| is_one_line && !is_json(&Places::new(&tree)));
     let edited = json.unwrap_or_else(|| edited.clone());
     let tree = parse_plain(&edited);
     let root = check_value(&tree, "")?;
