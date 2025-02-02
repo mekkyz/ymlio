@@ -213,10 +213,13 @@ fn the_json_has_everything() {
     let from = changes[0].get("from");
     let found = ["file", "path", "rule"].map(|key| from.get(key).text());
     assert_eq!(found, ["compose.yml", "services.web", "half-of-the-values"]);
-    assert_eq!((from.get("same"), from.get("of")), (&Json::Number(3), &Json::Number(3)));
+    assert_eq!(
+        (from.get("same"), from.get("of")),
+        (&Json::Number("3".into()), &Json::Number("3".into()))
+    );
     let new = changes[1].get("new");
     assert_eq!((new.get("value").text(), new.get("type").text()), ("nginx:1.28", "str"));
-    assert_eq!(new.get("line"), &Json::Number(3));
+    assert_eq!(new.get("line"), &Json::Number("3".into()));
     assert_eq!(new.get("lines").list()[0].text(), "    image: nginx:1.28");
     assert_eq!(changes[1].get("old").get("value").text(), "nginx:1.27");
     assert_eq!(changes[1].get("commit").text().len(), 40);
