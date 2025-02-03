@@ -13,6 +13,7 @@ What changed for users of ymlio, the newest version first.
 
 - In [KYAML](docs/changing-values.md#in-kyaml), `set`, `patch` and `combine --into` write a new text in double quotes and each entry of a new
   map or list on its own line, as `kubectl` does. Before, a new `tier: "front",` became `tier: front,`.
+- `paths` is quick for a large file on one line too, as JSON often is. Before, 40,000 values took several seconds.
 
 ### Fixed
 
