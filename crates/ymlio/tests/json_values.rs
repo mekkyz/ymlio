@@ -1,4 +1,4 @@
-//! `--format json` for `get`, and large files for `get` and `paths`.
+//! `--format json` for `get` and `paths`, and how quick they are for large files.
 
 #[cfg(test)]
 mod workplace;
@@ -140,6 +140,8 @@ fn a_file_that_json_cannot_hold_gives_an_error() {
         run(&["get", "bad/b.yml", path]).expect(2, "", &[twice]);
         run(&["get", "bad/c.yml", path]).expect(2, "", &["bad/c.yml"]);
     }
+    place.write("bad/f.yaml", "x: &x {b: secret, b: secret}\ny: *x\n");
+    run(&["paths", "bad/f.yaml"]).expect(2, "", &["bad/f.yaml: the key \"b\" appears twice"]);
     let ran = run(&["get", "bad", "x"]);
     ran.says(2, &[twice, "bad/c.yml", "bad/d.yml: the anchor x contains itself"]);
     ran.says(
@@ -179,6 +181,117 @@ fn get_refuses_the_same_values_of_a_template_as_without_json() {
     assert_eq!(entries(&ran.output), ["site.yml:1 a = {{ name }}"]);
 }
 
+#[test]
+fn every_form_of_paths_can_print_json() {
+    let place = place();
+    let web = [
+        "compose.yml:4 services.web.image = nginx:1.27",
+        "compose.yml:5 services.web.labels = map",
+        "compose.yml:6 services.web.ports[0] = 80",
+        "compose.yml:6 services.web.ports[1] = 443",
+    ];
+    let [image, _, port, _] = web;
+    let front = "compose.yml:1 x-web.tier = front";
+    let db = "compose.yml:9 services.db.image = postgres:17";
+    let service = [
+        "k8s/shop.yml:5 [Service/web] kind = Service",
+        "k8s/shop.yml:6 [Service/web] metadata.name = web",
+    ];
+    let shop = "k8s/shop.yml:3 [Deployment/web] spec.image = nginx:1.27";
+    let values = "k8s/values.yaml:1 image = postgres:17";
+    for (arguments, expected) in [
+        (vec!["compose.yml"], [&[front], &web[..], &[db]].concat()),
+        (vec!["compose.yml", "services.web"], web.to_vec()),
+        (vec!["compose.yml", "/services/web"], web.to_vec()),
+        (vec!["compose.yml", "services.web.image"], vec![image]),
+        (vec!["compose.yml:6:13"], vec![port]),
+        (vec!["compose.yml", "services[*].image"], vec![image, db]),
+        (vec!["compose.yml", "[**].image"], vec![image, db]),
+        (
+            vec!["compose.yml", "services[*]", "--where", "services[*].ports"],
+            web.to_vec(),
+        ),
+        (
+            vec!["compose.yml", "services[*]", "--without", "services[*].ports"],
+            vec![db],
+        ),
+        (vec!["compose.yml", "services[*].none"], vec![]),
+        (vec!["k8s", "[**].image"], vec![shop, values]),
+        (vec!["k8s/*.yaml"], vec![values]),
+        (vec!["k8s/shop.yml", "--document", "Service/web"], service.to_vec()),
+        (vec!["k8s/shop.yml", "--where", "kind=Service"], service.to_vec()),
+    ] {
+        let ran = place.run(&[&["paths"], &arguments[..], &["--format", "json"]].concat());
+        assert_eq!(ran.code, 0, "{arguments:?}: {}", ran.messages);
+        assert_eq!(entries(&ran.output), expected, "{arguments:?}");
+    }
+    assert_eq!(
+        entries(&place.run(&["paths", "k8s", "--format", "json"]).output).len(),
+        6
+    );
+    let ran = place.run_with("a: 1\n", &["paths", "-", "--format=json"]);
+    assert_eq!(entries(&ran.output), ["standard input:1 a = 1"]);
+    place.write("empty.yml", "");
+    place
+        .run(&["paths", "empty.yml", "--format", "json"])
+        .expect(0, "[]\n", &[]);
+}
+
+#[test]
+fn paths_and_get_have_the_same_entry() {
+    let text = "a: &a\n  one\nb: *a\nc: {<<: {x: 1}, d: *a, \"e.f\": [1.10, [], {}]}\ng:\n  - |\n    two\n  - - ~\n    - !Ref h\ni: &i\n  {j: k}\n\
+                l: *i\nm: {{ name }}\nn: {spec: {spec: {o: 1}}}\n";
+    let place = Workplace::new(&[("k8s/a.yml", text)]);
+    let printed = place.run(&["paths", "k8s/a.yml", "--format", "json"]).output;
+    let printed = read_json(&printed);
+    for entry in printed.list() {
+        let path = entry.get("path").text();
+        let ran = place.run(&["get", "k8s/a.yml", path, "--format", "json"]);
+        assert_eq!(
+            read_json(&ran.output).list(),
+            std::slice::from_ref(entry),
+            "{path}: {}",
+            ran.messages
+        );
+    }
+    // the text has the same places and lines, except for {{ name }}
+    let lines = place.run(&["paths", "k8s"]).output;
+    let lines: Vec<_> = lines
+        .lines()
+        .map(|line| line.rsplit_once('\t').unwrap().0.replace(".\"{ name }\"", ""))
+        .collect();
+    let place_of = |entry: &Json| {
+        let line = entry.get("line").number();
+        format!("{}:{line}\t{}", entry.get("file").text(), entry.get("path").text())
+    };
+    assert_eq!(printed.list().iter().map(place_of).collect::<Vec<_>>(), lines);
+    let twice = place.run(&["paths", "k8s", "[**].spec", "--format", "json"]);
+    assert_eq!(entries(&twice.output), ["k8s/a.yml:14 n.spec.spec.o = 1"]);
+}
+
+#[test]
+fn paths_with_json_shows_the_actions_of_a_template() {
+    let chart = "{{- if .x }}\na: {{ .Values.a }}\n{{- end }}\nb: &b {c: {{ .c }}}\nd: *b\nk: []\n{{ .l }}\ne: &e\n  f: 1\n  {{- if .g }}\n  g: secret\n  {{- end }}\n";
+    let place = Workplace::new(&[("a.yaml", chart), ("b.yaml", &format!("{chart}h: *e\n"))]);
+    let ran = place.run(&["paths", "a.yaml", "--format", "json"]);
+    let expected = [
+        "a.yaml:2 a = {{ .Values.a }}",
+        "a.yaml:4 b.c = {{ .c }}",
+        "a.yaml:5 d = map",
+        "a.yaml:6 k = seq",
+        "a.yaml:9 e.f = 1",
+        "a.yaml:11 e.g = secret",
+    ];
+    assert_eq!(entries(&ran.output), expected);
+    let ran = place.run(&["paths", "b.yaml", "--format", "json"]);
+    ran.expect(
+        2,
+        "",
+        &["b.yaml: h: the template action {{- if .g }} on line 10 belongs to this value"],
+    );
+    assert!(!ran.messages.contains("secret"), "{}", ran.messages);
+}
+
 /// 40,000 keys below each other, the same on one line, and 5,000 documents.
 fn large_files() -> Workplace {
     let keys: String = (0..40_000).map(|number| format!("k{number}: {number}\n")).collect();
@@ -201,13 +314,16 @@ fn paths_is_quick_for_a_large_file_on_one_line() {
 #[test]
 fn json_is_quick_for_a_large_file() {
     let place = large_files();
-    for (file, path, count) in [
-        ("keys.yml", "[*]", 40_000),
-        ("documents.yml", "[**].name", 5_000),
-        ("line.yml", "[*]", 40_000),
+    for (command, file, path, count) in [
+        ("get", "keys.yml", "[*]", 40_000),
+        ("get", "documents.yml", "[**].name", 5_000),
+        ("get", "line.yml", "[*]", 40_000),
+        ("paths", "keys.yml", "", 40_000),
+        ("paths", "documents.yml", "[*]", 10_000),
+        ("paths", "line.yml", "", 40_000),
     ] {
         let start = Instant::now();
-        let ran = place.run(&["get", file, path, "--format", "json"]);
+        let ran = place.run(&[command, file, path, "--format", "json"]);
         assert_eq!(ran.output.lines().count(), count + 2, "{}", ran.messages);
         assert!(
             start.elapsed() < Duration::from_secs(10),

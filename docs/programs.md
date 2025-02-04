@@ -90,7 +90,7 @@ also turns an error into a success.
 
 ## JSON
 
-`--format json` works for `get`, `split --dry-run`, `check`, `diff`, `lint` and `log`.
+`--format json` works for `get`, `paths`, `split --dry-run`, `check`, `diff`, `lint` and `log`.
 
 ```console
 $ ymlio get compose.yml 'services[*].image' --format json
@@ -100,8 +100,8 @@ $ ymlio get compose.yml 'services[*].image' --format json
 ]
 ```
 
-`get` always prints a list, also for one value, and `[]` if there is none. With JSON, it leaves out no maps and no lists, and a text over
-several lines is no error.
+`get` and `paths` always print a list, also for one value, and `[]` if there is none. With JSON, `get` leaves out no maps and no lists, and
+a text over several lines is no error. For the same path, both have the same entry, so `paths` shows the value behind an alias too.
 
 | Field | What it is |
 |---|---|
@@ -124,6 +124,9 @@ several lines is no error.
 
 For a version, take `value`, because many programs make 1.1 of the number 1.10. `ymlio why` shows what programs with YAML 1.1 read. If a
 map or a list has tags such as `!Ref` in it, `data` is without them, and a note says so.
+
+In a template of Helm or Jinja, `paths` lists what is written in the file, with an action such as `{{ .Values.image }}` as a text, and not
+what the template makes of it. `get` refuses the same values as without JSON.
 
 The exit code is 2 if JSON cannot hold the data: if a map has a key twice, if a value contains itself, or if all values from one file
 together would become more than 10 MB plus ten times its size, for example through aliases. For a folder, the list has the other files then,
