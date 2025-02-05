@@ -1,4 +1,4 @@
-//! `ymlio --library`, with which the Python module asks the program.
+//! `ymlio --library`, with which the modules for Python and JavaScript ask the program.
 
 #[cfg(test)]
 mod workplace;
@@ -52,19 +52,37 @@ impl Json {
     }
 }
 
-fn send(place: &Workplace, fields: &str) -> Ran {
+fn send(place: &Workplace, language: &str, fields: &str) -> Ran {
     let version = env!("CARGO_PKG_VERSION");
-    place.run_with(&format!("{{\"version\": \"{version}\", {fields}}}"), &["--library"])
+    let request = format!("{{\"version\": \"{version}\", \"language\": \"{language}\", {fields}}}");
+    place.run_with(&request, &["--library"])
 }
 
 /// The answer is one line of JSON and all that the program says.
 #[track_caller]
-fn ask(place: &Workplace, fields: &str) -> Json {
-    let ran = send(place, fields);
+fn ask_in(language: &str, place: &Workplace, fields: &str) -> Json {
+    let ran = send(place, language, fields);
     assert_eq!((ran.code, ran.messages.as_str()), (0, ""), "{fields}");
     assert_eq!(ran.output.matches('\n').count(), 1, "{}", ran.output);
     assert!(parse(&ran.output).is_json(), "{}", ran.output);
     Json(ran.output)
+}
+
+/// Asks as Python. JavaScript gets the same messages in its own words.
+#[track_caller]
+fn ask(place: &Workplace, fields: &str) -> Json {
+    let answer = ask_in("python", place, fields);
+    if !fields.contains("\"do\": \"save\"") {
+        let in_javascript = |message: String| {
+            let words = ["create", "replace", "yaml"].iter().fold(message, |message, name| {
+                message.replace(&format!("{name}=True"), &format!("{{ {name}: true }}"))
+            });
+            words.replace("such as document=1:", "such as { document: 1 }:")
+        };
+        let expected: Vec<String> = answer.messages().into_iter().map(in_javascript).collect();
+        assert_eq!(ask_in("javascript", place, fields).messages(), expected, "{fields}");
+    }
+    answer
 }
 
 /// A question about a text. The document is JSON.
@@ -350,6 +368,7 @@ fn get_gives_values_and_source_gives_the_text() {
     let fields = format!("\"file\": null, \"text\": {}, \"document\": null", string(odd));
     let ran = send(
         &Workplace::new(&[]),
+        "python",
         &format!("\"do\": \"get\", \"path\": \"\", {fields}"),
     );
     assert_eq!(
@@ -485,6 +504,78 @@ fn paths_lists_what_the_program_lists() {
         "null",
         true,
     );
+}
+
+/// `JSON.parse` refuses NaN and rounds a large number, so these come as a text behind a zero character.
+#[test]
+fn javascript_gets_every_number_as_it_is() {
+    let place = Workplace::new(&[]);
+    let value = |yaml: &str| {
+        let text = string(&format!("a: {yaml}\n"));
+        let fields = format!("\"do\": \"get\", \"file\": null, \"text\": {text}, \"document\": null, \"path\": \"a\"");
+        let answer = ask_in("javascript", &place, &fields).0;
+        let value = answer
+            .strip_prefix("{\"value\": ")
+            .and_then(|rest| rest.strip_suffix("}\n"));
+        value.unwrap_or_else(|| panic!("{answer}")).to_string()
+    };
+    for (yaml, expected) in [
+        ("9007199254740991", "9007199254740991"),
+        ("9007199254740992", r#""\u00009007199254740992""#),
+        ("-9007199254740991", "-9007199254740991"),
+        ("-9007199254740992", r#""\u0000-9007199254740992""#),
+        ("+0099999999999999999999", r#""\u000099999999999999999999""#),
+        ("0x3FFFFFFFFFFFFF", r#""\u000018014398509481983""#),
+        ("9007199254740993.0", "9007199254740992.0"),
+        ("1e300", "1e300"),
+        (".nan", r#""\u0000NaN""#),
+        ("[.inf, -.inf, 1.0]", r#"["\u0000Infinity", "\u0000-Infinity", 1.0]"#),
+        ("[null, true, '1', NaN]", r#"[null, true, "1", "NaN"]"#),
+        (r#""\0NaN""#, r#""\u0000\u0000NaN""#),
+        (r#""x\0""#, r#""x\u0000""#),
+        (r#"{"\0": ""}"#, r#"{"\u0000": ""}"#),
+    ] {
+        assert_eq!(value(yaml), expected, "{yaml}");
+    }
+    let fields = "\"do\": \"paths\", \"file\": null, \"text\": \"a: .inf\", \"document\": null, \"path\": \"\"";
+    let entries = ask_in("javascript", &place, fields).0;
+    assert!(entries.contains(r#""value": "\u0000Infinity""#), "{entries}");
+}
+
+/// 1.0 is 1 there, so writing it again is no change.
+#[test]
+fn a_number_from_javascript_can_have_lost_its_point() {
+    let place = Workplace::new(&[]);
+    for (old, new, python, javascript) in [
+        ("1.0", "1", "1", "1.0"),
+        ("1.50", "1.5", "1.50", "1.50"),
+        ("-0.0", "0", "0", "-0.0"),
+        ("1e3", "1000", "1000", "1e3"),
+        ("0x1F", "31", "0x1F", "0x1F"),
+        ("1.0", "2", "2", "2"),
+        ("1", "true", "true", "true"),
+        (".nan", "1", "1", "1"),
+        (
+            "9007199254740993",
+            "9007199254740992",
+            "9007199254740992",
+            "9007199254740992",
+        ),
+    ] {
+        for (language, expected) in [("python", python), ("javascript", javascript)] {
+            let fields = format!(
+                "\"do\": \"change\", \"file\": null, \"text\": \"a: {old}\\n\", \"document\": null, \"steps\": [{}], \
+                 \"create\": false, \"yaml\": false, \"replace\": false",
+                set("a", new)
+            );
+            let changed = ask_in(language, &place, &fields).at("text");
+            assert_eq!(
+                changed,
+                format!("a: {expected}\n"),
+                "{language}: {new} in place of {old}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -847,8 +938,10 @@ fn a_request_that_nobody_understands_is_refused() {
             "the request has a field too many",
         ),
     ] {
-        send(&place, &fields).expect(2, "", &[&format!("error: {message}\n")]);
+        send(&place, "python", &fields).expect(2, "", &[&format!("error: {message}\n")]);
     }
+    let ruby = send(&place, "ruby", "\"do\": \"get\"");
+    ruby.expect(2, "", &["error: the request has no language of a module\n"]);
     let with_words = place.run_with("{}", &["--library", "a.yml"]);
     with_words.expect(
         2,
@@ -873,7 +966,7 @@ fn nobody_can_type_a_request() {
     let place = Workplace::new(&[]);
     let mut command = place.command(&["--library"]);
     let output = command.stdin(std::fs::File::open(name).unwrap()).output().unwrap();
-    let message = "error: --library is for the Python module, which sends a request in a pipe\n";
+    let message = "error: --library is for the modules of Python and JavaScript, which send a request in a pipe\n";
     assert_eq!(
         (output.status.code(), output.stderr.as_slice()),
         (Some(2), message.as_bytes())

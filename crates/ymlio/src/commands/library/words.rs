@@ -1,5 +1,6 @@
-//! What an answer says. It can end in a log, so it has the words of Python and no value or comment of a file.
+//! What an answer says. It can end in a log, so it has the words of the language and no value or comment of a file.
 
+use super::language::Language;
 use crate::failure::{Cause, Failure, Message};
 use ymlio_core::text::visible;
 use ymlio_core::{Advice, Note, json};
@@ -88,14 +89,18 @@ fn without_action(text: &str) -> Option<(String, Option<usize>)> {
     ))
 }
 
-/// The sentence of the program, with the words of Python in place of its flags.
-pub(super) fn error_text(message: &Message) -> String {
+/// The sentence of the program, with the words of the language in place of its flags.
+pub(super) fn error_text(message: &Message, language: Language) -> String {
+    let create = language.switch("create");
     let mut text = message
         .text
-        .replace("--create adds all of it", "create=True adds all of it");
+        .replace("--create adds all of it", &format!("{create} adds all of it"));
     if let Some((sentence, list)) = text.split_once(", choose one with --document:\n") {
         text = match list.split_whitespace().next() {
-            Some(first) => format!("{sentence}, choose one such as document={first}:\n{list}"),
+            Some(first) => {
+                let argument = language.argument("document", first);
+                format!("{sentence}, choose one such as {argument}:\n{list}")
+            }
             None => MORE_DOCUMENTS.into(),
         };
     }
@@ -108,7 +113,7 @@ pub(super) fn error_text(message: &Message) -> String {
     let names_the_right_one = text.contains(" typo of ") || text.contains(", but there is ");
     for tip in &message.tips {
         if tip.starts_with("--create adds") {
-            text.push_str(", create=True adds it as a new key");
+            text.push_str(&format!(", {create} adds it as a new key"));
         } else if tip.starts_with("every entry is [*]") {
             text.push_str(", every entry is [*]");
         } else if tip.starts_with("did you mean ") && !names_the_right_one {
@@ -118,7 +123,8 @@ pub(super) fn error_text(message: &Message) -> String {
     text
 }
 
-pub(super) fn note_text(note: &Note) -> String {
+pub(super) fn note_text(note: &Note, language: Language) -> String {
+    let yaml = language.switch("yaml");
     // a comment comes last, and so does a tip for the shell
     let ends = [": #", ", and in bash"].iter().filter_map(|end| note.message.find(end));
     let text = ends.min().and_then(|end| note.message.get(..end));
@@ -127,12 +133,12 @@ pub(super) fn note_text(note: &Note) -> String {
         // a password such as !a1 is a type for YAML
         _ if text.contains(" of the type ") => "the value has another type now".into(),
         None => text.into(),
-        Some(Advice::ChangeComment) => format!("{text}, 'VALUE # COMMENT' with yaml=True changes both"),
+        Some(Advice::ChangeComment) => format!("{text}, 'VALUE # COMMENT' with {yaml} changes both"),
         Some(Advice::KeepAsText) if text.starts_with("the value was ") => text.into(),
         Some(Advice::KeepAsText) if text.ends_with(" is read as a comment") => {
             "the end of the new value is read as a comment".into()
         }
-        Some(_) => "not every program reads the new value as it looks, without yaml=True it is a text".into(),
+        Some(_) => format!("not every program reads the new value as it looks, without {yaml} it is a text"),
     }
 }
 

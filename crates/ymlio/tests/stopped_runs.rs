@@ -94,7 +94,7 @@ fn a_script_that_saves_after_a_kill_undoes_the_changes_first() {
     let before = ymlio_core::json::string(&place.read(name));
     let version = env!("CARGO_PKG_VERSION");
     let fields = format!("\"file\": \"{name}\", \"text\": \"b: 3\\n\", \"before\": {before}, \"document\": null");
-    let request = format!("{{\"version\": \"{version}\", \"do\": \"save\", {fields}}}");
+    let request = format!("{{\"version\": \"{version}\", \"language\": \"python\", \"do\": \"save\", {fields}}}");
     let ran = place.run_with(&request, &["--library"]);
     assert!(ran.code == 0 && ran.messages.is_empty(), "{}", ran.messages);
     // the killed run perhaps came to this file, and then the script has read a value that is gone now

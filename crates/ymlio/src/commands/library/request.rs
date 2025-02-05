@@ -1,5 +1,6 @@
 //! Reads the request. Everything in it has to be there, so that a mistake of the module is noticed at once.
 
+use super::language::Language;
 use crate::failure::{Failure, Result};
 use ymlio_core::reader::Meaning;
 use ymlio_core::{Kind, NodeId, Options, Style, Templates, TokenKind, Tree, parse_with};
@@ -7,6 +8,7 @@ use ymlio_core::{Kind, NodeId, Options, Style, Templates, TokenKind, Tree, parse
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub(super) struct Request {
+    pub(super) language: Language,
     /// The name for messages, and the place to write.
     pub(super) file: Option<String>,
     pub(super) text: String,
@@ -60,7 +62,7 @@ pub(super) fn parse_json(text: &str) -> Tree<'_> {
     parse_with(text, options)
 }
 
-/// Python can have half of a character in a text and writes it as `\ud800`.
+/// Python and JavaScript can have half of a character in a text, and JSON writes it as `\ud800`.
 pub(super) fn has_half_character(tree: &Tree) -> bool {
     let first = tree.problems().first().filter(|problem| problem.code == "wrong-escape");
     let escape = first.and_then(|problem| tree.text().get(problem.place?.offset..));
@@ -83,6 +85,7 @@ impl Request {
             let message = format!("the module has the version {version}, and the program has {VERSION}");
             return Err(Failure::new(message).tip("install ymlio again"));
         }
+        let language = Language::read(&fields.text("language")?).ok_or_else(|| lacks("language of a module"))?;
         let task = match fields.text("do")?.as_str() {
             "change" => Task::Change {
                 steps: fields.steps()?,
@@ -108,11 +111,12 @@ impl Request {
         if file.is_none() && matches!(task, Task::Save(_)) {
             return Err(lacks("file to write"));
         }
-        // all of them have the version and what to do
-        let count = 2 + 3 + if matches!(task, Task::Change { .. }) { 4 } else { 1 };
+        // all of them have the version, the language and what to do
+        let count = 3 + 3 + if matches!(task, Task::Change { .. }) { 4 } else { 1 };
         let (text, document) = (fields.text("text")?, fields.text_or_null("document")?);
         fields.has_only(count)?;
         Ok(Request {
+            language,
             file,
             text,
             document,

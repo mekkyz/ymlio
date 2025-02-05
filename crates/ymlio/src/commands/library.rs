@@ -1,5 +1,6 @@
-//! `ymlio --library`: answers one request of the Python module. It is no command and can change with every version.
+//! `ymlio --library`: answers one request of the module for Python or JavaScript. It is no command and can change with every version.
 
+mod language;
 mod request;
 mod value;
 mod words;
@@ -13,9 +14,10 @@ use crate::input::{Source, settle, shown_name};
 use crate::output::{keep_notes, plural, print_bytes, take_notes};
 use crate::places::{Choice, Wanted, document_names};
 use crate::writing::write_named;
+use language::Language;
 use request::{Request, Step, Task, Value, Way, has_half_character, parse_json};
 use std::io::{IsTerminal, Read};
-use value::{single_as_json, value_as_json, word_as_json};
+use value::{is_same_number, single_as_json, value_as_json, word_as_json};
 use words::{error, error_text, note, note_text, without_values};
 use ymlio_core::reader::Meaning;
 use ymlio_core::{Action, Changed, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, json};
@@ -30,7 +32,7 @@ pub(crate) fn answer(words: &[String]) -> Result<Answer> {
     let mut input = std::io::stdin().lock();
     if input.is_terminal() {
         return Err(Failure::new(
-            "--library is for the Python module, which sends a request in a pipe",
+            "--library is for the modules of Python and JavaScript, which send a request in a pipe",
         ));
     }
     let mut json = String::new();
@@ -93,7 +95,7 @@ impl Request {
             let said = take_notes().into_iter().map(Note::new);
             for new in said.chain(changed.notes) {
                 let line = new.place.map(|place| place.line);
-                let new = note(&self.named(&note_text(&new)), line);
+                let new = note(&self.named(&note_text(&new, self.language)), line);
                 if !notes.contains(&new) {
                     notes.push(new);
                 }
@@ -117,7 +119,11 @@ impl Request {
             return false;
         };
         match new {
-            Value::Word(json) => word_as_json(json).is_some_and(|new| new == single_as_json(tree, old)),
+            Value::Word(json) => word_as_json(json).is_some_and(|new| {
+                let old = single_as_json(tree, old);
+                // JavaScript cannot tell 1 from 1.0
+                new == old || self.language == Language::JavaScript && is_same_number(&new, &old)
+            }),
             Value::Text(text) => is_date(tree, old) && *text == tree.value(old),
             Value::Several(_) => false,
         }
@@ -138,7 +144,8 @@ impl Request {
                 (Work::Set { wanted, value }, read_as)
             }
             Some(_) if way.is_yaml => {
-                let message = "yaml=True reads a text as YAML, and the new value is no text";
+                let argument = self.language.switch("yaml");
+                let message = format!("{argument} reads a text as YAML, and the new value is no text");
                 return Err(Failure::new(message));
             }
             Some(Value::Word(json) | Value::Several(json)) => {
@@ -158,13 +165,13 @@ impl Request {
         };
         let mut changed = change_text(call, source, &tree, &request)?;
         if let Some(new) = new.filter(|_| !way.replaces) {
-            check_kinds(&tree, &changed, new)?;
+            check_kinds(&tree, &changed, new, self.language)?;
         }
         changed.notes = plain_notes(&tree, changed.notes);
         Ok(Some(changed))
     }
 
-    /// The value for Python, or the text of it.
+    /// The value for the script, or the text of it.
     fn get(&self, call: &Call, path: &str, is_source: bool) -> Result<String> {
         let (source, choice) = (self.source(), self.choice());
         let tree = source.tree()?;
@@ -181,7 +188,7 @@ impl Request {
                 let text = json::string(&shown.single.unwrap_or(shown.text));
                 return Ok(format!("{{\"source\": {text}}}"));
             }
-            let value = value_as_json(&tree, tree.find(document, &path)?.value)?;
+            let value = value_as_json(&tree, tree.find(document, &path)?.value, self.language)?;
             Ok(format!("{{\"value\": {value}}}"))
         });
         answer.map_err(|problem| choice.explain(call, &source, &tree, &wanted, problem))
@@ -196,7 +203,7 @@ impl Request {
         for (document, lines) in found {
             let document = json::string(names.get(document).map_or("", String::as_str));
             for line in lines {
-                let (path, value) = (json::string(&line.path), value_as_json(&tree, line.id)?);
+                let (path, value) = (json::string(&line.path), value_as_json(&tree, line.id, self.language)?);
                 let line = line.number;
                 entries.push(format!(
                     "{{\"path\": {path}, \"value\": {value}, \"line\": {line}, \"document\": {document}}}"
@@ -231,7 +238,10 @@ impl Request {
     }
 
     fn explain(&self, failure: &Failure) -> String {
-        let texts = failure.messages.iter().map(|message| self.named(&error_text(message)));
+        let texts = failure
+            .messages
+            .iter()
+            .map(|message| self.named(&error_text(message, self.language)));
         let first = failure.messages.first();
         let cause = first.map(|message| message.cause).unwrap_or_default();
         error(&texts.collect::<Vec<_>>().join("\n"), cause)
@@ -257,7 +267,8 @@ fn is_date(tree: &Tree, value: NodeId) -> bool {
 }
 
 /// Stops at what nobody would see in a script: a text in place of a number, or a single value in place of many.
-fn check_kinds(tree: &Tree, changed: &Changed, new: &Value) -> Result<()> {
+fn check_kinds(tree: &Tree, changed: &Changed, new: &Value, language: Language) -> Result<()> {
+    let argument = language.switch("replace");
     let (is_text, is_single) = (matches!(new, Value::Text(_)), !matches!(new, Value::Several(_)));
     for change in &changed.changes {
         let Ok(found) = tree.find(change.document, &change.path) else {
@@ -283,7 +294,7 @@ fn check_kinds(tree: &Tree, changed: &Changed, new: &Value) -> Result<()> {
         };
         let path = change.path.to_string();
         let path = if path.is_empty() { "the document" } else { &path };
-        let message = format!("{path} is {what} and {danger}, only replace=True allows that");
+        let message = format!("{path} is {what} and {danger}, only {argument} allows that");
         let place = tree.place(tree.node(found.key.unwrap_or(found.value)).outer_start);
         return Err(Problem::new("", message, "").at(place).into());
     }

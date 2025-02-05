@@ -1,18 +1,24 @@
 //! Writes a value of the file as JSON, as YAML 1.2 reads it.
 
+use super::language::Language;
 use std::collections::HashSet;
 use ymlio_core::json::string;
 use ymlio_core::reader::{Meaning, read};
 use ymlio_core::{Kind, NodeId, Problem, Result, Tree};
 
+/// JSON has no number for what stands behind it in a text, and `JSON.parse` would refuse or change it.
+const MARK: &str = "\\u0000";
+/// The largest whole number that JavaScript has exactly, 2 to the power of 53 without 1.
+const LARGEST_EXACT: u64 = (1 << 53) - 1;
 /// Python reads JSON only a little deeper.
 const DEEPEST: usize = 400;
 /// Aliases and merge keys can make a small file endless.
 const MOST_VALUES: usize = 1_000_000;
 
-pub(super) fn value_as_json(tree: &Tree, value: NodeId) -> Result<String> {
+pub(super) fn value_as_json(tree: &Tree, value: NodeId, language: Language) -> Result<String> {
     let mut writer = Writer {
         tree,
+        language,
         json: String::new(),
         count: 0,
     };
@@ -59,8 +65,33 @@ fn long_number(word: &str) -> Option<String> {
     is_decimal.then(|| format!("{sign}{digits}"))
 }
 
+/// For JavaScript. A text that starts with the mark gets a second one.
+fn marked(json: String) -> String {
+    if let Some(text) = json.strip_prefix('"') {
+        return if text.starts_with(MARK) {
+            format!("\"{MARK}{text}")
+        } else {
+            json
+        };
+    }
+    let digits = json.trim_start_matches('-');
+    let is_whole = digits.bytes().all(|byte| byte.is_ascii_digit());
+    let is_exact = digits.parse().is_ok_and(|number: u64| number <= LARGEST_EXACT);
+    if matches!(digits, "NaN" | "Infinity") || is_whole && !is_exact {
+        return format!("\"{MARK}{json}\"");
+    }
+    json
+}
+
+/// True for 1 and a 1.0 in the file, but not for two large whole numbers.
+pub(super) fn is_same_number(new: &str, old: &str) -> bool {
+    let numbers = (new.parse::<f64>(), old.parse::<f64>());
+    old.contains(['.', 'e']) && matches!(numbers, (Ok(new), Ok(old)) if new == old)
+}
+
 struct Writer<'t> {
     tree: &'t Tree<'t>,
+    language: Language,
     json: String,
     count: usize,
 }
@@ -98,7 +129,13 @@ impl Writer<'_> {
                 }
                 self.json.push(']');
             }
-            Kind::Scalar | Kind::Alias => self.json.push_str(&single_as_json(tree, value)),
+            Kind::Scalar | Kind::Alias => {
+                let json = single_as_json(tree, value);
+                self.json.push_str(&match self.language {
+                    Language::Python => json,
+                    Language::JavaScript => marked(json),
+                });
+            }
         }
         Ok(())
     }

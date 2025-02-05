@@ -69,7 +69,7 @@ def ask(**request: object) -> Dict[str, Any]:
     import subprocess
 
     try:
-        question = json.dumps({"version": VERSION, **request}, ensure_ascii=False).encode()
+        question = json.dumps({"version": VERSION, "language": "python", **request}, ensure_ascii=False).encode()
     except UnicodeEncodeError:
         message = "a text or a name has half of a character, such as \\ud800, and no file can hold that, take it out first"
         raise ValueError(message) from None
