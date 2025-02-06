@@ -39,8 +39,14 @@ class Note(NamedTuple):
 def open(file: Union[str, "os.PathLike[str]"]) -> "Yaml":
     """Reads a YAML file. It stays as it is until save."""
     name = os.fspath(file)
-    with io.open(name, "rb") as opened:
-        content = opened.read()
+    try:
+        with io.open(name, "rb") as opened:
+            content = opened.read()
+    except OSError:
+        # the error would show the whole text
+        if "\n" in os.fsdecode(name):
+            raise TypeError("open takes the name of a file, and ymlio.Yaml(text) takes a text") from None
+        raise
     return Yaml(content, name)
 
 
@@ -91,7 +97,7 @@ class Yaml:
             return default
 
     def source(self, path: str, *, document: Document = None) -> str:
-        """The text of the value as it is in the file, such as 1.10 for the number 1.1."""
+        """The value as it is written in the file, such as 1.10 for the number 1.1, and a text with its quotes."""
         return str(self._ask("source", document, path=_checked(path))["source"])
 
     def paths(self, path: str = "", *, document: Document = None) -> List[Entry]:

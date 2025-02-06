@@ -105,6 +105,8 @@ class Document(Case):
         path = self.write("compose.yml", COMPOSE)
         self.assertEqual(ymlio.open(path).text, COMPOSE)
         self.stops(FileNotFoundError, ymlio.open, "nothing.yml")
+        for text in ["a: hunter2\n", b"a: hunter2\n" * 1000]:
+            self.assertIn("ymlio.Yaml(text)", str(self.stops(TypeError, ymlio.open, text)))
 
     def test_a_text_and_bytes_stay_as_they_are(self):
         for text in ["a: 1\r\nä: '\u2028 \U0001f600'\r\n", "\ufeffa: 1", ""]:
@@ -118,21 +120,25 @@ class Document(Case):
         self.assertEqual(len(doc.paths()), 3)
 
     def test_values_of_python_and_their_text(self):
-        doc = ymlio.Yaml("a: 1.10\nb: no\nc: False\nd:\ne: [.inf, 0x1F, 2026-01-02]\nf: |\n  x\n  \\ty\n")
+        doc = ymlio.Yaml("a: 1.10\nb: no\nc: False\nd:\ne: [.inf, 0x1F, 2026-01-02]\nf: |\n  x\n  \\ty\ng: '1'\n")
         for path, value, source in [
             ("a", 1.1, "1.10"),
             ("b", "no", "no"),
             ("c", False, "False"),
             ("d", None, ""),
             ("e", [float("inf"), 31, "2026-01-02"], "[.inf, 0x1F, 2026-01-02]"),
-            ("f", "x\n\\ty\n", "x\n\\ty\n"),
+            ("f", "x\n\\ty\n", "|\n  x\n  \\ty\n"),
+            ("g", "1", "'1'"),
         ]:
             found = doc.get(path)
             self.assertEqual((type(found), found, doc.source(path)), (type(value), value, source))
         before = doc.text
-        for path in ["a", "c", "d", "e[1]", "e[2]", "f"]:
+        for path in ["a", "c", "d", "e[1]", "e[2]", "f", "g"]:
             doc.set(path, doc.get(path))
         self.assertEqual((doc.text, doc.notes), (before, []))
+        for path in ["a", "e", "f", "g"]:
+            doc.set("copy", doc.source(path), yaml=True)
+            self.assertEqual((doc.get("copy"), doc.source("copy")), (doc.get(path), doc.source(path)))
 
     def test_a_default_for_what_is_not_there(self):
         doc = ymlio.Yaml("a: {b: null}\nc: {{ x }}\n")

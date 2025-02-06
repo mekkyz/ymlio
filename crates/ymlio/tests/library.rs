@@ -77,7 +77,9 @@ fn ask(place: &Workplace, fields: &str) -> Json {
             let words = ["create", "replace", "yaml"].iter().fold(message, |message, name| {
                 message.replace(&format!("{name}=True"), &format!("{{ {name}: true }}"))
             });
-            words.replace("such as document=1:", "such as { document: 1 }:")
+            words
+                .replace("such as document=1:", "such as { document: 1 }:")
+                .replace("pass True or False", "pass true or false")
         };
         let expected: Vec<String> = answer.messages().into_iter().map(in_javascript).collect();
         assert_eq!(ask_in("javascript", place, fields).messages(), expected, "{fields}");
@@ -272,7 +274,14 @@ fn the_type_of_a_value_decides_how_it_is_written() {
 #[test]
 fn a_change_of_the_type_or_of_a_whole_map_needs_replace() {
     let text = "n: 3\nd: 2026-01-02\nw: true\nr: no\ne:\nm: {a: 1, b: 2}\nl:\n  - 1\nf: {}\nx: &x 4\ny: *x\nt: '5'\n";
-    let is_a_text = |what: &str| format!("{what} and the new value is a text, only replace=True allows that");
+    let is_a_text = |what: &str| {
+        let way_out = match what.rsplit(' ').next() {
+            Some("number") => "so pass a number, or a text with replace=True",
+            Some("false") => "so pass True or False, or a text with replace=True",
+            _ => "yaml=True writes a date and replace=True a text",
+        };
+        format!("{what} and the new value is a text, {way_out}")
+    };
     let is_single =
         |what: &str| format!("{what} and a single value would replace all of it, only replace=True allows that");
     for (path, value, expected) in [
@@ -326,7 +335,7 @@ fn get_gives_values_and_source_gives_the_text() {
                 k: 2026-01-02\nl: no\nm: !!int '3'\nn: *l\no: &o 0x1F\np: *o\nq: '3'\nr: !!float 3\ns: 1e3\n\
                 t: 340282366920938463463374607431768211456\n";
     for (path, value, source) in [
-        ("a", "\"x # y\"", "x # y"),
+        ("a", "\"x # y\"", "'x # y'"),
         ("b", "10", "010"),
         ("c", "1.1", "1.10"),
         ("d", "false", "False"),
@@ -335,13 +344,13 @@ fn get_gives_values_and_source_gives_the_text() {
         ("g", "{\"h\": 1}", "{h: 1}"),
         ("i", "[1, 2]", "- 1\n# two\n- 2\n"),
         ("i[1]", "2", "2"),
-        ("j", "\"one\\ntwo\\n\"", "one\ntwo\n"),
+        ("j", "\"one\\ntwo\\n\"", "|\n  one\n  two\n"),
         ("k", "\"2026-01-02\"", "2026-01-02"),
         ("l", "\"no\"", "no"),
-        ("m", "3", "3"),
+        ("m", "3", "!!int '3'"),
         ("p", "31", "0x1F"),
-        ("q", "\"3\"", "3"),
-        ("r", "3.0", "3"),
+        ("q", "\"3\"", "'3'"),
+        ("r", "3.0", "!!float 3"),
         ("s", "1000.0", "1e3"),
         (
             "t",
@@ -352,11 +361,13 @@ fn get_gives_values_and_source_gives_the_text() {
         assert_eq!(get(text, path).0, format!("{{\"value\": {value}}}\n"), "{path}");
         let path_only = format!("\"path\": {}", string(path));
         assert_eq!(question("source", text, "null", &path_only).at("source"), source);
-        let printed = Workplace::new(&[]).run_with(text, &["get", "-", path]).output;
-        assert_eq!(
-            printed.strip_suffix('\n').unwrap(),
-            source.strip_suffix('\n').unwrap_or(source)
-        );
+        // so that a script can copy it
+        if !source.is_empty() {
+            for start in ["z: 1\n", "z: {}\n"] {
+                let copied = change(&format!("{text}{start}"), &[set_text("z", source)], "yaml=True").at("text");
+                assert_eq!(get(&copied, "z").0, get(text, path).0, "{copied}");
+            }
+        }
     }
     get(text, "[*]").fails(
         "a.yml: [*] means several values and get gives only one, paths lists all of them",
@@ -382,6 +393,44 @@ fn get_gives_values_and_source_gives_the_text() {
         false,
     );
     get("# nothing\n", "g").fails("a.yml: there is no document 1, the text has 0", "null", true);
+}
+
+#[test]
+fn a_key_with_a_dot_is_not_missing() {
+    let text = "m:\n  a.b/c: 1\n  x: {y: 1}\n";
+    let message =
+        "a.yml: there is nothing at m.a: there is a key \"a.b/c\", write it in double quotes because of the dot";
+    get(text, "m.a.b/c").fails(&format!("{message} (line 2)"), "2", false);
+    for arguments in ["", "create=True"] {
+        let answer = change(text, &[set("m.a.b/c", "2")], arguments);
+        assert!(answer.messages()[0].starts_with(message), "{}", answer.0);
+        assert!(!answer.0.contains("create"), "{}", answer.0);
+        assert_eq!(answer.at("error.is_missing"), "false");
+    }
+    change(text, &[delete("m.a.b/c")], "").fails(&format!("{message} (line 2)"), "2", false);
+    for path in ["m.x.a.b", "m.b.c", "m.\"a.b\".c"] {
+        assert!(change(text, &[set(path, "2")], "create=True").has("text"), "{path}");
+    }
+}
+
+#[test]
+fn a_template_action_is_no_map() {
+    let text = "a: {{ .x }}\nb: [1, {{ .y }}]\nc: 1\nd: {{e: 1}: 2}\n";
+    let action = |line: usize| {
+        format!(
+            "a.yml: a template action on line {line} belongs to this value, so only the template decides what it is"
+        )
+    };
+    for (path, line) in [("a", 1), ("b", 2), ("", 1), ("b[1]", 2)] {
+        get(text, path).fails(&action(line), &line.to_string(), false);
+    }
+    assert_eq!(
+        (get(text, "c").at("value"), get(text, "b[0]").at("value")),
+        ("1".into(), "1".into())
+    );
+    assert!(get(text, "d").has("value"));
+    let source = question("source", text, "null", "\"path\": \"a\"").at("source");
+    assert_eq!(source, "{{ .x }}");
 }
 
 #[test]

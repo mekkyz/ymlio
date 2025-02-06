@@ -23,6 +23,13 @@ impl Language {
         }
     }
 
+    pub(super) fn true_or_false(self) -> &'static str {
+        match self {
+            Language::Python => "True or False",
+            Language::JavaScript => "true or false",
+        }
+    }
+
     pub(super) fn switch(self, name: &str) -> String {
         let on = match self {
             Language::Python => "True",

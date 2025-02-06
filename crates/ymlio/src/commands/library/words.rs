@@ -36,6 +36,13 @@ const OPEN_CODES: &[&str] = &[
 
 const MORE_DOCUMENTS: &str = "this is more than one document";
 
+/// The key is there, and only the path is wrong.
+const KEY_WITH_DOT: &str = ", write it in double quotes because of the dot";
+
+pub(super) fn is_key_with_dot(message: &str) -> bool {
+    message.contains(KEY_WITH_DOT)
+}
+
 /// What the program says in front of all names in a list.
 const ITEM_NAMES: &str = ": the items have the ";
 
@@ -48,6 +55,9 @@ pub(super) fn without_values(mut failure: Failure, path: &str) -> Failure {
             // only the template knows if something is there
             (message.cause.is_missing, message.cause.line) = (false, line);
             continue;
+        }
+        if is_key_with_dot(&message.text) {
+            message.cause.is_missing = false;
         }
         let Cause { code, line, .. } = message.cause;
         message.text = match code {
@@ -107,12 +117,21 @@ pub(super) fn error_text(message: &Message, language: Language) -> String {
     if text.ends_with(MORE_DOCUMENTS) {
         text = "the new value has more than one document".into();
     }
+    // nobody wants to create it below a wrong key
+    if let Some((before, _)) = text
+        .split_once(". The rest of the path")
+        .filter(|_| is_key_with_dot(&text))
+    {
+        text = before.into();
+    }
     if text.contains(" in place of [-") {
         text.push_str(", items cannot be counted from the end");
     }
     let names_the_right_one = text.contains(" typo of ") || text.contains(", but there is ");
     for tip in &message.tips {
-        if tip.starts_with("--create adds") {
+        if tip.starts_with("if it is mounted into a container") {
+            text.push_str(&format!(", {tip}"));
+        } else if tip.starts_with("--create adds") {
             text.push_str(&format!(", {create} adds it as a new key"));
         } else if tip.starts_with("every entry is [*]") {
             text.push_str(", every entry is [*]");

@@ -111,6 +111,13 @@ impl Writer<'_> {
         let tree = self.tree;
         let value = self.enter(value, depth)?;
         match tree.node(value).kind {
+            Kind::Map if tree.bare_action(value).is_some() => {
+                let line = tree.place(tree.node(value).span.start).line;
+                let message = format!(
+                    "a template action on line {line} belongs to this value, so only the template decides what it is"
+                );
+                return Err(self.problem("template-action", message, value));
+            }
             Kind::Map => {
                 let entries = self.entries(value, depth)?;
                 self.json.push('{');

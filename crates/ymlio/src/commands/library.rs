@@ -18,7 +18,7 @@ use language::Language;
 use request::{Request, Step, Task, Value, Way, has_half_character, parse_json};
 use std::io::{IsTerminal, Read};
 use value::{is_same_number, single_as_json, value_as_json, word_as_json};
-use words::{error, error_text, note, note_text, without_values};
+use words::{error, error_text, is_key_with_dot, note, note_text, without_values};
 use ymlio_core::reader::Meaning;
 use ymlio_core::{Action, Changed, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, json};
 
@@ -129,6 +129,21 @@ impl Request {
         }
     }
 
+    /// To create `a: {b: 1}` beside a key `a.b` is never meant.
+    fn check_dots(&self, call: &Call, source: &Source, tree: &Tree, wanted: &Wanted) -> Result<()> {
+        if wanted.address().is_none_or(|address| address.count_stars() > 0) {
+            return Ok(());
+        }
+        // what else is wrong is found later
+        let Ok((document, path)) = self.choice().one(call, source, tree, wanted) else {
+            return Ok(());
+        };
+        match tree.find(document, &path) {
+            Err(problem) if is_key_with_dot(&problem.message) => Err(problem.into()),
+            _ => Ok(()),
+        }
+    }
+
     /// `None` if nothing changes.
     fn make(&self, call: &Call, source: &Source, step: &Step, way: Way) -> Result<Option<Changed>> {
         let tree = source.tree()?;
@@ -136,6 +151,9 @@ impl Request {
         let new = step.value.as_ref().filter(|_| !way.is_yaml);
         if new.is_some_and(|new| self.is_there_already(call, source, &tree, &wanted, new)) {
             return Ok(None);
+        }
+        if way.creates_path {
+            self.check_dots(call, source, &tree, &wanted)?;
         }
         let (work, read_as) = match &step.value {
             None => (Work::Delete { wanted }, ReadAs::Text),
@@ -185,7 +203,7 @@ impl Request {
         let shown = tree.get(document, &path);
         let answer = shown.and_then(|shown| {
             if is_source {
-                let text = json::string(&shown.single.unwrap_or(shown.text));
+                let text = json::string(&shown.text);
                 return Ok(format!("{{\"source\": {text}}}"));
             }
             let value = value_as_json(&tree, tree.find(document, &path)?.value, self.language)?;
@@ -268,7 +286,7 @@ fn is_date(tree: &Tree, value: NodeId) -> bool {
 
 /// Stops at what nobody would see in a script: a text in place of a number, or a single value in place of many.
 fn check_kinds(tree: &Tree, changed: &Changed, new: &Value, language: Language) -> Result<()> {
-    let argument = language.switch("replace");
+    let replace = language.switch("replace");
     let (is_text, is_single) = (matches!(new, Value::Text(_)), !matches!(new, Value::Several(_)));
     for change in &changed.changes {
         let Ok(found) = tree.find(change.document, &change.path) else {
@@ -276,25 +294,27 @@ fn check_kinds(tree: &Tree, changed: &Changed, new: &Value, language: Language) 
         };
         let old = tree.resolve(found.value).unwrap_or(found.value);
         let count = tree.children(old).count();
-        let what = match kind(tree, old) {
+        let all =
+            |what: String| format!("{what} and a single value would replace all of it, only {replace} allows that");
+        let is_a_text = |what: &str, way_out: String| format!("{what} and the new value is a text, {way_out}");
+        let or_a_text = |what: &str| format!("so pass {what}, or a text with {replace}");
+        let problem = match kind(tree, old) {
             _ if !matches!(change.action, Action::Replace(_)) => continue,
             "map" | "list" if !is_single || count == 0 => continue,
-            "map" if tree.bare_action(old).is_some() => "a template action".into(),
-            "map" => format!("a map with {}", plural(count / 2, "key")),
-            "list" => format!("a list with {}", plural(count, "item")),
-            "number" if is_text => "a number".into(),
-            "bool" if is_text => "true or false".into(),
-            "text" if is_text && is_date(tree, old) => "a date".into(),
+            "map" if tree.bare_action(old).is_some() => all("a template action".into()),
+            "map" => all(format!("a map with {}", plural(count / 2, "key"))),
+            "list" => all(format!("a list with {}", plural(count, "item"))),
+            "number" if is_text => is_a_text("a number", or_a_text("a number")),
+            "bool" if is_text => is_a_text("true or false", or_a_text(language.true_or_false())),
+            "text" if is_text && is_date(tree, old) => {
+                let yaml = language.switch("yaml");
+                is_a_text("a date", format!("{yaml} writes a date and {replace} a text"))
+            }
             _ => continue,
-        };
-        let danger = if count > 0 {
-            "a single value would replace all of it"
-        } else {
-            "the new value is a text"
         };
         let path = change.path.to_string();
         let path = if path.is_empty() { "the document" } else { &path };
-        let message = format!("{path} is {what} and {danger}, only {argument} allows that");
+        let message = format!("{path} is {problem}");
         let place = tree.place(tree.node(found.key.unwrap_or(found.value)).outer_start);
         return Err(Problem::new("", message, "").at(place).into());
     }
