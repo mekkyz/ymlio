@@ -69,17 +69,22 @@ def npm(version, programs, output):
     # npm refuses the name "ymlio", it is too similar to another one
     main = output / "cli"
     names = [f"@{NAME}/{system}-{processor}" for system, processor, _ in TARGETS.values()]
+    source = ROOT / "packaging" / "npm" / main.name
+    files = ["bin/ymlio.js", "index.d.ts", "index.js", "program.js"]
     npm_package(
         main,
         version,
         DESCRIPTION,
-        ["bin"],
+        files,
+        main="index.js",
+        types="index.d.ts",
         bin={NAME: f"bin/{NAME}.js"},
         engines={"node": ">=18"},
         keywords=["yaml", "split", "combine", "lint", "cli"],
         optionalDependencies=dict.fromkeys(names, version),
     )
-    write(main / "bin" / f"{NAME}.js", (ROOT / "packaging" / "npm" / f"{NAME}.js").read_bytes(), 0o755)
+    for name in files:
+        write(main / name, (source / name).read_bytes(), 0o755 if name.startswith("bin") else 0o644)
     write(main / "README.md", (ROOT / "README.md").read_bytes())
 
 

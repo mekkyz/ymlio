@@ -42,6 +42,7 @@ jobs:
         env:
           YAML_TEST_SUITE: ${{ github.workspace }}/target/yaml-test-suite/src
       - run: python3 packaging/python/test_ymlio.py
+      - run: node --test packaging/npm/cli.test.js
 
   rules:
     runs-on: ubuntu-24.04
