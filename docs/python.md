@@ -213,6 +213,8 @@ Deployment/worker 3
 - No message shows a value from the file, because it could be a password in a log.
 - The module is new and [can change with every update](stability.md), so name a fixed version in your requirements.
 
+The same is there [for JavaScript](javascript.md).
+
 ---
 
 Next: [how to write a path](path-syntax.md)

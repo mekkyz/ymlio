@@ -51,7 +51,8 @@ If somebody else changes `compose.yml` in between, `combine` brings the older te
 
 In one file, [at every service](https://ymlio.com/docs/changing-values/#at-every-service), in
 [a whole folder](https://ymlio.com/docs/image-versions/) or in [a Helm template](https://ymlio.com/docs/templates/).
-After `pip install ymlio`, a [Python script](https://ymlio.com/docs/python/) can do it too, with `import ymlio`.
+After `pip install ymlio` or `npm install @ymlio/cli`, a script in [Python](https://ymlio.com/docs/python/) or
+[JavaScript](https://ymlio.com/docs/javascript/) can do it too.
 `ymlio log` shows [who changed a value](https://ymlio.com/docs/log/). For calculations, use [yq](https://github.com/mikefarah/yq).
 
 ```console

@@ -392,6 +392,29 @@ test("what YAML cannot hold, or JavaScript has changed already", () => {
   assert.equal(doc.text, "a: 1\n");
 });
 
+test("every example of the page", () => {
+  // `file: NAME` above a block writes a file, `now: NAME` compares it. `text` is what the script above it prints
+  const page = fs.readFileSync(path.join(ROOT, "docs/javascript.md"), "utf8").replaceAll("\r\n", "\n");
+  const blocks = [...page.matchAll(/^(?:<!-- ([\w ]+): ([^\n]+) -->\n)?```(\w+)\n(.*?)^```$/gms)];
+  assert.equal(blocks.length, (page.split("\n```").length - 1) / 2);
+  let printed = "";
+  const print = (...values) => (printed += `${values.map((value) => (typeof value === "string" ? value : inspect(value))).join(" ")}\n`);
+  const names = vm.createContext({ console: { log: print }, require: (name) => require(path.join(MODULES, name)) });
+  for (const [, mark, name, language, text] of blocks) {
+    if (language === "text") {
+      assert.equal(printed.trimEnd(), text.trimEnd());
+      printed = "";
+      continue;
+    }
+    assert.equal(printed, "", "the page does not show this");
+    if (language === "js") vm.runInContext(text, names);
+    else if (mark === "file") write(name, text);
+    else if (mark === "now") assert.equal(read(name), text);
+    else assert.equal(mark, "not run", `nobody looks at this block:\n${text}`);
+  }
+  assert.equal(printed, "", "the page does not show this");
+});
+
 /** The module in a folder of its own, with another program or without one. */
 function installed(content, mode = 0o755) {
   const modules = path.join(folder, "node_modules/@ymlio");

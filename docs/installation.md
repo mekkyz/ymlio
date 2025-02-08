@@ -69,6 +69,8 @@ installing it:
 npx @ymlio/cli compose.yml
 ```
 
+In a project, `npm install @ymlio/cli` works too, and [a script in JavaScript](javascript.md) can load it then.
+
 ## pipx and uv
 
 On Linux, macOS and Windows, with [pipx](https://pipx.pypa.io) or with [uv](https://docs.astral.sh/uv/), one of the two lines:
