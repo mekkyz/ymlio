@@ -93,10 +93,11 @@ repos:
         entry: ymlio check compose.yml services --at services
         language: system
         pass_filenames: false
+        always_run: true
 ```
 
 Flags such as `--ignore boolean-word` go before the `--`. pre-commit only looks at what you added, so `ymlio check` also stops a commit in
-which you forgot `compose.yml`.
+which you forgot `compose.yml`. `always_run` is for a commit that only deletes a part.
 
 ---
 
