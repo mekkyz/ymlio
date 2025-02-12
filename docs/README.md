@@ -28,6 +28,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 
 - [Error messages and what to do](problems.md): a program refuses your file
 - [Why no is false and 3.10 is 3.1](surprising-values.md): the file loads, but a value arrives as something else
+- [ymlio, yamllint and ryl](yamllint-and-ryl.md): you want to know which program finds what
 - [Get lost comments back](lost-comments.md): a script or an editor wrote the file again
 
 ## Commands

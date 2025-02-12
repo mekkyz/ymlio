@@ -354,7 +354,7 @@ of `ports:`. ymlio does not know which keys a program wants. These tools do:
 - GitHub workflows: [actionlint](https://github.com/rhysd/actionlint)
 - Kubernetes: [kubeconform](https://github.com/yannh/kubeconform)
 
-For the style of a file, such as long lines, there is [yamllint](https://yamllint.readthedocs.io). ymlio has no extension for VS Code. The
+For the style of a file, such as long lines, there are [yamllint and ryl](yamllint-and-ryl.md). ymlio has no extension for VS Code. The
 [YAML extension by Red Hat](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml) shows broken lines and unknown keys
 while you type.
 

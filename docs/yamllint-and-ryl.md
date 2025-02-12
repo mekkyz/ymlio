@@ -1,0 +1,84 @@
+# ymlio, yamllint and ryl
+
+yamllint and ryl check how a YAML file is written. ymlio finds values that programs read differently, and changes or splits files. They
+work well together.
+
+[yamllint](https://yamllint.readthedocs.io) is a linter in Python with rules for the style of a file.
+[ryl](https://github.com/owenlamont/ryl) is a linter in Rust. It has the same rules and some more, and it can format files. If you only
+want one style in all files, take one of them. You do not need ymlio for that.
+
+ryl checks nothing without a configuration. `ryl init` writes one. The table is about its rules, unless it names another one.
+
+| | yamllint 1.38.0 | ryl 0.30.1 | ymlio |
+|---|---|---|---|
+| Indentation, long lines, spaces | yes | yes | no |
+| Repairs the style | no | yes, `ryl check --fix` and `ryl format` | no |
+| A key that is there twice | yes | yes | yes |
+| `country: no` | as a warning | as a warning | yes |
+| `version: 3.10`, which becomes 3.1 | no | no | yes |
+| `22:22`, which can become 1342 | no | yes, with the rule `schema-dependent-values` | yes |
+| Templates of Helm and Jinja | cannot read them | cannot read them | skips them with a note, and changes values in them |
+| Keys and values by a JSON Schema | no | [yes](https://github.com/owenlamont/ryl/blob/main/docs/rules/schema.md) | no |
+| Shows findings in an editor | [through a plugin](https://yamllint.readthedocs.io/en/stable/text_editors.html) | [yes](https://github.com/owenlamont/ryl/blob/main/docs/editor-integration.md) | no |
+| Changes one value, splits a file | no | no | yes |
+
+## The same file
+
+<!-- file: compose.yml -->
+```yaml
+services:
+  web:
+    image: python:3.12
+    ports: [22:22]
+    environment: {COUNTRY: no, VERSION: 3.10}
+  db:
+      image: postgres:17
+```
+
+```console
+$ ymlio lint compose.yml
+compose.yml:4:13: Programs with YAML 1.1 read 22:22 as a number, such as 1342. Write "22:22" in quotes. (base-60)
+compose.yml:5:28: Programs with YAML 1.1 read no as false, others read it as text. Write "no" in quotes if it is a text, or false if it is a switch. (boolean-word)
+compose.yml:5:41: This is read as a number, so 3.10 becomes 3.1. Write "3.10" in quotes if it is a version or a name. (lost-zero)
+3 findings in 1 file
+```
+
+`yamllint compose.yml` reports the `no` in line 5 too, and the six spaces in line 7, which are fine for ymlio.
+
+## Together
+
+`ymlio set` keeps the layout. We changed one value in each of the 278 files of [the comparison](comparison.md), and two of them had a new
+finding then, because the line was too long with the new text. It was the same with yamllint and its own rules, and with ryl and those of
+`ryl init`.
+
+With [pre-commit](https://pre-commit.com), yamllint and ymlio both run before each commit:
+
+```yaml
+repos:
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
+  - repo: local
+    hooks:
+      - id: ymlio-lint
+        name: ymlio lint
+        entry: ymlio lint --
+        language: python
+        additional_dependencies: [ymlio==1.1.0]
+        types: [yaml]
+```
+
+yamllint only warns about `no`, and pre-commit does not show the warnings of a hook that passed. ymlio stops the commit.
+
+If you want to keep one line as it is, each program has a comment of its own. For yamllint it is `# yamllint disable-line`, for ryl
+`# ryl disable-line`, and the one for ymlio [names the rule](lint.md#exceptions):
+
+```console
+$ echo 'country: no # ymlio: ignore boolean-word' | ymlio lint -
+no findings in 1 file
+```
+
+---
+
+Next: [what each finding of ymlio means](lint.md)
