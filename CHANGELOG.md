@@ -11,6 +11,11 @@ What changed for users of ymlio, the newest version first.
   written a file again.
 - A third one says what [ymlio, yamllint and ryl](docs/yamllint-and-ryl.md) are for, and how two of them run together before a commit.
 
+### Changed
+
+- [The comparison](docs/comparison.md#where-the-other-tools-are-better) says how much of a file and which schemas yqr, yerba and yaml-rt can
+  check.
+
 ### Fixed
 
 - The hook for pre-commit on [the page about GitHub Actions](docs/github-actions.md#before-a-commit) also stops a commit that only deletes
