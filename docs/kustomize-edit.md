@@ -35,7 +35,9 @@ in its own layout. Version 5.8.3 sorts the images by name, and the comment `# be
 
 If an image has a tag and a digest, Kubernetes
 [only uses the digest](https://kubernetes.io/docs/concepts/containers/images/#image-names). `kustomize edit` removes the old digest when
-you set a tag, and `ymlio set` does not. Then the old program keeps running, so delete the digest too. Here for all overlays at once:
+you set a tag, and `ymlio set` does not. Then the old program keeps running, so delete the digest too.
+
+Here for all overlays at once. In `overlays/test` the image has a digest and no tag, and `overlays/dev` has no `images:` yet:
 
 <!-- run
 mkdir -p overlays/test overlays/dev
@@ -88,6 +90,9 @@ changed overlays/dev/kustomization.yaml (1 line added, 2 stay exactly as they ar
 A path with a name in brackets needs an item with this name. If it is missing, ymlio stops with exit code 2, and Kustomize adds it. When
 you set a digest, Kustomize also removes the tag: `ymlio delete FILE 'images[name=web].newTag'`. With `:*`, as in the first line, it keeps
 the tag and removes a digest: `ymlio delete FILE 'images[name=web].digest'`.
+
+If the image has a `newName`, Kustomize also removes that when you set a tag or a digest. It stays with `web=*:1.10` or
+`web=*@sha256:24a0...`, and with `ymlio set`.
 
 ---
 
