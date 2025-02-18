@@ -91,8 +91,8 @@ A path with a name in brackets needs an item with this name. If it is missing, y
 you set a digest, Kustomize also removes the tag: `ymlio delete FILE 'images[name=web].newTag'`. With `:*`, as in the first line, it keeps
 the tag and removes a digest: `ymlio delete FILE 'images[name=web].digest'`.
 
-If the image has a `newName`, Kustomize also removes that when you set a tag or a digest. It stays with `web=*:1.10` or
-`web=*@sha256:24a0...`, and with `ymlio set`.
+If the image has a `newName`, Kustomize also removes that when you set a tag or a digest. It stays with `'web=*:1.10'` or
+`'web=*@sha256:24a0...'`, and with `ymlio set`.
 
 ---
 
