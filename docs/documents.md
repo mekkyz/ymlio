@@ -1,9 +1,9 @@
-# Split a Kubernetes manifest with many documents
+# Split a Kubernetes YAML file into multiple files
 
 `ymlio split` writes each object of a Kubernetes manifest into its own file, and `ymlio combine` puts the files back into it.
 
 In YAML, the text between two `---` lines is called a document, and here each document is one object. If you only want to change one of
-them, you can also [leave the file in one piece](#change-one-document).
+them, you can also [leave the file in one piece](#change-one-document). Other programs [can split too](#other-programs-that-split).
 
 <!-- file: k8s.yml -->
 ```yaml
@@ -47,9 +47,6 @@ changed k8s.yml (1 line changed, 19 stay exactly as they are)
 If you only want to apply the parts, you do not have to put them back, because `kubectl apply -f k8s/` reads a whole folder. If the parts
 and the file stay side by side, read [what happens when somebody changes the file](way-back.md#the-parts-win) and
 [what happens when a part is deleted](way-back.md#new-renamed-and-deleted-parts).
-
-[kubectl-slice](https://github.com/patrickdappollonio/kubectl-slice) splits manifests as well, and it can leave out objects by kind and
-name while it does so. It cannot put the files back.
 
 ## Other names for the files
 
@@ -132,6 +129,19 @@ created deployments/web.yml
 created deployments/worker.yml
 the way back: ymlio combine deployments --into list.yml --at items --name '{metadata.name}.yml'
 ```
+
+## Other programs that split
+
+If you do not want to put the files back, one of these can be enough:
+
+- [kubectl-slice](https://github.com/patrickdappollonio/kubectl-slice) is made for Kubernetes: `kubectl-slice -f k8s.yml -o k8s`. It can
+  leave out objects by kind and name.
+- [yq](https://github.com/mikefarah/yq) takes the name from an expression: `yq -s '.kind + "-" + .metadata.name' k8s.yml`. It
+  [removes most blank lines](yq-blank-lines.md), and if two objects get the same name, only the last one is left.
+- `helm template . --output-dir k8s` writes one file for each template of a chart, without any other program. A template with three objects
+  stays one file.
+- `csplit -z k8s.yml '/^---/' '{*}'` is there on nearly every Linux. The files are called `xx00`, `xx01` and so on, and `cat xx*` joins them
+  again. For more than 100 objects add `-n 3`, or the order is wrong.
 
 ## Change one document
 
