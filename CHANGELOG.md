@@ -2,6 +2,13 @@
 
 What changed for users of ymlio, the newest version first.
 
+## Not released yet
+
+### Fixed
+
+- `set` says so if it leaves out the `---` in front of a value such as `'--- x'`. YAML reads it as the start of a document, and `--text`
+  keeps it.
+
 ## 1.1.0, 2026-12-24
 
 The most important changes:

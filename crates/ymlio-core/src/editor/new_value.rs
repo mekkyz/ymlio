@@ -6,7 +6,7 @@ use crate::change::apply;
 use crate::entries::Places;
 use crate::expected::Expected;
 use crate::json;
-use crate::lines::{count_breaks, is_blank_line, next_line, slice, with_breaks};
+use crate::lines::{count_breaks, is_blank_line, is_mark, next_line, slice, with_breaks};
 use crate::parser::parse;
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::put::edit;
@@ -85,6 +85,7 @@ pub(super) fn new_value(
     let text = quoted.map_or(text, |quoted| &quoted.text);
     let value = adapted_breaks(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text), places.newline);
     let tree = parse(&value);
+    let mark = lost_mark_note(&tree).filter(|_| read_as == ReadAs::LikeBefore);
     let value = match check_value(&tree, "the new value: ")? {
         None if tree.comments().next().is_some() => {
             let hint = "put it in quotes if the # belongs to it";
@@ -104,7 +105,11 @@ pub(super) fn new_value(
         );
         Note::new(message).advise(Advice::LeaveQuotesOut)
     });
-    let mut notes: Vec<_> = quotes.or_else(|| misread_note(&tree, root)).into_iter().collect();
+    let mut notes: Vec<_> = quotes
+        .or(mark)
+        .or_else(|| misread_note(&tree, root))
+        .into_iter()
+        .collect();
     let Some(old) = old else { return Ok((value, notes)) };
     if notes.is_empty() {
         notes.extend(type_note(places.tree, old, &tree, root));
@@ -312,6 +317,15 @@ fn is_other_in_yaml(text: &str) -> bool {
         return false;
     };
     tree.problems().is_empty() && (!tree.is_tagged(root, "str") || tree.reading(root).yaml11 != Meaning::Text)
+}
+
+/// `--- x` is a whole document in YAML, but it can be meant as a text.
+fn lost_mark_note(tree: &Tree) -> Option<Note> {
+    let node = tree.node(tree.first_root()?);
+    let before = slice(tree.text(), 0, node.span.start as usize);
+    let message = "the --- in front is left out, because YAML reads it as the start of a document";
+    (node.is_plain() && is_mark(before) && count_breaks(before) == 0)
+        .then(|| Note::new(message).advise(Advice::KeepAsText))
 }
 
 /// An unquoted value that programs read differently than it looks.
