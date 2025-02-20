@@ -431,6 +431,11 @@ fn a_template_action_is_no_map() {
     assert!(get(text, "d").has("value"));
     let source = question("source", text, "null", "\"path\": \"a\"").at("source");
     assert_eq!(source, "{{ .x }}");
+    // one of them does not stop the whole list
+    let behind_aliases = "a: &a {{ .x }}\nb: &b {c: {{ .y }}}\nd: *a\ne: *b\nf: 1\n";
+    let listed = paths(behind_aliases, "");
+    let values = [2, 3, 4].map(|number| listed.at(&format!("entries[{number}].value")));
+    assert_eq!(values, ["{{ .x }}", "{c: {{ .y }}}", "1"]);
 }
 
 #[test]

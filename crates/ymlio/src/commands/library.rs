@@ -221,7 +221,14 @@ impl Request {
         for (document, lines) in found {
             let document = json::string(names.get(document).map_or("", String::as_str));
             for line in lines {
-                let (path, value) = (json::string(&line.path), value_as_json(&tree, line.id, self.language)?);
+                let path = json::string(&line.path);
+                let value = match value_as_json(&tree, line.id, self.language) {
+                    // the text of it, as for an action in a template
+                    Err(problem) if problem.code == "template-action" => {
+                        json::string(tree.raw(tree.node(tree.resolve(line.id)?).span))
+                    }
+                    value => value?,
+                };
                 let line = line.number;
                 entries.push(format!(
                     "{{\"path\": {path}, \"value\": {value}, \"line\": {line}, \"document\": {document}}}"
