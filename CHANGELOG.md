@@ -4,6 +4,11 @@ What changed for users of ymlio, the newest version first.
 
 ## Not released yet
 
+### Added
+
+- `get`, `paths` and `why` read the YAML at the top of a Markdown file, between two lines of `---`, whatever is below it. A call that worked
+  before gives the same answer.
+
 ### Fixed
 
 - `set` says so if it leaves out the `---` in front of a value such as `'--- x'`. YAML reads it as the start of a document, and `--text`

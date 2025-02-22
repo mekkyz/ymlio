@@ -10,8 +10,9 @@ use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use ymlio_core::lint::lint;
+use ymlio_core::markdown::{Top, top};
 use ymlio_core::suggest::closest;
-use ymlio_core::{Tree, is_yaml_name, parse, text};
+use ymlio_core::{Kind, Tree, is_markdown_name, is_yaml_name, parse, text};
 
 pub(crate) const STANDARD_INPUT: &str = "-";
 
@@ -125,9 +126,21 @@ pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Opt
     })
 }
 
+#[derive(Default)]
 pub(crate) struct Source {
     pub(crate) name: String,
+    /// The whole file.
     pub(crate) text: String,
+    /// Where the YAML at the top of a Markdown file ends. `None` if all of the text is read.
+    pub(crate) yaml_end: Option<usize>,
+}
+
+/// The YAML at the top of a Markdown file, or all of the text.
+pub(crate) fn yaml_of<'text>(name: &str, text: &'text str) -> &'text str {
+    match top(text) {
+        Top::Yaml(end) if is_markdown_name(name) => text.get(..end).unwrap_or(text),
+        _ => text,
+    }
 }
 
 impl Source {
@@ -136,7 +149,56 @@ impl Source {
         Ok(Source {
             name: name.to_string(),
             text: decode(name, &content)?.to_string(),
+            ..Source::default()
         })
+    }
+
+    /// Does the work with the whole file, as 1.0 did. If that fails, with the YAML at the top of a Markdown file.
+    pub(crate) fn work_on<Done>(
+        call: &Call,
+        name: &str,
+        work: impl Fn(&Source) -> Result<Done>,
+    ) -> Result<(Source, Done)> {
+        let source = Source::read(call, name)?;
+        let source = match work(&source) {
+            Err(failure) if is_markdown_name(name) => source.only_top_after(failure)?,
+            done => return Ok((source, done?)),
+        };
+        let done = work(&source)?;
+        Ok((source, done))
+    }
+
+    /// For the second try. If there is no YAML at the top, but the whole file has keys, the first failure was right.
+    pub(crate) fn only_top_after(self, first: Failure) -> Result<Source> {
+        if !matches!(top(&self.text), Top::Yaml(_)) && self.has_keys() {
+            return Err(first);
+        }
+        self.only_top()
+    }
+
+    fn has_keys(&self) -> bool {
+        self.tree().is_ok_and(|tree| {
+            let root = tree.documents().first().and_then(|document| document.root);
+            root.is_some_and(|root| tree.node(root).kind == Kind::Map)
+        })
+    }
+
+    /// An error if a Markdown file has no YAML at the top.
+    pub(crate) fn only_top(mut self) -> Result<Source> {
+        let failure = match top(&self.text) {
+            Top::Yaml(end) => {
+                self.yaml_end = Some(end);
+                return Ok(self);
+            }
+            Top::NoEnd => Failure::new("the YAML at the top has no end, a second line with --- is missing"),
+            Top::Nothing => Failure::new("this Markdown file has no YAML at the top")
+                .tip("it has to start with a line ---, and a second one ends the YAML"),
+        };
+        Err(failure.in_file(self.shown_name()))
+    }
+
+    fn yaml(&self) -> &str {
+        self.yaml_end.and_then(|end| self.text.get(..end)).unwrap_or(&self.text)
     }
 
     pub(crate) fn shown_name(&self) -> &str {
@@ -144,7 +206,7 @@ impl Source {
     }
 
     pub(crate) fn tree(&self) -> Result<Tree<'_>> {
-        valid(self.shown_name(), &self.text)
+        valid(self.shown_name(), self.yaml())
     }
 
     /// For one of many files. `None` for a template, also if it can only be read after it has run.

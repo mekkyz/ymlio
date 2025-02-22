@@ -49,13 +49,13 @@ fn run(call: &Call) -> Result<Answer> {
     let word = call.needed("file", "FILE")?;
     let named = Named::read(&word);
     if let Some(question) = Question::of(call, &named, false)? {
-        return print_several(&question);
+        return question.answer(print_several);
     }
     let choice = Choice::of(call)?;
-    let source = Source::read(call, &named.file)?;
     let has_place = named.line.is_some() || call.value("path").is_some() || choice.has_document();
     if !has_place {
-        print_all(&source)?;
+        let (_, parts) = Source::work_on(call, &named.file, all_parts)?;
+        print_parts(&parts)?;
         return Ok(Answer::Fine);
     }
     let wanted = if named.line.is_none() && call.value("path").is_none() {
@@ -63,13 +63,14 @@ fn run(call: &Call) -> Result<Answer> {
     } else {
         Wanted::of(call, &word, &named)?
     };
-    let tree = source.tree()?;
-    let (document, path) = choice.one(call, &source, &tree, &wanted)?;
-    let found = tree.find(document, &path);
-    let value = found
-        .map_err(|problem| choice.explain(call, &source, &tree, &wanted, problem))?
-        .value;
-    print(&tree, vec![(document, lines(&tree, value, &path))])?;
+    let (_, part) = Source::work_on(call, &named.file, |source| {
+        let tree = source.tree()?;
+        let (document, path) = choice.one(call, source, &tree, &wanted)?;
+        let found = tree.find(document, &path);
+        let found = found.map_err(|problem| choice.explain(call, source, &tree, &wanted, problem))?;
+        Ok(part_of(None, lines(&tree, found.value, &path)))
+    })?;
+    print_parts(&[part])?;
     Ok(Answer::Fine)
 }
 
@@ -116,10 +117,32 @@ fn parts_of(file: &Answers, is_folder: bool) -> Vec<Part> {
 }
 
 pub(crate) fn print_all(source: &Source) -> Result<()> {
+    print_parts(&all_parts(source)?)
+}
+
+/// A part for each document that is not empty.
+fn all_parts(source: &Source) -> Result<Vec<Part>> {
     let tree = source.tree()?;
     let documents = tree.documents().iter().enumerate();
-    let all = documents.filter_map(|(number, document)| Some((number, lines(&tree, document.root?, &Path::default()))));
-    print(&tree, all.collect())
+    let roots: Vec<_> = documents
+        .filter_map(|(number, document)| Some((number, document.root?)))
+        .collect();
+    let names = if roots.len() > 1 {
+        document_names(&tree)
+    } else {
+        Vec::new()
+    };
+    let part = |(number, root)| part_of(names.get(number).cloned(), lines(&tree, root, &Path::default()));
+    Ok(roots.into_iter().map(part).collect())
+}
+
+fn part_of(name: Option<String>, lines: Vec<Line>) -> Part {
+    Part {
+        heading: name.as_ref().map(|name| format!("document {name}")),
+        file: None,
+        name,
+        lines,
+    }
 }
 
 struct Line {
@@ -208,21 +231,6 @@ fn shown_value(tree: &Tree, id: NodeId) -> String {
         Kind::Scalar => tree.value(id).into_owned(),
     };
     visible(&text.replace('\n', "\\n").replace('\t', "\\t")).into_owned()
-}
-
-fn print(tree: &Tree, documents: Vec<(usize, Vec<Line>)>) -> Result<()> {
-    let has_several = documents.len() > 1;
-    let names = if has_several { document_names(tree) } else { Vec::new() };
-    let part = |(document, lines): (usize, Vec<Line>)| {
-        let name = names.get(document).cloned();
-        Part {
-            heading: name.as_ref().map(|name| format!("document {name}")),
-            file: None,
-            name,
-            lines,
-        }
-    };
-    print_parts(&documents.into_iter().map(part).collect::<Vec<_>>())
 }
 
 fn print_parts(parts: &[Part]) -> Result<()> {

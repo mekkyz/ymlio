@@ -35,11 +35,13 @@ fn run(call: &Call) -> Result<Answer> {
     let named = Named::read(&word);
     let choice = Choice::of(call)?;
     let wanted = Wanted::of(call, &word, &named)?;
-    let source = Source::read(call, &named.file)?;
-    let tree = source.tree()?;
-    let (document, path) = choice.one(call, &source, &tree, &wanted)?;
-    let answer =
-        why(&tree, document, &path).map_err(|problem| choice.explain(call, &source, &tree, &wanted, problem))?;
-    print_bytes(answer.to_string().as_bytes())?;
+    let (_, answer) = Source::work_on(call, &named.file, |source| {
+        let tree = source.tree()?;
+        let (document, path) = choice.one(call, source, &tree, &wanted)?;
+        let answer = why(&tree, document, &path);
+        let answer = answer.map_err(|problem| choice.explain(call, source, &tree, &wanted, problem))?;
+        Ok(answer.to_string())
+    })?;
+    print_bytes(answer.as_bytes())?;
     Ok(Answer::Fine)
 }

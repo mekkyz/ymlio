@@ -48,6 +48,7 @@ template (Helm, Jinja), only values without a template action can be printed.",
   ymlio get config.yml '\"database.yml\".port'
   ymlio get k8s '[**].image'   # all images in the folder k8s
   ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'
+  ymlio get post.md title   # from the YAML at the top of a Markdown file
   kubectl get service web -o yaml | ymlio get - spec.clusterIP",
     define,
     run,
@@ -65,15 +66,18 @@ fn run(call: &Call) -> Result<Answer> {
     let word = call.needed("file", "FILE")?;
     let named = Named::read(&word);
     if let Some(question) = Question::of(call, &named, true)? {
-        return print_several(call, &question);
+        return question.answer(|question| print_several(call, question));
     }
     let choice = Choice::of(call)?;
     let wanted = Wanted::of(call, &word, &named)?;
-    let source = Source::read(call, &named.file)?;
-    let tree = source.tree()?;
-    let (document, path) = choice.one(call, &source, &tree, &wanted)?;
-    let wrong = |problem| choice.explain(call, &source, &tree, &wanted, problem);
-    if call.has("path-only") {
+    let (_, answer) = Source::work_on(call, &named.file, |source| {
+        let tree = source.tree()?;
+        let (document, path) = choice.one(call, source, &tree, &wanted)?;
+        let wrong = |problem| choice.explain(call, source, &tree, &wanted, problem);
+        if !call.has("path-only") {
+            let shown = tree.get(document, &path).map_err(wrong)?;
+            return Ok(shown.single.unwrap_or(shown.text));
+        }
         tree.find(document, &path).map_err(wrong)?;
         let others = tree.documents_with(&path).map_err(wrong)?;
         if others.len() > 1 {
@@ -84,11 +88,9 @@ fn run(call: &Call) -> Result<Answer> {
                 shell_word(&name)
             ));
         }
-        print_text(&format!("{path}\n"))?;
-        return Ok(Answer::Fine);
-    }
-    let shown = tree.get(document, &path).map_err(wrong)?;
-    print_text(&with_line_break(shown.single.unwrap_or(shown.text)))?;
+        Ok(path.to_string())
+    })?;
+    print_text(&with_line_break(answer))?;
     Ok(Answer::Fine)
 }
 

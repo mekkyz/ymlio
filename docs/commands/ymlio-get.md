@@ -133,6 +133,25 @@ $ ymlio get config.yml '"database.yml".port'
 5432
 ```
 
+In a Markdown file, the YAML between the two lines `---` at the top is read:
+
+<!-- file: post.md -->
+```markdown
+---
+title: Our first post
+draft: true   # until Monday
+---
+
+# Hello
+
+Now with *two* things: a page and a shop.
+```
+
+```console
+$ ymlio get post.md title
+Our first post
+```
+
 `-` reads what another program prints:
 
 <!-- not run: needs a cluster -->

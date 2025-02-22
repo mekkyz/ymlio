@@ -118,6 +118,16 @@ impl Wanted {
     }
 }
 
+/// For a line in the text of a Markdown file.
+fn below_yaml(name: &str, tree: &Tree, line: usize, end: usize) -> Failure {
+    let end = tree.place(u32::try_from(end).unwrap_or(u32::MAX)).line;
+    let message = format!(
+        "line {line} is below the YAML at the top, which ends on line {}",
+        end - 1
+    );
+    Failure::new(message).in_file(name)
+}
+
 fn needs_one_value(call: &Call, file: &str, address: &Address) -> Failure {
     let command = call.command().replace("ymlio ", "");
     let message = format!("{address} means several values, and {command} needs one");
@@ -382,7 +392,12 @@ impl Choice {
             Wanted::Line { typed, line, column } => (typed, line, column),
             Wanted::Path { address, .. } => return tree.choose(address, document).map_err(wrong),
         };
-        let found = tree.locate_line(*line, *column).map_err(wrong)?;
+        let found = tree
+            .locate_line(*line, *column)
+            .map_err(|problem| match source.yaml_end {
+                Some(end) if problem.code == "no-such-line" => below_yaml(source.shown_name(), tree, *line, end),
+                _ => wrong(problem),
+            })?;
         if let Some(document) = document
             && tree.choose_document(&Path::default(), Some(document)).map_err(wrong)? != found.0
         {

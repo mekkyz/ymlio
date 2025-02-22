@@ -10,7 +10,7 @@ use crate::places::{Choice, Named, Places, Wanted};
 use crate::search::find_most_yaml;
 use crate::spelling::{Spelling, no_language};
 use ymlio_core::suggest::needs_language;
-use ymlio_core::{Address, Found, Match, Path, Problem, Tree};
+use ymlio_core::{Address, Found, Match, Path, Problem, Tree, is_markdown_name};
 
 pub(super) struct Question<'call> {
     call: &'call Call,
@@ -20,6 +20,8 @@ pub(super) struct Question<'call> {
     pub(super) address: Address,
     choice: Choice,
     pub(super) is_folder: bool,
+    /// Only the YAML at the top of a Markdown file is read.
+    has_only_top: bool,
 }
 
 /// A value that was found.
@@ -80,7 +82,20 @@ impl<'call> Question<'call> {
             wanted,
             choice,
             is_folder,
+            has_only_top: false,
         }))
+    }
+
+    /// Like [`Source::work_on`]. `print` must not write to standard output before an error.
+    pub(super) fn answer(mut self, print: impl Fn(&Question) -> Result<Answer>) -> Result<Answer> {
+        match print(&self) {
+            Err(failure) if !self.is_folder && is_markdown_name(&self.word) => {
+                Source::read(self.call, &self.word)?.only_top_after(failure)?;
+                self.has_only_top = true;
+                print(&self)
+            }
+            answer => answer,
+        }
     }
 
     /// The same question for another command.
@@ -121,6 +136,11 @@ impl<'call> Question<'call> {
         let (mut has_start, mut has_answer) = (false, false);
         for name in &files {
             let read = Source::read(self.call, name);
+            let read = if self.has_only_top {
+                read.and_then(Source::only_top)
+            } else {
+                read
+            };
             let source = match read {
                 Ok(source) => source,
                 Err(failure) => {

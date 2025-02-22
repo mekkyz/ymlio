@@ -95,6 +95,7 @@ fn run_for_git(call: &Call, name: &str, old: &str, new: &str) -> Result<Answer> 
         Ok(Source {
             name: name.to_string(),
             text: decode(name, &read(call, place)?)?.to_string(),
+            ..Source::default()
         })
     };
     let (old, new) = match read(old).and_then(|old| Ok((old, read(new)?))) {
