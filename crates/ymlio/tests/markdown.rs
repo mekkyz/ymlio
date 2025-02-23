@@ -184,3 +184,167 @@ fn the_tab_key_offers_the_keys_at_the_top() {
         assert_eq!(words.join("\t"), expected);
     }
 }
+
+#[test]
+fn a_change_keeps_every_byte_below() {
+    let change = |old: &str, new: &str| {
+        assert!(TOP.contains(old));
+        TOP.replacen(old, new, 1)
+    };
+    let steps: [(&[&str], String); 9] = [
+        (&["set", "a.md", "draft", "false"], change("true", "false")),
+        (&["set", "a.md:2", "x y"], change("Our first post", "x y")),
+        (&["set", "a.md", "tags[+]", "x"], change("\"team\"]", "\"team\", x]")),
+        (
+            &["set", "a.md", "tags[*]", "x"],
+            change("[news, \"team\"]", "[x, \"x\"]"),
+        ),
+        (
+            &["set", "a.md", "draft", "no", "by.name", "Ada", "--create"],
+            change("true", "no") + "by:\n  name: Ada\n",
+        ),
+        (
+            &["delete", "a.md", "title", "date"],
+            change("title: Our first post # shown\ndate: 2026-12-01\n", ""),
+        ),
+        (&["delete", "a.md", "[*]"], "---\n{}\n".into()),
+        (
+            &["patch", "a.md", "patch.json"],
+            change("draft: true\n", "") + "n1: 1\n",
+        ),
+        (&["set", "a.md", "title", "Our first post"], TOP.into()),
+    ];
+    let below = [
+        PAGE,
+        "---",
+        "---\n",
+        "---\nno break at the end",
+        "...\n\n{% raw %} a: b: c\n",
+        "--- \n\n---\ntitle: x: y\n---\n",
+    ];
+    let patch = r#"[{"op": "remove", "path": "/draft"}, {"op": "add", "path": "/n1", "value": 1}]"#;
+    for (arguments, after) in &steps {
+        for page in below {
+            for (mark, newline) in [("", "\n"), ("\u{FEFF}", "\n"), ("", "\r\n")] {
+                let text = |yaml: &str| mark.to_string() + &format!("{yaml}{page}").replace('\n', newline);
+                let place = Workplace::new(&[("a.md", &text(TOP)), ("patch.json", patch)]);
+                let ran = place.run(arguments);
+                ran.expect(0, "", &[]);
+                assert_eq!(place.read("a.md"), text(after), "{arguments:?}\n{}", ran.messages);
+                assert!(!ran.messages.contains("text of the page"), "{}", ran.messages);
+                assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
+            }
+        }
+        let place = Workplace::new(&[("a.md", &post()), ("patch.json", patch)]);
+        let trial = place.run(&[arguments, &["-n"][..]].concat());
+        trial.says(0, &[]);
+        assert!(!(trial.output + &trial.messages).contains("hunter2"));
+        assert_eq!(place.read("a.md"), post());
+    }
+}
+
+#[test]
+fn a_change_is_done_as_before_if_the_whole_file_is_yaml() {
+    let below = "note: a.md: this changes the text of the page, not the YAML at the top\n";
+    for (text, arguments, after, is_below) in [
+        // these worked with 1.0
+        (
+            "---\na: 1\n---\nb: 1\n",
+            vec!["set", "a.md", "b", "2"],
+            "---\na: 1\n---\nb: 2\n",
+            true,
+        ),
+        (
+            "---\na: 1\n---\n- x\n",
+            vec!["delete", "a.md:4"],
+            "---\na: 1\n---\n[]\n",
+            true,
+        ),
+        (
+            "---\na: 1\n---\nb: 1\n",
+            vec!["set", "a.md", "a", "2"],
+            "---\na: 2\n---\nb: 1\n",
+            false,
+        ),
+        ("# Title\n", vec!["set", "a.md", "a", "1"], "# Title\na: 1\n", true),
+        ("a: 1\n", vec!["set", "a.md", "a", "1"], "a: 1\n", false),
+        (
+            "---\n---\n\n# Title\n",
+            vec!["set", "a.md", "a", "1"],
+            "---\n---\n\n# Title\na: 1\n",
+            true,
+        ),
+        ("---\na: 1\n", vec!["set", "a.md", "a", "2"], "---\na: 2\n", false),
+        // and these did not
+        (
+            "---\na: 1\n---\na: 1\n",
+            vec!["set", "a.md", "a", "2"],
+            "---\na: 2\n---\na: 1\n",
+            false,
+        ),
+        (
+            "---\na: 1\n---\nb: 1\n",
+            vec!["set", "a.md", "c", "2"],
+            "---\na: 1\nc: 2\n---\nb: 1\n",
+            false,
+        ),
+        (
+            "---\n---\n\nWords\n",
+            vec!["set", "a.md", "a", "1"],
+            "---\na: 1\n---\n\nWords\n",
+            false,
+        ),
+        (
+            "---\na: 1\n...\n{% raw %}\n",
+            vec!["set", "a.md", "b", "2"],
+            "---\na: 1\nb: 2\n...\n{% raw %}\n",
+            false,
+        ),
+        (
+            "---\na: 1\n---\n{% raw %}\n",
+            vec!["set", "a.md", "b", "2"],
+            "---\na: 1\nb: 2\n---\n{% raw %}\n",
+            false,
+        ),
+    ] {
+        let place = Workplace::new(&[("a.md", text)]);
+        let ran = place.run(&arguments);
+        ran.expect(0, "", &[]);
+        assert_eq!(place.read("a.md"), after, "{text:?} {arguments:?}\n{}", ran.messages);
+        assert_eq!(
+            ran.messages.contains(below),
+            is_below,
+            "{text:?} {arguments:?}\n{}",
+            ran.messages
+        );
+    }
+    let place = Workplace::new(&[("a.md", "---\na: 1\n---\na: 1\n")]);
+    let both = "note: a.md: this changes the YAML at the top and the text of the page\n";
+    let ran = place.run(&["set", "a.md", "a", "2", "--all-documents"]);
+    ran.expect(0, "", &[both]);
+    assert_eq!(place.read("a.md"), "---\na: 2\n---\na: 2\n");
+    let place = Workplace::new(&[("a.md", "# Title\n\nWords\n")]);
+    place
+        .run(&["set", "a.md", "a", "1"])
+        .expect(2, "", &["error: a.md: this Markdown file has no YAML at the top"]);
+}
+
+#[test]
+fn a_failed_test_of_a_patch_is_no_reason_to_try_only_the_top() {
+    let text = "---\na: 1\n---\nb: 1\n";
+    let test = "[{op: test, path: /b, value: 2}]";
+    let place = Workplace::new(&[("a.md", text), ("post.md", &post()), ("wrong.yml", "[{op: nothing}]")]);
+    let failed = "error: a.md: operation 1 of the patch: /b has another value than the test wants (line 4)";
+    let ran = place.run_with(test, &["patch", "a.md", "-", "--document", "2"]);
+    ran.expect(1, "", &[failed]);
+    let ran = place.run_with("[{op: test, path: /draft, value: no}]", &["patch", "post.md", "-"]);
+    ran.expect(
+        1,
+        "",
+        &["error: post.md: operation 1 of the patch: /draft has another value"],
+    );
+    place
+        .run(&["patch", "post.md", "wrong.yml"])
+        .expect(2, "", &["error: wrong.yml:"]);
+    assert_eq!((place.read("a.md"), place.read("post.md")), (text.into(), post()));
+}

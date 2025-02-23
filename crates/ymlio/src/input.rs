@@ -4,7 +4,7 @@ use crate::broken;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
-use crate::output::say_messages;
+use crate::output::{say_messages, say_note};
 use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
@@ -137,10 +137,16 @@ pub(crate) struct Source {
 
 /// The YAML at the top of a Markdown file, or all of the text.
 pub(crate) fn yaml_of<'text>(name: &str, text: &'text str) -> &'text str {
-    match top(text) {
-        Top::Yaml(end) if is_markdown_name(name) => text.get(..end).unwrap_or(text),
-        _ => text,
-    }
+    parts_of(name, text).0
+}
+
+/// The YAML at the top of a Markdown file and the page below it, or all of the text and nothing.
+fn parts_of<'text>(name: &str, text: &'text str) -> (&'text str, &'text str) {
+    let end = match top(text) {
+        Top::Yaml(end) if is_markdown_name(name) => end,
+        _ => text.len(),
+    };
+    text.split_at_checked(end).unwrap_or((text, ""))
 }
 
 impl Source {
@@ -161,7 +167,8 @@ impl Source {
     ) -> Result<(Source, Done)> {
         let source = Source::read(call, name)?;
         let source = match work(&source) {
-            Err(failure) if is_markdown_name(name) => source.only_top_after(failure)?,
+            // a test of a patch that failed is an answer
+            Err(failure) if is_markdown_name(name) && !failure.is_difference => source.only_top_after(failure)?,
             done => return Ok((source, done?)),
         };
         let done = work(&source)?;
@@ -195,6 +202,36 @@ impl Source {
                 .tip("it has to start with a line ---, and a second one ends the YAML"),
         };
         Err(failure.in_file(self.shown_name()))
+    }
+
+    /// The whole file with this YAML. An error if the YAML would end at another line then.
+    pub(crate) fn with_yaml(&self, yaml: &str) -> Result<String> {
+        let Some(below) = self.yaml_end.and_then(|end| self.text.get(end..)) else {
+            return Ok(yaml.to_string());
+        };
+        let whole = format!("{yaml}{below}");
+        if top(&whole) == Top::Yaml(yaml.len()) {
+            return Ok(whole);
+        }
+        let message = "after this change, the YAML at the top would end at another line";
+        Err(Failure::new(message).in_file(self.shown_name()))
+    }
+
+    /// Says if a change is in the text of a Markdown file, as in 1.0.
+    pub(crate) fn note_change_below(&self, after: &str) {
+        if !is_markdown_name(&self.name) || self.text == after {
+            return;
+        }
+        let ((yaml, page), (new_yaml, new_page)) = (parts_of(&self.name, &self.text), parts_of(&self.name, after));
+        let has_no_top = top(&self.text) == Top::Nothing;
+        if has_no_top || page != new_page {
+            let message = if has_no_top || yaml == new_yaml {
+                "this changes the text of the page, not the YAML at the top"
+            } else {
+                "this changes the YAML at the top and the text of the page"
+            };
+            say_note(format!("{}: {message}", self.name));
+        }
     }
 
     fn yaml(&self) -> &str {
@@ -337,6 +374,32 @@ mod tests {
         }
         for text in [format!("{header} Really.\na: 1\n"), "a: 1\n".into(), String::new()] {
             assert_eq!(without_old_header(&text), text);
+        }
+    }
+
+    #[test]
+    fn the_yaml_at_the_top_has_to_end_where_it_did() {
+        let source = Source {
+            name: "post.md".into(),
+            text: "---\na: 1\n---\n# Title\n".into(),
+            ..Source::default()
+        };
+        let source = source.only_top().unwrap();
+        assert_eq!(source.yaml(), "---\na: 1\n");
+        for yaml in ["---\na: 2\n", "---\n", "---\na: |\n  ---\n"] {
+            assert_eq!(source.with_yaml(yaml), Ok(format!("{yaml}---\n# Title\n")));
+        }
+        for yaml in [
+            "",
+            "a: 2\n",
+            "--- a\n",
+            "---\na: 2",
+            "---\na: 2\n...\n",
+            "---\na: 2\n---\nb: 3\n",
+        ] {
+            let failure = source.with_yaml(yaml).unwrap_err();
+            let message = "post.md: after this change, the YAML at the top would end at another line";
+            assert_eq!(failure.messages[0].text, message, "{yaml:?}");
         }
     }
 

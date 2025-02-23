@@ -1,8 +1,8 @@
 //! The changes of one file, alone or as one of several.
 
 use super::changes::{
-    ChangedValue, Changing, Deleted, Request, Work, already_there, check_value, close_key, leave_out, say_typed_break,
-    there_is,
+    After, ChangedValue, Changing, Deleted, Request, Work, already_there, check_value, close_key, leave_out,
+    say_typed_break, there_is,
 };
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
@@ -14,12 +14,12 @@ use crate::output::{plural, say_note};
 use crate::places::{Wanted, has_value, line_in_list};
 use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
-use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, TokenKind, Tree, parse};
+use ymlio_core::{Action, Address, Change, Editor, Note, Path, Problem, Step, TokenKind, Tree, parse};
 
 pub(super) struct FileChange {
     pub(super) place: String,
     pub(super) before: String,
-    pub(super) after: Changed,
+    pub(super) after: After,
     pub(super) values: Vec<ChangedValue>,
 }
 
@@ -297,7 +297,7 @@ impl Changing<'_> {
         Ok(Some(FileChange {
             place: self.source.shown_name().to_string(),
             before: self.source.text.clone(),
-            after,
+            after: After::new(self.source, self.tree, after)?,
             values,
         }))
     }

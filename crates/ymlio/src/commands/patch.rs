@@ -1,6 +1,6 @@
 //! `ymlio patch`: apply a JSON Patch.
 
-use super::changes::finish;
+use super::changes::{After, finish};
 use super::{Entry, Group, dry_run, file_word, yaml_file};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
@@ -45,12 +45,16 @@ fn run(call: &Call) -> Result<Answer> {
     if !call.has("dry-run") {
         settle(&name)?;
     }
-    let source = Source::read(call, &name)?;
     let patch = Source::read(call, &patch)?;
-    let tree = source.tree()?;
     // a broken patch is explained like any other file
     drop(patch.tree()?);
-    let (document, _) = choice.one(call, &source, &tree, &Wanted::path(call, "")?)?;
+    let (source, after) = Source::work_on(call, &name, |source| patched(call, source, &patch, &choice))?;
+    finish(&source, after, call.has("dry-run"))
+}
+
+fn patched(call: &Call, source: &Source, patch: &Source, choice: &Choice) -> Result<After> {
+    let tree = source.tree()?;
+    let (document, _) = choice.one(call, source, &tree, &Wanted::path(call, "")?)?;
     let mut editor = Editor::new(&tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()))?;
     let changed = editor
         .patch(document, &patch.text)
@@ -64,14 +68,14 @@ fn run(call: &Call) -> Result<Answer> {
         } else {
             source.shown_name()
         };
-        let tip = show_value(&source, &tree, document, &problem).filter(|_| is_difference);
+        let tip = show_value(source, &tree, document, &problem).filter(|_| is_difference);
         let failure = Failure::from(problem).in_file(name);
         Failure {
             is_difference,
             ..failure.tip(tip.unwrap_or_default())
         }
     })?;
-    finish(&source, &tree, changed, call.has("dry-run"))
+    After::new(source, &tree, changed)
 }
 
 /// The command that shows the value of a test that failed, if the file has the same one.

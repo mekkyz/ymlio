@@ -154,12 +154,16 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     if !request.is_trial {
         settle(name)?;
     }
-    let source = Source::read(call, name)?;
+    let (source, after) = Source::work_on(call, name, |source| changed(call, source, request))?;
+    finish(&source, after, request.is_trial)
+}
+
+fn changed(call: &Call, source: &Source, request: &Request) -> Result<After> {
     let tree = source.tree()?;
     let mut count = Count::new(request);
     let changing = Changing {
         call,
-        source: &source,
+        source,
         tree: &tree,
         request,
         is_one_of_several: false,
@@ -173,32 +177,48 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
         changing.look_at_conditions(&mut count)?;
         let changed = changing.apply()?;
         count.say_idle(request, source.shown_name());
-        return finish(&source, &tree, changed, request.is_trial);
+        return After::new(source, &tree, changed);
     }
     let change = changing.prepare(&mut count)?;
-    Failure::all(count.failures(call, request, (name, None)))?;
+    Failure::all(count.failures(call, request, (source.name.as_str(), None)))?;
     count.say_idle(request, source.shown_name());
     count.say_lacking_in_file(request, source.shown_name());
     let Some(change) = change else {
         count.say_left_out(request, source.shown_name());
         let same = Editor::new(&tree).and_then(Editor::finish).map_err(Failure::from)?;
-        return finish(&source, &tree, same, request.is_trial);
+        return After::new(source, &tree, same);
     };
     if !request.is_trial {
         many::say_changes(std::slice::from_ref(&change));
     }
-    finish(&source, &tree, change.after, request.is_trial)
+    Ok(change.after)
+}
+
+/// The whole new text of a file, before it is saved.
+pub(super) struct After {
+    pub(super) text: String,
+    pub(super) notes: Vec<Note>,
+}
+
+impl After {
+    pub(super) fn new(source: &Source, tree: &Tree, changed: Changed) -> Result<After> {
+        Ok(After {
+            text: source.with_yaml(&changed.text)?,
+            notes: plain_notes(tree, changed.notes),
+        })
+    }
 }
 
 /// Saves the new text, prints it for standard input, or only shows what would change.
-pub(super) fn finish(source: &Source, tree: &Tree, changed: Changed, is_trial: bool) -> Result<Answer> {
-    say_notes(source.shown_name(), &plain_notes(tree, changed.notes));
+pub(super) fn finish(source: &Source, after: After, is_trial: bool) -> Result<Answer> {
+    say_notes(source.shown_name(), &after.notes);
+    source.note_change_below(&after.text);
     if is_trial {
-        Changes::new(&source.text, &changed.text).print(source.shown_name())?;
+        Changes::new(&source.text, &after.text).print(source.shown_name())?;
     } else if source.name == STANDARD_INPUT {
-        print_text(&changed.text)?;
+        print_text(&after.text)?;
     } else {
-        save(&source.name, &source.text, &changed.text)?;
+        save(&source.name, &source.text, &after.text)?;
     }
     Ok(Answer::Fine)
 }
