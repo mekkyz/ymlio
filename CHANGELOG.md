@@ -6,8 +6,8 @@ What changed for users of ymlio, the newest version first.
 
 ### Added
 
-- `get`, `paths`, `why`, `set`, `delete` and `patch` work with the YAML at the top of a Markdown file, between two lines of `---`, whatever
-  is below it. Every byte below stays. A call that worked before does the same as before, and a note says if it changes the text of the page.
+- `get`, `paths`, `why`, `set`, `delete`, `patch` and `edit` work with the YAML at the top of a Markdown file, between two lines of `---`,
+  whatever is below it. Every byte below stays. A call that worked before does the same as before, and a note says if it changes the text of the page.
 
 ### Fixed
 

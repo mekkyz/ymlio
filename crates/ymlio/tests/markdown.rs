@@ -348,3 +348,68 @@ fn a_failed_test_of_a_patch_is_no_reason_to_try_only_the_top() {
         .expect(2, "", &["error: wrong.yml:"]);
     assert_eq!((place.read("a.md"), place.read("post.md")), (text.into(), post()));
 }
+
+#[cfg(unix)]
+mod editing {
+    use super::*;
+
+    /// The editor is a script that gets the file as `$1`.
+    fn place(text: &str, script: &str) -> Workplace {
+        let mut place = Workplace::new(&[("post.md", text)]);
+        place.write("../editor.sh", script);
+        let editor = place.path("../editor.sh");
+        place.set("EDITOR", &format!("sh '{}'", editor.display()));
+        place
+    }
+
+    #[test]
+    fn a_part_of_the_yaml_at_the_top_is_edited() {
+        let place = place(&post(), "sed -i.old s/news/shop/ \"$1\" && rm \"$1.old\"");
+        place.run(&["edit", "post.md", "tags"]).expect(
+            0,
+            "",
+            &["changed post.md (1 line changed, 11 stay exactly as they are)"],
+        );
+        assert_eq!(place.read("post.md"), post().replace("news", "shop"));
+        place.run(&["edit", "post.md:3"]).expect(0, "", &["nothing was edited"]);
+        place
+            .run(&["edit", "post.md:9"])
+            .expect(2, "", &["error: post.md: line 9 is below the YAML at the top"]);
+        // the whole file is YAML, as in 1.0
+        let text = "---\na: 1\n---\nb: news\n";
+        place.write("post.md", text);
+        let note = "note: post.md: this changes the text of the page, not the YAML at the top\n";
+        place.run(&["edit", "post.md", "b"]).expect(0, "", &[note]);
+        assert_eq!(place.read("post.md"), text.replace("news", "shop"));
+    }
+
+    #[test]
+    fn a_text_that_ends_the_yaml_at_another_line_is_kept_and_not_written() {
+        let place = place(&post(), "printf 'title: a\\n...\\n' > \"$1\"");
+        place
+            .run(&["edit", "post.md", ""])
+            .expect(2, "", &["post.md stays as it is, your text is in post.md.edited"]);
+        assert_eq!(
+            (place.read("post.md"), place.read("post.md.edited")),
+            (post(), "title: a\n...\n".into())
+        );
+        // written as in 1.0 if the whole file is YAML
+        place.write("post.md", "---\ntitle: b\n---\n");
+        let note = "note: post.md: after this change, the YAML at the top starts or ends at another line\n";
+        place.run(&["edit", "post.md", ""]).expect(0, "", &[note]);
+        assert_eq!(place.read("post.md"), "---\ntitle: a\n...\n---\n");
+    }
+
+    #[test]
+    fn a_kept_text_can_be_put_into_a_page_that_has_changed() {
+        let place = place(&post(), "echo more >> post.md; echo false > \"$1\"");
+        let ran = place.run(&["edit", "post.md", "draft"]);
+        let tip = "tip: VISUAL='cp post.md.edited' ymlio edit post.md draft puts it into the file";
+        ran.expect(
+            2,
+            "",
+            &["post.md was changed in the meantime and stays as it is now", tip],
+        );
+        assert_eq!(place.read("post.md"), post() + "more\n");
+    }
+}

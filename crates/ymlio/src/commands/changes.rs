@@ -224,7 +224,7 @@ pub(super) fn finish(source: &Source, after: After, is_trial: bool) -> Result<An
 }
 
 /// The second parser reads no templates, so its own reason would only confuse.
-pub(super) fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
+fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
     for note in notes
         .iter_mut()
         .filter(|note| tree.is_template() && note.message.starts_with("the second parser "))

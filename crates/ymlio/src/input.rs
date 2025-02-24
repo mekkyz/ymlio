@@ -227,6 +227,8 @@ impl Source {
         if has_no_top || page != new_page {
             let message = if has_no_top || yaml == new_yaml {
                 "this changes the text of the page, not the YAML at the top"
+            } else if after.ends_with(page) {
+                "after this change, the YAML at the top starts or ends at another line"
             } else {
                 "this changes the YAML at the top and the text of the page"
             };
