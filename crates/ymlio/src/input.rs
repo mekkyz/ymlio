@@ -15,6 +15,8 @@ use ymlio_core::suggest::closest;
 use ymlio_core::{Kind, Tree, is_markdown_name, is_yaml_name, parse, text};
 
 pub(crate) const STANDARD_INPUT: &str = "-";
+/// About a Markdown file.
+pub(crate) const NO_END: &str = "the YAML at the top has no end, a second line with --- is missing";
 
 pub(crate) fn shown_name(name: &str) -> &str {
     if name == STANDARD_INPUT { "standard input" } else { name }
@@ -197,7 +199,7 @@ impl Source {
                 self.yaml_end = Some(end);
                 return Ok(self);
             }
-            Top::NoEnd => Failure::new("the YAML at the top has no end, a second line with --- is missing"),
+            Top::NoEnd => Failure::new(NO_END),
             Top::Nothing => Failure::new("this Markdown file has no YAML at the top")
                 .tip("it has to start with a line ---, and a second one ends the YAML"),
         };

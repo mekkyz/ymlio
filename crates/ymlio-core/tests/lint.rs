@@ -1,7 +1,7 @@
 //! What lint finds, what it ignores, and the output formats.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
 
-use ymlio_core::lint::{Checked, Finding, Format, Rule, check, lint};
+use ymlio_core::lint::{Checked, Finding, Format, Rule, check, conflict_in_page, lint};
 use ymlio_core::parse;
 
 fn findings(text: &str) -> Vec<Finding> {
@@ -734,4 +734,23 @@ fn nothing_dangerous_reaches_a_terminal() {
     }
     assert_eq!(Format::Text.write(&checked).lines().count(), 1);
     assert_eq!(Format::GitHub.write(&checked).lines().count(), 1);
+}
+
+#[test]
+fn a_merge_conflict_is_found_in_a_page() {
+    let conflict = "<<<<<<< HEAD\nPrice: 5\n=======\nPrice: 6\n>>>>>>> main\n";
+    for (page, line) in [
+        (conflict.to_string(), Some(4)),
+        (format!("# Title\r\n\r\nWords: a: b\r\n{conflict}"), Some(7)),
+        ("Price: 6\n>>>>>>> main\n".into(), Some(5)),
+        ("Title\n=======\n".into(), None),
+        (" <<<<<<< HEAD\n<<<<<<<<< x\n<<<<<<<x\n>>> a\n".into(), None),
+        (String::new(), None),
+    ] {
+        let yaml = "---\n<<<<<<< HEAD\n---\n";
+        let found = conflict_in_page(&format!("{yaml}{page}"), yaml.len());
+        let place = found.as_ref().map(|finding| (finding.place.line, finding.place.column));
+        assert_eq!(place, line.map(|line| (line, 1)), "{page:?}");
+        assert!(found.is_none_or(|finding| finding.rule == Rule::Syntax && !finding.line_hash.is_empty()));
+    }
 }

@@ -115,6 +115,18 @@ pub(super) fn say_templates(templates: &[String]) {
     }
 }
 
+/// For Markdown files.
+pub(super) fn say_without_yaml(files: &[String]) {
+    match files {
+        [] => {}
+        [file] => say_note(format!("{file} has no YAML at the top and is left out")),
+        _ => say_note(format!(
+            "{} have no YAML at the top and are left out",
+            some_of(files, 3)
+        )),
+    }
+}
+
 /// Names the documents and entries that are meant and do not have the value.
 pub(super) fn say_lacking(documents: &[Lacking], request: &Request) {
     const MOST_SHOWN: usize = 5;

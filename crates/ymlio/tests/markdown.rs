@@ -349,6 +349,95 @@ fn a_failed_test_of_a_patch_is_no_reason_to_try_only_the_top() {
     assert_eq!((place.read("a.md"), place.read("post.md")), (text.into(), post()));
 }
 
+#[test]
+fn lint_checks_only_the_yaml_at_the_top() {
+    let traps = "---\ndraft: no\nversion: 1.10\n";
+    let wrong = "---\ntitle: My page: one\n";
+    let place = Workplace::new(&[
+        ("post.md", &post()),
+        ("traps.md", &format!("{traps}{PAGE}on: no\n")),
+        ("wrong.md", &format!("{wrong}{PAGE}")),
+        ("open.md", &format!("{wrong}\n# Title\n")),
+        ("README.md", "# Title\n\n- `x`: *y*\n"),
+    ]);
+    let no_end = "note: open.md: the YAML at the top has no end, a second line with --- is missing\n";
+    for (arguments, code, messages) in [
+        (vec!["post.md"], 0, vec!["no findings in 1 file"]),
+        (
+            vec!["post.md", "README.md"],
+            0,
+            vec!["note: README.md has no YAML at the top and is left out\n"],
+        ),
+        (vec!["traps.md"], 1, vec!["2 findings in 1 file"]),
+        (
+            vec!["wrong.md"],
+            1,
+            vec!["possible repair: write \"My page: one\"\n", "1 finding in 1 file"],
+        ),
+        (vec!["open.md"], 1, vec![no_end, "1 finding in 1 file"]),
+    ] {
+        let ran = place.run(&[vec!["lint"], arguments].concat());
+        ran.says(code, &messages);
+        assert!(!(ran.output + &ran.messages).contains("hunter2"));
+    }
+    let places = |name: &str| -> Vec<String> {
+        let output = place.run(&["lint", name]).output;
+        let place = |line: &str| line.split(": ").next().unwrap().to_string();
+        output.lines().map(place).collect()
+    };
+    assert_eq!(places("traps.md"), ["traps.md:2:8", "traps.md:3:10"]);
+    assert_eq!(places("wrong.md"), ["wrong.md:2:15"]);
+}
+
+#[test]
+fn lint_finds_a_merge_conflict_in_the_page() {
+    let conflict = "<<<<<<< HEAD\nhunter2: a: b\n=======\nWords\n>>>>>>> main\n";
+    let template = "---\n{% if new %}\ntitle: a\n{% endif %}\n---\n";
+    let place = Workplace::new(&[
+        ("post.md", &format!("{TOP}{PAGE}{conflict}")),
+        ("README.md", &format!("# Title\n\n{conflict}")),
+        ("template.md", &format!("{template}{conflict}")),
+        (
+            "top.md",
+            "---\n<<<<<<< HEAD\na: 1\n=======\na: 2\n>>>>>>> main\n---\n**A**: b\n",
+        ),
+    ]);
+    for (name, start) in [
+        (
+            "post.md",
+            "post.md:13:1: This line is a mark of a merge conflict in git.",
+        ),
+        ("README.md", "README.md:3:1: This line is a mark"),
+        ("template.md", "template.md:6:1: This line is a mark"),
+        ("top.md", "top.md:2:1: This is not valid YAML: this line is a mark"),
+    ] {
+        let ran = place.run(&["lint", name]);
+        ran.says(1, &["1 finding in 1 file"]);
+        assert!(ran.output.starts_with(start), "{}", ran.output);
+        assert_eq!(ran.output.lines().count(), 1, "{}", ran.output);
+        assert!(!(ran.output + &ran.messages).contains("hunter2"));
+        place.run(&["lint", "--ignore", "syntax", name]).expect(0, "", &[]);
+    }
+}
+
+/// A new finding would be a new stop for a script.
+#[test]
+fn lint_takes_a_file_that_is_yaml_as_a_whole_as_before() {
+    let place = Workplace::new(&[
+        ("template.md", "---\nversion: 1.10\n---\n{% raw %}\n"),
+        ("page.md", "---\ntitle: a\n---\nversion: 1.10\n"),
+        ("wrong.md", "---\ntitle: a\n---\nversion: 1.10\nwords: a: b\n"),
+    ]);
+    let left_out = "note: template.md: template, not checked (line 4 only becomes YAML when the template runs)";
+    place.run(&["lint", "template.md"]).expect(0, "", &[left_out]);
+    let ran = place.run(&["lint", "page.md"]);
+    ran.says(1, &["1 finding in 1 file"]);
+    assert!(ran.output.starts_with("page.md:4:10: "), "{}", ran.output);
+    let ran = place.run(&["lint", "--ignore", "syntax", "wrong.md"]);
+    ran.says(1, &["1 finding in 1 file"]);
+    assert!(ran.output.starts_with("wrong.md:4:10: "), "{}", ran.output);
+}
+
 #[cfg(unix)]
 mod editing {
     use super::*;

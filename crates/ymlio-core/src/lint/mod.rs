@@ -11,6 +11,7 @@ pub use format::{Checked, Format};
 pub(crate) use plain::{check as trap_in_word, show_float};
 
 use crate::double_keys::DoubleKey;
+use crate::lines::{lines, slice};
 use crate::parser::template::has_marks;
 use crate::parser::{Options, Templates, parse_with};
 use crate::problem::{Note, Problem, Result};
@@ -272,6 +273,23 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
         template: None,
         notes,
     })
+}
+
+/// The first mark of a merge conflict in the page below the YAML of a Markdown file, which starts at `from`.
+pub fn conflict_in_page(text: &str, from: usize) -> Option<Finding> {
+    let mut at = from;
+    let mark = lines(slice(text, from, text.len())).find_map(|line| {
+        let start = at;
+        at += line.len();
+        // ======= also stands below a heading
+        let is_mark = ["<<<<<<< ", ">>>>>>> "].iter().any(|mark| line.starts_with(mark));
+        is_mark.then_some(start)
+    })?;
+    let message = "This line is a mark of a merge conflict in git.";
+    let fix = "Keep one of the two versions and remove the lines with <<<<<<<, ======= and >>>>>>>.";
+    let mut finding = [about_the_file(Lines::new(text).place(text, mark), message, fix)];
+    add_line_hashes(text, &mut finding);
+    finding.into_iter().next()
 }
 
 fn add_line_hashes(text: &str, findings: &mut [Finding]) {

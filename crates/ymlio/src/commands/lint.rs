@@ -1,16 +1,18 @@
 //! `ymlio lint`: values that programs read differently than people.
 
+use super::many::say_without_yaml;
 use super::{Entry, Group, option};
 use crate::broken::{Broken, Row, explain};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, read, shown_name};
+use crate::input::{NO_END, STANDARD_INPUT, read, shown_name};
 use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::find_most_yaml;
 use clap::{Arg, ArgAction, Command, ValueHint};
-use ymlio_core::lint::{Checked, Finding, Format, Rule, lint};
+use ymlio_core::lint::{Checked, Finding, Format, Report, Rule, conflict_in_page, lint};
+use ymlio_core::markdown::{Top, top};
 use ymlio_core::text::{self, visible};
-use ymlio_core::{Problem, parse};
+use ymlio_core::{Problem, is_markdown_name, parse};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -96,6 +98,7 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
     let (mut excerpts, mut broken, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    let mut without_yaml = Vec::new();
     for name in &names {
         let content = match read(call, name) {
             Ok(content) => content,
@@ -104,8 +107,27 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
+        let (mut yaml, mut conflict) = (content.as_slice(), None);
+        // what 1.0 could read is checked as a whole, as in 1.0
+        if is_markdown_name(name)
+            && !is_yaml(&content, &ignored)
+            && let Ok(text) = text::decode(&content)
+        {
+            match top(text) {
+                Top::NoEnd => say_note(format!("{name}: {NO_END}")),
+                found => {
+                    let end = if let Top::Yaml(end) = found { end } else { 0 };
+                    conflict = conflict_in_page(text, end).filter(|_| !ignored.contains(&Rule::Syntax));
+                    if found == Top::Nothing && conflict.is_none() {
+                        without_yaml.push(name.clone());
+                        continue;
+                    }
+                    yaml = yaml.get(..end).unwrap_or(yaml);
+                }
+            }
+        }
         let name = shown_name(name);
-        let report = match lint(&content, &ignored) {
+        let mut report = match lint(yaml, &ignored) {
             Ok(report) => report,
             Err(problem) => {
                 let place = problem
@@ -117,7 +139,7 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
-        if let Some(place) = report.template {
+        if let Some(place) = report.template.filter(|_| conflict.is_none()) {
             templates.push((name.to_string(), place.line));
             continue;
         }
@@ -126,10 +148,11 @@ fn run(call: &Call) -> Result<Answer> {
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
         if !lines.is_empty() {
             let is_wanted = broken.len() < MOST_EXPLAINED;
-            let text = text::decode(&content).ok().filter(|_| is_wanted);
+            let text = text::decode(yaml).ok().filter(|_| is_wanted);
             let explained = text.and_then(|text| explain(name, &parse(text)));
             broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));
         }
+        report.findings.extend(conflict);
         if format == Format::Text && is_person_reading() {
             excerpts.push(with_excerpts(
                 name,
@@ -143,6 +166,7 @@ fn run(call: &Call) -> Result<Answer> {
         });
     }
     say_templates(&templates);
+    say_without_yaml(&without_yaml);
     notes.iter().for_each(|(name, note)| say_notes(name, [note]));
     if excerpts.is_empty() {
         print_bytes(format.write(&checked).as_bytes())?;
@@ -151,7 +175,13 @@ fn run(call: &Call) -> Result<Answer> {
     }
     say_explanations(broken);
     Failure::all(failures)?;
-    Ok(say_summary(&checked, names.len() - templates.len()))
+    let left_out = templates.len() + without_yaml.len();
+    Ok(say_summary(&checked, names.len() - left_out))
+}
+
+fn is_yaml(content: &[u8], ignored: &[Rule]) -> bool {
+    let is_right = |report: Report| !report.findings.iter().any(|finding| finding.rule.is_error());
+    lint(content, ignored).is_ok_and(is_right)
 }
 
 fn format(call: &Call) -> Result<Format> {
