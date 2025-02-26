@@ -208,11 +208,8 @@ impl Source {
 
     /// The whole file with this YAML. An error if the YAML would end at another line then.
     pub(crate) fn with_yaml(&self, yaml: &str) -> Result<String> {
-        let Some(below) = self.yaml_end.and_then(|end| self.text.get(end..)) else {
-            return Ok(yaml.to_string());
-        };
-        let whole = format!("{yaml}{below}");
-        if top(&whole) == Top::Yaml(yaml.len()) {
+        let whole = format!("{yaml}{}", self.below());
+        if self.yaml_end.is_none() || top(&whole) == Top::Yaml(yaml.len()) {
             return Ok(whole);
         }
         let message = "after this change, the YAML at the top would end at another line";
@@ -236,6 +233,11 @@ impl Source {
             };
             say_note(format!("{}: {message}", self.name));
         }
+    }
+
+    /// What is not read. Empty if all of the text is.
+    pub(crate) fn below(&self) -> &str {
+        self.text.get(self.yaml().len()..).unwrap_or_default()
     }
 
     fn yaml(&self) -> &str {

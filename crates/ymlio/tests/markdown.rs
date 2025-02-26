@@ -438,6 +438,49 @@ fn lint_takes_a_file_that_is_yaml_as_a_whole_as_before() {
     assert!(ran.output.starts_with("wrong.md:4:10: "), "{}", ran.output);
 }
 
+#[test]
+fn diff_compares_the_yaml_at_the_top() {
+    let draft = post().replace("draft: true", "draft: \"no\" # not yet");
+    let page = post().replace("Hello", "Good morning");
+    let place = Workplace::new(&[
+        ("post.md", &post()),
+        ("draft.md", &draft),
+        ("page.md", &page),
+        ("top.yml", TOP),
+        ("README.md", "# Title\n\n- `x`: *y*\n"),
+        ("one.md", "---\na: 1\n---\nb: 1\n"),
+        ("two.md", "---\na: 1\n---\nb: 2\n"),
+    ]);
+    let is_below = "note: only the YAML at the top is compared, the text below it is different too\n";
+    let changed = "~ draft: true -> \"no\"\n";
+    for (old, new, code, output, has_note) in [
+        ("post.md", "draft.md", 1, changed, false),
+        ("post.md", "page.md", 0, "", true),
+        ("page.md", "draft.md", 1, changed, true),
+        ("top.yml", "draft.md", 1, changed, true),
+        // both can be read as a whole, as in 1.0
+        ("one.md", "two.md", 1, "~ document 2, b: 1 -> 2\n", false),
+    ] {
+        let ran = place.run(&["diff", old, new]);
+        ran.expect(code, output, &[]);
+        assert_eq!(
+            ran.messages.contains(is_below),
+            has_note,
+            "{old} {new}\n{}",
+            ran.messages
+        );
+        assert!(!ran.messages.contains("hunter2"));
+    }
+    place
+        .run_with(&post(), &["diff", "-", "draft.md"])
+        .expect(1, changed, &[]);
+    place
+        .run_with(&draft, &["diff", "post.md", "-"])
+        .expect(1, changed, &[]);
+    let ran = place.run(&["diff", "post.md", "README.md"]);
+    ran.expect(2, "", &["error: README.md: this Markdown file has no YAML at the top"]);
+}
+
 #[cfg(unix)]
 mod editing {
     use super::*;

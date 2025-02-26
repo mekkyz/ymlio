@@ -10,6 +10,8 @@ What changed for users of ymlio, the newest version first.
   whatever is below it. Every byte below stays. A call that worked before does the same as before, and a note says if it changes the text of the page.
 - `lint` checks only the YAML at the top of a Markdown file, and finds a merge conflict in the page. Before, it ended with 1 for most pages,
   because their text is no YAML. If all of the file can be read as YAML, it checks all of it, as before.
+- `diff` compares only the YAML at the top of Markdown files, and a note says if the text below is different too. If all of both files can be
+  read as YAML, it compares all of it, as before.
 
 ### Fixed
 
