@@ -3,11 +3,11 @@
 use super::many::say_without_yaml;
 use super::{Entry, Group, option};
 use crate::broken::{Broken, Row, explain};
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{NO_END, STANDARD_INPUT, read, shown_name};
 use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
-use crate::search::find_most_yaml;
+use crate::search::{find_most_yaml, is_markdown_pattern};
 use clap::{Arg, ArgAction, Command, ValueHint};
 use ymlio_core::lint::{Checked, Finding, Format, Report, Rule, conflict_in_page, lint};
 use ymlio_core::markdown::{Top, top};
@@ -32,6 +32,7 @@ what happens and how to fix it.
 
 If you name a folder, all .yml and .yaml files in it and below it are checked.
 The exit code is 1 if something is found, so a build server can stop there.
+In a Markdown file, the YAML at the top is checked.
 
 A comment allows a value that is right as it is:
 
@@ -46,6 +47,7 @@ only checked for a merge conflict.",
   ymlio lint .   # all files in this folder and below it
   ymlio lint --ignore boolean-word,lost-zero compose.yml
   ymlio lint --exclude vendor,node_modules .
+  ymlio lint 'content/**/*.md'   # the YAML at the top of Markdown files
   ymlio lint --format github .   # notes at the lines of a pull request
   ymlio lint --format sarif . > lint.sarif || true
   helm template . | ymlio lint -",
@@ -91,7 +93,9 @@ fn run(call: &Call) -> Result<Answer> {
     let format = format(call)?;
     let ignored = ignored(call)?;
     let mut failures = Vec::new();
-    let names = names(call, &words, &mut failures);
+    // 1.0 found none, so a finding in one would be a new stop for a call that names other files too
+    let has_markdown = words.iter().all(|word| is_markdown_pattern(word));
+    let names = names(call, &words, has_markdown, &mut failures);
     if names.is_empty() {
         Failure::all(failures)?;
         return Err(Failure::new("there are no .yml or .yaml files to look at"));
@@ -108,9 +112,9 @@ fn run(call: &Call) -> Result<Answer> {
             }
         };
         let (mut yaml, mut conflict) = (content.as_slice(), None);
-        // what 1.0 could read is checked as a whole, as in 1.0
+        // a named file that 1.0 could read is checked as a whole, as in 1.0
         if is_markdown_name(name)
-            && !is_yaml(&content, &ignored)
+            && (has_markdown || !is_yaml(&content, &ignored))
             && let Ok(text) = text::decode(&content)
         {
             match top(text) {
@@ -256,7 +260,7 @@ fn say_explanations(broken: Vec<Option<Broken>>) {
 }
 
 /// Every file once, sorted by name. What cannot be read is a failure, but the other files are still checked.
-fn names(call: &Call, words: &[String], failures: &mut Vec<Failure>) -> Vec<String> {
+fn names(call: &Call, words: &[String], has_markdown: bool, failures: &mut Vec<Failure>) -> Vec<String> {
     let mut names = Vec::new();
     let excluded: Vec<String> = call.values("exclude").iter().map(|name| name.trim().into()).collect();
     for word in words {
@@ -264,7 +268,13 @@ fn names(call: &Call, words: &[String], failures: &mut Vec<Failure>) -> Vec<Stri
             names.push(word.clone());
             continue;
         }
-        let found = find_most_yaml(call, word, &excluded, failures);
+        if !has_markdown && is_markdown_pattern(word) {
+            let word = shell_word(word);
+            say_note(format!(
+                "{word} only finds Markdown files in a call without other files"
+            ));
+        }
+        let found = find_most_yaml(call, word, &excluded, has_markdown, failures);
         names.extend(found.into_iter().map(|file| file.place));
     }
     names.sort();

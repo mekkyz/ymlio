@@ -1,6 +1,6 @@
 //! Questions with several answers, for `get` and `paths`: from one file, or from all files of a folder or a pattern.
 
-use super::many::{is_several, say_templates};
+use super::many::{is_several, say_templates, say_without_yaml};
 use crate::command_line::{Call, shell_word};
 use crate::conditions::EmptyKeys;
 use crate::failure::{Answer, Failure, Result};
@@ -41,6 +41,7 @@ pub(super) struct Answers<'file> {
 /// What is left to say after the answers are printed.
 pub(super) struct Rest {
     templates: Vec<String>,
+    without_yaml: Vec<String>,
     notes: Vec<String>,
     failures: Vec<Failure>,
 }
@@ -110,11 +111,12 @@ impl<'call> Question<'call> {
     pub(super) fn ask(&self, mut show: impl FnMut(&Answers) -> Result<()>) -> Result<Rest> {
         let mut rest = Rest {
             templates: Vec::new(),
+            without_yaml: Vec::new(),
             notes: Vec::new(),
             failures: Vec::new(),
         };
         let files: Vec<String> = if self.is_folder {
-            let found = find_most_yaml(self.call, &self.word, &[], &mut rest.failures);
+            let found = find_most_yaml(self.call, &self.word, &[], true, &mut rest.failures);
             found.into_iter().map(|file| file.place).collect()
         } else {
             vec![self.word.clone()]
@@ -135,14 +137,19 @@ impl<'call> Question<'call> {
         let (mut empty, mut lacking) = (EmptyKeys::default(), 0);
         let (mut has_start, mut has_answer) = (false, false);
         for name in &files {
-            let read = Source::read(self.call, name);
-            let read = if self.has_only_top {
-                read.and_then(Source::only_top)
+            let read = if self.is_folder {
+                Source::read_one_of_many(self.call, name)
+            } else if self.has_only_top {
+                Source::read(self.call, name).and_then(Source::only_top).map(Some)
             } else {
-                read
+                Source::read(self.call, name).map(Some)
             };
             let source = match read {
-                Ok(source) => source,
+                Ok(Some(source)) => source,
+                Ok(None) => {
+                    rest.without_yaml.push(name.clone());
+                    continue;
+                }
                 Err(failure) => {
                     rest.failures.push(failure);
                     continue;
@@ -343,6 +350,7 @@ pub(super) fn entries(count: usize) -> String {
 impl Rest {
     fn into_failure(self) -> Failure {
         say_templates(&self.templates);
+        say_without_yaml(&self.without_yaml);
         Failure::all(self.failures).err().unwrap_or_default()
     }
 
@@ -352,6 +360,7 @@ impl Rest {
 
     pub(super) fn finish(self) -> Result<Answer> {
         say_templates(&self.templates);
+        say_without_yaml(&self.without_yaml);
         self.notes.iter().for_each(say_note);
         Failure::all(self.failures)?;
         Ok(Answer::Fine)

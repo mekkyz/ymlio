@@ -75,7 +75,8 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         }
     }
     say_templates(&count.templates);
-    let looked_at = files.len() - links - count.templates.len();
+    say_without_yaml(&count.without_yaml);
+    let looked_at = files.len() - links - count.templates.len() - count.without_yaml.len();
     if !failures.is_empty() {
         say(format!(
             "nothing was written, because of {}",
@@ -115,7 +116,6 @@ pub(super) fn say_templates(templates: &[String]) {
     }
 }
 
-/// For Markdown files.
 pub(super) fn say_without_yaml(files: &[String]) {
     match files {
         [] => {}
@@ -147,7 +147,10 @@ pub(super) fn say_lacking(documents: &[Lacking], request: &Request) {
 
 /// Prepares the changes of one file. `None` if nothing in it changes.
 fn prepare(call: &Call, file: &FoundFile, request: &Request, count: &mut Count) -> Result<Option<FileChange>> {
-    let source = Source::read(call, &file.place)?;
+    let Some(source) = Source::read_one_of_many(call, &file.place)? else {
+        count.without_yaml.push(file.place.clone());
+        return Ok(None);
+    };
     let Some(tree) = source.tree_unless_template()? else {
         count.templates.push(file.place.clone());
         return Ok(None);

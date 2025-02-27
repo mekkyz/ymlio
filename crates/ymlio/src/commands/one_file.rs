@@ -43,6 +43,8 @@ pub(super) struct Count {
     pub(super) same: usize,
     pub(super) lacking: Vec<Lacking>,
     pub(super) templates: Vec<String>,
+    /// Markdown files that are left out.
+    pub(super) without_yaml: Vec<String>,
     /// The command with a value for `--where` that one of the files has.
     pub(super) similar: Option<String>,
     /// One for each path.

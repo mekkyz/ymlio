@@ -8,7 +8,7 @@ use crate::output::{say_note, some_of};
 use std::fs::{self, DirEntry, FileType};
 use std::io::{Error, ErrorKind};
 use std::path::{Component, Path};
-use ymlio_core::is_yaml_name;
+use ymlio_core::{is_markdown_name, is_yaml_name};
 
 /// A file to read, and the name it gets in a combined file.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -25,6 +25,11 @@ pub(crate) fn is_pattern(text: &str) -> bool {
     text.contains(['*', '?', '['])
 }
 
+/// Not for a file or a folder with such a name.
+pub(crate) fn is_markdown_pattern(word: &str) -> bool {
+    is_pattern(word) && is_markdown_name(word) && fs::metadata(word).is_err()
+}
+
 /// The files of all words in their order. Those of a folder or a pattern are sorted by name.
 pub(crate) fn find_files(call: &Call, words: &[String]) -> Result<Vec<FoundFile>> {
     let mut search = Search::new(call, &[]);
@@ -36,6 +41,7 @@ pub(crate) fn find_files(call: &Call, words: &[String]) -> Result<Vec<FoundFile>
 pub(crate) fn find_yaml(call: &Call, word: &str) -> Result<Vec<FoundFile>> {
     let mut search = Search::new(call, &[]);
     search.has_only_yaml = true;
+    search.has_markdown = is_markdown_name(word);
     search.add_word(word);
     search.finish()
 }
@@ -45,10 +51,12 @@ pub(crate) fn find_most_yaml(
     call: &Call,
     word: &str,
     excluded: &[String],
+    with_markdown: bool,
     failures: &mut Vec<Failure>,
 ) -> Vec<FoundFile> {
     let mut search = Search::new(call, excluded);
     search.has_only_yaml = true;
+    search.has_markdown = with_markdown && is_markdown_name(word);
     search.add_word(word);
     search.say_left_out();
     for failure in search.failures {
@@ -71,6 +79,8 @@ struct Search<'call> {
     excluded: &'call [String],
     has_excluded: bool,
     has_only_yaml: bool,
+    /// The word ends with `.md` or a similar name.
+    has_markdown: bool,
     found: Vec<FoundFile>,
     failures: Vec<Failure>,
     links: Vec<String>,
@@ -85,6 +95,7 @@ impl<'call> Search<'call> {
             excluded,
             has_excluded: false,
             has_only_yaml: false,
+            has_markdown: false,
             found: Vec::new(),
             failures: Vec::new(),
             links: Vec::new(),
@@ -101,8 +112,7 @@ impl<'call> Search<'call> {
     }
 
     fn say_left_out(&self) {
-        let is_wanted =
-            |place: &&String| !self.has_only_yaml || is_yaml_name(place) || Path::new(place.as_str()).is_dir();
+        let is_wanted = |place: &&String| self.is_wanted(place) || Path::new(place.as_str()).is_dir();
         let links: Vec<_> = self.links.iter().filter(is_wanted).cloned().collect();
         match links.as_slice() {
             [] => {}
@@ -114,7 +124,7 @@ impl<'call> Search<'call> {
                 some_of(&links, 3)
             )),
         }
-        for place in self.others.iter().filter(is_wanted) {
+        for place in self.others.iter().filter(|place| self.is_wanted_by_pattern(place)) {
             say_note(format!("{place} is not a regular file and is left out"));
         }
     }
@@ -155,7 +165,7 @@ impl<'call> Search<'call> {
             self.walk(place, "");
         } else if !is_named && !metadata.is_file() {
             self.others.push(place.to_string());
-        } else if is_named || self.is_wanted(place) {
+        } else if is_named || self.is_wanted_by_pattern(place) {
             self.found.push(FoundFile {
                 place: place.to_string(),
                 name: stored_name(place),
@@ -166,6 +176,11 @@ impl<'call> Search<'call> {
 
     fn is_wanted(&self, name: &str) -> bool {
         !self.has_only_yaml || is_yaml_name(name)
+    }
+
+    /// A folder means only its YAML files, but a pattern can name Markdown files too.
+    fn is_wanted_by_pattern(&self, name: &str) -> bool {
+        self.is_wanted(name) || self.has_markdown && is_markdown_name(name)
     }
 
     /// Adds everything below a folder in the order of the names, but nothing below a link.
@@ -189,12 +204,12 @@ impl<'call> Search<'call> {
             if kind.is_symlink() {
                 self.links.push(place);
             } else if kind.is_dir() {
-                if short != ".git" && self.has_readable_name(&place, &entry) {
+                if short != ".git" && self.has_readable_name(&place, &entry, false) {
                     self.walk(start, &format!("{name}/"));
                 }
             } else if kind.is_file()
                 && !is_rubbish(&short)
-                && self.has_readable_name(&place, &entry)
+                && self.has_readable_name(&place, &entry, self.is_wanted(&short))
                 && self.is_wanted(&short)
             {
                 self.found.push(FoundFile {
@@ -226,9 +241,9 @@ impl<'call> Search<'call> {
             .ok()
     }
 
-    fn has_readable_name(&mut self, place: &str, entry: &DirEntry) -> bool {
+    fn has_readable_name(&mut self, place: &str, entry: &DirEntry, is_wanted: bool) -> bool {
         let is_readable = entry.file_name().to_str().is_some();
-        if !is_readable && (self.is_wanted(place) || entry.path().is_dir()) {
+        if !is_readable && (is_wanted || entry.path().is_dir()) {
             let message = format!("{place} cannot be read: its name is not UTF-8 text");
             self.failures.push(Failure::new(message));
         }
@@ -316,7 +331,8 @@ impl<'call> Search<'call> {
             if is_deep && !self.kind(&place, &entry).is_some_and(|kind| kind.is_dir()) {
                 continue;
             }
-            if self.is_excluded(&place) || !self.has_readable_name(&place, &entry) {
+            let is_wanted = self.is_wanted_by_pattern(&place);
+            if self.is_excluded(&place) || !self.has_readable_name(&place, &entry, is_wanted) {
                 continue;
             }
             if is_deep {

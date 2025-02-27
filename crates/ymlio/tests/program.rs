@@ -626,6 +626,7 @@ fn every_example_of_the_help_works() {
         ("cache.yml", "port: 6379\n"),
         ("service.yml", "metadata: {name: web}\n"),
         ("post.md", "---\ntitle: Our first post\n---\n\n# Hello\n"),
+        ("content/post.md", "---\ntitle: Our first post\n---\n"),
         (
             "k8s.yml",
             "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, namespace: shop}\nspec: {replicas: 1, paused: no}\n\

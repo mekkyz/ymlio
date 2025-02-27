@@ -8,6 +8,8 @@ What changed for users of ymlio, the newest version first.
 
 - `get`, `paths`, `why`, `set`, `delete`, `patch` and `edit` work with the YAML at the top of a Markdown file, between two lines of `---`,
   whatever is below it. Every byte below stays. A call that worked before does the same as before, and a note says if it changes the text of the page.
+- A pattern such as `'content/**/*.md'` finds Markdown files for `get`, `paths`, `set`, `delete` and `lint`. A file without YAML at the top is
+  left out, and a note names it.
 - `lint` checks only the YAML at the top of a Markdown file, and finds a merge conflict in the page. Before, it ended with 1 for most pages,
   because their text is no YAML. If all of the file can be read as YAML, it checks all of it, as before.
 - `diff` compares only the YAML at the top of Markdown files, and a note says if the text below is different too. If all of both files can be

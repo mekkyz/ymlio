@@ -192,6 +192,18 @@ impl Source {
         })
     }
 
+    /// One of many files. `None` for a Markdown file without YAML at the top.
+    pub(crate) fn read_one_of_many(call: &Call, name: &str) -> Result<Option<Source>> {
+        let source = Source::read(call, name)?;
+        if !is_markdown_name(name) {
+            return Ok(Some(source));
+        }
+        if top(&source.text) == Top::Nothing {
+            return Ok(None);
+        }
+        source.only_top().map(Some)
+    }
+
     /// An error if a Markdown file has no YAML at the top.
     pub(crate) fn only_top(mut self) -> Result<Source> {
         let failure = match top(&self.text) {
@@ -254,7 +266,7 @@ impl Source {
 
     /// For one of many files. `None` for a template, also if it can only be read after it has run.
     pub(crate) fn tree_unless_template(&self) -> Result<Option<Tree<'_>>> {
-        let is_for_later = || lint(self.text.as_bytes(), &[]).is_ok_and(|report| report.template.is_some());
+        let is_for_later = || lint(self.yaml().as_bytes(), &[]).is_ok_and(|report| report.template.is_some());
         match self.tree() {
             Ok(tree) => Ok(Some(tree).filter(|tree| !tree.is_template())),
             Err(_) if is_for_later() => Ok(None),

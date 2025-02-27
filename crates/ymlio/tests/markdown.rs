@@ -418,6 +418,8 @@ fn lint_finds_a_merge_conflict_in_the_page() {
         assert!(!(ran.output + &ran.messages).contains("hunter2"));
         place.run(&["lint", "--ignore", "syntax", name]).expect(0, "", &[]);
     }
+    place.run(&["lint", "*.md"]).says(1, &["4 findings in 4 files"]);
+    place.run(&["lint", "--ignore", "syntax", "*.md"]).expect(0, "", &[]);
 }
 
 /// A new finding would be a new stop for a script.
@@ -479,6 +481,172 @@ fn diff_compares_the_yaml_at_the_top() {
         .expect(1, changed, &[]);
     let ran = place.run(&["diff", "post.md", "README.md"]);
     ran.expect(2, "", &["error: README.md: this Markdown file has no YAML at the top"]);
+}
+
+#[test]
+fn a_pattern_finds_markdown_files() {
+    let place = Workplace::new(&[
+        ("docs/README.md", "# Title\n\nWords: of: a page\n"),
+        ("docs/a.md", &post()),
+        ("docs/b.yml", "title: YAML\n"),
+        ("docs/deep/c.md", &post().replace('\n', "\r\n")),
+        ("docs/x.md/d.md", "---\ntitle: D\n---\ntitle: not this\n"),
+    ]);
+    let left_out = "note: docs/README.md has no YAML at the top and is left out\n";
+    let list = "docs/a.md:2       title  changed\ndocs/deep/c.md:2  title  changed\ndocs/x.md/d.md:2  title  changed\n";
+    for (arguments, output, messages) in [
+        (
+            vec!["get", "docs/**/*.md", "title"],
+            "Our first post\nOur first post\nD\n",
+            vec![left_out],
+        ),
+        (
+            vec!["get", "--path", "docs/**/*.md", "tags[1]"],
+            "docs/a.md:5:14\ttags[1]\ndocs/deep/c.md:5:14\ttags[1]\n",
+            vec![left_out],
+        ),
+        (
+            vec!["paths", "docs/*.md", "title"],
+            "docs/a.md:2\ttitle\tOur first post\n",
+            vec![left_out],
+        ),
+        (vec!["get", "docs", "title"], "YAML\n", vec![]),
+        (vec!["get", "docs/*", "title"], "YAML\n", vec![]),
+        (vec!["get", "docs/R*.md", "title"], "", vec![left_out]),
+        (
+            vec!["lint", "docs/**/*.md"],
+            "",
+            vec![left_out, "no findings in 3 files\n"],
+        ),
+        (
+            vec!["set", "docs/**/*.md", "title", "New"],
+            "",
+            vec![left_out, list, "3 values in 3 files changed\n"],
+        ),
+    ] {
+        place.run(&arguments).expect(0, output, &messages);
+    }
+    let after = post().replace("Our first post", "New");
+    assert_eq!(place.read("docs/a.md"), after);
+    assert_eq!(place.read("docs/deep/c.md"), after.replace('\n', "\r\n"));
+    assert_eq!(place.read("docs/x.md/d.md"), "---\ntitle: New\n---\ntitle: not this\n");
+    assert_eq!(place.read("docs/b.yml"), "title: YAML\n");
+    let ran = place.run(&["set", "docs/*.md", "titel", "x"]);
+    ran.expect(2, "", &[left_out, "error: the only file in docs/*.md has no titel"]);
+    let ran = place.run(&["get", "docs/*.md", "titel"]);
+    ran.expect(2, "", &[left_out, "did you mean ymlio get 'docs/*.md' title"]);
+    assert_eq!(ran.messages.matches(left_out).count(), 1, "{}", ran.messages);
+    let ran = place.run(&["get", "docs/*.mdx", "title"]);
+    ran.expect(2, "", &["error: no file matches the pattern docs/*.mdx"]);
+}
+
+#[test]
+fn one_broken_file_stops_a_change_of_all() {
+    let place = Workplace::new(&[
+        ("a.md", &post()),
+        ("b.md", "---\ntitle: a: b\n---\npassword: hunter2: x\n{% raw %}\n"),
+        ("c.md", "---\ntitle: a\n"),
+    ]);
+    let ran = place.run(&["set", "*.md", "title", "x"]);
+    let no_end = "error: c.md: the YAML at the top has no end, a second line with --- is missing\n";
+    ran.expect(
+        2,
+        "",
+        &["nothing was written, because of 2 files", "error: b.md:2:", no_end],
+    );
+    assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
+    assert_eq!(place.read("a.md"), post());
+}
+
+#[test]
+fn a_template_at_the_top_is_left_out_whatever_is_below() {
+    let conflict = "a: 1\n<<<<<<< HEAD\none\n=======\ntwo\n>>>>>>> other\n";
+    let note = "note: b.md is a template and is left out\n";
+    for top in [
+        "{% if new %}\ntitle: a\n{% endif %}\n",
+        // this one is not even readable as a template
+        "title: a/{{ if .x -}}\nb\n{{- else -}}\nc\n{{- end }}\n",
+    ] {
+        let template = format!("---\n{top}---\n{conflict}");
+        let place = Workplace::new(&[("a.md", "---\ntitle: a\n---\n"), ("b.md", &template)]);
+        let ran = place.run(&["set", "*.md", "title", "x"]);
+        ran.expect(0, "", &[note, "1 value in 1 file changed"]);
+        assert_eq!(place.read("b.md"), template);
+    }
+}
+
+#[test]
+fn lint_reads_only_the_top_of_what_a_pattern_finds() {
+    let place = Workplace::new(&[("a.md", "---\nversion: 1.10\n---\n{% raw %}\non: no\n")]);
+    place
+        .run(&["lint", "a.md"])
+        .expect(0, "", &["note: a.md: template, not checked"]);
+    for patterns in [["*.md"].as_slice(), &["*.md", "*.markdown", "a.*.mdx", "?.md"]] {
+        place.write("b.markdown", "---\n---\n");
+        place.write("a.b.mdx", "---\n---\n");
+        let ran = place.run(&[&["lint"], patterns].concat());
+        ran.says(1, &["1 finding in "]);
+        assert!(ran.output.starts_with("a.md:2:10: "), "{}", ran.output);
+    }
+}
+
+/// 1.0 found no Markdown files there, and a finding in one would stop a script.
+#[test]
+fn lint_leaves_out_what_a_pattern_finds_beside_other_files() {
+    let place = Workplace::new(&[
+        ("docs/a.md", "---\ndraft: no\n---\n"),
+        ("docs/b.md", "---\ndraft: false\n---\n"),
+        ("docs/[c].md", "---\ndraft: false\n---\n"),
+        ("k8s/a.yml", "a: 1\n"),
+    ]);
+    let note = "note: 'docs/*.md' only finds Markdown files in a call without other files\n";
+    for other in ["k8s/a.yml", "k8s", "k8s/*.yml", "docs/b.md", "docs/[c].md"] {
+        for words in [["docs/*.md", other], [other, "docs/*.md"]] {
+            let ran = place.run(&[&["lint"][..], &words].concat());
+            ran.expect(0, "", &[note, "no findings in 1 file\n"]);
+            assert_eq!(ran.messages.matches("note: ").count(), 1, "{}", ran.messages);
+        }
+    }
+    let ran = place.run_with("a: 1\n", &["lint", "-", "docs/*.md"]);
+    ran.expect(0, "", &[note, "no findings in 1 file\n"]);
+    place
+        .run(&["lint", "docs/*.md"])
+        .says(1, &["1 finding in 1 of 3 files\n"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pattern_names_what_it_leaves_out() {
+    // a folder means only its YAML files, whatever its name is
+    let place = Workplace::new(&[("a.md", &post()), ("folder.md/b.yml", "title: B\n")]);
+    std::os::unix::fs::symlink("../a.md", place.path("folder.md/c.md")).unwrap();
+    std::os::unix::fs::symlink("b.yml", place.path("folder.md/d.yml")).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(place.path("e.md")).status();
+    assert!(made.unwrap().success());
+    let ran = place.run(&["get", "*.md", "title"]);
+    let link = "note: folder.md/d.yml is a symbolic link and is left out, name it directly to add it\n";
+    let pipe = "note: e.md is not a regular file and is left out\n";
+    ran.expect(0, "Our first post\nB\n", &[link, pipe]);
+    assert_eq!(ran.messages.matches("note: ").count(), 2, "{}", ran.messages);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_cannot_be_read_stops_a_pattern() {
+    use std::os::unix::ffi::OsStrExt;
+    let place = Workplace::new(&[("a.md", &post())]);
+    let name = std::ffi::OsStr::from_bytes(b"b\xFF.md");
+    std::fs::write(place.path("").join(name), post()).unwrap();
+    let message = ".md cannot be read: its name is not UTF-8 text\n";
+    for arguments in [
+        ["set", "*.md", "title", "x"].as_slice(),
+        &["get", "*.md", "title"],
+        &["lint", "*.md"],
+    ] {
+        place.run(arguments).says(2, &[message]);
+    }
+    assert_eq!(place.read("a.md"), post());
+    place.run(&["lint", "*"]).says(2, &["there are no .yml or .yaml files"]);
 }
 
 #[cfg(unix)]
