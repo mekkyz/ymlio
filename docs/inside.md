@@ -43,6 +43,7 @@ mistake in ymlio", the proof has stopped something. Nothing was written then, bu
 | How programs read a word such as `no` or `3.10` | `reader.rs`, one table for lint, `why`, quotes and the proof |
 | Traps, and repairs for broken files | `lint`, `repair` |
 | Templates of Helm and Jinja | `template.rs`, `parser/template.rs` |
+| Where the YAML at the top of a Markdown file ends | `markdown.rs`. `work_on` in `ymlio/src/input.rs` says when only this part is read |
 | The interactive view | `ymlio/src/view` |
 | The history of a value | `ymlio/src/history` |
 

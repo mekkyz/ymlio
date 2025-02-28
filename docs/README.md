@@ -19,6 +19,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Change a value and keep the comments](changing-values.md): one line should change and nothing else, or the same key at every service
 - [Update an image version from a script](image-versions.md): your build made a new image, and the manifests need its version
 - [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
+- [Change the YAML at the top of Markdown files](markdown.md): the pages of your site have a title and a date there
 - [Find out who changed a value](log.md): `git blame` only shows who formatted the file
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
 - [Check files in GitHub Actions and before a commit](github-actions.md): mistakes should not reach the server

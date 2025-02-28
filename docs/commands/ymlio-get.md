@@ -144,7 +144,7 @@ draft: true   # until Monday
 
 # Hello
 
-Now with *two* things: a page and a shop.
+**Welcome!** You can read our news here: twice a week.
 ```
 
 ```console
