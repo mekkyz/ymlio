@@ -1179,12 +1179,49 @@ fn moved_line(tables: [&Tables; 4], names: &Names) -> Option<String> {
     });
     let items = tables.map(items_with_lines);
     let mut order = result.items.iter().filter(|((place, _), _)| is_same_kind(*place));
-    entry.or_else(|| {
-        order.find_map(|(item, _)| {
-            let [b, o, t, r] = items.each_ref().map(|items| items.get(item).copied().flatten());
-            find_own(item.0, [b?, o?, t?, r?])
+    entry
+        .or_else(|| {
+            order.find_map(|(item, _)| {
+                let [b, o, t, r] = items.each_ref().map(|items| items.get(item).copied().flatten());
+                find_own(item.0, [b?, o?, t?, r?])
+            })
         })
-    })
+        .or_else(|| {
+            let copy = result
+                .order
+                .iter()
+                .copied()
+                .find_map(|place| comment_in_copy(tables, names, place))?;
+            Some(is_elsewhere(copy.0, copy.1))
+        })
+}
+
+/// A comment that git changed in a new block of one side, although the old block is still there.
+fn comment_in_copy<'text>(tables: [&Tables<'text>; 4], names: &Names, place: Place) -> Option<(Place, &'text str)> {
+    let [b, o, t, r] = tables;
+    let has = |table: &Tables, place: Place| table.lines.contains_key(&place);
+    if has(b, place) || has(o, place) == has(t, place) {
+        return None;
+    }
+    let (one, other) = if has(o, place) { (o, t) } else { (t, o) };
+    let count = |table: &Tables<'text>, place: Place, line: &str| {
+        let lines = table.lines.get(&place).copied().unwrap_or_default();
+        lines.iter().filter(|other| **other == line).count()
+    };
+    let lines = [one, r].map(|table| table.lines.get(&place).copied().unwrap_or_default());
+    let mut lines = lines.into_iter().flatten().copied().filter(|line| line.contains('#'));
+    let odd = lines.find(|line| count(one, place, line) != count(r, place, line))?;
+    // where the other side changed this comment
+    let is_origin = |place: &Place| count(b, *place, odd) != count(other, *place, odd);
+    let mut origins = b.order.iter().copied().filter(is_origin).peekable();
+    let first = *origins.peek()?;
+    let new_in = |place: Place, table: &Tables| {
+        let above = std::iter::successors(Some(place), |place| names.parent(*place));
+        above.take_while(|place| !table.values.contains_key(place)).last()
+    };
+    let around = names.parent(new_in(place, b)?);
+    let is_renamed = origins.any(|origin| new_in(origin, one).is_some_and(|old| names.parent(old) == around));
+    (!is_renamed).then_some((first, odd))
 }
 
 /// The first line with a comment that is not there as often as both sides together want it, if both changed these lines.
