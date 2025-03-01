@@ -1,6 +1,6 @@
-# Change a YAML value and keep comments and blank lines
+# Edit YAML from the command line and keep the comments
 
-`ymlio set` changes a value in a YAML file and leaves every other line alone, with its comments, quotes and blank lines.
+`ymlio set` changes a value in a YAML file, by hand or in a script, and leaves every other line alone, with its comments and blank lines.
 
 <!-- file: compose.yml -->
 ```yaml
@@ -26,6 +26,20 @@ python:3.12
 `get` prints a value and `set` replaces it. You can give several paths and values at once, and either all of them are changed or none. Keys
 are joined with a dot. For lists, and for keys that have a dot themselves, see [how to write a path](path-syntax.md). `--dry-run` shows the
 changed lines and writes nothing.
+
+## Read a value in a shell script
+
+`get` prints a text without its quotes, so you can put it into a variable. If there is nothing at the path, the exit code is 2:
+
+```console
+$ image=$(ymlio get compose.yml services.db.image) && echo "the database is $image"
+the database is postgres:18
+$ ymlio get compose.yml services.db.port || echo "exit code $?"
+error: compose.yml: there is nothing at services.db.port: the keys are image (line 10)
+exit code 2
+```
+
+A list or a map is printed as YAML. If you want to go through a list or choose by a condition, [take yq](#if-another-tool-fits-better).
 
 ## A text stays a text
 
@@ -333,7 +347,7 @@ also other places that name the service, such as `depends_on`. Change those your
 ## If another tool fits better
 
 [yq](https://github.com/mikefarah/yq) is the better choice for a value that has to be computed, for questions with "or" or "larger than",
-and for JSON, XML or TOML. It writes the whole file again, so blank lines and spaces can change. In a Python script,
+and for JSON, XML or TOML. It writes the whole file again, so [blank lines and spaces can change](yq-blank-lines.md). In a Python script,
 [ruamel.yaml](https://pypi.org/project/ruamel.yaml/) keeps the comments and PyYAML drops them. `sed` changes only what you tell it to, but
 it does not know which `image:` belongs to which service.
 
