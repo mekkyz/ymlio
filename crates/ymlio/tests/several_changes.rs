@@ -1353,6 +1353,89 @@ fn a_merge_key_needs_its_map_only_at_the_end_of_a_call() {
     }
 }
 
+/// The value in the base could be a password, so no note shows it.
+#[test]
+fn delete_says_if_a_merge_key_still_brings_the_key() {
+    const FILE: &str = "base: &base {key: hunter2, other: hunter2}\ns:\n  a:\n    <<: *base\n    key: 1\n    other: 1\n  b:\n    \
+                        key: 2\n    <<: *base\n  c:\n    key: 3\n  d:\n    <<: {key: hunter2}\n    key: 4\n  e:\n    \
+                        <<: [*base]\n    key: 5\n    list: [1, 2]\n";
+    let place = Workplace::new(&[("k/a.yml", FILE), ("k/b.yml", "s: {b: {key: 1}}\n")]);
+    let from_base = |path: &str| format!("{path} is still there, because << takes it from &base\n");
+    for (paths, expected) in [
+        (vec!["k/a.yml", "s.a.key"], from_base("s.a.key")),
+        (vec!["k/a.yml", "/s/a/key"], from_base("/s/a/key")),
+        (vec!["k/a.yml:5"], from_base("s.a.key")),
+        (vec!["k/a.yml", "s.a.key", "-n"], from_base("s.a.key")),
+        (vec!["k/a.yml", "s.b.key", "s.c.key"], from_base("s.b.key")),
+        (vec!["k", "s.b.key"], from_base("s.b.key")),
+        (
+            vec!["k/a.yml", "s.d.key"],
+            "s.d.key is still there, because << brings it\n".into(),
+        ),
+        (
+            vec!["k/a.yml", "s.e.key"],
+            "s.e.key is still there, because << brings it\n".into(),
+        ),
+        (
+            vec!["k/a.yml", "s.b.key", "s.a.key"],
+            "s.a.key, s.b.key are still there, because << brings them\n".into(),
+        ),
+        (
+            vec!["k/a.yml", "s[*].key"],
+            "s.a.key, s.b.key, s.d.key, s.e.key are still there, because << brings them\n".into(),
+        ),
+        (
+            vec!["k/a.yml", "s[*].key", "s.a.other"],
+            "s.a.key, s.a.other, s.b.key and 2 more are still there, because << brings them\n".into(),
+        ),
+        // the base or the merge key goes too
+        (vec!["k/a.yml", "s.a.key", "base.key"], String::new()),
+        (vec!["k/a.yml", "s.a.key", "s.a.<<"], String::new()),
+        (vec!["k/a.yml", "s.a.key", "s.a"], String::new()),
+        // the numbers of the other items change
+        (vec!["k/a.yml", "s.a.key", "s.e.list[0]"], String::new()),
+        (vec!["k/a.yml", "s.c.key"], String::new()),
+        (vec!["k/a.yml", "s.e.list"], String::new()),
+    ] {
+        place.write("k/a.yml", FILE);
+        place.write("k/b.yml", "s: {b: {key: 1}}\n");
+        let ran = place.run(&[&["delete"], &paths[..]].concat());
+        ran.says(0, &[&expected]);
+        assert_eq!(
+            ran.messages.contains("still there"),
+            !expected.is_empty(),
+            "{}",
+            ran.messages
+        );
+        assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
+        assert_eq!(place.read("k/a.yml") == FILE, paths.contains(&"-n"), "{paths:?}");
+    }
+    let expected = FILE.replace("    key: 1\n", "");
+    place
+        .run_with(FILE, &["delete", "-", "s.a.key"])
+        .expect(0, &expected, &[&from_base("s.a.key")]);
+}
+
+#[test]
+fn delete_says_in_which_documents_a_merge_key_still_brings_the_key() {
+    let text = "a: &a {x: 7}\nweb: {<<: *a, x: 1}\n---\nb: &b {x: 7}\nweb: {<<: *b, x: 3}\n---\nweb: {x: 3}\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    for (paths, still) in [
+        (
+            vec!["web[*]"],
+            "note: a.yml: web.x in document 1, web.x in document 2 are still there, because << brings them\n",
+        ),
+        (
+            vec!["web.x", "--document", "2"],
+            "note: a.yml: web.x in document 2 is still there, because << takes it from &b\n",
+        ),
+    ] {
+        place
+            .run(&[&["delete", "a.yml", "-n"], &paths[..]].concat())
+            .says(0, &[still]);
+    }
+}
+
 #[test]
 fn conditions_are_about_the_file_before_the_call() {
     let place = place();

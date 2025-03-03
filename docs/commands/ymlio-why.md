@@ -7,7 +7,7 @@ ymlio why FILE PATH [OPTIONS]
 ymlio why FILE:LINE[:COLUMN] [OPTIONS]
 ```
 
-Some programs read no as false, and others as the text "no". This shows what each kind of program makes of a value, and which anchor, alias or merge key (`<<`) brings it to its place. Nothing is changed.
+Some programs read no as false, and others as the text "no". This shows what each kind of program makes of a value, and which anchor, alias or merge key (`<<`) brings it to its place. For a value that comes through `<<`, it also says that some programs do not find it, such as js-yaml 5. Nothing is changed.
 
 ## Examples
 
