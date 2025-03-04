@@ -1,8 +1,9 @@
 //! Writes scalars and flow collections.
 
+use crate::editor::comma_after;
 use crate::entries::Places;
 use crate::json;
-use crate::lines::{is_mark, lines, move_right, without_break};
+use crate::lines::{is_first_on_line, is_mark, lines, move_right, spaces, without_break};
 use crate::parser::{LONGEST_KEY, Options, Templates, parse_with};
 use crate::reader::{Meaning, read};
 use crate::text::excerpt;
@@ -10,6 +11,9 @@ use crate::tree::{Kind, NodeId, Style, Tree, Visit};
 use crate::value::expand_tag;
 use std::borrow::Cow;
 use std::fmt::Write as _;
+
+/// Deeper values get one line, because their indentation would explode.
+const DEEPEST_IN_LINES: usize = 100;
 
 /// The position of an unquoted word.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -167,26 +171,91 @@ pub(crate) fn double_quoted_lines(text: &str) -> String {
 pub(crate) enum Braces {
     Yaml,
     Json,
+    /// Each text has double quotes, and each entry its own line with this indentation, unless all are on one line.
+    Kyaml(Option<usize>),
 }
 
-/// Writes a whole value on one line. `None` if that would change it.
-pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<String> {
+impl Braces {
+    /// How the file writes a new value in this map or list, `None` for a value that is the whole document.
+    pub(crate) fn of(places: &Places, around: Option<NodeId>) -> Braces {
+        let root = around.and_then(|id| places.root(places.node(id).document as usize));
+        match around.zip(root) {
+            _ if is_json(places) => Braces::Json,
+            Some((around, root)) if is_kyaml(places, root) => Braces::Kyaml(kyaml_step(places, root, around)),
+            _ => Braces::Yaml,
+        }
+    }
+}
+
+/// The indentation of a new entry, `None` if the map or the list that gets it is on one line.
+fn kyaml_step(places: &Places, root: NodeId, around: NodeId) -> Option<usize> {
+    let is_filled = places.node(around).first.is_some();
+    let filled = places.node(if is_filled { around } else { root });
+    let raw = places.tree.raw(filled.span);
+    // new lines with spaces would be crooked below tabs
+    let has_lines = raw.contains(['\n', '\r']) && !raw.contains("\n\t");
+    let first = places.start(places.node(root).first?);
+    let has_own_line = is_first_on_line(places.text, first) && places.column(first) > 0;
+    has_lines.then(|| if has_own_line { places.column(first) } else { 2 })
+}
+
+/// One map in braces with a comma behind its last entry and double quotes around each text, as kubectl prints it.
+fn is_kyaml(places: &Places, root: NodeId) -> bool {
+    let tree = places.tree;
+    if !places.is_flow(root) || places.node(root).kind != Kind::Map {
+        return false;
+    }
+    let last = places.entries(root).last().map(|last| places.end(last.value));
+    let has_last_comma = last.is_some_and(|end| comma_after(places, end, places.end(root)).is_some());
+    let collections = tree.below(root).filter(|id| places.node(*id).is_collection());
+    let values = collections.flat_map(|id| {
+        let step = if places.node(id).kind == Kind::Map { 2 } else { 1 };
+        tree.children(id).skip(step - 1).step_by(step)
+    });
+    let mut texts = values.filter(|id| is_quoted_in_kyaml(tree, *id)).peekable();
+    has_last_comma && texts.peek().is_some() && texts.all(|id| places.node(id).style == Style::Double)
+}
+
+/// Not for a word such as `no`, which stays as it was typed.
+fn is_quoted_in_kyaml(tree: &Tree, id: NodeId) -> bool {
+    let node = tree.node(id);
+    let is_text = node.kind == Kind::Scalar && node.tag.is_none() && tree.is_tagged(id, "str");
+    is_text && !node.has_action && !(node.is_plain() && tree.reading(id).needs_quotes())
+}
+
+/// A map or a list whose end is not written yet.
+struct Open {
+    kind: Kind,
+    /// The number of children written so far.
+    count: usize,
+    /// Each entry has its own line.
+    has_lines: bool,
+    /// The column of these lines, or else of the ones around it.
+    column: usize,
+}
+
+/// Writes a whole value, on one line except for KYAML. `None` if that would change it.
+pub(crate) fn in_braces(tree: &Tree, root: NodeId, braces: Braces) -> Option<String> {
     let mut written = String::new();
-    // each open collection with the number of children written so far
-    let mut open: Vec<(Kind, usize)> = Vec::new();
-    for visit in tree.walk(id) {
+    let mut open: Vec<Open> = Vec::new();
+    let is_kyaml = matches!(braces, Braces::Kyaml(_));
+    let column_of = |open: &[Open]| open.last().map_or(0, |around| around.column);
+    for visit in tree.walk(root) {
         let id = match visit {
             Visit::Enter(id) => id,
             Visit::Leave(id) => {
-                open.pop();
+                if open.pop().is_some_and(|closed| closed.has_lines) {
+                    written.push_str(",\n");
+                    written.push_str(&spaces(column_of(&open)));
+                }
                 written.push(if tree.node(id).kind == Kind::Map { '}' } else { ']' });
                 continue;
             }
         };
         let mut is_key = false;
-        if let Some((kind, count)) = open.last_mut() {
-            is_key = *kind == Kind::Map && count.is_multiple_of(2);
-            let separator = match (*kind, *count) {
+        if let Some(around) = open.last_mut() {
+            is_key = around.kind == Kind::Map && around.count.is_multiple_of(2);
+            let separator = match (around.kind, around.count) {
                 (_, 0) => "",
                 (Kind::Map, count) if count % 2 == 1 => ": ",
                 _ => ", ",
@@ -198,14 +267,24 @@ pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<Strin
                     written.push(' ');
                 }
             }
-            written.push_str(separator);
-            if is_key && braces == Braces::Yaml && tree.node(id).outer().len() > LONGEST_KEY {
+            if around.has_lines && separator != ": " {
+                written.push_str(separator.trim_end());
+                written.push('\n');
+                written.push_str(&spaces(around.column));
+            } else {
+                written.push_str(separator);
+            }
+            if is_key && braces != Braces::Json && tree.node(id).outer().len() > LONGEST_KEY {
                 // other programs read such a key only after a question mark
                 written.push_str("? ");
             }
-            *count += 1;
+            around.count += 1;
         }
         let node = tree.node(id);
+        if is_kyaml && is_key && node.is_collection() {
+            // also a `{{ name }}`, which is a map as a key
+            return None;
+        }
         if braces == Braces::Json {
             if node.anchor.is_some() || node.tag.is_some() || is_key && !tree.is_tagged(id, "str") {
                 return None;
@@ -219,7 +298,22 @@ pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<Strin
         }
         match node.kind {
             Kind::Map | Kind::List => {
-                open.push((node.kind, 0));
+                // a list of maps opens and closes on the lines of its maps
+                let is_joined =
+                    node.kind == Kind::List && tree.children(id).all(|item| tree.node(item).is_collection());
+                let step = match braces {
+                    Braces::Kyaml(Some(_)) if open.len() >= DEEPEST_IN_LINES => {
+                        return in_braces(tree, root, Braces::Kyaml(None));
+                    }
+                    Braces::Kyaml(step) if node.first.is_some() && !is_joined => step,
+                    _ => None,
+                };
+                open.push(Open {
+                    kind: node.kind,
+                    count: 0,
+                    has_lines: step.is_some(),
+                    column: column_of(&open) + step.unwrap_or(0),
+                });
                 if node.kind == Kind::Map && written.ends_with('{') {
                     // two braces would start a template action
                     written.push(' ');
@@ -229,6 +323,9 @@ pub(crate) fn in_braces(tree: &Tree, id: NodeId, braces: Braces) -> Option<Strin
             Kind::Alias if braces == Braces::Json => return None,
             Kind::Alias => written.push_str(tree.raw(node.span)),
             Kind::Scalar if braces == Braces::Json => written.push_str(&json_scalar(tree, id)?),
+            Kind::Scalar if is_kyaml && !is_key && is_quoted_in_kyaml(tree, id) => {
+                written.push_str(&double_quoted(&tree.value(id)));
+            }
             Kind::Scalar => written.push_str(&flow_scalar(tree, id)),
         }
     }
@@ -352,7 +449,7 @@ fn json_scalar(tree: &Tree, id: NodeId) -> Option<String> {
     })
 }
 
-fn is_json_number(text: &str) -> bool {
+pub(crate) fn is_json_number(text: &str) -> bool {
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     let text = text.strip_prefix('-').unwrap_or(text);
     let (number, exponent) = text
@@ -369,7 +466,6 @@ fn is_json_number(text: &str) -> bool {
 
 /// Writes a value with one line per entry. `None` if it is nested so deeply that indentation would explode.
 pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
-    const DEEPEST: usize = 100;
     let mut written = String::new();
     // each open collection with the number of its children
     let mut open: Vec<(Kind, usize)> = Vec::new();
@@ -402,7 +498,7 @@ pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
             }
         }
         if node.is_collection() && node.first.is_some() {
-            if open.len() >= DEEPEST {
+            if open.len() >= DEEPEST_IN_LINES {
                 return None;
             }
             is_on_dash_line &= !is_value;

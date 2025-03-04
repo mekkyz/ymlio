@@ -1,16 +1,17 @@
 //! `ymlio paths`: every value with its path.
 
-use super::questions::{Answers, Question};
-use super::{Entry, Group, path_word, yaml_files};
+use super::json_values::{Entries, answer_as_json, without_pointer};
+use super::questions::{Answered, Answers, Question};
+use super::{Entry, Group, json_format, path_word, wants_json, yaml_files};
 use crate::command_line::Call;
-use crate::failure::{Answer, Result};
+use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
 use crate::output::{Colour, Ink, is_person_reading, one_line, print_bytes};
 use crate::places::{Choice, Named, Wanted, document_names};
 use clap::Command;
 use std::collections::HashSet;
 use ymlio_core::text::visible;
-use ymlio_core::{Kind, NodeId, Path, Step, Tree};
+use ymlio_core::{Found, Kind, NodeId, Path, Step, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "paths",
@@ -25,6 +26,9 @@ Each line has the path, a tab and the value. A line break in a value is shown as
 For a folder or a pattern in quotes, FILE:LINE and a tab come first. In a
 terminal, the line number comes first. 'ymlio FILE' does the same in a pipe.
 
+'--format json' prints a list with one entry for each value: its file, document,
+path, line and type, its text and its data. An alias has the value behind it.
+
 --where and --without choose documents. If they start with the same [*] as PATH,
 they choose entries: with the path 'services[*].image', --without
 'services[*].restart' leaves the services that have no restart.",
@@ -35,6 +39,7 @@ they choose entries: with the path 'services[*].image', --without
   ymlio paths compose.yml 'services[*].image'
   ymlio paths k8s '[**].image'   # all files in k8s
   ymlio paths compose.yml | cut -f 1   # only the paths
+  ymlio paths compose.yml services.web --format json   # for a script
   ymlio get compose.yml \"$(ymlio paths compose.yml | fzf | cut -f 1)\"",
     define,
     run,
@@ -42,34 +47,50 @@ they choose entries: with the path 'services[*].image', --without
 
 fn define(command: Command) -> Command {
     let path = path_word().help("Only values below this path, [*] is every entry and [**] any depth");
-    Choice::flags_for_questions(command.arg(yaml_files()).arg(path))
+    let command = command.arg(yaml_files()).arg(path);
+    Choice::flags_for_questions(command.arg(json_format("How to show the values")))
 }
 
 fn run(call: &Call) -> Result<Answer> {
     let word = call.needed("file", "FILE")?;
     let named = Named::read(&word);
+    let has_json = wants_json(call)?;
     if let Some(question) = Question::of(call, &named, false)? {
-        return print_several(&question);
+        return if has_json {
+            answer_as_json(&question, |entries, file| {
+                entries.add(file.name, file.tree, &single_values(file.tree, &file.found))
+            })
+        } else {
+            print_several(&question)
+        };
     }
     let choice = Choice::of(call)?;
     let source = Source::read(call, &named.file)?;
     let has_place = named.line.is_some() || call.value("path").is_some() || choice.has_document();
-    if !has_place {
-        print_all(&source)?;
-        return Ok(Answer::Fine);
-    }
-    let wanted = if named.line.is_none() && call.value("path").is_none() {
-        Wanted::path(call, "")?
+    let wanted = if !has_place {
+        None
+    } else if named.line.is_none() && call.value("path").is_none() {
+        Some(Wanted::path(call, "")?)
     } else {
-        Wanted::of(call, &word, &named)?
+        Some(Wanted::of(call, &word, &named)?)
     };
     let tree = source.tree()?;
-    let (document, path) = choice.one(call, &source, &tree, &wanted)?;
-    let found = tree.find(document, &path);
-    let value = found
-        .map_err(|problem| choice.explain(call, &source, &tree, &wanted, problem))?
-        .value;
-    print(&tree, vec![(document, lines(&tree, value, &path))])?;
+    let found = match wanted {
+        None => whole_documents(&tree),
+        Some(wanted) => {
+            let (document, path) = choice.one(call, &source, &tree, &wanted)?;
+            let found = tree.find(document, &path);
+            let found = found.map_err(|problem| choice.explain(call, &source, &tree, &wanted, problem))?;
+            vec![Answered { document, path, found }]
+        }
+    };
+    if has_json {
+        let mut entries = Entries::default();
+        let added = entries.add(source.shown_name(), &tree, &single_values(&tree, &found));
+        added.map_err(|problem| Failure::from(problem).in_file(source.shown_name()))?;
+        return entries.print();
+    }
+    print(&tree, &found)?;
     Ok(Answer::Fine)
 }
 
@@ -117,9 +138,38 @@ fn parts_of(file: &Answers, is_folder: bool) -> Vec<Part> {
 
 pub(crate) fn print_all(source: &Source) -> Result<()> {
     let tree = source.tree()?;
+    print(&tree, &whole_documents(&tree))
+}
+
+fn whole_documents(tree: &Tree) -> Vec<Answered> {
     let documents = tree.documents().iter().enumerate();
-    let all = documents.filter_map(|(number, document)| Some((number, lines(&tree, document.root?, &Path::default()))));
-    print(&tree, all.collect())
+    let whole = documents.filter_map(|(document, about)| {
+        Some(Answered {
+            document,
+            path: Path::default(),
+            found: found_at(about.root?),
+        })
+    });
+    whole.collect()
+}
+
+/// The same places as in the text, but a `{{ name }}` is one value.
+fn single_values(tree: &Tree, found: &[Answered]) -> Vec<Answered> {
+    let mut known = HashSet::new();
+    let mut values = Vec::new();
+    for Answered { document, path, found } in found {
+        let path = without_pointer(tree, *document, path);
+        for (path, value) in places(tree, found.value, &path, |id| tree.bare_action(id).is_some()) {
+            if known.insert((*document, path.clone(), value)) {
+                values.push(Answered {
+                    document: *document,
+                    path,
+                    found: found_at(value),
+                });
+            }
+        }
+    }
+    values
 }
 
 struct Line {
@@ -146,8 +196,17 @@ enum Task {
     Up,
 }
 
-/// All single values below one, and empty maps and lists.
 fn lines(tree: &Tree, start: NodeId, path: &Path) -> Vec<Line> {
+    let line = |(path, value): (Path, NodeId)| Line {
+        number: tree.line_number(&found_at(value)),
+        path: visible(&path.to_string()).into_owned(),
+        value: shown_value(tree, value),
+    };
+    places(tree, start, path, |_| false).into_iter().map(line).collect()
+}
+
+/// All single values below one, and empty maps and lists.
+fn places(tree: &Tree, start: NodeId, path: &Path, is_single: impl Fn(NodeId) -> bool) -> Vec<(Path, NodeId)> {
     let mut found = Vec::new();
     let mut steps = path.steps().to_vec();
     let mut tasks = vec![Task::Value(start)];
@@ -165,6 +224,7 @@ fn lines(tree: &Tree, start: NodeId, path: &Path) -> Vec<Line> {
         };
         let node = tree.node(id);
         let below: Vec<(Step, NodeId)> = match node.kind {
+            _ if is_single(id) => Vec::new(),
             Kind::Map => tree
                 .entries(id)
                 .map(|(key, value)| (Step::Key(key_name(tree, key)), value))
@@ -177,17 +237,21 @@ fn lines(tree: &Tree, start: NodeId, path: &Path) -> Vec<Line> {
             Kind::Scalar | Kind::Alias => Vec::new(),
         };
         if below.is_empty() {
-            found.push(Line {
-                number: tree.place(node.outer_start).line,
-                path: visible(&steps.iter().cloned().collect::<Path>().to_string()).into_owned(),
-                value: shown_value(tree, id),
-            });
+            found.push((steps.iter().cloned().collect(), id));
         }
         for (step, value) in below.into_iter().rev() {
             tasks.extend([Task::Up, Task::Value(value), Task::Down(step)]);
         }
     }
     found
+}
+
+fn found_at(value: NodeId) -> Found {
+    Found {
+        key: None,
+        value,
+        alias: None,
+    }
 }
 
 /// No path leads to a map or a list as a key, so it is shown as it is written.
@@ -210,19 +274,19 @@ fn shown_value(tree: &Tree, id: NodeId) -> String {
     visible(&text.replace('\n', "\\n").replace('\t', "\\t")).into_owned()
 }
 
-fn print(tree: &Tree, documents: Vec<(usize, Vec<Line>)>) -> Result<()> {
-    let has_several = documents.len() > 1;
+fn print(tree: &Tree, found: &[Answered]) -> Result<()> {
+    let has_several = found.len() > 1;
     let names = if has_several { document_names(tree) } else { Vec::new() };
-    let part = |(document, lines): (usize, Vec<Line>)| {
-        let name = names.get(document).cloned();
+    let part = |found: &Answered| {
+        let name = names.get(found.document).cloned();
         Part {
             heading: name.as_ref().map(|name| format!("document {name}")),
             file: None,
             name,
-            lines,
+            lines: lines(tree, found.found.value, &found.path),
         }
     };
-    print_parts(&documents.into_iter().map(part).collect::<Vec<_>>())
+    print_parts(&found.iter().map(part).collect::<Vec<_>>())
 }
 
 fn print_parts(parts: &[Part]) -> Result<()> {

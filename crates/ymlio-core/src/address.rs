@@ -286,17 +286,13 @@ impl Tree<'_> {
     /// A map or a list is where its key or its dash is.
     pub fn line_of(&self, found: &Found) -> (usize, Option<usize>) {
         let value = self.node(found.value);
-        let is_single = !value.is_collection() || self.children(found.value).next().is_none();
-        if is_single || self.parent(found.value).is_none() {
+        if self.is_on_own_line(found.value) {
             let place = self.place(value.outer_start);
             let key = found.key.map(|key| self.place(self.node(key).outer_start));
             let start = key.filter(|key| key.line == place.line).unwrap_or(place);
             return (place.line, self.has_neighbour(found.value).then_some(start.column));
         }
-        let start = self.place(match found.key {
-            Some(key) => self.node(key).outer_start,
-            None => self.start_of_item(found.value),
-        });
+        let start = self.place(self.start_of(found));
         let is_dash_of_two = found.key.is_none() && {
             let list = self.parent(found.value);
             let is_item = list
@@ -306,6 +302,24 @@ impl Tree<'_> {
         };
         let needs_column = is_dash_of_two || self.place(value.span.start).line == start.line;
         (start.line, needs_column.then_some(start.column))
+    }
+
+    /// The line of [`Tree::line_of`]. Without the column, it is quick for a file on one line too.
+    pub fn line_number(&self, found: &Found) -> usize {
+        self.line(self.start_of(found))
+    }
+
+    /// True for a single value, which can be below its key, and for a whole document.
+    fn is_on_own_line(&self, value: NodeId) -> bool {
+        self.children(value).next().is_none() || self.parent(value).is_none()
+    }
+
+    fn start_of(&self, found: &Found) -> u32 {
+        match found.key {
+            _ if self.is_on_own_line(found.value) => self.node(found.value).outer_start,
+            Some(key) => self.node(key).outer_start,
+            None => self.start_of_item(found.value),
+        }
     }
 
     /// True if a comma divides this value from another one on its line.

@@ -11,11 +11,21 @@ What changed for users of ymlio, the newest version first.
 - `lint` finds two merge keys (`<<`) in one map, with the rule `duplicate-key`, and shows how to write them as one. Docker Compose refuses
   such a file, and PyYAML 6.0.5 loses the keys of the first one without a word.
 - `delete` says in a note if a key is still there because a merge key such as `<<: *base` brings it from another map.
+- `get` and `paths` can print [JSON](docs/programs.md#json) with `--format json`: a list with the file, the document, the path, the line, the
+  type, the text and the data of each value.
+
+### Changed
+
+- In [KYAML](docs/changing-values.md#in-kyaml), `set`, `patch` and `combine --into` write a new text in double quotes and each entry of a new
+  map or list on its own line, as `kubectl` does. Before, a new `tier: "front",` became `tier: front,`.
+- `paths` is quick for a large file on one line too, as JSON often is. Before, 40,000 values took several seconds.
 
 ### Fixed
 
 - `why` says that some programs do not know the merge key `<<`. For a value that comes through `<<: *base`, it said "every program", but
   js-yaml 5 and the npm package `yaml` only know it with an option. If a map has two `<<`, `why` says that programs disagree.
+- If you type a value with quotes for a JSON file, `set` writes it as JSON, also for single quotes, as in `ymlio set a.json port "'8080'"`,
+  and for an escape that only YAML has, such as `"\x41"`. Before, the file was no JSON any more.
 
 ## 1.1.0, 2026-12-24
 

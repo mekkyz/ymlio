@@ -294,6 +294,223 @@ fn braces_get_quotes_where_lint_would_report_them() {
 }
 
 #[test]
+fn a_new_text_in_kyaml_gets_double_quotes() {
+    use ReadAs::{LikeBefore, Text, Yaml};
+    for (text, path, value, read_as, expected) in [
+        ("{a: \"x\",}\n", "c", "z", LikeBefore, "{a: \"x\", c: \"z\",}\n"),
+        ("{a: \"x\",}\n", "c", "'z'", LikeBefore, "{a: \"x\", c: \"z\",}\n"),
+        ("{a: \"x\",}\n", "c", "12", Text, "{a: \"x\", c: \"12\",}\n"),
+        ("{a: \"x\",}\n", "a", "'z'", LikeBefore, "{a: \"z\",}\n"),
+        ("{a: \"x\", n: 5,}\n", "n", "z", LikeBefore, "{a: \"x\", n: \"z\",}\n"),
+        ("{a: \"x\", n: 5,}\n", "n", "z", Text, "{a: \"x\", n: \"z\",}\n"),
+        (
+            "{a: \"x\", n: {},}\n",
+            "n.b",
+            "z",
+            LikeBefore,
+            "{a: \"x\", n: {b: \"z\"},}\n",
+        ),
+        (
+            "{a: \"x\", l: [\"y\"],}\n",
+            "l[+]",
+            "z",
+            LikeBefore,
+            "{a: \"x\", l: [\"y\", \"z\"],}\n",
+        ),
+        (
+            "{\n  a: \"x\", # c\n}\n",
+            "b",
+            "z",
+            LikeBefore,
+            "{\n  a: \"x\", # c\n  b: \"z\",\n}\n",
+        ),
+        (
+            "{a: \"x\",}\n",
+            "c",
+            "{b: 1, d: [e, no]}",
+            Yaml,
+            "{a: \"x\", c: {b: 1, d: [\"e\", no]},}\n",
+        ),
+        // a word that is no text for every program stays as it was typed, and the next call sees the same form
+        ("{a: \"x\",}\n", "c", "no", LikeBefore, "{a: \"x\", c: no,}\n"),
+        (
+            "{a: \"x\", c: no,}\n",
+            "d",
+            "z",
+            LikeBefore,
+            "{a: \"x\", c: no, d: \"z\",}\n",
+        ),
+        (
+            "{a: \"x\", c: 2026-12-24,}\n",
+            "d",
+            "z",
+            LikeBefore,
+            "{a: \"x\", c: 2026-12-24, d: \"z\",}\n",
+        ),
+        ("{a: \"x\",}\n", "c", "1.10", LikeBefore, "{a: \"x\", c: 1.10,}\n"),
+        ("{a: \"x\",}\n", "c", "{{ name }}", Yaml, "{a: \"x\", c: {{ name }},}\n"),
+        (
+            "{a: \"x\", c: {{ name }},}\n",
+            "d",
+            "z",
+            LikeBefore,
+            "{a: \"x\", c: {{ name }}, d: \"z\",}\n",
+        ),
+        (
+            "{a: \"x\", c: pre-{{ .Values.c }}, d: {},}\n",
+            "d.e",
+            "z",
+            LikeBefore,
+            "{a: \"x\", c: pre-{{ .Values.c }}, d: {e: \"z\"},}\n",
+        ),
+        ("{a: \"x\",}\n", "c", "!Ref z", LikeBefore, "{a: \"x\", c: !Ref z,}\n"),
+        ("{a: \"x\", c: !t y,}\n", "c", "z", LikeBefore, "{a: \"x\", c: !t z,}\n"),
+        (
+            "{a: \"x\",}\n",
+            "c",
+            "[&x word, *x]",
+            LikeBefore,
+            "{a: \"x\", c: [&x \"word\", *x],}\n",
+        ),
+        ("{a: \"x\",}\n", "\"b c\"", "z", LikeBefore, "{a: \"x\", b c: \"z\",}\n"),
+    ] {
+        assert_eq!(
+            set(text, path, value, read_as),
+            expected,
+            "{text:?} at {path} becomes {value:?}"
+        );
+    }
+    let refused = set("{a: \"x\",}\n", "c", "z # c", ReadAs::LikeBefore);
+    assert!(refused.contains("a comment"), "{refused}");
+}
+
+#[test]
+fn a_new_map_in_kyaml_has_one_entry_per_line() {
+    const TEXT: &str = "---\n{\n  a: \"x\",\n  m: {},\n  l: [{\n    b: \"y\", # c\n  }],\n  s: [\"z\", 1],\n}\n";
+    for (path, value, old, new) in [
+        ("m.b", "z", "  m: {},\n", "  m: {\n    b: \"z\",\n  },\n"),
+        (
+            "m.b.c",
+            "[z, 1]",
+            "  m: {},\n",
+            "  m: {\n    b: {\n      c: [\n        \"z\",\n        1,\n      ],\n    },\n  },\n",
+        ),
+        (
+            "m",
+            "{b: {}, c: [], d: [{}]}",
+            "  m: {},\n",
+            "  m: {\n    b: {},\n    c: [],\n    d: [{}],\n  },\n",
+        ),
+        (
+            "m",
+            "[{b: 1}, {c: 2}]",
+            "  m: {},\n",
+            "  m: [{\n    b: 1,\n  }, {\n    c: 2,\n  }],\n",
+        ),
+        (
+            "m",
+            "[1, {c: 2}]",
+            "  m: {},\n",
+            "  m: [\n    1,\n    {\n      c: 2,\n    },\n  ],\n",
+        ),
+        ("a", "{b: z}", "  a: \"x\",\n", "  a: \"{b: z}\",\n"),
+        ("l[+]", "{b: z}", "  }],\n", "  }, {\n    b: \"z\",\n  }],\n"),
+        ("l[+]", "z", "  }],\n", "  }, \"z\"],\n"),
+        (
+            "l[0].d",
+            "{e: z}",
+            " # c\n",
+            " # c\n    d: {\n      e: \"z\",\n    },\n",
+        ),
+        ("s[+]", "{b: z}", "1],", "1, {b: \"z\"}],"),
+        ("s[1]", "{b: z}", "1],", "{b: \"z\"}],"),
+        (
+            "m",
+            "b: 1\nc: [z]\n",
+            "  m: {},\n",
+            "  m: {\n    b: 1,\n    c: [\n      \"z\",\n    ],\n  },\n",
+        ),
+        (
+            "m",
+            "{b: {{ name }}}",
+            "  m: {},\n",
+            "  m: {\n    b: \"{{ name }}\",\n  },\n",
+        ),
+        ("m", "{[b]: z}", "{}", "{[b]: z}"),
+    ] {
+        let options = SetOptions {
+            read_as: ReadAs::LikeBefore,
+            creates_path: true,
+        };
+        // the same with wider indentation and with the line breaks of Windows
+        for (step, newline) in [("  ", "\n"), ("    ", "\n"), ("  ", "\r\n")] {
+            let form = |text: &str| text.replace("  ", step).replace('\n', newline);
+            let changed = set_with(&form(TEXT), path, value, options);
+            let expected = form(&TEXT.replacen(old, new, 1));
+            assert_eq!(changed.unwrap().text, expected, "{path} becomes {value:?}");
+        }
+    }
+    let on_one_line = "{a: \"x\", m: {},}\n";
+    assert_eq!(
+        set(on_one_line, "m", "{b: [z]}", ReadAs::Yaml),
+        "{a: \"x\", m: {b: [\"z\"]},}\n"
+    );
+    let first_line = "{a: \"x\",\n m: {},}\n";
+    assert_eq!(
+        set(first_line, "m", "{b: 1}", ReadAs::Yaml),
+        "{a: \"x\",\n m: {\n   b: 1,\n },}\n"
+    );
+    let with_comment = "{\n  a: \"x\",\n  m: { # c\n  },\n}\n";
+    assert_eq!(
+        set(with_comment, "m.b", "{d: 1}", ReadAs::Yaml),
+        "{\n  a: \"x\",\n  m: { # c\n    b: {\n      d: 1,\n    },\n  },\n}\n"
+    );
+    let with_tabs = "{\n\ta: \"x\",\n\tm: {\n\t\tb: 1,\n\t},\n}\n";
+    assert_eq!(
+        set(with_tabs, "m.c", "{d: z}", ReadAs::Yaml),
+        with_tabs.replace("b: 1,\n", "b: 1,\n\t\tc: {d: \"z\"},\n")
+    );
+    // other programs read such a key only after a question mark
+    let long = "k".repeat(1100);
+    let changed = set(TEXT, "m", &format!("{{? {long} : z}}"), ReadAs::Yaml);
+    assert_eq!(
+        changed,
+        TEXT.replace("m: {}", &format!("m: {{\n    ? {long}: \"z\",\n  }}"))
+    );
+    let deep = format!("{}1{}", "{a: ".repeat(3000), "}".repeat(3000));
+    let changed = set(TEXT, "m", &deep, ReadAs::Yaml);
+    assert_eq!(changed, TEXT.replace("m: {}", &format!("m: {deep}")));
+}
+
+#[test]
+fn only_kyaml_gets_double_quotes() {
+    for (text, path, expected) in [
+        ("command: [\"a\"]\n", "command[+]", "command: [\"a\", z]\n"),
+        ("{a: \"x\"}\n", "c", "{a: \"x\", c: z}\n"),
+        ("{a: \"x\", b: word,}\n", "c", "{a: \"x\", b: word, c: z,}\n"),
+        ("{a: \"x\", b: 'y',}\n", "c", "{a: \"x\", b: 'y', c: z,}\n"),
+        ("{a: 1,}\n", "c", "{a: 1, c: z,}\n"),
+        ("[\"x\", \"y\"] # c\n", "[+]", "[\"x\", \"y\", z] # c\n"),
+        ("{\"a\": \"b\"}\n", "c", "{\"a\": \"b\", \"c\": \"z\"}\n"),
+        ("# c\n{\"a\": \"b\"}\n", "c", "# c\n{\"a\": \"b\", c: z}\n"),
+        ("---\n{\"a\": \"b\"}\n", "c", "---\n{\"a\": \"b\", c: z}\n"),
+        ("{\"a\": \"b\"}\n---\n1\n", "c", "{\"a\": \"b\", c: z}\n---\n1\n"),
+    ] {
+        assert_eq!(set(text, path, "z", ReadAs::LikeBefore), expected, "{text:?}");
+    }
+    let tree = parse("{a: \"x\",}\n---\n{a: x,}\n---\n{a: \"x\",}\n");
+    let mut editor = Editor::new(&tree).unwrap();
+    for document in 0..3 {
+        let path = "b".parse().unwrap();
+        editor.set(document, &path, "z", SetOptions::default()).unwrap();
+    }
+    assert_eq!(
+        editor.finish().unwrap().text,
+        "{a: \"x\", b: \"z\",}\n---\n{a: x, b: z,}\n---\n{a: \"x\", b: \"z\",}\n"
+    );
+}
+
+#[test]
 fn braces_without_a_place_for_quotes_are_written_as_before() {
     let options = SetOptions::default();
     for (text, path, expected) in [
@@ -361,6 +578,27 @@ fn a_text_stays_a_text() {
             "the old value is a text, so on is written as a text too",
         ),
         ("a: 'x'\n", "it's", LikeBefore, "a: 'it''s'\n", ""),
+        (
+            "{\"a\": \"x\"}\n",
+            "'8080'",
+            LikeBefore,
+            "{\"a\": \"8080\"}\n",
+            "the quotes of '8080' are read as YAML and are not part of the text",
+        ),
+        (
+            "{\"a\": \"x\"}\n",
+            r#""\x41""#,
+            LikeBefore,
+            "{\"a\": \"A\"}\n",
+            r#"the quotes of "\x41" are read as YAML and are not part of the text"#,
+        ),
+        (
+            "{\"a\": \"x\"}\n",
+            r#""\u00e9\/\\x\"""#,
+            LikeBefore,
+            "{\"a\": \"\\u00e9\\/\\\\x\\\"\"}\n",
+            r#"the quotes of "\u00e9\/\\x\"" are read as YAML and are not part of the text"#,
+        ),
         ("a: !t  &x   |\n  x\n", "z", LikeBefore, "a: !t  &x   z\n", ""),
         // for programs with YAML 1.1 these characters are line breaks
         ("a: !b x\n", "1\n\u{85}2", LikeBefore, "a: !b \"1\\n\\x852\"\n", ""),
