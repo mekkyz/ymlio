@@ -419,6 +419,8 @@ and for JSON, XML or TOML. It writes the whole file again, so [blank lines and s
 [ruamel.yaml](https://pypi.org/project/ruamel.yaml/) keeps the comments and PyYAML drops them. `sed` changes only what you tell it to, but
 it does not know which `image:` belongs to which service.
 
+If a program has removed your comments already, [get them back from git](lost-comments.md).
+
 ---
 
 Next: [update an image version from a script](image-versions.md)
