@@ -65,7 +65,7 @@ impl fmt::Display for Problem {
 impl std::error::Error for Problem {}
 
 /// A remark on a result, such as an expanded alias.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Note {
     /// The place in the original text.
     pub place: Option<Place>,
@@ -105,7 +105,7 @@ impl fmt::Display for Note {
 }
 
 /// What to change if the result is not what was wanted.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Advice {
     /// Read the new value as YAML.
     ReadAsYaml,

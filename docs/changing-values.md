@@ -43,7 +43,8 @@ $ ymlio get compose.yml services.web.environment
 Quotes around the new value, as in `'"hi"'`, are read as YAML and are not part of the text, and a note says so. `--text` keeps them.
 
 A value such as `{{ name }}` for Ansible gets quotes too, because [many programs refuse the file without them](lint.md#template-braces).
-A note says so, and `--yaml` leaves them out. A value for Helm, such as `{{ .Values.image }}`, and a file that has one get none.
+A note says so, and `--yaml` leaves them out. A value for Helm, such as `{{ .Values.image }}`, and any value in a file
+that has one get quotes only in place of a text.
 
 If the old value is something else, or the key is new, the new value is read as YAML. A version would lose its zero there, and a note says
 so. `--text` keeps it a text:
@@ -319,7 +320,8 @@ dry run, nothing was written (5 lines removed, 5 stay exactly as they are)
 
 Comments above, beside and directly below an entry go with it. If the next entry follows them without a blank line, the ones in its column
 belong to it and stay. So a service that is commented out right below the deleted one can go too, and a note names it. Put a blank line
-above it if you want to keep it, because everything after a blank line stays.
+above it if you want to keep it, because everything after a blank line stays. Only below a text behind `|+` or `>+` this does not help,
+because the blank lines there are a part of the text.
 
 If another place still uses the entry with an alias (`*name`), it is not deleted.
 

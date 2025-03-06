@@ -778,8 +778,8 @@ impl<'a> Comparison<'a, '_, '_> {
         let found = self.after.anchors().target(new);
         let given = self.expected.targets.get(&(key, node)).copied();
         let (target, target_tree) = match (tree.anchors().target(node), given, self.expected.base) {
+            (_, Some(target), Some(base)) => (target, std::ptr::from_ref(base)),
             (Some(target), _, _) => (target, key),
-            (None, Some(target), Some(base)) => (target, std::ptr::from_ref(base)),
             // a new anchor may be what an unknown alias waits for
             (None, _, _) => return true,
         };
