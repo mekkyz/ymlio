@@ -9,7 +9,9 @@ mod tests;
 mod together;
 mod words;
 
-pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_text, insert};
+pub(crate) use new_entry::{
+    NewEntry, comma_after, common_break, entry_text, flow_text, has_blank_lines, insert, pieces_in_brackets,
+};
 pub(crate) use new_value::{adapted_breaks, as_json, check_value};
 pub(crate) use together::TruePath;
 

@@ -296,7 +296,7 @@ pub(crate) fn end_with_comments(places: &Places, entries: &[Entry], index: usize
     (end, is_comment)
 }
 
-fn has_blank_lines(places: &Places, entries: &[Entry]) -> bool {
+pub(crate) fn has_blank_lines(places: &Places, entries: &[Entry]) -> bool {
     let stands_apart = |entry: &Entry| {
         let (end, _) = end_with_comments(places, entries, entry.index - 1);
         let after = if is_line_start(places.text, end) {
@@ -310,10 +310,21 @@ fn has_blank_lines(places: &Places, entries: &[Entry]) -> bool {
 }
 
 fn in_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way) -> Result<Vec<Edit>> {
+    check_braces(places, collection)?;
+    pieces_in_brackets(places, collection, &flow_pieces(places, collection, entries, way)?)
+}
+
+fn check_braces(places: &Places, collection: NodeId) -> Result<()> {
     if places.node(collection).is_bare {
         let message = "a pair without { } cannot get a second key";
         return Err(Problem::new("bare-pair", message, "write it with { } first"));
     }
+    Ok(())
+}
+
+/// Adds texts behind the last entry in brackets.
+pub(crate) fn pieces_in_brackets(places: &Places, collection: NodeId, pieces: &[String]) -> Result<Vec<Edit>> {
+    check_braces(places, collection)?;
     let text = places.text;
     let old = places.entries(collection);
     let Some(last) = old.last() else {
@@ -343,7 +354,6 @@ fn in_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: W
     if has_own_line && let Some(comment) = places.comments_between(end, line_end(text, end)).first() {
         end = comment.span.end as usize;
     }
-    let pieces = flow_pieces(places, collection, entries, way)?;
     let written = before.clone() + &pieces.join(&format!(",{before}"));
     let comma = match comma {
         Some(_) => ",",

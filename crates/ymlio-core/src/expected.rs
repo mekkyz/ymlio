@@ -139,6 +139,12 @@ impl<'a> Expected<'a> {
         self.added.entry(collection).or_default().extend(new);
     }
 
+    /// An entry leaves its map and becomes the last one of another map, with everything in it.
+    pub(crate) fn move_entry(&mut self, tree: &'a Tree<'a>, key: NodeId, value: NodeId, to: NodeId) {
+        self.delete(Some(key), value);
+        self.add(to, [key, value].map(|node| Item::Value(Source { tree, node })));
+    }
+
     /// The entries of a map or a list change their places, and each one keeps its lines and comments.
     pub(crate) fn reorder(&mut self, collection: NodeId, order: Vec<usize>) {
         self.orders.insert(collection, order);
@@ -595,7 +601,7 @@ impl<'a> Iterator for Steps<'a, '_> {
                     if let Visit::Enter(id) = visit
                         && expected.is_base(tree)
                         && !*is_copy
-                        && (expected.deleted.contains(&id)
+                        && (expected.deleted.contains(&id) && id != *root
                             || expected.replaced.contains_key(&id)
                             || expected.orders.contains_key(&id)
                             || expected.before.contains_key(&id) && id != *root)
@@ -617,7 +623,8 @@ impl<'a> Iterator for Steps<'a, '_> {
                 continue;
             }
             if has_changes {
-                if expected.deleted.contains(&id) {
+                // a moved entry has a walk of its own at its new place
+                if expected.deleted.contains(&id) && id != root {
                     continue;
                 }
                 if let Some(new) = expected.before.get(&id).filter(|_| id != root) {

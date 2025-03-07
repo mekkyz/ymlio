@@ -206,7 +206,8 @@ impl Sorted {
             }
         };
         let layout = Layout::of(places, owner)?;
-        check_actions(places, &layout, path)?;
+        check_actions(places, &layout)
+            .map_err(|problem| problem.during(format!("{} cannot be sorted", path.name())))?;
         let needs = needs(places, &layout);
         let (mut order, mut kept) = (Vec::new(), Vec::new());
         for group in &layout.groups {
@@ -658,7 +659,7 @@ fn keys_of_all(tree: &Tree, items: &[NodeId]) -> Vec<String> {
 }
 
 /// The lines of a template can depend on the ones around them.
-fn check_actions(places: &Places, layout: &Layout, path: &Path) -> Result<()> {
+pub(crate) fn check_actions(places: &Places, layout: &Layout) -> Result<()> {
     let tree = places.tree;
     let (Some(first), Some(last)) = (layout.parts.first(), layout.parts.last()) else {
         return Ok(());
@@ -684,10 +685,7 @@ fn check_actions(places: &Places, layout: &Layout, path: &Path) -> Result<()> {
     let Some(start) = line.or(actions.first().map(|action| area.start + action.start)) else {
         return Ok(());
     };
-    let message = format!(
-        "{} cannot be sorted: in a template, lines with {{{{ }}}} can depend on their place",
-        path.name()
-    );
+    let message = "in a template, lines with {{ }} can depend on their place";
     Err(Problem::new("template-action", message, "").at(tree.place(start)))
 }
 

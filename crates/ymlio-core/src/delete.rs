@@ -121,6 +121,11 @@ fn delete_value(places: &Places, value: NodeId, path: &Path) -> Result<Done> {
 /// Such a comment can also be a switched-off entry, or be about the next one.
 pub(crate) fn note_below(places: &Places, entry: &Entry, path: &Path) -> Option<Note> {
     let comments = comments_of(places, &places.entries(entry.owner), entry.index, false);
+    note_below_with(places, entry, comments, path)
+}
+
+/// The same for an entry that goes with these comments.
+pub(crate) fn note_below_with(places: &Places, entry: &Entry, comments: &[Comment], path: &Path) -> Option<Note> {
     let is_below = |comment: &&Comment| {
         let start = comment.span.start as usize;
         comment.has_own_line && start >= places.end(entry.value) && places.column(start) == places.column(entry.start)
@@ -221,6 +226,25 @@ pub(crate) fn remove(places: &Places, entry: &Entry, takes_all: bool) -> Result<
         }
     }
     Err(first_problem.unwrap_or_else(no_way))
+}
+
+/// The ways to take out an entry with these comments, the best one first. The lines around it stay.
+pub(crate) fn ways_to_remove(places: &Places, entry: &Entry, comments: &[Comment]) -> Vec<Vec<Edit>> {
+    let entries = places.entries(entry.owner);
+    let removal = Removal {
+        places,
+        entries: &entries,
+        entry,
+        comments,
+    };
+    if places.is_flow(entry.owner) {
+        return vec![removal.in_brackets()];
+    }
+    if entries.len() == 1 {
+        return vec![removal.only_one()];
+    }
+    let ways = [EmptyLines::OneGapStays, EmptyLines::AllStay, EmptyLines::AllGo];
+    ways.map(|way| vec![removal.lines(way)]).to_vec()
 }
 
 fn check_anchors(places: &Places, entry: &Entry) -> Result<()> {

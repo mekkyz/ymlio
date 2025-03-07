@@ -39,6 +39,7 @@ mod layout;
 mod lines;
 pub mod lint;
 mod merge;
+mod move_entry;
 mod names;
 mod parser;
 mod patch;

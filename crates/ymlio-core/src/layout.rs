@@ -65,6 +65,11 @@ impl Layout {
         Layout::with(places, owner, |_, _| true)
     }
 
+    /// Every comment belongs to the entry that it touches, without the rules for headings and the like.
+    pub(crate) fn touching(places: &Places, owner: NodeId) -> Result<Layout> {
+        Layout::with(places, owner, |_, _| false)
+    }
+
     /// `stays` is false if a comment that touches an entry in this way belongs to it.
     fn with(places: &Places, owner: NodeId, stays: impl Fn(Why, usize) -> bool) -> Result<Layout> {
         let entries = places.entries(owner).to_vec();
@@ -426,6 +431,12 @@ impl Code {
             is_item,
         })
     }
+}
+
+/// The column of a key or an item in a comment such as `#    ports:`, if it still has its indentation.
+pub(crate) fn switched_off_at(places: &Places, comment: &Comment) -> Option<usize> {
+    let code = Code::of(places, comment).filter(|code| code.has_indent)?;
+    Some(code.column)
 }
 
 /// True for a switched-off line inside of the value of an entry, such as `#    restart: always` below a service.

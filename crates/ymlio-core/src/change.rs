@@ -18,6 +18,8 @@ pub enum Action {
     Rename(String),
     /// The entries of a map or a list have another order.
     Sort,
+    /// The entry is at this path now, with its value and its comments.
+    Move(Path),
 }
 
 /// One change to the data.

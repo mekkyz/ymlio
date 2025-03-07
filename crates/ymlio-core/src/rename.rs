@@ -44,14 +44,15 @@ impl Editor<'_> {
     }
 }
 
-struct Key {
-    id: NodeId,
-    map: NodeId,
-    path: Path,
+#[derive(Clone)]
+pub(crate) struct Key {
+    pub(crate) id: NodeId,
+    pub(crate) map: NodeId,
+    pub(crate) path: Path,
 }
 
 /// The key of a value, if it is one that can get another name.
-fn named_key(places: &Places, value: NodeId, path: Path) -> Result<Key> {
+pub(crate) fn named_key(places: &Places, value: NodeId, path: Path) -> Result<Key> {
     let tree = places.tree;
     let Some((id, map)) = places.entry_of(value).and_then(|entry| Some((entry.key?, entry.owner))) else {
         let message = format!("{} has no key, so it cannot be renamed", path.name());
@@ -72,7 +73,7 @@ fn named_key(places: &Places, value: NodeId, path: Path) -> Result<Key> {
     Err(Problem::new("wrong-key", reason, "").at(tree.place_of(id)))
 }
 
-fn rename(places: &Places, keys: Vec<Key>, name: &str) -> InDocument<Done> {
+pub(crate) fn rename(places: &Places, keys: Vec<Key>, name: &str) -> InDocument<Done> {
     let tree = places.tree;
     let document = |key: &Key| tree.node(key.id).document as usize;
     let keys: Vec<Key> = keys.into_iter().filter(|key| tree.value(key.id) != name).collect();
@@ -118,7 +119,7 @@ fn rename(places: &Places, keys: Vec<Key>, name: &str) -> InDocument<Done> {
 }
 
 /// In quotes if it is not a simple word.
-fn shown(name: &str) -> String {
+pub(crate) fn shown(name: &str) -> String {
     Path::from_iter([Step::Key(name.to_string())]).to_string()
 }
 
@@ -130,10 +131,7 @@ fn cannot(tree: &Tree, key: &Key, reason: &str) -> Problem {
 /// `used` has an alias for each anchor.
 fn check(places: &Places, key: &Key, name: &str, is_first: bool, used: &HashMap<NodeId, NodeId>) -> Result<()> {
     let tree = places.tree;
-    template::check_new_text(places, name).map_err(|problem| Problem {
-        message: problem.message.replacen("the new value", "the new key", 1),
-        ..problem
-    })?;
+    check_name(places, name)?;
     let same = tree
         .entries(key.map)
         .find(|(other, _)| *other != key.id && tree.node(*other).kind == Kind::Scalar && tree.value(*other) == name);
@@ -160,6 +158,14 @@ fn check(places: &Places, key: &Key, name: &str, is_first: bool, used: &HashMap<
         return Err(cannot(tree, key, "the new name does not fit the tag of this key"));
     }
     Ok(())
+}
+
+/// Refuses a name that would start an action of a template.
+pub(crate) fn check_name(places: &Places, name: &str) -> Result<()> {
+    template::check_new_text(places, name).map_err(|problem| Problem {
+        message: problem.message.replacen("the new value", "the new key", 1),
+        ..problem
+    })
 }
 
 /// `1.1` and `1.10` are the same key, and so are a text and its alias.
@@ -231,7 +237,7 @@ fn written(places: &Places, keys: &[Key], name: &str) -> Result<(String, Checked
 }
 
 /// The new key with the quotes of the old one. A text without quotes gets some if other programs would read something else.
-fn key_text(places: &Places, key: &Key, name: &str, is_json: bool) -> String {
+pub(crate) fn key_text(places: &Places, key: &Key, name: &str, is_json: bool) -> String {
     let tree = places.tree;
     let has_line = name.contains(|letter: char| letter.is_control() || is_unsafe(letter));
     match tree.node(key.id).style {
@@ -246,7 +252,7 @@ fn key_text(places: &Places, key: &Key, name: &str, is_json: bool) -> String {
 }
 
 /// True for 201 in place of 200, which is a number and stays one. Not for 0201 or 2.10, which programs read as another text.
-fn is_same_type(tree: &Tree, old: NodeId, text: &str) -> bool {
+pub(crate) fn is_same_type(tree: &Tree, old: NodeId, text: &str) -> bool {
     let node = tree.node(old);
     let reading = read(text);
     let is_exact = match reading.yaml12 {
