@@ -12,6 +12,7 @@ use crate::spelling::has_entries;
 use crate::writing::save;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::str::FromStr;
 use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
     Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, SortOptions, Step,
@@ -56,6 +57,7 @@ pub(super) enum Work {
     Delete { wanted: Wanted },
     Rename { wanted: Wanted, name: String },
     Sort { wanted: Wanted, options: SortOptions },
+    Move { wanted: Wanted, to: Address },
 }
 
 impl Work {
@@ -63,7 +65,8 @@ impl Work {
         let (Work::Set { wanted, .. }
         | Work::Delete { wanted }
         | Work::Rename { wanted, .. }
-        | Work::Sort { wanted, .. }) = self;
+        | Work::Sort { wanted, .. }
+        | Work::Move { wanted, .. }) = self;
         wanted
     }
 
@@ -108,7 +111,8 @@ impl Request {
             let (Work::Set { wanted, .. }
             | Work::Delete { wanted }
             | Work::Rename { wanted, .. }
-            | Work::Sort { wanted, .. }) = work;
+            | Work::Sort { wanted, .. }
+            | Work::Move { wanted, .. }) = work;
             if wanted.address() == Some(path) {
                 *wanted = Wanted::Path {
                     typed: other.to_string(),
@@ -152,6 +156,8 @@ pub(super) struct ChangedValue {
     pub(super) new: Option<String>,
     /// The new name of its key.
     pub(super) name: Option<String>,
+    /// The new path of a moved entry.
+    pub(super) to: Option<String>,
 }
 
 /// Changes one file, or all files of a folder or a pattern.
@@ -270,6 +276,10 @@ impl Changing<'_> {
                     let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
                     self.rename(wanted, &found, name, &mut editor)?;
                 }
+                Work::Move { wanted, to } => {
+                    let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
+                    self.move_entries(wanted, &found, to, &mut editor)?;
+                }
                 Work::Sort { wanted, .. } => {
                     sorted.extend(request.choice.several(call, source, (tree, tree), wanted, false)?);
                 }
@@ -322,6 +332,26 @@ impl Changing<'_> {
         self.request
             .choice
             .explain(self.call, self.source, self.tree, wanted, problem)
+    }
+
+    /// Each entry stays in its document. Returns the new paths.
+    pub(super) fn move_entries(
+        &self,
+        wanted: &Wanted,
+        places: &[(usize, Path)],
+        to: &Address,
+        editor: &mut Editor,
+    ) -> Result<Vec<Path>> {
+        let mut new = Vec::new();
+        for (document, path) in places {
+            let place = self.tree.locate(*document, to).or_else(|problem| {
+                // such as an item that is not there
+                Path::from_str(&to.to_string()).map_err(|_| problem)
+            });
+            let moved = place.and_then(|to| editor.move_entry(*document, path, &to).map(|_| to));
+            new.push(moved.map_err(|problem| self.explained(wanted, places, (*document, problem)))?);
+        }
+        Ok(new)
     }
 
     /// Only the key on the line of `FILE:LINE`, also if its map has it twice.

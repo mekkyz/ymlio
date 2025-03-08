@@ -230,7 +230,7 @@ fn similar_path(tree: &Tree, document: usize, wanted: &str) -> Option<String> {
 /// Lists what was changed. The values are not shown, because one could be a password in the public log of a build server.
 pub(super) fn say_changes(changes: &[FileChange]) {
     let word = |value: &ChangedValue| match (&value.old, &value.new) {
-        _ if value.name.is_some() => with_values(value),
+        _ if value.name.is_some() || value.to.is_some() => with_values(value),
         (Some(_), Some(_)) => "changed".into(),
         (None, None) => "sorted".into(),
         (None, _) => "new".into(),
@@ -267,6 +267,9 @@ fn as_list(changes: &[FileChange], what_changed: fn(&ChangedValue) -> String) ->
 const LONGEST: usize = 60;
 
 fn with_values(value: &ChangedValue) -> String {
+    if let Some(to) = &value.to {
+        return format!("moved to {to}");
+    }
     if let Some(name) = &value.name {
         let has_blanks = name.trim() != name || name.contains(char::is_control);
         let shown = if has_blanks { json::string(name) } else { name.clone() };

@@ -353,6 +353,46 @@ same service. A name inside of a longer text, such as in `http://db:5432`, is no
 If the map has a key with the new name already, `rename` stops. `'services[*].container-name'` is this key in every service, and a folder
 works as with `set`. If a map has the same key twice, `ymlio rename shop.yml:5 cache` renames the one on line 5.
 
+## Move an entry to another map
+
+`ymlio move` cuts an entry out of one map and adds it at the end of another one. Its lines and its comments go with it, and only their
+indentation changes. Both paths are complete:
+
+<!-- file: logging.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27
+    # not more than 30 MB for all three
+    logging:
+      options: {max-size: 10m, max-file: "3"}
+  db:
+    image: postgres:17
+    # ports: ["5432:5432"]
+```
+
+```console
+$ ymlio move logging.yml services.web.logging services.db.logging
+changed logging.yml (4 lines added, 3 removed, 6 stay exactly as they are)
+$ cat logging.yml
+services:
+  web:
+    image: nginx:1.27
+  db:
+    image: postgres:17
+    # ports: ["5432:5432"]
+
+    # not more than 30 MB for all three
+    logging:
+      options: {max-size: 10m, max-file: "3"}
+```
+
+A line that is switched off with `#` stays at the entry above it, so a blank line comes between them here. If the last word of the new path is
+another one, the key gets this name.
+
+The map around the new place has to be there, and nothing may be at the new place yet. An entry with an anchor cannot go below an alias that
+uses it. If another map takes in one of the two with `<<` or an alias, a note names what it loses or gets.
+
 ## Put keys or items in order
 
 `ymlio sort` sorts the keys of one map or the items of one list. Each entry moves with its lines and its comments, and no character in them

@@ -274,6 +274,10 @@ impl Changing<'_> {
                 values.extend(self.new_names(wanted, found, name, &mut editor)?);
                 continue;
             }
+            if let Work::Move { wanted, to } = work {
+                values.extend(self.new_places(wanted, &found, to, &mut editor)?);
+                continue;
+            }
             if let Work::Sort { options, .. } = work {
                 let count = found.len();
                 let found = found.into_iter().filter(|place| self.can_sort(work, options, place));
@@ -295,6 +299,7 @@ impl Changing<'_> {
                         old: Some(old.unwrap_or_default()),
                         new: None,
                         name: None,
+                        to: None,
                     });
                 }
             }
@@ -345,6 +350,7 @@ impl Changing<'_> {
             old: None,
             new: None,
             name: None,
+            to: None,
         };
         found.into_iter().map(value).collect()
     }
@@ -380,8 +386,30 @@ impl Changing<'_> {
             old: None,
             new: None,
             name: Some(name.to_string()),
+            to: None,
         };
         Ok(found.iter().filter(is_new).map(value).collect())
+    }
+
+    /// Moves the entries and lists the ones with another path.
+    fn new_places(
+        &self,
+        wanted: &Wanted,
+        found: &[(usize, Path)],
+        to: &Address,
+        editor: &mut Editor,
+    ) -> Result<Vec<ChangedValue>> {
+        let new = self.move_entries(wanted, found, to, editor)?;
+        let changed = found.iter().zip(new).filter(|((_, path), new)| path != new);
+        let value = |((document, path), new): (&(usize, Path), Path)| ChangedValue {
+            line: old_value(self.tree, *document, path).unzip().0.unwrap_or_default(),
+            path: path.to_string(),
+            old: None,
+            new: None,
+            name: None,
+            to: Some(new.to_string()),
+        };
+        Ok(changed.map(value).collect())
     }
 
     /// Names a key such as `services[*].image` if a path with a star adds `images` next to it.
@@ -510,6 +538,7 @@ impl Changing<'_> {
                 old,
                 new: Some(text_of(&after, document, &path)),
                 name: None,
+                to: None,
             });
         }
         Ok(values)

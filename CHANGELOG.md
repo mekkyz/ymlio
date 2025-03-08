@@ -9,10 +9,12 @@ What changed for users of ymlio, the newest version first.
 - `ymlio rename` gives a key another name: `ymlio rename compose.yml services.web frontend`. Only the characters of the key change, so its
   value, its comments and its place stay. It stops if the name is there already, and a note counts the other places with the old name, such
   as in `depends_on`. `[*]`, folders, `--where` and `--without` work as in `set`, and `FILE:LINE` is also one of two equal keys.
-
 - `ymlio sort` sorts the keys of a map or the items of a list: `ymlio sort compose.yml services`. Each entry moves with its lines and its
   comments. `--by KEY` sorts a list of maps, and `--values` a list of single values. A comment that stands alone or above several entries
   stays, and a note says so. `[*]`, folders, `--where` and `--without` work as in `set`.
+- `ymlio move` moves an entry to another map of the same file: `ymlio move compose.yml services.web.env services.db.env`. It goes with its
+  lines and its comments and becomes the last entry there. It stops if something is at the new place, if there is no map around it, or if an
+  anchor would come after its alias. A note names what other maps lose or get because of `<<` or an alias.
 - `ymlio delete FILE:LINE` also takes one of two equal keys, which every command refused before. A note says so if it is the last one, which
   most programs read. The message about two equal keys names the command.
 

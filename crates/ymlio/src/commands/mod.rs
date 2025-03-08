@@ -13,6 +13,7 @@ mod lint;
 mod log;
 pub(crate) mod look;
 mod many;
+mod move_entry;
 mod one_file;
 mod parts;
 mod patch;
@@ -86,6 +87,7 @@ pub(crate) const ALL: &[Entry] = &[
     set::ENTRY,
     delete::ENTRY,
     rename::ENTRY,
+    move_entry::ENTRY,
     sort::ENTRY,
     edit::ENTRY,
     patch::ENTRY,
