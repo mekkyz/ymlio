@@ -128,7 +128,9 @@ fn refuse_whole_path(call: &Call, typed: &str, name: &str) -> Result<()> {
     let Some((old, new)) = addresses.filter(|_| is_alike) else {
         return Ok(());
     };
-    let Some(key) = new.key_beside(&old) else { return Ok(()) };
+    let Some(key) = new.key_beside(&old) else {
+        return refuse_other_map(call, (typed, &old), (name, &new));
+    };
     let path = if typed.parse::<Address>().is_ok() {
         typed.to_string()
     } else {
@@ -146,4 +148,21 @@ fn refuse_whole_path(call: &Call, typed: &str, name: &str) -> Result<()> {
             "if the dot is a part of the name: ymlio rename {file}:LINE {name}"
         ))
     })
+}
+
+/// A path of another map would become one key too.
+fn refuse_other_map(call: &Call, (typed, old): (&str, &Address), (name, new): (&str, &Address)) -> Result<()> {
+    let first = |address: &Address| address.to_string().split(['.', '[']).next().map(str::to_string);
+    let is_path = |address: &Address| address.to_string().contains(['.', '[']);
+    let file = call.file().unwrap_or_default();
+    if !is_path(old) || !is_path(new) || first(old) != first(new) || is_several(&file) {
+        return Ok(());
+    }
+    let [file, typed, shown] = [&file, typed, name].map(shell_word);
+    let message = format!("NEW-KEY is only the new name and not a path such as {name}");
+    Err(Failure::wrong_use(message)
+        .tip(format!("ymlio move {file} {typed} {shown} puts it into the other map"))
+        .tip(format!(
+            "if the dot is a part of the name: ymlio rename {file}:LINE {shown}"
+        )))
 }

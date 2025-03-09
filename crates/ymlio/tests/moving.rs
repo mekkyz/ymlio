@@ -126,3 +126,18 @@ fn a_move_that_is_not_clear_changes_nothing_and_shows_no_value() {
     }
     assert_eq!(place.all(), before);
 }
+
+#[test]
+fn rename_with_the_path_of_another_map_names_move() {
+    let place = place();
+    let call = ["rename", "compose.yml", "services.web.env", "services.db.env"];
+    place.run(&call).expect(
+        2,
+        "",
+        &["ymlio move compose.yml services.web.env services.db.env puts it into the other map\n"],
+    );
+    assert_eq!(place.read("compose.yml"), COMPOSE);
+    place
+        .run(&["rename", "compose.yml:5", "services.db.env"])
+        .says(0, &["changed compose.yml (1 line changed"]);
+}
