@@ -4,7 +4,7 @@ use crate::change::{Action, Change, Edit};
 use crate::editor::{Done, Editor, read_again};
 use crate::entries::{Entry, Places, is_gap};
 use crate::expected::Expected;
-use crate::layout::{Fixed, Layout, Why, check_order, without_last_break};
+use crate::layout::{Fixed, Layout, Why, check_order, shown_comment, without_last_break};
 use crate::lines::slice;
 use crate::parser::template::find_actions;
 use crate::path::Path;
@@ -486,12 +486,7 @@ impl Sorted {
             if is_same {
                 continue;
             }
-            let text = excerpt(
-                slice(places.text, comment.start as usize, comment.end as usize)
-                    .lines()
-                    .next()
-                    .unwrap_or_default(),
-            );
+            let text = shown_comment(tree.raw(*comment));
             let (before, now) = (self.name(*index), self.name(now));
             let message = match why {
                 Why::Top => {
@@ -919,19 +914,19 @@ mod tests {
                 "s:\n  b:\n  a:\n    x: 1\n#    y: 1\nz: 1\n",
                 "s",
                 "s:\n  a:\n    x: 1\n#    y: 1\n  b:\nz: 1\n",
-                "\"#    y: 1\" counts as switched off and goes with \"a\"",
+                "\"#    y: ...\" counts as switched off and goes with \"a\"",
             ),
             (
                 "s:\n  b:\n  a: 1\n#  c: 1\nz: 1\n",
                 "s",
                 "s:\n  a: 1\n  b:\n#  c: 1\nz: 1\n",
-                "\"#  c: 1\" stays at the end, it was below \"a\"",
+                "\"#  c: ...\" stays at the end, it was below \"a\"",
             ),
             (
                 "z:\n- y\n# - x\n#   more: 1\nb: 1\n",
                 "",
                 "b: 1\nz:\n- y\n# - x\n#   more: 1\n",
-                "\"# - x\" counts as switched off and goes with \"z\"",
+                "\"# - ...\" counts as switched off and goes with \"z\"",
             ),
             // the blank line belongs to the text above
             (
@@ -959,6 +954,13 @@ mod tests {
             assert_eq!(text, expected);
             assert!(notes.join("\n").contains(note), "{notes:?}");
         }
+        // the lines below a switched-off one belong to it
+        let block = "#    c: >\n#      run now\n#    \"d e\": 1\n";
+        let text = format!("z:\n  x: 1\n{block}b: 1\n");
+        assert_eq!(
+            sort_twice(&text, "", &SortOptions::default()).0,
+            format!("b: 1\nz:\n  x: 1\n{block}")
+        );
         // an explanation is no switched-off line
         let text = "z:\n  x: 1\n# Options:\n#   y: 1\nb: 1\n";
         assert_eq!(

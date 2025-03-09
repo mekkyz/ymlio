@@ -3,7 +3,7 @@
 use crate::entries::{Entry, Places, is_gap};
 use crate::lines::{is_blank_line, is_first_on_line, is_line_start, lines, next_line, skip_blanks, slice, spaces};
 use crate::problem::{Problem, Result};
-use crate::text::{Span, line_start};
+use crate::text::{Span, excerpt, line_start};
 use crate::tree::{Comment, NodeId};
 use std::ops::Range;
 
@@ -342,10 +342,14 @@ fn between(places: &Places, entries: &[Entry], index: usize) -> Between {
         .checked_sub(1)
         .and_then(|last| comments.get(last))
         .map_or(end, |last| next_line(text, last.span.end as usize));
+    let mut was_off = false;
     let is_off = |comment: &&&Comment| {
         let touches = !has_blank_line(text, line, comment.span.start as usize);
         line = next_line(text, comment.span.end as usize);
-        touches && previous.is_some_and(|previous| is_off_in(places, previous, comment))
+        // such as the text below `#    command: >`
+        let goes_on = |previous: &Entry| was_off && goes_on(places, comment, column_inside(places, previous));
+        was_off = touches && previous.is_some_and(|previous| is_off_in(places, previous, comment) || goes_on(previous));
+        was_off
     };
     let off = comments.iter().skip(deeper).take_while(is_off).count();
     let switched_off = comments.get(deeper).filter(|_| off > 0).map(|comment| comment.span);
@@ -401,7 +405,7 @@ fn between(places: &Places, entries: &[Entry], index: usize) -> Between {
 }
 
 /// The next token that is no blank, no comment and no action.
-fn next_content(places: &Places, at: usize) -> usize {
+pub(crate) fn next_content(places: &Places, at: usize) -> usize {
     let tokens = places.tree.tokens();
     let first = tokens.partition_point(|token| (token.span.start as usize) < at);
     let mut rest = tokens.get(first..).unwrap_or_default().iter();
@@ -423,7 +427,9 @@ impl Code {
         let code = behind.trim_start_matches(' ');
         let is_item = code == "-" || code.starts_with("- ");
         let is_key = code.split_once(':').is_some_and(|(key, value)| {
-            !key.is_empty() && !key.contains([' ', '\t']) && (value.is_empty() || value.starts_with(' '))
+            let is_quoted = key.len() > 1 && key.starts_with(['"', '\'']) && key.ends_with(['"', '\'']);
+            let is_name = !key.is_empty() && !key.contains([' ', '\t']);
+            (is_name || is_quoted) && (value.is_empty() || value.starts_with(' '))
         });
         (is_item || is_key).then(|| Code {
             column: places.column(comment.span.start as usize) + text.len() - code.len(),
@@ -437,6 +443,42 @@ impl Code {
 pub(crate) fn switched_off_at(places: &Places, comment: &Comment) -> Option<usize> {
     let code = Code::of(places, comment).filter(|code| code.has_indent)?;
     Some(code.column)
+}
+
+/// True for a line below a switched-off one that is indented at least as far as `column`.
+pub(crate) fn goes_on(places: &Places, comment: &Comment, column: usize) -> bool {
+    let text = places.comment_text(comment).trim_start_matches('#');
+    let blanks = text.len() - text.trim_start_matches(' ').len();
+    let start = places.column(comment.span.start as usize) + places.comment_text(comment).len() - text.len() + blanks;
+    blanks > 1 && start >= column
+}
+
+/// The column of the entries in the value of an entry, or one that no line has.
+fn column_inside(places: &Places, entry: &Entry) -> usize {
+    let inner = places.entries(entry.value);
+    inner.first().map_or(usize::MAX, |inner| places.column(inner.start))
+}
+
+/// The first line of a comment without the value of a switched-off key, which could be a password.
+pub(crate) fn without_value(comment: &str) -> String {
+    let line = comment.lines().next().unwrap_or_default().trim_end();
+    let code = line.trim_start_matches(['#', ' ', '\t']);
+    let key = code.strip_prefix("- ").unwrap_or(code);
+    let pair = key.split_once(':').filter(|(name, value)| {
+        let is_quoted = name.starts_with(['"', '\'']);
+        value.starts_with(' ') && (is_quoted || !name.contains([' ', '\t']))
+    });
+    let value = match pair {
+        Some((_, value)) => value.trim_start(),
+        None if code.len() > key.len() => key,
+        None => return line.to_string(),
+    };
+    format!("{}...", slice(line, 0, line.len() - value.len()))
+}
+
+/// The same for a message, in quotes and not longer than a few words.
+pub(crate) fn shown_comment(comment: &str) -> String {
+    excerpt(&without_value(comment))
 }
 
 /// True for a switched-off line inside of the value of an entry, such as `#    restart: always` below a service.

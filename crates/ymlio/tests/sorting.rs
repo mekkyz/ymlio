@@ -170,7 +170,7 @@ fn comments_that_stay_are_named() {
         &[
             "note: a.yml: line 1: the comment at the top stays",
             "line 5: \"# Tools\" stays as a heading, it was above \"d\" and is now above \"c\"\n",
-            "line 13: \"# e: 1\" stays at the end, it was below \"a\" and is now below \"b\"\n",
+            "line 13: \"# e: ...\" stays at the end, it was below \"a\" and is now below \"b\"\n",
             "the document has 3 parts with a comment between them, and each part is sorted on its own\n",
         ],
     );

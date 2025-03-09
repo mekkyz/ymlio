@@ -5,6 +5,7 @@ use crate::editor::{Done, alias_notes, comma_after};
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Source};
 use crate::find::plural;
+use crate::layout::without_value;
 use crate::lines::{
     blanks_before, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, next_line,
     skip_blanks, slice, text_start,
@@ -174,7 +175,10 @@ fn note_about<'c>(places: &Places, mut comments: impl Iterator<Item = &'c Commen
         0 => String::new(),
         count => format!(" and {}", plural(count, "more line")),
     };
-    let note = Note::new(format!("{message}: {}{more}", places.comment_text(first)));
+    let note = Note::new(format!(
+        "{message}: {}{more}",
+        without_value(places.comment_text(first))
+    ));
     Some(note.at(places.tree.place(first.span.start)))
 }
 
@@ -603,12 +607,12 @@ mod tests {
             (
                 "- a\n# - b\n\n- c\n",
                 "[0]",
-                Some((2, "the comment below [0] goes with it: # - b")),
+                Some((2, "the comment below [0] goes with it: # - ...")),
             ),
             (
                 "a: 1\nb: 2\n# c: 3\n",
                 "b",
-                Some((3, "the comment below b goes with it: # c: 3")),
+                Some((3, "the comment below b goes with it: # c: ...")),
             ),
             ("a: 1\n# above\nb: 2 # beside\n  # below\nc: 3\n", "b", None),
             ("a:\n  # inside\n  b: 1\n  # inside\n\nc: 3\n", "a", None),
