@@ -53,7 +53,7 @@ $ ymlio move compose.yml services.web.environment services.db.environment -n
 +      DEBUG: "0"
 dry run, nothing was written (4 lines added, 3 removed, 8 stay exactly as they are)
 $ ymlio move compose.yml services.db.privileged services.web.privileged
-note: compose.yml: line 11: "# ports: ["5432:5432"]" stays at the end, it was below "privileged" and is now below "image"
+note: compose.yml: line 11: "# ports: ..." stays at the end, it was below "privileged" and is now below "image"
 changed compose.yml (1 line added, 1 removed, 10 stay exactly as they are)
 $ ymlio move compose.yml services.web.environment x-shared
 changed compose.yml (3 lines added, 3 removed, 8 stay exactly as they are)

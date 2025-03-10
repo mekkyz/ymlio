@@ -5,7 +5,9 @@ use crate::delete::{note_below_with, ways_to_remove};
 use crate::editor::{Done, Editor, has_blank_lines, pieces_in_brackets, read_again};
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
-use crate::layout::{Layout, Why, switched_off_at, without_last_break};
+use crate::layout::{
+    Layout, Why, goes_on, next_content, shown_comment, switched_off_at, without_last_break, without_value,
+};
 use crate::lines::{
     blanks_before, count_spaces, is_blank_line, is_line_start, line_end, lines, move_lines, next_line, skip_blanks,
     slice, spaces,
@@ -22,7 +24,10 @@ use crate::template;
 use crate::text::{Span, excerpt, line_start};
 use crate::tree::{Comment, Kind, NodeId, Style, Tree, Visit};
 use crate::write::{is_json, parse_plain};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+/// So many places with an alias or `<<` get a note of their own.
+const MOST_NAMED: usize = 5;
 
 impl Editor<'_> {
     /// Moves an entry to another path of the same document, as the last one of the map there. If its map stays the same,
@@ -201,8 +206,7 @@ impl<'a, 't> Move<'a, 't> {
         let after = read_again(&text, self.places.tree.is_template());
         self.refuse_equal_key(&after)?;
         let mut notes = self.notes_about_comments();
-        notes.extend(self.notes_at_aliases());
-        notes.extend(self.notes_at_merge_keys(&after));
+        notes.extend(self.notes_at_other_places(&after));
         Ok(Done {
             text,
             checked,
@@ -279,7 +283,15 @@ impl<'a, 't> Move<'a, 't> {
         }
         let layout = Layout::of(places, self.map)?;
         let is_about_more = |why| matches!(why, Why::End | Why::Heading);
-        Ok(has_blank_lines(places, &layout.entries) || layout.fixed.iter().any(|fixed| is_about_more(fixed.why)))
+        let end = end_of_last(places, &layout, self.part);
+        let column = layout.entries.last().map_or(0, |last| places.column(last.start));
+        let has_comment = places.comments_between(0, end).last().is_some_and(|last| {
+            let start = last.span.start as usize;
+            last.has_own_line && next_line(places.text, start) == end && places.column(start) <= column
+        });
+        Ok(has_comment
+            || has_blank_lines(places, &layout.entries)
+            || layout.fixed.iter().any(|fixed| is_about_more(fixed.why)))
     }
 
     /// The last comment that is indented deeper than the key of an empty map.
@@ -485,29 +497,62 @@ impl<'a, 't> Move<'a, 't> {
         Err(wrong(message, "put its # above the first letter of the entry first"))
     }
 
-    /// An entry must not leave a condition or a loop.
+    /// An entry must not leave a condition or a loop. A file that is also valid YAML can have some in comments and texts.
     fn check_template(&self) -> Result<()> {
-        let places = self.places;
-        if !places.tree.is_template() {
+        let (places, tree) = (self.places, self.places.tree);
+        if tree.is_template() {
+            check_actions(places, &self.layout)?;
+            // the lines of an empty map are the ones of the map around it
+            let around = Some(self.map).filter(|map| places.node(*map).first.is_some());
+            if let Some(owner) = around.or(tree.parent(self.map)) {
+                check_actions(places, &Layout::of(places, owner)?)?;
+            }
+        }
+        if !places.text.contains("{{") && !places.text.contains("{%") {
             return Ok(());
         }
-        check_actions(places, &self.layout)?;
-        // the lines of an empty map are the ones of the map around it
-        let around = Some(self.map).filter(|map| places.node(*map).first.is_some());
-        if let Some(owner) = around.or(places.tree.parent(self.map)) {
-            check_actions(places, &Layout::of(places, owner)?)?;
-        }
-        let ends = [self.entry.start, places.end(self.map)];
-        let (start, end) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
-        let between = |action: &&Span| action.start as usize >= start && action.end as usize <= end;
         let actions = find_actions(places.text.as_bytes());
-        let mut found = actions.iter().filter(between);
-        match found.find(|action| template::is_silent(places.tree.raw(**action))) {
-            Some(action) => {
-                let line = places.tree.place(action.start).line;
-                let message = format!("the template action on line {line} is between the two places");
-                Err(Problem::new("template-action", message, "").at(places.tree.place(action.start)))
-            }
+        let stop = |action: Span, what: &str| {
+            let place = tree.place(action.start);
+            let message = format!("the template action on line {} {what}", place.line);
+            Err(Problem::new("template-action", message, "").at(place))
+        };
+        let part = (self.part.start as usize, self.part.end as usize);
+        if let Some(action) = template::half_of_block(places, &actions, part) {
+            return stop(
+                action,
+                "belongs to a condition or a loop that is not only about this entry",
+            );
+        }
+        let to = if places.is_flow(self.map) {
+            places.end(self.map)
+        } else {
+            end_of_last(places, &Layout::of(places, self.map)?, self.part)
+        };
+        let between = if to >= part.1 { (part.1, to) } else { (to, part.0) };
+        if let Some(action) = template::half_of_block(places, &actions, between) {
+            return stop(
+                action,
+                "is between the two places, and a condition or a loop would not count as before",
+            );
+        }
+        let is_in =
+            |action: &&Span, (start, end): (usize, usize)| action.start as usize >= start && action.end as usize <= end;
+        let sets = |action: &&Span| template::part_of_block(tree.raw(**action)) == Some(template::Part::Sets);
+        let has_action = actions.iter().any(|action| is_in(&action, part));
+        let variable = actions
+            .iter()
+            .filter(|action| has_action && is_in(action, between))
+            .find(sets);
+        if let Some(action) = variable {
+            return stop(*action, "sets a variable between the two places");
+        }
+        let in_comment = |action: &&Span| {
+            let is_own = |comment: &Comment| comment.span.contains(**action);
+            template::is_helm_action(tree.raw(**action)) && self.own_comments().iter().any(is_own)
+        };
+        match actions.iter().find(in_comment) {
+            Some(action) => stop(*action, "is in a comment, where Helm runs it too"),
             None => Ok(()),
         }
     }
@@ -632,14 +677,27 @@ impl<'a, 't> Move<'a, 't> {
     fn check_entries(&self, after: &Places, owner: NodeId, now: NodeId) -> Result<()> {
         let mut old = Layout::touching(self.places, owner)?;
         let mut new = Layout::touching(after, now)?;
+        // the comments up to here stay above the moved entry, the ones further left are below it now
+        let above = if self.places.is_flow(self.map) {
+            0
+        } else {
+            end_of_last(self.places, &Layout::of(self.places, self.map)?, self.part)
+        };
+        let above = u32::try_from(above).unwrap_or_default();
         if owner == self.map
             && let [.., last, moved] = new.parts.as_mut_slice()
             && let Some(before) = old.parts.last_mut()
         {
-            // the comments up to here stay above the moved entry, the ones further left are below it now
-            before.end = u32::try_from(end_of_last(self.places, &Layout::of(self.places, owner)?, self.part))
-                .unwrap_or_default();
+            before.end = above;
             last.end = last.end.max(moved.start);
+        }
+        for (part, entry) in old.parts.iter_mut().zip(&old.entries) {
+            if self.around(self.map).any(|id| id == entry.value) {
+                part.end = part.end.max(above);
+            }
+            if part.start < above && above as usize <= entry.start {
+                part.start = above;
+            }
         }
         let is_own = |index: usize| owner == self.entry.owner && index == self.entry.index;
         let count = new.entries.len() - usize::from(owner == self.map).min(new.entries.len());
@@ -867,54 +925,140 @@ impl<'a, 't> Move<'a, 't> {
             Some(excerpt(&tree.value(entry.key?)))
         };
         let (index, mut notes) = (self.entry.index, Vec::new());
-        let own = name(Some(index)).unwrap_or_default();
+        let own_name = name(Some(index)).unwrap_or_default();
         let (above, below) = (name(index.checked_sub(1)), name(Some(index + 1)));
         for fixed in self.layout.fixed.iter().filter(|fixed| fixed.index == index) {
-            let text = tree.raw(fixed.comment);
-            let text = excerpt(lines(text).next().unwrap_or_default().trim_end());
+            let text = shown_comment(tree.raw(fixed.comment));
             let now = |other: &Option<String>, where_: &str| {
                 let now = other.as_ref().map(|other| format!(" and is now {where_} {other}"));
                 now.unwrap_or_default()
             };
             let message = match fixed.why {
                 Why::Top => "the comment at the top stays, because it can be about the whole file".into(),
-                Why::Heading => format!("{text} stays as a heading, it was above {own}{}", now(&below, "above")),
-                Why::End => format!("{text} stays at the end, it was below {own}{}", now(&above, "below")),
-                Why::SwitchedOff => format!("{text} counts as switched off and goes with {own}"),
+                Why::Heading => format!(
+                    "{text} stays as a heading, it was above {own_name}{}",
+                    now(&below, "above")
+                ),
+                Why::End => format!(
+                    "{text} stays at the end, it was below {own_name}{}",
+                    now(&above, "below")
+                ),
+                Why::SwitchedOff => format!("{text} counts as switched off and goes with {own_name}"),
             };
             notes.push(Note::new(message).at(tree.place(fixed.comment.start)));
         }
-        let is_off = |note: &Note| note.message.contains(" counts as switched off ");
-        if self.is_block() && below.is_some() && !notes.iter().any(is_off) {
-            notes.extend(note_below_with(places, &self.entry, self.own_comments(), self.path));
+        if !self.is_block() {
+            return notes;
+        }
+        let place = |comment: &Comment| tree.place(comment.span.start);
+        let shown = |comment: &Comment| shown_comment(places.comment_text(comment));
+        // the switched-off lines have a note already
+        let off = self.layout.fixed.iter();
+        let off = off.filter(|fixed| fixed.index == index && fixed.why == Why::SwitchedOff);
+        let off = off.map(|fixed| fixed.comment.start).min();
+        let own = self.own_comments();
+        let is_other =
+            |comment: &&Comment| off.is_none_or(|off| comment.span.start < off) || !goes_on(places, comment, 0);
+        let own_below = own.iter().filter(is_other).copied().collect::<Vec<_>>();
+        if below.is_some() {
+            notes.extend(note_below_with(places, &self.entry, &own_below, self.path));
+        }
+        let previous = index.checked_sub(1).and_then(|index| self.layout.parts.get(index));
+        let first = own
+            .first()
+            .filter(|first| (first.span.start as usize) < self.entry.start);
+        if previous.is_some_and(|previous| previous.end == self.part.start)
+            && let Some(first) = first.filter(|first| is_code(places, first))
+        {
+            let message = format!("{} is directly above {own_name} and goes with it", shown(first));
+            notes.push(Note::new(message).at(place(first)));
+        }
+        // a line that is switched off further below
+        let end = self.part.end as usize;
+        let known = self.layout.fixed.iter().map(|fixed| fixed.comment);
+        let known: Vec<Span> = known.collect();
+        let left = places
+            .comments_between(end, next_content(places, end))
+            .iter()
+            .find(|comment| {
+                let is_known = known.iter().any(|known| known.contains(comment.span));
+                let column = places.column(self.entry.start);
+                comment.has_own_line && !is_known && switched_off_at(places, comment).is_some_and(|at| at > column)
+            });
+        if let Some(comment) = left {
+            let message = format!("{} stays, it was below {own_name}", shown(comment));
+            notes.push(Note::new(message).at(place(comment)));
         }
         notes
     }
 
-    /// An alias of a map around one of the two places changes too.
-    fn notes_at_aliases(&self) -> Vec<Note> {
+    /// An alias or a map with `<<` can take in one of the two maps, or something that takes it in.
+    fn notes_at_other_places(&self, after: &Tree) -> Vec<Note> {
         let tree = self.places.tree;
         if tree.anchors().are_unused() {
             return Vec::new();
         }
-        let (from, to): (Vec<_>, Vec<_>) = (self.around(self.entry.owner).collect(), self.around(self.map).collect());
-        let note = |alias: NodeId| {
-            let target = tree.anchors().target(alias)?;
-            let is_direct = target == self.entry.owner || target == self.map;
-            if is_direct && self.is_merged(alias) {
-                return None;
-            }
-            let what = match (from.contains(&target), to.contains(&target)) {
-                (true, true) => "changes too".to_string(),
-                (true, false) => format!("loses {} too", self.path),
-                (false, true) => format!("gets {} too", self.to),
-                (false, false) => return None,
-            };
-            let message = format!("the alias *{} {what}", tree.alias(alias));
-            Some(Note::new(message).at(tree.place_of(alias)))
+        let from: HashSet<NodeId> = self.around(self.entry.owner).collect();
+        let to: HashSet<NodeId> = self.around(self.map).collect();
+        let mut changed: HashSet<NodeId> = from.union(&to).copied().collect();
+        let nodes = self.nodes_in(after);
+        let all = || tree.roots().flat_map(|root| tree.below(root));
+        let mut aliases: Vec<NodeId> = all().filter(|id| tree.node(*id).kind == Kind::Alias).collect();
+        aliases.retain(|alias| !self.is_merged(*alias));
+        let merge_key = |map: NodeId| {
+            let is_map = tree.node(map).kind == Kind::Map;
+            let mut entries = tree.entries(map).filter(|_| is_map);
+            Some((map, entries.find(|(key, _)| tree.is_merge_key(*key))?.0))
         };
-        let aliases = tree.roots().flat_map(|root| tree.aliases_below(root));
-        aliases.filter_map(note).collect()
+        let mut merging: Vec<(NodeId, NodeId)> = all().filter_map(merge_key).collect();
+        let (mut notes, mut named, mut named_aliases, mut more) = (Vec::new(), 0, 0, 0);
+        loop {
+            let count = notes.len() + more;
+            aliases.retain(|alias| {
+                let target = tree.anchors().target(*alias).filter(|target| changed.contains(target));
+                let Some(target) = target else { return true };
+                let what = match (from.contains(&target), to.contains(&target)) {
+                    (true, false) => format!("loses {} too", self.path),
+                    (false, true) => format!("gets {} too", self.to),
+                    _ => "changes too".to_string(),
+                };
+                if named_aliases < MOST_NAMED {
+                    let message = format!("the alias *{} {what}", tree.alias(*alias));
+                    notes.push(Note::new(message).at(tree.place_of(*alias)));
+                    named_aliases += 1;
+                } else {
+                    more += 1;
+                }
+                changed.extend(self.around(*alias));
+                false
+            });
+            let inner: Vec<(NodeId, Step)> = changed.iter().filter_map(|id| self.taken_in(*id)).collect();
+            merging.retain(|(map, merge)| {
+                let found = self.changes_by_merge_key(*map, after, &nodes, &inner);
+                let place = tree.place_of(*merge);
+                if named < MOST_NAMED {
+                    // a path is only made for the ones that are shown
+                    let path = path_of(tree, *map);
+                    let note = |(step, what): &(Step, &str)| Note::new(format!("{} {what}", path.join(step.clone())));
+                    notes.extend(found.iter().map(|change| note(change).at(place)));
+                    named += usize::from(!found.is_empty());
+                } else {
+                    more += usize::from(!found.is_empty());
+                }
+                if !found.is_empty() {
+                    changed.extend(self.around(*map));
+                }
+                found.is_empty()
+            });
+            if notes.len() + more == count {
+                break;
+            }
+        }
+        notes.sort_by_key(|note| note.place.map(|place| place.offset));
+        if more > 0 {
+            notes.push(Note::new(format!("{} with << or an alias too", changes(more))));
+        }
+        notes
     }
 
     /// True for an alias behind `<<`, also in a list.
@@ -923,49 +1067,71 @@ impl<'a, 't> Move<'a, 't> {
         around.any(|entry| entry.key.is_some_and(|key| self.places.tree.is_merge_key(key)))
     }
 
-    /// Maps that take in one of the two maps with `<<` lose the entry or get it.
-    fn notes_at_merge_keys(&self, after: &Tree) -> Vec<Note> {
+    /// What a map with `<<` loses or gets. `inner` has the values with another content and their keys.
+    fn changes_by_merge_key(
+        &self,
+        map: NodeId,
+        after: &Tree,
+        nodes: &HashMap<NodeId, NodeId>,
+        inner: &[(NodeId, Step)],
+    ) -> Vec<(Step, &'static str)> {
         let tree = self.places.tree;
-        let old_name = tree.value(self.key.id).into_owned();
-        let mut names = vec![old_name.as_str(), self.name];
-        names.dedup();
-        let maps = tree.roots().flat_map(|root| tree.below(root));
-        let merging = maps.filter_map(|map| {
-            let is_map = tree.node(map).kind == Kind::Map;
-            let mut entries = tree.entries(map).filter(|_| is_map);
-            Some((map, entries.find(|(key, _)| tree.is_merge_key(*key))?.0))
-        });
-        let merging: Vec<_> = merging.collect();
-        if merging.is_empty() {
+        let Some(now) = nodes.get(&map).copied() else {
             return Vec::new();
+        };
+        let old_name = tree.value(self.key.id);
+        let mut names = vec![&*old_name, self.name];
+        names.dedup();
+        let mut found = Vec::new();
+        for name in names {
+            let step = Step::Key(name.to_string());
+            let before = tree.child(map, &step).ok().map(|found| found.value);
+            let is_known = before.is_some();
+            let before = before.and_then(|value| nodes.get(&value).copied());
+            let value = after.child(now, &step).ok().map(|found| found.value);
+            let is_expected = map == self.map && name == self.name;
+            if before == value && is_known == value.is_some() || is_expected {
+                continue;
+            }
+            let is_own = map == self.entry.owner && name == old_name;
+            let what = match (is_known, value.is_some()) {
+                (true, true) if is_own => "is now the one from <<",
+                (true, true) => "is now another one from <<",
+                (true, false) if is_own => continue,
+                (true, false) => "is gone, because it came from <<",
+                (false, _) => "is new, because it comes from <<",
+            };
+            found.push((step, what));
         }
-        let nodes = self.nodes_in(after);
-        let mut notes = Vec::new();
-        for (map, merge) in merging {
-            let Some(now) = nodes.get(&map).copied() else { continue };
-            for name in &names {
-                let step = Step::Key((*name).to_string());
-                let before = tree.child(map, &step).ok().map(|found| found.value);
-                let is_known = before.is_some();
-                let before = before.and_then(|value| nodes.get(&value).copied());
-                let value = after.child(now, &step).ok().map(|found| found.value);
-                let is_expected = map == self.map && *name == self.name;
-                if before == value && is_known == value.is_some() || is_expected {
-                    continue;
-                }
-                let is_own = map == self.entry.owner && *name == old_name;
-                let what = match (is_known, value.is_some()) {
-                    (true, true) if is_own => "is now the one from <<",
-                    (true, true) => "is now another one from <<",
-                    (true, false) if is_own => continue,
-                    (true, false) => "is gone, because it came from <<",
-                    (false, _) => "is new, because it comes from <<",
-                };
-                let path = path_of(after, now).join(step);
-                notes.push(Note::new(format!("{path} {what}")).at(tree.place_of(merge)));
+        for (value, step) in inner {
+            if tree.parent(*value) != Some(map) && tree.child(map, step).is_ok_and(|found| found.value == *value) {
+                found.push((step.clone(), "changes too, because it comes from <<"));
             }
         }
-        notes
+        found.sort_by_key(|(step, _)| step.as_key().map(str::to_string));
+        found
+    }
+
+    /// The key of a value in a map with an anchor, which can be a part of other maps.
+    fn taken_in(&self, value: NodeId) -> Option<(NodeId, Step)> {
+        let tree = self.places.tree;
+        let entry = self.places.entry_of(value).filter(|entry| entry.value == value)?;
+        tree.anchor(entry.owner)?;
+        Some((value, Step::Key(tree.value(entry.key?).into_owned())))
+    }
+}
+
+/// True for a comment that looks like a key or an item without its `#`.
+fn is_code(places: &Places, comment: &Comment) -> bool {
+    let text = places.comment_text(comment);
+    without_value(text) != text
+}
+
+fn changes(count: usize) -> String {
+    if count == 1 {
+        "1 more place changes".to_string()
+    } else {
+        format!("{count} more places change")
     }
 }
 
@@ -979,22 +1145,41 @@ fn last_part(places: &Places, layout: &Layout) -> Span {
     Span::new(start, end_of_last(places, layout, Span::default()).max(start))
 }
 
-/// The end of the last entry with the comments that touch it and are not further left. None that `moved` has. A switched-off line can be.
+/// The end of the last entry with the comments that touch it and are not further left, and with all lines below it that
+/// are switched off in it. None that `moved` has.
 fn end_of_last(places: &Places, layout: &Layout, moved: Span) -> usize {
     let (Some(entry), Some(part)) = (layout.entries.last(), layout.parts.last()) else {
         return 0;
     };
     let (column, mut end) = (places.column(entry.start), part.end as usize);
-    for comment in places.comments_between(end, places.text.len()) {
-        let start = comment.span.start as usize;
-        let is_inside =
-            places.column(start) >= column || switched_off_at(places, comment).is_some_and(|at| at >= column);
-        if !comment.has_own_line || places.line_start(start) != end || !is_inside || moved.contains(comment.span) {
-            break;
-        }
-        end = next_line(places.text, comment.span.end as usize);
-    }
-    end
+    let next = next_content(places, end);
+    let own_line = |comment: &&Comment| comment.has_own_line && !moved.contains(comment.span);
+    let line = |comment: &Comment| places.line_start(comment.span.start as usize);
+    let below = |comment: &Comment| next_line(places.text, comment.span.end as usize);
+    let comments = places.comments_between(end, next);
+    let count = comments.iter().take_while(own_line).count();
+    let mut was_off = false;
+    let is_inside = |comment: &&Comment| {
+        let is_off = switched_off_at(places, comment).is_some_and(|at| at >= column);
+        was_off = is_off || was_off && goes_on(places, comment, column);
+        let is_inside = line(comment) == end && (was_off || places.column(comment.span.start as usize) >= column);
+        end = if is_inside { below(comment) } else { end };
+        is_inside
+    };
+    let touching = comments.iter().take(count).take_while(is_inside).count();
+    // the lines above the next entry are about that one
+    let rest = comments.get(touching..count).unwrap_or_default();
+    let blocks = rest.chunk_by(|one, two| below(one) == line(two));
+    let is_next = |block: &[Comment]| {
+        let last = block.last().filter(|_| next < places.text.len());
+        last.is_some_and(|last| below(last) == places.line_start(next))
+    };
+    let is_off = |block: &&[Comment]| {
+        let is_off = |comment: &Comment| switched_off_at(places, comment).is_some_and(|at| at > column);
+        block.first().is_some_and(is_off) || block.iter().any(is_off) && !is_next(block)
+    };
+    let last = blocks.filter(is_off).last().and_then(|block| block.last());
+    last.map_or(end, below)
 }
 
 fn has_comment_above(places: &Places, layout: &Layout, index: usize) -> bool {
@@ -1193,14 +1378,49 @@ mod tests {
                 "a.b",
                 "g.b",
                 "a:\n  e: 1\n  # f: 1\ng:\n  h: 1\n  b:\n    c: 1\n#    d: 1\n\
-                 # line 4: \"#    d: 1\" counts as switched off and goes with \"b\"\n",
+                 # line 4: \"#    d: ...\" counts as switched off and goes with \"b\"\n",
             ),
             (
                 "a:\n  b: 1\n  c: 1\n  # d: 1\ne:\n  f: 1\n",
                 "a.c",
                 "e.c",
                 "a:\n  b: 1\n  # d: 1\ne:\n  f: 1\n  c: 1\n\
-                 # line 4: \"# d: 1\" stays at the end, it was below \"c\" and is now below \"b\"\n",
+                 # line 4: \"# d: ...\" stays at the end, it was below \"c\" and is now below \"b\"\n",
+            ),
+            // several lines that are switched off, on both sides
+            (
+                "a:\n  b:\n    c: 1\n#    d: >\n#      run now\n#    e: 1\n  f: 1\ng: {}\n",
+                "a.b",
+                "g.b",
+                "a:\n  f: 1\ng:\n  b:\n    c: 1\n#    d: >\n#      run now\n#    e: 1\n\
+                 # line 4: \"#    d: ...\" counts as switched off and goes with \"b\"\n",
+            ),
+            (
+                "a:\n  b: 1\nc:\n  d:\n    e: 1\n#    f: >\n#      run now\n",
+                "a.b",
+                "c.b",
+                "a: {}\nc:\n  d:\n    e: 1\n#    f: >\n#      run now\n\n  b: 1\n",
+            ),
+            // one below a blank line would be a line of the new entry
+            (
+                "a:\n  b: 1\nc:\n  d:\n    e: 1\n\n#    f: 1\ng: 1\n",
+                "a.b",
+                "c.b",
+                "a: {}\nc:\n  d:\n    e: 1\n\n#    f: 1\n\n  b: 1\ng: 1\n",
+            ),
+            (
+                "a:\n  b: 1\n  c:\n    d: 1\n\n#    e: 1\n\nf:\n  g: 1\n",
+                "a.c",
+                "f.c",
+                "a:\n  b: 1\n\n#    e: 1\n\nf:\n  g: 1\n  c:\n    d: 1\n\
+                 # line 6: \"#    e: ...\" stays, it was below \"c\"\n",
+            ),
+            (
+                "a:\n  b: 1\n  # c: 1\n  d: 1\ne:\n  f: 1\n",
+                "a.d",
+                "e.d",
+                "a:\n  b: 1\ne:\n  f: 1\n  # c: 1\n  d: 1\n\
+                 # line 3: \"# c: ...\" is directly above \"d\" and goes with it\n",
             ),
             // a heading, and the comment at the top
             (
@@ -1243,18 +1463,32 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_condition_between_the_places_is_no_obstacle() {
+        let text = "a:\n  b: 1\n  c: 1\nd:\n  {{- with .x }}\n  e: {{ . }}\n  {{- else }}\n  e: 1\n  {{- end }}\nf:\n  g:                     1\n";
+        let expected = text.replace("  b: 1\n", "").replace("  g: 1\n", "  g: 1\n  b: 1\n");
+        assert!(moved(text, "a.b", "f.b").unwrap().starts_with(&expected));
+        let jinja =
+            "a:\n  b: \"{% if x %}1{% else %}2{% endif %}\"\n  c: 1\nd: \"{% if y %}1{% endif %}\"\nf:\n  g: 1\n";
+        assert!(
+            moved(jinja, "a.b", "f.b")
+                .unwrap()
+                .ends_with("  g: 1\n  b: \"{% if x %}1{% else %}2{% endif %}\"\n")
+        );
+    }
+
+    #[test]
     fn a_note_names_what_aliases_and_merge_keys_change() {
         let text = "b: &b\n  e: 1\n  i: 2\nw:\n  <<: *b\n  i: 3\nd:\n  y: *b\nz: {k: 1}\n";
         for (path, to, notes) in [
             (
                 "b.e",
                 "z.e",
-                "# line 8: the alias *b loses b.e too\n# line 5: w.e is gone, because it came from <<\n",
+                "# line 5: w.e is gone, because it came from <<\n# line 8: the alias *b loses b.e too\n",
             ),
             (
                 "z.k",
                 "b.k",
-                "# line 8: the alias *b gets b.k too\n# line 5: w.k is new, because it comes from <<\n",
+                "# line 5: w.k is new, because it comes from <<\n# line 8: the alias *b gets b.k too\n",
             ),
             ("w.i", "z.i", "# line 5: w.i is now the one from <<\n"),
             // w has a value of its own
@@ -1271,6 +1505,20 @@ mod tests {
                 .unwrap()
                 .ends_with("# line 3: c.k is now another one from <<\n")
         );
+        let deep = "a: &a\n  b: {c: 1}\n  d: 1\ne:\n  <<: *a\n  d: 2\nf: &f {<<: *a}\ng: *f\n";
+        assert!(moved(deep, "a.d", "a.b.d").unwrap().ends_with(
+            "# line 5: e.b changes too, because it comes from <<\n\
+             # line 7: f.b changes too, because it comes from <<\n\
+             # line 7: f.d is gone, because it came from <<\n\
+             # line 8: the alias *f changes too\n"
+        ));
+        let many = "a: &a {b: 1}\nc: {}\n".to_string()
+            + &(0..23)
+                .map(|number| format!("s{number}: {{<<: *a}}\n"))
+                .collect::<String>();
+        let result = moved(&many, "a.b", "c.b").unwrap();
+        assert!(result.contains("s4.b is gone") && !result.contains("s5.b is gone"));
+        assert!(result.ends_with("18 more places change with << or an alias too\n"));
         let inner = "a: &a\n  b: {c: 1}\n  d: {e: 1}\nf: *a\n";
         assert!(
             moved(inner, "a.b.c", "a.d.c")
@@ -1420,6 +1668,31 @@ mod tests {
                 "a.b.c",
                 "e.c",
                 "the template action on line 7 is between the two places",
+            ),
+            // Helm runs the actions in a comment too
+            (
+                "a:\n  b: 1\n  # {{- if .x }}\n  c: 1\n  # {{- end }}\nd:\n  e: {{ .y }}\n",
+                "a.c",
+                "d.c",
+                "line 3 belongs to a condition or a loop that is not only about this entry",
+            ),
+            (
+                "a:\n  b: 1\n# {{- if .x }}\nc:\n  d: 1\n# {{- end }}\n",
+                "a.b",
+                "c.b",
+                "line 3 is between the two places, and a condition or a loop would not count as before",
+            ),
+            (
+                "a:\n  c: 1\n  # {{- include \"x\" . | nindent 2 }}\n  b: 1\nd:\n  e: 1\n",
+                "a.b",
+                "d.b",
+                "line 3 is in a comment, where Helm runs it too",
+            ),
+            (
+                "a:\n  b: \"{{ $x }}\"\nc: \"{{ $x = 1 }}\"\nd:\n  e: 1\n",
+                "a.b",
+                "d.b",
+                "line 3 sets a variable between the two places",
             ),
             (
                 "a:\n  b: 1\ne: {}\n  {{- toYaml .x | nindent 2 }}\n",

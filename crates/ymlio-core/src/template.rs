@@ -241,6 +241,52 @@ fn is_in_comment(places: &Places, action: Span) -> bool {
     token.is_some_and(|token| token.kind == TokenKind::Comment)
 }
 
+/// What an action has to do with an if, a loop or a variable.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Part {
+    Opens,
+    /// Such as an else.
+    GoesOn,
+    Ends,
+    Sets,
+}
+
+pub(crate) fn part_of_block(action: &str) -> Option<Part> {
+    let is_jinja = action.starts_with("{%");
+    let rest = action.trim_start_matches(['{', '%', '-', '+']).trim_start();
+    let end = rest.find(|letter: char| !letter.is_alphanumeric() && letter != '_');
+    let (word, rest) = rest.split_at(end.unwrap_or(rest.len()));
+    match word {
+        "set" if is_jinja && rest.contains('=') => Some(Part::Sets),
+        "for" | "macro" | "raw" | "call" | "filter" | "autoescape" | "set" | "block" if is_jinja => Some(Part::Opens),
+        "block" if rest.trim_start().starts_with('"') => Some(Part::Opens),
+        "if" | "with" => Some(Part::Opens),
+        "range" | "define" if !is_jinja => Some(Part::Opens),
+        "elif" if is_jinja => Some(Part::GoesOn),
+        "else" => Some(Part::GoesOn),
+        "break" | "continue" if !is_jinja => Some(Part::GoesOn),
+        "end" if !is_jinja => Some(Part::Ends),
+        _ if is_jinja && word.starts_with("end") => Some(Part::Ends),
+        "" if !is_jinja && !action.starts_with("{#") && is_silent(action) && rest.starts_with('$') => Some(Part::Sets),
+        _ => None,
+    }
+}
+
+/// The first action in this part of the text whose other half is not in it.
+pub(crate) fn half_of_block(places: &Places, actions: &[Span], (start, end): (usize, usize)) -> Option<Span> {
+    let inside = |action: &&Span| action.start as usize >= start && action.end as usize <= end;
+    let mut open = Vec::new();
+    for action in actions.iter().filter(inside) {
+        match part_of_block(places.tree.raw(*action)) {
+            Some(Part::Opens) => open.push(*action),
+            Some(Part::GoesOn) if open.is_empty() => return Some(*action),
+            Some(Part::Ends) if open.pop().is_none() => return Some(*action),
+            _ => {}
+        }
+    }
+    open.first().copied()
+}
+
 /// Conditions, loops, variables and comments print nothing.
 pub(crate) fn is_silent(action: &str) -> bool {
     const GO: [&str; 8] = ["if", "else", "end", "range", "with", "define", "break", "continue"];
