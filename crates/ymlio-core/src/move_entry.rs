@@ -6,7 +6,7 @@ use crate::editor::{Done, Editor, has_blank_lines, pieces_in_brackets, read_agai
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
 use crate::layout::{
-    Layout, Why, goes_on, next_content, shown_comment, switched_off_at, without_last_break, without_value,
+    Layout, Why, code_column, goes_on, next_content, shown_comment, switched_off_at, without_last_break,
 };
 use crate::lines::{
     blanks_before, count_spaces, is_blank_line, is_line_start, line_end, lines, move_lines, next_line, skip_blanks,
@@ -397,6 +397,12 @@ impl<'a, 't> Move<'a, 't> {
             let message = "the comment above it would have to go to the line of the dash";
             return Err(wrong(message, "move the comment to another place first"));
         }
+        if places.has_properties(self.map) {
+            return Err(wrong(
+                "the braces there have an anchor or a tag",
+                "write the map without braces first",
+            ));
+        }
         if skip_blanks(text, end) < line_end(text, end) {
             return Err(wrong("there is a comment behind the braces", "move the comment first"));
         }
@@ -524,10 +530,13 @@ impl<'a, 't> Move<'a, 't> {
                 "belongs to a condition or a loop that is not only about this entry",
             );
         }
-        let to = if places.is_flow(self.map) {
-            places.end(self.map)
-        } else {
+        let to = if !places.is_flow(self.map) {
             end_of_last(places, &Layout::of(places, self.map)?, self.part)
+        } else if self.goes_into_lines() {
+            let last = self.comment_in_filled_map().map(|comment| comment.span.end as usize);
+            next_line(places.text, last.unwrap_or(places.end(self.map)))
+        } else {
+            places.end(self.map)
         };
         let between = if to >= part.1 { (part.1, to) } else { (to, part.0) };
         if let Some(action) = template::half_of_block(places, &actions, between) {
@@ -711,6 +720,8 @@ impl<'a, 't> Move<'a, 't> {
                 return Err(other_lines("a comment would be about more entries than before"));
             }
         }
+        // comments that stand alone above the last entry are below the map if it goes
+        let left = self.comments_left_below();
         let (above, below) = self.comments_that_stay();
         for (index, from) in stay.iter().enumerate() {
             let (Some(old_entry), Some(new_entry)) = (old.entries.get(*from), new.entries.get(index)) else {
@@ -735,7 +746,9 @@ impl<'a, 't> Move<'a, 't> {
                 let of_lines = |text: &str| lines(text).map(|line| line.trim().to_string()).collect::<Vec<_>>();
                 let start = |places: &Places, layout: &Layout, index: usize, entry: &Entry| {
                     let part = layout.parts.get(index).copied().unwrap_or_default();
-                    slice(places.text, part.start as usize, entry.start).to_string()
+                    // the first entry can move up to the line of the dash
+                    let above = slice(places.text, part.start as usize, entry.start);
+                    above.trim_end_matches(' ').to_string()
                 };
                 let before = comments(self.places, &old, *from, self.part);
                 let now_there = comments(after, &new, index, self.new_part(after, now, owner));
@@ -743,7 +756,10 @@ impl<'a, 't> Move<'a, 't> {
                     start(self.places, &old, *from, old_entry),
                     start(after, &new, index, new_entry),
                 );
+                let stays_below = before.get(..before.len().saturating_sub(left.len())) == Some(now_there.as_slice())
+                    && before.ends_with(&left);
                 now_there == before && start_now == start_before
+                    || stays_below && start_now == start_before
                     || now_there == [of_lines(above), before.clone()].concat()
                         && start_now == above.to_string() + &start_before
                     || now_there == [before, of_lines(below)].concat() && start_now == start_before
@@ -774,6 +790,21 @@ impl<'a, 't> Move<'a, 't> {
             }
         }
         Ok(())
+    }
+
+    fn comments_left_below(&self) -> Vec<String> {
+        let index = self.entry.index;
+        if index + 1 < self.layout.entries.len() {
+            return Vec::new();
+        }
+        let previous = index.checked_sub(1).and_then(|index| self.layout.parts.get(index));
+        let Some(previous) = previous else { return Vec::new() };
+        let left = self
+            .places
+            .comments_between(previous.end as usize, self.part.start as usize);
+        left.iter()
+            .map(|comment| self.places.comment_text(comment).to_string())
+            .collect()
     }
 
     /// The moved entry in the new text, if its new map is in this one.
@@ -909,6 +940,7 @@ impl<'a, 't> Move<'a, 't> {
     fn has_other_comment_above(&self) -> bool {
         let places = self.places;
         let above = places.comments_between(0, self.entry.start).last();
+        let above = above.filter(|_| self.layout.behind_dash.is_none() || self.entry.index > 0);
         above.is_some_and(|comment| {
             let start = comment.span.start as usize;
             let is_deeper = places.column(start) > places.column(self.entry.start);
@@ -964,12 +996,13 @@ impl<'a, 't> Move<'a, 't> {
             notes.extend(note_below_with(places, &self.entry, &own_below, self.path));
         }
         let previous = index.checked_sub(1).and_then(|index| self.layout.parts.get(index));
-        let first = own
-            .first()
-            .filter(|first| (first.span.start as usize) < self.entry.start);
-        if previous.is_some_and(|previous| previous.end == self.part.start)
-            && let Some(first) = first.filter(|first| is_code(places, first))
-        {
+        let touches = previous.is_some_and(|previous| previous.end == self.part.start);
+        let column = places.column(self.entry.start);
+        let mut above = own
+            .iter()
+            .take_while(|comment| (comment.span.start as usize) < self.entry.start);
+        let is_code = |comment: &&Comment| code_column(places, comment).is_some_and(|at| touches || at > column);
+        if let Some(first) = above.find(is_code).filter(|_| previous.is_some()) {
             let message = format!("{} is directly above {own_name} and goes with it", shown(first));
             notes.push(Note::new(message).at(place(first)));
         }
@@ -995,9 +1028,6 @@ impl<'a, 't> Move<'a, 't> {
     /// An alias or a map with `<<` can take in one of the two maps, or something that takes it in.
     fn notes_at_other_places(&self, after: &Tree) -> Vec<Note> {
         let tree = self.places.tree;
-        if tree.anchors().are_unused() {
-            return Vec::new();
-        }
         let from: HashSet<NodeId> = self.around(self.entry.owner).collect();
         let to: HashSet<NodeId> = self.around(self.map).collect();
         let mut changed: HashSet<NodeId> = from.union(&to).copied().collect();
@@ -1010,7 +1040,8 @@ impl<'a, 't> Move<'a, 't> {
             let mut entries = tree.entries(map).filter(|_| is_map);
             Some((map, entries.find(|(key, _)| tree.is_merge_key(*key))?.0))
         };
-        let mut merging: Vec<(NodeId, NodeId)> = all().filter_map(merge_key).collect();
+        let mut known: HashSet<(NodeId, Step)> = HashSet::new();
+        let merging: Vec<(NodeId, NodeId)> = all().filter_map(merge_key).collect();
         let (mut notes, mut named, mut named_aliases, mut more) = (Vec::new(), 0, 0, 0);
         loop {
             let count = notes.len() + more;
@@ -1033,8 +1064,9 @@ impl<'a, 't> Move<'a, 't> {
                 false
             });
             let inner: Vec<(NodeId, Step)> = changed.iter().filter_map(|id| self.taken_in(*id)).collect();
-            merging.retain(|(map, merge)| {
-                let found = self.changes_by_merge_key(*map, after, &nodes, &inner);
+            for (map, merge) in &merging {
+                let mut found = self.changes_by_merge_key(*map, after, &nodes, &inner);
+                found.retain(|(step, _)| known.insert((*map, step.clone())));
                 let place = tree.place_of(*merge);
                 if named < MOST_NAMED {
                     // a path is only made for the ones that are shown
@@ -1048,8 +1080,7 @@ impl<'a, 't> Move<'a, 't> {
                 if !found.is_empty() {
                     changed.extend(self.around(*map));
                 }
-                found.is_empty()
-            });
+            }
             if notes.len() + more == count {
                 break;
             }
@@ -1116,15 +1147,11 @@ impl<'a, 't> Move<'a, 't> {
     fn taken_in(&self, value: NodeId) -> Option<(NodeId, Step)> {
         let tree = self.places.tree;
         let entry = self.places.entry_of(value).filter(|entry| entry.value == value)?;
-        tree.anchor(entry.owner)?;
+        if tree.anchor(entry.owner).is_none() && !self.is_merged(entry.owner) {
+            return None;
+        }
         Some((value, Step::Key(tree.value(entry.key?).into_owned())))
     }
-}
-
-/// True for a comment that looks like a key or an item without its `#`.
-fn is_code(places: &Places, comment: &Comment) -> bool {
-    let text = places.comment_text(comment);
-    without_value(text) != text
 }
 
 fn changes(count: usize) -> String {
@@ -1160,23 +1187,20 @@ fn end_of_last(places: &Places, layout: &Layout, moved: Span) -> usize {
     let count = comments.iter().take_while(own_line).count();
     let mut was_off = false;
     let is_inside = |comment: &&Comment| {
+        let touches = line(comment) == end;
         let is_off = switched_off_at(places, comment).is_some_and(|at| at >= column);
-        was_off = is_off || was_off && goes_on(places, comment, column);
-        let is_inside = line(comment) == end && (was_off || places.column(comment.span.start as usize) >= column);
+        was_off = touches && is_off || was_off && goes_on(places, comment, column);
+        let is_inside = was_off || touches && places.column(comment.span.start as usize) >= column;
         end = if is_inside { below(comment) } else { end };
         is_inside
     };
     let touching = comments.iter().take(count).take_while(is_inside).count();
-    // the lines above the next entry are about that one
     let rest = comments.get(touching..count).unwrap_or_default();
     let blocks = rest.chunk_by(|one, two| below(one) == line(two));
-    let is_next = |block: &[Comment]| {
-        let last = block.last().filter(|_| next < places.text.len());
-        last.is_some_and(|last| below(last) == places.line_start(next))
-    };
+    // the first line that is switched off decides, because the others are inside of it
     let is_off = |block: &&[Comment]| {
-        let is_off = |comment: &Comment| switched_off_at(places, comment).is_some_and(|at| at > column);
-        block.first().is_some_and(is_off) || block.iter().any(is_off) && !is_next(block)
+        let first = block.iter().find_map(|comment| code_column(places, comment));
+        first.is_some_and(|at| at > column)
     };
     let last = blocks.filter(is_off).last().and_then(|block| block.last());
     last.map_or(end, below)
@@ -1273,6 +1297,12 @@ mod tests {
                 "a[0].b",
                 "a[1].b",
                 "a:\n  - c: 2\n  - d: 3\n    b: 1\n",
+            ),
+            (
+                "- a: 1\n  b:\n    c: 1\n",
+                "[0].a",
+                "[0].b.a",
+                "- b:\n    c: 1\n    a: 1\n",
             ),
             // an empty map
             (
@@ -1422,6 +1452,47 @@ mod tests {
                 "a:\n  b: 1\ne:\n  f: 1\n  # c: 1\n  d: 1\n\
                  # line 3: \"# c: ...\" is directly above \"d\" and goes with it\n",
             ),
+            // a `#` alone and a blank line do not end them
+            (
+                "a:\n  b:\n    c: 1\n#    d: |\n#      e\n#\n#      f\n\n#    g: 1\n  h: 1\ni: {}\n",
+                "a.b",
+                "i.b",
+                "a:\n  h: 1\ni:\n  b:\n    c: 1\n#    d: |\n#      e\n#\n#      f\n\n#    g: 1\n\
+                 # line 4: \"#    d: ...\" counts as switched off and goes with \"b\"\n",
+            ),
+            // the first switched-off line says if a block is about the last entry or about the map around it
+            (
+                "a:\n  b: 1\nc:\n  d:\n    e: 1\n\n# f:\n#   g:\n#     h: 1\n\ni: 1\n",
+                "a.b",
+                "c.b",
+                "a: {}\nc:\n  d:\n    e: 1\n  b: 1\n\n# f:\n#   g:\n#     h: 1\n\ni: 1\n",
+            ),
+            (
+                "a:\n  b: 1\nc:\n  - d: 1\n\n  # - e: 1\n  #   f: 1\n\n  - g: 1\n",
+                "a.b",
+                "c[0].b",
+                "a: {}\nc:\n  - d: 1\n    b: 1\n\n  # - e: 1\n  #   f: 1\n\n  - g: 1\n",
+            ),
+            (
+                "a:\n  b: 1\nc:\n  d:\n    e: 1\n# needed\n#    f: 1\ng: 1\n",
+                "a.b",
+                "c.b",
+                "a: {}\nc:\n  d:\n    e: 1\n# needed\n#    f: 1\n\n  b: 1\ng: 1\n",
+            ),
+            // the last entry goes, and a block above it stays
+            (
+                "a:\n  b: 1\n\n#  c:\n#    d: 1\n\n  e: 1\nf:\n  g: 1\n",
+                "a.e",
+                "f.e",
+                "a:\n  b: 1\n\n#  c:\n#    d: 1\n\nf:\n  g: 1\n  e: 1\n",
+            ),
+            (
+                "a:\n  b: 1\n#  c:\n#    d: 1\n  e: 1\nf: {}\n",
+                "a.e",
+                "f.e",
+                "a:\n  b: 1\nf:\n#  c:\n#    d: 1\n  e: 1\n\
+                 # line 3: \"#  c:\" is directly above \"e\" and goes with it\n",
+            ),
             // a heading, and the comment at the top
             (
                 "x: 1\n\n# Tools\na: 1\nb: 1\n\nc:\n  d: 1\n",
@@ -1512,6 +1583,15 @@ mod tests {
              # line 7: f.d is gone, because it came from <<\n\
              # line 8: the alias *f changes too\n"
         ));
+        let twice = "x: &x\n  e: {a: 1}\ny: &y\n  <<: *x\n  i:\n    <<: *x\ns:\n  <<: *y\nt:\n  c: 1\n";
+        let result = moved(twice, "t.c", "x.e.c").unwrap();
+        assert!(result.contains("line 8: s.e changes too") && result.contains("line 8: s.i changes too"));
+        let inline = "s:\n  <<:\n    a: 1\n    b: 2\nt:\n  c: 1\n";
+        let result = moved(inline, "s.\"<<\".a", "t.a").unwrap();
+        assert!(
+            result.ends_with("# line 2: s.a is gone, because it came from <<\n"),
+            "{result}"
+        );
         let many = "a: &a {b: 1}\nc: {}\n".to_string()
             + &(0..23)
                 .map(|number| format!("s{number}: {{<<: *a}}\n"))
@@ -1668,6 +1748,18 @@ mod tests {
                 "a.b.c",
                 "e.c",
                 "the template action on line 7 is between the two places",
+            ),
+            (
+                "a:\n  b: 1\nc: {}\n  # {{ if .x }}\nd: 1\n# {{ end }}\n",
+                "a.b",
+                "c.b",
+                "line 4 is between the two places, and a condition or a loop would not count as before",
+            ),
+            (
+                "a:\n  b: 1\nc:\n  - &x {}\n",
+                "a.b",
+                "c[0].b",
+                "the braces there have an anchor or a tag",
             ),
             // Helm runs the actions in a comment too
             (

@@ -348,7 +348,8 @@ fn between(places: &Places, entries: &[Entry], index: usize) -> Between {
         line = next_line(text, comment.span.end as usize);
         // such as the text below `#    command: >`
         let goes_on = |previous: &Entry| was_off && goes_on(places, comment, column_inside(places, previous));
-        was_off = touches && previous.is_some_and(|previous| is_off_in(places, previous, comment) || goes_on(previous));
+        let is_off = |previous: &Entry| touches && is_off_in(places, previous, comment) || goes_on(previous);
+        was_off = previous.is_some_and(is_off);
         was_off
     };
     let off = comments.iter().skip(deeper).take_while(is_off).count();
@@ -426,10 +427,14 @@ impl Code {
         let behind = text.trim_start_matches('#');
         let code = behind.trim_start_matches(' ');
         let is_item = code == "-" || code.starts_with("- ");
-        let is_key = code.split_once(':').is_some_and(|(key, value)| {
+        let key = code
+            .find(": ")
+            .or(code.find(":\t"))
+            .or(code.strip_suffix(':').map(str::len));
+        let is_key = key.is_some_and(|end| {
+            let key = slice(code, 0, end).trim_end();
             let is_quoted = key.len() > 1 && key.starts_with(['"', '\'']) && key.ends_with(['"', '\'']);
-            let is_name = !key.is_empty() && !key.contains([' ', '\t']);
-            (is_name || is_quoted) && (value.is_empty() || value.starts_with(' '))
+            !key.is_empty() && (is_quoted || !key.contains([' ', '\t']))
         });
         (is_item || is_key).then(|| Code {
             column: places.column(comment.span.start as usize) + text.len() - code.len(),
@@ -445,12 +450,20 @@ pub(crate) fn switched_off_at(places: &Places, comment: &Comment) -> Option<usiz
     Some(code.column)
 }
 
-/// True for a line below a switched-off one that is indented at least as far as `column`.
+/// The same for a comment such as `# ports:` too, where the key was in the column of the `#`.
+pub(crate) fn code_column(places: &Places, comment: &Comment) -> Option<usize> {
+    let code = Code::of(places, comment)?;
+    let start = places.column(comment.span.start as usize);
+    Some(if code.has_indent { code.column } else { start })
+}
+
+/// True for a line below a switched-off one that is indented at least as far as `column`, and for a `#` alone.
 pub(crate) fn goes_on(places: &Places, comment: &Comment, column: usize) -> bool {
-    let text = places.comment_text(comment).trim_start_matches('#');
+    let whole = places.comment_text(comment);
+    let text = whole.trim_start_matches('#');
     let blanks = text.len() - text.trim_start_matches(' ').len();
-    let start = places.column(comment.span.start as usize) + places.comment_text(comment).len() - text.len() + blanks;
-    blanks > 1 && start >= column
+    let start = places.column(comment.span.start as usize) + whole.len() - text.len() + blanks;
+    whole == "#" || blanks > 1 && start >= column
 }
 
 /// The column of the entries in the value of an entry, or one that no line has.
@@ -459,21 +472,20 @@ fn column_inside(places: &Places, entry: &Entry) -> usize {
     inner.first().map_or(usize::MAX, |inner| places.column(inner.start))
 }
 
-/// The first line of a comment without the value of a switched-off key, which could be a password.
+/// The first line of a comment up to a colon or an equals sign. What is behind it could be a password.
 pub(crate) fn without_value(comment: &str) -> String {
     let line = comment.lines().next().unwrap_or_default().trim_end();
     let code = line.trim_start_matches(['#', ' ', '\t']);
-    let key = code.strip_prefix("- ").unwrap_or(code);
-    let pair = key.split_once(':').filter(|(name, value)| {
-        let is_quoted = name.starts_with(['"', '\'']);
-        value.starts_with(' ') && (is_quoted || !name.contains([' ', '\t']))
-    });
-    let value = match pair {
-        Some((_, value)) => value.trim_start(),
-        None if code.len() > key.len() => key,
-        None => return line.to_string(),
+    let (from, rest) = match (line.find([':', '=']), code.strip_prefix("- ")) {
+        (Some(at), _) => (at + 1, slice(line, at + 1, line.len())),
+        (None, Some(item)) => (line.len() - item.len(), item),
+        (None, None) => return line.to_string(),
     };
-    format!("{}...", slice(line, 0, line.len() - value.len()))
+    if rest.trim().is_empty() {
+        return line.to_string();
+    }
+    let blank = if rest.starts_with([' ', '\t']) { " " } else { "" };
+    format!("{}{blank}...", slice(line, 0, from))
 }
 
 /// The same for a message, in quotes and not longer than a few words.
@@ -680,6 +692,23 @@ mod tests {
         ] {
             let problem = proven(before, after, &order).unwrap_err();
             assert_eq!(problem.code, code, "{after}: {problem}");
+        }
+    }
+
+    #[test]
+    fn no_value_of_a_comment_is_shown() {
+        for (comment, shown) in [
+            ("#  password: hunter2", "#  password: ..."),
+            ("# password : hunter2", "# password : ..."),
+            ("# password:\thunter2", "# password: ..."),
+            ("# PASSWORD=hunter2", "# PASSWORD=..."),
+            ("# reg:5000: hunter2", "# reg:..."),
+            ("# my password: hunter2", "# my password: ..."),
+            ("# - hunter2", "# - ..."),
+            ("# web:", "# web:"),
+            ("# --- the data ---", "# --- the data ---"),
+        ] {
+            assert_eq!(without_value(comment), shown);
         }
     }
 }
