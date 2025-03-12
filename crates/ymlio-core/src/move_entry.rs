@@ -979,11 +979,30 @@ impl<'a, 't> Move<'a, 't> {
             };
             notes.push(Note::new(message).at(tree.place(fixed.comment.start)));
         }
+        let place = |comment: &Comment| tree.place(comment.span.start);
+        let shown = |comment: &Comment| shown_comment(places.comment_text(comment));
+        // a line that is switched off and stands below the new entry now
+        if let Ok(there) = Layout::of(places, self.map)
+            && let Some(last) = there.entries.last().filter(|_| !places.is_flow(self.map))
+        {
+            let (end, column) = (end_of_last(places, &there, self.part), places.column(last.start));
+            let mut below = places.comments_between(end, next_content(places, end)).iter();
+            let is_off = |comment: &&Comment| {
+                let is_free = comment.has_own_line && !self.part.contains(comment.span);
+                is_free && switched_off_at(places, comment).is_some_and(|at| at > column)
+            };
+            let block = below.clone().find(|comment| comment.has_own_line);
+            let is_outside = block
+                .and_then(|first| code_column(places, first))
+                .is_some_and(|at| at <= column);
+            if let Some(comment) = below.find(is_off).filter(|_| !is_outside) {
+                let message = format!("{} is below {} now", shown(comment), excerpt(self.name));
+                notes.push(Note::new(message).at(place(comment)));
+            }
+        }
         if !self.is_block() {
             return notes;
         }
-        let place = |comment: &Comment| tree.place(comment.span.start);
-        let shown = |comment: &Comment| shown_comment(places.comment_text(comment));
         // the switched-off lines have a note already
         let off = self.layout.fixed.iter();
         let off = off.filter(|fixed| fixed.index == index && fixed.why == Why::SwitchedOff);
@@ -1200,7 +1219,10 @@ fn end_of_last(places: &Places, layout: &Layout, moved: Span) -> usize {
     // the first line that is switched off decides, because the others are inside of it
     let is_off = |block: &&[Comment]| {
         let first = block.iter().find_map(|comment| code_column(places, comment));
-        first.is_some_and(|at| at > column)
+        // an explanation directly above the next entry is about that one, also if it has an example
+        let is_next = next < places.text.len() && block.last().map(below) == Some(places.line_start(next));
+        let is_code = block.first().is_some_and(|first| code_column(places, first).is_some());
+        first.is_some_and(|at| at > column) && (is_code || !is_next)
     };
     let last = blocks.filter(is_off).last().and_then(|block| block.last());
     last.map_or(end, below)
@@ -1474,10 +1496,18 @@ mod tests {
                 "a: {}\nc:\n  - d: 1\n    b: 1\n\n  # - e: 1\n  #   f: 1\n\n  - g: 1\n",
             ),
             (
-                "a:\n  b: 1\nc:\n  d:\n    e: 1\n# needed\n#    f: 1\ng: 1\n",
+                "a:\n  b: 1\nc:\n  d:\n    e: 1\n# needed\n#    f: 1\n\ng: 1\n",
                 "a.b",
                 "c.b",
-                "a: {}\nc:\n  d:\n    e: 1\n# needed\n#    f: 1\n\n  b: 1\ng: 1\n",
+                "a: {}\nc:\n  d:\n    e: 1\n# needed\n#    f: 1\n\n  b: 1\n\ng: 1\n",
+            ),
+            // an explanation of the next entry with an example
+            (
+                "a:\n  b: 1\nc:\n  d: 1\n\n# such as\n#   - e: 1\ng: []\n",
+                "a.b",
+                "c.b",
+                "a: {}\nc:\n  d: 1\n  b: 1\n\n# such as\n#   - e: 1\ng: []\n\
+                 # line 7: \"#   - e: ...\" is below \"b\" now\n",
             ),
             // the last entry goes, and a block above it stays
             (
