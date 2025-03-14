@@ -14,7 +14,7 @@ use crate::problem::{Note, Problem, Result};
 use crate::put::{edit, no_way};
 use crate::template;
 use crate::text::{Span, break_length, line_start};
-use crate::tree::{Comment, Kind, NodeId};
+use crate::tree::{Comment, Kind, NodeId, Style};
 use std::cmp::Reverse;
 
 /// Sorts and deduplicates paths so that deleting one does not shift the index of the next.
@@ -76,9 +76,14 @@ pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Do
 /// Such a comment can also be a switched-off entry, or be about the next one.
 pub(crate) fn note_below(places: &Places, entry: &Entry, path: &Path) -> Option<Note> {
     let comments = comments_of(places, &places.entries(entry.owner), entry.index, false);
+    let value = places.node(entry.value);
     let is_below = |comment: &&Comment| {
         let start = comment.span.start as usize;
-        comment.has_own_line && start >= places.end(entry.value) && places.column(start) == places.column(entry.start)
+        let column = places.column(start);
+        // a comment in the column of the value belongs to its last entry
+        let is_inside = value.style == Style::Block && column >= value.indent as usize;
+        let is_inside = is_inside && column > places.column(entry.start);
+        comment.has_own_line && start >= places.end(entry.value) && !is_inside
     };
     note_about(
         places,
@@ -479,7 +484,21 @@ mod tests {
                 "b",
                 Some((3, "the comment below b goes with it: # c: 3")),
             ),
-            ("a: 1\n# above\nb: 2 # beside\n  # below\nc: 3\n", "b", None),
+            (
+                "a: 1\n# above\nb: 2 # beside\n  # below\nc: 3\n",
+                "b",
+                Some((4, "the comment below b goes with it: # below")),
+            ),
+            (
+                "a:\n- 1\n  # inside\n# - 2\n\nb: 1\n",
+                "a",
+                Some((4, "the comment below a goes with it: # - 2")),
+            ),
+            (
+                "a:\n  b: 1\n    # further right\n # between\n# d\n\nc: 3\n",
+                "a",
+                Some((4, "the comment below a goes with it: # between and 1 more line")),
+            ),
             ("a:\n  # inside\n  b: 1\n  # inside\n\nc: 3\n", "a", None),
             ("a: 1\n# about b\nb: 2\n", "a", None),
             ("a: 1\n\n# apart\n\nb: 2\n", "a", None),

@@ -2,6 +2,13 @@
 
 What changed for users of ymlio, the newest version first.
 
+## After 1.1, not released yet
+
+### Fixed
+
+- `delete`, `patch` and `combine --into --delete` name every comment directly below a deleted entry. Before, one that stands further to the
+  right than the entry was gone without a note.
+
 ## 1.1.0, 2026-12-24
 
 The most important changes:
