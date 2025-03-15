@@ -24,3 +24,35 @@ fn a_comment_further_to_the_right_below_a_deleted_entry_is_named() {
     assert!(!set.messages.contains("note:"), "{}", set.messages);
     assert!(place.read("f.yml").contains("      # keep this\n      # and this\n"));
 }
+
+#[test]
+fn a_note_says_that_an_action_replaces_a_whole_map() {
+    let text = "a: {b: hunter2}\nl: [1, 2]\ne: {}\nx: 1\n";
+    let map = "line 1: this was a map with 1 key, all of it is replaced\n";
+    let list = "line 2: this was a list with 2 items, all of it is replaced\n";
+    let place = Workplace::new(&[("g.yml", text)]);
+    for (path, value, expected) in [
+        ("a", "{{ x }}", vec![map]),
+        ("a", "{{ .Values.x }}", vec![map]),
+        ("a", "null", vec![map]),
+        ("[*]", "{{ x }}", vec![map, list]),
+        ("a", "{c: 1}", vec![]),
+        ("e", "{{ x }}", vec![]),
+        ("x", "{{ x }}", vec![]),
+    ] {
+        place.write("g.yml", text);
+        let ran = place.run(&["set", "g.yml", path, value]);
+        ran.says(0, &expected);
+        assert_eq!(
+            ran.messages.matches("this was a").count(),
+            expected.len(),
+            "{}",
+            ran.messages
+        );
+        assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
+    }
+    place.write("g.yml", text);
+    place
+        .run(&["set", "g.yml", "a", "hello"])
+        .says(2, &["would replace all of it"]);
+}
