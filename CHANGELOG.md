@@ -10,6 +10,7 @@ What changed for users of ymlio, the newest version first.
   right than the entry was gone without a note.
 - `set` says in a note if `{{ name }}` or `null` takes the place of a whole map or list, with the number of its keys or items. With another
   single value, it stops as before.
+- `set` and `patch` say in a note that a new key `"<<"` gets quotes and takes in nothing, and how to write a merge key.
 
 ## 1.1.0, 2026-12-24
 

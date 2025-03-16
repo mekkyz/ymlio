@@ -25,3 +25,12 @@ pub(super) fn replaced_note(places: &Places, old: NodeId, value: &str, read_as: 
     };
     Some(Note::new(format!("this was {what}, all of it is replaced")))
 }
+
+/// Whoever adds `<<` most likely wants a merge key, and a new key with this name gets quotes.
+pub(crate) fn quoted_merge_key(places: &Places, around: Option<NodeId>) -> Note {
+    let message = "the new key \"<<\" has quotes, so it takes in nothing, 'ymlio edit' can write << without them";
+    Note {
+        place: around.map(|map| places.tree.place_of(map)),
+        ..Note::new(message)
+    }
+}
