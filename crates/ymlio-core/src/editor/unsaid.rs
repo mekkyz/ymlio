@@ -4,7 +4,7 @@ use super::ReadAs;
 use crate::entries::Places;
 use crate::find::plural;
 use crate::problem::Note;
-use crate::tree::{Kind, NodeId};
+use crate::tree::{Kind, NodeId, Tree};
 use crate::write::parse_plain;
 
 /// A single value such as `{{ name }}` or `null` in place of a whole map or list can be a mistake.
@@ -33,4 +33,43 @@ pub(crate) fn quoted_merge_key(places: &Places, around: Option<NodeId>) -> Note 
         place: around.map(|map| places.tree.place_of(map)),
         ..Note::new(message)
     }
+}
+
+/// Names each map or list that contains itself now, because many programs cannot read that.
+pub(super) fn circle_notes(before: &Tree, after: &Tree) -> Vec<Note> {
+    let (known, now) = (circles(before), circles(after));
+    // an item that is gone moves the others
+    if now.len() <= known.len() {
+        return Vec::new();
+    }
+    let known: Vec<_> = known.into_iter().map(|(alias, _)| before.locate_value(alias)).collect();
+    let new = now
+        .into_iter()
+        .map(|(alias, target)| (after.locate_value(alias), target));
+    let new = new.filter(|(place, _)| !known.contains(place));
+    let note = |((document, alias), target)| {
+        let (_, path) = after.locate_value(target);
+        let name = after.anchor(target).unwrap_or_default();
+        let message = format!(
+            "{} contains itself now, because {alias} is *{name}, and many programs cannot read that",
+            path.name()
+        );
+        let old = before.find(document, &path).ok();
+        Note {
+            place: old.map(|old| before.place_of(old.value)),
+            ..Note::new(message)
+        }
+    };
+    new.map(note).collect()
+}
+
+/// The aliases inside of their own anchor, each with this anchor.
+fn circles(tree: &Tree) -> Vec<(NodeId, NodeId)> {
+    let aliases = tree.roots().flat_map(|root| tree.aliases_below(root));
+    let targets = aliases.filter_map(|alias| Some((alias, tree.anchors().target(alias)?)));
+    let is_inside = |(alias, target): &(NodeId, NodeId)| {
+        let outer = tree.node(*target).outer();
+        outer.contains(tree.node(*alias).span)
+    };
+    targets.filter(is_inside).collect()
 }
