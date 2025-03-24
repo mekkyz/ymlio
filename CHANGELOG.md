@@ -8,6 +8,8 @@ What changed for users of ymlio, the newest version first.
 
 - A note says if a new key hides one that a map takes in with a merge key. After `<<: [*a, *b]`, a new `d` in `a` hides the `d` of `b`,
   so the map no longer gets what is in it. The note has the line and the path of each such map. Before, only the alias was named.
+- If a map with an anchor takes in the changed one, as in `a: &a {<<: *x}`, the note names the lines with `*a` too. Before, it only named
+  the line with `*x`.
 
 ## 1.1.1, 2026-12-24
 

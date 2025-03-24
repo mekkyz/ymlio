@@ -58,7 +58,8 @@ pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Do
         path: path.clone(),
         action: Action::Delete,
     }];
-    let mut notes = alias_notes(places, entry.owner);
+    let key = entry.key.map(|key| places.tree.value(key));
+    let mut notes = alias_notes(places, entry.owner, key.as_deref());
     if end_of_top_comment(places, &entry).is_some() {
         notes.push(Note::new(
             "the comment at the top stays, because it can be about the whole file",
