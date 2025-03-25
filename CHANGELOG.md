@@ -10,6 +10,8 @@ What changed for users of ymlio, the newest version first.
   so the map no longer gets what is in it. The note has the line and the path of each such map. Before, only the alias was named.
 - If a map with an anchor takes in the changed one, as in `a: &a {<<: *x}`, the note names the lines with `*a` too. Before, it only named
   the line with `*x`.
+- With several pairs or paths in one call, the lines in notes and errors of `set`, `delete` and `patch` are the ones of the file before the
+  call. Before, they could be lines of a text between two changes. So a refused `delete` with `[*]` names the right line of the alias too.
 
 ## 1.1.1, 2026-12-24
 

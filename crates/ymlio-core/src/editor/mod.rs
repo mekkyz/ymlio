@@ -13,7 +13,7 @@ mod words;
 
 pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_text, insert};
 pub(crate) use new_value::{adapted_breaks, as_json, check_value};
-pub(crate) use together::TruePath;
+pub(crate) use together::{Moves, TruePath};
 
 use crate::anchors::Unreadable;
 use crate::change::{Action, Change, Changed, Edit};
@@ -66,6 +66,7 @@ pub struct Editor<'t> {
     original: &'t str,
     is_template: bool,
     text: String,
+    moves: Moves<'t>,
     changes: Vec<Change>,
     notes: Vec<Note>,
     checked: Checked,
@@ -86,6 +87,7 @@ impl<'t> Editor<'t> {
             original: tree.text(),
             is_template: tree.is_template(),
             text: tree.text().to_string(),
+            moves: Moves::of(tree.text()),
             changes: Vec::new(),
             notes: Vec::new(),
             checked: Checked::default(),
@@ -120,16 +122,12 @@ impl<'t> Editor<'t> {
 
     pub(crate) fn step(&mut self, change: impl FnOnce(&Places) -> Result<Done>) -> Result<&mut Self> {
         let tree = read_again(&self.text, self.is_template);
-        let done = change(&Places::new(&tree))?;
-        self.take(done);
-        Ok(self)
-    }
-
-    fn take(&mut self, done: Done) {
-        self.text = done.text;
-        self.checked += done.checked;
+        let done = change(&Places::new(&tree).with_moves(&self.moves));
+        let mut done = done.map_err(|problem| self.moves.true_problem(problem))?;
+        self.write(&mut done);
         self.changes.extend(done.changes);
         self.notes.extend(done.notes);
+        Ok(self)
     }
 
     /// Checks the result with the second parser.
@@ -546,7 +544,7 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
         is_inside.then_some(id)
     });
     let Some(alias) = used else { return problem };
-    let line = places.tree.place_of(alias).line;
+    let line = places.true_line(places.tree.node(alias).span.start);
     let name = places.tree.alias(alias);
     Problem {
         code: "lost-anchor",

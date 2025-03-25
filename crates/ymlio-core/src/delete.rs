@@ -200,7 +200,8 @@ fn check_anchors(places: &Places, entry: &Entry) -> Result<()> {
         };
         if inside(target) && !inside(alias) {
             let place = tree.place_of(alias);
-            let message = format!("line {} uses the anchor &{} in it", place.line, tree.alias(alias));
+            let line = places.true_line(tree.node(alias).span.start);
+            let message = format!("line {line} uses the anchor &{} in it", tree.alias(alias));
             return Err(Problem::new("lost-anchor", message, "change that line first").at(place));
         }
     }
