@@ -14,6 +14,8 @@ What changed for users of ymlio, the newest version first.
   call. Before, they could be lines of a text between two changes. So a refused `delete` with `[*]` names the right line of the alias too.
 - After `set`, the list of the changed values has the lines of the new file. Before, a value that was there already had its old line and a
   new one its new line. With `-n`, the list stays as it was.
+- With a pattern such as `f/**/*.yml`, the files in a folder with a name such as `x.yml` are found once. Before, `get` and `paths` showed them
+  twice, and `set` and `delete` stopped.
 
 ## 1.1.1, 2026-12-24
 
