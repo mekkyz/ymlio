@@ -41,7 +41,7 @@ fn every_entry_gets_the_value() {
         "",
         &["compose.yml:4   services.web.restart     changed\n\
            compose.yml:8   services.worker.restart  new\n\
-           compose.yml:11  services.db.restart      changed\n\
+           compose.yml:12  services.db.restart      changed\n\
            changed compose.yml (2 lines changed, 1 added, 9 stay exactly as they are)\n"],
     );
     let expected = COMPOSE
@@ -2386,4 +2386,51 @@ fn several_changes_in_one_call_name_the_lines_of_the_file() {
     let refused = "y cannot be deleted: line 5 uses the anchor &y in it";
     place.run(&["delete", "w.yml", "x.a", "y"]).says(2, &[refused]);
     assert_eq!(place.read("w.yml"), block);
+}
+
+/// The file is written then, so these are the lines to look at.
+#[test]
+fn the_list_after_a_change_has_the_lines_of_the_new_file() {
+    let text = "x:\n  a:\n    i: 1\n  b:\n    k: 1\n  c:\n    i: 1\n  d:\n    k: 1\n";
+    let place = Workplace::new(&[("f.yml", text)]);
+    let set = ["set", "f.yml", "x[*].k", "2"];
+    // a script can read this one, and it stays as in 1.1.0
+    place.write("k/f.yml", text);
+    let trial = place.run(&["set", "k", "x[*].k", "2", "--create", "-n"]);
+    trial.expect(
+        0,
+        "k/f.yml:4  x.a.k  new: 2\nk/f.yml:5  x.b.k  1 -> 2\nk/f.yml:9  x.c.k  new: 2\nk/f.yml:9  x.d.k  1 -> 2\n",
+        &[],
+    );
+    let list = "f.yml:4   x.a.k  new\nf.yml:6   x.b.k  changed\nf.yml:9   x.c.k  new\nf.yml:11  x.d.k  changed\n";
+    place.run(&set).expect(0, "", &[list]);
+    let lines: Vec<String> = place.read("f.yml").lines().map(str::to_string).collect();
+    assert!([4, 6, 9, 11].iter().all(|line| lines[line - 1] == "    k: 2"));
+    // the second pair replaces what the first one has added
+    place.write("f.yml", "x:\n  a:\n    i: {}\n  b:\n    i: {}\n");
+    let gone = ["set", "f.yml", "x[*].i.n", "1", "x[*].i", "3", "--yaml"];
+    let list = "f.yml:3  x.a.i.n  new\nf.yml:5  x.b.i.n  new\nf.yml:3  x.a.i    changed\nf.yml:5  x.b.i    changed\n";
+    place.run(&gone).expect(0, "", &[list]);
+    // an earlier pair moves the places of a later one, and a later one those of an earlier one
+    place.write("f.yml", text);
+    let two = [
+        "set",
+        "f.yml",
+        "x[*].k",
+        "2",
+        "x[*].i",
+        "{a: 1,\nb: 1}",
+        "--yaml",
+        "--create",
+    ];
+    let ran = place.run(&two);
+    ran.says(0, &[]);
+    let after = place.read("f.yml");
+    let lines: Vec<&str> = after.lines().collect();
+    for line in ran.messages.lines().filter_map(|line| line.strip_prefix("f.yml:")) {
+        let (number, rest) = line.split_once(' ').unwrap();
+        let key = rest.split_whitespace().next().unwrap().rsplit('.').next().unwrap();
+        let found = lines[number.parse::<usize>().unwrap() - 1].trim_start();
+        assert!(found.starts_with(&format!("{key}:")), "{line} is {found} in\n{after}");
+    }
 }

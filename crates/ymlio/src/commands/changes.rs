@@ -135,7 +135,10 @@ pub(super) struct Changing<'file> {
 pub(super) struct ChangedValue {
     /// Its line in the old text, or in the new one if it is new. See [`line_in_list`](crate::places::line_in_list).
     pub(super) line: String,
-    pub(super) path: String,
+    /// Its line in the text after all changes, `None` if it is gone.
+    pub(super) line_after: Option<String>,
+    pub(super) document: usize,
+    pub(super) path: Path,
     pub(super) old: Option<String>,
     pub(super) new: Option<String>,
 }

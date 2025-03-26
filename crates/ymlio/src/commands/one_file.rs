@@ -260,11 +260,12 @@ impl Changing<'_> {
             }
             for (document, path) in found {
                 let (line, old) = old_value(self.tree, document, &path).unzip();
-                let name = path.to_string();
-                if deleted.add(self.tree, document, path).map_err(in_file)? {
+                if deleted.add(self.tree, document, path.clone()).map_err(in_file)? {
                     values.push(ChangedValue {
                         line: line.unwrap_or_default(),
-                        path: name,
+                        line_after: None,
+                        document,
+                        path,
                         old,
                         new: None,
                     });
@@ -278,6 +279,19 @@ impl Changing<'_> {
         let has_star = self.request.has_star();
         deleted.delete(&mut editor, has_star).map_err(in_file)?;
         let mut after = editor.finish().map_err(in_file)?;
+        let written = parse(&after.text);
+        // a place such as `users[+].name` is not found again
+        let has_place = |path: &Path| !path.steps().contains(&Step::NewItem);
+        for value in values
+            .iter_mut()
+            .filter(|value| value.new.is_some() && has_place(&value.path))
+        {
+            // a later step can have replaced all of the map around it
+            let around = |path: &Path| path.split_last().map(|(around, _)| around);
+            let mut ways = std::iter::successors(Some(value.path.clone()), around);
+            let found = ways.find_map(|path| written.find(value.document, &path).ok());
+            value.line_after = found.map(|found| line_in_list(&written, &found));
+        }
         // the list of all values shows the new ones
         let is_other = |note: &Note| !note.message.ends_with("is a new key");
         let mut seen = HashSet::new();
@@ -424,9 +438,11 @@ impl Changing<'_> {
             values.push(ChangedValue {
                 // a place such as `users[+].name` is not found again
                 line: line.or_else(|| added().ok()).unwrap_or_else(|| "1".into()),
-                path: path.to_string(),
+                line_after: None,
                 old,
                 new: Some(text_of(&after, document, &path)),
+                document,
+                path,
             });
         }
         Ok(values)
