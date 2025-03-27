@@ -1709,6 +1709,9 @@ fn a_new_item_in_the_middle_of_a_list_gets_the_whole_command() {
         ),
         (vec!["9", "--text"], "value: \"9\"}]' | ymlio patch a.yml -\n"),
         (vec!["{{ x }}"], "value: \"{{ x }}\"}]' | ymlio patch a.yml -\n"),
+        (vec!["\"{{ x }}\""], "value: \"{{ x }}\"}]' | ymlio patch a.yml -\n"),
+        (vec!["'{{ x }}'"], "value: \"{{ x }}\"}]' | ymlio patch a.yml -\n"),
+        (vec!["9", "--where", "[0].l"], "value: 9}]' | ymlio patch a.yml -\n"),
         (
             vec!["a\\b"],
             "printf '%s\\n' '[{op: add, path: /0/l/1, value: \"a\\\\b\"}]' | ymlio patch a.yml -\n",
@@ -1716,6 +1719,16 @@ fn a_new_item_in_the_middle_of_a_list_gets_the_whole_command() {
     ] {
         let ran = place.run(&[&["set", "a.yml", "[0].l[+1]"], &arguments[..]].concat());
         assert!(ran.code == 2 && ran.messages.contains(command), "{}", ran.messages);
+    }
+    // `patch` has no --where, so it gets the document
+    let documents = "kind: A\nl: [1, 2]\n---\nkind: B\nmetadata: {name: n}\nl: [1, 2]\n---\nkind: A\nl: [1, 2]\n";
+    place.write("d.yml", documents);
+    let ask = |condition: &str| place.run(&["set", "d.yml", "l[+1]", "9", "--where", condition]);
+    ask("kind=B").says(2, &["value: 9}]' | ymlio patch d.yml - --document B/n\n"]);
+    for condition in ["kind=A", "kind=C"] {
+        let ran = ask(condition);
+        assert!(!ran.messages.contains("echo"), "{}", ran.messages);
+        ran.says(2, &["add in a JSON Patch"]);
     }
     // no safe command for these
     for value in ["a: b", "- x", "*x", "&a b", "[{{ a }}]", "{a: {{ b }}}"] {
@@ -2030,6 +2043,18 @@ fn a_tip_corrects_the_same_typo_in_path_and_condition() {
                 let ran = run_tip(&place, &ran.messages);
                 assert!(ran.code == 0 && !ran.messages.contains("nothing "), "{}", ran.messages);
             }
+        }
+    }
+    // two letters in the wrong order in a short key
+    let web = "services:\n  web: {image: a, restart: always}\n";
+    for file in ["c.yml", "f"] {
+        for path in ["services.wbe.image", "services.web.image"] {
+            let place = Workplace::new(&[("c.yml", web), ("f/a.yml", "kind: A\n"), ("f/c.yml", web)]);
+            let ran = place.run(&["set", file, path, "x", "--where", "services.wbe.restart=always"]);
+            let right = "services.web.image x --where services.web.restart=always\n";
+            ran.says(2, &[&format!("did you mean ymlio set {file} {right}")]);
+            let ran = run_tip(&place, &ran.messages);
+            assert!(ran.code == 0 && ran.messages.contains("changed"), "{}", ran.messages);
         }
     }
     // another typo in the condition gets a tip of its own
