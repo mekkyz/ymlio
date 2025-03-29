@@ -306,7 +306,7 @@ impl Changing<'_> {
             value.line_after = found.map(|found| line_in_list(&written, &found));
         }
         // the list of all values shows the new ones
-        let is_other = |note: &Note| !note.message.ends_with("is a new key");
+        let is_other = |note: &Note| !note.names_new_key();
         let mut seen = HashSet::new();
         let first = after.notes.into_iter().filter(is_other);
         let mut notes: Vec<Note> = first.filter(|note| seen.insert(note.clone())).collect();

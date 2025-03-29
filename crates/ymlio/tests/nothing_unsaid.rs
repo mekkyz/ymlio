@@ -110,3 +110,13 @@ fn a_note_names_the_comments_that_go_with_an_old_value() {
     let patch = place.run_with("[{op: replace, path: /a, value: 1}]", &["patch", "f.yml", "-"]);
     patch.expect(0, "", &[of_map]);
 }
+
+#[test]
+fn a_comment_that_sounds_like_another_note_is_named_too() {
+    let text = "x:\n  a: 1\n  b: 2\n  # c is a new key\n\n  c: 3\n";
+    let place = Workplace::new(&[("f.yml", text)]);
+    let note = "note: f.yml: line 4: the comment below x.b goes with it: # c is a new key\n";
+    place.run(&["delete", "f.yml", "[*].b"]).says(0, &[note]);
+    let set = place.run(&["set", "f.yml", "[*].d", "1"]);
+    assert!(set.code == 0 && !set.messages.contains("note:"), "{}", set.messages);
+}

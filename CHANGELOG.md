@@ -19,6 +19,7 @@ What changed for users of ymlio, the newest version first.
 - `set` and `delete` also correct a wrong key that is in `--where`, such as `services.wbe.restart=always`. The command for an item in the
   middle of a list has the document that `--where` chooses, and takes a value such as `"{{ name }}"` without its own quotes.
 - `set` and `patch` name the comments that go with an old map or list if another value takes its place.
+- With `[*]` or a folder, a note about a comment that ends with `is a new key` is shown too.
 
 ## 1.1.1, 2026-12-24
 
