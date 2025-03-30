@@ -313,7 +313,7 @@ impl<'o> Moves<'o> {
         self.rounds.push(spans.collect());
     }
 
-    fn origin(&self, at: usize) -> Place {
+    pub(super) fn origin(&self, at: usize) -> Place {
         let back = |at: usize, spans: &Vec<(Span, Span)>| {
             let count = spans.partition_point(|(now, _)| now.start as usize <= at);
             let Some((now, before)) = count.checked_sub(1).and_then(|last| spans.get(last)) else {

@@ -38,6 +38,7 @@ use new_value::{Given, is_given_as_text, new_value, quoted_braces};
 use same_comments::with_same_comments;
 use same_form::in_same_form;
 use std::collections::{HashMap, HashSet};
+use unsaid::QuotedKeys;
 
 /// How the text of a new value is read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -128,6 +129,34 @@ impl<'t> Editor<'t> {
         self.changes.extend(done.changes);
         self.notes.extend(done.notes);
         Ok(self)
+    }
+
+    pub(crate) fn quoted_keys(&self) -> QuotedKeys {
+        QuotedKeys::of(&read_again(&self.text, self.is_template))
+    }
+
+    /// The step of a patch. Whether its new keys `<<` stay is known only after the last one.
+    pub(crate) fn step_with_keys(
+        &mut self,
+        keys: &mut QuotedKeys,
+        brings_new: bool,
+        change: impl FnOnce(&Places) -> Result<Done>,
+    ) -> Result<()> {
+        let (text, count) = (self.text.clone(), self.changes.len());
+        self.step(change)?;
+        let [before, after] = [&text, &self.text].map(|text| read_again(text, self.is_template));
+        keys.follow(
+            &before,
+            &after,
+            self.changes.get(count..).unwrap_or_default(),
+            brings_new,
+        );
+        Ok(())
+    }
+
+    pub(crate) fn name_quoted_keys(&mut self, keys: &QuotedKeys) {
+        let notes = keys.notes(&read_again(&self.text, self.is_template), &self.moves);
+        self.notes.extend(notes);
     }
 
     /// Checks the result with the second parser.
