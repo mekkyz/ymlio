@@ -13,6 +13,7 @@ use crate::text::{Lines, Place, Span, line_start};
 use crate::tree::{Kind, NodeId, Tree, Visit};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 /// A problem comes with the number of its document.
 type Result<T> = std::result::Result<T, (usize, Problem)>;
@@ -97,19 +98,18 @@ impl Editor<'_> {
             groups.entry(Reverse(depth)).or_default().push(target);
         }
         let before = self.clone();
-        let mut moves = Moves::of(&before.text);
         let mut remarks = Remarks::new();
         let mut stopped = None;
         let steps = || {
             for mut open in groups.into_values() {
                 while open.len() > few && !self.is_template {
-                    let Some(rest) = self.pieces(&open, change, &mut remarks, &mut moves, &mut stopped)? else {
+                    let Some(rest) = self.pieces(&open, change, &mut remarks, &mut stopped)? else {
                         break;
                     };
                     open = rest;
                 }
                 for target in &open {
-                    let done = self.one(target, change, &mut moves);
+                    let done = self.one(target, change);
                     let done = done.map_err(|problem| {
                         stopped = Some(target.path.clone());
                         (target.document, problem)
@@ -121,10 +121,12 @@ impl Editor<'_> {
         };
         if let Err((document, problem)) = steps() {
             *self = before;
-            // the message names lines, and they have to be the ones of the text before this step
+            // the way through the alias has to be the one before this step
             let again = stopped.filter(|_| problem.code == "through-alias").and_then(|path| {
                 let tree = read_again(&self.text, self.is_template);
-                change(&Places::new(&tree), document, &path).err()
+                let places = Places::new(&tree).with_moves(&self.moves);
+                let problem = change(&places, document, &path).err()?;
+                Some(self.moves.true_problem(problem))
             });
             return Err((document, again.unwrap_or(problem)));
         }
@@ -136,25 +138,30 @@ impl Editor<'_> {
     }
 
     /// Changes one place in the whole text. Returns the changes and the notes with their true paths and lines.
-    fn one(&mut self, target: &Target, change: Change, moves: &mut Moves) -> crate::Result<Done> {
+    fn one(&mut self, target: &Target, change: Change) -> crate::Result<Done> {
         let tree = read_again(&self.text, self.is_template);
-        let mut places = Places::new(&tree);
+        let mut places = Places::new(&tree).with_moves(&self.moves);
         places.true_path = target.true_path.clone();
         if let Some(step) = target.indent_step {
             places.keep_indent_step(target.document, step);
         }
         let done = change(&places, target.document, &target.path);
-        let mut done = done.map_err(|problem| moves.true_problem(problem))?;
-        for note in &mut done.notes {
-            note.place = note.place.map(|place| moves.true_place(place));
-        }
-        moves.add(&self.text, &[changed_lines(&self.text, &done.text)]);
-        self.text = std::mem::take(&mut done.text);
-        self.checked += done.checked;
+        let mut done = done.map_err(|problem| self.moves.true_problem(problem))?;
+        self.write(&mut done);
         for change in &mut done.changes {
             change.path = target.true_path.of(&change.path);
         }
         Ok(done)
+    }
+
+    /// Takes over the text, and gives the notes the lines of the text before the call.
+    pub(super) fn write(&mut self, done: &mut Done) {
+        for note in &mut done.notes {
+            note.place = note.place.map(|place| self.moves.true_place(place));
+        }
+        self.moves.add(&self.text, &[changed_lines(&self.text, &done.text)]);
+        self.text = std::mem::take(&mut done.text);
+        self.checked += done.checked;
     }
 
     /// Changes places in pieces of the text and returns the others. `None` if the pieces do not fit together.
@@ -163,23 +170,22 @@ impl Editor<'_> {
         open: &[Target],
         change: Change,
         remarks: &mut Remarks,
-        moves: &mut Moves,
         stopped: &mut Option<Path>,
     ) -> Result<Option<Vec<Target>>> {
         let tree = read_again(&self.text, self.is_template);
-        let places = Places::new(&tree);
+        let places = Places::new(&tree).with_moves(&self.moves);
         let Some(Plan { pieces, mut rest }) = Plan::of(&places, open) else {
             return Ok(None);
         };
         let mut finished: Vec<(&Piece, Finished)> = Vec::new();
         let mut end = 0;
         for piece in &pieces {
-            let done = match piece.change(&places, change, moves) {
+            let done = match piece.change(&places, change, &self.moves) {
                 Ok(done) => done,
                 Err(target) => {
                     *stopped = Some(target.path.clone());
                     let whole = change(&places, target.document, &target.path);
-                    let failed = |problem| (target.document, moves.true_problem(problem));
+                    let failed = |problem| (target.document, self.moves.true_problem(problem));
                     return whole.map(|_| None).map_err(failed);
                 }
             };
@@ -241,7 +247,7 @@ impl Editor<'_> {
             .map(|(target, way)| target.after_removal(&places, &way, &removed));
         let rest = rest.collect();
         remarks.extend(finished.into_iter().flat_map(|(_, done)| done.remarks));
-        moves.add(&self.text, &edits);
+        self.moves.add(&self.text, &edits);
         self.text = text;
         self.checked += checked;
         Ok(Some(rest))
@@ -278,18 +284,19 @@ fn merge_depths(tree: &Tree, places: &[(usize, Path)]) -> Vec<usize> {
 }
 
 /// Leads from the text as it is now back to the text before the call, because messages name lines of that one.
-struct Moves<'o> {
+#[derive(Clone, Debug)]
+pub(crate) struct Moves<'o> {
     original: &'o str,
-    lines: Lines,
+    lines: Arc<Lines>,
     /// What each round has replaced, as the span now and the span before, in the order of the text.
     rounds: Vec<Vec<(Span, Span)>>,
 }
 
 impl<'o> Moves<'o> {
-    fn of(original: &'o str) -> Moves<'o> {
+    pub(super) fn of(original: &'o str) -> Moves<'o> {
         Moves {
             original,
-            lines: Lines::new(original),
+            lines: Arc::new(Lines::new(original)),
             rounds: Vec::new(),
         }
     }
@@ -297,7 +304,7 @@ impl<'o> Moves<'o> {
     /// The edits of `text` are sorted.
     fn add(&mut self, text: &str, edits: &[Edit]) {
         let (mut old, mut new) = (0, 0);
-        let changed = edits.iter().flat_map(|edit| line_by_line(text, edit));
+        let changed = edits.iter().flat_map(|edit| word_by_word(text, edit));
         let spans = changed.map(|(span, length)| {
             let start = new + span.start as usize - old;
             (old, new) = (span.end as usize, start + length);
@@ -306,7 +313,7 @@ impl<'o> Moves<'o> {
         self.rounds.push(spans.collect());
     }
 
-    fn origin(&self, at: usize) -> Place {
+    pub(super) fn origin(&self, at: usize) -> Place {
         let back = |at: usize, spans: &Vec<(Span, Span)>| {
             let count = spans.partition_point(|(now, _)| now.start as usize <= at);
             let Some((now, before)) = count.checked_sub(1).and_then(|last| spans.get(last)) else {
@@ -324,7 +331,7 @@ impl<'o> Moves<'o> {
     }
 
     /// A place can also be one in the new value, so it only changes if it has to.
-    fn true_place(&self, place: Place) -> Place {
+    pub(crate) fn true_place(&self, place: Place) -> Place {
         if self.rounds.is_empty() {
             place
         } else {
@@ -332,23 +339,46 @@ impl<'o> Moves<'o> {
         }
     }
 
-    fn true_problem(&self, problem: Problem) -> Problem {
+    pub(super) fn true_problem(&self, problem: Problem) -> Problem {
         let place = problem.place.map(|place| self.true_place(place));
         Problem { place, ..problem }
     }
 }
 
-/// Each run of lines that an edit replaces, and the length of the new ones.
-fn line_by_line(text: &str, edit: &Edit) -> Vec<(Span, usize)> {
+/// What an edit replaces, and the length of the new text. In changed lines, the words that stay have a place of their own.
+fn word_by_word(text: &str, edit: &Edit) -> Vec<(Span, usize)> {
     let before: Vec<&str> = lines(slice(text, edit.span.start as usize, edit.span.end as usize)).collect();
     let after: Vec<&str> = lines(&edit.text).collect();
-    let length = |lines: Option<&[&str]>| lines.unwrap_or_default().iter().map(|line| line.len()).sum::<usize>();
+    let mut found = Vec::new();
+    for (at, old, new) in different(&before, &after) {
+        let [old, new] = [old, new].map(|lines| lines.iter().flat_map(|line| words(line)).collect::<Vec<_>>());
+        for (inside, old, new) in different(&old, &new) {
+            let start = edit.span.start as usize + at + inside;
+            found.push((Span::new(start, start + length(old)), length(new)));
+        }
+    }
+    found
+}
+
+/// Each run that is different, with the length of the old text before it.
+fn different<'p, 't>(before: &'p [&'t str], after: &'p [&'t str]) -> Vec<(usize, &'p [&'t str], &'p [&'t str])> {
+    let (mut at, mut last) = (0, 0);
     let run = |change: sequence::Change| {
-        let start = edit.span.start as usize + length(before.get(..change.old.start));
-        let end = start + length(before.get(change.old.clone()));
-        (Span::new(start, end), length(after.get(change.new)))
+        at += length(before.get(last..change.old.start).unwrap_or_default());
+        last = change.old.start;
+        let old = before.get(change.old).unwrap_or_default();
+        (at, old, after.get(change.new).unwrap_or_default())
     };
-    sequence::changes(&before, &after).into_iter().map(run).collect()
+    sequence::changes(before, after).into_iter().map(run).collect()
+}
+
+fn length(parts: &[&str]) -> usize {
+    parts.iter().map(|part| part.len()).sum()
+}
+
+/// The words of a line, each with the blanks behind it.
+fn words(line: &str) -> impl Iterator<Item = &str> {
+    line.split_inclusive([' ', '\n'])
 }
 
 /// The entries that lead to a place, each with its map or list.
@@ -497,7 +527,8 @@ impl Piece {
             return Ok(None);
         }
         let mut editor = Editor {
-            original: "",
+            original: &before,
+            moves: Moves::of(&before),
             is_template: false,
             text: before.clone(),
             changes: Vec::new(),
@@ -505,10 +536,9 @@ impl Piece {
             checked: crate::expected::Checked::default(),
         };
         let in_text = |at: usize| at.saturating_sub(self.before.len()) + self.span.start as usize;
-        let mut inner_moves = Moves::of(&before);
         let mut remarks = Remarks::new();
         for (target, sub) in &self.targets {
-            let done = editor.one(sub, change, &mut inner_moves);
+            let done = editor.one(sub, change);
             let mut done = done.map_err(|_| target.clone())?;
             for change in &mut done.changes {
                 change.document = target.document;

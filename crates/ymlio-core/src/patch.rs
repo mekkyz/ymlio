@@ -4,7 +4,7 @@ use crate::change::{Action, Change};
 use crate::cut::{Cutter, Piece, Pieces};
 use crate::delete;
 use crate::delete::{comments_of, end_of_top_comment};
-use crate::editor::unsaid::quoted_merge_key;
+use crate::editor::unsaid::QuotedKeys;
 use crate::editor::{
     Done, Editor, NewEntry, SetOptions, adapted_breaks, alias_notes, entry_text, explain_anchor, first_proven,
     flow_pieces, in_file_form, insert, put_value, read_again, set,
@@ -36,11 +36,24 @@ impl Editor<'_> {
             return Err(Problem::new("wrong-patch", message, "put the operation in [ ]"));
         };
         let before = self.clone();
+        let mut keys = None;
         let most = MOST_WRITTEN + 10 * (self.text().len() + patch.len());
         for (number, operation) in tree.children(root).enumerate() {
+            // every other patch needs no second look at the text
+            if keys.is_none() && tree.raw(tree.node(operation).span).contains("<<") {
+                keys = Some(self.quoted_keys());
+            }
             let result = read_operation(&tree, operation);
-            let result =
-                result.and_then(|operation| self.step(|places| operation.apply(places, document, most)).map(drop));
+            let result = result.and_then(|operation| {
+                let change = |places: &Places| operation.apply(places, document, most);
+                match &mut keys {
+                    Some(keys) => {
+                        let brings_new = !matches!(operation.name.as_str(), "copy" | "move");
+                        self.step_with_keys(keys, brings_new, change)
+                    }
+                    None => self.step(change).map(drop),
+                }
+            });
             if let Err(mut problem) = result {
                 if problem.code == "test-failed" && self.text() != before.text() {
                     problem.message.push_str(", after the operations before it");
@@ -48,6 +61,10 @@ impl Editor<'_> {
                 *self = before;
                 return Err(problem.during(format!("operation {} of the patch", number + 1)));
             }
+            keys = keys.filter(QuotedKeys::has_new);
+        }
+        if let Some(keys) = &keys {
+            self.name_quoted_keys(keys);
         }
         Ok(self)
     }
@@ -269,6 +286,13 @@ fn remove(places: &Places, document: usize, path: &Path) -> Result<Done> {
 }
 
 fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
+    let old = template::target(places, document, path)?.value;
+    let mut done = replace_value(places, document, path, value)?;
+    done.notes.extend(delete::note_replaced(places, old, &done.text));
+    Ok(done)
+}
+
+fn replace_value(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
     let found = template::target(places, document, path)?;
     let old = found.value;
     let braces = Braces::of(places, places.tree.parent(old));
@@ -284,7 +308,7 @@ fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result
         text,
         checked,
         changes,
-        notes: alias_notes(places, old),
+        notes: alias_notes(places, old, None),
     })
 }
 
@@ -307,18 +331,6 @@ fn with_anchor(places: &Places, old: NodeId, value: &str) -> String {
 
 /// Follows the `add` operation: replaces an existing key, otherwise inserts.
 fn add(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
-    let mut done = add_entry(places, document, path, value)?;
-    let is_new = matches!(done.changes.as_slice(), [change] if matches!(change.action, Action::Add(_)));
-    if let Some((around, step)) = path.split_last().filter(|_| is_new)
-        && step.as_key() == Some("<<")
-        && let Ok(around) = places.tree.find(document, &around)
-    {
-        done.notes.push(quoted_merge_key(places, Some(around.value)));
-    }
-    Ok(done)
-}
-
-fn add_entry(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
     let Some((around, step)) = path.split_last() else {
         return replace_document(places, document, value);
     };
@@ -365,7 +377,7 @@ fn add_entry(places: &Places, document: usize, path: &Path, value: &str) -> Resu
         .is_none()
         .then(|| step.as_key().unwrap_or_default().to_string());
     let entry = NewEntry {
-        key,
+        key: key.clone(),
         value: value.to_string(),
     };
     let index = match position {
@@ -399,7 +411,7 @@ fn add_entry(places: &Places, document: usize, path: &Path, value: &str) -> Resu
         text,
         checked,
         changes,
-        notes: alias_notes(places, collection),
+        notes: alias_notes(places, collection, key.as_deref()),
     })
 }
 

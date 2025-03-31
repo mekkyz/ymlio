@@ -1,7 +1,7 @@
 //! Deletes entries.
 
 use crate::change::{Action, Change, Edit};
-use crate::editor::{Done, alias_notes, comma_after};
+use crate::editor::{Done, alias_notes, comma_after, read_again};
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected};
 use crate::find::plural;
@@ -16,6 +16,7 @@ use crate::template;
 use crate::text::{Span, break_length, line_start};
 use crate::tree::{Comment, Kind, NodeId, Style};
 use std::cmp::Reverse;
+use std::collections::HashMap;
 
 /// Sorts and deduplicates paths so that deleting one does not shift the index of the next.
 pub fn delete_order(paths: &[Path]) -> Vec<Path> {
@@ -58,7 +59,8 @@ pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Do
         path: path.clone(),
         action: Action::Delete,
     }];
-    let mut notes = alias_notes(places, entry.owner);
+    let key = entry.key.map(|key| places.tree.value(key));
+    let mut notes = alias_notes(places, entry.owner, key.as_deref());
     if end_of_top_comment(places, &entry).is_some() {
         notes.push(Note::new(
             "the comment at the top stays, because it can be about the whole file",
@@ -120,6 +122,29 @@ pub(crate) fn note_around(places: &Places, number: usize, end: usize, name: &str
 
 fn was_in(name: &str) -> String {
     format!("this comment goes too, because it was in {name}")
+}
+
+/// The comments in an old value that are not in the new text any more.
+pub(crate) fn note_replaced(places: &Places, old: NodeId, text: &str) -> Option<Note> {
+    let inside = places.comments_between(places.start(old), places.end(old));
+    if inside.is_empty() {
+        return None;
+    }
+    let after = read_again(text, places.tree.is_template());
+    let mut lost: HashMap<&str, usize> = HashMap::new();
+    places
+        .tree
+        .comment_texts()
+        .for_each(|comment| *lost.entry(comment).or_default() += 1);
+    for comment in after.comment_texts() {
+        lost.entry(comment).and_modify(|count| *count = count.saturating_sub(1));
+    }
+    let mut is_lost = |comment: &&Comment| {
+        let count = lost.get_mut(places.comment_text(comment)).filter(|count| **count > 0);
+        count.map(|count| *count -= 1).is_some()
+    };
+    let lost: Vec<_> = inside.iter().filter(|comment| is_lost(comment)).collect();
+    note_about(places, lost.into_iter(), "this comment goes with the old value")
 }
 
 /// Shows the first comment and counts the others.
@@ -199,7 +224,8 @@ fn check_anchors(places: &Places, entry: &Entry) -> Result<()> {
         };
         if inside(target) && !inside(alias) {
             let place = tree.place_of(alias);
-            let message = format!("line {} uses the anchor &{} in it", place.line, tree.alias(alias));
+            let line = places.true_line(tree.node(alias).span.start);
+            let message = format!("line {line} uses the anchor &{} in it", tree.alias(alias));
             return Err(Problem::new("lost-anchor", message, "change that line first").at(place));
         }
     }

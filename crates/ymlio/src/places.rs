@@ -434,8 +434,10 @@ impl Choice {
                     return Ok(Vec::new());
                 }
                 let message = format!("no document has {wanted_values}");
-                let tip = self.conditions.other_value(call, tree).unwrap_or_default();
-                return Err(Failure::new(message).in_file(source.shown_name()).tip(tip));
+                let tip = self.conditions.other_value(call, tree);
+                let tip = tip.or_else(|| self.close_condition(call, tree, (typed, address)));
+                let failure = Failure::new(message).in_file(source.shown_name());
+                return Err(failure.tip(tip.unwrap_or_default()));
             };
             let mut found = Vec::new();
             for number in matching {
@@ -577,12 +579,25 @@ impl Choice {
 
     /// The command with another path, and with the same correction in its conditions.
     fn did_you_mean(&self, call: &Call, (typed, address): (&str, &Address), right: &Address) -> String {
+        let everywhere = self.corrected(call, (typed, address), address, right);
+        everywhere.unwrap_or_else(|| call.did_you_mean(typed, &right.to_string()))
+    }
+
+    /// The command with the closest key in the first `--where` with a key that is nowhere.
+    fn close_condition(&self, call: &Call, tree: &Tree, path: (&str, &Address)) -> Option<String> {
+        let mut wanted = self.conditions.iter().filter(|one| !one.is_without);
+        let (wrong, right) = wanted.find_map(|one| Some((one, closest_address(tree, &one.address)?)))?;
+        let alone = || call.did_you_mean(&wrong.typed, &format!("{right}{}", wrong.end()));
+        Some(self.corrected(call, path, &wrong.address, &right).unwrap_or_else(alone))
+    }
+
+    fn corrected(&self, call: &Call, path: (&str, &Address), wrong: &Address, right: &Address) -> Option<String> {
+        let (typed, address) = path;
         let ends: Vec<_> = self.conditions.iter().map(Condition::end).collect();
         let conditions = self.conditions.iter().zip(&ends);
         let conditions = conditions.map(|(one, end)| (one.typed.as_str(), &one.address, end.as_str()));
         let words: Vec<Word> = [(typed, address, "")].into_iter().chain(conditions).collect();
-        let everywhere = corrected_everywhere(call, &words, address, right);
-        everywhere.unwrap_or_else(|| call.did_you_mean(typed, &right.to_string()))
+        corrected_everywhere(call, &words, wrong, right)
     }
 
     fn several_documents(&self, call: &Call, name: &str, tree: &Tree, problem: &Problem) -> Failure {

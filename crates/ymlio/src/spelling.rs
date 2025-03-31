@@ -1,11 +1,11 @@
 //! Keys that none of the files has, and the ones that were probably meant.
 
 use crate::command_line::{Call, shell_word};
-use crate::conditions::{AtEntries, Condition, OtherValue};
+use crate::conditions::{AtEntries, Condition, Conditions, Fit, OtherValue};
 use crate::failure::{Failure, Result};
 use crate::files::read_content;
 use crate::input::STANDARD_INPUT;
-use crate::places::{Named, lists_them, takes_one_value};
+use crate::places::{Named, document_names, lists_them, takes_one_value};
 use ymlio_core::suggest::{
     address_without_slips, address_without_typing_mistakes, closest_address, corrected_alike, from_other_tools,
     needs_language, with_forgotten_star, with_star_for_any_depth,
@@ -98,15 +98,34 @@ fn insert_command(call: &Call, typed: &str) -> Option<String> {
     let patch = shell_word(&format!("[{{op: add, path: {pointer}/{position}, value: {value}}}]"));
     // some shells read a backslash in the words of echo
     let print = if patch.contains('\\') { "printf '%s\\n'" } else { "echo" };
-    let document = call
-        .value("document")
-        .map(|name| format!(" --document {}", shell_word(&name)));
+    let document = document_flag(call, &file)?;
     let trial = if call.has("dry-run") { " --dry-run" } else { "" };
     Some(format!(
-        "[+] adds an item at the end, and this puts one in front of [{position}]: {print} {patch} | ymlio patch {} -{}{trial}",
-        shell_word(&file),
-        document.unwrap_or_default()
+        "[+] adds an item at the end, and this puts one in front of [{position}]: {print} {patch} | ymlio patch {} -{document}{trial}",
+        shell_word(&file)
     ))
+}
+
+/// The document of this call for `ymlio patch`, which has no `--where`. `None` if it is not a single one.
+fn document_flag(call: &Call, file: &str) -> Option<String> {
+    let flag = |name: &str| format!(" --document {}", shell_word(name));
+    if let Some(name) = call.value("document") {
+        return Some(flag(&name));
+    }
+    let conditions = Conditions::of(call).ok()?;
+    if conditions.is_empty() {
+        return Some(String::new());
+    }
+    let content = read_content(std::path::Path::new(file)).ok()?;
+    let tree = parse(std::str::from_utf8(&content).ok()?);
+    let fitting = conditions.documents(&tree, &Address::default(), Fit::Yes).ok()?;
+    let [number] = fitting.as_slice() else { return None };
+    let names = document_names(&tree);
+    Some(if names.len() > 1 {
+        flag(names.get(*number)?)
+    } else {
+        String::new()
+    })
 }
 
 /// The value as it can stand between other ones in `{ }`. `None` if it needs lines of its own, an anchor or a tag.
@@ -114,7 +133,8 @@ fn value_in_patch(value: &str, is_text: bool) -> Option<String> {
     let typed = value.trim();
     // YAML reads {{ x }} as a map in a map
     let is_action = typed.starts_with("{{") || !typed.starts_with(['[', '{']);
-    if is_text || value.contains("{{") {
+    let has_quotes = typed.starts_with(['"', '\'']);
+    if is_text || value.contains("{{") && !has_quotes {
         return (is_text || is_action).then(|| json::string(value));
     }
     let tree = parse(value).valid().ok()?;
@@ -332,6 +352,16 @@ impl Spelling {
         let message = format!("nothing here has {}, but there is {meant}", self.address);
         let tip = corrected_everywhere(call, words, &self.address, meant).unwrap_or_else(|| self.tip(call, meant));
         Some(Failure::new(message).tip(tip))
+    }
+
+    /// The command with the closest key for a `--where`, if no file has the one that was typed.
+    pub(crate) fn close_where(&self, call: &Call, words: &[Word]) -> Option<String> {
+        self.condition
+            .as_ref()
+            .filter(|one| !one.is_without && !self.is_there)?;
+        let similar = self.similar.as_ref()?;
+        let everywhere = corrected_everywhere(call, words, &self.address, similar);
+        Some(everywhere.unwrap_or_else(|| self.tip(call, similar)))
     }
 
     /// What to say about a condition whose key is only deeper than the entries, and the command with that key.
