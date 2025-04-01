@@ -101,12 +101,12 @@ nobody wanted, such as `mode: 0644 -> 420`. In a GitHub workflow, it makes `true
 
 ## So that it does not happen again
 
-| What you use | What it does | What to do |
-|---|---|---|
-| PyYAML | `yaml.dump` writes the file from the data, and the comments are not in there | call `ymlio set`, as below |
-| [yq](https://github.com/mikefarah/yq) | keeps nearly all comments and drops most blank lines, [with numbers](comparison.md#change-one-value) | `ymlio set FILE services.db.image postgres:18` |
-| [ruamel.yaml](https://pypi.org/project/ruamel.yaml/) | keeps comments, but can change [other lines](comparison.md#change-one-value) | call `ymlio set`, as below |
-| The editor of Home Assistant | writes `automations.yaml` again after each change | leave that file to the editor, see below |
+- **PyYAML**: `yaml.dump` writes the file from the data, and the comments are not in there. Call `ymlio set` instead, as below.
+- **[yq](https://github.com/mikefarah/yq)** keeps nearly all comments and drops most blank lines,
+  [with numbers](comparison.md#change-one-value). Use `ymlio set FILE services.db.image postgres:18` instead.
+- **[ruamel.yaml](https://pypi.org/project/ruamel.yaml/)** keeps comments, but can change
+  [other lines](comparison.md#change-one-value). Call `ymlio set` instead, as below.
+- **The editor of Home Assistant** writes `automations.yaml` again after each change. Leave that file to the editor, see below.
 
 In a Python script, let ymlio do the writing:
 

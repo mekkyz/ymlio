@@ -9,7 +9,7 @@ want one style in all files, take one of them. You do not need ymlio for that.
 
 ryl checks nothing without a configuration. `ryl init` writes one. The table is about its rules, unless it names another one.
 
-| | yamllint 1.38.0 | ryl 0.30.1 | ymlio |
+| What it does | yamllint 1.38.0 | ryl 0.30.1 | ymlio |
 |---|---|---|---|
 | Indentation, long lines, spaces | yes | yes | no |
 | Repairs the style | no | yes, `ryl check --fix` and `ryl format` | no |
