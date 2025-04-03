@@ -62,9 +62,15 @@ pub(super) fn hidden_notes(before: &Tree, after: &Tree) -> Vec<Note> {
     let shown = if count > MOST_NOTES + 1 { MOST_NOTES } else { count };
     let note = |((_, map), loss): (&(u32, NodeId), &Loss)| {
         let message = format!(
-            "{} no longer gets {}, because the new {} {}",
+            "{} no longer gets {}{}, because the new {} {}",
             after.locate_value(*map).1.name(),
             listed(&loss.keys, MOST_SHOWN),
+            // `why` says so too, others take the last merge key first
+            if merged(after, *map).nth(1).is_some() {
+                " in some programs"
+            } else {
+                ""
+            },
             listed(&loss.hidden_by, MOST_SHOWN),
             if loss.keys.len() == 1 { "hides it" } else { "hide them" },
         );
