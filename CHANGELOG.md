@@ -4,52 +4,47 @@ What changed for users of ymlio, the newest version first.
 
 ## 1.2, not released yet
 
-### Added
+The most important changes:
 
 - `ymlio merge` joins two changed versions of a file by their entries where git has a conflict, and `ymlio merge --install` lets git use it
   ([more](docs/merge.md)).
-- `lint` finds two merge keys (`<<`) in one map, with the rule `duplicate-key`, and shows how to write them as one. Docker Compose refuses
-  such a file, and PyYAML 6.0.5 loses the keys of the first one without a word.
-- `delete` says in a note if a key is still there because a merge key such as `<<: *base` brings it from another map.
 - `get` and `paths` can print [JSON](docs/programs.md#json) with `--format json`: a list with the file, the document, the path, the line, the
   type, the text and the data of each value.
-- A new page shows how to do [what `kustomize edit set image` does](docs/kustomize-edit.md) in another folder, or in all overlays at once.
-- Another new page shows how to [get lost comments back](docs/lost-comments.md) from git and keep the new values, after a program has
-  written a file again.
-- A third one says what [ymlio, yamllint and ryl](docs/yamllint-and-ryl.md) are for, and how two of them run together before a commit.
+- `lint` finds two merge keys (`<<`) in one map, with the rule `duplicate-key`, and shows how to write them as one. Docker Compose refuses
+  such a file, and PyYAML 6.0.5 loses the keys of the first one without a word.
+
+A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stability.md) as in 1.1.
+
+### Added
+
+- `delete` says in a note if a key is still there because a merge key such as `<<: *base` brings it from another map.
+- Three new pages show how to do [what `kustomize edit set image` does](docs/kustomize-edit.md) in all overlays at once, how to
+  [get lost comments back](docs/lost-comments.md) from git, and what [ymlio, yamllint and ryl](docs/yamllint-and-ryl.md) are for.
 
 ### Changed
 
 - In [KYAML](docs/changing-values.md#in-kyaml), `set`, `patch` and `combine --into` write a new text in double quotes and each entry of a new
   map or list on its own line, as `kubectl` does. Before, a new `tier: "front",` became `tier: front,`.
 - `paths` is quick for a large file on one line too, as JSON often is. Before, 40,000 values took several seconds.
-- [The comparison](docs/comparison.md#where-the-other-tools-are-better) says how much of a file and which schemas yqr, yerba and yaml-rt can
-  check.
 
 ### Fixed
 
-- `why` says that some programs do not know the merge key `<<`. For a value that comes through `<<: *base`, it said "every program", but
-  js-yaml 5 and the npm package `yaml` only know it with an option. If a map has two `<<`, `why` says that programs disagree.
 - If you type a value with quotes for a JSON file, `set` writes it as JSON, also for single quotes, as in `ymlio set a.json port "'8080'"`,
   and for an escape that only YAML has, such as `"\x41"`. Before, the file was no JSON any more.
-- The hook for pre-commit on [the page about GitHub Actions](docs/github-actions.md#before-a-commit) also stops a commit that only deletes
-  a part of a split file. pre-commit gets ymlio from PyPI now, so nobody has to install it first.
-- A note says if a new key hides one that a map takes in with a merge key. After `<<: [*a, *b]`, a new `d` in `a` hides the `d` of `b`,
-  so the map no longer gets what is in it. The note has the line and the path of each such map. Before, only the alias was named.
-- If a map with an anchor takes in the changed one, as in `a: &a {<<: *x}`, the note names the lines with `*a` too. Before, it only named
-  the line with `*x`.
-- With several pairs or paths in one call, the lines in notes and errors of `set`, `delete` and `patch` are the ones of the file before the
-  call. Before, they could be lines of a text between two changes. So a refused `delete` with `[*]` names the right line of the alias too.
-- After `set`, the list of the changed values has the lines of the new file. Before, a value that was there already had its old line and a
-  new one its new line. With `-n`, the list stays as it was.
+- `why` says that some programs do not know the merge key `<<`. For a value that comes through `<<: *base`, it said "every program", but
+  js-yaml 5 and the npm package `yaml` only know it with an option. If a map has two `<<`, `why` says that programs disagree.
+- `set` and `patch` name each map that loses a key because a new one hides it. After `<<: [*a, *b]`, a new `d` in `a` hides the `d` of `b`.
+  If a map with an anchor takes in the changed one, as in `a: &a {<<: *x}`, the note names the lines with `*a` too.
+- With several changes in one call, the lines in notes and errors of `set`, `delete` and `patch` are the ones of the file before the call,
+  and the list after `set` has the lines of the new file. Before, they could be lines of a text between two changes.
 - With a pattern such as `f/**/*.yml`, the files in a folder with a name such as `x.yml` are found once. Before, `get` and `paths` showed them
   twice, and `set` and `delete` stopped.
-- `set` and `delete` also correct a wrong key that is in `--where`, such as `services.wbe.restart=always`. The command for an item in the
-  middle of a list has the document that `--where` chooses, and takes a value such as `"{{ name }}"` without its own quotes.
-- `set` and `patch` name the comments that go with an old map or list if another value takes its place.
-- With `[*]` or a folder, a note about a comment that ends with `is a new key` is shown too.
-- `patch` also says in a note that a key `<<` inside of a new value gets quotes, and not any more if a later operation takes it away. In a
-  JSON file, the note no longer advises a key without quotes.
+- `set` and `patch` name the comments that go with an old map or list if another value takes its place. `patch` also says if a key `<<`
+  inside of a new value gets quotes and takes in nothing.
+- The tips of `set` and `delete` also correct a wrong key in `--where`, such as `services.wbe.restart=always`. The one for a new item in the
+  middle of a list names the document that `--where` chooses.
+- The hook for pre-commit on [the page about GitHub Actions](docs/github-actions.md#before-a-commit) also stops a commit that only deletes
+  a part of a split file. pre-commit gets ymlio from PyPI now, so nobody has to install it first.
 
 ## 1.1.1, 2026-12-24
 
