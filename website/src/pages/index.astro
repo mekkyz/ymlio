@@ -21,7 +21,7 @@ const Mistakes = await part("Find and repair mistakes");
 const Safety = await part("Is it safe?");
 
 const sentence = "Take big YAML files apart. Put them back. Nothing else changes.";
-const description = "Take a big YAML file apart and put it back, change a value, find and repair mistakes. Everything you did not touch stays as it is. For Linux, macOS and Windows.";
+const description = "Take a big YAML file apart and put it back, change a value, find and repair mistakes. Everything you did not touch stays as it is. For people, scripts and AI agents, on Linux, macOS and Windows.";
 const facts = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
@@ -111,7 +111,9 @@ const facts = {
       <li><a href={`${base}docs/documents/`}>A Kubernetes manifest with many objects</a></li>
       <li><a href={`${base}docs/templates/`}>A Helm or Jinja template</a></li>
       <li><a href={`${base}docs/image-versions/`}>A script that has to update an image version</a></li>
+      <li><a href={`${base}docs/programs/`}>A script or an AI agent that has to change YAML</a></li>
       <li><a href={`${base}docs/github-actions/`}>A repository that should not take broken YAML</a></li>
+      <li><a href={`${base}docs/merge/`}>A git conflict in a YAML file</a></li>
       <li><a href={`${base}docs/problems/`}>A message such as "mapping values are not allowed here"</a></li>
     </ul>
   </section>

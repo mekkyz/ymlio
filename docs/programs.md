@@ -1,6 +1,6 @@
 # Exit codes, JSON and JSON Patch for scripts
 
-A script can read the answers of ymlio from its exit code and from JSON. For whole workflows see
+A script or an AI agent can read the answers of ymlio from its exit code and from JSON. For whole workflows see
 [GitHub Actions and pre-commit](github-actions.md).
 
 ## Exit codes
