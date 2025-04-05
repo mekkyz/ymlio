@@ -16,6 +16,7 @@ mod output;
 mod places;
 mod preview;
 mod search;
+mod server;
 mod spelling;
 pub mod view;
 mod writing;

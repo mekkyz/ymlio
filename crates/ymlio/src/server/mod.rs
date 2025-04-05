@@ -1,0 +1,362 @@
+//! A language server: it gets the text of an editor and answers with the findings of `ymlio lint`.
+
+mod message;
+
+use crate::failure::Answer;
+use message::{Field, Incoming, Places, parse, read};
+use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc::{Receiver, channel};
+use ymlio_core::json::string;
+use ymlio_core::lint::{Report, Rule, lint};
+use ymlio_core::{Place, Problem};
+
+const PARSE_ERROR: i32 = -32700;
+const INVALID_REQUEST: i32 = -32600;
+const UNKNOWN_METHOD: i32 = -32601;
+const NO_ANSWER: i32 = -32603;
+const NOT_STARTED: i32 = -32002;
+
+/// Answers until the editor says goodbye or closes the pipe.
+pub(crate) fn serve(ignored: Vec<Rule>) -> Answer {
+    hide_the_words_of_panics();
+    let (sender, messages) = channel();
+    std::thread::spawn(move || {
+        let mut input = std::io::stdin().lock();
+        while let Ok(incoming) = read(&mut input) {
+            let is_end = matches!(incoming, Incoming::End);
+            if sender.send(incoming).is_err() || is_end {
+                return;
+            }
+        }
+    });
+    let send = |message: &str| {
+        let mut output = std::io::stdout().lock();
+        let frame = format!("Content-Length: {}\r\n\r\n{message}", message.len());
+        output.write_all(frame.as_bytes()).and_then(|()| output.flush()).is_ok()
+    };
+    Server::new(ignored).run(&messages, send)
+}
+
+/// They could have a part of the file in them, and many editors write standard error into a log.
+fn hide_the_words_of_panics() {
+    std::panic::set_hook(Box::new(|panic| {
+        let place = panic.location().map(ToString::to_string).unwrap_or_default();
+        eprintln!("a mistake in ymlio at {place}, please report it");
+    }));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    New,
+    Running,
+    /// After `shutdown`, only `exit` is left.
+    Closing,
+}
+
+type Check = fn(&[u8], &[Rule]) -> Result<Report, Problem>;
+
+struct OpenText {
+    version: i64,
+    text: String,
+}
+
+struct Server {
+    ignored: Vec<Rule>,
+    check: Check,
+    state: State,
+    /// `None` if the newest text is not known.
+    texts: BTreeMap<String, Option<OpenText>>,
+    /// The open texts that were not checked yet, in the order of their changes.
+    unchecked: Vec<String>,
+}
+
+impl Server {
+    fn new(ignored: Vec<Rule>) -> Server {
+        Server {
+            ignored,
+            check: lint,
+            state: State::New,
+            texts: BTreeMap::new(),
+            unchecked: Vec::new(),
+        }
+    }
+
+    fn run(mut self, messages: &Receiver<Incoming>, mut send: impl FnMut(&str) -> bool) -> Answer {
+        loop {
+            // a text is only checked when no newer one can be waiting
+            let incoming = match messages.try_recv() {
+                Ok(incoming) => incoming,
+                Err(_) if self.unchecked.is_empty() => match messages.recv() {
+                    Ok(incoming) => incoming,
+                    Err(_) => return Answer::Different,
+                },
+                Err(_) => {
+                    let uri = self.unchecked.remove(0);
+                    let findings = catch_unwind(AssertUnwindSafe(|| self.findings(&uri)));
+                    // the old findings would be at wrong places
+                    let findings = findings.unwrap_or_else(|_| Some(published(&uri, None, &[])));
+                    if findings.is_some_and(|findings| !send(&findings)) {
+                        return Answer::Different;
+                    }
+                    continue;
+                }
+            };
+            let content = match incoming {
+                Incoming::Message(content) => content,
+                Incoming::Unusable => continue,
+                Incoming::End => return Answer::Different,
+            };
+            let text = std::str::from_utf8(&content).ok();
+            let Some(tree) = text.and_then(parse) else {
+                if !send(&failure("null", PARSE_ERROR, "this message is no JSON object")) {
+                    return Answer::Different;
+                }
+                continue;
+            };
+            let Some(message) = Field::of(&tree) else { continue };
+            let method = message.get("method").and_then(Field::text).unwrap_or_default();
+            if method == "exit" {
+                let is_closed = self.state == State::Closing;
+                return if is_closed { Answer::Fine } else { Answer::Different };
+            }
+            let id = message.get("id").map(Field::raw);
+            let done = catch_unwind(AssertUnwindSafe(|| match id {
+                Some(id) if !method.is_empty() => vec![self.answer(id, &method)],
+                // the answer to a question that was never asked
+                Some(_) => Vec::new(),
+                None => self.notice(&method, message),
+            }));
+            let answers = done.unwrap_or_else(|_| {
+                let failed = |id| failure(id, NO_ANSWER, "this did not work because of a mistake in ymlio");
+                id.map(failed).into_iter().collect()
+            });
+            if !answers.iter().all(|answer| send(answer)) {
+                return Answer::Different;
+            }
+        }
+    }
+
+    fn answer(&mut self, id: &str, method: &str) -> String {
+        match (self.state, method) {
+            (State::New, "initialize") => {
+                self.state = State::Running;
+                let version = string(env!("CARGO_PKG_VERSION"));
+                let abilities = r#"{"textDocumentSync":{"openClose":true,"change":1}}"#;
+                let server = format!(r#"{{"name":"ymlio","version":{version}}}"#);
+                success(id, &format!(r#"{{"capabilities":{abilities},"serverInfo":{server}}}"#))
+            }
+            (State::New, _) => failure(id, NOT_STARTED, "initialize comes first"),
+            (State::Running, "shutdown") => {
+                self.state = State::Closing;
+                success(id, "null")
+            }
+            (State::Closing, _) | (_, "initialize") => failure(id, INVALID_REQUEST, "this comes at the wrong time"),
+            _ => failure(id, UNKNOWN_METHOD, "ymlio does not know this method"),
+        }
+    }
+
+    /// Returns what the editor has to know at once.
+    fn notice(&mut self, method: &str, message: Field) -> Vec<String> {
+        let document = message.get("params.textDocument");
+        let get = |name| document.and_then(|document| document.get(name));
+        let Some(uri) = get("uri").and_then(Field::text) else {
+            return Vec::new();
+        };
+        if self.state != State::Running {
+            return Vec::new();
+        }
+        let version = get("version").and_then(Field::number);
+        let text = match method {
+            "textDocument/didOpen" => get("text").and_then(Field::text),
+            "textDocument/didChange" if self.texts.contains_key(&uri) => whole_text(message),
+            "textDocument/didClose" => None,
+            _ => return Vec::new(),
+        };
+        self.unchecked.retain(|other| *other != uri);
+        if let Some((text, version)) = text.zip(version) {
+            self.texts.insert(uri.clone(), Some(OpenText { version, text }));
+            self.unchecked.push(uri);
+            return Vec::new();
+        }
+        // without the newest text, every finding could be at a wrong place
+        let findings = published(&uri, None, &[]);
+        if method == "textDocument/didClose" {
+            self.texts.remove(&uri);
+        } else {
+            self.texts.insert(uri, None);
+        }
+        vec![findings]
+    }
+
+    fn findings(&self, uri: &str) -> Option<String> {
+        let open = self.texts.get(uri)?.as_ref()?;
+        let places = Places::new(&open.text);
+        let findings = match (self.check)(open.text.as_bytes(), &self.ignored) {
+            Ok(report) => shown(&report, &places),
+            Err(problem) => vec![wrong_comment(&problem, &places)],
+        };
+        Some(published(uri, Some(open.version), &findings))
+    }
+}
+
+/// The new text of a change. `None` if the change is only about a part.
+fn whole_text(message: Field) -> Option<String> {
+    let changes = message.get("params.contentChanges")?.items();
+    let last = changes.last().filter(|last| last.get("range").is_none())?;
+    last.get("text")?.text()
+}
+
+fn success(id: &str, result: &str) -> String {
+    format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{result}}}"#)
+}
+
+fn failure(id: &str, code: i32, message: &str) -> String {
+    let message = string(message);
+    format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":{code},"message":{message}}}}}"#)
+}
+
+fn published(uri: &str, version: Option<i64>, findings: &[String]) -> String {
+    let version = version
+        .map(|version| format!(r#""version":{version},"#))
+        .unwrap_or_default();
+    let (uri, findings) = (string(uri), findings.join(","));
+    let params = format!(r#"{{"uri":{uri},{version}"diagnostics":[{findings}]}}"#);
+    format!(r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{params}}}"#)
+}
+
+#[derive(Clone, Copy)]
+enum Severity {
+    Error = 1,
+    Warning = 2,
+    Information = 3,
+    Hint = 4,
+}
+
+fn shown(report: &Report, places: &Places) -> Vec<String> {
+    let mut found = Vec::new();
+    if let Some(place) = report.template {
+        let message = "This is a template and not checked, because this line only becomes YAML when the template runs.";
+        found.push(diagnostic(places, (place, place), Severity::Hint, None, message));
+    }
+    for finding in &report.findings {
+        let severity = if finding.rule.is_error() {
+            Severity::Error
+        } else {
+            Severity::Warning
+        };
+        let message = format!("{} {}", finding.message, finding.fix);
+        let rule = Some(finding.rule);
+        found.push(diagnostic(
+            places,
+            (finding.place, finding.end),
+            severity,
+            rule,
+            &message,
+        ));
+    }
+    for note in &report.notes {
+        let place = note.place.unwrap_or(START);
+        found.push(diagnostic(
+            places,
+            (place, place),
+            Severity::Information,
+            None,
+            &note.message,
+        ));
+    }
+    found
+}
+
+/// A comment names a rule that does not exist, so nothing could be checked.
+fn wrong_comment(problem: &Problem, places: &Places) -> String {
+    let place = problem.place.unwrap_or(START);
+    let message = [problem.message.as_str(), &problem.hint].join(", ");
+    let message = message.trim_end_matches(", ");
+    diagnostic(places, (place, place), Severity::Error, None, message)
+}
+
+const START: Place = Place {
+    offset: 0,
+    line: 1,
+    column: 1,
+};
+
+fn diagnostic(
+    places: &Places,
+    (start, end): (Place, Place),
+    severity: Severity,
+    rule: Option<Rule>,
+    message: &str,
+) -> String {
+    let range = places.range(start.offset..end.offset);
+    let code = rule.map(|rule| format!(r#""code":"{rule}","#)).unwrap_or_default();
+    let (severity, message) = (severity as i32, string(message));
+    format!(r#"{{"range":{range},"severity":{severity},{code}"source":"ymlio","message":{message}}}"#)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn broken(text: &[u8], _: &[Rule]) -> Result<Report, Problem> {
+        panic!("{}", String::from_utf8_lossy(text))
+    }
+
+    /// What a server that cannot check a text answers after `initialize` and `didOpen`.
+    fn answers(more: &[&str]) -> (Answer, Vec<String>) {
+        let messages = [
+            r#"{"id":1,"method":"initialize"}"#,
+            r#"{"method":"textDocument/didOpen","params":{"textDocument":{"uri":"a","version":1,"text":"secret"}}}"#,
+        ];
+        let (sender, receiver) = channel();
+        for message in messages.iter().chain(more) {
+            sender.send(Incoming::Message(message.as_bytes().to_vec())).unwrap();
+        }
+        drop(sender);
+        let mut sent = Vec::new();
+        let server = Server {
+            check: broken,
+            ..Server::new(Vec::new())
+        };
+        let answer = server.run(&receiver, |message| {
+            sent.push(message.to_string());
+            true
+        });
+        (answer, sent)
+    }
+
+    #[test]
+    fn a_panic_ends_only_one_answer() {
+        let (answer, sent) = answers(&[]);
+        assert_eq!((answer, sent.len()), (Answer::Different, 2), "{sent:?}");
+        assert!(
+            sent[1].ends_with(r#""params":{"uri":"a","diagnostics":[]}}"#),
+            "{sent:?}"
+        );
+        let (answer, sent) = answers(&[r#"{"id":3,"method":"shutdown"}"#, r#"{"method":"exit"}"#]);
+        assert_eq!((answer, sent.len()), (Answer::Fine, 2), "{sent:?}");
+        assert!(sent[1].contains(r#""id":3,"result":null"#), "{sent:?}");
+    }
+
+    #[test]
+    fn the_words_of_a_panic_stay_inside() {
+        let name = "server::tests::a_panic_in_a_program_of_its_own";
+        let mut program = std::process::Command::new(std::env::current_exe().unwrap());
+        let ran = program
+            .args(["--exact", name, "--ignored", "--nocapture"])
+            .output()
+            .unwrap();
+        let errors = String::from_utf8(ran.stderr).unwrap();
+        assert!(errors.contains("a mistake in ymlio at crates"), "{errors}");
+        assert!(!errors.contains("secret"), "{errors}");
+    }
+
+    #[test]
+    #[ignore = "started by the test above"]
+    fn a_panic_in_a_program_of_its_own() {
+        hide_the_words_of_panics();
+        assert!(catch_unwind(|| broken(b"secret", &[])).is_err());
+    }
+}

@@ -38,6 +38,7 @@ every path with its value.
 - [log](ymlio-log.md): who changed a value, when and why, from git
 - [diff](ymlio-diff.md): what is different in meaning
 - [lint](ymlio-lint.md): mistakes, and values that programs read differently than people
+- [lsp](ymlio-lsp.md): the findings of lint in your editor, while you type
 
 ### More
 

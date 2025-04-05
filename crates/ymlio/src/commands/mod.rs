@@ -13,6 +13,7 @@ mod json_values;
 mod lint;
 mod log;
 pub(crate) mod look;
+mod lsp;
 mod many;
 mod merge;
 mod one_file;
@@ -93,6 +94,7 @@ pub(crate) const ALL: &[Entry] = &[
     log::ENTRY,
     diff::ENTRY,
     lint::ENTRY,
+    lsp::ENTRY,
     completion::ENTRY,
     version::ENTRY,
     docs::ENTRY,

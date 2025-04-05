@@ -65,11 +65,7 @@ fn define(command: Command) -> Command {
             "FORMAT",
             "How to show it: text, json, github or sarif",
         ))
-        .arg(
-            option("ignore", "RULE,...", "Leave out the findings of these rules")
-                .action(ArgAction::Append)
-                .value_delimiter(','),
-        )
+        .arg(ignore())
         .arg(
             option(
                 "exclude",
@@ -79,6 +75,12 @@ fn define(command: Command) -> Command {
             .action(ArgAction::Append)
             .value_delimiter(','),
         )
+}
+
+pub(super) fn ignore() -> Arg {
+    option("ignore", "RULE,...", "Leave out the findings of these rules")
+        .action(ArgAction::Append)
+        .value_delimiter(',')
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -165,7 +167,7 @@ fn format(call: &Call) -> Result<Format> {
     })
 }
 
-fn ignored(call: &Call) -> Result<Vec<Rule>> {
+pub(super) fn ignored(call: &Call) -> Result<Vec<Rule>> {
     let wrong = |problem: Problem| Failure::wrong_use(format!("--ignore: {}", problem.message)).tip(problem.hint);
     let names = call.values("ignore");
     names.iter().map(|name| name.trim().parse().map_err(wrong)).collect()
