@@ -153,6 +153,7 @@ fn a_text_that_is_not_known_has_no_findings() {
         let count = editor.published(URI);
         editor.change_raw(json!({"textDocument": (document(version)), "contentChanges": [change]}));
         assert!(editor.last_findings(URI, count).is_empty());
+        assert!(editor.actions(URI, (0, 0), (0, 0), None).is_empty());
         // a part of a text that is not known helps nobody
         editor.change_raw(json!({"textDocument": (document(json!(9))), "contentChanges": [(&part)]}));
         assert!(editor.last_findings(URI, count + 1).is_empty());
@@ -219,4 +220,170 @@ fn requests_at_the_wrong_time_get_an_error() {
     editor.shutdown();
     assert_eq!(code(editor.request("shutdown", Json::Null)), -32600);
     assert_eq!(editor.exit().0, Some(0));
+}
+
+/// The offers at a line, and what the text is after each of them.
+fn offers(text: &str, line: usize) -> Vec<(String, String)> {
+    let mut editor = start(&[]);
+    editor.open(URI, "yaml", text);
+    editor.findings(URI);
+    let actions = editor.actions(URI, (line, 0), (line, 0), None);
+    let offers = actions.iter().map(|action| {
+        assert_eq!((action.kind.as_str(), action.is_preferred), ("quickfix", None));
+        (action.title.clone(), editor.applied(action))
+    });
+    let offers = offers.collect();
+    bye(editor);
+    offers
+}
+
+fn titles(text: &str, line: usize) -> Vec<String> {
+    offers(text, line).into_iter().map(|(title, _)| title).collect()
+}
+
+#[test]
+fn quotes_are_the_ones_of_set() {
+    let place = Workplace::new(&[]);
+    for (text, value, line, column) in [
+        ("a: no\n", "no", 1, 4),
+        ("a: no", "no", 1, 4),
+        ("\u{feff}a: 3.10 # why\r\nb: 1\r\n", "3.10", 1, 4),
+        ("# \u{1f389}\r\n\u{1f389}: {\u{e4}: on, b: 1}\r\n", "on", 2, 8),
+        ("a:\n  - 22:22\n  - x\n", "22:22", 2, 5),
+        ("a: 1\n---\nb: 010\n---\nc: 1\n", "010", 3, 4),
+        ("a: {{ x }}\nb: 1\n", "{{ x }}", 1, 4),
+        ("[1, off]\n", "off", 1, 5),
+    ] {
+        place.write("t.yml", text);
+        let there = format!("t.yml:{line}:{column}");
+        assert_eq!(place.run(&["set", &there, value, "--text"]).code, 0, "{text:?}");
+        let offers = offers(text, line - 1);
+        assert_eq!(
+            offers,
+            [(format!("Write \"{value}\" in quotes"), place.read("t.yml"))],
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn every_offer_on_a_line_names_its_place() {
+    let text = "\u{1f389}: {a: no, b: 3.10}\n";
+    let expected = [
+        "Write \"no\" in quotes (column 8)",
+        "Write \"3.10\" in quotes (column 15)",
+    ];
+    assert_eq!(titles(text, 0), expected);
+    let text = format!("a: [{}]\n", ["no"; 30].join(", "));
+    let titles = titles(&text, 0);
+    assert_eq!(titles.len(), 10);
+    assert_eq!(titles[9], "Write \"no\" in quotes (column 41)");
+}
+
+#[test]
+fn a_repair_names_its_line_and_changes_nothing_else() {
+    let place = Workplace::new(&[]);
+    for (text, line, title) in [
+        (
+            "a: \"x\r\nb: 1\r\n",
+            0,
+            "Possible repair, line 1: write \" at the end of the value",
+        ),
+        (
+            "trigger:\n  platform: x\n  - platform: y\n",
+            2,
+            "Possible repair, line 2: write - and a space before it",
+        ),
+        (
+            "a: 1 # \u{1f389}\nb\nc: 3\n",
+            1,
+            "Possible repair, line 2: write a colon at the end of this line",
+        ),
+    ] {
+        let offers = offers(text, line);
+        assert_eq!(offers.first().map(|offer| offer.0.as_str()), Some(title), "{text:?}");
+        for (title, repaired) in offers {
+            let result = place.run_with(&repaired, &["lint", "--format", "json", "-"]).output;
+            assert!(!result.contains("\"syntax\""), "{title}: {repaired:?}");
+            let kept = repaired
+                .split_inclusive('\n')
+                .filter(|line| text.contains(line))
+                .count();
+            assert!(kept + 1 >= text.lines().count(), "{title}: {repaired:?}");
+        }
+    }
+    let expected = [
+        "Possible repair, line 2: write 2 spaces and no tab",
+        "Possible repair, line 2: write spaces and no tab",
+    ];
+    assert_eq!(titles("r:\n\tl: 1\na: 1\n", 1), expected);
+}
+
+#[test]
+fn there_is_no_offer_that_could_do_harm() {
+    // some editors do not see the end of a line there
+    assert!(titles("a: no\rb: 1\r", 0).is_empty());
+    assert_eq!(titles("a: no\r\nb: 1\r\n", 0).len(), 1);
+    // the alias would change too
+    assert!(titles("a: &x no\nb: *x\n", 0).is_empty());
+    assert_eq!(titles("a: &x no\nb: 1\n", 0).len(), 1);
+    // it would be another key
+    assert!(titles("on: 1\n", 0).is_empty());
+    // it would become block text
+    assert!(titles("a: {{ \"x\n  y\" }}\n", 0).is_empty());
+    // nobody can say what is meant
+    assert!(titles("a: 1\na: 2\n", 1).is_empty());
+    assert!(titles("{{- if x }}\na: no\n{{- end }}\n", 1).is_empty());
+}
+
+#[test]
+fn only_what_was_asked_for_is_offered() {
+    let mut editor = start(&[]);
+    editor.open(URI, "yaml", "a: no\nb: on\nc: 1\n");
+    let mut titles = |from, to, only: Option<&[&str]>| -> Vec<String> {
+        let actions = editor.actions(URI, from, to, only).into_iter();
+        actions.map(|action| action.title).collect()
+    };
+    let first = ["Write \"no\" in quotes"];
+    assert_eq!(titles((0, 0), (0, 0), None), first);
+    assert_eq!(titles((0, 0), (2, 1), None), first);
+    assert_eq!(titles((0, 0), (0, 5), Some(&["quickfix"])), first);
+    assert_eq!(titles((0, 0), (0, 5), Some(&["refactor", ""])), first);
+    for only in [&["source.fixAll"][..], &["source"], &["refactor", "quickfix.x"], &[]] {
+        assert!(titles((0, 0), (0, 5), Some(only)).is_empty(), "{only:?}");
+    }
+    assert!(titles((2, 0), (2, 0), None).is_empty());
+    bye(editor);
+}
+
+#[test]
+fn an_editor_that_cannot_check_the_version_gets_no_offers() {
+    let kinds = json!({"codeActionKind": {"valueSet": ["quickfix"]}});
+    let literals = json!({"codeAction": {"codeActionLiteralSupport": kinds}});
+    let edits = |can: bool| json!({"workspaceEdit": {"documentChanges": can}});
+    for (capabilities, count) in [
+        (json!({"workspace": (edits(true)), "textDocument": (&literals)}), 1),
+        (json!({"workspace": (edits(false)), "textDocument": (&literals)}), 0),
+        (json!({"textDocument": (&literals)}), 0),
+        (json!({"workspace": (edits(true))}), 0),
+        (json!({}), 0),
+    ] {
+        let mut editor = Editor::start(env!("CARGO_BIN_EXE_ymlio"), &["lsp"]);
+        let hello = editor.hello(capabilities);
+        assert_eq!(hello.get("capabilities").has("codeActionProvider"), count > 0);
+        editor.open(URI, "yaml", "a: no\n");
+        assert_eq!(editor.findings(URI).len(), 1);
+        assert_eq!(editor.actions(URI, (0, 0), (0, 0), None).len(), count);
+        bye(editor);
+    }
+}
+
+#[test]
+fn an_offer_is_for_the_newest_text() {
+    let mut editor = start(&[]);
+    editor.open(URI, "yaml", "a: no\n");
+    editor.change(URI, "x: 1\na: no\n");
+    let actions = editor.actions(URI, (1, 0), (1, 0), None);
+    assert_eq!(editor.applied(&actions[0]), "x: 1\na: \"no\"\n");
+    bye(editor);
 }

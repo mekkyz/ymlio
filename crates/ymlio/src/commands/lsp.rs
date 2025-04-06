@@ -19,7 +19,9 @@ in the Language Server Protocol. The settings for Neovim and Helix are on the
 page https://ymlio.com/docs/editors.
 
 The findings are the ones of 'ymlio lint', and a comment such as
-'# ymlio: ignore boolean-word' counts here too.
+'# ymlio: ignore boolean-word' counts here too. At a mistake the editor offers
+the possible repairs, and at a word such as no the quotes. Nothing changes
+before you choose one, and only the editor writes the file.
 
 The exit code is 0 after the editor has said goodbye, and 1 if it just stops.",
     usage: "[OPTIONS]",

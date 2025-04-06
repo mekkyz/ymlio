@@ -1,16 +1,20 @@
 //! A language server: it gets the text of an editor and answers with the findings of `ymlio lint`.
 
+mod actions;
 mod message;
+#[cfg(any(test, fuzzing))]
+mod wild;
 
 use crate::failure::Answer;
+use actions::{Offer, offers};
 use message::{Field, Incoming, Places, parse, read};
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, channel};
 use ymlio_core::json::string;
-use ymlio_core::lint::{Report, Rule, lint};
-use ymlio_core::{Place, Problem};
+use ymlio_core::lint::{Finding, Report, Rule, lint};
+use ymlio_core::{Place, Problem, Repair};
 
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
@@ -60,12 +64,23 @@ type Check = fn(&[u8], &[Rule]) -> Result<Report, Problem>;
 struct OpenText {
     version: i64,
     text: String,
+    /// What an editor asks for again at every move of the cursor.
+    findings: Option<Vec<Finding>>,
+    repairs: Option<Vec<Repair>>,
+}
+
+/// One input of the fuzz target: texts with a line of four equal signs between them.
+#[cfg(fuzzing)]
+pub fn play(input: &[u8]) {
+    wild::play_input(input);
 }
 
 struct Server {
     ignored: Vec<Rule>,
     check: Check,
     state: State,
+    /// True if the editor can apply an edit that is only for one version of a text.
+    takes_edits: bool,
     /// `None` if the newest text is not known.
     texts: BTreeMap<String, Option<OpenText>>,
     /// The open texts that were not checked yet, in the order of their changes.
@@ -78,6 +93,7 @@ impl Server {
             ignored,
             check: lint,
             state: State::New,
+            takes_edits: false,
             texts: BTreeMap::new(),
             unchecked: Vec::new(),
         }
@@ -123,7 +139,7 @@ impl Server {
             }
             let id = message.get("id").map(Field::raw);
             let done = catch_unwind(AssertUnwindSafe(|| match id {
-                Some(id) if !method.is_empty() => vec![self.answer(id, &method)],
+                Some(id) if !method.is_empty() => vec![self.answer(id, &method, message)],
                 // the answer to a question that was never asked
                 Some(_) => Vec::new(),
                 None => self.notice(&method, message),
@@ -138,12 +154,20 @@ impl Server {
         }
     }
 
-    fn answer(&mut self, id: &str, method: &str) -> String {
+    fn answer(&mut self, id: &str, method: &str, message: Field) -> String {
         match (self.state, method) {
             (State::New, "initialize") => {
                 self.state = State::Running;
                 let version = string(env!("CARGO_PKG_VERSION"));
-                let abilities = r#"{"textDocumentSync":{"openClose":true,"change":1}}"#;
+                let can = |name| message.get(&format!("params.capabilities.{name}"));
+                self.takes_edits = can("workspace.workspaceEdit.documentChanges").is_some_and(Field::is_true)
+                    && can("textDocument.codeAction.codeActionLiteralSupport").is_some();
+                let actions = if self.takes_edits {
+                    r#","codeActionProvider":{"codeActionKinds":["quickfix"]}"#
+                } else {
+                    ""
+                };
+                let abilities = format!(r#"{{"textDocumentSync":{{"openClose":true,"change":1}}{actions}}}"#);
                 let server = format!(r#"{{"name":"ymlio","version":{version}}}"#);
                 success(id, &format!(r#"{{"capabilities":{abilities},"serverInfo":{server}}}"#))
             }
@@ -151,6 +175,10 @@ impl Server {
             (State::Running, "shutdown") => {
                 self.state = State::Closing;
                 success(id, "null")
+            }
+            (State::Running, "textDocument/codeAction") => {
+                let actions = self.actions(message).unwrap_or_default();
+                success(id, &format!("[{}]", actions.join(",")))
             }
             (State::Closing, _) | (_, "initialize") => failure(id, INVALID_REQUEST, "this comes at the wrong time"),
             _ => failure(id, UNKNOWN_METHOD, "ymlio does not know this method"),
@@ -176,7 +204,14 @@ impl Server {
         };
         self.unchecked.retain(|other| *other != uri);
         if let Some((text, version)) = text.zip(version) {
-            self.texts.insert(uri.clone(), Some(OpenText { version, text }));
+            let (findings, repairs) = (None, None);
+            let open = OpenText {
+                version,
+                text,
+                findings,
+                repairs,
+            };
+            self.texts.insert(uri.clone(), Some(open));
             self.unchecked.push(uri);
             return Vec::new();
         }
@@ -190,15 +225,52 @@ impl Server {
         vec![findings]
     }
 
-    fn findings(&self, uri: &str) -> Option<String> {
-        let open = self.texts.get(uri)?.as_ref()?;
+    fn findings(&mut self, uri: &str) -> Option<String> {
+        let open = self.texts.get_mut(uri)?.as_mut()?;
         let places = Places::new(&open.text);
         let findings = match (self.check)(open.text.as_bytes(), &self.ignored) {
-            Ok(report) => shown(&report, &places),
+            Ok(report) => {
+                let findings = shown(&report, &places);
+                open.findings = Some(report.findings);
+                findings
+            }
             Err(problem) => vec![wrong_comment(&problem, &places)],
         };
         Some(published(uri, Some(open.version), &findings))
     }
+
+    /// The offers for the first selected line. `None` if there can be none.
+    fn actions(&mut self, message: Field) -> Option<Vec<String>> {
+        // some editors apply what they get while saving, and nobody has looked at it then
+        let is_wanted = |kind: Field| kind.text().is_some_and(|kind| kind.is_empty() || kind == "quickfix");
+        let only = message.get("params.context.only").map(Field::items);
+        if !self.takes_edits || only.is_some_and(|kinds| !kinds.into_iter().any(is_wanted)) {
+            return None;
+        }
+        let uri = message.get("params.textDocument.uri")?.text()?;
+        let line = message.get("params.range.start.line")?.number()?;
+        let open = self.texts.get_mut(&uri)?.as_mut()?;
+        // some editors do not count a \r alone as the end of a line, so the edit would land somewhere else
+        if has_lone_return(&open.text) {
+            return None;
+        }
+        let text = &open.text;
+        let findings = open.findings.get_or_insert_with(|| {
+            let report = (self.check)(text.as_bytes(), &self.ignored);
+            report.map(|report| report.findings).unwrap_or_default()
+        });
+        let is_here = |finding: &&Finding| i64::try_from(finding.place.line).is_ok_and(|here| here == line + 1);
+        let here: Vec<&Finding> = findings.iter().filter(is_here).collect();
+        let offers = offers(text, &here, &mut open.repairs);
+        let places = Places::new(text);
+        let action = |offer: &Offer| offer.action(&uri, open.version, text, &places);
+        Some(offers.iter().map(action).collect())
+    }
+}
+
+fn has_lone_return(text: &str) -> bool {
+    let mut after = text.split('\r').skip(1);
+    after.any(|rest| !rest.starts_with('\n'))
 }
 
 /// The new text of a change. `None` if the change is only about a part.
@@ -307,7 +379,8 @@ mod tests {
     /// What a server that cannot check a text answers after `initialize` and `didOpen`.
     fn answers(more: &[&str]) -> (Answer, Vec<String>) {
         let messages = [
-            r#"{"id":1,"method":"initialize"}"#,
+            r#"{"id":1,"method":"initialize","params":{"capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true}},
+                "textDocument":{"codeAction":{"codeActionLiteralSupport":{}}}}}}"#,
             r#"{"method":"textDocument/didOpen","params":{"textDocument":{"uri":"a","version":1,"text":"secret"}}}"#,
         ];
         let (sender, receiver) = channel();
@@ -335,9 +408,14 @@ mod tests {
             sent[1].ends_with(r#""params":{"uri":"a","diagnostics":[]}}"#),
             "{sent:?}"
         );
-        let (answer, sent) = answers(&[r#"{"id":3,"method":"shutdown"}"#, r#"{"method":"exit"}"#]);
-        assert_eq!((answer, sent.len()), (Answer::Fine, 2), "{sent:?}");
-        assert!(sent[1].contains(r#""id":3,"result":null"#), "{sent:?}");
+        let (answer, sent) = answers(&[
+            r#"{"id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"a"},"range":{"start":{"line":0}}}}"#,
+            r#"{"id":3,"method":"shutdown"}"#,
+            r#"{"method":"exit"}"#,
+        ]);
+        assert_eq!((answer, sent.len()), (Answer::Fine, 3), "{sent:?}");
+        assert!(sent[1].contains(r#""id":2,"error":{"code":-32603"#), "{sent:?}");
+        assert!(sent[2].contains(r#""id":3,"result":null"#), "{sent:?}");
     }
 
     #[test]

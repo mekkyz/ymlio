@@ -1,0 +1,190 @@
+//! Any texts in any order: every place lies in the text, and what is offered can be applied and helps.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::panic,
+    reason = "a broken promise has to stop the test"
+)]
+
+use super::message::{Field, parse};
+use super::{Server, State};
+use ymlio_core::json::string;
+use ymlio_core::lint::{Finding, Rule, lint};
+use ymlio_core::text::break_length;
+
+const URI: &str = "file:///t.yml";
+/// Lines with a finding that are asked for offers.
+const MOST_LINES: usize = 6;
+
+/// Versions of a text, with a line of four equal signs between them.
+pub(super) fn play_input(input: &[u8]) {
+    let mut server = Server::new(Vec::new());
+    server.state = State::Running;
+    server.takes_edits = true;
+    let texts = std::str::from_utf8(input)
+        .into_iter()
+        .flat_map(|input| input.split("\n====\n"));
+    for (version, text) in (1..).zip(texts) {
+        play(&mut server, version, text);
+    }
+}
+
+fn play(server: &mut Server, version: i64, text: &str) {
+    let written = string(text);
+    let (method, params) = if version == 1 {
+        let document = format!(r#"{{"uri":"{URI}","languageId":"yaml","version":1,"text":{written}}}"#);
+        ("textDocument/didOpen", format!(r#"{{"textDocument":{document}}}"#))
+    } else {
+        let document = format!(r#"{{"uri":"{URI}","version":{version}}}"#);
+        let params = format!(r#"{{"textDocument":{document},"contentChanges":[{{"text":{written}}}]}}"#);
+        ("textDocument/didChange", params)
+    };
+    let message = format!(r#"{{"params":{params}}}"#);
+    let tree = parse(&message).expect("a message can be read");
+    let answers = server.notice(method, Field::of(&tree).unwrap());
+    assert!(answers.is_empty(), "{text:?}");
+    let published = server.findings(URI).unwrap();
+    let published = parse(&published).expect("the findings can be read");
+    let published = Field::of(&published).unwrap();
+    assert_eq!(published.get("params.version").unwrap().number(), Some(version));
+    for finding in published.get("params.diagnostics").unwrap().items() {
+        let (start, end) = range(text, finding.get("range").unwrap());
+        assert!(start <= end, "{text:?}");
+    }
+    let report = lint(text.as_bytes(), &[]).unwrap_or_default();
+    let mut lines: Vec<_> = report.findings.iter().map(|finding| finding.place.line).collect();
+    lines.dedup();
+    for line in lines.into_iter().take(MOST_LINES) {
+        let place = format!(r#"{{"line":{},"character":0}}"#, line - 1);
+        let question = format!(
+            r#"{{"params":{{"textDocument":{{"uri":"{URI}"}},"range":{{"start":{place},"end":{place}}},"context":{{}}}}}}"#
+        );
+        let question = parse(&question).unwrap();
+        for action in server.actions(Field::of(&question).unwrap()).unwrap_or_default() {
+            check(text, version, line, &report.findings, &action);
+        }
+    }
+}
+
+fn check(text: &str, version: i64, line: usize, findings: &[Finding], action: &str) {
+    let action = parse(action).expect("an offer can be read");
+    let action = Field::of(&action).unwrap();
+    let title = action.get("title").unwrap().text().unwrap();
+    let change = action.get("edit.documentChanges").unwrap().items()[0];
+    assert_eq!(change.get("textDocument.version").unwrap().number(), Some(version));
+    let edit = change.get("edits").unwrap().items()[0];
+    let (start, end) = range(text, edit.get("range").unwrap());
+    let new = edit.get("newText").unwrap().text().unwrap();
+    let mut changed = text.to_string();
+    changed.replace_range(start..end, &new);
+    assert_ne!(changed, text, "{title}");
+    let after = lint(changed.as_bytes(), &[]).unwrap_or_default();
+    if title.starts_with("Possible repair") {
+        let is_broken = after.findings.iter().any(|finding| finding.rule == Rule::Syntax);
+        assert!(!is_broken, "{title}: {text:?} {changed:?}");
+        return;
+    }
+    assert!(new.contains(['"', '\'']), "{title}: {text:?} {changed:?}");
+    // the finding that is gone is the only difference
+    assert_eq!(
+        after.findings.len() + 1,
+        findings.len(),
+        "{title}: {text:?} {changed:?}"
+    );
+    let on_line = |findings: &[Finding]| findings.iter().filter(|finding| finding.place.line == line).count();
+    assert_eq!(on_line(&after.findings) + 1, on_line(findings), "{title}: {text:?}");
+    let other_lines = |text: &str| -> Vec<String> {
+        let lines = text.lines().enumerate();
+        lines
+            .filter(|(number, _)| number + 1 != line)
+            .map(|(_, line)| line.to_string())
+            .collect()
+    };
+    assert_eq!(other_lines(&changed), other_lines(text), "{title}");
+}
+
+fn range(text: &str, range: Field) -> (usize, usize) {
+    let place = |name: &str| {
+        let number =
+            |part: &str| usize::try_from(range.get(&format!("{name}.{part}")).unwrap().number().unwrap()).unwrap();
+        offset(text, number("line"), number("character"))
+    };
+    (place("start"), place("end"))
+}
+
+/// As an editor finds the place. Fails outside of the text and inside of a letter.
+fn offset(text: &str, line: usize, character: usize) -> usize {
+    let (mut start, mut at) = (0, 0);
+    for _ in 0..line {
+        while break_length(text.as_bytes(), at) == 0 {
+            assert!(at < text.len(), "there is no line {line} in {text:?}");
+            at += 1;
+        }
+        at += break_length(text.as_bytes(), at);
+        start = at;
+    }
+    let mut units = 0;
+    let mut letters = text[start..].chars();
+    let mut end = start;
+    while units < character {
+        let letter = letters.next().filter(|letter| !matches!(letter, '\n' | '\r'));
+        let letter = letter.unwrap_or_else(|| panic!("line {line} has no character {character} in {text:?}"));
+        units += letter.len_utf16();
+        end += letter.len_utf8();
+    }
+    assert_eq!(units, character, "inside of a letter: {text:?}");
+    end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::play_input;
+    use std::path::Path;
+
+    /// The texts that once broke the library or the server.
+    #[test]
+    fn offers_help_in_every_difficult_text() {
+        let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/found/server");
+        let mut folders = vec![tests, Path::new(env!("CARGO_MANIFEST_DIR")).join("../ymlio-core/tests")];
+        let mut count = 0;
+        while let Some(folder) = folders.pop() {
+            for file in std::fs::read_dir(folder).unwrap() {
+                let path = file.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let content = std::fs::read(&path).unwrap();
+                if content.len() < 20_000 && path.extension().is_none_or(|end| end != "rs") {
+                    println!("{}", path.display());
+                    play_input(&content);
+                    count += 1;
+                }
+            }
+        }
+        assert!(count > 50, "{count}");
+    }
+
+    #[test]
+    fn offers_help_in_small_texts() {
+        for text in [
+            "a: no\n",
+            "a: no",
+            "\u{feff}a: no\r\nb: [on, \u{1f389}, 3.10]\r\n",
+            "a: {b: no, c: {{ x }}, d: 010}\n---\ne: 1e3 # \u{e4}\n",
+            "- no\n- - off\n  - 22:22\n",
+            "a: 'x\nb: no\n====\na: 'x'\nb: no\n====\n",
+            "a:\n  b\n  c: 1\r\n",
+            "- &x no\n- *x\n",
+            "on: no\n",
+            "a: no\rb: 1\r",
+            "? no\n: off\n",
+            "a: !!str no\nb: !x 3.10\n",
+            "{\"a\": no}\n",
+        ] {
+            play_input(text.as_bytes());
+        }
+    }
+}

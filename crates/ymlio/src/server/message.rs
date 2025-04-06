@@ -109,6 +109,10 @@ impl<'m> Field<'m> {
         self.raw().parse().ok()
     }
 
+    pub(super) fn is_true(self) -> bool {
+        self.raw() == "true"
+    }
+
     pub(super) fn items(self) -> Vec<Field<'m>> {
         let tree = self.tree;
         let is_list = tree.node(self.node).kind == Kind::List;
@@ -205,6 +209,7 @@ mod tests {
         assert_eq!(get("id").unwrap().raw(), r#""a\"1""#);
         assert_eq!(get("n").unwrap().number(), Some(-7));
         assert!(get("no").is_none() && get("a.x").is_none() && get("n.x").is_none());
+        assert!(get("yes").unwrap().is_true() && !get("n").unwrap().is_true());
         assert_eq!(get("a.b.c").unwrap().text().unwrap(), "x\u{1f389}/\n\u{e4}");
         assert_eq!(get("n").unwrap().text(), None);
         let items = get("l").unwrap().items();
