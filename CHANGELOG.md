@@ -2,6 +2,13 @@
 
 What changed for users of ymlio, the newest version first.
 
+## After 1.2, not released yet
+
+### Added
+
+- `ymlio lsp` shows the findings of `ymlio lint` in your editor while you type, and offers the possible repairs there. The settings for Neovim
+  and Helix are on [a page of their own](docs/editors.md).
+
 ## 1.2, not released yet
 
 The most important changes:

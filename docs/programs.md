@@ -16,6 +16,8 @@ for `http_proxy`, or comes from a merge key. `set` ends with 2 if it finds nothi
 that is most likely a typo, such as `iamge`, gives 2. If only a letter at its end is missing or too many, `set` just has a note, and
 so does `delete` with a star. `get` and `paths` also give 0 if nothing fits `--where`.
 
+`ymlio lsp` ends with 0 after your editor has said goodbye, and with 1 if the editor just stops.
+
 Data goes to standard output and messages to standard error. In a pipe there are no colours, and without a terminal ymlio asks nothing.
 
 <!-- file: compose.yml -->

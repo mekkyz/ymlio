@@ -20,6 +20,8 @@ ymlio lsp
 ymlio lsp --ignore boolean-word,lost-zero
 ```
 
+Where the settings for Neovim and Helix belong is in [See mistakes in your editor while you type](../editors.md).
+
 ## Flags
 
 ### `--ignore`

@@ -26,6 +26,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
 - [Merge two changed versions of a file](merge.md): git has a conflict, although the changes are in different entries
 - [Check files in GitHub Actions and before a commit](github-actions.md): mistakes should not reach the server
+- [See mistakes in your editor while you type](editors.md): in Neovim, Helix and others that start a program for it
 
 ## When something goes wrong
 
