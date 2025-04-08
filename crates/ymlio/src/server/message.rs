@@ -1,5 +1,6 @@
 //! The messages of the Language Server Protocol: their frame, their fields and their places.
 
+use std::cell::Cell;
 use std::io::{self, BufRead, Read};
 use std::ops::Range;
 use ymlio_core::text::{Lines, break_length, line_start};
@@ -125,23 +126,30 @@ impl<'m> Field<'m> {
 pub(super) struct Places<'t> {
     text: &'t str,
     lines: Lines,
+    /// The offset and the character of the last place, so that a very long line is not counted again for each one.
+    last: Cell<(usize, usize)>,
 }
 
 impl<'t> Places<'t> {
     pub(super) fn new(text: &'t str) -> Places<'t> {
         let lines = Lines::new(text);
-        Places { text, lines }
+        let last = Cell::default();
+        Places { text, lines, last }
     }
 
     fn position(&self, at: usize) -> String {
         let is_in_break = at > 0 && break_length(self.text.as_bytes(), at - 1) == 2;
         let at = at - usize::from(is_in_break);
-        let line = self.text.get(line_start(self.text, at)..at).unwrap_or_default();
-        format!(
-            r#"{{"line":{},"character":{}}}"#,
-            self.lines.line(at) - 1,
-            line.encode_utf16().count()
-        )
+        let line = self.lines.line(at);
+        let (known, before) = self.last.get();
+        let (known, before) = if known <= at && self.lines.line(known) == line {
+            (known, before)
+        } else {
+            (line_start(self.text, at), 0)
+        };
+        let character = before + self.text.get(known..at).unwrap_or_default().encode_utf16().count();
+        self.last.set((at, character));
+        format!(r#"{{"line":{},"character":{character}}}"#, line - 1)
     }
 
     pub(super) fn range(&self, span: Range<usize>) -> String {
@@ -218,6 +226,17 @@ mod tests {
         for wrong in ["", "[1]", "{\"a\": ", "x", "{\"a\": \"\\ud83c\"}"] {
             assert!(parse(wrong).is_none(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn many_places_on_one_line_are_found_quickly() {
+        let text = "[no, no, no, no]\u{1f389}".repeat(5_000);
+        let places = Places::new(&text);
+        let start = std::time::Instant::now();
+        let last = text.match_indices("no").map(|(at, _)| places.position(at)).last();
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        assert_eq!(last.unwrap(), format!(r#"{{"line":0,"character":{}}}"#, 18 * 5_000 - 5));
+        assert_eq!(places.position(1), r#"{"line":0,"character":1}"#);
     }
 
     #[test]

@@ -65,7 +65,7 @@ struct OpenText {
     version: i64,
     text: String,
     /// What an editor asks for again at every move of the cursor.
-    findings: Option<Vec<Finding>>,
+    report: Option<Result<Report, Problem>>,
     repairs: Option<Vec<Repair>>,
 }
 
@@ -204,11 +204,11 @@ impl Server {
         };
         self.unchecked.retain(|other| *other != uri);
         if let Some((text, version)) = text.zip(version) {
-            let (findings, repairs) = (None, None);
+            let (report, repairs) = (None, None);
             let open = OpenText {
                 version,
                 text,
-                findings,
+                report,
                 repairs,
             };
             self.texts.insert(uri.clone(), Some(open));
@@ -228,13 +228,12 @@ impl Server {
     fn findings(&mut self, uri: &str) -> Option<String> {
         let open = self.texts.get_mut(uri)?.as_mut()?;
         let places = Places::new(&open.text);
-        let findings = match (self.check)(open.text.as_bytes(), &self.ignored) {
-            Ok(report) => {
-                let findings = shown(&report, &places);
-                open.findings = Some(report.findings);
-                findings
-            }
-            Err(problem) => vec![wrong_comment(&problem, &places)],
+        let report = open
+            .report
+            .get_or_insert_with(|| (self.check)(open.text.as_bytes(), &self.ignored));
+        let findings = match report {
+            Ok(report) => shown(report, &places),
+            Err(problem) => vec![wrong_comment(problem, &places)],
         };
         Some(published(uri, Some(open.version), &findings))
     }
@@ -255,10 +254,10 @@ impl Server {
             return None;
         }
         let text = &open.text;
-        let findings = open.findings.get_or_insert_with(|| {
-            let report = (self.check)(text.as_bytes(), &self.ignored);
-            report.map(|report| report.findings).unwrap_or_default()
-        });
+        let report = open
+            .report
+            .get_or_insert_with(|| (self.check)(text.as_bytes(), &self.ignored));
+        let findings = &report.as_ref().ok()?.findings;
         let is_here = |finding: &&Finding| i64::try_from(finding.place.line).is_ok_and(|here| here == line + 1);
         let here: Vec<&Finding> = findings.iter().filter(is_here).collect();
         let offers = offers(text, &here, &mut open.repairs);
@@ -371,13 +370,14 @@ fn diagnostic(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn broken(text: &[u8], _: &[Rule]) -> Result<Report, Problem> {
         panic!("{}", String::from_utf8_lossy(text))
     }
 
-    /// What a server that cannot check a text answers after `initialize` and `didOpen`.
-    fn answers(more: &[&str]) -> (Answer, Vec<String>) {
+    /// What a server with this check answers after `initialize` and `didOpen`.
+    fn answers(check: Check, more: &[&str]) -> (Answer, Vec<String>) {
         let messages = [
             r#"{"id":1,"method":"initialize","params":{"capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true}},
                 "textDocument":{"codeAction":{"codeActionLiteralSupport":{}}}}}}"#,
@@ -390,7 +390,7 @@ mod tests {
         drop(sender);
         let mut sent = Vec::new();
         let server = Server {
-            check: broken,
+            check,
             ..Server::new(Vec::new())
         };
         let answer = server.run(&receiver, |message| {
@@ -402,20 +402,35 @@ mod tests {
 
     #[test]
     fn a_panic_ends_only_one_answer() {
-        let (answer, sent) = answers(&[]);
+        let (answer, sent) = answers(broken, &[]);
         assert_eq!((answer, sent.len()), (Answer::Different, 2), "{sent:?}");
         assert!(
             sent[1].ends_with(r#""params":{"uri":"a","diagnostics":[]}}"#),
             "{sent:?}"
         );
-        let (answer, sent) = answers(&[
-            r#"{"id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"a"},"range":{"start":{"line":0}}}}"#,
-            r#"{"id":3,"method":"shutdown"}"#,
-            r#"{"method":"exit"}"#,
-        ]);
+        let (answer, sent) = answers(
+            broken,
+            &[
+                r#"{"id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"a"},"range":{"start":{"line":0}}}}"#,
+                r#"{"id":3,"method":"shutdown"}"#,
+                r#"{"method":"exit"}"#,
+            ],
+        );
         assert_eq!((answer, sent.len()), (Answer::Fine, 3), "{sent:?}");
         assert!(sent[1].contains(r#""id":2,"error":{"code":-32603"#), "{sent:?}");
         assert!(sent[2].contains(r#""id":3,"result":null"#), "{sent:?}");
+    }
+
+    #[test]
+    fn a_text_is_checked_once() {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let check: Check = |text, ignored| {
+            COUNT.fetch_add(1, Ordering::Relaxed);
+            lint(text, ignored)
+        };
+        let question = r#"{"id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"a"},"range":{"start":{"line":0}}}}"#;
+        let (_, sent) = answers(check, &[question, question]);
+        assert_eq!((sent.len(), COUNT.load(Ordering::Relaxed)), (4, 1), "{sent:?}");
     }
 
     #[test]
