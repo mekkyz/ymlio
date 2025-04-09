@@ -4,6 +4,7 @@ use super::message::Places;
 use std::ops::Range;
 use ymlio_core::json::string;
 use ymlio_core::lint::{Finding, Rule};
+use ymlio_core::preview::Preview;
 use ymlio_core::text::excerpt;
 use ymlio_core::{Editor, ReadAs, Repair, SetOptions, Tree, parse};
 
@@ -11,22 +12,17 @@ use ymlio_core::{Editor, ReadAs, Repair, SetOptions, Tree, parse};
 const MOST_VALUES: usize = 10;
 
 /// A new text for the whole file, which nobody has chosen yet.
+#[derive(Clone)]
 pub(super) struct Offer {
     title: String,
     text: String,
 }
 
 /// The offers for the findings of one line. `repairs` keeps the ones of this text, because looking for them takes a moment.
-pub(super) fn offers(text: &str, findings: &[&Finding], repairs: &mut Option<Vec<Repair>>) -> Vec<Offer> {
+pub(super) fn offers(text: &str, findings: &[&Finding], repairs: &mut Option<Vec<Offer>>) -> Vec<Offer> {
     let mut offers: Vec<Offer> = Vec::new();
     if findings.iter().any(|finding| finding.rule == Rule::Syntax) {
-        for repair in repairs.get_or_insert_with(|| parse(text).repairs()) {
-            let title = title(repair);
-            if offers.iter().all(|known| known.title != title) {
-                let text = repair.text.clone();
-                offers.push(Offer { title, text });
-            }
-        }
+        offers.clone_from(repairs.get_or_insert_with(|| possible_repairs(text)));
     }
     let words = findings.iter().filter(|finding| is_about_a_word(finding.rule));
     let words: Vec<_> = words.take(MOST_VALUES).collect();
@@ -44,14 +40,32 @@ pub(super) fn offers(text: &str, findings: &[&Finding], repairs: &mut Option<Vec
     offers
 }
 
+fn possible_repairs(text: &str) -> Vec<Offer> {
+    let mut offers: Vec<Offer> = Vec::new();
+    for repair in parse(text).repairs() {
+        let title = title(&repair, text);
+        if offers.iter().all(|known| known.title != title) {
+            let text = repair.text;
+            offers.push(Offer { title, text });
+        }
+    }
+    offers
+}
+
 /// Such as `Possible repair, line 4: write " at the end of the value`. The line can be another one than the one of the finding.
-fn title(repair: &Repair) -> String {
+fn title(repair: &Repair, text: &str) -> String {
     let step = |cause: &ymlio_core::Problem| {
         let line = cause.place.map_or(1, |place| place.line);
         format!("line {line}: {}", cause.hint)
     };
     let steps: Vec<_> = repair.causes.iter().map(step).collect();
-    format!("Possible repair, {}", steps.join(", then "))
+    let preview = Preview::new(text, &repair.text, 0);
+    let more = match preview.changed + preview.added + preview.removed {
+        0 | 1 => String::new(),
+        // an editor shows only the title, and nobody would expect the other lines
+        count => format!(" ({count} lines change)"),
+    };
+    format!("Possible repair, {}{more}", steps.join(", then "))
 }
 
 /// True if the value can be meant as a text.

@@ -14,7 +14,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, channel};
 use ymlio_core::json::string;
 use ymlio_core::lint::{Finding, Report, Rule, lint};
-use ymlio_core::{Place, Problem, Repair};
+use ymlio_core::{Place, Problem};
 
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
@@ -66,7 +66,7 @@ struct OpenText {
     text: String,
     /// What an editor asks for again at every move of the cursor.
     report: Option<Result<Report, Problem>>,
-    repairs: Option<Vec<Repair>>,
+    repairs: Option<Vec<Offer>>,
 }
 
 /// One input of the fuzz target: texts with a line of four equal signs between them.

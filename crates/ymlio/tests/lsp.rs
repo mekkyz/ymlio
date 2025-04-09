@@ -312,6 +312,9 @@ fn a_repair_names_its_line_and_changes_nothing_else() {
             assert!(kept + 1 >= text.lines().count(), "{title}: {repaired:?}");
         }
     }
+    let text = "a: {b: 1}\nc: Error: no\nd: {b: 1}\n";
+    let expected = "Possible repair, line 1: write \"{b: 1}\" (3 lines change)";
+    assert_eq!(titles(text, 1)[0], expected);
     let expected = [
         "Possible repair, line 2: write 2 spaces and no tab",
         "Possible repair, line 2: write spaces and no tab",
