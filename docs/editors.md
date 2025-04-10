@@ -14,6 +14,8 @@ This needs Neovim 0.11 or newer. Write this into `~/.config/nvim/lsp/ymlio.lua`:
 return {
   cmd = { 'ymlio', 'lsp' },
   filetypes = { 'yaml', 'yaml.docker-compose', 'yaml.gitlab', 'yaml.helm-values', 'helm' },
+  -- Neovim 0.11 and 0.12 can do this, but do not say so
+  capabilities = { workspace = { workspaceEdit = { documentChanges = true } } },
 }
 ```
 
@@ -52,7 +54,8 @@ name = "helm"
 language-servers = ["helm_ls", "ymlio"]
 ```
 
-Helix has a name of its own for files such as `compose.yml`, so there are three parts. The other servers are the ones that Helix uses
+Helix has a name of its own for files such as `compose.yml`, so there are three parts. If a file shows no findings, look for its name in the
+[list of Helix](https://docs.helix-editor.com/lang-support.html) and add a part for it. The other servers are the ones that Helix uses
 anyway, and a server that you do not have is left out.
 
 Helix puts a dot beside the line of a finding. `space` and then `d` list all of them with their text, and `space` and then `a` show what you
@@ -81,10 +84,11 @@ A comment such as `# ymlio: ignore boolean-word` [allows a value](lint.md#except
 | a mistake | up to three possible repairs. Each one names its line, because the cause is often above the line with the finding |
 | a word such as `no`, `3.10` or `22:22` | the same value in quotes |
 
-A repair is a guess, so nothing changes before you choose one. Only your editor writes the file, and its key for undo works as always.
+A repair is a guess, so nothing changes before you choose one. If it changes more than one line, it says how many. Only your editor writes
+the file, and its key for undo works as always.
 
 There is no offer for a key such as `on`, for a value over several lines or one that an alias uses in another place, and in a file with the
-old line ends of Mac OS 9.
+old line ends of Mac OS 9. An editor that does not say that it can apply such changes gets the findings only.
 
 ## Leave out rules
 
