@@ -2,6 +2,7 @@
 
 use super::attempt::{Attempt, Attempts, LINE};
 use super::page::{Line, before_comment, closing_quote, is_quoted, is_word};
+use super::{first_mistake, read};
 use crate::lines::{first_break, spaces};
 use crate::text::excerpt;
 use crate::value::escape;
@@ -14,7 +15,18 @@ pub(super) fn collect(attempts: &mut Attempts, number: usize) {
     attempts.add_everywhere(number, wrong_escape_inside);
     attempts.add_everywhere(number, pair_in_quotes);
     attempts.add_everywhere(number, expression_in_brackets);
-    attempts.add_everywhere(number, value_without_quotes);
+    attempts.add_everywhere(number, |line| {
+        let is_wrong = |(_, value): &(usize, &str)| {
+            let value = before_comment(value);
+            !is_in_brackets(value) || is_broken(value)
+        };
+        line.value().filter(is_wrong).and_then(|_| value_without_quotes(line))
+    });
+    // on all lines it would turn correct maps into texts
+    let is_alone = |value| is_in_brackets(value) && !is_broken(value);
+    if line.value().is_some_and(|(_, value)| is_alone(before_comment(value))) {
+        attempts.list.extend(value_without_quotes(&line));
+    }
     mark_at_start(attempts, &line);
     open_quote(attempts, &line);
     quotes_in_quotes(attempts, &line);
@@ -186,6 +198,23 @@ fn why_quotes(value: &str) -> Option<(String, u32)> {
         return Some(("this value ends with a colon, so it needs quotes".into(), 100));
     }
     None
+}
+
+/// False for a list or a map that goes on below, and for a long one, because all lines are looked at.
+fn is_broken(value: &str) -> bool {
+    const LONGEST: usize = 1000;
+    let is_closed = value.ends_with([']', '}']);
+    is_closed && value.len() < LONGEST && first_mistake(&read(&format!("- {value}"))).is_some()
+}
+
+/// True for `{a: 1}` and for one that goes on below. Quotes would turn it into a text.
+fn is_in_brackets(value: &str) -> bool {
+    let close = match value.chars().next() {
+        Some('[') => ']',
+        Some('{') => '}',
+        _ => return false,
+    };
+    value.ends_with(close) || !value.contains(close)
 }
 
 /// A value that starts with a character that is often correct, so only this line is tried.
