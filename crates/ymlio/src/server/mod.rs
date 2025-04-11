@@ -174,6 +174,7 @@ impl Server {
             (State::New, _) => failure(id, NOT_STARTED, "initialize comes first"),
             (State::Running, "shutdown") => {
                 self.state = State::Closing;
+                self.unchecked.clear();
                 success(id, "null")
             }
             (State::Running, "textDocument/codeAction") => {
@@ -431,6 +432,12 @@ mod tests {
         let question = r#"{"id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"a"},"range":{"start":{"line":0}}}}"#;
         let (_, sent) = answers(check, &[question, question]);
         assert_eq!((sent.len(), COUNT.load(Ordering::Relaxed)), (4, 1), "{sent:?}");
+    }
+
+    #[test]
+    fn nothing_comes_after_the_goodbye() {
+        let (_, sent) = answers(lint, &[r#"{"id":2,"method":"shutdown"}"#]);
+        assert_eq!(sent.len(), 2, "{sent:?}");
     }
 
     #[test]
