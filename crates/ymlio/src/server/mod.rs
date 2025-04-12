@@ -13,7 +13,7 @@ use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, channel};
 use ymlio_core::json::string;
-use ymlio_core::lint::{Finding, Report, Rule, lint};
+use ymlio_core::lint::{Finding, Report, Rule, lint_all};
 use ymlio_core::{Place, Problem};
 
 const PARSE_ERROR: i32 = -32700;
@@ -59,13 +59,13 @@ enum State {
     Closing,
 }
 
-type Check = fn(&[u8], &[Rule]) -> Result<Report, Problem>;
+type Check = fn(&[u8], &[Rule]) -> Report;
 
 struct OpenText {
     version: i64,
     text: String,
     /// What an editor asks for again at every move of the cursor.
-    report: Option<Result<Report, Problem>>,
+    report: Option<Report>,
     repairs: Option<Vec<Offer>>,
 }
 
@@ -91,7 +91,7 @@ impl Server {
     fn new(ignored: Vec<Rule>) -> Server {
         Server {
             ignored,
-            check: lint,
+            check: lint_all,
             state: State::New,
             takes_edits: false,
             texts: BTreeMap::new(),
@@ -232,11 +232,7 @@ impl Server {
         let report = open
             .report
             .get_or_insert_with(|| (self.check)(open.text.as_bytes(), &self.ignored));
-        let findings = match report {
-            Ok(report) => shown(report, &places),
-            Err(problem) => vec![wrong_comment(problem, &places)],
-        };
-        Some(published(uri, Some(open.version), &findings))
+        Some(published(uri, Some(open.version), &shown(report, &places)))
     }
 
     /// The offers for the first selected line. `None` if there can be none.
@@ -258,7 +254,7 @@ impl Server {
         let report = open
             .report
             .get_or_insert_with(|| (self.check)(text.as_bytes(), &self.ignored));
-        let findings = &report.as_ref().ok()?.findings;
+        let findings = &report.findings;
         let is_here = |finding: &&Finding| i64::try_from(finding.place.line).is_ok_and(|here| here == line + 1);
         let here: Vec<&Finding> = findings.iter().filter(is_here).collect();
         let offers = offers(text, &here, &mut open.repairs);
@@ -312,6 +308,12 @@ fn shown(report: &Report, places: &Places) -> Vec<String> {
         let message = "This is a template and not checked, because this line only becomes YAML when the template runs.";
         found.push(diagnostic(places, (place, place), Severity::Hint, None, message));
     }
+    found.extend(
+        report
+            .wrong_comments
+            .iter()
+            .map(|problem| wrong_comment(problem, places)),
+    );
     for finding in &report.findings {
         let severity = if finding.rule.is_error() {
             Severity::Error
@@ -341,7 +343,7 @@ fn shown(report: &Report, places: &Places) -> Vec<String> {
     found
 }
 
-/// A comment names a rule that does not exist, so nothing could be checked.
+/// A comment names a rule that does not exist.
 fn wrong_comment(problem: &Problem, places: &Places) -> String {
     let place = problem.place.unwrap_or(START);
     let message = [problem.message.as_str(), &problem.hint].join(", ");
@@ -373,7 +375,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn broken(text: &[u8], _: &[Rule]) -> Result<Report, Problem> {
+    fn broken(text: &[u8], _: &[Rule]) -> Report {
         panic!("{}", String::from_utf8_lossy(text))
     }
 
@@ -427,7 +429,7 @@ mod tests {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let check: Check = |text, ignored| {
             COUNT.fetch_add(1, Ordering::Relaxed);
-            lint(text, ignored)
+            lint_all(text, ignored)
         };
         let question = r#"{"id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"a"},"range":{"start":{"line":0}}}}"#;
         let (_, sent) = answers(check, &[question, question]);
@@ -436,7 +438,7 @@ mod tests {
 
     #[test]
     fn nothing_comes_after_the_goodbye() {
-        let (_, sent) = answers(lint, &[r#"{"id":2,"method":"shutdown"}"#]);
+        let (_, sent) = answers(lint_all, &[r#"{"id":2,"method":"shutdown"}"#]);
         assert_eq!(sent.len(), 2, "{sent:?}");
     }
 

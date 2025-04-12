@@ -1,7 +1,7 @@
 //! Comments that disable a rule, such as `# ymlio: ignore boolean-word`.
 
 use super::{Finding, Rule};
-use crate::problem::{Problem, Result};
+use crate::problem::Problem;
 use crate::tree::{Comment, Tree};
 use std::collections::HashMap;
 
@@ -9,6 +9,8 @@ use std::collections::HashMap;
 pub(super) struct Exceptions {
     file: Vec<Rule>,
     lines: HashMap<usize, Vec<Rule>>,
+    /// The first wrong name of each comment.
+    pub wrong_names: Vec<Problem>,
 }
 
 impl Exceptions {
@@ -18,10 +20,10 @@ impl Exceptions {
     }
 
     /// A wrong rule name is ignored if the text has a mistake, which is reported first.
-    pub(super) fn read(tree: &Tree) -> Result<Exceptions> {
+    pub(super) fn read(tree: &Tree) -> Exceptions {
         let mut exceptions = Exceptions::default();
         if !tree.text().contains("ymlio:") {
-            return Ok(exceptions);
+            return exceptions;
         }
         let line = |comment: &Comment| tree.place(comment.span.start).line;
         let comments: Vec<_> = tree.comments().map(|comment| (line(&comment), comment)).collect();
@@ -32,11 +34,12 @@ impl Exceptions {
                 if is_for_file {
                     names.remove(0);
                 }
-                let rules = match read_rules(&names) {
-                    Ok(rules) => rules,
-                    Err(_) if !tree.problems().is_empty() => continue,
-                    Err(problem) => return Err(problem.at(tree.place(comment.span.start))),
-                };
+                let (rules, wrong_name) = read_rules(&names);
+                let wrong_name = wrong_name.filter(|_| tree.problems().is_empty());
+                let place = tree.place(comment.span.start);
+                exceptions
+                    .wrong_names
+                    .extend(wrong_name.map(|problem| problem.at(place)));
                 if is_for_file {
                     exceptions.file.extend(rules);
                 } else {
@@ -44,7 +47,7 @@ impl Exceptions {
                 }
             }
         }
-        Ok(exceptions)
+        exceptions
     }
 }
 
@@ -57,13 +60,22 @@ fn names_after_mark(comment: &str) -> Option<Vec<&str>> {
         .then(|| rest.split(is_between).filter(|name| !name.is_empty()).collect())
 }
 
-fn read_rules(names: &[&str]) -> Result<Vec<Rule>> {
+/// The rules that exist, and the first name that is none.
+fn read_rules(names: &[&str]) -> (Vec<Rule>, Option<Problem>) {
     if names.is_empty() {
         let rules = Rule::ALL.map(Rule::name).join(", ");
         let message = format!("the name of a rule is missing after ignore, the rules are {rules}");
-        return Err(Problem::new("no-such-rule", message, "write the rule after ignore"));
+        let problem = Problem::new("no-such-rule", message, "write the rule after ignore");
+        return (Vec::new(), Some(problem));
     }
-    names.iter().map(|name| name.parse()).collect()
+    let (mut rules, mut wrong) = (Vec::new(), None);
+    for name in names {
+        match name.parse() {
+            Ok(rule) => rules.push(rule),
+            Err(problem) => wrong = wrong.or(Some(problem)),
+        }
+    }
+    (rules, wrong)
 }
 
 /// The line that each comment is about: its own, or the one below a block of comments.

@@ -96,12 +96,33 @@ fn the_kind_of_a_finding_is_its_severity() {
     assert_eq!(kinds("ports:\n  -\"80:80\"\n"), kind(3, ""));
     assert_eq!(kinds("{{- if x }}\na: no\n{{- end }}\n"), kind(4, ""));
     let wrong = findings("a: 1\nb: no # ymlio: ignore nonsense\n");
-    assert_eq!((wrong.len(), wrong[0].severity, wrong[0].line), (1, 1, 1));
+    assert_eq!((wrong.len(), wrong[0].severity, wrong[0].line), (2, 1, 1));
     assert!(
         wrong[0].message.starts_with("there is no rule \"nonsense\""),
         "{}",
         wrong[0].message
     );
+}
+
+#[test]
+fn a_wrong_rule_name_hides_no_other_finding() {
+    let codes = |text: &str| -> Vec<(usize, String)> {
+        let found = findings(text).into_iter();
+        found.map(|finding| (finding.line, finding.code)).collect()
+    };
+    let (none, word) = (String::new, || "boolean-word".to_string());
+    let text = "a: no\nb: 3.10 # ymlio: ignore lost-zero, bool\n# ymlio: ignore\nc: off\n";
+    assert_eq!(codes(text), [(1, none()), (2, none()), (0, word()), (3, word())]);
+    // as somebody types it
+    let comment = "# ymlio: ignore file boolean-word";
+    for end in "# ymlio: ignore".len()..comment.len() {
+        assert_eq!(
+            codes(&format!("{}\na: no\n", comment.get(..end).unwrap())).len(),
+            2,
+            "{end}"
+        );
+    }
+    assert!(codes(&format!("{comment}\na: no\n")).is_empty());
 }
 
 #[test]

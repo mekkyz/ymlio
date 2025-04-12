@@ -11,7 +11,7 @@
 use super::message::{Field, parse};
 use super::{Server, State};
 use ymlio_core::json::string;
-use ymlio_core::lint::{Finding, Rule, lint};
+use ymlio_core::lint::{Finding, Rule, lint_all};
 use ymlio_core::text::break_length;
 
 const URI: &str = "file:///t.yml";
@@ -53,7 +53,7 @@ fn play(server: &mut Server, version: i64, text: &str) {
         let (start, end) = range(text, finding.get("range").unwrap());
         assert!(start <= end, "{text:?}");
     }
-    let report = lint(text.as_bytes(), &[]).unwrap_or_default();
+    let report = lint_all(text.as_bytes(), &[]);
     let mut lines: Vec<_> = report.findings.iter().map(|finding| finding.place.line).collect();
     lines.dedup();
     for line in lines.into_iter().take(MOST_LINES) {
@@ -80,7 +80,7 @@ fn check(text: &str, version: i64, line: usize, findings: &[Finding], action: &s
     let mut changed = text.to_string();
     changed.replace_range(start..end, &new);
     assert_ne!(changed, text, "{title}");
-    let after = lint(changed.as_bytes(), &[]).unwrap_or_default();
+    let after = lint_all(changed.as_bytes(), &[]);
     if title.starts_with("Possible repair") {
         let is_broken = after.findings.iter().any(|finding| finding.rule == Rule::Syntax);
         assert!(!is_broken, "{title}: {text:?} {changed:?}");

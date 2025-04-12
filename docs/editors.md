@@ -76,6 +76,7 @@ cursor-line = "warning"
 | Hint | the file is a template of Helm or Jinja, so it is not checked before it has run |
 
 A comment such as `# ymlio: ignore boolean-word` [allows a value](lint.md#exceptions) here too.
+With a wrong name in it, `ymlio lint` stops, but your editor still shows all other findings.
 
 ## What you can choose
 
