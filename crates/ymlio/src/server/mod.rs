@@ -294,7 +294,7 @@ fn published(uri: &str, version: Option<i64>, findings: &[String]) -> String {
     format!(r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{params}}}"#)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Severity {
     Error = 1,
     Warning = 2,
@@ -302,44 +302,62 @@ enum Severity {
     Hint = 4,
 }
 
+/// An editor gets all of them again after each change, and 100,000 are 28 MB.
+const MOST_FINDINGS: usize = 1000;
+
+/// If there are too many, the errors come first and a note names the number.
 fn shown(report: &Report, places: &Places) -> Vec<String> {
     let mut found = Vec::new();
     if let Some(place) = report.template {
         let message = "This is a template and not checked, because this line only becomes YAML when the template runs.";
         found.push(diagnostic(places, (place, place), Severity::Hint, None, message));
     }
-    found.extend(
-        report
-            .wrong_comments
-            .iter()
-            .map(|problem| wrong_comment(problem, places)),
-    );
-    for finding in &report.findings {
-        let severity = if finding.rule.is_error() {
-            Severity::Error
-        } else {
-            Severity::Warning
-        };
-        let message = format!("{} {}", finding.message, finding.fix);
-        let rule = Some(finding.rule);
+    let count = report.wrong_comments.len() + report.findings.len() + report.notes.len();
+    if count > MOST_FINDINGS {
+        let message = format!(
+            "There are {count} findings, and only {MOST_FINDINGS} of them are shown here. 'ymlio lint' lists all."
+        );
         found.push(diagnostic(
             places,
-            (finding.place, finding.end),
-            severity,
-            rule,
+            (START, START),
+            Severity::Information,
+            None,
             &message,
         ));
     }
-    for note in &report.notes {
+    let comments = report
+        .wrong_comments
+        .iter()
+        .map(|problem| wrong_comment(problem, places));
+    let with_severity = |wanted: Severity| {
+        let severity = |finding: &Finding| {
+            if finding.rule.is_error() {
+                Severity::Error
+            } else {
+                Severity::Warning
+            }
+        };
+        let findings = report
+            .findings
+            .iter()
+            .filter(move |finding| severity(finding) == wanted);
+        findings.map(move |finding| {
+            let message = format!("{} {}", finding.message, finding.fix);
+            diagnostic(
+                places,
+                (finding.place, finding.end),
+                wanted,
+                Some(finding.rule),
+                &message,
+            )
+        })
+    };
+    let notes = report.notes.iter().map(|note| {
         let place = note.place.unwrap_or(START);
-        found.push(diagnostic(
-            places,
-            (place, place),
-            Severity::Information,
-            None,
-            &note.message,
-        ));
-    }
+        diagnostic(places, (place, place), Severity::Information, None, &note.message)
+    });
+    let findings = with_severity(Severity::Error).chain(with_severity(Severity::Warning));
+    found.extend(comments.chain(findings).chain(notes).take(MOST_FINDINGS));
     found
 }
 

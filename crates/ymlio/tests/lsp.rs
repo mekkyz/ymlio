@@ -126,6 +126,22 @@ fn a_wrong_rule_name_hides_no_other_finding() {
 }
 
 #[test]
+fn an_editor_gets_the_errors_and_not_too_many_findings() {
+    let start = std::time::Instant::now();
+    for separator in [",\n", ", "] {
+        let text = format!("[{}, *a, *b]\n", ["no"; 100_000].join(separator));
+        let found = findings(&text);
+        assert_eq!(found.len(), 1001);
+        assert_eq!(found.iter().filter(|finding| finding.severity == 1).count(), 2);
+        let note = "There are 100002 findings, and only 1000 of them are shown here. 'ymlio lint' lists all.";
+        assert_eq!((found[0].severity, found[0].message.as_str()), (3, note));
+    }
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    assert_eq!(findings(&"- no\n".repeat(1000)).len(), 1000);
+    assert_eq!(findings(&"- *a\n".repeat(3000)).len(), 1001);
+}
+
+#[test]
 fn rules_can_be_left_out() {
     let mut editor = start(&["--stdio", "--ignore", "boolean-word,lost-zero"]);
     editor.open(URI, "yaml", "a: no\nb: 3.10\nc: 010\n");

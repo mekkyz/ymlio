@@ -78,6 +78,9 @@ cursor-line = "warning"
 A comment such as `# ymlio: ignore boolean-word` [allows a value](lint.md#exceptions) here too.
 With a wrong name in it, `ymlio lint` stops, but your editor still shows all other findings.
 
+In a file with more than 1,000 findings, you get the errors and the first of the others, and a note on line 1 says how many there are.
+`ymlio lint` lists all of them.
+
 ## What you can choose
 
 | At | Your editor offers |
