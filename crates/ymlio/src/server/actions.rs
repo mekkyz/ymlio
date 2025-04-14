@@ -5,8 +5,9 @@ use std::ops::Range;
 use ymlio_core::json::string;
 use ymlio_core::lint::{Finding, Rule};
 use ymlio_core::preview::Preview;
+use ymlio_core::reader::Meaning;
 use ymlio_core::text::excerpt;
-use ymlio_core::{Editor, ReadAs, Repair, SetOptions, Tree, parse};
+use ymlio_core::{Editor, NodeId, Path, ReadAs, Repair, SetOptions, Tree, parse};
 
 /// An editor can ask with a whole file selected.
 const MOST_VALUES: usize = 10;
@@ -28,14 +29,17 @@ pub(super) fn offers(text: &str, findings: &[&Finding], repairs: &mut Option<Vec
     let words: Vec<_> = words.take(MOST_VALUES).collect();
     if !words.is_empty() {
         let tree = parse(text);
-        let quoted = words.iter().filter_map(|finding| {
-            let mut offer = in_quotes(&tree, finding)?;
-            if findings.len() > 1 {
-                offer.title += &format!(" (column {})", finding.place.column);
+        for finding in words {
+            for mut offer in [in_quotes(&tree, finding), as_switch(&tree, finding)]
+                .into_iter()
+                .flatten()
+            {
+                if findings.len() > 1 {
+                    offer.title += &format!(" (column {})", finding.place.column);
+                }
+                offers.push(offer);
             }
-            Some(offer)
-        });
-        offers.extend(quoted);
+        }
     }
     offers
 }
@@ -82,32 +86,62 @@ fn is_about_a_word(rule: Rule) -> bool {
     }
 }
 
-/// `None` for a key, for a value over several lines, and if more than this value would change.
 fn in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
+    let value = value_at(tree, finding)?;
+    let title = format!("Write {} in quotes", excerpt(value.text));
+    Some(Offer {
+        title,
+        text: with_value(tree, &value, value.text, ReadAs::Text)?,
+    })
+}
+
+/// `no` as `false`, which all programs read alike.
+fn as_switch(tree: &Tree, finding: &Finding) -> Option<Offer> {
+    let value = value_at(tree, finding)?;
+    let Meaning::Boolean(is_on) = tree.reading(value.node).yaml11 else {
+        return None;
+    };
+    let title = format!("Write {is_on} instead of {} if it is a switch", excerpt(value.text));
+    Some(Offer {
+        title,
+        text: with_value(tree, &value, &is_on.to_string(), ReadAs::Yaml)?,
+    })
+}
+
+struct Value<'t> {
+    document: usize,
+    path: Path,
+    node: NodeId,
+    text: &'t str,
+}
+
+/// `None` for a key and for a value over several lines, which would become block text and not get quotes.
+fn value_at<'t>(tree: &Tree<'t>, finding: &Finding) -> Option<Value<'t>> {
     let place = finding.place;
     let (document, path) = tree.locate_line(place.line, Some(place.column)).ok()?;
-    let span = tree.node(tree.find(document, &path).ok()?.value).span;
-    if span.start as usize != place.offset {
-        return None;
-    }
-    // several lines would become block text and not get quotes
-    let value = tree
-        .text()
-        .get(span.range())
-        .filter(|value| !value.contains(['\r', '\n']))?;
+    let node = tree.find(document, &path).ok()?.value;
+    let span = tree.node(node).span;
+    let text = tree.raw(span);
+    (span.start as usize == place.offset && !text.contains(['\r', '\n'])).then_some(Value {
+        document,
+        path,
+        node,
+        text,
+    })
+}
+
+/// The whole text with a new value. `None` if more than this value would change.
+fn with_value(tree: &Tree, value: &Value, new: &str, read_as: ReadAs) -> Option<String> {
     let options = SetOptions {
-        read_as: ReadAs::Text,
+        read_as,
         ..SetOptions::default()
     };
     let mut editor = Editor::new(tree).ok()?;
-    editor.set(document, &path, value, options).ok()?;
+    editor.set(value.document, &value.path, new, options).ok()?;
     let changed = editor.finish().ok()?;
     // such as the aliases that get the new value too
     let has_more = changed.notes.iter().any(|note| note.advice.is_none());
-    (!has_more && changed.text != tree.text()).then(|| Offer {
-        title: format!("Write {} in quotes", excerpt(value)),
-        text: changed.text,
-    })
+    (!has_more && changed.text != tree.text()).then_some(changed.text)
 }
 
 impl Offer {

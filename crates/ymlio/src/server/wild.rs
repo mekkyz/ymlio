@@ -86,7 +86,12 @@ fn check(text: &str, version: i64, line: usize, findings: &[Finding], action: &s
         assert!(!is_broken, "{title}: {text:?} {changed:?}");
         return;
     }
-    assert!(new.contains(['"', '\'']), "{title}: {text:?} {changed:?}");
+    let is_as_said = if title.contains(" in quotes") {
+        new.contains(['"', '\''])
+    } else {
+        title.starts_with("Write true ") || title.starts_with("Write false ")
+    };
+    assert!(is_as_said, "{title}: {text:?} {changed:?}");
     // the finding that is gone is the only difference
     assert_eq!(
         after.findings.len() + 1,
