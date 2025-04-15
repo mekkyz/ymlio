@@ -86,8 +86,20 @@ fn check(text: &str, version: i64, line: usize, findings: &[Finding], action: &s
         assert!(!is_broken, "{title}: {text:?} {changed:?}");
         return;
     }
+    let is_about_a_character = title.contains("the invisible character U+");
+    let first_error = |findings: &[Finding]| {
+        let is_error = |finding: &&Finding| finding.rule == Rule::Syntax || finding.message.starts_with("The control");
+        findings.iter().find(is_error).map(|finding| finding.place.offset)
+    };
+    if is_about_a_character && let Some(first) = first_error(findings) {
+        let is_further = first_error(&after.findings).is_none_or(|at| at + 4 > first);
+        assert!(is_further, "{title}: {text:?} {changed:?}");
+        return;
+    }
     let is_as_said = if title.contains(" in quotes") {
         new.contains(['"', '\''])
+    } else if is_about_a_character {
+        changed.len() < text.len()
     } else {
         title.starts_with("Write true ") || title.starts_with("Write false ")
     };
@@ -107,7 +119,9 @@ fn check(text: &str, version: i64, line: usize, findings: &[Finding], action: &s
             .map(|(_, line)| line.to_string())
             .collect()
     };
-    assert_eq!(other_lines(&changed), other_lines(text), "{title}");
+    if !title.contains(" lines change") {
+        assert_eq!(other_lines(&changed), other_lines(text), "{title}");
+    }
 }
 
 fn range(text: &str, range: Field) -> (usize, usize) {
@@ -188,6 +202,14 @@ mod tests {
             "? no\n: off\n",
             "a: !!str no\nb: !x 3.10\n",
             "{\"a\": no}\n",
+            "a: #fff\nb: [*.x.y, *x]\n- x: *y\n",
+            "a: #fff # why\nb: #ffff\n<<: 1\n",
+            "b: [*.x.y, *x]\nc: {<<: *y, d: *'z}\n*z : 1\n",
+            "a: \u{a0}x\u{a0}y\u{a0}\nb\u{200b}: \u{200b}no\u{200b}\n",
+            "a: \"\u{7}\u{7}\"\nb: \"\u{7}\"\nc: no\n",
+            "a:\n\u{a0}\u{a0}b: 1\n",
+            "a: \u{1f468}\u{200d}\u{1f469}x\u{200d}\n",
+            "a: |\n  x\u{200b}\n  y\u{200b}\n",
         ] {
             play_input(text.as_bytes());
         }

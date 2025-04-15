@@ -346,6 +346,74 @@ fn a_switch_can_become_true_or_false() {
 }
 
 #[test]
+fn colors_and_stars_get_quotes() {
+    for (text, line, value, expected) in [
+        ("a: #fff\n", 0, "#fff", "a: \"#fff\"\n"),
+        ("a:\r\n  -  #1a2B3c  \r\n", 1, "#1a2B3c", "a:\r\n  -  \"#1a2B3c\"  \r\n"),
+        (
+            "a: *.example.com # x\n",
+            0,
+            "*.example.com",
+            "a: \"*.example.com\" # x\n",
+        ),
+        ("a: [*.b, c]\nd: *e\n", 0, "*.b", "a: [\"*.b\", c]\nd: *e\n"),
+    ] {
+        let title = format!("Write \"{value}\" in quotes");
+        let expected = [(title, expected.to_string())];
+        assert_eq!(offers_with("quotes", text, line), expected, "{text:?}");
+    }
+    // the alias would change too, only a map can be behind <<, and it would be another key
+    for text in ["a: &x #fff\nb: *x\n", "<<: *x\n", "<<: [*x]\n", "*x : 1\n"] {
+        assert!(offers_with("Write", text, 0).is_empty(), "{text:?}");
+    }
+}
+
+#[test]
+fn an_invisible_character_can_go() {
+    for (text, line, title, expected) in [
+        ("a: x\u{200b}y\n", 0, "Delete the invisible character U+200B", "a: xy\n"),
+        (
+            "a: x\u{200b}y\u{200b}\nb: \u{200b}z\n",
+            0,
+            "Delete the invisible character U+200B, 2 times",
+            "a: xy\nb: \u{200b}z\n",
+        ),
+        (
+            "a: x\u{a0}\n",
+            0,
+            "Write a normal space instead of the invisible character U+00A0",
+            "a: x \n",
+        ),
+        (
+            "a: \"\u{7}\"\nb: \"\u{7}\"\n",
+            0,
+            "Delete the invisible character U+0007",
+            "a: \"\"\nb: \"\u{7}\"\n",
+        ),
+        (
+            "a: |\n  x\u{200b}\n  y\u{200b}\n",
+            1,
+            "Delete the invisible character U+200B, 2 times (2 lines change)",
+            "a: |\n  x\n  y\n",
+        ),
+        // the joiner of the family stays
+        (
+            "a: \u{1f468}\u{200d}\u{1f469}x\u{200d}\n",
+            0,
+            "Delete the invisible character U+200D",
+            "a: \u{1f468}\u{200d}\u{1f469}x\n",
+        ),
+    ] {
+        let expected = [(title.to_string(), expected.to_string())];
+        assert_eq!(offers_with("invisible", text, line), expected, "{text:?}");
+    }
+    // the first becomes a switch, and the second can be the end of a line
+    for text in ["a: no\u{200b}\n", "a: x\u{85}y\n"] {
+        assert!(offers_with("invisible", text, 0).is_empty(), "{text:?}");
+    }
+}
+
+#[test]
 fn a_repair_names_its_line_and_changes_nothing_else() {
     let place = Workplace::new(&[]);
     for (text, line, title) in [

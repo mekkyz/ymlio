@@ -88,6 +88,8 @@ In a file with more than 1,000 findings, you get the errors and the first of the
 | a mistake | up to three possible repairs. Each one names its line, because the cause is often above the line with the finding |
 | a word such as `no`, `3.10` or `22:22` | the same value in quotes |
 | `yes`, `no`, `on` or `off` | `true` or `false` too, for a switch |
+| a colour such as `#fff`, or a star as in `*.example.com` | the same in quotes |
+| an invisible character | to delete it, or a normal space in its place |
 
 A repair is a guess, so nothing changes before you choose one. If it changes more than one line, it says how many. Only your editor writes
 the file, and its key for undo works as always.
