@@ -86,6 +86,19 @@ fn check(text: &str, version: i64, line: usize, findings: &[Finding], action: &s
         assert!(!is_broken, "{title}: {text:?} {changed:?}");
         return;
     }
+    let on_line = |findings: &[Finding]| findings.iter().filter(|finding| finding.place.line == line).count();
+    if title.starts_with("Allow ") {
+        let gone = findings.len() - after.findings.len();
+        assert!(
+            gone > 0 && on_line(&after.findings) + gone == on_line(findings),
+            "{title}: {text:?}"
+        );
+        assert!(
+            new.contains("ymlio") || new.starts_with(','),
+            "{title}: {text:?} {changed:?}"
+        );
+        return;
+    }
     let is_about_a_character = title.contains("the invisible character U+");
     let first_error = |findings: &[Finding]| {
         let is_error = |finding: &&Finding| finding.rule == Rule::Syntax || finding.message.starts_with("The control");
@@ -110,7 +123,6 @@ fn check(text: &str, version: i64, line: usize, findings: &[Finding], action: &s
         findings.len(),
         "{title}: {text:?} {changed:?}"
     );
-    let on_line = |findings: &[Finding]| findings.iter().filter(|finding| finding.place.line == line).count();
     assert_eq!(on_line(&after.findings) + 1, on_line(findings), "{title}: {text:?}");
     let other_lines = |text: &str| -> Vec<String> {
         let lines = text.lines().enumerate();
@@ -198,6 +210,10 @@ mod tests {
             "a:\n  b\n  c: 1\r\n",
             "- &x no\n- *x\n",
             "on: no\n",
+            "a: no # ymlio: ignore lost-zero\nb: \"no # ymlio: ignore lost-zero\"\n",
+            "a: [no, 3.10, no] # why  \nb: no\n  or\nc: {d: no,\n  e: no}\n",
+            "--- no\n--- !x\na: 1\na: no\n",
+            "a: |\n  x\u{200b}\n#\u{202e}\nb: 'no' #no\n",
             "a: no\rb: 1\r",
             "? no\n: off\n",
             "a: !!str no\nb: !x 3.10\n",

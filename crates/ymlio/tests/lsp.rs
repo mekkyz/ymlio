@@ -405,12 +405,69 @@ fn an_invisible_character_can_go() {
         ),
     ] {
         let expected = [(title.to_string(), expected.to_string())];
-        assert_eq!(offers_with("invisible", text, line), expected, "{text:?}");
+        assert_eq!(offers_with("character U+", text, line), expected, "{text:?}");
     }
     // the first becomes a switch, and the second can be the end of a line
     for text in ["a: no\u{200b}\n", "a: x\u{85}y\n"] {
-        assert!(offers_with("invisible", text, 0).is_empty(), "{text:?}");
+        assert!(offers_with("character U+", text, 0).is_empty(), "{text:?}");
     }
+}
+
+#[test]
+fn a_comment_can_allow_a_value() {
+    for (text, line, title, expected) in [
+        (
+            "a: no\r\nb: no\r\n",
+            1,
+            "it on this line with # ymlio: ignore boolean-word",
+            "a: no\r\nb: no # ymlio: ignore boolean-word\r\n",
+        ),
+        (
+            "a: [no, on, 3.10] # why  \n",
+            0,
+            "all 2 on this line with # ymlio: ignore boolean-word",
+            "a: [no, on, 3.10] # why # ymlio: ignore boolean-word  \n",
+        ),
+        (
+            "a: [no, 3.10] # ymlio: ignore lost-zero",
+            0,
+            "it on this line with # ymlio: ignore lost-zero, boolean-word",
+            "a: [no, 3.10] # ymlio: ignore lost-zero, boolean-word",
+        ),
+        (
+            "a: 1\na: 2\n",
+            1,
+            "it on this line with # ymlio: ignore duplicate-key",
+            "a: 1\na: 2 # ymlio: ignore duplicate-key\n",
+        ),
+    ] {
+        let first = offers_with("Allow", text, line).into_iter().next();
+        assert_eq!(
+            first,
+            Some((format!("Allow {title}"), expected.to_string())),
+            "{text:?}"
+        );
+        assert!(
+            findings(expected)
+                .iter()
+                .all(|found| found.line != line || found.code == "lost-zero"),
+            "{expected}"
+        );
+    }
+    // no comment can be there, and an error stays one
+    for (text, line) in [
+        ("a: |\n  x\u{200b}\n", 1),
+        ("a: *x\n", 0),
+        ("a: \"\n", 0),
+        ("a: {{ \"x\n  y\" }}\n", 0),
+    ] {
+        assert!(offers_with("Allow", text, line).is_empty(), "{text:?}");
+    }
+    let mut editor = start(&[]);
+    editor.open("file:///t.json", "json", "{\"a\": 1, \"a\": 2}\n");
+    assert_eq!(editor.findings("file:///t.json").len(), 1);
+    assert!(editor.actions("file:///t.json", (0, 0), (0, 0), None).is_empty());
+    bye(editor);
 }
 
 #[test]

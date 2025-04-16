@@ -4,11 +4,11 @@ use super::message::Places;
 use std::ops::Range;
 use ymlio_core::compare::{Data, compare};
 use ymlio_core::json::string;
-use ymlio_core::lint::{Finding, Rule, check};
+use ymlio_core::lint::{Finding, Rule, check, lint_all};
 use ymlio_core::preview::Preview;
 use ymlio_core::reader::Meaning;
-use ymlio_core::text::excerpt;
-use ymlio_core::{Editor, NodeId, Path, Place, ReadAs, Repair, SetOptions, Tree, parse};
+use ymlio_core::text::{excerpt, line_start};
+use ymlio_core::{Document, Editor, NodeId, Path, Place, ReadAs, Repair, SetOptions, Tree, parse, same_value};
 
 /// An editor can ask with a whole file selected.
 const MOST_VALUES: usize = 10;
@@ -21,7 +21,12 @@ pub(super) struct Offer {
 }
 
 /// The offers for the findings of one line. `repairs` keeps the ones of this text, because looking for them takes a moment.
-pub(super) fn offers(text: &str, findings: &[&Finding], repairs: &mut Option<Vec<Offer>>) -> Vec<Offer> {
+pub(super) fn offers(
+    text: &str,
+    findings: &[&Finding],
+    repairs: &mut Option<Vec<Offer>>,
+    can_have_comments: bool,
+) -> Vec<Offer> {
     let mut offers: Vec<Offer> = Vec::new();
     if findings.iter().any(|finding| finding.rule == Rule::Syntax) {
         offers.clone_from(repairs.get_or_insert_with(|| possible_repairs(text)));
@@ -38,6 +43,11 @@ pub(super) fn offers(text: &str, findings: &[&Finding], repairs: &mut Option<Vec
                 offers.push(offer);
             }
         }
+        let rules = findings.iter().filter(|_| can_have_comments);
+        let mut rules: Vec<Rule> = rules.map(|finding| finding.rule).collect();
+        rules.sort_unstable();
+        rules.dedup();
+        offers.extend(rules.into_iter().filter_map(|rule| allowed(&tree, findings, rule)));
     }
     offers
 }
@@ -233,6 +243,48 @@ fn with_other_character(tree: &Tree, finding: &Finding, letter: char, new: &str)
         u32::from(letter)
     );
     is_better.then_some(Offer { title, text })
+}
+
+/// The line with a comment that allows all findings of a rule there. `None` if no comment can be at its end.
+fn allowed(tree: &Tree, findings: &[&Finding], rule: Rule) -> Option<Offer> {
+    let same = findings.iter().filter(|finding| finding.rule == rule);
+    let count = same.clone().count();
+    let at = same.clone().next().filter(|_| !rule.is_error())?.place.offset;
+    let start = line_start(tree.text(), at);
+    let line = tree.text().get(start..)?.split(['\n', '\r']).next()?;
+    let line = line.trim_end_matches([' ', '\t']);
+    let (span, comment) = match line.rfind('#').and_then(|mark| Some((mark, line.get(mark..)?))) {
+        Some((mark, last)) if is_for_a_line(last) => (start + mark..start + line.len(), format!("{last}, {rule}")),
+        _ => (
+            start + line.len()..start + line.len(),
+            format!("# ymlio: ignore {rule}"),
+        ),
+    };
+    let space = if span.is_empty() { " " } else { "" };
+    let text = replaced(tree, span, &format!("{space}{comment}"));
+    let after = parse(&text);
+    let (old, new) = (lint_all(tree.text().as_bytes(), &[]), lint_all(text.as_bytes(), &[]));
+    let is_allowed = after.problems().is_empty() && new.findings.len() + count == old.findings.len();
+    let what = if count > 1 { format!("all {count}") } else { "it".into() };
+    let title = format!("Allow {what} on this line with {comment}");
+    (is_allowed && has_same_data(tree, &after)).then_some(Offer { title, text })
+}
+
+/// `# ymlio: ignore RULE`, where a comma and another rule can follow.
+fn is_for_a_line(comment: &str) -> bool {
+    let words = comment.trim_start_matches('#').trim_start().strip_prefix("ymlio:");
+    let names = words.and_then(|words| words.trim_start().strip_prefix("ignore "));
+    let first = names.and_then(|names| names.split([' ', ',']).find(|name| !name.is_empty()));
+    first.is_some_and(|first| first.parse::<Rule>().is_ok())
+}
+
+fn has_same_data(before: &Tree, after: &Tree) -> bool {
+    let (old, new) = (before.documents(), after.documents());
+    let is_same = |(old, new): (&Document, &Document)| match (old.root, new.root) {
+        (Some(old), Some(new)) => same_value(before, old, after, new).is_ok(),
+        (old, new) => old.is_none() && new.is_none(),
+    };
+    old.len() == new.len() && old.iter().zip(new).all(is_same)
 }
 
 struct Value<'t> {

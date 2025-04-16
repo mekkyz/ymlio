@@ -90,12 +90,13 @@ In a file with more than 1,000 findings, you get the errors and the first of the
 | `yes`, `no`, `on` or `off` | `true` or `false` too, for a switch |
 | a colour such as `#fff`, or a star as in `*.example.com` | the same in quotes |
 | an invisible character | to delete it, or a normal space in its place |
+| every warning | a comment such as `# ymlio: ignore boolean-word`, which allows it on this line |
 
 A repair is a guess, so nothing changes before you choose one. If it changes more than one line, it says how many. Only your editor writes
 the file, and its key for undo works as always.
 
-There is no offer for a key such as `on`, for a value over several lines or one that an alias uses in another place, and in a file with the
-old line ends of Mac OS 9. An editor that does not say that it can apply such changes gets the findings only.
+There are no quotes for a key such as `on`, for a value over several lines and for one that an alias uses in another place. A `.json` file
+gets no comments, and a file with the old line ends of Mac OS 9 no offers at all. An editor that does not say that it can apply such changes gets the findings only.
 
 ## Leave out rules
 
