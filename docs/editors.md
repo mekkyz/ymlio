@@ -75,6 +75,8 @@ cursor-line = "warning"
 | Information | a note, such as a list without spaces after its dashes |
 | Hint | the file is a template of Helm or Jinja, so it is not checked before it has run |
 
+Each error and warning has the name of its rule, with a link to [its part of the page about lint](lint.md) in editors that show one.
+
 A comment such as `# ymlio: ignore boolean-word` [allows a value](lint.md#exceptions) here too.
 With a wrong name in it, `ymlio lint` stops, but your editor still shows all other findings.
 

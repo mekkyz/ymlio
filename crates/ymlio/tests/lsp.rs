@@ -471,6 +471,42 @@ fn a_comment_can_allow_a_value() {
 }
 
 #[test]
+fn an_offer_names_its_findings() {
+    let mut editor = start(&[]);
+    editor.open(URI, "yaml", "a: [no, 3.10, on]\n");
+    let found: Vec<Json> = editor.findings(URI).into_iter().map(|finding| finding.raw).collect();
+    let actions = editor.actions(URI, (0, 0), (0, 0), None);
+    let solved = |part: &str| -> Vec<Json> {
+        let mut with = actions.iter().filter(|action| action.title.contains(part));
+        with.next().unwrap().diagnostics.clone()
+    };
+    assert_eq!(solved("\"3.10\" in quotes"), found[1..2]);
+    assert_eq!(solved("true instead"), found[2..]);
+    assert_eq!(solved("ignore boolean-word"), [found[0].clone(), found[2].clone()]);
+    editor.change(URI, "a: \"x\nb: no\n");
+    let found = editor.findings(URI);
+    let actions = editor.actions(URI, (0, 0), (0, 0), None);
+    assert_eq!(actions[0].diagnostics, [found[0].raw.clone()]);
+    bye(editor);
+}
+
+#[test]
+fn a_finding_leads_to_its_rule() {
+    let link = |can: bool| {
+        let mut editor = Editor::start(env!("CARGO_BIN_EXE_ymlio"), &["lsp"]);
+        editor.hello(json!({"textDocument": {"publishDiagnostics": {"codeDescriptionSupport": can}}}));
+        editor.open(URI, "yaml", "a: no\n");
+        let found = editor.findings(URI).remove(0).raw;
+        bye(editor);
+        found
+            .has("codeDescription")
+            .then(|| found.get("codeDescription.href").text().to_string())
+    };
+    let page = "https://ymlio.com/docs/lint/#boolean-word";
+    assert_eq!((link(true).as_deref(), link(false)), (Some(page), None));
+}
+
+#[test]
 fn a_repair_names_its_line_and_changes_nothing_else() {
     let place = Workplace::new(&[]);
     for (text, line, title) in [

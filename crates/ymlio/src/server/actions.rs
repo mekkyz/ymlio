@@ -1,6 +1,6 @@
 //! What an editor can offer at a finding: possible repairs, and another form of a value.
 
-use super::message::Places;
+use super::findings::Shown;
 use std::ops::Range;
 use ymlio_core::compare::{Data, compare};
 use ymlio_core::json::string;
@@ -18,6 +18,14 @@ const MOST_VALUES: usize = 10;
 pub(super) struct Offer {
     title: String,
     text: String,
+    solves: Solves,
+}
+
+/// Which findings of the line are gone with an offer.
+#[derive(Clone, Copy)]
+enum Solves {
+    Rule(Rule),
+    Place(Place),
 }
 
 /// The offers for the findings of one line. `repairs` keeps the ones of this text, because looking for them takes a moment.
@@ -58,7 +66,8 @@ fn possible_repairs(text: &str) -> Vec<Offer> {
         let title = title(&repair, text);
         if offers.iter().all(|known| known.title != title) {
             let text = repair.text;
-            offers.push(Offer { title, text });
+            let solves = Solves::Rule(Rule::Syntax);
+            offers.push(Offer { title, text, solves });
         }
     }
     offers
@@ -108,6 +117,7 @@ fn in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     Some(Offer {
         title,
         text: with_value(tree, &value, value.text, ReadAs::Text)?,
+        solves: Solves::Place(finding.place),
     })
 }
 
@@ -121,6 +131,7 @@ fn as_switch(tree: &Tree, finding: &Finding) -> Option<Offer> {
     Some(Offer {
         title,
         text: with_value(tree, &value, &is_on.to_string(), ReadAs::Yaml)?,
+        solves: Solves::Place(finding.place),
     })
 }
 
@@ -133,7 +144,11 @@ fn color_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     let after = parse(&text);
     let report = compare(&Data::read(tree).ok()?, &Data::read(&after).ok()?);
     let is_one = report.is_complete && report.differences.len() == 1;
-    is_one.then_some(Offer { title, text })
+    is_one.then_some(Offer {
+        title,
+        text,
+        solves: Solves::Place(finding.place),
+    })
 }
 
 /// `*.example.com` as a text. `None` for a key, and behind `<<`, where only a map can be.
@@ -156,7 +171,11 @@ fn star_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     };
     let title = format!("Write {} in quotes", excerpt(star));
     let text = replaced(tree, span, &quoted);
-    has_one_less(tree, &parse(&text)).then_some(Offer { title, text })
+    has_one_less(tree, &parse(&text)).then_some(Offer {
+        title,
+        text,
+        solves: Solves::Place(finding.place),
+    })
 }
 
 fn all_nodes(tree: &Tree) -> impl Iterator<Item = NodeId> {
@@ -242,7 +261,11 @@ fn with_other_character(tree: &Tree, finding: &Finding, letter: char, new: &str)
         "{what} the invisible character U+{:04X}{times}{more}",
         u32::from(letter)
     );
-    is_better.then_some(Offer { title, text })
+    is_better.then_some(Offer {
+        title,
+        text,
+        solves: Solves::Place(finding.place),
+    })
 }
 
 /// The line with a comment that allows all findings of a rule there. `None` if no comment can be at its end.
@@ -267,7 +290,11 @@ fn allowed(tree: &Tree, findings: &[&Finding], rule: Rule) -> Option<Offer> {
     let is_allowed = after.problems().is_empty() && new.findings.len() + count == old.findings.len();
     let what = if count > 1 { format!("all {count}") } else { "it".into() };
     let title = format!("Allow {what} on this line with {comment}");
-    (is_allowed && has_same_data(tree, &after)).then_some(Offer { title, text })
+    (is_allowed && has_same_data(tree, &after)).then_some(Offer {
+        title,
+        text,
+        solves: Solves::Rule(rule),
+    })
 }
 
 /// `# ymlio: ignore RULE`, where a comma and another rule can follow.
@@ -325,13 +352,21 @@ fn with_value(tree: &Tree, value: &Value, new: &str, read_as: ReadAs) -> Option<
 
 impl Offer {
     /// A `CodeAction` with one edit from the first to the last changed character.
-    pub(super) fn action(&self, uri: &str, version: i64, old: &str, places: &Places) -> String {
-        let (span, new) = difference(old, &self.text);
-        let edit = format!(r#"{{"range":{},"newText":{}}}"#, places.range(span), string(new));
-        let document = format!(r#"{{"uri":{},"version":{version}}}"#, string(uri));
+    pub(super) fn action(&self, version: i64, findings: &[&Finding], shown: &Shown) -> String {
+        let (span, new) = difference(shown.text, &self.text);
+        let edit = format!(r#"{{"range":{},"newText":{}}}"#, shown.places.range(span), string(new));
+        let document = format!(r#"{{"uri":{},"version":{version}}}"#, string(shown.uri));
         let changes = format!(r#"{{"textDocument":{document},"edits":[{edit}]}}"#);
-        let title = string(&self.title);
-        format!(r#"{{"title":{title},"kind":"quickfix","edit":{{"documentChanges":[{changes}]}}}}"#)
+        let is_solved = |finding: &&&Finding| match self.solves {
+            Solves::Rule(rule) => finding.rule == rule,
+            Solves::Place(place) => finding.place == place,
+        };
+        let solved = findings.iter().filter(is_solved).take(MOST_VALUES);
+        let solved: Vec<_> = solved.map(|finding| shown.one(finding)).collect();
+        let (title, solved) = (string(&self.title), solved.join(","));
+        format!(
+            r#"{{"title":{title},"kind":"quickfix","diagnostics":[{solved}],"edit":{{"documentChanges":[{changes}]}}}}"#
+        )
     }
 }
 

@@ -22,7 +22,7 @@ const MOST_LINES: usize = 6;
 pub(super) fn play_input(input: &[u8]) {
     let mut server = Server::new(Vec::new());
     server.state = State::Running;
-    server.takes_edits = true;
+    server.abilities.takes_edits = true;
     let texts = std::str::from_utf8(input)
         .into_iter()
         .flat_map(|input| input.split("\n====\n"));

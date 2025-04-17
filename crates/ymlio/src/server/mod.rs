@@ -1,12 +1,14 @@
 //! A language server: it gets the text of an editor and answers with the findings of `ymlio lint`.
 
 mod actions;
+mod findings;
 mod message;
 #[cfg(any(test, fuzzing))]
 mod wild;
 
 use crate::failure::Answer;
 use actions::{Offer, offers};
+use findings::{Abilities, Shown};
 use message::{Field, Incoming, Places, parse, read};
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -14,7 +16,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, channel};
 use ymlio_core::json::string;
 use ymlio_core::lint::{Finding, Report, Rule, lint_all};
-use ymlio_core::{Place, Problem};
 
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
@@ -79,8 +80,7 @@ struct Server {
     ignored: Vec<Rule>,
     check: Check,
     state: State,
-    /// True if the editor can apply an edit that is only for one version of a text.
-    takes_edits: bool,
+    abilities: Abilities,
     /// `None` if the newest text is not known.
     texts: BTreeMap<String, Option<OpenText>>,
     /// The open texts that were not checked yet, in the order of their changes.
@@ -93,7 +93,7 @@ impl Server {
             ignored,
             check: lint_all,
             state: State::New,
-            takes_edits: false,
+            abilities: Abilities::default(),
             texts: BTreeMap::new(),
             unchecked: Vec::new(),
         }
@@ -159,10 +159,8 @@ impl Server {
             (State::New, "initialize") => {
                 self.state = State::Running;
                 let version = string(env!("CARGO_PKG_VERSION"));
-                let can = |name| message.get(&format!("params.capabilities.{name}"));
-                self.takes_edits = can("workspace.workspaceEdit.documentChanges").is_some_and(Field::is_true)
-                    && can("textDocument.codeAction.codeActionLiteralSupport").is_some();
-                let actions = if self.takes_edits {
+                self.abilities = Abilities::of(message);
+                let actions = if self.abilities.takes_edits {
                     r#","codeActionProvider":{"codeActionKinds":["quickfix"]}"#
                 } else {
                     ""
@@ -232,7 +230,8 @@ impl Server {
         let report = open
             .report
             .get_or_insert_with(|| (self.check)(open.text.as_bytes(), &self.ignored));
-        Some(published(uri, Some(open.version), &shown(report, &places)))
+        let shown = Shown::new(uri, &open.text, &places, self.abilities);
+        Some(published(uri, Some(open.version), &shown.all(report)))
     }
 
     /// The offers for the first selected line. `None` if there can be none.
@@ -240,7 +239,7 @@ impl Server {
         // some editors apply what they get while saving, and nobody has looked at it then
         let is_wanted = |kind: Field| kind.text().is_some_and(|kind| kind.is_empty() || kind == "quickfix");
         let only = message.get("params.context.only").map(Field::items);
-        if !self.takes_edits || only.is_some_and(|kinds| !kinds.into_iter().any(is_wanted)) {
+        if !self.abilities.takes_edits || only.is_some_and(|kinds| !kinds.into_iter().any(is_wanted)) {
             return None;
         }
         let uri = message.get("params.textDocument.uri")?.text()?;
@@ -257,9 +256,10 @@ impl Server {
         let findings = &report.findings;
         let is_here = |finding: &&Finding| i64::try_from(finding.place.line).is_ok_and(|here| here == line + 1);
         let here: Vec<&Finding> = findings.iter().filter(is_here).collect();
-        let offers = offers(text, &here, &mut open.repairs, !uri.ends_with(".json"));
         let places = Places::new(text);
-        let action = |offer: &Offer| offer.action(&uri, open.version, text, &places);
+        let shown = Shown::new(&uri, text, &places, self.abilities);
+        let action = |offer: &Offer| offer.action(open.version, &here, &shown);
+        let offers = offers(text, &here, &mut open.repairs, !uri.ends_with(".json"));
         Some(offers.iter().map(action).collect())
     }
 }
@@ -292,100 +292,6 @@ fn published(uri: &str, version: Option<i64>, findings: &[String]) -> String {
     let (uri, findings) = (string(uri), findings.join(","));
     let params = format!(r#"{{"uri":{uri},{version}"diagnostics":[{findings}]}}"#);
     format!(r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{params}}}"#)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Severity {
-    Error = 1,
-    Warning = 2,
-    Information = 3,
-    Hint = 4,
-}
-
-/// An editor gets all of them again after each change, and 100,000 are 28 MB.
-const MOST_FINDINGS: usize = 1000;
-
-/// If there are too many, the errors come first and a note names the number.
-fn shown(report: &Report, places: &Places) -> Vec<String> {
-    let mut found = Vec::new();
-    if let Some(place) = report.template {
-        let message = "This is a template and not checked, because this line only becomes YAML when the template runs.";
-        found.push(diagnostic(places, (place, place), Severity::Hint, None, message));
-    }
-    let count = report.wrong_comments.len() + report.findings.len() + report.notes.len();
-    if count > MOST_FINDINGS {
-        let message = format!(
-            "There are {count} findings, and only {MOST_FINDINGS} of them are shown here. 'ymlio lint' lists all."
-        );
-        found.push(diagnostic(
-            places,
-            (START, START),
-            Severity::Information,
-            None,
-            &message,
-        ));
-    }
-    let comments = report
-        .wrong_comments
-        .iter()
-        .map(|problem| wrong_comment(problem, places));
-    let with_severity = |wanted: Severity| {
-        let severity = |finding: &Finding| {
-            if finding.rule.is_error() {
-                Severity::Error
-            } else {
-                Severity::Warning
-            }
-        };
-        let findings = report
-            .findings
-            .iter()
-            .filter(move |finding| severity(finding) == wanted);
-        findings.map(move |finding| {
-            let message = format!("{} {}", finding.message, finding.fix);
-            diagnostic(
-                places,
-                (finding.place, finding.end),
-                wanted,
-                Some(finding.rule),
-                &message,
-            )
-        })
-    };
-    let notes = report.notes.iter().map(|note| {
-        let place = note.place.unwrap_or(START);
-        diagnostic(places, (place, place), Severity::Information, None, &note.message)
-    });
-    let findings = with_severity(Severity::Error).chain(with_severity(Severity::Warning));
-    found.extend(comments.chain(findings).chain(notes).take(MOST_FINDINGS));
-    found
-}
-
-/// A comment names a rule that does not exist.
-fn wrong_comment(problem: &Problem, places: &Places) -> String {
-    let place = problem.place.unwrap_or(START);
-    let message = [problem.message.as_str(), &problem.hint].join(", ");
-    let message = message.trim_end_matches(", ");
-    diagnostic(places, (place, place), Severity::Error, None, message)
-}
-
-const START: Place = Place {
-    offset: 0,
-    line: 1,
-    column: 1,
-};
-
-fn diagnostic(
-    places: &Places,
-    (start, end): (Place, Place),
-    severity: Severity,
-    rule: Option<Rule>,
-    message: &str,
-) -> String {
-    let range = places.range(start.offset..end.offset);
-    let code = rule.map(|rule| format!(r#""code":"{rule}","#)).unwrap_or_default();
-    let (severity, message) = (severity as i32, string(message));
-    format!(r#"{{"range":{range},"severity":{severity},{code}"source":"ymlio","message":{message}}}"#)
 }
 
 #[cfg(test)]
