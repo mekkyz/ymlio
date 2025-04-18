@@ -257,7 +257,7 @@ impl Server {
         let is_here = |finding: &&Finding| i64::try_from(finding.place.line).is_ok_and(|here| here == line + 1);
         let here: Vec<&Finding> = findings.iter().filter(is_here).collect();
         let places = Places::new(text);
-        let shown = Shown::new(&uri, text, &places, self.abilities);
+        let shown = Shown::new(&uri, text, &places, self.abilities).with_first_keys(&here);
         let action = |offer: &Offer| offer.action(open.version, &here, &shown);
         let offers = offers(text, &here, &mut open.repairs, !uri.ends_with(".json"));
         Some(offers.iter().map(action).collect())

@@ -507,6 +507,29 @@ fn a_finding_leads_to_its_rule() {
 }
 
 #[test]
+fn a_key_leads_to_its_first_place() {
+    let related = |can: bool, text: &str| {
+        let mut editor = Editor::start(env!("CARGO_BIN_EXE_ymlio"), &["lsp"]);
+        editor.hello(json!({"textDocument": {"publishDiagnostics": {"relatedInformation": can}}}));
+        editor.open(URI, "yaml", text);
+        let found = editor.findings(URI).into_iter();
+        let found: Vec<_> = found
+            .map(|finding| finding.raw.get("relatedInformation").clone())
+            .collect();
+        bye(editor);
+        found
+    };
+    let text = "\u{1f389}: {b: 1, cd: 2}\n---\nab: 1\nx: {c: no,\n  c: 2}\nab: 2\nab: 3\n";
+    let at = |line: usize, start: usize, end: usize| {
+        let range = json!({"start": {"line": line, "character": start}, "end": {"line": line, "character": end}});
+        json!([{"location": {"uri": URI, "range": range}, "message": "The first one is here."}])
+    };
+    let expected = [Json::Null, at(3, 4, 5), at(2, 0, 2), at(2, 0, 2)];
+    assert_eq!(related(true, text), expected);
+    assert_eq!(related(false, text), [Json::Null, Json::Null, Json::Null, Json::Null]);
+}
+
+#[test]
 fn a_repair_names_its_line_and_changes_nothing_else() {
     let place = Workplace::new(&[]);
     for (text, line, title) in [

@@ -1,9 +1,10 @@
 //! The findings of lint in the form of the Language Server Protocol.
 
 use super::message::{Field, Places};
+use std::collections::{HashMap, HashSet};
 use ymlio_core::json::string;
 use ymlio_core::lint::{Finding, Report, Rule};
-use ymlio_core::{Place, Problem};
+use ymlio_core::{DoubleKey, Place, Problem, Span, parse};
 
 /// An editor gets all of them again after each change, and 100,000 are 28 MB.
 const MOST_FINDINGS: usize = 1000;
@@ -15,6 +16,8 @@ pub(super) struct Abilities {
     pub takes_edits: bool,
     /// Opens the page of a rule.
     pub opens_links: bool,
+    /// Jumps to a second place of a finding.
+    pub jumps: bool,
 }
 
 impl Abilities {
@@ -26,6 +29,7 @@ impl Abilities {
             takes_edits: can("workspace.workspaceEdit.documentChanges")
                 && get("textDocument.codeAction.codeActionLiteralSupport").is_some(),
             opens_links: can("textDocument.publishDiagnostics.codeDescriptionSupport"),
+            jumps: can("textDocument.publishDiagnostics.relatedInformation"),
         }
     }
 }
@@ -50,6 +54,8 @@ pub(super) struct Shown<'t> {
     pub text: &'t str,
     pub places: &'t Places<'t>,
     abilities: Abilities,
+    /// For each key that is there again, the range of the first one.
+    first_keys: HashMap<usize, String>,
 }
 
 impl<'t> Shown<'t> {
@@ -59,11 +65,38 @@ impl<'t> Shown<'t> {
             text,
             places,
             abilities,
+            first_keys: HashMap::new(),
         }
     }
 
+    pub(super) fn with_first_keys(mut self, findings: &[&Finding]) -> Shown<'t> {
+        let twice = findings.iter().filter(|finding| finding.rule == Rule::DuplicateKey);
+        let twice: HashSet<usize> = twice.map(|finding| finding.place.offset).collect();
+        if !self.abilities.jumps || twice.is_empty() {
+            return self;
+        }
+        let tree = parse(self.text);
+        let keys = tree.double_keys().into_iter();
+        let spans =
+            keys.map(|DoubleKey { first, second }| (tree.node(first).span, tree.node(second).span.start as usize));
+        let mut spans: Vec<_> = spans.filter(|(_, second)| twice.contains(second)).collect();
+        // places are found faster in their order
+        spans.sort_unstable();
+        let range = |(first, second): (Span, usize)| (second, self.places.range(first.range()));
+        self.first_keys = spans.into_iter().map(range).collect();
+        self
+    }
+
     /// If there are too many, the errors come first and a note names the number.
-    pub(super) fn all(&self, report: &Report) -> Vec<String> {
+    pub(super) fn all(self, report: &Report) -> Vec<String> {
+        let errors = report.findings.iter().filter(|finding| finding.rule.is_error());
+        let others = report.findings.iter().filter(|finding| !finding.rule.is_error());
+        let findings: Vec<_> = errors.chain(others).take(MOST_FINDINGS).collect();
+        let shown = self.with_first_keys(&findings);
+        shown.these(report, &findings)
+    }
+
+    fn these(&self, report: &Report, findings: &[&Finding]) -> Vec<String> {
         let mut found = Vec::new();
         if let Some(place) = report.template {
             let message =
@@ -78,9 +111,7 @@ impl<'t> Shown<'t> {
             found.push(self.note(START, Severity::Information, &message));
         }
         let comments = report.wrong_comments.iter().map(|problem| self.wrong_comment(problem));
-        let errors = report.findings.iter().filter(|finding| finding.rule.is_error());
-        let others = report.findings.iter().filter(|finding| !finding.rule.is_error());
-        let findings = errors.chain(others).map(|finding| self.one(finding));
+        let findings = findings.iter().map(|finding| self.one(finding));
         let notes = report.notes.iter().map(|note| {
             let place = note.place.unwrap_or(START);
             self.note(place, Severity::Information, &note.message)
@@ -97,6 +128,19 @@ impl<'t> Shown<'t> {
         };
         let message = format!("{} {}", finding.message, finding.fix);
         self.diagnostic((finding.place, finding.end), severity, Some(finding.rule), &message)
+    }
+
+    /// The first place of a key that is there twice.
+    fn other_place(&self, start: Place, rule: Option<Rule>) -> Option<String> {
+        let range = self
+            .first_keys
+            .get(&start.offset)
+            .filter(|_| rule == Some(Rule::DuplicateKey))?;
+        let location = format!(r#"{{"uri":{},"range":{range}}}"#, string(self.uri));
+        let message = r#""The first one is here.""#;
+        Some(format!(
+            r#""relatedInformation":[{{"location":{location},"message":{message}}}],"#
+        ))
     }
 
     /// A comment names a rule that does not exist.
@@ -123,7 +167,8 @@ impl<'t> Shown<'t> {
             .filter(|_| self.abilities.opens_links)
             .map(|rule| format!(r##""codeDescription":{{"href":"https://ymlio.com/docs/lint/#{rule}"}},"##));
         let link = link.unwrap_or_default();
+        let other = self.other_place(start, rule).unwrap_or_default();
         let (severity, message) = (severity as i32, string(message));
-        format!(r#"{{"range":{range},"severity":{severity},{code}{link}"source":"ymlio","message":{message}}}"#)
+        format!(r#"{{"range":{range},"severity":{severity},{code}{link}{other}"source":"ymlio","message":{message}}}"#)
     }
 }
