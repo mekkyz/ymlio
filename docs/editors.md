@@ -83,6 +83,9 @@ With a wrong name in it, `ymlio lint` stops, but your editor still shows all oth
 In a file with more than 1,000 findings, you get the errors and the first of the others, and a note on line 1 says how many there are.
 `ymlio lint` lists all of them.
 
+Rest the cursor on a value and ask for its explanation, with `K` in Neovim or `space` and then `k` in Helix. You see what
+[`ymlio why`](commands/ymlio-why.md) says: how programs read the value, and which anchor or merge key brings it there.
+
 ## What you can choose
 
 | At | Your editor offers |

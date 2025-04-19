@@ -219,7 +219,7 @@ fn broken_messages_do_not_stop_the_server() {
     assert_eq!(code(&editor.answer(&Json::Null)), -32700);
     let large = 64 * 1024 * 1024 + 1;
     editor.send_bytes(format!("Content-Length: {large}\r\n\r\n{}", " ".repeat(large)).as_bytes());
-    assert_eq!(code(&editor.request("textDocument/hover", json!({}))), -32601);
+    assert_eq!(code(&editor.request("textDocument/definition", json!({}))), -32601);
     editor.notify("$/setTrace", json!({"value": "off"}));
     editor.open(URI, "yaml", "a: no\n");
     assert_eq!(editor.findings(URI).len(), 1);
@@ -527,6 +527,57 @@ fn a_key_leads_to_its_first_place() {
     let expected = [Json::Null, at(3, 4, 5), at(2, 0, 2), at(2, 0, 2)];
     assert_eq!(related(true, text), expected);
     assert_eq!(related(false, text), [Json::Null, Json::Null, Json::Null, Json::Null]);
+}
+
+#[test]
+fn hover_says_what_why_says() {
+    let place = Workplace::new(&[]);
+    let text = "\u{feff}x: &a # no\r\n  \u{1f389}: no # why\r\ny:\r\n  <<: *a\r\n  c: [1, 0o17]\r\n";
+    place.write("t.yml", text);
+    let mut editor = start(&[]);
+    editor.open(URI, "yaml", text);
+    let mut hover = |line: usize, character: usize| {
+        let position = json!({"line": line, "character": character});
+        let answer = editor.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": URI}, "position": position}),
+        );
+        let at = |edge: &str| answer.get(&format!("result.range.{edge}.character")).number();
+        let is_there = !answer.get("result").is_null();
+        is_there.then(|| {
+            (
+                answer.get("result.contents.value").text().to_string(),
+                at("start"),
+                at("end"),
+            )
+        })
+    };
+    for (line, character, path, start, end) in [
+        (1, 6, "x.\u{1f389}", 6, 8),
+        (1, 3, "x.\u{1f389}", 2, 4),
+        (0, 1, "x", 1, 2),
+        (3, 6, "y.<<", 6, 8),
+        (4, 10, "y.c[1]", 9, 13),
+    ] {
+        let expected = place.run(&["why", "t.yml", path]).output;
+        let found = hover(line, character);
+        assert_eq!(found, Some((expected.trim_end().to_string(), start, end)), "{path}");
+    }
+    for (line, character) in [(0, 8), (1, 12), (1, 0), (4, 5), (5, 0), (9, 0)] {
+        assert_eq!(hover(line, character), None, "{line}:{character}");
+    }
+    bye(editor);
+    for text in ["a: \"x\n", "{{- if x }}\na: no\n{{- end }}\n", "a: no\rb: 1\r", ""] {
+        let mut editor = start(&[]);
+        editor.open(URI, "yaml", text);
+        let params = json!({"textDocument": {"uri": URI}, "position": {"line": 0, "character": 3}});
+        assert_eq!(
+            *editor.request("textDocument/hover", params).get("result"),
+            Json::Null,
+            "{text:?}"
+        );
+        bye(editor);
+    }
 }
 
 #[test]

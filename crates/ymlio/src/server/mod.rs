@@ -2,6 +2,7 @@
 
 mod actions;
 mod findings;
+mod hover;
 mod message;
 #[cfg(any(test, fuzzing))]
 mod wild;
@@ -165,7 +166,8 @@ impl Server {
                 } else {
                     ""
                 };
-                let abilities = format!(r#"{{"textDocumentSync":{{"openClose":true,"change":1}}{actions}}}"#);
+                let abilities =
+                    format!(r#"{{"textDocumentSync":{{"openClose":true,"change":1}},"hoverProvider":true{actions}}}"#);
                 let server = format!(r#"{{"name":"ymlio","version":{version}}}"#);
                 success(id, &format!(r#"{{"capabilities":{abilities},"serverInfo":{server}}}"#))
             }
@@ -179,6 +181,7 @@ impl Server {
                 let actions = self.actions(message).unwrap_or_default();
                 success(id, &format!("[{}]", actions.join(",")))
             }
+            (State::Running, "textDocument/hover") => success(id, &self.hover(message).unwrap_or("null".into())),
             (State::Closing, _) | (_, "initialize") => failure(id, INVALID_REQUEST, "this comes at the wrong time"),
             _ => failure(id, UNKNOWN_METHOD, "ymlio does not know this method"),
         }
@@ -232,6 +235,15 @@ impl Server {
             .get_or_insert_with(|| (self.check)(open.text.as_bytes(), &self.ignored));
         let shown = Shown::new(uri, &open.text, &places, self.abilities);
         Some(published(uri, Some(open.version), &shown.all(report)))
+    }
+
+    fn hover(&self, message: Field) -> Option<String> {
+        let uri = message.get("params.textDocument.uri")?.text()?;
+        let get = |name| usize::try_from(message.get(name)?.number()?).ok();
+        let (line, character) = (get("params.position.line")?, get("params.position.character")?);
+        let open = self.texts.get(&uri)?.as_ref()?;
+        let is_known = !has_lone_return(&open.text);
+        is_known.then(|| hover::hover(&open.text, &Places::new(&open.text), line, character))?
     }
 
     /// The offers for the first selected line. `None` if there can be none.

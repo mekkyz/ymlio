@@ -54,6 +54,18 @@ fn play(server: &mut Server, version: i64, text: &str) {
         assert!(start <= end, "{text:?}");
     }
     let report = lint_all(text.as_bytes(), &[]);
+    for (line, content) in text.lines().enumerate().take(MOST_LINES) {
+        for character in 0..content.len().min(30) {
+            let place = format!(r#"{{"line":{line},"character":{character}}}"#);
+            let question = format!(r#"{{"params":{{"textDocument":{{"uri":"{URI}"}},"position":{place}}}}}"#);
+            let question = parse(&question).unwrap();
+            if let Some(answer) = server.hover(Field::of(&question).unwrap()) {
+                let answer = parse(&answer).expect("an answer can be read");
+                let (start, end) = range(text, Field::of(&answer).unwrap().get("range").unwrap());
+                assert!(start < end, "{text:?}");
+            }
+        }
+    }
     let mut lines: Vec<_> = report.findings.iter().map(|finding| finding.place.line).collect();
     lines.dedup();
     for line in lines.into_iter().take(MOST_LINES) {

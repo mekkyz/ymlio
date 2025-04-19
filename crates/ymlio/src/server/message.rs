@@ -152,6 +152,22 @@ impl<'t> Places<'t> {
         format!(r#"{{"line":{},"character":{character}}}"#, line - 1)
     }
 
+    /// The offset of a place that an editor names. `None` outside of the text.
+    pub(super) fn offset(&self, line: usize, character: usize) -> Option<usize> {
+        let mut start = 0;
+        for _ in 0..line {
+            let length = self.text.get(start..)?.find(['\n', '\r'])?;
+            start += length + break_length(self.text.as_bytes(), start + length);
+        }
+        let line = self.text.get(start..)?.split(['\n', '\r']).next()?;
+        let mut units = 0;
+        let before = line.chars().take_while(|letter| {
+            units += letter.len_utf16();
+            units <= character
+        });
+        Some(start + before.map(char::len_utf8).sum::<usize>())
+    }
+
     pub(super) fn range(&self, span: Range<usize>) -> String {
         format!(
             r#"{{"start":{},"end":{}}}"#,
@@ -252,6 +268,10 @@ mod tests {
         assert_eq!(at("x"), position(1, 1));
         assert_eq!(at("y"), position(2, 0));
         assert_eq!(places.position(text.len()), position(3, 0));
+        for (line, character, part) in [(0, 1, "a"), (0, 4, "b"), (0, 99, "\r\n"), (1, 1, "x"), (2, 0, "y")] {
+            assert_eq!(places.offset(line, character), text.find(part), "{part:?}");
+        }
+        assert_eq!((places.offset(3, 5), places.offset(4, 0)), (Some(text.len()), None));
         assert_eq!(
             places.range(0..text.len()),
             format!(r#"{{"start":{},"end":{}}}"#, position(0, 0), position(3, 0))
