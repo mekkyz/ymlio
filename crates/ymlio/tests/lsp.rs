@@ -685,6 +685,26 @@ fn an_editor_that_cannot_check_the_version_gets_no_offers() {
 }
 
 #[test]
+fn the_same_question_again_is_answered_at_once() {
+    let mut editor = start(&[]);
+    editor.open(URI, "yaml", &"- {a: no, b: 1}\n".repeat(1_500));
+    editor.findings(URI);
+    let first = std::time::Instant::now();
+    let actions = editor.actions(URI, (7, 0), (7, 0), None).len();
+    let first = first.elapsed();
+    let more = std::time::Instant::now();
+    for character in 0..10 {
+        assert_eq!(editor.actions(URI, (7, character), (7, character), None).len(), actions);
+    }
+    assert!(more.elapsed() < first * 5, "{first:?} {:?}", more.elapsed());
+    assert_ne!(
+        editor.actions(URI, (8, 0), (8, 0), None)[0].raw,
+        editor.actions(URI, (7, 0), (7, 0), None)[0].raw
+    );
+    bye(editor);
+}
+
+#[test]
 fn an_offer_is_for_the_newest_text() {
     let mut editor = start(&[]);
     editor.open(URI, "yaml", "a: no\n");

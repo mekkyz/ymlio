@@ -69,6 +69,8 @@ struct OpenText {
     /// What an editor asks for again at every move of the cursor.
     report: Option<Report>,
     repairs: Option<Vec<Offer>>,
+    /// The last line that was asked for, and its offers.
+    actions: Option<(i64, Vec<String>)>,
 }
 
 /// One input of the fuzz target: texts with a line of four equal signs between them.
@@ -206,12 +208,12 @@ impl Server {
         };
         self.unchecked.retain(|other| *other != uri);
         if let Some((text, version)) = text.zip(version) {
-            let (report, repairs) = (None, None);
             let open = OpenText {
                 version,
                 text,
-                report,
-                repairs,
+                report: None,
+                repairs: None,
+                actions: None,
             };
             self.texts.insert(uri.clone(), Some(open));
             self.unchecked.push(uri);
@@ -257,6 +259,9 @@ impl Server {
         let uri = message.get("params.textDocument.uri")?.text()?;
         let line = message.get("params.range.start.line")?.number()?;
         let open = self.texts.get_mut(&uri)?.as_mut()?;
+        if let Some((_, actions)) = open.actions.as_ref().filter(|(known, _)| *known == line) {
+            return Some(actions.clone());
+        }
         // some editors do not count a \r alone as the end of a line, so the edit would land somewhere else
         if has_lone_return(&open.text) {
             return None;
@@ -272,7 +277,9 @@ impl Server {
         let shown = Shown::new(&uri, text, &places, self.abilities).with_first_keys(&here);
         let action = |offer: &Offer| offer.action(open.version, &here, &shown);
         let offers = offers(text, &here, &mut open.repairs, !uri.ends_with(".json"));
-        Some(offers.iter().map(action).collect())
+        let actions: Vec<_> = offers.iter().map(action).collect();
+        open.actions = Some((line, actions.clone()));
+        Some(actions)
     }
 }
 
