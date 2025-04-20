@@ -1,5 +1,6 @@
 //! The findings of lint in the form of the Language Server Protocol.
 
+use super::hover::Form;
 use super::message::{Field, Places};
 use std::collections::{HashMap, HashSet};
 use ymlio_core::json::string;
@@ -18,18 +19,28 @@ pub(super) struct Abilities {
     pub opens_links: bool,
     /// Jumps to a second place of a finding.
     pub jumps: bool,
+    pub hover: Form,
 }
 
 impl Abilities {
     /// Reads `initialize`.
     pub(super) fn of(message: Field) -> Abilities {
         let get = |name| message.get(&format!("params.capabilities.{name}"));
+        let forms = get("textDocument.hover.contentFormat")
+            .map(Field::items)
+            .unwrap_or_default();
+        let is_plain = |form: &Field| form.text().is_some_and(|form| form == "plaintext");
         let can = |name| get(name).is_some_and(Field::is_true);
         Abilities {
             takes_edits: can("workspace.workspaceEdit.documentChanges")
                 && get("textDocument.codeAction.codeActionLiteralSupport").is_some(),
             opens_links: can("textDocument.publishDiagnostics.codeDescriptionSupport"),
             jumps: can("textDocument.publishDiagnostics.relatedInformation"),
+            hover: if forms.is_empty() || forms.iter().any(is_plain) {
+                Form::Plain
+            } else {
+                Form::Markdown
+            },
         }
     }
 }

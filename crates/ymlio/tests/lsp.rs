@@ -247,6 +247,13 @@ fn the_exit_code_says_if_the_editor_said_goodbye() {
 }
 
 #[test]
+fn a_goodbye_without_an_id_counts_too() {
+    let mut editor = start(&[]);
+    editor.notify("shutdown", Json::Null);
+    assert_eq!(editor.exit().0, Some(0));
+}
+
+#[test]
 fn requests_at_the_wrong_time_get_an_error() {
     let mut editor = Editor::start(env!("CARGO_BIN_EXE_ymlio"), &["lsp"]);
     let code = |answer: Json| answer.get("error.code").number();
@@ -578,6 +585,24 @@ fn hover_says_what_why_says() {
         );
         bye(editor);
     }
+}
+
+#[test]
+fn hover_has_a_form_that_the_editor_can_show() {
+    let hover = |forms: Json| {
+        let mut editor = Editor::start(env!("CARGO_BIN_EXE_ymlio"), &["lsp"]);
+        editor.hello(json!({"textDocument": {"hover": {"contentFormat": forms}}}));
+        editor.open(URI, "yaml", "a: x ```` y\n");
+        let params = json!({"textDocument": {"uri": URI}, "position": {"line": 0, "character": 3}});
+        let answer = editor.request("textDocument/hover", params);
+        bye(editor);
+        let get = |name: &str| answer.get(&format!("result.contents.{name}")).text().to_string();
+        (get("kind"), get("value"))
+    };
+    let (kind, plain) = hover(json!(["markdown", "plaintext"]));
+    assert_eq!((kind.as_str(), &plain), ("plaintext", &hover(Json::Null).1));
+    let markdown = format!("`````text\n{plain}\n`````");
+    assert_eq!(hover(json!(["markdown"])), ("markdown".to_string(), markdown));
 }
 
 #[test]

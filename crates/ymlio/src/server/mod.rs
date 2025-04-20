@@ -191,6 +191,12 @@ impl Server {
 
     /// Returns what the editor has to know at once.
     fn notice(&mut self, method: &str, message: Field) -> Vec<String> {
+        // Kate sends it without an id
+        if method == "shutdown" && self.state == State::Running {
+            self.state = State::Closing;
+            self.unchecked.clear();
+            return Vec::new();
+        }
         let document = message.get("params.textDocument");
         let get = |name| document.and_then(|document| document.get(name));
         let Some(uri) = get("uri").and_then(Field::text) else {
@@ -245,7 +251,15 @@ impl Server {
         let (line, character) = (get("params.position.line")?, get("params.position.character")?);
         let open = self.texts.get(&uri)?.as_ref()?;
         let is_known = !has_lone_return(&open.text);
-        is_known.then(|| hover::hover(&open.text, &Places::new(&open.text), line, character))?
+        is_known.then(|| {
+            hover::hover(
+                &open.text,
+                &Places::new(&open.text),
+                line,
+                character,
+                self.abilities.hover,
+            )
+        })?
     }
 
     /// The offers for the first selected line. `None` if there can be none.
