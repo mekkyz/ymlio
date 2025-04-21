@@ -6,7 +6,7 @@ Show the findings of lint in an editor, while you type.
 ymlio lsp [OPTIONS]
 ```
 
-An editor starts this command and talks to it over standard input and output, in the Language Server Protocol. The settings for Neovim and Helix are on the page `https://ymlio.com/docs/editors`.
+An editor starts this command and talks to it over standard input and output, in the Language Server Protocol. The settings for your editor are on the page `https://ymlio.com/docs/editors`.
 
 The findings are the ones of `ymlio lint`, and a comment such as `# ymlio: ignore boolean-word` counts here too. At a mistake the editor offers the possible repairs, and at a word such as no the quotes, true or false, or a comment that allows it. Nothing changes before you choose one, and only the editor writes the file. If you ask your editor about a value, it shows what `ymlio why` says.
 
@@ -20,7 +20,7 @@ ymlio lsp
 ymlio lsp --ignore boolean-word,lost-zero
 ```
 
-Where the settings for Neovim and Helix belong is in [See mistakes in your editor while you type](../editors.md).
+Where the settings for your editor belong is in [See mistakes in your editor while you type](../editors.md).
 
 ## Flags
 

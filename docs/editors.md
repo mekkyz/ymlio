@@ -3,8 +3,9 @@
 `ymlio lsp` shows the findings of [`ymlio lint`](lint.md) in your editor, at the place where they are. Your editor starts it by itself and
 stops it again, so you only write a few lines of settings once. You need [ymlio on your computer](installation.md).
 
-It works in every editor that speaks the Language Server Protocol and lets you name a program for it, such as Neovim and Helix. VS Code, Zed
-and the editors of JetBrains need an extension for that, and there is none for `ymlio lsp` yet.
+It works in editors that speak the Language Server Protocol and let you name a program for it. The settings below are for
+[Neovim](#neovim), [Helix](#helix), [Emacs](#emacs), [Sublime Text](#sublime-text), [Kate](#kate) and [Zed](#zed).
+VS Code and the editors of JetBrains need an extension for that, and there is none for `ymlio lsp` yet.
 
 ## Neovim
 
@@ -66,6 +67,82 @@ can choose. With this in `~/.config/helix/config.toml`, you see the text below t
 cursor-line = "warning"
 ```
 
+## Emacs
+
+This needs Emacs 29.1 or newer. Install the mode for YAML once with `M-x package-install RET yaml-mode RET`, and write this into
+`~/.emacs.d/init.el`:
+
+```elisp
+;;; -*- lexical-binding: t -*-
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs '((yaml-mode yaml-ts-mode) . ("ymlio" "lsp"))))
+(add-hook 'yaml-mode-hook 'eglot-ensure)
+(add-hook 'yaml-ts-mode-hook 'eglot-ensure)
+```
+
+With the cursor on a marked word, its text is at the bottom. `M-x eglot-code-actions` shows what you can choose. If there is only one offer,
+newer versions such as Emacs 31.1 make the change at once, and `C-/` takes it back. ymlio runs in place of `yaml-language-server` there.
+
+## Sublime Text
+
+Install the package `LSP` with Package Control. Then write this into `LSP.sublime-settings` in the folder `Packages/User`, which
+`Preferences: Browse Packages` in the command palette opens:
+
+```json
+{
+  "clients": {
+    "ymlio": {
+      "enabled": true,
+      "command": ["ymlio", "lsp"],
+      "selector": "source.yaml"
+    }
+  }
+}
+```
+
+Rest the mouse on a marked word to see its text. `LSP: Code Action` in the command palette shows what you can choose.
+
+## Kate
+
+Write this into `~/.config/kate/lspclient/settings.json`. The first `command` is for older versions such as 23.08, the second one for
+newer ones such as 26.12:
+
+```json
+{
+  "servers": {
+    "yaml": {
+      "command": ["ymlio", "lsp"],
+      "servers": {
+        "ymlio": {
+          "command": ["ymlio", "lsp"]
+        }
+      }
+    }
+  }
+}
+```
+
+Kate asks once if it may start the program. Rest the mouse on a marked word to see its text, or open `Diagnostics` at the bottom. Kate shows
+the findings only and [no offers](#what-you-can-choose).
+
+## Zed
+
+Zed starts a program that it does not know only with an extension, and there is none for `ymlio lsp` yet. Without one, ymlio can run in
+place of the server for YAML that Zed has. You lose what that one does, such as completion and the check with a schema. Write this into
+`~/.config/zed/settings.json`:
+
+```json
+{
+  "lsp": {
+    "yaml-language-server": {
+      "binary": { "path": "ymlio", "arguments": ["lsp"] }
+    }
+  }
+}
+```
+
+Zed starts it after you have trusted the folder. `F8` leads to the next finding, and `Ctrl-.` shows what you can choose.
+
 ## What you see
 
 | In the editor | What it is |
@@ -101,7 +178,8 @@ A repair is a guess, so nothing changes before you choose one. If it changes mor
 the file, and its key for undo works as always.
 
 There are no quotes for a key such as `on`, for a value over several lines and for one that an alias uses in another place. A `.json` file
-gets no comments, and a file with the old line ends of Mac OS 9 no offers at all. An editor that does not say that it can apply such changes gets the findings only.
+gets no comments, and a file with the old line ends of Mac OS 9 no offers at all. An editor
+that does not say that it can apply such changes, such as Kate, gets the findings only.
 
 ## Leave out rules
 

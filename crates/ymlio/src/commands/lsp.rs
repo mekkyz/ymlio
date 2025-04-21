@@ -15,7 +15,7 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Show the findings of lint in an editor, while you type",
     text: "
 An editor starts this command and talks to it over standard input and output,
-in the Language Server Protocol. The settings for Neovim and Helix are on the
+in the Language Server Protocol. The settings for your editor are on the
 page https://ymlio.com/docs/editors.
 
 The findings are the ones of 'ymlio lint', and a comment such as

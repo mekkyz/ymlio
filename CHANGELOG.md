@@ -7,7 +7,7 @@ What changed for users of ymlio, the newest version first.
 ### Added
 
 - `ymlio lsp` shows the findings of `ymlio lint` in your editor while you type, and offers the possible repairs there. If you ask
-  about a value, it shows what `ymlio why` says. The settings for Neovim and Helix are on [a page of their own](docs/editors.md).
+  about a value, it shows what `ymlio why` says. The settings for six editors are on [a page of their own](docs/editors.md).
 
 ### Fixed
 
