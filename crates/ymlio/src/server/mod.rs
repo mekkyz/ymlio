@@ -11,7 +11,7 @@ use crate::failure::Answer;
 use actions::{Offer, offers};
 use findings::{Abilities, Shown};
 use message::{Field, Incoming, Places, parse, read};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, channel};
@@ -86,6 +86,8 @@ struct Server {
     abilities: Abilities,
     /// `None` if the newest text is not known.
     texts: BTreeMap<String, Option<OpenText>>,
+    /// The open files that cannot have comments.
+    json: BTreeSet<String>,
     /// The open texts that were not checked yet, in the order of their changes.
     unchecked: Vec<String>,
 }
@@ -98,6 +100,7 @@ impl Server {
             state: State::New,
             abilities: Abilities::default(),
             texts: BTreeMap::new(),
+            json: BTreeSet::new(),
             unchecked: Vec::new(),
         }
     }
@@ -212,6 +215,12 @@ impl Server {
             "textDocument/didClose" => None,
             _ => return Vec::new(),
         };
+        if method == "textDocument/didOpen" {
+            let language = get("languageId").and_then(Field::text).unwrap_or_default();
+            if language.starts_with("json") || uri.to_lowercase().ends_with(".json") {
+                self.json.insert(uri.clone());
+            }
+        }
         self.unchecked.retain(|other| *other != uri);
         if let Some((text, version)) = text.zip(version) {
             let open = OpenText {
@@ -229,6 +238,7 @@ impl Server {
         let findings = published(&uri, None, &[]);
         if method == "textDocument/didClose" {
             self.texts.remove(&uri);
+            self.json.remove(&uri);
         } else {
             self.texts.insert(uri, None);
         }
@@ -290,7 +300,7 @@ impl Server {
         let places = Places::new(text);
         let shown = Shown::new(&uri, text, &places, self.abilities).with_first_keys(&here);
         let action = |offer: &Offer| offer.action(open.version, &here, &shown);
-        let offers = offers(text, &here, &mut open.repairs, !uri.ends_with(".json"));
+        let offers = offers(text, &here, &mut open.repairs, !self.json.contains(&uri));
         let actions: Vec<_> = offers.iter().map(action).collect();
         open.actions = Some((line, actions.clone()));
         Some(actions)

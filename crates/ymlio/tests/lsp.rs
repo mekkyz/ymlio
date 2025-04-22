@@ -333,6 +333,32 @@ fn every_offer_on_a_line_names_its_place() {
 }
 
 #[test]
+fn a_title_says_that_another_line_changes() {
+    let offers = offers_with("Write", "a:\n  no\n", 1);
+    let expected = [
+        ("Write \"no\" in quotes (2 lines change)", "a: \"no\"\n"),
+        (
+            "Write false instead of \"no\" if it is a switch (2 lines change)",
+            "a: false\n",
+        ),
+    ];
+    assert_eq!(
+        offers,
+        expected.map(|(title, text)| (title.to_string(), text.to_string()))
+    );
+}
+
+#[test]
+fn a_large_text_gets_fewer_offers() {
+    let line = format!("- [{}]\n", ["22:22"; 12].join(", "));
+    let count = |size: usize| {
+        let more = "# a long comment that takes no time to check\n".repeat(size / 45);
+        offers_with("in quotes", &format!("{line}{more}"), 0).len()
+    };
+    assert_eq!((count(1_000), count(700_000), count(3_000_000)), (10, 2, 0));
+}
+
+#[test]
 fn a_switch_can_become_true_or_false() {
     for (text, line, title, expected) in [
         ("a: no\n", 0, "Write false instead of \"no\"", "a: false\n"),
@@ -355,6 +381,7 @@ fn a_switch_can_become_true_or_false() {
 #[test]
 fn colors_and_stars_get_quotes() {
     for (text, line, value, expected) in [
+        ("a: #fff \t\n", 0, "#fff", "a: \"#fff\"\n"),
         ("a: #fff\n", 0, "#fff", "a: \"#fff\"\n"),
         ("a:\r\n  -  #1a2B3c  \r\n", 1, "#1a2B3c", "a:\r\n  -  \"#1a2B3c\"  \r\n"),
         (
@@ -414,10 +441,33 @@ fn an_invisible_character_can_go() {
         let expected = [(title.to_string(), expected.to_string())];
         assert_eq!(offers_with("character U+", text, line), expected, "{text:?}");
     }
-    // the first becomes a switch, and the second can be the end of a line
-    for text in ["a: no\u{200b}\n", "a: x\u{85}y\n"] {
+    // each would get another meaning, or nobody can say which one was meant
+    for text in [
+        "a: no\u{200b}\n",
+        "a: x\u{85}y\n",
+        "a: \u{200b}# x\n",
+        "a: \u{200b}|\n",
+        "a: \u{200b}&x y\n",
+        "a: \u{200b}!t y\n",
+        "a: [x,\u{200b}]\n",
+        "a: \u{200b}*x\nb: &x 1\n",
+        "a: \u{feff}# x\n",
+        "a: x\u{a0}# y\nb: x\u{feff}\n",
+        "a: \u{200b}\n\n  b\n",
+        "a: \u{200b}# x\nb: x\u{feff}\n",
+        "a: [x,\u{feff}]\n",
+        "a: \u{feff}*x\n",
+        "a: \u{200b}{{ x }}y\n",
+        "a: \u{a0}{{ x }} {{ y }}\n",
+    ] {
         assert!(offers_with("character U+", text, 0).is_empty(), "{text:?}");
     }
+    // the lines below would lose a space too
+    assert!(offers_with("character U+", "a: |\n \u{200b} x\n  y\n", 1).is_empty());
+    // the invisible one would be a new finding
+    assert!(offers_with("in quotes", "a: {{ x\u{200b} }}\n", 0).is_empty());
+    assert_eq!(offers_with("character U+", "a: x\u{feff}y\n", 0)[0].1, "a: xy\n");
+    assert!(offers_with("character U+202E", "a: \u{202e}*\u{200b}x\n", 0).is_empty());
 }
 
 #[test]
@@ -471,9 +521,15 @@ fn a_comment_can_allow_a_value() {
         assert!(offers_with("Allow", text, line).is_empty(), "{text:?}");
     }
     let mut editor = start(&[]);
-    editor.open("file:///t.json", "json", "{\"a\": 1, \"a\": 2}\n");
-    assert_eq!(editor.findings("file:///t.json").len(), 1);
-    assert!(editor.actions("file:///t.json", (0, 0), (0, 0), None).is_empty());
+    for (uri, language) in [
+        ("file:///t.json", "yaml"),
+        ("file:///T.JSON", "yaml"),
+        ("untitled:1", "json"),
+    ] {
+        editor.open(uri, language, "{\"a\": 1, \"a\": 2}\n");
+        assert_eq!(editor.findings(uri).len(), 1);
+        assert!(editor.actions(uri, (0, 0), (0, 0), None).is_empty(), "{uri}");
+    }
     bye(editor);
 }
 

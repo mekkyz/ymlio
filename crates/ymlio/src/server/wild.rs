@@ -121,6 +121,11 @@ fn check(text: &str, version: i64, line: usize, findings: &[Finding], action: &s
         assert!(is_further, "{title}: {text:?} {changed:?}");
         return;
     }
+    let errors = |findings: &[Finding]| findings.iter().filter(|finding| finding.rule.is_error()).count();
+    assert!(
+        errors(&after.findings) <= errors(findings),
+        "{title}: {text:?} {changed:?}"
+    );
     let is_as_said = if title.contains(" in quotes") {
         new.contains(['"', '\''])
     } else if is_about_a_character {
@@ -214,6 +219,8 @@ mod tests {
     fn offers_help_in_small_texts() {
         for text in [
             "a: no\n",
+            "a: \u{202e}*\u{200b}x\nb:\n  no\n",
+            "a: \u{200b}# x\nb: [x, \u{200b}]\nc: \u{200b}|\n",
             "a: no",
             "\u{feff}a: no\r\nb: [on, \u{1f389}, 3.10]\r\n",
             "a: {b: no, c: {{ x }}, d: 010}\n---\ne: 1e3 # \u{e4}\n",

@@ -8,10 +8,15 @@ use ymlio_core::lint::{Finding, Rule, check, lint_all};
 use ymlio_core::preview::Preview;
 use ymlio_core::reader::Meaning;
 use ymlio_core::text::{excerpt, line_start};
-use ymlio_core::{Document, Editor, NodeId, Path, Place, ReadAs, Repair, SetOptions, Tree, parse, same_value};
+use ymlio_core::{
+    Document, Editor, Kind, NodeId, Path, Place, ReadAs, Repair, SetOptions, Style, Tree, parse, same_value,
+};
 
 /// An editor can ask with a whole file selected.
 const MOST_VALUES: usize = 10;
+
+/// Each value takes some checks of the whole text, and all other questions wait for them.
+const MOST_BYTES: usize = 2 << 20;
 
 /// A new text for the whole file, which nobody has chosen yet.
 #[derive(Clone)]
@@ -39,8 +44,9 @@ pub(super) fn offers(
     if findings.iter().any(|finding| finding.rule == Rule::Syntax) {
         offers.clone_from(repairs.get_or_insert_with(|| possible_repairs(text)));
     }
+    let most = MOST_BYTES.checked_div(text.len()).unwrap_or(0).min(MOST_VALUES);
     let values = findings.iter().filter(|finding| finding.rule != Rule::Syntax);
-    let values: Vec<_> = values.take(MOST_VALUES).collect();
+    let values: Vec<_> = values.take(most).collect();
     if !values.is_empty() {
         let tree = parse(text);
         for finding in values {
@@ -113,10 +119,15 @@ fn for_value(tree: &Tree, finding: &Finding) -> Vec<Offer> {
 
 fn in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     let value = value_at(tree, finding)?;
-    let title = format!("Write {} in quotes", excerpt(value.text));
+    let text = with_value(tree, &value, value.text, ReadAs::Text)?;
+    if finding.rule == Rule::TemplateBraces && !has_one_less(tree, &parse(&text)) {
+        return None;
+    }
+    let more = lines_that_change(tree.text(), &text);
+    let title = format!("Write {} in quotes{more}", excerpt(value.text));
     Some(Offer {
         title,
-        text: with_value(tree, &value, value.text, ReadAs::Text)?,
+        text,
         solves: Solves::Place(finding.place),
     })
 }
@@ -127,10 +138,15 @@ fn as_switch(tree: &Tree, finding: &Finding) -> Option<Offer> {
     let Meaning::Boolean(is_on) = tree.reading(value.node).yaml11 else {
         return None;
     };
-    let title = format!("Write {is_on} instead of {} if it is a switch", excerpt(value.text));
+    let text = with_value(tree, &value, &is_on.to_string(), ReadAs::Yaml)?;
+    let more = lines_that_change(tree.text(), &text);
+    let title = format!(
+        "Write {is_on} instead of {} if it is a switch{more}",
+        excerpt(value.text)
+    );
     Some(Offer {
         title,
-        text: with_value(tree, &value, &is_on.to_string(), ReadAs::Yaml)?,
+        text,
         solves: Solves::Place(finding.place),
     })
 }
@@ -139,6 +155,9 @@ fn as_switch(tree: &Tree, finding: &Finding) -> Option<Offer> {
 fn color_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     let span = finding.place.offset..finding.end.offset;
     let color = tree.text().get(span.clone())?;
+    // PyYAML refuses a tab behind quotes
+    let rest = tree.text().get(span.end..)?.split(['\n', '\r']).next()?;
+    let span = span.start..span.end + if rest.contains('\t') { rest.len() } else { 0 };
     let title = format!("Write \"{color}\" in quotes");
     let text = replaced(tree, span, &format!("\"{color}\""));
     let after = parse(&text);
@@ -189,10 +208,50 @@ fn replaced(tree: &Tree, span: Range<usize>, new: &str) -> String {
     text
 }
 
-/// True if both can be read, and the new text has one finding less.
+/// True if both can be read, and the only change for lint is that one finding is gone.
 fn has_one_less(before: &Tree, after: &Tree) -> bool {
     let can_be_read = before.problems().is_empty() && after.problems().is_empty();
-    can_be_read && check(before).len() == check(after).len() + 1
+    let (old, new) = (check(before), check(after));
+    let count = |findings: &[Finding], rule| findings.iter().filter(|finding| finding.rule == rule).count();
+    let is_new = |rule: Rule| count(&new, rule) > count(&old, rule);
+    can_be_read && old.len() == new.len() + 1 && !Rule::ALL.into_iter().any(is_new)
+}
+
+/// False if something else gets another meaning, such as a # that is a comment without the character before it.
+fn is_same_but_for(letter: char, before: &Tree, after: &Tree) -> bool {
+    let cleaned = |text: &str| text.replace(letter, if letter.is_whitespace() { " " } else { "" });
+    let shape = |tree: &Tree, id: NodeId| {
+        let node = tree.node(id);
+        let text = match node.kind {
+            Kind::Scalar if node.style == Style::Plain => cleaned(&tree.value(id)).trim_matches(' ').to_string(),
+            Kind::Scalar => cleaned(&tree.value(id)),
+            Kind::Alias => cleaned(tree.alias(id)),
+            Kind::Map | Kind::List => String::new(),
+        };
+        let (anchor, has_tag) = (tree.anchor(id).map(cleaned), node.tag.is_some());
+        (node.kind, node.style, anchor, has_tag, text)
+    };
+    if after.is_template() && !before.is_template() {
+        return false;
+    }
+    let (mut old, mut new) = (all_nodes(before), all_nodes(after));
+    loop {
+        match (old.next(), new.next()) {
+            (None, None) => return true,
+            (Some(old), Some(new)) if shape(before, old) == shape(after, new) => {}
+            _ => return false,
+        }
+    }
+}
+
+/// The same check for a file with characters that none may have, with one in their place that a text can have.
+fn is_same_when_allowed(letter: char, before: &Tree, after: &Tree) -> bool {
+    const ALLOWED: char = '\u{200b}';
+    let is_refused = |other: char| other == '\u{feff}' || other.is_control() && !matches!(other, '\n' | '\r' | '\t');
+    let allowed = |other: char| if is_refused(other) { ALLOWED } else { other };
+    let [old, new] = [before, after].map(|tree| tree.text().chars().map(allowed).collect::<String>());
+    let (old, new) = (parse(&old), parse(&new));
+    !old.problems().is_empty() || is_same_but_for(allowed(letter), &old, &new)
 }
 
 fn without_character(tree: &Tree, finding: &Finding) -> Vec<Option<Offer>> {
@@ -212,7 +271,7 @@ fn without_character(tree: &Tree, finding: &Finding) -> Vec<Option<Offer>> {
 
 /// Lint has one finding for the same character in a whole value, and leaves out those that belong there.
 fn with_other_character(tree: &Tree, finding: &Finding, letter: char, new: &str) -> Option<Offer> {
-    const MOST: usize = 20;
+    let most = MOST_BYTES.checked_div(tree.text().len()).unwrap_or(0).clamp(1, 20);
     let first = finding.place.offset;
     let is_inside = |id: &NodeId| !tree.node(*id).is_collection() && tree.node(*id).span.range().contains(&first);
     let mut end = match all_nodes(tree).find(is_inside) {
@@ -221,7 +280,7 @@ fn with_other_character(tree: &Tree, finding: &Finding, letter: char, new: &str)
     };
     let mut text = tree.text().to_string();
     let (mut next, mut count) = (Some(first), 0);
-    while let Some(at) = next.filter(|_| count < MOST) {
+    while let Some(at) = next.filter(|_| count < most) {
         text.replace_range(at..at + letter.len_utf8(), new);
         end -= letter.len_utf8() - new.len();
         count += 1;
@@ -237,14 +296,15 @@ fn with_other_character(tree: &Tree, finding: &Finding, letter: char, new: &str)
     }
     let after = parse(&text);
     let is_better = if tree.problems().is_empty() {
-        has_one_less(tree, &after)
+        has_one_less(tree, &after) && is_same_but_for(letter, tree, &after)
     } else {
         // the next mistake is further down, or there is none
         let is_behind = |place: Place| place.offset > first;
-        after
+        let is_further = after
             .problems()
             .first()
-            .is_none_or(|problem| problem.place.is_some_and(is_behind))
+            .is_none_or(|problem| problem.place.is_some_and(is_behind));
+        is_further && is_same_when_allowed(letter, tree, &after)
     };
     let what = if new.is_empty() {
         "Delete"

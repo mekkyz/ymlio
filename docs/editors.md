@@ -178,7 +178,7 @@ A repair is a guess, so nothing changes before you choose one. If it changes mor
 the file, and its key for undo works as always.
 
 There are no quotes for a key such as `on`, for a value over several lines and for one that an alias uses in another place. A `.json` file
-gets no comments, and a file with the old line ends of Mac OS 9 no offers at all. An editor
+gets no comments, a file over 2 MB only repairs, and a file with the old line ends of Mac OS 9 no offers at all. An editor
 that does not say that it can apply such changes, such as Kate, gets the findings only.
 
 ## Leave out rules
