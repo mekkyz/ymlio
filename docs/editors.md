@@ -80,13 +80,14 @@ This needs Emacs 29.1 or newer. Install the mode for YAML once with `M-x package
 (add-hook 'yaml-ts-mode-hook 'eglot-ensure)
 ```
 
-With the cursor on a marked word, its text is at the bottom. `M-x eglot-code-actions` shows what you can choose. If there is only one offer,
-newer versions such as Emacs 31.1 make the change at once, and `C-/` takes it back. ymlio runs in place of `yaml-language-server` there.
+With the cursor on a marked word, its text is at the bottom, and `C-h .` shows all of it. `M-x eglot-code-actions` shows what you can
+choose. If there is only one offer, newer versions such as Emacs 31.1 make the change at once, and `C-/` takes it back. ymlio runs in place
+of `yaml-language-server` there.
 
 ## Sublime Text
 
-Install the package `LSP` with Package Control. Then write this into `LSP.sublime-settings` in the folder `Packages/User`, which
-`Preferences: Browse Packages` in the command palette opens:
+Install the package `LSP` with Package Control. Then write this into `LSP.sublime-settings` in the folder `User`, inside the
+one that `Preferences: Browse Packages` in the command palette opens:
 
 ```json
 {
@@ -123,7 +124,7 @@ newer ones such as 26.12:
 ```
 
 Kate asks once if it may start the program. Rest the mouse on a marked word to see its text, or open `Diagnostics` at the bottom. Kate shows
-the findings only and [no offers](#what-you-can-choose).
+findings and explanations, but [no offers](#what-you-can-choose).
 
 ## Zed
 
@@ -160,7 +161,8 @@ With a wrong name in it, `ymlio lint` stops, but your editor still shows all oth
 In a file with more than 1,000 findings, you get the errors and the first of the others, and a note on line 1 says how many there are.
 `ymlio lint` lists all of them.
 
-Rest the cursor on a value and ask for its explanation, with `K` in Neovim or `space` and then `k` in Helix. You see what
+Rest the cursor on a value and ask for its explanation, with `K` in Neovim, `space` and then `k` in Helix, or `C-h .` in
+Emacs. In Sublime Text, Kate and Zed, rest the mouse on it. You see what
 [`ymlio why`](commands/ymlio-why.md) says: how programs read the value, and which anchor or merge key brings it there.
 
 ## What you can choose
@@ -174,12 +176,12 @@ Rest the cursor on a value and ask for its explanation, with `K` in Neovim or `s
 | an invisible character | to delete it, or a normal space in its place |
 | every warning | a comment such as `# ymlio: ignore boolean-word`, which allows it on this line |
 
-A repair is a guess, so nothing changes before you choose one. If it changes more than one line, it says how many. Only your editor writes
+A repair is a guess, so nothing changes before you ask for it. If it changes more than one line, it says how many. Only your editor writes
 the file, and its key for undo works as always.
 
 There are no quotes for a key such as `on`, for a value over several lines and for one that an alias uses in another place. A `.json` file
 gets no comments, a file over 2 MB only repairs, and a file with the old line ends of Mac OS 9 no offers at all. An editor
-that does not say that it can apply such changes, such as Kate, gets the findings only.
+that does not say that it can apply such changes, such as Kate, gets no offers.
 
 ## Leave out rules
 
