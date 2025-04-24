@@ -629,6 +629,24 @@ fn hover_says_what_why_says() {
     for (line, character) in [(0, 8), (1, 12), (1, 0), (4, 5), (5, 0), (9, 0)] {
         assert_eq!(hover(line, character), None, "{line}:{character}");
     }
+    editor.change(URI, "a: 1\nb: {c: no, c: 2}\na: 3 # x\n");
+    let mut hover = |line: usize, character: usize| {
+        let position = json!({"line": line, "character": character});
+        let params = json!({"textDocument": {"uri": URI}, "position": position});
+        let answer = editor.request("textDocument/hover", params);
+        let value = answer.get("result.contents.value");
+        (!value.is_null()).then(|| value.text().to_string())
+    };
+    let twice = |key: &str, first: usize, second: usize| {
+        Some(format!(
+            "the key {key} appears twice, on line {first} and on line {second}, remove one of them"
+        ))
+    };
+    for (line, character) in [(0, 0), (0, 3), (2, 0), (2, 3)] {
+        assert_eq!(hover(line, character), twice("a", 1, 3), "{line}:{character}");
+    }
+    assert_eq!(hover(1, 7), twice("b.c", 2, 2));
+    assert_eq!((hover(2, 6), hover(1, 0).is_some()), (None, true));
     bye(editor);
     for text in ["a: \"x\n", "{{- if x }}\na: no\n{{- end }}\n", "a: no\rb: 1\r", ""] {
         let mut editor = start(&[]);

@@ -23,14 +23,22 @@ pub(super) fn hover(text: &str, places: &Places, line: usize, character: usize, 
     }
     let place = tree.place(u32::try_from(at).ok()?);
     let (document, path) = tree.locate_line(place.line, Some(place.column)).ok()?;
-    let found = tree.find(document, &path).ok()?;
-    let below = found
-        .key
-        .into_iter()
-        .chain([found.value])
-        .map(|id| shown_range(&tree, id));
-    let below = below.into_iter().find(|range| range.contains(&at))?;
-    let reason = why(&tree, document, &path).ok()?.to_string();
+    let (below, reason) = match tree.find(document, &path) {
+        Ok(found) => {
+            let reason = why(&tree, document, &path).ok()?.to_string();
+            let below: Vec<NodeId> = found.key.into_iter().chain([found.value]).collect();
+            (below, reason)
+        }
+        // why has no answer, and says that
+        Err(problem) if problem.code == "double-key" => {
+            let roots = tree.documents().iter().filter_map(|document| document.root);
+            let nodes: Vec<NodeId> = roots.flat_map(|root| tree.below(root)).collect();
+            (nodes, format!("{}, {}", problem.message, problem.hint))
+        }
+        Err(_) => return None,
+    };
+    let mut below = below.into_iter().map(|id| shown_range(&tree, id));
+    let below = below.find(|range| range.contains(&at))?;
     let (kind, reason) = match form {
         Form::Plain => ("plaintext", reason.trim_end().to_string()),
         Form::Markdown => ("markdown", as_code(reason.trim_end())),
