@@ -92,11 +92,18 @@ fn title(repair: &Repair, text: &str) -> String {
 
 /// An editor shows only the title, and nobody would expect the other lines.
 fn lines_that_change(old: &str, new: &str) -> String {
-    let preview = Preview::new(old, new, 0);
-    // a line that is very different counts as removed and added
-    match preview.changed + preview.added.max(preview.removed) {
+    let hunks = Preview::new(old, new, 0).hunks;
+    let mut count = hunks
+        .iter()
+        .map(|hunk| hunk.old.len().max(hunk.new.len()))
+        .sum::<usize>();
+    let [old, new] = [old, new].map(|text| text.split_inclusive('\n'));
+    if old.clone().count() == new.clone().count() {
+        count = count.min(old.zip(new).filter(|(old, new)| old != new).count());
+    }
+    match count {
         0 | 1 => String::new(),
-        count => format!(" ({count} lines change)"),
+        _ => format!(" ({count} lines change)"),
     }
 }
 

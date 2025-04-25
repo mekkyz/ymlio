@@ -346,6 +346,8 @@ fn a_title_says_that_another_line_changes() {
         offers,
         expected.map(|(title, text)| (title.to_string(), text.to_string()))
     );
+    let expected = "Possible repair, line 2: remove it, then line 3: remove this line (2 lines change)";
+    assert_eq!(titles("a: [ #fff\n]]\n]\n", 1)[0], expected);
 }
 
 #[test]
