@@ -44,7 +44,11 @@ pub(super) fn offers(
     if findings.iter().any(|finding| finding.rule == Rule::Syntax) {
         offers.clone_from(repairs.get_or_insert_with(|| possible_repairs(text)));
     }
-    let most = MOST_BYTES.checked_div(text.len()).unwrap_or(0).min(MOST_VALUES);
+    let mut most = MOST_BYTES.checked_div(text.len()).unwrap_or(0).min(MOST_VALUES);
+    // a line break for some programs, so they read all of it differently
+    if text.contains(['\u{85}', '\u{2028}', '\u{2029}']) {
+        most = 0;
+    }
     let values = findings.iter().filter(|finding| finding.rule != Rule::Syntax);
     let values: Vec<_> = values.take(most).collect();
     if !values.is_empty() {
@@ -268,8 +272,6 @@ fn without_character(tree: &Tree, finding: &Finding) -> Vec<Option<Offer>> {
     };
     let with = |new| with_other_character(tree, finding, letter, new);
     match letter {
-        // a line break for some programs, so nobody can say what is meant
-        '\u{85}' | '\u{2028}' | '\u{2029}' => Vec::new(),
         _ if !letter.is_whitespace() => vec![with("")],
         _ if tree.problems().is_empty() => vec![with(" ")],
         _ => vec![with(" "), with("")],

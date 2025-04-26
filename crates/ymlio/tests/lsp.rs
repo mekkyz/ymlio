@@ -351,6 +351,19 @@ fn a_title_says_that_another_line_changes() {
 }
 
 #[test]
+fn a_line_break_for_some_programs_leaves_only_repairs() {
+    for text in [
+        "a: \u{200b}x\nb: \"\u{2028}\"\n",
+        "a: no\n# \u{85}\n",
+        "a: #fff\n\u{2029}  b: 1\n",
+        "a: *x\nb: \u{2028}\n",
+    ] {
+        assert!(offers(text, 0).is_empty(), "{text:?}");
+    }
+    assert!(!offers("a: \"x\nb: \u{2028}\n", 0).is_empty());
+}
+
+#[test]
 fn a_large_text_gets_fewer_offers() {
     let line = format!("- [{}]\n", ["22:22"; 12].join(", "));
     let count = |size: usize| {
