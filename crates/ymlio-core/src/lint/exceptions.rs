@@ -19,7 +19,7 @@ impl Exceptions {
         is_allowed_there(&self.file) || self.lines.get(&finding.place.line).is_some_and(is_allowed_there)
     }
 
-    /// A wrong rule name is ignored if the text has a mistake, which is reported first.
+    /// A comment with a wrong name does not count if the text has a mistake, which is reported first.
     pub(super) fn read(tree: &Tree) -> Exceptions {
         let mut exceptions = Exceptions::default();
         if !tree.text().contains("ymlio:") {
@@ -35,11 +35,14 @@ impl Exceptions {
                     names.remove(0);
                 }
                 let (rules, wrong_name) = read_rules(&names);
-                let wrong_name = wrong_name.filter(|_| tree.problems().is_empty());
-                let place = tree.place(comment.span.start);
-                exceptions
-                    .wrong_names
-                    .extend(wrong_name.map(|problem| problem.at(place)));
+                if let Some(problem) = wrong_name {
+                    // such a comment may not hide the mistake
+                    if !tree.problems().is_empty() {
+                        continue;
+                    }
+                    let place = tree.place(comment.span.start);
+                    exceptions.wrong_names.push(problem.at(place));
+                }
                 if is_for_file {
                     exceptions.file.extend(rules);
                 } else {
