@@ -1177,3 +1177,99 @@ k4: "{b: x: y}"
 k5: "{b: x: y}"
 k6: "{b: x: y}"
 ok: {cpu: 1}
+=== a colon in a text around block text with colons and braces over several lines
+msg: Error: not found
+script: |
+  echo: a: b
+
+  - @x
+limits: {cpu: 1,
+  mem: 2}
+note: Error: no answer
+-> 1) 1:6 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "Error: not found"
+-> text
+msg: "Error: not found"
+script: |
+  echo: a: b
+
+  - @x
+limits: {cpu: 1,
+  mem: 2}
+note: "Error: no answer"
+=== a colon in a text around a map in braces that starts on the next line
+msg: Error: not found
+limits: {
+  cpu: 1, mem: 2}
+requests: {a: {cpu: 1},
+  b: {cpu: 2}} # c: d
+note: Error: no answer
+-> 1) 1:6 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "Error: not found"
+-> text
+msg: "Error: not found"
+limits: {
+  cpu: 1, mem: 2}
+requests: {a: {cpu: 1},
+  b: {cpu: 2}} # c: d
+note: "Error: no answer"
+=== a colon in a text around quotes over several lines
+msg: Error: not found
+text: "first # not a comment
+  say: this: that"
+list: ['it''s
+  a: b', "c \" d: e"]
+note: Error: no answer
+-> 1) 1:6 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "Error: not found"
+-> text
+msg: "Error: not found"
+text: "first # not a comment
+  say: this: that"
+list: ['it''s
+  a: b', "c \" d: e"]
+note: "Error: no answer"
+=== the same with a quote that is never closed
+msg: Error: not found
+text: "first
+note: Error: no answer
+-> 1) 1:6 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "Error: not found"
+-> 1) 2:7 unclosed-quote: the quote " that opens here is never closed
+   write " at the end of the value
+-> text
+msg: "Error: not found"
+text: "first"
+note: "Error: no answer"
+=== brackets around the key and the value of many lines
+c0: [INFO]: [main]
+c1: [INFO]: [main]
+c2: [INFO]: [main]
+c3: [INFO]: [main]
+c4: [INFO]: [main]
+c5: [INFO]: [main]
+-> 1) 1:5 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 5 more lines
+   write "[INFO]: [main]"
+-> text
+c0: "[INFO]: [main]"
+c1: "[INFO]: [main]"
+c2: "[INFO]: [main]"
+c3: "[INFO]: [main]"
+c4: "[INFO]: [main]"
+c5: "[INFO]: [main]"
+=== a map with an alias and a tag between texts with a colon
+%TAG !e! tag:x,2000:
+---
+m: &m.x 3
+a: {b: x: y}
+c: {d: *m.x, e: !e!t 1}
+f: {b: x: y}
+-> 1) 4:4 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "{b: x: y}"
+-> text
+%TAG !e! tag:x,2000:
+---
+m: &m.x 3
+a: "{b: x: y}"
+c: {d: *m.x, e: !e!t 1}
+f: "{b: x: y}"

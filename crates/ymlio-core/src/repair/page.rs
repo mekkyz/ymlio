@@ -14,6 +14,8 @@ pub(super) struct Line<'text> {
     pub column: usize,
     /// Part of block text after `|` or `>`.
     pub is_block_text: bool,
+    /// Goes on with a value that started on a line above. Also known where the parser did not come.
+    pub is_inside: bool,
 }
 
 /// `key: value` on one line.
@@ -191,6 +193,46 @@ pub(super) fn is_quoted(text: &str) -> bool {
     text.len() > 1 && closing_quote(text) == Some(text.len() - 1)
 }
 
+/// `|`, `>-` or `|2`, also with a comment.
+fn is_block_header(value: &str) -> bool {
+    let marks = before_comment(value).strip_prefix(['|', '>']);
+    marks.is_some_and(|marks| marks.chars().all(|mark| matches!(mark, '+' | '-' | '1'..='9')))
+}
+
+/// The brackets and the quote that are open at the end of a line.
+#[derive(Default)]
+pub(super) struct Open {
+    brackets: usize,
+    quote: Option<char>,
+}
+
+impl Open {
+    pub(super) fn is_closed_after(&mut self, line: &str) -> bool {
+        let mut letters = line.chars();
+        // a quote inside of a word is a letter, and two of them inside of quotes are one
+        let mut can_open = true;
+        while let Some(letter) = letters.next() {
+            let was_open = self.quote.is_some();
+            match self.quote {
+                Some('"') if letter == '\\' => {
+                    letters.next();
+                }
+                Some(quote) if letter == quote => self.quote = None,
+                Some(_) => {}
+                None => match letter {
+                    '#' if can_open => break,
+                    '"' | '\'' if can_open => self.quote = Some(letter),
+                    '[' | '{' => self.brackets += 1,
+                    ']' | '}' => self.brackets = self.brackets.saturating_sub(1),
+                    _ => {}
+                },
+            }
+            can_open = was_open && letter == '\'' || matches!(letter, ' ' | '[' | '{' | ',' | ':');
+        }
+        self.brackets == 0 && self.quote.is_none()
+    }
+}
+
 /// Cuts off a comment. Ignores quotes, because they may be wrong.
 pub(super) fn before_comment(value: &str) -> &str {
     value.split(" #").next().unwrap_or(value).trim_end_matches([' ', '\t'])
@@ -217,6 +259,7 @@ impl<'text> Page<'text> {
                 text: line,
                 column: count_spaces(line, 0),
                 is_block_text: false,
+                is_inside: false,
             });
             at = next_line(text, at);
         }
@@ -242,7 +285,52 @@ impl<'text> Page<'text> {
             .filter(|number| page.line(*number).is_some_and(|line| is_solid(&line)))
             .collect();
         page.step = page.usual_step();
+        page.mark_inside();
         page
+    }
+
+    fn mark_inside(&mut self) {
+        let mut number = 0;
+        while let Some(line) = self.line(number) {
+            number += 1;
+            let last = match line.value() {
+                Some((_, value)) if !line.is_comment() => self.end_of_value(number, &line, value),
+                _ => None,
+            };
+            for inside in self.lines.get_mut(number..last.unwrap_or(number)).unwrap_or_default() {
+                inside.is_inside = true;
+            }
+            number = last.unwrap_or(number);
+        }
+    }
+
+    /// The first line behind a value that goes on from the line `next`. `None` if it ends on its own line or never.
+    fn end_of_value(&self, next: usize, line: &Line, value: &str) -> Option<usize> {
+        let below = self.lines.get(next..).unwrap_or_default();
+        if is_block_header(value) {
+            let column = if line.pair().is_some() {
+                line.body().0
+            } else {
+                line.column
+            };
+            let count = below
+                .iter()
+                .take_while(|below| below.is_blank() || below.column > column);
+            return Some(next + count.count());
+        }
+        let mut open = Open::default();
+        if !value.starts_with(['"', '\'', '[', '{']) || open.is_closed_after(value) {
+            return None;
+        }
+        for (count, below) in below.iter().enumerate() {
+            if !below.is_blank() && below.column <= line.column && !below.content().starts_with([']', '}']) {
+                return None;
+            }
+            if open.is_closed_after(below.content()) {
+                return Some(next + count + 1);
+            }
+        }
+        None
     }
 
     pub(super) fn line(&self, number: usize) -> Option<Line<'text>> {
@@ -385,6 +473,27 @@ mod tests {
         assert_eq!((page.end_of_deeper(1), page.end_of_group(1)), (2, 7));
         assert_eq!((page.end_of_deeper(2), page.end_of_group(2)), (2, 2));
         assert_eq!(page.step, 2);
+    }
+
+    #[test]
+    fn lines_inside_of_a_value_are_known() {
+        for (text, expected) in [
+            ("@\na: |\n  x\n\n  y\nb: 1\n", "..###."),
+            ("@\n- - a: >-\n    b: 1\n", "..."),
+            ("@\n- |\n x\n- 1\n", "..#."),
+            ("@\na: {b: 1,\n  c: \"}\", # }\n  d: 1\n}\ne: 1\n", "..###."),
+            ("@\na: \"x\n  \\\" y\n  z\"\nb: 1\n", "..##."),
+            ("@\na: [it's,\n  x]\nb: 'it''s\n  x'\nc: 1\n", "..#.#."),
+            // never closed
+            ("@\na: [b,\nc: d]\n", "..."),
+            ("@\na: \"x\n  b: 1\n", "..."),
+            ("@\na: |x\n  b: 1\n", "..."),
+        ] {
+            let tree = parse(text);
+            let page = Page::new(&tree);
+            let inside = page.lines.iter().map(|line| if line.is_inside { '#' } else { '.' });
+            assert_eq!(inside.collect::<String>(), expected, "{text:?}");
+        }
     }
 
     #[test]

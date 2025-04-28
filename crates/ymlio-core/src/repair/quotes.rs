@@ -1,11 +1,14 @@
 //! Attempts with quotes, and with values that need them.
 
 use super::attempt::{Attempt, Attempts, LINE};
-use super::page::{Line, before_comment, closing_quote, is_quoted, is_word};
-use super::{first_mistake, read};
+use super::page::{Line, Open, before_comment, closing_quote, is_quoted, is_word};
+use super::read;
 use crate::lines::{first_break, spaces};
+use crate::problem::Problem;
 use crate::text::excerpt;
 use crate::value::escape;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 pub(super) fn collect(attempts: &mut Attempts, number: usize) {
     let page = attempts.page;
@@ -15,18 +18,16 @@ pub(super) fn collect(attempts: &mut Attempts, number: usize) {
     attempts.add_everywhere(number, wrong_escape_inside);
     attempts.add_everywhere(number, pair_in_quotes);
     attempts.add_everywhere(number, expression_in_brackets);
-    attempts.add_everywhere(number, |line| {
-        let is_wrong = |(_, value): &(usize, &str)| {
-            let value = before_comment(value);
-            !is_in_brackets(value) || is_broken(value)
-        };
-        line.value().filter(is_wrong).and_then(|_| value_without_quotes(line))
-    });
+    let known = Rc::clone(&attempts.correct);
+    let is_correct = move |line: &Line| is_correct_in_brackets(line, &mut known.borrow_mut());
     // on all lines it would turn correct maps into texts
-    let is_alone = |value| is_in_brackets(value) && !is_broken(value);
-    if line.value().is_some_and(|(_, value)| is_alone(before_comment(value))) {
+    if is_correct(&line) {
         attempts.list.extend(value_without_quotes(&line));
     }
+    attempts.add_everywhere(number, move |line| {
+        let attempt = value_without_quotes(line)?;
+        (!is_correct(line)).then_some(attempt)
+    });
     mark_at_start(attempts, &line);
     open_quote(attempts, &line);
     quotes_in_quotes(attempts, &line);
@@ -200,21 +201,29 @@ fn why_quotes(value: &str) -> Option<(String, u32)> {
     None
 }
 
-/// False for a list or a map that goes on below, and for a long one, because all lines are looked at.
-fn is_broken(value: &str) -> bool {
+/// True for `{a: 1}`, for one that goes on below, and for a very long one, because all lines are looked at.
+fn is_correct_in_brackets(line: &Line, known: &mut HashMap<String, bool>) -> bool {
     const LONGEST: usize = 1000;
-    let is_closed = value.ends_with([']', '}']);
-    is_closed && value.len() < LONGEST && first_mistake(&read(&format!("- {value}"))).is_some()
-}
-
-/// True for `{a: 1}` and for one that goes on below. Quotes would turn it into a text.
-fn is_in_brackets(value: &str) -> bool {
-    let close = match value.chars().next() {
-        Some('[') => ']',
-        Some('{') => '}',
-        _ => return false,
+    let Some((at, value)) = line.value().filter(|(_, value)| value.starts_with(['[', '{'])) else {
+        return false;
     };
-    value.ends_with(close) || !value.contains(close)
+    let value = before_comment(value);
+    if value.len() > LONGEST || !Open::default().is_closed_after(value) {
+        return true;
+    }
+    if !value.ends_with([']', '}']) {
+        return false;
+    }
+    let is_behind_key = line.pair().is_some_and(|pair| pair.value_at <= at);
+    let text = format!("{}{value}", if is_behind_key { "k: " } else { "- " });
+    if let Some(is_correct) = known.get(&text) {
+        return *is_correct;
+    }
+    // the prefix of a tag stands at the top of the file
+    let is_mistake = |problem: &Problem| problem.code != "unknown-tag-prefix";
+    let is_correct = !read(&text).problems().first().is_some_and(is_mistake);
+    known.insert(text, is_correct);
+    is_correct
 }
 
 /// A value that starts with a character that is often correct, so only this line is tried.

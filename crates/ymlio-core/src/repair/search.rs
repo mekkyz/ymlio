@@ -56,26 +56,6 @@ struct Path {
     oddness: u32,
 }
 
-impl Path {
-    /// True if this path repairs all lines and the other one shows that fewer were wrong.
-    fn changes_correct_lines(&self, other: &Path) -> bool {
-        let (Some((last, before)), Some((other_last, other_before))) =
-            (self.steps.split_last(), other.steps.split_last())
-        else {
-            return false;
-        };
-        let is_same = |(step, other): (&Step, &Step)| step.edits == other.edits;
-        let mut edits = last.edits.iter();
-        // a lone ``` or no-break space on the other lines would still be a mistake
-        last.is_everywhere
-            && last.cause.code == "needs-quotes"
-            && before.len() == other_before.len()
-            && before.iter().zip(other_before).all(is_same)
-            && last.edits.len() > other_last.edits.len()
-            && other_last.edits.iter().all(|edit| edits.any(|same| same == edit))
-    }
-}
-
 #[derive(Clone)]
 struct Step {
     cause: Problem,
@@ -83,7 +63,6 @@ struct Step {
     at: usize,
     /// The offsets of the lines that the hint names.
     lines: Vec<usize>,
-    is_everywhere: bool,
     edits: Vec<Edit>,
 }
 
@@ -291,7 +270,6 @@ impl<'text> Search<'text> {
             cause: attempt.cause(count_lines(&path.text, &edits)),
             at: outside(attempt.at)?,
             lines: attempt.lines.iter().map(|at| outside(*at)).collect::<Option<_>>()?,
-            is_everywhere: attempt.is_everywhere(),
             edits,
         };
         let new = Path {
@@ -305,17 +283,9 @@ impl<'text> Search<'text> {
 
     fn finish(mut self) -> Vec<Repair> {
         self.done.sort_by_key(|path| path.cost);
-        let is_needless: Vec<bool> = self
-            .done
-            .iter()
-            .map(|path| self.done.iter().any(|other| path.changes_correct_lines(other)))
-            .collect();
         let mut repairs: Vec<Repair> = Vec::new();
         let mut best = None;
-        for (path, is_needless) in self.done.into_iter().zip(is_needless) {
-            if is_needless {
-                continue;
-            }
+        for path in self.done {
             if repairs.len() == MOST_REPAIRS || best.is_some_and(|best| path.cost > best + MOST_DISTANCE) {
                 break;
             }

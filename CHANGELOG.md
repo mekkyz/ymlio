@@ -12,7 +12,7 @@ What changed for users of ymlio, the newest version first.
 ### Fixed
 
 - The possible repair for a text such as `msg: Error: not found` only changes the lines that are wrong. It also put quotes around correct maps
-  such as `{cpu: 1}`, and so turned them into texts.
+  such as `{cpu: 1}`, and so turned them into texts, and it changed lines in a script below a `|`.
 
 ## 1.2, not released yet
 
