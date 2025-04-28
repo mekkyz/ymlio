@@ -799,6 +799,14 @@ fn an_editor_that_cannot_check_the_version_gets_no_offers() {
 }
 
 #[test]
+fn many_aliases_on_one_line_take_no_longer_than_on_many() {
+    let start = std::time::Instant::now();
+    let text = format!("a: &a no\nz: [{}]\n", ["*a"; 20_000].join(", "));
+    assert!(offers_with("Write", &text, 0).is_empty());
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
+#[test]
 fn the_same_question_again_is_answered_at_once() {
     let mut editor = start(&[]);
     editor.open(URI, "yaml", &"- {a: no, b: 1}\n".repeat(1_500));

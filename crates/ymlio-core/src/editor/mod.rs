@@ -29,7 +29,7 @@ use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::Proof;
 use crate::put::{Put, Value, Way, first_possible, with_value};
 use crate::template::{self, has_helm_action};
-use crate::text::Span;
+use crate::text::{Lines, Span};
 use crate::tree::{Comment, Kind, NodeId, Tree};
 use crate::write::parse_plain;
 use hidden::hidden_notes;
@@ -598,6 +598,8 @@ pub(crate) fn alias_notes(places: &Places, changed: NodeId, key: Option<&str>) -
     affected.add(places, changed, key.map(str::to_string));
     let root = places.root(tree.node(changed).document as usize);
     let mut notes = Vec::new();
+    let lines = Lines::new(tree.text());
+    let mut last = lines.place(tree.text(), 0);
     // an anchor comes before its aliases, so everything in it was already looked at
     for id in root.into_iter().flat_map(|root| tree.aliases_below(root)) {
         let Some(target) = tree.anchors().target(id) else {
@@ -607,7 +609,8 @@ pub(crate) fn alias_notes(places: &Places, changed: NodeId, key: Option<&str>) -
             continue;
         };
         let message = format!("the alias *{} gets the new value too", tree.alias(id));
-        notes.push(Note::new(message).at(tree.place_of(id)));
+        last = lines.place_behind(tree.text(), last, tree.node(id).span.start as usize);
+        notes.push(Note::new(message).at(last));
         match merging_map(tree, id) {
             Some(map) => {
                 for key in keys
