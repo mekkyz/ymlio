@@ -69,6 +69,39 @@ pub(super) fn parse(text: &str) -> Option<Tree<'_>> {
     (is_map && tree.problems().is_empty() && tree.documents().len() == 1).then_some(tree)
 }
 
+/// A message with a sign in place of bytes that are no letter, and of half a pair of escapes such as `\ud83c`.
+pub(super) fn repaired(content: &[u8]) -> String {
+    let text = String::from_utf8_lossy(content);
+    let mut parts = text.split('\\');
+    let mut repaired = parts.next().unwrap_or_default().to_string();
+    let unit = |part: &str| u32::from_str_radix(part.strip_prefix('u')?.get(..4)?, 16).ok();
+    let mut parts = parts.peekable();
+    while let Some(part) = parts.next() {
+        let next = parts.peek().copied().unwrap_or_default();
+        repaired.push('\\');
+        match unit(part) {
+            // the backslash after another one starts no escape
+            _ if part.is_empty() => {
+                if let Some(behind) = parts.next() {
+                    repaired.push('\\');
+                    repaired.push_str(behind);
+                }
+            }
+            Some(0xD800..0xDC00) if part.len() == 5 && matches!(unit(next), Some(0xDC00..0xE000)) => {
+                repaired.push_str(part);
+                repaired.push('\\');
+                repaired.push_str(parts.next().unwrap_or_default());
+            }
+            Some(0xD800..0xE000) => {
+                repaired.push_str("ufffd");
+                repaired.push_str(part.get(5..).unwrap_or_default());
+            }
+            _ => repaired.push_str(part),
+        }
+    }
+    repaired
+}
+
 fn root(tree: &Tree) -> Option<NodeId> {
     tree.documents().first()?.root
 }
@@ -221,6 +254,27 @@ mod tests {
             " ".repeat(large)
         );
         assert_eq!(read_all(input.as_bytes()), [None, some("1")]);
+    }
+
+    #[test]
+    fn half_letters_are_replaced() {
+        for (text, expected) in [
+            (&br"a\ud83c\udf89b\n"[..], r"a\ud83c\udf89b\n"),
+            (br"\ud83cx\udf89", r"\ufffdx\ufffd"),
+            (br"\\ud83c\\\ud83c\u0020", r"\\ud83c\\\ufffd\u0020"),
+            (br"\ud83c\ud83c\udf89", r"\ufffd\ud83c\udf89"),
+            (b"x\xe4y\\", "x\u{fffd}y\\"),
+        ] {
+            assert_eq!(repaired(text), expected);
+        }
+    }
+
+    #[test]
+    fn a_header_without_an_end_is_not_kept() {
+        let mut input = io::BufReader::new(io::repeat(b'x').take(3 * LARGEST));
+        assert!(matches!(read(&mut input).unwrap(), Incoming::End));
+        let mut line = io::BufReader::new(io::repeat(b'x').take(LARGEST + 10));
+        assert!(matches!(read(&mut line).unwrap(), Incoming::End));
     }
 
     #[test]

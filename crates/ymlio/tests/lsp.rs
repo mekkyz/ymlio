@@ -227,6 +227,33 @@ fn broken_messages_do_not_stop_the_server() {
 }
 
 #[test]
+fn a_change_that_cannot_be_read_leaves_no_old_findings() {
+    let document = r#""textDocument":{"uri":"file:///t.yml","version":2}"#;
+    let mut editor = start(&[]);
+    editor.open("file:///other.yml", "yaml", "a: no\n");
+    assert_eq!(editor.findings("file:///other.yml").len(), 1);
+    // half of an emoji, and a byte that is no letter
+    for text in [&b"x\\ud83c: 1"[..], b"x\\\\\\udf89\\ud83c\\u0020", b"x: \xe4"] {
+        editor.open(URI, "yaml", "a: 1\nc: no\n");
+        assert_eq!(editor.findings(URI).len(), 1);
+        let count = editor.published(URI);
+        let start =
+            format!(r#"{{"method":"textDocument/didChange","params":{{{document},"contentChanges":[{{"text":""#);
+        let content = [start.as_bytes(), text, br#""}]}}"#].concat();
+        editor.send_bytes(format!("Content-Length: {}\r\n\r\n", content.len()).as_bytes());
+        editor.send_bytes(&content);
+        assert_eq!(editor.answer(&Json::Null).get("error.code").number(), -32700);
+        assert!(editor.last_findings(URI, count).is_empty());
+        assert!(editor.actions(URI, (1, 0), (1, 0), None).is_empty());
+        editor.change(URI, "b: no\n");
+        assert_eq!(editor.findings(URI).len(), 1);
+        editor.close(URI);
+    }
+    assert_eq!(editor.published("file:///other.yml"), 1);
+    bye(editor);
+}
+
+#[test]
 fn a_long_header_does_not_take_the_memory() {
     let mut editor = start(&[]);
     editor.send_bytes(b"Content-Length: 67108864\r\n\r\n{");

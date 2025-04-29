@@ -10,7 +10,7 @@ mod wild;
 use crate::failure::Answer;
 use actions::{Offer, offers};
 use findings::{Abilities, Shown};
-use message::{Field, Incoming, Places, parse, read};
+use message::{Field, Incoming, Places, parse, read, repaired};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -132,7 +132,9 @@ impl Server {
             };
             let text = std::str::from_utf8(&content).ok();
             let Some(tree) = text.and_then(parse) else {
-                if !send(&failure("null", PARSE_ERROR, "this message is no JSON object")) {
+                let answer = failure("null", PARSE_ERROR, "this message is no JSON object");
+                let answers = [Some(answer), self.lost(&repaired(&content))];
+                if !answers.iter().flatten().all(|answer| send(answer)) {
                     return Answer::Different;
                 }
                 continue;
@@ -190,6 +192,21 @@ impl Server {
             (State::Closing, _) | (_, "initialize") => failure(id, INVALID_REQUEST, "this comes at the wrong time"),
             _ => failure(id, UNKNOWN_METHOD, "ymlio does not know this method"),
         }
+    }
+
+    /// Forgets a text if this was a change of it, because the old findings would be at wrong places.
+    fn lost(&mut self, message: &str) -> Option<String> {
+        let tree = parse(message)?;
+        let message = Field::of(&tree)?;
+        let uri = message.get("params.textDocument.uri")?.text()?;
+        let is_open = message.get("method")?.text()? == "textDocument/didOpen" || self.texts.contains_key(&uri);
+        if message.get("id").is_some() || self.state != State::Running || !is_open {
+            return None;
+        }
+        self.unchecked.retain(|other| *other != uri);
+        let findings = published(&uri, None, &[]);
+        self.texts.insert(uri, None);
+        Some(findings)
     }
 
     /// Returns what the editor has to know at once.
