@@ -1,6 +1,7 @@
 //! What an editor can offer at a finding: possible repairs, and another form of a value.
 
 use super::findings::Shown;
+use std::collections::HashMap;
 use std::ops::Range;
 use ymlio_core::compare::{Data, compare};
 use ymlio_core::json::string;
@@ -12,7 +13,7 @@ use ymlio_core::{
     Document, Editor, Kind, NodeId, Path, Place, ReadAs, Repair, SetOptions, Style, Tree, parse, same_value,
 };
 
-/// An editor can ask with a whole file selected.
+/// A whole file can be on one line.
 const MOST_VALUES: usize = 10;
 
 /// Each value takes some checks of the whole text, and all other questions wait for them.
@@ -33,10 +34,29 @@ enum Solves {
     Place(Place),
 }
 
+/// The findings of a line that get offers of their own: the closest ones to the cursor.
+pub(super) fn closest<'f>(text: &str, findings: &[&'f Finding], cursor: usize) -> Vec<&'f Finding> {
+    // a line break for some programs, so they read all of it differently
+    if text.contains(['\u{85}', '\u{2028}', '\u{2029}']) {
+        return Vec::new();
+    }
+    let distance = |finding: &&Finding| {
+        let (start, end) = (finding.place.offset, finding.end.offset);
+        start.saturating_sub(cursor).max(cursor.saturating_sub(end))
+    };
+    let values = findings.iter().filter(|finding| finding.rule != Rule::Syntax);
+    let mut values: Vec<&Finding> = values.copied().collect();
+    values.sort_by_key(distance);
+    values.truncate(MOST_BYTES.checked_div(text.len()).unwrap_or(0).min(MOST_VALUES));
+    values.sort_by_key(|finding| finding.place.offset);
+    values
+}
+
 /// The offers for the findings of one line. `repairs` keeps the ones of this text, because looking for them takes a moment.
 pub(super) fn offers(
     text: &str,
     findings: &[&Finding],
+    closest: &[&Finding],
     repairs: &mut Option<Vec<Offer>>,
     can_have_comments: bool,
 ) -> Vec<Offer> {
@@ -44,25 +64,20 @@ pub(super) fn offers(
     if findings.iter().any(|finding| finding.rule == Rule::Syntax) {
         offers.clone_from(repairs.get_or_insert_with(|| possible_repairs(text)));
     }
-    let mut most = MOST_BYTES.checked_div(text.len()).unwrap_or(0).min(MOST_VALUES);
-    // a line break for some programs, so they read all of it differently
-    if text.contains(['\u{85}', '\u{2028}', '\u{2029}']) {
-        most = 0;
+    if closest.is_empty() {
+        return offers;
     }
-    let values = findings.iter().filter(|finding| finding.rule != Rule::Syntax);
-    let values: Vec<_> = values.take(most).collect();
-    if !values.is_empty() {
-        let tree = parse(text);
-        for finding in values {
-            for mut offer in for_value(&tree, finding) {
-                if findings.len() > 1 {
-                    offer.title += &format!(" (column {})", finding.place.column);
-                }
-                offers.push(offer);
+    let tree = parse(text);
+    for finding in closest {
+        for mut offer in for_value(&tree, finding) {
+            if findings.len() > 1 {
+                offer.title += &format!(" (column {})", finding.place.column);
             }
+            offers.push(offer);
         }
-        let rules = findings.iter().filter(|_| can_have_comments);
-        let mut rules: Vec<Rule> = rules.map(|finding| finding.rule).collect();
+    }
+    if can_have_comments {
+        let mut rules: Vec<Rule> = findings.iter().map(|finding| finding.rule).collect();
         rules.sort_unstable();
         rules.dedup();
         offers.extend(rules.into_iter().filter_map(|rule| allowed(&tree, findings, rule)));
@@ -101,7 +116,7 @@ fn lines_that_change(old: &str, new: &str) -> String {
         .iter()
         .map(|hunk| hunk.old.len().max(hunk.new.len()))
         .sum::<usize>();
-    let [old, new] = [old, new].map(|text| text.split_inclusive('\n'));
+    let [old, new] = [old, new].map(|text| text.split('\n'));
     if old.clone().count() == new.clone().count() {
         count = count.min(old.zip(new).filter(|(old, new)| old != new).count());
     }
@@ -131,7 +146,7 @@ fn for_value(tree: &Tree, finding: &Finding) -> Vec<Offer> {
 fn in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     let value = value_at(tree, finding)?;
     let text = with_value(tree, &value, value.text, ReadAs::Text)?;
-    if finding.rule == Rule::TemplateBraces && !has_one_less(tree, &parse(&text)) {
+    if finding.rule == Rule::TemplateBraces && !has_one_less(tree, &parse(&text), finding) {
         return None;
     }
     let more = lines_that_change(tree.text(), &text);
@@ -201,7 +216,7 @@ fn star_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     };
     let title = format!("Write {} in quotes", excerpt(star));
     let text = replaced(tree, span, &quoted);
-    has_one_less(tree, &parse(&text)).then_some(Offer {
+    has_one_less(tree, &parse(&text), finding).then_some(Offer {
         title,
         text,
         solves: Solves::Place(finding.place),
@@ -219,13 +234,32 @@ fn replaced(tree: &Tree, span: Range<usize>, new: &str) -> String {
     text
 }
 
-/// True if both can be read, and the only change for lint is that one finding is gone.
-fn has_one_less(before: &Tree, after: &Tree) -> bool {
-    let can_be_read = before.problems().is_empty() && after.problems().is_empty();
-    let (old, new) = (check(before), check(after));
-    let count = |findings: &[Finding], rule| findings.iter().filter(|finding| finding.rule == rule).count();
-    let is_new = |rule: Rule| count(&new, rule) > count(&old, rule);
-    can_be_read && old.len() == new.len() + 1 && !Rule::ALL.into_iter().any(is_new)
+/// True if both can be read, and the only change for lint is that this finding is gone.
+fn has_one_less(before: &Tree, after: &Tree, finding: &Finding) -> bool {
+    let line = finding.place.line;
+    let count = |tree: &Tree| tree.text().matches('\n').count();
+    // the change can join this line with the one above
+    let joined = count(before).saturating_sub(count(after));
+    let findings = |tree: &Tree, line: usize| {
+        let findings = check(tree).into_iter().map(|other| {
+            let is_below = other.place.line > line;
+            let place = if is_below {
+                count(tree) + 1 - other.place.line
+            } else {
+                other.place.line
+            };
+            (other.rule, is_below, place)
+        });
+        let mut findings: Vec<_> = findings.collect();
+        findings.sort_unstable();
+        findings
+    };
+    let (mut old, new) = (findings(before, line), findings(after, line - joined));
+    let gone = old.iter().position(|other| *other == (finding.rule, false, line));
+    gone.is_some_and(|gone| {
+        old.remove(gone);
+        before.problems().is_empty() && after.problems().is_empty() && old == new
+    })
 }
 
 /// False if something else gets another meaning, such as a # that is a comment without the character before it.
@@ -242,27 +276,39 @@ fn is_same_but_for(letter: char, before: &Tree, after: &Tree) -> bool {
         let (anchor, has_tag) = (tree.anchor(id).map(cleaned), node.tag.is_some());
         (node.kind, node.style, anchor, has_tag, text)
     };
-    if after.is_template() && !before.is_template() {
-        return false;
-    }
-    let (mut old, mut new) = (all_nodes(before), all_nodes(after));
-    loop {
-        match (old.next(), new.next()) {
-            (None, None) => return true,
-            (Some(old), Some(new)) if shape(before, old) == shape(after, new) => {}
-            _ => return false,
-        }
-    }
+    let (old, new): (Vec<NodeId>, Vec<NodeId>) = (all_nodes(before).collect(), all_nodes(after).collect());
+    let pairs = || old.iter().copied().zip(new.iter().copied());
+    // an alias may not lead to another anchor
+    let same: HashMap<NodeId, NodeId> = pairs().collect();
+    let leads_to = |tree: &Tree, id| tree.anchors().target(id);
+    let is_same = |(old, new): (NodeId, NodeId)| {
+        let target = leads_to(before, old).and_then(|target| same.get(&target).copied());
+        shape(before, old) == shape(after, new) && target == leads_to(after, new)
+    };
+    old.len() == new.len() && after.is_template() == before.is_template() && pairs().all(is_same)
 }
 
-/// The same check for a file with characters that none may have, with one in their place that a text can have.
-fn is_same_when_allowed(letter: char, before: &Tree, after: &Tree) -> bool {
+/// The same check for a file that cannot be read before. A character that none may have becomes one that a text can have.
+fn is_same_when_allowed(letter: char, line: usize, before: &Tree, after: &Tree) -> bool {
     const ALLOWED: char = '\u{200b}';
     let is_refused = |other: char| other == '\u{feff}' || other.is_control() && !matches!(other, '\n' | '\r' | '\t');
     let allowed = |other: char| if is_refused(other) { ALLOWED } else { other };
     let [old, new] = [before, after].map(|tree| tree.text().chars().map(allowed).collect::<String>());
-    let (old, new) = (parse(&old), parse(&new));
-    !old.problems().is_empty() || is_same_but_for(allowed(letter), &old, &new)
+    let is_same = |old: &str, new: &str| {
+        let (old, new) = (parse(old), parse(new));
+        !old.problems().is_empty() || is_same_but_for(allowed(letter), &old, &new)
+    };
+    let mistake = |text: &str| Some(parse(text).problems().first()?.place.map_or(1, |place| place.line));
+    match (mistake(&old), mistake(&new)) {
+        (Some(old), _) if old <= line => true,
+        (old, new) if old != new => false,
+        (None, _) => is_same(&old, &new),
+        // another mistake is further down, so only the lines up to this one can be compared
+        (Some(_), _) => {
+            let [old, new] = [old, new].map(|text| text.split_inclusive('\n').take(line).collect::<String>());
+            is_same(&old, &new)
+        }
+    }
 }
 
 fn without_character(tree: &Tree, finding: &Finding) -> Vec<Option<Offer>> {
@@ -305,15 +351,15 @@ fn with_other_character(tree: &Tree, finding: &Finding, letter: char, new: &str)
     }
     let after = parse(&text);
     let is_better = if tree.problems().is_empty() {
-        has_one_less(tree, &after) && is_same_but_for(letter, tree, &after)
+        has_one_less(tree, &after, finding) && is_same_but_for(letter, tree, &after)
     } else {
         // the next mistake is further down, or there is none
-        let is_behind = |place: Place| place.offset > first;
+        let is_behind = |place: Place| place.offset >= first + new.len();
         let is_further = after
             .problems()
             .first()
             .is_none_or(|problem| problem.place.is_some_and(is_behind));
-        is_further && is_same_when_allowed(letter, tree, &after)
+        is_further && is_same_when_allowed(letter, finding.place.line, tree, &after)
     };
     let what = if new.is_empty() {
         "Delete"
@@ -341,7 +387,11 @@ fn with_other_character(tree: &Tree, finding: &Finding, letter: char, new: &str)
 fn allowed(tree: &Tree, findings: &[&Finding], rule: Rule) -> Option<Offer> {
     let same = findings.iter().filter(|finding| finding.rule == rule);
     let count = same.clone().count();
-    let at = same.clone().next().filter(|_| !rule.is_error())?.place.offset;
+    let Place {
+        offset: at,
+        line: line_number,
+        ..
+    } = same.clone().next().filter(|_| !rule.is_error())?.place;
     let start = line_start(tree.text(), at);
     let line = tree.text().get(start..)?.split(['\n', '\r']).next()?;
     let line = line.trim_end_matches([' ', '\t']);
@@ -355,8 +405,16 @@ fn allowed(tree: &Tree, findings: &[&Finding], rule: Rule) -> Option<Offer> {
     let space = if span.is_empty() { " " } else { "" };
     let text = replaced(tree, span, &format!("{space}{comment}"));
     let after = parse(&text);
-    let (old, new) = (lint_all(tree.text().as_bytes(), &[]), lint_all(text.as_bytes(), &[]));
-    let is_allowed = after.problems().is_empty() && new.findings.len() + count == old.findings.len();
+    let is_here = |finding: &Finding| finding.rule == rule && finding.place.line == line_number;
+    let places = |text: &str| -> Vec<_> {
+        let findings = lint_all(text.as_bytes(), &[]).findings.into_iter();
+        findings
+            .map(|finding| (is_here(&finding), finding.rule, finding.place))
+            .collect()
+    };
+    let mut old = places(tree.text());
+    old.retain(|(is_here, ..)| !is_here);
+    let is_allowed = after.problems().is_empty() && places(&text) == old;
     let what = if count > 1 { format!("all {count}") } else { "it".into() };
     let title = format!("Allow {what} on this line with {comment}");
     (is_allowed && has_same_data(tree, &after)).then_some(Offer {

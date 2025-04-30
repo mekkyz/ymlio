@@ -8,7 +8,7 @@ mod message;
 mod wild;
 
 use crate::failure::Answer;
-use actions::{Offer, offers};
+use actions::{Offer, closest, offers};
 use findings::{Abilities, Shown};
 use message::{Field, Incoming, Places, parse, read, repaired};
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,8 +69,8 @@ struct OpenText {
     /// What an editor asks for again at every move of the cursor.
     report: Option<Report>,
     repairs: Option<Vec<Offer>>,
-    /// The last line that was asked for, and its offers.
-    actions: Option<(i64, Vec<String>)>,
+    /// The last line that was asked for, the place of its first finding with an offer, and the offers.
+    actions: Option<(usize, Option<usize>, Vec<String>)>,
 }
 
 /// One input of the fuzz target: texts with a line of four equal signs between them.
@@ -298,11 +298,10 @@ impl Server {
             return None;
         }
         let uri = message.get("params.textDocument.uri")?.text()?;
-        let line = message.get("params.range.start.line")?.number()?;
+        let get = |name| usize::try_from(message.get(name)?.number()?).ok();
+        let line = get("params.range.start.line")?;
+        let character = get("params.range.start.character").unwrap_or_default();
         let open = self.texts.get_mut(&uri)?.as_mut()?;
-        if let Some((_, actions)) = open.actions.as_ref().filter(|(known, _)| *known == line) {
-            return Some(actions.clone());
-        }
         // some editors do not count a \r alone as the end of a line, so the edit would land somewhere else
         if has_lone_return(&open.text) {
             return None;
@@ -311,15 +310,25 @@ impl Server {
         let report = open
             .report
             .get_or_insert_with(|| (self.check)(text.as_bytes(), &self.ignored));
-        let findings = &report.findings;
-        let is_here = |finding: &&Finding| i64::try_from(finding.place.line).is_ok_and(|here| here == line + 1);
-        let here: Vec<&Finding> = findings.iter().filter(is_here).collect();
+        let here: Vec<&Finding> = report
+            .findings
+            .iter()
+            .filter(|finding| finding.place.line - 1 == line)
+            .collect();
         let places = Places::new(text);
+        let closest = closest(text, &here, places.offset(line, character).unwrap_or_default());
+        let first = closest.first().map(|finding| finding.place.offset);
+        if let Some((known, place, actions)) = &open.actions
+            && (*known, *place) == (line, first)
+        {
+            return Some(actions.clone());
+        }
         let shown = Shown::new(&uri, text, &places, self.abilities).with_first_keys(&here);
         let action = |offer: &Offer| offer.action(open.version, &here, &shown);
-        let offers = offers(text, &here, &mut open.repairs, !self.json.contains(&uri));
+        let can_have_comments = !self.json.contains(&uri);
+        let offers = offers(text, &here, &closest, &mut open.repairs, can_have_comments);
         let actions: Vec<_> = offers.iter().map(action).collect();
-        open.actions = Some((line, actions.clone()));
+        open.actions = Some((line, first, actions.clone()));
         Some(actions)
     }
 }
@@ -422,8 +431,12 @@ mod tests {
 
     #[test]
     fn nothing_comes_after_the_goodbye() {
-        let (_, sent) = answers(lint_all, &[r#"{"id":2,"method":"shutdown"}"#]);
+        let open =
+            r#"{"method":"textDocument/didOpen","params":{"textDocument":{"uri":"b","version":1,"text":"a: no"}}}"#;
+        let (_, sent) = answers(lint_all, &[r#"{"id":2,"method":"shutdown"}"#, open]);
         assert_eq!(sent.len(), 2, "{sent:?}");
+        let (_, sent) = answers(lint_all, &[r#"{"method":"shutdown"}"#, open]);
+        assert_eq!(sent.len(), 1, "{sent:?}");
     }
 
     #[test]

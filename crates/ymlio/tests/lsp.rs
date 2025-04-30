@@ -275,6 +275,9 @@ fn the_exit_code_says_if_the_editor_said_goodbye() {
 
 #[test]
 fn a_goodbye_without_an_id_counts_too() {
+    let mut editor = Editor::start(env!("CARGO_BIN_EXE_ymlio"), &["lsp"]);
+    editor.notify("shutdown", Json::Null);
+    assert_eq!(editor.exit().0, Some(1));
     let mut editor = start(&[]);
     editor.notify("shutdown", Json::Null);
     assert_eq!(editor.exit().0, Some(0));
@@ -360,6 +363,34 @@ fn every_offer_on_a_line_names_its_place() {
 }
 
 #[test]
+fn the_offers_are_the_ones_around_the_cursor() {
+    let mut editor = start(&[]);
+    editor.open(URI, "yaml", &format!("a: [{}]\n", ["22:22"; 30].join(", ")));
+    let mut columns = |character: usize| -> Vec<String> {
+        let actions = editor.actions(URI, (0, character), (0, character), None).into_iter();
+        let quotes = actions.filter(|action| action.title.contains("in quotes"));
+        let column = |title: String| {
+            title
+                .split("(column ")
+                .nth(1)
+                .unwrap()
+                .trim_end_matches(')')
+                .to_string()
+        };
+        quotes.map(|action| column(action.title)).collect()
+    };
+    for (character, first, last) in [(0, "5", "68"), (109, "75", "138"), (999, "145", "208"), (4, "5", "68")] {
+        let found = columns(character);
+        assert_eq!(
+            (found.len(), found[0].as_str(), found[9].as_str()),
+            (10, first, last),
+            "{character}"
+        );
+    }
+    bye(editor);
+}
+
+#[test]
 fn a_title_says_that_another_line_changes() {
     let offers = offers_with("Write", "a:\n  no\n", 1);
     let expected = [
@@ -375,6 +406,11 @@ fn a_title_says_that_another_line_changes() {
     );
     let expected = "Possible repair, line 2: remove it, then line 3: remove this line (2 lines change)";
     assert_eq!(titles("a: [ #fff\n]]\n]\n", 1)[0], expected);
+    // with and without an end of the last line
+    for end in ["", "\n"] {
+        let expected = "Possible repair, line 1: remove the lines 1 to 3 and line 6 (3 lines change)";
+        assert_eq!(titles(&format!("Hello\nyou\n\na: 1\n\nBye{end}"), 1)[0], expected);
+    }
 }
 
 #[test]
@@ -424,6 +460,8 @@ fn a_switch_can_become_true_or_false() {
 fn colors_and_stars_get_quotes() {
     for (text, line, value, expected) in [
         ("a: #fff \t\n", 0, "#fff", "a: \"#fff\"\n"),
+        ("a: *x\"'y\n", 0, "*x\"'y", "a: '*x\"''y'\n"),
+        ("a: *x\\n\n", 0, "*x\\n", "a: '*x\\n'\n"),
         ("a: #fff\n", 0, "#fff", "a: \"#fff\"\n"),
         ("a:\r\n  -  #1a2B3c  \r\n", 1, "#1a2B3c", "a:\r\n  -  \"#1a2B3c\"  \r\n"),
         (
@@ -483,6 +521,22 @@ fn an_invisible_character_can_go() {
         let expected = [(title.to_string(), expected.to_string())];
         assert_eq!(offers_with("character U+", text, line), expected, "{text:?}");
     }
+    // the mistake below has nothing to do with it
+    let expected = [(
+        "Delete the invisible character U+0007".to_string(),
+        "a: xy\nb: [\n".to_string(),
+    )];
+    assert_eq!(offers_with("character U+", "a: x\u{7}y\nb: [\n", 0), expected);
+    let expected = [(
+        "Delete the invisible character U+001B".to_string(),
+        "a: x\u{7}y\n".to_string(),
+    )];
+    assert_eq!(offers_with("character U+", "a: x\u{1b}\u{7}y\n", 0), expected);
+    let many = |count| format!("a: {}\n", "x\u{200b}".repeat(count));
+    assert!(offers_with("character U+200B, 20 times", &many(20), 0)[0].1 == format!("a: {}\n", "x".repeat(20)));
+    assert!(offers_with("character U+", &many(21), 0).is_empty());
+    // the alias on another line would get another value
+    assert!(offers_with("character U+", "x: &a 1\ny: &a\u{202e} 2\nz: *a\n", 1).is_empty());
     // each would get another meaning, or nobody can say which one was meant
     for text in [
         "a: no\u{200b}\n",
@@ -494,6 +548,10 @@ fn an_invisible_character_can_go() {
         "a: [x,\u{200b}]\n",
         "a: \u{200b}*x\nb: &x 1\n",
         "a: \u{feff}# x\n",
+        "a: x \u{7}# y\nb: 'y\n",
+        "a: \u{7}# x\nb: [\n",
+        "\u{feff}  c: 1\nd: 1\n",
+        "a\u{200b}: 1\na: 2\na\u{200b}: 1\n",
         "a: x\u{a0}# y\nb: x\u{feff}\n",
         "a: \u{200b}\n\n  b\n",
         "a: \u{200b}# x\nb: x\u{feff}\n",
@@ -553,6 +611,17 @@ fn a_comment_can_allow_a_value() {
             "{expected}"
         );
     }
+    // a comment of its own beside one with a wrong name, or for the whole file
+    for comment in ["# ymlio: ignore nonsense", "# ymlio: ignore file lost-zero"] {
+        let text = format!("a: no {comment}\n");
+        let first = offers_with("Allow", &text, 0).remove(0).1;
+        assert_eq!(first, format!("a: no {comment} # ymlio: ignore boolean-word\n"));
+    }
+    // it would be about the line below
+    for text in ["# a\u{202e}\nb: x\u{202e}y\n", "a:\n  # x\u{202e}\n  b: 1\u{200b}\n"] {
+        let line = text.lines().take_while(|line| !line.contains('#')).count();
+        assert!(offers_with("Allow", text, line).is_empty(), "{text:?}");
+    }
     // no comment can be there, and an error stays one
     for (text, line) in [
         ("a: |\n  x\u{200b}\n", 1),
@@ -567,11 +636,16 @@ fn a_comment_can_allow_a_value() {
         ("file:///t.json", "yaml"),
         ("file:///T.JSON", "yaml"),
         ("untitled:1", "json"),
+        ("untitled:2", "jsonc"),
     ] {
         editor.open(uri, language, "{\"a\": 1, \"a\": 2}\n");
         assert_eq!(editor.findings(uri).len(), 1);
         assert!(editor.actions(uri, (0, 0), (0, 0), None).is_empty(), "{uri}");
     }
+    editor.close("untitled:1");
+    editor.open("untitled:1", "yaml", "a: 1\na: 2\n");
+    assert_eq!(editor.findings("untitled:1").len(), 1);
+    assert_eq!(editor.actions("untitled:1", (1, 0), (1, 0), None).len(), 1);
     bye(editor);
 }
 
@@ -631,6 +705,7 @@ fn a_key_leads_to_its_first_place() {
     };
     let expected = [Json::Null, at(3, 4, 5), at(2, 0, 2), at(2, 0, 2)];
     assert_eq!(related(true, text), expected);
+    assert_eq!(related(true, "on: 1\non: 2\n"), [Json::Null, Json::Null, at(0, 0, 2)]);
     assert_eq!(related(false, text), [Json::Null, Json::Null, Json::Null, Json::Null]);
 }
 
@@ -690,7 +765,12 @@ fn hover_says_what_why_says() {
     assert_eq!(hover(1, 7), twice("b.c", 2, 2));
     assert_eq!((hover(2, 6), hover(1, 0).is_some()), (None, true));
     bye(editor);
-    for text in ["a: \"x\n", "{{- if x }}\na: no\n{{- end }}\n", "a: no\rb: 1\r", ""] {
+    for text in [
+        "a: \"x\n",
+        "a: 1\n{{- if x }}\nb: no\n{{- end }}\n",
+        "a: no\rb: 1\r",
+        "",
+    ] {
         let mut editor = start(&[]);
         editor.open(URI, "yaml", text);
         let params = json!({"textDocument": {"uri": URI}, "position": {"line": 0, "character": 3}});
@@ -776,6 +856,8 @@ fn there_is_no_offer_that_could_do_harm() {
     assert_eq!(titles("a: &x 22:22\nb: 1\n", 0).len(), 1);
     // it would be another key
     assert!(titles("on: 1\n", 0).is_empty());
+    // the wrong alias would be gone too
+    assert!(titles("a: {{ *y }}\n", 0).is_empty());
     // it would become block text
     assert!(titles("a: {{ \"x\n  y\" }}\n", 0).is_empty());
     // nobody can say what is meant
