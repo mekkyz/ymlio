@@ -7,6 +7,9 @@ It works in editors that speak the Language Server Protocol and let you name a p
 [Neovim](#neovim), [Helix](#helix), [Emacs](#emacs), [Sublime Text](#sublime-text), [Kate](#kate) and [Zed](#zed).
 VS Code and the editors of JetBrains need an extension for that, and there is none for `ymlio lsp` yet.
 
+The folders are the ones of Linux and macOS. On Windows, they are `~/AppData/Local/nvim` for Neovim, `%AppData%\helix` for Helix,
+`%AppData%\.emacs.d` for Emacs and `%AppData%\Zed` for Zed.
+
 ## Neovim
 
 This needs Neovim 0.11 or newer. Write this into `~/.config/nvim/lsp/ymlio.lua`:
@@ -86,17 +89,15 @@ of `yaml-language-server` there.
 
 ## Sublime Text
 
-Install the package `LSP` with Package Control. Then write this into `LSP.sublime-settings` in the folder `User`, inside the
-one that `Preferences: Browse Packages` in the command palette opens:
+Install the package `LSP` with Package Control. `Preferences: LSP Server Configurations` in the command palette opens the file
+`LanguageServers.sublime-settings`. Write this into its right side:
 
 ```json
 {
-  "clients": {
-    "ymlio": {
-      "enabled": true,
-      "command": ["ymlio", "lsp"],
-      "selector": "source.yaml"
-    }
+  "ymlio": {
+    "enabled": true,
+    "command": ["ymlio", "lsp"],
+    "selector": "source.yaml"
   }
 }
 ```
@@ -114,6 +115,7 @@ newer ones such as 26.12:
     "yaml": {
       "command": ["ymlio", "lsp"],
       "servers": {
+        "yaml-language-server": { "disabled": true },
         "ymlio": {
           "command": ["ymlio", "lsp"]
         }
@@ -123,7 +125,7 @@ newer ones such as 26.12:
 }
 ```
 
-Kate asks once if it may start the program. Rest the mouse on a marked word to see its text, or open `Diagnostics` at the bottom. Kate shows
+So ymlio runs in place of `yaml-language-server`. Kate asks once if it may start the program. Rest the mouse on a marked word to see its text, or open `Diagnostics` at the bottom. Kate shows
 findings and explanations, but [no offers](#what-you-can-choose).
 
 ## Zed
@@ -149,11 +151,11 @@ Zed starts it after you have trusted the folder. `F8` leads to the next finding,
 | In the editor | What it is |
 |---|---|
 | Error | no program can read the file, or a comment names a rule that does not exist |
-| Warning | programs read a value differently than people, the same as in [the rules of lint](lint.md) |
+| Warning | programs read a value differently than people, or a character is not allowed, as in [the rules of lint](lint.md) |
 | Information | a note, such as a list without spaces after its dashes |
 | Hint | the file is a template of Helm or Jinja, so it is not checked before it has run |
 
-Each error and warning has the name of its rule, with a link to [its part of the page about lint](lint.md) in editors that show one.
+A finding of lint has the name of its rule, with a link to [its part of the page about lint](lint.md) in editors that show one.
 
 A comment such as `# ymlio: ignore boolean-word` [allows a value](lint.md#exceptions) here too.
 With a wrong name in it, `ymlio lint` stops, but your editor still shows all other findings.
@@ -174,10 +176,13 @@ Emacs. In Sublime Text, Kate and Zed, rest the mouse on it. You see what
 | `yes`, `no`, `on` or `off` | `true` or `false` too, for a switch |
 | a colour such as `#fff`, or a star as in `*.example.com` | the same in quotes |
 | an invisible character | to delete it, or a normal space in its place |
-| every warning | a comment such as `# ymlio: ignore boolean-word`, which allows it on this line |
+| a warning | a comment such as `# ymlio: ignore boolean-word`, which allows it on this line |
 
 A repair is a guess, so nothing changes before you ask for it. If it changes more than one line, it says how many. Only your editor writes
 the file, and its key for undo works as always.
+
+In a file with a `syntax` mistake, only the mistake has offers, and an invisible character. The others come after the repair. On a line with
+many findings, you get the offers for the ten that are closest to the cursor.
 
 There are no quotes for a key such as `on`, for a value over several lines and for one that an alias uses in another place. A `.json` file
 gets no comments. A file over 2 MB gets only repairs, and so does one with a character such as U+2028, which ends a line for some programs.
