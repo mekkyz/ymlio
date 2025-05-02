@@ -34,7 +34,7 @@ enum Solves {
     Place(Place),
 }
 
-/// The findings of a line that get offers of their own: the closest ones to the cursor.
+/// The findings of a line that get offers of their own, the closest one to the cursor first.
 pub(super) fn closest<'f>(text: &str, findings: &[&'f Finding], cursor: usize) -> Vec<&'f Finding> {
     // a line break for some programs, so they read all of it differently
     if text.contains(['\u{85}', '\u{2028}', '\u{2029}']) {
@@ -48,7 +48,6 @@ pub(super) fn closest<'f>(text: &str, findings: &[&'f Finding], cursor: usize) -
     let mut values: Vec<&Finding> = values.copied().collect();
     values.sort_by_key(distance);
     values.truncate(MOST_BYTES.checked_div(text.len()).unwrap_or(0).min(MOST_VALUES));
-    values.sort_by_key(|finding| finding.place.offset);
     values
 }
 

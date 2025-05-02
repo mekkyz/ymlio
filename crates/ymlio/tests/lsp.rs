@@ -379,7 +379,7 @@ fn the_offers_are_the_ones_around_the_cursor() {
         };
         quotes.map(|action| column(action.title)).collect()
     };
-    for (character, first, last) in [(0, "5", "68"), (109, "75", "138"), (999, "145", "208"), (4, "5", "68")] {
+    for (character, first, last) in [(0, "5", "68"), (109, "110", "75"), (999, "208", "145"), (4, "5", "68")] {
         let found = columns(character);
         assert_eq!(
             (found.len(), found[0].as_str(), found[9].as_str()),
