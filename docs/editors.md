@@ -90,7 +90,7 @@ of `yaml-language-server` there.
 ## Sublime Text
 
 Install the package `LSP` with Package Control. `Preferences: LSP Server Configurations` in the command palette opens the file
-`LanguageServers.sublime-settings`. Write this into its right side:
+`LanguageServers.sublime-settings`. Replace what is on its right side with this, and save it:
 
 ```json
 {
@@ -106,8 +106,8 @@ Rest the mouse on a marked word to see its text. `LSP: Code Action` in the comma
 
 ## Kate
 
-Write this into `~/.config/kate/lspclient/settings.json`. The first `command` is for older versions such as 23.08, the second one for
-newer ones such as 26.12:
+Open `Settings`, `Configure Kate...`, `LSP Client`, `User Server Settings`, and write this there. The first `command` is for older
+versions such as 23.08, the second one for newer ones such as 26.12:
 
 ```json
 {
@@ -125,8 +125,9 @@ newer ones such as 26.12:
 }
 ```
 
-So ymlio runs in place of `yaml-language-server`. Kate asks once if it may start the program. Rest the mouse on a marked word to see its text, or open `Diagnostics` at the bottom. Kate shows
-findings and explanations, but [no offers](#what-you-can-choose).
+On Linux, this is the file `~/.config/kate/lspclient/settings.json`. ymlio runs in place of `yaml-language-server` there, and Kate asks once
+if it may start the program. Rest the mouse on a marked word to see its text, or open `Diagnostics` at the bottom. Kate shows findings and
+explanations, but [no offers](#what-you-can-choose).
 
 ## Zed
 
@@ -182,7 +183,7 @@ A repair is a guess, so nothing changes before you ask for it. If it changes mor
 the file, and its key for undo works as always.
 
 In a file with a `syntax` mistake, only the mistake has offers, and an invisible character. The others come after the repair. On a line with
-many findings, you get the offers for the ten that are closest to the cursor.
+several findings, the offers for the one at the cursor come first, and only the ten closest ones have offers.
 
 There are no quotes for a key such as `on`, for a value over several lines and for one that an alias uses in another place. A `.json` file
 gets no comments. A file over 2 MB gets only repairs, and so does one with a character such as U+2028, which ends a line for some programs.
