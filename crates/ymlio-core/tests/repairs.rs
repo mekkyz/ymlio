@@ -112,6 +112,14 @@ fn many_changes_on_one_line_take_no_longer_than_on_many() {
     assert!(start.elapsed().as_secs() < 20);
 }
 
+#[test]
+fn an_open_bracket_above_a_long_list_takes_no_longer() {
+    let start = std::time::Instant::now();
+    let text = format!("k: [a\n{}", "  - b: 1\n".repeat(4_000));
+    assert!(parse(&text).repairs().is_empty());
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
 /// In the Harbor chart such a repair once dropped a label.
 #[test]
 fn a_template_gets_no_repair() {
