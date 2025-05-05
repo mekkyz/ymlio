@@ -1273,3 +1273,111 @@ m: &m.x 3
 a: "{b: x: y}"
 c: {d: *m.x, e: !e!t 1}
 f: "{b: x: y}"
+=== single backslashes on many lines of a map in braces
+{
+  "paths": {
+    "a": "C:\Work0",
+    "b": "C:\Work1",
+    "c": "C:\Work2",
+    "d": "C:\Work3",
+    "e": "C:\Work4",
+    "f": "C:\Work5",
+    "g": "C:\Work6"
+  }
+}
+-> 1) 3:13 wrong-escape: \W has no meaning in double quotes, here and on 6 more lines
+   use single quotes, they keep every backslash as it is
+-> text
+{
+  "paths": {
+    "a": 'C:\Work0',
+    "b": 'C:\Work1',
+    "c": 'C:\Work2',
+    "d": 'C:\Work3',
+    "e": 'C:\Work4',
+    "f": 'C:\Work5',
+    "g": 'C:\Work6'
+  }
+}
+=== curly quotes on many lines of a map in braces
+a: {
+  b0: “x: 0”,
+  b1: “x: 1”,
+  b2: “x: 2”,
+  b3: “x: 3”,
+  b4: “x: 4”,
+  b5: “x: 5”,
+  b6: “x: 6”,
+}
+-> 1) 2:7 foreign-quote: the quote “ is not the one on the keyboard, here and on 6 more lines
+   write " or '
+-> text
+a: {
+  b0: "x: 0",
+  b1: "x: 1",
+  b2: "x: 2",
+  b3: "x: 3",
+  b4: "x: 4",
+  b5: "x: 5",
+  b6: "x: 6",
+}
+=== a colon in a text around quotes that go on in the column of the key
+a: @x
+b:
+  q: "one
+  say: this: that"
+  r: 'one {
+  it''s: @x
+  }' # y
+c: @y
+-> 1) 1:4 needs-quotes: a value that starts with @ needs quotes, here and on 1 more line
+   write "@x"
+-> text
+a: "@x"
+b:
+  q: "one
+  say: this: that"
+  r: 'one {
+  it''s: @x
+  }' # y
+c: "@y"
+=== list items below a block text behind two dashes
+- - |
+    text
+  - @y
+  - @z
+-> 1) 3:5 needs-quotes: a value that starts with @ needs quotes, here and on 1 more line
+   write "@y"
+-> text
+- - |
+    text
+  - "@y"
+  - "@z"
+=== a colon in a text around a key with a bracket and a key without a value
+a: Error: x
+f(x): 1
+todo: # note: later
+b: Error: y
+-> 1) 1:4 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 1 more line
+   write "Error: x"
+-> text
+a: "Error: x"
+f(x): 1
+todo: # note: later
+b: "Error: y"
+=== a text that starts with a bracket and has another one open, on many lines
+m0: [INFO] result: {x0
+m1: [INFO] result: {x1
+m2: [INFO] result: {x2
+m3: [INFO] result: {x3
+m4: [INFO] result: {x4
+m5: [INFO] result: {x5
+-> 1) 1:5 needs-quotes: this value has a colon and a space in it, so it needs quotes, here and on 5 more lines
+   write "[INFO] result: {x0"
+-> text
+m0: "[INFO] result: {x0"
+m1: "[INFO] result: {x1"
+m2: "[INFO] result: {x2"
+m3: "[INFO] result: {x3"
+m4: "[INFO] result: {x4"
+m5: "[INFO] result: {x5"

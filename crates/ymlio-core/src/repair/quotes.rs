@@ -1,7 +1,7 @@
 //! Attempts with quotes, and with values that need them.
 
 use super::attempt::{Attempt, Attempts, LINE};
-use super::page::{Line, Open, before_comment, closing_quote, is_quoted, is_word};
+use super::page::{Line, Open, before_comment, closing_quote, goes_on_below, is_quoted, is_word};
 use super::read;
 use crate::lines::{first_break, spaces};
 use crate::problem::Problem;
@@ -19,7 +19,10 @@ pub(super) fn collect(attempts: &mut Attempts, number: usize) {
     attempts.add_everywhere(number, pair_in_quotes);
     attempts.add_everywhere(number, expression_in_brackets);
     let known = Rc::clone(&attempts.correct);
-    let is_correct = move |line: &Line| is_correct_in_brackets(line, &mut known.borrow_mut());
+    let is_correct = move |line: &Line| {
+        // the end of such a line can belong to the brackets
+        line.inside.is_some() || can_be_read(line, &mut known.borrow_mut())
+    };
     // on all lines it would turn correct maps into texts
     if is_correct(&line) {
         attempts.list.extend(value_without_quotes(&line));
@@ -163,7 +166,8 @@ fn pair_in_quotes(line: &Line) -> Option<Attempt> {
 
 /// Why a value needs quotes, and the cost of adding them.
 fn why_quotes(value: &str) -> Option<(String, u32)> {
-    let first = value.chars().next()?;
+    // a comment behind a key without a value
+    let first = value.chars().next().filter(|first| *first != '#')?;
     let rest = value.get(first.len_utf8()..)?;
     let is_name = |name: &str| {
         !name.is_empty()
@@ -201,29 +205,36 @@ fn why_quotes(value: &str) -> Option<(String, u32)> {
     None
 }
 
-/// True for `{a: 1}`, for one that goes on below, and for a very long one, because all lines are looked at.
-fn is_correct_in_brackets(line: &Line, known: &mut HashMap<String, bool>) -> bool {
+/// True for `{a: 1}`, for `{a: 1,` that goes on below, and for the pair `f(x): 1`, whose key has a bracket.
+fn can_be_read(line: &Line, known: &mut HashMap<String, bool>) -> bool {
+    // all lines are looked at
     const LONGEST: usize = 1000;
-    let Some((at, value)) = line.value().filter(|(_, value)| value.starts_with(['[', '{'])) else {
-        return false;
-    };
+    let Some((at, value)) = line.value() else { return false };
     let value = before_comment(value);
-    if value.len() > LONGEST || !Open::default().is_closed_after(value) {
+    let pair = line.pair();
+    let is_behind_key = pair.is_some_and(|pair| pair.value_at <= at);
+    let whole_pair = pair.filter(|_| !is_behind_key);
+    if value.starts_with(['[', '{']) {
+        match Open::default().end_in(value) {
+            None => return true,
+            Some(end) if value.len() > LONGEST => return end == value.len(),
+            Some(_) => {}
+        }
+    } else if whole_pair.is_none() || value.len() > LONGEST {
+        return whole_pair.is_some();
+    }
+    if whole_pair.is_some_and(|pair| goes_on_below(pair.value)) {
         return true;
     }
-    if !value.ends_with([']', '}']) {
-        return false;
-    }
-    let is_behind_key = line.pair().is_some_and(|pair| pair.value_at <= at);
     let text = format!("{}{value}", if is_behind_key { "k: " } else { "- " });
-    if let Some(is_correct) = known.get(&text) {
-        return *is_correct;
+    if let Some(can_be_read) = known.get(&text) {
+        return *can_be_read;
     }
     // the prefix of a tag stands at the top of the file
     let is_mistake = |problem: &Problem| problem.code != "unknown-tag-prefix";
-    let is_correct = !read(&text).problems().first().is_some_and(is_mistake);
-    known.insert(text, is_correct);
-    is_correct
+    let can_be_read = !read(&text).problems().first().is_some_and(is_mistake);
+    known.insert(text, can_be_read);
+    can_be_read
 }
 
 /// A value that starts with a character that is often correct, so only this line is tried.

@@ -113,6 +113,13 @@ fn many_changes_on_one_line_take_no_longer_than_on_many() {
 }
 
 #[test]
+fn long_texts_on_many_lines_get_quotes() {
+    let value = format!("[INFO] main: {}", "x".repeat(1000));
+    let lines = |value: &str| (0..7).map(|number| format!("m{number}: {value}\n")).collect::<String>();
+    assert_eq!(parse(&lines(&value)).repairs()[0].text, lines(&format!("\"{value}\"")));
+}
+
+#[test]
 fn an_open_bracket_above_a_long_list_takes_no_longer() {
     let start = std::time::Instant::now();
     let text = format!("k: [a\n{}", "  - b: 1\n".repeat(4_000));
