@@ -404,16 +404,12 @@ fn allowed(tree: &Tree, findings: &[&Finding], rule: Rule) -> Option<Offer> {
     let space = if span.is_empty() { " " } else { "" };
     let text = replaced(tree, span, &format!("{space}{comment}"));
     let after = parse(&text);
-    let is_here = |finding: &Finding| finding.rule == rule && finding.place.line == line_number;
-    let places = |text: &str| -> Vec<_> {
-        let findings = lint_all(text.as_bytes(), &[]).findings.into_iter();
-        findings
-            .map(|finding| (is_here(&finding), finding.rule, finding.place))
-            .collect()
-    };
-    let mut old = places(tree.text());
-    old.retain(|(is_here, ..)| !is_here);
-    let is_allowed = after.problems().is_empty() && places(&text) == old;
+    // the comment moves all offsets behind it
+    let place = |finding: &Finding| (finding.rule, finding.place.line, finding.place.column);
+    let places = |text: &str| -> Vec<_> { lint_all(text.as_bytes(), &[]).findings.iter().map(place).collect() };
+    let mut others = places(tree.text());
+    others.retain(|(other, line, _)| (*other, *line) != (rule, line_number));
+    let is_allowed = after.problems().is_empty() && places(&text) == others;
     let what = if count > 1 { format!("all {count}") } else { "it".into() };
     let title = format!("Allow {what} on this line with {comment}");
     (is_allowed && has_same_data(tree, &after)).then_some(Offer {

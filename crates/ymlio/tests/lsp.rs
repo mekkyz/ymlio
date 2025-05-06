@@ -611,6 +611,11 @@ fn a_comment_can_allow_a_value() {
             "{expected}"
         );
     }
+    // also with other findings on the lines around it
+    let text = "a: no\nb: {{ x }}\nc: [no, 3.10]\nc: \u{200b}x\n";
+    for (line, count) in [(0, 1), (1, 1), (2, 2), (3, 2)] {
+        assert_eq!(offers_with("Allow", text, line).len(), count, "{line}");
+    }
     // a comment of its own beside one with a wrong name, or for the whole file
     for comment in ["# ymlio: ignore nonsense", "# ymlio: ignore file lost-zero"] {
         let text = format!("a: no {comment}\n");
