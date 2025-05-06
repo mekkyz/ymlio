@@ -250,6 +250,19 @@ fn a_change_that_cannot_be_read_leaves_no_old_findings() {
         editor.close(URI);
     }
     assert_eq!(editor.published("file:///other.yml"), 1);
+    let document = r#""textDocument":{"uri":"file:///t.json","languageId":"yaml","version":1,"text":"\ud83c"}"#;
+    let content = format!(r#"{{"method":"textDocument/didOpen","params":{{{document}}}}}"#);
+    editor.send_bytes(format!("Content-Length: {}\r\n\r\n{content}", content.len()).as_bytes());
+    assert_eq!(editor.answer(&Json::Null).get("error.code").number(), -32700);
+    let document = json!({"uri": "file:///t.json", "version": 2});
+    editor.change_raw(json!({"textDocument": document, "contentChanges": [{"text": "{\"a\": 1, \"a\": 2}"}]}));
+    let position = json!({"line": 0, "character": 0});
+    let range = json!({"start": (&position), "end": (&position)});
+    let params = json!({"textDocument": {"uri": "file:///t.json"}, "range": range, "context": {"diagnostics": []}});
+    assert_eq!(
+        *editor.request("textDocument/codeAction", params).get("result"),
+        json!([])
+    );
     bye(editor);
 }
 

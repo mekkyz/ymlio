@@ -194,14 +194,26 @@ impl Server {
         }
     }
 
+    fn remember_language(&mut self, uri: &str, language: Option<Field>) {
+        let language = language.and_then(Field::text).unwrap_or_default();
+        if language.starts_with("json") || uri.to_lowercase().ends_with(".json") {
+            self.json.insert(uri.to_string());
+        } else {
+            self.json.remove(uri);
+        }
+    }
+
     /// Forgets a text if this was a change of it, because the old findings would be at wrong places.
     fn lost(&mut self, message: &str) -> Option<String> {
         let tree = parse(message)?;
         let message = Field::of(&tree)?;
         let uri = message.get("params.textDocument.uri")?.text()?;
-        let is_open = message.get("method")?.text()? == "textDocument/didOpen" || self.texts.contains_key(&uri);
-        if message.get("id").is_some() || self.state != State::Running || !is_open {
+        let is_new = message.get("method")?.text()? == "textDocument/didOpen";
+        if message.get("id").is_some() || self.state != State::Running || !is_new && !self.texts.contains_key(&uri) {
             return None;
+        }
+        if is_new {
+            self.remember_language(&uri, message.get("params.textDocument.languageId"));
         }
         self.unchecked.retain(|other| *other != uri);
         let findings = published(&uri, None, &[]);
@@ -233,10 +245,7 @@ impl Server {
             _ => return Vec::new(),
         };
         if method == "textDocument/didOpen" {
-            let language = get("languageId").and_then(Field::text).unwrap_or_default();
-            if language.starts_with("json") || uri.to_lowercase().ends_with(".json") {
-                self.json.insert(uri.clone());
-            }
+            self.remember_language(&uri, get("languageId"));
         }
         self.unchecked.retain(|other| *other != uri);
         if let Some((text, version)) = text.zip(version) {
