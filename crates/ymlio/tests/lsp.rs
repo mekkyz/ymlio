@@ -548,6 +548,10 @@ fn an_invisible_character_can_go() {
     let many = |count| format!("a: {}\n", "x\u{200b}".repeat(count));
     assert!(offers_with("character U+200B, 20 times", &many(20), 0)[0].1 == format!("a: {}\n", "x".repeat(20)));
     assert!(offers_with("character U+", &many(21), 0).is_empty());
+    let list = "ports: [\n  80,\n  \u{feff}#443,\n  8080]\n";
+    for more in ["", "c: d: e\n"] {
+        assert!(offers_with("character U+", &format!("{list}{more}"), 2).is_empty());
+    }
     // the alias on another line would get another value
     assert!(offers_with("character U+", "x: &a 1\ny: &a\u{202e} 2\nz: *a\n", 1).is_empty());
     // each would get another meaning, or nobody can say which one was meant
@@ -562,6 +566,10 @@ fn an_invisible_character_can_go() {
         "a: \u{200b}*x\nb: &x 1\n",
         "a: \u{feff}# x\n",
         "a: x \u{7}# y\nb: 'y\n",
+        "a: \u{7}#x: y: z\n",
+        "a: b\u{a0}#x: y: z\n",
+        "a: x\u{7}y \u{7}#z: b: c\n",
+        "\u{feff}  - x\nb: [\u{7}\n",
         "a: \u{7}# x\nb: [\n",
         "\u{feff}  c: 1\nd: 1\n",
         "a\u{200b}: 1\na: 2\na\u{200b}: 1\n",

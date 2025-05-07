@@ -288,24 +288,24 @@ fn is_same_but_for(letter: char, before: &Tree, after: &Tree) -> bool {
 }
 
 /// The same check for a file that cannot be read before. A character that none may have becomes one that a text can have.
-fn is_same_when_allowed(letter: char, line: usize, before: &Tree, after: &Tree) -> bool {
+fn is_same_when_allowed(letter: char, (line, is_at_mark): (usize, bool), before: &Tree, after: &Tree) -> bool {
     const ALLOWED: char = '\u{200b}';
     let is_refused = |other: char| other == '\u{feff}' || other.is_control() && !matches!(other, '\n' | '\r' | '\t');
     let allowed = |other: char| if is_refused(other) { ALLOWED } else { other };
     let [old, new] = [before, after].map(|tree| tree.text().chars().map(allowed).collect::<String>());
-    let is_same = |old: &str, new: &str| {
-        let (old, new) = (parse(old), parse(new));
-        !old.problems().is_empty() || is_same_but_for(allowed(letter), &old, &new)
-    };
     let mistake = |text: &str| Some(parse(text).problems().first()?.place.map_or(1, |place| place.line));
     match (mistake(&old), mistake(&new)) {
-        (Some(old), _) if old <= line => true,
+        // this line has another mistake, so nothing can be compared, but a # may not start a comment
+        (Some(old), _) if old <= line => !is_at_mark,
         (old, new) if old != new => false,
-        (None, _) => is_same(&old, &new),
-        // another mistake is further down, so only the lines up to this one can be compared
-        (Some(_), _) => {
-            let [old, new] = [old, new].map(|text| text.split_inclusive('\n').take(line).collect::<String>());
-            is_same(&old, &new)
+        // the other mistake is further down
+        (mistake, _) => {
+            let ends = mistake.map_or([usize::MAX; 2], |mistake| [mistake - 1, line]);
+            let parts =
+                ends.map(|end| [&old, &new].map(|text| text.split_inclusive('\n').take(end).collect::<String>()));
+            let can_be_read = |[old, _]: &&[String; 2]| parse(old).problems().is_empty();
+            let part = parts.iter().find(can_be_read);
+            part.is_some_and(|[old, new]| is_same_but_for(allowed(letter), &parse(old), &parse(new)))
         }
     }
 }
@@ -333,9 +333,10 @@ fn with_other_character(tree: &Tree, finding: &Finding, letter: char, new: &str)
         None => first + tree.text().get(first..)?.split(['\n', '\r']).next()?.len(),
     };
     let mut text = tree.text().to_string();
-    let (mut next, mut count) = (Some(first), 0);
+    let (mut next, mut count, mut is_at_mark) = (Some(first), 0, false);
     while let Some(at) = next.filter(|_| count < most) {
         text.replace_range(at..at + letter.len_utf8(), new);
+        is_at_mark |= text.get(at + new.len()..).is_some_and(|rest| rest.starts_with('#'));
         end -= letter.len_utf8() - new.len();
         count += 1;
         let is_same = |other: &Finding| {
@@ -358,7 +359,7 @@ fn with_other_character(tree: &Tree, finding: &Finding, letter: char, new: &str)
             .problems()
             .first()
             .is_none_or(|problem| problem.place.is_some_and(is_behind));
-        is_further && is_same_when_allowed(letter, finding.place.line, tree, &after)
+        is_further && is_same_when_allowed(letter, (finding.place.line, is_at_mark), tree, &after)
     };
     let what = if new.is_empty() {
         "Delete"
