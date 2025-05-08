@@ -128,12 +128,10 @@ fn lines_that_change(old: &str, new: &str) -> String {
 fn for_value(tree: &Tree, finding: &Finding) -> Vec<Offer> {
     let offers = match finding.rule {
         Rule::BooleanWord => vec![in_quotes(tree, finding), as_switch(tree, finding)],
-        Rule::LostZero
-        | Rule::LeadingZero
-        | Rule::Base60
-        | Rule::NumberOrText
-        | Rule::RoundedNumber
-        | Rule::TemplateBraces => vec![in_quotes(tree, finding)],
+        Rule::LostZero | Rule::LeadingZero | Rule::Base60 | Rule::NumberOrText | Rule::RoundedNumber => {
+            vec![in_quotes(tree, finding)]
+        }
+        Rule::TemplateBraces => vec![braces_in_quotes(tree, finding)],
         Rule::LostColor => vec![color_in_quotes(tree, finding)],
         Rule::UnknownAlias => vec![star_in_quotes(tree, finding)],
         Rule::InvisibleCharacter => without_character(tree, finding),
@@ -142,12 +140,31 @@ fn for_value(tree: &Tree, finding: &Finding) -> Vec<Offer> {
     offers.into_iter().flatten().collect()
 }
 
+/// The quotes of `set` would take the place of a tag and an anchor too.
+fn braces_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
+    let value = value_at(tree, finding)?;
+    if all_nodes(tree).any(|id| tree.anchors().target(id) == Some(value.node)) {
+        return None;
+    }
+    let text = replaced(tree, tree.node(value.node).span.range(), &quoted(value.text));
+    has_one_less(tree, &parse(&text), finding).then(|| Offer {
+        title: format!("Write {} in quotes", excerpt(value.text)),
+        text,
+        solves: Solves::Place(finding.place),
+    })
+}
+
+fn quoted(text: &str) -> String {
+    if text.contains(['"', '\\']) {
+        format!("'{}'", text.replace('\'', "''"))
+    } else {
+        format!("\"{text}\"")
+    }
+}
+
 fn in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     let value = value_at(tree, finding)?;
     let text = with_value(tree, &value, value.text, ReadAs::Text)?;
-    if finding.rule == Rule::TemplateBraces && !has_one_less(tree, &parse(&text), finding) {
-        return None;
-    }
     let more = lines_that_change(tree.text(), &text);
     let title = format!("Write {} in quotes{more}", excerpt(value.text));
     Some(Offer {
@@ -208,13 +225,8 @@ fn star_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     if is_needed(alias) || tree.parent(alias).is_some_and(is_needed) {
         return None;
     }
-    let quoted = if star.contains(['"', '\\']) {
-        format!("'{}'", star.replace('\'', "''"))
-    } else {
-        format!("\"{star}\"")
-    };
     let title = format!("Write {} in quotes", excerpt(star));
-    let text = replaced(tree, span, &quoted);
+    let text = replaced(tree, span, &quoted(star));
     has_one_less(tree, &parse(&text), finding).then_some(Offer {
         title,
         text,

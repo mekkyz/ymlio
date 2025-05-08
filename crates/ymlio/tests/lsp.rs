@@ -440,6 +440,19 @@ fn a_line_break_for_some_programs_leaves_only_repairs() {
 }
 
 #[test]
+fn quotes_keep_a_tag_and_an_anchor() {
+    for (text, expected) in [
+        ("a: !foo {{ x }} # y\n", "a: !foo \"{{ x }}\" # y\n"),
+        ("- &q {{ \"x\" }}\n", "- &q '{{ \"x\" }}'\n"),
+        ("a: &q no\n", "a: &q \"no\"\n"),
+    ] {
+        assert_eq!(offers_with("in quotes", text, 0)[0].1, expected);
+    }
+    // the alias would change too
+    assert!(offers_with("in quotes", "a: &q {{ x }}\nb: *q\n", 0).is_empty());
+}
+
+#[test]
 fn a_large_text_gets_fewer_offers() {
     let line = format!("- [{}]\n", ["22:22"; 12].join(", "));
     let count = |size: usize| {
