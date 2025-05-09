@@ -8,7 +8,7 @@ mod message;
 mod wild;
 
 use crate::failure::Answer;
-use actions::{Offer, closest, offers};
+use actions::{Kept, closest};
 use findings::{Abilities, Shown};
 use message::{Field, Incoming, Places, parse, read, repaired};
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,9 +68,7 @@ struct OpenText {
     text: String,
     /// What an editor asks for again at every move of the cursor.
     report: Option<Report>,
-    repairs: Option<Vec<Offer>>,
-    /// The last line that was asked for, the place of its first finding with an offer, and the offers.
-    actions: Option<(usize, Option<usize>, Vec<String>)>,
+    offers: Kept,
 }
 
 /// One input of the fuzz target: texts with a line of four equal signs between them.
@@ -253,8 +251,7 @@ impl Server {
                 version,
                 text,
                 report: None,
-                repairs: None,
-                actions: None,
+                offers: Kept::default(),
             };
             self.texts.insert(uri.clone(), Some(open));
             self.unchecked.push(uri);
@@ -326,19 +323,10 @@ impl Server {
             .collect();
         let places = Places::new(text);
         let closest = closest(text, &here, places.offset(line, character).unwrap_or_default());
-        let first = closest.first().map(|finding| finding.place.offset);
-        if let Some((known, place, actions)) = &open.actions
-            && (*known, *place) == (line, first)
-        {
-            return Some(actions.clone());
-        }
         let shown = Shown::new(&uri, text, &places, self.abilities).with_first_keys(&here);
-        let action = |offer: &Offer| offer.action(open.version, &here, &shown);
         let can_have_comments = !self.json.contains(&uri);
-        let offers = offers(text, &here, &closest, &mut open.repairs, can_have_comments);
-        let actions: Vec<_> = offers.iter().map(action).collect();
-        open.actions = Some((line, first, actions.clone()));
-        Some(actions)
+        let place = (line, open.version);
+        Some(open.offers.offers(place, &here, &closest, &shown, can_have_comments))
     }
 }
 

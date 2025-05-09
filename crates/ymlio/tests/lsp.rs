@@ -400,6 +400,22 @@ fn the_offers_are_the_ones_around_the_cursor() {
             "{character}"
         );
     }
+    // the first one stays the same, but not the others
+    let more = |first: usize| {
+        (first..first + 9)
+            .map(|number| format!("{number}.10"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let word = "x".repeat(60);
+    let text = format!("a: [{}, \"{word}\", no, \"{word}\", {}]\n", more(1), more(11));
+    editor.change(URI, &text);
+    let at = text.find("no").unwrap();
+    for (character, part) in [(at - 9, "9.10"), (at + 9, "11.10")] {
+        let titles = editor.actions(URI, (0, character), (0, character), None).into_iter();
+        let titles: Vec<_> = titles.map(|action| action.title).collect();
+        assert!(titles[0].contains("\"no\"") && titles[2].contains(part), "{titles:?}");
+    }
     bye(editor);
 }
 
@@ -971,6 +987,15 @@ fn the_same_question_again_is_answered_at_once() {
         editor.actions(URI, (8, 0), (8, 0), None)[0].raw,
         editor.actions(URI, (7, 0), (7, 0), None)[0].raw
     );
+    // the comments are the same for each value of a line
+    let line = "- [22:22, no, 3.10, 010, 1e3]\n";
+    editor.change(URI, &format!("{line}{}", "- {a: 1, b: 1}\n".repeat(20_000)));
+    let first = std::time::Instant::now();
+    editor.actions(URI, (0, 3), (0, 3), None);
+    let first = first.elapsed();
+    let second = std::time::Instant::now();
+    editor.actions(URI, (0, 26), (0, 26), None);
+    assert!(second.elapsed() < first * 3 / 4, "{first:?} {:?}", second.elapsed());
     bye(editor);
 }
 
