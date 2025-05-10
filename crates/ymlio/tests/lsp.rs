@@ -809,16 +809,32 @@ fn hover_says_what_why_says() {
         let value = answer.get("result.contents.value");
         (!value.is_null()).then(|| value.text().to_string())
     };
-    let twice = |key: &str, first: usize, second: usize| {
+    let twice = |key: &str, place: &str| {
         Some(format!(
-            "the key {key} appears twice, on line {first} and on line {second}, remove one of them"
+            "The key \"{key}\" is also {place}. Remove one of them or rename it."
         ))
     };
-    for (line, character) in [(0, 0), (0, 3), (2, 0), (2, 3)] {
-        assert_eq!(hover(line, character), twice("a", 1, 3), "{line}:{character}");
+    for (line, character, place) in [(0, 0, 3), (0, 3, 3), (2, 0, 1), (2, 3, 1)] {
+        assert_eq!(
+            hover(line, character),
+            twice("a", &format!("on line {place}")),
+            "{line}:{character}"
+        );
     }
-    assert_eq!(hover(1, 7), twice("b.c", 2, 2));
+    assert_eq!(hover(1, 7), twice("c", "in column 12 of this line"));
+    assert_eq!(hover(1, 11), twice("c", "in column 5 of this line"));
     assert_eq!((hover(2, 6), hover(1, 0).is_some()), (None, true));
+    editor.change(URI, &format!("{}1: x\n\"1\": y\n", "a: 1\n".repeat(8)));
+    let mut hover = |line: usize| {
+        let params = json!({"textDocument": {"uri": URI}, "position": {"line": line, "character": 0}});
+        let answer = editor.request("textDocument/hover", params);
+        let value = answer.get("result.contents.value");
+        (!value.is_null()).then(|| value.text().to_string())
+    };
+    let places = "on line 1, on line 2, on line 4, on line 5, on line 6 and at 2 more places";
+    assert_eq!(hover(2), twice("a", places));
+    // two different keys
+    assert_eq!((hover(8), hover(9)), (None, None));
     bye(editor);
     for text in [
         "a: \"x\n",

@@ -3,6 +3,7 @@
 use super::message::Places;
 use std::ops::Range;
 use ymlio_core::json::string;
+use ymlio_core::text::excerpt;
 use ymlio_core::why::why;
 use ymlio_core::{NodeId, Tree, parse};
 
@@ -26,18 +27,15 @@ pub(super) fn hover(text: &str, places: &Places, line: usize, character: usize, 
     let (below, reason) = match tree.find(document, &path) {
         Ok(found) => {
             let reason = why(&tree, document, &path).ok()?.to_string();
-            let below: Vec<NodeId> = found.key.into_iter().chain([found.value]).collect();
-            (below, reason)
+            (vec![found.key, Some(found.value)], reason)
         }
-        // why has no answer, and says that
-        Err(problem) if problem.code == "double-key" => {
-            let roots = tree.documents().iter().filter_map(|document| document.root);
-            let nodes: Vec<NodeId> = roots.flat_map(|root| tree.below(root)).collect();
-            (nodes, format!("{}, {}", problem.message, problem.hint))
+        // why has no answer then
+        Err(_) => {
+            let (key, value) = entry_at(&tree, at)?;
+            (vec![Some(key), Some(value)], other_places(&tree, key)?)
         }
-        Err(_) => return None,
     };
-    let mut below = below.into_iter().map(|id| shown_range(&tree, id));
+    let mut below = below.into_iter().flatten().map(|id| shown_range(&tree, id));
     let below = below.find(|range| range.contains(&at))?;
     let (kind, reason) = match form {
         Form::Plain => ("plaintext", reason.trim_end().to_string()),
@@ -46,6 +44,48 @@ pub(super) fn hover(text: &str, places: &Places, line: usize, character: usize, 
     let (reason, range) = (string(&reason), places.range(below));
     Some(format!(
         r#"{{"contents":{{"kind":"{kind}","value":{reason}}},"range":{range}}}"#
+    ))
+}
+
+/// The key and the value of the entry with this place in it.
+fn entry_at(tree: &Tree, at: usize) -> Option<(NodeId, NodeId)> {
+    let roots = tree.documents().iter().filter_map(|document| document.root);
+    let mut entries = roots.flat_map(|root| tree.below(root)).flat_map(|id| tree.entries(id));
+    entries.find(|(key, value)| [key, value].into_iter().any(|id| shown_range(tree, *id).contains(&at)))
+}
+
+/// Where a key is there again. `None` if it is there once.
+fn other_places(tree: &Tree, key: NodeId) -> Option<String> {
+    const MOST: usize = 5;
+    let place = |id: NodeId| tree.place(tree.node(id).span.start);
+    let doubles = tree.double_keys();
+    let first = doubles
+        .iter()
+        .find(|double| double.second == key)
+        .map_or(key, |double| double.first);
+    let same = doubles
+        .iter()
+        .filter(|double| double.first == first)
+        .map(|double| double.second);
+    let others: Vec<NodeId> = [first].into_iter().chain(same).filter(|other| *other != key).collect();
+    let line = place(key).line;
+    let shown = others.iter().take(MOST).map(|other| match place(*other) {
+        other if other.line == line => format!("in column {} of this line", other.column),
+        other => format!("on line {}", other.line),
+    });
+    let mut shown: Vec<String> = shown.collect();
+    if others.len() > MOST {
+        shown.push(format!("at {} more places", others.len() - MOST));
+    }
+    let last = shown.pop()?;
+    let before = if shown.is_empty() {
+        String::new()
+    } else {
+        format!("{} and ", shown.join(", "))
+    };
+    let name = excerpt(&tree.value(key));
+    Some(format!(
+        "The key {name} is also {before}{last}. Remove one of them or rename it."
     ))
 }
 
