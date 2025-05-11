@@ -352,7 +352,9 @@ impl<'a> Writer<'a, '_> {
         let above = (0..key.line).rev().find(|line| source.kind(*line) == LineKind::Content);
         let has_only_question = |line: usize| {
             let rest = source.line(line).trim_start_matches([' ', '\t', '-']).strip_prefix('?');
-            rest.is_some_and(|rest| rest.is_empty() || rest.trim_start().starts_with(['&', '!', '#']))
+            // a line of a text can start with one too, but has other words behind it
+            let is_property = |word: &str| word.starts_with(['&', '!']);
+            rest.is_some_and(|rest| rest.split('#').take(1).flat_map(str::split_whitespace).all(is_property))
         };
         if key.line != key.last_line || above.is_some_and(has_only_question) {
             return Err(Doubt::new(format!("the key in line {} is no plain word", key.line + 1)));
