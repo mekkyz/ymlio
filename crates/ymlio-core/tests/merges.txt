@@ -5935,6 +5935,152 @@ a: 2
 b: 1
 c: 2
 -> nobody can say: the key in line 1 is no plain word
+=== both sides gave two items the same new paths, and one changed more in one of them
+- type: add
+  path: /web/-
+  value:
+    zones: [z1]
+    count: 1
+- type: add
+  path: /cache/-
+  value:
+    zones: [z3]
+    size: 5
+- type: add
+  path: /users/-
+  value: ada
+- type: add
+  path: /users/-
+  value: bob
+-> ours
+- type: add
+  path: /web/name=web
+  value:
+    zones: [z1, z2]
+    count: 1
+- type: add
+  path: /cache/name=cache
+  value:
+    zones: [z3]
+    size: 5
+- type: add
+  path: /users/-
+  value: ada
+- type: add
+  path: /users/-
+  value: bob
+-> theirs
+- type: add
+  path: /web/name=web
+  value:
+    zones: [z1]
+    count: 1
+- type: add
+  path: /cache/name=cache
+  value:
+    zones: [z3]
+    size: 5
+- type: add
+  path: /users/-
+  value: ada
+- type: add
+  path: /users/-
+  value: bob
+- type: remove
+  path: /old
+-> git joins them
+- type: add
+  path: /web/name=web
+  value:
+    zones: [z1, z2]
+    count: 1
+- type: add
+  path: /cache/name=cache
+  value:
+    zones: [z3]
+    size: 5
+- type: add
+  path: /users/-
+  value: ada
+- type: add
+  path: /users/-
+  value: bob
+- type: remove
+  path: /old
+-> fine
+=== only one side gave an item a new path, and the other one changed something in it
+- type: add
+  path: /web/-
+  value:
+    zones: [z1]
+    count: 1
+- type: add
+  path: /cache/-
+  value:
+    zones: [z3]
+    size: 5
+- type: add
+  path: /users/-
+  value: ada
+- type: add
+  path: /users/-
+  value: bob
+-> ours
+- type: add
+  path: /web/-
+  value:
+    zones: [z1, z2]
+    count: 1
+- type: add
+  path: /cache/-
+  value:
+    zones: [z3]
+    size: 5
+- type: add
+  path: /users/-
+  value: ada
+- type: add
+  path: /users/-
+  value: bob
+-> theirs
+- type: add
+  path: /web/name=web
+  value:
+    zones: [z1]
+    count: 1
+- type: add
+  path: /cache/-
+  value:
+    zones: [z3]
+    size: 5
+- type: add
+  path: /users/-
+  value: ada
+- type: add
+  path: /users/-
+  value: bob
+- type: remove
+  path: /old
+-> git joins them
+- type: add
+  path: /web/name=web
+  value:
+    zones: [z1, z2]
+    count: 1
+- type: add
+  path: /cache/-
+  value:
+    zones: [z3]
+    size: 5
+- type: add
+  path: /users/-
+  value: ada
+- type: add
+  path: /users/-
+  value: bob
+- type: remove
+  path: /old
+-> stop: the file has other items than the two sides wrote
 === a question mark at the start of a line in a text
 rule: 'self.kind == ''a''
   ? !has(self.size) : true'
