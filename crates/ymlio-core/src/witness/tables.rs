@@ -1,7 +1,7 @@
 //! A text as two tables: each address with its data, and each address with its lines.
 
 use super::Doubt;
-use super::data::{Data, DataReader, DoubleKey, Key, Title, is_merge_key, key, names, titles};
+use super::data::{Data, DataReader, DoubleKey, Key, Title, is_merge_key, key, names, no_word, titles};
 use super::read::{Content, LineKind, Node, Source};
 use crate::address::Address;
 use crate::path::{Step, Typed};
@@ -112,6 +112,25 @@ impl<'text> Text<'text> {
             documents,
             double_keys,
         })
+    }
+
+    /// Like [`Text::read`], but a text without data is a doubt.
+    pub(super) fn with_data(text: &'text str) -> Result<Text<'text>, Doubt> {
+        let read = Text::read(text)?;
+        if read.documents.is_empty() {
+            return Err(Doubt::no_data());
+        }
+        Ok(read)
+    }
+
+    /// The first key or anchor that is there twice, with both lines.
+    pub(super) fn double(&self) -> Option<(&'static str, &str, [usize; 2])> {
+        let key = self.double_keys.first();
+        let anchor = || {
+            let (name, lines) = self.source.double_anchors.first()?;
+            Some(("anchor", name.as_str(), *lines))
+        };
+        key.map(|key| ("key", key.name.as_str(), key.lines)).or_else(anchor)
     }
 
     /// The documents with their aliases and merge keys as they stand. `None` if there are none.
@@ -261,7 +280,7 @@ impl<'a> Writer<'a, '_> {
             (Content::Map(children), Data::Map { entries, .. }) if is_open_map(node) => {
                 for [name, value] in children.as_chunks::<2>().0 {
                     let Some(name) = source.node(*name) else { continue };
-                    let key = key(name)?;
+                    let key = key(source, name)?;
                     self.check_key(name)?;
                     let data = entries.get(&key).filter(|_| !is_merge_key(&key));
                     let place = self.names.place(Some(place), Name::Key(key));
@@ -357,7 +376,7 @@ impl<'a> Writer<'a, '_> {
             rest.is_some_and(|rest| rest.split('#').take(1).flat_map(str::split_whitespace).all(is_property))
         };
         if key.line != key.last_line || above.is_some_and(has_only_question) {
-            return Err(Doubt::new(format!("the key in line {} is no plain word", key.line + 1)));
+            return Err(no_word(source, key));
         }
         Ok(())
     }

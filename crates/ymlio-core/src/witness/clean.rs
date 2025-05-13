@@ -4,7 +4,7 @@ use super::alike::{Lone, Look, Pair, count_names, pairs};
 use super::data::{Data, DoubleKey, Key, NAMING_FIELDS, Title, twice};
 use super::read::LineKind;
 use super::tables::{Item, Names, Place, Tables, Text, is_comment};
-use super::{Doubt, allowed, rule};
+use super::{Doubt, allowed, each, rule};
 use crate::address::Address;
 use crate::path::{Step, Typed};
 use crate::text::excerpt;
@@ -22,6 +22,8 @@ pub enum Finding {
     Mistake(String),
     /// It is right as far as anybody can tell, but both sides changed the same place in it.
     Look(String),
+    /// Nothing is wrong, but this key was there twice before, so its map was left out.
+    NotAll(String),
 }
 
 /// What is said about a text without a mistake.
@@ -41,7 +43,7 @@ pub(crate) fn judge(base: &str, ours: &str, theirs: &str, joined: &str) -> Resul
     let Told { mut places, double_key } = told;
     places.dedup();
     let Some(first) = places.first() else {
-        return double_key.map_or(Ok(None), |double| Err(Doubt(double)));
+        return Ok(double_key.map(Finding::NotAll));
     };
     let more = match places.len() {
         1 => String::new(),
@@ -57,11 +59,8 @@ pub(crate) fn judge(base: &str, ours: &str, theirs: &str, joined: &str) -> Resul
 
 /// The first mistake.
 fn find_mistake([base, ours, theirs]: [&str; 3], joined: &str, told: &mut Told) -> Result<Option<String>, Doubt> {
-    let [b, o, t] = [base, ours, theirs].map(Text::read);
-    let (o, t) = (o?, t?);
-    if o.documents.is_empty() || t.documents.is_empty() {
-        return Err(Doubt::no_data());
-    }
+    let read = |text, name| Text::with_data(text).map_err(|doubt| doubt.about(name));
+    let (b, o, t) = (read(base, "the base"), read(ours, "ours")?, read(theirs, "theirs")?);
     let r = match Text::read(joined) {
         Ok(text) => text,
         Err(doubt) => {
@@ -75,13 +74,9 @@ fn find_mistake([base, ours, theirs]: [&str; 3], joined: &str, told: &mut Told) 
         return Ok(Some(double));
     }
     let b = b?;
-    if b.documents.is_empty() {
-        return Err(Doubt::no_data());
-    }
     let sides = [&b, &o, &t];
     let texts = [&b, &o, &t, &r];
-    let [b_lines, o_lines, t_lines, r_lines] = texts.map(Text::with_aliases);
-    let (b_lines, o_lines, t_lines, r_lines) = (b_lines?, o_lines?, t_lines?, r_lines?);
+    let [b_lines, o_lines, t_lines, r_lines] = each(texts.map(Text::with_aliases))?;
     let mut search = Search::default();
     let mistake = search.documents([
         documents(&b, b_lines.as_deref()),
@@ -105,18 +100,17 @@ fn find_mistake([base, ours, theirs]: [&str; 3], joined: &str, told: &mut Told) 
     let count = r.documents.len();
     let by_title = count > 1 && texts.iter().all(|text| text.titles().is_some());
     let has_same_documents = by_title || sides.iter().all(|text| text.documents.len() == count);
-    let tables = texts.map(|text| Tables::of(text, by_title, &mut names));
-    let [b, o, t, r] = tables;
-    let tables = [&b?, &o?, &t?, &r?];
+    let tables = each(texts.map(|text| Tables::of(text, by_title, &mut names)))?;
+    let tables = tables.each_ref();
     let moved = returned_block(tables, &names).or_else(|| moved_line(tables, &names));
     if let Some(moved) = moved.filter(|_| has_same_documents) {
         return Ok(Some(moved));
     }
     told.places = search.places;
-    told.double_key = sides
-        .iter()
-        .find_map(|text| text.double_keys.first())
-        .map(DoubleKey::show);
+    let doubles = sides.iter().zip(["the base", "ours", "theirs"]);
+    told.double_key = doubles
+        .filter_map(|(text, name)| Some(format!("in {name}, {}", text.double_keys.first()?.show())))
+        .next();
     Ok(None)
 }
 

@@ -362,17 +362,23 @@ fn time(word: &str) -> Option<Reading<'_>> {
 }
 
 /// Reads a key. Other nodes than single values are no keys that an address can have.
-pub(super) fn key(node: &Node) -> Result<Key, Doubt> {
+pub(super) fn key(source: &Source, node: &Node) -> Result<Key, Doubt> {
     match &node.content {
         Content::Text { value, is_plain } if node.tag.is_none() && !node.is_block => Ok(Key {
             text: value.clone(),
             is_word: *is_plain && read(value).needs_quotes(),
         }),
-        _ => Err(Doubt::new(format!(
-            "the key in line {} is no plain word",
-            node.line + 1
-        ))),
+        _ => Err(no_word(source, node)),
     }
+}
+
+pub(super) fn no_word(source: &Source, key: &Node) -> Doubt {
+    let line = key.line + 1;
+    Doubt::new(if source.line(key.line).contains("{{") {
+        format!("line {line} has {{{{ }}}} without quotes")
+    } else {
+        format!("the key in line {line} is no plain word")
+    })
 }
 
 pub(super) fn is_merge_key(key: &Key) -> bool {
@@ -468,7 +474,9 @@ impl<'source, 'text> DataReader<'source, 'text> {
             }
             Content::Map(children) => {
                 let entries = self.entries(children, depth)?;
-                let first = children.first().and_then(|first| key(source.node(*first)?).ok());
+                let first = children
+                    .first()
+                    .and_then(|first| key(source, source.node(*first)?).ok());
                 entries.map_or(Data::Unclear, |entries| Data::Map {
                     first: First(first.filter(|key| entries.contains_key(key))),
                     entries,
@@ -487,7 +495,7 @@ impl<'source, 'text> DataReader<'source, 'text> {
         let mut seen: HashMap<Reading<'source>, usize> = HashMap::new();
         for [name, value] in children.as_chunks::<2>().0 {
             let Some(node) = source.node(*name) else { continue };
-            let key = key(node)?;
+            let key = key(source, node)?;
             if let Content::Text { value, is_plain } = &node.content {
                 self.path.push(value);
                 let first = readings(value, *is_plain)

@@ -62,7 +62,8 @@ fn check(cases: &[Case]) -> [usize; 3] {
                     for (start, told) in [
                         ("stop: ", "git joined the lines, but "),
                         ("look: ", "git joined the lines, have a look: "),
-                        ("nobody can say: ", "ymlio could not check all of them: "),
+                        ("nobody can say: ", "ymlio could not check them: "),
+                        ("not all checked: ", "ymlio could not check all of them: "),
                     ] {
                         assert_eq!(messages.contains(told), said.starts_with(start), "{title}: {messages}");
                     }
