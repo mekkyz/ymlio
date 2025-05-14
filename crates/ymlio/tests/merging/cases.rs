@@ -5,6 +5,8 @@ use super::merges::{self, Answer, Case};
 use std::fs;
 
 struct Joined {
+    /// Before 2.44, git merge-file knows only another algorithm than git merge.
+    is_old: bool,
     code: i32,
     content: Vec<u8>,
 }
@@ -19,10 +21,12 @@ fn git(place: &Place, names: [&str; 3]) -> Joined {
         place.0.command_of("git", &arguments).output().unwrap()
     };
     let mut output = run(&["--diff-algorithm=histogram"]);
-    if output.status.code() == Some(129) {
+    let is_old = output.status.code() == Some(129);
+    if is_old {
         output = run(&[]);
     }
     Joined {
+        is_old,
         code: output.status.code().unwrap(),
         content: output.stdout,
     }
@@ -56,6 +60,7 @@ fn check(cases: &[Case]) -> [usize; 3] {
                     counts[0] += 1;
                     (0, if is_swapped { two } else { one }.clone().into_bytes())
                 }
+                Answer::Joined(..) if alone.is_old && !messages.contains("git joined the lines") => continue,
                 Answer::Joined(text, said) if alone.code == 0 && alone.content == text.as_bytes() => {
                     let has_mistake = said.starts_with("stop: ");
                     counts[2] += usize::from(has_mistake);
@@ -69,7 +74,6 @@ fn check(cases: &[Case]) -> [usize; 3] {
                     }
                     (i32::from(has_mistake), alone.content)
                 }
-                // git merge-file before 2.44 knows only another algorithm than git merge
                 Answer::Joined(..) if alone.code > 0 => continue,
                 _ if alone.code > 127 => (1, fs::read(place.0.path(ours)).unwrap()),
                 _ if alone.code > 0 => {

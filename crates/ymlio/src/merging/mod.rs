@@ -9,6 +9,7 @@ pub(crate) use setup::{Report, Scope, install, is_installed, uninstall};
 use crate::editor::PrivateFile;
 use crate::output::one_line;
 use git::Git;
+use old_git::{Joined, Marks};
 use std::path::PathBuf;
 use ymlio_core::text::decode;
 use ymlio_core::three_way::{Change, Finding, Side, judge, merge};
@@ -166,15 +167,37 @@ fn join_lines(versions: &[Version; 3], size: Option<usize>) -> Result<Option<Lin
     let mut output = run(&["--diff-algorithm=histogram"])?;
     let is_old = output.status.code() == Some(WRONG_USE);
     if is_old {
-        let contents = versions.each_ref().map(|version| version.content.as_slice());
-        if let Some(content) = old_git::join(&git, &files, contents)?.filter(|_| !is_binary) {
-            return Ok(Some(Lines {
-                content,
-                has_conflict: false,
-                is_unsure: false,
-            }));
-        }
         output = run(&[])?;
+        let style = git.ask_list(&["config", "-z", "--get", "merge.conflictStyle"])?;
+        let marks = Marks {
+            size: size.unwrap_or(7),
+            labels: versions.each_ref().map(|version| version.label.as_str()),
+            with_base: style.first().is_some_and(|style| style.ends_with("diff3")),
+        };
+        let contents = versions.each_ref().map(|version| version.content.as_slice());
+        let joined = if is_binary {
+            Joined::Unknown
+        } else {
+            old_git::join(&git, &files, contents, &marks)?
+        };
+        match joined {
+            Joined::Lines(content) => {
+                return Ok(Some(Lines {
+                    content,
+                    has_conflict: false,
+                    is_unsure: false,
+                }));
+            }
+            // git writes its own marks if it has a conflict too
+            Joined::Conflict(content) if output.status.success() => {
+                return Ok(Some(Lines {
+                    content,
+                    has_conflict: true,
+                    is_unsure: false,
+                }));
+            }
+            Joined::Conflict(_) | Joined::Unknown => {}
+        }
     }
     match output.status.code() {
         Some(code @ 0..=MOST_CONFLICTS) => Ok(Some(Lines {

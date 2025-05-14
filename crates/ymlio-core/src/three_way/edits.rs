@@ -187,9 +187,9 @@ impl<'text> Version<'text> {
             .filter(|root| self.line_of(self.tree.node(*root).outer_start) <= first)
             .last();
         while let Some(value) = here {
-            let entries = self.entries(value).unwrap_or_default().into_iter();
+            let mut entries = self.entries(value).unwrap_or_default().into_iter();
             let around = |entry: &Entry| entry.first <= first && last < entry.last;
-            here = entries.filter(around).last().map(|entry| {
+            here = entries.rfind(around).map(|entry| {
                 let is_list = self.tree.node(value).kind == Kind::List;
                 let name = entry.name.into_owned();
                 steps.push(if is_list {

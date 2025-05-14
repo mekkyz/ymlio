@@ -1,6 +1,6 @@
 //! `ymlio merge BASE OURS THEIRS`.
 
-use super::{API, Place, WEB, WEB_AND_API};
+use super::{API, Place, Ran, WEB, WEB_AND_API};
 use std::fs;
 
 const BASE: &str = "tag: 1\nreplicas: 1\nmemory: 128Mi\n";
@@ -175,21 +175,29 @@ fn wrong_use_changes_nothing() {
     assert_eq!(place.0.all(), before);
 }
 
-/// `git merge-file` cannot compare lines as `git merge` does before 2.44.
+/// `git merge-file` cannot compare lines as `git merge` does before 2.44. `more` is a part of the script in front of git.
 #[cfg(unix)]
-#[test]
-fn an_old_git_joins_the_same_lines_as_a_new_one() {
+fn with_old_git(more: &str) -> Place {
     let mut place = Place::new(&[]);
     let search = std::env::var("PATH").unwrap();
     let script =
-        format!("case \"$*\" in merge-file*--diff-algorithm*) exit 129;; esac\nPATH='{search}' exec git \"$@\"");
+        format!("case \"$*\" in merge-file*--diff-algorithm*) exit 129;; {more} esac\nPATH='{search}' exec git \"$@\"");
     place.with_program("git", &script);
-    let run = |base: &str, ours: &str, theirs: &str| {
-        for (name, text) in [("base.yml", base), ("ours.yml", ours), ("theirs.yml", theirs)] {
-            place.0.write(name, text);
-        }
-        place.0.run(&["merge", "base.yml", "ours.yml", "theirs.yml"])
-    };
+    place
+}
+
+fn run(place: &Place, base: &str, ours: &str, theirs: &str) -> Ran {
+    for (name, text) in [("base.yml", base), ("ours.yml", ours), ("theirs.yml", theirs)] {
+        place.0.write(name, text);
+    }
+    place.0.run(&["merge", "base.yml", "ours.yml", "theirs.yml"])
+}
+
+#[cfg(unix)]
+#[test]
+fn an_old_git_joins_the_same_lines_as_a_new_one() {
+    let place = with_old_git("");
+    let run = |base: &str, ours: &str, theirs: &str| run(&place, base, ours, theirs);
     let changed = WEB.replace("s: 1\n  m", "s: 9\n  m");
     run(WEB, &changed, API).expect(0, WEB_AND_API, &["could not check them: the base is a template"]);
     let returns = |text: &str| text.replace('\n', "\r\n");
@@ -205,16 +213,52 @@ fn an_old_git_joins_the_same_lines_as_a_new_one() {
         );
         ran.says(1, &["a conflict is left"]);
     }
-    // the other algorithm has no conflict here, and puts the memory of `old` into `new`
+}
+
+/// `git merge` has a conflict in these files, and `git merge-file` before 2.44 has none.
+#[cfg(unix)]
+#[test]
+fn a_conflict_that_an_old_git_hides_gets_its_marks() {
+    let place = with_old_git("");
+    // the memory of `old` would come to `new`
     let block = |name: &str, memory: usize| format!("{name}:\n  image: 1\n  memory: {memory}\n");
     let (web, old, new) = (block("web", 1), block("old", 1), block("new", 1));
+    let (base, ours) = (format!("{{{{ x }}}}\n{web}{old}"), format!("{{{{ x }}}}\n{old}{new}"));
+    let theirs = format!("{{{{ x }}}}\n{web}{}", block("old", 5));
+    let ran = run(&place, &base, &ours, &theirs);
+    ran.says(1, &["ours.yml: a conflict is left: the base is a template\n"]);
+    let marked = "old:\n  image: 1\n<<<<<<< ours.yml\n  memory: 1\nnew:\n  image: 1\n  memory: 1\n=======\n  \
+                  memory: 5\n>>>>>>> theirs.yml\n";
+    assert_eq!(ran.output, format!("{{{{ x }}}}\n{marked}"));
+
+    // a comment about `db` would come to `api`
+    let base = "api:\n  replicas: 1\ndb:\n  replicas: 1\n";
+    let ours = "cache:\n  replicas: 1\napi:\n  replicas: 1\n";
+    let theirs = format!("{base}  # it is only read at night");
+    for (style, middle) in [("merge", ""), ("diff3", "||||||| base.yml\ndb:\n  replicas: 1\n")] {
+        place
+            .git(&["config", "--global", "merge.conflictStyle", style])
+            .says(0, &[]);
+        let ran = run(&place, base, ours, &theirs);
+        ran.says(1, &["ours.yml: a conflict is left: "]);
+        let marked = format!(
+            "{ours}<<<<<<< ours.yml\n{middle}=======\ndb:\n  replicas: 1\n  # it is only read at night\n>>>>>>> theirs.yml\n"
+        );
+        assert_eq!(ran.output, marked);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn what_an_old_git_joins_without_a_comparison_is_a_conflict() {
+    let place = with_old_git("*diff*) exit 0;;");
+    let long = "{{ x }}\na: 1\nb: 1\nc: 1\nd: 1\n";
     let ran = run(
-        &format!("{{{{ x }}}}\n{web}{old}"),
-        &format!("{{{{ x }}}}\n{old}{new}"),
-        &format!("{{{{ x }}}}\n{web}{}", block("old", 5)),
+        &place,
+        long,
+        &long.replace("a: 1", "a: 2"),
+        &long.replace("d: 1", "d: 2"),
     );
-    ran.says(
-        1,
-        &["a git before 2.44 can be wrong here, and ymlio could not check it: the base is a template"],
-    );
+    let told = "a git before 2.44 can be wrong here, and ymlio could not check it: the base is a template";
+    ran.says(1, &[told]);
 }
