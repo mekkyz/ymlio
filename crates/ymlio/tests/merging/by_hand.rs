@@ -7,7 +7,8 @@ const BASE: &str = "tag: 1\nreplicas: 1\nmemory: 128Mi\n";
 const OURS: &str = "tag: 2 # tested\nreplicas: 1\nmemory: 128Mi\n";
 const THEIRS: &str = "tag: 1\nreplicas: 3\nmemory: 128Mi\nport: 80\n";
 const MERGED: &str = "tag: 2 # tested\nreplicas: 3\nmemory: 128Mi\nport: 80\n";
-const TOLD: &str = "joined by entries, git alone has a conflict: tag (ours), replicas (theirs), port (theirs)\n";
+const TOLD: &str =
+    "solved a conflict of git, all changes are in the file: tag (ours), replicas (theirs), port (theirs)\n";
 
 fn place() -> Place {
     Place::new(&[("base.yml", BASE), ("ours.yml", OURS), ("theirs.yml", THEIRS)])
@@ -22,7 +23,7 @@ fn the_result_goes_to_the_output_and_the_words_to_the_messages() {
     let ran = place.0.run_with(BASE, &["merge", "-", "ours.yml", "theirs.yml"]);
     ran.expect(0, MERGED, &[TOLD]);
     let ran = place.0.run_with(OURS, &["merge", "base.yml", "-", "theirs.yml"]);
-    ran.expect(0, MERGED, &["standard input: joined by entries"]);
+    ran.expect(0, MERGED, &["standard input: solved a conflict of git"]);
 }
 
 #[test]

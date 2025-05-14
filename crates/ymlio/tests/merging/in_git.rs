@@ -26,7 +26,7 @@ fn neighbours_are_joined_also_with_an_odd_name() {
     };
     let place = Place::with_branches(name, BASE, OURS, THEIRS);
     let ran = place.git(&["merge", "other", "-m", "both"]);
-    let told = format!("{name}: joined by entries, git alone has a conflict: a (ours), b (theirs)\n");
+    let told = format!("{name}: solved a conflict of git, all changes are in the file: a (ours), b (theirs)\n");
     assert!(ran.messages.contains(&told), "{}", ran.messages);
     ran.says(0, &[]);
     assert_eq!((place.0.read(name).as_str(), place.unmerged().as_str()), (MERGED, ""));
@@ -77,7 +77,10 @@ fn a_mistake_of_git_stops_the_merge() {
     let place = double();
     let ran = place.git(&["merge", "other"]);
     let told = "f.yml: git joined the lines, but the key n is there twice (lines 2 and 7)\n";
-    ran.says(1, &[told, "  look at the file, then: git add f.yml\n"]);
+    ran.says(
+        1,
+        &[told, "  repair the file or leave it as it is, then: git add f.yml\n"],
+    );
     assert_eq!(place.unmerged(), "f.yml\n");
     assert_eq!(place.0.read("f.yml"), LONG.replace("a: 1\n", "a: 1\nn: 1\n") + "n: 2\n");
     place.git(&["add", "f.yml"]).says(0, &[]);
@@ -90,6 +93,24 @@ fn a_mistake_of_git_stops_the_merge() {
     assert_eq!(place.git(&["log", "--format=%s"]).output, "ours\ntheirs\nbase\n");
 }
 
+/// git gives the name from the top folder of the repository.
+#[test]
+fn the_command_for_a_repaired_file_works_in_a_folder() {
+    let place = Place::with_branches(
+        "k8s/f.yml",
+        LONG,
+        &LONG.replace("a: 1\n", "a: 1\nn: 1\n"),
+        &format!("{LONG}n: 2\n"),
+    );
+    let ran = place.git(&["-C", "k8s", "merge", "other"]);
+    ran.says(
+        1,
+        &["  repair the file or leave it as it is, then: git add :/k8s/f.yml\n"],
+    );
+    place.git(&["-C", "k8s", "add", ":/k8s/f.yml"]).says(0, &[]);
+    assert_eq!(place.unmerged(), "");
+}
+
 #[test]
 fn every_command_that_merges_uses_it() {
     for command in [
@@ -98,7 +119,7 @@ fn every_command_that_merges_uses_it() {
         &["merge", "--squash", "other"],
     ] {
         let place = Place::with_branches("f.yml", BASE, OURS, THEIRS);
-        place.git(command).says(0, &["joined by entries"]);
+        place.git(command).says(0, &["solved a conflict of git"]);
         assert_eq!(place.0.read("f.yml"), MERGED, "{command:?}");
     }
     let place = Place::with_branches("f.yml", BASE, OURS, THEIRS);
@@ -106,7 +127,7 @@ fn every_command_that_merges_uses_it() {
     place.0.write("f.yml", THEIRS);
     place.git(&["stash", "-q"]).says(0, &[]);
     place.git(&["checkout", "-q", "main"]).says(0, &[]);
-    place.git(&["stash", "pop"]).says(0, &["joined by entries"]);
+    place.git(&["stash", "pop"]).says(0, &["solved a conflict of git"]);
     assert_eq!(place.0.read("f.yml"), MERGED);
 }
 

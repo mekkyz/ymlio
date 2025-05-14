@@ -176,7 +176,10 @@ fn told(outcome: &Outcome) -> String {
         Outcome::Unchecked(reason) => format!("git joined the lines, and ymlio could not check them: {reason}"),
         Outcome::Conflict(reason) => format!("a conflict is left: {reason}"),
         Outcome::Entries(changes) => {
-            format!("joined by entries, git alone has a conflict: {}", show_changes(changes))
+            format!(
+                "solved a conflict of git, all changes are in the file: {}",
+                show_changes(changes)
+            )
         }
         Outcome::Mistake(mistake) => format!("git joined the lines, but {mistake}"),
         Outcome::Binary => "this is binary data, so nothing was merged".into(),
@@ -224,7 +227,13 @@ fn run_for_git(call: &Call) -> Result<Answer> {
         }
         Outcome::Mistake(_) => {
             say(format!("{shown}: {}", told(&merged.outcome)));
-            say(format!("  look at the file, then: git add {}", shell_word(&shown)));
+            // git gives the name from the top of the repository, and says in which folder it was called
+            let is_below = std::env::var_os("GIT_PREFIX").is_some_and(|folder| !folder.is_empty());
+            let file = if is_below { format!(":/{shown}") } else { shown };
+            say(format!(
+                "  repair the file or leave it as it is, then: git add {}",
+                shell_word(&file)
+            ));
         }
         _ => {}
     }
