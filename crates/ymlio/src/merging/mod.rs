@@ -4,7 +4,7 @@ mod git;
 mod old_git;
 mod setup;
 
-pub(crate) use setup::{Report, Scope, install, is_installed, uninstall};
+pub(crate) use setup::{Report, Scope, file_with_lines, install, is_installed, uninstall};
 
 use crate::editor::PrivateFile;
 use crate::output::one_line;

@@ -6,7 +6,8 @@ use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
 use crate::input::{STANDARD_INPUT, check_input, explain, is_same_file, read, shown_name};
 use crate::merging::{
-    Merged, Outcome, Report, Scope, Version, install, is_installed, merge_versions, show_changes, uninstall,
+    Merged, Outcome, Report, Scope, Version, file_with_lines, install, is_installed, merge_versions, show_changes,
+    uninstall,
 };
 use crate::output::{print_bytes, print_text, say, say_note};
 use crate::writing::{past, private_mode, write_named};
@@ -277,8 +278,15 @@ fn set_up(call: &Call) -> Result<Answer> {
             (_, true) => "nothing was changed, this only shows it".into(),
             _ => format!("git merges YAML files {place} alone again"),
         });
-        if scope == Scope::Repository && !is_trial && is_installed()? {
-            say_note("git still uses ymlio here, because it is set up for all of your repositories");
+        if scope == Scope::Repository && !is_trial {
+            if is_installed()? {
+                say_note("git still uses ymlio here, because it is set up for all of your repositories");
+            } else if let Some(file) = file_with_lines()? {
+                say_note(format!(
+                    "the two lines in {} stay for your other repositories, 'ymlio merge --uninstall --global' takes them out",
+                    visible(&file.to_string_lossy())
+                ));
+            }
         }
         return Ok(Answer::Fine);
     }

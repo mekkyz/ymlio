@@ -2,16 +2,20 @@
 
 use super::git::Git;
 use crate::files::{Options, Problems, read_file, write_file};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use ymlio_core::{Problem, Result};
 
 /// Whatever happens to ymlio, git gets a whole file, and an end with 0 or 1. Without ymlio, a git before 2.44 can join other
 /// lines than `git merge`, so its result is always a conflict.
 const DRIVER: &str = "if command -v ymlio >/dev/null 2>&1; then ymlio merge -o %A.new --git %O %A %B %L %P %S %X %Y; \
-                      code=$?; if [ $code -le 1 ] && mv -f %A.new %A 2>/dev/null; then exit $code; fi; rm -f %A.new; \
-                      fi; set -- --marker-size=%L -L ours -L base -L theirs %A %O %B; \
-                      git merge-file --diff-algorithm=histogram \"$@\" 2>/dev/null; code=$?; \
-                      if [ $code -eq 129 ]; then git merge-file \"$@\"; fi; [ $code -eq 0 ] || exit 1";
+                      code=$?; if [ $code -le 1 ] && mv -f %A.new %A 2>/dev/null; then exit $code; fi; \
+                      else echo %P': ymlio is not in PATH, so git merged this file alone' >&2; fi; \
+                      set -- -p --marker-size=%L -L ours -L base -L theirs %A %O %B; \
+                      git merge-file --diff-algorithm=histogram \"$@\" >%A.new 2>/dev/null; code=$?; \
+                      if [ $code -eq 129 ]; then git merge-file \"$@\" >%A.new; code=$?; [ $code -ne 0 ] || code=1; fi; \
+                      if [ $code -le 127 ] && mv -f %A.new %A; then [ $code -eq 0 ]; exit; fi; \
+                      rm -f %A.new; echo %P': nothing was merged, so the file is still ours' >&2; exit 1";
 
 /// A section without a driver stops every merge, so the driver comes first.
 const SETTINGS: [(&str, &str); 3] = [
@@ -63,19 +67,18 @@ pub(crate) fn install(scope: Scope, is_trial: bool) -> Result<Installed, Problem
         git.ask(&["rev-parse", "--git-dir"])?;
     }
     check_program(&git)?;
-    if let Some(name) = git.ask_list(&["config", "-z", "--get", "merge.default"])?.first() {
+    let default = git.ask_list(&["config", "-z", "--show-scope", "--get", "merge.default"])?;
+    if let [place, name] = default.as_slice() {
         let message = format!("the setting merge.default is {name}, and ymlio would take its place for YAML files");
-        return Err(unchanged(
-            message,
-            "take the setting out first: git config --unset merge.default",
-        ));
+        let hint = format!("take the setting out first: git config --{place} --unset merge.default");
+        return Err(unchanged(message, hint));
     }
     let personal = git.attributes_file(false)?;
     if scope == Scope::Repository && git.attributes_file(true)? != personal {
         let message = "this repository has its own setting core.attributesFile, so git does not read the file where \
                        ymlio adds its lines";
         let hint = format!(
-            "add '{}' and '{}' to that file, and set merge.ymlio.driver",
+            "add '{}' and '{}' to that file, then: ymlio merge --install --global",
             LINES[0], LINES[1]
         );
         return Err(unchanged(message, hint));
@@ -84,6 +87,13 @@ pub(crate) fn install(scope: Scope, is_trial: bool) -> Result<Installed, Problem
         let message = "the setting core.attributesFile is empty, so git reads no attributes of yours";
         return Err(unchanged(message, "take it out, or name a file there"));
     };
+    if !attributes.is_absolute() {
+        let message = format!(
+            "the setting core.attributesFile is {}, which is another file in each repository",
+            attributes.display()
+        );
+        return Err(unchanged(message, "write it with ~/ in front"));
+    }
     let old = read_attributes(&attributes)?;
     let new = with_lines(&old);
     let mut reports = Vec::new();
@@ -115,16 +125,16 @@ pub(crate) fn install(scope: Scope, is_trial: bool) -> Result<Installed, Problem
             not_used: Vec::new(),
         });
     }
-    if new != old {
-        store(&attributes, &old, new)?;
-    }
-    if !is_set {
-        for (name, value) in SETTINGS {
-            let key = format!("{SECTION}.{name}");
-            git.ask(&["config", scope.flag(), "--replace-all", &key, value])?
-                .ok_or_else(|| Problem::new("git-failed", format!("git did not take the setting {key}"), ""))?;
+    let set = || -> Result<()> {
+        for (name, value) in SETTINGS.iter().filter(|_| !is_set) {
+            change_setting(
+                &git,
+                &[scope.flag(), "--replace-all", &format!("{SECTION}.{name}"), value],
+            )?;
         }
-    }
+        Ok(())
+    };
+    store_with(&attributes, &old, new, set)?;
     Ok(Installed {
         reports,
         not_used: not_used(&git)?,
@@ -140,35 +150,65 @@ pub(crate) fn uninstall(scope: Scope, is_trial: bool) -> Result<Vec<Report>, Pro
     let mut reports = Vec::new();
     let settings = own_settings(&git, scope)?;
     if !settings.is_empty() {
-        let file = settings_file(&git, scope)?;
         reports.push(Report {
-            file: file.clone(),
+            file: settings_file(&git, scope)?,
             removed: shown_settings(&settings),
             added: Vec::new(),
         });
-        if !is_trial {
-            git.ask(&["config", scope.flag(), "--remove-section", SECTION])?;
-            if scope == Scope::Everywhere {
-                remove_empty(&file)?;
-            }
-        }
     }
-    let personal = git.attributes_file(false)?.filter(|_| scope == Scope::Everywhere);
-    if let Some(attributes) = personal {
-        let old = read_attributes(&attributes)?;
-        let new = without_lines(&old);
-        if new != old {
-            reports.push(Report {
-                file: attributes.clone(),
-                removed: lines_where(|line| has_line(&old, line)),
-                added: Vec::new(),
-            });
-            if !is_trial {
-                store(&attributes, &old, new)?;
-            }
+    let take_out = || -> Result<()> {
+        // a section without a driver stops every merge, so the driver goes last
+        let names: BTreeSet<_> = settings.iter().map(|(name, _)| (name == "driver", name)).collect();
+        for (_, name) in names {
+            // --remove-section would also take the comments up to the next section
+            change_setting(&git, &[scope.flag(), "--unset-all", &format!("{SECTION}.{name}")])?;
         }
+        if scope == Scope::Everywhere && !settings.is_empty() {
+            remove_empty(&settings_file(&git, scope)?)?;
+        }
+        Ok(())
+    };
+    let personal = own_attributes(&git)?.filter(|_| scope == Scope::Everywhere);
+    let Some(attributes) = personal else {
+        if !is_trial {
+            take_out()?;
+        }
+        return Ok(reports);
+    };
+    let old = read_attributes(&attributes)?;
+    let new = without_lines(&old);
+    if new != old {
+        reports.push(Report {
+            file: attributes.clone(),
+            removed: lines_where(|line| has_line(&old, line)),
+            added: Vec::new(),
+        });
+    }
+    if !is_trial {
+        store_with(&attributes, &old, new, take_out)?;
     }
     Ok(reports)
+}
+
+/// The file with the attributes of this person, if every repository has the same one.
+fn own_attributes(git: &Git) -> Result<Option<PathBuf>> {
+    Ok(git.attributes_file(false)?.filter(|file| file.is_absolute()))
+}
+
+/// The file that still has the two lines.
+pub(crate) fn file_with_lines() -> Result<Option<PathBuf>> {
+    let Some(file) = own_attributes(&Git::new()?)? else {
+        return Ok(None);
+    };
+    let text = read_attributes(&file)?;
+    Ok(LINES.iter().any(|line| has_line(&text, line)).then_some(file))
+}
+
+fn change_setting(git: &Git, arguments: &[&str]) -> Result<()> {
+    let arguments: Vec<_> = ["config"].iter().chain(arguments).copied().collect();
+    let done = git.ask(&arguments)?;
+    done.map(drop)
+        .ok_or_else(|| Problem::new("git-failed", "git did not change its settings", ""))
 }
 
 /// True if git still finds the driver, for example in the settings for all repositories.
@@ -189,6 +229,10 @@ fn check_program(git: &Git) -> Result<(), Problems> {
     let mut command = git.command();
     command.args(["-c", "alias.ymlio-version=!ymlio --version", "ymlio-version"]);
     let output = super::git::output_of(command)?;
+    // git itself has a problem, such as a mistake in its settings
+    if output.status.code() == Some(128) {
+        return Err(super::git::explain(&output.stderr).into());
+    }
     let version = env!("CARGO_PKG_VERSION");
     if output.stdout.trim_ascii_end() == format!("ymlio version {version}").as_bytes() {
         return Ok(());
@@ -245,8 +289,24 @@ fn own_settings(git: &Git, scope: Scope) -> Result<Vec<(String, String)>> {
 
 fn shown_settings(settings: &[(String, String)]) -> Vec<String> {
     let head = (!settings.is_empty()).then(|| "[merge \"ymlio\"]".to_string());
-    let lines = settings.iter().map(|(name, value)| format!("    {name} = {value}"));
+    let lines = settings
+        .iter()
+        .map(|(name, value)| format!("    {name} = {}", quoted(value)));
     head.into_iter().chain(lines).collect()
+}
+
+/// As git writes it into its file, so that the line can be copied.
+fn quoted(value: &str) -> String {
+    let escaped = value
+        .replace('\\', r"\\")
+        .replace('"', "\\\"")
+        .replace('\n', r"\n")
+        .replace('\t', r"\t");
+    if value.contains([';', '#']) || value.trim() != value {
+        format!("\"{escaped}\"")
+    } else {
+        escaped
+    }
 }
 
 fn read_attributes(file: &Path) -> Result<Vec<u8>> {
@@ -301,6 +361,19 @@ fn store(file: &Path, before: &[u8], content: Vec<u8>) -> Result<(), Problems> {
     let made_from = file.exists().then(|| before.to_vec());
     write_file(file, content, made_from, &Options::default())?;
     Ok(remove_empty(file)?)
+}
+
+/// Changes the file, and puts it back if the next step fails.
+fn store_with(file: &Path, old: &[u8], new: Vec<u8>, next: impl FnOnce() -> Result<()>) -> Result<(), Problems> {
+    let is_same = new == old;
+    if !is_same {
+        store(file, old, new.clone())?;
+    }
+    let done = next();
+    if done.is_err() && !is_same {
+        store(file, &new, old.to_vec())?;
+    }
+    Ok(done?)
 }
 
 /// A file that has nothing any more goes, but not a link.
