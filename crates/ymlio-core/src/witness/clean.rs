@@ -1,6 +1,6 @@
 //! Looks for data and comments in a clean result of git that neither side wrote.
 
-use super::alike::{Lone, Look, Pair, count_names, pairs};
+use super::alike::{Lone, Look, Numbers, Pair, count_names, pairs};
 use super::data::{Data, DoubleKey, Key, NAMING_FIELDS, Title, twice};
 use super::read::LineKind;
 use super::tables::{Item, Names, Place, Tables, Text, is_comment};
@@ -10,10 +10,13 @@ use crate::path::{Step, Typed};
 use crate::text::excerpt;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::Hash;
 
 /// More comparisons than this are not made for one file.
 const MOST_STEPS: usize = 2_000_000;
+/// The same for one list without names, and for all of them together.
 const MOST_TRIES: usize = 500_000;
+const MOST_TRIES_IN_ALL: usize = 5_000_000;
 
 /// What a text has that git joined.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -22,7 +25,7 @@ pub enum Finding {
     Mistake(String),
     /// It is right as far as anybody can tell, but both sides changed the same place in it.
     Look(String),
-    /// Nothing is wrong, but this key was there twice before, so its map was left out.
+    /// Nothing is wrong, but a part was left out, such as a map in which a key was there twice before.
     NotAll(String),
 }
 
@@ -31,7 +34,7 @@ pub enum Finding {
 struct Told {
     /// What both sides changed.
     places: Vec<String>,
-    double_key: Option<String>,
+    left_out: Option<String>,
 }
 
 /// Judges a text that git joined from the lines of both sides. `Err` if not everything in it can be judged.
@@ -40,17 +43,17 @@ pub(crate) fn judge(base: &str, ours: &str, theirs: &str, joined: &str) -> Resul
     if let Some(mistake) = find_mistake([base, ours, theirs], joined, &mut told)? {
         return Ok(Some(Finding::Mistake(mistake)));
     }
-    let Told { mut places, double_key } = told;
+    let Told { mut places, left_out } = told;
     places.dedup();
     let Some(first) = places.first() else {
-        return Ok(double_key.map(Finding::NotAll));
+        return Ok(left_out.map(Finding::NotAll));
     };
     let more = match places.len() {
         1 => String::new(),
         2 => " (and one more place)".into(),
         count => format!(" (and {} more places)", count - 1),
     };
-    let doubt = double_key.map(|double| format!(", and ymlio could not check all lines: {double}"));
+    let doubt = left_out.map(|reason| format!(", and ymlio could not check all lines: {reason}"));
     Ok(Some(Finding::Look(format!(
         "{first}{more}{}",
         doubt.unwrap_or_default()
@@ -84,11 +87,11 @@ fn find_mistake([base, ours, theirs]: [&str; 3], joined: &str, told: &mut Told) 
         documents(&t, t_lines.as_deref()),
         documents(&r, r_lines.as_deref()),
     ]);
-    if search.steps > MOST_STEPS || search.tries > MOST_TRIES {
-        return Err(Doubt::new("its lists are too long"));
-    }
     if mistake.is_some() {
         return Ok(mistake);
+    }
+    if search.steps > MOST_STEPS {
+        return Err(Doubt::new("there are too many entries to compare"));
     }
     if sides.iter().any(|text| text.source.versions() != r.source.versions()) {
         return Err(Doubt::other_version());
@@ -108,9 +111,11 @@ fn find_mistake([base, ours, theirs]: [&str; 3], joined: &str, told: &mut Told) 
     }
     told.places = search.places;
     let doubles = sides.iter().zip(["the base", "ours", "theirs"]);
-    told.double_key = doubles
+    let double = doubles
         .filter_map(|(text, name)| Some(format!("in {name}, {}", text.double_keys.first()?.show())))
         .next();
+    let too_long = search.too_long;
+    told.left_out = double.or_else(|| Some(format!("{} has too many changed items to compare", too_long?)));
     Ok(None)
 }
 
@@ -252,13 +257,18 @@ enum Group {
 /// The names that a side can have changed.
 fn new_names(entries: &[Entry]) -> Vec<Pair> {
     let is_in = |entry: &Entry, list: usize| entry.versions.get(list).is_some_and(|one| one.data.is_some());
-    let only_in = |list: usize, other: usize| -> Vec<Lone> {
+    let mut numbers = Numbers::default();
+    let mut only_in = |list: usize, other: usize| -> Vec<Lone> {
         let entries = entries.iter().enumerate();
         let lone = entries.filter(|(_, entry)| is_in(entry, list) && !is_in(entry, other));
         let lone = lone.map(|(place, entry)| Lone {
             place,
             number: entry.numbers.get(list).copied(),
-            look: Look::with_name(entry.versions.get(list).and_then(|one| one.data), entry.name),
+            look: Look::with_name(
+                entry.versions.get(list).and_then(|one| one.data),
+                entry.name,
+                &mut numbers,
+            ),
         });
         lone.collect()
     };
@@ -291,8 +301,12 @@ struct Search<'data> {
     /// The answers for lists that were compared before. In lists of lists, each of them is met many times.
     lists: HashMap<[Option<*const Data>; 4], Option<String>>,
     steps: usize,
-    /// The attempts to explain an item as a merge.
+    /// The attempts to explain the items of the outermost list without names.
     tries: usize,
+    tries_in_all: usize,
+    is_inside: bool,
+    /// The first list with too many of them.
+    too_long: Option<String>,
     /// What both sides changed although the result can be right.
     places: Vec<String>,
     /// An item could be explained as a merge, but not for sure.
@@ -486,8 +500,26 @@ impl<'data> Search<'data> {
         is_right
     }
 
-    /// Fine if one explanation holds: by names, by place, or by counting equal items.
+    /// A list that takes too many attempts is left out.
     fn items(&mut self, lists: &[List<'data>; 4], group: Group) -> Option<String> {
+        if self.tries_in_all > MOST_TRIES_IN_ALL {
+            return None;
+        }
+        let mut found = self.explain(lists, group);
+        if self.tries > MOST_TRIES {
+            let place = self.place();
+            self.too_long.get_or_insert(place);
+            found = None;
+        }
+        if !self.is_inside {
+            self.tries_in_all += self.tries;
+            self.tries = 0;
+        }
+        found
+    }
+
+    /// Fine if one explanation holds: by names, by place, or by counting equal items.
+    fn explain(&mut self, lists: &[List<'data>; 4], group: Group) -> Option<String> {
         let [b, o, t, r] = lists
             .each_ref()
             .map(|list| list.items.iter().map(|one| one.data).collect::<Vec<_>>());
@@ -562,16 +594,28 @@ impl<'data> Search<'data> {
         }
         let mut counted = count(lists, |one| one.data);
         let mut looks = Vec::new();
+        let mut numbers = Numbers::default();
         for item in &mut counted {
             let [b, o, t, _] = item.before;
             if b != o || b != t {
-                item.look.count_words();
+                item.look.count_words(&mut numbers);
             }
             looks.push((&mut item.look, [b, o, t]));
         }
         count_names(&mut looks);
+        let likes = [1, 2].map(|side| {
+            let (likes, tries) = Likes::of(&counted, side);
+            self.tries += tries;
+            likes
+        });
+        if self.tries > MOST_TRIES {
+            return None;
+        }
         let known = self.places.len();
-        if self.is_right_by_place(lists, group, &counted) {
+        let was_inside = std::mem::replace(&mut self.is_inside, true);
+        let is_right = self.is_right_by_place(lists, group, &counted, &likes);
+        self.is_inside = was_inside;
+        if is_right {
             return None;
         }
         self.places.truncate(known);
@@ -582,7 +626,10 @@ impl<'data> Search<'data> {
             let is_explained = if is_same {
                 counted.iter().all(is_complete)
             } else {
-                group == Group::Items && self.is_explained(&mut counted) || counted.iter().all(Counted::is_right)
+                let was_inside = std::mem::replace(&mut self.is_inside, true);
+                let is_explained = group == Group::Items && self.is_explained(&mut counted, &likes);
+                self.is_inside = was_inside;
+                is_explained || counted.iter().all(Counted::is_right)
             };
             if is_explained {
                 return None;
@@ -631,7 +678,13 @@ impl<'data> Search<'data> {
         })
     }
 
-    fn is_right_by_place(&mut self, lists: &[List<'data>; 4], group: Group, counted: &[Counted]) -> bool {
+    fn is_right_by_place(
+        &mut self,
+        lists: &[List<'data>; 4],
+        group: Group,
+        counted: &[Counted],
+        likes: &[Likes; 2],
+    ) -> bool {
         let [b, o, t, r] = lists.each_ref().map(|list| &list.items);
         if [o, t, r].iter().any(|side| side.len() != b.len()) {
             return false;
@@ -660,33 +713,43 @@ impl<'data> Search<'data> {
                     Group::Documents => Err(format!("document {}", number + 1)),
                 };
                 let [old, ours, theirs, _] = versions.each_ref().map(place_of);
-                let mut is_sure = |side, new| old == new || self.is_changed_into(counted, side, [old, new], true);
-                let is_sure = b == o || b == t || is_sure(1, ours) && is_sure(2, theirs);
+                let mut sides = likes.iter().zip([ours, theirs]);
+                let is_sure = b == o
+                    || b == t
+                    || sides.all(|(likes, new)| old == new || likes.is_changed_into(counted, [old, new], true));
                 is_same && is_sure && self.below(step, versions).is_none()
             })
     }
 
     /// Each item is there as often as both sides together want it, or it is the merge of two changes of one item.
-    fn is_explained(&mut self, counted: &mut [Counted<'data>]) -> bool {
+    fn is_explained(&mut self, counted: &mut [Counted<'data>], likes: &[Likes; 2]) -> bool {
         let mut merges = HashMap::new();
         for odd in (0..counted.len()).filter(|place| !counted.get(*place).is_some_and(Counted::is_right)) {
-            let found = self.merges_with(counted, odd);
+            let found = self.merges_with(counted, Some(likes), odd);
             if found.is_empty() {
+                self.looks_alike = !self.merges_with(counted, None, odd).is_empty();
                 return false;
             }
             merges.insert(odd, found);
         }
-        self.fit_together(counted, &mut merges)
+        let is_explained = self.fit_together(counted, likes, &mut merges);
+        self.looks_alike = false;
+        is_explained
     }
 
     /// Takes the four items of a merge out of the count until nothing is odd any more.
-    fn fit_together(&mut self, counted: &mut [Counted<'data>], merges: &mut HashMap<usize, Vec<[usize; 4]>>) -> bool {
+    fn fit_together(
+        &mut self,
+        counted: &mut [Counted<'data>],
+        likes: &[Likes; 2],
+        merges: &mut HashMap<usize, Vec<[usize; 4]>>,
+    ) -> bool {
         let Some(odd) = counted.iter().position(|item| !item.is_right()) else {
             return true;
         };
         let found = match merges.get(&odd) {
             Some(found) => found.clone(),
-            None => self.merges_with(counted, odd),
+            None => self.merges_with(counted, Some(likes), odd),
         };
         merges.insert(odd, found.clone());
         for places in found {
@@ -695,7 +758,7 @@ impl<'data> Search<'data> {
                 return false;
             }
             if take(counted, places) {
-                if self.fit_together(counted, merges) {
+                if self.fit_together(counted, likes, merges) {
                     return true;
                 }
                 put_back(counted, places);
@@ -705,7 +768,10 @@ impl<'data> Search<'data> {
     }
 
     /// All ways in which an item can be one of the four: the old one, that of each side, and the merge of them.
-    fn merges_with(&mut self, counted: &[Counted<'data>], item: usize) -> Vec<[usize; 4]> {
+    /// Without `likes`, also the ones that are not for sure, but only the first of them.
+    fn merges_with(&mut self, counted: &[Counted<'data>], likes: Option<&[Likes; 2]>, item: usize) -> Vec<[usize; 4]> {
+        const MOST_UNSURE: usize = 20_000;
+        let most = likes.map_or(self.tries + MOST_UNSURE, |_| MOST_TRIES);
         let places = |is_wanted: fn([usize; 4]) -> bool| -> Vec<usize> {
             let items = counted.iter().enumerate();
             let wanted = items.filter(|(_, item)| is_wanted(item.counts));
@@ -725,100 +791,124 @@ impl<'data> Search<'data> {
                 None => continue,
             }
             let [olds, ours, theirs, news] = &roles;
-            for (old, new) in olds.iter().flat_map(|old| news.iter().map(move |new| (*old, *new))) {
-                let mut fitting = |side: &[usize]| -> Vec<usize> {
-                    let side = side.iter().copied();
-                    side.filter(|one| self.fits(counted, [old, *one, new])).collect()
+            for old in olds.iter().copied() {
+                let changed = |side: usize, places: &[usize]| -> Vec<usize> {
+                    let likes = likes.and_then(|likes| likes.get(side));
+                    let is_sure =
+                        |new: &usize| likes.is_none_or(|likes| likes.is_changed_into(counted, [old, *new], false));
+                    places.iter().copied().filter(is_sure).collect()
                 };
-                // the shorter one first, because mostly nothing fits
-                let is_shorter = theirs.len() < ours.len();
-                let one = fitting(if is_shorter { theirs } else { ours });
-                let two = if one.is_empty() {
-                    Vec::new()
-                } else {
-                    fitting(if is_shorter { ours } else { theirs })
-                };
-                let [ours, theirs] = if is_shorter { [two, one] } else { [one, two] };
-                for places in ours
+                let (ours, theirs) = (changed(0, ours), changed(1, theirs));
+                let sides = ours
                     .iter()
-                    .flat_map(|our| theirs.iter().map(move |their| [old, *our, *their, new]))
-                {
-                    let versions = places.map(|place| counted.get(place).map_or(One::NOTHING, |item| item.one));
-                    let [old, our, their, _] = places;
-                    let names = |place: usize| counted.get(place).map(|item| &item.names);
-                    let is_known = |side: usize| names(old).zip(names(side)).is_some_and(|(old, new)| old.fit(new));
-                    // a new name is fine if both sides gave it
-                    if is_known(our) != is_known(their) {
+                    .flat_map(|our| theirs.iter().map(move |their| [*our, *their]));
+                for ([our, their], new) in sides.flat_map(|sides| news.iter().map(move |new| (sides, *new))) {
+                    if self.tries > most {
+                        return found;
+                    }
+                    let places = [old, our, their, new];
+                    let count = self.places.len();
+                    if found.contains(&places) || !self.is_merge(counted, places) {
+                        self.places.truncate(count);
                         continue;
                     }
-                    let is_sure = [(1, our), (2, their)]
-                        .iter()
-                        .all(|(side, new)| self.is_changed_into(counted, *side, [old, *new], false));
-                    let count = self.places.len();
-                    let is_right = self.compare(versions).is_none();
-                    self.looks_alike |= is_right && !is_sure;
-                    if is_right && is_sure && !found.contains(&places) {
-                        found.push(places);
-                    } else {
+                    found.push(places);
+                    if likes.is_none() {
                         self.places.truncate(count);
+                        return found;
                     }
-                }
-                if self.tries > MOST_TRIES {
-                    return found;
                 }
             }
         }
         found
     }
 
-    /// True if `side` can have changed the item `old` into `new`, and no other item fits better.
-    fn is_changed_into(
-        &mut self,
-        counted: &[Counted],
-        side: usize,
-        [old, new]: [usize; 2],
-        is_same_place: bool,
-    ) -> bool {
-        const COMPARED_IN_ONE_TRY: usize = 4;
-        let (Some(one), Some(two)) = (counted.get(old), counted.get(new)) else {
-            return false;
-        };
-        if let Some(is_same) = one.look.is_same(&two.look, side) {
-            return is_same;
-        }
-        self.tries += counted.len() / COMPARED_IN_ONE_TRY;
-        let own = one.look.likeness(&two.look) + usize::from(is_same_place);
-        self.tries <= MOST_TRIES
-            && counted.iter().enumerate().all(|(place, item)| {
-                let count = |list: usize| item.before.get(list).copied().unwrap_or_default();
-                let other = match count(side).cmp(&count(0)) {
-                    Ordering::Greater if place != new => one.look.likeness(&item.look),
-                    Ordering::Less if place != old => two.look.likeness(&item.look),
-                    _ => return true,
-                };
-                other < own
-            })
-    }
-
-    /// True if a merge of the first item can be the last one, as far as this side can say.
-    fn fits(&mut self, counted: &[Counted<'data>], places: [usize; 3]) -> bool {
+    /// True if the last item can be the merge of the others.
+    fn is_merge(&mut self, counted: &[Counted<'data>], places: [usize; 4]) -> bool {
         self.tries += 1;
-        let [Some(old), Some(side), Some(new)] = places.map(|place| counted.get(place)) else {
-            return false;
-        };
-        let (Some(old_data), Some(side_data), Some(new_data)) = (old.one.data, side.one.data, new.one.data) else {
+        let items = places.map(|place| counted.get(place));
+        let [Some(old), Some(ours), Some(theirs), Some(new)] = items else {
             return false;
         };
         let is_open = |data: &Data| match data {
             Data::Text { value, .. } => value.contains(is_gap),
             _ => true,
         };
-        let is_kept = |key: &Key| {
-            let value = side_data.entry(key);
-            value == old_data.entry(key) || value == new_data.entry(key) || value.is_some_and(is_open)
+        let fits = |side: &Counted| {
+            let (Some(old), Some(side), Some(new)) = (old.one.data, side.one.data, new.one.data) else {
+                return false;
+            };
+            let is_kept = |key: &Key| {
+                let value = side.entry(key);
+                value == old.entry(key) || value == new.entry(key) || value.is_some_and(is_open)
+            };
+            is_open(side) && old.keys().chain(side.keys()).all(is_kept)
         };
-        let is_named = old.names.fit(&side.names) || side.names == new.names;
-        is_named && is_open(side_data) && old_data.keys().chain(side_data.keys()).all(is_kept)
+        let is_named = match [ours, theirs].map(|side| old.names.fit(&side.names)) {
+            [true, true] => true,
+            // both sides gave it the same new name
+            [false, false] => ours.names == new.names && theirs.names == new.names,
+            _ => false,
+        };
+        is_named && fits(ours) && fits(theirs) && {
+            let versions = [old, ours, theirs, new].map(|item| item.one);
+            self.compare(versions).is_none()
+        }
+    }
+}
+
+/// How much the items that a side took out are like the ones that it added.
+#[derive(Debug, Default)]
+struct Likes {
+    side: usize,
+    /// For an item, how much the most similar one is like it, and if there is only one like that.
+    highest: HashMap<usize, (usize, bool)>,
+}
+
+impl Likes {
+    /// `side` is 1 for ours and 2 for theirs. Also returns how many tries it took.
+    fn of(counted: &[Counted], side: usize) -> (Likes, usize) {
+        let mut highest = HashMap::new();
+        let of_kind = |kind: Ordering| {
+            let items = counted.iter().enumerate();
+            let is_wanted = move |(_, item): &(usize, &Counted)| {
+                let count = |list: usize| item.before.get(list).copied().unwrap_or_default();
+                count(side).cmp(&count(0)) == kind
+            };
+            items.filter(is_wanted).collect::<Vec<_>>()
+        };
+        let (olds, news) = (of_kind(Ordering::Less), of_kind(Ordering::Greater));
+        const COMPARED_IN_ONE_TRY: usize = 4;
+        let count = olds.len() * news.len() / COMPARED_IN_ONE_TRY;
+        if count > MOST_TRIES {
+            return (Likes::default(), count);
+        }
+        for ((old, one), (new, two)) in olds.iter().flat_map(|old| news.iter().map(move |new| (*old, *new))) {
+            let likeness = one.look.likeness(&two.look);
+            for place in [old, new] {
+                let found: Option<&(usize, bool)> = highest.get(&place);
+                match found.map(|(highest, _)| likeness.cmp(highest)) {
+                    None | Some(Ordering::Greater) => highest.insert(place, (likeness, true)),
+                    Some(Ordering::Equal) => highest.insert(place, (likeness, false)),
+                    Some(Ordering::Less) => None,
+                };
+            }
+        }
+        (Likes { side, highest }, count)
+    }
+
+    /// True if this side can have changed the item `old` into `new`, and no other item fits better.
+    fn is_changed_into(&self, counted: &[Counted], [old, new]: [usize; 2], is_same_place: bool) -> bool {
+        let (Some(one), Some(two)) = (counted.get(old), counted.get(new)) else {
+            return false;
+        };
+        one.look.is_same(&two.look, self.side).unwrap_or_else(|| {
+            let own = one.look.likeness(&two.look);
+            [old, new].iter().all(|place| {
+                let highest = self.highest.get(place);
+                highest.is_none_or(|(highest, is_alone)| own == *highest && (is_same_place || *is_alone))
+            })
+        })
     }
 }
 
@@ -934,13 +1024,7 @@ fn is_gap(letter: char) -> bool {
 
 /// True if a longer text has the words of both sides.
 fn is_joined(texts: [&str; 4]) -> bool {
-    let mut counts: HashMap<&str, [usize; 4]> = HashMap::new();
-    for (number, text) in texts.into_iter().enumerate() {
-        for word in text.split('\n').flat_map(words_with_indentation) {
-            let count = counts.entry(word).or_default().get_mut(number);
-            count.into_iter().for_each(|count| *count += 1);
-        }
-    }
+    let counts = count_each(texts.map(|text| text.split('\n').flat_map(words_with_indentation)));
     counts.values().all(|[b, o, t, r]| allowed([*b, *o, *t]).contains(r))
 }
 
@@ -1034,25 +1118,50 @@ impl<'data> Named<'data> {
     }
 }
 
+/// How often each list has the same thing.
+fn count_each<T: Hash + Eq, const COUNT: usize>(lists: [impl Iterator<Item = T>; COUNT]) -> HashMap<T, [usize; COUNT]> {
+    let mut counts = HashMap::new();
+    for (number, list) in lists.into_iter().enumerate() {
+        for one in list {
+            let count = counts.entry(one).or_insert([0; COUNT]).get_mut(number);
+            count.into_iter().for_each(|count| *count += 1);
+        }
+    }
+    counts
+}
+
 /// Both sides took a block out, and it is at a place now that they do not agree on.
 fn returned_block([b, o, t, _]: [&Tables; 4], names: &Names) -> Option<String> {
     let is_block = |data: &Data| data.is_open() || !data.items().is_empty();
-    for (gone, data) in b.whole.iter().filter(|(_, data)| is_block(data)) {
-        let has_place = |side: &Tables| {
-            let around = names.parent(*gone);
-            !side.values.contains_key(gone) && around.is_some_and(|around| side.values.contains_key(&around))
-        };
-        if !has_place(o) || !has_place(t) {
-            continue;
+    let has_lost = |side: &Tables, gone: Place| {
+        let around = names.parent(gone);
+        !side.values.contains_key(&gone) && around.is_some_and(|around| side.values.contains_key(&around))
+    };
+    let is_gone = |(place, data): &(&Place, &&Data)| is_block(data) && has_lost(o, **place) && has_lost(t, **place);
+    let mut gone = b.whole.iter().filter(is_gone).peekable();
+    gone.peek()?;
+    // the blocks at places that the base does not have
+    let new = [o, t].map(|side| {
+        let mut new: HashMap<_, HashSet<&Place>> = HashMap::new();
+        for (place, data) in side
+            .whole
+            .iter()
+            .filter(|(place, data)| is_block(data) && !b.values.contains_key(place))
+        {
+            new.entry((names.name(*place), *data)).or_default().insert(place);
         }
-        let is_moved = |(place, new): &(&Place, &&Data)| {
-            !b.values.contains_key(place) && names.has_same_name(**place, *gone) && *new == data
+        new
+    });
+    for (place, data) in gone {
+        let found = new.each_ref().map(|new| new.get(&(names.name(*place), *data)));
+        let is_same = match found {
+            [None, None] => true,
+            [Some(ours), Some(theirs)] => !ours.is_disjoint(theirs),
+            _ => false,
         };
-        let [ours, theirs] = [o, t]
-            .map(|side| -> HashSet<&Place> { side.whole.iter().filter(is_moved).map(|(place, _)| place).collect() });
-        if ours.len() + theirs.len() > 0 && ours.is_disjoint(&theirs) {
-            let gone = names.show(*gone);
-            return Some(format!("both sides took {gone} out, and it is at another place again"));
+        if !is_same {
+            let place = names.show(*place);
+            return Some(format!("both sides took {place} out, and it is at another place again"));
         }
     }
     None
@@ -1130,15 +1239,9 @@ fn comments_between<'text>(text: &Text<'text>) -> Vec<Comments<'text>> {
 
 /// Only one side changed the lines of an entry or an item, and git changed another one that looks alike.
 fn moved_line(tables: [&Tables; 4], names: &Names) -> Option<String> {
-    let mut counts: HashMap<&str, [usize; 4]> = HashMap::new();
-    for (number, table) in tables.iter().enumerate() {
-        for line in table.lines.values().chain(table.above.values()).copied().flatten() {
-            let count = counts.entry(line).or_default().get_mut(number);
-            count.into_iter().for_each(|count| *count += 1);
-        }
-    }
+    let counts = count_each(tables.map(|table| table.lines.values().chain(table.above.values()).copied().flatten()));
     let is_changed = |line: &str, by: [bool; 2]| {
-        let [b, o, t, _] = counts.get(line).copied().unwrap_or_default();
+        let [b, o, t, _] = counts.get(&line).copied().unwrap_or_default();
         line.contains(char::is_alphanumeric) && (by[0] && b != o || by[1] && b != t)
     };
     let is_elsewhere = |place: Place, line: &str| {
@@ -1209,9 +1312,15 @@ fn comment_in_copy<'text>(tables: [&Tables<'text>; 4], names: &Names, place: Pla
         let lines = table.lines.get(&place).copied().unwrap_or_default();
         lines.iter().filter(|other| **other == line).count()
     };
-    let lines = [one, r].map(|table| table.lines.get(&place).copied().unwrap_or_default());
-    let mut lines = lines.into_iter().flatten().copied().filter(|line| line.contains('#'));
-    let odd = lines.find(|line| count(one, place, line) != count(r, place, line))?;
+    let lines = [one, r].map(|table| {
+        let lines = table.lines.get(&place).copied().unwrap_or_default().iter().copied();
+        lines.filter(|line| line.contains('#'))
+    });
+    let counts = count_each(lines.clone());
+    let odd = lines
+        .into_iter()
+        .flatten()
+        .find(|line| counts.get(line).is_some_and(|[one, two]| one != two))?;
     // where the other side changed this comment
     let is_origin = |place: &Place| count(b, *place, odd) != count(other, *place, odd);
     let mut origins = b.order.iter().copied().filter(is_origin).peekable();
@@ -1231,15 +1340,12 @@ fn lost_comment<'text>(versions: [&[&'text str]; 4]) -> Option<&'text str> {
     if rule(old, ours, theirs).is_some() {
         return None;
     }
-    let count = |line: &str| versions.map(|lines| lines.iter().filter(|other| **other == line).count());
-    let mut lines = versions
-        .into_iter()
-        .flatten()
-        .copied()
-        .filter(|line| line.contains('#'));
-    lines.find(|line| {
-        let [b, o, t, r] = count(line);
-        line.contains(char::is_alphanumeric) && !allowed([b, o, t]).contains(&r)
+    let has_comment = |line: &&str| line.contains('#') && line.contains(char::is_alphanumeric);
+    let lines = versions.map(|lines| lines.iter().copied().filter(has_comment));
+    let counts = count_each(lines.clone());
+    lines.into_iter().flatten().find(|line| {
+        let [b, o, t, r] = counts.get(line).copied().unwrap_or_default();
+        !allowed([b, o, t]).contains(&r)
     })
 }
 

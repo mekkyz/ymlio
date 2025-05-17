@@ -559,6 +559,14 @@ fn large_and_deep_files_are_left_to_git() {
     }
     let with = |last: &str| format!("{laughs}{last}");
     assert!(merge(&with("b: 1\nc: 1\n"), &with("b: 2\nc: 1\n"), &with("b: 1\nc: 2\n")).is_err());
+    // each alias stands for a whole text
+    let text = format!("t: &t {}\nl:\n{}", "x".repeat(100_000), "  - *t\n".repeat(10_000));
+    let with = |last: &str| format!("{text}{last}");
+    let refused = merge(&with("b: 1\nc: 1\n"), &with("b: 2\nc: 1\n"), &with("b: 1\nc: 2\n"));
+    assert_eq!(
+        refused.unwrap_err().message,
+        "the base has too much text behind its aliases"
+    );
 }
 
 /// Each list was compared again for every list around it, so 25 of them were too many.
@@ -573,6 +581,78 @@ fn lists_in_lists_are_compared_once() {
     let look = |joined: &str| judge(&nested(1, 1), &nested(2, 1), &nested(1, 2), joined).unwrap();
     assert_eq!(look(&nested(2, 2)), None);
     assert!(look(&nested(2, 3)).is_some());
+}
+
+/// Both sides changed each item, and both added `zoe` to the users at different places.
+fn rules(count: usize, hosts: usize) -> [String; 4] {
+    let rules = |first: &str, last: &str| -> String {
+        let hosts = |number: usize| -> String {
+            let name = |host: usize| match host {
+                0 => first.to_string(),
+                _ if host + 1 == hosts => last.to_string(),
+                _ => format!("h{host}"),
+            };
+            (0..hosts)
+                .map(|host| format!("      - host {} of {number}\n", name(host)))
+                .collect()
+        };
+        let rule = |number: usize| format!("  - kind: rule\n    hosts:\n{}    port: {number}\n", hosts(number));
+        (0..count).map(rule).collect()
+    };
+    let users = |users: &str| format!("users: # for all\n{users}rules:\n");
+    let more = "  - kind: rule\n    port: none\n";
+    [
+        users("  - ann\n  - bob\n  - eva\n") + &rules("a", "z"),
+        users("  - zoe\n  - ann\n  - bob\n  - eva\n") + &rules("new", "z") + more,
+        users("  - ann\n  - bob\n  - eva\n  - zoe\n") + &rules("a", "old"),
+        users("  - zoe\n  - ann\n  - bob\n  - eva\n  - zoe\n") + &rules("new", "old") + more,
+    ]
+}
+
+#[test]
+fn a_long_list_does_not_hide_a_mistake_in_another_one() {
+    let mistake = Finding::Mistake("users has the item \"zoe\" twice, which neither side wrote".into());
+    for (count, hosts) in [(3, 20), (20, 8), (2000, 3)] {
+        let [base, ours, theirs, joined] = rules(count, hosts);
+        let found = judge(&base, &ours, &theirs, &joined).unwrap();
+        assert_eq!(found, Some(mistake.clone()), "{count}");
+        let without = |text: &str| text.replace("  - zoe\n", "");
+        let [base, ours, theirs, joined] = [base, ours, theirs, joined].map(|text| without(&text));
+        let found = judge(&base, &ours, &theirs, &joined).unwrap();
+        let too_long = Finding::NotAll("rules has too many changed items to compare".into());
+        assert_eq!(found, (count == 2000).then_some(too_long), "{count}");
+    }
+}
+
+#[test]
+fn a_large_file_is_checked_in_a_moment() {
+    let start = std::time::Instant::now();
+    let lines = |count: usize, line: &dyn Fn(usize) -> String| -> String { (0..count).map(line).collect() };
+    let changed = |text: &str, side: usize| text.replace(&format!("n{side}00 "), &format!("n{side}00x "));
+    let judged = |base: &str, [ours, theirs, joined]: [&str; 3]| judge(base, ours, theirs, joined).unwrap();
+    let with_comments = format!("l:\n{}", lines(20_000, &|line| format!("  - n{line} # why\n")));
+    let text = format!("t: |\n{}", lines(20_000, &|line| format!("  # n{line} \n")));
+    let entries = format!("m:\n{}", lines(8_000, &|line| format!("  n{line} :\n    a: {line}\n")));
+    for base in [&with_comments, &text, &entries] {
+        let (ours, theirs) = (changed(base, 1), changed(base, 2));
+        assert_eq!(judged(base, [&ours, &theirs, &changed(&ours, 2)]), None);
+    }
+    // both sides take one half of the entries out, and one side writes a new text
+    let half = format!("m:\n{}", lines(4_000, &|line| format!("  n{line} :\n    a: {line}\n")));
+    let (ours, theirs) = (format!("{half}x: 1\n"), changed(&half, 2));
+    assert_eq!(judged(&entries, [&ours, &theirs, &changed(&ours, 2)]), None);
+    let ours = format!("a: 1\n{text}");
+    assert_eq!(judged("a: 1\n", [&ours, "a: 2\n", &ours.replace("a: 1", "a: 2")]), None);
+    // one entry becomes many
+    let block = "old:\n  a: 1\n  b: 1\n  c: 1\n  d: 1\n";
+    let more = lines(50_000, &|line| format!("n{line}: 1\n"));
+    let ours = block.replace("old", "new") + &more;
+    let (theirs, joined) = (block.replace("d: 1", "d: 2"), ours.replacen("d: 1", "d: 2", 1));
+    assert!(matches!(
+        judged(block, [&ours, &theirs, &joined]),
+        Some(Finding::Look(_))
+    ));
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }
 
 #[test]

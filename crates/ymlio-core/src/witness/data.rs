@@ -6,6 +6,8 @@ use crate::reader::{Meaning, read};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const MOST_VALUES: usize = 200_000;
+/// More text than this does not come out of aliases.
+const MOST_COPIED: usize = 20_000_000;
 
 /// The fields that can name an item of a list.
 pub(super) const NAMING_FIELDS: [&str; 7] = ["name", "id", "key", "path", "alias", "title", "host"];
@@ -416,6 +418,10 @@ pub(super) struct DataReader<'source, 'text> {
     /// False if the data behind an alias is put in its place.
     keeps_aliases: bool,
     count: usize,
+    /// How many aliases lead here.
+    aliases: usize,
+    /// The length of the texts that came out of aliases.
+    copied: usize,
     path: Vec<&'source str>,
     double_keys: Vec<DoubleKey>,
 }
@@ -426,6 +432,8 @@ impl<'source, 'text> DataReader<'source, 'text> {
             source,
             keeps_aliases,
             count: 0,
+            aliases: 0,
+            copied: 0,
             path: Vec::new(),
             double_keys: Vec::new(),
         }
@@ -444,6 +452,14 @@ impl<'source, 'text> DataReader<'source, 'text> {
         }
         let source = self.source;
         let node = source.node(number).ok_or_else(Doubt::no_data)?;
+        if let Content::Text { value, .. } = &node.content
+            && self.aliases > 0
+        {
+            self.copied += value.len();
+            if self.copied > MOST_COPIED {
+                return Err(Doubt::new("it has too much text behind its aliases"));
+            }
+        }
         let own_tag = |usual: &str| node.tag.clone().filter(|tag| tag != usual);
         Ok(match &node.content {
             Content::Alias { name, .. } if self.keeps_aliases => Data::Text {
@@ -452,7 +468,9 @@ impl<'source, 'text> DataReader<'source, 'text> {
             },
             Content::Alias { target, .. } => {
                 let count = self.double_keys.len();
+                self.aliases += 1;
                 let data = self.read_at(*target, depth + 1)?;
+                self.aliases -= 1;
                 // its own place has them already
                 self.double_keys.truncate(count);
                 data

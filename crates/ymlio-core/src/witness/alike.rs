@@ -1,10 +1,20 @@
 //! Which of several items without a name is the changed one, and which new name belongs to which old one.
 
 use super::data::Data;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
-/// Each word with the keys that lead to it, and how often it is there.
-type Words<'data> = HashMap<(Vec<&'data str>, &'data str), usize>;
+/// A number for each key and each word, together with the keys that lead to it.
+#[derive(Debug, Default)]
+pub(super) struct Numbers<'data>(HashMap<(usize, bool, &'data str), usize>);
+
+impl<'data> Numbers<'data> {
+    /// `around` is the number of the key above, 0 if there is none.
+    fn of(&mut self, around: usize, is_key: bool, word: &'data str) -> usize {
+        let next = self.0.len() + 1;
+        *self.0.entry((around, is_key, word)).or_insert(next)
+    }
+}
 
 /// What makes an item look like another one.
 #[derive(Debug)]
@@ -13,7 +23,8 @@ pub(super) struct Look<'data> {
     known_by: Option<(&'data str, String)>,
     /// How many items of the base and of both sides are known by the same.
     counts: [usize; 3],
-    words: Words<'data>,
+    /// The numbers of its words, and how often each one is there.
+    words: Vec<(usize, usize)>,
 }
 
 impl<'data> Look<'data> {
@@ -22,24 +33,28 @@ impl<'data> Look<'data> {
             data,
             known_by: data.and_then(Data::known_by),
             counts: [0; 3],
-            words: Words::new(),
+            words: Vec::new(),
         }
     }
 
     /// Needed for [`Look::likeness`]. Items that nobody changed do without.
-    pub(super) fn count_words(&mut self) {
+    pub(super) fn count_words(&mut self, numbers: &mut Numbers<'data>) {
+        let mut found = Vec::new();
         if let Some(data) = self.data {
-            add_words(data, &mut Vec::new(), &mut self.words);
+            add_words(data, 0, numbers, &mut found);
         }
+        self.words = counted(found);
     }
 
     /// Words of the name count too, because a new name is mostly like the old one.
-    pub(super) fn with_name(data: Option<&'data Data>, name: &'data str) -> Look<'data> {
+    pub(super) fn with_name(data: Option<&'data Data>, name: &'data str, numbers: &mut Numbers<'data>) -> Look<'data> {
         let mut look = Look::of(data);
-        look.count_words();
-        for word in name.split(|letter: char| !letter.is_alphanumeric()) {
-            *look.words.entry((Vec::new(), word)).or_default() += 1;
+        let words = name.split(|letter: char| !letter.is_alphanumeric());
+        let mut found = words.map(|word| numbers.of(0, false, word)).collect();
+        if let Some(data) = data {
+            add_words(data, 0, numbers, &mut found);
         }
+        look.words = counted(found);
         look
     }
 
@@ -57,26 +72,36 @@ impl<'data> Look<'data> {
 
     /// How many words both share.
     pub(super) fn likeness(&self, other: &Look) -> usize {
-        let shared = self
-            .words
-            .iter()
-            .map(|(word, count)| other.words.get(word).map_or(0, |found| *found.min(count)));
+        let mut others = other.words.iter().peekable();
+        let shared = self.words.iter().map(|(word, count)| {
+            while others.next_if(|(other, _)| other < word).is_some() {}
+            others
+                .next_if(|(other, _)| other == word)
+                .map_or(0, |(_, found)| *found.min(count))
+        });
         shared.sum()
     }
 }
 
-fn add_words<'data>(data: &'data Data, path: &mut Vec<&'data str>, found: &mut Words<'data>) {
+fn add_words<'data>(data: &'data Data, around: usize, numbers: &mut Numbers<'data>, found: &mut Vec<usize>) {
     if let Some(text) = data.text() {
-        let words = text.split_whitespace();
-        words.for_each(|word| *found.entry((path.clone(), word)).or_default() += 1);
+        found.extend(text.split_whitespace().map(|word| numbers.of(around, false, word)));
     }
-    data.items().iter().for_each(|item| add_words(item, path, found));
+    data.items()
+        .iter()
+        .for_each(|item| add_words(item, around, numbers, found));
     for (key, value) in data.keys().zip(data.values()) {
-        path.push(&key.text);
-        *found.entry((path.clone(), "")).or_default() += 1;
-        add_words(value, path, found);
-        path.pop();
+        let key = numbers.of(around, true, &key.text);
+        found.push(key);
+        add_words(value, key, numbers, found);
     }
+}
+
+/// Each number once, with its count.
+fn counted(mut numbers: Vec<usize>) -> Vec<(usize, usize)> {
+    numbers.sort_unstable();
+    let same = numbers.chunk_by(|one, two| one == two);
+    same.filter_map(|same| Some((*same.first()?, same.len()))).collect()
 }
 
 /// Counts what the items are known by. They come with their numbers in the base and in both sides.
@@ -134,7 +159,8 @@ pub(super) fn pairs(olds: &[Lone], news: &[Lone]) -> Vec<Pair> {
         .iter()
         .map(|old| news.iter().map(|new| old.look.likeness(&new.look)).collect());
     let rows: Vec<Vec<usize>> = rows.collect();
-    let is_alone = |own: usize, all: &mut dyn Iterator<Item = usize>| all.filter(|other| *other >= own).count() == 1;
+    let columns = (0..news.len()).map(|column| highest(rows.iter().filter_map(|row| row.get(column).copied())));
+    let columns: Vec<_> = columns.collect();
     let numbers = |all: &[Lone]| {
         let mut numbers: Vec<_> = all.iter().map(|one| one.number).collect();
         numbers.sort_unstable();
@@ -143,9 +169,9 @@ pub(super) fn pairs(olds: &[Lone], news: &[Lone]) -> Vec<Pair> {
     let (old_numbers, new_numbers) = (numbers(olds), numbers(news));
     let mut found = Vec::new();
     for (old, row) in olds.iter().zip(&rows) {
-        for (column, (new, own)) in news.iter().zip(row).enumerate() {
-            let mut in_column = rows.iter().filter_map(|row| row.get(column).copied());
-            let is_like = is_alone(*own, &mut row.iter().copied()) && is_alone(*own, &mut in_column);
+        let in_row = highest(row.iter().copied());
+        for ((new, own), in_column) in news.iter().zip(row).zip(&columns) {
+            let is_like = in_row == Some(*own) && *in_column == Some(*own);
             let rank = |numbers: &[Option<usize>], one: &Lone| numbers.binary_search(&one.number).ok();
             let has_same_rank =
                 old.number.is_some() && olds.len() == news.len() && rank(&old_numbers, old) == rank(&new_numbers, new);
@@ -158,4 +184,17 @@ pub(super) fn pairs(olds: &[Lone], news: &[Lone]) -> Vec<Pair> {
         }
     }
     found
+}
+
+/// The highest number, if it is there only once.
+fn highest(numbers: impl Iterator<Item = usize>) -> Option<usize> {
+    let mut found = (0, 0);
+    for number in numbers {
+        match number.cmp(&found.0) {
+            Ordering::Greater => found = (number, 1),
+            Ordering::Equal => found.1 += 1,
+            Ordering::Less => {}
+        }
+    }
+    (found.1 == 1).then_some(found.0)
 }
