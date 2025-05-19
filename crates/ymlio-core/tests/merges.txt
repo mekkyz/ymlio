@@ -1565,7 +1565,7 @@ b: 1
 c: 1
 d: 1
 e: 1
--> stop: the file has other documents than the two sides wrote
+-> stop: in the file, more than one document can be the changed one
 === two removals leave a key without anything
 web:
   a: 1
@@ -5581,7 +5581,7 @@ from: lan
 action: allow
 proto: udp
 port: 53
--> stop: the file has other documents than the two sides wrote
+-> stop: in the file, more than one document can be the changed one
 === a new key comes into the new item above
 - alert: Down
   for: 5m
@@ -6080,7 +6080,186 @@ c: 2
   value: bob
 - type: remove
   path: /old
--> stop: the file has other items than the two sides wrote
+-> look: [0] got another name on one side, and the other side changed something in it
+=== the last item without a name gets one, and the other side adds a comment
+steps:
+  - uses: checkout
+  - name: Install
+    run: npm ci
+  - name: Test
+    run: npm test
+-> ours
+steps:
+  - name: Checkout
+    uses: checkout
+  - name: Install
+    run: npm ci
+  - name: Test
+    run: npm test
+-> theirs
+steps:
+  - uses: checkout
+  - name: Install
+    run: npm ci
+  - name: Test
+    # also the slow ones
+    run: npm test
+-> git joins them
+steps:
+  - name: Checkout
+    uses: checkout
+  - name: Install
+    run: npm ci
+  - name: Test
+    # also the slow ones
+    run: npm test
+-> fine
+=== one side takes a double key out, and the other one adds a comment
+m:
+  a: 1
+  a: 2
+  b: 1
+  c: 1
+  d: 1
+-> ours
+m:
+  a: 2
+  b: 1
+  c: 1
+  d: 1
+-> theirs
+m:
+  a: 1
+  a: 2
+  b: 1
+  c: 1
+  d: 1 # new
+-> git joins them
+m:
+  a: 2
+  b: 1
+  c: 1
+  d: 1 # new
+-> not all checked: in the base, the key a is there twice (lines 2 and 3)
+=== both sides take a block out, and a new entry has the same one
+web:
+  image: nginx
+  check:
+    every: 30s
+  restart: always
+db:
+  image: postgres
+mail:
+  image: postfix
+  user: y
+-> ours
+web:
+  image: nginx
+  restart: always
+db:
+  image: postgres
+docs:
+  image: docs
+  check:
+    every: 30s
+mail:
+  image: postfix
+  user: y
+-> theirs
+web:
+  image: nginx
+  restart: always
+db:
+  image: postgres
+mail:
+  image: postfix
+  user: z
+-> git joins them
+web:
+  image: nginx
+  restart: always
+db:
+  image: postgres
+docs:
+  image: docs
+  check:
+    every: 30s
+mail:
+  image: postfix
+  user: z
+-> fine
+=== an item gets a new name on one side, and another one has no name
+- set_fact: {version: 1}
+- name: Copy the settings
+  src: app.conf
+  mode: "0644"
+  become: true
+- name: Start
+  service: app
+-> ours
+- set_fact: {version: 1}
+- name: Copy the settings of the app
+  src: app.conf
+  mode: "0644"
+  become: true
+- name: Start
+  service: app
+-> theirs
+- set_fact: {version: 1}
+- name: Copy the settings
+  src: app.conf
+  mode: "0600"
+  become: true
+- name: Start
+  service: app
+-> git joins them
+- set_fact: {version: 1}
+- name: Copy the settings of the app
+  src: app.conf
+  mode: "0600"
+  become: true
+- name: Start
+  service: app
+-> look: [1] got another name on one side, and the other side changed something in it
+=== a new document, and both sides changed another one without a name
+kind: Init
+socket: a
+---
+kind: Cluster
+version: 1
+pods: 10
+services: 20
+-> ours
+kind: Init
+socket: a
+---
+kind: Kubelet
+driver: systemd
+---
+kind: Cluster
+version: 2
+pods: 10
+services: 20
+-> theirs
+kind: Init
+socket: a
+---
+kind: Cluster
+version: 1
+pods: 10
+services: 30
+-> git joins them
+kind: Init
+socket: a
+---
+kind: Kubelet
+driver: systemd
+---
+kind: Cluster
+version: 2
+pods: 10
+services: 30
+-> fine
 === a question mark at the start of a line in a text
 rule: 'self.kind == ''a''
   ? !has(self.size) : true'
@@ -6478,7 +6657,7 @@ b: 1
 c: 2
 ---
 x: 1
--> stop: the file has other documents than the two sides wrote
+-> fine
 === a change comes into a new document that looks alike
 a: 1
 b: 1
@@ -6503,7 +6682,7 @@ c: 1
 a: 5
 b: 1
 c: 2
--> stop: the file has other documents than the two sides wrote
+-> stop: in the file, more than one document can be the changed one
 === an item gets a new name and the other side changes it, in a file with a copy of it
 - name: a
   image: x
@@ -6937,7 +7116,7 @@ time: 5
 hosts: [a]
 x: 1
 time: 6
--> stop: the file has other documents than the two sides wrote
+-> stop: in the file, more than one document can be the changed one
 === the same new comment, and an old one at another place
 # note
 z: 1
