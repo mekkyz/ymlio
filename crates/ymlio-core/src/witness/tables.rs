@@ -384,6 +384,7 @@ impl<'a> Writer<'a, '_> {
         let nexts = self.starts.iter().skip(1).map(|start| start.line);
         let nexts: Vec<usize> = nexts.chain([source.lines.len()]).collect();
         let mut at = 0;
+        let mut before: Option<(Place, usize)> = None;
         for (start, next) in std::mem::take(&mut self.starts).into_iter().zip(nexts) {
             // such as `---`
             let mark = (at..start.line).find(|line| !is_free(*line));
@@ -392,6 +393,13 @@ impl<'a> Writer<'a, '_> {
                 None if start.has_comments => self.top_of_comments(start.line, at),
                 None => start.line,
             };
+            // comments at the end of a block belong to the entry above them
+            if let Some((place, first)) = before {
+                at += self.comments_behind(at, top, start.has_comments);
+                self.tables
+                    .lines
+                    .insert(place, source.lines.get(first..at).ok_or_else(|| unclear(at))?);
+            }
             let last = (start.line..next)
                 .rev()
                 .find(|line| source.kind(*line) == LineKind::Content);
@@ -410,9 +418,25 @@ impl<'a> Writer<'a, '_> {
             if let Some((node, data)) = start.piece {
                 self.items(node, data, start.place, end)?;
             }
+            before = Some((start.place, top));
             at = end;
         }
         Ok(())
+    }
+
+    /// Counts the comments from line `at` on that stand directly below an entry, not further left than its last line, and that
+    /// an empty line or their column divides from what comes below them in line `next`.
+    fn comments_behind(&self, at: usize, next: usize, has_next: bool) -> usize {
+        let source = &self.text.source;
+        let above = at.checked_sub(1).map_or(0, |line| indentation(source.line(line)));
+        let is_own = |line: &usize| source.kind(*line) == LineKind::Comment && indentation(source.line(*line)) >= above;
+        let end = at + (at..next).take_while(is_own).count();
+        let is_apart = if end < next {
+            source.kind(end) == LineKind::Blank
+        } else {
+            has_next && (at..end).all(|line| indentation(source.line(line)) > indentation(source.line(next)))
+        };
+        if is_apart { end - at } else { 0 }
     }
 }
 

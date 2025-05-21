@@ -2342,7 +2342,7 @@ web:
   image: a
   port: 80
 db: 1
--> like git: something new would be above the comment of db
+-> like git: web.image would not be as either side wrote it
 === a heading loses its entry, a new entry comes below it
 x: 1
 # limits
@@ -2509,7 +2509,10 @@ other: 1
 args:
   # - a
 other: 2
--> like git: a comment beside other can belong to a changed entry
+-> merged
+args:
+  - a
+other: 2
 === the same new version, other words beside it
 name: x
 version: 1.0.0
@@ -3680,7 +3683,7 @@ z: 1
 w:
   a: 1
 z: 1
--> like git: something new would be above the comment of z
+-> like git: line 3 of the base would be there once
 === tabs behind a value
 a: 1<TAB>
 b: 1
@@ -4560,7 +4563,7 @@ web:
   # port: 80
 mail: 1
 db: 1
--> like git: something new would be above the comment of mail
+-> like git: web.image would not be as either side wrote it
 === the same with one level more
 web:
   build:
@@ -4579,7 +4582,7 @@ web:
     # target: dev
 mail: 1
 db: 1
--> like git: something new would be above the comment of mail
+-> like git: web.build.path would not be as either side wrote it
 === the same, and the block goes
 web:
   image: a
@@ -4592,7 +4595,7 @@ web:
   # port: 80
 mail: 1
 db: 1
--> like git: a comment beside mail can belong to a changed entry
+-> like git: both sides changed web.image
 === a comment over two lines, and a new key between them
 a: 1
 z: 1
@@ -4605,7 +4608,7 @@ a: 1  # must stay below
       # the limit of b
 b: 1
 z: 1
--> like git: something new would be above the comment of b
+-> like git: a would not be as either side wrote it
 === a part goes with its heading, the other side adds a key to it
 # Web
 port: 80
@@ -4635,7 +4638,7 @@ image: a:1
 
 host: x
 port: 80
--> like git: a comment beside host can belong to a changed entry
+-> like git: both sides changed image
 === an empty line is no heading, and the new part of the other side has one
 # web
 port: 80
@@ -6414,6 +6417,119 @@ w: 2
 a:
   c: 1
 b: 2
+=== the last line of a block is switched off, and a new entry comes below it
+services:
+  web:
+    image: nginx
+    command: debug
+
+  db:
+    image: pg
+-> ours
+services:
+  web:
+    image: nginx
+    # command: debug
+
+  db:
+    image: pg
+-> theirs
+services:
+  web:
+    image: nginx
+    command: debug
+
+  cache:
+    image: redis
+
+  db:
+    image: pg
+-> git joins them
+services:
+  web:
+    image: nginx
+    # command: debug
+
+  cache:
+    image: redis
+
+  db:
+    image: pg
+-> fine
+=== a comment at the end of an item, and a new item below it
+steps:
+  - name: build
+    run: make
+
+  - name: test
+    run: make test
+-> ours
+steps:
+  - name: build
+    run: make
+    # shell: bash
+
+  - name: test
+    run: make test
+-> theirs
+steps:
+  - name: build
+    run: make
+
+  - name: lint
+    run: make lint
+
+  - name: test
+    run: make test
+-> git joins them
+steps:
+  - name: build
+    run: make
+    # shell: bash
+
+  - name: lint
+    run: make lint
+
+  - name: test
+    run: make test
+-> fine
+=== a comment at the end of a block comes into a copy above it
+services:
+  web:
+    image: nginx
+
+  db:
+    image: pg
+-> ours
+services:
+  web:
+    image: nginx
+    # end of web
+
+  db:
+    image: pg
+-> theirs
+services:
+  page:
+    image: nginx
+
+  web:
+    image: nginx
+
+  db:
+    image: pg
+-> git joins them
+services:
+  page:
+    image: nginx
+    # end of web
+
+  web:
+    image: nginx
+
+  db:
+    image: pg
+-> stop: a change at services.web.image is at another place, see line 4
 === a question mark at the start of a line in a text
 rule: 'self.kind == ''a''
   ? !has(self.size) : true'
@@ -7366,7 +7482,7 @@ b:
   env: 1
 
   port: 1
--> stop: a change at a.port is at another place, see line 10
+-> stop: a change at a.env is at another place, see line 10
 === one side repairs a double key and writes a key that the other side adds too
 l:
 - n: a

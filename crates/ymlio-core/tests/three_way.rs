@@ -170,7 +170,7 @@ fn each_law_lets_a_right_result_pass_and_stops_a_wrong_one() {
             "a: 1\n# x\n\nb: 1\nc: 1\n",
             "a: 2\nb: 1\nc: 1\n",
             "a: 2\n# x\n\nb: 1\nc: 1\n",
-            "a comment beside b",
+            "both sides changed a",
         ),
         // nothing new above the comment of another entry
         (
@@ -218,11 +218,19 @@ fn each_law_lets_a_right_result_pass_and_stops_a_wrong_one() {
             "n would be in another part",
         ),
         (
+            "z: 1\n\n# x\n\na: 1\n",
+            "z: 1\n\n# y\n\na: 1\n",
+            "z: 1\n\n# x\n\na: 1\nn: 1\n",
+            "z: 1\n\n# y\n\na: 1\nn: 1\n",
+            "n would be in another part",
+        ),
+        // directly below z, it is no heading
+        (
             "z: 1\n# x\n\na: 1\n",
             "z: 1\n# y\n\na: 1\n",
             "z: 1\n# x\n\na: 1\nn: 1\n",
             "z: 1\n# y\n\na: 1\nn: 1\n",
-            "n would be in another part",
+            "",
         ),
         // and beside the entry that it was written to
         (
