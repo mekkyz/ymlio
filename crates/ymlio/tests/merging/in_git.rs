@@ -218,7 +218,12 @@ fn without_ymlio_git_merges_the_lines() {
 fn a_new_block_above_a_changed_one_is_joined_as_git_does_it() {
     let place = Place::with_branches("f.yml", WEB, &WEB.replace("s: 1\n  m", "s: 9\n  m"), API);
     place.git(&["merge", "other"]).says(0, &[]);
-    assert_eq!(place.0.read("f.yml"), WEB_AND_API);
+    let joined = place.0.read("f.yml");
+    place.0.run(&["merge", "--uninstall"]).says(0, &[]);
+    place.git(&["reset", "-q", "--hard", "HEAD~1"]).says(0, &[]);
+    place.git(&["merge", "other"]).says(0, &[]);
+    // a git before 2.34 changes another block
+    assert_eq!(place.0.read("f.yml"), joined);
 
     let mut place = Place::with_branches("f.yml", WEB, &WEB.replace("s: 1\n  m", "s: 9\n  m"), API);
     without_ymlio(&mut place);

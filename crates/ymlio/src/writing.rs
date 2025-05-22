@@ -10,13 +10,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(unix)]
-const STOPPING: &[i32] = &[
+pub(crate) const STOPPING: &[i32] = &[
     signal_hook::consts::SIGINT,
     signal_hook::consts::SIGTERM,
     signal_hook::consts::SIGHUP,
 ];
 #[cfg(not(unix))]
-const STOPPING: &[i32] = &[signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM];
+pub(crate) const STOPPING: &[i32] = &[signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM];
 
 /// Becomes true with one of these signals, which then no longer end the program.
 pub(crate) fn listen(signals: &[i32]) -> Arc<AtomicBool> {

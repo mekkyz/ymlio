@@ -71,6 +71,15 @@ impl Git {
         }
     }
 
+    /// Such as `[2, 43]`, `None` if it is not clear.
+    pub(super) fn version(&self) -> Result<Option<[u32; 2]>> {
+        let answer = self.ask(&["version"])?.unwrap_or_default();
+        let text = String::from_utf8_lossy(&answer);
+        let numbers = text.split_whitespace().nth(2).unwrap_or_default().split('.');
+        let numbers: Vec<_> = numbers.map_while(|number| number.parse().ok()).collect();
+        Ok(numbers.first_chunk().copied())
+    }
+
     /// Several answers of `-z`.
     pub(super) fn ask_list(&self, arguments: &[&str]) -> Result<Vec<String>> {
         let answer = self.ask(arguments)?.unwrap_or_default();
