@@ -12,7 +12,7 @@
 mod edits;
 
 use crate::parser::{parse, template::has_marks};
-use crate::problem::Result;
+use crate::problem::{Problem, Result};
 use crate::witness::{self, Doubt};
 pub use crate::witness::{Change, Finding, Side};
 use edits::{join, refuse};
@@ -36,10 +36,18 @@ pub struct Merged {
 pub fn merge(base: &str, ours: &str, theirs: &str) -> Result<Merged> {
     check_length([base, ours, theirs])?;
     let [text, swapped] = join(base, ours, theirs)?;
-    let changes = prove(base, ours, theirs, &text)?;
+    // nobody has seen this text
+    let explain = |problem: Problem| {
+        if problem.message.contains("the result") {
+            refuse("the changes of both sides do not fit together")
+        } else {
+            problem
+        }
+    };
+    let changes = prove(base, ours, theirs, &text).map_err(explain)?;
     // the answer may not depend on which side is called ours
     if swapped != text {
-        prove(base, theirs, ours, &swapped)?;
+        prove(base, theirs, ours, &swapped).map_err(explain)?;
     }
     Ok(Merged { text, changes })
 }

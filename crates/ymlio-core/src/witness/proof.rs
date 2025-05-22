@@ -1,6 +1,7 @@
 //! The five laws. The names of the texts are base (`b`), ours (`o`), theirs (`t`) and result (`r`).
 
 use super::data::{Data, twice};
+use super::read::Shape;
 use super::tables::{Names, Place, Tables, Text, Value, is_comment};
 use super::{Change, Doubt, Side, allowed, count_each, each, rule};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -9,15 +10,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Result<Vec<Change>, Doubt> {
     let texts = each([base, ours, theirs, result].map(Text::with_data))?;
     let texts = texts.each_ref();
-    let [first, others @ ..] = texts;
-    if others.iter().any(|text| text.source.shape != first.source.shape) {
+    let [sides @ .., last] = texts;
+    if Shape::merged(sides.map(|text| text.source.shape)) != Some(last.source.shape) {
         return Err(Doubt::new(
-            "the byte order mark, the line breaks or the end of the last line differ",
+            "one side changed all line breaks, the last one or the byte order mark",
         ));
     }
-    if others
+    if sides
         .iter()
-        .any(|text| text.source.versions() != first.source.versions())
+        .any(|text| text.source.versions() != last.source.versions())
     {
         return Err(Doubt::other_version());
     }
@@ -405,5 +406,24 @@ fn changes(b: &Tables, o: &Tables, t: &Tables, r: &Tables, names: &Names) -> Vec
         place: names.show(place),
         by,
     };
-    found.into_iter().map(change).collect()
+    // comments that belong to no entry alone
+    let comments = |tables: &Tables, place: Place| -> Vec<String> {
+        let above = tables.above.get(&place).copied().unwrap_or_default().iter();
+        above.filter(|line| is_comment(line)).map(ToString::to_string).collect()
+    };
+    let beside = r.order.iter().filter_map(|place| {
+        let [old, ours, theirs] = [b, o, t].map(|tables| comments(tables, *place));
+        let by = match (ours != old, theirs != old) {
+            (true, true) => Side::Both,
+            (true, false) => Side::Ours,
+            (false, true) => Side::Theirs,
+            (false, false) => return None,
+        };
+        Some(Change {
+            place: format!("a comment above {}", names.show(*place)),
+            by,
+        })
+    });
+    let beside: Vec<_> = beside.collect();
+    found.into_iter().map(change).chain(beside).collect()
 }

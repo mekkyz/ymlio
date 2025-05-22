@@ -71,14 +71,17 @@ fn is_free(line: &&str) -> bool {
 
 /// Puts the changes of both sides into the base, once with ours first and once with theirs, if both add something at one place.
 pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<[String; 2]> {
+    let texts = [base, ours, theirs];
     let b = Version::read(base, "the base")?;
     let o = Version::read(ours, "ours")?;
     let t = Version::read(theirs, "theirs")?;
     let (ours, theirs) = (b.edits_of(&o)?, b.edits_of(&t)?);
-    Ok([put_in(base, &b, &ours, &theirs)?, put_in(base, &b, &theirs, &ours)?])
+    let has_last_break = texts.iter().any(|text| text.ends_with('\n'));
+    let put_in = |first, second| put_in(base, &b, [first, second], has_last_break);
+    Ok([put_in(&ours, &theirs)?, put_in(&theirs, &ours)?])
 }
 
-fn put_in(base: &str, b: &Version, first: &[Edit], second: &[Edit]) -> Result<String> {
+fn put_in(base: &str, b: &Version, [first, second]: [&[Edit]; 2], has_last_break: bool) -> Result<String> {
     let same: HashSet<_> = first.iter().map(|edit| (edit.first, edit.last, &edit.new)).collect();
     let is_other = |edit: &&Edit| !same.contains(&(edit.first, edit.last, &edit.new));
     let second: Vec<&Edit> = second.iter().filter(is_other).collect();
@@ -104,7 +107,7 @@ fn put_in(base: &str, b: &Version, first: &[Edit], second: &[Edit]) -> Result<St
     lines.extend(b.between(at, b.lines.len())?);
     let line_break = if base.contains("\r\n") { "\r\n" } else { "\n" };
     let mut text = lines.join(line_break);
-    if base.ends_with('\n') && !lines.is_empty() {
+    if has_last_break && !lines.is_empty() {
         text.push_str(line_break);
     }
     if base.starts_with(BYTE_ORDER_MARK) {

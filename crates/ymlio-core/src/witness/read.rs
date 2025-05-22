@@ -31,6 +31,20 @@ pub(super) struct Shape {
     has_carriage_returns: bool,
 }
 
+impl Shape {
+    /// The shape after a merge. Only a new last line break is taken from a side.
+    pub(super) fn merged([base, ours, theirs]: [Shape; 3]) -> Option<Shape> {
+        let has_last_break = base.has_last_break || ours.has_last_break || theirs.has_last_break;
+        let with_break = |shape: Shape| Shape {
+            has_last_break,
+            ..shape
+        };
+        let is_same = [ours, theirs].map(with_break) == [with_break(base); 2];
+        let is_kept = !base.has_last_break || ours.has_last_break && theirs.has_last_break;
+        (is_same && is_kept).then_some(with_break(base))
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum Content {
     Text {

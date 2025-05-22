@@ -84,6 +84,26 @@ fn the_changes_have_a_place_and_a_side() {
 }
 
 #[test]
+fn a_change_of_a_comment_is_told_too() {
+    let base = "v: 1\nw: 1\nx: 1\n\nport: 1\n";
+    let ours = "v: 2\nw: 1\nx: 1\n\n# mine\n\nport: 1\n";
+    let theirs = base.replace("w: 1", "w: 2");
+    let changes = merge(base, ours, &theirs).unwrap().changes;
+    let shown: Vec<_> = changes
+        .iter()
+        .map(|change| (change.place.as_str(), change.by))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("v", Side::Ours),
+            ("w", Side::Theirs),
+            ("a comment above port", Side::Ours)
+        ]
+    );
+}
+
+#[test]
 fn each_law_lets_a_right_result_pass_and_stops_a_wrong_one() {
     let two_documents = "a: 1\n---\nb: 1\n";
     for (base, ours, theirs, result, reason) in [
@@ -330,7 +350,7 @@ fn each_law_lets_a_right_result_pass_and_stops_a_wrong_one() {
             "? [a]\n: 2\nb: 2\n",
             "is no plain word",
         ),
-        ("a: 1\n", "a: 1\r\n", "a: 2\n", "a: 2\n", "the line breaks"),
+        ("a: 1\n", "a: 1\r\n", "a: 2\n", "a: 2\n", "all line breaks"),
         ("a: [\n", "a: 1\n", "a: 2\n", "a: 1\n", "cannot be read"),
     ] {
         let found = doubt(base, ours, theirs, result);
