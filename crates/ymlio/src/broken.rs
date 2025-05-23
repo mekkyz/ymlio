@@ -1,5 +1,6 @@
 //! Explains a broken file: the cause in plain words and a possible repair, which is never written.
 
+use crate::command_line::shell_word;
 use std::fmt;
 use ymlio_core::compare::{Data, compare};
 use ymlio_core::preview::{Preview, Side};
@@ -93,6 +94,12 @@ pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
             },
         ));
         known.push(advice);
+    }
+    if first.code == "merge-conflict" && !name.is_empty() {
+        let command = format!("ymlio merge --install && git checkout -m {}", shell_word(name));
+        rows.push(Row::Tip(format!(
+            "in the middle of a merge, this can take both changes: {command}"
+        )));
     }
     Some(broken(name, first, &first.message, rows))
 }
