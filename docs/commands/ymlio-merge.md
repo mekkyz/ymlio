@@ -13,7 +13,7 @@ It also looks at files that git merged without a conflict, and names a place tha
 
 The result goes to standard output. The exit code is 1 if a conflict is left, or if there is such a place.
 
-`--install` lets git merge `*.yml` and `*.yaml` with ymlio in this repository, with `--global` in all of yours. Your own rules in `.gitattributes` still count. Every line that changes is shown, and `--uninstall` takes it back.
+`--install` lets git merge `*.yml` and `*.yaml` with ymlio in this repository, with `--global` in all of yours. Your own rules in `.gitattributes` still count. Every line that changes is shown, and `--uninstall` takes the settings back.
 
 ## Examples
 
@@ -48,17 +48,17 @@ web:
   replicas: 3   # for the sale
 ```
 
-The result can go into your file, one version can come from git, and git can do all of this by itself:
+The result can go into your file, the common version of two branches can come from git, and git can do all of this by itself:
 
 <!-- not run: changes your files and the settings of git -->
 ```sh
 ymlio merge old.yml my.yml new.yml -o my.yml
-git show main:compose.yml | ymlio merge - compose.yml other.yml
-ymlio merge --install
+git show $(git merge-base main cache):a.yml | ymlio merge - my.yml new.yml
+ymlio merge --install && git checkout -m compose.yml
 ymlio merge --install --global --dry-run
 ```
 
-When it stops, and what it leaves to git, is in [Merge two changed versions of a file](../merge.md).
+What to do in the middle of a conflict, and when ymlio stops, is in [Solve a git conflict in a YAML file](../merge.md).
 
 ## Flags
 
