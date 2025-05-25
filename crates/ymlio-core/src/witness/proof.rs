@@ -286,8 +286,12 @@ fn check_moves([b, o, t]: [&Tables; 3], names: &Names) -> Result<(), Doubt> {
     }
     let [ours, theirs] = [o, t].map(|side| {
         let mut new: HashMap<_, BTreeSet<Place>> = HashMap::new();
-        for place in side.values.keys().filter(|place| !b.values.contains_key(place)) {
-            new.entry(names.name(*place)).or_default().insert(*place);
+        for (place, value) in side.values.iter().filter(|(place, _)| !b.values.contains_key(place)) {
+            // in a new entry, a single value with a usual name such as `image` says nothing
+            let around = names.parent(*place).filter(|_| matches!(value, Value::Whole(_)));
+            if around.is_none_or(|around| b.values.contains_key(&around)) {
+                new.entry(names.name(*place)).or_default().insert(*place);
+            }
         }
         new
     });
