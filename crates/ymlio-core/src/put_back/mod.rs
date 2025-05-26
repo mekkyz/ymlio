@@ -11,6 +11,7 @@ use crate::delete;
 use crate::editor::{NewEntry, adapted_breaks, insert};
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
+use crate::json_comments;
 use crate::names::{clean, compare_names, folder_of, is_yaml_name, key_for, safe_in_name, short_key};
 use crate::path::{Path, Step};
 use crate::plan::{Origin, Plan, PlannedFile};
@@ -108,6 +109,7 @@ impl Tree<'_> {
         if work.parts.is_empty() {
             work.checked = Expected::like(&places).check(self)?;
         }
+        json_comments::check(self, &work.text, &work.changes)?;
         let proof = Proof::of(work.checked, &[self], &parse_plain(&work.text))?;
         let mut notes = work.notes;
         notes.extend(proof.note());

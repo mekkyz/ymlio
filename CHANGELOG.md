@@ -2,6 +2,13 @@
 
 What changed for users of ymlio, the newest version first.
 
+## Not released yet
+
+### Fixed
+
+- In JSON with comments, such as a `tsconfig.json`, `set`, `patch`, `delete` and `combine --into` stop before a change that would damage the
+  file. Before, a new value could end up in a comment with `//`, or beside the old one, and the exit code was 0.
+
 ## 1.1.1, 2026-12-24
 
 ### Fixed
