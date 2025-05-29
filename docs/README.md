@@ -24,13 +24,12 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
 - [Find out who changed a value](log.md): `git blame` only shows who formatted the file
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
-- [Solve a git conflict in a YAML file](merge.md): git has a conflict, although the changes are in different entries
 - [Check files in GitHub Actions and before a commit](github-actions.md): mistakes should not reach the server
 
 ## When something goes wrong
 
 - [Error messages and what to do](problems.md): a program refuses your file
-- [Solve a git conflict in a YAML file](merge.md#in-the-middle-of-a-conflict): the file has lines with `<<<<<<<` in it
+- [Solve a git conflict in a YAML file](merge.md): the file has lines with `<<<<<<<` in it
 - [Why no is false and 3.10 is 3.1](surprising-values.md): a value arrives as something else, and when a text needs quotes
 - [ymlio, yamllint and ryl](yamllint-and-ryl.md): you want to know which program finds what
 - [Get lost comments back](lost-comments.md): a script or an editor wrote the file again
