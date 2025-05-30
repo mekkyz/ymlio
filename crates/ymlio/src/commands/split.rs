@@ -103,7 +103,7 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let mut source = Source::read(call, &named.file)?;
     source.text = without_old_header(&source.text).to_string();
-    let tree = source.tree()?;
+    let tree = source.tree_for_parts()?;
     let plan = options.plan(call, &source, &tree, &only)?;
     if plan.files().is_empty() && plan.folders().is_empty() {
         let message = "there is nothing to split, the map or the list is empty";

@@ -36,6 +36,7 @@ pub fn ask(tree: &Tree) -> Result<SecondOpinion> {
 #[cfg(feature = "second-opinion")]
 mod granit {
     use super::SecondOpinion;
+    use crate::parser::without_comments;
     use crate::problem::{Problem, Result};
     use crate::tree::{Kind, NodeId, Style, Tree, Visit};
     use granit_parser::{Event, Parser, ScalarStyle};
@@ -77,7 +78,12 @@ mod granit {
     }
 
     fn compare_with(tree: &Tree, is_like_libyaml: bool) -> Result<SecondOpinion> {
-        let theirs = match read(tree.text(), is_like_libyaml) {
+        let text = if tree.is_json() {
+            without_comments(tree)
+        } else {
+            Cow::Borrowed(tree.text())
+        };
+        let theirs = match read(&text, is_like_libyaml) {
             Ok(documents) => documents,
             Err(reason) => return Ok(SecondOpinion::Refused(reason)),
         };

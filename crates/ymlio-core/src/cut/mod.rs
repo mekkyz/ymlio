@@ -19,7 +19,7 @@ use crate::put::{Put, WAYS, Way, edit};
 use crate::template;
 use crate::text::{Span, break_length};
 use crate::tree::{Comment, Kind, NodeId, Style, TokenKind, Tree};
-use crate::write::parse_plain;
+use crate::write::parse_value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A part with everything needed to put it back.
@@ -141,7 +141,7 @@ impl<'p, 't> Cutter<'p, 't> {
         });
         let with_aliases = pieces.text(places, ends_open);
         let span = value.map(|value| places.node(value).outer()).unwrap_or_default();
-        let has_value = value.is_some() || !parse_plain(&with_aliases).documents().is_empty();
+        let has_value = value.is_some() || !parse_value(&with_aliases, places.tree.syntax).documents().is_empty();
         let item = value.map_or(Item::Nothing, |node| {
             Item::Value(Source {
                 tree: places.tree,
@@ -152,7 +152,7 @@ impl<'p, 't> Cutter<'p, 't> {
         expected.comments = comments.iter().map(|comment| places.comment_text(comment)).collect();
         expected.aliases = Aliases::StayInside(span);
         let Some(value) = value else {
-            let checked = expected.check(&parse_plain(&with_aliases))?;
+            let checked = expected.check(&parse_value(&with_aliases, places.tree.syntax))?;
             return Ok(Cut {
                 value,
                 pieces,
@@ -206,7 +206,7 @@ impl<'p, 't> Cutter<'p, 't> {
         // the first alias with this name, and how many there are
         written: &mut BTreeMap<&'t str, (NodeId, usize)>,
     ) -> Result<(String, Checked)> {
-        let tree = parse_plain(text);
+        let tree = parse_value(text, self.places.tree.syntax);
         let source = self.places.tree;
         if source.anchors().are_unused() {
             return Ok((text.to_string(), expected.check(&tree)?));
@@ -248,7 +248,7 @@ impl<'p, 't> Cutter<'p, 't> {
                 .collect();
             let result = edits.and_then(|edits| {
                 let text = apply(text, &edits.concat())?;
-                let tree = parse_plain(&text);
+                let tree = parse_value(&text, self.places.tree.syntax);
                 let checked = expected.check(&tree)?;
                 let is_empty = tree.documents().is_empty() && tree.comments().next().is_none();
                 Ok((if is_empty { String::new() } else { text }, checked))

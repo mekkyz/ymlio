@@ -1,0 +1,784 @@
+//! JSON with comments: what is read, what stays, and where ymlio stops.
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    reason = "a test may panic"
+)]
+
+mod jsonc;
+
+use jsonc::{Document, Value};
+use ymlio_core::{Editor, Path, ReadAs, Result, SetOptions, delete_order, parse_named};
+
+const SETTINGS: &str = r#"{
+  // the target
+  "compilerOptions": {
+    "target": "es5", // old browsers
+    /* Modules */
+    "module": "commonjs", /* or esnext */
+    "lib": ["dom", /* two */ "es6", ],
+    // last
+    "strict": true,
+  },
+  "include": ["src/**/*"] // all
+}
+"#;
+
+fn paths(typed: &[&str]) -> Vec<(usize, Path)> {
+    typed.iter().map(|path| (0, path.parse().unwrap())).collect()
+}
+
+fn set(name: &str, text: &str, places: &[(usize, Path)], value: &str, read_as: ReadAs) -> Result<String> {
+    let tree = parse_named(name, text).valid()?;
+    let options = SetOptions {
+        read_as,
+        creates_path: true,
+    };
+    let mut editor = Editor::new(&tree)?;
+    editor
+        .set_in_documents(places, value, options)
+        .map_err(|(_, problem)| problem)?;
+    Ok(editor.finish()?.text)
+}
+
+fn delete(name: &str, text: &str, places: &[(usize, Path)]) -> Result<String> {
+    let tree = parse_named(name, text).valid()?;
+    let mut editor = Editor::new(&tree)?;
+    editor.delete_in_documents(places).map_err(|(_, problem)| problem)?;
+    Ok(editor.finish()?.text)
+}
+
+fn patch(name: &str, text: &str, operations: &str) -> Result<String> {
+    let tree = parse_named(name, text).valid()?;
+    let mut editor = Editor::new(&tree)?;
+    editor.patch(0, operations)?;
+    Ok(editor.finish()?.text)
+}
+
+#[test]
+fn one_value_changes_and_every_comment_stays() {
+    for (path, value, old, new) in [
+        ("compilerOptions.target", "es2022", "\"es5\"", "\"es2022\""),
+        ("compilerOptions.module", "a // b", "\"commonjs\"", "\"a // b\""),
+        ("compilerOptions.lib[1]", "x", "\"es6\"", "\"x\""),
+        ("compilerOptions.lib[+]", "x", "\"es6\",", "\"es6\", \"x\","),
+        ("compilerOptions.strict", "false", "true", "false"),
+        ("compilerOptions.new", "1", "true,\n", "true,\n    \"new\": 1,\n"),
+        (
+            "files",
+            "[a, {b: no}]",
+            "] // all\n",
+            "], // all\n  \"files\": [\"a\", {\"b\": \"no\"}]\n",
+        ),
+        ("a.b", "0x1F", "] // all\n", "], // all\n  \"a\": {\"b\": 31}\n"),
+    ] {
+        let found = set("tsconfig.json", SETTINGS, &paths(&[path]), value, ReadAs::LikeBefore).unwrap();
+        assert_eq!(found, SETTINGS.replace(old, new), "{path}");
+    }
+}
+
+#[test]
+fn comments_go_with_the_entry_they_are_about() {
+    for (path, gone) in [
+        ("compilerOptions.target", "    \"target\": \"es5\", // old browsers\n"),
+        (
+            "compilerOptions.module",
+            "    /* Modules */\n    \"module\": \"commonjs\", /* or esnext */\n",
+        ),
+        ("compilerOptions.lib[0]", "\"dom\", "),
+        ("compilerOptions.lib[1]", " /* two */ \"es6\","),
+        ("compilerOptions.strict", "    // last\n    \"strict\": true,\n"),
+    ] {
+        let found = delete("tsconfig.json", SETTINGS, &paths(&[path])).unwrap();
+        assert_eq!(found, SETTINGS.replace(gone, ""), "{path}");
+    }
+    let found = delete("tsconfig.json", SETTINGS, &paths(&["include"])).unwrap();
+    assert!(found.ends_with("    \"strict\": true,\n  }\n}\n"), "{found}");
+}
+
+#[test]
+fn small_texts_change_as_expected() {
+    let two = "{\n  \"a\": 1 /* x */ // y\n}\n";
+    for (text, path, expected) in [
+        ("{}", "a", "{\"a\": 5}"),
+        ("{ // c\n}", "a", "{ // c\n  \"a\": 5\n}"),
+        (two, "b", "{\n  \"a\": 1, /* x */ // y\n  \"b\": 5\n}\n"),
+        ("// top\n[1] // end", "[+]", "// top\n[1, 5] // end"),
+        ("{\"a\": // c\r\n 1}", "a", "{\"a\": // c\r\n 5}"),
+        ("\u{feff}{/* ä */ \"a\": 1}", "a", "\u{feff}{/* ä */ \"a\": 5}"),
+        ("{\"a\": {\"x\": 1 /* in */} /* on */}", "a", "{\"a\": 5 /* on */}"),
+    ] {
+        assert_eq!(
+            set("x.json", text, &paths(&[path]), "5", ReadAs::Yaml).unwrap(),
+            expected,
+            "{text}"
+        );
+    }
+    // these have no name that says JSON, so a number stays as it was typed
+    for name in ["x.yml", ".babelrc", "x.geojson"] {
+        for value in ["0644", "0x1F", ".5", "+5", "[0o17, x]"] {
+            let set = |old: &str| {
+                set(
+                    name,
+                    &format!("{{\"a\": {old}}}\n"),
+                    &paths(&["a"]),
+                    value,
+                    ReadAs::LikeBefore,
+                )
+            };
+            assert_eq!(set("1").unwrap(), format!("{{\"a\": {value}}}\n"), "{name}");
+            assert_eq!(set("\"1\"").unwrap(), format!("{{\"a\": \"{value}\"}}\n"), "{name}");
+        }
+    }
+    let added = "[{op: add, path: /b, value: 0400}, {op: add, path: /c, value: {mode: 0644, 0x10: +1}}]";
+    let found = patch("x.yml", "a: 1\n", added).unwrap();
+    assert_eq!(found, "a: 1\nb: 0400\nc: {mode: 0644, 0x10: +1}\n");
+    let moved = r#"[{"op": "move", "from": "/a", "path": "/b/c"}]"#;
+    assert_eq!(
+        patch(
+            "x.json",
+            "{\n  \"a\": /*1\n 2*/ {}, // on a\n  \"b\": {} // on b\n}\n",
+            moved
+        )
+        .unwrap(),
+        "{\n  \"b\": {\"c\": {}} // on b\n}\n"
+    );
+}
+
+#[test]
+fn a_comment_stays_beside_its_entry() {
+    let add = |path: &str| format!("[{{op: add, path: {path}, value: 5}}]");
+    let two = "{\n  /* one */ // two\n  /* 3 */ /* 4 */ \"a\": 1,\n  \"b\": 2\n}\n";
+    for (text, change, expected) in [
+        ("[1, /* two */ 2]", add("/1"), "[1, 5, /* two */ 2]"),
+        ("[\n  // one\n  1\n]\n", add("/0"), "[\n  5,\n  // one\n  1\n]\n"),
+        ("[0\n/* one */ , 1]", add("/1"), "[0\n/* one */ , 5, 1]"),
+        ("[1 /* one */]", add("/-"), "[1 /* one */, 5]"),
+        (
+            "{ \"a\": 1, \"b\": 2 /* b */ }",
+            add("/c"),
+            "{ \"a\": 1, \"b\": 2 /* b */, \"c\": 5 }",
+        ),
+        ("  [1, 2 // two\n  ]", add("/-"), "  [1, 2, // two\n  5\n  ]"),
+        (two, "[{op: remove, path: /a}]".into(), "{\n  \"b\": 2\n}\n"),
+        ("[0,\n/*x*/ /*y*/ 1,2]", "[{op: remove, path: /1}]".into(), "[0,\n2]"),
+        ("[1\n/*x*/ ,2,3]", "[{op: remove, path: /1}]".into(), "[1\n,3]"),
+    ] {
+        assert_eq!(patch("x.jsonc", text, &change).unwrap(), expected, "{text}");
+    }
+    let text = "{\n  \"z\": {\n    // b\n    \"b\": 1\n  },\n  \"k\": {\n    \"x\": 1\n  }\n}\n";
+    let expected = "{\n  \"k\": {\n    \"x\": 1,\n    \"a\": {\n      // b\n      \"b\": 1\n    }\n  }\n}\n";
+    let moved = "[{op: move, from: /z, path: /k/a}]";
+    assert_eq!(patch("x.jsonc", text, moved).unwrap(), expected);
+    let [text, expected] = [text, expected].map(|text| text.replace("  ", "\t"));
+    assert_eq!(patch("x.jsonc", &text, moved).unwrap(), expected);
+}
+
+fn edit(name: &str, text: &str, path: &str, edited: &str) -> Result<ymlio_core::Changed> {
+    let tree = parse_named(name, text).valid()?;
+    let mut editor = Editor::new(&tree)?;
+    editor.replace(0, &path.parse().unwrap(), edited)?;
+    editor.finish()
+}
+
+#[test]
+fn an_edited_value_is_read_as_the_file() {
+    for (name, text, path, edited, expected) in [
+        (
+            "x.json5",
+            "{a: {b: 1}}",
+            "a",
+            "{b: 0x1F, c: 'x'}",
+            "{a: {b: 0x1F, c: 'x'}}",
+        ),
+        ("x.json5", "{a: 1}", "a", "hello", "{a: \"hello\"}"),
+        // no JSON5 is in the file yet
+        ("x.json5", "{\n  \"a\": 1\n}", "", "{\n  a: 1\n}", "{\n  a: 1\n}"),
+        (
+            "x.json",
+            "{\"a\": {\n\"x\": 1}}",
+            "a",
+            "k: v\nl: [1]\n",
+            "{\"a\": {\"k\": \"v\", \"l\": [1]}}",
+        ),
+        (
+            "x.json",
+            "{\n  \"a\": 1\n}",
+            "a",
+            "{\n  // c\n  \"b\": 1\n}",
+            "{\n  \"a\": {\n    // c\n    \"b\": 1\n  }\n}",
+        ),
+    ] {
+        assert_eq!(edit(name, text, path, edited).unwrap().text, expected, "{edited}");
+    }
+    for (name, edited, message) in [
+        ("x.json5", "{b:2}", "a space is needed behind the colon"),
+        ("x.json5", "{b: NaN}", "this number cannot be read here"),
+        ("x.json5", "-0xF", "this number cannot be read here"),
+        ("x.json", "{\n\"b\": 1,\n\"c\": x\n}", "a text needs double quotes"),
+        ("x.jsonc", "{\n\"b\": 1,\nc: 2\n}", "only JSON5 allows"),
+    ] {
+        let problem = edit(name, "{\n  \"z\": 0,\n  \"a\": {\n    \"b\": 1\n  }\n}", "a", edited).unwrap_err();
+        assert!(problem.message.contains(message), "{edited}: {problem}");
+        // the line is one of the edited text
+        assert_eq!(
+            problem.place.unwrap().line,
+            edited.lines().count().max(2) - 1,
+            "{edited}: {problem}"
+        );
+    }
+}
+
+#[test]
+fn a_note_tells_what_is_new_in_the_file() {
+    let notes = |changed: ymlio_core::Changed| -> String { changed.notes.iter().map(ToString::to_string).collect() };
+    let new = "{\"a\": 1 /* c */}";
+    for (name, text, has_note) in [
+        ("x.json", "{\"a\": 1}", true),
+        ("x.json", "{\"a\": 1} // c", false),
+        ("tsconfig.json", "{\"a\": 1}", false),
+        ("x.jsonc", "{\"a\": 1}", false),
+    ] {
+        let found = notes(edit(name, text, "", new).unwrap());
+        assert_eq!(
+            found.contains("the first comment in the file"),
+            has_note,
+            "{name}: {found}"
+        );
+    }
+    let set = |path: &str, value: &str| {
+        let tree = parse_named("x.json", "{\"a\": 1}");
+        let mut editor = Editor::new(&tree).unwrap();
+        let options = SetOptions {
+            read_as: ReadAs::LikeBefore,
+            creates_path: true,
+        };
+        editor.set(0, &path.parse().unwrap(), value, options).unwrap();
+        editor.finish().unwrap()
+    };
+    let merge = notes(set("<<", "2"));
+    assert!(merge.ends_with("because JSON has no merge keys"), "{merge}");
+    for (value, written) in [
+        ("01234", "1234"),
+        ("0x1F", "31"),
+        ("+1.50", "1.50"),
+        (".12345678901234567890", "0.12345678901234567890"),
+    ] {
+        let done = set("a", value);
+        assert_eq!(done.text, format!("{{\"a\": {written}}}"));
+        assert!(
+            notes(done).contains(&format!("{value} is written as the number {written}")),
+            "{value}"
+        );
+    }
+}
+
+/// The text of a value from such a file is JSON with comments too.
+#[test]
+fn an_edited_part_keeps_its_comments() {
+    let tree = parse_named("a.jsonc", SETTINGS);
+    let path: Path = "compilerOptions".parse().unwrap();
+    let part = tree.edit_text(0, &path).unwrap();
+    assert!(
+        part.starts_with("{\n  \"target\": \"es5\", // old browsers\n"),
+        "{part}"
+    );
+    let mut editor = Editor::new(&tree).unwrap();
+    editor
+        .replace(0, &path, &part.replace("es5\", // old", "es6\", // new"))
+        .unwrap();
+    let expected = SETTINGS.replace("es5\", // old", "es6\", // new");
+    assert_eq!(editor.finish().unwrap().text, expected);
+}
+
+#[test]
+fn the_name_and_the_text_decide_what_is_json() {
+    let words = "[\"a\", //cdn/x\n]";
+    for (name, text, is_json) in [
+        ("x.json", "{\"a\": 1}", true),
+        ("X.JSON", "{\"a\": 1 // c\n}", true),
+        ("x.json", "// c\n42\n", true),
+        ("x.json", "// c\n", true),
+        ("x.json", "", true),
+        ("a/tsconfig.json", "// c\n{\"a\": 1,}", true),
+        ("x.code-workspace", words, true),
+        (".babelrc", "{ // c\n \"a\": 1}", true),
+        ("standard input", "/* c */ {a: 1}", true),
+        // these can be meant as YAML
+        ("x", words, false),
+        ("x", "{ignore: [/**/]}", false),
+        ("x", "{ignore: [/*/, /*/]}", false),
+        ("x", "{\"a\": 1}", false),
+        ("x.json", "{url: http://a.b/c, all: /*}", false),
+        ("x.json", "{url: //a.b/c, d: 1}", false),
+        ("x.json", "{url: http://a.b/c } # x", false),
+        ("x.json", "{a: see http://a.b}", false),
+        ("x.json", "{\"a\": 1} # c", false),
+        ("x.json", "a: 1 // c\n", false),
+        ("x.json", "{'a': 1}", false),
+        ("x.json", "{\"a\": {{ x }}, \"b\": 1 }", false),
+        ("x.yml", "[\"a\", // b\n\"c\"]", false),
+        ("x.yaml.j2", "[\"a\", // b\n\"c\"]", false),
+    ] {
+        let tree = parse_named(name, text);
+        assert_eq!((tree.is_json(), tree.problems()), (is_json, &[][..]), "{name}: {text}");
+    }
+    // only the name says that this is broken JSON and not a list with one long text
+    let missing_comma = "[1 // c\n 2]";
+    assert!(!parse_named("x.json", missing_comma).problems().is_empty());
+    assert!(parse_named("x.yml", missing_comma).problems().is_empty());
+}
+
+#[test]
+fn simple_json5_is_read_and_the_rest_stops() {
+    let text = "{ // c\n  name: 'x', $b: [0xFF, +1, .5, 5.,],\n}";
+    let found = set("x.json5", text, &paths(&["name"]), "it's", ReadAs::LikeBefore).unwrap();
+    assert_eq!(found, text.replace("'x'", "\"it's\""));
+    let found = set("x.json5", text, &paths(&["c"]), "d", ReadAs::LikeBefore).unwrap();
+    assert_eq!(found, text.replace(".,],", ".,], \"c\": \"d\","));
+    for text in [
+        "{a: 'it\\'s'}",
+        "{a: 'one\\\ntwo'}",
+        "{a: Infinity}",
+        "{a: -0xF}",
+        "{a: 010}",
+        "{a: hello}",
+        "{a: \"\\x41\"}",
+        "{a: &x 1}",
+        "{port: 8080/*c*/, host:'x'}",
+        "{null: 1}",
+        "{a: 1, // c\u{2028} b: 2,\n z: 3}",
+        "[a: 1]",
+        "{a}",
+        "{a: }",
+    ] {
+        let problem = parse_named("x.json5", text).valid().unwrap_err();
+        assert!(problem.place.is_some() && !problem.hint.is_empty(), "{text}: {problem}");
+        assert!(!problem.message.contains("hello"), "{problem}");
+    }
+}
+
+/// A comma can stand below the comment of the next entry, or behind the bracket that follows.
+#[test]
+fn commas_and_brackets_in_odd_places_stay_right() {
+    let text = "{\n  \"a\": 1\n  // about b\n  , \"b\": 2\n}\n";
+    let found = delete("x.jsonc", text, &paths(&["a"])).unwrap();
+    assert_eq!(found, "{\n  // about b\n  \"b\": 2\n}\n");
+    let text = "{\n  \"a\": 1\n  ,\n  // on b\n  \"b\": 2\n}\n";
+    let found = delete("x.jsonc", text, &paths(&["b"])).unwrap();
+    assert_eq!(found, "{\n  \"a\": 1\n}\n");
+    let found = delete("x.jsonc", "[{\"n\": 1\n//\n,}]", &paths(&["[0].n"])).unwrap();
+    assert_eq!(found, "[{\n//\n}]");
+    let text = "{\n  \"a\": [1]} // c";
+    let found = set("x.jsonc", text, &paths(&["b"]), "1", ReadAs::Yaml).unwrap();
+    assert_eq!(found, "{\n  \"a\": [1],\n  \"b\": 1} // c");
+}
+
+/// The value is typed by a person and is YAML, so it has no comments with slashes.
+#[test]
+fn slashes_in_a_new_value_are_text() {
+    for (value, expected) in [
+        ("[/*/, /*/]", "[\"/*/\", \"/*/\"]"),
+        ("[/**/]", "[\"/**/\"]"),
+        ("dist/* // all", "\"dist/* // all\""),
+        ("see http://x.y // old", "\"see http://x.y // old\""),
+    ] {
+        let found = set("x.json", "{\"a\": 1}", &paths(&["b"]), value, ReadAs::LikeBefore).unwrap();
+        assert_eq!(found, format!("{{\"a\": 1, \"b\": {expected}}}"));
+    }
+    // YAML would take these comments for a part of a key
+    for value in ["{\"x\": 1, /* c */ \"y\": 2}", "[1, // one\n 2]"] {
+        let problem = set("x.jsonc", SETTINGS, &paths(&["include"]), value, ReadAs::Yaml).unwrap_err();
+        assert_eq!(problem.message, "the new value has comments", "{value}");
+        let operation = format!("[{{\"op\": \"add\", \"path\": \"/a\", \"value\": {value}}}]");
+        let found = patch("x.json", "{}", &operation).unwrap();
+        assert!(!found.contains("//") && !found.contains("/*"), "{found}");
+    }
+    for (value, expected) in [("'2.0'", "2.0"), ("\"\\x41\"", "A")] {
+        let found = set("x.json", "{\"a\": \"1\"}", &paths(&["a"]), value, ReadAs::LikeBefore).unwrap();
+        assert_eq!(found, format!("{{\"a\": \"{expected}\"}}"));
+    }
+    let problem = set("x.json", "{\"a\": 1}", &paths(&["a"]), "**/*.js", ReadAs::LikeBefore).unwrap_err();
+    assert_eq!(problem.code, "unknown-alias");
+}
+
+/// It was read again for each comment.
+#[test]
+fn an_entry_below_many_comments_is_deleted_fast() {
+    let comments = "  # some words about the entry that follows here, long enough\n".repeat(20_000);
+    let text = format!("k: {{\n  a: 1,\n{comments}  z: 1,\n  b: 2\n  }}\n");
+    let start = std::time::Instant::now();
+    let found = delete("x.yml", &text, &paths(&["k.z"])).unwrap();
+    assert_eq!(found, "k: {\n  a: 1,\n  b: 2\n  }\n");
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}
+
+#[test]
+fn many_comments_on_one_line_are_read_fast() {
+    let entry = |number: usize| format!("\"k{number}\": 0, /*c*/ ");
+    let text = format!("{{{}}}", (0..20_000).map(entry).collect::<String>());
+    let start = std::time::Instant::now();
+    let found = set("x.jsonc", &text, &paths(&["k5"]), "1", ReadAs::Yaml).unwrap();
+    assert_eq!(found, text.replace("\"k5\": 0", "\"k5\": 1"));
+    assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
+}
+
+#[test]
+fn plain_json_stays_plain_json() {
+    for value in ["&x 1", "!!str 1", ".inf", ".nan", "*x"] {
+        let problem = set("x.json", "{\"a\": 1}", &paths(&["b"]), value, ReadAs::Yaml);
+        assert!(problem.is_err(), "{value}: {problem:?}");
+    }
+    let found = set(
+        "x.json",
+        "{\"a\": 1}",
+        &paths(&["b"]),
+        "[0x1F, 010, .5, 1e5, ~]",
+        ReadAs::Yaml,
+    )
+    .unwrap();
+    assert_eq!(found, "{\"a\": 1, \"b\": [31, 10, 0.5, 1e5, null]}");
+}
+
+#[test]
+fn a_mistake_has_its_line_and_the_way_on() {
+    for (text, place, message, _) in [
+        (
+            "{\n\"a\": 1 // c\n\"b\": 2}",
+            (3, 1),
+            "a comma is missing before this",
+            "{\n\"a\": 1, // c\n\"b\": 2}",
+        ),
+        (
+            "[\"a\"\n\"b\"]",
+            (2, 1),
+            "a comma is missing before this",
+            "[\"a\",\n\"b\"]",
+        ),
+        (
+            "{\"a\": 1,, \"b\": 2}",
+            (1, 9),
+            "there is nothing before this comma",
+            "{\"a\": 1, \"b\": 2}",
+        ),
+        (
+            "{\n\"a\": \"x,\n\"b\": 2}",
+            (2, 6),
+            "this quote is not closed on its line",
+            "{\n\"a\": \"x\",\n\"b\": 2}",
+        ),
+        (
+            "{\n\"a: 1,\n\"b\": 2}",
+            (2, 1),
+            "this quote is not closed on its line",
+            "{\n\"a\": 1,\n\"b\": 2}",
+        ),
+        (
+            "{\"a\": [1, \"x]}",
+            (1, 11),
+            "this quote is not closed on its line",
+            "{\"a\": [1, \"x\"]}",
+        ),
+        (
+            "{ // c\na\": \"x\",\n\"b\": 2}",
+            (2, 7),
+            "this quote is not closed on its line",
+            "{ // c\n\"a\": \"x\",\n\"b\": 2}",
+        ),
+        ("{ // ä\n/* x\n\"a\": 1}", (2, 1), "the /* is never closed", ""),
+        (
+            "{/* ä */ \"a\" 1}",
+            (1, 14),
+            "a colon is missing before this",
+            "{/* ä */ \"a\": 1}",
+        ),
+        (
+            "{\"id\": 1}\n{\"password\":\n2}",
+            (2, 1),
+            "there is more text behind the last bracket",
+            "",
+        ),
+        (
+            "{\"a\": [1}",
+            (1, 9),
+            "} closes nothing, the open bracket is [",
+            "{\"a\": [1]}",
+        ),
+        ("{\"a\": 1", (1, 1), "the { is never closed", "{\"a\": 1}"),
+        (
+            "{\n\"a\": 1 // c\n",
+            (1, 1),
+            "the { is never closed",
+            "{\n\"a\": 1\n} // c\n",
+        ),
+        (
+            "  \"a\": 1,\n  \"b\": 2\n}",
+            (1, 1),
+            "the { at the start is missing",
+            "{\n  \"a\": 1,\n  \"b\": 2\n}",
+        ),
+        (
+            "[1\n2, 3 // c\n]",
+            (2, 1),
+            "a comma is missing before this",
+            "[1,\n2, 3 // c\n]",
+        ),
+        (
+            "[ // c\n  *\"\n]",
+            (2, 4),
+            "this quote is not closed on its line",
+            "[ // c\n  \"*\"\n]",
+        ),
+        (
+            "{\n\"a\": \"x, // c\n\"b\": 2}",
+            (2, 6),
+            "this quote is not closed on its line",
+            "{\n\"a\": \"x\", // c\n\"b\": 2}",
+        ),
+        (
+            "{\"a:\"x\",\"url\":\"https://b.c\"}",
+            (1, 6),
+            "a colon is missing before this",
+            "{\"a\":\"x\",\"url\":\"https://b.c\"}",
+        ),
+        ("{\"a\": 01} // c", (1, 7), "JSON writes this number in another way", ""),
+        (
+            "{\"a\": {{ x }}, // c\n\"b\": 1}",
+            (1, 7),
+            "{{ }} has no meaning in JSON",
+            "",
+        ),
+    ] {
+        let tree = parse_named("x.json", text);
+        let problem = tree
+            .problems()
+            .first()
+            .unwrap_or_else(|| panic!("nothing is wrong with {text}"));
+        let found = problem.place.unwrap();
+        assert_eq!(
+            ((found.line, found.column), problem.message.as_str()),
+            (place, message),
+            "{text}"
+        );
+        // the others are only consequences
+        assert_eq!(tree.problems().len(), 1, "{text}");
+    }
+}
+
+struct Numbers(u64);
+
+impl Numbers {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % limit
+    }
+
+    fn pick(&mut self, parts: &[&'static str]) -> &'static str {
+        parts[self.below(parts.len())]
+    }
+
+    fn is_one_in(&mut self, count: usize) -> bool {
+        self.below(count) == 0
+    }
+}
+
+struct Maker {
+    numbers: Numbers,
+    newline: &'static str,
+    has_comments: bool,
+    /// Each comment has its own number.
+    count: usize,
+}
+
+impl Maker {
+    fn comment(&mut self, chance: usize, ends_line: bool) -> String {
+        if !self.has_comments || !self.numbers.is_one_in(chance) {
+            return String::new();
+        }
+        self.count += 1;
+        let words = self
+            .numbers
+            .pick(&["ä", "\"q\" {", "a, b: [", "it's", "# x", "\\", "// y"]);
+        let number = self.count;
+        match self.numbers.below(5) {
+            0 | 1 if ends_line => format!("// {words} {number}"),
+            2 => format!("/* {words}{}   more {number} */", self.newline),
+            _ => format!("/* {words} {number} */"),
+        }
+    }
+
+    fn value(&mut self, depth: usize, margin: &str) -> String {
+        if depth == 0 || self.numbers.is_one_in(3) {
+            let words = [
+                "1",
+                "-0.5",
+                "1e5",
+                "true",
+                "null",
+                "\"x\"",
+                "\"a // b\"",
+                "\"/*c*/\"",
+                "\"\"",
+                "\"\\\"q\\\\\"",
+                "\"1.50\"",
+            ];
+            return self.numbers.pick(&words).into();
+        }
+        let is_map = self.numbers.below(3) > 0;
+        let is_long = self.numbers.below(3) > 0;
+        let (open, close) = if is_map { ('{', '}') } else { ('[', ']') };
+        let inner = if is_long {
+            format!("{margin}  ")
+        } else {
+            margin.to_string()
+        };
+        let mut text = String::from(open);
+        let count = self.numbers.below(5);
+        for number in 0..count {
+            if is_long {
+                text += self.newline;
+                let above = self.comment(4, true);
+                if !above.is_empty() {
+                    text += &format!("{inner}{above}{}", self.newline);
+                }
+                text += &inner;
+            }
+            text += &self.comment(8, false);
+            if is_map {
+                let key = self.numbers.pick(&["k", "a b", "x.y", "ü"]);
+                text += &format!(
+                    "\"{key}{number}\"{}:{}",
+                    self.comment(12, false),
+                    self.comment(12, false)
+                );
+            }
+            text += &self.value(depth - 1, &inner);
+            text += &self.comment(8, false);
+            if number + 1 < count || self.has_comments && self.numbers.is_one_in(3) {
+                text += ",";
+            }
+            if is_long {
+                text += " ";
+                text += &self.comment(4, true);
+            }
+        }
+        if is_long {
+            text += self.newline;
+            text += margin;
+        }
+        text.push(close);
+        text
+    }
+}
+
+/// The way to every value, as keys and numbers.
+fn ways(value: &Value) -> Vec<Vec<usize>> {
+    let below: Vec<&Value> = match value {
+        Value::List(items) => items.iter().collect(),
+        Value::Map(entries) => entries.iter().map(|(_, value)| value).collect(),
+        _ => Vec::new(),
+    };
+    let mut found = Vec::new();
+    for (number, value) in below.into_iter().enumerate() {
+        found.push(vec![number]);
+        found.extend(ways(value).into_iter().map(|way| [vec![number], way].concat()));
+    }
+    found
+}
+
+fn child(value: &mut Value, number: usize) -> &mut Value {
+    match value {
+        Value::List(items) => &mut items[number],
+        Value::Map(entries) => &mut entries[number].1,
+        _ => panic!("no way leads into a word"),
+    }
+}
+
+fn path_of(value: &Value, way: &[usize]) -> Path {
+    let mut pointer = String::new();
+    let mut here = value.clone();
+    for number in way {
+        match &here {
+            Value::Map(entries) => pointer += &format!("/{}", entries[*number].0),
+            _ => pointer += &format!("/{number}"),
+        }
+        here = child(&mut here, *number).clone();
+    }
+    pointer.parse().unwrap()
+}
+
+/// Every comment that is left is an old one, and at most those of the changed entries are gone.
+fn check(before: &Document, text: &str, expected: &Value, what: &str) -> Document {
+    let after = jsonc::read(text).unwrap_or_else(|| panic!("this is not JSON any more: {what}\n{text}"));
+    assert_eq!(after.value, *expected, "{what}\n{text}");
+    assert!(
+        after.is_plain || !before.is_plain,
+        "plain JSON stays plain: {what}\n{text}"
+    );
+    let is_old = |comment: &String| before.comments.contains(comment);
+    assert!(after.comments.iter().all(is_old), "{what}\n{text}");
+    after
+}
+
+#[test]
+fn another_reader_agrees_on_random_texts() {
+    let mut changes = 0;
+    for seed in 0..6000 {
+        let mut maker = Maker {
+            numbers: Numbers(seed * 7919),
+            newline: if seed % 5 == 0 { "\r\n" } else { "\n" },
+            has_comments: seed % 4 > 0,
+            count: 0,
+        };
+        let text = format!("{}{}", maker.value(3, ""), maker.newline);
+        if !text.starts_with(['{', '[']) {
+            continue;
+        }
+        let before = jsonc::read(&text).unwrap();
+        assert_eq!(before.comments.len(), maker.count, "{text}");
+        let all = ways(&before.value);
+        let mut chosen: Vec<Vec<usize>> = Vec::new();
+        for way in &all {
+            // no place inside of another one
+            let is_apart = !chosen.iter().any(|other| way.starts_with(other));
+            if is_apart && maker.numbers.is_one_in(if seed % 3 == 0 { 2 } else { all.len() }) {
+                chosen.push(way.clone());
+            }
+        }
+        if chosen.is_empty() {
+            continue;
+        }
+        changes += 1;
+        let places: Vec<(usize, Path)> = chosen.iter().map(|way| (0, path_of(&before.value, way))).collect();
+        let what = format!(
+            "{:?} in\n{text}",
+            places.iter().map(|(_, path)| path.to_string()).collect::<Vec<_>>()
+        );
+        let mut expected = before.value.clone();
+        for way in &chosen {
+            *way.iter().fold(&mut expected, |here, number| child(here, *number)) = Value::Text("a \"b\" // c".into());
+        }
+        let found = set("x.json", &text, &places, "a \"b\" // c", ReadAs::Text)
+            .unwrap_or_else(|problem| panic!("{problem}: {what}"));
+        check(&before, &found, &expected, &what);
+
+        let mut expected = before.value.clone();
+        for way in chosen.iter().rev() {
+            let (last, around) = way.split_last().unwrap();
+            match around.iter().fold(&mut expected, |here, number| child(here, *number)) {
+                Value::List(items) => drop(items.remove(*last)),
+                Value::Map(entries) => drop(entries.remove(*last)),
+                _ => panic!("no way leads into a word"),
+            }
+        }
+        let order: Vec<Path> = places.iter().map(|(_, path)| path.clone()).collect();
+        let order: Vec<_> = delete_order(&order).into_iter().map(|path| (0, path)).collect();
+        let found = delete("x.json", &text, &order).unwrap_or_else(|problem| panic!("{problem}: {what}"));
+        check(&before, &found, &expected, &what);
+    }
+    assert!(changes > 2000, "{changes}");
+}

@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::sync::OnceLock;
 use ymlio_core::text::visible;
-use ymlio_core::{Address, Kind, NodeId, Path, Step, Tree, is_yaml_name, parse};
+use ymlio_core::{Address, Kind, NodeId, Path, Step, Tree, is_yaml_name, parse_named};
 
 /// The scripts ask with this variable.
 const VARIABLE: &str = "YMLIO_COMPLETE";
@@ -151,8 +151,9 @@ fn on_named_file<Found>(with_file: impl FnOnce(&Tree) -> Found) -> Option<Found>
         .skip(1)
         .filter(|word| !word.starts_with('-'))
         .find(is_small)?;
-    let content = read_content(std::path::Path::new(&Named::read(name).file)).ok()?;
-    let tree = parse(decode(name, &content).ok()?);
+    let file = Named::read(name).file;
+    let content = read_content(std::path::Path::new(&file)).ok()?;
+    let tree = parse_named(&file, decode(name, &content).ok()?);
     Some(with_file(&tree))
 }
 
@@ -300,7 +301,7 @@ mod tests {
     const COMPOSE: &str = "name: shop\nservices:\n  web:\n    image: nginx\n    ports: [80, 443]\n  worker: {image: x}\n\"a.b\": {c: 1}\n";
 
     fn completed(word: &str) -> Vec<String> {
-        let tree = parse(COMPOSE);
+        let tree = ymlio_core::parse(COMPOSE);
         let found = paths_for(&tree, word);
         found
             .iter()

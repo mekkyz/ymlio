@@ -5,6 +5,7 @@ mod branches;
 mod characters;
 mod documents;
 mod flow;
+mod json;
 mod mistakes;
 mod recover;
 mod scalar;
@@ -12,7 +13,9 @@ pub(crate) mod template;
 
 use crate::problem::Problem;
 use crate::text::{Lines, Span, break_length, offset};
-use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, TagPrefix, Token, TokenKind, Tree};
+use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, TagPrefix, Token, TokenKind, Tree};
+pub use json::Json;
+pub(crate) use json::{parse_json, parse_json_value, without_comments};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -35,6 +38,8 @@ pub struct Options {
     pub is_strict: bool,
     /// When to read template actions.
     pub templates: Templates,
+    /// When to read JSON with comments.
+    pub json: Json,
     /// Stop after this many mistakes.
     pub most_problems: usize,
 }
@@ -44,6 +49,7 @@ impl Default for Options {
         Options {
             is_strict: false,
             templates: Templates::default(),
+            json: Json::default(),
             most_problems: 20,
         }
     }
@@ -54,10 +60,29 @@ pub fn parse(text: &str) -> Tree<'_> {
     parse_with(text, Options::default())
 }
 
+/// Parses the text of a file, whose name tells if it is JSON.
+pub fn parse_named<'text>(name: &str, text: &'text str) -> Tree<'text> {
+    parse_as(text, Json::of_name(name))
+}
+
+/// Parses a text that can be JSON with comments.
+pub fn parse_as(text: &str, json: Json) -> Tree<'_> {
+    let options = Options {
+        json,
+        ..Options::default()
+    };
+    parse_with(text, options)
+}
+
 /// Parses a text with options.
 pub fn parse_with(text: &str, options: Options) -> Tree<'_> {
     if options.templates == Templates::Always {
         return parse_template(text, options);
+    }
+    if options.json != Json::Never
+        && let Some(tree) = json::parse(text, options)
+    {
+        return tree;
     }
     let plain = Parser::new(text, options, Reading::Plain).parse();
     if options.templates == Templates::Never || plain.problems.is_empty() || !template::has_marks(text) {
@@ -385,7 +410,12 @@ impl<'text> Parser<'text> {
             documents: self.documents,
             problems,
             remarks,
-            is_template: self.reading != Reading::Plain,
+            syntax: if self.reading == Reading::Plain {
+                Syntax::Yaml
+            } else {
+                Syntax::Template
+            },
+            json: self.options.json,
             lines,
             anchors: OnceLock::new(),
             comments: OnceLock::new(),

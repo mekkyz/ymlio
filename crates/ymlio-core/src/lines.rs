@@ -155,6 +155,28 @@ pub(crate) fn move_right(text: &str, columns: usize, moves_first: bool) -> Strin
     result
 }
 
+/// Takes the margin of the last line away from every line, also if it is written with tabs.
+pub(crate) fn without_margin(text: &str) -> String {
+    let end = text.trim_end().len();
+    let last = slice(text, line_start_of_text(text, end), end);
+    let margin = slice(last, 0, skip_blanks(last, 0));
+    lines(text)
+        .map(|line| line.strip_prefix(margin).unwrap_or(line))
+        .collect()
+}
+
+/// Writes the margin in front of every line but the first.
+pub(crate) fn with_margin(text: &str, margin: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    for (number, line) in lines(text).enumerate() {
+        if number > 0 && !without_break(line).is_empty() {
+            result.push_str(margin);
+        }
+        result.push_str(line);
+    }
+    result
+}
+
 pub(crate) fn move_lines(text: &str, from: usize, to: usize, moves_first: bool) -> String {
     if to >= from {
         move_right(text, to - from, moves_first)

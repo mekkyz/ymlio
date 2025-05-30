@@ -82,7 +82,7 @@ fn run(call: &Call) -> Result<Answer> {
     let options = PartOptions::of(call, &word, &named)?;
     let mut source = Source::read(call, &named.file)?;
     source.text = without_old_header(&source.text).to_string();
-    let tree = source.tree()?;
+    let tree = source.tree_for_parts()?;
     let plan = options.plan(call, &source, &tree, &[])?;
     open_folder(call, &folder, true)?;
     let (mut misfits, mut failures) = (Vec::new(), Vec::new());

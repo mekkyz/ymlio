@@ -214,8 +214,9 @@ fn with_quoted_dot(typed: &str) -> Option<Address> {
 
 /// `None` if the command line does not name one file that can be read.
 fn is_in_named_file(call: &Call, address: &Address) -> Option<bool> {
-    let content = read_content(std::path::Path::new(&Named::read(&call.file()?).file)).ok()?;
-    let tree = ymlio_core::parse(std::str::from_utf8(&content).ok()?);
+    let name = Named::read(&call.file()?).file;
+    let content = read_content(std::path::Path::new(&name)).ok()?;
+    let tree = ymlio_core::parse_named(&name, std::str::from_utf8(&content).ok()?);
     Some((0..tree.documents().len()).any(|number| has_entries(&tree, number, address)))
 }
 

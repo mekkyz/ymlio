@@ -234,7 +234,7 @@ impl Changing<'_> {
                 Work::Set { wanted, value } => {
                     // an earlier step may have added the place of this one
                     let text = editor.text().to_string();
-                    let again = (number > 0).then(|| parse(&text));
+                    let again = (number > 0).then(|| tree.read_again(&text));
                     let now = again.as_ref().unwrap_or(tree);
                     let creates = step.creates(request);
                     let found = request.choice.several(call, source, (now, tree), wanted, creates)?;
@@ -264,7 +264,7 @@ impl Changing<'_> {
             .filter_map(|change| already_there(tree, change, request.options.creates_path));
         let elsewhere: Vec<Note> = elsewhere.collect();
         changed.notes.extend(elsewhere);
-        changed.notes.extend(deleted.still_there(&changed.text));
+        changed.notes.extend(deleted.still_there(tree, &changed.text));
         Ok(changed)
     }
 
@@ -364,12 +364,12 @@ impl Deleted {
     }
 
     /// Names the keys that still have a value, because `<<` brings it from another map.
-    pub(super) fn still_there(&self, after: &str) -> Option<Note> {
+    pub(super) fn still_there(&self, before: &Tree, after: &str) -> Option<Note> {
         const MOST_SHOWN: usize = 3;
         if self.places.is_empty() || self.has_items || !after.contains("<<") {
             return None;
         }
-        let tree = parse(after);
+        let tree = before.read_again(after);
         let has_documents = tree.documents().len() > 1;
         let still = |(document, path): &(usize, Path)| {
             let alias = tree.find(*document, path).ok()?.alias?;

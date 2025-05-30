@@ -2,15 +2,16 @@
 
 use crate::anchors::Unreadable;
 use crate::change::Edit;
+use crate::editor::read_again;
 use crate::entries::{Places, is_gap};
-use crate::lines::line_end;
+use crate::lines::{count_breaks, line_end};
 use crate::parser::template::find_actions;
-use crate::parser::{Options, Templates, parse_with};
 use crate::problem::{Problem, Result};
 use crate::proof::{MISTAKE, difference};
 use crate::tabs::words_before_tabs;
 use crate::text::{Span, excerpt};
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree, Visit, Walk};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug)]
@@ -218,10 +219,10 @@ impl<'a> Expected<'a> {
     }
 
     fn check_comments(&self, after: &Tree) -> Result<usize> {
-        let mut expected = self.comments.clone();
-        let comments = after.comment_texts();
+        let mut expected: Vec<_> = self.comments.iter().map(|text| without_margins(text)).collect();
         // expected in neither of the two
-        let mut found: Vec<_> = comments.chain(self.dropped.iter().copied()).collect();
+        let found = after.comment_texts().chain(self.dropped.iter().copied());
+        let mut found: Vec<_> = found.map(without_margins).collect();
         expected.sort_unstable();
         found.sort_unstable();
         if expected == found {
@@ -231,12 +232,12 @@ impl<'a> Expected<'a> {
             .iter()
             .enumerate()
             .find(|(index, text)| found.get(*index) != Some(*text));
-        let is_lost = |text: &&str| count(&expected, text) > count(&found, text);
+        let is_lost = |text: &&Cow<str>| count(&expected, text) > count(&found, text);
         let message = match lost.map(|(_, text)| text).filter(|text| is_lost(text)) {
             Some(text) => format!("the comment {} would be lost", excerpt(text)),
             None => {
                 let new = found.iter().find(|text| count(&found, text) > count(&expected, text));
-                format!("the comment {} would be new", excerpt(new.copied().unwrap_or_default()))
+                format!("the comment {} would be new", excerpt(new.map_or("", |text| text)))
             }
         };
         Err(Problem::new("other-comment", message, MISTAKE))
@@ -259,16 +260,7 @@ impl<'a> Expected<'a> {
 
     pub(crate) fn prove_text(&self, places: &Places<'a>, edits: &[Edit], after: &str) -> Result<Checked> {
         self.check_edits(places, edits, after)?;
-        let templates = if places.tree.is_template() {
-            Templates::Always
-        } else {
-            Templates::Never
-        };
-        let options = Options {
-            templates,
-            ..Options::default()
-        };
-        let tree = parse_with(after, options);
+        let tree = read_again(after, places.tree.syntax);
         let checked = self.check(&tree)?;
         let words = words_before_tabs(&tree);
         if let Some(word) = words
@@ -392,8 +384,16 @@ impl<'a> Expected<'a> {
     }
 }
 
-fn count(sorted: &[&str], wanted: &str) -> usize {
-    sorted.partition_point(|text| *text <= wanted) - sorted.partition_point(|text| *text < wanted)
+fn count(sorted: &[Cow<str>], wanted: &str) -> usize {
+    sorted.partition_point(|text| **text <= *wanted) - sorted.partition_point(|text| **text < *wanted)
+}
+
+/// The lines of a comment such as `/* */` move with the value that they are in.
+fn without_margins(comment: &str) -> Cow<'_, str> {
+    if count_breaks(comment) == 0 {
+        return comment.into();
+    }
+    comment.lines().map(str::trim).collect::<Vec<_>>().join("\n").into()
 }
 
 /// The template actions must be the same in the same order, and nothing else may look like the start of one.

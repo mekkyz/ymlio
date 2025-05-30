@@ -8,7 +8,8 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use ymlio_core::lint::{Finding, Rule, check, lint};
 use ymlio_core::why::{Why, why};
 use ymlio_core::{
-    Editor, Note, Path, Plan, Problem, ReadAs, Repair, Result, SetOptions, SplitBy, SplitOptions, Step, Tree, parse,
+    Editor, Json, Note, Path, Plan, Problem, ReadAs, Repair, Result, SetOptions, SplitBy, SplitOptions, Step, Tree,
+    parse, parse_as,
 };
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -118,10 +119,10 @@ pub(super) struct Engine {
 
 impl Engine {
     /// The first answer is the outline of the text.
-    pub(super) fn start(text: String) -> Engine {
+    pub(super) fn start(text: String, json: Json) -> Engine {
         let (questions, open) = channel();
         let (ready, answers) = channel();
-        std::thread::spawn(move || work(text, &open, &ready));
+        std::thread::spawn(move || work(text, json, &open, &ready));
         Engine { questions, answers }
     }
 
@@ -157,12 +158,12 @@ enum Next {
     End,
 }
 
-fn work(first: String, questions: &Receiver<Question>, answers: &Sender<Answer>) {
+fn work(first: String, json: Json, questions: &Receiver<Question>, answers: &Sender<Answer>) {
     let mut text = first;
     let mut notes = Vec::new();
     let mut open = VecDeque::new();
     loop {
-        let tree = parse(&text);
+        let tree = parse_as(&text, json);
         let outline = careful(|| Ok(Outline::new(&tree)));
         let reading = outline.map(|outline| {
             Box::new(Reading {
@@ -222,7 +223,7 @@ fn serve(tree: &Tree, open: &mut VecDeque<Question>, questions: &Receiver<Questi
             Question::Why(..) if open.iter().any(|other| matches!(other, Question::Why(..))) => continue,
             Question::Draft(number, change) => Answer::Draft(number, careful(|| draft(tree, &change))),
             Question::Check(number, text) => {
-                let outline = careful(|| Ok(Outline::new(&parse(&text))));
+                let outline = careful(|| Ok(Outline::new(&tree.read_again(&text))));
                 Answer::Check(number, Box::new(outline.unwrap_or_default()))
             }
             Question::EditText(document, path) => Answer::EditText(careful(|| valid(tree)?.edit_text(document, &path))),
@@ -233,9 +234,9 @@ fn serve(tree: &Tree, open: &mut VecDeque<Question>, questions: &Receiver<Questi
             Question::Why(number, document, path) => {
                 Answer::Why(number, careful(|| why(tree, document, &path)).map(Box::new))
             }
-            Question::Repeat(text, changes) => {
-                Answer::Repeat(careful(|| repeat(&text, &changes)).is_ok_and(|text| text == tree.text()))
-            }
+            Question::Repeat(text, changes) => Answer::Repeat(
+                careful(|| repeat(&tree.read_again(&text), &changes)).is_ok_and(|text| text == tree.text()),
+            ),
         };
         if answers.send(answer).is_err() {
             return Next::End;
@@ -282,11 +283,11 @@ fn without_double(tree: &Tree, document: usize, around: &Path, key: Range<usize>
     let name = names.find(|name| !tree.text().contains(name)).unwrap_or_default();
     let mut renamed = tree.text().to_string();
     renamed.replace_range(key, &format!("\"{name}\""));
-    let renamed = parse(&renamed);
+    let renamed = tree.read_again(&renamed);
     let mut editor = Editor::new(&renamed)?;
     editor.delete(document, &around.join(Step::Key(name)))?;
     let text = editor.text();
-    let after = parse(text).edit_text(document, around)?;
+    let after = tree.read_again(text).edit_text(document, around)?;
     let mut editor = Editor::new(tree)?;
     editor.replace(document, around, &after)?;
     if editor.text() != text {
@@ -295,9 +296,8 @@ fn without_double(tree: &Tree, document: usize, around: &Path, key: Range<usize>
     Ok(after)
 }
 
-fn repeat(text: &str, changes: &[Change]) -> Result<String> {
-    let tree = parse(text);
-    let mut editor = Editor::new(&tree)?;
+fn repeat(tree: &Tree, changes: &[Change]) -> Result<String> {
+    let mut editor = Editor::new(tree)?;
     for change in changes {
         change.make(&mut editor)?;
     }
@@ -322,7 +322,7 @@ fn draft(tree: &Tree, change: &Change) -> Result<Draft> {
     let mut editor = Editor::new(tree)?;
     change.make(&mut editor)?;
     let (old, new) = (tree.text(), editor.text());
-    let Description { words, is_trap, value } = describe(new, change);
+    let Description { words, is_trap, value } = describe(&tree.read_again(new), change);
     let (mut start, mut end) = different(old, new);
     if let Some(value) = value.as_ref().filter(|_| old == new) {
         (start, end) = (value.start, value.start);
@@ -406,8 +406,7 @@ struct Description {
     value: Option<Range<usize>>,
 }
 
-fn describe(new: &str, change: &Change) -> Description {
-    let tree = parse(new);
+fn describe(tree: &Tree, change: &Change) -> Description {
     let is_new_item = change.path.steps().last() == Some(&Step::NewItem);
     let found = if is_new_item {
         let around = change.path.split_last().map(|(around, _)| around).unwrap_or_default();
@@ -550,7 +549,7 @@ mod tests {
 
     #[test]
     fn the_thread_reads_changes_and_looks_for_traps() {
-        let engine = Engine::start("a: no\nb: 1\n".into());
+        let engine = Engine::start("a: no\nb: 1\n".into(), Json::Never);
         let Answer::Read(Ok(reading)) = engine.wait().unwrap() else {
             panic!("the outline comes first")
         };
@@ -597,6 +596,6 @@ mod tests {
     #[test]
     fn changes_can_be_repeated() {
         let changes = [change("a", "2"), change("b", "x")];
-        assert_eq!(repeat("a: 1\n", &changes).unwrap(), "a: 2\nb: x\n");
+        assert_eq!(repeat(&parse("a: 1\n"), &changes).unwrap(), "a: 2\nb: x\n");
     }
 }

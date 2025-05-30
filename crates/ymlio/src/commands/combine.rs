@@ -266,7 +266,7 @@ fn put_back_tip(call: &Call, target: &Target) -> String {
     let source = Source::read(call, &target.output).ok();
     let command = source.filter(|_| Path::new(folder).is_dir()).and_then(|source| {
         let options = PartOptions::of(call, "", &Named::read("")).ok()?;
-        let place = options.probable_place(&source, &source.tree().ok()?, folder)?;
+        let place = options.probable_place(&source, &source.tree_for_parts().ok()?, folder)?;
         Some(options.way_back(&target.output, folder, place.as_ref()))
     });
     command.map_or_else(String::new, |command| format!("{command} puts the parts back into it"))

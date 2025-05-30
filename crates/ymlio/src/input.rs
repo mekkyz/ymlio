@@ -11,7 +11,7 @@ use std::path::{Component, Path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use ymlio_core::lint::lint;
 use ymlio_core::suggest::closest;
-use ymlio_core::{Tree, is_yaml_name, parse, text};
+use ymlio_core::{Tree, is_yaml_name, parse, parse_named, text};
 
 pub(crate) const STANDARD_INPUT: &str = "-";
 
@@ -147,6 +147,19 @@ impl Source {
         valid(self.shown_name(), &self.text)
     }
 
+    /// To take the file apart. The parts are YAML files, and YAML has no comments with `//`.
+    pub(crate) fn tree_for_parts(&self) -> Result<Tree<'_>> {
+        let tree = self.tree()?;
+        if !tree.is_json() {
+            return Ok(tree);
+        }
+        if tree.comments().next().is_some() {
+            let message = "this is JSON with comments, and its parts would be YAML files that cannot hold them";
+            return Err(Failure::new(message).in_file(self.shown_name()));
+        }
+        Ok(parse(&self.text))
+    }
+
     /// For one of many files. `None` for a template, also if it can only be read after it has run.
     pub(crate) fn tree_unless_template(&self) -> Result<Option<Tree<'_>>> {
         let is_for_later = || lint(self.text.as_bytes(), &[]).is_ok_and(|report| report.template.is_some());
@@ -170,7 +183,7 @@ pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'
 
 /// Reads a text as YAML or as a template, and explains a broken one.
 pub(crate) fn valid<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
-    let tree = parse(text);
+    let tree = parse_named(name, text);
     match broken::explain(name, &tree) {
         Some(broken) => Err(broken.into()),
         None => Ok(tree),

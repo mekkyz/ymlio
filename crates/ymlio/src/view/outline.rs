@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use ymlio_core::reader::{Meaning, read};
-use ymlio_core::{Kind, NodeId, Path, Problem, Step, Style, Tree};
+use ymlio_core::{Json, Kind, NodeId, Path, Problem, Step, Style, Tree, parse_as};
 
 pub(super) type EntryId = usize;
 
@@ -128,6 +128,7 @@ pub(super) struct Outline {
     pub(super) documents: usize,
     pub(super) problem: Option<Problem>,
     pub(super) is_template: bool,
+    pub(super) json: Json,
     anchored: HashMap<NodeId, EntryId>,
     /// Takes the place of an entry that is not there.
     nothing: Entry,
@@ -141,6 +142,7 @@ impl Outline {
             documents: tree.documents().len(),
             problem: tree.problems().first().cloned(),
             is_template: tree.is_template(),
+            json: tree.json(),
             ..Outline::default()
         };
         for (number, root) in tree.documents().iter().map(|document| document.root).enumerate() {
@@ -151,6 +153,11 @@ impl Outline {
         outline.count_entries();
         outline.add_runs(tree);
         outline
+    }
+
+    /// Reads another version of the same file.
+    pub(super) fn read<'text>(&self, text: &'text str) -> Tree<'text> {
+        parse_as(text, self.json)
     }
 
     fn add_document(&mut self, tree: &Tree, number: usize, root: NodeId) {

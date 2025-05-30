@@ -15,7 +15,7 @@ use std::time::SystemTime;
 use ymlio_core::lint::{Finding, Rule};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::why::Why;
-use ymlio_core::{Problem, Repair, Result};
+use ymlio_core::{Json, Problem, Repair, Result};
 
 /// From this size on nobody waits for an answer that can come later.
 const LONG: usize = if cfg!(test) { 20_000 } else { 300_000 };
@@ -147,6 +147,7 @@ pub(super) struct Session {
 
 impl Session {
     pub(super) fn new(file: Option<PathBuf>, name: String, text: String) -> Result<Session> {
+        let json = Json::of_name(&name);
         let mut session = Session {
             stamp: file.as_deref().and_then(stamp_of),
             file,
@@ -155,7 +156,7 @@ impl Session {
             gone: None,
             outline: Outline::default(),
             difference: Difference::default(),
-            engine: Engine::start(text),
+            engine: Engine::start(text, json),
             here: None,
             open: HashSet::new(),
             rows: Vec::new(),

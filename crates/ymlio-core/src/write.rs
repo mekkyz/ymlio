@@ -4,10 +4,10 @@ use crate::editor::comma_after;
 use crate::entries::Places;
 use crate::json;
 use crate::lines::{is_first_on_line, is_mark, lines, move_right, spaces, without_break};
-use crate::parser::{LONGEST_KEY, Options, Templates, parse_with};
+use crate::parser::{LONGEST_KEY, Options, Templates, parse_json_value, parse_with};
 use crate::reader::{Meaning, read};
 use crate::text::excerpt;
-use crate::tree::{Kind, NodeId, Style, Tree, Visit};
+use crate::tree::{Kind, NodeId, Style, Syntax, Tree, Visit};
 use crate::value::expand_tag;
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -32,6 +32,16 @@ pub(crate) fn parse_plain(text: &str) -> Tree<'_> {
         ..Options::default()
     };
     parse_with(text, options)
+}
+
+/// A value for a file, or one that was taken out of it. In a JSON file it can have comments with `//`.
+pub(crate) fn parse_value(text: &str, syntax: Syntax) -> Tree<'_> {
+    if matches!(syntax, Syntax::Json | Syntax::Json5)
+        && let Some(tree) = parse_json_value(text)
+    {
+        return tree;
+    }
+    parse_plain(text)
 }
 
 /// True if every program reads the unquoted text as the same text.
@@ -170,7 +180,10 @@ pub(crate) fn double_quoted_lines(text: &str) -> String {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Braces {
     Yaml,
+    /// Every number has to be one of JSON, so 0x1F becomes 31.
     Json,
+    /// JSON in a file that is read as YAML, where a number such as 0644 stays as it was given.
+    JsonInYaml,
     /// Each text has double quotes, and each entry its own line with this indentation, unless all are on one line.
     Kyaml(Option<usize>),
 }
@@ -180,10 +193,15 @@ impl Braces {
     pub(crate) fn of(places: &Places, around: Option<NodeId>) -> Braces {
         let root = around.and_then(|id| places.root(places.node(id).document as usize));
         match around.zip(root) {
-            _ if is_json(places) => Braces::Json,
+            _ if places.tree.is_json() => Braces::Json,
+            _ if is_json(places) => Braces::JsonInYaml,
             Some((around, root)) if is_kyaml(places, root) => Braces::Kyaml(kyaml_step(places, root, around)),
             _ => Braces::Yaml,
         }
+    }
+
+    pub(crate) fn is_json(self) -> bool {
+        matches!(self, Braces::Json | Braces::JsonInYaml)
     }
 }
 
@@ -274,7 +292,7 @@ pub(crate) fn in_braces(tree: &Tree, root: NodeId, braces: Braces) -> Option<Str
             } else {
                 written.push_str(separator);
             }
-            if is_key && braces != Braces::Json && tree.node(id).outer().len() > LONGEST_KEY {
+            if is_key && !braces.is_json() && tree.node(id).outer().len() > LONGEST_KEY {
                 // other programs read such a key only after a question mark
                 written.push_str("? ");
             }
@@ -285,7 +303,7 @@ pub(crate) fn in_braces(tree: &Tree, root: NodeId, braces: Braces) -> Option<Str
             // also a `{{ name }}`, which is a map as a key
             return None;
         }
-        if braces == Braces::Json {
+        if braces.is_json() {
             if node.anchor.is_some() || node.tag.is_some() || is_key && !tree.is_tagged(id, "str") {
                 return None;
             }
@@ -320,9 +338,12 @@ pub(crate) fn in_braces(tree: &Tree, root: NodeId, braces: Braces) -> Option<Str
                 }
                 written.push(if node.kind == Kind::Map { '{' } else { '[' });
             }
-            Kind::Alias if braces == Braces::Json => return None,
+            Kind::Alias if braces.is_json() => return None,
             Kind::Alias => written.push_str(tree.raw(node.span)),
-            Kind::Scalar if braces == Braces::Json => written.push_str(&json_scalar(tree, id)?),
+            Kind::Scalar if braces == Braces::Json => {
+                written.push_str(&json_scalar(tree, id).or_else(|| number_as_json(tree, id))?);
+            }
+            Kind::Scalar if braces == Braces::JsonInYaml => written.push_str(&json_scalar(tree, id)?),
             Kind::Scalar if is_kyaml && !is_key && is_quoted_in_kyaml(tree, id) => {
                 written.push_str(&double_quoted(&tree.value(id)));
             }
@@ -405,6 +426,9 @@ pub(crate) fn independent_tag(tag: &str) -> String {
 /// In a JSON file new values have to be JSON too.
 pub(crate) fn is_json(places: &Places) -> bool {
     let tree = places.tree;
+    if tree.is_json() {
+        return true;
+    }
     let Some(root) = places.root(0) else { return false };
     if !places.is_flow(root) || !places.comments.is_empty() || places.node(root).first.is_none() {
         return false;
@@ -447,6 +471,34 @@ fn json_scalar(tree: &Tree, id: NodeId) -> Option<String> {
         Meaning::Integer(_) | Meaning::Float(_) => return is_json_number(&value).then(|| value.into_owned()),
         _ => json::string_for_file(&value),
     })
+}
+
+/// A number that JSON writes differently, such as 0x1F or .5, with all its digits.
+fn number_as_json(tree: &Tree, id: NodeId) -> Option<String> {
+    let value = tree.value(id);
+    let is_number = matches!(tree.reading(id).yaml12, Meaning::Integer(_) | Meaning::Float(_));
+    if !is_number || tree.node(id).tag.is_some() {
+        return None;
+    }
+    if value.starts_with("0x") || value.starts_with("0o") {
+        let Meaning::Integer(number) = tree.reading(id).yaml12 else {
+            return None;
+        };
+        return Some(number?.to_string());
+    }
+    let (sign, digits) = match value.strip_prefix('-') {
+        Some(digits) => ("-", digits),
+        None => ("", value.strip_prefix('+').unwrap_or(&value)),
+    };
+    let digits = digits.trim_start_matches('0');
+    let zero = if digits.starts_with(|first: char| first.is_ascii_digit()) {
+        ""
+    } else {
+        "0"
+    };
+    let (number, exponent) = digits.split_at(digits.find(['e', 'E']).unwrap_or(digits.len()));
+    let written = format!("{sign}{zero}{}{exponent}", number.strip_suffix('.').unwrap_or(number));
+    is_json_number(&written).then_some(written)
 }
 
 pub(crate) fn is_json_number(text: &str) -> bool {
@@ -684,8 +736,12 @@ mod tests {
             r#"{"a": ["x", 1, 1.5, null, true], "b": {}}"#
         );
         assert_eq!(
-            (json("a: 0x1"), json("a: &x 1"), json("1: a")),
+            (json("a: .inf"), json("a: &x 1"), json("1: a")),
             (String::new(), String::new(), String::new())
+        );
+        assert_eq!(
+            json("[0x1F, 010, +5, .5, 5., 0o17, 1E5]"),
+            "[31, 10, 5, 0.5, 5, 15, 1E5]"
         );
     }
 

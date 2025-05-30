@@ -9,7 +9,7 @@ use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
-use crate::write::parse_plain;
+use crate::write::parse_value;
 
 impl Tree<'_> {
     /// An unquoted `{{ name }}`, which YAML reads as a map in a map. `None` in a template, where it is an action.
@@ -182,7 +182,7 @@ pub(crate) fn check_entries(tree: &Tree, collection: NodeId, path: &Path) -> Res
 
 /// Refuses a value that would absorb the output of an action after it.
 pub(crate) fn check_new_value(places: &Places, old: NodeId, path: &Path, new: &str) -> Result<()> {
-    let tree = parse_plain(new);
+    let tree = parse_value(new, places.tree.syntax);
     let value = Places::new(&tree);
     let root = value.root(0).filter(|root| !value.is_absent(*root));
     check_actions(places, old, path, is_open(&value, root))

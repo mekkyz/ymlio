@@ -33,7 +33,7 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
         name: named.file.clone(),
         text: body.to_string(),
     };
-    let tree = source.tree()?;
+    let tree = source.tree_for_parts()?;
     let plan = options.plan(call, &source, &tree, &[])?;
     let place = options.place(call, &source, &tree)?;
     open_folder(call, folder, is_trial)?;

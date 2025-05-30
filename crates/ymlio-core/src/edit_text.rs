@@ -3,22 +3,23 @@
 use crate::change::{Action, Change, Edit, apply};
 use crate::cut::Pieces;
 use crate::editor::{
-    Done, alias_notes, check_value, explain_anchor, first_proven, in_file_form, put_edits, read_again, with_last_break,
+    Done, alias_notes, as_json, check_value, explain_anchor, first_proven, put_edits, read_again, with_last_break,
 };
 use crate::entries::Places;
 use crate::expected::{Expected, Item};
 use crate::find::Found;
 use crate::lines::{count_breaks, with_breaks};
 use crate::merge::merge;
+use crate::parser::Json;
 use crate::parser::template::find_actions;
 use crate::path::Path;
-use crate::problem::{Problem, Result};
+use crate::problem::{Note, Problem, Result};
 use crate::put::Put;
 use crate::template;
 use crate::template::shown_action;
 use crate::text::{BYTE_ORDER_MARK, Span};
-use crate::tree::{NodeId, Style, Tree};
-use crate::write::{Braces, double_quoted, is_json, is_refused_in_brackets, parse_plain};
+use crate::tree::{NodeId, Style, Syntax, Tree};
+use crate::write::{double_quoted, is_json, is_refused_in_brackets, parse_value};
 
 struct Area<'t> {
     pieces: Pieces<'t>,
@@ -61,7 +62,7 @@ fn area<'t>(places: &Places<'t>, document: usize, path: &Path, found: &Found) ->
     if end >= places.text.len() && !places.text.ends_with(['\n', '\r']) && !places.ends_with_open_line() {
         // the file does not end with a line break, so a last | has to be shown as |-
         let open = text.strip_suffix(places.newline).unwrap_or(&text);
-        let tree = parse_plain(open);
+        let tree = parse_value(open, places.tree.syntax);
         if let Some(change) = Places::new(&tree).closing(0) {
             text = apply(&text, &[change])?;
         }
@@ -81,7 +82,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     let unchanged = || Done {
         text: places.text.to_string(),
         checked: Expected::like(places)
-            .check(&read_again(places.text, places.tree.is_template()))
+            .check(&read_again(places.text, places.tree.syntax))
             .unwrap_or_default(),
         changes: Vec::new(),
         notes: Vec::new(),
@@ -90,14 +91,20 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         return Ok(unchanged());
     }
     template::check_new_text(places, &edited)?;
-    let tree = parse_plain(&edited);
+    let is_json5 = places.tree.syntax == Syntax::Json5 && is_json5(&edited)?;
+    let tree = parse_value(&edited, places.tree.syntax);
     check_value(&tree, "")?;
     // then no line of the old value has to stay as it is
     let is_one_line = [&area.text, &edited].iter().any(|text| count_breaks(text.trim()) == 0);
-    let json =
-        in_file_form(places, Braces::of(places, None), &tree).filter(|_| is_one_line && !is_json(&Places::new(&tree)));
+    let is_block = |id: NodeId| tree.node(id).is_collection() && !Places::new(&tree).is_flow(id);
+    let is_yaml = places.tree.is_json() && tree.first_root().is_some_and(is_block);
+    let is_replaced = is_yaml || is_one_line && !is_json(&Places::new(&tree));
+    let json = as_json(places, &tree).filter(|_| is_replaced && !is_json5);
+    if json.is_none() && places.tree.is_json() {
+        check_value(&read_again(&edited, places.tree.syntax), "")?;
+    }
     let edited = json.unwrap_or_else(|| edited.clone());
-    let tree = parse_plain(&edited);
+    let tree = parse_value(&edited, places.tree.syntax);
     let root = check_value(&tree, "")?;
     template::check_new_value(places, old, path, &edited)?;
     let value_places = Places::new(&tree);
@@ -156,12 +163,20 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         None => merge_lines(&edited),
     };
     // only `put` adds the spaces that many programs need in brackets
-    let goes_whole = is_in_brackets && value_places.comments.is_empty() && (is_one_line || quoted.is_some());
+    let has_no_comment = value_places.comments.is_empty() || places.tree.is_json();
+    let goes_whole = is_in_brackets && has_no_comment && (is_one_line || quoted.is_some());
     let proven = if goes_whole {
         put().or_else(|problem| merged().ok_or(problem))
     } else {
         merged().map_or_else(put, Ok)
     };
+    let is_first_comment = places.comments.is_empty() && !value_places.comments.is_empty();
+    let mut notes = alias_notes(places, old, None);
+    if is_first_comment && places.tree.is_json() && places.tree.json() == Json::Expected {
+        notes.push(Note::new(
+            "this is the first comment in the file, and many programs refuse comments in JSON",
+        ));
+    }
     let (text, checked) = proven.map_err(|problem| {
         explain_anchor(places, old, problem).during(format!("{} cannot be replaced", path.name()))
     })?;
@@ -174,14 +189,29 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         text,
         checked,
         changes,
-        notes: alias_notes(places, old, None),
+        notes,
     })
+}
+
+/// Stops at a map, a list or a number that is not read for certain. A single word gets quotes later.
+fn is_json5(edited: &str) -> Result<bool> {
+    let tree = read_again(edited, Syntax::Json5);
+    let word = edited.trim();
+    let number = word.trim_start_matches(['+', '-']);
+    let is_number = matches!(number, "Infinity" | "NaN") || number.len() < word.len() && number.starts_with("0x");
+    if tree.problems().is_empty() {
+        return Ok(true);
+    }
+    if word.starts_with(['{', '[']) || is_number {
+        check_value(&tree, "")?;
+    }
+    Ok(false)
 }
 
 /// For a text without a document, which is shown as a whole.
 fn replace_all(places: &Places, edited: String) -> Result<Done> {
     template::check_new_text(places, &edited)?;
-    let tree = parse_plain(&edited);
+    let tree = parse_value(&edited, places.tree.syntax);
     check_value(&tree, "")?;
     let mark = if places.text.starts_with(BYTE_ORDER_MARK) {
         BYTE_ORDER_MARK
@@ -189,7 +219,7 @@ fn replace_all(places: &Places, edited: String) -> Result<Done> {
         ""
     };
     let text = format!("{mark}{edited}");
-    let after = read_again(&text, places.tree.is_template());
+    let after = read_again(&text, places.tree.syntax);
     let checked = Expected::like(&Places::new(&tree)).check(&after)?;
     let changes = vec![Change {
         document: 0,

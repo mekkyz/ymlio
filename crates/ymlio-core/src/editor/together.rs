@@ -6,11 +6,12 @@ use crate::delete;
 use crate::entries::{Entry, Places};
 use crate::expected::{Expected, Item, Source};
 use crate::lines::{first_break, is_first_on_line, is_line_start, lines, next_line, slice, spaces};
+use crate::parser::Json;
 use crate::path::{Path, Position, Step};
 use crate::problem::Problem;
 use crate::sequence;
 use crate::text::{Lines, Place, Span, line_start};
-use crate::tree::{Kind, NodeId, Tree, Visit};
+use crate::tree::{Kind, NodeId, Syntax, Tree, Visit};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -82,7 +83,7 @@ impl Editor<'_> {
         few: usize,
         order: &dyn Fn(&Tree) -> Vec<usize>,
     ) -> Result<&mut Self> {
-        let tree = (places.len() > 1).then(|| read_again(&self.text, self.is_template));
+        let tree = (places.len() > 1).then(|| read_again(&self.text, self.syntax));
         let text = tree.as_ref().map(Places::new);
         let target = |(number, (document, path)): (usize, &(usize, Path))| Target {
             number,
@@ -102,7 +103,7 @@ impl Editor<'_> {
         let mut stopped = None;
         let steps = || {
             for mut open in groups.into_values() {
-                while open.len() > few && !self.is_template {
+                while open.len() > few && self.syntax == Syntax::Yaml {
                     let Some(rest) = self.pieces(&open, change, &mut remarks, &mut stopped)? else {
                         break;
                     };
@@ -123,7 +124,7 @@ impl Editor<'_> {
             *self = before;
             // the way through the alias has to be the one before this step
             let again = stopped.filter(|_| problem.code == "through-alias").and_then(|path| {
-                let tree = read_again(&self.text, self.is_template);
+                let tree = read_again(&self.text, self.syntax);
                 let places = Places::new(&tree).with_moves(&self.moves);
                 let problem = change(&places, document, &path).err()?;
                 Some(self.moves.true_problem(problem))
@@ -139,7 +140,7 @@ impl Editor<'_> {
 
     /// Changes one place in the whole text. Returns the changes and the notes with their true paths and lines.
     fn one(&mut self, target: &Target, change: Change) -> crate::Result<Done> {
-        let tree = read_again(&self.text, self.is_template);
+        let tree = read_again(&self.text, self.syntax);
         let mut places = Places::new(&tree).with_moves(&self.moves);
         places.true_path = target.true_path.clone();
         if let Some(step) = target.indent_step {
@@ -172,7 +173,7 @@ impl Editor<'_> {
         remarks: &mut Remarks,
         stopped: &mut Option<Path>,
     ) -> Result<Option<Vec<Target>>> {
-        let tree = read_again(&self.text, self.is_template);
+        let tree = read_again(&self.text, self.syntax);
         let places = Places::new(&tree).with_moves(&self.moves);
         let Some(Plan { pieces, mut rest }) = Plan::of(&places, open) else {
             return Ok(None);
@@ -212,7 +213,12 @@ impl Editor<'_> {
         };
         let trees: Vec<_> = finished
             .iter()
-            .map(|(_, done)| (read_again(&done.before, false), read_again(&done.after, false)))
+            .map(|(_, done)| {
+                (
+                    read_again(&done.before, Syntax::Yaml),
+                    read_again(&done.after, Syntax::Yaml),
+                )
+            })
             .collect();
         let mut expected = Expected::like(&places);
         let mut removed: HashMap<NodeId, Vec<usize>> = HashMap::new();
@@ -238,7 +244,7 @@ impl Editor<'_> {
                 None => return Ok(None),
             }
         }
-        let Ok(checked) = expected.check(&read_again(&text, false)) else {
+        let Ok(checked) = expected.check(&read_again(&text, Syntax::Yaml)) else {
             return Ok(None);
         };
         rest.sort_by_key(|(target, _)| target.number);
@@ -529,7 +535,8 @@ impl Piece {
         let mut editor = Editor {
             original: &before,
             moves: Moves::of(&before),
-            is_template: false,
+            json: Json::Never,
+            syntax: Syntax::Yaml,
             text: before.clone(),
             changes: Vec::new(),
             notes: Vec::new(),
