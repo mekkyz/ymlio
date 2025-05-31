@@ -348,7 +348,8 @@ impl<'text> Tree<'text> {
             .place(self.text, at as usize)
     }
 
-    pub(crate) fn line(&self, at: u32) -> usize {
+    /// The line of an offset, which is faster than its place.
+    pub fn line(&self, at: u32) -> usize {
         self.lines.get_or_init(|| Lines::new(self.text)).line(at as usize)
     }
 

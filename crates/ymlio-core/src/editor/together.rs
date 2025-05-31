@@ -5,7 +5,7 @@ use crate::change::{Edit, apply};
 use crate::delete;
 use crate::entries::{Entry, Places};
 use crate::expected::{Expected, Item, Source};
-use crate::lines::{first_break, is_first_on_line, is_line_start, lines, next_line, slice, spaces};
+use crate::lines::{first_break, is_first_on_line, is_line_start, lines, next_line, skip_blanks, slice, spaces};
 use crate::parser::Json;
 use crate::path::{Path, Position, Step};
 use crate::problem::Problem;
@@ -103,7 +103,7 @@ impl Editor<'_> {
         let mut stopped = None;
         let steps = || {
             for mut open in groups.into_values() {
-                while open.len() > few && self.syntax == Syntax::Yaml {
+                while open.len() > few && self.syntax != Syntax::Template {
                     let Some(rest) = self.pieces(&open, change, &mut remarks, &mut stopped)? else {
                         break;
                     };
@@ -215,8 +215,8 @@ impl Editor<'_> {
             .iter()
             .map(|(_, done)| {
                 (
-                    read_again(&done.before, Syntax::Yaml),
-                    read_again(&done.after, Syntax::Yaml),
+                    read_again(&done.before, self.syntax),
+                    read_again(&done.after, self.syntax),
                 )
             })
             .collect();
@@ -244,7 +244,7 @@ impl Editor<'_> {
                 None => return Ok(None),
             }
         }
-        let Ok(checked) = expected.check(&read_again(&text, Syntax::Yaml)) else {
+        let Ok(checked) = expected.check(&read_again(&text, self.syntax)) else {
             return Ok(None);
         };
         rest.sort_by_key(|(target, _)| target.number);
@@ -421,6 +421,8 @@ struct Piece {
     way: Way,
     /// `None` for a whole document.
     entry: Option<Entry>,
+    /// The piece is only the value of the entry, as in JSON.
+    is_value: bool,
     document: usize,
     /// What the piece needs in front of it and behind it to be read as in the whole text.
     before: String,
@@ -471,6 +473,7 @@ impl Piece {
             targets: targets.into_iter().map(inside).collect(),
             way: Way::new(),
             entry: None,
+            is_value: false,
             document: number,
             before,
             after,
@@ -517,12 +520,44 @@ impl Piece {
             targets: targets.iter().map(inside).collect::<Option<_>>()?,
             way: way.clone(),
             entry: Some(*entry),
+            is_value: false,
             document: places.node(entry.value).document as usize,
             before,
             after: String::new(),
             span: Span::new(start, end),
             aliases,
         })
+    }
+
+    /// A map or a list in JSON can be read alone.
+    fn json(places: &Places, entry: &Entry, way: &Way, targets: &[Target]) -> Piece {
+        let start = places.start(entry.value);
+        let line = places.line_start(start);
+        let inside = |target: &Target| {
+            let (start, rest) = target.path.steps().split_at_checked(way.len()).unwrap_or_default();
+            let start: Path = start.iter().cloned().collect();
+            let sub = Target {
+                document: 0,
+                path: rest.iter().cloned().collect(),
+                true_path: TruePath {
+                    start: target.true_path.of(&start).steps().to_vec(),
+                    replaced: 0,
+                },
+                ..target.clone()
+            };
+            (target.clone(), sub)
+        };
+        Piece {
+            targets: targets.iter().map(inside).collect(),
+            way: way.clone(),
+            entry: Some(*entry),
+            is_value: true,
+            document: 0,
+            before: slice(places.text, line, skip_blanks(places.text, line).min(start)).to_string(),
+            after: String::new(),
+            span: Span::new(start, places.end(entry.value)),
+            aliases: HashMap::new(),
+        }
     }
 
     /// Makes all changes of this piece. `Ok(None)` if they do not fit into it, and the target that fails as an error.
@@ -536,7 +571,7 @@ impl Piece {
             original: &before,
             moves: Moves::of(&before),
             json: Json::Never,
-            syntax: Syntax::Yaml,
+            syntax: places.tree.syntax,
             text: before.clone(),
             changes: Vec::new(),
             notes: Vec::new(),
@@ -563,7 +598,16 @@ impl Piece {
                 text: String::new(),
             }
         } else {
-            let edit = changed_lines(&before, &after);
+            let mut edit = changed_lines(&before, &after);
+            let margin = self.before.get(edit.span.start as usize..).unwrap_or_default();
+            if self.is_value
+                && let Some(rest) = edit.text.strip_prefix(margin)
+            {
+                edit = Edit {
+                    span: Span::new(edit.span.start as usize + margin.len(), edit.span.end as usize),
+                    text: rest.to_string(),
+                };
+            }
             let (start, end) = (edit.span.start as usize, edit.span.end as usize);
             if start < self.before.len() || end > self.before.len() + inside.len() {
                 return Ok(None);
@@ -589,6 +633,9 @@ impl Piece {
             let root = tree.documents().get(number)?.root?;
             return Some(PieceResult::Document(self.document, value(root)));
         };
+        if self.is_value {
+            return Some(PieceResult::Entry(entry, Some(value(tree.first_root()?))));
+        }
         let places = Places::new(tree);
         let item = match places.entries(tree.first_root()?).as_ref() {
             [_, _] => None,
@@ -689,7 +736,9 @@ impl Plan {
                 Some(_) if documents > 1 && targets.len() <= FEW && has_own_text => {
                     plan.pieces.push(Piece::document(places, document, targets));
                 }
-                Some(root) if can_be_divided(places, root) => collections.push((root, Way::new(), targets)),
+                Some(root) if can_be_divided(places, root) || places.tree.is_json() => {
+                    collections.push((root, Way::new(), targets));
+                }
                 _ => plan.leave(targets, &Way::new()),
             }
         }
@@ -699,6 +748,14 @@ impl Plan {
                 let Some(entry) = entries.get(index) else { continue };
                 let way: Way = way.iter().copied().chain([(collection, index)]).collect();
                 let is_below = targets.iter().all(|target| target.path.steps().len() > way.len());
+                if places.tree.is_json() {
+                    match is_below && places.is_flow(entry.value) {
+                        true if targets.len() <= FEW => plan.pieces.push(Piece::json(places, entry, &way, &targets)),
+                        true => collections.push((entry.value, way, targets)),
+                        false => plan.leave(targets, &way),
+                    }
+                    continue;
+                }
                 let is_open = can_be_divided(places, entry.value);
                 let piece = || Piece::entry(places, &entries, index, &way, &targets);
                 match (is_below && is_open, targets.len() <= FEW) {

@@ -92,3 +92,22 @@ fn json_with_comments_is_not_taken_apart() {
     place.run(&["split", "a.json", "-o", "parts"]).says(0, &[]);
     assert_eq!(place.read("parts/a.yml"), "{\"b\": 1}\n");
 }
+
+/// Before, this took minutes.
+#[test]
+fn many_places_in_a_long_json_file_change_fast() {
+    let entry =
+        |number: usize| format!("\"p{number}\": {{\"version\": \"1.0\", \"files\": [{number}, 2, 3, 4, 5, 6]}}");
+    let entries: Vec<String> = (0..3000).map(entry).collect();
+    let on_one_line = format!("{{{}}}", entries.join(", "));
+    let on_many_lines = format!("{{\n{}\n}}\n", entries.join(",\n"));
+    let place = Workplace::new(&[("one.json", &on_one_line), ("many.json", &on_many_lines)]);
+    let start = std::time::Instant::now();
+    let ran = place.run(&["paths", "one.json"]);
+    assert_eq!((ran.code, ran.output.lines().count()), (0, 21_000));
+    place
+        .run(&["set", "many.json", "[*].version", "2.0"])
+        .says(0, &["3000 lines changed"]);
+    assert_eq!(place.read("many.json"), on_many_lines.replace("1.0", "2.0"));
+    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+}
