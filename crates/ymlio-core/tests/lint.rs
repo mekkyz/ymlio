@@ -2,8 +2,8 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
 
 use std::collections::BTreeMap;
-use ymlio_core::lint::{Checked, Finding, Format, Rule, check, lint};
-use ymlio_core::{Kind, parse};
+use ymlio_core::lint::{Checked, Finding, Format, Rule, check, lint, lint_as};
+use ymlio_core::{Json, Kind, parse};
 
 fn findings(text: &str) -> Vec<Finding> {
     let report = lint(text.as_bytes(), &[]).unwrap();
@@ -663,6 +663,7 @@ fn comments_allow_a_rule() {
         ),
         ("a: no # yamllint disable-line # ymlio: ignore boolean-word\n", &[]),
         ("a: no #ymlio:ignore boolean-word # Ansible wants it\n", &[]),
+        ("a: 1\n...\n\u{feff}# ymlio: ignore boolean-word\nb: no\n", &[]),
         (
             "a: no\nb: 1.10\n---\nc: no\n# ymlio: ignore file boolean-word\n",
             &["2:4 lost-zero"],
@@ -741,6 +742,8 @@ fn every_rule_has_a_name_and_finds_something() {
     let mut rules: Vec<_> = findings(text).iter().map(|finding| finding.rule).collect();
     rules.extend(findings("a: b: c\n").iter().map(|finding| finding.rule));
     rules.extend(findings("a: {{ b }}\n").iter().map(|finding| finding.rule));
+    let in_json = lint_as(b"[1,]", Json::Expected, &[]).unwrap().findings;
+    rules.extend(in_json.iter().map(|finding| finding.rule));
     for rule in Rule::ALL {
         assert!(rules.contains(&rule), "{rule} was not found");
         assert_eq!(rule.name().parse::<Rule>().unwrap(), rule);

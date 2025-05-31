@@ -5,11 +5,11 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-use ymlio_core::lint::{Finding, Rule, check, lint};
+use ymlio_core::lint::{Finding, Rule, check, lint_as};
 use ymlio_core::why::{Why, why};
 use ymlio_core::{
     Editor, Json, Note, Path, Plan, Problem, ReadAs, Repair, Result, SetOptions, SplitBy, SplitOptions, Step, Tree,
-    parse, parse_as,
+    parse_as,
 };
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -253,7 +253,7 @@ fn valid<'tree, 'text>(tree: &'tree Tree<'text>) -> Result<&'tree Tree<'text>> {
 
 /// The traps that `ymlio lint` finds too, so a comment in the file can allow them here as well.
 fn find_traps(tree: &Tree) -> Vec<Finding> {
-    let report = lint(tree.text().as_bytes(), &[]);
+    let report = lint_as(tree.text().as_bytes(), tree.json(), &[]);
     report.map(|report| report.findings).unwrap_or_else(|_| check(tree))
 }
 
@@ -432,12 +432,13 @@ fn describe(tree: &Tree, change: &Change) -> Description {
         .rev()
         .find_map(Step::as_key)
         .unwrap_or_default();
-    let alone = format!(
-        "{}: {}\n",
-        ymlio_core::json::string(key),
-        tree.raw(tree.node(value).outer())
-    );
-    let tree = parse(&alone);
+    let (key, raw) = (ymlio_core::json::string(key), tree.raw(tree.node(value).outer()));
+    let (alone, json) = if tree.is_json() {
+        (format!("{{{key}: {raw}}}"), Json::Expected)
+    } else {
+        (format!("{key}: {raw}\n"), Json::Never)
+    };
+    let tree = parse_as(&alone, json);
     if let Some(trap) = check(&tree).first() {
         return description(&trap.message, trap.rule != Rule::UnknownAlias);
     }
@@ -456,6 +457,7 @@ fn describe(tree: &Tree, change: &Change) -> Description {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ymlio_core::parse;
 
     fn change(path: &str, value: &str) -> Change {
         Change {

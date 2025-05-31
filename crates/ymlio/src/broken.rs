@@ -5,7 +5,7 @@ use std::fmt;
 use ymlio_core::compare::{Data, compare};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::text::visible;
-use ymlio_core::{LARGEST_FOR_REPAIRS, Problem, Repair, Tree, first_ruby_action};
+use ymlio_core::{Json, LARGEST_FOR_REPAIRS, Problem, Repair, Tree, first_ruby_action};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Broken {
@@ -147,12 +147,16 @@ fn template(name: &str, tree: &Tree, problem: &Problem) -> Broken {
     broken(name, problem, &what, vec![text(sentence)])
 }
 
+pub(crate) fn not_valid(tree: &Tree) -> &'static str {
+    match tree.json() {
+        Json::Json5 if tree.is_json() => "this JSON5 cannot be read",
+        _ if tree.is_json() => "this is not valid JSON",
+        _ => "this is not valid YAML",
+    }
+}
+
 fn without_repair(name: &str, tree: &Tree, problem: &Problem) -> Broken {
-    let what = if tree.is_json() {
-        "this is not valid JSON"
-    } else {
-        "this is not valid YAML"
-    };
+    let what = not_valid(tree);
     let mut rows = Vec::new();
     if !problem.hint.is_empty() {
         rows.push(Row::Tip(visible(&problem.hint).into_owned()));

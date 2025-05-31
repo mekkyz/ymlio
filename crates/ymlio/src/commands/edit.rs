@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
-use ymlio_core::{Editor, Path, Tree};
+use ymlio_core::{Editor, Path, Tree, parse_only_json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "edit",
@@ -177,12 +177,16 @@ fn changed(part: &Part, edited: &[u8]) -> Result<ymlio_core::Changed> {
     let edited = crate::input::decode("the edited text", edited)?;
     let mut editor = Editor::new(part.tree)?;
     editor.replace(part.document, &part.path, edited).map_err(|problem| {
-        let tree = part.tree.read_again(edited);
+        let tree = match part.tree.read_again(edited) {
+            // YAML could read it, but not a program that wants JSON
+            tree if part.tree.is_json() && tree.problems().is_empty() => parse_only_json(edited),
+            tree => tree,
+        };
         let is_syntax = tree.problems().first().is_some_and(|first| first.code == problem.code);
         let Some(mut broken) = broken::explain("", &tree).filter(|_| is_syntax) else {
             return Failure::from(problem).in_file(shown_name(&part.source.name));
         };
-        broken.message = format!("this is not valid YAML: {}", broken.message);
+        broken.message = format!("{}: {}", broken::not_valid(&tree), broken.message);
         Failure::from(broken)
     })?;
     Ok(editor.finish()?)

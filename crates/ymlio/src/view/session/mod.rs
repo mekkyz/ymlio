@@ -8,6 +8,7 @@ use super::engine::{Answer, Change, Draft, Engine, Question, Reading};
 use super::outline::{EntryId, Outline};
 use super::search;
 use crate::files;
+use crate::input::json_of;
 use saving::stamp_of;
 use std::collections::HashSet;
 use std::path::{Path as FilePath, PathBuf};
@@ -15,7 +16,7 @@ use std::time::SystemTime;
 use ymlio_core::lint::{Finding, Rule};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::why::Why;
-use ymlio_core::{Json, Problem, Repair, Result};
+use ymlio_core::{Problem, Repair, Result};
 
 /// From this size on nobody waits for an answer that can come later.
 const LONG: usize = if cfg!(test) { 20_000 } else { 300_000 };
@@ -147,7 +148,7 @@ pub(super) struct Session {
 
 impl Session {
     pub(super) fn new(file: Option<PathBuf>, name: String, text: String) -> Result<Session> {
-        let json = Json::of_name(&name);
+        let json = json_of(&name);
         let mut session = Session {
             stamp: file.as_deref().and_then(stamp_of),
             file,

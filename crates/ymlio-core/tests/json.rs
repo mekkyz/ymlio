@@ -9,7 +9,8 @@
 mod jsonc;
 
 use jsonc::{Document, Value};
-use ymlio_core::{Editor, Path, ReadAs, Result, SetOptions, delete_order, parse_named};
+use ymlio_core::lint::lint_as;
+use ymlio_core::{Editor, Json, Path, ReadAs, Result, SetOptions, delete_order, parse_named};
 
 const SETTINGS: &str = r#"{
   // the target
@@ -443,7 +444,7 @@ fn plain_json_stays_plain_json() {
 
 #[test]
 fn a_mistake_has_its_line_and_the_way_on() {
-    for (text, place, message, _) in [
+    for (text, place, message, repaired) in [
         (
             "{\n\"a\": 1 // c\n\"b\": 2}",
             (3, 1),
@@ -563,7 +564,85 @@ fn a_mistake_has_its_line_and_the_way_on() {
         );
         // the others are only consequences
         assert_eq!(tree.problems().len(), 1, "{text}");
+        let repairs = tree.repairs();
+        assert_eq!(repairs.first().map_or("", |repair| &repair.text), repaired, "{text}");
     }
+}
+
+#[test]
+fn lint_knows_json() {
+    let rules = |name: &str, text: &str| -> Vec<String> {
+        let report = lint_as(text.as_bytes(), Json::of_name(name), &[]).unwrap();
+        let show = |finding: &ymlio_core::lint::Finding| {
+            format!("{}:{} {}", finding.place.line, finding.place.column, finding.rule)
+        };
+        report.findings.iter().map(show).collect()
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(rules("tsconfig.json", SETTINGS), none);
+    assert_eq!(
+        rules("package.json", "{\"a\": [1, 2,], }"),
+        ["1:12 extra-comma", "1:14 extra-comma"]
+    );
+    for name in ["tsconfig.build.json", ".vscode/settings.json", "x.jsonc", "x.json5"] {
+        assert_eq!(rules(name, "{\"a\": [1, 2,], }"), none, "{name}");
+    }
+    assert_eq!(rules("x.json", "{ // c\n\"a\": 1,\n\"a\": 2}"), ["3:1 duplicate-key"]);
+    let allowed = "{ // c\n\"a\": 1,\n\"a\": 2 // ymlio: ignore duplicate-key\n}";
+    assert_eq!(rules("x.json", allowed), none);
+    assert_eq!(
+        rules("x.json", "{\"id\": 9007199254740993, \"b\": 9007199254740992}"),
+        ["1:8 rounded-number"]
+    );
+    // only programs with YAML 1.1 have a problem with these
+    assert_eq!(rules("x.json", "[1e5, 1E400, \"no\"]"), none);
+    for text in [
+        "{'a': 1}",
+        "{\"a\": tru}",
+        "{\"a\" }",
+        "[1 2]",
+        "{\"a\": 1} # c",
+        "{\"a\": 0x1F}",
+        "a: 1\n",
+    ] {
+        assert!(
+            rules("x.json", text).iter().any(|rule| rule.ends_with(" syntax")),
+            "{text}"
+        );
+    }
+    assert_eq!(rules("x.yml", "{\"a\": 1 // c\n}"), none);
+    let twice = |comment: &str| format!("{{\n  \"a\": 1,\n  {comment} \"a\": 2\n}}\n");
+    for comment in [
+        "/* ymlio: ignore duplicate-key */",
+        "// ymlio: ignore duplicate-key # old\n",
+        "/* ymlio: ignore duplicate-key\n     for the old reader */\n",
+        "/*\n   * ymlio: ignore duplicate-key\n   */\n",
+    ] {
+        assert_eq!(rules("x.jsonc", &twice(comment)), none, "{comment}");
+    }
+    let above = twice("/* ymlio: ignore duplicate-key */ \"b\": 2,\n ");
+    assert_eq!(rules("x.jsonc", &above), ["4:3 duplicate-key"]);
+    for text in ["", "// c\n"] {
+        assert_eq!(rules("x.json", text), none);
+    }
+    for text in [
+        "{\n  \"u\": http://{{ x }}\n}\n",
+        "{\n  {{/* c */}}\n  \"b\": 1\n}\n",
+        "{\n  \"b\": {{ b }} // c\n}\n",
+    ] {
+        let report = lint_as(text.as_bytes(), Json::Expected, &[]).unwrap();
+        assert!(report.template.is_some() && report.findings.is_empty(), "{text}");
+    }
+    let conflict = "{\n<<<<<<< HEAD\n  \"a\": 1\n=======\n  \"a\": 2\n>>>>>>> other\n}\n";
+    let tree = parse_named("x.json", conflict);
+    assert!(
+        tree.problems()[0].message.contains("merge conflict"),
+        "{:?}",
+        tree.problems()
+    );
+    assert_eq!(tree.repairs()[0].text, "{\n\n  \"a\": 1\n\n\n\n}\n");
+    let problem = parse_named("x.log", "{ // c\n\"a\": 1\n\"b\": 2}").valid().unwrap_err();
+    assert_eq!(problem.message, "a comma is missing before this");
 }
 
 struct Numbers(u64);

@@ -70,6 +70,22 @@ fn standard_input_and_other_names_are_json_if_nothing_else_makes_sense() {
 }
 
 #[test]
+fn json5_stops_before_something_is_written() {
+    let text = "{name: 'it\\'s', a: 1}\n";
+    let place = Workplace::new(&[("a.json5", text), ("b.json5", "{ // c\n  name: 'x', }\n")]);
+    place.run(&["set", "a.json5", "a", "2"]).expect(
+        2,
+        "",
+        &["a.json5:1: this JSON5 cannot be read: a text in single quotes with a backslash cannot be read here"],
+    );
+    assert_eq!(place.read("a.json5"), text);
+    place
+        .run(&["set", "b.json5", "name", "y"])
+        .says(0, &["changed b.json5"]);
+    assert_eq!(place.read("b.json5"), "{ // c\n  name: \"y\", }\n");
+}
+
+#[test]
 fn the_first_key_of_an_empty_file_is_json() {
     let place = Workplace::new(&[("a.json", "{}\n"), ("a.yml", "{}\n")]);
     place.run(&["set", "a.json", "a", "b"]).says(0, &[]);
@@ -93,6 +109,24 @@ fn json_with_comments_is_not_taken_apart() {
     assert_eq!(place.read("parts/a.yml"), "{\"b\": 1}\n");
 }
 
+#[test]
+fn a_mistake_in_json_is_explained() {
+    let place = Workplace::new(&[("a.json", "{\n  \"a\": 1 // one\n  \"password\": \"secret\"\n}\n")]);
+    let ran = place.run(&["get", "a.json", "a"]);
+    ran.expect(
+        2,
+        "",
+        &["a.json:3: a comma is missing before this", "+ 2 |   \"a\": 1, // one"],
+    );
+    assert!(!ran.messages.contains("secret"), "{}", ran.messages);
+    place.write("b.json", "{\n  \"a\": 1\n  \"b\": \"{{ x }}\"\n}\n");
+    place
+        .run(&["lint", "b.json"])
+        .says(1, &["+ 2 |   \"a\": 1,", "1 finding in 1 file"]);
+    place.write("c.json", "{\n  \"a: 1,\n  \"b\": 2\n}\n");
+    place.run(&["lint", "c.json"]).says(1, &["+ 2 |   \"a\": 1,"]);
+}
+
 /// Before, this took minutes.
 #[test]
 fn many_places_in_a_long_json_file_change_fast() {
@@ -110,4 +144,24 @@ fn many_places_in_a_long_json_file_change_fast() {
         .says(0, &["3000 lines changed"]);
     assert_eq!(place.read("many.json"), on_many_lines.replace("1.0", "2.0"));
     assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+}
+
+#[test]
+fn a_mistake_in_an_edited_part_has_its_own_line() {
+    let mut place = Workplace::new(&[("a.json", "{\n  \"z\": 1,\n  \"a\": {\n    \"b\": 1\n  }\n}\n")]);
+    place.set("VISUAL", "sed -i.bak s/1/hello/");
+    if cfg!(unix) {
+        place
+            .run(&["edit", "a.json", "a"])
+            .says(2, &["this is not valid JSON: line 2: a text needs double quotes"]);
+    }
+}
+
+#[test]
+fn lint_knows_the_folder_from_inside() {
+    let place = Workplace::new(&[(".vscode/settings.json", "{\"a\": 1,}\n"), ("a.json", "{\"a\": 1,}\n")]);
+    place.run(&["lint", "a.json"]).says(1, &["1 finding in 1 file"]);
+    let mut command = place.command(&["lint", "settings.json"]);
+    let ran = command.current_dir(place.path(".vscode")).output().unwrap();
+    assert_eq!(ran.status.code(), Some(0), "{ran:?}");
 }

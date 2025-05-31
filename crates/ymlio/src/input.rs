@@ -9,9 +9,9 @@ use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use ymlio_core::lint::lint;
+use ymlio_core::lint::lint_as;
 use ymlio_core::suggest::closest;
-use ymlio_core::{Tree, is_yaml_name, parse, parse_named, text};
+use ymlio_core::{Json, Tree, is_yaml_name, parse, parse_named, text};
 
 pub(crate) const STANDARD_INPUT: &str = "-";
 
@@ -75,6 +75,12 @@ pub(crate) fn check_input(call: &Call) -> Result<()> {
     let message = "nothing comes from standard input, so there is nothing to read";
     let command = call.command();
     Err(Failure::new(message).tip(format!("send a file to it: {} - < file.yml", command.trim_end())))
+}
+
+/// How a file is read. The folder counts too, as in `.vscode/settings.json`, also from inside of it.
+pub(crate) fn json_of(name: &str) -> Json {
+    let path = std::path::absolute(name).ok().filter(|_| name != STANDARD_INPUT);
+    Json::of_name(&path.map_or(name.into(), |path| path.to_string_lossy().into_owned()))
 }
 
 pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
@@ -162,7 +168,8 @@ impl Source {
 
     /// For one of many files. `None` for a template, also if it can only be read after it has run.
     pub(crate) fn tree_unless_template(&self) -> Result<Option<Tree<'_>>> {
-        let is_for_later = || lint(self.text.as_bytes(), &[]).is_ok_and(|report| report.template.is_some());
+        let is_for_later =
+            || lint_as(self.text.as_bytes(), json_of(&self.name), &[]).is_ok_and(|report| report.template.is_some());
         match self.tree() {
             Ok(tree) => Ok(Some(tree).filter(|tree| !tree.is_template())),
             Err(_) if is_for_later() => Ok(None),

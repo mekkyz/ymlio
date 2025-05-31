@@ -293,6 +293,31 @@ user: admin
 
 Some languages and emoji need such characters, and there they are not reported.
 
+## extra-comma
+
+Plain JSON has no comma behind the last entry of a map or a list.
+
+<!-- file: extra-comma.json -->
+```json
+{"name": "shop", "files": ["dist",]}
+```
+
+```console
+$ ymlio lint extra-comma.json
+extra-comma.json:1:34: Plain JSON has no comma behind the last entry, so many programs refuse the file. Remove it. (extra-comma)
+1 finding in 1 file
+```
+
+Corrected:
+
+<!-- file: fixed/extra-comma.json -->
+```json
+{"name": "shop", "files": ["dist"]}
+```
+
+It is not reported if the file has comments, or in files whose programs allow it, such as `tsconfig.json`, `.jsonc` and the ones in
+`.vscode`.
+
 ## syntax
 
 The file is not valid YAML, so no program can read it. `lint` shows a possible repair with it:

@@ -4,13 +4,13 @@ use super::{Entry, Group, option};
 use crate::broken::{Broken, Row, explain};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, read, shown_name};
+use crate::input::{STANDARD_INPUT, json_of, read, shown_name};
 use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::find_most_yaml;
 use clap::{Arg, ArgAction, Command, ValueHint};
-use ymlio_core::lint::{Checked, Finding, Format, Rule, lint};
+use ymlio_core::lint::{Checked, Finding, Format, Rule, lint_as};
 use ymlio_core::text::{self, visible};
-use ymlio_core::{Problem, parse};
+use ymlio_core::{Problem, parse_named, parse_only_json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -104,8 +104,9 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
+        let json = json_of(name);
         let name = shown_name(name);
-        let report = match lint(&content, &ignored) {
+        let report = match lint_as(&content, json, &ignored) {
             Ok(report) => report,
             Err(problem) => {
                 let place = problem
@@ -127,7 +128,9 @@ fn run(call: &Call) -> Result<Answer> {
         if !lines.is_empty() {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let text = text::decode(&content).ok().filter(|_| is_wanted);
-            let explained = text.and_then(|text| explain(name, &parse(text)));
+            let explained = text.and_then(|text| {
+                explain(name, &parse_named(name, text)).or_else(|| explain(name, &parse_only_json(text)))
+            });
             broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));
         }
         if format == Format::Text && is_person_reading() {

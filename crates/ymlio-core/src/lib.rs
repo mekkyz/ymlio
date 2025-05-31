@@ -79,7 +79,7 @@ pub use double_keys::DoubleKey;
 pub use editor::{Editor, ReadAs, SetOptions};
 pub use find::Found;
 pub use names::{file_name, is_yaml_name, short_key};
-pub use parser::{Json, Options, Templates, parse, parse_as, parse_named, parse_with};
+pub use parser::{Json, Options, Templates, parse, parse_as, parse_named, parse_only_json, parse_with};
 pub use path::{Path, Position, Step};
 pub use plan::{Mark, Part, Plan, PlannedFile};
 pub use problem::{Advice, Note, Problem, Result};

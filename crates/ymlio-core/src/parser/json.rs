@@ -338,6 +338,11 @@ fn other_line_end(text: &str, comments: &[Span]) -> Option<usize> {
 
 const MORE_TEXT: &str = "there is more text behind the last bracket";
 
+/// True for `{{` or `{%` outside of quotes and comments.
+pub(crate) fn has_action(text: &str) -> bool {
+    find_comments(text).has_action
+}
+
 fn find_comments(text: &str) -> Comments {
     let bytes = text.as_bytes();
     let byte = |at: usize| bytes.get(at).copied();

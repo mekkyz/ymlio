@@ -15,7 +15,7 @@ use crate::problem::Problem;
 use crate::text::{Lines, Span, break_length, offset};
 use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, TagPrefix, Token, TokenKind, Tree};
 pub use json::Json;
-pub(crate) use json::{parse_json, parse_json_value, without_comments};
+pub(crate) use json::{end_before, first_bracket, has_action, parse_json, parse_json_value, without_comments};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -72,6 +72,15 @@ pub fn parse_as(text: &str, json: Json) -> Tree<'_> {
         ..Options::default()
     };
     parse_with(text, options)
+}
+
+/// Parses a text that must be JSON, also if YAML could read it.
+pub fn parse_only_json(text: &str) -> Tree<'_> {
+    let options = Options {
+        json: Json::Expected,
+        ..Options::default()
+    };
+    parse_json(text, Syntax::Json, options)
 }
 
 /// Parses a text with options.
