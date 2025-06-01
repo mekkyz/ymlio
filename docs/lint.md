@@ -320,7 +320,8 @@ It is not reported if the file has comments, or in files whose programs allow it
 
 ## syntax
 
-The file is not valid YAML, so no program can read it. `lint` shows a possible repair with it:
+The file is not valid YAML, so no program can read it. A file that ends with `.json`, `.jsonc` or `.code-workspace` has to be JSON, so YAML
+in it is reported too. `lint` shows a possible repair with it:
 
 <!-- file: syntax.yml -->
 ```yaml

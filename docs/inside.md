@@ -42,6 +42,7 @@ mistake in ymlio", the proof has stopped something. Nothing was written then, bu
 | Which comments and blank lines belong to an entry | `entries.rs` |
 | How programs read a word such as `no` or `3.10` | `reader.rs`, one table for lint, `why`, quotes and the proof |
 | Traps, and repairs for broken files | `lint`, `repair` |
+| JSON with comments: they become blanks for both parsers, and which files are JSON | `parser/json.rs` |
 | Templates of Helm and Jinja | `template.rs`, `parser/template.rs` |
 | The interactive view | `ymlio/src/view` |
 | The history of a value | `ymlio/src/history` |

@@ -22,6 +22,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Update an image tag from a script](image-versions.md): your build made a new image, and the manifests need its tag
 - [kustomize edit set image in another folder](kustomize-edit.md): you do not want to change the folder for each overlay
 - [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
+- [Change JSON files and keep their comments](json.md): `tsconfig.json` has comments, and other tools refuse them or throw them away
 - [Find out who changed a value](log.md): `git blame` only shows who formatted the file
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
 - [Check files in GitHub Actions and before a commit](github-actions.md): mistakes should not reach the server

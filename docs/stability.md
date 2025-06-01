@@ -43,6 +43,22 @@ A bug that damages or loses data is fixed right away, even if somebody relies on
 Before something is removed, a minor version says on standard error what to use instead, and the [changelog](../CHANGELOG.md) lists it
 under "Deprecated". It keeps working until the next major version.
 
+## JSON files after 1.1
+
+Not released yet. These calls end in another way than in 1.1, because the result was wrong or was not JSON any more. All of them are about
+files that end with `.json`, `.jsonc`, `.code-workspace` or `.json5`, except for the first one.
+
+- JSON with `//` or `/* */`: the comments are no longer part of a key or a value, also in a file such as `.babelrc`, in standard input and
+  in the operations for `patch`.
+- `split`, `check` and `combine --into` stop at JSON with comments, also if a part is such a file.
+- A file with such comments is refused if it is broken as JSON, also if YAML could read it by taking a comment for text.
+- The first entry of `{}`, `[]` or an empty file is written as `{"a": 1}` or `[1]`. Before, it was `a: 1` or `- 1`. A text in place of the
+  whole `{}` or `[]` gets double quotes.
+- A new number such as `0x1F` or `01234` is written as 31 or 1234, and a note says so. A value that JSON does not have, such as `&x 1`,
+  `.inf` or `{{ .Values.x }}`, is refused, and so is one with comments.
+- JSON5 that ymlio cannot read for certain is refused.
+- `lint` reports a `.json` file that can only be read as YAML, and a comma too many. It no longer reports `1e5` in JSON.
+
 ## Standards
 
 | What | Standard |

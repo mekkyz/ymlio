@@ -1,0 +1,111 @@
+# Change JSON files and keep their comments
+
+`ymlio get`, `set`, `delete`, `edit`, `patch` and `lint` work in JSON files too, also with `//`, `/* */` and a comma behind the last entry.
+
+<!-- file: tsconfig.json -->
+```json
+{
+  // what the browsers get
+  "compilerOptions": {
+    "target": "es5", // old browsers
+    /* Modules */
+    "module": "commonjs",
+    "strict": true,
+  },
+  "include": ["src/**/*"]
+}
+```
+
+```console
+$ ymlio get tsconfig.json compilerOptions.target
+es5
+$ ymlio set tsconfig.json compilerOptions.target es2022 'compilerOptions.lib[+]' dom --create
+note: tsconfig.json: compilerOptions.lib is a new key
+changed tsconfig.json (1 line changed, 1 added, 9 stay exactly as they are)
+$ ymlio delete tsconfig.json compilerOptions.module
+changed tsconfig.json (2 lines removed, 9 stay exactly as they are)
+$ cat tsconfig.json
+{
+  // what the browsers get
+  "compilerOptions": {
+    "target": "es2022", // old browsers
+    "strict": true,
+    "lib": ["dom"],
+  },
+  "include": ["src/**/*"]
+}
+```
+
+A comment above an entry or behind it goes with this entry, as [in YAML](changing-values.md#delete). In `1, /* two */ 2` it belongs to the 2.
+`set` always writes a new value as JSON, so `[a, 0x1F]` becomes `["a", 31]`, also in an empty file. It takes no value with comments, but
+`ymlio edit` does.
+
+## Which files are JSON
+
+| File | How it is read |
+|---|---|
+| `.json`, `.jsonc`, `.code-workspace` | as JSON. Without comments, a text that is YAML but not JSON is read as YAML, as before |
+| `.json5` | as JSON5, with the [limits below](#json5) |
+| `.yml`, `.yaml`, also `web.yml.j2` | always as YAML, where `//` is part of a text |
+| any other name, such as `.babelrc`, and `-` | as JSON with comments if it starts with `{` or `[`, has such comments, and makes no sense as YAML |
+
+A folder still means its `.yml` and `.yaml` files, so name JSON files one by one.
+
+## JSON5
+
+Single quotes, keys without quotes and numbers such as `0xFF` are read, and a new value gets double quotes. Some things that JSON5 allows
+cannot be read for certain. Then ymlio stops before it writes anything, and `lint` reports the file:
+
+- a text in single quotes with a backslash, an escape that JSON does not have, such as `\x41`, and a text over several lines
+- `Infinity`, `NaN`, and hexadecimal numbers such as `0XFF` or `-0xF`
+- a key without quotes that is `null`, `true` or `false`, or that has no space behind its colon
+
+<!-- file: renovate.json5 -->
+```json5
+{
+  extends: ['config:recommended'], // the usual rules
+  prTitle: 'it\'s an update',
+}
+```
+
+```console
+$ ymlio set renovate.json5 prTitle update
+error: renovate.json5:3: this JSON5 cannot be read: a text in single quotes with a backslash cannot be read here
+
+  tip: write it in double quotes
+```
+
+## Find mistakes
+
+`lint` shows the line of a missing comma, quote or bracket, and mostly a repair. It also reports YAML in a `.json` file, a key that is
+there twice, a number that JavaScript [rounds](lint.md#rounded-number), and [a comma too many](lint.md#extra-comma):
+
+<!-- file: package.json -->
+```json
+{
+  "name": "shop"
+  "version": "1.0.0"
+}
+```
+
+```console
+$ ymlio lint package.json
+package.json:3:3: This is not valid JSON: a comma is missing before this. Add it. (syntax)
+package.json:3: possible repair: write a comma behind the entry above
+  - 2 |   "name": "shop"
+  + 2 |   "name": "shop",
+
+  With this change the file can be read. Nothing was written.
+
+1 finding in 1 file
+```
+
+`// ymlio: ignore duplicate-key` allows a finding, as [in YAML](lint.md#exceptions).
+
+## What does not work
+
+- `split`, `check` and `combine --into` refuse JSON with comments, because the parts are YAML files. JSON without comments can be split.
+- JSON Lines, with one value on each line, is not read.
+- `patch` does not move the comments around a value along with it. A note says how many are gone.
+- A template such as `a.json.j2` with `{{ }}` outside of quotes is still read as YAML, and there comments with `//` are part of a text.
+- Half of a character, such as `"\ud83d"` without its second part, is refused.
