@@ -4,7 +4,7 @@ use super::parts::{PartFiles, PartOptions, about_twin, open_folder, parts_of, re
 use super::{Entry, Group, json_format, wants_json, yaml_file};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, joined, valid, without_old_header};
+use crate::input::{STANDARD_INPUT, Source, joined, valid_part, without_old_header};
 use crate::output::{plural, print_bytes, say, say_tip};
 use crate::places::Named;
 use clap::{Arg, Command, ValueHint};
@@ -191,7 +191,7 @@ fn compare_part(folder: &str, file: &PlannedFile) -> Result<Option<Misfit>> {
         let line = 1 + expected.bytes().take(same).filter(|byte| *byte == b'\n').count();
         return Ok(Some(Misfit::OtherText { place, line }));
     }
-    let (old, new) = (ymlio_core::parse(expected), valid(&place, &found)?);
+    let (old, new) = (ymlio_core::parse(expected), valid_part(&place, &found)?);
     let in_part = |problem: ymlio_core::Problem| Failure::from(problem).in_file(&place);
     let report = compare(&Data::read(&old).map_err(in_part)?, &Data::read(&new).map_err(in_part)?);
     Ok((!report.differences.is_empty()).then_some(Misfit::Different {

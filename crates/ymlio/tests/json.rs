@@ -165,3 +165,18 @@ fn lint_knows_the_folder_from_inside() {
     let ran = command.current_dir(place.path(".vscode")).output().unwrap();
     assert_eq!(ran.status.code(), Some(0), "{ran:?}");
 }
+
+#[test]
+fn a_part_with_comments_is_refused() {
+    let file = "app:\n  image: x\n";
+    let place = Workplace::new(&[("x.yml", file), ("p/app.json", "{\"image\": \"z\", // w\n \"b\": 1}\n")]);
+    for command in [
+        &["check", "x.yml", "p", "--name", "{key}.json"][..],
+        &["combine", "p", "--into", "x.yml", "--name", "{key}.json"],
+    ] {
+        place
+            .run(command)
+            .expect(2, "", &["p/app.json: this part is JSON with comments"]);
+    }
+    assert_eq!(place.read("x.yml"), file);
+}

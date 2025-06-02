@@ -197,6 +197,16 @@ pub(crate) fn valid<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> 
     }
 }
 
+/// Reads a part. YAML has no comments with `//`.
+pub(crate) fn valid_part<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
+    let tree = valid(name, text)?;
+    if tree.is_json() && tree.comments().next().is_some() {
+        let message = "this part is JSON with comments, and YAML cannot hold them";
+        return Err(Failure::new(message).in_file(name));
+    }
+    Ok(tree)
+}
+
 /// The explanation of the first broken file, if there is one.
 pub(crate) fn broken_one<'file>(files: impl IntoIterator<Item = (&'file str, &'file str)>) -> Option<Failure> {
     files.into_iter().find_map(|(name, text)| valid(name, text).err())

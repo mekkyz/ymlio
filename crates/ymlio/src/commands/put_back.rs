@@ -3,12 +3,12 @@
 use super::parts::{PartFiles, PartOptions, about_twin, open_folder};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, broken_one, joined, settle, without_old_header};
+use crate::input::{STANDARD_INPUT, Source, broken_one, joined, settle, valid_part, without_old_header};
 use crate::output::{say, say_notes};
 use crate::places::Named;
 use crate::preview::Changes;
 use crate::writing::save;
-use ymlio_core::{PartAction, PartChange, Problem, PutBackOptions};
+use ymlio_core::{PartAction, PartChange, Problem, PutBackOptions, parse_named};
 
 pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
     let word = call.value("into").unwrap_or_default();
@@ -44,6 +44,12 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
     }
     let parts = PartFiles::read(call, &plan, &source.name, folder)?;
     parts.say_left_out(&source.name);
+    for file in parts.files.iter().filter(|file| !file.is_text) {
+        let tree = parse_named(&file.name, &file.text);
+        if tree.problems().is_empty() {
+            valid_part(&joined(folder, &file.name), &file.text)?;
+        }
+    }
     let twins = parts.twins.iter();
     let failures = twins.map(|(place, part)| Failure::new(about_twin(place, part)));
     Failure::all(failures.collect())?;
