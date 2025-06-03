@@ -37,8 +37,8 @@ $ cat tsconfig.json
 ```
 
 A comment above an entry or behind it goes with this entry, as [in YAML](changing-values.md#delete). In `1, /* two */ 2` it belongs to the 2.
-`set` always writes a new value as JSON, so `[a, 0x1F]` becomes `["a", 31]`, also in an empty file. It takes no value with comments, but
-`ymlio edit` does.
+If the last entry of a map or a list goes, `{}` or `[]` is left. `set` always writes a new value as JSON, so `[a, 0x1F]` becomes
+`["a", 31]`, also in an empty file. It takes no value with comments, but `ymlio edit` does.
 
 ## Which files are JSON
 

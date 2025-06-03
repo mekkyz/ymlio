@@ -422,6 +422,13 @@ impl Removal<'_, '_> {
         if places.node(entry.owner).is_bare {
             return vec![edit(places.start(entry.owner), owner_end, "{}")];
         }
+        if self.leaves_empty_brackets() {
+            return vec![edit(
+                places.node(entry.owner).span.start as usize + 1,
+                owner_end - 1,
+                "",
+            )];
+        }
         let start = self.start_on_its_line();
         let end = places.end(entry.value).max(entry.mark.unwrap_or(0));
         let is_last = entry.index + 1 == self.entries.len();
@@ -472,7 +479,12 @@ impl Removal<'_, '_> {
         let previous_end = previous.map(|previous| places.end(previous.value).max(previous.mark.unwrap_or(0)));
         let Some((previous_end, comma)) = previous_end.and_then(|end| Some((end, comma_after(places, end, start)?)))
         else {
-            edits.push(edit(start, after, ""));
+            let is_alone = is_first_on_line(text, start) && is_blank_line(text, after);
+            edits.push(if is_alone && places.tree.is_json() {
+                places.removal(Span::new(start, after), 0)
+            } else {
+                edit(start, after, "")
+            });
             return edits;
         };
         if places.comments_between(previous_end, start).is_empty() {
@@ -494,6 +506,19 @@ impl Removal<'_, '_> {
             edits.push(places.removal(Span::new(start, after), 0));
         }
         edits
+    }
+
+    /// The only entry of a map or a list over several lines in JSON, with no comment that stays.
+    fn leaves_empty_brackets(&self) -> bool {
+        let places = self.places;
+        let inside = places.node(self.entry.owner).span;
+        places.tree.is_json()
+            && self.entries.len() == 1
+            && count_breaks(places.tree.raw(inside)) > 0
+            && places
+                .comments_between(inside.start as usize, inside.end as usize)
+                .iter()
+                .all(|comment| self.comments.contains(comment))
     }
 
     /// Comments with only blanks between them on one line count as one, because each removal takes its whole line.

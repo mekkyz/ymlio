@@ -99,6 +99,21 @@ fn comments_go_with_the_entry_they_are_about() {
 }
 
 #[test]
+fn the_last_entry_leaves_empty_brackets() {
+    for (text, path, expected) in [
+        ("{\n  \"a\": [\n    1\n  ]\n}\n", "a[0]", "{\n  \"a\": []\n}\n"),
+        ("{\r\n  \"a\": 1,\r\n}", "a", "{}"),
+        ("{\n  // on a\n  \"a\": [ // in a\n  ], // beside a\n}\n", "a", "{}\n"),
+        ("[\n  // first\n\n  1\n]\n", "[0]", "[\n  // first\n\n]\n"),
+        // the spaces on one line stay as they are
+        ("{ \"a\": 1 }", "a", "{  }"),
+    ] {
+        let found = delete("x.json", text, &paths(&[path])).unwrap();
+        assert_eq!(found, expected, "{text}");
+    }
+}
+
+#[test]
 fn small_texts_change_as_expected() {
     let two = "{\n  \"a\": 1 /* x */ // y\n}\n";
     for (text, path, expected) in [

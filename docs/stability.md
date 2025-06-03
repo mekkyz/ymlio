@@ -56,6 +56,8 @@ files that end with `.json`, `.jsonc`, `.code-workspace` or `.json5`, except for
   whole `{}` or `[]` gets double quotes.
 - A new number such as `0x1F` or `01234` is written as 31 or 1234, and a note says so. A value that JSON does not have, such as `&x 1`,
   `.inf` or `{{ .Values.x }}`, is refused, and so is one with comments.
+- `delete` and `patch` leave `{}` or `[]` if they take the last entry of a map or a list over several lines, as the help says. Before, a
+  line with only spaces stayed between the brackets.
 - JSON5 that ymlio cannot read for certain is refused.
 - `lint` reports a `.json` file that can only be read as YAML, and a comma too many. It no longer reports `1e5` in JSON.
 
