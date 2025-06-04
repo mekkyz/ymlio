@@ -318,6 +318,35 @@ Corrected:
 It is not reported if the file has comments, or in files whose programs allow it, such as `tsconfig.json`, `.jsonc` and the ones in
 `.vscode`.
 
+## comment-in-json
+
+npm and Composer refuse to read `package.json`, `package-lock.json` and `composer.json` if there is a comment in them.
+
+<!-- file: package.json -->
+```json
+{
+  // the shop
+  "name": "shop"
+}
+```
+
+```console
+$ ymlio lint package.json
+package.json:2:3: npm and Composer refuse this file, because there is a comment in it. Remove the comment. (comment-in-json)
+1 finding in 1 file
+```
+
+Corrected:
+
+<!-- file: fixed/package.json -->
+```json
+{
+  "name": "shop"
+}
+```
+
+In other JSON files comments are not reported.
+
 ## syntax
 
 The file is not valid YAML, so no program can read it. A file that ends with `.json`, `.jsonc` or `.code-workspace` has to be JSON, so YAML

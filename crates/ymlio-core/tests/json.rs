@@ -603,6 +603,16 @@ fn lint_knows_json() {
         assert_eq!(rules(name, "{\"a\": [1, 2,], }"), none, "{name}");
     }
     assert_eq!(rules("x.json", "{ // c\n\"a\": 1,\n\"a\": 2}"), ["3:1 duplicate-key"]);
+    let commented = "{ // c\n\"a\": 1, /* d */\n}";
+    for name in ["package.json", "web/package-lock.json", "composer.json"] {
+        let found = rules(name, commented);
+        assert_eq!(
+            found,
+            ["1:3 comment-in-json", "2:7 extra-comma", "2:9 comment-in-json"],
+            "{name}"
+        );
+    }
+    assert_eq!(rules("openapi.json", commented), none);
     let allowed = "{ // c\n\"a\": 1,\n\"a\": 2 // ymlio: ignore duplicate-key\n}";
     assert_eq!(rules("x.json", allowed), none);
     assert_eq!(

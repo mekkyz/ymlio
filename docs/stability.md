@@ -59,7 +59,8 @@ files that end with `.json`, `.jsonc`, `.code-workspace` or `.json5`, except for
 - `delete` and `patch` leave `{}` or `[]` if they take the last entry of a map or a list over several lines, as the help says. Before, a
   line with only spaces stayed between the brackets.
 - JSON5 that ymlio cannot read for certain is refused.
-- `lint` reports a `.json` file that can only be read as YAML, and a comma too many. It no longer reports `1e5` in JSON.
+- `lint` reports a `.json` file that can only be read as YAML, a comma too many, and a comment in `package.json`, `package-lock.json` or
+  `composer.json`. It no longer reports `1e5` in JSON.
 
 ## Standards
 

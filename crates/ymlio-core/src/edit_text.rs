@@ -172,7 +172,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     };
     let is_first_comment = places.comments.is_empty() && !value_places.comments.is_empty();
     let mut notes = alias_notes(places, old, None);
-    if is_first_comment && places.tree.is_json() && places.tree.json() == Json::Expected {
+    if is_first_comment && places.tree.is_json() && matches!(places.tree.json(), Json::Expected | Json::Plain) {
         notes.push(Note::new(
             "this is the first comment in the file, and many programs refuse comments in JSON",
         ));

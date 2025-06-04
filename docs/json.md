@@ -78,7 +78,8 @@ error: renovate.json5:3: this JSON5 cannot be read: a text in single quotes with
 ## Find mistakes
 
 `lint` shows the line of a missing comma, quote or bracket, and mostly a repair. It also reports YAML in a `.json` file, a key that is
-there twice, a number that JavaScript [rounds](lint.md#rounded-number), and [a comma too many](lint.md#extra-comma):
+there twice, a number that JavaScript [rounds](lint.md#rounded-number), [a comma too many](lint.md#extra-comma), and
+[a comment in `package.json`](lint.md#comment-in-json), which npm refuses:
 
 <!-- file: package.json -->
 ```json

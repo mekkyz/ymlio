@@ -742,7 +742,7 @@ fn every_rule_has_a_name_and_finds_something() {
     let mut rules: Vec<_> = findings(text).iter().map(|finding| finding.rule).collect();
     rules.extend(findings("a: b: c\n").iter().map(|finding| finding.rule));
     rules.extend(findings("a: {{ b }}\n").iter().map(|finding| finding.rule));
-    let in_json = lint_as(b"[1,]", Json::Expected, &[]).unwrap().findings;
+    let in_json = lint_as(b"[1,] // c", Json::Plain, &[]).unwrap().findings;
     rules.extend(in_json.iter().map(|finding| finding.rule));
     for rule in Rule::ALL {
         assert!(rules.contains(&rule), "{rule} was not found");

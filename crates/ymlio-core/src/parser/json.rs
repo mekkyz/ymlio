@@ -15,8 +15,10 @@ pub enum Json {
     Never,
     /// JSON with comments if the text cannot be meant as YAML.
     IfClear,
-    /// This is JSON, as in `package.json`. A text without comments that is not JSON is read as YAML.
+    /// This is JSON, as in `openapi.json`. A text without comments that is not JSON is read as YAML.
     Expected,
+    /// The same for a file whose program refuses comments, as in `package.json`.
+    Plain,
     /// The same for a file whose program allows comments and a last comma, as in `tsconfig.json`.
     WithComments,
     /// This is JSON5, as in `renovate.json5`.
@@ -30,6 +32,9 @@ impl Json {
         match last.rsplit_once('.').map(|(_, ending)| ending) {
             Some("jsonc" | "code-workspace") => Json::WithComments,
             Some("json") if allows_comments(name, &last) => Json::WithComments,
+            Some("json") if matches!(last.as_str(), "package.json" | "package-lock.json" | "composer.json") => {
+                Json::Plain
+            }
             Some("json") => Json::Expected,
             Some("json5") => Json::Json5,
             _ if last.split('.').skip(1).any(|ending| matches!(ending, "yml" | "yaml")) => Json::Never,

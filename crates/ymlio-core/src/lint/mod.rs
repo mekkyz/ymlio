@@ -52,13 +52,15 @@ pub enum Rule {
     InvisibleCharacter,
     /// JSON has a comma behind the last entry.
     ExtraComma,
+    /// A comment in a file such as `package.json`.
+    CommentInJson,
     /// This is not valid YAML or JSON.
     Syntax,
 }
 
 impl Rule {
     /// All rules.
-    pub const ALL: [Rule; 13] = [
+    pub const ALL: [Rule; 14] = [
         Rule::BooleanWord,
         Rule::LostZero,
         Rule::LeadingZero,
@@ -71,6 +73,7 @@ impl Rule {
         Rule::TemplateBraces,
         Rule::InvisibleCharacter,
         Rule::ExtraComma,
+        Rule::CommentInJson,
         Rule::Syntax,
     ];
 
@@ -89,6 +92,7 @@ impl Rule {
             Rule::TemplateBraces => "template-braces",
             Rule::InvisibleCharacter => "invisible-character",
             Rule::ExtraComma => "extra-comma",
+            Rule::CommentInJson => "comment-in-json",
             Rule::Syntax => "syntax",
         }
     }
@@ -108,6 +112,7 @@ impl Rule {
             Rule::TemplateBraces => "{{ }} without quotes",
             Rule::InvisibleCharacter => "An invisible character",
             Rule::ExtraComma => "A comma behind the last entry in JSON",
+            Rule::CommentInJson => "A comment in a file such as package.json",
             Rule::Syntax => "This is not valid YAML or JSON",
         }
     }
@@ -161,6 +166,10 @@ impl Rule {
             Rule::ExtraComma => {
                 "JSON has no comma behind the last entry of a map or a list. Only programs that also allow comments in \
                  JSON read the file then. Remove the comma."
+            }
+            Rule::CommentInJson => {
+                "npm and Composer refuse to read package.json, package-lock.json and composer.json if there is a comment \
+                 in them. Remove it."
             }
             Rule::Syntax => "No program can read this file before the mistake is repaired.",
         }
@@ -254,7 +263,7 @@ pub fn lint_as(content: &[u8], json: Json, ignored: &[Rule]) -> Result<Report> {
         parse_with(text, options)
     };
     let mut tree = read(Templates::Never);
-    if matches!(json, Json::Expected | Json::WithComments)
+    if matches!(json, Json::Expected | Json::Plain | Json::WithComments)
         && tree.syntax != Syntax::Json
         && tree.problems().is_empty()
         && only_for_a_template(&tree).is_none()
@@ -397,6 +406,7 @@ pub fn check(tree: &Tree) -> Vec<Finding> {
     linter.check_aliases();
     linter.check_hidden();
     linter.check_last_commas();
+    linter.check_comments_in_json();
     linter.findings()
 }
 
@@ -664,14 +674,15 @@ impl<'tree> Linter<'tree, '_> {
     /// A file with comments is for a program that allows the comma too.
     fn check_last_commas(&mut self) {
         let tree = self.tree;
-        if tree.json() != Json::Expected || !tree.is_json() || tree.comments().next().is_some() {
+        let is_plain = tree.json() == Json::Plain || tree.json() == Json::Expected && tree.comments().next().is_none();
+        if !is_plain || !tree.is_json() {
             return;
         }
         let mut comma = None;
         for token in tree.tokens() {
             match token.kind {
                 TokenKind::Comma => comma = Some(token.span),
-                TokenKind::Space | TokenKind::Break => {}
+                TokenKind::Space | TokenKind::Break | TokenKind::Comment => {}
                 TokenKind::CloseMap | TokenKind::CloseList => {
                     if let Some(span) = comma.take().filter(|span| span.end as usize <= self.sure_end) {
                         let message =
@@ -681,6 +692,18 @@ impl<'tree> Linter<'tree, '_> {
                 }
                 _ => comma = None,
             }
+        }
+    }
+
+    fn check_comments_in_json(&mut self) {
+        let tree = self.tree;
+        if tree.json() != Json::Plain || !tree.is_json() {
+            return;
+        }
+        let end = self.sure_end;
+        for comment in tree.comments().filter(|comment| comment.span.end as usize <= end) {
+            let message = "npm and Composer refuse this file, because there is a comment in it.";
+            self.add(Rule::CommentInJson, comment.span, message, "Remove the comment.");
         }
     }
 
