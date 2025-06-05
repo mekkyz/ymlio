@@ -83,6 +83,16 @@ pub(crate) fn json_of(name: &str) -> Json {
     Json::of_name(&path.map_or(name.into(), |path| path.to_string_lossy().into_owned()))
 }
 
+/// True for the names of YAML and of JSON files.
+pub(crate) fn is_known_name(name: &str) -> bool {
+    is_yaml_name(name) || Json::of_name(name).is_named()
+}
+
+pub(crate) fn no_yaml_in(place: &str) -> Failure {
+    Failure::new(format!("there are no .yml or .yaml files in {place}"))
+        .tip("JSON files are only found with a pattern that ends with .json, such as '**/*.json'")
+}
+
 pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     if Path::new(name).is_dir() {
         let paths = format!(
@@ -94,7 +104,7 @@ pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     match error.kind() {
         ErrorKind::NotFound => {
             let failure = Failure::new(format!("there is no file {name}"));
-            match similar_name(name, |entry| entry.to_str().is_some_and(is_yaml_name)) {
+            match similar_name(name, |entry| entry.to_str().is_some_and(is_known_name)) {
                 Some(similar) => failure.tip(call.did_you_mean(name, &similar)),
                 None => failure.tip("check the name and the folder you are in"),
             }

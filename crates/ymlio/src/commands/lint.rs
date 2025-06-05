@@ -29,6 +29,7 @@ twice, aliases without an anchor and invisible characters. Each finding says
 what happens and how to fix it.
 
 If you name a folder, all .yml and .yaml files in it and below it are checked.
+A pattern such as '**/*.json' finds JSON files.
 The exit code is 1 if something is found, so a build server can stop there.
 
 A comment allows a value that is right as it is:
@@ -92,7 +93,8 @@ fn run(call: &Call) -> Result<Answer> {
     let names = names(call, &words, &mut failures);
     if names.is_empty() {
         Failure::all(failures)?;
-        return Err(Failure::new("there are no .yml or .yaml files to look at"));
+        return Err(Failure::new("there are no .yml or .yaml files to look at")
+            .tip("JSON files are only found with a pattern that ends with .json, such as '**/*.json'"));
     }
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
     let (mut excerpts, mut broken, mut notes) = (Vec::new(), Vec::new(), Vec::new());

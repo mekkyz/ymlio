@@ -49,7 +49,26 @@ If the last entry of a map or a list goes, `{}` or `[]` is left. `set` always wr
 | `.yml`, `.yaml`, also `web.yml.j2` | always as YAML, where `//` is part of a text |
 | any other name, such as `.babelrc`, and `-` | as JSON with comments if it starts with `{` or `[`, has such comments, and makes no sense as YAML |
 
-A folder still means its `.yml` and `.yaml` files, so name JSON files one by one.
+## Many files at once
+
+A folder still means its `.yml` and `.yaml` files. A pattern that ends with `.json` or one of the other endings finds JSON files:
+
+<!-- run
+mkdir -p packages/web packages/api
+printf '{\n  "name": "web",\n  "license": "MIT"\n}\n' > packages/web/package.json
+printf '{\n  "name": "api",\n  "license": "ISC"\n}\n' > packages/api/package.json
+-->
+```console
+$ ymlio get 'packages/*/package.json' license
+ISC
+MIT
+$ ymlio set 'packages/**/package.json' license MIT
+packages/api/package.json:3  license  changed
+1 value in 1 file changed, 1 is so already
+```
+
+Write the pattern in quotes, so that your shell leaves it alone. `**` leaves out `node_modules` and hidden folders. To find files there, name
+the folder in the pattern, as in `'.vscode/*.json'`.
 
 ## JSON5
 

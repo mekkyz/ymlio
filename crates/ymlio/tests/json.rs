@@ -180,3 +180,41 @@ fn a_part_with_comments_is_refused() {
     }
     assert_eq!(place.read("x.yml"), file);
 }
+
+#[test]
+fn a_pattern_with_the_ending_finds_json_files() {
+    let text = "{\n  // c\n  \"version\": \"1.0\"\n}\n";
+    let place = Workplace::new(&[
+        ("a/package.json", "{\"version\": \"1.0\"}\n"),
+        ("a/deep/x.jsonc", text),
+        ("a/node_modules/x/package.json", "{\"version\": \"7.0\"}\n"),
+        ("a/x.yml", "version: 5\n"),
+    ]);
+    place
+        .run(&["set", "a/**/*.json*", "version", "2.0"])
+        .says(2, &["there are no .yml or .yaml files", "'**/*.json'"]);
+    place
+        .run(&["get", "a/**/*.json", "version"])
+        .expect(0, "1.0\n", &["node_modules is left out"]);
+    place
+        .run(&["paths", "a/deep/*.jsonc"])
+        .expect(0, "a/deep/x.jsonc:3\tversion\t1.0\n", &[]);
+    place
+        .run(&["set", "a/**/*.jsonc", "version", "2.0"])
+        .says(0, &["a/deep/x.jsonc:3  version  changed", "1 value in 1 file changed"]);
+    assert_eq!(place.read("a/deep/x.jsonc"), text.replace("1.0", "2.0"));
+    let ran = place.run(&["lint", "a/**/node_modules/**/*.json"]);
+    ran.says(0, &["no findings in 1 file"]);
+    assert!(!ran.messages.contains("left out"), "{}", ran.messages);
+    // combine takes every file, as before
+    let ran = place.run(&["combine", "a/**/*.json", "--stdout"]);
+    assert!(ran.code == 0 && ran.output.contains("7.0"), "{}", ran.messages);
+    // a folder means its YAML files, as before
+    place.run(&["paths", "a"]).expect(0, "a/x.yml:1\tversion\t5\n", &[]);
+    place
+        .run(&["paths", "a/**/*"])
+        .expect(0, "a/x.yml:1\tversion\t5\n", &[]);
+    place
+        .run(&["get", "a/package.jsn", "version"])
+        .expect(2, "", &["ymlio get a/package.json version"]);
+}

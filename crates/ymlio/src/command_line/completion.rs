@@ -3,7 +3,7 @@
 use super::{Call, command, shell_word, shells};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::read_content;
-use crate::input::decode;
+use crate::input::{decode, is_known_name};
 use crate::output::{one_line, plural, print_bytes};
 use crate::places::{Named, document_name};
 use clap::{Arg, ArgAction};
@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::sync::OnceLock;
 use ymlio_core::text::visible;
-use ymlio_core::{Address, Kind, NodeId, Path, Step, Tree, is_yaml_name, parse_named};
+use ymlio_core::{Address, Kind, NodeId, Path, Step, Tree, parse_named};
 
 /// The scripts ask with this variable.
 const VARIABLE: &str = "YMLIO_COMPLETE";
@@ -57,7 +57,7 @@ pub(super) fn answer_shell(arguments: &[String]) -> bool {
 
 /// All commands, and `ymlio FILE` with its flags.
 fn command_with_file() -> clap::Command {
-    let is_wanted = |place: &std::path::Path| place.to_str().is_some_and(is_yaml_name);
+    let is_wanted = |place: &std::path::Path| place.to_str().is_some_and(is_known_name);
     let flag = |name: &'static str, help: &'static str| Arg::new(name).long(name).help(help);
     command()
         .arg(

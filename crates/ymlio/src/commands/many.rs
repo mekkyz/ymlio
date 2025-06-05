@@ -7,7 +7,7 @@ use super::targets::needs_create;
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
-use crate::input::{STANDARD_INPUT, Source, settle, settle_folder};
+use crate::input::{STANDARD_INPUT, Source, no_yaml_in, settle, settle_folder};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
@@ -56,7 +56,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         files = find_yaml(call, word)?;
     }
     if files.is_empty() {
-        return Err(Failure::new(format!("there are no .yml or .yaml files in {word}")));
+        return Err(no_yaml_in(word));
     }
     let (mut changes, mut failures, mut count) = (Vec::new(), Vec::new(), Count::new(request));
     let mut links = 0;

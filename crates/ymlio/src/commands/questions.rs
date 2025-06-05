@@ -4,7 +4,7 @@ use super::many::{is_several, say_templates};
 use crate::command_line::{Call, shell_word};
 use crate::conditions::EmptyKeys;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{Source, shown_name};
+use crate::input::{Source, no_yaml_in, shown_name};
 use crate::output::{plural, say_note};
 use crate::places::{Choice, Named, Places, Wanted};
 use crate::search::find_most_yaml;
@@ -105,8 +105,7 @@ impl<'call> Question<'call> {
             vec![self.word.clone()]
         };
         if files.is_empty() && rest.failures.is_empty() {
-            let message = format!("there are no .yml or .yaml files in {}", self.word);
-            return Err(Failure::new(message));
+            return Err(no_yaml_in(&self.word));
         }
         let typed = match &self.wanted {
             Wanted::Path { typed, .. } | Wanted::Line { typed, .. } => typed,
