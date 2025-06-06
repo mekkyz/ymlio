@@ -147,41 +147,6 @@ fn many_places_in_a_long_json_file_change_fast() {
 }
 
 #[test]
-fn a_mistake_in_an_edited_part_has_its_own_line() {
-    let mut place = Workplace::new(&[("a.json", "{\n  \"z\": 1,\n  \"a\": {\n    \"b\": 1\n  }\n}\n")]);
-    place.set("VISUAL", "sed -i.bak s/1/hello/");
-    if cfg!(unix) {
-        place
-            .run(&["edit", "a.json", "a"])
-            .says(2, &["this is not valid JSON: line 2: a text needs double quotes"]);
-    }
-}
-
-#[test]
-fn lint_knows_the_folder_from_inside() {
-    let place = Workplace::new(&[(".vscode/settings.json", "{\"a\": 1,}\n"), ("a.json", "{\"a\": 1,}\n")]);
-    place.run(&["lint", "a.json"]).says(1, &["1 finding in 1 file"]);
-    let mut command = place.command(&["lint", "settings.json"]);
-    let ran = command.current_dir(place.path(".vscode")).output().unwrap();
-    assert_eq!(ran.status.code(), Some(0), "{ran:?}");
-}
-
-#[test]
-fn a_part_with_comments_is_refused() {
-    let file = "app:\n  image: x\n";
-    let place = Workplace::new(&[("x.yml", file), ("p/app.json", "{\"image\": \"z\", // w\n \"b\": 1}\n")]);
-    for command in [
-        &["check", "x.yml", "p", "--name", "{key}.json"][..],
-        &["combine", "p", "--into", "x.yml", "--name", "{key}.json"],
-    ] {
-        place
-            .run(command)
-            .expect(2, "", &["p/app.json: this part is JSON with comments"]);
-    }
-    assert_eq!(place.read("x.yml"), file);
-}
-
-#[test]
 fn a_pattern_with_the_ending_finds_json_files() {
     let text = "{\n  // c\n  \"version\": \"1.0\"\n}\n";
     let place = Workplace::new(&[
@@ -217,4 +182,100 @@ fn a_pattern_with_the_ending_finds_json_files() {
     place
         .run(&["get", "a/package.jsn", "version"])
         .expect(2, "", &["ymlio get a/package.json version"]);
+}
+
+const EVENTS: &str = "{\"level\": \"info\", \"text\": \"start\"}\n{\"level\": \"error\", \"code\": [1, 2]}\n\n{\"level\": \"info\", \"text\": \"end\"}\n";
+
+#[test]
+fn each_line_of_a_jsonl_file_is_a_document() {
+    let place = Workplace::new(&[("a/events.jsonl", EVENTS), ("old.jsonl", EVENTS)]);
+    let name = "a/events.jsonl";
+    place.run(&["lint", name]).says(0, &["no findings in 1 file"]);
+    place.run(&["get", name, "[**].text"]).expect(0, "start\nend\n", &[]);
+    place
+        .run(&["get", name, "level", "--document", "3"])
+        .expect(0, "info\n", &[]);
+    place
+        .run(&["get", name, "level"])
+        .expect(2, "", &["3 documents have this path", "3   line 4"]);
+    place
+        .run_with(EVENTS, &["get", "-", "code[1]", "--where", "level=error"])
+        .expect(0, "2\n", &[]);
+    place.run(&["paths", "a/**/*.jsonl", "--where", "level=error"]).expect(
+        0,
+        "a/events.jsonl:2\tlevel\terror\na/events.jsonl:2\tcode[0]\t1\na/events.jsonl:2\tcode[1]\t2\n",
+        &[],
+    );
+    place
+        .run(&["set", name, "level", "debug", "--where", "level=info"])
+        .says(
+            0,
+            &[
+                "a/events.jsonl:4  level  changed",
+                "2 lines changed, 2 stay exactly as they are",
+            ],
+        );
+    assert_eq!(place.read(name), EVENTS.replace("info", "debug"));
+    place.run(&["diff", "old.jsonl", name]).expect(
+        1,
+        "~ document 1, level: info -> debug\n~ document 3, level: info -> debug\n",
+        &[],
+    );
+    place
+        .run(&["delete", "a/*.jsonl", "[**].text"])
+        .says(0, &["2 values in 1 file"]);
+    place
+        .run(&["set", name, "code", "{\n\"a\": 0x1F\n}", "--document", "2"])
+        .says(0, &[]);
+    assert_eq!(
+        place.read(name),
+        "{\"level\": \"debug\"}\n{\"level\": \"error\", \"code\": {\"a\": 31}}\n\n{\"level\": \"debug\"}\n"
+    );
+}
+
+#[test]
+fn a_jsonl_file_with_one_line_can_be_taken_apart_as_before() {
+    let place = Workplace::new(&[("a.jsonl", EVENTS), ("b.jsonl", "{\"a\": {\"b\": 1}}\n")]);
+    for command in ["split", "check"] {
+        place
+            .run(&[command, "a.jsonl"])
+            .expect(2, "", &["a.jsonl: this file has a JSON value on each line"]);
+    }
+    place.run(&["split", "b.jsonl", "-o", "parts"]).says(0, &[]);
+    assert_eq!(place.read("parts/a.yml"), "{\"b\": 1}\n");
+}
+
+#[test]
+fn a_mistake_in_an_edited_part_has_its_own_line() {
+    let mut place = Workplace::new(&[("a.json", "{\n  \"z\": 1,\n  \"a\": {\n    \"b\": 1\n  }\n}\n")]);
+    place.set("VISUAL", "sed -i.bak s/1/hello/");
+    if cfg!(unix) {
+        place
+            .run(&["edit", "a.json", "a"])
+            .says(2, &["this is not valid JSON: line 2: a text needs double quotes"]);
+    }
+}
+
+#[test]
+fn lint_knows_the_folder_from_inside() {
+    let place = Workplace::new(&[(".vscode/settings.json", "{\"a\": 1,}\n"), ("a.json", "{\"a\": 1,}\n")]);
+    place.run(&["lint", "a.json"]).says(1, &["1 finding in 1 file"]);
+    let mut command = place.command(&["lint", "settings.json"]);
+    let ran = command.current_dir(place.path(".vscode")).output().unwrap();
+    assert_eq!(ran.status.code(), Some(0), "{ran:?}");
+}
+
+#[test]
+fn a_part_with_comments_is_refused() {
+    let file = "app:\n  image: x\n";
+    let place = Workplace::new(&[("x.yml", file), ("p/app.json", "{\"image\": \"z\", // w\n \"b\": 1}\n")]);
+    for command in [
+        &["check", "x.yml", "p", "--name", "{key}.json"][..],
+        &["combine", "p", "--into", "x.yml", "--name", "{key}.json"],
+    ] {
+        place
+            .run(command)
+            .expect(2, "", &["p/app.json: this part is JSON with comments"]);
+    }
+    assert_eq!(place.read("x.yml"), file);
 }

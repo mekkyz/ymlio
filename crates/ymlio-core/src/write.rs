@@ -36,7 +36,7 @@ pub(crate) fn parse_plain(text: &str) -> Tree<'_> {
 
 /// A value for a file, or one that was taken out of it. In a JSON file it can have comments with `//`.
 pub(crate) fn parse_value(text: &str, syntax: Syntax) -> Tree<'_> {
-    if matches!(syntax, Syntax::Json | Syntax::Json5)
+    if syntax.is_json()
         && let Some(tree) = parse_json_value(text)
     {
         return tree;

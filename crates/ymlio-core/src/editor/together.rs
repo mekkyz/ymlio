@@ -529,9 +529,9 @@ impl Piece {
         })
     }
 
-    /// A map or a list in JSON can be read alone.
-    fn json(places: &Places, entry: &Entry, way: &Way, targets: &[Target]) -> Piece {
-        let start = places.start(entry.value);
+    /// A map or a list in JSON can be read alone. Without an entry it is the whole document.
+    fn json(places: &Places, value: NodeId, entry: Option<Entry>, way: &Way, targets: &[Target]) -> Piece {
+        let start = places.start(value);
         let line = places.line_start(start);
         let inside = |target: &Target| {
             let (start, rest) = target.path.steps().split_at_checked(way.len()).unwrap_or_default();
@@ -550,12 +550,12 @@ impl Piece {
         Piece {
             targets: targets.iter().map(inside).collect(),
             way: way.clone(),
-            entry: Some(*entry),
+            entry,
             is_value: true,
-            document: 0,
+            document: places.node(value).document as usize,
             before: slice(places.text, line, skip_blanks(places.text, line).min(start)).to_string(),
             after: String::new(),
-            span: Span::new(start, places.end(entry.value)),
+            span: Span::new(start, places.end(value)),
             aliases: HashMap::new(),
         }
     }
@@ -564,7 +564,8 @@ impl Piece {
     fn change(&self, places: &Places, change: Change, moves: &Moves) -> std::result::Result<Option<Finished>, Target> {
         let inside = places.tree.raw(self.span);
         let before = format!("{}{inside}{}", self.before, self.after);
-        if first_break(&before) != places.newline {
+        let has_no_break = self.is_value && !inside.contains(['\n', '\r']);
+        if !has_no_break && first_break(&before) != places.newline {
             return Ok(None);
         }
         let mut editor = Editor {
@@ -629,7 +630,7 @@ impl Piece {
     fn result<'t>(&self, tree: &'t Tree<'t>) -> Option<PieceResult<'t>> {
         let value = |node| Item::Value(Source { tree, node });
         let Some(entry) = self.entry else {
-            let number = usize::from(self.document > 0);
+            let number = usize::from(self.document > 0 && !self.is_value);
             let root = tree.documents().get(number)?.root?;
             return Some(PieceResult::Document(self.document, value(root)));
         };
@@ -733,6 +734,10 @@ impl Plan {
         for (document, targets) in groups {
             let has_own_text = places.newline == first_break(places.tree.raw(places.region(document).span));
             match places.root(document) {
+                Some(root) if documents > 1 && targets.len() <= FEW && places.tree.is_json() => {
+                    let piece = Piece::json(places, root, None, &Way::new(), &targets);
+                    plan.pieces.push(piece);
+                }
                 Some(_) if documents > 1 && targets.len() <= FEW && has_own_text => {
                     plan.pieces.push(Piece::document(places, document, targets));
                 }
@@ -750,7 +755,10 @@ impl Plan {
                 let is_below = targets.iter().all(|target| target.path.steps().len() > way.len());
                 if places.tree.is_json() {
                     match is_below && places.is_flow(entry.value) {
-                        true if targets.len() <= FEW => plan.pieces.push(Piece::json(places, entry, &way, &targets)),
+                        true if targets.len() <= FEW => {
+                            let piece = Piece::json(places, entry.value, Some(*entry), &way, &targets);
+                            plan.pieces.push(piece);
+                        }
                         true => collections.push((entry.value, way, targets)),
                         false => plan.leave(targets, &way),
                     }
@@ -819,7 +827,7 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Address, Changed, parse};
+    use crate::{Address, Changed, parse, parse_as};
 
     const OPTIONS: SetOptions = SetOptions {
         read_as: crate::ReadAs::LikeBefore,
@@ -851,9 +859,17 @@ mod tests {
         found
     }
 
+    fn read(text: &str) -> Tree<'_> {
+        if text.starts_with('{') {
+            parse_as(text, Json::Lines)
+        } else {
+            parse(text)
+        }
+    }
+
     /// In pieces if there are more than `few` places. A value of `None` deletes.
     fn changed(text: &str, targets: &[(usize, Path)], value: Option<&str>, few: usize) -> crate::Result<Changed> {
-        let tree = parse(text).valid()?;
+        let tree = read(text).valid()?;
         let mut editor = Editor::new(&tree)?;
         let new = value.unwrap_or_default().into();
         let set = |text: &Places, document, path: &Path| set(text, document, path, &new, OPTIONS);
@@ -864,7 +880,7 @@ mod tests {
         editor.finish()
     }
 
-    const TEXTS: [&str; 7] = [
+    const TEXTS: [&str; 9] = [
         "# the shop\nservices:\n  # one\n  web:\n    image: a # x\n    ports: [80, 443]\n    restart: no\n\n  # two\n  db:\n    \
          image: 'b'\n    # below\n\n  log:\n    image: \"c\"\n    run: |+\n      a\n      b\n\n  # last\n  end:\n    image: d\nnetworks: {a: 1}\n",
         "- name: a\n  image: x\n- name: b\n  image: y\n  # c\n\n- name: c\n-\n  image: z\n- {name: d, image: q}\n- &e\n  image: w\n- *e\n",
@@ -875,6 +891,9 @@ mod tests {
          {a: 4, image: 'e'}\n---\n# only a comment\n---\na: 5\nimage: 6 # last",
         "l:\n- - image: 1\n  - image: 2\n  - image: 3\n- [{image: 1}, {image: 2}, {image: 3}]\n- a: 1\n  image: 2\n  b: 3\n",
         "a:\n  b:\n    c:\n      image: 1\n      d: 2\n      image2: 3\n    e: {image: 1}\n  f: 1\ng: {image: 2}\n",
+        "{\r\n  \"a\": {\"image\": 1, \"b\": {\"image\": 2}},\r\n  \"services\": {\"image\": {\"ports\": [1, 2]},\"c\":{}},\r\n  \"d\": [{\"image\": \
+         3}, {\"image\":4 }]\r\n}\r\n",
+        "{\"image\": 1, \"a\": {\"image\": 2}}\r\n\r\n  {\"image\":{\"b\":[1]},\"services\":{\"x\":{\"ports\":[1, 2]}}}\r\n[{\"image\": 1}]\r\n[]\r\n7",
     ];
 
     #[test]
@@ -904,7 +923,7 @@ mod tests {
     fn pieces_give_the_same_text_as_one_place_after_the_other() {
         let mut count = 0;
         for text in TEXTS {
-            let tree = parse(text).valid().unwrap();
+            let tree = read(text).valid().unwrap();
             for path in [
                 "[**].image",
                 "[*]",

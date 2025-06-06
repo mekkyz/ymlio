@@ -27,11 +27,15 @@ pub(super) fn repair(tree: &Tree) -> Option<Repair> {
     let mut problem = tree.problems().first()?.clone();
     let mut causes: Vec<Problem> = Vec::new();
     let mut earlier: Vec<(usize, isize)> = Vec::new();
+    let syntax = match tree.syntax {
+        Syntax::JsonLines => Syntax::JsonLines,
+        _ => Syntax::Json5,
+    };
     for _ in 0..MOST_STEPS {
         let at = problem.place?.offset;
-        let step = steps(&text, problem.code, at)
+        let step = steps(&text, problem.code, at, syntax == Syntax::JsonLines)
             .into_iter()
-            .filter_map(|(edit, hint)| try_step(&text, edit, hint))
+            .filter_map(|(edit, hint)| try_step((&text, syntax), edit, hint))
             .filter(|step| place_of(step).is_none_or(|next| next > at))
             .max_by_key(|step| place_of(step).unwrap_or(usize::MAX))?;
         let original = earlier.iter().rev().fold(at, |at, (place, length)| {
@@ -62,9 +66,9 @@ fn place_of(step: &Step) -> Option<usize> {
     Some(next.place.map_or(0, |place| place.offset))
 }
 
-fn try_step(before: &str, edit: Edit, hint: &'static str) -> Option<Step> {
+fn try_step((before, syntax): (&str, Syntax), edit: Edit, hint: &'static str) -> Option<Step> {
     let text = apply(before, std::slice::from_ref(&edit)).ok()?;
-    let next = parse_json(&text, Syntax::Json5, Options::default())
+    let next = parse_json(&text, syntax, Options::default())
         .problems()
         .first()
         .cloned();
@@ -72,7 +76,7 @@ fn try_step(before: &str, edit: Edit, hint: &'static str) -> Option<Step> {
 }
 
 /// The changes worth trying. The last one wins if several are equally good.
-fn steps(text: &str, code: &str, at: usize) -> Vec<(Edit, &'static str)> {
+fn steps(text: &str, code: &str, at: usize, has_lines: bool) -> Vec<(Edit, &'static str)> {
     let insert = |place: usize, mark: &str| edit(place, place, mark);
     let quoted = |quote: &str| -> Vec<_> {
         let places = quote_places(text, at).into_iter();
@@ -111,7 +115,8 @@ fn steps(text: &str, code: &str, at: usize) -> Vec<(Edit, &'static str)> {
             } else {
                 "]"
             };
-            let end = end_before(text, text.len());
+            let end = if has_lines { line_end(text, at) } else { text.len() };
+            let end = end_before(text, end);
             let gap = if slice(text, at, end).contains('\n') { "\n" } else { "" };
             vec![(
                 insert(end, &format!("{gap}{close}")),

@@ -46,6 +46,7 @@ If the last entry of a map or a list goes, `{}` or `[]` is left. `set` always wr
 |---|---|
 | `.json`, `.jsonc`, `.code-workspace` | as JSON. Without comments, a text that is YAML but not JSON is read as YAML, as before |
 | `.json5` | as JSON5, with the [limits below](#json5) |
+| `.jsonl`, `.ndjson` | as [JSON Lines](#json-lines), with one value on each line |
 | `.yml`, `.yaml`, also `web.yml.j2` | always as YAML, where `//` is part of a text |
 | any other name, such as `.babelrc`, and `-` | as JSON with comments if it starts with `{` or `[`, has such comments, and makes no sense as YAML |
 
@@ -69,6 +70,37 @@ packages/api/package.json:3  license  changed
 
 Write the pattern in quotes, so that your shell leaves it alone. `**` leaves out `node_modules` and hidden folders. To find files there, name
 the folder in the pattern, as in `'.vscode/*.json'`.
+
+## JSON Lines
+
+In a `.jsonl` or `.ndjson` file, each line is a document of its own. Blank lines do not count. `--document 2` is the second value, and a
+path with `[**]` finds places in all of them:
+
+<!-- file: events.jsonl -->
+```json
+{"level": "info", "text": "start"}
+{"level": "error", "text": "disk full", "disk": {"free": 0}}
+{"level": "info", "text": "end"}
+```
+
+```console
+$ ymlio get events.jsonl '[**].text' --where level=error
+disk full
+$ ymlio set events.jsonl disk.free 12 --document 2
+changed events.jsonl (1 line changed, 2 stay exactly as they are)
+$ ymlio delete events.jsonl level --all-documents
+events.jsonl:1  level  removed
+events.jsonl:2  level  removed
+events.jsonl:3  level  removed
+changed events.jsonl (2 lines changed, 1 added, 1 removed)
+$ cat events.jsonl
+{"text": "start"}
+{"text": "disk full", "disk": {"free": 12}}
+{"text": "end"}
+```
+
+A new value always stays on its line. Such lines are also read from standard input and in a file with any name but `.yml` and `.yaml`, if
+each line is a whole map or list. Comments are refused. To remove a whole line, use `grep` or an editor.
 
 ## JSON5
 
@@ -125,7 +157,7 @@ package.json:3: possible repair: write a comma behind the entry above
 ## What does not work
 
 - `split`, `check` and `combine --into` refuse JSON with comments, because the parts are YAML files. JSON without comments can be split.
-- JSON Lines, with one value on each line, is not read.
+- `split` cannot take a file with JSON Lines apart, and `delete` cannot remove a whole line of it.
 - `patch` does not move the comments around a value along with it. A note says how many are gone.
 - A template such as `a.json.j2` with `{{ }}` outside of quotes is still read as YAML, and there comments with `//` are part of a text.
 - Half of a character, such as `"\ud83d"` without its second part, is refused.

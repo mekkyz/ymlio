@@ -263,8 +263,13 @@ pub fn lint_as(content: &[u8], json: Json, ignored: &[Rule]) -> Result<Report> {
         parse_with(text, options)
     };
     let mut tree = read(Templates::Never);
-    if matches!(json, Json::Expected | Json::Plain | Json::WithComments)
-        && tree.syntax != Syntax::Json
+    let wanted = match json {
+        Json::Expected | Json::Plain | Json::WithComments => Some(Syntax::Json),
+        Json::Lines => Some(Syntax::JsonLines),
+        Json::Never | Json::IfClear | Json::Json5 => None,
+    };
+    if let Some(wanted) = wanted
+        && tree.syntax != wanted
         && tree.problems().is_empty()
         && only_for_a_template(&tree).is_none()
         && !tree
@@ -277,7 +282,7 @@ pub fn lint_as(content: &[u8], json: Json, ignored: &[Rule]) -> Result<Report> {
             ..Options::default()
         };
         // it can be read as YAML, but not by a program that wants JSON
-        tree = parse_json(text, Syntax::Json, options);
+        tree = parse_json(text, wanted, options);
     }
     if let Some(problem) = tree.problems().first()
         && has_marks(text)
@@ -674,7 +679,11 @@ impl<'tree> Linter<'tree, '_> {
     /// A file with comments is for a program that allows the comma too.
     fn check_last_commas(&mut self) {
         let tree = self.tree;
-        let is_plain = tree.json() == Json::Plain || tree.json() == Json::Expected && tree.comments().next().is_none();
+        let is_plain = match tree.json() {
+            Json::Plain | Json::Lines => true,
+            Json::Expected => tree.comments().next().is_none(),
+            _ => false,
+        };
         if !is_plain || !tree.is_json() {
             return;
         }

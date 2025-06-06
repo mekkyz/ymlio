@@ -173,6 +173,10 @@ impl Source {
             let message = "this is JSON with comments, and its parts would be YAML files that cannot hold them";
             return Err(Failure::new(message).in_file(self.shown_name()));
         }
+        if tree.is_json_lines() && tree.documents().len() > 1 {
+            let message = "this file has a JSON value on each line, and only a single value can be taken apart";
+            return Err(Failure::new(message).in_file(self.shown_name()));
+        }
         Ok(parse(&self.text))
     }
 

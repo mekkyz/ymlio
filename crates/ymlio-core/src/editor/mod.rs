@@ -195,7 +195,7 @@ pub(crate) fn read_again(text: &str, syntax: Syntax) -> Tree<'_> {
     };
     match syntax {
         Syntax::Yaml | Syntax::Template => parse_with(text, options),
-        Syntax::Json | Syntax::Json5 => parse_json(text, syntax, options),
+        Syntax::Json | Syntax::Json5 | Syntax::JsonLines => parse_json(text, syntax, options),
     }
 }
 

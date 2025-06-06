@@ -91,9 +91,18 @@ pub fn parse_with(text: &str, options: Options) -> Tree<'_> {
     if options.json != Json::Never
         && let Some(tree) = json::parse(text, options)
     {
-        return tree;
+        // some programs write a value on each line and call the file .json
+        let lines = (options.json == Json::Expected && !tree.problems.is_empty())
+            .then(|| json::parse_unnamed_lines(text, options));
+        return lines.flatten().unwrap_or(tree);
     }
     let plain = Parser::new(text, options, Reading::Plain).parse();
+    if options.json == Json::IfClear
+        && !plain.problems.is_empty()
+        && let Some(tree) = json::parse_unnamed_lines(text, options)
+    {
+        return tree;
+    }
     if options.templates == Templates::Never || plain.problems.is_empty() || !template::has_marks(text) {
         return plain;
     }
@@ -127,6 +136,8 @@ enum Reading {
     Template,
     /// `{{ define }}` to `{{ end }}` is a single action, because its content is rendered elsewhere.
     WithoutDefinitions,
+    /// Each line is a document of its own.
+    Lines,
 }
 
 pub(crate) const MOST_REMARKS: usize = 100;
@@ -359,7 +370,7 @@ fn is_flow_mark(byte: Option<u8>) -> bool {
 impl<'text> Parser<'text> {
     fn new(text: &'text str, options: Options, reading: Reading) -> Parser<'text> {
         let (actions, links) = match reading {
-            Reading::Plain => (Vec::new(), Vec::new()),
+            Reading::Plain | Reading::Lines => (Vec::new(), Vec::new()),
             Reading::Template => template::read(text),
             Reading::WithoutDefinitions => template::read_without_definitions(text),
         };
@@ -395,7 +406,11 @@ impl<'text> Parser<'text> {
 
     fn parse(mut self) -> Tree<'text> {
         if u32::try_from(self.text.len()).is_ok_and(|length| length < u32::MAX) {
-            self.run();
+            if self.reading == Reading::Lines {
+                self.run_lines();
+            } else {
+                self.run();
+            }
         } else {
             self.problems.push(Finding::new(
                 0,
@@ -419,10 +434,10 @@ impl<'text> Parser<'text> {
             documents: self.documents,
             problems,
             remarks,
-            syntax: if self.reading == Reading::Plain {
-                Syntax::Yaml
-            } else {
-                Syntax::Template
+            syntax: match self.reading {
+                Reading::Plain => Syntax::Yaml,
+                Reading::Lines => Syntax::JsonLines,
+                Reading::Template | Reading::WithoutDefinitions => Syntax::Template,
             },
             json: self.options.json,
             lines,
@@ -445,6 +460,33 @@ impl<'text> Parser<'text> {
                 self.recover(*fault);
             }
         }
+    }
+
+    /// Every line is read as if the text ended there.
+    fn run_lines(&mut self) {
+        let text = self.text;
+        loop {
+            self.show(text, text.len());
+            let end = self.line_end(self.position);
+            if self.problems.len() >= self.options.most_problems {
+                self.take(TokenKind::Unread, text.len());
+                return;
+            }
+            self.show(text, end);
+            self.state = State::BetweenDocuments;
+            self.needs_start_mark = false;
+            self.run();
+            self.show(text, text.len());
+            if self.is_at_end(end) {
+                return;
+            }
+            self.take(TokenKind::Break, end + self.break_length(end));
+        }
+    }
+
+    fn show(&mut self, text: &'text str, end: usize) {
+        self.text = text.get(..end).unwrap_or(text);
+        self.bytes = self.text.as_bytes();
     }
 
     fn byte(&self, at: usize) -> Option<u8> {

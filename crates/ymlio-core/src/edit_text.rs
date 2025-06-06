@@ -96,9 +96,10 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     check_value(&tree, "")?;
     // then no line of the old value has to stay as it is
     let is_one_line = [&area.text, &edited].iter().any(|text| count_breaks(text.trim()) == 0);
+    let has_to_be_one_line = places.tree.syntax == Syntax::JsonLines && count_breaks(edited.trim()) > 0;
     let is_block = |id: NodeId| tree.node(id).is_collection() && !Places::new(&tree).is_flow(id);
     let is_yaml = places.tree.is_json() && tree.first_root().is_some_and(is_block);
-    let is_replaced = is_yaml || is_one_line && !is_json(&Places::new(&tree));
+    let is_replaced = has_to_be_one_line || is_yaml || is_one_line && !is_json(&Places::new(&tree));
     let json = as_json(places, &tree).filter(|_| is_replaced && !is_json5);
     if json.is_none() && places.tree.is_json() {
         check_value(&read_again(&edited, places.tree.syntax), "")?;

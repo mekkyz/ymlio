@@ -30,7 +30,10 @@ const MOST_WRITTEN: usize = 1 << 20;
 impl Editor<'_> {
     /// Applies a JSON Patch to a document, all of it or nothing.
     pub fn patch(&mut self, document: usize, patch: &str) -> Result<&mut Self> {
-        let tree = parse_as(patch, Json::IfClear);
+        let tree = match parse_as(patch, Json::IfClear) {
+            tree if tree.is_json_lines() => parse_plain(patch),
+            tree => tree,
+        };
         tree.check()
             .map_err(|problem| problem.during("the patch cannot be read"))?;
         let root = tree.first_root();

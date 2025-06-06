@@ -23,10 +23,12 @@ pub enum Json {
     WithComments,
     /// This is JSON5, as in `renovate.json5`.
     Json5,
+    /// A JSON value on each line, as in `events.jsonl`. A text that is not written so is read as [`Json::Expected`].
+    Lines,
 }
 
 impl Json {
-    /// Knows `.json`, `.jsonc`, `.code-workspace` and `.json5`, and that `web.yml.j2` is not JSON.
+    /// Knows `.json`, `.jsonc`, `.code-workspace`, `.json5`, `.jsonl` and `.ndjson`, and that `web.yml.j2` is not JSON.
     pub fn of_name(name: &str) -> Json {
         let last = name.rsplit(['/', '\\']).next().unwrap_or(name).to_lowercase();
         match last.rsplit_once('.').map(|(_, ending)| ending) {
@@ -37,6 +39,7 @@ impl Json {
             }
             Some("json") => Json::Expected,
             Some("json5") => Json::Json5,
+            Some("jsonl" | "ndjson") => Json::Lines,
             _ if last.split('.').skip(1).any(|ending| matches!(ending, "yml" | "yaml")) => Json::Never,
             _ => Json::IfClear,
         }
@@ -86,6 +89,16 @@ struct Comments {
 
 /// `None` if this has to be read as YAML.
 pub(super) fn parse(text: &str, options: Options) -> Option<Tree<'_>> {
+    if options.json == Json::Lines {
+        let lines = parse_json(text, Syntax::JsonLines, options);
+        if lines.problems.is_empty() {
+            return Some(lines);
+        }
+        let json = Json::Expected;
+        let mut whole = parse_with(text, Options { json, ..options });
+        whole.json = Json::Lines;
+        return Some(if whole.problems.is_empty() { whole } else { lines });
+    }
     let comments = find_comments(text);
     if comments.starts_with_bracket {
         return parse_with_comments(text, &comments, options);
@@ -93,7 +106,7 @@ pub(super) fn parse(text: &str, options: Options) -> Option<Tree<'_>> {
     if !options.json.is_named() {
         return None;
     }
-    let tree = read(text, &comments, options);
+    let tree = read(text, &comments, Reading::Plain, options);
     if !comments.has_value || !comments.spans.is_empty() && tree.problems.is_empty() {
         return Some(tree);
     }
@@ -107,10 +120,13 @@ fn without_first_bracket(text: &str, options: Options) -> Option<Tree<'_>> {
     }
     let open = first_bracket(text)?;
     let whole = format!("{open}{text}");
-    if !read(&whole, &find_comments(&whole), options).problems.is_empty() {
+    if !read(&whole, &find_comments(&whole), Reading::Plain, options)
+        .problems
+        .is_empty()
+    {
         return None;
     }
-    let mut tree = read(text, &find_comments(text), options);
+    let mut tree = read(text, &find_comments(text), Reading::Plain, options);
     let message = format!("the {open} at the start is missing");
     let problem = crate::Problem::new("missing-bracket", message, "add it").at(tree.place(0));
     tree.problems = vec![problem];
@@ -124,6 +140,18 @@ pub(crate) fn first_bracket(text: &str) -> Option<char> {
         ']' => Some('['),
         _ => None,
     }
+}
+
+/// Several lines with a map or a list on each, as many programs write them. `None` for everything else.
+pub(super) fn parse_unnamed_lines(text: &str, options: Options) -> Option<Tree<'_>> {
+    let mut lines = text.trim_start_matches(BYTE_ORDER_MARK).lines().map(str::trim);
+    let is_whole = |line: &str| line.starts_with(['{', '[']) && line.ends_with(['}', ']']);
+    if !lines.find(|line| !line.is_empty()).is_some_and(is_whole) {
+        return None;
+    }
+    let json = Json::Lines;
+    let tree = parse_json(text, Syntax::JsonLines, Options { json, ..options });
+    tree.problems.is_empty().then_some(tree)
 }
 
 /// Reads a value of a JSON file, which can also be a single word. `None` if this has to be read as YAML.
@@ -145,7 +173,7 @@ fn parse_with_comments<'text>(text: &'text str, comments: &Comments, options: Op
     if !has_comments && !is_named {
         return None;
     }
-    let tree = read(text, comments, options);
+    let tree = read(text, comments, Reading::Plain, options);
     let is_valid = tree.problems.is_empty();
     if !has_comments {
         let fits = is_valid && tree.syntax == Syntax::Json || options.json == Json::Json5;
@@ -175,11 +203,16 @@ fn without_json(options: Options) -> Options {
 
 /// Reads a text that is known to be JSON, also if it has mistakes.
 pub(crate) fn parse_json(text: &str, syntax: Syntax, options: Options) -> Tree<'_> {
+    let reading = if syntax == Syntax::JsonLines {
+        Reading::Lines
+    } else {
+        Reading::Plain
+    };
     let json = match syntax {
         Syntax::Json5 => Json::Json5,
         _ => options.json,
     };
-    let mut tree = read(text, &find_comments(text), Options { json, ..options });
+    let mut tree = read(text, &find_comments(text), reading, Options { json, ..options });
     if tree.problems.is_empty() && syntax != Syntax::Json5 && tree.syntax == Syntax::Json5 {
         tree.syntax = syntax;
         let at = check(&tree).ok().flatten().unwrap_or_default();
@@ -202,9 +235,10 @@ pub(crate) fn parse_json(text: &str, syntax: Syntax, options: Options) -> Tree<'
     tree
 }
 
-fn read<'text>(text: &'text str, comments: &Comments, options: Options) -> Tree<'text> {
+fn read<'text>(text: &'text str, comments: &Comments, reading: Reading, options: Options) -> Tree<'text> {
+    let has_lines = reading == Reading::Lines;
     let masked = masked(text, &comments.spans);
-    let tree = Parser::new(&masked, options, Reading::Plain).parse();
+    let tree = Parser::new(&masked, options, reading).parse();
     let mut tree = Tree {
         text,
         tokens: with_comments(&tree.tokens, &comments.spans),
@@ -213,6 +247,7 @@ fn read<'text>(text: &'text str, comments: &Comments, options: Options) -> Tree<
         problems: tree.problems,
         remarks: tree.remarks,
         syntax: match options.json {
+            _ if has_lines => Syntax::JsonLines,
             Json::Json5 => Syntax::Json5,
             _ => Syntax::Json,
         },
@@ -227,12 +262,17 @@ fn read<'text>(text: &'text str, comments: &Comments, options: Options) -> Tree<
     for problem in tree.problems.iter_mut().chain(&mut tree.remarks) {
         problem.place = problem.place.map(|place| lines.place(text, place.offset));
     }
-    let root = tree.roots().next().map(|root| tree.node(root).span);
-    let end = root
-        .filter(|root| tree.raw(*root).ends_with(['}', ']']))
-        .map_or(0, |root| root.end as usize);
+    // where the brackets of a document end
+    let is_closed = |span: &Span| tree.raw(*span).ends_with(['}', ']']);
+    let roots = tree.roots().map(|root| tree.node(root).span);
+    let ends: Vec<usize> = roots.filter(is_closed).map(|span| span.end as usize).collect();
+    let is_behind = |at: usize| {
+        let count = ends.partition_point(|end| *end <= at);
+        let end = count.checked_sub(1).and_then(|last| ends.get(last));
+        end.is_some_and(|end| !has_lines || *end > line_start(text, at))
+    };
     for problem in &mut tree.problems {
-        let is_behind = end > 0 && problem.place.is_some_and(|place| place.offset >= end);
+        let is_behind = problem.place.is_some_and(|place| is_behind(place.offset));
         let at = problem.place.map_or(0, |place| place.offset);
         let is_half = problem.code == "wrong-escape" && text.get(at..).is_some_and(|rest| rest.starts_with("\\u"));
         if is_half {
@@ -243,7 +283,10 @@ fn read<'text>(text: &'text str, comments: &Comments, options: Options) -> Tree<
         } else if problem.message.starts_with("a colon") && !is_behind {
             problem.message = "a colon is missing before this".into();
             problem.hint = "write it behind the key".into();
-        } else if let Some((message, hint)) = in_words_of_json(problem.code, is_behind) {
+        } else if has_lines && problem.code == "unclosed-bracket" {
+            problem.message = problem.message.replace("never closed", "not closed on its line");
+            problem.hint = "write each value on one line, or call the file .json if it is a single value".into();
+        } else if let Some((message, hint)) = in_words_of_json(problem.code, is_behind, has_lines) {
             (problem.message, problem.hint) = (message.into(), hint.into());
         }
     }
@@ -288,8 +331,7 @@ fn read<'text>(text: &'text str, comments: &Comments, options: Options) -> Tree<
         _ if first.is_none() => check(&tree),
         _ => Ok(None),
     };
-    // after a mistake the parser forgets the open brackets, so the next ones are only consequences
-    tree.problems.truncate(1);
+    keep_first(&mut tree.problems, has_lines);
     match own {
         Ok(None) => {}
         Ok(Some(_)) => tree.syntax = Syntax::Json5,
@@ -302,28 +344,41 @@ fn read<'text>(text: &'text str, comments: &Comments, options: Options) -> Tree<
     tree
 }
 
+/// After a mistake the parser forgets the open brackets, so the next ones are only consequences.
+fn keep_first(problems: &mut Vec<crate::Problem>, has_lines: bool) {
+    let line = |problem: &crate::Problem| problem.place.map(|place| place.line);
+    if has_lines {
+        problems.dedup_by_key(|problem| line(problem));
+    } else {
+        problems.truncate(1);
+    }
+}
+
 const WRONG_ESCAPE: (&str, &str) = ("JSON does not know this escape", "write \\\\ for a backslash");
 
 const ESCAPE_IN_JSON5: (&str, &str) = ("this escape cannot be read here", "write the character itself");
 
 /// The parser speaks of YAML and can show the text that it does not understand.
-fn in_words_of_json(code: &str, is_behind: bool) -> Option<(&'static str, &'static str)> {
+fn in_words_of_json(code: &str, is_behind: bool, has_lines: bool) -> Option<(&'static str, &'static str)> {
     // these are about the line and not about JSON
     if matches!(code, "merge-conflict" | "foreign-space") {
         return None;
     }
     if is_behind {
-        return Some((
-            MORE_TEXT,
-            "remove it, or put a comma between the values and [ ] around them",
-        ));
+        let hint = if has_lines {
+            "put each value on a line of its own"
+        } else {
+            "remove it, or put a comma between the values and [ ] around them"
+        };
+        return Some((MORE_TEXT, hint));
     }
     match code {
         "missing-comma" | "second-colon" => Some(("a comma is missing before this", "add it")),
         "extra-comma" | "wrong-bracket" | "unclosed-bracket" | "unclosed-quote" => None,
         "wrong-escape" => Some(WRONG_ESCAPE),
+        _ if has_lines => Some((NO_MEANING, "check the quotes and the commas on this line")),
         _ => Some((
-            "this has no meaning in JSON",
+            NO_MEANING,
             "check the quotes and the commas on this line and on the one above",
         )),
     }
@@ -333,6 +388,8 @@ const SINGLE_ESCAPE: (&str, &str) = (
     "a text in single quotes with a backslash cannot be read here",
     "write it in double quotes",
 );
+
+const NO_MEANING: &str = "this has no meaning in JSON";
 
 fn other_line_end(text: &str, comments: &[Span]) -> Option<usize> {
     comments.iter().find_map(|comment| {
@@ -569,9 +626,12 @@ fn is_meant_as_yaml(yaml: &Tree, comments: &Comments, is_valid_json: bool) -> bo
 
 /// Finds what YAML allows and JSON does not. Returns the first place that only JSON5 allows.
 fn check(tree: &Tree) -> Result<Option<u32>, Finding> {
+    let has_lines = tree.syntax == Syntax::JsonLines;
     let wrong_mark = |token: &Token| {
         let at = token.span.start as usize;
         let (message, hint) = match token.kind {
+            TokenKind::Comment if has_lines => ("a file with a JSON value on each line has no comments", "remove it"),
+            TokenKind::ByteOrderMark if at > 0 => ("the invisible mark U+FEFF has no meaning here", "remove it"),
             TokenKind::Comment if tree.raw(token.span).starts_with('#') => (
                 "JSON has no comments with #",
                 "write // in front of the comment, if the program that reads the file knows it",
@@ -595,7 +655,7 @@ fn check(tree: &Tree) -> Result<Option<u32>, Finding> {
     if let Some(finding) = tree.tokens.iter().find_map(wrong_mark) {
         return Err(finding);
     }
-    if let Some(second) = tree.documents.get(1) {
+    if let Some(second) = tree.documents.get(1).filter(|_| !has_lines) {
         return Err(Finding::new(
             second.span.start as usize,
             "not-json",

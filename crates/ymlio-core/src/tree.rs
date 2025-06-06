@@ -204,6 +204,14 @@ pub(crate) enum Syntax {
     Json,
     /// With single quotes, keys without quotes or numbers such as `0xFF`.
     Json5,
+    /// A value on each line, without comments.
+    JsonLines,
+}
+
+impl Syntax {
+    pub(crate) fn is_json(self) -> bool {
+        matches!(self, Syntax::Json | Syntax::Json5 | Syntax::JsonLines)
+    }
 }
 
 /// A step of a walk.
@@ -307,7 +315,12 @@ impl<'text> Tree<'text> {
 
     /// True if the text was read as JSON, see [`Json`].
     pub fn is_json(&self) -> bool {
-        matches!(self.syntax, Syntax::Json | Syntax::Json5)
+        self.syntax.is_json()
+    }
+
+    /// True if the text was read as JSON with a value on each line.
+    pub fn is_json_lines(&self) -> bool {
+        self.syntax == Syntax::JsonLines
     }
 
     /// Reads another version of the same file.

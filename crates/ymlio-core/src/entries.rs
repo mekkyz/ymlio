@@ -400,6 +400,8 @@ impl<'text> Places<'text> {
             document.span.start as usize + 3
         } else if document.has_start_mark {
             document.span.start as usize
+        } else if number > 0 {
+            span.start as usize
         } else {
             // only the first document can have a ... in its own region
             let mark = self.last_end_mark(document.span.start as usize);

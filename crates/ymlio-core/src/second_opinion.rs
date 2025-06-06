@@ -38,7 +38,8 @@ mod granit {
     use super::SecondOpinion;
     use crate::parser::without_comments;
     use crate::problem::{Problem, Result};
-    use crate::tree::{Kind, NodeId, Style, Tree, Visit};
+    use crate::text::BYTE_ORDER_MARK;
+    use crate::tree::{Kind, NodeId, Style, Syntax, Tree, Visit};
     use granit_parser::{Event, Parser, ScalarStyle};
     use std::borrow::Cow;
     use std::collections::HashMap;
@@ -78,7 +79,9 @@ mod granit {
     }
 
     fn compare_with(tree: &Tree, is_like_libyaml: bool) -> Result<SecondOpinion> {
-        let text = if tree.is_json() {
+        let text = if tree.syntax == Syntax::JsonLines {
+            as_documents(tree.text())
+        } else if tree.is_json() {
             without_comments(tree)
         } else {
             Cow::Borrowed(tree.text())
@@ -114,6 +117,18 @@ mod granit {
             }
         }
         Ok(SecondOpinion::Agrees)
+    }
+
+    /// It does not know that a line can be a document.
+    fn as_documents(text: &str) -> Cow<'_, str> {
+        let lines = text.trim_start_matches(BYTE_ORDER_MARK).split(['\n', '\r']);
+        let mut documents = String::with_capacity(text.len() + text.len() / 8);
+        for line in lines.filter(|line| !line.trim_matches([' ', '\t']).is_empty()) {
+            documents.push_str("--- ");
+            documents.push_str(line);
+            documents.push('\n');
+        }
+        documents.into()
     }
 
     const HINT: &str = "nothing was written, write this place in a simpler way or report it";
