@@ -279,3 +279,36 @@ fn a_part_with_comments_is_refused() {
     }
     assert_eq!(place.read("x.yml"), file);
 }
+
+#[test]
+fn diff_and_why_read_the_comments() {
+    let place = Workplace::new(&[
+        ("a.jsonc", SETTINGS),
+        (
+            "b.jsonc",
+            &SETTINGS.replace("es5", "es6").replace("the target", "a target"),
+        ),
+    ]);
+    place.run(&["diff", "a.jsonc", "b.jsonc"]).says(1, &[]);
+    let ran = place.run(&["diff", "a.jsonc", "b.jsonc"]);
+    assert!(
+        ran.output.starts_with("~ compilerOptions.target: es5 -> es6\n"),
+        "{}",
+        ran.output
+    );
+    let ran = place.run(&["why", "a.jsonc", "compilerOptions.strict"]);
+    assert!(
+        ran.code == 0 && ran.output.contains("line 5, column 15"),
+        "{}",
+        ran.output
+    );
+}
+
+#[test]
+fn an_empty_json_file_gets_json() {
+    for (name, expected) in [("a.json", "{\"a\": 1}"), ("a.jsonl", "{\"a\": 1}"), ("a.yml", "a: 1")] {
+        let place = Workplace::new(&[(name, "")]);
+        place.run(&["set", name, "a", "1", "--create"]).says(0, &[]);
+        assert_eq!(place.read(name).trim_end(), expected);
+    }
+}
