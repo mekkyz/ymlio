@@ -4,7 +4,7 @@ use crate::anchors::Unreadable;
 use crate::change::Edit;
 use crate::editor::read_again;
 use crate::entries::{Places, is_gap};
-use crate::lines::{count_breaks, line_end};
+use crate::lines::{count_breaks, line_end, lines};
 use crate::parser::template::find_actions;
 use crate::problem::{Problem, Result};
 use crate::proof::{MISTAKE, difference};
@@ -389,11 +389,11 @@ fn count(sorted: &[Cow<str>], wanted: &str) -> usize {
 }
 
 /// The lines of a comment such as `/* */` move with the value that they are in.
-fn without_margins(comment: &str) -> Cow<'_, str> {
+pub(crate) fn without_margins(comment: &str) -> Cow<'_, str> {
     if count_breaks(comment) == 0 {
         return comment.into();
     }
-    comment.lines().map(str::trim).collect::<Vec<_>>().join("\n").into()
+    lines(comment).map(str::trim).collect::<Vec<_>>().join("\n").into()
 }
 
 /// The template actions must be the same in the same order, and nothing else may look like the start of one.

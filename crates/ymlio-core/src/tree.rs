@@ -2,7 +2,7 @@
 
 use crate::anchors::Anchors;
 use crate::find::LargeMaps;
-use crate::parser::{Json, parse_as};
+use crate::parser::{Json, parse_as, parse_part};
 use crate::problem::Problem;
 use crate::text::{Lines, Place, Span};
 use std::num::NonZeroU32;
@@ -326,6 +326,13 @@ impl<'text> Tree<'text> {
     /// Reads another version of the same file.
     pub fn read_again<'other>(&self, text: &'other str) -> Tree<'other> {
         parse_as(text, self.json)
+    }
+
+    /// Reads a `.json` file that was split off from this JSON text. It can also be a single word.
+    pub fn read_part<'other>(&self, text: &'other str) -> Tree<'other> {
+        let is_json5 = self.syntax == Syntax::Json5 || self.json == Json::Json5;
+        let syntax = if is_json5 { Syntax::Json5 } else { Syntax::Json };
+        parse_part(text, syntax, self.json)
     }
 
     /// What the name of the file said about JSON in it.

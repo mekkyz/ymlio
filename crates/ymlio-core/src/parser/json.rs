@@ -201,6 +201,22 @@ fn without_json(options: Options) -> Options {
     }
 }
 
+/// Reads a JSON text or a part of it, which can also be a single word. An empty one is a mistake.
+pub(crate) fn parse_part(text: &str, syntax: Syntax, json: Json) -> Tree<'_> {
+    let options = Options {
+        templates: Templates::Never,
+        json: if json.is_named() { json } else { Json::Expected },
+        ..Options::default()
+    };
+    let mut tree = parse_json(text, syntax, options);
+    if !find_comments(text).has_value {
+        let hint = "write null, or delete the file if its entry has to go";
+        let problem = crate::Problem::new("no-value", "there is no value in the file", hint);
+        tree.problems = vec![problem.at(tree.place(0))];
+    }
+    tree
+}
+
 /// Reads a text that is known to be JSON, also if it has mistakes.
 pub(crate) fn parse_json(text: &str, syntax: Syntax, options: Options) -> Tree<'_> {
     let reading = if syntax == Syntax::JsonLines {

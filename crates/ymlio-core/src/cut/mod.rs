@@ -1,9 +1,11 @@
 //! Cuts a part out of a text so that it is valid YAML on its own.
 
+mod json;
 mod pieces;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use json::{JsonPart, Line, Remark};
 pub(crate) use pieces::{Piece, Pieces};
 
 use crate::change::{Edit, apply};

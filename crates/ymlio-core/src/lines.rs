@@ -91,6 +91,14 @@ pub(crate) fn count_breaks(text: &str) -> usize {
     lines(text).filter(|line| line.ends_with(['\n', '\r'])).count()
 }
 
+/// Between two words, so the first and the last line do not count.
+pub(crate) fn blank_lines_between(gap: &str) -> usize {
+    let below = lines(gap).skip(1);
+    below
+        .filter(|line| line.ends_with(['\n', '\r']) && is_blank_line(line, 0))
+        .count()
+}
+
 /// `\n` if there is none.
 pub(crate) fn first_break(text: &str) -> &str {
     let end = line_end(text, 0);

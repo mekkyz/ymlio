@@ -119,6 +119,7 @@ impl PartOptions {
             name_pattern: self.name_pattern.as_deref(),
             only,
             import: Some(&import),
+            ..SplitOptions::default()
         })
     }
 
