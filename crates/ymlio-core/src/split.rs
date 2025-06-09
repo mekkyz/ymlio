@@ -278,11 +278,14 @@ impl<'t> Planner<'_, 't> {
             let name = match (self.options.name_pattern, key) {
                 (Some(pattern), _) => subject.file_name(pattern),
                 (None, Some(key)) if has_routes => Ok(format.route_name(key)),
-                (None, Some(key)) => format.file_name(key, mark.is_some()).ok_or_else(|| {
-                    let message = format!("the key {} gives no usable file name", excerpt(key));
-                    Problem::new("wrong-name", message, format.hint())
-                        .at(tree.place_of(entry.key.unwrap_or(entry.value)))
-                }),
+                (None, Some(key)) => {
+                    let Some(name) = format.file_name(key, mark.is_some()) else {
+                        let message = format!("the key {} gives no usable file name", excerpt(key));
+                        let place = tree.place_of(entry.key.unwrap_or(entry.value));
+                        return Err(Problem::new("wrong-name", message, format.hint()).at(place));
+                    };
+                    Ok(name)
+                }
                 (None, None) if subject.is_kubernetes_object() => {
                     subject.file_name(&format!("{{kind}}-{{name}}{}", format.ending()))
                 }

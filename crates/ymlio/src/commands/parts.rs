@@ -5,8 +5,8 @@ use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::{folded, read_content};
 use crate::input::{
-    STANDARD_INPUT, Source, decode, explain, explain_folder, is_inside, is_same_file, joined, note_stopped,
-    note_stopped_in, read_below, settle_folder, shown_name, similar_name,
+    STANDARD_INPUT, Source, decode, explain, explain_folder, explained, is_inside, is_same_file, joined, note_stopped,
+    note_stopped_in, read_below, settle_folder, shown_name, similar_name, valid_part,
 };
 use crate::output::{plural, say_note, some_of};
 use crate::places::{Choice, Named, Wanted};
@@ -16,10 +16,11 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path as Folder;
-use ymlio_core::{File, Kind, Path, Plan, SplitBy, SplitOptions, Tree, is_yaml_name};
+use ymlio_core::{File, Kind, PartFormat, Path, Plan, SplitBy, SplitOptions, Tree};
 
 /// How a file is taken apart.
 pub(super) struct PartOptions {
+    pub(super) format: PartFormat,
     by: SplitBy,
     typed_by: Option<String>,
     at: Option<Wanted>,
@@ -47,6 +48,10 @@ impl PartOptions {
                 "name",
                 "PATTERN",
                 "The names of the files, such as\n'{namespace}/{kind}-{name}.yml'",
+            ))
+            .arg(super::switch(
+                "json",
+                "The parts of a JSON file are .json files, with // too",
             ))
             .arg(super::switch(
                 "allow-outside",
@@ -77,6 +82,11 @@ impl PartOptions {
             None => line,
         };
         Ok(PartOptions {
+            format: if call.has("json") {
+                PartFormat::Json
+            } else {
+                PartFormat::Yaml
+            },
             by,
             typed_by,
             at,
@@ -114,13 +124,21 @@ impl PartOptions {
         };
         let import = |wanted: &str| read_import(folder, wanted, self.has_files_outside);
         run(&SplitOptions {
+            format: self.format,
             by: self.by,
             at: place,
             name_pattern: self.name_pattern.as_deref(),
             only,
             import: Some(&import),
-            ..SplitOptions::default()
         })
+    }
+
+    /// Reads a part of the text with this tree.
+    pub(super) fn part_tree<'text>(&self, tree: &Tree, place: &str, text: &'text str) -> Result<Tree<'text>> {
+        match self.format {
+            PartFormat::Yaml => valid_part(place, text),
+            PartFormat::Json => explained(place, tree.read_part(text)),
+        }
     }
 
     pub(super) fn plan(&self, call: &Call, source: &Source, tree: &Tree, only: &[String]) -> Result<Plan> {
@@ -187,6 +205,9 @@ impl PartOptions {
                 words.push(format!("{flag} {}", shell_word(value)));
             }
         }
+        if self.format == PartFormat::Json {
+            words.push("--json".into());
+        }
         if self.has_files_outside {
             words.push("--allow-outside".into());
         }
@@ -234,6 +255,7 @@ fn read_import(folder: &Folder, wanted: &str, may_be_outside: bool) -> std::resu
 /// The files in the folder of a split.
 #[derive(Default)]
 pub(super) struct PartFiles {
+    format: PartFormat,
     /// Parts with an entry, and new ones.
     pub(super) files: Vec<File>,
     pub(super) folders: Vec<String>,
@@ -249,8 +271,11 @@ pub(super) struct PartFiles {
 
 impl PartFiles {
     /// Reads the parts, and all other files in the folder that could be new ones.
-    pub(super) fn read(call: &Call, plan: &Plan, name: &str, folder: &str) -> Result<PartFiles> {
-        let mut result = PartFiles::default();
+    pub(super) fn read(call: &Call, format: PartFormat, plan: &Plan, name: &str, folder: &str) -> Result<PartFiles> {
+        let mut result = PartFiles {
+            format,
+            ..PartFiles::default()
+        };
         let mut known: HashMap<String, &str> = HashMap::new();
         for planned in plan.files() {
             known.insert(folded(&planned.name), &planned.name);
@@ -279,7 +304,7 @@ impl PartFiles {
                 continue;
             }
             let part = File {
-                is_text: !is_yaml_name(&other.name),
+                is_text: !format.is_name(&other.name),
                 ..File::yaml(&other.name, "")
             };
             if result.is_mixed || !plan.takes(&part) {
@@ -295,6 +320,13 @@ impl PartFiles {
         Ok(result)
     }
 
+    /// The same call for `.json` files, if the folder of a JSON file has some.
+    pub(super) fn json_tip(&self, call: &Call, source: &Source) -> Option<String> {
+        let is_json = |name: &String| PartFormat::Json.is_name(name);
+        let has_some = self.format == PartFormat::Yaml && self.left_out.iter().any(is_json);
+        (has_some && is_json(&source.name)).then(|| format!("{} works with .json files", call.with("--json")))
+    }
+
     pub(super) fn say_left_out(&self, name: &str) {
         const MOST_SHOWN: usize = 3;
         if self.left_out.is_empty() {
@@ -305,13 +337,17 @@ impl PartFiles {
         say_note(if self.is_mixed {
             format!("{name} is in the same folder, so files without an entry do not count as new parts: {names}")
         } else {
-            format!("files that are not YAML have no place in {name} and are left out: {names}")
+            let kind = match self.format {
+                PartFormat::Yaml => "YAML",
+                PartFormat::Json => "JSON",
+            };
+            format!("files that are not {kind} have no place in {name} and are left out: {names}")
         });
     }
 }
 
 /// Says which files in the folder have no entry any more. A split does not delete them.
-pub(super) fn say_old_parts(call: &Call, plan: &Plan, source: &Source, folder: &str) {
+pub(super) fn say_old_parts(call: &Call, format: PartFormat, plan: &Plan, source: &Source, folder: &str) {
     const MOST_SHOWN: usize = 5;
     let others = files_in(call, folder);
     let is_source = |other: &FoundFile| source.name != STANDARD_INPUT && is_same_file(&other.place, &source.name);
@@ -320,7 +356,7 @@ pub(super) fn say_old_parts(call: &Call, plan: &Plan, source: &Source, folder: &
     }
     let known: HashSet<String> = plan.files().iter().map(|file| folded(&file.name)).collect();
     let is_old = |other: &FoundFile| {
-        let is_text = !is_yaml_name(&other.name);
+        let is_text = !format.is_name(&other.name);
         let part = File {
             is_text,
             ..File::yaml(&other.name, "")

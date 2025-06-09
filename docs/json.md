@@ -102,6 +102,61 @@ $ cat events.jsonl
 A new value always stays on its line. Such lines are also read from standard input and in a file with any name but `.yml` and `.yaml`, if
 each line is a whole map or list. Comments are refused. To remove a whole line, use `grep` or an editor.
 
+## One file for each key
+
+`split --json` takes a JSON file apart into `.json` files. A comment above a key or behind it goes into the file of this key:
+
+```console
+$ ymlio split tsconfig.json --at compilerOptions -o options --json
+created options/target.json
+created options/strict.json
+created options/lib.json
+the way back: ymlio combine options --into tsconfig.json --at compilerOptions --json
+$ cat options/target.json
+"es2022" // old browsers
+```
+
+Change these files, delete some or add new ones. `check` says what is different, and `combine` puts everything back, with the same flags:
+
+```console
+$ echo '"es2023" // since May' > options/target.json
+$ echo '"nodenext"' > options/module.json
+$ rm options/lib.json
+$ ymlio check tsconfig.json options --at compilerOptions --json
+options/target.json: ~ the whole document: es2022 -> es2023
+options/lib.json: the file is missing
+options/module.json: the file has no entry in tsconfig.json
+tsconfig.json: 2 of 3 parts are missing or different
+1 file in options is new
+  tip: ymlio combine options --into tsconfig.json --at compilerOptions --json puts the parts into tsconfig.json
+  tip: ymlio split tsconfig.json -o options --force --at compilerOptions --json writes the parts again
+$ ymlio combine options --into tsconfig.json --at compilerOptions --json --delete
+replaced: compilerOptions.target (line 4) with options/target.json
+removed: compilerOptions.lib (line 6), because options/lib.json is gone
+new: compilerOptions.module from options/module.json
+changed tsconfig.json (1 line changed, 1 added, 1 removed, 7 stay exactly as they are)
+$ cat tsconfig.json
+{
+  // what the browsers get
+  "compilerOptions": {
+    "target": "es2023", // since May
+    "strict": true,
+    "module": "nodenext",
+  },
+  "include": ["src/**/*"]
+}
+```
+
+- A file has the name of its key plus `.json`, and a new file gives a key without this ending. Other files in the folder are left out.
+- Some keys are no file names, such as an empty one in a `package-lock.json`, or one with `/` at its end. `--name '{index}.json'` numbers
+  the files.
+- A comment line directly below an entry belongs to it if an empty line follows, otherwise to the next one. Comments around the brackets
+  that are taken apart stay in the file.
+- `__RAW` and `__IMPORT` are keys like all others here.
+
+Without `--json` the parts are `.yml` files. They cannot hold comments with `//`, so JSON with comments needs the flag. The rest is as
+in [the guide for YAML](way-back.md).
+
 ## JSON5
 
 Single quotes, keys without quotes and numbers such as `0xFF` are read, and a new value gets double quotes. Some things that JSON5 allows
@@ -156,7 +211,8 @@ package.json:3: possible repair: write a comma behind the entry above
 
 ## What does not work
 
-- `split`, `check` and `combine --into` refuse JSON with comments, because the parts are YAML files. JSON without comments can be split.
+- `split`, `check` and `combine --into` refuse JSON with comments without `--json`, because the parts would be YAML files.
+- `combine` without `--into` makes only YAML files.
 - `split` cannot take a file with JSON Lines apart, and `delete` cannot remove a whole line of it.
 - `patch` does not move the comments around a value along with it. A note says how many are gone.
 - A template such as `a.json.j2` with `{{ }}` outside of quotes is still read as YAML, and there comments with `//` are part of a text.

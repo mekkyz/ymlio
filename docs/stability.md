@@ -50,7 +50,7 @@ files that end with `.json`, `.jsonc`, `.code-workspace`, `.json5`, `.jsonl` or 
 
 - JSON with `//` or `/* */`: the comments are no longer part of a key or a value, also in a file such as `.babelrc`, in standard input and
   in the operations for `patch`.
-- `split`, `check` and `combine --into` stop at JSON with comments, also if a part is such a file.
+- `split`, `check` and `combine --into` stop at JSON with comments, also if a part is such a file, unless they get `--json`.
 - A file with such comments is refused if it is broken as JSON, also if YAML could read it by taking a comment for text.
 - The first entry of `{}`, `[]` or an empty file is written as `{"a": 1}` or `[1]`. Before, it was `a: 1` or `- 1`. A text in place of the
   whole `{}` or `[]` gets double quotes.

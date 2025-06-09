@@ -12,7 +12,7 @@ use crate::writing::{past, private_mode, write_all};
 use clap::{Arg, ArgAction, Command, ValueHint};
 use std::path::Path;
 use ymlio_core::text::visible;
-use ymlio_core::{Plan, json};
+use ymlio_core::{PartFormat, Plan, json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "split",
@@ -43,11 +43,10 @@ A value with __RAW or __IMPORT is written in another way:
 
 Everything is checked before the first file is written. Files with other content
 are only overwritten with --force, and no file is ever deleted. With -o, a note
-names the old parts that have no entry any more. With one name after --only, the
-part is also printed.
+names old parts without an entry. With --only NAME, the part is also printed.
 
 'ymlio combine DIR --into FILE' puts changed parts back, 'ymlio check FILE DIR'
-tells whether both still fit. Both need the same --at, --by and --name.",
+tells whether both still fit. Both need the same --at, --by, --name and --json.",
     usage: "FILE [OPTIONS]",
     examples: "
   ymlio split compose.yml --at services -o services --dry-run
@@ -103,7 +102,7 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let mut source = Source::read(call, &named.file)?;
     source.text = without_old_header(&source.text).to_string();
-    let tree = source.tree_for_parts()?;
+    let tree = source.tree_for_parts(call, options.format)?;
     let plan = options.plan(call, &source, &tree, &only)?;
     if plan.files().is_empty() && plan.folders().is_empty() {
         let message = "there is nothing to split, the map or the list is empty";
@@ -111,7 +110,7 @@ fn run(call: &Call) -> Result<Answer> {
     }
     if call.has("stdout") {
         say_notes(source.shown_name(), plan.notes());
-        return print_parts(&plan);
+        return print_parts(&plan, options.format);
     }
     let folder = call.value("output").unwrap_or_else(|| ".".into());
     let is_input = |name: &str| source.name != STANDARD_INPUT && is_same_file(&source.name, joined(&folder, name));
@@ -131,7 +130,7 @@ fn run(call: &Call) -> Result<Answer> {
     )?;
     say_notes(source.shown_name(), plan.notes());
     if only.is_empty() && call.is_given("output") {
-        say_old_parts(call, &plan, &source, &folder);
+        say_old_parts(call, options.format, &plan, &source, &folder);
     }
     if is_trial {
         print_trial(&plan, &outcome, &folder, has_json)?;
@@ -221,10 +220,14 @@ fn say_results(outcome: &Outcome, folder: &str) {
 }
 
 /// Several parts become one stream with their names as comments.
-fn print_parts(plan: &Plan) -> Result<Answer> {
+fn print_parts(plan: &Plan, format: PartFormat) -> Result<Answer> {
     if let [file] = plan.files() {
         print_text(&file.part.text)?;
         return Ok(Answer::Fine);
+    }
+    if format == PartFormat::Json {
+        let message = "several .json parts are no JSON together, so only one can be printed";
+        return Err(Failure::new(message).tip("name it with --only"));
     }
     if let Some(file) = plan.files().iter().find(|file| file.mark.is_some()) {
         let message = format!(

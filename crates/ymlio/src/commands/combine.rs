@@ -20,8 +20,8 @@ use std::io::ErrorKind;
 use std::path::Path;
 use ymlio_core::text::excerpt;
 use ymlio_core::{
-    Changed, Comment, File, Kind, NodeId, Path as YamlPath, Problem, RAW_MARK, Step, Tree, combine_documents, extend,
-    is_yaml_name, short_key,
+    Changed, Comment, File, Kind, NodeId, PartFormat, Path as YamlPath, Problem, RAW_MARK, Step, Tree,
+    combine_documents, extend, is_yaml_name, short_key,
 };
 
 pub(super) const ENTRY: Entry = Entry {
@@ -31,12 +31,11 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Put files together into one YAML file",
     text: "
 --into puts the parts of 'ymlio split' back into the file they come from, with
-the same --at, --by and --name. The order, the keys and every line that is the
-same in a part stay as they are. New files in DIR are added at the end.
+the same --at, --by, --name and --json. The order, the keys and every line that
+is the same in a part stay as they are. New files in DIR are added at the end.
 
 What is in DIR counts, even if FILE has changed since the split. Every replaced
-part is named, and --dry-run shows the lines, with the changed comments that
-'ymlio check' leaves out.
+part is named. --dry-run shows the lines, also comments that 'check' leaves out.
 
 Without --into, the new file has one key for each file, and the key is its name.
 Comments stay. Files that do not end with .yml or .yaml are kept as a text below
@@ -64,7 +63,7 @@ entry without a file, or if it is not from ymlio, this needs --force.",
 };
 
 /// Flags that need `--into`.
-const ONLY_INTO: &[&str] = &["delete", "at", "by", "name", "allow-outside"];
+const ONLY_INTO: &[&str] = &["delete", "at", "by", "name", "json", "allow-outside"];
 const NEVER_INTO: &[&str] = &["output", "stdout", "extend", "documents", "short-keys", "force"];
 
 fn define(command: Command) -> Command {
@@ -265,9 +264,13 @@ fn put_back_tip(call: &Call, target: &Target) -> String {
     };
     let source = Source::read(call, &target.output).ok();
     let command = source.filter(|_| Path::new(folder).is_dir()).and_then(|source| {
-        let options = PartOptions::of(call, "", &Named::read("")).ok()?;
-        let place = options.probable_place(&source, &source.tree_for_parts().ok()?, folder)?;
-        Some(options.way_back(&target.output, folder, place.as_ref()))
+        [PartFormat::Yaml, PartFormat::Json].into_iter().find_map(|format| {
+            let mut options = PartOptions::of(call, "", &Named::read("")).ok()?;
+            options.format = format;
+            let tree = source.tree_for_parts(call, format).ok()?;
+            let place = options.probable_place(&source, &tree, folder)?;
+            Some(options.way_back(&target.output, folder, place.as_ref()))
+        })
     });
     command.map_or_else(String::new, |command| format!("{command} puts the parts back into it"))
 }

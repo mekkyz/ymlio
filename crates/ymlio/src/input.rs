@@ -11,7 +11,7 @@ use std::path::{Component, Path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use ymlio_core::lint::lint_as;
 use ymlio_core::suggest::closest;
-use ymlio_core::{Json, Tree, is_yaml_name, parse, parse_named, text};
+use ymlio_core::{Json, PartFormat, Tree, is_yaml_name, parse, parse_named, parse_only_json, text};
 
 pub(crate) const STANDARD_INPUT: &str = "-";
 
@@ -163,21 +163,38 @@ impl Source {
         valid(self.shown_name(), &self.text)
     }
 
-    /// To take the file apart. The parts are YAML files, and YAML has no comments with `//`.
-    pub(crate) fn tree_for_parts(&self) -> Result<Tree<'_>> {
+    /// To take the file apart. YAML files cannot hold comments with `//`.
+    pub(crate) fn tree_for_parts(&self, call: &Call, format: PartFormat) -> Result<Tree<'_>> {
         let tree = self.tree()?;
+        if tree.is_json_lines() && tree.documents().len() > 1 {
+            let message = "this file has a JSON value on each line, and only a single value can be taken apart";
+            return Err(Failure::new(message).in_file(self.shown_name()));
+        }
+        if format == PartFormat::Json {
+            return self.json_tree(tree);
+        }
         if !tree.is_json() {
             return Ok(tree);
         }
         if tree.comments().next().is_some() {
             let message = "this is JSON with comments, and its parts would be YAML files that cannot hold them";
-            return Err(Failure::new(message).in_file(self.shown_name()));
-        }
-        if tree.is_json_lines() && tree.documents().len() > 1 {
-            let message = "this file has a JSON value on each line, and only a single value can be taken apart";
-            return Err(Failure::new(message).in_file(self.shown_name()));
+            let tip = format!("{} works with .json files", call.with("--json"));
+            return Err(Failure::new(message).in_file(self.shown_name()).tip(tip));
         }
         Ok(parse(&self.text))
+    }
+
+    fn json_tree<'text>(&'text self, tree: Tree<'text>) -> Result<Tree<'text>> {
+        const TIP: &str = "leave out --json, then the parts are .yml files";
+        if tree.is_json() {
+            return Ok(tree);
+        }
+        if Json::of_name(&self.name) == Json::Never {
+            let message = "this is a YAML file, and only a JSON file has .json files as parts";
+            return Err(Failure::new(message).in_file(self.shown_name()).tip(TIP));
+        }
+        // standard input has no name that says JSON, but the flag does
+        explained(self.shown_name(), parse_only_json(&self.text)).map_err(|failure| failure.tip(TIP))
     }
 
     /// For one of many files. `None` for a template, also if it can only be read after it has run.
@@ -204,7 +221,11 @@ pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'
 
 /// Reads a text as YAML or as a template, and explains a broken one.
 pub(crate) fn valid<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
-    let tree = parse_named(name, text);
+    explained(name, parse_named(name, text))
+}
+
+/// The tree, or the explanation of its first mistake.
+pub(crate) fn explained<'text>(name: &str, tree: Tree<'text>) -> Result<Tree<'text>> {
     match broken::explain(name, &tree) {
         Some(broken) => Err(broken.into()),
         None => Ok(tree),

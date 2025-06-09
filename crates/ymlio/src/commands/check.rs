@@ -4,14 +4,14 @@ use super::parts::{PartFiles, PartOptions, about_twin, open_folder, parts_of, re
 use super::{Entry, Group, json_format, wants_json, yaml_file};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, joined, valid_part, without_old_header};
+use crate::input::{STANDARD_INPUT, Source, joined, without_old_header};
 use crate::output::{plural, print_bytes, say, say_tip};
 use crate::places::Named;
 use clap::{Arg, Command, ValueHint};
 use std::path::Path;
 use ymlio_core::compare::{Data, Difference, MOST_DIFFERENCES, compare};
 use ymlio_core::text::visible;
-use ymlio_core::{PlannedFile, json};
+use ymlio_core::{PartFormat, PlannedFile, Tree, json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "check",
@@ -20,12 +20,13 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Check that a file and its parts match",
     text: "
 Compares the parts in DIR with the ones that 'ymlio split' would write. Use the
-same --at, --by and --name as for the split. Without DIR it is this folder.
+same --at, --by, --name and --json as for the split. Without DIR it is this
+folder.
 
   ~ the value in FILE -> the value in the part
   + only in the part    - only in FILE    > at another place
 
-YAML parts are compared by meaning, so a changed comment is no difference here.
+YAML and JSON are compared by meaning, so a changed comment is no difference.
 'ymlio combine' with --into and --dry-run shows it. Other texts have to be the
 same. Nothing is written.
 
@@ -82,12 +83,12 @@ fn run(call: &Call) -> Result<Answer> {
     let options = PartOptions::of(call, &word, &named)?;
     let mut source = Source::read(call, &named.file)?;
     source.text = without_old_header(&source.text).to_string();
-    let tree = source.tree_for_parts()?;
+    let tree = source.tree_for_parts(call, options.format)?;
     let plan = options.plan(call, &source, &tree, &[])?;
     open_folder(call, &folder, true)?;
     let (mut misfits, mut failures) = (Vec::new(), Vec::new());
     for file in plan.files() {
-        match compare_part(&folder, file) {
+        match compare_part(&options, &tree, &folder, file) {
             Ok(misfit) => misfits.extend(misfit),
             Err(failure) => {
                 misfits.push(Misfit::Unreadable {
@@ -106,9 +107,11 @@ fn run(call: &Call) -> Result<Answer> {
         }
     }
     let different = misfits.len();
+    let mut json_tip = None;
     if failures.is_empty() {
-        let found = PartFiles::read(call, &plan, &source.name, &folder)?;
+        let found = PartFiles::read(call, options.format, &plan, &source.name, &folder)?;
         found.say_left_out(&source.name);
+        json_tip = found.json_tip(call, &source);
         misfits.extend(found.added.iter().map(|name| Misfit::New {
             place: joined(&folder, name),
             twin: None,
@@ -135,6 +138,8 @@ fn run(call: &Call) -> Result<Answer> {
             command.unwrap_or_default()
         ));
     }
+    let json_tip = json_tip.filter(|_| is_nothing_there);
+    json_tip.iter().for_each(say_tip);
     if has_json {
         print_bytes(as_json(&misfits, plan.files().len() + plan.folders().len()).as_bytes())?;
     } else {
@@ -155,7 +160,7 @@ fn run(call: &Call) -> Result<Answer> {
         say(format!("{} in {folder} {} new", plural(added, "file"), verb(added)));
     }
     if !misfits.is_empty() {
-        if !is_other_split && source.name != STANDARD_INPUT {
+        if !is_other_split && json_tip.is_none() && source.name != STANDARD_INPUT {
             let place = options.place(call, &source, &tree)?;
             let (back, again) = (
                 options.way_back(&source.name, &folder, place.as_ref()),
@@ -170,7 +175,7 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(Answer::Fine)
 }
 
-fn compare_part(folder: &str, file: &PlannedFile) -> Result<Option<Misfit>> {
+fn compare_part(options: &PartOptions, tree: &Tree, folder: &str, file: &PlannedFile) -> Result<Option<Misfit>> {
     let place = joined(folder, &file.name);
     let Some(found) = read_part(folder, &file.name)? else {
         return Ok(Some(Misfit::Missing {
@@ -191,7 +196,11 @@ fn compare_part(folder: &str, file: &PlannedFile) -> Result<Option<Misfit>> {
         let line = 1 + expected.bytes().take(same).filter(|byte| *byte == b'\n').count();
         return Ok(Some(Misfit::OtherText { place, line }));
     }
-    let (old, new) = (ymlio_core::parse(expected), valid_part(&place, &found)?);
+    let old = match options.format {
+        PartFormat::Yaml => ymlio_core::parse(expected),
+        PartFormat::Json => tree.read_part(expected),
+    };
+    let new = options.part_tree(tree, &place, &found)?;
     let in_part = |problem: ymlio_core::Problem| Failure::from(problem).in_file(&place);
     let report = compare(&Data::read(&old).map_err(in_part)?, &Data::read(&new).map_err(in_part)?);
     Ok((!report.differences.is_empty()).then_some(Misfit::Different {
