@@ -71,6 +71,14 @@ pub(super) fn run(call: &Call, words: &[String]) -> Result<Answer> {
         let json_tip = parts.json_tip(call, &source);
         broken.unwrap_or_else(|| explain(call, &source, folder, problem, json_tip))
     })?;
+    if is_yaml && source.tree()?.is_json() {
+        let after = parse_named(&source.name, &back.changed.text);
+        if !after.is_json() || !after.problems().is_empty() {
+            let message = "this file would not be JSON any more, because the parts are YAML";
+            let tip = "write every text in the parts in double quotes, or split the file again with --json";
+            return Err(Failure::new(message).in_file(source.shown_name()).tip(tip));
+        }
+    }
     let text = format!("{header}{}", back.changed.text);
     for change in &back.parts {
         say(describe(folder, change));

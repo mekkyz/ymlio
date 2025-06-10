@@ -312,3 +312,17 @@ fn an_empty_json_file_gets_json() {
         assert_eq!(place.read(name).trim_end(), expected);
     }
 }
+
+#[test]
+fn a_json_file_stays_json_when_its_parts_come_back() {
+    let text = "{\n  \"a\": {\n    \"x\": 1\n  }\n}\n";
+    let place = Workplace::new(&[("x.json", text), ("parts/a.yml", "x: hello\n")]);
+    let command = ["combine", "parts", "--into", "x.json"];
+    place
+        .run(&command)
+        .expect(2, "", &["x.json: this file would not be JSON any more", "--json"]);
+    assert_eq!(place.read("x.json"), text);
+    place.write("parts/a.yml", "\"x\": \"hello\"\n");
+    place.run(&command).says(0, &["changed x.json"]);
+    assert_eq!(place.read("x.json"), "{\n  \"a\": {\"x\": \"hello\"}\n}\n");
+}
