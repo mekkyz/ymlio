@@ -39,6 +39,7 @@ mistake in ymlio", the proof has stopped something. Nothing was written then, bu
 | What | Where |
 |---|---|
 | Split and put back | `split.rs`, `cut`, `put_back`, `merge.rs` |
+| The same with `.json` parts | `cut/json.rs`, `put_back/json.rs` |
 | Which comments and blank lines belong to an entry | `entries.rs` |
 | How programs read a word such as `no` or `3.10` | `reader.rs`, one table for lint, `why`, quotes and the proof |
 | Traps, and repairs for broken files | `lint`, `repair` |
