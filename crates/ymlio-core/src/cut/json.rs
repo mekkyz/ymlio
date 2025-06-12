@@ -155,7 +155,7 @@ impl<'t> Cutter<'_, 't> {
         Ok(Cut {
             value: Some(entry.value),
             pieces: Pieces::default(),
-            with_aliases: text.clone(),
+            with_aliases: String::new(),
             text,
             notes: Vec::new(),
             checked,

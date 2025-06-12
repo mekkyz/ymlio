@@ -403,6 +403,13 @@ fn new_parts_go_to_the_end() {
     ] {
         assert_eq!(with_part(text, "", "n.json", content), expected, "{text}");
     }
+    // the comment in front of the comma is about the next entry
+    let first = "{\n  \"a\": 1 // one\n  // about b\n  , \"b\": 2\n}\n";
+    assert_eq!(with_part(first, "", "a.json", "3"), first.replace("1 // one", "3"));
+    assert_eq!(
+        with_part(&first.replace(" // one", ""), "", "a.json", "3 // new"),
+        first.replace("1 // one", "3 // new")
+    );
     let nested = "{\n  \"a\": {},\n  \"b\": [\n    1\n  ]\n}\n";
     assert_eq!(
         with_part(nested, "a", "n.json", "[\n  1\n]"),
@@ -480,6 +487,13 @@ fn a_part_that_is_gone_takes_its_comments_along() {
     ] {
         assert_eq!(without_part(SETTINGS, at, part), SETTINGS.replace(old, new), "{part}");
     }
+    let text = "{\n  \"a\": 1,\n\n  /* old\n     words */\n  // more\n\n  \"b\": 2\n}\n";
+    let back = put_back("x.jsonc", text, "", &[File::yaml("a.json", "1")], true).unwrap();
+    let notes: Vec<_> = back.changed.notes.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        notes,
+        ["line 4, column 3: this comment goes too, because it was in b.json: /* old and 2 more lines"]
+    );
     let found = without_part(SETTINGS, "compilerOptions", "module.json");
     assert!(
         !found.contains("Modules") && found.contains("es5\", // old browsers\n    \"strict\""),
@@ -834,20 +848,27 @@ fn another_reader_agrees_on_random_parts() {
             &format!("change and add\n{}", shown(&more)),
         );
 
-        // the numbers of the items change, so this is about maps
-        if let Value::Map(entries) = &mut expected {
-            let mut names = String::new();
-            while entries.len() > 1 && (names.is_empty() || maker.numbers.is_one_in(2)) {
-                let gone = maker.numbers.below(entries.len());
-                entries.remove(gone);
-                let name = more.remove(gone).name;
-                same.retain(|file| file.name != name);
-                names += &format!("{name} ");
+        if let Value::List(items) = &mut expected {
+            // a new item cannot keep its number if an old one goes
+            items.truncate(parts.len());
+            more.truncate(parts.len());
+        }
+        let mut names = String::new();
+        while entries(&expected) > 1 && (names.is_empty() || maker.numbers.is_one_in(2)) {
+            let gone = maker.numbers.below(entries(&expected));
+            match &mut expected {
+                Value::List(items) => drop(items.remove(gone)),
+                Value::Map(entries) => drop(entries.remove(gone)),
+                _ => panic!("there are no entries"),
             }
-            if !names.is_empty() && more.iter().any(|file| !file.name.starts_with("new")) {
-                let what = format!("remove {names}, change and add\n{}", shown(&more));
-                judged(place, &more, &same, &outside, &expected, &what);
-            }
+            let name = more.remove(gone).name;
+            same.retain(|file| file.name != name);
+            names += &format!("{name} ");
+        }
+        // at least one of the old parts has to be there
+        if parts.iter().any(|old| more.iter().any(|file| file.name == old.name)) {
+            let what = format!("remove {names}, change and add\n{}", shown(&more));
+            judged(place, &more, &same, &outside, &expected, &what);
         }
         tried += 1;
     }

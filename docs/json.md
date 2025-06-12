@@ -152,7 +152,7 @@ $ cat tsconfig.json
   the files.
 - A comment line directly below an entry belongs to it if an empty line follows, otherwise to the next one. Comments around the brackets
   that are taken apart stay in the file.
-- `__RAW` and `__IMPORT` are keys like all others here.
+- `__RAW` and `__IMPORT` are keys like all others here. The parts of a JSON5 file are JSON5 too.
 
 Without `--json` the parts are `.yml` files. They cannot hold comments with `//`, so JSON with comments needs the flag. The rest is as
 in [the guide for YAML](way-back.md).

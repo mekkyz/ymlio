@@ -50,16 +50,20 @@ impl Work<'_> {
         }
         let replaced = self.parts.len();
         self.remove_parts(places)?;
-        let removed = self.parts.len();
         self.add_json_parts()?;
-        let is_list = plan.origins().folders.values().any(|origin| origin.is_list);
-        if self.parts.len() == replaced || is_list && removed > replaced {
+        if self.parts.len() == replaced {
             return Ok(());
         }
         // a comment can belong to another entry now
+        let list = plan.origins().folders.values().find(|origin| origin.is_list);
+        let left = paths.into_iter().enumerate().map(|(number, (name, path))| {
+            // the items move up if one above them is gone
+            let path = list.map_or(path, |origin| origin.path.join(Step::Index(number)));
+            (name, path)
+        });
         let added = self.parts.iter().filter(|part| part.action == PartAction::Added);
         let added = added.map(|part| (part.name.clone(), part.path.clone()));
-        let all: Vec<_> = paths.into_iter().chain(added).collect();
+        let all: Vec<_> = left.chain(added).collect();
         self.settle_parts(&all).map(|_| ())
     }
 
@@ -387,6 +391,8 @@ impl<'a, 't> Pair<'a, 't> {
         let start = self.old.value.end as usize;
         let comma = comma_after(self.base, start, self.base.end(self.entry.owner));
         let last = old.last().map_or(start, |remark| remark.span.end as usize);
+        // a comment of the next entry can stand in front of the comma
+        let comma = comma.filter(|comma| self.base.comments_between(last, *comma).is_empty());
         let end = comma.map_or(last, |comma| last.max(comma + 1));
         let comma = if comma.is_some() { "," } else { "" };
         let is_followed = !is_blank_line(text, end);

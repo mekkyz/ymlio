@@ -6,8 +6,8 @@ use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected};
 use crate::find::plural;
 use crate::lines::{
-    blanks_before, count_breaks, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text,
-    next_line, skip_blanks, slice, text_start,
+    blanks_before, count_breaks, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, lines,
+    next_line, skip_blanks, slice, text_start, without_break,
 };
 use crate::path::{Path, Position};
 use crate::problem::{Note, Problem, Result};
@@ -147,14 +147,17 @@ pub(crate) fn note_replaced(places: &Places, old: NodeId, text: &str) -> Option<
     note_about(places, lost.into_iter(), "this comment goes with the old value")
 }
 
-/// Shows the first comment and counts the others.
+/// Shows the first line and counts the others.
 fn note_about<'c>(places: &Places, mut comments: impl Iterator<Item = &'c Comment>, message: &str) -> Option<Note> {
     let first = comments.next()?;
-    let more = match comments.count() {
+    let mut shown = lines(places.comment_text(first));
+    let text = shown.next().map(without_break).unwrap_or_default();
+    let others = comments.map(|comment| lines(places.comment_text(comment)).count());
+    let more = match shown.count() + others.sum::<usize>() {
         0 => String::new(),
         count => format!(" and {}", plural(count, "more line")),
     };
-    let note = Note::new(format!("{message}: {}{more}", places.comment_text(first)));
+    let note = Note::new(format!("{message}: {text}{more}"));
     Some(note.at(places.tree.place(first.span.start)))
 }
 
