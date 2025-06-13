@@ -212,7 +212,7 @@ package.json:3: possible repair: write a comma behind the entry above
 ## What does not work
 
 - `split`, `check` and `combine --into` refuse JSON with comments without `--json`, because the parts would be YAML files.
-- `combine` without `--into` makes only YAML files.
+- `combine` without `--into` makes only YAML files, and the interactive view takes a file apart only into YAML files.
 - `split` cannot take a file with JSON Lines apart, and `delete` cannot remove a whole line of it.
 - `patch` does not move the comments around a value along with it. A note says how many are gone.
 - A template such as `a.json.j2` with `{{ }}` outside of quotes is still read as YAML, and there comments with `//` are part of a text.

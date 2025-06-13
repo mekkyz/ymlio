@@ -305,7 +305,8 @@ fn repeat(tree: &Tree, changes: &[Change]) -> Result<String> {
 }
 
 fn split(tree: &Tree, wish: &SplitWish) -> Result<Plan> {
-    tree.plan_split(&SplitOptions {
+    let other = tree.for_yaml_parts()?;
+    other.as_ref().unwrap_or(tree).plan_split(&SplitOptions {
         by: if wish.by_document {
             SplitBy::Document
         } else {

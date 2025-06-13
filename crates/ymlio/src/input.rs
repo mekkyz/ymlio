@@ -11,7 +11,7 @@ use std::path::{Component, Path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use ymlio_core::lint::lint_as;
 use ymlio_core::suggest::closest;
-use ymlio_core::{Json, PartFormat, Tree, is_yaml_name, parse, parse_named, parse_only_json, text};
+use ymlio_core::{Json, PartFormat, Problem, Tree, is_yaml_name, parse_named, parse_only_json, text};
 
 pub(crate) const STANDARD_INPUT: &str = "-";
 
@@ -166,22 +166,14 @@ impl Source {
     /// To take the file apart. YAML files cannot hold comments with `//`.
     pub(crate) fn tree_for_parts(&self, call: &Call, format: PartFormat) -> Result<Tree<'_>> {
         let tree = self.tree()?;
-        if tree.is_json_lines() && tree.documents().len() > 1 {
-            let message = "this file has a JSON value on each line, and only a single value can be taken apart";
-            return Err(Failure::new(message).in_file(self.shown_name()));
-        }
+        let in_file = |problem: Problem| Failure::from(problem).in_file(self.shown_name());
+        tree.check_single_value().map_err(in_file)?;
         if format == PartFormat::Json {
             return self.json_tree(tree);
         }
-        if !tree.is_json() {
-            return Ok(tree);
-        }
-        if tree.comments().next().is_some() {
-            let message = "this is JSON with comments, and its parts would be YAML files that cannot hold them";
-            let tip = format!("{} works with .json files", call.with("--json"));
-            return Err(Failure::new(message).in_file(self.shown_name()).tip(tip));
-        }
-        Ok(parse(&self.text))
+        let tip = || format!("{} works with .json files", call.with("--json"));
+        let other = tree.for_yaml_parts().map_err(|problem| in_file(problem).tip(tip()))?;
+        Ok(other.unwrap_or(tree))
     }
 
     fn json_tree<'text>(&'text self, tree: Tree<'text>) -> Result<Tree<'text>> {

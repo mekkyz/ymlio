@@ -5,6 +5,7 @@ use crate::cut::{Cut, Cutter};
 use crate::entries::{Entry, Places};
 use crate::expected::Checked;
 use crate::names::{PartFormat, Subject, clean, folder_of};
+use crate::parser::parse;
 use crate::path::{Path, Step};
 use crate::plan::{Mark, Origin, Origins, Part, Plan};
 use crate::problem::{Note, Problem, Result};
@@ -135,6 +136,30 @@ fn check_json(places: &Places, options: &SplitOptions) -> Result<()> {
         return Err(Problem::new("wrong-options", message, "split it by key"));
     }
     Ok(())
+}
+
+impl<'text> Tree<'text> {
+    /// The same text for parts that are YAML files, which cannot hold comments with `//`. `None` if this tree can be used.
+    pub fn for_yaml_parts(&self) -> Result<Option<Tree<'text>>> {
+        if !self.is_json() {
+            return Ok(None);
+        }
+        self.check_single_value()?;
+        if self.comments().next().is_some() {
+            let message = "this is JSON with comments, and its parts would be YAML files that cannot hold them";
+            return Err(Problem::new("json-comments", message, ""));
+        }
+        Ok(Some(parse(self.text())))
+    }
+
+    /// JSON with a value on each line cannot be taken apart.
+    pub fn check_single_value(&self) -> Result<()> {
+        if self.is_json_lines() && self.documents().len() > 1 {
+            let message = "this file has a JSON value on each line, and only a single value can be taken apart";
+            return Err(Problem::new("several-documents", message, ""));
+        }
+        Ok(())
+    }
 }
 
 fn nothing_to_split(reason: &str) -> Problem {
