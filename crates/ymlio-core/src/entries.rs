@@ -2,9 +2,7 @@
 
 use crate::change::{Edit, apply};
 use crate::editor::{Moves, TruePath};
-use crate::lines::{
-    blank_lines_between, count_breaks, first_break, is_first_on_line, line_end, next_line, slice, text_start,
-};
+use crate::lines::{blank_lines_between, count_breaks, is_first_on_line, line_end, next_line, slice, text_start};
 use crate::problem::Result;
 use crate::text::Span;
 use crate::tree::{Comment, Kind, Node, NodeId, Style, TokenKind, Tree};
@@ -65,7 +63,7 @@ impl<'text> Places<'text> {
             tree,
             text: tree.text(),
             comments: tree.all_comments(),
-            newline: first_break(tree.text()),
+            newline: tree.first_break(),
             true_path: TruePath::default(),
             moves: None,
             known: RefCell::default(),

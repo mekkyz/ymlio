@@ -14,7 +14,7 @@ use crate::output::{plural, say_note};
 use crate::places::{Wanted, has_value, line_in_list};
 use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
-use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, TokenKind, Tree};
+use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, Tree};
 
 pub(super) struct FileChange {
     pub(super) place: String,
@@ -591,18 +591,9 @@ fn is_same(before: &Tree, after: &Tree, document: usize, path: &Path) -> bool {
         let start = found.key.map_or(value.outer_start, |key| tree.node(key).outer_start);
         let end = value.span.end as usize;
         let text = tree.text().get(start as usize..end)?.to_string();
-        Some((text, comment_behind(tree, end).map(str::to_string)))
+        Some((text, tree.comment_behind(end).map(str::to_string)))
     };
     written(before).is_some_and(|text| written(after) == Some(text))
-}
-
-/// The comment on the rest of this line.
-fn comment_behind<'text>(tree: &Tree<'text>, at: usize) -> Option<&'text str> {
-    let first = tree.tokens().partition_point(|token| (token.span.start as usize) < at);
-    let line = tree.tokens().get(first..)?.iter();
-    let mut line = line.take_while(|token| token.kind != TokenKind::Break);
-    let comment = line.find(|token| token.kind == TokenKind::Comment)?;
-    tree.text().get(comment.span.range())
 }
 
 /// The one of these places that a message names, or whose first steps it names.

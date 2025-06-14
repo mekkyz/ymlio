@@ -373,6 +373,20 @@ impl<'text> Tree<'text> {
         self.lines.get_or_init(|| Lines::new(self.text)).line(at as usize)
     }
 
+    pub(crate) fn first_break(&self) -> &'text str {
+        let lines = self.lines.get_or_init(|| Lines::new(self.text));
+        lines.first_break(self.text)
+    }
+
+    /// The comment behind an offset on the same line.
+    pub fn comment_behind(&self, at: usize) -> Option<&'text str> {
+        let comments = self.all_comments();
+        let next = comments.partition_point(|comment| (comment.span.start as usize) < at);
+        let span = comments.get(next)?.span;
+        let is_near = self.line(span.start) == self.line(u32::try_from(at).ok()?);
+        is_near.then(|| self.raw(span))
+    }
+
     pub(crate) fn place_of(&self, id: NodeId) -> Place {
         self.place(self.node(id).span.start)
     }
