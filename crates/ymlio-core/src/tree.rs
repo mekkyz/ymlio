@@ -497,6 +497,20 @@ impl<'text> Tree<'text> {
             .map(|comment| self.raw(comment.span).trim_end_matches([' ', '\t']))
     }
 
+    /// The commas behind the last entry of a map or a list in brackets.
+    pub(crate) fn last_commas(&self) -> Vec<Span> {
+        let (mut comma, mut found) = (None, Vec::new());
+        for token in &self.tokens {
+            match token.kind {
+                TokenKind::Comma => comma = Some(token.span),
+                TokenKind::Space | TokenKind::Break | TokenKind::Comment => {}
+                TokenKind::CloseMap | TokenKind::CloseList => found.extend(comma.take()),
+                _ => comma = None,
+            }
+        }
+        found
+    }
+
     /// The anchors and aliases of the text.
     pub fn anchors(&self) -> &Anchors {
         self.anchors.get_or_init(|| Anchors::find(self))

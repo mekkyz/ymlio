@@ -229,7 +229,13 @@ fn between_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], w
         Braces::Kyaml(_) => ",",
         _ => places.comma_before_tab(collection, &written, at),
     };
-    Ok(vec![edit(at, at, format!("{gap}{written}{comma}"))])
+    // the comments are older than the entry and not about it
+    let apart = if places.tree.is_json() && comment.has_own_line {
+        places.newline
+    } else {
+        ""
+    };
+    Ok(vec![edit(at, at, format!("{apart}{gap}{written}{comma}"))])
 }
 
 /// The margin is for a value over several lines.
@@ -385,9 +391,10 @@ fn in_brackets(places: &Places, collection: NodeId, entries: &[NewEntry], way: W
     if places.tree.is_json() && !has_own_line {
         let behind = places.comments_between(end, line_end(text, end).min(places.end(collection)));
         if let Some(comment) = behind.last() {
-            if places.tree.raw(comment.span).starts_with("//") {
+            // behind a comma and in front of the new entry, the comment would be about the new one
+            if comma.is_some() || places.tree.raw(comment.span).starts_with("//") {
                 has_own_line = true;
-            } else if comma.is_none() {
+            } else {
                 end = comment.span.end as usize;
             }
         }

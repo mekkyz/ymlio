@@ -473,6 +473,16 @@ fn json_scalar(tree: &Tree, id: NodeId) -> Option<String> {
     })
 }
 
+/// The first number that is written in another way in JSON, as it is and as it becomes, and how many there are.
+pub(crate) fn other_numbers(tree: &Tree, root: NodeId) -> Option<(String, String, usize)> {
+    let is_plain = |id: &NodeId| tree.node(*id).is_plain() && !is_json_number(tree.raw(tree.node(*id).span));
+    let numbers = tree.below(root).filter(is_plain);
+    let mut found =
+        numbers.filter_map(|id| Some((tree.raw(tree.node(id).span).to_string(), number_as_json(tree, id)?)));
+    let (typed, written) = found.next()?;
+    Some((typed, written, 1 + found.count()))
+}
+
 /// A number that JSON writes differently, such as 0x1F or .5, with all its digits.
 fn number_as_json(tree: &Tree, id: NodeId) -> Option<String> {
     let value = tree.value(id);

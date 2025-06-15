@@ -177,6 +177,17 @@ fn a_comment_stays_beside_its_entry() {
             "{ \"a\": 1, \"b\": 2 /* b */, \"c\": 5 }",
         ),
         ("  [1, 2 // two\n  ]", add("/-"), "  [1, 2, // two\n  5\n  ]"),
+        ("  [1, 2, /* two */]", add("/-"), "  [1, 2, /* two */\n  5,]"),
+        (
+            "{\n  // \"a\": 1,\n  // \"b\": 2\n}\n",
+            add("/c"),
+            "{\n  // \"a\": 1,\n  // \"b\": 2\n\n  \"c\": 5\n}\n",
+        ),
+        (
+            "{\n  // \"a\": 1,\n\n  \"c\": 5\n}\n",
+            "[{op: remove, path: /c}]".into(),
+            "{\n  // \"a\": 1,\n\n}\n",
+        ),
         (two, "[{op: remove, path: /a}]".into(), "{\n  \"b\": 2\n}\n"),
         ("[0,\n/*x*/ /*y*/ 1,2]", "[{op: remove, path: /1}]".into(), "[0,\n2]"),
         ("[1\n/*x*/ ,2,3]", "[{op: remove, path: /1}]".into(), "[1\n,3]"),
@@ -209,6 +220,16 @@ fn an_edited_value_is_read_as_the_file() {
             "{a: {b: 0x1F, c: 'x'}}",
         ),
         ("x.json5", "{a: 1}", "a", "hello", "{a: \"hello\"}"),
+        ("x.json5", "{a: 1}", "a", "0xg", "{a: \"0xg\"}"),
+        (
+            "x.json5",
+            "{\n  a: 'https://a.b'\n}",
+            "a",
+            "'https://b.c' // why",
+            "{\n  a: 'https://b.c' // why\n}",
+        ),
+        ("x.json", "", "", "// c\n", "// c\n"),
+        ("x.json", "// c\n", "", "a: 1\n", "{\"a\": 1}\n"),
         // no JSON5 is in the file yet
         ("x.json5", "{\n  \"a\": 1\n}", "", "{\n  a: 1\n}", "{\n  a: 1\n}"),
         (
@@ -232,17 +253,17 @@ fn an_edited_value_is_read_as_the_file() {
         ("x.json5", "{b:2}", "a space is needed behind the colon"),
         ("x.json5", "{b: NaN}", "this number cannot be read here"),
         ("x.json5", "-0xF", "this number cannot be read here"),
+        ("x.json5", "0XFF", "this number cannot be read here"),
+        ("x.json", "// only this", "there is no value in the text"),
+        ("x.json", "\"abc", "this quote is not closed on its line"),
         ("x.json", "{\n\"b\": 1,\n\"c\": x\n}", "a text needs double quotes"),
         ("x.jsonc", "{\n\"b\": 1,\nc: 2\n}", "only JSON5 allows"),
     ] {
         let problem = edit(name, "{\n  \"z\": 0,\n  \"a\": {\n    \"b\": 1\n  }\n}", "a", edited).unwrap_err();
         assert!(problem.message.contains(message), "{edited}: {problem}");
         // the line is one of the edited text
-        assert_eq!(
-            problem.place.unwrap().line,
-            edited.lines().count().max(2) - 1,
-            "{edited}: {problem}"
-        );
+        let line = problem.place.map_or(1, |place| place.line);
+        assert_eq!(line, edited.lines().count().max(2) - 1, "{edited}: {problem}");
     }
 }
 
@@ -274,6 +295,16 @@ fn a_note_tells_what_is_new_in_the_file() {
         editor.set(0, &path.parse().unwrap(), value, options).unwrap();
         editor.finish().unwrap()
     };
+    let two = "0644 is written as the number 644, because JSON has no 0644, and 1 more in the same way";
+    let has_note = |changed: ymlio_core::Changed| notes(changed).ends_with(two);
+    assert!(has_note(set("a", "[0644, 1, {b: .5}]")));
+    assert!(has_note(edit("x.json", "{\"a\": 1}", "a", "[0644, 0x1]").unwrap()));
+    let tree = parse_named("x.json", "{\"a\": 1}");
+    let mut editor = Editor::new(&tree).unwrap();
+    editor
+        .patch(0, "[{op: replace, path: /a, value: [0644, 0x1]}]")
+        .unwrap();
+    assert!(has_note(editor.finish().unwrap()));
     let merge = notes(set("<<", "2"));
     assert!(merge.ends_with("because JSON has no merge keys"), "{merge}");
     for (value, written) in [
@@ -318,6 +349,12 @@ fn the_name_and_the_text_decide_what_is_json() {
         ("x.json", "// c\n42\n", true),
         ("x.json", "// c\n", true),
         ("x.json", "", true),
+        ("x.json", "12\n", true),
+        ("x.jsonc", "\"x\"", true),
+        ("x.json5", "'x'", true),
+        ("x.json", "'x'", false),
+        ("x.json", "hello", false),
+        ("x", "null", false),
         ("a/tsconfig.json", "// c\n{\"a\": 1,}", true),
         ("x.code-workspace", words, true),
         (".babelrc", "{ // c\n \"a\": 1}", true),
@@ -405,6 +442,16 @@ fn slashes_in_a_new_value_are_text() {
         assert_eq!(found, format!("{{\"a\": 1, \"b\": {expected}}}"));
     }
     // YAML would take these comments for a part of a key
+    for value in ["/* c */ {\"a\": 1}", "[a, // c\n b]", "{x: y, /* c */ z: 1}"] {
+        let problem = set("x.json", "{\"a\": 1}", &paths(&["a"]), value, ReadAs::LikeBefore).unwrap_err();
+        assert_eq!(problem.message, "the new value has comments", "{value}");
+    }
+    for value in ["{b:2}", "{b: NaN}", "[-0x10]", "{b: 'a\\nb'}"] {
+        let problem = set("x.json5", "{a: 1}", &paths(&["a"]), value, ReadAs::LikeBefore).unwrap_err();
+        assert_eq!(problem.code, "unclear-json5", "{value}");
+    }
+    let found = set("x.json5", "{a: 1}", &paths(&["a"]), "[b, 0x1F]", ReadAs::LikeBefore).unwrap();
+    assert_eq!(found, "{a: [\"b\", 31]}");
     for value in ["{\"x\": 1, /* c */ \"y\": 2}", "[1, // one\n 2]"] {
         let problem = set("x.jsonc", SETTINGS, &paths(&["include"]), value, ReadAs::Yaml).unwrap_err();
         assert_eq!(problem.message, "the new value has comments", "{value}");
@@ -737,6 +784,8 @@ fn an_edited_value_goes_back_on_its_line() {
         done.proof.second_opinion(),
         &ymlio_core::second_opinion::SecondOpinion::Agrees
     );
+    let problem = edit("{\n  \"a\": 1 // c\n}").unwrap_err();
+    assert!(problem.message.contains("has no comments"), "{problem}");
     for edited in ["{\"a\": /* c */ 1}", "{\"a\": 1} // c", "{\"a\": 1}\n{\"b\": 2}"] {
         assert!(edit(edited).is_err(), "{edited}");
     }

@@ -3,15 +3,16 @@
 use crate::change::{Action, Change, Edit, apply};
 use crate::cut::Pieces;
 use crate::editor::{
-    Done, alias_notes, as_json, check_value, explain_anchor, first_proven, put_edits, read_again, with_last_break,
+    Done, alias_notes, as_json, check_value, explain_anchor, first_proven, other_number_note, put_edits, read_again,
+    with_last_break,
 };
 use crate::entries::Places;
 use crate::expected::{Expected, Item};
 use crate::find::Found;
-use crate::lines::{count_breaks, with_breaks};
+use crate::lines::{count_breaks, skip_blanks, slice, with_breaks, with_margin};
 use crate::merge::merge;
-use crate::parser::Json;
 use crate::parser::template::find_actions;
+use crate::parser::{Json, is_other_number};
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
 use crate::put::Put;
@@ -91,19 +92,47 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         return Ok(unchanged());
     }
     template::check_new_text(places, &edited)?;
+    // what follows would become a part of a last comment
+    let is_open = area.text.ends_with(['\n', '\r']) && !edited.ends_with(['\n', '\r']);
+    let edited = if places.tree.is_json() && is_open {
+        edited + places.newline
+    } else {
+        edited
+    };
     let is_json5 = places.tree.syntax == Syntax::Json5 && is_json5(&edited)?;
+    if places.tree.is_json() && read_again(&edited, places.tree.syntax).documents().is_empty() {
+        let message = "there is no value in the text";
+        return Err(Problem::new(
+            "no-value",
+            message,
+            "write null, or delete the entry with ymlio delete",
+        ));
+    }
     let tree = parse_value(&edited, places.tree.syntax);
+    if places.tree.is_json() && !tree.problems().is_empty() {
+        check_value(&read_again(&edited, places.tree.syntax), "")?;
+    }
     check_value(&tree, "")?;
+    if places.tree.syntax == Syntax::JsonLines && tree.comments().next().is_some() {
+        let message = "a file with a JSON value on each line has no comments";
+        return Err(Problem::new("comments-in-lines", message, "leave them out"));
+    }
     // then no line of the old value has to stay as it is
     let is_one_line = [&area.text, &edited].iter().any(|text| count_breaks(text.trim()) == 0);
     let has_to_be_one_line = places.tree.syntax == Syntax::JsonLines && count_breaks(edited.trim()) > 0;
     let is_block = |id: NodeId| tree.node(id).is_collection() && !Places::new(&tree).is_flow(id);
     let is_yaml = places.tree.is_json() && tree.first_root().is_some_and(is_block);
-    let is_replaced = has_to_be_one_line || is_yaml || is_one_line && !is_json(&Places::new(&tree));
+    let is_replaced = has_to_be_one_line
+        || places.tree.syntax == Syntax::JsonLines && !tree.last_commas().is_empty()
+        || is_yaml
+        || is_one_line && !is_json(&Places::new(&tree));
     let json = as_json(places, &tree).filter(|_| is_replaced && !is_json5);
     if json.is_none() && places.tree.is_json() {
         check_value(&read_again(&edited, places.tree.syntax), "")?;
     }
+    let number = json
+        .as_ref()
+        .and_then(|_| other_number_note(places, &tree, tree.first_root()?));
     let edited = json.unwrap_or_else(|| edited.clone());
     let tree = parse_value(&edited, places.tree.syntax);
     let root = check_value(&tree, "")?;
@@ -159,7 +188,13 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     let quoted = (!quotes.is_empty()).then(|| apply(&edited, &quotes).ok()).flatten();
     // some words cannot stand in quotes, and then they stay as they are
     let is_word = root.is_some_and(|root| tree.node(root).is_plain()) && count_breaks(edited.trim()) == 0;
+    let margin = {
+        let line = places.line_start(places.start(old));
+        slice(places.text, line, skip_blanks(places.text, line))
+    };
+    let was_one_line = places.tree.is_json() && count_breaks(area.text.trim()) == 0;
     let merged = || match &quoted {
+        _ if was_one_line => merge_lines(&with_margin(&edited, margin)),
         Some(quoted) => merge_lines(quoted).or_else(|| merge_lines(&edited).filter(|_| is_word)),
         None => merge_lines(&edited),
     };
@@ -173,9 +208,16 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     };
     let is_first_comment = places.comments.is_empty() && !value_places.comments.is_empty();
     let mut notes = alias_notes(places, old, None);
-    if is_first_comment && places.tree.is_json() && matches!(places.tree.json(), Json::Expected | Json::Plain) {
+    notes.extend(number);
+    let is_plain = places.tree.is_json() && matches!(places.tree.json(), Json::Expected | Json::Plain);
+    if is_plain && is_first_comment {
         notes.push(Note::new(
             "this is the first comment in the file, and many programs refuse comments in JSON",
+        ));
+    }
+    if is_plain && !tree.last_commas().is_empty() && places.tree.last_commas().is_empty() {
+        notes.push(Note::new(
+            "this is the first comma behind a last entry in the file, and many programs refuse it in JSON",
         ));
     }
     let (text, checked) = proven.map_err(|problem| {
@@ -198,12 +240,10 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
 fn is_json5(edited: &str) -> Result<bool> {
     let tree = read_again(edited, Syntax::Json5);
     let word = edited.trim();
-    let number = word.trim_start_matches(['+', '-']);
-    let is_number = matches!(number, "Infinity" | "NaN") || number.len() < word.len() && number.starts_with("0x");
     if tree.problems().is_empty() {
         return Ok(true);
     }
-    if word.starts_with(['{', '[']) || is_number {
+    if word.starts_with(['{', '[']) || is_other_number(word) {
         check_value(&tree, "")?;
     }
     Ok(false)
@@ -212,7 +252,17 @@ fn is_json5(edited: &str) -> Result<bool> {
 /// For a text without a document, which is shown as a whole.
 fn replace_all(places: &Places, edited: String) -> Result<Done> {
     template::check_new_text(places, &edited)?;
-    let tree = parse_value(&edited, places.tree.syntax);
+    let syntax = places.tree.syntax;
+    let is_wrong = places.tree.is_json() && !read_again(&edited, syntax).problems().is_empty();
+    let json = is_wrong
+        .then(|| as_json(places, &parse_value(&edited, syntax)))
+        .flatten();
+    let edited = json.map_or(edited, |json| json + places.newline);
+    let tree = if places.tree.is_json() {
+        read_again(&edited, syntax)
+    } else {
+        parse_value(&edited, syntax)
+    };
     check_value(&tree, "")?;
     let mark = if places.text.starts_with(BYTE_ORDER_MARK) {
         BYTE_ORDER_MARK

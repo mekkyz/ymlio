@@ -41,6 +41,23 @@ fn comments_in_json_are_no_keys() {
 }
 
 #[test]
+fn a_file_with_a_single_value_stays_json() {
+    for (text, path, value, expected) in [
+        ("null\n", "a", "1", "{\"a\": 1}\n"),
+        ("12\n", "", "web", "\"web\"\n"),
+        ("null\n", "", "[a, 0x1F]", "[\"a\", 31]\n"),
+    ] {
+        let place = Workplace::new(&[("x.json", text), ("data.json", "{}\n")]);
+        place.run(&["set", "x.json", path, value, "--create"]).says(0, &[]);
+        assert_eq!(place.read("x.json"), expected);
+    }
+    // a key can have the name of a file
+    let place = Workplace::new(&[("x.json", "{\"data\": {\"json\": 1}}\n"), ("data.json", "{}\n")]);
+    place.run(&["set", "x.json", "data.json", "2"]).says(0, &[]);
+    assert_eq!(place.read("x.json"), "{\"data\": {\"json\": 2}}\n");
+}
+
+#[test]
 fn an_editor_gets_a_part_with_its_comments() {
     let mut place = Workplace::new(&[("a.jsonc", SETTINGS)]);
     place.set("VISUAL", "sed -i.bak -e 's/old/new/' -e 's/es5/es6/'");

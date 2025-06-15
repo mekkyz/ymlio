@@ -7,7 +7,7 @@ use crate::delete::{comments_of, end_of_top_comment};
 use crate::editor::unsaid::QuotedKeys;
 use crate::editor::{
     Done, Editor, NewEntry, SetOptions, adapted_breaks, alias_notes, comma_after, entry_text, explain_anchor,
-    first_proven, flow_pieces, in_file_form, insert, json_text, put_value, read_again, set,
+    first_proven, flow_pieces, in_file_form, insert, json_text, other_number_note, put_value, read_again, set,
 };
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
@@ -51,7 +51,13 @@ impl Editor<'_> {
             }
             let result = read_operation(&tree, operation);
             let result = result.and_then(|operation| {
-                let change = |places: &Places| operation.apply(places, document, most);
+                let change = |places: &Places| {
+                    let mut done = operation.apply(places, document, most)?;
+                    let new = operation.value.filter(|_| operation.name != "test");
+                    let note = new.and_then(|value| other_number_note(places, &tree, value));
+                    done.notes.extend(note);
+                    Ok(done)
+                };
                 match &mut keys {
                     Some(keys) => {
                         let brings_new = !matches!(operation.name.as_str(), "copy" | "move");

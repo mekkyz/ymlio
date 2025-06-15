@@ -53,8 +53,8 @@ files that end with `.json`, `.jsonc`, `.code-workspace`, `.json5`, `.jsonl` or 
 - `split`, `check` and `combine --into` stop at JSON with comments, also if a part is such a file, unless they get `--json`.
 - `combine --into` stops if a JSON file would not be JSON any more, because a part has YAML that JSON does not know, such as `x: hello`.
 - A file with such comments is refused if it is broken as JSON, also if YAML could read it by taking a comment for text.
-- The first entry of `{}`, `[]` or an empty file is written as `{"a": 1}` or `[1]`. Before, it was `a: 1` or `- 1`. A text in place of the
-  whole `{}` or `[]` gets double quotes.
+- The first entry of `{}`, `[]`, `null` or an empty file is written as `{"a": 1}` or `[1]`. Before, it was `a: 1` or `- 1`. A new value for
+  the whole file is JSON too, so a text gets double quotes.
 - A new number such as `0x1F` or `01234` is written as 31 or 1234, and a note says so. A value that JSON does not have, such as `&x 1`,
   `.inf` or `{{ .Values.x }}`, is refused, and so is one with comments.
 - `delete` and `patch` leave `{}` or `[]` if they take the last entry of a map or a list over several lines, as the help says. Before, a

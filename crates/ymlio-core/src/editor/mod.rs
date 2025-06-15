@@ -12,7 +12,7 @@ pub(crate) mod unsaid;
 mod words;
 
 pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_pieces, insert, json_text};
-pub(crate) use new_value::{adapted_breaks, as_json, check_value, in_file_form};
+pub(crate) use new_value::{adapted_breaks, as_json, check_value, in_file_form, other_number_note};
 pub(crate) use together::{Moves, TruePath};
 
 use crate::anchors::Unreadable;
@@ -23,7 +23,7 @@ use crate::entries::Places;
 use crate::expected::{Checked, Expected, Item};
 use crate::find::Found;
 use crate::lines::{line_end, slice};
-use crate::parser::{Json, Options, Templates, parse_json, parse_with};
+use crate::parser::{Json, Options, Templates, parse_as, parse_json, parse_with};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::Proof;
@@ -169,6 +169,7 @@ impl<'t> Editor<'t> {
             read_again(self.original, self.syntax),
             read_again(&self.text, self.syntax),
         );
+        self.check_lines(&after)?;
         let proof = Proof::of(self.checked, &[&before], &after)?;
         let mut notes = self.notes;
         notes.extend(hidden_notes(&before, &after));
@@ -180,6 +181,25 @@ impl<'t> Editor<'t> {
             notes,
             proof,
         })
+    }
+}
+
+impl Editor<'_> {
+    /// Without the ending `.jsonl`, only a map or a list on the first line says that the lines are documents.
+    fn check_lines(&self, after: &Tree) -> Result<()> {
+        if self.syntax != Syntax::JsonLines || self.json == Json::Lines {
+            return Ok(());
+        }
+        let again = parse_as(&self.text, self.json);
+        if again.problems().is_empty() && again.documents().len() == after.documents().len() {
+            return Ok(());
+        }
+        let message = "ymlio could not read this file any more, because its first line would be no map and no list";
+        Err(Problem::new(
+            "not-json",
+            message,
+            "give the file the ending .jsonl first",
+        ))
     }
 }
 

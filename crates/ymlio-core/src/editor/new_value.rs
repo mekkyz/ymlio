@@ -1,22 +1,22 @@
 //! Reads new values and decides how they are written.
 
-use super::ReadAs;
 use super::same_form::cannot_be_block;
+use super::{ReadAs, read_again};
 use crate::change::apply;
 use crate::entries::Places;
 use crate::expected::Expected;
 use crate::json;
 use crate::lines::{count_breaks, is_blank_line, next_line, slice, with_breaks};
-use crate::parser::{Json, parse, parse_as};
+use crate::parser::{Json, UNCLEAR, is_commented, parse, parse_as};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::put::edit;
 use crate::reader::{Form, Meaning, Reading};
 use crate::template::is_helm_action;
 use crate::text::BYTE_ORDER_MARK;
-use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
+use crate::tree::{Kind, NodeId, Style, Syntax, TokenKind, Tree};
 use crate::write::{
-    Braces, Spot, can_be_plain, double_quoted, in_braces, is_unsafe, literal, parse_plain, parse_value, shortened,
-    single_quoted, written_tag,
+    Braces, Spot, can_be_plain, double_quoted, in_braces, is_unsafe, literal, other_numbers, parse_plain, parse_value,
+    shortened, single_quoted, written_tag,
 };
 
 pub(super) fn empty_value() -> Problem {
@@ -90,20 +90,25 @@ pub(super) fn new_value(
     if places.tree.is_json()
         && let Some(problem) = tree.unknown_aliases().into_iter().next()
     {
-        return Err(problem.without_place());
+        return Err(problem.clone().without_place());
     }
-    // YAML would take the comment for a part of the next key
-    if places.tree.is_json() && value.trim_start().starts_with(['{', '[']) {
+    if places.tree.is_json() {
+        // YAML would take the comment for a part of the next key
         let typed = parse_as(&value, Json::IfClear);
-        if typed.is_json() && typed.comments().next().is_some() {
-            let hint = "leave them out, or write them with ymlio edit";
+        if is_commented(&value) || typed.is_json() && typed.comments().next().is_some() {
+            let hint = "leave them out, write them with ymlio edit, or put a text with // in quotes";
             return Err(Problem::new("comments-in-value", "the new value has comments", hint));
         }
     }
+    if places.tree.syntax == Syntax::Json5
+        && let Some(problem) = read_again(&value, Syntax::Json5).problems().first()
+        && problem.code == UNCLEAR
+    {
+        return Err(problem.clone().without_place());
+    }
     let number = tree
         .first_root()
-        .filter(|root| matches!(tree.reading(*root).yaml12, Meaning::Integer(_) | Meaning::Float(_)));
-    let typed = number.map(|root| tree.raw(tree.node(root).span).to_string());
+        .and_then(|root| other_number_note(places, &tree, root));
     let value = match check_value(&tree, "the new value: ")? {
         None if tree.comments().next().is_some() => {
             let hint = "put it in quotes if the # belongs to it";
@@ -128,13 +133,8 @@ pub(super) fn new_value(
             note.advise(Advice::LeaveQuotesOut)
         }
     });
-    let is_other = |typed: &String| places.tree.is_json() && *typed != value;
-    let other_number = typed.filter(is_other).map(|typed| {
-        let message = format!("{typed} is written as the number {value}, because JSON has no {typed}");
-        Note::new(message).advise(Advice::KeepAsText)
-    });
     let mut notes: Vec<_> = quotes
-        .or(other_number)
+        .or(number)
         .or_else(|| misread_note(&tree, root))
         .into_iter()
         .collect();
@@ -423,6 +423,22 @@ fn type_note(old_tree: &Tree, old: NodeId, tree: &Tree, new: NodeId) -> Option<N
         note.advise(Advice::KeepAsText)
     } else {
         note
+    })
+}
+
+/// Says which characters of a number do not go into a JSON file.
+pub(crate) fn other_number_note(places: &Places, value: &Tree, root: NodeId) -> Option<Note> {
+    let (typed, written, count) = other_numbers(value, root).filter(|_| places.tree.is_json())?;
+    let more = match count - 1 {
+        0 => String::new(),
+        more => format!(", and {more} more in the same way"),
+    };
+    let message = format!("{typed} is written as the number {written}, because JSON has no {typed}{more}");
+    let note = Note::new(message);
+    Some(if value.node(root).is_collection() {
+        note
+    } else {
+        note.advise(Advice::KeepAsText)
     })
 }
 

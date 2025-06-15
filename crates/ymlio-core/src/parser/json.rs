@@ -107,7 +107,8 @@ pub(super) fn parse(text: &str, options: Options) -> Option<Tree<'_>> {
         return None;
     }
     let tree = read(text, &comments, Reading::Plain, options);
-    if !comments.has_value || !comments.spans.is_empty() && tree.problems.is_empty() {
+    let fits = !comments.spans.is_empty() || tree.syntax == Syntax::Json || options.json == Json::Json5;
+    if !comments.has_value || fits && tree.problems.is_empty() {
         return Some(tree);
     }
     without_first_bracket(text, options)
@@ -335,7 +336,7 @@ fn read<'text>(text: &'text str, comments: &Comments, reading: Reading, options:
         }
         _ if let Some(at) = comments.single_escape.filter(|at| is_before_first(*at)) => {
             tree.problems.clear();
-            Err(Finding::new(at, "not-json", SINGLE_ESCAPE.0, SINGLE_ESCAPE.1))
+            Err(Finding::new(at, UNCLEAR, SINGLE_ESCAPE.0, SINGLE_ESCAPE.1))
         }
         _ if options.json == Json::Json5
             && let Some(at) = other_line_end(text, &comments.spans) =>
@@ -400,6 +401,9 @@ fn in_words_of_json(code: &str, is_behind: bool, has_lines: bool) -> Option<(&'s
     }
 }
 
+/// The code of a problem with JSON5 that YAML would read in another way.
+pub(crate) const UNCLEAR: &str = "unclear-json5";
+
 const SINGLE_ESCAPE: (&str, &str) = (
     "a text in single quotes with a backslash cannot be read here",
     "write it in double quotes",
@@ -415,6 +419,18 @@ fn other_line_end(text: &str, comments: &[Span]) -> Option<usize> {
 }
 
 const MORE_TEXT: &str = "there is more text behind the last bracket";
+
+/// True for a map or a list with a comment in it or in front of it. `/*/` and `//cdn/x` can also be words.
+pub(crate) fn is_commented(text: &str) -> bool {
+    let comments = find_comments(text);
+    let is_clear = |comment: &Span| {
+        let inside = text.get(comment.range()).unwrap_or_default();
+        inside
+            .get(2..)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+    };
+    comments.starts_with_bracket && comments.spans.iter().any(is_clear)
+}
 
 /// True for `{{` or `{%` outside of quotes and comments.
 pub(crate) fn has_action(text: &str) -> bool {
@@ -455,7 +471,7 @@ fn find_comments(text: &str) -> Comments {
                     |length| at + 2 + length + 2,
                 )
             }
-            (b'"' | b'\'', _) if here == b'"' || matches!(before, Some(b'{' | b'[' | b',' | b':')) => {
+            (b'"' | b'\'', _) if here == b'"' || matches!(before, None | Some(b'{' | b'[' | b',' | b':')) => {
                 let end = end_of_quotes(bytes, at);
                 if end.is_none() {
                     comments.open_quote.get_or_insert(at);
@@ -711,6 +727,7 @@ fn check_node(tree: &Tree, node: &Node, is_key: bool) -> Result<Syntax, Finding>
     let raw = tree.raw(node.span);
     let wrong = |message: &str, hint: &str| Err(Finding::new(start, "not-json", message, hint));
     let is_json5 = tree.json == Json::Json5;
+    let unclear = |message: &str, hint: &str| Err(Finding::new(start, UNCLEAR, message, hint));
     match (node.kind, node.style) {
         (Kind::Map, Style::Flow) if is_key && text_before(tree, start).ends_with('{') => Err(Finding::new(
             start - 1,
@@ -752,7 +769,7 @@ fn check_node(tree: &Tree, node: &Node, is_key: bool) -> Result<Syntax, Finding>
         ),
         (_, Style::Single) => Ok(Syntax::Json5),
         (_, Style::Plain) if is_key && is_name(raw) => Ok(Syntax::Json5),
-        (_, Style::Plain) if is_key && raw.contains(':') => wrong(
+        (_, Style::Plain) if is_key && raw.contains(':') => unclear(
             "after a key without quotes, a space is needed behind the colon here",
             "add the space, or write the key in double quotes",
         ),
@@ -767,7 +784,7 @@ fn check_node(tree: &Tree, node: &Node, is_key: bool) -> Result<Syntax, Finding>
                 "a comma is missing before this",
                 "add it",
             )),
-            _ if is_json5 && is_other_number(raw) => wrong(
+            _ if is_json5 && is_other_number(raw) => unclear(
                 "this number cannot be read here",
                 "write it in the usual way, such as 255 or 0xff",
             ),
@@ -796,9 +813,11 @@ fn second_word(raw: &str) -> Option<usize> {
 }
 
 /// JSON5 knows them, but YAML takes them for a text.
-fn is_other_number(raw: &str) -> bool {
+pub(crate) fn is_other_number(raw: &str) -> bool {
     let digits = raw.trim_start_matches(['+', '-']);
-    matches!(digits, "Infinity" | "NaN") || digits.starts_with("0x") || digits.starts_with("0X")
+    let hex = digits.strip_prefix("0x").or_else(|| digits.strip_prefix("0X"));
+    matches!(digits, "Infinity" | "NaN")
+        || hex.is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 const OTHER_NUMBER: &str = "JSON writes this number in another way";
