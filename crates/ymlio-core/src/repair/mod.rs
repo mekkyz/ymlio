@@ -46,6 +46,7 @@ impl Tree<'_> {
     pub fn needs_to_run(&self) -> bool {
         let text = self.text();
         !self.problems().is_empty()
+            && !self.is_json_lines()
             && (self.is_template() || has_lines_with_actions(text) || first_ruby_action(text).is_some())
     }
 
@@ -56,9 +57,7 @@ impl Tree<'_> {
             return Vec::new();
         }
         if self.problems().iter().any(|problem| problem.code == "merge-conflict") && self.is_json() {
-            let mut repairs = Search::new(self.text()).run();
-            repairs.retain(|repair| self.read_again(&repair.text).problems().is_empty());
-            return repairs;
+            return json::without_conflicts(self);
         }
         if self.is_json() {
             return json::repair(self).into_iter().collect();

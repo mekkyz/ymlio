@@ -18,7 +18,7 @@ use crate::problem::{Note, Problem, Result};
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
-use crate::tree::{Kind, NodeId, Style, Syntax, TokenKind, Tree, Visit};
+use crate::tree::{Kind, NodeId, Style, Syntax, Tree, Visit};
 use exceptions::Exceptions;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -251,7 +251,7 @@ pub fn lint_as(content: &[u8], json: Json, ignored: &[Rule]) -> Result<Report> {
     // a template of JSON is a template and no broken JSON
     let is_template = json != Json::Never && has_marks(text) && {
         let tree = parse_as(text, json);
-        tree.is_template() || !tree.problems().is_empty() && has_action(text)
+        tree.is_template() || !tree.is_json_lines() && !tree.problems().is_empty() && has_action(text)
     };
     let json = if is_template { Json::Never } else { json };
     let read = |templates| {
@@ -266,7 +266,8 @@ pub fn lint_as(content: &[u8], json: Json, ignored: &[Rule]) -> Result<Report> {
     let wanted = match json {
         Json::Expected | Json::Plain | Json::WithComments => Some(Syntax::Json),
         Json::Lines => Some(Syntax::JsonLines),
-        Json::Never | Json::IfClear | Json::Json5 => None,
+        Json::Json5 => Some(Syntax::Json5),
+        Json::Never | Json::IfClear => None,
     };
     if let Some(wanted) = wanted
         && tree.syntax != wanted
@@ -283,6 +284,10 @@ pub fn lint_as(content: &[u8], json: Json, ignored: &[Rule]) -> Result<Report> {
         };
         // it can be read as YAML, but not by a program that wants JSON
         tree = parse_json(text, wanted, options);
+        if wanted == Syntax::JsonLines {
+            // the lines of a single value are all wrong for the same reason
+            tree.problems.truncate(1);
+        }
     }
     if let Some(problem) = tree.problems().first()
         && has_marks(text)
@@ -482,8 +487,9 @@ impl<'tree> Linter<'tree, '_> {
                     Rule::InvisibleCharacter,
                     span,
                     format!(
-                        "The control character U+{:04X} is not allowed in YAML, so the file cannot be read.",
-                        u32::from(character)
+                        "The control character U+{:04X} is not allowed in {}, so the file cannot be read.",
+                        u32::from(character),
+                        if tree.is_json() { "JSON" } else { "YAML" }
                     ),
                     "Delete it.",
                 ),
@@ -680,27 +686,19 @@ impl<'tree> Linter<'tree, '_> {
     fn check_last_commas(&mut self) {
         let tree = self.tree;
         let is_plain = match tree.json() {
-            Json::Plain | Json::Lines => true,
+            Json::Plain => true,
+            _ if tree.is_json_lines() => true,
             Json::Expected => tree.comments().next().is_none(),
             _ => false,
         };
         if !is_plain || !tree.is_json() {
             return;
         }
-        let mut comma = None;
-        for token in tree.tokens() {
-            match token.kind {
-                TokenKind::Comma => comma = Some(token.span),
-                TokenKind::Space | TokenKind::Break | TokenKind::Comment => {}
-                TokenKind::CloseMap | TokenKind::CloseList => {
-                    if let Some(span) = comma.take().filter(|span| span.end as usize <= self.sure_end) {
-                        let message =
-                            "Plain JSON has no comma behind the last entry, so many programs refuse the file.";
-                        self.add(Rule::ExtraComma, span, message, "Remove it.");
-                    }
-                }
-                _ => comma = None,
-            }
+        let end = self.sure_end;
+        let commas = tree.last_commas().into_iter();
+        for span in commas.filter(|span| span.end as usize <= end) {
+            let message = "Plain JSON has no comma behind the last entry, so many programs refuse the file.";
+            self.add(Rule::ExtraComma, span, message, "Remove it.");
         }
     }
 

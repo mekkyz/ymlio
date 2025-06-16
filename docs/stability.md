@@ -46,7 +46,7 @@ under "Deprecated". It keeps working until the next major version.
 ## JSON files after 1.1
 
 Not released yet. These calls end in another way than in 1.1, because the result was wrong or was not JSON any more. All of them are about
-files that end with `.json`, `.jsonc`, `.code-workspace`, `.json5`, `.jsonl` or `.ndjson`, except for the first one.
+files that end with `.json`, `.jsonc`, `.code-workspace`, `.json5`, `.jsonl` or `.ndjson`, except for the first two.
 
 - JSON with `//` or `/* */`: the comments are no longer part of a key or a value, also in a file such as `.babelrc`, in standard input and
   in the operations for `patch`.
@@ -61,8 +61,8 @@ files that end with `.json`, `.jsonc`, `.code-workspace`, `.json5`, `.jsonl` or 
   line with only spaces stayed between the brackets.
 - JSON5 that ymlio cannot read for certain is refused.
 - In a `.jsonl` or `.ndjson` file, `1`, `2` and `3` on three lines are three values. Before, they were the text `1 2 3`.
-- `lint` reports a `.json` file that can only be read as YAML, a comma too many, and a comment in `package.json`, `package-lock.json` or
-  `composer.json`. It no longer reports `1e5` in JSON.
+- `lint` reports a file that can only be read as YAML, a value over several lines in a `.jsonl` or `.ndjson` file, a comma too many, and a
+  comment in `package.json`, `package-lock.json` or `composer.json`. It no longer reports `1e5` in JSON.
 
 ## Standards
 

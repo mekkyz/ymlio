@@ -315,8 +315,8 @@ Corrected:
 {"name": "shop", "files": ["dist"]}
 ```
 
-It is not reported if the file has comments, or in files whose programs allow it, such as `tsconfig.json`, `.jsonc` and the ones in
-`.vscode`.
+It is not reported in files whose programs allow it, such as `tsconfig.json`, `.jsonc` and the ones in `.vscode`, and in other files with
+comments. In [`package.json`](#comment-in-json) it always is.
 
 ## comment-in-json
 

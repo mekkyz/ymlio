@@ -488,6 +488,8 @@ fn many_comments_on_one_line_are_read_fast() {
     let entry = |number: usize| format!("\"k{number}\": 0, /*c*/ ");
     let text = format!("{{{}}}", (0..20_000).map(entry).collect::<String>());
     let start = std::time::Instant::now();
+    let with_exception = format!("// ymlio: ignore syntax\n{text}");
+    assert!(lint_as(with_exception.as_bytes(), Json::WithComments, &[]).is_ok());
     let found = set("x.jsonc", &text, &paths(&["k5"]), "1", ReadAs::Yaml).unwrap();
     assert_eq!(found, text.replace("\"k5\": 0", "\"k5\": 1"));
     assert!(start.elapsed().as_secs() < 15, "{:?}", start.elapsed());
@@ -600,10 +602,10 @@ fn a_mistake_has_its_line_and_the_way_on() {
             "[ // c\n  \"*\"\n]",
         ),
         (
-            "{\n\"a\": \"x, // c\n\"b\": 2}",
+            "{ // c\n\"a\": \"x, // c\n\"b\": 2}",
             (2, 6),
             "this quote is not closed on its line",
-            "{\n\"a\": \"x\", // c\n\"b\": 2}",
+            "{ // c\n\"a\": \"x\", // c\n\"b\": 2}",
         ),
         (
             "{\"a:\"x\",\"url\":\"https://b.c\"}",
@@ -611,7 +613,43 @@ fn a_mistake_has_its_line_and_the_way_on() {
             "a colon is missing before this",
             "{\"a\":\"x\",\"url\":\"https://b.c\"}",
         ),
+        (
+            "[\n\"http://a.b\"\"\n]",
+            (2, 13),
+            "this quote is not closed on its line",
+            "[\n\"http://a.b\"\n]",
+        ),
+        (
+            "{\"a\": \"x // y\n}",
+            (1, 7),
+            "this quote is not closed on its line",
+            "{\"a\": \"x // y\"\n}",
+        ),
+        (
+            "{\"z\": \"4\", \"a: \"https://b.c\", \"x\": 1}",
+            (1, 17),
+            "a colon is missing before this",
+            "{\"z\": \"4\", \"a\": \"https://b.c\", \"x\": 1}",
+        ),
+        (
+            "\u{feff}\"a\": 1,\n\"b\": 2\n}",
+            (1, 1),
+            "the { at the start is missing",
+            "\u{feff}{\"a\": 1,\n\"b\": 2\n}",
+        ),
         ("{\"a\": 01} // c", (1, 7), "JSON writes this number in another way", ""),
+        (
+            "{\"a\": \"x\u{1}y\"}",
+            (1, 9),
+            "the character U+0001 is not allowed in JSON",
+            "{\"a\": \"xy\"}",
+        ),
+        (
+            "{\"a\": \"\\ud83d\"}",
+            (1, 8),
+            "this escape is wrong or only one half of a character",
+            "",
+        ),
         (
             "{\"a\": {{ x }}, // c\n\"b\": 1}",
             (1, 7),
@@ -698,6 +736,8 @@ fn lint_knows_json() {
     ] {
         assert_eq!(rules("x.jsonc", &twice(comment)), none, "{comment}");
     }
+    let behind = "{\n  \"a\": 1,\n  \"a\": 2 /* ymlio: ignore duplicate-key\n     why */\n}\n";
+    assert_eq!(rules("x.jsonc", behind), none);
     let above = twice("/* ymlio: ignore duplicate-key */ \"b\": 2,\n ");
     assert_eq!(rules("x.jsonc", &above), ["4:3 duplicate-key"]);
     for text in ["", "// c\n"] {
@@ -711,14 +751,6 @@ fn lint_knows_json() {
         let report = lint_as(text.as_bytes(), Json::Expected, &[]).unwrap();
         assert!(report.template.is_some() && report.findings.is_empty(), "{text}");
     }
-    let conflict = "{\n<<<<<<< HEAD\n  \"a\": 1\n=======\n  \"a\": 2\n>>>>>>> other\n}\n";
-    let tree = parse_named("x.json", conflict);
-    assert!(
-        tree.problems()[0].message.contains("merge conflict"),
-        "{:?}",
-        tree.problems()
-    );
-    assert_eq!(tree.repairs()[0].text, "{\n\n  \"a\": 1\n\n\n\n}\n");
     let problem = parse_named("x.log", "{ // c\n\"a\": 1\n\"b\": 2}").valid().unwrap_err();
     assert_eq!(problem.message, "a comma is missing before this");
     assert_eq!(rules("x.jsonl", "{\"a\": 1}\n\n[2]\n"), none);
@@ -726,6 +758,7 @@ fn lint_knows_json() {
     for (name, text) in [
         ("x.jsonl", "{\n\"a\": 1\n}\n"),
         ("x.jsonl", "a: 1\n"),
+        ("x.json5", "a: 1\n"),
         ("x.json", "[1]\n[2]\n"),
     ] {
         let found = rules(name, text);
@@ -876,6 +909,46 @@ fn many_lines_change_fast() {
         assert_eq!(found, text.replace(old, &new.replace('2', "\"x\"")));
     }
     assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+}
+
+#[test]
+fn a_merge_conflict_gets_both_versions() {
+    let marked =
+        |one: &str, two: &str| format!("<<<<<<< HEAD\n{one}||||||| base\n{one}{two}=======\n{two}>>>>>>> other\n");
+    for (name, before, one, two, behind) in [
+        (
+            "x.json",
+            "{ // c\n",
+            "  \"a\": 1,\n",
+            "  \"a\": 2,\n",
+            "  \"b\": 3\n}\n",
+        ),
+        (
+            "x.jsonl",
+            "{\"a\": 1}\n",
+            "{\"a\": 2}\n",
+            "{\"a\": 3}\n{\"a\": 4}\n",
+            "{\"a\": 5}\n",
+        ),
+    ] {
+        let text = format!("{before}{}{behind}", marked(one, two));
+        let tree = parse_named(name, &text);
+        let problem = &tree.problems()[0];
+        assert_eq!(
+            (problem.code, problem.place.unwrap().line),
+            ("merge-conflict", 2),
+            "{name}"
+        );
+        let repairs: Vec<String> = tree.repairs().into_iter().map(|repair| repair.text).collect();
+        assert_eq!(
+            repairs,
+            [one, two].map(|version| format!("{before}{version}{behind}")),
+            "{name}"
+        );
+    }
+    // no version is JSON
+    let text = format!("{{\n{}}}\n", marked("  1\n", "  \"a\"\n"));
+    assert!(parse_named("x.json", &text).repairs().is_empty());
 }
 
 struct Numbers(u64);

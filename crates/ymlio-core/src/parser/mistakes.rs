@@ -25,7 +25,6 @@ pub(super) fn quote_hint(value: &str) -> String {
     format!("put the whole value in quotes: {quote}{value}{quote}")
 }
 
-/// `<<<<<<< HEAD`, `=======` and the like.
 /// The first mark of a merge conflict in the whole text.
 pub(super) fn first_conflict(text: &str) -> Option<Finding> {
     let mut start = 0;
@@ -44,6 +43,7 @@ fn conflict(line: usize) -> Finding {
     Finding::new(line, "merge-conflict", message, hint)
 }
 
+/// `<<<<<<< HEAD`, `=======` and the like.
 fn is_conflict_mark(line: &str) -> bool {
     ["<<<<<<<", "=======", ">>>>>>>", "|||||||"].iter().any(|mark| {
         line.strip_prefix(mark)

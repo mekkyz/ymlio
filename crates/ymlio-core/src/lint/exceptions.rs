@@ -28,14 +28,13 @@ impl Exceptions {
         } else {
             &['#']
         };
-        let has_own_line =
-            |comment: &Comment| comment.has_own_line && !(tree.is_json() && has_entry_behind(tree, comment));
+        let mut beside = entries_behind(tree);
         let comments: Vec<_> = tree
             .comments()
             .map(|comment| Lines {
-                first: tree.place(comment.span.start).line,
-                last: tree.place(comment.span.end).line,
-                has_own_line: has_own_line(&comment),
+                first: tree.line(comment.span.start),
+                last: tree.line(comment.span.end),
+                is_beside: beside.pop().unwrap_or(false),
                 comment,
             })
             .collect();
@@ -66,18 +65,23 @@ impl Exceptions {
 struct Lines {
     first: usize,
     last: usize,
-    /// Only other comments are on its last line.
-    has_own_line: bool,
+    /// An entry follows on its last line.
+    is_beside: bool,
     comment: Comment,
 }
 
-fn has_entry_behind(tree: &Tree, comment: &Comment) -> bool {
-    let first = tree
-        .tokens()
-        .partition_point(|token| token.span.start < comment.span.end);
-    let mut rest = tree.tokens().iter().skip(first);
-    let next = rest.find(|token| !matches!(token.kind, TokenKind::Space | TokenKind::Comment));
-    next.is_some_and(|next| next.kind != TokenKind::Break)
+/// For each comment, the last one first: does an entry follow on its line? Only JSON has such comments.
+fn entries_behind(tree: &Tree) -> Vec<bool> {
+    let mut has_entry = false;
+    let mut found = Vec::new();
+    for token in tree.tokens().iter().rev().filter(|_| tree.is_json()) {
+        match token.kind {
+            TokenKind::Comment => found.push(has_entry),
+            TokenKind::Space => {}
+            kind => has_entry = kind != TokenKind::Break,
+        }
+    }
+    found
 }
 
 /// `None` for any other comment.
@@ -105,11 +109,12 @@ fn lines_below(comments: &[Lines]) -> Vec<usize> {
     let mut next = None;
     for comment in comments.iter().rev() {
         let below = match next {
-            _ if !comment.has_own_line => comment.last,
+            _ if !comment.comment.has_own_line => comment.first,
+            _ if comment.is_beside => comment.last,
             Some((next_line, below)) if next_line == comment.last + 1 => below,
             _ => comment.last + 1,
         };
-        next = comment.has_own_line.then_some((comment.first, below));
+        next = (comment.comment.has_own_line && !comment.is_beside).then_some((comment.first, below));
         lines.push(below);
     }
     lines.reverse();

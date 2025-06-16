@@ -2,8 +2,8 @@
 
 use super::Repair;
 use crate::change::{Edit, apply};
-use crate::lines::{line_end, skip_blanks, slice};
-use crate::parser::{Options, end_before, first_bracket, parse_json};
+use crate::lines::{line_end, lines, skip_blanks, slice};
+use crate::parser::{Json, Options, end_before, first_bracket, has_comments, parse_json};
 use crate::problem::Problem;
 use crate::put::edit;
 use crate::text::{BYTE_ORDER_MARK, Lines, line_start};
@@ -31,12 +31,16 @@ pub(super) fn repair(tree: &Tree) -> Option<Repair> {
         Syntax::JsonLines => Syntax::JsonLines,
         _ => Syntax::Json5,
     };
+    // a missing quote can make a comment of a text
+    let may_have_comments =
+        has_comments(tree.text()) || !matches!(tree.json(), Json::Expected | Json::Plain | Json::Lines);
     for _ in 0..MOST_STEPS {
         let at = problem.place?.offset;
         let step = steps(&text, problem.code, at, syntax == Syntax::JsonLines)
             .into_iter()
             .filter_map(|(edit, hint)| try_step((&text, syntax), edit, hint))
             .filter(|step| place_of(step).is_none_or(|next| next > at))
+            .filter(|step| may_have_comments || !has_comments(&step.text))
             .max_by_key(|step| place_of(step).unwrap_or(usize::MAX))?;
         let original = earlier.iter().rev().fold(at, |at, (place, length)| {
             if *place < at {
@@ -59,6 +63,43 @@ pub(super) fn repair(tree: &Tree) -> Option<Repair> {
         }
     }
     None
+}
+
+/// Each version of a merge conflict that leads to JSON.
+pub(super) fn without_conflicts(tree: &Tree) -> Vec<Repair> {
+    let place = tree.problems().iter().find(|problem| problem.code == "merge-conflict");
+    let place = place.and_then(|problem| problem.place);
+    let versions = ["first", "second"].map(|name| {
+        let mut side = None;
+        let mut text = String::with_capacity(tree.text().len());
+        for line in lines(tree.text()) {
+            let is_mark = |mark: &str| line.starts_with(mark);
+            if is_mark("<<<<<<<") {
+                side = Some("first");
+            } else if side.is_some() && is_mark("|||||||") {
+                // what both versions come from
+                side = Some("before");
+            } else if side.is_some() && is_mark("=======") {
+                side = Some("second");
+            } else if side.is_some() && is_mark(">>>>>>>") {
+                side = None;
+            } else if side.is_none_or(|side| side == name) {
+                text.push_str(line);
+            }
+        }
+        let message = "git left a conflict in this file that nobody has solved yet";
+        let hint = format!("this keeps the {name} version of each conflict and removes the other one");
+        let cause = Problem {
+            place,
+            ..Problem::new("merge-conflict", message, hint)
+        };
+        Repair {
+            causes: vec![cause],
+            text,
+        }
+    });
+    let is_whole = |repair: &Repair| tree.read_again(&repair.text).problems().is_empty();
+    versions.into_iter().filter(is_whole).collect()
 }
 
 fn place_of(step: &Step) -> Option<usize> {
@@ -88,13 +129,19 @@ fn steps(text: &str, code: &str, at: usize, has_lines: bool) -> Vec<(Edit, &'sta
         "missing-comma" | "second-colon" => {
             let line = slice(text, line_start(text, at), line_end(text, at));
             let is_odd = line.matches('"').count() % 2 == 1;
-            let mut steps = if is_odd { quoted("\"") } else { Vec::new() };
             let end = end_before(text, at);
-            steps.push((insert(end, ":"), "write a colon behind the key"));
-            steps.push((insert(end, ","), "write a comma behind the entry above"));
+            let mut steps = vec![
+                (insert(end, ":"), "write a colon behind the key"),
+                (insert(end, ","), "write a comma behind the entry above"),
+            ];
+            steps.extend(if is_odd { quoted("\"") } else { Vec::new() });
             steps
         }
         "extra-comma" => vec![(edit(at, at + 1, ""), "remove the comma")],
+        "control-character" => {
+            let length = slice(text, at, text.len()).chars().next().map_or(0, char::len_utf8);
+            vec![(edit(at, at + length, ""), "remove the invisible character")]
+        }
         "missing-bracket" => {
             let place = text.len() - text.trim_start_matches(BYTE_ORDER_MARK).len();
             let is_apart = slice(text, place, text.len()).starts_with([' ', '\t']);
@@ -123,7 +170,11 @@ fn steps(text: &str, code: &str, at: usize, has_lines: bool) -> Vec<(Edit, &'sta
                 "write the missing bracket at the end",
             )]
         }
-        "unclosed-quote" => quoted(slice(text, at, text.len()).get(..1).unwrap_or("\"")),
+        "unclosed-quote" => {
+            let mut steps = vec![(edit(at, at + 1, ""), "remove the quote")];
+            steps.extend(quoted(slice(text, at, text.len()).get(..1).unwrap_or("\"")));
+            steps
+        }
         _ => Vec::new(),
     }
 }
@@ -154,9 +205,10 @@ fn quote_places(text: &str, at: usize) -> Vec<usize> {
     if slice(text, line, first).trim_matches([' ', '\t', '{', ',']).is_empty() {
         places.push(first);
     }
-    let colon = slice(text, line, at).find(':').map(|colon| line + colon);
-    places.extend(colon);
-    places.extend(colon.map(|colon| skip_blanks(text, colon + 1)));
+    let before = slice(text, line, at);
+    for colon in [before.find(':'), before.rfind(':')].into_iter().flatten() {
+        places.extend([line + colon, skip_blanks(text, line + colon + 1)]);
+    }
     // the comment behind the text does not belong to it
     let comment = [" //", " /*"].iter().filter_map(|mark| rest.find(mark)).min();
     if let Some(comment) = comment {

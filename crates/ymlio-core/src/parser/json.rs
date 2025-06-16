@@ -126,7 +126,8 @@ fn without_first_bracket(text: &str, options: Options) -> Option<Tree<'_>> {
         return None;
     }
     let open = first_bracket(text)?;
-    let whole = format!("{open}{text}");
+    let rest = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
+    let whole = format!("{open}{rest}");
     if !read(&whole, &find_comments(&whole), Reading::Plain, options)
         .problems
         .is_empty()
@@ -309,6 +310,8 @@ fn read<'text>(text: &'text str, comments: &Comments, reading: Reading, options:
         } else if problem.message.starts_with("a colon") && !is_behind {
             problem.message = "a colon is missing before this".into();
             problem.hint = "write it behind the key".into();
+        } else if problem.code == "control-character" {
+            problem.message = problem.message.replace("YAML", "JSON");
         } else if has_lines && problem.code == "unclosed-bracket" {
             problem.message = problem.message.replace("never closed", "not closed on its line");
             problem.hint = "write each value on one line, or call the file .json if it is a single value".into();
@@ -387,7 +390,10 @@ const ESCAPE_IN_JSON5: (&str, &str) = ("this escape cannot be read here", "write
 /// The parser speaks of YAML and can show the text that it does not understand.
 fn in_words_of_json(code: &str, is_behind: bool, has_lines: bool) -> Option<(&'static str, &'static str)> {
     // these are about the line and not about JSON
-    if matches!(code, "merge-conflict" | "foreign-space") {
+    if matches!(
+        code,
+        "merge-conflict" | "foreign-space" | "control-character" | "byte-order-mark"
+    ) {
         return None;
     }
     if is_behind {
@@ -439,6 +445,10 @@ pub(crate) fn is_commented(text: &str) -> bool {
             .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
     };
     comments.starts_with_bracket && comments.spans.iter().any(is_clear)
+}
+
+pub(crate) fn has_comments(text: &str) -> bool {
+    !find_comments(text).spans.is_empty()
 }
 
 /// True for `{{` or `{%` outside of quotes and comments.

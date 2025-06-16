@@ -16,8 +16,8 @@ use crate::text::{Lines, Span, break_length, offset};
 use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, TagPrefix, Token, TokenKind, Tree};
 pub use json::Json;
 pub(crate) use json::{
-    UNCLEAR, end_before, first_bracket, has_action, is_commented, is_other_number, parse_json, parse_json_value,
-    parse_part, without_comments,
+    UNCLEAR, end_before, first_bracket, has_action, has_comments, is_commented, is_other_number, parse_json,
+    parse_json_value, parse_part, without_comments,
 };
 use std::collections::HashMap;
 use std::sync::OnceLock;

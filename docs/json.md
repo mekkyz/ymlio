@@ -48,7 +48,7 @@ If the last entry of a map or a list goes, `{}` or `[]` is left. `set` always wr
 | `.json5` | as JSON5, with the [limits below](#json5). A text that is YAML without brackets is read as YAML, as before |
 | `.jsonl`, `.ndjson` | as [JSON Lines](#json-lines), with one value on each line |
 | `.yml`, `.yaml`, also `web.yml.j2` | always as YAML, where `//` is part of a text |
-| any other name, such as `.babelrc`, and `-` | as JSON with comments if it starts with `{` or `[`, has such comments, and makes no sense as YAML |
+| any other name, such as `.babelrc`, and `-` | as JSON with comments or as JSON Lines if it starts with `{` or `[` and makes no sense as YAML |
 
 ## Many files at once
 
@@ -99,8 +99,9 @@ $ cat events.jsonl
 {"text": "end"}
 ```
 
-A new value always stays on its line. Such lines are also read from standard input and in a file with any name but `.yml` and `.yaml`, if
-each line is a whole map or list. Comments are refused. To remove a whole line, use `grep` or an editor.
+A new value always stays on its line. Such lines are also read in a `.json` file, in standard input and in a file with a name that ymlio
+does not know, such as `app.log`, if each line is a whole map or list. Comments are refused. To remove a whole line, use `grep` or an
+editor.
 
 ## One file for each key
 

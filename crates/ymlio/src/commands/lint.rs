@@ -10,7 +10,7 @@ use crate::search::find_most_yaml;
 use clap::{Arg, ArgAction, Command, ValueHint};
 use ymlio_core::lint::{Checked, Finding, Format, Rule, lint_as};
 use ymlio_core::text::{self, visible};
-use ymlio_core::{Problem, parse_named, parse_only_json};
+use ymlio_core::{Json, Problem, parse_named, parse_only_json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -131,7 +131,8 @@ fn run(call: &Call) -> Result<Answer> {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let text = text::decode(&content).ok().filter(|_| is_wanted);
             let explained = text.and_then(|text| {
-                explain(name, &parse_named(name, text)).or_else(|| explain(name, &parse_only_json(text)))
+                let as_json = || (json != Json::Lines).then(|| explain(name, &parse_only_json(text)))?;
+                explain(name, &parse_named(name, text)).or_else(as_json)
             });
             broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));
         }
