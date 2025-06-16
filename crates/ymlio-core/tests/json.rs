@@ -372,6 +372,11 @@ fn the_name_and_the_text_decide_what_is_json() {
         ("x.json", "a: 1 // c\n", false),
         ("x.json", "{'a': 1}", false),
         ("x.json", "{\"a\": {{ x }}, \"b\": 1 }", false),
+        (
+            "x",
+            "{{/* note */}}\n{{- range $i, $e := .l }}\n{\n  \"a\": 1\n}\n{{- end }}\n",
+            false,
+        ),
         ("x.yml", "[\"a\", // b\n\"c\"]", false),
         ("x.yaml.j2", "[\"a\", // b\n\"c\"]", false),
     ] {

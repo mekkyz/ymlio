@@ -97,7 +97,13 @@ pub(super) fn parse(text: &str, options: Options) -> Option<Tree<'_>> {
         let json = Json::Expected;
         let mut whole = parse_with(text, Options { json, ..options });
         whole.json = Json::Lines;
-        return Some(if whole.problems.is_empty() { whole } else { lines });
+        // YAML takes lines without any key for one long text
+        let is_one_text = whole.roots().next().is_some_and(|root| {
+            let node = whole.node(root);
+            node.is_plain() && whole.raw(node.span).contains(['\n', '\r'])
+        });
+        let fits = whole.problems.is_empty() && !is_one_text;
+        return Some(if fits { whole } else { lines });
     }
     let comments = find_comments(text);
     if comments.starts_with_bracket {
@@ -143,16 +149,19 @@ pub(crate) fn first_bracket(text: &str) -> Option<char> {
     }
 }
 
-/// Several lines with a map or a list on each, as many programs write them. `None` for everything else.
+/// Several lines with a map or a list on the first one, as many programs write them. `None` for everything else.
 pub(super) fn parse_unnamed_lines(text: &str, options: Options) -> Option<Tree<'_>> {
     let mut lines = text.trim_start_matches(BYTE_ORDER_MARK).lines().map(str::trim);
     let is_whole = |line: &str| line.starts_with(['{', '[']) && line.ends_with(['}', ']']);
-    if !lines.find(|line| !line.is_empty()).is_some_and(is_whole) {
+    if !lines.find(|line| !line.is_empty()).is_some_and(is_whole) || has_action(text) {
         return None;
     }
-    let json = Json::Lines;
-    let tree = parse_json(text, Syntax::JsonLines, Options { json, ..options });
-    tree.problems.is_empty().then_some(tree)
+    let tree = parse_json(text, Syntax::JsonLines, options);
+    let first = tree.problems.first().and_then(|problem| problem.place);
+    // after two whole lines, a mistake is one in a line
+    let is_before = |root: &NodeId| first.is_none_or(|first| tree.node(*root).span.end as usize <= first.offset);
+    let is_clear = first.is_none() || tree.roots().take(2).filter(is_before).count() == 2;
+    is_clear.then_some(tree)
 }
 
 /// Reads a value of a JSON file, which can also be a single word. `None` if this has to be read as YAML.
