@@ -217,4 +217,5 @@ package.json:3: possible repair: write a comma behind the entry above
 - `split` cannot take a file with JSON Lines apart, and `delete` cannot remove a whole line of it.
 - `patch` does not move the comments around a value along with it. A note says how many are gone.
 - A template such as `a.json.j2` with `{{ }}` outside of quotes is still read as YAML, and there comments with `//` are part of a text.
+- `ymlio merge` does not look into JSON with comments. It gives the result of git and says so.
 - Half of a character, such as `"\ud83d"` without its second part, is refused.

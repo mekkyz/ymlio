@@ -10,13 +10,24 @@ The most important changes:
   ([more](docs/merge.md)).
 - `get` and `paths` can print [JSON](docs/programs.md#json) with `--format json`: a list with the file, the document, the path, the line, the
   type, the text and the data of each value.
+- [JSON files](docs/json.md) work like YAML files, also with `//`, `/* */` and a comma behind the last entry, as in `tsconfig.json`. A
+  comment stays, or goes with its entry. In a `.jsonl` or `.ndjson` file, each line is a document.
 - `lint` finds two merge keys (`<<`) in one map, with the rule `duplicate-key`, and shows how to write them as one. Docker Compose refuses
   such a file, and PyYAML 6.0.5 loses the keys of the first one without a word.
 
-A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stability.md) as in 1.1.
+A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stability.md) as in 1.1. In JSON files,
+[some more calls](docs/stability.md#json-files-after-11) end in another way, because their result was wrong or was not JSON any more.
 
 ### Added
 
+- `split`, `check` and `combine --into` have the flag `--json`. The parts of a JSON file are `.json` files then, with the comments of their
+  entries. [One file for each key](docs/json.md#one-file-for-each-key) shows the way there and back.
+- `lint` knows JSON: a missing comma, quote or bracket with a repair, text without quotes, and the new rules `extra-comma` and
+  `comment-in-json`, the second one only for files such as `package.json`. It no longer reports numbers such as `1e5` in JSON, which only
+  programs with YAML 1.1 read differently.
+- A pattern such as `'packages/**/package.json'` finds JSON files, for `get`, `paths`, `set`, `delete` and `lint`. A folder still means its
+  `.yml` and `.yaml` files.
+- Simple JSON5 is read. If something in a `.json5` file cannot be read for certain, ymlio stops before it writes.
 - `delete` says in a note if a key is still there because a merge key such as `<<: *base` brings it from another map.
 - Three new pages show how to do [what `kustomize edit set image` does](docs/kustomize-edit.md) in all overlays at once, how to
   [get lost comments back](docs/lost-comments.md) from git, and what [ymlio, yamllint and ryl](docs/yamllint-and-ryl.md) are for.
@@ -25,12 +36,20 @@ A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stabil
 
 - In [KYAML](docs/changing-values.md#in-kyaml), `set`, `patch` and `combine --into` write a new text in double quotes and each entry of a new
   map or list on its own line, as `kubectl` does. Before, a new `tier: "front",` became `tier: front,`.
+- `set` and `delete` with a star are quick in JSON files with many maps. In a `package-lock.json` with 49,669 lines, `set '[**].version'`
+  takes less than a second, and took more than two minutes before.
 - For a file with the marks of a git conflict, `get`, `set` and the others name the command that can take both changes, and `lint` no longer
   advises to keep only one version.
 - `paths` is quick for a large file on one line too, as JSON often is. Before, 40,000 values took several seconds.
 
 ### Fixed
 
+- `set` in JSON with comments could write a second key, or put the new one into a comment. `delete` could take the wrong item.
+- `set` for the first key in a `.json` file with `{}` wrote `a: 1`, which is not JSON.
+- `delete` left a line with only spaces between the brackets if it took the last entry of a map or a list in a JSON file.
+- `set` in a JSON file wrote values such as `0x1F` and `&x 1` as they are, and no JSON program can read them.
+- `set` and `patch` refused to add an entry in `{ }` with a comment behind it if the closing bracket was on the line of the last value.
+  `delete` refused an entry whose comma stood below a comment. Both work now, in YAML too.
 - If you type a value with quotes for a JSON file, `set` writes it as JSON, also for single quotes, as in `ymlio set a.json port "'8080'"`,
   and for an escape that only YAML has, such as `"\x41"`. Before, the file was no JSON any more.
 - `why` says that some programs do not know the merge key `<<`. For a value that comes through `<<: *base`, it said "every program", but
