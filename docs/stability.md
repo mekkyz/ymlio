@@ -46,10 +46,12 @@ under "Deprecated". It keeps working until the next major version.
 ## JSON files after 1.1
 
 Not released yet. These calls end in another way than in 1.1, because the result was wrong or was not JSON any more. All of them are about
-files that end with `.json`, `.jsonc`, `.code-workspace`, `.json5`, `.jsonl` or `.ndjson`, except for the first two.
+files that end with `.json`, `.jsonc`, `.code-workspace`, `.json5`, `.jsonl` or `.ndjson`, except for the first three.
 
 - JSON with `//` or `/* */`: the comments are no longer part of a key or a value, also in a file such as `.babelrc`, in standard input and
   in the operations for `patch`.
+- In a file that is read as YAML, such as a `.yml` file, a change stops if it would damage the comments of JSON. 1.1.2 has this stop too, for
+  all files.
 - `split`, `check` and `combine --into` stop at JSON with comments, also if a part is such a file, unless they get `--json`.
 - `combine --into` stops if a JSON file would not be JSON any more, because a part has YAML that JSON does not know, such as `x: hello`.
 - A file with such comments is refused if it is broken as JSON, also if YAML could read it by taking a comment for text.

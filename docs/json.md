@@ -47,7 +47,7 @@ If the last entry of a map or a list goes, `{}` or `[]` is left. `set` always wr
 | `.json`, `.jsonc`, `.code-workspace` | as JSON. Without comments, a text that is YAML but not JSON is read as YAML, as before |
 | `.json5` | as JSON5, with the [limits below](#json5). A text that is YAML without brackets is read as YAML, as before |
 | `.jsonl`, `.ndjson` | as [JSON Lines](#json-lines), with one value on each line |
-| `.yml`, `.yaml`, also `web.yml.j2` | always as YAML, where `//` is part of a text |
+| `.yml`, `.yaml`, also `web.yml.j2` | always as YAML, where `//` is part of a text. If it is JSON with comments, a change that would damage them stops |
 | any other name, such as `.babelrc`, and `-` | as JSON with comments or as JSON Lines if it starts with `{` or `[` and makes no sense as YAML |
 
 ## Many files at once

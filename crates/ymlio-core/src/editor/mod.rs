@@ -22,6 +22,7 @@ use crate::edit_text;
 use crate::entries::Places;
 use crate::expected::{Checked, Expected, Item};
 use crate::find::Found;
+use crate::json_comments;
 use crate::lines::{line_end, slice};
 use crate::parser::{Json, Options, Templates, parse_as, parse_json, parse_with};
 use crate::path::{Path, Position, Step};
@@ -170,6 +171,7 @@ impl<'t> Editor<'t> {
             read_again(&self.text, self.syntax),
         );
         self.check_lines(&after)?;
+        json_comments::check(&before, &self.text, &self.changes)?;
         let proof = Proof::of(self.checked, &[&before], &after)?;
         let mut notes = self.notes;
         notes.extend(hidden_notes(&before, &after));
