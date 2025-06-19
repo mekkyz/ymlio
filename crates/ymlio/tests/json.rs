@@ -41,6 +41,16 @@ fn comments_in_json_are_no_keys() {
 }
 
 #[test]
+fn the_tip_about_a_conflict_is_only_for_files_that_git_merges_with_ymlio() {
+    let marks = "{\n<<<<<<< HEAD\n  \"a\": 1\n=======\n  \"a\": 2\n>>>>>>> other\n}\n";
+    let place = Workplace::new(&[("a.yml", marks), ("a.json", marks)]);
+    let tip = "ymlio merge --install";
+    place.run(&["get", "a.yml", "a"]).expect(2, "", &[tip]);
+    let ran = place.run(&["get", "a.json", "a"]);
+    assert!(ran.code == 2 && !ran.messages.contains(tip), "{}", ran.messages);
+}
+
+#[test]
 fn a_file_with_a_single_value_stays_json() {
     for (text, path, value, expected) in [
         ("null\n", "a", "1", "{\"a\": 1}\n"),
