@@ -6450,6 +6450,165 @@ granted:
 taken:
   one: 1 user
   other: users
+=== both sides move a block to another name and another place, and change something in it
+web:
+  image: x:1
+  replicas: 1
+db: d
+old:
+  sub:
+    z: 1
+new:
+  sub:
+    z: 1
+end: 1
+fin: 1
+-> ours
+db: d
+old:
+  sub:
+    z: 1
+    frontend:
+      image: x:2
+      replicas: 1
+new:
+  sub:
+    z: 1
+end: 2
+fin: 1
+-> theirs
+db: d
+old:
+  sub:
+    z: 1
+new:
+  sub:
+    z: 1
+    front:
+      image: x:1
+      replicas: 3
+end: 1
+fin: 2
+-> like git: both sides took web out, and it would be at another place again
+=== one side moves a block to another name and changes it, the other one takes it out
+web:
+  image: x:1
+  replicas: 1
+db: d
+old:
+  sub:
+    z: 1
+new:
+  sub:
+    z: 1
+end: 1
+fin: 1
+-> ours
+db: d
+old:
+  sub:
+    z: 1
+    frontend:
+      image: x:2
+      replicas: 1
+new:
+  sub:
+    z: 1
+end: 2
+fin: 1
+-> theirs
+db: d
+old:
+  sub:
+    z: 1
+new:
+  sub:
+    z: 1
+end: 1
+fin: 2
+-> like git: both sides took web out, and it would be at another place again
+=== both sides move a list to another name and another place, and change something in it
+web:
+  - a
+  - b
+db: d
+old:
+  sub:
+    z: 1
+new:
+  sub:
+    z: 1
+end: 1
+fin: 1
+-> ours
+db: d
+old:
+  sub:
+    z: 1
+    frontend:
+      - a
+      - c
+new:
+  sub:
+    z: 1
+end: 2
+fin: 1
+-> theirs
+db: d
+old:
+  sub:
+    z: 1
+new:
+  sub:
+    z: 1
+    front:
+      - a
+      - b
+      - d
+end: 1
+fin: 2
+-> like git: both sides took web out, and it would be at another place again
+=== both sides move a text to another name and another place, and change something in it
+web: |
+  a
+  b
+db: d
+old:
+  sub:
+    z: 1
+new:
+  sub:
+    z: 1
+end: 1
+fin: 1
+-> ours
+db: d
+old:
+  sub:
+    z: 1
+    frontend: |
+      a
+      c
+new:
+  sub:
+    z: 1
+end: 2
+fin: 1
+-> theirs
+db: d
+old:
+  sub:
+    z: 1
+new:
+  sub:
+    z: 1
+    front: |
+      a
+      b
+      d
+end: 1
+fin: 2
+-> like git: both sides took web out, and it would be at another place again
 === both sides move an entry to the same place in the same way
 v: 1
 w: 1
