@@ -2248,7 +2248,7 @@ b: 1
 a: 1
 b: 2
 <TAB>c: 1
--> like git: theirs has a mistake in line 3: a tab is used for the indentation
+-> like git: theirs has a mistake in line 3
 === a key that is there twice already
 a: 1
 a: 2
@@ -2275,7 +2275,7 @@ b: 1
 -> theirs
 a: 5
 b: 1
--> like git: the base has a mistake in line 1: this line is a mark of a merge conflict in git
+-> like git: the base has a mistake in line 1
 === no base, both sides made the file
 -> ours
 a: 1
@@ -2298,7 +2298,7 @@ k<U+0000>base
 k<U+0000>a
 -> theirs
 k<U+0000>b
--> like git: the base has a mistake in line 1: the character U+0000 is not allowed in YAML
+-> like git: the base has a mistake in line 1
 === a document goes, the other side changes something in it
 a: 1
 ---

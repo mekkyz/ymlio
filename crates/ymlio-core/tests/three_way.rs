@@ -753,6 +753,11 @@ fn no_message_shows_a_value() {
     }
     let refused = merge("a: 1\n", "a: hunter1\n", "a: hunter2\n").unwrap_err();
     assert!(!refused.message.contains("hunter"));
+    for line in ["password=hunter2", "password: \"abc\" hunter2"] {
+        let ours = format!("a: 1\n{line}\n");
+        let refused = merge("a: 1\npassword: abc\n", &ours, "a: 2\npassword: abc\n").unwrap_err();
+        assert_eq!(refused.message, "ours has a mistake in line 2");
+    }
 }
 
 #[test]
@@ -781,13 +786,13 @@ fn a_refusal_names_the_version_and_its_reason() {
             "a: 1\nb: 1\n",
             "a: 2\nb: 1\n",
             "a: 1\nb: 2\nc:\n\td: 1\n",
-            "theirs has a mistake in line 4: a tab is used for the indentation",
+            "theirs has a mistake in line 4",
         ),
         (
             "<<<<<<< x\na: 1\n",
             "a: 2\n",
             "a: 3\n",
-            "the base has a mistake in line 1: this line is a mark of a merge conflict in git",
+            "the base has a mistake in line 1",
         ),
         ("", "a: 1\nb: 1\n", "a: 1\nc: 1\n", "the base has no data"),
         (

@@ -343,6 +343,29 @@ fn a_conflict_that_an_old_git_hides_gets_its_marks() {
     }
 }
 
+#[test]
+fn a_version_with_a_mistake_is_named_with_the_command_that_explains_it() {
+    let place = Place::new(&[
+        ("base.yml", "a: 1\npassword: abc\n"),
+        ("my file.yml", "a: 1\npassword=hunter2\n"),
+        ("theirs.yml", "a: 2\npassword: abc\n"),
+    ]);
+    let ran = place.0.run(&["merge", "base.yml", "my file.yml", "theirs.yml"]);
+    ran.says(1, &[]);
+    assert_eq!(
+        ran.messages,
+        "my file.yml: a conflict is left: ours has a mistake in line 2, ymlio lint 'my file.yml' explains it\n"
+    );
+    let ran = place
+        .0
+        .run_with("a: 1\npassword=hunter2\n", &["merge", "base.yml", "-", "theirs.yml"]);
+    ran.says(1, &[]);
+    assert_eq!(
+        ran.messages,
+        "standard input: a conflict is left: ours has a mistake in line 2\n"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn what_an_old_git_joins_without_a_comparison_is_a_conflict() {
