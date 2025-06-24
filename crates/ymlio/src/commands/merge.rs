@@ -40,7 +40,10 @@ if there is such a place.
 
 --install lets git merge *.yml and *.yaml with ymlio in this repository, with
 --global in all of yours. Your own rules in .gitattributes still count. Every
-line that changes is shown, and --uninstall takes the settings back.",
+line that changes is shown, and --uninstall takes the settings back.
+
+If a merge has stopped already, 'git checkout -m FILE' merges the file once more.
+What you have repaired in it by hand is gone then.",
     usage: "BASE OURS THEIRS [-o FILE]\n--install | --uninstall [--global] [--dry-run]",
     examples: "
   ymlio merge base.yml ours.yml theirs.yml
