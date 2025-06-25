@@ -87,6 +87,23 @@ fn the_name_of_standard_input_works_too() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn an_empty_answer_of_git_is_no_result() {
+    let mut place = Place::new(&[]);
+    let script = "case \"$1\" in version) echo git version 2.50.0;; config) exit 1;; esac";
+    place.with_program("git", script);
+    // ymlio does not look at the lines of a template itself
+    let base = "{{ x }}\na: 1\nb: 1\n";
+    let ran = run(
+        &place,
+        base,
+        &base.replace("a: 1", "a: 2"),
+        &base.replace("b: 1", "b: 2"),
+    );
+    ran.expect(2, "", &["git gave back an empty file"]);
+}
+
 #[test]
 fn nothing_is_merged_if_a_pipe_was_empty() {
     let place = place();
