@@ -13,7 +13,7 @@ use crate::output::{print_bytes, print_text, say, say_note};
 use crate::writing::{STOPPING, listen, past, private_mode, write_named};
 use clap::{Arg, Command, ValueHint};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use ymlio_core::text::visible;
 use ymlio_core::three_way::Side;
@@ -161,19 +161,21 @@ fn version(call: &Call, name: &str) -> Result<Version> {
     }
     let is_file = std::fs::metadata(name).map_err(|error| explain(call, name, &error));
     let is_file = name != STANDARD_INPUT && is_file?.is_file();
-    // for git, /dev/stdin is another file
-    let real = |name: &str| {
-        if cfg!(unix) {
-            std::fs::canonicalize(name).ok()
-        } else {
-            Some(name.into())
-        }
-    };
     Ok(Version {
         content: read(call, name)?,
-        file: real(name).filter(|_| is_file),
+        file: file_for_git(name).filter(|_| is_file),
         label: shown_name(name).into(),
     })
+}
+
+/// `None` for a name that is another file in another program, such as `/dev/stdin`.
+fn file_for_git(name: &str) -> Option<PathBuf> {
+    if !cfg!(unix) {
+        return Some(name.into());
+    }
+    let real = std::fs::canonicalize(name).ok()?;
+    let is_own = |path: &Path| ["/dev", "/proc"].iter().any(|folder| path.starts_with(folder));
+    (!is_own(Path::new(name)) && !is_own(&real)).then_some(real)
 }
 
 fn write(output: &str, merged: &Merged, before: Option<&[u8]>, names: &[String; 3]) -> Result<()> {
