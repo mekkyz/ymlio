@@ -1417,6 +1417,48 @@ fn delete_says_if_a_merge_key_still_brings_the_key() {
 }
 
 #[test]
+fn patch_says_if_a_merge_key_still_brings_a_removed_key() {
+    let text = "base: &base {key: hunter2, other: hunter2}\na:\n  <<: *base\n  key: 1\n  other: 1\nl:\n  - {<<: *base, key: 1}\nb: 1\nm: [1]\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    let remove = |path: &str| format!("{{op: remove, path: {path}}}");
+    let key = remove("/a/key");
+    let from_base = |path: &str| format!("note: a.yml: {path} is still there, because << takes it from &base\n");
+    for (operations, expected) in [
+        (key.clone(), from_base("/a/key")),
+        ("{op: move, from: /a/key, path: /b}".into(), from_base("/a/key")),
+        (remove("/l/0/key"), from_base("/l/0/key")),
+        (
+            [key.clone(), remove("/a/other")].join(", "),
+            "/a/key, /a/other are still there, because << brings them\n".into(),
+        ),
+        (
+            [key.clone(), "{op: add, path: /a/key, value: 2}".into()].join(", "),
+            String::new(),
+        ),
+        ([key.clone(), remove("/base/key")].join(", "), String::new()),
+        ([key.clone(), remove("/a")].join(", "), String::new()),
+        // the item with this number is another one then
+        (
+            [remove("/l/0/key"), "{op: add, path: /l/0, value: 1}".into()].join(", "),
+            String::new(),
+        ),
+        // another list has nothing to do with it
+        ([key.clone(), remove("/m/0")].join(", "), from_base("/a/key")),
+        (
+            [remove("/l/0/key"), "{op: add, path: /m/-, value: 2}".into()].join(", "),
+            from_base("/l/0/key"),
+        ),
+        (remove("/b"), String::new()),
+    ] {
+        let ran = place.run_with(&format!("[{operations}]"), &["patch", "-n", "a.yml", "-"]);
+        ran.says(0, &[&expected]);
+        let has_note = ran.messages.contains("still there");
+        assert_eq!(has_note, !expected.is_empty(), "{operations}: {}", ran.messages);
+        assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
+    }
+}
+
+#[test]
 fn delete_says_in_which_documents_a_merge_key_still_brings_the_key() {
     let text = "a: &a {x: 7}\nweb: {<<: *a, x: 1}\n---\nb: &b {x: 7}\nweb: {<<: *b, x: 3}\n---\nweb: {x: 3}\n";
     let place = Workplace::new(&[("a.yml", text)]);

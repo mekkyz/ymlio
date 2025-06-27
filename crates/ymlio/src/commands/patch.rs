@@ -1,13 +1,14 @@
 //! `ymlio patch`: apply a JSON Patch.
 
-use super::changes::finish;
+use super::changes::{finish, still_there};
 use super::{Entry, Group, dry_run, file_word, yaml_file};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::places::{Choice, Wanted, document_names};
 use clap::Command;
-use ymlio_core::{Editor, Problem, Tree};
+use std::collections::HashSet;
+use ymlio_core::{Action, Change, Changed, Editor, Kind, Note, Path, Problem, Tree, parse};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "patch",
@@ -56,7 +57,7 @@ fn run(call: &Call) -> Result<Answer> {
         .patch(document, &patch.text)
         .map(drop)
         .and_then(|()| editor.finish());
-    let changed = changed.map_err(|problem| {
+    let mut changed = changed.map_err(|problem| {
         let is_difference = problem.code == "test-failed";
         let is_about_patch = problem.code == "wrong-patch";
         let name = if is_about_patch {
@@ -71,7 +72,48 @@ fn run(call: &Call) -> Result<Answer> {
             ..failure.tip(tip.unwrap_or_default())
         }
     })?;
+    changed.notes.extend(still_there_after(&changed));
     finish(&source, &tree, changed, call.has("dry-run"))
+}
+
+/// Names the removed keys that `<<` still brings, unless a path can lead to another place now.
+fn still_there_after(changed: &Changed) -> Option<Note> {
+    if !changed.text.contains("<<") {
+        return None;
+    }
+    let after = parse(&changed.text);
+    // then the alias brings the key, and not a merge key
+    let is_own = |document, path: &Path| {
+        let around = path
+            .split_last()
+            .and_then(|(around, _)| after.find(document, &around).ok());
+        around.is_some_and(|around| after.node(around.value).kind == Kind::Map && around.alias.is_none())
+    };
+    // the numbers of the other items have changed then
+    let is_moved = |change: &&Change| !matches!(change.action, Action::Replace(_));
+    let around = |change: &Change| Some((change.document, change.path.split_last()?.0));
+    let is_list = |(document, path): &(usize, Path)| {
+        let found = after.find(*document, path);
+        found.is_ok_and(|found| after.node(found.value).kind == Kind::List)
+    };
+    let moved = changed.changes.iter().filter(is_moved).filter_map(around);
+    let lists: HashSet<_> = moved.filter(is_list).collect();
+    let is_in_list = |(document, path): &(usize, Path)| {
+        let mut lists = lists.iter().filter(|(other, _)| other == document);
+        lists.any(|(_, list)| path.steps().starts_with(list.steps()))
+    };
+    let mut deleted = Vec::new();
+    for change in &changed.changes {
+        let place = (change.document, change.path.clone());
+        if change.action == Action::Delete
+            && is_own(place.0, &place.1)
+            && !is_in_list(&place)
+            && !deleted.contains(&place)
+        {
+            deleted.push(place);
+        }
+    }
+    still_there(&changed.text, deleted.iter())
 }
 
 /// The command that shows the value of a test that failed, if the file has the same one.
