@@ -2182,6 +2182,63 @@ fn a_tip_corrects_the_same_typo_in_path_and_condition() {
             assert!(ran.code == 0 && ran.messages.contains("changed"), "{}", ran.messages);
         }
     }
+    let place = Workplace::new(&[("c.yml", web), ("f/a.yml", "kind: A\n"), ("f/c.yml", web)]);
+    for file in ["c.yml", "f"] {
+        let end = "'services[*].restart'";
+        let condition = "--where services.web.restart=always\n";
+        let change = |command: &[&str]| place.run(&[command, &["--where", "services.wbe.restart=always"]].concat());
+        let ran = change(&["set", file, "services[*].restart", "no"]);
+        ran.says(2, &[&format!("did you mean ymlio set {file} {end} no {condition}")]);
+        let ran = change(&["delete", file, "services[*].restart"]);
+        ran.says(0, &[&format!("did you mean ymlio delete {file} {end} {condition}")]);
+        // the tip comes once, also if two paths need it
+        for (command, first, code) in [
+            ("set", "services[*].image", 2),
+            ("delete", "services.web.image", 2),
+            ("delete", "services[*].image", 0),
+        ] {
+            let value = if command == "set" { &["no"][..] } else { &[] };
+            let ran = change(&[&[command, file, first][..], value, &["services[*].restart"], value].concat());
+            ran.says(
+                code,
+                &[&format!(
+                    "{end} {}{condition}",
+                    if command == "set" { "no " } else { "" }
+                )],
+            );
+            assert_eq!(ran.messages.matches("did you mean").count(), 1, "{}", ran.messages);
+        }
+        // a wrong key is the stronger reason than a value that no document has
+        for path in ["services[*].restart", "services.web.restart"] {
+            let ran = place.run(&[
+                "set",
+                file,
+                path,
+                "no",
+                "--where",
+                "services.web.image=a",
+                "--where",
+                "services.wbe.image=a",
+            ]);
+            ran.says(
+                2,
+                &[
+                    "did you mean ymlio set ",
+                    "--where services.web.image=a --where services.web.image=a\n",
+                ],
+            );
+        }
+    }
+    let words = [
+        "delete",
+        "-",
+        "services[*].restart",
+        "--where",
+        "services.wbe.restart=always",
+    ];
+    let expected =
+        "note: standard input: did you mean ymlio delete - 'services[*].restart' --where services.web.restart=always\n";
+    place.run_with(web, &words).says(0, &[expected]);
     // another typo in the condition gets a tip of its own
     let place = Workplace::new(&files);
     let ran = place.run(&["get", "a.yml", "spec.replicas", "--where", "spec.pausd=true"]);

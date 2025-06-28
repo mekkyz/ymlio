@@ -188,8 +188,8 @@ impl Count {
         }
         for ((seen, spelling), work) in self.seen.iter().zip(&self.paths).zip(&request.steps) {
             let Some(spelling) = spelling else { continue };
-            let similar = self.similar.clone().unwrap_or_default();
-            let Some(failure) = seen.failure(call, request, work, place, spelling, similar) else {
+            let similar = self.close_condition(call, request).or_else(|| self.similar.clone());
+            let Some(failure) = seen.failure(call, request, work, place, spelling, similar.unwrap_or_default()) else {
                 continue;
             };
             if seen.has_start && matches!(work, Work::Delete { .. }) {
@@ -199,12 +199,22 @@ impl Count {
                         .into_iter()
                         .map(|message| message.text + &spelling.close() + &deeper),
                 );
-            } else {
+            } else if !failures.contains(&failure) {
                 failures.push(failure);
             }
         }
         if failures.is_empty() {
-            gone.iter().for_each(say_note);
+            // a path without a star brings the tip with its own failure
+            let has_all_stars = self.paths.iter().all(Option::is_some);
+            let tip = self
+                .close_condition(call, request)
+                .filter(|_| has_all_stars && !gone.is_empty());
+            gone.extend(tip.map(|tip| match place.1 {
+                None => format!("{}: {tip}", shown_name(place.0)),
+                Some(_) => tip,
+            }));
+            let mut seen = HashSet::new();
+            gone.iter().filter(|line| seen.insert(*line)).for_each(say_note);
         }
         failures
     }

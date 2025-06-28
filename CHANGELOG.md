@@ -43,8 +43,8 @@ A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stabil
   twice, and `set` and `delete` stopped.
 - `set` and `patch` name the comments that go with an old map or list if another value takes its place. `patch` also says if a key `<<`
   inside of a new value gets quotes and takes in nothing.
-- The tips of `set` and `delete` also correct a wrong key in `--where`, such as `services.wbe.restart=always`. The one for a new item in the
-  middle of a list names the document that `--where` chooses.
+- The tips of `set` and `delete` also correct a wrong key in `--where`, such as `services.wbe.restart=always`, also if the path has a `[*]`.
+  The one for a new item in the middle of a list names the document that `--where` chooses.
 - The hook for pre-commit on [the page about GitHub Actions](docs/github-actions.md#before-a-commit) also stops a commit that only deletes
   a part of a split file. pre-commit gets ymlio from PyPI now, so nobody has to install it first.
 

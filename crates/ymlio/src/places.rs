@@ -434,8 +434,8 @@ impl Choice {
                     return Ok(Vec::new());
                 }
                 let message = format!("no document has {wanted_values}");
-                let tip = self.conditions.other_value(call, tree);
-                let tip = tip.or_else(|| self.close_condition(call, tree, (typed, address)));
+                let tip = self.close_condition(call, tree, (typed, address));
+                let tip = tip.or_else(|| self.conditions.other_value(call, tree));
                 let failure = Failure::new(message).in_file(source.shown_name());
                 return Err(failure.tip(tip.unwrap_or_default()));
             };
