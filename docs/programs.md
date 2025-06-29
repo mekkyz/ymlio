@@ -8,13 +8,16 @@ A script or an AI agent can read the answers of ymlio from its exit code and fro
 | Code | Meaning |
 |---|---|
 | 0 | fine. For `get`, `paths` and `delete` also if `[*]` or `[**]` finds nothing, as long as the keys in front of it are there |
-| 1 | a difference, a finding or a failed test of a patch |
+| 1 | a difference, a finding, a failed test of a patch, or a file from `ymlio merge` that somebody has to look at |
 | 2 | wrong use or an error, nothing was written |
 
 So `ymlio delete . 'services[*].container_name'` can run twice, unless a key that is left looks like the deleted one, such as `https_proxy`
 for `http_proxy`, or comes from a merge key. `set` ends with 2 if it finds nothing to change, but not if everything is right already. A key
 that is most likely a typo, such as `iamge`, gives 2. If only a letter at its end is missing or too many, `set` just has a note, and
 so does `delete` with a star. `get` and `paths` also give 0 if nothing fits `--where`.
+
+`ymlio merge` always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
+wrote, and a line on standard error says which. Use the result only if the code is 0.
 
 Data goes to standard output and messages to standard error. In a pipe there are no colours, and without a terminal ymlio asks nothing.
 
@@ -101,7 +104,16 @@ $ ymlio get compose.yml 'services[*].image' --format json
 ```
 
 `get` and `paths` always print a list, also for one value, and `[]` if there is none. With JSON, `get` leaves out no maps and no lists, and
-a text over several lines is no error. For the same path, both have the same entry, so `paths` shows the value behind an alias too.
+a text over several lines is no error. `ymlio get compose.yml '' --format json` prints the whole file. For the same path, both have the same entry, so `paths` shows the value behind an alias too.
+
+With [jq](https://jqlang.org), `.[]` is every value and `.[0]` the first one:
+
+<!-- not run: needs jq -->
+```sh
+ymlio get compose.yml 'services[*].image' --format json | jq -r '.[].data'          # nginx:1.27 and postgres:17
+ymlio get compose.yml services --format json | jq '.[0].data | keys'                # ["db", "web"]
+ymlio get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'        # each image with its file
+```
 
 | Field | What it is |
 |---|---|

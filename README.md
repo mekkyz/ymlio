@@ -51,7 +51,8 @@ If somebody else changes `compose.yml` in between, `combine` brings the older te
 
 In one file, [at every service](https://ymlio.com/docs/changing-values/#at-every-service), in
 [a whole folder](https://ymlio.com/docs/image-versions/) or in [a Helm template](https://ymlio.com/docs/templates/).
-`ymlio log` shows [who changed a value](https://ymlio.com/docs/log/). For calculations, use [yq](https://github.com/mikefarah/yq).
+`ymlio log` shows [who changed a value](https://ymlio.com/docs/log/), and `ymlio merge` solves
+[git conflicts](https://ymlio.com/docs/merge/) where both sides changed different entries. For calculations, use [yq](https://github.com/mikefarah/yq).
 
 ```console
 $ ymlio set compose.yml services.web.image nginx:1.29

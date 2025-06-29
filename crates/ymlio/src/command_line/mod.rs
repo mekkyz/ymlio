@@ -15,7 +15,7 @@ use crate::view::Options;
 use clap::{ArgAction, Command};
 use std::process::ExitCode;
 
-/// Runs the command line. Exit codes: 0 fine, 1 a difference or a finding, 2 wrong use or an error.
+/// Runs the command line. Exit codes: 0 fine, 1 a difference, a finding or a conflict, 2 wrong use or an error.
 pub fn run() -> ExitCode {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     // git gives the names of a file and of its branches, and they are only shown
