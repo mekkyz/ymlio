@@ -41,6 +41,7 @@ A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stabil
   and the list after `set` has the lines of the new file. Before, they could be lines of a text between two changes.
 - With a pattern such as `f/**/*.yml`, the files in a folder with a name such as `x.yml` are found once. Before, `get` and `paths` showed them
   twice, and `set` and `delete` stopped.
+- `paths` with a folder shows both values of a key that is there twice in one map. Before, only the first one was there.
 - `set` and `patch` name the comments that go with an old map or list if another value takes its place. `patch` also says if a key `<<`
   inside of a new value gets quotes and takes in nothing.
 - The tips of `set` and `delete` also correct a wrong key in `--where`, such as `services.wbe.restart=always`, also if the path has a `[*]`.
