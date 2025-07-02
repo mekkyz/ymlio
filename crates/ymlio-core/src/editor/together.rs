@@ -293,12 +293,18 @@ pub(crate) struct Moves<'o> {
 }
 
 impl<'o> Moves<'o> {
-    pub(super) fn of(original: &'o str) -> Moves<'o> {
+    pub(crate) fn of(original: &'o str) -> Moves<'o> {
         Moves {
             original,
             lines: Arc::new(Lines::new(original)),
             rounds: Vec::new(),
         }
+    }
+
+    /// Leads from `after` back too, the text that `before` has become.
+    pub(crate) fn and(mut self, before: &str, after: &str) -> Moves<'o> {
+        self.add(before, &[changed_lines(before, after)]);
+        self
     }
 
     /// The edits of `text` are sorted.
@@ -339,7 +345,7 @@ impl<'o> Moves<'o> {
         }
     }
 
-    pub(super) fn true_problem(&self, problem: Problem) -> Problem {
+    pub(crate) fn true_problem(&self, problem: Problem) -> Problem {
         let place = problem.place.map(|place| self.true_place(place));
         Problem { place, ..problem }
     }
