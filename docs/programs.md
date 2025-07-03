@@ -122,7 +122,7 @@ ymlio get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'    
 | `file` | the file, or `standard input` |
 | `document` | the name or the number for `--document`, null if the file has only one document |
 | `path`, `line` | the place of the value. An alias is where it stands, and not where its anchor is |
-| `type` | `str`, `int`, `float`, `bool`, `null`, `map`, `seq` or a tag such as `!Ref` |
+| `type` | `str`, `int`, `float`, `bool`, `null`, `map`, `seq`, or another tag such as `!Ref`, or `binary` for `!!binary` |
 | `value` | the text without its quotes, `""` for null, and null for a map or a list |
 | `data` | what a program with YAML 1.2 reads. Aliases and merge keys (`<<`) are followed |
 
@@ -139,12 +139,12 @@ ymlio get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'    
 For a version, take `value`, because many programs make 1.1 of the number 1.10. `ymlio why` shows what programs with YAML 1.1 read. If a
 map or a list has tags such as `!Ref` in it, `data` is without them, and a note says so.
 
-In a template of Helm or Jinja, `paths` lists what is written in the file, with an action such as `{{ .Values.image }}` as a text, and not
-what the template makes of it. `get` refuses the same values as without JSON.
+In a template of Helm or Jinja, `paths --format json` lists what is written in the file, with an action such as `{{ .Values.image }}` as a
+text, and not what the template makes of it. `get` refuses the same values as without JSON.
 
-The exit code is 2 if JSON cannot hold the data: if a map has a key or a `<<` twice, if a value contains itself, or if all values from one
-file together would become more than 10 MB plus ten times its size, for example through aliases. For a folder, the list has the other files
-then, as it does if one cannot be read.
+The exit code is 2 if JSON cannot hold the data: if a map in `data` has a key or a `<<` twice, if a value contains itself, or if all values
+from one file together would become more than 10 MB plus ten times its size, for example through aliases. For a folder, the list has the
+other files then, as it does if one cannot be read. `paths` lists both values of a key that is there twice.
 
 For `diff`, `new.yml` is `compose.yml` with `nginx:1.29`:
 

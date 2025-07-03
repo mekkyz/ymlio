@@ -23,8 +23,9 @@ A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stabil
 
 ### Changed
 
-- In [KYAML](docs/changing-values.md#in-kyaml), `set`, `patch` and `combine --into` write a new text in double quotes and each entry of a new
-  map or list on its own line, as `kubectl` does. Before, a new `tier: "front",` became `tier: front,`.
+- In [KYAML](docs/changing-values.md#in-kyaml), `set` and `patch` write a new text in double quotes and each entry of a new map or list on
+  its own line, as `kubectl` does, and so does `combine --into` for a new part. Before, a new `tier: "front",` became `tier: front,`. A word
+  such as `no` or `1.10` stays as you type it.
 - For a file with the marks of a git conflict, `get`, `set` and the others name the command that can take both changes, and `lint` no longer
   advises to keep only one version.
 - `paths` is quick for a large file on one line too, as JSON often is. Before, 40,000 values took several seconds.
