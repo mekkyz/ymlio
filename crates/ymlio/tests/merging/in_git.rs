@@ -94,6 +94,10 @@ fn a_file_with_marks_can_be_merged_again() {
         2,
         &["git left a conflict in this file that nobody has solved yet", told],
     );
+    // git does not merge JSON with ymlio
+    place.0.write("f.json", &place.0.read("k8s/f.yml"));
+    let ran = place.0.run(&["get", "f.json", "a"]);
+    assert!(ran.code == 2 && !ran.messages.contains("--install"), "{}", ran.messages);
     place.0.run(&["merge", "--install"]).says(0, &[]);
     place
         .git(&["checkout", "-m", "k8s/f.yml"])
