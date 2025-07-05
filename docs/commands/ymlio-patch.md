@@ -70,6 +70,12 @@ The exit codes and the limits are in [Exit codes, JSON and JSON Patch for script
 
 Show the changed lines, write nothing.
 
+### `--format`
+
+`--format <text|json>`
+
+How to show what changed.
+
 ### `--document`
 
 `--document <NUMBER|NAME>`

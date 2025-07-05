@@ -1,6 +1,7 @@
 //! The same change in many files, in all of them or in none.
 
 use super::changes::{ChangedValue, Changing, Request, Work, similar_key};
+use super::json_changes::Report;
 use super::one_file::{Count, FileChange, Lacking};
 use super::questions::{none_has, none_has_document};
 use super::targets::needs_create;
@@ -51,18 +52,20 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     if !request.is_trial {
         settle_folder(&folder)?;
     }
-    let mut files = find_yaml(call, word)?;
+    let (mut files, mut left_out) = find_yaml(call, word)?;
     if !request.is_trial && settle_all(&files)? {
-        files = find_yaml(call, word)?;
+        (files, left_out) = find_yaml(call, word)?;
     }
     if files.is_empty() {
         return Err(Failure::new(format!("there are no .yml or .yaml files in {word}")));
     }
     let (mut changes, mut failures, mut count) = (Vec::new(), Vec::new(), Count::new(request));
-    let mut links = 0;
+    let (mut links, mut report) = (0, Report::default());
+    left_out.iter().for_each(|link| report.skip(link, "link"));
     for file in &files {
         if std::fs::symlink_metadata(&file.place).is_ok_and(|found| found.file_type().is_symlink()) {
             links += 1;
+            report.skip(&file.place, "link");
             say_note(format!(
                 "{} is a symbolic link and is left out, name it alone to change it",
                 file.place
@@ -94,10 +97,16 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         say_notes(&change.place, &change.after.notes);
     }
     say_lacking(&count.lacking, request);
-    if request.is_trial {
+    if !request.is_trial && !changes.is_empty() {
+        write(&folder, &changes)?;
+    }
+    if request.has_json {
+        changes.iter().for_each(|change| report.add(change, request.is_trial));
+        count.templates.iter().for_each(|file| report.skip(file, "template"));
+        report.print(!request.is_trial && !changes.is_empty())?;
+    } else if request.is_trial {
         print_bytes(as_list(&changes, |value| value.line.clone(), with_values).as_bytes())?;
     } else if !changes.is_empty() {
-        write(&folder, &changes)?;
         say_changes(&changes);
     }
     if changes.is_empty() {

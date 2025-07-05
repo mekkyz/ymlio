@@ -90,7 +90,7 @@ also turns an error into a success.
 
 ## JSON
 
-`--format json` works for `get`, `paths`, `split --dry-run`, `check`, `diff`, `lint` and `log`.
+`--format json` works for `get`, `paths`, `set`, `delete`, `patch`, `split --dry-run`, `check`, `diff`, `lint` and `log`.
 
 ```console
 $ ymlio get compose.yml 'services[*].image' --format json
@@ -131,6 +131,34 @@ what the template makes of it. `get` refuses the same values as without JSON.
 The exit code is 2 if JSON cannot hold the data: if a map has a key or a `<<` twice, if a value contains itself, or if all values from one
 file together would become more than 10 MB plus ten times its size, for example through aliases. For a folder, the list has the other files
 then, as it does if one cannot be read.
+
+`set`, `delete` and `patch` print what they changed, here with a value from a dry run:
+
+```console
+$ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always --dry-run --format json
+{
+  "written": false,
+  "changes": [
+    {"file": "compose.yml", "document": null, "path": "services.web.image", "change": "changed", "old": "nginx:1.27", "old_line": 3, "new": "nginx:1.29", "new_line": 3},
+    {"file": "compose.yml", "document": null, "path": "services.db.restart", "change": "added", "new": "always", "new_line": 7}
+  ],
+  "skipped": []
+}
+```
+
+| Field | What it is |
+|---|---|
+| `written` | true if a file was written. False after a dry run, and if everything was right already |
+| `changes` | one entry for each value, with `file`, `document` and `path` as for `get` |
+| `change` | `changed`, `added` or `removed` |
+| `old_line`, `new_line` | the line in the old and in the new file, if the value is there |
+| `old`, `new` | only with `--dry-run`: the text that `get` prints, because a value could be a password in a public log |
+| `skipped` | files in a folder that were left out: `reason` is `template` or `link` |
+
+Notes and errors stay on standard error, and the exit codes are the same as without JSON. After an error nothing was written, and
+standard output is empty. For `patch`, each entry
+is one operation, `path` is a JSON Pointer as in the patch, and there are no lines and no values, because a later operation can move them.
+A `move` is one `removed` and one `added`. With `-` as the file, `--format json` needs `--dry-run`.
 
 For `diff`, `new.yml` is `compose.yml` with `nginx:1.29`:
 

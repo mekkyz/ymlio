@@ -275,9 +275,9 @@ impl Changing<'_> {
                 let (line, old) = old_value(self.tree, document, &path).unzip();
                 if deleted.add(self.tree, document, path.clone()).map_err(in_file)? {
                     values.push(ChangedValue {
+                        document,
                         line: line.unwrap_or_default(),
                         line_after: None,
-                        document,
                         path,
                         old,
                         new: None,
@@ -450,12 +450,12 @@ impl Changing<'_> {
             let path = new_path(&after, document, &path);
             let added = || after.find(document, &path).map(|found| line_in_list(&after, &found));
             values.push(ChangedValue {
+                document,
                 // a place such as `users[+].name` is not found again
                 line: line.or_else(|| added().ok()).unwrap_or_else(|| "1".into()),
                 line_after: None,
                 old,
                 new: Some(text_of(&after, document, &path)),
-                document,
                 path,
             });
         }

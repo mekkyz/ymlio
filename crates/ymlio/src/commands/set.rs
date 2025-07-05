@@ -1,7 +1,8 @@
 //! `ymlio set`: change or add values.
 
 use super::changes::{Request, Work, change};
-use super::{Entry, Group, dry_run, switch, yaml_file};
+use super::json_changes::wants_json_of_changes;
+use super::{Entry, Group, dry_run, json_format, switch, yaml_file};
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
@@ -32,7 +33,6 @@ in all files, or none, and a list shows them. --create then needs --where or a
 
 --where and --without choose documents. If they start with the same [*] as PATH,
 they choose entries, such as single services. =80 finds 80 and \"80\", not 8080.
-
 With - as FILE, the changed text is printed. FILE:LINE is the value there.",
     usage: "FILE PATH VALUE [PATH VALUE]... [OPTIONS]\nFILE:LINE VALUE [OPTIONS]",
     examples: "
@@ -64,7 +64,7 @@ fn define(command: Command) -> Command {
             "create",
             "Add all maps and lists that are missing, and keys\nthat look like a typo",
         ));
-    Choice::flags_for_changes(command)
+    Choice::flags_for_changes(command.arg(json_format("How to show what changed")))
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -115,6 +115,7 @@ fn run(call: &Call) -> Result<Answer> {
             creates_path: call.has("create"),
         },
         is_trial: call.has("dry-run"),
+        has_json: wants_json_of_changes(call, &named.file)?,
     };
     change(call, &named.file, &request)
 }

@@ -91,6 +91,12 @@ The guide shows this together with `set`: [Change a YAML value and keep comments
 
 Show the changed lines, write nothing.
 
+### `--format`
+
+`--format <text|json>`
+
+How to show what changed.
+
 ### `--document`
 
 `--document <NUMBER|NAME>`

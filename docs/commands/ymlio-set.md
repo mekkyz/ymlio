@@ -15,9 +15,7 @@ If only the last key of `PATH` is missing, it is added at the end of its map. A 
 
 `FILE` can be a folder or a pattern in quotes. Then all values at `PATH` are changed in all files, or none, and a list shows them. `--create` then needs `--where` or a `[*]`. Templates with lines such as `{{- if }}` are left out and named.
 
-`--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries, such as single services. `=80` finds 80 and "80", not 8080.
-
-With `-` as `FILE`, the changed text is printed. `FILE:LINE` is the value there.
+`--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries, such as single services. `=80` finds 80 and "80", not 8080. With `-` as `FILE`, the changed text is printed. `FILE:LINE` is the value there.
 
 ## Examples
 
@@ -112,6 +110,12 @@ Read every `VALUE` as YAML, with its # comment.
 ### `--create`
 
 Add all maps and lists that are missing, and keys that look like a typo.
+
+### `--format`
+
+`--format <text|json>`
+
+How to show what changed.
 
 ### `--document`
 

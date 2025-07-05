@@ -1,5 +1,6 @@
 //! Changes of values, for `set` and `delete`.
 
+use super::json_changes::Report;
 use super::many::{self, is_several};
 use super::one_file::Count;
 use crate::command_line::{Call, shell_word};
@@ -85,6 +86,7 @@ pub(super) struct Request {
     pub(super) choice: Choice,
     pub(super) options: SetOptions,
     pub(super) is_trial: bool,
+    pub(super) has_json: bool,
 }
 
 impl Request {
@@ -112,6 +114,7 @@ impl Request {
                 ..self.options
             },
             is_trial: self.is_trial,
+            has_json: self.has_json,
         }
     }
 
@@ -133,11 +136,12 @@ pub(super) struct Changing<'file> {
 
 /// One line in the list of changes in many files.
 pub(super) struct ChangedValue {
+    /// Counted from 0.
+    pub(super) document: usize,
     /// Its line in the old text, or in the new one if it is new. See [`line_in_list`](crate::places::line_in_list).
     pub(super) line: String,
     /// Its line in the text after all changes, `None` if it is gone.
     pub(super) line_after: Option<String>,
-    pub(super) document: usize,
     pub(super) path: Path,
     pub(super) old: Option<String>,
     pub(super) new: Option<String>,
@@ -172,7 +176,7 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
         || tree.documents().len() > 1 && (choice.has_conditions() || choice.has_all());
     // nobody has typed the path that belongs to a line
     let is_line = request.steps.iter().any(|work| work.wanted().address().is_none());
-    if !request.has_star() && !is_for_several && !is_line {
+    if !request.has_star() && !is_for_several && !is_line && !request.has_json {
         changing.look_at_conditions(&mut count)?;
         let changed = changing.apply()?;
         count.say_idle(request, source.shown_name());
@@ -184,9 +188,17 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     count.say_lacking_in_file(request, source.shown_name());
     let Some(change) = change else {
         count.say_left_out(request, source.shown_name());
+        if request.has_json {
+            return Report::default().print(false);
+        }
         let same = Editor::new(&tree).and_then(Editor::finish).map_err(Failure::from)?;
         return finish(&source, &tree, same, request.is_trial);
     };
+    if request.has_json {
+        let mut report = Report::default();
+        report.add(&change, request.is_trial);
+        return finish_with(&source, &tree, change.after, &report, request.is_trial);
+    }
     if !request.is_trial {
         many::say_changes(std::slice::from_ref(&change));
     }
@@ -204,6 +216,21 @@ pub(super) fn finish(source: &Source, tree: &Tree, changed: Changed, is_trial: b
         save(&source.name, &source.text, &changed.text)?;
     }
     Ok(Answer::Fine)
+}
+
+/// The same, but with the list of changes as JSON.
+pub(super) fn finish_with(
+    source: &Source,
+    tree: &Tree,
+    changed: Changed,
+    report: &Report,
+    is_trial: bool,
+) -> Result<Answer> {
+    say_notes(source.shown_name(), &plain_notes(tree, changed.notes));
+    if !is_trial {
+        save(&source.name, &source.text, &changed.text)?;
+    }
+    report.print(!is_trial && changed.text != source.text)
 }
 
 /// The second parser reads no templates, so its own reason would only confuse.

@@ -33,12 +33,13 @@ pub(crate) fn find_files(call: &Call, words: &[String]) -> Result<Vec<FoundFile>
     search.finish()
 }
 
-/// The YAML files of a folder or a pattern, or a named file whatever it is.
-pub(crate) fn find_yaml(call: &Call, word: &str) -> Result<Vec<FoundFile>> {
+/// The YAML files of a folder or a pattern, or a named file whatever it is, and the links that are left out.
+pub(crate) fn find_yaml(call: &Call, word: &str) -> Result<(Vec<FoundFile>, Vec<String>)> {
     let mut search = Search::new(call, &[]);
     search.has_only_yaml = true;
     search.add_word(word);
-    search.finish()
+    let links = search.wanted(&search.links);
+    Ok((search.finish()?, links))
 }
 
 /// Like `find_yaml`, but goes on after a failure and never opens what is excluded.
@@ -101,10 +102,15 @@ impl<'call> Search<'call> {
         Ok(self.found)
     }
 
-    fn say_left_out(&self) {
+    /// Without the places that no name of a YAML file belongs to.
+    fn wanted(&self, places: &[String]) -> Vec<String> {
         let is_wanted =
             |place: &&String| !self.has_only_yaml || is_yaml_name(place) || Path::new(place.as_str()).is_dir();
-        let links: Vec<_> = self.links.iter().filter(is_wanted).cloned().collect();
+        places.iter().filter(is_wanted).cloned().collect()
+    }
+
+    fn say_left_out(&self) {
+        let links = self.wanted(&self.links);
         match links.as_slice() {
             [] => {}
             [link] => say_note(format!(
@@ -115,7 +121,7 @@ impl<'call> Search<'call> {
                 some_of(&links, 3)
             )),
         }
-        for place in self.others.iter().filter(is_wanted) {
+        for place in self.wanted(&self.others) {
             say_note(format!("{place} is not a regular file and is left out"));
         }
     }

@@ -1,7 +1,8 @@
 //! `ymlio delete`: remove entries.
 
 use super::changes::{Request, Work, change};
-use super::{Entry, Group, dry_run, yaml_file};
+use super::json_changes::wants_json_of_changes;
+use super::{Entry, Group, dry_run, json_format, yaml_file};
 use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
@@ -58,7 +59,7 @@ fn define(command: Command) -> Command {
                 .help("The entries to remove"),
         )
         .arg(dry_run("Show the changed lines, write nothing"));
-    Choice::flags_for_changes(command)
+    Choice::flags_for_changes(command.arg(json_format("How to show what changed")))
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -78,6 +79,7 @@ fn run(call: &Call) -> Result<Answer> {
         choice: Choice::of_changes(call)?,
         options: SetOptions::default(),
         is_trial: call.has("dry-run"),
+        has_json: wants_json_of_changes(call, &named.file)?,
     };
     change(call, &named.file, &request)
 }

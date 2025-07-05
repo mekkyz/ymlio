@@ -9,6 +9,7 @@ mod diff;
 mod docs;
 mod edit;
 mod get;
+mod json_changes;
 mod json_values;
 mod lint;
 mod log;

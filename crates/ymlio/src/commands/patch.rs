@@ -1,7 +1,8 @@
 //! `ymlio patch`: apply a JSON Patch.
 
-use super::changes::finish;
-use super::{Entry, Group, dry_run, file_word, yaml_file};
+use super::changes::{finish, finish_with};
+use super::json_changes::{Report, wants_json_of_changes};
+use super::{Entry, Group, dry_run, file_word, json_format, yaml_file};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
@@ -33,7 +34,7 @@ fn define(command: Command) -> Command {
         .arg(yaml_file())
         .arg(file_word("patch", "PATCH", "The operations, - is standard input"))
         .arg(dry_run("Show the changed lines, write nothing"));
-    Choice::flag(command)
+    Choice::flag(command.arg(json_format("How to show what changed")))
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -41,6 +42,7 @@ fn run(call: &Call) -> Result<Answer> {
     if name == STANDARD_INPUT && patch == STANDARD_INPUT {
         return Err(Failure::wrong_use("only one of the two files can be standard input"));
     }
+    let has_json = wants_json_of_changes(call, &name)?;
     let choice = Choice::of(call)?;
     if !call.has("dry-run") {
         settle(&name)?;
@@ -71,6 +73,11 @@ fn run(call: &Call) -> Result<Answer> {
             ..failure.tip(tip.unwrap_or_default())
         }
     })?;
+    if has_json {
+        let mut report = Report::default();
+        report.add_patch(source.shown_name(), &tree, &changed.changes);
+        return finish_with(&source, &tree, changed, &report, call.has("dry-run"));
+    }
     finish(&source, &tree, changed, call.has("dry-run"))
 }
 
