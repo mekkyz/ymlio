@@ -1592,3 +1592,28 @@ fn a_map_that_contains_itself_is_named_once_and_on_its_line() {
         );
     }
 }
+
+#[test]
+fn a_note_names_only_the_aliases_that_are_left() {
+    const SHOP: &str = "init: &image shop:1\nread: *image\nwrite: *image\n";
+    let place = Workplace::new(&[("shop.yml", SHOP)]);
+    let set = ["set", "shop.yml", "init", "shop:2", "read", "shop:2"];
+    let ran = place.run(&set);
+    ran.says(
+        0,
+        &["note: shop.yml: line 3: the alias *image gets the new value too\n"],
+    );
+    assert_eq!(
+        place.read("shop.yml"),
+        "init: &image shop:2\nread: shop:2\nwrite: *image\n"
+    );
+    // a pair before it moves the lines
+    place.write("moved.yml", "m:\n  z: 1\na: &x one\nc: *x\nd: *x\n");
+    let ran = place.run(&["set", "moved.yml", "m.new", "1", "a", "two", "d", "three"]);
+    ran.says(0, &["note: moved.yml: line 4: the alias *x gets the new value too\n"]);
+    // the item with the alias only moves up
+    place.write("list.yml", "a: &x one\nl:\n  - 1\n  - *x\n");
+    let patch = "[{op: replace, path: /a, value: two}, {op: remove, path: /l/0}]";
+    let ran = place.run_with(patch, &["patch", "list.yml", "-"]);
+    ran.says(0, &["note: list.yml: line 4: the alias *x gets the new value too\n"]);
+}

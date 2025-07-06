@@ -167,6 +167,10 @@ impl<'t> Editor<'t> {
         );
         let proof = Proof::of(self.checked, &[&before], &after)?;
         let mut notes = self.notes;
+        let replaced = self.changes.iter();
+        let replaced = replaced.filter(|change| matches!(change.action, Action::Replace(_)));
+        let replaced = replaced.map(|change| (change.document, change.path.clone())).collect();
+        notes.retain(|note| !is_about_lost_alias(note, &before, &after, &replaced));
         notes.extend(hidden_notes(&before, &after));
         notes.extend(proof.note());
         notes.extend(unsaid::circle_notes(&before, &after));
@@ -177,6 +181,24 @@ impl<'t> Editor<'t> {
             proof,
         })
     }
+}
+
+/// True if a later step put a value of its own in place of the alias.
+fn is_about_lost_alias(note: &Note, before: &Tree, after: &Tree, replaced: &HashSet<(usize, Path)>) -> bool {
+    let Some(place) = note.place.filter(|_| note.message.ends_with(FOLLOWS_ANCHOR)) else {
+        return false;
+    };
+    let is_alias = |tree: &Tree, document, path: &Path| {
+        let found = tree.find(document, path);
+        found.is_ok_and(|found| tree.node(found.value).kind == Kind::Alias)
+    };
+    let Ok((document, path)) = before.locate_line(place.line, Some(place.column)) else {
+        return false;
+    };
+    let around = |path: &Path| path.split_last().map(|(around, _)| around);
+    let is_replaced =
+        || std::iter::successors(Some(path.clone()), around).any(|path| replaced.contains(&(document, path)));
+    is_alias(before, document, &path) && !is_alias(after, document, &path) && is_replaced()
 }
 
 pub(crate) fn read_again(text: &str, is_template: bool) -> Tree<'_> {
@@ -587,6 +609,8 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
     }
 }
 
+const FOLLOWS_ANCHOR: &str = "gets the new value too";
+
 /// A change inside an anchored value also affects its aliases, and the aliases of what they are in.
 /// `key` is the one that comes or goes if `changed` is a map.
 pub(crate) fn alias_notes(places: &Places, changed: NodeId, key: Option<&str>) -> Vec<Note> {
@@ -606,7 +630,7 @@ pub(crate) fn alias_notes(places: &Places, changed: NodeId, key: Option<&str>) -
         let Some(keys) = affected.0.get(&target).cloned() else {
             continue;
         };
-        let message = format!("the alias *{} gets the new value too", tree.alias(id));
+        let message = format!("the alias *{} {FOLLOWS_ANCHOR}", tree.alias(id));
         notes.push(Note::new(message).at(tree.place_of(id)));
         match merging_map(tree, id) {
             Some(map) => {
