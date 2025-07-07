@@ -553,16 +553,27 @@ impl Choice {
             Wanted::Path { typed, address }
                 if problem.code.starts_with("no-such") || problem.code.starts_with("not-a") =>
             {
-                let document = self.document_of(tree, address);
-                let exact = tree.locate(document, address).ok().or_else(|| typed.parse().ok());
-                let similar = exact.map(|path| paths(tree, document, &path)).unwrap_or_default();
+                const MOST_DOCUMENTS: usize = 100;
+                let similar_in = |document: usize| {
+                    let exact = tree.locate(document, address).ok().or_else(|| typed.parse().ok());
+                    let similar = exact.map(|path| paths(tree, document, &path)).unwrap_or_default();
+                    Some(similar).filter(|similar| !similar.is_empty())
+                };
+                let others = 0..tree.documents().len().min(MOST_DOCUMENTS);
+                let others = others.filter(|_| self.document.is_none());
+                let similar = [self.document_of(tree, address)].into_iter().chain(others);
+                let similar = similar.into_iter().find_map(similar_in).unwrap_or_default();
                 let tip = |path: &Path| self.did_you_mean(call, (typed, address), &Address::from(path.clone()));
                 similar.iter().map(tip).collect()
             }
             _ => Vec::new(),
         };
         let is_no_list = problem.code == "not-a-list";
+        let is_new_key = similar.is_empty() && problem.code == "no-such-key";
         let failure = Failure::from(problem).in_file(name);
+        if is_new_key && let Some(tip) = self.document_for_new_key(call, tree, wanted) {
+            return failure.tip(tip);
+        }
         if let Wanted::Path { address, .. } = wanted
             && is_no_list
             && let Some(list) = address.list_of_new_item().filter(|list| list.count_stars() == 0)
@@ -574,6 +585,23 @@ impl Choice {
                 .iter()
                 .fold(failure.only_tip(first), |failure, tip| failure.tip(tip)),
             None => failure,
+        }
+    }
+
+    /// How a new key gets into one of several documents.
+    fn document_for_new_key(&self, call: &Call, tree: &Tree, wanted: &Wanted) -> Option<String> {
+        let address = wanted.address().filter(|address| address.count_stars() == 0)?;
+        let is_open = self.document.is_none() && !self.has_all && !self.has_conditions();
+        if !is_open || call.command() != "ymlio set" || tree.documents().len() < 2 {
+            return None;
+        }
+        match tree.documents_without_last(address).as_slice() {
+            [] => None,
+            [number] => Some(format!("{} adds it", call.with(&format!("--document {}", number + 1)))),
+            numbers => Some(format!(
+                "a new key could go into {} documents, choose one with --document",
+                numbers.len()
+            )),
         }
     }
 
@@ -620,11 +648,11 @@ impl Choice {
 
     fn document_of(&self, tree: &Tree, address: &Address) -> usize {
         let wanted = self.document.as_deref();
-        let chosen = tree.choose_document(&Path::default(), wanted.or(Some("1")));
+        let chosen = wanted.map(|wanted| tree.choose_document(&Path::default(), Some(wanted)));
         tree.choose(address, wanted)
             .map(|(number, _)| number)
-            .or(chosen)
-            .unwrap_or_default()
+            .or_else(|problem| chosen.unwrap_or(Err(problem)))
+            .unwrap_or_else(|_| tree.closest_document(address))
     }
 }
 

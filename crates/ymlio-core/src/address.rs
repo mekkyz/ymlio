@@ -221,7 +221,9 @@ impl Tree<'_> {
 
     /// Every document in which the address exists, with its path there. A single document is returned in any case.
     pub fn locate_all(&self, address: &Address) -> Result<Vec<(usize, Path)>> {
-        let numbers = self.documents_where(|number| self.find(number, &self.locate(number, address)?).map(drop))?;
+        let numbers = self.documents_where(address, |number| {
+            self.find(number, &self.locate(number, address)?).map(drop)
+        })?;
         numbers
             .into_iter()
             .map(|number| Ok((number, self.locate(number, address)?)))

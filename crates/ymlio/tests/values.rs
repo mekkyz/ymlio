@@ -1594,6 +1594,40 @@ fn a_map_that_contains_itself_is_named_once_and_on_its_line() {
 }
 
 #[test]
+fn a_new_key_for_one_of_several_documents_gets_a_command() {
+    const PIPELINE: &str = "spec:\n  inputs: {}\n---\nlint:\n  image: go\ntests:\n  image: go\n";
+    let place = Workplace::new(&[("ci.yml", PIPELINE)]);
+    let set = ["set", "ci.yml", "lint.timeout", "15 minutes"];
+    let message =
+        "none of the 2 documents has this path, document 2: there is nothing at lint.timeout: the keys are image";
+    let command = "tip: ymlio set ci.yml lint.timeout '15 minutes' --document 2 adds it";
+    place.run(&set).expect(2, "", &[message, command]);
+    assert_eq!(place.read("ci.yml"), PIPELINE);
+    place
+        .run(&[&set[..], &["--document", "2"]].concat())
+        .says(0, &["1 line added"]);
+    for (arguments, tip) in [
+        (
+            ["set", "ci.yml", "deploy", "1"].to_vec(),
+            "a new key could go into 2 documents, choose one with --document",
+        ),
+        (
+            ["set", "ci.yml", "lint.iamge", "rust"].to_vec(),
+            "did you mean ymlio set ci.yml lint.image rust\n",
+        ),
+        (
+            ["get", "ci.yml", "tsets.image"].to_vec(),
+            "did you mean ymlio get ci.yml tests.image\n",
+        ),
+    ] {
+        place.run(&arguments).expect(2, "", &[tip]);
+    }
+    let missing = place.run(&["get", "ci.yml", "lint.needs"]);
+    missing.expect(2, "", &["document 2: there is nothing at lint.needs"]);
+    assert!(!missing.messages.contains("tip"), "{}", missing.messages);
+}
+
+#[test]
 fn a_note_names_only_the_aliases_that_are_left() {
     const SHOP: &str = "init: &image shop:1\nread: *image\nwrite: *image\n";
     let place = Workplace::new(&[("shop.yml", SHOP)]);
