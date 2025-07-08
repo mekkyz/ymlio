@@ -4,7 +4,9 @@ use crate::command_line::{Call, completion, shell_word};
 use crate::conditions::{Condition, Conditions, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, is_same_file, shown_name};
-use crate::spelling::{Word, corrected_everywhere, has_entries, instead_of, no_language, read_path, with_other_start};
+use crate::spelling::{
+    Word, as_condition, corrected_everywhere, has_entries, instead_of, no_language, read_path, with_other_start,
+};
 use clap::{Arg, ArgAction, Command};
 use std::collections::HashMap;
 use ymlio_core::suggest::{closest, closest_address, from_other_tools, needs_language, paths};
@@ -579,6 +581,13 @@ impl Choice {
             && let Some(list) = address.list_of_new_item().filter(|list| list.count_stars() == 0)
         {
             return failure.tip(needs_a_list(source, &list));
+        }
+        if let Wanted::Path { typed, address } = wanted
+            && is_no_list
+            && similar.is_empty()
+            && self.document.is_none()
+        {
+            return failure.tip(as_condition(call, typed, address).unwrap_or_default());
         }
         match similar.split_first() {
             Some((first, more)) => more

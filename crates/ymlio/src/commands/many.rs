@@ -12,7 +12,7 @@ use crate::input::{STANDARD_INPUT, Source, settle, settle_folder};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
-use crate::spelling::{instead_of, no_language};
+use crate::spelling::{as_condition, instead_of, no_language};
 use crate::writing::write_all;
 use std::path::Path as Folder;
 use ymlio_core::suggest::{from_other_tools, needs_language};
@@ -186,8 +186,13 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
     if conditions.is_empty() {
         let failure = Failure::new(none_has(word, files, &wanted));
         let other = from_other_tools(first).filter(|right| right.count_stars() > 0);
-        let tip = other.map(|right| instead_of(call, first, &right));
-        return Some(failure.tip(tip.unwrap_or_else(|| "check the path with 'ymlio paths FILE'".into())));
+        if let Some(right) = other {
+            return Some(failure.tip(instead_of(call, first, &right)));
+        }
+        let address = first.parse().ok();
+        let condition = address.and_then(|address| as_condition(call, first, &address));
+        let failure = failure.tip("check the path with 'ymlio paths FILE'");
+        return Some(failure.tip(condition.unwrap_or_default()));
     }
     let Some(lacking) = count.lacking.iter().find(|lacking| lacking.entry.is_none()) else {
         let failure = Failure::new(none_has_document(word, files, &conditions.in_words()));

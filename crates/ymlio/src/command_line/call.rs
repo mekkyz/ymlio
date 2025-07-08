@@ -143,6 +143,13 @@ impl Call {
         format!("did you mean {}", corrected(&arguments, "", ""))
     }
 
+    /// The whole command with another path and one more condition.
+    pub(crate) fn with_condition(&self, typed: &str, path: &str, condition: &str) -> String {
+        let correct = |word: &String| if word == typed { path } else { word }.to_string();
+        let arguments: Vec<String> = self.arguments.iter().map(correct).collect();
+        with_flag(&arguments, &format!("--where {}", shell_word(condition)))
+    }
+
     /// The whole command with one more flag, in front of a `--`.
     pub(crate) fn with(&self, flag: &str) -> String {
         with_flag(&self.arguments, flag)

@@ -235,6 +235,19 @@ pub(crate) fn instead_of(call: &Call, typed: &str, right: &Address) -> String {
     }
 }
 
+/// The command for `services[image=nginx].ports` if `services` is a map.
+pub(crate) fn as_condition(call: &Call, typed: &str, address: &Address) -> Option<String> {
+    let takes_conditions = matches!(
+        call.command().as_str(),
+        "ymlio get" | "ymlio paths" | "ymlio set" | "ymlio delete"
+    );
+    let (path, condition) = address.for_entries_of_map().filter(|_| takes_conditions)?;
+    let command = call.with_condition(typed, &path.to_string(), &condition);
+    Some(format!(
+        "[key=value] is an item of a list, for the entries of a map: {command}"
+    ))
+}
+
 const YQ: &str = "https://github.com/mikefarah/yq can do this";
 
 pub(crate) fn no_language() -> Failure {

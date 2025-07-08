@@ -1088,3 +1088,48 @@ fn a_command_for_one_value_names_the_keys_and_no_star() {
         .run(&["get", "--path", "c.yml", "services[*]"])
         .expect(0, "services.web\nservices.db\n", &[]);
 }
+
+#[test]
+fn an_item_of_a_map_and_a_key_in_brackets_get_a_command() {
+    let place = place();
+    place.write("p.json", "{\"types\": {\"@types/node\": \"1\"}}\n");
+    place.write("shops/one.yml", COMPOSE);
+    place.write("shops/two.yml", COMPOSE);
+    let item = "services[image=postgres:17].image";
+    let where_ = "'services[*].image' postgres:18 --where 'services[*].image=postgres:17'";
+    let on_map = "tip: [key=value] is an item of a list, for the entries of a map: ymlio";
+    for (arguments, message, tip) in [
+        (
+            vec!["set", "compose.yml", item, "postgres:18"],
+            "this is a map, not a list",
+            format!("{on_map} set compose.yml {where_}\n"),
+        ),
+        (
+            vec!["set", "shops", item, "postgres:18"],
+            "none of the 2 files has services[image=postgres:17].image\n",
+            format!("{on_map} set shops {where_}\n"),
+        ),
+        (
+            vec!["set", "k8s", "spec.*[name=log/x].image", "fluent:2"],
+            "none of the 2 files has",
+            "did you mean ymlio set k8s 'spec[*][name=log/x].image' fluent:2\n".to_string(),
+        ),
+        (
+            vec!["get", "p.json", "types[\"@types/node\"]"],
+            "is written as for yq",
+            "did you mean ymlio get p.json types.@types/node\n".to_string(),
+        ),
+    ] {
+        place.run(&arguments).expect(2, "", &[message, &tip]);
+    }
+    place
+        .run(&[
+            "set",
+            "shops",
+            "services[*].image",
+            "postgres:18",
+            "--where",
+            "services[*].image=postgres:17",
+        ])
+        .says(0, &["2 values in 2 files changed"]);
+}
