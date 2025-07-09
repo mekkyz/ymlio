@@ -642,7 +642,9 @@ fn a_path_for_yq_gets_the_one_for_ymlio() {
         (
             vec!["get", "compose.yml", "services.web.ports[-1]"],
             "the path services.web.ports[-1] needs a number such as [0] in place of [-1]",
-            vec!["items count from the first one, which is [0]"],
+            vec![
+                "items count from the first one, which is [0], and ymlio get --path compose.yml 'services.web.ports[*]' lists them",
+            ],
         ),
     ] {
         let ran = place.run(&arguments);

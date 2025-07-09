@@ -7,7 +7,7 @@ use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
-use ymlio_core::SetOptions;
+use ymlio_core::{Path, SetOptions, parse};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "delete",
@@ -72,7 +72,8 @@ fn run(call: &Call) -> Result<Answer> {
         wanted.push(Wanted::path(call, path)?);
     }
     if wanted.is_empty() {
-        return Err(Failure::wrong_use("PATH is missing"));
+        let tip = line_of_document(call, &named.file).unwrap_or_default();
+        return Err(Failure::wrong_use("PATH is missing").tip(tip));
     }
     let request = Request {
         steps: wanted.into_iter().map(|wanted| Work::Delete { wanted }).collect(),
@@ -82,4 +83,16 @@ fn run(call: &Call) -> Result<Answer> {
         has_json: wants_json_of_changes(call, &named.file)?,
     };
     change(call, &named.file, &request)
+}
+
+/// For somebody who wants to delete a whole document.
+fn line_of_document(call: &Call, file: &str) -> Option<String> {
+    let document = call.value("document")?;
+    let text = std::fs::read_to_string(file).ok()?;
+    let tree = parse(&text);
+    let number = tree.choose_document(&Path::default(), Some(&document)).ok()?;
+    let line = tree.document_title(number).line;
+    Some(format!(
+        "delete removes no whole document. This one starts on line {line}, remove it in your editor up to the next ---"
+    ))
 }

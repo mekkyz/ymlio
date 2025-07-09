@@ -1651,3 +1651,16 @@ fn a_note_names_only_the_aliases_that_are_left() {
     let ran = place.run_with(patch, &["patch", "list.yml", "-"]);
     ran.says(0, &["note: list.yml: line 4: the alias *x gets the new value too\n"]);
 }
+
+#[test]
+fn a_whole_document_or_the_last_item_is_shown_to_somebody_who_asks_for_it() {
+    let place = Workplace::new(&[(
+        "k8s.yml",
+        "kind: Pod\nmetadata: {name: web}\n---\nkind: Service\nmetadata: {name: web}\nports: [80, 443]\n",
+    )]);
+    let delete = ["delete", "k8s.yml", "--document", "Service/web"];
+    let tip = "This one starts on line 4, remove it in your editor up to the next ---";
+    place.run(&delete).expect(2, "", &["PATH is missing", tip]);
+    let last = place.run(&["get", "k8s.yml", "ports[-1]"]);
+    last.expect(2, "", &["ymlio get --path k8s.yml 'ports[*]' lists them"]);
+}

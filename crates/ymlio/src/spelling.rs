@@ -184,7 +184,9 @@ pub(crate) fn read_path(call: &Call, typed: &str, end: &str) -> Result<Address> 
         return Err(if needs_language(typed) {
             no_language()
         } else {
-            failure.tip(insert_command(call, typed).unwrap_or(problem.hint))
+            let command = insert_command(call, typed);
+            let command = command.unwrap_or_else(|| problem.hint + &items_command(call, typed).unwrap_or_default());
+            failure.tip(command)
         });
     };
     let is_there = is_known(&Some(right.clone()));
@@ -201,6 +203,14 @@ pub(crate) fn read_path(call: &Call, typed: &str, end: &str) -> Result<Address> 
     } else {
         failure
     })
+}
+
+/// The command that shows the numbers of the items, for a path such as `ports[-1]`.
+fn items_command(call: &Call, typed: &str) -> Option<String> {
+    let (list, _) = typed.split_once("[-")?;
+    let items: Address = format!("{list}[*]").parse().ok()?;
+    let file = Named::read(&call.file().filter(|file| file != STANDARD_INPUT)?).file;
+    Some(format!(", and {}", lists_them(&file, &items)))
 }
 
 /// A key such as `.hidden` needs quotes.
