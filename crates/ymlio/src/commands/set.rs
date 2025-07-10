@@ -40,8 +40,8 @@ With - as FILE, the changed text is printed. FILE:LINE is the value there.",
   ymlio set compose.yml:7 postgres:18   # the value on line 7
   ymlio set compose.yml 'services.web.ports[+]' 8443:443 --dry-run
   ymlio set compose.yml services.web.deploy.replicas 2 --create
-  ymlio set compose.yml 'services[*].restart' always   # every service
   ymlio set k8s spec.replicas 3 --where kind=Deployment   # all files in k8s
+  ymlio set k8s '[**].image' nginx:1.29 --where '[**].image=nginx:1.27'
   ymlio set - metadata.name test < service.yml | kubectl apply -f -",
     define,
     run,

@@ -81,6 +81,17 @@ k8s/web.yml:4   spec.replicas  changed
 2 values in 2 files changed
 ```
 
+A `--where` with the same path changes a value wherever the old one stands:
+
+<!-- run
+printf 'kind: Pod\nspec:\n  containers:\n    - image: nginx:1.27\n    - image: fluent:1\n' > k8s/pod.yml
+-->
+```console
+$ ymlio set k8s '[**].image' nginx:1.29 --where '[**].image=nginx:1.27'
+k8s/pod.yml:4  spec.containers[0].image  changed
+1 value in 1 file changed, 2 files have nothing to change
+```
+
 With `-`, the changed text is printed and no file is written:
 
 <!-- not run: needs a cluster -->
