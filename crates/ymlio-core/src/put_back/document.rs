@@ -7,7 +7,7 @@ use crate::expected::{Checked, Expected, Item};
 use crate::lines::{is_blank_line, is_line_start, line_end, next_line};
 use crate::problem::{Problem, Result};
 use crate::put::edit;
-use crate::text::Span;
+use crate::text::{Span, line_start};
 use crate::write::parse_plain;
 
 pub(super) fn add_document(places: &Places, value: &str) -> Result<(String, Checked)> {
@@ -48,7 +48,7 @@ pub(super) fn add_document(places: &Places, value: &str) -> Result<(String, Chec
 }
 
 /// Up to where a document is removed.
-pub(super) fn end_of_removal(places: &Places, number: usize) -> usize {
+pub(crate) fn end_of_removal(places: &Places, number: usize) -> usize {
     let (text, documents) = (places.text, places.tree.documents());
     let region = places.region(number);
     let mut end = region.span.end as usize;
@@ -80,21 +80,59 @@ pub(super) fn end_of_removal(places: &Places, number: usize) -> usize {
     end
 }
 
-pub(super) fn remove_document(places: &Places, number: usize) -> Result<(String, Checked)> {
-    let (text, region) = (places.text, places.region(number).span);
+pub(crate) fn remove_document(places: &Places, number: usize) -> Result<(String, Checked)> {
+    let start = places.region(number).span.start as usize;
+    remove_between(places, number, start, end_of_removal(places, number))
+}
+
+/// The start and the end of what goes if somebody deletes only this document. A comment at the top can be about the whole file.
+pub(crate) fn own_range(places: &Places, number: usize) -> (usize, usize) {
+    let region = places.region(number).span;
+    let whole = (region.start as usize, end_of_removal(places, number));
+    let documents = places.tree.documents();
+    let (Some(document), Some(root)) = (documents.first(), places.root(0)) else {
+        return whole;
+    };
+    if number > 0 || places.has_directives(0) || places.has_directives(1) || documents.len() < 2 {
+        return whole;
+    }
+    let value = if document.has_start_mark {
+        document.span.start as usize
+    } else {
+        places.start(root)
+    };
+    let above = places.comments_between(region.start as usize, value);
+    let mut start = line_start(places.text, value);
+    let mut own = above.iter().rev().take_while(|comment| {
+        let is_own = !document.has_start_mark && !places.has_blank_line(comment.span.end as usize, start);
+        if is_own {
+            start = line_start(places.text, comment.span.start as usize);
+        }
+        is_own
+    });
+    if own.by_ref().count() == above.len() {
+        start = line_start(places.text, value);
+    }
+    if above.is_empty() || !documents.get(1).is_some_and(|next| next.has_start_mark) {
+        whole
+    } else {
+        (start, region.end as usize)
+    }
+}
+
+pub(crate) fn remove_between(places: &Places, number: usize, start: usize, end: usize) -> Result<(String, Checked)> {
+    let text = places.text;
     if places.tree.documents().len() < 2 {
         let message = "this is the only document, so nothing would be left";
         return Err(Problem::new("only-document", message, "delete the file instead"));
     }
-    let end = end_of_removal(places, number);
     let mut expected = Expected::like(places);
     if number < expected.documents.len() {
         expected.documents.remove(number);
     }
-    let comments = places.comments_between(region.start as usize, end);
+    let comments = places.comments_between(start, end);
     expected.drop_comments(places, comments.iter().map(|comment| comment.span));
-    expected.areas.push(Span::new(region.start as usize, end));
-    let start = region.start as usize;
+    expected.areas.push(Span::new(start, end));
     let needs_break = if end == text.len() {
         text.ends_with(['\n', '\r'])
     } else {

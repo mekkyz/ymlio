@@ -1915,3 +1915,40 @@ fn other_programs_read_the_same_text() {
         assert_eq!(set(text, path, value, ReadAs::Text), expected, "{text:?} {value:?}");
     }
 }
+
+#[test]
+fn a_whole_document_is_deleted() {
+    let text = "# top\na: 1\n---\n# two\nb: 2\n---\nc: 3\n";
+    let delete = |text: &str, number| {
+        let tree = parse(text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.delete_document(number)?;
+        editor.finish().map(|changed| changed.text)
+    };
+    assert_eq!(delete(text, 1).unwrap(), "# top\na: 1\n---\nc: 3\n");
+    assert_eq!(delete(text, 2).unwrap(), "# top\na: 1\n---\n# two\nb: 2\n");
+    for (text, expected) in [
+        ("# lic\n\n# one\na: 1 # x\n---\nb: 2\n", "# lic\n\n---\nb: 2\n"),
+        ("# top\na: 1\n---\nb: 2\n", "# top\n---\nb: 2\n"),
+        (
+            "# lic\n---\n# one\na: 1\n---\n# two\nb: 2\n",
+            "# lic\n---\n# two\nb: 2\n",
+        ),
+        ("a: 1\n---\nb: 2\n", "b: 2\n"),
+        ("%YAML 1.2\n---\na: 1\n---\nb: 2\n", "---\nb: 2\n"),
+        ("# lic\r\n\r\na: 1\r\n---\r\nb: 2", "# lic\r\n\r\n---\r\nb: 2"),
+    ] {
+        assert_eq!(delete(text, 0).unwrap(), expected, "{text:?}");
+    }
+    assert_eq!(delete("a: 1\n", 0).unwrap_err().code, "only-document");
+    let template = "{{- if .x }}\na: 1\n---\nb: 2\n{{- end }}\n";
+    let tree = crate::parse_with(
+        template,
+        crate::Options {
+            templates: crate::Templates::Always,
+            ..crate::Options::default()
+        },
+    );
+    let mut editor = Editor::new(&tree).unwrap();
+    assert_eq!(editor.delete_document(0).unwrap_err().code, "template-action");
+}

@@ -1,13 +1,16 @@
 //! `ymlio delete`: remove entries.
 
-use super::changes::{Request, Work, change};
-use super::json_changes::wants_json_of_changes;
+use super::changes::{ChangedValue, Request, Work, change, finish, finish_with};
+use super::json_changes::{Report, wants_json_of_changes};
+use super::many::is_several;
+use super::one_file::FileChange;
 use super::{Entry, Group, dry_run, json_format, yaml_file};
 use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
+use crate::input::{Source, settle};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
-use ymlio_core::{Path, SetOptions, parse};
+use ymlio_core::{Editor, Problem, SetOptions};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "delete",
@@ -34,14 +37,15 @@ then the entries are removed in all files that have them, or in none.
 they choose entries: with the path 'services[*].ports', --without
 'services[*].restart' is about the services that have no restart.
 
-With - as FILE, the changed text is printed. FILE:LINE is the value on this
-line.",
-    usage: "FILE PATH... [OPTIONS]\nFILE:LINE [OPTIONS]",
+Without PATH, --document removes this whole document (---) and the comments in
+it. With - as FILE, the changed text is printed.",
+    usage: "FILE PATH... [OPTIONS]\nFILE:LINE [OPTIONS]\nFILE --document NUMBER|NAME [OPTIONS]",
     examples: "
   ymlio delete compose.yml services.db --dry-run
   ymlio delete compose.yml services.db
   ymlio delete compose.yml 'services.web.ports[0]' services.web.environment
   ymlio delete compose.yml 'services[*].privileged'   # in every service
+  ymlio delete k8s.yml --document Service/web   # the whole object
   ymlio delete k8s spec.replicas --where kind=Deployment   # all files in k8s
   kubectl get service web -o yaml | ymlio delete - status metadata.uid",
     define,
@@ -50,7 +54,7 @@ line.",
 
 fn define(command: Command) -> Command {
     let command = command
-        .arg(yaml_file().help("The YAML file, a folder or a pattern in quotes,\n- is standard input"))
+        .arg(yaml_file().help("The YAML file, a folder, a pattern in quotes, or -"))
         .arg(
             Arg::new("words")
                 .value_name("PATH")
@@ -72,8 +76,10 @@ fn run(call: &Call) -> Result<Answer> {
         wanted.push(Wanted::path(call, path)?);
     }
     if wanted.is_empty() {
-        let tip = line_of_document(call, &named.file).unwrap_or_default();
-        return Err(Failure::wrong_use("PATH is missing").tip(tip));
+        if call.is_given("document") {
+            return delete_document(call, &named.file);
+        }
+        return Err(Failure::wrong_use("PATH is missing"));
     }
     let request = Request {
         steps: wanted.into_iter().map(|wanted| Work::Delete { wanted }).collect(),
@@ -85,14 +91,40 @@ fn run(call: &Call) -> Result<Answer> {
     change(call, &named.file, &request)
 }
 
-/// For somebody who wants to delete a whole document.
-fn line_of_document(call: &Call, file: &str) -> Option<String> {
-    let document = call.value("document")?;
-    let text = std::fs::read_to_string(file).ok()?;
-    let tree = parse(&text);
-    let number = tree.choose_document(&Path::default(), Some(&document)).ok()?;
-    let line = tree.document_title(number).line;
-    Some(format!(
-        "delete removes no whole document. This one starts on line {line}, remove it in your editor up to the next ---"
-    ))
+/// Deletes one of several documents with the comments in it.
+fn delete_document(call: &Call, name: &str) -> Result<Answer> {
+    let (is_trial, has_json) = (call.has("dry-run"), wants_json_of_changes(call, name)?);
+    if is_several(name) {
+        return Err(Failure::wrong_use("--document is for one file"));
+    }
+    if !is_trial {
+        settle(name)?;
+    }
+    let source = Source::read(call, name)?;
+    let tree = source.tree()?;
+    let (number, path) = Choice::of_changes(call)?.one(call, &source, &tree, &Wanted::path(call, "")?)?;
+    let old = tree.get(number, &path).map(|shown| shown.text).unwrap_or_default();
+    let in_file = |problem: Problem| Failure::from(problem).in_file(source.shown_name());
+    let mut editor = Editor::new(&tree).map_err(in_file)?;
+    editor.delete_document(number).map_err(in_file)?;
+    let after = editor.finish().map_err(in_file)?;
+    if !has_json {
+        return finish(&source, &tree, after, is_trial);
+    }
+    let change = FileChange {
+        place: source.shown_name().to_string(),
+        before: source.text.clone(),
+        after,
+        values: vec![ChangedValue {
+            document: number,
+            line: String::new(),
+            line_after: None,
+            path,
+            old: Some(old),
+            new: None,
+        }],
+    };
+    let mut report = Report::default();
+    report.add(&change, is_trial);
+    finish_with(&source, &tree, change.after, &report, is_trial)
 }

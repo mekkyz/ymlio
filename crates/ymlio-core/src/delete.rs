@@ -103,12 +103,14 @@ pub(crate) fn note_between(places: &Places, entry: &Entry, name: &str) -> Option
 }
 
 /// The same for a document that is removed up to `end`. A comment at the top can be about the whole file.
-pub(crate) fn note_around(places: &Places, number: usize, end: usize, name: &str) -> Option<Note> {
-    let comments = places.comments_between(places.region(number).span.start as usize, end);
+pub(crate) fn note_around(places: &Places, number: usize, range: (usize, usize), name: &str) -> Option<Note> {
+    let (start_of_range, end) = range;
+    let comments = places.comments_between(start_of_range, end);
     let root = places.root(number).filter(|root| !places.is_absent(*root));
     let (value_start, value_end) = root.map_or((end, end), |root| (places.start(root), places.end(root)));
     let start = |comment: &Comment| comment.span.start as usize;
-    let is_top = |comment: &Comment| number == 0 && comments.first() == Some(comment);
+    let is_at_top = number == 0 && start_of_range == places.region(0).span.start as usize;
+    let is_top = |comment: &Comment| is_at_top && comments.first() == Some(comment);
     let mut own = value_start;
     for comment in comments.iter().rev().filter(|comment| start(comment) < value_start) {
         if is_top(comment) || root.is_none() || places.has_blank_line(comment.span.end as usize, own) {

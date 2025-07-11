@@ -28,6 +28,7 @@ use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::Proof;
 use crate::put::{Put, Value, Way, first_possible, with_value};
+use crate::put_back::document::{own_range, remove_between};
 use crate::template::{self, has_helm_action};
 use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Tree};
@@ -157,6 +158,33 @@ impl<'t> Editor<'t> {
     pub(crate) fn name_quoted_keys(&mut self, keys: &QuotedKeys) {
         let notes = keys.notes(&read_again(&self.text, self.is_template), &self.moves);
         self.notes.extend(notes);
+    }
+
+    /// Deletes a whole document with the comments in it.
+    pub fn delete_document(&mut self, document: usize) -> Result<&mut Self> {
+        self.step(|places| {
+            if places.tree.is_template() {
+                let message = "a document of a template cannot be deleted, because its actions can lead out of it";
+                return Err(Problem::new(
+                    "template-action",
+                    message,
+                    "delete its lines in your editor",
+                ));
+            }
+            let (start, end) = own_range(places, document);
+            let note = delete::note_around(places, document, (start, end), "the document");
+            let (text, checked) = remove_between(places, document, start, end)?;
+            Ok(Done {
+                text,
+                checked,
+                changes: vec![Change {
+                    document,
+                    path: Path::default(),
+                    action: Action::Delete,
+                }],
+                notes: note.into_iter().collect(),
+            })
+        })
     }
 
     /// Checks the result with the second parser.

@@ -1653,14 +1653,19 @@ fn a_note_names_only_the_aliases_that_are_left() {
 }
 
 #[test]
-fn a_whole_document_or_the_last_item_is_shown_to_somebody_who_asks_for_it() {
+fn the_last_item_is_shown_and_a_whole_document_goes() {
     let place = Workplace::new(&[(
         "k8s.yml",
         "kind: Pod\nmetadata: {name: web}\n---\nkind: Service\nmetadata: {name: web}\nports: [80, 443]\n",
     )]);
     let delete = ["delete", "k8s.yml", "--document", "Service/web"];
-    let tip = "This one starts on line 4, remove it in your editor up to the next ---";
-    place.run(&delete).expect(2, "", &["PATH is missing", tip]);
     let last = place.run(&["get", "k8s.yml", "ports[-1]"]);
     last.expect(2, "", &["ymlio get --path k8s.yml 'ports[*]' lists them"]);
+    place.run(&delete).says(0, &["changed k8s.yml (4 lines removed"]);
+    assert_eq!(place.read("k8s.yml"), "kind: Pod\nmetadata: {name: web}\n");
+    let only = place.run(&["delete", "k8s.yml", "--document", "1"]);
+    only.expect(2, "", &["this is the only document", "delete the file instead"]);
+    place
+        .run(&["delete", ".", "--document", "1"])
+        .expect(2, "", &["--document is for one file"]);
 }
