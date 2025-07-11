@@ -741,6 +741,7 @@ fn every_rule_has_a_name_and_finds_something() {
     let mut rules: Vec<_> = findings(text).iter().map(|finding| finding.rule).collect();
     rules.extend(findings("a: b: c\n").iter().map(|finding| finding.rule));
     rules.extend(findings("a: {{ b }}\n").iter().map(|finding| finding.rule));
+    rules.extend(findings("- a\n  - b\n").iter().map(|finding| finding.rule));
     for rule in Rule::ALL {
         assert!(rules.contains(&rule), "{rule} was not found");
         assert_eq!(rule.name().parse::<Rule>().unwrap(), rule);
@@ -879,4 +880,17 @@ fn nothing_dangerous_reaches_a_terminal() {
     }
     assert_eq!(Format::Text.write(&checked).lines().count(), 1);
     assert_eq!(Format::GitHub.write(&checked).lines().count(), 1);
+}
+
+#[test]
+fn an_item_in_the_text_of_the_one_above_is_found() {
+    expect(&[
+        ("env:\n  - A=1\n   - B=2\n   - C=3\n  - D=4\n", &["3:4 list-in-text"]),
+        ("- a\n\n  - b\n", &["3:3 list-in-text"]),
+        ("- - a\n    - b\n", &["2:5 list-in-text"]),
+        ("- a\n  -b\n- c - d\n- e\n  -\n", &[]),
+        ("- \"a\n  - b\"\n- |\n  a\n  - b\n- [a\n  - b]\n", &[]),
+        ("expr: a\n  - b\nlist:\n  - x: a\n      - b\n", &[]),
+        ("# ymlio: ignore file list-in-text\n- a\n  - b\n", &[]),
+    ]);
 }

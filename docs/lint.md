@@ -269,6 +269,35 @@ image: "{{ image }}"
 
 With an action of Helm in this place, such as `{{ .Values.image }}`, the file is a [template](#templates).
 
+## list-in-text
+
+A line that is deeper than the text above it goes on with this text, also if it starts with a dash. No program reports it, so here the
+container gets one variable with a strange value and not two:
+
+<!-- file: list-in-text.yml -->
+```yaml
+environment:
+  - USER=shop
+   - PORT=8080
+```
+
+```console
+$ ymlio lint list-in-text.yml
+list-in-text.yml:3:4: This is no new item, it is a part of the text on line 2, because it is deeper. Put the dash in the column of the one above, or write the text in quotes. (list-in-text)
+1 finding in 1 file
+```
+
+Corrected:
+
+<!-- file: fixed/list-in-text.yml -->
+```yaml
+environment:
+  - USER=shop
+  - PORT=8080
+```
+
+Behind a key, such as `expr: a` with `- b` below it, it can be a formula, so ymlio says nothing there.
+
 ## invisible-character
 
 You cannot see these characters. They often come along when you copy from a web page or a chat, like the one between `ad` and `min` here:
