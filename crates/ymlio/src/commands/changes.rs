@@ -284,6 +284,7 @@ impl Changing<'_> {
             }
         }
         deleted.delete(&mut editor, request.has_star()).map_err(in_file)?;
+        editor.keep_aliases();
         let mut changed = editor.finish().map_err(in_file)?;
         let elsewhere = changed
             .changes

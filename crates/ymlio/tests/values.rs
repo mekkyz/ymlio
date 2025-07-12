@@ -1628,19 +1628,33 @@ fn a_new_key_for_one_of_several_documents_gets_a_command() {
 }
 
 #[test]
-fn a_note_names_only_the_aliases_that_are_left() {
+fn an_alias_of_the_same_value_stays_and_a_note_names_the_ones_that_are_left() {
     const SHOP: &str = "init: &image shop:1\nread: *image\nwrite: *image\n";
     let place = Workplace::new(&[("shop.yml", SHOP)]);
-    let set = ["set", "shop.yml", "init", "shop:2", "read", "shop:2"];
-    let ran = place.run(&set);
-    ran.says(
-        0,
-        &["note: shop.yml: line 3: the alias *image gets the new value too\n"],
-    );
-    assert_eq!(
-        place.read("shop.yml"),
-        "init: &image shop:2\nread: shop:2\nwrite: *image\n"
-    );
+    for (init, read, lines, expected) in [
+        (
+            "shop:2",
+            "shop:2",
+            "lines 2, 3",
+            "init: &image shop:2\nread: *image\nwrite: *image\n",
+        ),
+        (
+            "shop:2",
+            "shop:3",
+            "line 3",
+            "init: &image shop:2\nread: shop:3\nwrite: *image\n",
+        ),
+    ] {
+        place.write("shop.yml", SHOP);
+        let ran = place.run(&["set", "shop.yml", "init", init, "read", read]);
+        let note = format!("note: shop.yml: {lines}: the alias *image gets the new value too\n");
+        ran.says(0, &[&note]);
+        assert_eq!(place.read("shop.yml"), expected);
+    }
+    place.write("shop.yml", SHOP);
+    let json = place.run(&["set", "shop.yml", "[*]", "shop:2", "--format", "json"]);
+    assert_eq!(json.output.matches("\"change\"").count(), 1, "{}", json.output);
+    assert_eq!(place.read("shop.yml"), SHOP.replace("shop:1", "shop:2"));
     // a pair before it moves the lines
     place.write("moved.yml", "m:\n  z: 1\na: &x one\nc: *x\nd: *x\n");
     let ran = place.run(&["set", "moved.yml", "m.new", "1", "a", "two", "d", "three"]);
@@ -1650,6 +1664,46 @@ fn a_note_names_only_the_aliases_that_are_left() {
     let patch = "[{op: replace, path: /a, value: two}, {op: remove, path: /l/0}]";
     let ran = place.run_with(patch, &["patch", "list.yml", "-"]);
     ran.says(0, &["note: list.yml: line 4: the alias *x gets the new value too\n"]);
+}
+
+#[test]
+fn an_alias_stays_as_it_was_or_the_value_is_written() {
+    let near = "a: &x one\nb: 1\nc: *x\n";
+    let place = Workplace::new(&[("f.yml", near)]);
+    for (text, words, expected) in [
+        (
+            near,
+            ["c", "two", "b", "&x 2", "a", "two"].to_vec(),
+            "a: &x two\nb: &x 2\nc: two\n",
+        ),
+        (
+            "a: &x one\nm:\n  k: 1\nc: *x\n",
+            ["a", "two", "c", "two", "m.new", "&x 2"].to_vec(),
+            "a: &x two\nm:\n  k: 1\n  new: &x 2\nc: two\n",
+        ),
+        (
+            "d: &x uno\n{{- if .x }}\na: &x one\n{{- end }}\nb: *x\n",
+            ["a", "two", "b", "two"].to_vec(),
+            "d: &x uno\n{{- if .x }}\na: &x two\n{{- end }}\nb: two\n",
+        ),
+        (
+            "a: &x one\nc:\n\n  *x # 1\n",
+            ["a", "two", "c", "two"].to_vec(),
+            "a: &x two\nc:\n\n  *x # 1\n",
+        ),
+        (
+            "a: &x one\nl:\n- 1\n-\n  *x\n- &x 2\n- *x\n",
+            ["l[*]", "two", "a", "two"].to_vec(),
+            "a: &x two\nl:\n- two\n-\n  *x\n- &x two\n- *x\n",
+        ),
+    ] {
+        for format in ["text", "json"] {
+            place.write("f.yml", text);
+            let ran = place.run(&[&["set", "f.yml", "--format", format], words.as_slice()].concat());
+            ran.says(0, &[]);
+            assert_eq!(place.read("f.yml"), expected, "{words:?} {format}");
+        }
+    }
 }
 
 #[test]

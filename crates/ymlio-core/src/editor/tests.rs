@@ -1917,6 +1917,137 @@ fn other_programs_read_the_same_text() {
 }
 
 #[test]
+fn an_alias_stays_if_its_anchor_gets_the_same_value() {
+    let place = |path: &str| (0, path.parse::<Path>().unwrap());
+    for (text, steps, expected, kept) in [
+        (
+            "a: &x one # 1\nb: *x # 2\nc: *x\n",
+            vec![("a", "two"), ("b", "two")],
+            "a: &x two # 1\nb: *x # 2\nc: *x\n",
+            vec!["b"],
+        ),
+        (
+            "a: &x one\nb: *x\n",
+            vec![("b", "two"), ("a", "two")],
+            "a: &x two\nb: *x\n",
+            vec!["b"],
+        ),
+        (
+            "a: &x 'one'\nb: *x\nc: [*x, *x]\n",
+            vec![("a", "3.10"), ("b", "3.10"), ("c[1]", "3.10")],
+            "a: &x '3.10'\nb: *x\nc: [*x, *x]\n",
+            vec!["b", "c[1]"],
+        ),
+        // also over several lines
+        (
+            "a: &x one\nb: # 1\n\n  # 2\n  *x # 3\nl:\n  -\n    *x\n",
+            vec![("b", "two"), ("a", "two"), ("l[0]", "two")],
+            "a: &x two\nb: # 1\n\n  # 2\n  *x # 3\nl:\n  -\n    *x\n",
+            vec!["b", "l[0]"],
+        ),
+        // each alias has its own anchor
+        (
+            "a: &x one\nb: *x\nc: &x one\nd: *x\n",
+            vec![("d", "two"), ("b", "two"), ("c", "two")],
+            "a: &x one\nb: two\nc: &x two\nd: *x\n",
+            vec!["d"],
+        ),
+        (
+            "a: &x one\nb: 1\nc: *x\nd: &y 1\ne: *y\n",
+            vec![("c", "two"), ("b", "&x 2"), ("a", "two"), ("e", "2"), ("d", "2")],
+            "a: &x two\nb: &x 2\nc: two\nd: &y 2\ne: *y\n",
+            vec!["e"],
+        ),
+        ("a: &x one\nb: *x\n", vec![("b", "one")], "a: &x one\nb: one\n", vec![]),
+        (
+            "a: &x one\nb: *x\n",
+            vec![("a", "two"), ("b", "three")],
+            "a: &x two\nb: three\n",
+            vec![],
+        ),
+        (
+            "a: &x 1\nb: *x\n",
+            vec![("a", "2"), ("b", "'2'")],
+            "a: &x 2\nb: '2'\n",
+            vec![],
+        ),
+    ] {
+        let tree = parse(text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        for (path, value) in &steps {
+            editor
+                .set(0, &path.parse().unwrap(), value, SetOptions::default())
+                .unwrap();
+        }
+        let kept: Vec<_> = kept.into_iter().map(place).collect();
+        assert_eq!(editor.keep_aliases(), kept, "{text:?} {steps:?}");
+        let changed = editor.finish().unwrap();
+        assert_eq!(changed.text, expected);
+        assert_eq!(changed.changes.len(), steps.len() - kept.len());
+    }
+}
+
+#[test]
+fn an_alias_goes_if_it_would_not_have_the_wanted_value() {
+    let as_yaml = SetOptions {
+        read_as: ReadAs::Yaml,
+        creates_path: false,
+    };
+    let near = "a: &x one\nb: 1\nc: *x\n";
+    let both = "a: &x one\nc: *x\n";
+    for (text, steps, expected) in [
+        // another anchor of this name comes between the two
+        (
+            near,
+            vec![("c", "two"), ("b", "&x 2"), ("a", "two")],
+            "a: &x two\nb: &x 2\nc: two\n",
+        ),
+        (
+            near,
+            vec![("a", "two"), ("c", "two"), ("b", "&x 2")],
+            "a: &x two\nb: &x 2\nc: two\n",
+        ),
+        (
+            "a: &x one\nm:\n  k: 1\nc: *x\n",
+            vec![("a", "two"), ("c", "two"), ("m.new", "&x 2")],
+            "a: &x two\nm:\n  k: 1\n  new: &x 2\nc: two\n",
+        ),
+        // without x, only the first anchor is there
+        (
+            "d: &x uno\n{{- if .x }}\na: &x one\n{{- end }}\nc: *x\n",
+            vec![("a", "two"), ("c", "two")],
+            "d: &x uno\n{{- if .x }}\na: &x two\n{{- end }}\nc: two\n",
+        ),
+        // many programs read only one of them as false
+        (both, vec![("a", "no"), ("c", "'no'")], "a: &x no\nc: 'no'\n"),
+        (both, vec![("a", "two"), ("c", "&y two")], "a: &x two\nc: &y two\n"),
+        (
+            both,
+            vec![("a", "two"), ("c", "two # new")],
+            "a: &x two\nc: two # new\n",
+        ),
+        (both, vec![("a", "two"), ("c", "two"), ("a", "3")], "a: &x 3\nc: two\n"),
+    ] {
+        let tree = parse(text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        for (path, value) in &steps {
+            editor.set(0, &path.parse().unwrap(), value, as_yaml).unwrap();
+        }
+        assert_eq!(editor.keep_aliases(), [], "{steps:?}");
+        let changed = editor.finish().unwrap();
+        assert_eq!(changed.text, expected);
+        assert_eq!(changed.changes.len(), steps.len());
+    }
+    let tree = parse(near);
+    let mut editor = Editor::new(&tree).unwrap();
+    let set = [(0, "a".parse().unwrap()), (0, "c".parse().unwrap())];
+    editor.set_in_documents(&set, "two", as_yaml).unwrap();
+    editor.delete(0, &"b".parse().unwrap()).unwrap();
+    assert_eq!(editor.keep_aliases(), [], "the steps cannot be made again");
+    assert_eq!(editor.text(), "a: &x two\nc: two\n");
+}
+
+#[test]
 fn a_whole_document_is_deleted() {
     let text = "# top\na: 1\n---\n# two\nb: 2\n---\nc: 3\n";
     let delete = |text: &str, number| {

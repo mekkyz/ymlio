@@ -1,6 +1,7 @@
 //! Sets values and adds entries.
 
 mod hidden;
+mod kept_aliases;
 mod new_entry;
 mod new_value;
 mod same_comments;
@@ -72,6 +73,29 @@ pub struct Editor<'t> {
     changes: Vec<Change>,
     notes: Vec<Note>,
     checked: Checked,
+    /// `None` after a step of another kind.
+    sets: Option<Vec<SetStep>>,
+}
+
+#[derive(Clone, Debug)]
+struct SetStep {
+    places: Vec<(usize, Path)>,
+    /// One for all places, or one for each.
+    values: Vec<String>,
+    options: SetOptions,
+}
+
+impl SetStep {
+    fn without(&self, left_out: &HashSet<&(usize, Path)>) -> SetStep {
+        let is_left = |place: &(usize, Path)| !left_out.contains(place);
+        let values = self.values.iter().zip(&self.places);
+        let values = values.filter(|(_, place)| self.values.len() == 1 || is_left(place));
+        SetStep {
+            values: values.map(|(value, _)| value.clone()).collect(),
+            places: self.places.iter().filter(|place| is_left(place)).cloned().collect(),
+            options: self.options,
+        }
+    }
 }
 
 pub(crate) struct Done {
@@ -85,15 +109,20 @@ impl<'t> Editor<'t> {
     /// Fails if the text has mistakes.
     pub fn new(tree: &Tree<'t>) -> Result<Editor<'t>> {
         tree.check()?;
-        Ok(Editor {
-            original: tree.text(),
-            is_template: tree.is_template(),
-            text: tree.text().to_string(),
-            moves: Moves::of(tree.text()),
+        Ok(Editor::of(tree.text(), tree.is_template()))
+    }
+
+    fn of(original: &'t str, is_template: bool) -> Editor<'t> {
+        Editor {
+            original,
+            is_template,
+            text: original.to_string(),
+            moves: Moves::of(original),
             changes: Vec::new(),
             notes: Vec::new(),
             checked: Checked::default(),
-        })
+            sets: Some(Vec::new()),
+        }
     }
 
     /// The text after all steps so far.
@@ -103,8 +132,8 @@ impl<'t> Editor<'t> {
 
     /// Sets a value. A missing last key is added to its map, and `[+]` appends to a list.
     pub fn set(&mut self, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<&mut Self> {
-        let value = self.given(value);
-        self.step(|places| set(places, document, path, &value, options))
+        self.set_in_documents(&[(document, path.clone())], value, options)
+            .map_err(|(_, problem)| problem)
     }
 
     fn given<'v>(&self, value: &'v str) -> Given<'v> {
@@ -129,6 +158,7 @@ impl<'t> Editor<'t> {
         self.write(&mut done);
         self.changes.extend(done.changes);
         self.notes.extend(done.notes);
+        self.sets = None;
         Ok(self)
     }
 
