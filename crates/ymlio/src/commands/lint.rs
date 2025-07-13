@@ -9,7 +9,7 @@ use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, sa
 use crate::search::find_most_yaml;
 use clap::{Arg, ArgAction, Command, ValueHint};
 use ymlio_core::lint::{Checked, Finding, Format, Rule, lint};
-use ymlio_core::text::{self, visible};
+use ymlio_core::text::{self, on_one_line, visible};
 use ymlio_core::{Problem, parse};
 
 pub(super) const ENTRY: Entry = Entry {
@@ -105,6 +105,7 @@ fn run(call: &Call) -> Result<Answer> {
             }
         };
         let name = shown_name(name);
+        let shown = on_one_line(name);
         let report = match lint(&content, &ignored) {
             Ok(report) => report,
             Err(problem) => {
@@ -112,27 +113,27 @@ fn run(call: &Call) -> Result<Answer> {
                     .place
                     .map(|place| format!("line {}: ", place.line))
                     .unwrap_or_default();
-                let message = format!("{name}: {place}{}", problem.message);
+                let message = format!("{shown}: {place}{}", problem.message);
                 failures.push(Failure::new(message).tip(problem.hint));
                 continue;
             }
         };
         if let Some(place) = report.template {
-            templates.push((name.to_string(), place.line));
+            templates.push((shown.to_string(), place.line));
             continue;
         }
-        notes.extend(report.notes.into_iter().map(|note| (name.to_string(), note)));
+        notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
         let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
         if !lines.is_empty() {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let text = text::decode(&content).ok().filter(|_| is_wanted);
-            let explained = text.and_then(|text| explain(name, &parse(text)));
+            let explained = text.and_then(|text| explain(&shown, &parse(text)));
             broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));
         }
         if format == Format::Text && is_person_reading() {
             excerpts.push(with_excerpts(
-                name,
+                &shown,
                 &report.findings,
                 &String::from_utf8_lossy(&content),
             ));

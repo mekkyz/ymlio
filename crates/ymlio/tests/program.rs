@@ -569,6 +569,31 @@ fn many_templates_are_named_in_one_line() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_file_name_starts_no_line_of_its_own() {
+    let template = "{{- if .x }}\na: 1\nb 2\nc: 3\n{{- end }}\n";
+    for (count, text, code) in [
+        (1, template, 0),
+        (4, template, 0),
+        (1, "x:\n  -\"a\"\n", 0),
+        (1, "a: 1\nb\nc: 2\n", 1),
+        (1, "{{ if x }}\n<<<<<<< HEAD\na: 1\n", 1),
+        (1, "# ymlio: ignore nothing\na: 1\n", 2),
+    ] {
+        let names: Vec<String> = (0..count)
+            .map(|number| format!("c/{number}\n::error::b.yaml"))
+            .collect();
+        let files: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), text)).collect();
+        let place = Workplace::new(&files);
+        for format in ["text", "json", "github", "sarif"] {
+            let ran = place.run(&["lint", "c", "--format", format]);
+            ran.says(code, &["::error::b.yaml"]);
+            assert!(!ran.messages.contains("\n::error"), "{}", ran.messages);
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn an_answer_that_cannot_be_written_is_an_error() {
