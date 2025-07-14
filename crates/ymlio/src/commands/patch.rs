@@ -3,7 +3,7 @@
 use super::changes::{finish, finish_with};
 use super::json_changes::{Report, wants_json_of_changes};
 use super::{Entry, Group, dry_run, file_word, json_format, yaml_file};
-use crate::command_line::{Call, shell_word};
+use crate::command_line::{Call, shell_word, suggested};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::places::{Choice, Wanted, document_names};
@@ -94,5 +94,5 @@ fn show_value(source: &Source, tree: &Tree, document: usize, problem: &Problem) 
         let names = document_names(tree);
         command = format!("{command} --document {}", shell_word(names.get(document)?));
     }
-    Some(format!("{command} shows the value"))
+    Some(format!("{} shows the value", suggested(command)))
 }

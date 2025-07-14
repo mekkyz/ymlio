@@ -3,7 +3,7 @@
 use super::json_changes::Report;
 use super::many::{self, is_several};
 use super::one_file::Count;
-use crate::command_line::{Call, shell_word};
+use crate::command_line::{Call, shell_word, suggested};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::output::{one_line, plural, print_text, say_note, say_notes, some_of};
@@ -367,7 +367,7 @@ fn own_value_tip(
         let names = document_names(tree);
         command = format!("{command} --document {}", shell_word(names.get(*document)?));
     }
-    Some(format!("{command} opens {map}, for a value only there"))
+    Some(format!("{} opens {map}, for a value only there", suggested(command)))
 }
 
 /// Where a value starts, the length of its path, and the value.
@@ -607,7 +607,7 @@ fn check_action(call: &Call, source: &Source, tree: &Tree, path: &Path, old: Nod
         // a text in it could be a password
         String::new()
     } else {
-        format!("ymlio set {words} --text puts it in quotes")
+        format!("{} puts it in quotes", suggested(format!("ymlio set {words} --text")))
     };
     Err(failure.tip(other).tip(format!("{} replaces it", call.with("--yaml"))))
 }

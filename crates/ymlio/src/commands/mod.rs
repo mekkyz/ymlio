@@ -99,6 +99,16 @@ pub(crate) const ALL: &[Entry] = &[
     docs::ENTRY,
 ];
 
+/// Commands that had `--format json` in 1.0 leave standard output empty after an error.
+const WITH_JSON_ERRORS: [&str; 5] = ["get", "paths", "set", "delete", "patch"];
+
+pub(crate) fn prints_errors_as_json(arguments: &[String]) -> bool {
+    let words = arguments.iter().take_while(|word| *word != "--");
+    let words: Vec<&str> = words.map(String::as_str).collect();
+    let has_json = words.contains(&"--format=json") || words.windows(2).any(|pair| pair == ["--format", "json"]);
+    has_json && words.first().is_some_and(|name| WITH_JSON_ERRORS.contains(name))
+}
+
 pub(crate) fn find(name: &str) -> Option<&'static Entry> {
     ALL.iter().find(|entry| entry.name == name)
 }

@@ -1,6 +1,6 @@
 //! Finds the value that is meant: by its path or its line, and in one of several documents.
 
-use crate::command_line::{Call, completion, shell_word};
+use crate::command_line::{Call, completion, shell_word, suggested};
 use crate::conditions::{Condition, Conditions, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, is_same_file, shown_name};
@@ -133,7 +133,7 @@ pub(crate) fn lists_them(file: &str, address: &Address) -> String {
     let address = from_other_tools(&typed).filter(|_| typed.starts_with('$'));
     let address = address.map_or(typed, |address| address.to_string());
     let words = [file, &address].map(shell_word).join(" ");
-    format!("ymlio get --path {words} lists them")
+    format!("{} lists them", suggested(format!("ymlio get --path {words}")))
 }
 
 /// True for a command such as `why`, which refuses a path with `[*]`.
@@ -672,7 +672,7 @@ fn needs_a_list(source: &Source, list: &Address) -> String {
         return dash.into();
     }
     let part = [&source.name, &list.to_string()].map(|word| shell_word(word)).join(" ");
-    format!("{dash}, ymlio edit {part} opens this part")
+    format!("{dash}, {} opens this part", suggested(format!("ymlio edit {part}")))
 }
 
 fn titles_of_documents(tree: &Tree) -> Vec<String> {

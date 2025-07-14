@@ -155,10 +155,25 @@ $ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always
 | `old`, `new` | only with `--dry-run`: the text that `get` prints, because a value could be a password in a public log |
 | `skipped` | files in a folder that were left out: `reason` is `template` or `link` |
 
-Notes and errors stay on standard error, and the exit codes are the same as without JSON. After an error nothing was written, and
-standard output is empty. For `patch`, each entry
+Notes stay on standard error, and the exit codes are the same as without JSON. For `patch`, each entry
 is one operation, `path` is a JSON Pointer as in the patch, and there are no lines and no values, because a later operation can move them.
 A `move` is one `removed` and one `added`. With `-` as the file, `--format json` needs `--dry-run`.
+
+After an error, `get`, `paths`, `set`, `delete` and `patch` print the errors in place of the list, and nothing was written:
+
+```console
+$ ymlio set compose.yml 'services.*.restart' always --format json 2> /dev/null
+{
+  "errors": [
+    {"message": "compose.yml: there is nothing at services.*: the keys are web, db", "tips": ["every entry is [*]: ymlio set compose.yml 'services[*].restart' always --format json"], "command": "ymlio set compose.yml 'services[*].restart' always --format json"}
+  ]
+}
+```
+
+`command` is a whole command that probably helps, for you to check. It is null if there is none, or if the one in `tips` is only an example,
+such as for one of several documents. The words in `message` and `tips` can change with every version, the fields and the exit code do not.
+The same error stands on standard error, for a file that cannot be read also with a possible repair. If a list is on standard output already,
+such as for a folder with one broken file, the errors are only there. So are those of the other commands, as in 1.0.
 
 For `diff`, `new.yml` is `compose.yml` with `nginx:1.29`:
 

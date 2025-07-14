@@ -7,10 +7,11 @@ mod mistakes;
 mod numbers;
 mod shells;
 
-pub(crate) use call::{Call, corrected, shell_word};
+pub(crate) use call::{Call, command_in, corrected, shell_word, suggested};
 
 use crate::commands::{self, ALL, Entry, look};
 use crate::failure::{Answer, Failure, Result};
+use crate::output::{has_printed, print_bytes};
 use crate::view::Options;
 use clap::{ArgAction, Command};
 use std::process::ExitCode;
@@ -36,11 +37,16 @@ pub fn run() -> ExitCode {
         Some(entry) => format!("ymlio {}", entry.name),
         None => "ymlio".to_string(),
     };
+    let has_json_errors = commands::prints_errors_as_json(&arguments);
     match start(arguments) {
         Ok(Answer::Fine) => ExitCode::SUCCESS,
         Ok(Answer::Different) => ExitCode::from(1),
         Err(failure) => {
             failure.show(&command);
+            if has_json_errors && !has_printed() {
+                // if standard output is closed, the text on standard error is left
+                let _ = print_bytes(failure.as_json().as_bytes());
+            }
             ExitCode::from(if failure.is_difference { 1 } else { 2 })
         }
     }

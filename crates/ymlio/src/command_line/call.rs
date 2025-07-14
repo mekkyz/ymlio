@@ -3,6 +3,7 @@
 use crate::failure::{Failure, Result};
 use clap::ArgMatches;
 use clap::parser::ValueSource;
+use std::cell::RefCell;
 use std::iter::repeat_n;
 use ymlio_core::suggest::closest;
 
@@ -156,6 +157,35 @@ impl Call {
     }
 }
 
+thread_local! {
+    static SUGGESTED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Remembers a whole command for `--format json`, because a tip has words around it.
+pub(crate) fn suggested(command: String) -> String {
+    SUGGESTED.with_borrow_mut(|all| all.push(command.clone()));
+    command
+}
+
+/// The command in this tip, ready to paste. `None` for an example, which can be about the wrong one of several.
+pub(crate) fn command_in(tip: &str) -> Option<String> {
+    if tip.starts_with("such as ")
+        || tip.starts_with("ymlio ") && SUGGESTED.with_borrow(|all| all.iter().any(|one| one == tip))
+    {
+        return None;
+    }
+    let meant = tip
+        .strip_prefix("did you mean ")
+        .filter(|rest| rest.starts_with("ymlio "));
+    let longest = || {
+        SUGGESTED.with_borrow(|all| {
+            let found = all.iter().filter(|command| tip.contains(command.as_str()));
+            found.max_by_key(|command| command.len()).cloned()
+        })
+    };
+    meant.map(str::to_string).or_else(longest)
+}
+
 fn with_flag(arguments: &[String], flag: &str) -> String {
     let end = arguments
         .iter()
@@ -167,7 +197,7 @@ fn with_flag(arguments: &[String], flag: &str) -> String {
         command.push(' ');
         command.push_str(&shell_word(word));
     }
-    command
+    suggested(command)
 }
 
 /// The command with one word replaced, ready to paste into a shell.
@@ -195,7 +225,7 @@ pub(crate) fn corrected(arguments: &[String], wrong: &str, right: &str) -> Strin
     if is_long && !right.is_empty() {
         shell_word(right)
     } else {
-        command
+        suggested(command)
     }
 }
 

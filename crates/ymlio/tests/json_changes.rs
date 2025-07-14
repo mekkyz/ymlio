@@ -151,7 +151,12 @@ fn nothing_to_change_and_a_failure_are_not_the_same() {
         } else {
             &["--format", "json"]
         };
-        place.run(&[&arguments[..], format].concat()).expect(2, "", &[message]);
+        let ran = place.run(&[&arguments[..], format].concat());
+        ran.says(2, &[message]);
+        if !arguments.contains(&"yaml") {
+            let errors = read_json(&ran.output);
+            assert!(errors.get("errors").list()[0].get("message").text().contains(message));
+        }
     }
     assert_eq!(place.all(), before);
 }
@@ -170,4 +175,61 @@ fn files_that_are_left_out_have_a_reason() {
         .map(|file| (file.get("file").text(), file.get("reason").text()))
         .collect();
     assert_eq!(skipped, [("k8s/link.yml", "link"), ("k8s/helm.yml", "template")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_command_of_an_error_can_be_run_as_it_is() {
+    let command_of = |place: &Workplace, arguments: &[&str]| {
+        let ran = place.run(&[arguments, &["--format", "json"]].concat());
+        ran.says(2, &["error: "]);
+        let errors = read_json(&ran.output);
+        errors.get("errors").list()[0].get("command").clone()
+    };
+    for arguments in [
+        vec!["set", "k8s/shop.yml", "spec.paused", "it's \"on\" $HOME"],
+        vec!["set", "k8s", "metadata.team", "a b", "--where", "kind=Service"],
+        vec!["set", "compose.yml", "services.*.image", "x"],
+        vec!["set", "compose.yml", "services[image=postgres:17].image", "x"],
+        vec!["set", "compose.yml", "services.web.iamge", "x"],
+        vec!["set", "compose.yml", "services.web.image=x y"],
+        vec!["delete", "p.json", "types[\"@types/node\"]"],
+        vec!["get", "compose.yml", ".services[].image"],
+        vec!["get", "compose.yml", "services.web.ports[-1]"],
+    ] {
+        let place = place();
+        place.write("p.json", "{\"types\": {\"@types/node\": \"1\"}}\n");
+        let command = command_of(&place, &arguments);
+        let command = command.text();
+        let rest = command.strip_prefix("ymlio ").unwrap();
+        let program = env!("CARGO_BIN_EXE_ymlio");
+        let ran = std::process::Command::new("sh")
+            .args(["-c", &format!("'{program}' {rest}")])
+            .current_dir(place.path(""))
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "{command}: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+    for arguments in [
+        vec!["set", "k8s/shop.yml", "metadata.name", "x"],
+        vec!["set", "k8s", "spec.x", "1", "--create"],
+        vec!["get", "nothing.yml", "a"],
+    ] {
+        assert_eq!(command_of(&place(), &arguments), Json::Null, "{arguments:?}");
+    }
+}
+
+#[test]
+fn errors_of_other_commands_and_after_a_list_stay_on_standard_error() {
+    let place = place();
+    place.write("k8s/bad.yml", "a: [1\n");
+    let lint = place.run(&["lint", "nothing.yml", "--format", "json"]);
+    assert!(!lint.output.contains("errors"), "{}", lint.output);
+    let get = place.run(&["get", "k8s", "kind", "--format", "json"]);
+    get.says(2, &["bad.yml:1: "]);
+    assert_eq!(read_json(&get.output).list().len(), 2);
 }
