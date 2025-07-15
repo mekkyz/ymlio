@@ -381,21 +381,32 @@ for both. If a file cannot be opened, `lint` names it, checks the others and end
 ## Templates
 
 A template of Helm or Jinja, or one of Ruby on Rails with lines such as `<% if %>`, only becomes YAML when it runs. So `lint` does not
-check it, and a note says so:
+check the values in it, and a note says so. In a template of Helm or Jinja, it also names the first line that is probably a mistake. Here
+a colon is missing:
 
 <!-- file: deployment.yaml -->
 ```yaml
 {{- if .Values.enabled }}
 kind: Deployment
+metadata:
+  name {{ .Release.Name }}
+  labels: {{- include "web.labels" . | nindent 4 }}
 {{- end }}
 ```
 
 ```console
 $ ymlio lint deployment.yaml
-note: deployment.yaml: template, not checked (line 1 only becomes YAML when the template runs)
+note: deployment.yaml: template, values not checked (line 1 only becomes YAML when the template runs)
+note: deployment.yaml:4:3: probably a mistake: a colon is missing. Write a colon and a space after the key. This is a template, so only its result can tell for sure.
 no findings in 0 files
 ```
 
-In a template of Helm or Jinja, it only reports a merge conflict that git left, and a missing quote above the first line such as
-`{{- if }}`. Check what the template produces instead, with `helm template . | ymlio lint -`. If you see this note for a normal file, such as an
-Ansible playbook, a value that starts with `{{` needs quotes.
+This is a note and no finding, so the exit code stays 0. ymlio does not run the template. It looks at one way through each `if`, `else` and
+`range`, and if the line could still be right, it says nothing. So no note does not mean that all is well. Check what the template produces
+too, with `helm template . | ymlio lint -`.
+
+- With `--format github`, the note is shown at the line of a pull request. With `--format sarif`, it is in `toolExecutionNotifications`, so
+  it makes no alert. `--format json` only has findings, so there the note is just on standard error.
+- If the line is right, `# ymlio: ignore syntax` above it turns the note off, and so does `--ignore syntax` for all files.
+- Two mistakes are findings with exit code 1: a merge conflict that git left, and a missing quote above the first line such as `{{- if }}`.
+- If a normal file is called a template, such as an Ansible playbook, a value that starts with `{{` needs quotes.

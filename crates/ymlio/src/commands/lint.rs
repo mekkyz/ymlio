@@ -8,7 +8,7 @@ use crate::input::{STANDARD_INPUT, read, shown_name};
 use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::find_most_yaml;
 use clap::{Arg, ArgAction, Command, ValueHint};
-use ymlio_core::lint::{Checked, Finding, Format, Rule, lint};
+use ymlio_core::lint::{Checked, Finding, Format, Rule, github_notice, likely_text, lint};
 use ymlio_core::text::{self, on_one_line, visible};
 use ymlio_core::{Problem, parse};
 
@@ -36,8 +36,10 @@ A comment allows a value that is right as it is:
   # ymlio: ignore boolean-word        beside a line or above it: allowed there
   # ymlio: ignore file boolean-word   anywhere: allowed in the whole file
 
-Templates (Helm, Jinja) only become YAML when they run, so they are named and
-only checked for a merge conflict.",
+Templates (Helm, Jinja) only become YAML when they run, so the values in them are
+not checked. A merge conflict is a finding. The first line that is probably a
+mistake, such as one without its colon, is named in a note, and the exit code
+stays 0.",
     usage: "FILE... [OPTIONS]",
     examples: "
   ymlio lint compose.yml
@@ -120,6 +122,11 @@ fn run(call: &Call) -> Result<Answer> {
         };
         if let Some(place) = report.template {
             templates.push((shown.to_string(), place.line));
+            checked.push(Checked {
+                name: name.replace('\\', "/"),
+                findings: Vec::new(),
+                likely: report.likely,
+            });
             continue;
         }
         notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
@@ -141,9 +148,11 @@ fn run(call: &Call) -> Result<Answer> {
         checked.push(Checked {
             name: name.replace('\\', "/"),
             findings: report.findings,
+            likely: None,
         });
     }
     say_templates(&templates);
+    checked.iter().for_each(|file| say_likely(file, format));
     notes.iter().for_each(|(name, note)| say_notes(name, [note]));
     if excerpts.is_empty() {
         print_bytes(format.write(&checked).as_bytes())?;
@@ -177,17 +186,27 @@ fn say_templates(templates: &[(String, usize)]) {
     if templates.len() <= MOST_SHOWN {
         for (name, line) in templates {
             say_note(format!(
-                "{name}: template, not checked (line {line} only becomes YAML when the template runs)"
+                "{name}: template, values not checked (line {line} only becomes YAML when the template runs)"
             ));
         }
         return;
     }
     let names: Vec<_> = templates.iter().map(|(name, _)| name.clone()).collect();
     say_note(format!(
-        "{} templates are not checked, because they are not YAML before they have run: {}",
+        "the values in {} templates are not checked, because they are not YAML before they have run: {}",
         templates.len(),
         some_of(&names, MOST_SHOWN)
     ));
+}
+
+fn say_likely(file: &Checked, format: Format) {
+    let Some(likely) = &file.likely else { return };
+    if format == Format::GitHub {
+        return say(github_notice(&file.name, likely));
+    }
+    let (line, column) = (likely.place.line, likely.place.column);
+    let name = on_one_line(&file.name);
+    say_note(format!("{name}:{line}:{column}: {}", likely_text(likely)));
 }
 
 /// Looking for a repair takes a moment for each file.

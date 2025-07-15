@@ -19,7 +19,7 @@ A comment allows a value that is right as it is:
 # ymlio: ignore file boolean-word   anywhere: allowed in the whole file
 ```
 
-Templates (Helm, Jinja) only become YAML when they run, so they are named and only checked for a merge conflict.
+Templates (Helm, Jinja) only become YAML when they run, so the values in them are not checked. A merge conflict is a finding. The first line that is probably a mistake, such as one without its colon, is named in a note, and the exit code stays 0.
 
 ## Examples
 

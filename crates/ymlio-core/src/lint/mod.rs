@@ -3,11 +3,12 @@
 mod exceptions;
 mod format;
 mod hidden;
+mod likely;
 mod line_hash;
 mod notes;
 mod plain;
 
-pub use format::{Checked, Format};
+pub use format::{Checked, Format, github_notice, likely_text};
 pub(crate) use plain::{check as trap_in_word, show_float};
 
 use crate::anchors::MergeKey;
@@ -207,6 +208,8 @@ pub struct Report {
     pub findings: Vec<Finding>,
     /// Set if the file is a template that only becomes YAML when it runs. Then nothing is checked.
     pub template: Option<Place>,
+    /// The first line of a template that is probably a mistake. Only the running template can tell.
+    pub likely: Option<Finding>,
     /// What is allowed, but probably a mistake or a problem for other programs. No rule belongs to it.
     pub notes: Vec<Note>,
 }
@@ -248,8 +251,12 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
             let mut findings = if place.is_some() { check(&template) } else { Vec::new() };
             findings.retain(|finding| Some(finding.place) == place && !is_ignored(finding));
             add_line_hashes(text, &mut findings);
+            let is_allowed = |likely: &Finding| Exceptions::read(&template).is_ok_and(|all| all.allows(likely));
+            let likely = likely::mistake(&template).filter(|_| findings.is_empty());
+            let likely = likely.filter(|likely| !is_ignored(likely) && !is_allowed(likely));
             return Ok(Report {
                 template: problem.place.filter(|_| findings.is_empty()),
+                likely,
                 findings,
                 ..Report::default()
             });
@@ -271,6 +278,7 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
     Ok(Report {
         findings,
         template: None,
+        likely: None,
         notes,
     })
 }

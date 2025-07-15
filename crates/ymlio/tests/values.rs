@@ -907,7 +907,7 @@ fn values_of_a_template_are_changed_and_its_code_is_not() {
     assert!(!place.path("out").exists());
     place
         .run(&["lint", "chart.yaml"])
-        .expect(0, "", &["template, not checked"]);
+        .expect(0, "", &["template, values not checked"]);
 }
 
 /// For Helm this is an action, and Ansible needs quotes around it.
@@ -966,7 +966,7 @@ fn braces_without_quotes_are_a_template_action() {
     assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
     place
         .run(&["lint", "t.yaml"])
-        .expect(0, "", &["t.yaml: template, not checked (line 2"]);
+        .expect(0, "", &["t.yaml: template, values not checked (line 2"]);
     let ran = place.run(&["get", "broken.yaml", "a"]);
     ran.expect(
         2,

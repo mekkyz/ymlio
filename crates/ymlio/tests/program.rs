@@ -557,7 +557,7 @@ fn many_templates_are_named_in_one_line() {
         .collect();
     let files: Vec<(&str, &str)> = files.iter().map(|(name, text)| (name.as_str(), *text)).collect();
     let place = Workplace::new(&files);
-    let note = "20 templates are not checked, because they are not YAML before they have run: \
+    let note = "the values in 20 templates are not checked, because they are not YAML before they have run: \
                 t/00.yaml, t/01.yaml, t/02.yaml and 17 more";
     let ran = place.run(&["lint", "t"]);
     ran.expect(0, "", &[note, "no findings in 0 files"]);
@@ -565,8 +565,41 @@ fn many_templates_are_named_in_one_line() {
     place.run(&["lint", "t", "--exclude", "0*.yaml,1[0-8].yaml"]).expect(
         0,
         "",
-        &["note: t/19.yaml: template, not checked (line 2"],
+        &["note: t/19.yaml: template, values not checked (line 2"],
     );
+}
+
+#[test]
+fn a_likely_mistake_in_a_template_changes_no_answer() {
+    let right = "{{- if .Values.on }}\nkind: Pod\nmetadata:\n  name: {{ .Values.name }}\n  labels: {}\n{{- end }}\n";
+    let wrong = right.replace("name:", "name");
+    let place = Workplace::new(&[("c/a.yaml", right), ("c/b.yaml", &wrong)]);
+    let words = "probably a mistake: a colon is missing. Write a colon and a space after the key. This is a template";
+    for format in ["text", "json", "github"] {
+        let ran = place.run(&["lint", "c", "--format", format]);
+        let output = if format == "json" { "[]\n" } else { "" };
+        let note = match format {
+            "github" => format!("\n::notice file=c/b.yaml,line=4,col=3,title=syntax::{words}"),
+            _ => format!("note: c/b.yaml:4:3: {words}"),
+        };
+        ran.expect(0, output, &[&note, "no findings in 0 files"]);
+        assert_eq!(ran.messages.matches("probably").count(), 1, "{}", ran.messages);
+    }
+    let sarif = place.run(&["lint", "c", "--format", "sarif"]);
+    sarif.says(0, &["note: c/b.yaml:4:3: "]);
+    for part in [
+        "\"results\": []",
+        "\"toolExecutionNotifications\": [",
+        "\"uri\": \"c/b.yaml\"",
+        "\"startLine\": 4",
+    ] {
+        assert!(sarif.output.contains(part), "{part} is missing in {}", sarif.output);
+    }
+    let sarif = place.run(&["lint", "c/a.yaml", "--format", "sarif"]).output;
+    assert!(!sarif.contains("invocations"), "{sarif}");
+    place
+        .run(&["lint", "c/b.yaml", "--ignore", "syntax"])
+        .says(0, &["values not checked"]);
 }
 
 #[cfg(unix)]

@@ -656,7 +656,10 @@ fn lint_names_each_file_once_and_goes_on_after_a_missing_one() {
     place.run(&["lint", "chart.yaml"]).expect(
         0,
         "",
-        &["chart.yaml: template, not checked (line 2", "no findings in 0 files"],
+        &[
+            "chart.yaml: template, values not checked (line 2",
+            "no findings in 0 files",
+        ],
     );
     place
         .run(&["lint", "conf", "--ignore", "lost-zero,boolean-word"])

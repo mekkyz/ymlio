@@ -1,0 +1,195 @@
+//! Finds what is probably a mistake in a template, although it has not run.
+
+use super::{Finding, Rule, sentence};
+use crate::lines::{lines, slice};
+use crate::parser::template::{Others, find_actions, has_block, one_way_to};
+use crate::parser::{Options, Templates, parse_with};
+use crate::problem::Problem;
+use crate::template::is_silent;
+use crate::text::{Place, line_start};
+use crate::tree::{TokenKind, Tree};
+
+/// The first mistake if it is there on every way through the template. In doubt there is none.
+pub(super) fn mistake(template: &Tree) -> Option<Finding> {
+    let text = template.text();
+    let problem = template.problems().first()?;
+    let place = problem.place?;
+    let (message, fix) = in_words(problem)?;
+    if is_for_another_language(text) || is_joined(text, place) || can_fit(template, problem, place) {
+        return None;
+    }
+    let is_there =
+        |others| one_way_to(text, place.offset, others).is_some_and(|way| first_line(&way) == Some(place.line));
+    let ways = [Others::First, Others::Else];
+    ways.into_iter().all(is_there).then(|| Finding {
+        rule: Rule::Syntax,
+        place,
+        end: place,
+        message: message.into(),
+        fix: sentence(fix),
+        line_hash: String::new(),
+    })
+}
+
+/// The line of the first mistake.
+fn first_line(text: &str) -> Option<usize> {
+    let options = Options {
+        templates: Templates::Always,
+        most_problems: 1,
+        ..Options::default()
+    };
+    let tree = parse_with(text, options);
+    Some(tree.problems().first()?.place?.line)
+}
+
+/// The message without any text of the file, because it could be a password. `None` for what a template easily causes.
+fn in_words(problem: &Problem) -> Option<(&str, &str)> {
+    let words = match problem.code {
+        "missing-colon" | "key-over-lines" => ("a colon is missing", "write a colon and a space after the key"),
+        "no-space-after-colon" => ("a space is missing after the colon", "add it"),
+        "no-space-after-dash" => ("a space is missing after the dash", "add it"),
+        "equals-sign" => ("there is an equals sign and no colon", "write a colon and a space"),
+        "second-colon" => (
+            "there is a second colon with a space on this line",
+            "put the value in quotes, or start a new line",
+        ),
+        "quote-in-quotes" | "text-after-value" => (
+            "there is more text after the end of the value",
+            "check the quotes and brackets on this line",
+        ),
+        "unclosed-quote" => ("the quote that starts here is not closed", "add the missing quote"),
+        "unclosed-bracket" => ("the bracket that starts here is not closed", "add the missing bracket"),
+        "missing-comma" => ("a comma is missing on this line", "add it, or put the text in quotes"),
+        "missing-dash" | "unexpected-dash" | "wrong-indentation" | "tab" | "extra-bracket" => {
+            (problem.message.as_str(), problem.hint.as_str())
+        }
+        _ => return None,
+    };
+    Some(words)
+}
+
+/// Handlebars, Mustache and Hugo have blocks that are not known here. Some blocks of Jinja change their text or put it
+/// somewhere else.
+fn is_for_another_language(text: &str) -> bool {
+    const MOVING: [&str; 7] = ["raw", "filter", "call", "extends", "endset", "include", "load"];
+    find_actions(text.as_bytes()).into_iter().any(|span| {
+        let action = slice(text, span.start as usize, span.end as usize);
+        let inside = action.get(2..).unwrap_or_default();
+        let word = inside.trim_start_matches(['-', '+']).trim_start();
+        let is_comment = action.starts_with("{#") || word.starts_with("/*");
+        let first = word.split(|letter: char| !letter.is_ascii_alphabetic()).next();
+        !is_comment
+            && (inside.starts_with(['/', '<', '>', '%'])
+                || action.starts_with("{%") && first.is_some_and(|word| MOVING.contains(&word)))
+    })
+}
+
+/// True if an `if` or the like is on the line, or if an action joins it to another line.
+fn is_joined(text: &str, place: Place) -> bool {
+    let start = line_start(text, place.offset);
+    let line = line_at(text, place);
+    let before = slice(text, 0, start).trim_end();
+    let below = slice(text, start, text.len())
+        .split_once('\n')
+        .map_or("", |(_, below)| below)
+        .trim_start();
+    let is_joining = |end| before.ends_with(end) || line.contains(end);
+    ["-}}", "-%}"].into_iter().any(is_joining)
+        || has_block(line)
+        || line.starts_with("{{-")
+        || is_joining_below(lines(below).next().unwrap_or_default().trim_end())
+}
+
+/// An `if` alone on its line leaves the line break behind it.
+fn is_joining_below(line: &str) -> bool {
+    ["{{-", "{%-"].iter().any(|start| line.starts_with(start))
+        && !(is_silent(line)
+            && find_actions(line.as_bytes())
+                .first()
+                .is_some_and(|action| action.end as usize == line.len()))
+        && !can_write_lines(line)
+}
+
+fn line_at(text: &str, place: Place) -> &str {
+    let rest = slice(text, line_start(text, place.offset), text.len());
+    lines(rest).next().unwrap_or_default().trim()
+}
+
+/// True if the line can be right because of what an action writes, or because a text goes on after an `if`.
+fn can_fit(template: &Tree, problem: &Problem, place: Place) -> bool {
+    let line = line_at(template.text(), place);
+    let starts_with_action = line.starts_with("{{");
+    if starts_with_action && can_write_lines(line) || is_placeholder(line) {
+        return true;
+    }
+    let is_moved = problem.code == "wrong-indentation";
+    match problem.code {
+        "wrong-indentation" | "missing-dash" | "unexpected-dash" => {}
+        "tab" | "unclosed-quote" => return false,
+        // a value of a chart hardly ever starts with a line break, a variable or a text can
+        "no-space-after-colon" => {
+            let mut actions = line.split(":{{").skip(1).map(str::trim_start);
+            return line.contains(":{%") || actions.any(|action| !is_simple_value(action) || can_write_lines(action));
+        }
+        "missing-colon" | "key-over-lines" => return starts_with_action,
+        _ => return line.contains("{{"),
+    }
+    if is_moved && !(line.starts_with("- ") || line.contains(": ") || line.ends_with(':')) {
+        return true;
+    }
+    let before = slice(template.text(), 0, line_start(template.text(), place.offset));
+    if is_unclear(before) {
+        return true;
+    }
+    let tokens = template.tokens();
+    let end = tokens.partition_point(|token| (token.span.start as usize) < place.offset);
+    for token in tokens.get(..end).unwrap_or_default().iter().rev() {
+        let written = template.raw(token.span);
+        match token.kind {
+            TokenKind::Space | TokenKind::Break | TokenKind::Comment => {}
+            TokenKind::Template if is_silent(written) => {}
+            TokenKind::Template => return true,
+            _ => {
+                let is_from_action = written.starts_with("{{") && can_write_lines(written);
+                return is_moved
+                    && (is_from_action || has_block(line_at(template.text(), template.place(token.span.start))));
+            }
+        }
+    }
+    false
+}
+
+fn is_simple_value(action: &str) -> bool {
+    [".Values.", ".Release.", ".Chart."]
+        .iter()
+        .any(|start| action.starts_with(start))
+}
+
+/// True if the columns of the lines above are not the ones of the result, or if an action writes keys or items there.
+fn is_unclear(before: &str) -> bool {
+    let mut is_moved = false;
+    before.lines().any(|line| {
+        let content = line.trim();
+        let is_action = content.starts_with("{{") || content.starts_with("{%");
+        let is_moved_here = is_moved && line.starts_with(' ') && !is_action;
+        if !content.is_empty() {
+            is_moved = content.ends_with("-}}") || content.ends_with("-%}");
+        }
+        let is_writing = content.starts_with("{{")
+            && content.ends_with("}}")
+            && !is_silent(content)
+            && !content.contains("indent")
+            && find_actions(content.as_bytes()).len() == 1;
+        is_moved_here || is_writing
+    })
+}
+
+/// Such as `<volumes>` or `VOLUMES_PLACEHOLDER`, which another program replaces.
+fn is_placeholder(line: &str) -> bool {
+    line.starts_with(['<', '@', '$', '%']) || line.chars().all(|letter| letter.is_uppercase() || letter == '_')
+}
+
+fn can_write_lines(action: &str) -> bool {
+    let words = ["indent", "toYaml", "to_yaml", "to_nice_yaml", "tpl"];
+    words.iter().any(|word| action.contains(word))
+}

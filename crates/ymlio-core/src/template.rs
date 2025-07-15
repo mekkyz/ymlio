@@ -263,7 +263,7 @@ fn is_in_comment(places: &Places, action: Span) -> bool {
 }
 
 /// Conditions, loops, variables and comments print nothing.
-fn is_silent(action: &str) -> bool {
+pub(crate) fn is_silent(action: &str) -> bool {
     const GO: [&str; 8] = ["if", "else", "end", "range", "with", "define", "break", "continue"];
     const JINJA: [&str; 16] = [
         "if", "elif", "else", "endif", "for", "endfor", "set", "endset", "macro", "endmacro", "with", "endwith",

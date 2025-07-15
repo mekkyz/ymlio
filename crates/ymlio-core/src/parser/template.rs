@@ -2,6 +2,7 @@
 
 use super::{Parser, is_break};
 use crate::text::{Span, offset};
+use std::collections::HashMap;
 
 /// Quotes are ignored in longer actions, to keep the search fast.
 const LONGEST: usize = 1 << 16;
@@ -55,6 +56,14 @@ pub(super) fn has_definition(text: &str) -> bool {
     text.contains("define") || text.contains("macro")
 }
 
+/// True for an `if`, `else`, `end` and the like.
+pub(crate) fn has_block(text: &str) -> bool {
+    read(text)
+        .1
+        .iter()
+        .any(|link| link.opens() || link.is_else() || link.ends())
+}
+
 /// All actions of a text and how they relate.
 pub(super) fn read(text: &str) -> (Vec<Span>, Vec<Link>) {
     let actions = find_actions(text.as_bytes());
@@ -79,6 +88,59 @@ pub(super) fn read_without_definitions(text: &str) -> (Vec<Span>, Vec<Link>) {
     }
     let links = link(text, &joined);
     (joined, links)
+}
+
+/// What stays of the blocks that are not around a place.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Others {
+    First,
+    /// Nothing is left of a block without `else`.
+    Else,
+}
+
+/// The text as it is on one way through the template that leads to `at`, with all line breaks. `None` in a definition,
+/// because its text is only a part of something.
+pub(crate) fn one_way_to(text: &str, at: usize, others: Others) -> Option<String> {
+    let (actions, links) = read(text);
+    let start_of = |index: usize| actions.get(index).map(|action| action.start as usize);
+    let mut kept = String::with_capacity(text.len());
+    let mut done = 0;
+    // for each block that is open: whether the place is in it
+    let mut is_around: HashMap<usize, bool> = HashMap::new();
+    for (index, link) in links.iter().enumerate() {
+        if !(link.opens() || link.is_else()) {
+            continue;
+        }
+        let first = link.first.unwrap_or(index);
+        let (Some(start), Some(next)) = (start_of(index), link.next) else {
+            continue;
+        };
+        let end = start_of(next).unwrap_or(text.len());
+        let has_place = (start..end).contains(&at);
+        if has_place && link.role == Role::Defines {
+            return None;
+        }
+        let is_around = *is_around.entry(first).or_insert_with(|| {
+            let last = std::iter::successors(Some(index), |index| links.get(*index)?.next).last();
+            let last = last.and_then(start_of).unwrap_or(text.len());
+            (start..last).contains(&at)
+        });
+        let is_last = links.get(next).is_some_and(Link::ends);
+        let stays = match others {
+            _ if is_around => has_place,
+            Others::First => link.opens(),
+            Others::Else => link.is_else() && is_last,
+        };
+        if stays || start < done {
+            continue;
+        }
+        kept.push_str(text.get(done..start).unwrap_or_default());
+        let breaks = text.get(start..end).unwrap_or_default().chars();
+        kept.extend(breaks.filter(|letter| matches!(letter, '\n' | '\r')));
+        done = end;
+    }
+    kept.push_str(text.get(done..).unwrap_or_default());
+    Some(kept)
 }
 
 fn link(text: &str, actions: &[Span]) -> Vec<Link> {
@@ -313,7 +375,7 @@ impl Parser<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Role, find_actions, read, read_without_definitions, role};
+    use super::{Others, Role, find_actions, one_way_to, read, read_without_definitions, role};
 
     fn actions(text: &str) -> Vec<&str> {
         find_actions(text.as_bytes())
@@ -405,6 +467,34 @@ mod tests {
         ] {
             assert_eq!(role(action), expected, "{action}");
         }
+    }
+
+    #[test]
+    fn one_way_has_only_its_own_branches() {
+        let text = "a\n{{ if b }}\nc\n{{ else if d }}\ne\n{{ if f }}g{{ end }}\nh\n{{ else }}\ni\n{{ end }}\n{{ range j }}\nk\n{{ end }}\nl\n";
+        let way = |to: &str| one_way_to(text, text.find(to).unwrap(), Others::Else).unwrap();
+        assert_eq!(
+            way("h"),
+            "a\n\n\n{{ else if d }}\ne\n{{ end }}\nh\n\n\n{{ end }}\n\n\n{{ end }}\nl\n"
+        );
+        assert_eq!(
+            way("l\n"),
+            "a\n\n\n\n\n\n\n{{ else }}\ni\n{{ end }}\n\n\n{{ end }}\nl\n"
+        );
+        let text = "{{ if a }}\nb\n{{ else }}\nc\n{{ end }}\n{{ if d }}\ne\n{{ end }}\nf";
+        for (others, way) in [
+            (
+                Others::First,
+                "{{ if a }}\nb\n\n\n{{ end }}\n{{ if d }}\ne\n{{ end }}\nf",
+            ),
+            (Others::Else, "\n\n{{ else }}\nc\n{{ end }}\n\n\n{{ end }}\nf"),
+        ] {
+            assert_eq!(one_way_to(text, text.len() - 1, others).unwrap(), way);
+        }
+        for text in ["{{ define \"a\" }}b{{ end }}", "{% macro a() %}b{% endmacro %}"] {
+            assert_eq!(one_way_to(text, text.find('b').unwrap(), Others::Else), None);
+        }
+        assert_eq!(one_way_to("{{ if a }}b", 10, Others::Else).unwrap(), "{{ if a }}b");
     }
 
     #[test]

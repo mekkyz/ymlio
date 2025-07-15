@@ -641,6 +641,154 @@ fn templates_are_not_checked_but_broken_workflows_are() {
 }
 
 #[test]
+fn a_likely_mistake_in_a_template_is_named_and_is_no_finding() {
+    let likely = |text: &str| {
+        let report = lint(text.as_bytes(), &[]).unwrap();
+        assert!(report.findings.is_empty() && report.template.is_some(), "{text}");
+        report.likely
+    };
+    let around = |lines: &str| format!("{{{{- if .x }}}}\nkind: Pod\nspec:\n{lines}\n{{{{- end }}}}\n");
+    for (lines, place, message) in [
+        ("  image hunter2\n  b: 1", "4:3", "a colon is missing"),
+        (
+            "  image:{{ .Values.hunter2 }}\n  b: 1",
+            "4:9",
+            "a space is missing after the colon",
+        ),
+        (
+            "  a: \"hunter2\n  b: \"c\"",
+            "4:6",
+            "the quote that starts here is not closed",
+        ),
+        (
+            "  a: [hunter2, b\n  b: 1",
+            "4:6",
+            "the bracket that starts here is not closed",
+        ),
+        (
+            "  a: \"b\" hunter2\n  b: 1",
+            "4:10",
+            "there is more text after the end of the value",
+        ),
+        (
+            "  a: {user: b, pw: my hunter2: c}",
+            "4:23",
+            "a comma is missing on this line",
+        ),
+        ("  a: hunter2\n\tb: 1", "5:1", "a tab is used for the indentation"),
+        ("  a: hunter2\n   b: 1", "5:4", "this line has 3 spaces"),
+        (
+            "  - hunter2\n  {{- if .y }}\n  b: 1\n  {{- end }}",
+            "6:3",
+            "but it has no dash",
+        ),
+        (
+            "  a: 1\n  {{- if .y }}\n  - hunter2\n  {{- else }}\n  b: 1\n  {{- end }}",
+            "6:3",
+            "starts with a dash",
+        ),
+    ] {
+        let text = around(lines);
+        let found = likely(&text).unwrap_or_else(|| panic!("nothing in {text}"));
+        assert_eq!(format!("{}:{}", found.place.line, found.place.column), place, "{text}");
+        assert!(found.message.contains(message), "{} in {text}", found.message);
+        assert!(
+            !format!("{} {}", found.message, found.fix).contains("hunter2"),
+            "{found:?}"
+        );
+    }
+    for right in [
+        // only one of the two branches is ever there
+        "  - a:\n{{- if .y }}\n      b: 1\n    c: 1\n{{- else }}\n      d: 1\n{{- end }}",
+        "  - a: 1\n{{- else }} []",
+        "{{- range .y }}\n  - a: 1\n{{- end }}\n{{- if not .y }}\n  []\n{{- end }}",
+        "{{- range .y }}\n  - a: 1\n{{- end }}\n{{- if not .y }}\n  []\n{{- end }}\nb c\nd: 1",
+        "  a: [\"b\"{% if y %}, \"c\"{% endif %}]",
+        // the action can write a line break, a map or a whole file
+        "  a:{{ .y | toYaml | nindent 4 }}\n  b: 1",
+        "  a:{{ include \"y\" . }}\n  b: 1",
+        "  - {{ toYaml .y | indent 4 | trim }}\n    b: 1",
+        "  a: 1\n{{ .Files.Get \"y\" }}\n  - b",
+        "  a:{{` y`}}\n  b: 1",
+        "  a:{{ $y }}\n  b: 1",
+        "  a: 1\n  {{- if .y }}\n  {{- .z | nindent 2 }}: 1\n  {{- end }}",
+        "  a: |\n    b\n{{ .y | indent 4 }} c",
+        "  a: 1\n{{- .y | nindent 2 }}\n  - b",
+        "  a: [\"b\"{{ $y }}]",
+        "  {{ $y }} b\n  c: 1",
+        // {{- takes away the line break or the space before it
+        "  a: {{ .y }}/\n  {{- .z }}:\n  {{- .x }}\n  b: 1",
+        "  a: {{ .y }}: {{- .z }}",
+        "  a: b\n\t{{- .y }}c",
+        "  a: 1\n  b\n  {{- .y }}\n  c: 1",
+        "  a: 1\n    {{ .y | nindent 2 }}: 1",
+        "  a:{% set z = 1 %}\n    b: 1",
+        // the text above is not in the columns of the result, or not all of it is known
+        "{{ include \"y\" . | trim }}\n  - a: 1\n  b: 1",
+        "  a:\n  {{ if .y -}}\n   - b: 1\n    {{- if .z }}\n    c: 1\n    {{- end }}\n  {{- end }}",
+        "  a:\n    - b: 1\n{% if y %}      c: 1\n{% endif %}      d: 1\n      e: 1",
+        "  a: {{ if .y }}|{{ else }}b{{ end }}\n    c: d",
+        "  a:{{ .Text }}\n  b: 1",
+        "  a: 1\n  b\n  {%- if y %}: x{% endif %}\n\n  c: 1",
+        // the same condition twice
+        "  {{- if .y }}\n  a: 1\n  {{- else }}\n  b:\n  {{- end }}\n  {{- if .z }}\n  c: 1\n  {{- end }}\n  {{- if not .y }}\n    d: 1\n  {{- end }}",
+        "  x: 1\n{{- if .y }}\n  a:\n{{- else }}\n  b: 1\n{{- end }}\n{{- if .y }}\n    c: 1\n{{- end }}",
+        "  x: 1\n{{- if .y }}\n  b: 1\n{{- else }}\n  a:\n{{- end }}\n{{- if not .y }}\n    c: 1\n{{- end }}",
+        // another program replaces it
+        "  a: 1\n  <volumes>\n  b: 1",
+        "  a: 1\n  MORE_HERE\n  b: 1",
+        "  - a\n  <volumes>\n  - b",
+        // the line belongs to the one above
+        "  a:\n    - one;\n{{- if .y }}\n      two;\n{{- end }}",
+        "  a: {{ if .y -}}\n  b\n  {{- else -}}\n  c\n  {{- end }}",
+        "  {{ if .y -}} a: {{- else -}} b: {{- end }}\n    c: 1",
+    ] {
+        let text = around(right);
+        assert_eq!(likely(&text), None, "{text}");
+    }
+    for other in [
+        "{{< x >}}\na: 1\nb 2\nc: {{ .y }}\n",
+        "{{> x }}\na: 1\nb 2\nc: {{ .y }}\n",
+        "{{% x %}}\na: 1\nb 2\nc: {{ .y }}\n",
+        "{{#if x}}\na 1\nb: 2\n{{/if}}\n",
+        "{{ define \"x\" }}\na: 1\nb\nc: 2\n{{ end }}\n",
+        "{{ \"{{\" }} if x {{ \"}}\" }}\na: 1\nb c\nd: 1\n",
+        "{% if x %}\nenv:{% raw %}\n  a: 1{% endraw %}\n{% endif %}\n",
+        "{% if x %}\na: |\n{% endif %}\n{% filter indent(2, true) %}\nsome words\n{% endfilter %}\n",
+        "{% if x %}\n{% endif %}\na:\n  {{ b('c') }}\n    - d\n  e:\n    - f\n",
+        "a: 1\n{% load_text as x %}\nsome words\n{% endload %}\nc: {{ .x }}\n",
+        "l:\n{% for x in l %}\n- a: 1\n{% if y %}  b: 1\n{% endif %}  c: 1\n  d: 1\n{% endfor %}\n",
+        "{% set help %}\nx: 1\nsome words\ny: 2\n{% endset %}\na: 1\n",
+    ] {
+        assert_eq!(likely(other), None, "{other}");
+    }
+    // it is clear where the lines of these actions are
+    for wrong in [
+        "a:\n{{ include \"x\" . | indent 2 }}\nb:\n  c: 1\n   d: 1\n",
+        "{{- if .x }}\na: 1\nb\n  {{- toYaml .y | nindent 2 }}\nc: 1\n{{- end }}\n",
+    ] {
+        assert!(likely(wrong).is_some(), "{wrong}");
+    }
+    // the comment above moves nothing, because the next line has no spaces
+    assert!(likely("{{- /* x */ -}}\nkind: {{ .Values.x }}\nspec: 1\n  b: 1\n").is_some());
+}
+
+#[test]
+fn a_likely_mistake_can_be_allowed_and_a_wrong_name_does_not_stop() {
+    let text = "{{- if .x }}\na: 1\nb 2\nc: 3\n{{- end }}\n";
+    let likely = |text: &str, ignored: &[Rule]| lint(text.as_bytes(), ignored).unwrap().likely.is_some();
+    assert!(likely(text, &[Rule::BooleanWord]));
+    assert!(!likely(text, &[Rule::Syntax]));
+    assert!(!likely(&text.replace("b 2", "# ymlio: ignore syntax\nb 2"), &[]));
+    assert!(!likely(&format!("# ymlio: ignore file syntax\n{text}"), &[]));
+    assert!(likely(&format!("# ymlio: ignore file nothing\n{text}"), &[]));
+    assert!(!likely(
+        "# ymlio: ignore nothing\n{{- if .x }}\na: 1\n{{- end }}\n",
+        &[]
+    ));
+}
+
+#[test]
 fn comments_allow_a_rule() {
     expect(&[
         ("a: no # ymlio: ignore boolean-word\nb: no\n", &["2:4 boolean-word"]),
@@ -786,6 +934,7 @@ fn files(text: &str, name: &str) -> Vec<Checked> {
     vec![Checked {
         name: name.into(),
         findings: findings(text),
+        likely: None,
     }]
 }
 
@@ -823,6 +972,7 @@ fn findings_are_written_for_people_and_for_programs() {
 #[test]
 fn sarif_has_places_levels_and_addresses() {
     let sarif = Format::Sarif.write(&files("a: 1.10\nb: *x\n", "sub folder/ü.yml"));
+    assert!(!sarif.contains("invocations"), "{sarif}");
     for part in [
         "\"version\": \"2.1.0\"",
         "\"columnKind\": \"unicodeCodePoints\"",
