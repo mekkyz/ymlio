@@ -1,6 +1,7 @@
 //! `ymlio set`: change or add values.
 
 use super::changes::{Request, Work, change};
+use super::image_tag::NewTag;
 use super::json_changes::wants_json_of_changes;
 use super::{Entry, Group, dry_run, json_format, switch, yaml_file};
 use crate::command_line::{Call, completion, shell_word};
@@ -41,7 +42,7 @@ With - as FILE, the changed text is printed. FILE:LINE is the value there.",
   ymlio set compose.yml 'services.web.ports[+]' 8443:443 --dry-run
   ymlio set compose.yml services.web.deploy.replicas 2 --create
   ymlio set k8s spec.replicas 3 --where kind=Deployment   # all files in k8s
-  ymlio set k8s '[**].image' nginx:1.29 --where '[**].image=nginx:1.27'
+  ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.1' --tag   # all images of shop
   ymlio set - metadata.name test < service.yml | kubectl apply -f -",
     define,
     run,
@@ -49,7 +50,7 @@ With - as FILE, the changed text is printed. FILE:LINE is the value there.",
 
 fn define(command: Command) -> Command {
     let command = command
-        .arg(yaml_file().help("The YAML file, a folder or a pattern in quotes,\n- is standard input"))
+        .arg(yaml_file().help("The YAML file, a folder or a pattern in quotes"))
         .arg(
             Arg::new("words")
                 .value_names(["PATH", "VALUE"])
@@ -60,6 +61,7 @@ fn define(command: Command) -> Command {
         .arg(dry_run("Show the changed lines, write nothing"))
         .arg(switch("text", "Write every VALUE as a text, exactly as given"))
         .arg(switch("yaml", "Read every VALUE as YAML, with its # comment"))
+        .arg(switch("tag", "A new tag for images, VALUE is such as 'shop/*:2.1'"))
         .arg(switch(
             "create",
             "Add all maps and lists that are missing, and keys\nthat look like a typo",
@@ -102,6 +104,7 @@ fn run(call: &Call) -> Result<Answer> {
         });
     }
     call.only_one("text", "yaml")?;
+    let tag = new_tag(call, &steps)?;
     let read_as = match (call.has("text"), call.has("yaml")) {
         (true, _) => ReadAs::Text,
         (_, true) => ReadAs::Yaml,
@@ -115,9 +118,25 @@ fn run(call: &Call) -> Result<Answer> {
             creates_path: call.has("create"),
         },
         is_trial: call.has("dry-run"),
+        tag,
         has_json: wants_json_of_changes(call, &named.file)?,
     };
     change(call, &named.file, &request)
+}
+
+fn new_tag(call: &Call, steps: &[Work]) -> Result<Option<NewTag>> {
+    if !call.has("tag") {
+        return Ok(None);
+    }
+    for other in ["text", "yaml", "create"] {
+        if call.has(other) {
+            return Err(Failure::wrong_use(format!("use --tag or --{other}, not both")));
+        }
+    }
+    let [Work::Set { value, .. }] = steps else {
+        return Err(Failure::wrong_use("--tag takes one PATH and one VALUE"));
+    };
+    NewTag::read(value).map(Some)
 }
 
 /// Helps somebody who writes `PATH=VALUE` as for other programs.

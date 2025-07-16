@@ -92,6 +92,18 @@ k8s/pod.yml:4  spec.containers[0].image  changed
 1 value in 1 file changed, 2 files have nothing to change
 ```
 
+`--tag` gives many images the same new tag, and each keeps its name:
+
+<!-- run
+printf 'kind: Pod\nspec:\n  containers:\n    - image: ghcr.io/shop/web:2.0\n    - image: ghcr.io/shop/cart:2.0\n    - image: fluent:1\n' > k8s/pod.yml
+-->
+```console
+$ ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.1' --tag
+k8s/pod.yml:4  spec.containers[0].image  changed
+k8s/pod.yml:5  spec.containers[1].image  changed
+2 values in 1 file changed, 2 files have no such value
+```
+
 With `-`, the changed text is printed and no file is written:
 
 <!-- not run: needs a cluster -->
@@ -117,6 +129,10 @@ Write every `VALUE` as a text, exactly as given.
 ### `--yaml`
 
 Read every `VALUE` as YAML, with its # comment.
+
+### `--tag`
+
+A new tag for images, `VALUE` is such as `shop/*:2.1`.
 
 ### `--create`
 

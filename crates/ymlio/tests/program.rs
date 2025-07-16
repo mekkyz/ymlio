@@ -655,7 +655,7 @@ fn every_example_of_the_help_works() {
         ("other.yml", SHOP),
         (
             "k8s.yml",
-            "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, namespace: shop}\nspec: {replicas: 1, paused: no, containers: [{image: nginx:1.27}]}\n\
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, namespace: shop}\nspec: {replicas: 1, paused: no, containers: [{image: ghcr.io/shop/web:2.0}]}\n\
              ---\napiVersion: v1\nkind: Service\nmetadata: {name: web}\n",
         ),
         (

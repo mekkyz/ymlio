@@ -92,11 +92,14 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     let mut missing = count.failures(call, request, (word, Some(looked_at)));
     missing.extend(not_found(call, request, &count, (word, looked_at)));
     Failure::all(missing)?;
+    count.check_images(call, request, word)?;
     count.say_idle(request, word);
     for change in &changes {
         say_notes(&change.place, &change.after.notes);
     }
-    say_lacking(&count.lacking, request);
+    if request.tag.is_none() {
+        say_lacking(&count.lacking, request);
+    }
     if !request.is_trial && !changes.is_empty() {
         write(&folder, &changes)?;
     }

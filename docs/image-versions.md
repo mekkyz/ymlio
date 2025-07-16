@@ -120,6 +120,26 @@ k8s/web/deployment.yaml:12	spec.template.spec.containers[1].image
 Templates with lines such as `{{- if }}` are left out, and `set` names them. The exit code is still 0, so let the script look for the old
 version with `grep -r fluent-bit:3.1.0 k8s` too.
 
+## A release with many images
+
+If all your images get the same new tag, `--tag` keeps the name of each one. `*` stands for any letters, so `ghcr.io/shop/*` leaves the
+images of others alone:
+
+```console
+$ ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.1.0' --tag
+k8s/cart/all.yaml:10        spec.template.spec.containers[0].image  changed
+k8s/web/deployment.yaml:10  spec.template.spec.containers[0].image  changed
+2 values in 2 files changed
+$ ymlio get k8s '[**].image' | sort -u
+fluent/fluent-bit:3.1.9
+ghcr.io/shop/cart:2.1.0
+ghcr.io/shop/web:2.1.0
+```
+
+An image with a variable as its tag, such as `web:${TAG}`, stays as it is, and a note counts them. A digest behind the old tag
+(`@sha256:…`) goes, because it belongs to the old image. To pin the new one, write it behind the tag. If no image has this name, the exit
+code is 2.
+
 ## Helm and Kustomize
 
 There the version is a value of its own. In a chart it is in `values.yaml` and `Chart.yaml`:
@@ -179,11 +199,11 @@ list yet. But it writes the whole file anew, so comments can get lost or move to
 
 ## Only the tag
 
-If the script knows the new version but not the name of the image, read the old value first. In bash and zsh, `${image%:*}` is the part
-before the last colon. This does not fit an image with a digest (`@sha256:`), or one without a tag whose registry has a port.
+If the script knows the new version but not the name of the image, `--tag` with a `*` as the name keeps it:
 
 ```console
-$ image=$(ymlio get compose.yml services.web.image); ymlio set compose.yml services.web.image "${image%:*}:1.11.0"
+$ ymlio set compose.yml services.web.image '*:1.11.0' --tag
+compose.yml:3  services.web.image  changed
 changed compose.yml (1 line changed, 3 stay exactly as they are)
 $ ymlio get compose.yml services.web.image
 ghcr.io/shop/web:1.11.0

@@ -4,17 +4,20 @@ use super::changes::{
     ChangedValue, Changing, Deleted, Request, Work, already_there, check_value, close_key, leave_out, say_typed_break,
     there_is,
 };
+use super::image_tag::{self, NewTag};
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word, suggested};
 use crate::conditions::{Condition, EmptyKeys, Fit};
 use crate::failure::{Failure, Result};
-use crate::input::shown_name;
+use crate::input::{STANDARD_INPUT, shown_name};
 use crate::output::{plural, say_note};
 use crate::places::{Wanted, has_value, line_in_list};
 use crate::spelling::{Spelling, Word};
-use std::collections::HashSet;
-use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, TokenKind, Tree, parse};
+use std::collections::{BTreeMap, HashSet};
+use ymlio_core::{
+    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, Step, TokenKind, Tree, parse,
+};
 
 pub(super) struct FileChange {
     pub(super) place: String,
@@ -48,9 +51,18 @@ pub(super) struct Count {
     /// One for each path.
     pub(super) seen: Vec<Seen>,
     pub(super) empty: EmptyKeys,
+    /// For `set --tag`.
+    images: Images,
     /// One for each path, `None` without a star.
     paths: Vec<Option<Spelling>>,
     conditions: Vec<Spelling>,
+}
+
+#[derive(Default)]
+struct Images {
+    fitting: usize,
+    lost_digests: usize,
+    with_variables: usize,
 }
 
 const TAKE_AWAY: &str = "take this --without away if that is right";
@@ -135,6 +147,36 @@ impl Count {
         for message in self.idle(request).chain(self.empty.notes()) {
             say_note(format!("{place}: {message}"));
         }
+    }
+
+    /// Stops if `set --tag` finds no image, and says what is special about the others.
+    pub(super) fn check_images(&self, call: &Call, request: &Request, place: &str) -> Result<()> {
+        let (Some(tag), Some(work)) = (&request.tag, request.steps.first()) else {
+            return Ok(());
+        };
+        let place = shown_name(place);
+        let images = &self.images;
+        if images.with_variables > 0 {
+            let what = plural(images.with_variables, "image");
+            say_note(format!("{place}: {what} with a variable in the tag, left as it is"));
+        }
+        if images.fitting == 0 && images.with_variables == 0 {
+            let path = work.wanted().address().map(ToString::to_string).unwrap_or_default();
+            let failure = Failure::new(format!("no image at {path} has the name {}", tag.name())).in_file(place);
+            let tip = call.file().filter(|file| file != STANDARD_INPUT);
+            let tip = tip.map(|file| {
+                let words = [&file, &path].map(|word| shell_word(word)).join(" ");
+                format!("{} shows the images", suggested(format!("ymlio get {words}")))
+            });
+            return Err(failure.tip(tip.unwrap_or_default()));
+        }
+        if images.lost_digests > 0 {
+            let what = plural(images.lost_digests, "digest");
+            say_note(format!(
+                "{place}: {what} (@sha256:…) removed, because the new tag has another one"
+            ));
+        }
+        Ok(())
     }
 
     /// Counts the documents of one file that fit and stay without a value, for each path that `set` changes.
@@ -267,6 +309,10 @@ impl Changing<'_> {
             let mut seen = Seen::default();
             let found = self.find(number, work, again.as_ref(), &editor, &mut seen, count)?;
             is_meant |= seen.has_target || seen.lacking > 0;
+            if let Some(tag) = &self.request.tag {
+                values.extend(self.set_tag(tag, work, found, &mut editor, count)?);
+                continue;
+            }
             if is_set {
                 values.extend(self.set(work, again.as_ref().unwrap_or(self.tree), found, &mut editor, count)?);
                 continue;
@@ -404,6 +450,51 @@ impl Changing<'_> {
                 }));
         }
         Ok(targets.found)
+    }
+
+    /// Gives a new tag to the images that fit, each with its own name.
+    fn set_tag(
+        &self,
+        tag: &NewTag,
+        work: &Work,
+        places: Vec<(usize, Path)>,
+        editor: &mut Editor,
+        count: &mut Count,
+    ) -> Result<Vec<ChangedValue>> {
+        let mut groups: BTreeMap<String, Vec<(usize, Path)>> = BTreeMap::new();
+        for (document, path) in places {
+            let found = self.tree.find(document, &path);
+            let value = found.and_then(|found| self.tree.resolve(found.value));
+            let is_image = |value: &NodeId| {
+                let is_single = self.tree.node(*value).kind == Kind::Scalar;
+                is_single && self.tree.bare_action(*value).is_none()
+            };
+            let Some(value) = value.ok().filter(is_image) else {
+                continue;
+            };
+            match tag.fit(&self.tree.value(value)) {
+                image_tag::Fit::No => {}
+                image_tag::Fit::HasVariable => count.images.with_variables += 1,
+                image_tag::Fit::Yes { new, loses_digest } => {
+                    count.images.fitting += 1;
+                    count.images.lost_digests += usize::from(loses_digest);
+                    groups.entry(new).or_default().push((document, path));
+                }
+            }
+        }
+        let mut values = Vec::new();
+        for (value, places) in groups {
+            let wanted = work.wanted().clone();
+            let text = editor.text().to_string();
+            values.extend(self.set(&Work::Set { wanted, value }, &parse(&text), places, editor, count)?);
+        }
+        values.sort_by_key(|value| {
+            self.tree
+                .find(value.document, &value.path)
+                .map(|found| found.value)
+                .ok()
+        });
+        Ok(values)
     }
 
     /// Writes one value in all these places and lists what changed.

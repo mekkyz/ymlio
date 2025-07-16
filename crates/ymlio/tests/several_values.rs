@@ -1135,3 +1135,45 @@ fn an_item_of_a_map_and_a_key_in_brackets_get_a_command() {
         ])
         .says(0, &["2 values in 2 files changed"]);
 }
+
+#[test]
+fn many_images_get_a_new_tag_and_keep_their_names() {
+    const IMAGES: &str = "a: {image: \"io/shop/a:1\"} # one\nb: {image: &b io/shop/b:1@sha256:0a}\nc: {image: *b}\nd: {image: other:1}\n\
+                          e: {image: 'io/shop/e:${TAG:-1}'}\nf: {image: {name: io/shop/f}}\ng: {}\n";
+    let place = Workplace::new(&[("x/one.yml", IMAGES), ("x/two.yml", "image: io/shop/z\n")]);
+    let set = ["set", "x/one.yml", "[*].image", "io/shop/*:2.0", "--tag"];
+    let notes = [
+        "note: x/one.yml: 1 image with a variable in the tag, left as it is\n",
+        "removed, because the new tag has another one\n",
+        "changed x/one.yml (2 lines changed, 5 stay exactly as they are)\n",
+    ];
+    place.run(&set).expect(0, "", &notes);
+    let expected = IMAGES.replace("a:1\"", "a:2.0\"").replace("b:1@sha256:0a", "b:2.0");
+    assert_eq!(place.read("x/one.yml"), expected);
+    place.run(&set).says(0, &["x/one.yml stays as it is"]);
+    let folder = ["set", "x", "[**].image", "*/z:3", "--tag"];
+    place
+        .run(&folder)
+        .says(0, &["x/two.yml:1  image  changed\n1 value in 1 file changed"]);
+    assert_eq!(place.read("x/one.yml"), expected);
+    let before = place.all();
+    for (more, message) in [
+        (
+            vec!["[*].image", "io/shpo/*:2", "--tag"],
+            "no image at [*].image has the name io/shpo/*",
+        ),
+        (vec!["[*].image", "2.0", "--tag"], "VALUE is a name and a tag"),
+        (
+            vec!["a.image", "*:2", "d.image", "*:2", "--tag"],
+            "one PATH and one VALUE",
+        ),
+        (
+            vec!["a.image", "*:2", "--tag", "--create"],
+            "use --tag or --create, not both",
+        ),
+    ] {
+        let arguments = [&["set", "x/one.yml"], &more[..]].concat();
+        place.run(&arguments).expect(2, "", &[message]);
+    }
+    assert_eq!(place.all(), before);
+}

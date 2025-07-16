@@ -86,6 +86,7 @@ fn run(call: &Call) -> Result<Answer> {
         choice: Choice::of_changes(call)?,
         options: SetOptions::default(),
         is_trial: call.has("dry-run"),
+        tag: None,
         has_json: wants_json_of_changes(call, &named.file)?,
     };
     change(call, &named.file, &request)

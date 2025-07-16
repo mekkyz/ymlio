@@ -1,5 +1,6 @@
 //! Changes of values, for `set` and `delete`.
 
+use super::image_tag::NewTag;
 use super::json_changes::Report;
 use super::many::{self, is_several};
 use super::one_file::Count;
@@ -87,6 +88,8 @@ pub(super) struct Request {
     pub(super) options: SetOptions,
     pub(super) is_trial: bool,
     pub(super) has_json: bool,
+    /// The new tag for `set --tag`.
+    pub(super) tag: Option<NewTag>,
 }
 
 impl Request {
@@ -115,6 +118,7 @@ impl Request {
             },
             is_trial: self.is_trial,
             has_json: self.has_json,
+            tag: self.tag.clone(),
         }
     }
 
@@ -176,7 +180,7 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
         || tree.documents().len() > 1 && (choice.has_conditions() || choice.has_all());
     // nobody has typed the path that belongs to a line
     let is_line = request.steps.iter().any(|work| work.wanted().address().is_none());
-    if !request.has_star() && !is_for_several && !is_line && !request.has_json {
+    if !request.has_star() && !is_for_several && !is_line && !request.has_json && request.tag.is_none() {
         changing.look_at_conditions(&mut count)?;
         let changed = changing.apply()?;
         count.say_idle(request, source.shown_name());
@@ -184,8 +188,11 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     }
     let change = changing.prepare(&mut count)?;
     Failure::all(count.failures(call, request, (name, None)))?;
+    count.check_images(call, request, name)?;
     count.say_idle(request, source.shown_name());
-    count.say_lacking_in_file(request, source.shown_name());
+    if request.tag.is_none() {
+        count.say_lacking_in_file(request, source.shown_name());
+    }
     let Some(change) = change else {
         count.say_left_out(request, source.shown_name());
         if request.has_json {
