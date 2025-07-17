@@ -557,7 +557,7 @@ fn many_templates_are_named_in_one_line() {
         .collect();
     let files: Vec<(&str, &str)> = files.iter().map(|(name, text)| (name.as_str(), *text)).collect();
     let place = Workplace::new(&files);
-    let note = "the values in 20 templates are not checked, because they are not YAML before they have run: \
+    let note = "not everything is checked in 20 templates, because they are not YAML before they have run: \
                 t/00.yaml, t/01.yaml, t/02.yaml and 17 more";
     let ran = place.run(&["lint", "t"]);
     ran.expect(0, "", &[note, "no findings in 0 files"]);
@@ -565,7 +565,7 @@ fn many_templates_are_named_in_one_line() {
     place.run(&["lint", "t", "--exclude", "0*.yaml,1[0-8].yaml"]).expect(
         0,
         "",
-        &["note: t/19.yaml: template, values not checked (line 2"],
+        &["note: t/19.yaml: template, not everything is checked (line 2"],
     );
 }
 
@@ -599,7 +599,40 @@ fn a_likely_mistake_in_a_template_changes_no_answer() {
     assert!(!sarif.contains("invocations"), "{sarif}");
     place
         .run(&["lint", "c/b.yaml", "--ignore", "syntax"])
-        .says(0, &["values not checked"]);
+        .says(0, &["not everything is checked"]);
+}
+
+#[test]
+fn values_in_a_template_change_no_answer() {
+    let text = "{{- if .Values.on }}\nkind: Pod\ndebug: no\nother: off\nzip: 01234\n{{- end }}\n";
+    let place = Workplace::new(&[("a.yaml", text)]);
+    for format in ["text", "json"] {
+        let ran = place.run(&["lint", "a.yaml", "--format", format]);
+        let output = if format == "json" { "[]\n" } else { "" };
+        let words = "note: a.yaml: lines 3, 4: yes, no, on or off without quotes. Programs with YAML 1.1";
+        ran.expect(
+            0,
+            output,
+            &[words, "note: a.yaml: line 5: A number with a zero in front. "],
+        );
+        assert!(!ran.messages.contains("01234"), "{}", ran.messages);
+    }
+    place.run(&["lint", "a.yaml", "--format", "github"]).expect(
+        0,
+        "",
+        &["\n::notice file=a.yaml,line=5,col=6,title=leading-zero::A number with"],
+    );
+    let sarif = place.run(&["lint", "a.yaml", "--format", "sarif"]);
+    for part in [
+        "\"results\": []",
+        "{\"id\": \"leading-zero\", \"index\": 2}",
+        "\"startLine\": 4",
+    ] {
+        assert!(sarif.output.contains(part), "{part} is missing in {}", sarif.output);
+    }
+    place
+        .run(&["lint", "a.yaml", "--ignore", "boolean-word,leading-zero"])
+        .says(0, &["not everything is checked"]);
 }
 
 #[cfg(unix)]

@@ -1,8 +1,8 @@
 //! Finds what is probably a mistake in a template, although it has not run.
 
-use super::{Finding, Rule, sentence};
+use super::{Finding, Rule, check, sentence};
 use crate::lines::{lines, slice};
-use crate::parser::template::{Others, find_actions, has_block, one_way_to};
+use crate::parser::template::{Others, definitions, find_actions, has_block, one_way_to};
 use crate::parser::{Options, Templates, parse_with};
 use crate::problem::Problem;
 use crate::template::is_silent;
@@ -29,6 +29,43 @@ pub(super) fn mistake(template: &Tree) -> Option<Finding> {
         fix: sentence(fix),
         line_hash: String::new(),
     })
+}
+
+/// Values that programs read differently, if the template can be read and no action can change them.
+pub(super) fn values(template: &Tree) -> Vec<Finding> {
+    let text = template.text();
+    if !template.problems().is_empty() || is_for_another_language(text) {
+        return Vec::new();
+    }
+    let definitions = definitions(text);
+    let is_in_definition = |place: Place| {
+        let next = definitions.partition_point(|definition| definition.start as usize <= place.offset);
+        let last = next.checked_sub(1).and_then(|last| definitions.get(last));
+        last.is_some_and(|last| place.offset < last.end as usize)
+    };
+    // the jobs of a workflow can come from an action
+    let is_workflow = |place: Place| place.column == 1 && slice(text, place.offset, text.len()).starts_with("on:");
+    let mut values = check(template);
+    values.retain(|value| {
+        is_about_a_value(value.rule)
+            && !is_joined(text, value.place)
+            && !is_in_definition(value.place)
+            && !is_workflow(value.place)
+    });
+    for value in &mut values {
+        // the usual message shows the value, which could be a password
+        value.message = value.rule.summary().into();
+        value.fix = value.rule.explanation().into();
+    }
+    values
+}
+
+/// An alias, the same key twice and `{{ }}` can be right in a template.
+fn is_about_a_value(rule: Rule) -> bool {
+    !matches!(
+        rule,
+        Rule::DuplicateKey | Rule::UnknownAlias | Rule::TemplateBraces | Rule::Syntax
+    )
 }
 
 /// The line of the first mistake.

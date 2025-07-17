@@ -100,12 +100,13 @@ spec:
 
 ```console
 $ ymlio lint service.yaml
-note: service.yaml: template, values not checked (line 4 only becomes YAML when the template runs)
+note: service.yaml: template, not everything is checked (line 4 only becomes YAML when the template runs)
 note: service.yaml:5:5: probably a mistake: this line has 4 spaces, so it is read as a part of the value on line 3. Use 2 spaces, like the keys before it, because the text of every branch has to fit the text around it. This is a template, so only its result can tell for sure.
 no findings in 0 files
 ```
 
-The values in it are not checked. Let Helm fill them in and check the result. The `-` stands for standard input:
+It also has notes about values such as `no` without quotes. What an action writes is not checked. Let Helm fill it in and check the
+result. The `-` stands for standard input:
 
 <!-- not run: needs Helm and a chart -->
 ```sh

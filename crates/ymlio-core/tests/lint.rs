@@ -774,6 +774,61 @@ fn a_likely_mistake_in_a_template_is_named_and_is_no_finding() {
 }
 
 #[test]
+fn values_in_a_template_get_a_note_without_the_value() {
+    let values = |text: &str, ignored: &[Rule]| {
+        let report = lint(text.as_bytes(), ignored).unwrap();
+        assert!(report.findings.is_empty() && report.template.is_some(), "{text}");
+        report.values
+    };
+    let text = "{{- if .x }}\na: no\nversion: 1.10\n{{- else }}\na: yes\nzip: 01234\nb: 22:22\nc: 1_234\n\
+                d: 12345678901234567890\ne: #ff8800\nf: x\u{200b}y\n{{- end }}\ng: {{ .y }}\n";
+    let found = values(text, &[]);
+    assert_eq!(
+        places(&found),
+        [
+            "2:4 boolean-word",
+            "3:10 lost-zero",
+            "5:4 boolean-word",
+            "6:6 leading-zero",
+            "7:4 base-60",
+            "8:4 number-or-text",
+            "9:4 rounded-number",
+            "10:4 lost-color",
+            "11:5 invisible-character",
+        ]
+    );
+    for value in &found {
+        let shown = format!("{} {}", value.message, value.fix);
+        for secret in ["01234", "1_234", "12345678901234567890", "ff8800"] {
+            assert!(!shown.contains(secret), "{shown}");
+        }
+    }
+    assert_eq!(
+        places(&values("a: {{ .Values.x }}\nb: no\n", &[])),
+        ["2:4 boolean-word"]
+    );
+    assert_eq!(
+        places(&values("a: {{ .Values.x }}\nb: no\n# ymlio: ignore nothing\n", &[])),
+        ["2:4 boolean-word"]
+    );
+    for right in [
+        "{{ if .x }}\na: 1\n{{ else }}\na: 2\n{{ end }}\n",
+        "{{ if .x }}\na: &b 1\n{{ end }}\nc: *d\n",
+        "a: {{ .x }}\nb: on{{ .y }}\n{{ if .z }}\n{{ end }}\n",
+        "{{ if .x }}\na: no\n  {{- .y }}\n{{ end }}\n",
+        "name: {{ .x }}\non:\n  push:\n{{`\njobs:\n  a: 1\n`}}\n",
+        "{{ define \"x\" }}\na: no\n{{ end }}\n",
+        "{% if x %}\n{% endif %}\n{% set y %}\na: no\n{% endset %}\n",
+        "{{ if .x }}\na: no # ymlio: ignore boolean-word\n{{ end }}\n",
+        "a: 1\n<% if x %>\nb: no\n<% end %>\n",
+        "a: no\n{{ if .x }}\nb 1\nc: 2\n{{ end }}\n",
+    ] {
+        assert!(values(right, &[]).is_empty(), "{right}");
+    }
+    assert!(values("a: {{ .Values.x }}\nb: no\n", &[Rule::BooleanWord]).is_empty());
+}
+
+#[test]
 fn a_likely_mistake_can_be_allowed_and_a_wrong_name_does_not_stop() {
     let text = "{{- if .x }}\na: 1\nb 2\nc: 3\n{{- end }}\n";
     let likely = |text: &str, ignored: &[Rule]| lint(text.as_bytes(), ignored).unwrap().likely.is_some();
@@ -935,6 +990,7 @@ fn files(text: &str, name: &str) -> Vec<Checked> {
         name: name.into(),
         findings: findings(text),
         likely: None,
+        values: Vec::new(),
     }]
 }
 

@@ -64,6 +64,16 @@ pub(crate) fn has_block(text: &str) -> bool {
         .any(|link| link.opens() || link.is_else() || link.ends())
 }
 
+/// Each `define` and `macro` up to its end, in source order.
+pub(crate) fn definitions(text: &str) -> Vec<Span> {
+    let (actions, links) = read_without_definitions(text);
+    let blocks = actions.into_iter().zip(links);
+    blocks
+        .filter(|(_, link)| link.role == Role::Defines)
+        .map(|(action, _)| action)
+        .collect()
+}
+
 /// All actions of a text and how they relate.
 pub(super) fn read(text: &str) -> (Vec<Span>, Vec<Link>) {
     let actions = find_actions(text.as_bytes());

@@ -8,9 +8,9 @@ use crate::input::{STANDARD_INPUT, read, shown_name};
 use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::find_most_yaml;
 use clap::{Arg, ArgAction, Command, ValueHint};
-use ymlio_core::lint::{Checked, Finding, Format, Rule, github_notice, likely_text, lint};
+use ymlio_core::lint::{Checked, Finding, Format, Rule, github_notices, likely_text, lint, value_text};
 use ymlio_core::text::{self, on_one_line, visible};
-use ymlio_core::{Problem, parse};
+use ymlio_core::{Note, Problem, parse};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -36,10 +36,10 @@ A comment allows a value that is right as it is:
   # ymlio: ignore boolean-word        beside a line or above it: allowed there
   # ymlio: ignore file boolean-word   anywhere: allowed in the whole file
 
-Templates (Helm, Jinja) only become YAML when they run, so the values in them are
-not checked. A merge conflict is a finding. The first line that is probably a
-mistake, such as one without its colon, is named in a note, and the exit code
-stays 0.",
+Templates (Helm, Jinja) only become YAML when they run, so not everything in them
+is checked. A merge conflict is a finding. The first line that is probably a
+mistake, such as one without its colon, and values such as no without quotes are
+named in notes, and the exit code stays 0.",
     usage: "FILE... [OPTIONS]",
     examples: "
   ymlio lint compose.yml
@@ -126,6 +126,7 @@ fn run(call: &Call) -> Result<Answer> {
                 name: name.replace('\\', "/"),
                 findings: Vec::new(),
                 likely: report.likely,
+                values: report.values,
             });
             continue;
         }
@@ -149,10 +150,11 @@ fn run(call: &Call) -> Result<Answer> {
             name: name.replace('\\', "/"),
             findings: report.findings,
             likely: None,
+            values: Vec::new(),
         });
     }
     say_templates(&templates);
-    checked.iter().for_each(|file| say_likely(file, format));
+    checked.iter().for_each(|file| say_about_template(file, format));
     notes.iter().for_each(|(name, note)| say_notes(name, [note]));
     if excerpts.is_empty() {
         print_bytes(format.write(&checked).as_bytes())?;
@@ -186,27 +188,33 @@ fn say_templates(templates: &[(String, usize)]) {
     if templates.len() <= MOST_SHOWN {
         for (name, line) in templates {
             say_note(format!(
-                "{name}: template, values not checked (line {line} only becomes YAML when the template runs)"
+                "{name}: template, not everything is checked (line {line} only becomes YAML when the template runs)"
             ));
         }
         return;
     }
     let names: Vec<_> = templates.iter().map(|(name, _)| name.clone()).collect();
     say_note(format!(
-        "the values in {} templates are not checked, because they are not YAML before they have run: {}",
+        "not everything is checked in {} templates, because they are not YAML before they have run: {}",
         templates.len(),
         some_of(&names, MOST_SHOWN)
     ));
 }
 
-fn say_likely(file: &Checked, format: Format) {
-    let Some(likely) = &file.likely else { return };
+fn say_about_template(file: &Checked, format: Format) {
     if format == Format::GitHub {
-        return say(github_notice(&file.name, likely));
+        return github_notices(file).iter().for_each(say);
     }
-    let (line, column) = (likely.place.line, likely.place.column);
     let name = on_one_line(&file.name);
-    say_note(format!("{name}:{line}:{column}: {}", likely_text(likely)));
+    if let Some(likely) = &file.likely {
+        let (line, column) = (likely.place.line, likely.place.column);
+        say_note(format!("{name}:{line}:{column}: {}", likely_text(likely)));
+    }
+    let values = file.values.iter();
+    let notes: Vec<Note> = values
+        .map(|value| Note::new(value_text(value)).at(value.place))
+        .collect();
+    say_notes(&name, &notes);
 }
 
 /// Looking for a repair takes a moment for each file.

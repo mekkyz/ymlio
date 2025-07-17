@@ -8,7 +8,7 @@ mod line_hash;
 mod notes;
 mod plain;
 
-pub use format::{Checked, Format, github_notice, likely_text};
+pub use format::{Checked, Format, github_notices, likely_text, value_text};
 pub(crate) use plain::{check as trap_in_word, show_float};
 
 use crate::anchors::MergeKey;
@@ -206,10 +206,12 @@ pub struct Finding {
 pub struct Report {
     /// In source order.
     pub findings: Vec<Finding>,
-    /// Set if the file is a template that only becomes YAML when it runs. Then nothing is checked.
+    /// Set if the file is a template that only becomes YAML when it runs. Then there are no findings.
     pub template: Option<Place>,
     /// The first line of a template that is probably a mistake. Only the running template can tell.
     pub likely: Option<Finding>,
+    /// Values in a template that programs read differently. The texts are the ones of the rule and show no value.
+    pub values: Vec<Finding>,
     /// What is allowed, but probably a mistake or a problem for other programs. No rule belongs to it.
     pub notes: Vec<Note>,
 }
@@ -251,22 +253,17 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
             let mut findings = if place.is_some() { check(&template) } else { Vec::new() };
             findings.retain(|finding| Some(finding.place) == place && !is_ignored(finding));
             add_line_hashes(text, &mut findings);
-            let is_allowed = |likely: &Finding| Exceptions::read(&template).is_ok_and(|all| all.allows(likely));
-            let likely = likely::mistake(&template).filter(|_| findings.is_empty());
-            let likely = likely.filter(|likely| !is_ignored(likely) && !is_allowed(likely));
+            if findings.is_empty() {
+                return Ok(only_notes(&template, problem.place, ignored));
+            }
             return Ok(Report {
-                template: problem.place.filter(|_| findings.is_empty()),
-                likely,
                 findings,
                 ..Report::default()
             });
         }
     }
     if let Some(place) = only_for_a_template(&tree) {
-        return Ok(Report {
-            template: Some(place),
-            ..Report::default()
-        });
+        return Ok(only_notes(&read(Templates::Always), Some(place), ignored));
     }
     let exceptions = Exceptions::read(&tree)?;
     let (mut findings, notes) = match tree.looks_like() {
@@ -277,10 +274,23 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
     add_line_hashes(text, &mut findings);
     Ok(Report {
         findings,
-        template: None,
-        likely: None,
         notes,
+        ..Report::default()
     })
+}
+
+/// For a template. A wrong rule name in a comment is no error here, because nobody would expect that it is read.
+fn only_notes(template: &Tree, place: Option<Place>, ignored: &[Rule]) -> Report {
+    let exceptions = Exceptions::read(template).unwrap_or_default();
+    let is_wanted = |finding: &Finding| !ignored.contains(&finding.rule) && !exceptions.allows(finding);
+    let mut values = likely::values(template);
+    values.retain(is_wanted);
+    Report {
+        template: place,
+        likely: likely::mistake(template).filter(is_wanted),
+        values,
+        ..Report::default()
+    }
 }
 
 fn add_line_hashes(text: &str, findings: &mut [Finding]) {

@@ -22,6 +22,8 @@ A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stabil
   [get lost comments back](docs/lost-comments.md) from git, and what [ymlio, yamllint and ryl](docs/yamllint-and-ryl.md) are for.
 - `lint` names the first line of a Helm or Jinja template that is probably a mistake, such as a missing colon, a tab or a line with one
   space too few. It is a note, so the exit code stays 0. In doubt it says nothing, see [the page about lint](docs/lint.md#templates).
+- `lint` also has notes about values in such a template that programs read differently, such as `no` or `1.10` without quotes. They do not
+  show the value, and the exit code stays 0.
 
 ### Changed
 

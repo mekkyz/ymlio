@@ -16,6 +16,8 @@ pub struct Checked {
     pub findings: Vec<Finding>,
     /// What is probably a mistake in a template. Only SARIF has a place for it that is no finding.
     pub likely: Option<Finding>,
+    /// Values in a template that programs read differently.
+    pub values: Vec<Finding>,
 }
 
 /// An output format.
@@ -112,9 +114,17 @@ fn github_command(level: &str, name: &str, finding: &Finding, message: &str) -> 
     )
 }
 
-/// For standard error, where GitHub reads such lines too.
-pub fn github_notice(name: &str, likely: &Finding) -> String {
-    github_command("notice", name, likely, &likely_text(likely))
+/// The notes about a template for standard error, where GitHub reads such lines too.
+pub fn github_notices(file: &Checked) -> Vec<String> {
+    let notes = notes_about(file);
+    notes
+        .map(|(note, text)| github_command("notice", &file.name, note, &text))
+        .collect()
+}
+
+fn notes_about(file: &Checked) -> impl Iterator<Item = (&Finding, String)> {
+    let likely = file.likely.iter().map(|likely| (likely, likely_text(likely)));
+    likely.chain(file.values.iter().map(|value| (value, value_text(value))))
 }
 
 /// The message about what is probably a mistake in a template.
@@ -123,6 +133,11 @@ pub fn likely_text(likely: &Finding) -> String {
         "probably a mistake: {}. {} This is a template, so only its result can tell for sure.",
         likely.message, likely.fix
     )
+}
+
+/// The message about a value in a template.
+pub fn value_text(value: &Finding) -> String {
+    format!("{}. {} ({})", value.message, value.fix, value.rule)
 }
 
 fn json_object(name: &str, finding: &Finding) -> String {
@@ -173,25 +188,20 @@ fn sarif(files: &[Checked]) -> String {
     )
 }
 
-/// GitHub makes an alert of each result, so what is only likely goes to the notes about the run.
+/// GitHub makes an alert of each result, so what is no finding goes to the notes about the run.
 fn sarif_notes(files: &[Checked]) -> String {
-    let index = Rule::ALL
-        .iter()
-        .position(|one| *one == Rule::Syntax)
-        .unwrap_or_default();
-    let note = |(name, likely): (&str, &Finding)| {
+    let note = |name: &str, (note, text): (&Finding, String)| {
+        let index = Rule::ALL.iter().position(|one| *one == note.rule).unwrap_or_default();
         format!(
             "            {{\"level\": \"note\", \"associatedRule\": {{\"id\": \"{}\", \"index\": {index}}}, \"message\": \
              {{\"text\": {}}}, {}}}",
-            likely.rule,
-            json::string(&likely_text(likely)),
-            sarif_place(name, likely)
+            note.rule,
+            json::string(&text),
+            sarif_place(name, note)
         )
     };
-    let likely = files
-        .iter()
-        .filter_map(|file| Some((file.name.as_str(), file.likely.as_ref()?)));
-    let notes: Vec<_> = likely.map(note).collect();
+    let in_file = |file: &Checked| notes_about(file).map(|one| note(&file.name, one)).collect::<Vec<_>>();
+    let notes: Vec<_> = files.iter().flat_map(in_file).collect();
     if notes.is_empty() {
         return String::new();
     }

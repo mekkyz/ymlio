@@ -657,7 +657,7 @@ fn lint_names_each_file_once_and_goes_on_after_a_missing_one() {
         0,
         "",
         &[
-            "chart.yaml: template, values not checked (line 2",
+            "chart.yaml: template, not everything is checked (line 2",
             "no findings in 0 files",
         ],
     );
