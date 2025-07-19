@@ -14,7 +14,7 @@ use crate::anchors::MergeKey;
 use crate::double_keys::DoubleKey;
 use crate::lines::{lines, slice};
 use crate::parser::template::has_marks;
-use crate::parser::{Options, Templates, parse_with};
+use crate::parser::{Options, Templates, is_space, parse_with};
 use crate::problem::{Note, Problem, Result};
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
@@ -156,8 +156,8 @@ impl Rule {
                  cannot read the file then. Write it in quotes."
             }
             Rule::ListInText => {
-                "A line that is deeper than the text above it goes on with this text, also if it starts with a dash. So \
-                 several items become one text. Give all dashes of a list the same column."
+                "A line that is deeper than the dash of an item goes on with the text of this item, also if it starts \
+                 with a dash. So several items become one text. Give all dashes of a list the same column."
             }
             Rule::InvisibleCharacter => {
                 "Such a character is often copied from a web page or a chat. It makes a text different from what people \
@@ -276,7 +276,7 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
         Some(words) => (vec![foreign(words)], Vec::new()),
         None => (check(&tree), notes::notes(&tree)),
     };
-    findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(finding));
+    findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(&tree, finding));
     add_line_hashes(text, &mut findings);
     Ok(Report {
         findings,
@@ -570,20 +570,24 @@ impl<'tree> Linter<'tree, '_> {
         let text = self.tree.text();
         let node = self.tree.node(id);
         let is_in_brackets = |list| self.tree.node(list).style == Style::Flow;
-        if !node.is_plain() || self.tree.parent(id).is_some_and(is_in_brackets) {
+        if node.style != Style::Plain || self.tree.parent(id).is_some_and(is_in_brackets) {
             return;
         }
         let first = node.span.start as usize;
         let mut at = first;
         for line in lines(slice(text, first, node.span.end as usize)) {
             let content = line.trim_start_matches([' ', '\t']);
-            if at > first && content.starts_with("- ") {
-                let start = at + line.len() - content.len();
+            let start = at + line.len() - content.len();
+            let is_dash = content.starts_with('-') && is_space(text.as_bytes().get(start + 1).copied());
+            if at > first && is_dash {
                 let above = self.lines.line(first);
                 self.add(
                     Rule::ListInText,
                     Span::new(start, start + 1),
-                    format!("This is no new item, it is a part of the text on line {above}, because it is deeper."),
+                    format!(
+                        "This is no new item, it is a part of the text on line {above}, because its dash is deeper than \
+                         the one above."
+                    ),
                     "Put the dash in the column of the one above, or write the text in quotes.",
                 );
                 return;

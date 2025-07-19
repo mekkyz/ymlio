@@ -310,7 +310,7 @@ fn column(count: usize) -> i64 {
     i64::try_from(count).unwrap_or(i64::MAX)
 }
 
-fn is_space(byte: Option<u8>) -> bool {
+pub(crate) fn is_space(byte: Option<u8>) -> bool {
     matches!(byte, None | Some(b' ' | b'\t' | b'\n' | b'\r'))
 }
 

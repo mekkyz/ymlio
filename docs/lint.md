@@ -271,8 +271,8 @@ With an action of Helm in this place, such as `{{ .Values.image }}`, the file is
 
 ## list-in-text
 
-A line that is deeper than the text above it goes on with this text, also if it starts with a dash. No program reports it, so here the
-container gets one variable with a strange value and not two:
+A line that is deeper than the dash of an item goes on with the text of this item, also if it starts with a dash. No program reports it,
+so here the container gets one variable with a strange value and not two:
 
 <!-- file: list-in-text.yml -->
 ```yaml
@@ -283,7 +283,7 @@ environment:
 
 ```console
 $ ymlio lint list-in-text.yml
-list-in-text.yml:3:4: This is no new item, it is a part of the text on line 2, because it is deeper. Put the dash in the column of the one above, or write the text in quotes. (list-in-text)
+list-in-text.yml:3:4: This is no new item, it is a part of the text on line 2, because its dash is deeper than the one above. Put the dash in the column of the one above, or write the text in quotes. (list-in-text)
 1 finding in 1 file
 ```
 
@@ -297,6 +297,8 @@ environment:
 ```
 
 Behind a key, such as `expr: a` with `- b` below it, it can be a formula, so ymlio says nothing there.
+
+If the dash belongs to the text, write the comment `# ymlio: ignore list-in-text` above the item. In the text, a comment would end it.
 
 ## invisible-character
 
@@ -380,7 +382,8 @@ playbook.yml:6:12: Programs with YAML 1.1 read no as false, others read it as te
 
 `# ymlio: ignore file boolean-word` anywhere in the file turns the rule off for the whole file. You need this form for a block of text (`|`
 or `>`), because there are no comments in it. You can add a reason after a second `#`, as in
-`# ymlio: ignore boolean-word # Ansible wants it`. For a duplicate key, the comment belongs to the second one.
+`# ymlio: ignore boolean-word # Ansible wants it`. For a duplicate key, the comment belongs to the second one, and for `list-in-text` above
+the item.
 
 `--ignore` turns a rule off for all files:
 

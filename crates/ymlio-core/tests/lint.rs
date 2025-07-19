@@ -886,11 +886,79 @@ fn nothing_dangerous_reaches_a_terminal() {
 fn an_item_in_the_text_of_the_one_above_is_found() {
     expect(&[
         ("env:\n  - A=1\n   - B=2\n   - C=3\n  - D=4\n", &["3:4 list-in-text"]),
+        (
+            "env:\n- a\n  - b\n- c\n  - d\n",
+            &["3:3 list-in-text", "5:3 list-in-text"],
+        ),
         ("- a\n\n  - b\n", &["3:3 list-in-text"]),
         ("- - a\n    - b\n", &["2:5 list-in-text"]),
-        ("- a\n  -b\n- c - d\n- e\n  -\n", &[]),
-        ("- \"a\n  - b\"\n- |\n  a\n  - b\n- [a\n  - b]\n", &[]),
-        ("expr: a\n  - b\nlist:\n  - x: a\n      - b\n", &[]),
-        ("# ymlio: ignore file list-in-text\n- a\n  - b\n", &[]),
+        ("-\n  a\n - b\n", &["3:2 list-in-text"]),
+        ("- a\n   -\n", &["2:4 list-in-text"]),
+        ("- a\n   -", &["2:4 list-in-text"]),
+        ("- a\n   - # c\n", &["2:4 list-in-text"]),
+        ("- a\n   -\n  b\n", &["2:4 list-in-text"]),
+        ("- a\n   -\tb\n", &["2:4 list-in-text"]),
+        ("- a\n \t- b\n", &["2:3 list-in-text"]),
+        ("- a\r\n   -\r\n  b\r\n", &["2:4 list-in-text"]),
+        ("- !!str a\n   - b\n", &["2:4 list-in-text"]),
+        ("- &x a\n   - b\n", &["2:4 list-in-text"]),
+        ("- &x !t\n  a\n   - b\n", &["3:4 list-in-text"]),
+        (
+            "- a\n  -b\n  --- c\n  -- d\n- c - d\n- e\n  - \n",
+            &["7:3 list-in-text"],
+        ),
+        ("- a\n  -b\n  --- c\n  -- d -\n- c - d\n- e -\n-\n", &[]),
+        (
+            "- \"a\n  - b\"\n- !!str 'a\n  -\n  b'\n- |\n  a\n  - b\n- [a\n  - b]\n",
+            &[],
+        ),
+        (
+            "expr: a\n  - b\nlist:\n  - x: a\n      - b\n  - ? a\n      - b\n    : c\n",
+            &[],
+        ),
+        ("a\n- b\n", &[]),
     ]);
+    let finding = findings("-\n  secret\n - hidden\n").remove(0);
+    assert_eq!(
+        (finding.message.as_str(), finding.fix.as_str()),
+        (
+            "This is no new item, it is a part of the text on line 2, because its dash is deeper than the one above.",
+            "Put the dash in the column of the one above, or write the text in quotes."
+        )
+    );
+    assert_eq!((finding.end.line, finding.end.column), (3, 3));
+}
+
+#[test]
+fn a_comment_at_the_start_of_an_item_allows_a_list_in_its_text() {
+    const NAME: &str = "# ymlio: ignore list-in-text";
+    for allowed in [
+        "NAME\n- a\n  - b\n  - c\n",
+        "NAME\r\n# because\r\n- a\r\n\r\n  - b\r\n",
+        "- NAME\n  a\n  c\n  - b\n",
+        "- &x NAME\n  !!str\n  a\n  - b\n",
+        "-\n  NAME\n  a\n  - b\n",
+        "x:\n  NAME\n  - - a\n      - b\n",
+        "- a\n  - b NAME\n",
+        "# ymlio: ignore file list-in-text\n- a\n  - b\n",
+    ] {
+        let text = allowed.replace("NAME", NAME);
+        assert_eq!(places(&findings(&text)), [""; 0], "{text:?}");
+    }
+    for (text, expected) in [
+        ("- a NAME\n- a\n  - b\n", "3:3 list-in-text"),
+        ("NAME\n- a\n- a\n  - b\n", "4:3 list-in-text"),
+        ("NAME\n\n- a\n  - b\n", "4:3 list-in-text"),
+        ("- a\n  - b\n- c NAME\n", "2:3 list-in-text"),
+        ("NAME\n- - a\n    - b\n  - c\n    - d\n", "5:5 list-in-text"),
+        (
+            "# ymlio: ignore invisible-character\n- a\n  - \u{200b}b\n",
+            "3:3 list-in-text",
+        ),
+    ] {
+        let text = text.replace("NAME", NAME);
+        assert_eq!(places(&findings(&text))[0], expected, "{text:?}");
+    }
+    let text = "# ymlio: ignore invisible-character, list-in-text\n- a\n  - \u{200b}b\n";
+    assert_eq!(places(&findings(text)), ["3:5 invisible-character"], "{text:?}");
 }
