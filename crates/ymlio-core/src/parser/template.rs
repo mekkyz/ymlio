@@ -100,6 +100,27 @@ pub(super) fn read_without_definitions(text: &str) -> (Vec<Span>, Vec<Link>) {
     (joined, links)
 }
 
+/// The branch around each place: where it starts to count, and its range. `None` outside of all blocks.
+pub(crate) fn branches(text: &str) -> Vec<(usize, Option<Span>)> {
+    let (actions, links) = read(text);
+    let mut found = vec![(0, None)];
+    let mut open = Vec::new();
+    for (action, link) in actions.iter().zip(&links) {
+        if link.is_else() || link.ends() {
+            open.pop();
+        }
+        if link.opens() || link.is_else() {
+            let next = link.next.and_then(|next| actions.get(next));
+            let end = next.map_or(offset(text.len()), |next| next.start);
+            open.push(Span { end, ..*action });
+        }
+        if link.opens() || link.is_else() || link.ends() {
+            found.push((action.start as usize, open.last().copied()));
+        }
+    }
+    found
+}
+
 /// What stays of the blocks that are not around a place.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Others {
@@ -385,7 +406,7 @@ impl Parser<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Others, Role, find_actions, one_way_to, read, read_without_definitions, role};
+    use super::{Others, Role, branches, find_actions, one_way_to, read, read_without_definitions, role};
 
     fn actions(text: &str) -> Vec<&str> {
         find_actions(text.as_bytes())
@@ -505,6 +526,24 @@ mod tests {
             assert_eq!(one_way_to(text, text.find('b').unwrap(), Others::Else), None);
         }
         assert_eq!(one_way_to("{{ if a }}b", 10, Others::Else).unwrap(), "{{ if a }}b");
+    }
+
+    #[test]
+    fn each_place_knows_its_branch() {
+        let text = "a{{ if b }}c{{ if d }}e{{ end }}f{{ else }}g{{ end }}h{{ end }}i{{ if j }}k";
+        let branches = branches(text);
+        let around = |letter: char| {
+            let at = text.find(&format!("}}}}{letter}")).map_or(0, |at| at + 2);
+            let next = branches.partition_point(|(start, _)| *start <= at);
+            branches[next - 1].1.map(|branch| text.get(branch.range()).unwrap())
+        };
+        assert_eq!(around('a'), None);
+        assert_eq!(around('c'), Some("{{ if b }}c{{ if d }}e{{ end }}f"));
+        assert_eq!(around('e'), Some("{{ if d }}e"));
+        assert_eq!(around('f'), around('c'));
+        assert_eq!(around('g'), Some("{{ else }}g"));
+        assert_eq!((around('h'), around('i')), (None, None));
+        assert_eq!(around('k'), Some("{{ if j }}k"));
     }
 
     #[test]

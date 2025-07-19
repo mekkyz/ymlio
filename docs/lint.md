@@ -419,8 +419,9 @@ note: configmap.yaml: line 4: yes, no, on or off without quotes. Programs with Y
 no findings in 0 files
 ```
 
-`duplicate-key`, `unknown-alias` and `template-braces` are not checked there, because the same key can be in an `if` and in its `else`, and
-an action can write an anchor.
+The same key twice only gets a note if one of the two is always there together with the other. In an `if` and its `else`, it is right. If a
+later key is meant to replace the first one, put the first one into an `else`, because many programs refuse a file with both.
+`unknown-alias` and `template-braces` are not checked in a template, because an action can write an anchor.
 
 These are notes and no findings, so the exit code stays 0. ymlio does not run the template. It looks at one way through each `if`, `else` and
 `range`, and if the line could still be right, it says nothing. So no note does not mean that all is well. Check what the template produces

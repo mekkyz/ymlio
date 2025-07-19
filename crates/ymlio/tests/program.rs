@@ -630,6 +630,14 @@ fn values_in_a_template_change_no_answer() {
     ] {
         assert!(sarif.output.contains(part), "{part} is missing in {}", sarif.output);
     }
+    let twice = Workplace::new(&[("a.yaml", "a: {{ .Values.x }}\npassword: hunter2\npassword: hunter3\n")]);
+    let ran = twice.run(&["lint", "a.yaml"]);
+    ran.expect(
+        0,
+        "",
+        &["note: a.yaml: line 3: The same key is already on line 2 in this map. Many programs take the last"],
+    );
+    assert!(!ran.messages.contains("hunter"), "{}", ran.messages);
     place
         .run(&["lint", "a.yaml", "--ignore", "boolean-word,leading-zero"])
         .says(0, &["not everything is checked"]);

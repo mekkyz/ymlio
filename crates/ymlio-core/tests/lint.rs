@@ -829,6 +829,56 @@ fn values_in_a_template_get_a_note_without_the_value() {
 }
 
 #[test]
+fn the_same_key_twice_in_a_template_gets_a_note_if_both_are_there_together() {
+    let doubles = |text: &str| {
+        let values = lint(text.as_bytes(), &[]).unwrap().values.into_iter();
+        let keys: Vec<_> = values.filter(|value| value.rule == Rule::DuplicateKey).collect();
+        keys.iter()
+            .map(|key| (key.place.line, key.message.clone()))
+            .collect::<Vec<_>>()
+    };
+    for (text, first, second) in [
+        ("a: {{ .x }}\nsecret: 1\nb: 2\nsecret: 3\n", 2, 4),
+        ("a: 1\n{{- if .x }}\na: 2\n{{- end }}\n", 1, 3),
+        ("{{- if .x }}\na: 1\n{{- end }}\na: 2\n", 2, 4),
+        (
+            "{{- if .x }}\na: 1\n{{- if .y }}\nb: 1\n{{- else }}\na: 2\n{{- end }}\n{{- end }}\n",
+            2,
+            6,
+        ),
+        ("x:\n  a: 1\n  b:\n    {{- toYaml .y | nindent 4 }}\n  a: 2\n", 2, 5),
+        ("- c: {{ .x }}\n  a: 1\n  b: 1\n  a: 2\n", 2, 4),
+    ] {
+        let found = doubles(text);
+        assert_eq!(found.len(), 1, "{text}");
+        assert_eq!(
+            found[0],
+            (second, format!("The same key is already on line {first} in this map")),
+            "{text}"
+        );
+    }
+    for right in [
+        "{{- if .x }}\na: 1\n{{- else }}\na: 2\n{{- end }}\n",
+        "{{- if .x }}\na: 1\n{{- else if .y }}\nb: 1\n{{- else }}\na: 2\n{{- end }}\n",
+        "{{- if .x }}\na: 1\n{{- end }}\n{{- if not .x }}\na: 2\n{{- end }}\n",
+        // the action starts the next item
+        "l:\n{{- include \"x\" . }}\n  a: 1\n{{- include \"x\" . }}\n  a: 2\n",
+        "l:\n  - b: 1\n    a: 1\n{{ include \"x\" . | indent 2 }}\n    a: 2\n",
+        "l:\n{{ include \"x\" . }}\n  a: 1\n{{ include \"x\" . }}\n  a: 2\n",
+        "- a: 1\n  c: {{ .y | nindent 0 }}\n  a: 2\n",
+        "a: {{ .x -}}\nb: 1\nb: 2\n",
+        "- a: {{ .x }}\n- a: {{ .y }}\n",
+        "{{ define \"x\" }}\na: 1\na: 2\n{{ end }}\n",
+        "a: {{ .x -}}\nb: 1\nc: {{ .y -}}\nb: 2\n",
+        "{{ .x }}: 1\n{{ .x }}: 2\n",
+        "a: {{ x }}\n{% if y %}\n{% endif %}\nb: 1  # [linux]\nb: 2\nc: 1\nc: 2  # [win]\n",
+        "a: {{ .x }}\nb: 1\n# ymlio: ignore duplicate-key\nb: 2\n",
+    ] {
+        assert_eq!(doubles(right), [], "{right}");
+    }
+}
+
+#[test]
 fn a_likely_mistake_can_be_allowed_and_a_wrong_name_does_not_stop() {
     let text = "{{- if .x }}\na: 1\nb 2\nc: 3\n{{- end }}\n";
     let likely = |text: &str, ignored: &[Rule]| lint(text.as_bytes(), ignored).unwrap().likely.is_some();

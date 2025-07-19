@@ -1,13 +1,14 @@
 //! Finds what is probably a mistake in a template, although it has not run.
 
 use super::{Finding, Rule, check, sentence};
+use crate::double_keys::DoubleKey;
 use crate::lines::{lines, slice};
-use crate::parser::template::{Others, definitions, find_actions, has_block, one_way_to};
+use crate::parser::template::{Others, branches, definitions, find_actions, has_block, one_way_to};
 use crate::parser::{Options, Templates, parse_with};
 use crate::problem::Problem;
 use crate::template::is_silent;
 use crate::text::{Place, line_start};
-use crate::tree::{TokenKind, Tree};
+use crate::tree::{NodeId, TokenKind, Tree};
 
 /// The first mistake if it is there on every way through the template. In doubt there is none.
 pub(super) fn mistake(template: &Tree) -> Option<Finding> {
@@ -45,22 +46,96 @@ pub(super) fn values(template: &Tree) -> Vec<Finding> {
     };
     // the jobs of a workflow can come from an action
     let is_workflow = |place: Place| place.column == 1 && slice(text, place.offset, text.len()).starts_with("on:");
+    let is_sure = |value: &Finding| !is_joined(text, value.place) && !is_in_definition(value.place);
     let mut values = check(template);
-    values.retain(|value| {
-        is_about_a_value(value.rule)
-            && !is_joined(text, value.place)
-            && !is_in_definition(value.place)
-            && !is_workflow(value.place)
-    });
+    values.retain(|value| is_about_a_value(value.rule) && is_sure(value) && !is_workflow(value.place));
     for value in &mut values {
         // the usual message shows the value, which could be a password
         value.message = value.rule.summary().into();
         value.fix = value.rule.explanation().into();
     }
+    let mut keys = double_keys(template);
+    keys.retain(is_sure);
+    values.append(&mut keys);
+    values.sort_by_key(|value| value.place.offset);
     values
 }
 
-/// An alias, the same key twice and `{{ }}` can be right in a template.
+/// Two equal keys in one map if one of them is always there together with the other.
+fn double_keys(template: &Tree) -> Vec<Finding> {
+    let text = template.text();
+    let double_keys = template.double_keys();
+    if double_keys.is_empty() {
+        return Vec::new();
+    }
+    let branches = branches(text);
+    let branch_around = |at: usize| {
+        let next = branches.partition_point(|(start, _)| *start <= at);
+        next.checked_sub(1).and_then(|last| branches.get(last)?.1)
+    };
+    let is_always_with = |one: usize, other: usize| {
+        branch_around(one).is_none_or(|branch| (branch.start as usize..branch.end as usize).contains(&other))
+    };
+    let writers = writers(template);
+    // conda takes a line only where its comment is true, such as # [linux]
+    let is_chosen = |key: NodeId| line_at(text, template.place_of(key)).contains("# [");
+    let mut found = Vec::new();
+    for DoubleKey { first, second } in double_keys {
+        let [one, other] = [first, second].map(|key| template.node(key).span.start as usize);
+        let place = template.place_of(first);
+        if !(is_always_with(one, other) || is_always_with(other, one))
+            || is_joined(text, place)
+            || is_chosen(first)
+            || is_chosen(second)
+            || can_start_another_map(&writers, one, other, place.column)
+        {
+            continue;
+        }
+        found.push(Finding {
+            rule: Rule::DuplicateKey,
+            place: template.place_of(second),
+            end: template.place(template.node(second).span.end),
+            message: format!("The same key is already on line {} in this map", place.line),
+            fix: Rule::DuplicateKey.explanation().into(),
+            line_hash: String::new(),
+        });
+    }
+    found
+}
+
+/// The actions that can write lines, with the spaces in front of these lines. `None` if they are not known.
+fn writers(template: &Tree) -> Vec<(usize, Option<usize>)> {
+    let text = template.text();
+    let actions = find_actions(text.as_bytes()).into_iter();
+    let written = actions.filter_map(|action| {
+        let start = action.start as usize;
+        let content = template.raw(action);
+        if is_silent(content) {
+            return None;
+        }
+        let spaces = content.rsplit_once("indent").and_then(|(_, rest)| {
+            let digits = rest.trim_start_matches(['(', ' ']);
+            let end = digits
+                .find(|letter: char| !letter.is_ascii_digit())
+                .unwrap_or(digits.len());
+            digits.get(..end)?.parse().ok()
+        });
+        let is_first = slice(text, line_start(text, start), start).trim().is_empty();
+        (is_first || content.contains("indent")).then_some((start, spaces))
+    });
+    written.collect()
+}
+
+/// True if an action between two keys can end their map, such as one that writes the start of the next item.
+fn can_start_another_map(writers: &[(usize, Option<usize>)], from: usize, to: usize, column: usize) -> bool {
+    const MOST: usize = 1000;
+    let first = writers.partition_point(|(start, _)| *start < from);
+    let mut between = writers.iter().skip(first).take_while(|(start, _)| *start < to);
+    let is_further_left = |(_, spaces): &(usize, Option<usize>)| spaces.is_none_or(|spaces| spaces + 1 < column);
+    between.by_ref().take(MOST).any(is_further_left) || between.next().is_some()
+}
+
+/// An alias and `{{ }}` can be right in a template, and the same key twice needs a closer look.
 fn is_about_a_value(rule: Rule) -> bool {
     !matches!(
         rule,
