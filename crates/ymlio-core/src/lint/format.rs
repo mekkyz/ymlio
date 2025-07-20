@@ -114,15 +114,17 @@ fn github_command(level: &str, name: &str, finding: &Finding, message: &str) -> 
     )
 }
 
-/// The notes about a template for standard error, where GitHub reads such lines too.
-pub fn github_notices(file: &Checked) -> Vec<String> {
+/// The first notes about a template for standard error, where GitHub reads such lines too.
+pub fn github_notices(file: &Checked, most: usize) -> Vec<String> {
     let notes = notes_about(file);
     notes
+        .take(most)
         .map(|(note, text)| github_command("notice", &file.name, note, &text))
         .collect()
 }
 
-fn notes_about(file: &Checked) -> impl Iterator<Item = (&Finding, String)> {
+/// All notes about a template with their texts.
+pub fn notes_about(file: &Checked) -> impl Iterator<Item = (&Finding, String)> {
     let likely = file.likely.iter().map(|likely| (likely, likely_text(likely)));
     likely.chain(file.values.iter().map(|value| (value, value_text(value))))
 }

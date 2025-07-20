@@ -630,6 +630,18 @@ fn values_in_a_template_change_no_answer() {
     ] {
         assert!(sarif.output.contains(part), "{part} is missing in {}", sarif.output);
     }
+    let many = "- a: 1\n  a: 2\n".repeat(30) + "- b: no\n- b: {{ .Values.x }}\n";
+    let many = Workplace::new(&[("a.yaml", &many)]);
+    for (format, start, hidden) in [("text", "note: a.yaml: line ", 11), ("github", "::notice ", 11)] {
+        let ran = many.run(&["lint", "a.yaml", "--format", format]);
+        ran.says(
+            0,
+            &[&format!(
+                "note: a.yaml: {hidden} more notes, --format sarif has all of them"
+            )],
+        );
+        assert_eq!(ran.messages.matches(start).count(), 20, "{}", ran.messages);
+    }
     let twice = Workplace::new(&[("a.yaml", "a: {{ .Values.x }}\npassword: hunter2\npassword: hunter3\n")]);
     let ran = twice.run(&["lint", "a.yaml"]);
     ran.expect(

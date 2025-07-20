@@ -8,7 +8,8 @@ use crate::input::{STANDARD_INPUT, read, shown_name};
 use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::find_most_yaml;
 use clap::{Arg, ArgAction, Command, ValueHint};
-use ymlio_core::lint::{Checked, Finding, Format, Rule, github_notices, likely_text, lint, value_text};
+use std::collections::HashSet;
+use ymlio_core::lint::{Checked, Finding, Format, Rule, github_notices, likely_text, lint, notes_about, value_text};
 use ymlio_core::text::{self, on_one_line, visible};
 use ymlio_core::{Note, Problem, parse};
 
@@ -202,19 +203,36 @@ fn say_templates(templates: &[(String, usize)]) {
 }
 
 fn say_about_template(file: &Checked, format: Format) {
-    if format == Format::GitHub {
-        return github_notices(file).iter().for_each(say);
-    }
+    const MOST_SHOWN: usize = 20;
     let name = on_one_line(&file.name);
-    if let Some(likely) = &file.likely {
-        let (line, column) = (likely.place.line, likely.place.column);
-        say_note(format!("{name}:{line}:{column}: {}", likely_text(likely)));
+    let hidden = if format == Format::GitHub {
+        let notices = github_notices(file, MOST_SHOWN);
+        notices.iter().for_each(say);
+        notes_about(file).count() - notices.len()
+    } else {
+        if let Some(likely) = &file.likely {
+            let (line, column) = (likely.place.line, likely.place.column);
+            say_note(format!("{name}:{line}:{column}: {}", likely_text(likely)));
+        }
+        // the same note about many lines comes only once
+        let mut shown = HashSet::new();
+        let mut notes = Vec::new();
+        for value in &file.values {
+            let kind = (value.rule, value.message.as_str());
+            if shown.contains(&kind) || shown.len() < MOST_SHOWN {
+                shown.insert(kind);
+                notes.push(Note::new(value_text(value)).at(value.place));
+            }
+        }
+        say_notes(&name, &notes);
+        file.values.len() - notes.len()
+    };
+    if hidden > 0 {
+        say_note(format!(
+            "{name}: {}, --format sarif has all of them",
+            plural(hidden, "more note")
+        ));
     }
-    let values = file.values.iter();
-    let notes: Vec<Note> = values
-        .map(|value| Note::new(value_text(value)).at(value.place))
-        .collect();
-    say_notes(&name, &notes);
 }
 
 /// Looking for a repair takes a moment for each file.

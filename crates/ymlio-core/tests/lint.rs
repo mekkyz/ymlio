@@ -730,6 +730,8 @@ fn a_likely_mistake_in_a_template_is_named_and_is_no_finding() {
         "  a: {{ if .y }}|{{ else }}b{{ end }}\n    c: d",
         "  a:{{ .Text }}\n  b: 1",
         "  a: 1\n  b\n  {%- if y %}: x{% endif %}\n\n  c: 1",
+        "  {{ if .y }}\n    a: 1\n  {{ end }}  b:\n      - c\n    d: 1",
+        "  a: {{ ternary \"\" \"[]\" .y }}\n    {{- range .z }}\n    - {{ . }}\n    {{- end }}",
         // the same condition twice
         "  {{- if .y }}\n  a: 1\n  {{- else }}\n  b:\n  {{- end }}\n  {{- if .z }}\n  c: 1\n  {{- end }}\n  {{- if not .y }}\n    d: 1\n  {{- end }}",
         "  x: 1\n{{- if .y }}\n  a:\n{{- else }}\n  b: 1\n{{- end }}\n{{- if .y }}\n    c: 1\n{{- end }}",
@@ -750,6 +752,11 @@ fn a_likely_mistake_in_a_template_is_named_and_is_no_finding() {
         "{{< x >}}\na: 1\nb 2\nc: {{ .y }}\n",
         "{{> x }}\na: 1\nb 2\nc: {{ .y }}\n",
         "{{% x %}}\na: 1\nb 2\nc: {{ .y }}\n",
+        // Helm removes the spaces at the start of a document
+        "{{- if .x }}\n  a: 1\nb: 2\n{{- end }}\n",
+        "{{- if .x }}\na: 1\n---\n  a: 1\nb: 2\n{{- end }}\n",
+        "x: 1\n{{ if .off }}\na: 1\n{{ else if .on }}\nb:\n{{ else }}\nc: 1\n{{ end }}\n{{ if .on }}\n  d: 1\n{{ end }}\n",
+        "{{ if .on }}\na:\n{{ else }}\nb: 1\n{{ end }}\n{{ if .off }}\nc: 1\n{{ end }}\n{{ if .on }}\n  d: 1\n{{ end }}\n",
         "{{#if x}}\na 1\nb: 2\n{{/if}}\n",
         "{{ define \"x\" }}\na: 1\nb\nc: 2\n{{ end }}\n",
         "{{ \"{{\" }} if x {{ \"}}\" }}\na: 1\nb c\nd: 1\n",
@@ -765,6 +772,7 @@ fn a_likely_mistake_in_a_template_is_named_and_is_no_finding() {
     // it is clear where the lines of these actions are
     for wrong in [
         "a:\n{{ include \"x\" . | indent 2 }}\nb:\n  c: 1\n   d: 1\n",
+        "{{- if .x }}\n{{ .k }}: 1\na: 2\n  b: 3\n{{- end }}\n",
         "{{- if .x }}\na: 1\nb\n  {{- toYaml .y | nindent 2 }}\nc: 1\n{{- end }}\n",
     ] {
         assert!(likely(wrong).is_some(), "{wrong}");
@@ -867,7 +875,11 @@ fn the_same_key_twice_in_a_template_gets_a_note_if_both_are_there_together() {
         "l:\n{{ include \"x\" . }}\n  a: 1\n{{ include \"x\" . }}\n  a: 2\n",
         "- a: 1\n  c: {{ .y | nindent 0 }}\n  a: 2\n",
         "a: {{ .x -}}\nb: 1\nb: 2\n",
+        "a: {{ .x }}\nb: 1\nc: {{ .y -}}\nb: 2\n",
         "- a: {{ .x }}\n- a: {{ .y }}\n",
+        "{{ define \"x\" }}\na: 1\n{{ end }}\na: {{ .x }}\n",
+        "l:\n{{ range .x }}\n- b: 1\n{{ if . }}\n  a: 1\n{{ continue }}\n{{ end }}\n  a: 2\n{{ end }}\n",
+        "l:\n  a: 1\n{{ \"b:\" | indent 2 | trim }}\n  a: 2\n",
         "{{ define \"x\" }}\na: 1\na: 2\n{{ end }}\n",
         "a: {{ .x -}}\nb: 1\nc: {{ .y -}}\nb: 2\n",
         "{{ .x }}: 1\n{{ .x }}: 2\n",
@@ -876,6 +888,21 @@ fn the_same_key_twice_in_a_template_gets_a_note_if_both_are_there_together() {
     ] {
         assert_eq!(doubles(right), [], "{right}");
     }
+}
+
+#[test]
+fn many_values_on_one_line_of_a_template_take_no_longer_than_on_many() {
+    let start = std::time::Instant::now();
+    let many = |text: &str| text.repeat(60_000);
+    for text in [
+        format!("a: {{{}z: 1}}", many("k: 1, ")),
+        format!("a: [{}1]", many("yes, ")),
+        format!("a: {}\nb: 1\nb: 2", many("{{ .y }}")),
+        many("k: 1\rb: yes\r"),
+    ] {
+        lint(format!("{{{{ if .x }}}}\n{text}\n{{{{ end }}}}\n").as_bytes(), &[]).unwrap();
+    }
+    assert!(start.elapsed().as_secs() < 20);
 }
 
 #[test]

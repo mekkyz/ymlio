@@ -8,7 +8,7 @@ mod line_hash;
 mod notes;
 mod plain;
 
-pub use format::{Checked, Format, github_notices, likely_text, value_text};
+pub use format::{Checked, Format, github_notices, likely_text, notes_about, value_text};
 pub(crate) use plain::{check as trap_in_word, show_float};
 
 use crate::anchors::MergeKey;

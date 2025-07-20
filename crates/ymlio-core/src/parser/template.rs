@@ -2,7 +2,7 @@
 
 use super::{Parser, is_break};
 use crate::text::{Span, offset};
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 /// Quotes are ignored in longer actions, to keep the search fast.
 const LONGEST: usize = 1 << 16;
@@ -127,42 +127,54 @@ pub(crate) enum Others {
     First,
     /// Nothing is left of a block without `else`.
     Else,
+    /// The branch with the condition of a block around the place, otherwise like `Else`.
+    Same,
 }
 
 /// The text as it is on one way through the template that leads to `at`, with all line breaks. `None` in a definition,
 /// because its text is only a part of something.
 pub(crate) fn one_way_to(text: &str, at: usize, others: Others) -> Option<String> {
     let (actions, links) = read(text);
-    let start_of = |index: usize| actions.get(index).map(|action| action.start as usize);
+    let start_of = |index: usize| actions.get(index).map_or(text.len(), |action| action.start as usize);
+    let end_of = |index: usize| links.get(index).and_then(|link| link.next).map(start_of);
+    let has_place = |index: &usize| end_of(*index).is_some_and(|end| (start_of(*index)..end).contains(&at));
+    let branches_of = |first: usize| {
+        let all = std::iter::successors(Some(first), |index| links.get(*index)?.next);
+        let branches = all.filter(|index| links.get(*index).is_some_and(|link| !link.ends()));
+        branches.collect::<Vec<usize>>()
+    };
+    let condition_of = |first: usize, branch: usize| condition(text, &actions, first, branch);
+    let first_of = |index: usize| links.get(index).and_then(|link| link.first).unwrap_or(index);
+    let opens = |index: &usize| links.get(*index).is_some_and(Link::opens);
+    let around = (0..links.len()).filter(has_place);
+    let known: HashSet<_> = around.map(|index| condition_of(first_of(index), index)).collect();
+    let mut stays = vec![false; links.len()];
+    for first in (0..links.len()).filter(opens) {
+        let branches = branches_of(first);
+        let last = branches.last().copied().filter(|last| *last != first);
+        let chosen = match branches.iter().copied().find(|branch| has_place(branch)) {
+            Some(_) if links.get(first).is_some_and(|link| link.role == Role::Defines) => return None,
+            Some(branch) => Some(branch),
+            None if others == Others::First => Some(first),
+            None if others == Others::Else => last,
+            None => {
+                let mut same = branches.iter().copied();
+                same.find(|branch| known.contains(&condition_of(first, *branch)))
+                    .or(last)
+            }
+        };
+        if let Some(stays) = chosen.and_then(|chosen| stays.get_mut(chosen)) {
+            *stays = true;
+        }
+    }
     let mut kept = String::with_capacity(text.len());
     let mut done = 0;
-    // for each block that is open: whether the place is in it
-    let mut is_around: HashMap<usize, bool> = HashMap::new();
     for (index, link) in links.iter().enumerate() {
-        if !(link.opens() || link.is_else()) {
-            continue;
-        }
-        let first = link.first.unwrap_or(index);
-        let (Some(start), Some(next)) = (start_of(index), link.next) else {
+        let is_branch = link.opens() || link.is_else();
+        let (start, Some(end)) = (start_of(index), end_of(index).filter(|_| is_branch)) else {
             continue;
         };
-        let end = start_of(next).unwrap_or(text.len());
-        let has_place = (start..end).contains(&at);
-        if has_place && link.role == Role::Defines {
-            return None;
-        }
-        let is_around = *is_around.entry(first).or_insert_with(|| {
-            let last = std::iter::successors(Some(index), |index| links.get(*index)?.next).last();
-            let last = last.and_then(start_of).unwrap_or(text.len());
-            (start..last).contains(&at)
-        });
-        let is_last = links.get(next).is_some_and(Link::ends);
-        let stays = match others {
-            _ if is_around => has_place,
-            Others::First => link.opens(),
-            Others::Else => link.is_else() && is_last,
-        };
-        if stays || start < done {
+        if start < done || stays.get(index).is_some_and(|stays| *stays) {
             continue;
         }
         kept.push_str(text.get(done..start).unwrap_or_default());
@@ -172,6 +184,23 @@ pub(crate) fn one_way_to(text: &str, at: usize, others: Others) -> Option<String
     }
     kept.push_str(text.get(done..).unwrap_or_default());
     Some(kept)
+}
+
+/// The words of `if x` and `else if x`. An `else` has the ones of its `if`, and is marked.
+fn condition(text: &str, actions: &[Span], first: usize, branch: usize) -> (bool, String) {
+    let words = |index: usize| {
+        let action = actions.get(index).and_then(|action| text.get(action.range()));
+        let action = action.unwrap_or_default();
+        let inside = action.trim_matches(['{', '}', '%', '-', '+', ' ', '\t', '\r', '\n']);
+        inside
+            .split_whitespace()
+            .map(|word| if word == "elif" { "if" } else { word })
+            .collect::<Vec<_>>()
+    };
+    match words(branch).as_slice() {
+        ["else"] => (true, words(first).join(" ")),
+        ["else", rest @ ..] | rest => (false, rest.join(" ")),
+    }
 }
 
 fn link(text: &str, actions: &[Span]) -> Vec<Link> {
@@ -522,6 +551,22 @@ mod tests {
         ] {
             assert_eq!(one_way_to(text, text.len() - 1, others).unwrap(), way);
         }
+        let text = "{{if a}}\nb\n{{ else if c }}\nd\n{{ else }}\ne\n{{ end }}\n{{ if f }}g{{ end }}\n{{- if c }}\nh{{ else }}i{{ end }}";
+        for (to, way) in [
+            (
+                "h{{",
+                "\n\n{{ else if c }}\nd\n\n\n{{ end }}\n{{ end }}\n{{- if c }}\nh{{ end }}",
+            ),
+            (
+                "i{{",
+                "\n\n\n\n{{ else }}\ne\n{{ end }}\n{{ end }}\n\n{{ else }}i{{ end }}",
+            ),
+        ] {
+            assert_eq!(one_way_to(text, text.find(to).unwrap(), Others::Same).unwrap(), way);
+        }
+        let jinja = "{% if a %}b{% elif c %}d{% endif %}{%- if c -%}f{% endif %}";
+        let way = one_way_to(jinja, jinja.rfind("f{%").unwrap(), Others::Same).unwrap();
+        assert_eq!(way, "{% elif c %}d{% endif %}{%- if c -%}f{% endif %}");
         for text in ["{{ define \"a\" }}b{{ end }}", "{% macro a() %}b{% endmacro %}"] {
             assert_eq!(one_way_to(text, text.find('b').unwrap(), Others::Else), None);
         }
