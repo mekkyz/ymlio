@@ -264,7 +264,8 @@ impl Choice {
     }
 
     pub(crate) fn of(call: &Call) -> Result<Choice> {
-        let document = call.value("document");
+        // the last one counts
+        let document = call.values("document").pop();
         if let Some(wanted) = &document {
             let is_number = wanted.bytes().all(|byte| byte.is_ascii_digit()) && !wanted.is_empty();
             let has_name = wanted

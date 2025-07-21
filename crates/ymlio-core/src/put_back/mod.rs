@@ -279,8 +279,8 @@ impl Work<'_> {
         for change in missing {
             if change.path.is_empty() {
                 let start = before.region(change.document).span.start as usize;
-                let range = (start, end_of_removal(before, change.document));
-                let note = delete::note_around(before, change.document, range, &change.name);
+                let gone = before.comments_between(start, end_of_removal(before, change.document));
+                let note = delete::note_around(before, change.document, gone, &change.name);
                 self.notes.extend(note);
                 continue;
             }

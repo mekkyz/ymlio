@@ -29,7 +29,7 @@ use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::Proof;
 use crate::put::{Put, Value, Way, first_possible, with_value};
-use crate::put_back::document::{own_range, remove_between};
+use crate::put_back::document::{own_lines, remove_lines};
 use crate::template::{self, has_helm_action};
 use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Tree};
@@ -190,7 +190,7 @@ impl<'t> Editor<'t> {
         self.notes.extend(notes);
     }
 
-    /// Deletes a whole document with the comments in it.
+    /// Deletes a whole document with the comments in it. One at the top can be about the whole text and stays.
     pub fn delete_document(&mut self, document: usize) -> Result<&mut Self> {
         self.step(|places| {
             if places.tree.is_template() {
@@ -201,9 +201,12 @@ impl<'t> Editor<'t> {
                     "delete its lines in your editor",
                 ));
             }
-            let (start, end) = own_range(places, document);
-            let note = delete::note_around(places, document, (start, end), "the document");
-            let (text, checked) = remove_between(places, document, start, end)?;
+            let own = own_lines(places, document);
+            let gone = |span: &Span| places.comments_between(span.start as usize, span.end as usize);
+            let gone: Vec<Comment> = own.spans.iter().flat_map(gone).copied().collect();
+            let top = own.keeps_top.then(delete::note_top);
+            let around = delete::note_around(places, document, &gone, "the document");
+            let (text, checked) = remove_lines(places, document, &own.spans)?;
             Ok(Done {
                 text,
                 checked,
@@ -212,7 +215,7 @@ impl<'t> Editor<'t> {
                     path: Path::default(),
                     action: Action::Delete,
                 }],
-                notes: note.into_iter().collect(),
+                notes: top.into_iter().chain(around).collect(),
             })
         })
     }

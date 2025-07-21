@@ -18,7 +18,7 @@ All paths refer to the file as it is now, so `a[0]` `a[1]` are the first two ite
 
 `--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries: with the path `services[*].ports`, `--without` `services[*].restart` is about the services that have no restart.
 
-Without `PATH`, `--document` removes this whole document (`---`) and the comments in it. With `-` as `FILE`, the changed text is printed.
+Without `PATH`, `--document` removes this whole document (`---`) and the comments in it. A comment at the top of the file stays, or a note says that it goes. With `-` as `FILE`, the changed text is printed.
 
 ## Examples
 
@@ -75,7 +75,8 @@ k8s/web.yml:4   spec.replicas  removed
 2 values in 2 files changed
 ```
 
-Without a path, `--document` removes a whole object. The licence or another comment at the top of the file stays:
+Without a path, `--document` removes a whole object with its comments, one object at a time. The licence or another comment at the top of
+the file stays:
 
 <!-- run
 printf '# The shop\n\nkind: Service\nmetadata: {name: web}\n---\nkind: Deployment\nmetadata: {name: web}\n' > k8s.yml

@@ -1723,3 +1723,21 @@ fn the_last_item_is_shown_and_a_whole_document_goes() {
         .run(&["delete", ".", "--document", "1"])
         .expect(2, "", &["--document is for one file"]);
 }
+
+#[test]
+fn only_one_document_is_deleted_at_a_time() {
+    const TEXT: &str = "a: 1\n---\na: 1\n---\na: 1\nc: 1\n";
+    let place = Workplace::new(&[("f.yml", TEXT)]);
+    let both = ["--document", "1", "--document", "3"];
+    let ran = place.run(&[&["delete", "f.yml"], &both[..]].concat());
+    ran.expect(
+        2,
+        "",
+        &["--document is there more than once, delete one document at a time"],
+    );
+    assert_eq!(place.read("f.yml"), TEXT);
+    // with a path the last one counts
+    let ran = place.run(&[&["delete", "f.yml", "a"], &both[..]].concat());
+    ran.says(0, &["changed f.yml (1 line removed"]);
+    assert_eq!(place.read("f.yml"), "a: 1\n---\na: 1\n---\nc: 1\n");
+}

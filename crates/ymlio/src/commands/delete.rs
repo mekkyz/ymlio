@@ -9,7 +9,7 @@ use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, settle};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
-use clap::{Arg, Command};
+use clap::{Arg, ArgAction, Command};
 use ymlio_core::{Editor, Problem, SetOptions};
 
 pub(super) const ENTRY: Entry = Entry {
@@ -38,7 +38,8 @@ they choose entries: with the path 'services[*].ports', --without
 'services[*].restart' is about the services that have no restart.
 
 Without PATH, --document removes this whole document (---) and the comments in
-it. With - as FILE, the changed text is printed.",
+it. A comment at the top of the file stays, or a note says that it goes. With -
+as FILE, the changed text is printed.",
     usage: "FILE PATH... [OPTIONS]\nFILE:LINE [OPTIONS]\nFILE --document NUMBER|NAME [OPTIONS]",
     examples: "
   ymlio delete compose.yml services.db --dry-run
@@ -63,7 +64,11 @@ fn define(command: Command) -> Command {
                 .help("The entries to remove"),
         )
         .arg(dry_run("Show the changed lines, write nothing"));
-    Choice::flags_for_changes(command.arg(json_format("How to show what changed")))
+    let command = Choice::flags_for_changes(command.arg(json_format("How to show what changed")));
+    command.mut_args(|flag| match flag.get_id().as_str() {
+        "document" => flag.action(ArgAction::Append),
+        _ => flag,
+    })
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -95,6 +100,11 @@ fn run(call: &Call) -> Result<Answer> {
 /// Deletes one of several documents with the comments in it.
 fn delete_document(call: &Call, name: &str) -> Result<Answer> {
     let (is_trial, has_json) = (call.has("dry-run"), wants_json_of_changes(call, name)?);
+    if call.values("document").len() > 1 {
+        // the numbers of the others can change with each one that goes
+        let message = "--document is there more than once, delete one document at a time";
+        return Err(Failure::wrong_use(message));
+    }
     if is_several(name) {
         return Err(Failure::wrong_use("--document is for one file"));
     }

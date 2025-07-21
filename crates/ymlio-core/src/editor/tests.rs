@@ -1987,6 +1987,13 @@ fn an_alias_stays_if_its_anchor_gets_the_same_value() {
     }
 }
 
+fn without_document(text: &str, number: usize) -> Result<Changed> {
+    let tree = parse(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    editor.delete_document(number)?;
+    editor.finish()
+}
+
 #[test]
 fn an_alias_goes_if_it_would_not_have_the_wanted_value() {
     let as_yaml = SetOptions {
@@ -2050,12 +2057,7 @@ fn an_alias_goes_if_it_would_not_have_the_wanted_value() {
 #[test]
 fn a_whole_document_is_deleted() {
     let text = "# top\na: 1\n---\n# two\nb: 2\n---\nc: 3\n";
-    let delete = |text: &str, number| {
-        let tree = parse(text).valid().unwrap();
-        let mut editor = Editor::new(&tree).unwrap();
-        editor.delete_document(number)?;
-        editor.finish().map(|changed| changed.text)
-    };
+    let delete = |text: &str, number| without_document(text, number).map(|changed| changed.text);
     assert_eq!(delete(text, 1).unwrap(), "# top\na: 1\n---\nc: 3\n");
     assert_eq!(delete(text, 2).unwrap(), "# top\na: 1\n---\n# two\nb: 2\n");
     for (text, expected) in [
@@ -2082,4 +2084,98 @@ fn a_whole_document_is_deleted() {
     );
     let mut editor = Editor::new(&tree).unwrap();
     assert_eq!(editor.delete_document(0).unwrap_err().code, "template-action");
+}
+
+#[test]
+fn no_line_is_added_for_a_deleted_document() {
+    for (text, number, expected) in [
+        (
+            "a: |+\n  x\n\n---\nb: 1\n...\n---\nc: 1\n",
+            1,
+            "a: |+\n  x\n\n---\nc: 1\n",
+        ),
+        ("a: 1\n---\nb: 1\n...\n---\nc: 1\n", 1, "a: 1\n---\nc: 1\n"),
+        (
+            "a: 1\r\n---\r\nb: 1\r\n... # b\r\n---\r\nc: 1",
+            1,
+            "a: 1\r\n---\r\nc: 1",
+        ),
+        ("a: 1\n...\n---\nb: 2", 1, "a: 1\n...\n"),
+        ("a: 1\n...\n---\nb: 2\n---\nc: 3", 1, "a: 1\n...\n---\nc: 3"),
+        ("\u{FEFF}a: 1\n---\nb: 2\n", 0, "\u{FEFF}b: 2\n"),
+        ("\u{FEFF}a: 1\n---\nb: 2\n", 1, "\u{FEFF}a: 1\n"),
+        ("a: 1\n---\n\n\nb: 2\n", 0, "\n\nb: 2\n"),
+        // the ... stays if the text above would get the empty line, or two documents would be one
+        (
+            "a: |+\n  x\n\n---\nb: 1\n...\n\n---\nc: 1\n",
+            1,
+            "a: |+\n  x\n\n...\n\n---\nc: 1\n",
+        ),
+        (
+            "a: |\n  x\n---\nb: 1\n...\n\n---\nc: 1\n",
+            1,
+            "a: |\n  x\n\n---\nc: 1\n",
+        ),
+        ("a: 1\n---\nb: 1\n...\nc: 1\n", 1, "a: 1\n...\nc: 1\n"),
+    ] {
+        assert_eq!(without_document(text, number).unwrap().text, expected, "{text:?}");
+    }
+}
+
+#[test]
+fn a_comment_at_the_top_stays_without_the_first_document() {
+    const STAYS: &str = "the comment at the top stays, because it can be about the whole file";
+    const GOES: &str = "this comment goes too, because it was in the document: # ";
+    for (text, expected, note) in [
+        ("---\n# lic\n\na: 1\n---\nb: 2\n", "---\n# lic\n\nb: 2\n", ""),
+        ("--- # lic\n\na: 1\n---\nb: 2\n", "--- # lic\n\nb: 2\n", ""),
+        // the first --- goes if the second one has to stay
+        ("---\n# lic\n\na: 1\n--- # b\nb: 2\n", "# lic\n\n--- # b\nb: 2\n", ""),
+        ("--- # lic\n\na: 1\n--- # b\nb: 2\n", "# lic\n\n--- # b\nb: 2\n", ""),
+        (
+            "---\n# lic\n\na: 1\n...\n%YAML 1.2\n---\nb: 2\n",
+            "# lic\n\n%YAML 1.2\n---\nb: 2\n",
+            "",
+        ),
+        ("---\n# lic\n\na: 1\n...\nb: 2\n", "---\n# lic\n\nb: 2\n", ""),
+        ("# lic\n\n%YAML 1.2\n---\na: 1\n---\nb: 2\n", "# lic\n\n---\nb: 2\n", ""),
+        ("%YAML 1.2\n---\n# lic\n\na: 1\n---\nb: 2\n", "---\n# lic\n\nb: 2\n", ""),
+        (
+            "# lic\n\n---\na: 1\n...\n%YAML 1.2\n---\nb: 2\n",
+            "# lic\n\n%YAML 1.2\n---\nb: 2\n",
+            "",
+        ),
+        ("# lic\n\na: 1\n...\nb: 2\n", "# lic\n\nb: 2\n", ""),
+        ("# lic\n\n# a\na: 1\n...\nb: 2\n", "# lic\n\nb: 2\n", ""),
+        ("---\n# lic\na: 1\n---\n# b\nb: 2\n", "---\n# lic\n# b\nb: 2\n", STAYS),
+        ("---\n# lic\n---\nb: 2\n", "---\n# lic\nb: 2\n", STAYS),
+        (
+            "# lic\n\n# a\n---\na: 1\n---\nb: 2\n",
+            "# lic\n\n---\nb: 2\n",
+            &format!("{GOES}a"),
+        ),
+        (
+            "# lic\n\n---\n# a\n\n---\nb: 2\n",
+            "# lic\n\n---\nb: 2\n",
+            &format!("{GOES}a"),
+        ),
+        (
+            "%YAML 1.2 # lic\n---\na: 1\n---\nb: 2\n",
+            "---\nb: 2\n",
+            &format!("{GOES}lic"),
+        ),
+        (
+            "--- !!map\n# lic\n\na: 1\n---\nb: 2\n",
+            "---\nb: 2\n",
+            &format!("{GOES}lic"),
+        ),
+    ] {
+        let changed = without_document(text, 0).unwrap();
+        let notes: Vec<_> = changed.notes.iter().map(|note| note.message.as_str()).collect();
+        assert_eq!(
+            (changed.text.as_str(), notes.concat().as_str()),
+            (expected, note),
+            "{text:?}"
+        );
+    }
 }
