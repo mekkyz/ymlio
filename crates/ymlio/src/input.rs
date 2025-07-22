@@ -11,6 +11,7 @@ use std::path::{Component, Path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use ymlio_core::lint::lint;
 use ymlio_core::suggest::closest;
+use ymlio_core::text::on_one_line;
 use ymlio_core::{Tree, is_yaml_name, parse, text};
 
 pub(crate) const STANDARD_INPUT: &str = "-";
@@ -78,27 +79,29 @@ pub(crate) fn check_input(call: &Call) -> Result<()> {
 }
 
 pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
+    let shown = on_one_line(name);
     if Path::new(name).is_dir() {
         let paths = format!(
             "name a file in it, or list the values of all files with ymlio paths {}",
             shell_word(name)
         );
-        return Failure::new(format!("{name} is a folder")).tip(paths);
+        return Failure::new(format!("{shown} is a folder")).tip(paths);
     }
     match error.kind() {
         ErrorKind::NotFound => {
-            let failure = Failure::new(format!("there is no file {name}"));
+            let failure = Failure::new(format!("there is no file {shown}"));
             match similar_name(name, |entry| entry.to_str().is_some_and(is_yaml_name)) {
                 Some(similar) => failure.tip(call.did_you_mean(name, &similar)),
                 None => failure.tip("check the name and the folder you are in"),
             }
         }
-        ErrorKind::PermissionDenied => Failure::new(format!("no permission to read {name}")),
-        _ => Failure::new(format!("{name} cannot be read: {error}")),
+        ErrorKind::PermissionDenied => Failure::new(format!("no permission to read {shown}")),
+        _ => Failure::new(format!("{shown} cannot be read: {error}")),
     }
 }
 
 pub(crate) fn explain_folder(name: &str, error: &Error) -> Failure {
+    let name = on_one_line(name);
     Failure::new(match error.kind() {
         ErrorKind::PermissionDenied => format!("no permission to read the folder {name}"),
         _ => format!("the folder {name} cannot be read: {error}"),
@@ -114,6 +117,7 @@ pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Opt
     let names: Vec<String> = entries
         .filter_map(|entry| Some(entry.ok()?.path()).filter(|path| is_wanted(path)))
         .filter_map(|path| Some(path.file_name()?.to_str()?.to_string()))
+        .filter(|name| !name.contains(['\n', '\r']))
         .collect();
     let same_start =
         |name: &&str| name.rsplit_once('.').map(|(start, _)| start) == wrong.rsplit_once('.').map(|(start, _)| start);

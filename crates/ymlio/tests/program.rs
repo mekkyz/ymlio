@@ -678,6 +678,20 @@ fn a_file_name_starts_no_line_of_its_own() {
             assert!(!ran.messages.contains("\n::error"), "{}", ran.messages);
         }
     }
+    let place = Workplace::new(&[("a.yml", "a: 1\n")]);
+    std::os::unix::fs::symlink(place.path("a.yml"), place.path("b\n::error::c.yml")).unwrap();
+    for arguments in [
+        ["lint", "."],
+        ["lint", "d\n::error::e.yml"],
+        ["lint", "d\n::error::*.yml"],
+    ] {
+        let ran = place.run(&arguments);
+        assert!(
+            ran.messages.contains("::error::") && !ran.messages.contains("\n::error"),
+            "{}",
+            ran.messages
+        );
+    }
 }
 
 #[cfg(target_os = "linux")]
