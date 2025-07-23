@@ -70,6 +70,20 @@ impl Editor<'_> {
         })
     }
 
+    /// Like [`Editor::set_in_documents`], with a value for each place.
+    pub fn set_each_in_documents(
+        &mut self,
+        values: Vec<((usize, Path), String)>,
+        options: SetOptions,
+    ) -> Result<&mut Self> {
+        let (places, values) = values.into_iter().unzip();
+        self.set_step(SetStep {
+            places,
+            values,
+            options,
+        })
+    }
+
     pub(super) fn set_step(&mut self, step: SetStep) -> Result<&mut Self> {
         let values: Vec<_> = step.values.iter().map(|value| self.given(value)).collect();
         let change = |text: &Places, target: &Target| {
@@ -847,6 +861,42 @@ mod tests {
             let mut editor = Editor::new(&tree).unwrap();
             editor.set_in_documents(&places, "2", OPTIONS).unwrap();
             assert_eq!(editor.finish().unwrap().text, text("    b: 2\n"));
+        }
+    }
+
+    #[test]
+    fn each_place_gets_its_own_value() {
+        // the same paths are in every document
+        let document = |new: &dyn Fn(usize) -> String| {
+            let entry = |number: usize| format!("  s{number}: {{a: 1, image: {}}} # c\n", new(number));
+            format!("top: {}\nm:\n{}", new(20), (0..20).map(entry).collect::<String>())
+        };
+        for documents in [1, 3, 20] {
+            let all = |new: &dyn Fn(usize, usize) -> String| {
+                let text = |number| document(&|entry| new(number, entry));
+                (0..documents).map(text).collect::<Vec<_>>().join("---\n")
+            };
+            let text = all(&|_, _| "old".into());
+            let tree = parse(&text).valid().unwrap();
+            let places = [every(&tree, "m[*].image"), targets("top", 0..documents)].concat();
+            let value = |(document, path): &(usize, Path)| {
+                let entry = path.steps().get(1).and_then(Step::as_key).unwrap_or("s20");
+                format!("v{document}-{}", entry.trim_start_matches('s'))
+            };
+            let values: Vec<_> = places.iter().map(|place| (place.clone(), value(place))).collect();
+            let mut editor = Editor::new(&tree).unwrap();
+            editor.set_each_in_documents(values.clone(), OPTIONS).unwrap();
+            let done = editor.finish().unwrap();
+            assert_eq!(done.text, all(&|document, entry| format!("v{document}-{entry}")));
+            let changed: Vec<_> = done
+                .changes
+                .into_iter()
+                .map(|one| match one.action {
+                    crate::Action::Replace(value) => ((one.document, one.path), value),
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            assert_eq!(changed, values);
         }
     }
 

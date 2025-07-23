@@ -218,7 +218,8 @@ fn without_nested(targets: Vec<Target>, work: &Work) -> Result<Vec<(usize, Path)
     let mut outer = Vec::new();
     for target in &targets {
         match (around(target), work) {
-            (None, _) => outer.push(target.clone()),
+            // the outer one is no image
+            (None, _) | (Some(_), Work::Tag { .. }) => outer.push(target.clone()),
             (Some(_), Work::Delete { .. }) => {}
             (Some(around), Work::Set { .. }) => {
                 let message = format!("{} is inside of {around}, so both cannot be set", target.1);

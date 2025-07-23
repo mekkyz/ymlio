@@ -141,6 +141,11 @@ pub(crate) fn takes_one_value(call: &Call) -> bool {
     !["ymlio get", "ymlio paths", "ymlio set", "ymlio delete"].contains(&call.command().as_str())
 }
 
+/// `set --tag` only changes what is there.
+pub(crate) fn adds_keys(call: &Call) -> bool {
+    call.command() == "ymlio set" && !call.has("tag")
+}
+
 /// An error if it is not clear, such as for a key that appears twice.
 pub(crate) fn has_value(tree: &Tree, document: usize, address: &Address) -> ymlio_core::Result<bool> {
     match tree
@@ -478,7 +483,7 @@ impl Choice {
         let similar = path.map(|path| paths(tree, first, &path)).unwrap_or_default();
         match similar.first() {
             Some(similar) => failure.tip(call.did_you_mean(typed, &similar.to_string())),
-            None if call.command() == "ymlio set" && !misses_star(tree, first, address) => {
+            None if adds_keys(call) && !misses_star(tree, first, address) => {
                 failure.tip(format!("{} adds it", call.with("--create")))
             }
             None => failure,
@@ -602,7 +607,7 @@ impl Choice {
     fn document_for_new_key(&self, call: &Call, tree: &Tree, wanted: &Wanted) -> Option<String> {
         let address = wanted.address().filter(|address| address.count_stars() == 0)?;
         let is_open = self.document.is_none() && !self.has_all && !self.has_conditions();
-        if !is_open || call.command() != "ymlio set" || tree.documents().len() < 2 {
+        if !is_open || !adds_keys(call) || tree.documents().len() < 2 {
             return None;
         }
         match tree.documents_without_last(address).as_slice() {

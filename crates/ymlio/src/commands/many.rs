@@ -97,7 +97,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     for change in &changes {
         say_notes(&change.place, &change.after.notes);
     }
-    if request.tag.is_none() {
+    if !request.has_tag() {
         say_lacking(&count.lacking, request);
     }
     if !request.is_trial && !changes.is_empty() {

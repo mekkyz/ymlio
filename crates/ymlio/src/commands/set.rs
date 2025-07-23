@@ -104,7 +104,7 @@ fn run(call: &Call) -> Result<Answer> {
         });
     }
     call.only_one("text", "yaml")?;
-    let tag = new_tag(call, &steps)?;
+    let steps = with_new_tag(call, steps)?;
     let read_as = match (call.has("text"), call.has("yaml")) {
         (true, _) => ReadAs::Text,
         (_, true) => ReadAs::Yaml,
@@ -118,25 +118,25 @@ fn run(call: &Call) -> Result<Answer> {
             creates_path: call.has("create"),
         },
         is_trial: call.has("dry-run"),
-        tag,
         has_json: wants_json_of_changes(call, &named.file)?,
     };
     change(call, &named.file, &request)
 }
 
-fn new_tag(call: &Call, steps: &[Work]) -> Result<Option<NewTag>> {
+fn with_new_tag(call: &Call, steps: Vec<Work>) -> Result<Vec<Work>> {
     if !call.has("tag") {
-        return Ok(None);
+        return Ok(steps);
     }
     for other in ["text", "yaml", "create"] {
         if call.has(other) {
             return Err(Failure::wrong_use(format!("use --tag or --{other}, not both")));
         }
     }
-    let [Work::Set { value, .. }] = steps else {
+    let [Work::Set { wanted, value }] = steps.as_slice() else {
         return Err(Failure::wrong_use("--tag takes one PATH and one VALUE"));
     };
-    NewTag::read(value).map(Some)
+    let (wanted, tag) = (wanted.clone(), NewTag::read(value)?);
+    Ok(vec![Work::Tag { wanted, tag }])
 }
 
 /// Helps somebody who writes `PATH=VALUE` as for other programs.

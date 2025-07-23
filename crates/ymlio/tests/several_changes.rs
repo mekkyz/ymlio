@@ -1893,6 +1893,11 @@ fn a_change_with_a_deeper_key_keeps_the_question_in_its_tip() {
             tips,
             [format!("if that is right: {same}"), format!("did you mean {deeper}")]
         );
+        let tips = ask(&place, &["set", file, "[**].image", "*:2", "--tag"], &[]);
+        assert_eq!(
+            tips[0],
+            format!("if that is right: {}", same.replace(" q ", " '*:2' --tag "))
+        );
         let tips = ask(&place, &["delete", file, "[**].image"], &[]);
         assert_eq!((tips.len(), tips[0].as_str()), (2, take_away));
     }

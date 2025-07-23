@@ -136,9 +136,15 @@ ghcr.io/shop/cart:2.1.0
 ghcr.io/shop/web:2.1.0
 ```
 
-An image with a variable as its tag, such as `web:${TAG}`, stays as it is, and a note counts them. A digest behind the old tag
-(`@sha256:…`) goes, because it belongs to the old image. To pin the new one, write it behind the tag. If no image has this name, the exit
-code is 2.
+Only a text can be an image, so a number or `true` at the same path stays. The rest depends on what is there now:
+
+- **A variable in the name:** `${REGISTRY}/web:2.0` becomes `${REGISTRY}/web:2.1.0`. The name is compared as it is written, so `*/web` fits
+  here and `ghcr.io/shop/*` does not.
+- **A variable as the tag**, such as `web:${TAG}`, or as all of it, such as `${IMAGE}`: the image stays as it is, and a note counts them.
+- **A digest** (`@sha256:…`): it goes with the old tag, because it belongs to the old image. If the image has the new tag already, the digest
+  stays too. To pin the new image, write its digest behind the tag.
+
+If no image has this name, the exit code is 2. `--tag` never adds a key, so a wrong path is an error too.
 
 ## Helm and Kustomize
 

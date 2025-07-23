@@ -12,11 +12,12 @@ use crate::conditions::{Condition, EmptyKeys, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::{STANDARD_INPUT, shown_name};
 use crate::output::{plural, say_note};
-use crate::places::{Wanted, has_value, line_in_list};
+use crate::places::{Named, Wanted, has_value, line_in_list};
 use crate::spelling::{Spelling, Word};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use ymlio_core::{
-    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, Step, TokenKind, Tree, parse,
+    Action, Address, Change, Changed, Editor, Kind, Note, Path, Problem, ReadAs, SetOptions, Step, TokenKind, Tree,
+    parse,
 };
 
 pub(super) struct FileChange {
@@ -58,9 +59,10 @@ pub(super) struct Count {
     conditions: Vec<Spelling>,
 }
 
+/// An image that several places have through an alias counts once.
 #[derive(Default)]
 struct Images {
-    fitting: usize,
+    has_fitting: bool,
     lost_digests: usize,
     with_variables: usize,
 }
@@ -151,24 +153,26 @@ impl Count {
 
     /// Stops if `set --tag` finds no image, and says what is special about the others.
     pub(super) fn check_images(&self, call: &Call, request: &Request, place: &str) -> Result<()> {
-        let (Some(tag), Some(work)) = (&request.tag, request.steps.first()) else {
+        let [Work::Tag { wanted, tag }] = request.steps.as_slice() else {
             return Ok(());
         };
         let place = shown_name(place);
         let images = &self.images;
-        if images.with_variables > 0 {
-            let what = plural(images.with_variables, "image");
-            say_note(format!("{place}: {what} with a variable in the tag, left as it is"));
+        let count = images.with_variables;
+        if count > 0 {
+            let what = plural(count, "image");
+            let stay = if count == 1 { "it is" } else { "they are" };
+            say_note(format!("{place}: {what} with the tag in a variable, left as {stay}"));
         }
-        if images.fitting == 0 && images.with_variables == 0 {
-            let path = work.wanted().address().map(ToString::to_string).unwrap_or_default();
-            let failure = Failure::new(format!("no image at {path} has the name {}", tag.name())).in_file(place);
-            let tip = call.file().filter(|file| file != STANDARD_INPUT);
-            let tip = tip.map(|file| {
-                let words = [&file, &path].map(|word| shell_word(word)).join(" ");
-                format!("{} shows the images", suggested(format!("ymlio get {words}")))
-            });
-            return Err(failure.tip(tip.unwrap_or_default()));
+        let is_left_out = |seen: &Seen| !seen.has_target && seen.left_out > 0;
+        if !images.has_fitting && count == 0 && !self.seen.iter().any(is_left_out) {
+            let none_at = |typed: &str| Failure::new(format!("no image at {typed} has the name {}", tag.name()));
+            let failure = match wanted {
+                Wanted::Path { typed, .. } => none_at(typed).in_file(place),
+                // it names the file already
+                Wanted::Line { typed, .. } => none_at(typed),
+            };
+            return Err(failure.tip(lists_values(call, wanted).unwrap_or_default()));
         }
         if images.lost_digests > 0 {
             let what = plural(images.lost_digests, "digest");
@@ -184,7 +188,7 @@ impl Count {
         for work in &request.steps {
             let path = work.wanted().address().map(ToString::to_string).unwrap_or_default();
             let count = self.lacking.iter().filter(|lacking| lacking.wanted == path).count();
-            if count == 0 || matches!(work, Work::Delete { .. }) {
+            if count == 0 || !matches!(work, Work::Set { .. }) {
                 continue;
             }
             let (have, stay) = if count == 1 {
@@ -268,6 +272,10 @@ fn only_deeper(call: &Call, request: &Request, spelling: &Spelling, condition: &
             Work::Set {
                 wanted: Wanted::Path { typed, .. },
                 ..
+            }
+            | Work::Tag {
+                wanted: Wanted::Path { typed, .. },
+                ..
             },
         ] = request.steps.as_slice()
         else {
@@ -309,7 +317,7 @@ impl Changing<'_> {
             let mut seen = Seen::default();
             let found = self.find(number, work, again.as_ref(), &editor, &mut seen, count)?;
             is_meant |= seen.has_target || seen.lacking > 0;
-            if let Some(tag) = &self.request.tag {
+            if let Work::Tag { tag, .. } = work {
                 values.extend(self.set_tag(tag, work, found, &mut editor, count)?);
                 continue;
             }
@@ -461,40 +469,57 @@ impl Changing<'_> {
         editor: &mut Editor,
         count: &mut Count,
     ) -> Result<Vec<ChangedValue>> {
-        let mut groups: BTreeMap<String, Vec<(usize, Path)>> = BTreeMap::new();
+        let (mut known, mut new) = (HashSet::new(), Vec::new());
         for (document, path) in places {
             let found = self.tree.find(document, &path);
-            let value = found.and_then(|found| self.tree.resolve(found.value));
-            let is_image = |value: &NodeId| {
-                let is_single = self.tree.node(*value).kind == Kind::Scalar;
-                is_single && self.tree.bare_action(*value).is_none()
-            };
-            let Some(value) = value.ok().filter(is_image) else {
+            let found = found.map_err(|problem| self.nothing_there(work, (document, &path), problem))?;
+            let Ok(value) = self.tree.resolve(found.value) else {
                 continue;
             };
+            if self.tree.node(value).kind != Kind::Scalar || self.tree.type_name(value) != "str" {
+                continue;
+            }
+            let is_first = usize::from(known.insert(value));
             match tag.fit(&self.tree.value(value)) {
-                image_tag::Fit::No => {}
-                image_tag::Fit::HasVariable => count.images.with_variables += 1,
-                image_tag::Fit::Yes { new, loses_digest } => {
-                    count.images.fitting += 1;
-                    count.images.lost_digests += usize::from(loses_digest);
-                    groups.entry(new).or_default().push((document, path));
+                image_tag::Fit::No => continue,
+                image_tag::Fit::HasVariable => {
+                    count.images.with_variables += is_first;
+                    continue;
+                }
+                image_tag::Fit::Same => count.same += 1,
+                image_tag::Fit::Yes { image, loses_digest } => {
+                    if self.tree.is_template() {
+                        // the template decides about a value with an action
+                        let shown = self.tree.get(document, &path);
+                        shown.map_err(|problem| Failure::from(problem).in_file(self.source.shown_name()))?;
+                    }
+                    count.images.lost_digests += if loses_digest { is_first } else { 0 };
+                    new.push(((document, path), image));
                 }
             }
+            count.images.has_fitting = true;
         }
-        let mut values = Vec::new();
-        for (value, places) in groups {
-            let wanted = work.wanted().clone();
-            let text = editor.text().to_string();
-            values.extend(self.set(&Work::Set { wanted, value }, &parse(&text), places, editor, count)?);
+        // an image is a text, also if it looks like a number
+        let options = SetOptions {
+            read_as: ReadAs::Text,
+            creates_path: false,
+        };
+        let places: Vec<(usize, Path)> = new.iter().map(|(place, _)| place.clone()).collect();
+        let result = editor.set_each_in_documents(new, options).map(drop);
+        result.map_err(|place| self.cannot_set(self.tree, work, &places, place))?;
+        Ok(changed_values(self.tree, places, editor, count))
+    }
+
+    /// The same as for a value that is not there without `--tag`, but nothing adds it.
+    fn nothing_there(&self, work: &Work, place: (usize, &Path), problem: Problem) -> Failure {
+        let (wanted, options) = (work.wanted(), self.request.options);
+        match check_value(self.call, self.source, self.tree, place, wanted, "", options) {
+            Err(mistake) => mistake,
+            Ok(()) => {
+                let choice = &self.request.choice;
+                choice.explain(self.call, self.source, self.tree, wanted, problem)
+            }
         }
-        values.sort_by_key(|value| {
-            self.tree
-                .find(value.document, &value.path)
-                .map(|found| found.value)
-                .ok()
-        });
-        Ok(values)
     }
 
     /// Writes one value in all these places and lists what changed.
@@ -531,32 +556,7 @@ impl Changing<'_> {
                 _ => failure,
             }
         })?;
-        let after = editor.text().to_string();
-        let after = parse(&after);
-        if after.text() == now.text() {
-            count.same += places.len();
-            return Ok(Vec::new());
-        }
-        let mut values = Vec::new();
-        for (document, path) in places {
-            if is_same(now, &after, document, &path) {
-                count.same += 1;
-                continue;
-            }
-            let (line, old) = old_value(now, document, &path).unzip();
-            let path = new_path(&after, document, &path);
-            let added = || after.find(document, &path).map(|found| line_in_list(&after, &found));
-            values.push(ChangedValue {
-                document,
-                // a place such as `users[+].name` is not found again
-                line: line.or_else(|| added().ok()).unwrap_or_else(|| "1".into()),
-                line_after: None,
-                old,
-                new: Some(text_of(&after, document, &path)),
-                path,
-            });
-        }
-        Ok(values)
+        Ok(changed_values(now, places, editor, count))
     }
 
     pub(super) fn look_at_conditions(&self, count: &mut Count) -> Result<()> {
@@ -659,6 +659,54 @@ impl Changing<'_> {
         }
         Ok(targets)
     }
+}
+
+/// Lists what changed in these places, and counts the others.
+fn changed_values(now: &Tree, places: Vec<(usize, Path)>, editor: &Editor, count: &mut Count) -> Vec<ChangedValue> {
+    let after = parse(editor.text());
+    if after.text() == now.text() {
+        count.same += places.len();
+        return Vec::new();
+    }
+    let mut values = Vec::new();
+    for (document, path) in places {
+        if is_same(now, &after, document, &path) {
+            count.same += 1;
+            continue;
+        }
+        let (line, old) = old_value(now, document, &path).unzip();
+        let path = new_path(&after, document, &path);
+        let added = || after.find(document, &path).map(|found| line_in_list(&after, &found));
+        values.push(ChangedValue {
+            document,
+            // a place such as `users[+].name` is not found again
+            line: line.or_else(|| added().ok()).unwrap_or_else(|| "1".into()),
+            line_after: None,
+            old,
+            new: Some(text_of(&after, document, &path)),
+            path,
+        });
+    }
+    values
+}
+
+/// The command that lists what is at this place.
+fn lists_values(call: &Call, wanted: &Wanted) -> Option<String> {
+    let file = call.file().filter(|file| Named::read(file).file != STANDARD_INPUT)?;
+    let mut command = format!("ymlio paths {}", shell_word(&file));
+    if let Wanted::Path { typed, address } = wanted {
+        // `paths` would ask for one of the documents
+        if address.count_stars() == 0 && call.has("all-documents") {
+            return None;
+        }
+        command = format!("{command} {}", shell_word(typed));
+        for flag in ["document", "where", "without"] {
+            for value in call.values(flag) {
+                command = format!("{command} --{flag} {}", shell_word(&value));
+            }
+        }
+    }
+    Some(format!("{} lists what is there", suggested(command)))
 }
 
 fn old_value(tree: &Tree, document: usize, path: &Path) -> Option<(String, String)> {
