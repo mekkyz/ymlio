@@ -247,8 +247,9 @@ fn role(action: &str) -> Role {
     if inside.starts_with("/*") || inside.starts_with('$') && is_assignment(inside) {
         return Role::Nothing;
     }
+    // {{ block_size }} and {{ end2 }} are names
     let word = inside
-        .split(|letter: char| !letter.is_ascii_alphabetic())
+        .split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_')
         .next()
         .unwrap_or_default();
     match word {
@@ -511,6 +512,9 @@ mod tests {
         for (action, expected) in [
             ("{{-if x}}", Role::Opens),
             ("{{ iffy }}", Role::Alone),
+            ("{{ block_size }}", Role::Alone),
+            ("{{ end2 }}", Role::Alone),
+            ("{% if_x %}", Role::Alone),
             ("{{ $end }}", Role::Alone),
             ("{{ .end }}", Role::Alone),
             ("{%- endif -%}", Role::Ends),
