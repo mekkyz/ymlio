@@ -1,6 +1,6 @@
 //! Finds the value that is meant: by its path or its line, and in one of several documents.
 
-use crate::command_line::{Call, completion, shell_word, suggested};
+use crate::command_line::{Call, completion, example, shell_word, suggested};
 use crate::conditions::{Condition, Conditions, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, is_same_file, shown_name};
@@ -218,6 +218,15 @@ pub(crate) fn document_names(tree: &Tree) -> Vec<String> {
     titles.iter().enumerate().map(name).collect()
 }
 
+/// The same command for this document if the file has several.
+pub(crate) fn in_document(command: String, tree: &Tree, document: usize) -> String {
+    let names = document_names(tree);
+    match names.get(document).filter(|_| names.len() > 1) {
+        Some(name) => format!("{command} --document {}", shell_word(name)),
+        None => command,
+    }
+}
+
 /// Which documents of a file are meant.
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Choice {
@@ -370,6 +379,19 @@ impl Choice {
         self.explain(call, source, tree, wanted, problem)
     }
 
+    /// A path with the flags for the same documents, for `get`, which has no `--all-documents`.
+    pub(crate) fn as_words(&self, path: &Address) -> String {
+        let shown = shell_word(&path.to_string());
+        let all = (self.has_all && path.count_stars() == 0).then(|| format!("--where {shown}"));
+        let document = self
+            .document
+            .as_ref()
+            .map(|name| format!("--document {}", shell_word(name)));
+        let conditions = self.conditions.iter().map(Condition::as_words);
+        let words = [shown.clone()].into_iter().chain(document).chain(all).chain(conditions);
+        words.collect::<Vec<_>>().join(" ")
+    }
+
     pub(crate) fn has_document(&self) -> bool {
         self.document.is_some()
     }
@@ -483,9 +505,7 @@ impl Choice {
         let similar = path.map(|path| paths(tree, first, &path)).unwrap_or_default();
         match similar.first() {
             Some(similar) => failure.tip(call.did_you_mean(typed, &similar.to_string())),
-            None if adds_keys(call) && !misses_star(tree, first, address) => {
-                failure.tip(format!("{} adds it", call.with("--create")))
-            }
+            None if adds_keys(call) && !misses_star(tree, first, address) => failure.tip(call.create_adds_it()),
             None => failure,
         }
     }
@@ -586,7 +606,7 @@ impl Choice {
             && is_no_list
             && let Some(list) = address.list_of_new_item().filter(|list| list.count_stars() == 0)
         {
-            return failure.tip(needs_a_list(source, &list));
+            return failure.tip(needs_a_list(source, tree, self.document_of(tree, &list), &list));
         }
         if let Wanted::Path { typed, address } = wanted
             && is_no_list
@@ -658,7 +678,7 @@ impl Choice {
         };
         let name = words.next().filter(|word| word.contains('/') && !word.contains('{'));
         let first = name.filter(leads_there).unwrap_or(number);
-        failure.tip(call.with(&format!("--document {}", shell_word(first))))
+        failure.tip(example(call.with(&format!("--document {}", shell_word(first)))))
     }
 
     fn document_of(&self, tree: &Tree, address: &Address) -> usize {
@@ -672,13 +692,14 @@ impl Choice {
 }
 
 /// ymlio does not make a list of a single entry, because the program that reads the file may not take one.
-fn needs_a_list(source: &Source, list: &Address) -> String {
+fn needs_a_list(source: &Source, tree: &Tree, document: usize, list: &Address) -> String {
     let dash = "every item of a list has a dash in front of it";
     if source.name == STANDARD_INPUT {
         return dash.into();
     }
     let part = [&source.name, &list.to_string()].map(|word| shell_word(word)).join(" ");
-    format!("{dash}, {} opens this part", suggested(format!("ymlio edit {part}")))
+    let command = in_document(format!("ymlio edit {part}"), tree, document);
+    format!("{dash}, {} opens this part", suggested(command))
 }
 
 fn titles_of_documents(tree: &Tree) -> Vec<String> {

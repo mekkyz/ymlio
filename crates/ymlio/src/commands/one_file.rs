@@ -12,12 +12,12 @@ use crate::conditions::{Condition, EmptyKeys, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::{STANDARD_INPUT, shown_name};
 use crate::output::{plural, say_note};
-use crate::places::{Named, Wanted, has_value, line_in_list};
+use crate::places::{Choice, Named, Wanted, has_value, line_in_list};
 use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
 use ymlio_core::{
-    Action, Address, Change, Changed, Editor, Kind, Note, Path, Problem, ReadAs, SetOptions, Step, TokenKind, Tree,
-    parse,
+    Action, Address, Change, Changed, Editor, Kind, Note, Path, Position, Problem, ReadAs, SetOptions, Step, TokenKind,
+    Tree, parse,
 };
 
 pub(super) struct FileChange {
@@ -114,8 +114,13 @@ impl Count {
             Some(Failure::new(message).tip(tip.unwrap_or_else(|| TAKE_AWAY.into())))
         };
         let words = self.words(request);
+        let paths: Vec<&Address> = request
+            .steps
+            .iter()
+            .filter_map(|work| work.wanted().address())
+            .collect();
         let of_condition = |(spelling, condition): (&Spelling, &Condition)| {
-            let mistake = spelling.mistake(call, &words);
+            let mistake = spelling.mistake(call, &words, &paths);
             let mistake = mistake.or_else(|| only_deeper(call, request, spelling, condition));
             mistake.or_else(|| idle(spelling))
         };
@@ -125,7 +130,7 @@ impl Count {
             return condition;
         }
         let path = |(spelling, work): (&Option<Spelling>, &Work)| {
-            let failure = spelling.as_ref()?.mistake(call, &words)?;
+            let failure = spelling.as_ref()?.mistake(call, &words, &paths)?;
             Some(if work.can_add() {
                 failure.tip("--create adds it as a new key")
             } else {
@@ -172,7 +177,7 @@ impl Count {
                 // it names the file already
                 Wanted::Line { typed, .. } => none_at(typed),
             };
-            return Err(failure.tip(lists_values(call, wanted).unwrap_or_default()));
+            return Err(failure.tip(lists_values(call, &request.choice, wanted).unwrap_or_default()));
         }
         if images.lost_digests > 0 {
             let what = plural(images.lost_digests, "digest");
@@ -325,13 +330,16 @@ impl Changing<'_> {
                 values.extend(self.set(work, again.as_ref().unwrap_or(self.tree), found, &mut editor, count)?);
                 continue;
             }
+            let choice = &self.request.choice;
+            let explain = |problem| choice.explain(self.call, self.source, self.tree, work.wanted(), problem);
             for (document, path) in found {
                 let (line, old) = old_value(self.tree, document, &path).unzip();
-                if deleted.add(self.tree, document, path.clone()).map_err(in_file)? {
+                if deleted.add(self.tree, document, path.clone()).map_err(explain)? {
                     values.push(ChangedValue {
                         document,
                         line: line.unwrap_or_default(),
                         line_after: None,
+                        place: path.clone(),
                         path,
                         old,
                         new: None,
@@ -670,11 +678,12 @@ fn changed_values(now: &Tree, places: Vec<(usize, Path)>, editor: &Editor, count
     }
     let mut values = Vec::new();
     for (document, path) in places {
-        if is_same(now, &after, document, &path) {
+        if is_same((now, &path), (&after, &path), document) {
             count.same += 1;
             continue;
         }
         let (line, old) = old_value(now, document, &path).unzip();
+        let place = place_of_new_item(&after, document, &path);
         let path = new_path(&after, document, &path);
         let added = || after.find(document, &path).map(|found| line_in_list(&after, &found));
         values.push(ChangedValue {
@@ -685,26 +694,18 @@ fn changed_values(now: &Tree, places: Vec<(usize, Path)>, editor: &Editor, count
             old,
             new: Some(text_of(&after, document, &path)),
             path,
+            place,
         });
     }
     values
 }
 
 /// The command that lists what is at this place.
-fn lists_values(call: &Call, wanted: &Wanted) -> Option<String> {
+fn lists_values(call: &Call, choice: &Choice, wanted: &Wanted) -> Option<String> {
     let file = call.file().filter(|file| Named::read(file).file != STANDARD_INPUT)?;
     let mut command = format!("ymlio paths {}", shell_word(&file));
-    if let Wanted::Path { typed, address } = wanted {
-        // `paths` would ask for one of the documents
-        if address.count_stars() == 0 && call.has("all-documents") {
-            return None;
-        }
-        command = format!("{command} {}", shell_word(typed));
-        for flag in ["document", "where", "without"] {
-            for value in call.values(flag) {
-                command = format!("{command} --{flag} {}", shell_word(&value));
-            }
-        }
+    if let Wanted::Path { address, .. } = wanted {
+        command = format!("{command} {}", choice.as_words(address));
     }
     Some(format!("{} lists what is there", suggested(command)))
 }
@@ -724,13 +725,33 @@ fn new_path(after: &Tree, document: usize, path: &Path) -> Path {
     list.join(Step::Index(count.saturating_sub(1)))
 }
 
+/// The same with the number of every new item, also in front of a key and for the `-` of a JSON Pointer.
+fn place_of_new_item(after: &Tree, document: usize, path: &Path) -> Path {
+    let is_new = |step: &Step| step.as_position() == Some(Position::End);
+    if !path.steps().iter().any(is_new) {
+        return path.clone();
+    }
+    let mut place = Path::default();
+    for step in path.steps() {
+        let around = after
+            .find(document, &place)
+            .and_then(|found| after.resolve(found.value));
+        let list = around.ok().filter(|around| after.node(*around).kind == Kind::List);
+        place = place.join(match list.filter(|_| is_new(step)) {
+            Some(list) => Step::Index(after.children(list).count().saturating_sub(1)),
+            None => step.clone(),
+        });
+    }
+    place
+}
+
 fn text_of(tree: &Tree, document: usize, path: &Path) -> String {
     tree.get(document, path).map(|shown| shown.text).unwrap_or_default()
 }
 
 /// True if a value is written as before, with the comment behind it.
-fn is_same(before: &Tree, after: &Tree, document: usize, path: &Path) -> bool {
-    let written = |tree: &Tree| {
+pub(super) fn is_same((before, old): (&Tree, &Path), (after, new): (&Tree, &Path), document: usize) -> bool {
+    let written = |tree: &Tree, path: &Path| {
         let found = tree.find(document, path).ok()?;
         let value = tree.node(found.value);
         let start = found.key.map_or(value.outer_start, |key| tree.node(key).outer_start);
@@ -738,7 +759,7 @@ fn is_same(before: &Tree, after: &Tree, document: usize, path: &Path) -> bool {
         let text = tree.text().get(start as usize..end)?.to_string();
         Some((text, comment_behind(tree, end).map(str::to_string)))
     };
-    written(before).is_some_and(|text| written(after) == Some(text))
+    written(before, old).is_some_and(|text| written(after, new) == Some(text))
 }
 
 /// The comment on the rest of this line.

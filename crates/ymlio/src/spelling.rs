@@ -1,6 +1,6 @@
 //! Keys that none of the files has, and the ones that were probably meant.
 
-use crate::command_line::{Call, shell_word};
+use crate::command_line::{Call, example, shell_word, suggested};
 use crate::conditions::{AtEntries, Condition, Conditions, Fit, OtherValue};
 use crate::failure::{Failure, Result};
 use crate::files::read_content;
@@ -86,7 +86,7 @@ fn insert_command(call: &Call, typed: &str) -> Option<String> {
         pointer = format!("{pointer}/{name}");
     }
     let file = call.value("file").filter(|file| Named::read(file).line.is_none())?;
-    let is_set = call.command() == "ymlio set" && file != STANDARD_INPUT && !std::path::Path::new(&file).is_dir();
+    let is_set = call.command() == "ymlio set" && file != STANDARD_INPUT && std::path::Path::new(&file).is_file();
     if !is_set {
         return None;
     }
@@ -100,9 +100,14 @@ fn insert_command(call: &Call, typed: &str) -> Option<String> {
     let print = if patch.contains('\\') { "printf '%s\\n'" } else { "echo" };
     let document = document_flag(call, &file)?;
     let trial = if call.has("dry-run") { " --dry-run" } else { "" };
+    let command = format!("{print} {patch} | ymlio patch {} -{document}{trial}", shell_word(&file));
+    let does_all = words.len() == 2
+        && !["where", "without", "all-documents"]
+            .iter()
+            .any(|flag| call.is_given(flag));
     Some(format!(
-        "[+] adds an item at the end, and this puts one in front of [{position}]: {print} {patch} | ymlio patch {} -{document}{trial}",
-        shell_word(&file)
+        "[+] adds an item at the end, and this puts one in front of [{position}]: {}",
+        if does_all { suggested(command) } else { command }
     ))
 }
 
@@ -252,7 +257,18 @@ pub(crate) fn as_condition(call: &Call, typed: &str, address: &Address) -> Optio
         "ymlio get" | "ymlio paths" | "ymlio set" | "ymlio delete"
     );
     let (path, condition) = address.for_entries_of_map().filter(|_| takes_conditions)?;
-    let command = call.with_condition(typed, &path.to_string(), &condition);
+    let has_other_paths = match call.command().as_str() {
+        "ymlio set" => call.values("words").len() > 2,
+        "ymlio delete" => call.values("words").len() > 1,
+        _ => false,
+    };
+    let has_star = |flag: &&str| call.values(flag).iter().any(|condition| condition.contains("[*"));
+    // the condition would not fit the other paths, or another one would not fit this path
+    let command = if has_other_paths || ["where", "without"].iter().any(has_star) {
+        format!("{} --where {}", shell_word(&path.to_string()), shell_word(&condition))
+    } else {
+        call.with_condition(typed, &path.to_string(), &condition)
+    };
     Some(format!(
         "[key=value] is an item of a list, for the entries of a map: {command}"
     ))
@@ -359,8 +375,8 @@ impl Spelling {
         (&self.typed, &self.address, &self.end)
     }
 
-    /// The failure if the key is most likely a mistake. The tip corrects it in all `words`, the paths and conditions.
-    pub(crate) fn mistake(&self, call: &Call, words: &[Word]) -> Option<Failure> {
+    /// The failure if the key is most likely a mistake. The tip corrects it in all `words`, the `paths` and conditions.
+    pub(crate) fn mistake(&self, call: &Call, words: &[Word], paths: &[&Address]) -> Option<Failure> {
         if let Some(condition) = self.condition.as_ref().filter(|_| !self.fits)
             && let Some((operator, right)) = condition.operator()
         {
@@ -374,7 +390,12 @@ impl Spelling {
         let meant = self.meant.as_ref().filter(|_| !self.is_there)?;
         let message = format!("nothing here has {}, but there is {meant}", self.address);
         let tip = corrected_everywhere(call, words, &self.address, meant).unwrap_or_else(|| self.tip(call, meant));
-        Some(Failure::new(message).tip(tip))
+        let has_new_star = self.address.count_stars() == 0 && meant.count_stars() > 0;
+        let is_shared = |path: &&Address| path.count_shared_stars(meant) > 0;
+        // a condition for the entries of one path is refused for another one
+        let is_refused =
+            has_new_star && paths.iter().any(|path| path.count_stars() > 0) && !paths.iter().all(is_shared);
+        Some(Failure::new(message).tip(if is_refused { example(tip) } else { tip }))
     }
 
     /// The command with the closest key for a `--where`, if no file has the one that was typed.

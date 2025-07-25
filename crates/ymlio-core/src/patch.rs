@@ -282,7 +282,18 @@ fn remove(places: &Places, document: usize, path: &Path) -> Result<Done> {
         let message = "the whole document cannot be removed";
         return Err(Problem::new("wrong-path", message, "name a key or an item in it"));
     }
-    delete::delete(places, document, path)
+    let mut done = delete::delete(places, document, path)?;
+    if let Some((around, step)) = path.split_last()
+        && let Some(Position::At(index)) = step.as_position()
+        && let Ok(found) = places.tree.find(document, &around)
+        && places.node(places.tree.resolve(found.value)?).kind == Kind::List
+    {
+        // as for a new item, so that nobody takes it for a key
+        for change in &mut done.changes {
+            change.path = around.join(Step::Index(index));
+        }
+    }
+    Ok(done)
 }
 
 fn replace(places: &Places, document: usize, path: &Path, value: &str) -> Result<Done> {
@@ -783,6 +794,20 @@ mod tests {
             patch("- - 1\n  - 2\n", r#"[{"op": "add", "path": "/0/0", "value": 0}]"#),
             "- - 0\n  - 1\n  - 2\n"
         );
+    }
+
+    #[test]
+    fn a_change_says_if_it_is_an_item_or_a_key() {
+        let tree = parse("l: [1, 2]\nm: {0: x, 1: y}\n");
+        let mut editor = Editor::new(&tree).unwrap();
+        let operations = "[{op: remove, path: /l/0}, {op: add, path: /l/-, value: 3}, {op: remove, path: /m/0}]";
+        editor.patch(0, operations).unwrap();
+        let changes = editor.finish().unwrap().changes;
+        let last: Vec<_> = changes
+            .iter()
+            .map(|change| change.path.steps().last().unwrap())
+            .collect();
+        assert_eq!(last, [&Step::Index(0), &Step::Index(1), &Step::Pointer("0".into())]);
     }
 
     #[test]

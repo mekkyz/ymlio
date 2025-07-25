@@ -129,6 +129,7 @@ fn delete_document(call: &Call, name: &str) -> Result<Answer> {
             document: number,
             line: String::new(),
             line_after: None,
+            place: path.clone(),
             path,
             old: Some(old),
             new: None,

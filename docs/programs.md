@@ -149,17 +149,21 @@ $ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always
 | Field | What it is |
 |---|---|
 | `written` | true if a file was written. False after a dry run, and if everything was right already |
-| `changes` | one entry for each value, with `file`, `document` and `path` as for `get` |
+| `changes` | what is different in the end, each value once, with `file`, `document` and `path` as for `get` |
 | `change` | `changed`, `added` or `removed` |
 | `old_line`, `new_line` | the line in the old and in the new file, if the value is there |
-| `old`, `new` | only with `--dry-run`: the text that `get` prints, because a value could be a password in a public log |
+| `old`, `new` | the text that `get` prints, without its last line break. Only with `--dry-run`, because a value could be a password in a public log |
 | `skipped` | files in a folder that were left out: `reason` is `template` or `link` |
 
-Notes stay on standard error, and the exit codes are the same as without JSON. For `patch`, each entry
-is one operation, `path` is a JSON Pointer as in the patch, and there are no lines and no values, because a later operation can move them.
-A `move` is one `removed` and one `added`. With `-` as the file, `--format json` needs `--dry-run`.
+Notes stay on standard error, and the exit codes are the same as without JSON. If `get` refuses a value, such as `{{ name }}` in a
+template, `old` and `new` have it as it is in the file. With `-` as the file, `--format json` needs `--dry-run`.
 
-After an error, `get`, `paths`, `set`, `delete` and `patch` print the errors in place of the list, and nothing was written:
+For `patch`, `path` is a JSON Pointer with the real position, so a new item at `/ports/-` has its number: for `removed` the position in the
+old file, otherwise the one in the new file. A `move` is one `removed` and one `added`, and a value at the place of a removed one is
+`changed`. What a later operation removes again is not listed, and there are no lines and no values.
+
+After an error, `get`, `paths`, `set`, `delete` and `patch` print the errors in place of the list. Nothing was written then, unless only the
+list could not be printed, for example into a file on a full disk:
 
 ```console
 $ ymlio set compose.yml 'services.*.restart' always --format json 2> /dev/null
@@ -170,7 +174,7 @@ $ ymlio set compose.yml 'services.*.restart' always --format json 2> /dev/null
 }
 ```
 
-`command` is a whole command that probably helps, for you to check. It is null if there is none, or if the one in `tips` is only an example,
+`command` is a whole command line that probably helps, for you to check. It is null if there is none, or if the one in `tips` is only an example,
 such as for one of several documents. The words in `message` and `tips` can change with every version, the fields and the exit code do not.
 The same error stands on standard error, for a file that cannot be read also with a possible repair. If a list is on standard output already,
 such as for a folder with one broken file, the errors are only there. So are those of the other commands, as in 1.0.

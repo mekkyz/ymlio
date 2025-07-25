@@ -1286,46 +1286,36 @@ fn an_image_that_is_not_there_is_named_as_typed() {
         ("k/a.yml", "kind: A\nimage: web:1\n"),
     ]);
     for (arguments, message, command) in [
-        (vec!["a.yml:1"], "no image at a.yml:1 has", Some("a.yml:1")),
-        (vec!["a.yml:2"], "no image at a.yml:2 has", Some("a.yml:2")),
-        (
-            vec!["a.yml:1", "--where", "a"],
-            "no image at a.yml:1 has",
-            Some("a.yml:1"),
-        ),
-        (
-            vec!["a.yml", "b[*]"],
-            "a.yml: no image at b[*] has",
-            Some("a.yml 'b[*]'"),
-        ),
+        (vec!["a.yml:1"], "no image at a.yml:1 has", "a.yml:1"),
+        (vec!["a.yml:2"], "no image at a.yml:2 has", "a.yml:2"),
+        (vec!["a.yml:1", "--where", "a"], "no image at a.yml:1 has", "a.yml:1"),
+        (vec!["a.yml", "b[*]"], "a.yml: no image at b[*] has", "a.yml 'b[*]'"),
         (
             vec!["several.yml", "image", "--document", "2"],
             "several.yml: no image at image has",
-            Some("several.yml image --document 2"),
+            "several.yml image --document 2",
         ),
         (
             vec!["several.yml", "image", "--where", "kind=B", "--without", "kind=A"],
             "several.yml: no image at image has",
-            Some("several.yml image --where kind=B --without kind=A"),
+            "several.yml image --where kind=B --without kind=A",
         ),
         (
             vec!["several.yml", "image", "--all-documents"],
             "several.yml: no image at image has",
-            None,
+            "several.yml image --where image",
         ),
         (
             vec!["k", "[**].image"],
             "k: no image at [**].image has",
-            Some("k '[**].image'"),
+            "k '[**].image'",
         ),
     ] {
         let at = arguments.iter().position(|word| word.starts_with("--"));
         let (words, flags) = arguments.split_at(at.unwrap_or(arguments.len()));
         let ran = place.run(&[&["set"], words, &["db:2", "--tag"], flags].concat());
-        let tip = command.map(|command| format!("\n  tip: ymlio paths {command} lists what is there\n"));
-        let expected = format!("error: {message} the name db\n{}", tip.unwrap_or_default());
+        let expected = format!("error: {message} the name db\n\n  tip: ymlio paths {command} lists what is there\n");
         assert_eq!((ran.code, ran.messages), (2, expected), "{arguments:?}");
-        let Some(command) = command else { continue };
         let words: Vec<&str> = command.split(' ').map(|word| word.trim_matches('\'')).collect();
         let listed = place.run(&[&["paths"], &words[..]].concat());
         assert!(listed.code == 0 && listed.output.contains("web:1"), "{command}");

@@ -8,7 +8,7 @@ use crate::command_line::{Call, shell_word, suggested};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::output::{one_line, plural, print_text, say_note, say_notes, some_of};
-use crate::places::{Choice, Wanted, adds_keys, document_names, misses_star};
+use crate::places::{Choice, Wanted, adds_keys, in_document, misses_star};
 use crate::preview::Changes;
 use crate::spelling::has_entries;
 use crate::writing::save;
@@ -158,6 +158,8 @@ pub(super) struct ChangedValue {
     /// Its line in the text after all changes, `None` if it is gone.
     pub(super) line_after: Option<String>,
     pub(super) path: Path,
+    /// The same with the number of a new item, for JSON.
+    pub(super) place: Path,
     pub(super) old: Option<String>,
     pub(super) new: Option<String>,
 }
@@ -377,15 +379,8 @@ fn own_value_tip(
     if tree.node(value).kind != Kind::Map || source.name == STANDARD_INPUT || map.is_empty() {
         return None;
     }
-    let mut command = format!(
-        "ymlio edit {} {}",
-        shell_word(&source.name),
-        shell_word(&map.to_string())
-    );
-    if tree.documents().len() > 1 {
-        let names = document_names(tree);
-        command = format!("{command} --document {}", shell_word(names.get(*document)?));
-    }
+    let words = [&source.name, &map.to_string()].map(|word| shell_word(word)).join(" ");
+    let command = in_document(format!("ymlio edit {words}"), tree, *document);
     Some(format!("{} opens {map}, for a value only there", suggested(command)))
 }
 
@@ -571,7 +566,7 @@ pub(super) fn check_value(
 ) -> Result<()> {
     match tree.find(document, path) {
         Ok(found) => {
-            check_action(call, source, tree, path, found.value, options.read_as)?;
+            check_action(call, source, tree, (document, path), found.value, options.read_as)?;
             if options.read_as == ReadAs::LikeBefore && !path.is_empty() {
                 check_collection(call, source, tree, (document, path), found.value, (wanted, value))?;
             }
@@ -601,7 +596,14 @@ pub(super) fn say_typed_break(
     }
 }
 
-fn check_action(call: &Call, source: &Source, tree: &Tree, path: &Path, old: NodeId, read_as: ReadAs) -> Result<()> {
+fn check_action(
+    call: &Call,
+    source: &Source,
+    tree: &Tree,
+    (document, path): (usize, &Path),
+    old: NodeId,
+    read_as: ReadAs,
+) -> Result<()> {
     let Some(action) = tree.bare_action(old) else {
         return Ok(());
     };
@@ -619,14 +621,15 @@ fn check_action(call: &Call, source: &Source, tree: &Tree, path: &Path, old: Nod
     if is_go {
         return Err(failure.tip("change the template itself"));
     }
-    let words = [name, &path.to_string(), action].map(shell_word).join(" ");
+    let words = [&source.name, &path.to_string(), action].map(shell_word).join(" ");
+    let command = in_document(format!("ymlio set {words} --text"), tree, document);
     let other = if is_helm_action(action) {
         "change the template itself".to_string()
     } else if action.contains(['"', '\'', '`']) {
         // a text in it could be a password
         String::new()
     } else {
-        format!("{} puts it in quotes", suggested(format!("ymlio set {words} --text")))
+        format!("{} puts it in quotes", suggested(command))
     };
     Err(failure.tip(other).tip(format!("{} replaces it", call.with("--yaml"))))
 }

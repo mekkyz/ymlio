@@ -66,7 +66,24 @@ impl Call {
     }
 
     pub(crate) fn corrected(&self, wrong: &str, right: &str) -> String {
-        corrected(&self.arguments, wrong, right)
+        corrected_from(self.start_of_paths(wrong), &self.arguments, wrong, right)
+    }
+
+    /// Behind the file if it is there and a path has the same name, because then only the path is wrong.
+    fn start_of_paths(&self, wrong: &str) -> usize {
+        let mut same = (1..).zip(&self.arguments).filter(|(_, word)| *word == wrong);
+        match (same.next(), same.next()) {
+            (Some((start, _)), Some(_)) if std::path::Path::new(wrong).exists() => start,
+            _ => 0,
+        }
+    }
+
+    /// The same with one more word at the end, also if that starts with a minus.
+    pub(crate) fn corrected_with(&self, wrong: &str, right: &str, last: &str) -> String {
+        let is_flag = last.len() > 1 && last.starts_with('-') && !super::numbers::is_value(last);
+        let needs_end = is_flag && !self.arguments.iter().any(|word| word == "--");
+        let end = if needs_end { "-- " } else { "" };
+        format!("{} {end}{}", self.corrected(wrong, right), shell_word(last))
     }
 
     /// The same without one flag.
@@ -116,6 +133,7 @@ impl Call {
             };
             if let Some((word, flag)) = arguments
                 .iter_mut()
+                .skip(self.start_of_paths(wrong))
                 .find_map(|word| flag(word).map(|flag| (word, flag)))
             {
                 *word = flag + right;
@@ -151,6 +169,14 @@ impl Call {
         with_flag(&arguments, &format!("--where {}", shell_word(condition)))
     }
 
+    /// The tip for a key that is missing, empty for `--tag`, which adds nothing.
+    pub(crate) fn create_adds_it(&self) -> String {
+        if self.has("tag") {
+            return String::new();
+        }
+        format!("{} adds it", self.with("--create"))
+    }
+
     /// The whole command with one more flag, in front of a `--`.
     pub(crate) fn with(&self, flag: &str) -> String {
         with_flag(&self.arguments, flag)
@@ -159,6 +185,7 @@ impl Call {
 
 thread_local! {
     static SUGGESTED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static EXAMPLES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Remembers a whole command for `--format json`, because a tip has words around it.
@@ -167,11 +194,15 @@ pub(crate) fn suggested(command: String) -> String {
     command
 }
 
-/// The command in this tip, ready to paste. `None` for an example, which can be about the wrong one of several.
+/// Remembers a tip whose command is only an example, such as for the first one of several documents.
+pub(crate) fn example(tip: String) -> String {
+    EXAMPLES.with_borrow_mut(|all| all.push(tip.clone()));
+    tip
+}
+
+/// The command in this tip, ready to paste. `None` for an example.
 pub(crate) fn command_in(tip: &str) -> Option<String> {
-    if tip.starts_with("such as ")
-        || tip.starts_with("ymlio ") && SUGGESTED.with_borrow(|all| all.iter().any(|one| one == tip))
-    {
+    if EXAMPLES.with_borrow(|all| all.iter().any(|one| one == tip)) {
         return None;
     }
     let meant = tip
@@ -202,12 +233,18 @@ fn with_flag(arguments: &[String], flag: &str) -> String {
 
 /// The command with one word replaced, ready to paste into a shell.
 pub(crate) fn corrected(arguments: &[String], wrong: &str, right: &str) -> String {
+    corrected_from(0, arguments, wrong, right)
+}
+
+/// The same without a look at the words before `start`.
+fn corrected_from(start: usize, arguments: &[String], wrong: &str, right: &str) -> String {
     const LONGEST: usize = 200;
     let mut is_done = wrong.is_empty();
     let mut words = vec!["ymlio".to_string()];
-    for argument in arguments {
+    for (number, argument) in arguments.iter().enumerate() {
         let flag = argument.split_once('=').filter(|(flag, _)| flag.starts_with("--"));
         let word = match flag {
+            _ if number < start => argument.clone(),
             _ if !is_done && argument == wrong => {
                 is_done = true;
                 right.to_string()

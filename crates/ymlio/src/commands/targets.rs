@@ -252,9 +252,10 @@ impl Seen {
     ) -> Option<Failure> {
         let address = work.wanted().address()?;
         let conditions = request.choice.conditions();
-        let with_create = || format!("{} adds it", call.with("--create"));
         if work.can_add() && self.lacking > 0 && conditions.wants_missing(address) {
-            return Some(Failure::new(needs_create(&entries(self.lacking), self.lacking, address)).tip(with_create()));
+            return Some(
+                Failure::new(needs_create(&entries(self.lacking), self.lacking, address)).tip(call.create_adds_it()),
+            );
         }
         if self.has_target || self.left_out > 0 {
             return None;
@@ -301,7 +302,11 @@ impl Seen {
                 let place = format!("{entry}{with}{wanted}");
                 new(no_entry_has(self.lacking, &place, &address.to_string()))
             };
-            let tip = if work.can_add() { with_create() } else { String::new() };
+            let tip = if work.can_add() {
+                call.create_adds_it()
+            } else {
+                String::new()
+            };
             return Some(failure.tip(spelling.advice(call)).tip(tip));
         }
         let message = if conditions.wanted_of_entries(address).is_empty() {

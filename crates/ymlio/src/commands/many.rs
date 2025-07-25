@@ -5,7 +5,7 @@ use super::json_changes::Report;
 use super::one_file::{Count, FileChange, Lacking};
 use super::questions::{none_has, none_has_document};
 use super::targets::needs_create;
-use crate::command_line::Call;
+use crate::command_line::{Call, example};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
 use crate::input::{STANDARD_INPUT, Source, settle, settle_folder};
@@ -34,7 +34,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     if request.options.creates_path && !request.choice.has_conditions() && !request.steps.iter().all(Work::has_star) {
         let message = "--create needs --where or a [*] for several files, so that not every file gets the new value";
         let command = call.with("--where kind=Deployment");
-        return Err(Failure::wrong_use(message).tip(format!("such as {command}")));
+        return Err(Failure::wrong_use(message).tip(example(format!("such as {command}"))));
     }
     if request
         .steps
@@ -175,7 +175,7 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
         }
         if seen.lacking > 0 && work.can_add() && conditions.wants_missing(address) {
             let message = needs_create(&plural(seen.lacking, "document"), seen.lacking, address);
-            return Some(Failure::new(message).tip(format!("{} adds it", call.with("--create"))));
+            return Some(Failure::new(message).tip(call.create_adds_it()));
         }
         if seen.left_out == 0 {
             missing.push(typed.as_str());
@@ -213,7 +213,7 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
     };
     Some(match similar_path(&tree, lacking.document, first) {
         Some(similar) => failure.tip(call.did_you_mean(first, &similar)),
-        None if adds && !is_star() => failure.tip(format!("{} adds it", call.with("--create"))),
+        None if adds && !is_star() => failure.tip(call.create_adds_it()),
         None => failure,
     })
 }

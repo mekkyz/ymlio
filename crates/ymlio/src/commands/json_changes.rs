@@ -1,14 +1,17 @@
 //! What changed as JSON, for `set`, `delete` and `patch`.
 
-use super::json_values::without_pointer;
-use super::one_file::FileChange;
-use super::wants_json;
+use super::json_values::{self, without_pointer};
+use super::one_file::{FileChange, is_same};
+use super::patched::{as_pointer, patched};
+use super::{get, wants_json};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::STANDARD_INPUT;
 use crate::output::print_bytes;
 use crate::places::document_names;
-use ymlio_core::{Action, Change, Tree, json, parse};
+use std::borrow::Cow;
+use std::collections::HashSet;
+use ymlio_core::{Changed, NodeId, Path, Tree, json, parse};
 
 /// The changes in the order of the files, and what was left out.
 #[derive(Default)]
@@ -32,23 +35,26 @@ impl Report {
     pub(super) fn add(&mut self, change: &FileChange, is_trial: bool) {
         let (before, after) = (parse(&change.before), parse(&change.after.text));
         let names = document_names(&before);
+        let mut known = HashSet::new();
         for value in &change.values {
+            let (document, path) = (value.document, &value.place);
             let in_tree = |tree: &Tree| {
-                let found = tree.find(value.document, &value.path).ok()?;
-                let text = tree.get(value.document, &value.path).map(|shown| shown.text);
-                Some((text.unwrap_or_default(), tree.line_number(&found)))
+                let found = tree.find(document, path).ok()?;
+                Some((text_in(tree, document, path, found.value), tree.line_number(&found)))
             };
-            // a value can have changed twice, and its alias before it
+            // a later pair can have changed a value again, or have put another one around it
             let old = in_tree(&before);
             let new = value.new.as_ref().and_then(|_| in_tree(&after));
-            let what = match (&old, &value.new) {
-                (_, None) => "removed",
-                (None, _) => "added",
-                _ => "changed",
+            let Some(what) = what_changed(&old, &new) else {
+                continue;
             };
-            let tree = if value.new.is_some() { &after } else { &before };
-            let shown = without_pointer(tree, value.document, &value.path).to_string();
-            let mut fields = fields(&change.place, &names, value.document, &shown, what);
+            let is_as_before = || is_same((&before, path), (&after, path), document);
+            let tree = if new.is_some() { &after } else { &before };
+            let shown = without_pointer(tree, document, path).to_string();
+            if what == "changed" && is_as_before() || !known.insert((document, shown.clone())) {
+                continue;
+            }
+            let mut fields = fields(&change.place, &names, document, &shown, what);
             for (name, found) in [("old", old), ("new", new)] {
                 let Some((text, line)) = found else { continue };
                 if is_trial {
@@ -60,18 +66,18 @@ impl Report {
         }
     }
 
-    /// The operations of a patch. A later one can move the lines and items of an earlier one, so there are no lines.
-    pub(super) fn add_patch(&mut self, file: &str, tree: &Tree, changes: &[Change]) {
-        let names = document_names(tree);
-        for change in changes {
-            let what = match change.action {
-                Action::Add(_) => "added",
-                Action::Replace(_) => "changed",
-                Action::Delete => "removed",
+    /// The operations of a patch, each value once and with its place in the whole file.
+    pub(super) fn add_patch(&mut self, file: &str, before: &Tree, changed: &Changed, document: usize) {
+        let after = parse(&changed.text);
+        let names = document_names(before);
+        let patched = patched(before, document, &changed.changes);
+        for one in patched.iter().filter(|one| !one.is_as_before(document, before, &after)) {
+            let (Some(what), Some(path)) = (what_changed(&one.old, &one.new), one.new.as_ref().or(one.old.as_ref()))
+            else {
+                continue;
             };
-            let path = change.path.to_string();
-            self.changes
-                .push(object(&fields(file, &names, change.document, &path, what)));
+            let fields = fields(file, &names, document, &as_pointer(path), what);
+            self.changes.push(object(&fields));
         }
     }
 
@@ -91,6 +97,28 @@ impl Report {
         print_bytes(text.as_bytes())?;
         Ok(Answer::Fine)
     }
+}
+
+/// `None` for what is neither in the old file nor in the new one.
+fn what_changed<Place>(old: &Option<Place>, new: &Option<Place>) -> Option<&'static str> {
+    match (old, new) {
+        (None, None) => None,
+        (None, Some(_)) => Some("added"),
+        (Some(_), None) => Some("removed"),
+        (Some(_), Some(_)) => Some("changed"),
+    }
+}
+
+/// What `get` prints, without the last line break. A value that it refuses in a template is as it is in the file.
+fn text_in(tree: &Tree, document: usize, path: &Path, value: NodeId) -> String {
+    let as_in_file = || {
+        let value = tree.resolve(value).unwrap_or(value);
+        let text = json_values::text_of(tree, value);
+        text.map_or_else(|| tree.raw(tree.node(value).span).to_string(), Cow::into_owned)
+    };
+    let text = get::text_of(tree, document, path).unwrap_or_else(|_| as_in_file());
+    let end = ["\r\n", "\n"].into_iter().find(|end| text.ends_with(end));
+    text.strip_suffix(end.unwrap_or_default()).unwrap_or(&text).to_string()
 }
 
 fn fields(file: &str, names: &[String], document: usize, path: &str, what: &str) -> Vec<String> {

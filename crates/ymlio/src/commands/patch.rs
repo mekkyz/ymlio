@@ -6,7 +6,7 @@ use super::{Entry, Group, dry_run, file_word, json_format, yaml_file};
 use crate::command_line::{Call, shell_word, suggested};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
-use crate::places::{Choice, Wanted, document_names};
+use crate::places::{Choice, Wanted, in_document};
 use clap::Command;
 use ymlio_core::{Editor, Problem, Tree};
 
@@ -75,7 +75,7 @@ fn run(call: &Call) -> Result<Answer> {
     })?;
     if has_json {
         let mut report = Report::default();
-        report.add_patch(source.shown_name(), &tree, &changed.changes);
+        report.add_patch(source.shown_name(), &tree, &changed, document);
         return finish_with(&source, &tree, changed, &report, call.has("dry-run"));
     }
     finish(&source, &tree, changed, call.has("dry-run"))
@@ -86,13 +86,12 @@ fn show_value(source: &Source, tree: &Tree, document: usize, problem: &Problem) 
     let (_, message) = problem.message.split_once(" of the patch: ")?;
     let path = message.strip_suffix(" has another value than the test wants")?;
     let path = if path.starts_with('/') { path } else { "" };
+    // an operation before the test can have added it
+    tree.get(document, &path.parse().ok()?).ok()?;
     if source.name == STANDARD_INPUT {
         return None;
     }
-    let mut command = format!("ymlio get {} {}", shell_word(&source.name), shell_word(path));
-    if tree.documents().len() > 1 {
-        let names = document_names(tree);
-        command = format!("{command} --document {}", shell_word(names.get(document)?));
-    }
+    let words = [&source.name, path].map(shell_word).join(" ");
+    let command = in_document(format!("ymlio get {words}"), tree, document);
     Some(format!("{} shows the value", suggested(command)))
 }

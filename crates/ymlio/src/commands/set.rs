@@ -4,7 +4,7 @@ use super::changes::{Request, Work, change};
 use super::image_tag::NewTag;
 use super::json_changes::wants_json_of_changes;
 use super::{Entry, Group, dry_run, json_format, switch, yaml_file};
-use crate::command_line::{Call, completion, shell_word};
+use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
@@ -152,8 +152,8 @@ fn without_value(call: &Call, path: &str) -> Failure {
             let text = value.strip_prefix('"').and_then(|text| text.strip_suffix('"'));
             let left = left.trim();
             let right = from_other_tools(left).map_or(left.to_string(), |right| right.to_string());
-            let command = call.corrected(path, &right);
-            failure.tip(format!("did you mean {command} {}", shell_word(text.unwrap_or(value))))
+            let command = call.corrected_with(path, &right, text.unwrap_or(value));
+            failure.tip(format!("did you mean {command}"))
         }
         None => failure,
     }
