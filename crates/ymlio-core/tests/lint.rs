@@ -769,6 +769,10 @@ fn a_likely_mistake_in_a_template_is_named_and_is_no_finding() {
     ] {
         assert_eq!(likely(other), None, "{other}");
     }
+    // the line of the value above is counted from the start of the file
+    let branch =
+        "kind: {{ .Values.kind }}\na:\n  {{- if .Values.b }}\n  - c\n  {{- else }}\n  d: 1\n    e: 2\n  {{- end }}\n";
+    assert!(likely(branch).unwrap().message.ends_with("the value on line 6"));
     // it is clear where the lines of these actions are
     for wrong in [
         "a:\n{{ include \"x\" . | indent 2 }}\nb:\n  c: 1\n   d: 1\n",

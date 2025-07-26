@@ -360,7 +360,7 @@ impl Parser<'_> {
                 if is_list && self.starts_with_key(at) {
                     hint = "write a colon after that value if this line belongs to it".into();
                 }
-                let line = 1 + count_breaks(slice(self.text, 0, plain.span.start as usize));
+                let line = self.first_line + count_breaks(slice(self.text, 0, plain.span.start as usize));
                 format!("this line has {own}, so it is read as a part of the value on line {line}")
             }
             None => format!("this line has {own}, but the {what} before it have {}", frame.column),
