@@ -2,6 +2,37 @@
 
 What changed for users of ymlio, the newest version first.
 
+## 1.3, not released yet
+
+The most important changes:
+
+- `set`, `delete` and `patch` can print [what they changed](docs/programs.md#json) as JSON with `--format json`, with the path, the change and
+  the lines. After an error, these and `get` and `paths` print the message, the tips and, if ymlio knows it, your command corrected.
+- `set --tag` gives [many images the same new tag](docs/image-versions.md#a-release-with-many-images), and each keeps its name:
+  `ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.1' --tag`.
+- `delete` with `--document` and without a path removes [a whole document](docs/documents.md#delete-an-object) and the comments in it, as in
+  `ymlio delete k8s.yml --document Service/web`. Before, this was an error, so put the path in quotes if it comes from a variable. Then an
+  empty one still is.
+
+A script for 1.0 works with 1.3 too, with the [five exceptions](docs/stability.md) of 1.1 and one more: an alias can stay, see "Changed".
+
+### Added
+
+- `lint` has the new rule [list-in-text](docs/lint.md#list-in-text). It finds an item with a dash that is too far to the right, because
+  programs read it as a part of the text above it.
+
+### Changed
+
+- If one `set` gives an anchor such as `&app` and its alias `*app` the same new value, the alias stays. Before, the value was written there
+  too.
+- `ymlio --help` says how to change a folder, one of several documents, or a new item, and `ymlio FILE --help` shows this page too.
+
+### Fixed
+
+- If a path is in none of several documents, the message is about the document that comes closest, and the tip has a whole command.
+- There is a tip for `services[image=postgres:17]` if `services` is a map, for `[-1]`, and for a key in brackets with a `/`.
+- After a `set` with several pairs, the note about aliases names only those that are still there.
+
 ## 1.2, not released yet
 
 The most important changes:
