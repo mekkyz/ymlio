@@ -98,6 +98,7 @@ fn run(call: &Call) -> Result<Answer> {
         return Err(Failure::new("there are no .yml or .yaml files to look at"));
     }
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
+    let mut about_templates = Vec::new();
     let (mut excerpts, mut broken, mut notes) = (Vec::new(), Vec::new(), Vec::new());
     for name in &names {
         let content = match read(call, name) {
@@ -123,6 +124,8 @@ fn run(call: &Call) -> Result<Answer> {
         };
         if let Some(place) = report.template {
             templates.push((shown.to_string(), place.line));
+            about_templates.push((shown.to_string(), checked.len()));
+            notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
             checked.push(Checked {
                 name: name.replace('\\', "/"),
                 findings: Vec::new(),
@@ -155,7 +158,11 @@ fn run(call: &Call) -> Result<Answer> {
         });
     }
     say_templates(&templates);
-    checked.iter().for_each(|file| say_about_template(file, format));
+    for (name, index) in &about_templates {
+        if let Some(file) = checked.get(*index) {
+            say_about_template(name, file, format);
+        }
+    }
     notes.iter().for_each(|(name, note)| say_notes(name, [note]));
     if excerpts.is_empty() {
         print_bytes(format.write(&checked).as_bytes())?;
@@ -202,9 +209,8 @@ fn say_templates(templates: &[(String, usize)]) {
     ));
 }
 
-fn say_about_template(file: &Checked, format: Format) {
+fn say_about_template(name: &str, file: &Checked, format: Format) {
     const MOST_SHOWN: usize = 20;
-    let name = on_one_line(&file.name);
     let hidden = if format == Format::GitHub {
         let notices = github_notices(file, MOST_SHOWN);
         notices.iter().for_each(say);
@@ -224,7 +230,7 @@ fn say_about_template(file: &Checked, format: Format) {
                 notes.push(Note::new(value_text(value)).at(value.place));
             }
         }
-        say_notes(&name, &notes);
+        say_notes(name, &notes);
         file.values.len() - notes.len()
     };
     if hidden > 0 {

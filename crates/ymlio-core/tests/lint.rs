@@ -918,6 +918,16 @@ fn a_likely_mistake_can_be_allowed_and_a_wrong_name_does_not_stop() {
     assert!(!likely(&text.replace("b 2", "# ymlio: ignore syntax\nb 2"), &[]));
     assert!(!likely(&format!("# ymlio: ignore file syntax\n{text}"), &[]));
     assert!(likely(&format!("# ymlio: ignore file nothing\n{text}"), &[]));
+    // a wrong name gets a note and does not hide the other comments
+    let text = "a: {{ .x }}\nb: no # ymlio: ignore boolean-word\nc: 1 # ymlio: ignore bolean-word\n";
+    let report = lint(text.as_bytes(), &[]).unwrap();
+    assert!(report.values.is_empty() && report.notes.len() == 1, "{report:?}");
+    assert_eq!(report.notes[0].place.unwrap().line, 3);
+    assert!(
+        report.notes[0].message.ends_with("did you mean boolean-word"),
+        "{:?}",
+        report.notes
+    );
     assert!(!likely(
         "# ymlio: ignore nothing\n{{- if .x }}\na: 1\n{{- end }}\n",
         &[]

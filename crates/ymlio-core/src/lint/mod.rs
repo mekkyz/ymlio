@@ -279,9 +279,9 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
     })
 }
 
-/// For a template. A wrong rule name in a comment is no error here, because nobody would expect that it is read.
+/// For a template. A wrong rule name in a comment only gets a note, because in version 1.0 nobody read it.
 fn only_notes(template: &Tree, place: Option<Place>, ignored: &[Rule]) -> Report {
-    let exceptions = Exceptions::read(template).unwrap_or_default();
+    let (exceptions, wrong) = Exceptions::read_all(template);
     let is_wanted = |finding: &Finding| !ignored.contains(&finding.rule) && !exceptions.allows(finding);
     let mut values = likely::values(template);
     values.retain(is_wanted);
@@ -289,8 +289,19 @@ fn only_notes(template: &Tree, place: Option<Place>, ignored: &[Rule]) -> Report
         template: place,
         likely: likely::mistake(template).filter(is_wanted),
         values,
+        notes: wrong.into_iter().map(note_about_rule).collect(),
         ..Report::default()
     }
+}
+
+fn note_about_rule(problem: Problem) -> Note {
+    let hint = if problem.hint.is_empty() {
+        String::new()
+    } else {
+        format!(", {}", problem.hint)
+    };
+    let note = Note::new(format!("{}{hint}", problem.message));
+    problem.place.map_or(note.clone(), |place| note.at(place))
 }
 
 fn add_line_hashes(text: &str, findings: &mut [Finding]) {
