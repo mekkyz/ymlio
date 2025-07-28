@@ -136,11 +136,12 @@ ghcr.io/shop/cart:2.1.0
 ghcr.io/shop/web:2.1.0
 ```
 
-Only a text can be an image, so a number or `true` at the same path stays. The rest depends on what is there now:
+Only a text can be an image, so a number, `true` or `actions/checkout@v4` at the same path stays. The rest depends on what is there now:
 
 - **A variable in the name:** `${REGISTRY}/web:2.0` becomes `${REGISTRY}/web:2.1.0`. The name is compared as it is written, so `*/web` fits
   here and `ghcr.io/shop/*` does not.
 - **A variable as the tag**, such as `web:${TAG}`, or as all of it, such as `${IMAGE}`: the image stays as it is, and a note counts them.
+- **The tag in a key of its own**, such as `tag: "2.0"` below `image: ghcr.io/shop/web`: the image stays too, with a note. Set `tag` itself.
 - **A digest** (`@sha256:…`): it goes with the old tag, because it belongs to the old image. If the image has the new tag already, the digest
   stays too. To pin the new image, write its digest behind the tag.
 

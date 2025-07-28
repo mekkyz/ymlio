@@ -1279,6 +1279,35 @@ fn a_digest_stays_if_the_tag_is_the_same() {
 }
 
 #[test]
+fn an_image_whose_tag_is_somewhere_else_stays() {
+    let ci = "steps:\n  - uses: actions/checkout@v4\nimage: cimg/node:<<parameters.version>>\n\
+              db: {image: 'pg:$[[ inputs.tag ]]'}\nweb: {image: shop/web:1}\n";
+    let values = "web:\n  image: shop/web\n  tag: \"1.9\"\ncart: {image: shop/cart:1.9}\n";
+    let place = Workplace::new(&[
+        ("ci.yml", ci),
+        ("values.yml", values),
+        ("x/web.yml", "image: shop/web:1\n"),
+        ("x/log.yml", "image: ${LOG:-fluent:3}\n"),
+    ]);
+    let action = place.run(&["set", "ci.yml", "steps[*].uses", "*:2", "--tag"]);
+    action.says(2, &["ci.yml: no image at steps[*].uses has the name *"]);
+    let ran = place.run(&["set", "ci.yml", "[**].image", "*:2", "--tag"]);
+    ran.says(0, &["ci.yml: 2 images with the tag in a variable, left as they are"]);
+    assert_eq!(place.read("ci.yml"), ci.replace("shop/web:1", "shop/web:2"));
+    let ran = place.run(&["set", "values.yml", "[*].image", "*:2", "--tag"]);
+    ran.says(
+        0,
+        &["values.yml: 1 image not changed, because its tag is in the key beside it"],
+    );
+    assert_eq!(place.read("values.yml"), values.replace("cart:1.9", "cart:2"));
+    // the variable could have this name, but a typo is more likely
+    let ran = place.run(&["set", "x", "[**].image", "shpo/*:2", "--tag"]);
+    ran.says(2, &["x: no image at [**].image has the name shpo/*"]);
+    let ran = place.run(&["set", "x", "[**].image", "shop/*:2@", "--tag"]);
+    ran.says(2, &["with --tag, VALUE is a name and a tag"]);
+}
+
+#[test]
 fn an_image_that_is_not_there_is_named_as_typed() {
     let place = Workplace::new(&[
         ("a.yml", "a: web:1\nb: {c: {d: web:1}}\n"),

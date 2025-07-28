@@ -16,8 +16,8 @@ use crate::places::{Choice, Named, Wanted, has_value, line_in_list};
 use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
 use ymlio_core::{
-    Action, Address, Change, Changed, Editor, Kind, Note, Path, Position, Problem, ReadAs, SetOptions, Step, TokenKind,
-    Tree, parse,
+    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Position, Problem, ReadAs, SetOptions, Step,
+    TokenKind, Tree, parse,
 };
 
 pub(super) struct FileChange {
@@ -65,6 +65,7 @@ struct Images {
     has_fitting: bool,
     lost_digests: usize,
     with_variables: usize,
+    tags_beside: usize,
 }
 
 const TAKE_AWAY: &str = "take this --without away if that is right";
@@ -169,8 +170,15 @@ impl Count {
             let stay = if count == 1 { "it is" } else { "they are" };
             say_note(format!("{place}: {what} with the tag in a variable, left as {stay}"));
         }
+        if images.tags_beside > 0 {
+            let what = plural(images.tags_beside, "image");
+            let tag = if images.tags_beside == 1 { "its tag" } else { "the tag" };
+            say_note(format!(
+                "{place}: {what} not changed, because {tag} is in the key beside it"
+            ));
+        }
         let is_left_out = |seen: &Seen| !seen.has_target && seen.left_out > 0;
-        if !images.has_fitting && count == 0 && !self.seen.iter().any(is_left_out) {
+        if !images.has_fitting && !self.seen.iter().any(is_left_out) {
             let none_at = |typed: &str| Failure::new(format!("no image at {typed} has the name {}", tag.name()));
             let failure = match wanted {
                 Wanted::Path { typed, .. } => none_at(typed).in_file(place),
@@ -490,11 +498,15 @@ impl Changing<'_> {
             let is_first = usize::from(known.insert(value));
             match tag.fit(&self.tree.value(value)) {
                 image_tag::Fit::No => continue,
-                image_tag::Fit::HasVariable => {
+                image_tag::Fit::HasVariable { fits } => {
                     count.images.with_variables += is_first;
+                    count.images.has_fitting |= fits;
                     continue;
                 }
                 image_tag::Fit::Same => count.same += 1,
+                image_tag::Fit::Yes { .. } if self.has_tag_beside(document, &path, value) => {
+                    count.images.tags_beside += is_first;
+                }
                 image_tag::Fit::Yes { image, loses_digest } => {
                     if self.tree.is_template() {
                         // the template decides about a value with an action
@@ -516,6 +528,13 @@ impl Changing<'_> {
         let result = editor.set_each_in_documents(new, options).map(drop);
         result.map_err(|place| self.cannot_set(self.tree, work, &places, place))?;
         Ok(changed_values(self.tree, places, editor, count))
+    }
+
+    /// True for a name without a tag that has the key `tag` beside it, as in the values of Helm. A second one would be wrong.
+    fn has_tag_beside(&self, document: usize, path: &Path, value: NodeId) -> bool {
+        let beside = path.split_last().map(|(map, _)| map.join(Step::Key("tag".into())));
+        let is_there = beside.is_some_and(|beside| self.tree.find(document, &beside).is_ok());
+        is_there && !image_tag::has_tag(&self.tree.value(value))
     }
 
     /// The same as for a value that is not there without `--tag`, but nothing adds it.
