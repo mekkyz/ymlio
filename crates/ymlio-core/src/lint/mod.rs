@@ -3,10 +3,12 @@
 mod exceptions;
 mod format;
 mod hidden;
+mod layout;
 mod likely;
 mod line_hash;
 mod notes;
 mod plain;
+mod values;
 
 pub use format::{Checked, Format, github_notices, likely_text, notes_about, value_text};
 pub(crate) use plain::{check as trap_in_word, show_float};
@@ -283,7 +285,7 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
 fn only_notes(template: &Tree, place: Option<Place>, ignored: &[Rule]) -> Report {
     let (exceptions, wrong) = Exceptions::read_all(template);
     let is_wanted = |finding: &Finding| !ignored.contains(&finding.rule) && !exceptions.allows(finding);
-    let mut values = likely::values(template);
+    let mut values = values::values(template);
     values.retain(is_wanted);
     Report {
         template: place,

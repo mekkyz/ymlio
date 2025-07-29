@@ -9,6 +9,7 @@ mod mistakes;
 mod recover;
 mod scalar;
 pub(crate) mod template;
+pub(crate) mod ways;
 
 use crate::problem::Problem;
 use crate::text::{Lines, Span, break_length, offset};

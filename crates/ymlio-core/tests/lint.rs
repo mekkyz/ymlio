@@ -732,6 +732,26 @@ fn a_likely_mistake_in_a_template_is_named_and_is_no_finding() {
         "  a: 1\n  b\n  {%- if y %}: x{% endif %}\n\n  c: 1",
         "  {{ if .y }}\n    a: 1\n  {{ end }}  b:\n      - c\n    d: 1",
         "  a: {{ ternary \"\" \"[]\" .y }}\n    {{- range .z }}\n    - {{ . }}\n    {{- end }}",
+        // the text of the action starts with a line break
+        "  a:\n    b: [c]\n    {{- include \"env\" . | indent 4 }}\n    - name: d\n      value: 1",
+        // the lines go on in what the action writes
+        "  {{- include \"x.labels\" . | nindent 2 }}\n    b: 1\n    c: 1\n  d: 1",
+        "  {{ include \"x.unindented\" . }}  # labels\n    b: 1\n    c: 1\n  d: 1",
+        "  {{- if .y }}{{ include \"x\" . | nindent 2 }}{{ else }}{{ include \"z\" . | nindent 2 }}{{ end }}\n    b: 1",
+        "  a:\n    {{- toYaml .y | nindent 4 }}\n      image: b\n    - name: c",
+        "  a: {{ include \"x.labels\" . | nindent 2 }}\n    b: 1\n    c: 1\n  d: 1",
+        "{{ printf \"%s: |\" .y | indent 2 }}\n    b=c\n    d\n  e: 1",
+        "{{ .y }}name: b\n    value: 1",
+        // a text goes on after an if
+        "  a: java\n  {{- if .y }}\n    -Xmx1g\n  {{- end }}",
+        "  a: server\n  {{- if .y }}\n    --debug # note: slow\n  {{- end }}",
+        // another branch opens the map
+        "  {{- if eq .y \"a\" }}\n  b: 1\n  {{- else if eq .y \"c\" }}\n  d:\n  {{- else }}\n  e: 1\n  {{- end }}\n  {{- if (eq \"c\" .y) }}\n    f: 1\n  {{- end }}",
+        // it only stops the template
+        "  - a: 1\n  {{- if .y }}\n  - b\n  {{- else }}\n  c: {{ required \"one of them\" nil }}\n  {{- end }}",
+        // a line in an action
+        "  a: |\n    b={{\n .y }}\n  c: 1",
+        "  a: [[ b ]]-c\n  d: {{ .y }}",
         // the same condition twice
         "  {{- if .y }}\n  a: 1\n  {{- else }}\n  b:\n  {{- end }}\n  {{- if .z }}\n  c: 1\n  {{- end }}\n  {{- if not .y }}\n    d: 1\n  {{- end }}",
         "  x: 1\n{{- if .y }}\n  a:\n{{- else }}\n  b: 1\n{{- end }}\n{{- if .y }}\n    c: 1\n{{- end }}",
@@ -757,6 +777,16 @@ fn a_likely_mistake_in_a_template_is_named_and_is_no_finding() {
         "{{- if .x }}\na: 1\n---\n  a: 1\nb: 2\n{{- end }}\n",
         "x: 1\n{{ if .off }}\na: 1\n{{ else if .on }}\nb:\n{{ else }}\nc: 1\n{{ end }}\n{{ if .on }}\n  d: 1\n{{ end }}\n",
         "{{ if .on }}\na:\n{{ else }}\nb: 1\n{{ end }}\n{{ if .off }}\nc: 1\n{{ end }}\n{{ if .on }}\n  d: 1\n{{ end }}\n",
+        // Ansible removes the line break behind {% %} and leaves the spaces before it
+        "a: {% if x %}\nb\n{% else %}\nc\n{% endif %}\nd: 1\n",
+        "a: {# x #}\nb\nd: {{ y }}-z\n",
+        "a:\n    b:\n    {% for i in l %}\n  - {{ i }}-x\n    {% endfor %}\n",
+        "a: {{ x }}-y\nb:\n  {# c -#}\n     d: 1\n  e: 1\n",
+        "a: {{ [] if l | length == 0 }}\n{% for i in l %}\n  - {{ i }}\n{% endfor %}\n",
+        "a: {{ [] if l | length == 0 else '' }}\n{% for i in l %}\n  - {{ i }}\n{% endfor %}\n",
+        // Ruby, Django and Liquid
+        "a:\n  b: \"<%= ENV[\"C\"] %>\"\n<% if x %>\n  c: 1\n<% end %>\n",
+        "a: {{ x }}-y\n{% comment %}\nb: c: d\n{% endcomment %}\ne: 1\n",
         "{{#if x}}\na 1\nb: 2\n{{/if}}\n",
         "{{ define \"x\" }}\na: 1\nb\nc: 2\n{{ end }}\n",
         "{{ \"{{\" }} if x {{ \"}}\" }}\na: 1\nb c\nd: 1\n",
@@ -766,21 +796,25 @@ fn a_likely_mistake_in_a_template_is_named_and_is_no_finding() {
         "a: 1\n{% load_text as x %}\nsome words\n{% endload %}\nc: {{ .x }}\n",
         "l:\n{% for x in l %}\n- a: 1\n{% if y %}  b: 1\n{% endif %}  c: 1\n  d: 1\n{% endfor %}\n",
         "{% set help %}\nx: 1\nsome words\ny: 2\n{% endset %}\na: 1\n",
+        "a: {{ x }}-y\n{= name =} b:\n  c: 1\n{!- if y !}\nd: 1\n{!- endif !}\n",
+        // the action can write a key on the left
+        "x: {{ .x }}-y\na:\n    b: 1\n{{ include \"x\" . }}\n  c: 2\n",
     ] {
         assert_eq!(likely(other), None, "{other}");
     }
-    // the line of the value above is counted from the start of the file
-    let branch =
-        "kind: {{ .Values.kind }}\na:\n  {{- if .Values.b }}\n  - c\n  {{- else }}\n  d: 1\n    e: 2\n  {{- end }}\n";
-    assert!(likely(branch).unwrap().message.ends_with("the value on line 6"));
     // it is clear where the lines of these actions are
     for wrong in [
         "a:\n{{ include \"x\" . | indent 2 }}\nb:\n  c: 1\n   d: 1\n",
+        "x: {{ .x }}-y\na:\n    b: 1\n  c: 2\n  d: 3\n",
         "{{- if .x }}\n{{ .k }}: 1\na: 2\n  b: 3\n{{- end }}\n",
         "{{- if .x }}\na: 1\nb\n  {{- toYaml .y | nindent 2 }}\nc: 1\n{{- end }}\n",
     ] {
         assert!(likely(wrong).is_some(), "{wrong}");
     }
+    // the line of the value above is counted from the start of the file
+    let branch =
+        "kind: {{ .Values.kind }}\na:\n  {{- if .Values.b }}\n  - c\n  {{- else }}\n  d: 1\n    e: 2\n  {{- end }}\n";
+    assert!(likely(branch).unwrap().message.ends_with("the value on line 6"));
     // the comment above moves nothing, because the next line has no spaces
     assert!(likely("{{- /* x */ -}}\nkind: {{ .Values.x }}\nspec: 1\n  b: 1\n").is_some());
 }
@@ -832,6 +866,16 @@ fn values_in_a_template_get_a_note_without_the_value() {
         "{{ define \"x\" }}\na: no\n{{ end }}\n",
         "{% if x %}\n{% endif %}\n{% set y %}\na: no\n{% endset %}\n",
         "{{ if .x }}\na: no # ymlio: ignore boolean-word\n{{ end }}\n",
+        "a: 1.10\n{{- if .x -}}\n{{ .y }}\n{{- end }}\nb: 1\n",
+        "a: 1.10\n{{- include \"tpl.suffix\" . }}\nb: 1\n",
+        "a: 1.10\n{{- /* b */}}\n{{- .y }}\nc: 1\n",
+        "a: 1.10\n{#- b -#}\n{{ y }}\nc: 1\n",
+        "a: {{ .x }}\nb: 1.10\n  {{ .y }}\n",
+        "a: {{ .x | replace \"\u{200b}\" \"\" }}-c\n",
+        "a:\n{{ printf \"%s: |\" .x | indent 2 }}\n    b: no\n  c: 1\n",
+        "a: {{ x }}\n{% unless y %}\nb: no\n{% endunless %}\n",
+        "a: <%= x %>\n<% if y %>\nb: no\n<% end %>\nc: {{ .z }}\n",
+        "a: 1.10\n{%- if x %}\n{{ x }}\n{%- endif %}\n\nb: {{ y }}\n",
         "a: 1\n<% if x %>\nb: no\n<% end %>\n",
         "a: no\n{{ if .x }}\nb 1\nc: 2\n{{ end }}\n",
     ] {
@@ -884,6 +928,14 @@ fn the_same_key_twice_in_a_template_gets_a_note_if_both_are_there_together() {
         "{{ define \"x\" }}\na: 1\n{{ end }}\na: {{ .x }}\n",
         "l:\n{{ range .x }}\n- b: 1\n{{ if . }}\n  a: 1\n{{ continue }}\n{{ end }}\n  a: 2\n{{ end }}\n",
         "l:\n  a: 1\n{{ \"b:\" | indent 2 | trim }}\n  a: 2\n",
+        "kind: {{ .x }}\n{{ if .y }}{{ include \"x.mark\" . }}{{ end }}\nkind: B\n",
+        "kind: {{ .x }}\n{{/* next */}}{{ include \"x.mark\" . }}\nkind: B\n",
+        "kind: {{ .x }}\n{{- include \"x.service\" . | nindent 0 }}\nkind: B\n",
+        "l:\n- a: 1\n{{- include \"x\" (.y | nindent 4) }}\n  a: 2\n",
+        "l:\n{% for x in l %}\n  - b: {{ x }}\n  {% if y %}\n    a: 1{% continue %}\n\n  {% endif %}\n    a: 2\n{% endfor %}\n",
+        "a:\n{{ printf \"%s: |\" .x | indent 2 }}\n    b: 1\n    b: 2\n",
+        "a: {{ x }}\nb: 1  #[linux]\nb: 2  # needs cmd [win]\n",
+        "{% if a %}\nb: x\nc: {{ block_dir }}/d\n{% else %}\nb: y\n{% endif %}\n",
         "{{ define \"x\" }}\na: 1\na: 2\n{{ end }}\n",
         "a: {{ .x -}}\nb: 1\nc: {{ .y -}}\nb: 2\n",
         "{{ .x }}: 1\n{{ .x }}: 2\n",

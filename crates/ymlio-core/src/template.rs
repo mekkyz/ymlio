@@ -294,6 +294,54 @@ pub(crate) fn is_silent(action: &str) -> bool {
     rest.starts_with("/*") || first_word(rest, &GO) || sets_variable()
 }
 
+/// What `indent 4` or `nindent 4` does as the last step of an action.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Indent {
+    /// The lines start on a new line.
+    pub(crate) is_new_line: bool,
+    /// The spaces in front of the first line. Jinja leaves it where it is.
+    pub(crate) first: usize,
+    /// The spaces in front of the others.
+    pub(crate) spaces: usize,
+}
+
+pub(crate) fn own_indent(action: &str) -> Option<Indent> {
+    let inside = action.trim_matches(['{', '}', '-', ' ', '\t', '\r', '\n']);
+    let (mut quote, mut depth, mut last) = (None, 0, 0);
+    for (at, letter) in inside.char_indices() {
+        match (quote, letter) {
+            (Some(open), _) => quote = quote.filter(|_| open != letter),
+            (None, '"' | '\'' | '`') => quote = Some(letter),
+            (None, '(') => depth += 1,
+            (None, ')') => depth -= 1,
+            (None, '|') if depth == 0 => last = at + 1,
+            _ => {}
+        }
+    }
+    let step = inside.get(last..)?.trim_start();
+    let end = step.find(|letter: char| !letter.is_ascii_alphabetic())?;
+    let (name, rest) = step.split_at_checked(end)?;
+    let is_new_line = match name {
+        "nindent" => true,
+        "indent" => false,
+        _ => return None,
+    };
+    let number = rest.trim_start_matches(['(', ' ']);
+    let end = number.find(|letter: char| !letter.is_ascii_digit());
+    let spaces = number.get(..end.unwrap_or(number.len()))?.parse().ok()?;
+    let is_jinja = rest.starts_with('(');
+    let first = if is_jinja && !rest.to_ascii_lowercase().contains("true") {
+        0
+    } else {
+        spaces
+    };
+    Some(Indent {
+        is_new_line,
+        first,
+        spaces,
+    })
+}
+
 /// A template action for a message. Its texts are left out, because the one of `default` could be a password.
 pub fn shown_action(action: &str) -> String {
     let mut open = String::new();
@@ -433,6 +481,25 @@ mod tests {
         }
         assert!(has_helm_action("# {{ .Values.x }}\n") && has_helm_action("a: {{ y }}\nb: \"{{ .x }}\"\n"));
         assert!(!has_helm_action("a: {{ y }}\nb: .x\nc: '{% if .x %}'\n"));
+    }
+
+    #[test]
+    fn the_spaces_of_the_last_step_count() {
+        let indent = |action| own_indent(action).map(|indent| (indent.is_new_line, indent.first, indent.spaces));
+        for (action, expected) in [
+            ("{{- include \"x\" . | nindent 4 }}", Some((true, 4, 4))),
+            ("{{ toYaml .x | indent 12 }}", Some((false, 12, 12))),
+            ("{{ nindent 2 (include \"x\" .) }}", Some((true, 2, 2))),
+            ("{{ x | to_nice_yaml(indent=2) | indent(4) }}", Some((false, 0, 4))),
+            ("{{ x | indent(4, true) }}", Some((false, 4, 4))),
+            ("{{ \"a | indent 2\" | upper }}", None),
+            ("{{ include \"x.indented\" . }}", None),
+            ("{{ include \"x\" (.y | nindent 4) }}", None),
+            ("{{ .x | indent 2 | trim }}", None),
+            ("{{ .x | nindent $n }}", None),
+        ] {
+            assert_eq!(indent(action), expected, "{action}");
+        }
     }
 
     #[test]

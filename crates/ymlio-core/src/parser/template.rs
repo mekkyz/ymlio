@@ -2,7 +2,6 @@
 
 use super::{Parser, is_break};
 use crate::text::{Span, offset};
-use std::collections::HashSet;
 
 /// Quotes are ignored in longer actions, to keep the search fast.
 const LONGEST: usize = 1 << 16;
@@ -37,6 +36,11 @@ impl Link {
         matches!(self.role, Role::Opens | Role::Defines)
     }
 
+    /// `define` and `macro`, whose content is written elsewhere.
+    pub(super) fn defines(&self) -> bool {
+        self.role == Role::Defines
+    }
+
     pub(super) fn is_else(&self) -> bool {
         self.role == Role::Else
     }
@@ -54,14 +58,6 @@ pub(crate) fn has_marks(text: &str) -> bool {
 
 pub(super) fn has_definition(text: &str) -> bool {
     text.contains("define") || text.contains("macro")
-}
-
-/// True for an `if`, `else`, `end` and the like.
-pub(crate) fn has_block(text: &str) -> bool {
-    read(text)
-        .1
-        .iter()
-        .any(|link| link.opens() || link.is_else() || link.ends())
 }
 
 /// Each `define` and `macro` up to its end, in source order.
@@ -119,88 +115,6 @@ pub(crate) fn branches(text: &str) -> Vec<(usize, Option<Span>)> {
         }
     }
     found
-}
-
-/// What stays of the blocks that are not around a place.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Others {
-    First,
-    /// Nothing is left of a block without `else`.
-    Else,
-    /// The branch with the condition of a block around the place, otherwise like `Else`.
-    Same,
-}
-
-/// The text as it is on one way through the template that leads to `at`, with all line breaks. `None` in a definition,
-/// because its text is only a part of something.
-pub(crate) fn one_way_to(text: &str, at: usize, others: Others) -> Option<String> {
-    let (actions, links) = read(text);
-    let start_of = |index: usize| actions.get(index).map_or(text.len(), |action| action.start as usize);
-    let end_of = |index: usize| links.get(index).and_then(|link| link.next).map(start_of);
-    let has_place = |index: &usize| end_of(*index).is_some_and(|end| (start_of(*index)..end).contains(&at));
-    let branches_of = |first: usize| {
-        let all = std::iter::successors(Some(first), |index| links.get(*index)?.next);
-        let branches = all.filter(|index| links.get(*index).is_some_and(|link| !link.ends()));
-        branches.collect::<Vec<usize>>()
-    };
-    let condition_of = |first: usize, branch: usize| condition(text, &actions, first, branch);
-    let first_of = |index: usize| links.get(index).and_then(|link| link.first).unwrap_or(index);
-    let opens = |index: &usize| links.get(*index).is_some_and(Link::opens);
-    let around = (0..links.len()).filter(has_place);
-    let known: HashSet<_> = around.map(|index| condition_of(first_of(index), index)).collect();
-    let mut stays = vec![false; links.len()];
-    for first in (0..links.len()).filter(opens) {
-        let branches = branches_of(first);
-        let last = branches.last().copied().filter(|last| *last != first);
-        let chosen = match branches.iter().copied().find(|branch| has_place(branch)) {
-            Some(_) if links.get(first).is_some_and(|link| link.role == Role::Defines) => return None,
-            Some(branch) => Some(branch),
-            None if others == Others::First => Some(first),
-            None if others == Others::Else => last,
-            None => {
-                let mut same = branches.iter().copied();
-                same.find(|branch| known.contains(&condition_of(first, *branch)))
-                    .or(last)
-            }
-        };
-        if let Some(stays) = chosen.and_then(|chosen| stays.get_mut(chosen)) {
-            *stays = true;
-        }
-    }
-    let mut kept = String::with_capacity(text.len());
-    let mut done = 0;
-    for (index, link) in links.iter().enumerate() {
-        let is_branch = link.opens() || link.is_else();
-        let (start, Some(end)) = (start_of(index), end_of(index).filter(|_| is_branch)) else {
-            continue;
-        };
-        if start < done || stays.get(index).is_some_and(|stays| *stays) {
-            continue;
-        }
-        kept.push_str(text.get(done..start).unwrap_or_default());
-        let breaks = text.get(start..end).unwrap_or_default().chars();
-        kept.extend(breaks.filter(|letter| matches!(letter, '\n' | '\r')));
-        done = end;
-    }
-    kept.push_str(text.get(done..).unwrap_or_default());
-    Some(kept)
-}
-
-/// The words of `if x` and `else if x`. An `else` has the ones of its `if`, and is marked.
-fn condition(text: &str, actions: &[Span], first: usize, branch: usize) -> (bool, String) {
-    let words = |index: usize| {
-        let action = actions.get(index).and_then(|action| text.get(action.range()));
-        let action = action.unwrap_or_default();
-        let inside = action.trim_matches(['{', '}', '%', '-', '+', ' ', '\t', '\r', '\n']);
-        inside
-            .split_whitespace()
-            .map(|word| if word == "elif" { "if" } else { word })
-            .collect::<Vec<_>>()
-    };
-    match words(branch).as_slice() {
-        ["else"] => (true, words(first).join(" ")),
-        ["else", rest @ ..] | rest => (false, rest.join(" ")),
-    }
 }
 
 fn link(text: &str, actions: &[Span]) -> Vec<Link> {
@@ -436,7 +350,7 @@ impl Parser<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Others, Role, branches, find_actions, one_way_to, read, read_without_definitions, role};
+    use super::{Role, branches, find_actions, read, read_without_definitions, role};
 
     fn actions(text: &str) -> Vec<&str> {
         find_actions(text.as_bytes())
@@ -531,50 +445,6 @@ mod tests {
         ] {
             assert_eq!(role(action), expected, "{action}");
         }
-    }
-
-    #[test]
-    fn one_way_has_only_its_own_branches() {
-        let text = "a\n{{ if b }}\nc\n{{ else if d }}\ne\n{{ if f }}g{{ end }}\nh\n{{ else }}\ni\n{{ end }}\n{{ range j }}\nk\n{{ end }}\nl\n";
-        let way = |to: &str| one_way_to(text, text.find(to).unwrap(), Others::Else).unwrap();
-        assert_eq!(
-            way("h"),
-            "a\n\n\n{{ else if d }}\ne\n{{ end }}\nh\n\n\n{{ end }}\n\n\n{{ end }}\nl\n"
-        );
-        assert_eq!(
-            way("l\n"),
-            "a\n\n\n\n\n\n\n{{ else }}\ni\n{{ end }}\n\n\n{{ end }}\nl\n"
-        );
-        let text = "{{ if a }}\nb\n{{ else }}\nc\n{{ end }}\n{{ if d }}\ne\n{{ end }}\nf";
-        for (others, way) in [
-            (
-                Others::First,
-                "{{ if a }}\nb\n\n\n{{ end }}\n{{ if d }}\ne\n{{ end }}\nf",
-            ),
-            (Others::Else, "\n\n{{ else }}\nc\n{{ end }}\n\n\n{{ end }}\nf"),
-        ] {
-            assert_eq!(one_way_to(text, text.len() - 1, others).unwrap(), way);
-        }
-        let text = "{{if a}}\nb\n{{ else if c }}\nd\n{{ else }}\ne\n{{ end }}\n{{ if f }}g{{ end }}\n{{- if c }}\nh{{ else }}i{{ end }}";
-        for (to, way) in [
-            (
-                "h{{",
-                "\n\n{{ else if c }}\nd\n\n\n{{ end }}\n{{ end }}\n{{- if c }}\nh{{ end }}",
-            ),
-            (
-                "i{{",
-                "\n\n\n\n{{ else }}\ne\n{{ end }}\n{{ end }}\n\n{{ else }}i{{ end }}",
-            ),
-        ] {
-            assert_eq!(one_way_to(text, text.find(to).unwrap(), Others::Same).unwrap(), way);
-        }
-        let jinja = "{% if a %}b{% elif c %}d{% endif %}{%- if c -%}f{% endif %}";
-        let way = one_way_to(jinja, jinja.rfind("f{%").unwrap(), Others::Same).unwrap();
-        assert_eq!(way, "{% elif c %}d{% endif %}{%- if c -%}f{% endif %}");
-        for text in ["{{ define \"a\" }}b{{ end }}", "{% macro a() %}b{% endmacro %}"] {
-            assert_eq!(one_way_to(text, text.find('b').unwrap(), Others::Else), None);
-        }
-        assert_eq!(one_way_to("{{ if a }}b", 10, Others::Else).unwrap(), "{{ if a }}b");
     }
 
     #[test]
