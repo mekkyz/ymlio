@@ -74,7 +74,7 @@ compose.yml:5:32: This is read as a number, so 1.10 becomes 1.1. Write "1.10" in
 ## For scripts and AI agents
 
 A message about a mistake names the command that helps, `--dry-run` shows a change without writing it, and `--format json` prints values with
-their path and line. Without a terminal, ymlio asks nothing. [Exit codes and JSON](https://ymlio.com/docs/programs/)
+their path and line. Without a terminal, ymlio asks nothing. [The page for scripts and agents](https://ymlio.com/docs/scripts-and-agents/)
 
 ```console
 $ ymlio set compose.yml services.wbe.image nginx:1.30
