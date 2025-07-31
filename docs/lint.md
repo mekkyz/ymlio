@@ -360,7 +360,8 @@ $ ymlio lint --ignore boolean-word playbook.yml
 no findings in 1 file
 ```
 
-A name that is no rule is an error, in a comment too, so a typo does not go unnoticed. But with `ignore syntax` a broken file passes, and
+A name that is no rule is an error, in a comment too, so a typo does not go unnoticed. In a comment of a [template](#templates), it only
+gets a note. But with `ignore syntax` a broken file passes, and
 then nobody hears of it.
 
 `--exclude` skips files and folders by name, by pattern or by path:
@@ -380,9 +381,12 @@ for both. If a file cannot be opened, `lint` names it, checks the others and end
 
 ## Templates
 
-A template of Helm or Jinja, or one of Ruby on Rails with lines such as `<% if %>`, only becomes YAML when it runs. So `lint` does not
-check everything in it, and a note says so. In a template of Helm or Jinja, it names the first line that is probably a mistake. Here a
-colon is missing:
+A template only becomes YAML when it runs, so `lint` does not check everything in it, and a note says so. A file is a template if it has
+lines such as `{{- if }}`, `{% if %}` or `<% if %>`, or a value such as `{{ .Values.name }}` or `{{ name }}-web` without quotes. In a
+folder, `lint` only looks at `.yml` and `.yaml`, so name other templates yourself, as in `ymlio lint templates/*.j2`.
+
+In a template of Helm or Jinja, notes name what is probably wrong. They are not findings, so the exit code stays 0. The first line that is
+probably a mistake comes first. Here a colon is missing:
 
 <!-- file: deployment.yaml -->
 ```yaml
@@ -401,7 +405,7 @@ note: deployment.yaml:4:3: probably a mistake: a colon is missing. Write a colon
 no findings in 0 files
 ```
 
-If a template can be read, `lint` also names values that programs read differently. The note has the rule, but not the value, because that
+If nothing of this kind is wrong, `lint` names values that programs read differently. The note has the rule but not the value, because that
 could be a password:
 
 <!-- file: configmap.yaml -->
@@ -419,17 +423,21 @@ note: configmap.yaml: line 4: yes, no, on or off without quotes. Programs with Y
 no findings in 0 files
 ```
 
-The same key twice only gets a note if one of the two is always there together with the other. In an `if` and its `else`, it is right. If a
-later key is meant to replace the first one, put the first one into an `else`, because many programs refuse a file with both.
-`unknown-alias` and `template-braces` are not checked in a template, because an action can write an anchor.
+A key that is twice in one map gets a note too, but only if one of the two is always there together with the other. In an `if` and its
+`else`, it is right. If a later key is meant to replace the first one, put the first one into an `else`, because some programs refuse a
+file with both. `unknown-alias` and `template-braces` are not checked, because an action can write the anchor, and `{{ }}` without quotes
+is right in a template.
 
-These are notes and no findings, so the exit code stays 0. ymlio does not run the template. It looks at one way through each `if`, `else` and
-`range`, and if the line could still be right, it says nothing. So no note does not mean that all is well. Check what the template produces
-too, with `helm template . | ymlio lint -`.
+ymlio does not run the template. It tries several ways through the `if`, `else` and `range` blocks, and names a mistake only if it is there
+on each of them. If the line could still be right, it says nothing, and so it does in a Jinja file with `{% include %}`, `{% extends %}`,
+`{% raw %}` or another block that moves its text. Check what the template produces too, with `helm template . | ymlio lint -`.
 
+- If the line is right, a comment above it turns the note off: `# ymlio: ignore syntax` for a line that is probably a mistake, and the name
+  at the end of the note for the others. The template has to write the comment, so `{{/* */}}` does not work. `--ignore syntax` would also
+  hide the mistakes in normal files.
 - With `--format github`, a note is shown at the line of a pull request. With `--format sarif`, it is in `toolExecutionNotifications`, so
-  it makes no alert. `--format json` only has findings, so there the note is just on standard error.
-- If the line is right, a comment such as `# ymlio: ignore syntax` or `# ymlio: ignore boolean-word` above it turns the note off, and so
-  does `--ignore` for all files.
-- Two mistakes are findings with exit code 1: a merge conflict that git left, and a missing quote above the first line such as `{{- if }}`.
+  it makes no alert. `--format json` only has findings, so there the notes are just on standard error.
+- At most 20 notes are shown for one file, and `--format sarif` has all of them.
+- What is wrong without the template too is a finding with exit code 1, as in any other file: a merge conflict that git left, and most
+  mistakes above the first line such as `{{- if }}`, such as a missing quote.
 - If a normal file is called a template, such as an Ansible playbook, a value that starts with `{{` needs quotes.

@@ -85,8 +85,8 @@ normal text for ymlio.
 ## Check what the template produces
 
 `ymlio lint` names the first line of a template that is probably a mistake, such as one with a tab, one space too few or a missing colon. It
-also looks at the lines that your values turn off. It is a [note and no finding](lint.md#templates), because only the running template
-can tell for sure:
+also looks at the lines that your values turn off. It is a [note, not a finding](lint.md#templates), because only the running template can
+tell for sure:
 
 <!-- file: service.yaml -->
 ```yaml
@@ -105,8 +105,8 @@ note: service.yaml:5:5: probably a mistake: this line has 4 spaces, so it is rea
 no findings in 0 files
 ```
 
-It also has notes about values such as `no` without quotes. What an action writes is not checked. Let Helm fill it in and check the
-result. The `-` stands for standard input:
+It also has notes about values such as `no` without quotes, and about a key that is twice in one map. What an action writes is not
+checked. Let Helm fill it in and check the result. The `-` stands for standard input:
 
 <!-- not run: needs Helm and a chart -->
 ```sh

@@ -23,6 +23,7 @@ jobs:
 - `files: .` checks all `.yml` and `.yaml` files. You can also name several files and folders with spaces between them. Patterns such as
   `**/*.yml` leave out hidden folders like `.github`, and `.` does not.
 - `ignore: boolean-word` turns a [rule](lint.md) off, and `version` chooses another version of ymlio.
+- In a template of Helm or Jinja, most things are only [notes](lint.md#templates). They are shown at the lines too, but do not stop the run.
 - Without `files`, the action only installs ymlio for the next steps, for example to [update an image version](image-versions.md).
 
 On another build server, install ymlio and run the same check. It ends with exit code 1 if it finds something:

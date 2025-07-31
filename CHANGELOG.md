@@ -20,10 +20,10 @@ A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stabil
 - `delete` says in a note if a key is still there because a merge key such as `<<: *base` brings it from another map.
 - Three new pages show how to do [what `kustomize edit set image` does](docs/kustomize-edit.md) in all overlays at once, how to
   [get lost comments back](docs/lost-comments.md) from git, and what [ymlio, yamllint and ryl](docs/yamllint-and-ryl.md) are for.
-- `lint` names the first line of a Helm or Jinja template that is probably a mistake, such as a missing colon, a tab or a line with one
-  space too few. It is a note, so the exit code stays 0. In doubt it says nothing, see [the page about lint](docs/lint.md#templates).
-- `lint` also has notes about values in such a template that programs read differently, such as `no` or `1.10` without quotes. They do not
-  show the value, and the exit code stays 0. The same key twice in one map gets a note too, but not if it is in an `if` and in its `else`.
+- `lint` has notes about templates of Helm and Jinja. They name the first line that is probably a mistake, such as a missing colon, a tab or
+  one space too few, values that programs read differently, such as `no` or `1.10` without quotes, and a key that is twice in one map. The
+  exit code stays 0, and no note shows a value. In doubt there is none, see [the page about lint](docs/lint.md#templates).
+- With `--format github`, these notes are shown at the lines of a pull request. `--format sarif` has them in `toolExecutionNotifications`.
 
 ### Changed
 
@@ -51,6 +51,9 @@ A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stabil
   middle of a list names the document that `--where` chooses.
 - The hook for pre-commit on [the page about GitHub Actions](docs/github-actions.md#before-a-commit) also stops a commit that only deletes
   a part of a split file. pre-commit gets ymlio from PyPI now, so nobody has to install it first.
+- `lint` writes a file name with a line break in it on one line in its messages. Before, such a name could start a command in GitHub Actions.
+- A name such as `{{ block_size }}` or `{{ end_date }}` is no longer taken for the start or the end of a block in a template.
+- In a template, the message about too many spaces names the right line of the value above if it is in an `else`.
 
 ## 1.1.1, 2026-12-24
 
