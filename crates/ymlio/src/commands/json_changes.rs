@@ -48,7 +48,9 @@ impl Report {
             let Some(what) = what_changed(&old, &new) else {
                 continue;
             };
-            let is_as_before = || is_same((&before, path), (&after, path), document);
+            // an alias can be as before and have a new value
+            let has_same_text = || old.as_ref().map(|(text, _)| text) == new.as_ref().map(|(text, _)| text);
+            let is_as_before = || is_same((&before, path), (&after, path), document) && has_same_text();
             let tree = if new.is_some() { &after } else { &before };
             let shown = without_pointer(tree, document, path).to_string();
             if what == "changed" && is_as_before() || !known.insert((document, shown.clone())) {

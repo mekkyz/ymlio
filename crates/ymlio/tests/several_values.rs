@@ -1260,7 +1260,7 @@ fn a_digest_stays_if_the_tag_is_the_same() {
     let notes = [
         "note: x: 1 digest (@sha256:…) removed, because the new tag has another one\n",
         "note: x: 1 image with the tag in a variable, left as it is\n",
-        "x/alias.yml:1  image  changed\n1 value in 1 file changed, 2 are so already\n",
+        "x/alias.yml:1  image    changed\nx/alias.yml:2  b.image  changed\n2 values in 1 file changed, 1 is so already\n",
     ];
     ran.expect(0, "", &notes);
     assert_eq!(place.read("x/same.yml"), "image: web:2.1@sha256:abc\n");

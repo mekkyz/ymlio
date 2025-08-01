@@ -355,12 +355,7 @@ impl Changing<'_> {
                 }
             }
         }
-        let kept: HashSet<_> = editor.keep_aliases().into_iter().collect();
-        values.retain(|value: &ChangedValue| {
-            let is_kept = kept.contains(&(value.document, value.path.clone()));
-            count.same += usize::from(is_kept);
-            !is_kept
-        });
+        editor.keep_aliases();
         count.other_files += usize::from(!is_meant);
         if values.is_empty() && editor.text() == self.tree.text() {
             return Ok(None);

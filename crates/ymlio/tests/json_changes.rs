@@ -189,6 +189,29 @@ fn an_entry_is_true_for_the_file_in_the_end() {
 }
 
 #[test]
+fn an_alias_that_stays_is_a_change_too() {
+    let text = "image: &i nginx:1\nweb:\n  image: *i\n";
+    let place = Workplace::new(&[("d/f.yml", text)]);
+    for set in [
+        ["set", "d", "[**].image", "nginx:2"],
+        ["set", "d/f.yml", "[**].image", "nginx:2"],
+    ] {
+        let ran = place.run(&[&set[..], &["--format", "json", "-n"]].concat());
+        let expected = [
+            "d/f.yml [-] image changed 1>1 nginx:1 nginx:2",
+            "d/f.yml [-] web.image changed 3>3 nginx:1 nginx:2",
+        ];
+        assert_eq!(changes(&read_json(&ran.output)), expected);
+    }
+    let trial = place.run(&["set", "d", "[**].image", "nginx:2", "-n"]);
+    let list = "d/f.yml:1  image      nginx:1 -> nginx:2\nd/f.yml:3  web.image  nginx:1 -> nginx:2\n";
+    trial.expect(0, list, &["2 values in 1 file would change. Nothing was written.\n"]);
+    let ran = place.run(&["set", "d", "[**].image", "nginx:2"]);
+    ran.says(0, &["2 values in 1 file changed\n"]);
+    assert_eq!(place.read("d/f.yml"), text.replace("nginx:1", "nginx:2"));
+}
+
+#[test]
 fn a_patch_has_the_real_position_of_every_value() {
     for (operations, expected) in [
         ("{op: add, path: /l/0, value: 3}", vec!["/l/0 added"]),

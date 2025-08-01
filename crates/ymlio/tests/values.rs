@@ -1653,7 +1653,7 @@ fn an_alias_of_the_same_value_stays_and_a_note_names_the_ones_that_are_left() {
     }
     place.write("shop.yml", SHOP);
     let json = place.run(&["set", "shop.yml", "[*]", "shop:2", "--format", "json"]);
-    assert_eq!(json.output.matches("\"change\"").count(), 1, "{}", json.output);
+    assert_eq!(json.output.matches("\"change\"").count(), 3, "{}", json.output);
     assert_eq!(place.read("shop.yml"), SHOP.replace("shop:1", "shop:2"));
     // a pair before it moves the lines
     place.write("moved.yml", "m:\n  z: 1\na: &x one\nc: *x\nd: *x\n");
