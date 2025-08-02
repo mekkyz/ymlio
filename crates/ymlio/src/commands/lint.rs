@@ -235,7 +235,7 @@ fn say_about_template(name: &str, file: &Checked, format: Format) {
     };
     if hidden > 0 {
         say_note(format!(
-            "{name}: {}, --format sarif has all of them",
+            "{name}: {}, shown when the ones above are corrected",
             plural(hidden, "more note")
         ));
     }

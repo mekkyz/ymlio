@@ -435,9 +435,8 @@ on each of them. If the line could still be right, it says nothing, and so it do
 - If the line is right, a comment above it turns the note off: `# ymlio: ignore syntax` for a line that is probably a mistake, and the name
   at the end of the note for the others. The template has to write the comment, so `{{/* */}}` does not work. `--ignore syntax` would also
   hide the mistakes in normal files.
-- With `--format github`, a note is shown at the line of a pull request. With `--format sarif`, it is in `toolExecutionNotifications`, so
-  it makes no alert. `--format json` only has findings, so there the notes are just on standard error.
-- At most 20 notes are shown for one file, and `--format sarif` has all of them.
+- With `--format github`, a note is shown at the line of a pull request. JSON and SARIF only have the findings, so there the notes are just
+  on standard error. At most 20 are shown for one file.
 - What is wrong without the template too is a finding with exit code 1, as in any other file: a merge conflict that git left, and most
   mistakes above the first line such as `{{- if }}`, such as a missing quote.
 - If a normal file is called a template, such as an Ansible playbook, a value that starts with `{{` needs quotes.

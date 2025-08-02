@@ -585,18 +585,10 @@ fn a_likely_mistake_in_a_template_changes_no_answer() {
         ran.expect(0, output, &[&note, "no findings in 0 files"]);
         assert_eq!(ran.messages.matches("probably").count(), 1, "{}", ran.messages);
     }
-    let sarif = place.run(&["lint", "c", "--format", "sarif"]);
-    sarif.says(0, &["note: c/b.yaml:4:3: "]);
-    for part in [
-        "\"results\": []",
-        "\"toolExecutionNotifications\": [",
-        "\"uri\": \"c/b.yaml\"",
-        "\"startLine\": 4",
-    ] {
-        assert!(sarif.output.contains(part), "{part} is missing in {}", sarif.output);
-    }
-    let sarif = place.run(&["lint", "c/a.yaml", "--format", "sarif"]).output;
-    assert!(!sarif.contains("invocations"), "{sarif}");
+    // like JSON, it has the findings alone, so an old call gets the same output
+    let sarif = |name: &str| place.run(&["lint", name, "--format", "sarif"]);
+    sarif("c/b.yaml").says(0, &["note: c/b.yaml:4:3: "]);
+    assert!(sarif("c/b.yaml").output == sarif("c/a.yaml").output);
     place
         .run(&["lint", "c/b.yaml", "--ignore", "syntax"])
         .says(0, &["not everything is checked"]);
@@ -623,13 +615,9 @@ fn values_in_a_template_change_no_answer() {
         &["\n::notice file=a.yaml,line=5,col=6,title=leading-zero::A number with"],
     );
     let sarif = place.run(&["lint", "a.yaml", "--format", "sarif"]);
-    for part in [
-        "\"results\": []",
-        "{\"id\": \"leading-zero\", \"index\": 2}",
-        "\"startLine\": 4",
-    ] {
-        assert!(sarif.output.contains(part), "{part} is missing in {}", sarif.output);
-    }
+    sarif.says(0, &["note: a.yaml: line 5: A number with a zero in front. "]);
+    assert!(sarif.output.contains("\"results\": []"), "{}", sarif.output);
+    assert!(!sarif.output.contains("startLine"), "{}", sarif.output);
     let many = "- a: 1\n  a: 2\n".repeat(30) + "- b: no\n- b: {{ .Values.x }}\n";
     let many = Workplace::new(&[("a.yaml", &many)]);
     for (format, start, hidden) in [("text", "note: a.yaml: line ", 11), ("github", "::notice ", 11)] {
@@ -637,7 +625,7 @@ fn values_in_a_template_change_no_answer() {
         ran.says(
             0,
             &[&format!(
-                "note: a.yaml: {hidden} more notes, --format sarif has all of them"
+                "note: a.yaml: {hidden} more notes, shown when the ones above are corrected"
             )],
         );
         assert_eq!(ran.messages.matches(start).count(), 20, "{}", ran.messages);

@@ -23,7 +23,7 @@ A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stabil
 - `lint` has notes about templates of Helm and Jinja. They name the first line that is probably a mistake, such as a missing colon, a tab or
   one space too few, values that programs read differently, such as `no` or `1.10` without quotes, and a key that is twice in one map. The
   exit code stays 0, and no note shows a value. In doubt there is none, see [the page about lint](docs/lint.md#templates).
-- With `--format github`, these notes are shown at the lines of a pull request. `--format sarif` has them in `toolExecutionNotifications`.
+- With `--format github`, these notes are shown at the lines of a pull request. JSON and SARIF have the same output as before.
 
 ### Changed
 

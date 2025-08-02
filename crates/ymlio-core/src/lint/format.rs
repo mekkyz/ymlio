@@ -14,9 +14,9 @@ pub struct Checked {
     pub name: String,
     /// What was found in it.
     pub findings: Vec<Finding>,
-    /// What is probably a mistake in a template. Only SARIF has a place for it that is no finding.
+    /// What is probably a mistake in a template, for a note.
     pub likely: Option<Finding>,
-    /// Values in a template that programs read differently.
+    /// Values in a template that programs read differently, for notes.
     pub values: Vec<Finding>,
 }
 
@@ -163,7 +163,6 @@ fn sarif(files: &[Checked]) -> String {
     } else {
         format!("[\n{results}\n      ]")
     };
-    let notes = sarif_notes(files);
     format!(
         r#"{{
   "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
@@ -180,50 +179,13 @@ fn sarif(files: &[Checked]) -> String {
           ]
         }}
       }},
-      {notes}"columnKind": "unicodeCodePoints",
+      "columnKind": "unicodeCodePoints",
       "results": {results}
     }}
   ]
 }}
 "#,
         env!("CARGO_PKG_VERSION")
-    )
-}
-
-/// GitHub makes an alert of each result, so what is no finding goes to the notes about the run.
-fn sarif_notes(files: &[Checked]) -> String {
-    let note = |name: &str, (note, text): (&Finding, String)| {
-        let index = Rule::ALL.iter().position(|one| *one == note.rule).unwrap_or_default();
-        format!(
-            "            {{\"level\": \"note\", \"associatedRule\": {{\"id\": \"{}\", \"index\": {index}}}, \"message\": \
-             {{\"text\": {}}}, {}}}",
-            note.rule,
-            json::string(&text),
-            sarif_place(name, note)
-        )
-    };
-    let in_file = |file: &Checked| notes_about(file).map(|one| note(&file.name, one)).collect::<Vec<_>>();
-    let notes: Vec<_> = files.iter().flat_map(in_file).collect();
-    if notes.is_empty() {
-        return String::new();
-    }
-    format!(
-        "\"invocations\": [\n        {{\n          \"executionSuccessful\": true,\n          \
-         \"toolExecutionNotifications\": [\n{}\n          ]\n        }}\n      ],\n      ",
-        notes.join(",\n")
-    )
-}
-
-fn sarif_place(name: &str, finding: &Finding) -> String {
-    let (start, end) = (finding.place, finding.end);
-    format!(
-        "\"locations\": [{{\"physicalLocation\": {{\"artifactLocation\": {{\"uri\": {}}}, \"region\": {{\"startLine\": {}, \
-         \"startColumn\": {}, \"endLine\": {}, \"endColumn\": {}}}}}}}]",
-        json::string(&address(name)),
-        start.line,
-        start.column,
-        end.line,
-        end.column
     )
 }
 
@@ -247,6 +209,7 @@ fn sarif_result(name: &str, finding: &Finding) -> String {
     let index = Rule::ALL.iter().position(|one| *one == rule).unwrap_or_default();
     // brackets followed by parentheses would become a link
     let message = format!("{} {}", finding.message, finding.fix).replace("](", "] (");
+    let (start, end) = (finding.place, finding.end);
     let fingerprint = match finding.line_hash.as_str() {
         "" => String::new(),
         hash => format!(
@@ -256,10 +219,15 @@ fn sarif_result(name: &str, finding: &Finding) -> String {
     };
     format!(
         "        {{\"ruleId\": \"{rule}\", \"ruleIndex\": {index}, \"level\": \"{}\", \"message\": {{\"text\": {}}}, \
-         {}{fingerprint}}}",
+         \"locations\": [{{\"physicalLocation\": {{\"artifactLocation\": {{\"uri\": {}}}, \"region\": {{\"startLine\": {}, \
+         \"startColumn\": {}, \"endLine\": {}, \"endColumn\": {}}}}}}}]{fingerprint}}}",
         sarif_level(rule),
         json::string(&message),
-        sarif_place(name, finding)
+        json::string(&address(name)),
+        start.line,
+        start.column,
+        end.line,
+        end.column
     )
 }
 
