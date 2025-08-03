@@ -83,6 +83,7 @@ printf '# The shop\n\nkind: Service\nmetadata: {name: web}\n---\nkind: Deploymen
 -->
 ```console
 $ ymlio delete k8s.yml --document Service/web
+note: k8s.yml: document 1, Service/web, is deleted
 changed k8s.yml (2 lines removed, 5 stay exactly as they are)
 $ cat k8s.yml
 # The shop

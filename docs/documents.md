@@ -199,6 +199,7 @@ documents that have this key, `--without spec.replicas` those that do not, and `
 
 ```console
 $ ymlio delete k8s.yml --document Service/web
+note: k8s.yml: document 3, Service/web, is deleted
 changed k8s.yml (7 lines removed, 13 stay exactly as they are)
 ```
 

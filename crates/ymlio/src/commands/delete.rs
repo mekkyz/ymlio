@@ -8,7 +8,8 @@ use super::{Entry, Group, dry_run, json_format, yaml_file};
 use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, settle};
-use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
+use crate::output::say_note;
+use crate::places::{Choice, Named, Wanted, document_name, refuse_files_as_paths};
 use clap::{Arg, ArgAction, Command};
 use ymlio_core::{Editor, Problem, SetOptions};
 
@@ -113,11 +114,23 @@ fn delete_document(call: &Call, name: &str) -> Result<Answer> {
     let source = Source::read(call, name)?;
     let tree = source.tree()?;
     let (number, path) = Choice::of_changes(call)?.one(call, &source, &tree, &Wanted::path(call, "")?)?;
+    let name = document_name(&tree.document_title(number), number);
+    let title = if name == (number + 1).to_string() {
+        String::new()
+    } else {
+        format!(", {name},")
+    };
     let old = tree.get(number, &path).map(|shown| shown.text).unwrap_or_default();
     let in_file = |problem: Problem| Failure::from(problem).in_file(source.shown_name());
     let mut editor = Editor::new(&tree).map_err(in_file)?;
     editor.delete_document(number).map_err(in_file)?;
     let after = editor.finish().map_err(in_file)?;
+    // an empty variable in a script can take the place of the path
+    say_note(format!(
+        "{}: document {}{title} is deleted",
+        source.shown_name(),
+        number + 1
+    ));
     if !has_json {
         return finish(&source, &tree, after, is_trial);
     }

@@ -1715,7 +1715,10 @@ fn the_last_item_is_shown_and_a_whole_document_goes() {
     let delete = ["delete", "k8s.yml", "--document", "Service/web"];
     let last = place.run(&["get", "k8s.yml", "ports[-1]"]);
     last.expect(2, "", &["ymlio get --path k8s.yml 'ports[*]' lists them"]);
-    place.run(&delete).says(0, &["changed k8s.yml (4 lines removed"]);
+    let note = "note: k8s.yml: document 2, Service/web, is deleted\n";
+    let trial = place.run(&[&delete[..], &["-n"]].concat());
+    trial.says(0, &[note, "dry run, nothing was written (4 lines removed"]);
+    place.run(&delete).says(0, &[note, "changed k8s.yml (4 lines removed"]);
     assert_eq!(place.read("k8s.yml"), "kind: Pod\nmetadata: {name: web}\n");
     let only = place.run(&["delete", "k8s.yml", "--document", "1"]);
     only.expect(2, "", &["this is the only document", "delete the file instead"]);
@@ -1740,4 +1743,7 @@ fn only_one_document_is_deleted_at_a_time() {
     let ran = place.run(&[&["delete", "f.yml", "a"], &both[..]].concat());
     ran.says(0, &["changed f.yml (1 line removed"]);
     assert_eq!(place.read("f.yml"), "a: 1\n---\na: 1\n---\nc: 1\n");
+    // without a kind and a name
+    let ran = place.run(&["delete", "f.yml", "--document", "1"]);
+    ran.says(0, &["note: f.yml: document 1 is deleted\n"]);
 }
