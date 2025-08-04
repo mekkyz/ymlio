@@ -682,6 +682,22 @@ fn a_likely_mistake_in_a_template_is_named_and_is_no_finding() {
             "6:3",
             "but it has no dash",
         ),
+        // the line below is right then, so its spaces are not the mistake
+        (
+            "  env:\n  -name: hunter2\n    value: x",
+            "5:4",
+            "a space is missing after the dash",
+        ),
+        (
+            "  env:\n    - name: b\n      value: x\n    -name: hunter2\n    {{- if .y }}\n      value: x\n    {{- end }}",
+            "7:6",
+            "a space is missing after the dash",
+        ),
+        (
+            "  - name: b\n -name: hunter2",
+            "5:3",
+            "a space is missing after the dash",
+        ),
         (
             "  a: 1\n  {{- if .y }}\n  - hunter2\n  {{- else }}\n  b: 1\n  {{- end }}",
             "6:3",
@@ -764,6 +780,8 @@ fn a_likely_mistake_in_a_template_is_named_and_is_no_finding() {
         "  a:\n    - one;\n{{- if .y }}\n      two;\n{{- end }}",
         "  a: {{ if .y -}}\n  b\n  {{- else -}}\n  c\n  {{- end }}",
         "  {{ if .y -}} a: {{- else -}} b: {{- end }}\n    c: 1",
+        // a space after the dash is not enough here, so the advice could be wrong
+        "  args:\n  -name\n  b: 1",
     ] {
         let text = around(right);
         assert_eq!(likely(&text), None, "{text}");

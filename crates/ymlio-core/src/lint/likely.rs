@@ -2,25 +2,32 @@
 
 use super::layout::{Layout, can_write_lines, without_comment};
 use super::{Finding, Rule, sentence};
-use crate::lines::{line_end, slice};
+use crate::lines::{line_end, skip_blanks, slice};
 use crate::parser::template::find_actions;
 use crate::parser::ways::{Written, ways_to};
 use crate::parser::{Options, Templates, parse_with};
 use crate::problem::Problem;
 use crate::template::first_ruby_action;
-use crate::text::line_start;
+use crate::text::{line_start, offset};
 use crate::tree::Tree;
 
 /// The first mistake if it is there on every way through the template. In doubt there is none.
 pub(super) fn mistake(template: &Tree) -> Option<Finding> {
     let text = template.text();
     let problem = template.problems().first()?;
-    let place = problem.place?;
-    let (message, fix) = in_words(problem)?;
+    let mut place = problem.place?;
+    let (mut message, mut fix) = in_words(problem)?;
     if is_for_another_language(text) || is_stopping(line_at(text, place.offset)) {
         return None;
     }
     let ways = ways_to(text, place.offset)?;
+    if let Some(dash) = glued_dash(text, problem.code, place.offset) {
+        if !is_key(line_at(text, dash)) {
+            return None;
+        }
+        place = template.place(offset(dash));
+        (message, fix) = ("a space is missing after the dash", "add it");
+    }
     ways.iter().all(is_wrong).then(|| Finding {
         rule: Rule::Syntax,
         place,
@@ -29,6 +36,32 @@ pub(super) fn mistake(template: &Tree) -> Option<Finding> {
         fix: sentence(fix),
         line_hash: String::new(),
     })
+}
+
+/// The place behind the dash of `-name: A` on this line or the one above, if the mistake is there and not in the spaces.
+fn glued_dash(text: &str, code: &str, at: usize) -> Option<usize> {
+    let most = match code {
+        "wrong-indentation" | "missing-dash" | "unexpected-dash" => 2,
+        "missing-colon" | "key-over-lines" => 1,
+        _ => return None,
+    };
+    let starts = std::iter::successors(Some(line_start(text, at)), |start| {
+        Some(line_start(text, start.checked_sub(1)?))
+    });
+    let has_text = |start: &usize| {
+        let line = line_at(text, *start);
+        !line.is_empty() && !line.starts_with(['#', '{'])
+    };
+    let is_glued = |start: &usize| {
+        let rest = line_at(text, *start).strip_prefix('-');
+        rest.is_some_and(|rest| rest.starts_with(char::is_alphabetic))
+    };
+    let start = starts.filter(has_text).take(most).find(is_glued)?;
+    Some(skip_blanks(text, start) + 1)
+}
+
+fn is_key(line: &str) -> bool {
+    line.contains(": ") || line.ends_with(':')
 }
 
 /// True if the first mistake is on the line, and nothing that an action writes can make it right.
@@ -137,7 +170,7 @@ fn can_fit(text: &str, problem: &Problem, at: usize) -> bool {
         "missing-colon" | "key-over-lines" => starts_with_action || line.contains("{{-"),
         "wrong-indentation" | "missing-dash" | "unexpected-dash" => {
             let is_moved = problem.code == "wrong-indentation";
-            let is_entry = line.starts_with("- ") || line.contains(": ") || line.ends_with(':');
+            let is_entry = line.starts_with("- ") || is_key(line);
             // the message about the first line of a map comes from the lines below it
             let is_about_below = problem.message.contains("the lines below it have");
             is_moved && !is_entry
