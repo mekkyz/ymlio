@@ -94,9 +94,9 @@ fn the_list_has_every_change_and_values_only_in_a_dry_run() {
         (
             vec!["patch", "compose.yml", "patch.yml"],
             vec![
-                "compose.yml [-] /services/db removed ->-",
-                "compose.yml [-] /services/pg added ->-",
-                "compose.yml [-] /services/web/image changed ->-",
+                "compose.yml [-] services.db removed ->-",
+                "compose.yml [-] services.pg added ->-",
+                "compose.yml [-] services.web.image changed ->-",
             ],
             vec!["", "", ""],
         ),
@@ -214,45 +214,45 @@ fn an_alias_that_stays_is_a_change_too() {
 #[test]
 fn a_patch_has_the_real_position_of_every_value() {
     for (operations, expected) in [
-        ("{op: add, path: /l/0, value: 3}", vec!["/l/0 added"]),
+        ("{op: add, path: /l/0, value: 3}", vec!["l[0] added"]),
         (
             "{op: add, path: /l/-, value: 3}, {op: add, path: /l/-, value: 4}",
-            vec!["/l/2 added", "/l/3 added"],
+            vec!["l[2] added", "l[3] added"],
         ),
         (
             "{op: add, path: /l/-, value: 3}, {op: remove, path: /l/0}, {op: remove, path: /l/0}",
-            vec!["/l/0 changed", "/l/1 removed"],
+            vec!["l[0] changed", "l[1] removed"],
         ),
         (
             "{op: add, path: /l/0, value: 3}, {op: replace, path: /l/2, value: 4}, {op: add, path: /l/0, value: 5}",
-            vec!["/l/1 added", "/l/3 changed", "/l/0 added"],
+            vec!["l[1] added", "l[3] changed", "l[0] added"],
         ),
         (
             "{op: remove, path: /l/0}, {op: replace, path: /l/0, value: 9}",
-            vec!["/l/0 changed", "/l/1 removed"],
+            vec!["l[0] changed", "l[1] removed"],
         ),
         (
             "{op: remove, path: /m/1}, {op: replace, path: /m/2, value: 9}",
-            vec!["/m/1 removed", "/m/2 changed"],
+            vec!["m.1 removed", "m.2 changed"],
         ),
         ("{op: add, path: /n, value: 1}, {op: remove, path: /n}", vec![]),
         (
             "{op: remove, path: /a~1b}, {op: add, path: /a~1b, value: 2}",
-            vec!["/a~1b changed"],
+            vec!["a/b changed"],
         ),
         ("{op: remove, path: /a~1b}, {op: add, path: /a~1b, value: 1}", vec![]),
         ("{op: remove, path: /l/0}, {op: add, path: /l/0, value: 1}", vec![]),
         (
             "{op: replace, path: /l/0, value: 5}, {op: remove, path: /m/1}, {op: replace, path: /l, value: []}, {op: remove, path: /m}",
-            vec!["/l changed", "/m removed"],
+            vec!["l changed", "m removed"],
         ),
         (
             "{op: add, path: /n, value: {}}, {op: add, path: /n/x, value: 1}, {op: replace, path: /n/x, value: 2}",
-            vec!["/n added", "/n/x added"],
+            vec!["n added", "n.x added"],
         ),
         (
             "{op: replace, path: '', value: {z: 1}}, {op: remove, path: /z}, {op: add, path: /z, value: 1}",
-            vec![" changed", "/z added"],
+            vec![" changed", "z added"],
         ),
     ] {
         let place = Workplace::new(&[
@@ -262,7 +262,14 @@ fn a_patch_has_the_real_position_of_every_value() {
         let ran = place.run(&["patch", "a.yml", "patch.yml", "--format", "json"]);
         ran.says(0, &[]);
         let expected: Vec<_> = expected.iter().map(|entry| format!("a.yml [-] {entry} ->-")).collect();
-        assert_eq!(changes(&read_json(&ran.output)), expected, "{operations}");
+        let report = read_json(&ran.output);
+        assert_eq!(changes(&report), expected, "{operations}");
+        for change in report.get("changes").list() {
+            let (path, what) = (change.get("path").text(), change.get("change").text());
+            if what != "removed" && !path.is_empty() {
+                place.run(&["get", "a.yml", path]).says(0, &[]);
+            }
+        }
     }
 }
 

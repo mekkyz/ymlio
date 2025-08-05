@@ -45,15 +45,6 @@ pub(super) fn patched(before: &Tree, document: usize, changes: &[Change]) -> Vec
     all
 }
 
-/// Such as `/services/web/ports/0`.
-pub(super) fn as_pointer(path: &Path) -> String {
-    let escaped = |name: String| name.replace('~', "~0").replace('/', "~1");
-    path.steps()
-        .iter()
-        .map(|step| format!("/{}", escaped(name_of(step))))
-        .collect()
-}
-
 fn name_of(step: &Step) -> String {
     match step {
         Step::Index(index) => index.to_string(),

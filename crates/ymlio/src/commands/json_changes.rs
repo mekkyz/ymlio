@@ -2,7 +2,7 @@
 
 use super::json_values::{self, without_pointer};
 use super::one_file::{FileChange, is_same};
-use super::patched::{as_pointer, patched};
+use super::patched::patched;
 use super::{get, wants_json};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
@@ -78,7 +78,9 @@ impl Report {
             else {
                 continue;
             };
-            let fields = fields(file, &names, document, &as_pointer(path), what);
+            let tree = if one.new.is_some() { &after } else { before };
+            let shown = without_pointer(tree, document, path).to_string();
+            let fields = fields(file, &names, document, &shown, what);
             self.changes.push(object(&fields));
         }
     }

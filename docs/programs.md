@@ -158,8 +158,8 @@ $ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always
 Notes stay on standard error, and the exit codes are the same as without JSON. If `get` refuses a value, such as `{{ name }}` in a
 template, `old` and `new` have it as it is in the file. With `-` as the file, `--format json` needs `--dry-run`.
 
-For `patch`, `path` is a JSON Pointer with the real position, so a new item at `/ports/-` has its number: for `removed` the position in the
-old file, otherwise the one in the new file. A `move` is one `removed` and one `added`, and a value at the place of a removed one is
+For `patch`, `path` has the real position too, so a new item at `/ports/-` is `ports[2]`: for `removed` the position in the old file,
+otherwise the one in the new file. A `move` is one `removed` and one `added`, and a value at the place of a removed one is
 `changed`. What a later operation removes again is not listed, and there are no lines and no values.
 
 After an error, `get`, `paths`, `set`, `delete` and `patch` print the errors in place of the list. Nothing was written then, unless only the
