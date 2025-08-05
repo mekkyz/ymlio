@@ -595,6 +595,24 @@ fn a_likely_mistake_in_a_template_changes_no_answer() {
 }
 
 #[test]
+fn a_note_says_where_a_template_cannot_be_read() {
+    let text = "a: {{ .Values.x }}-y\nb: no\n{{ .Values.k }} c\nd: 1\n";
+    let place = Workplace::new(&[("c/a.yaml", text), ("b.yaml", &text.replace(" c\n", ": c\n"))]);
+    let words = "note: c/a.yaml: ymlio cannot read this template from line 3 on, so its values are not checked";
+    let ran = place.run(&["lint", "c/a.yaml"]);
+    ran.expect(0, "", &[words]);
+    assert!(!ran.messages.contains("without quotes"), "{}", ran.messages);
+    let ran = place.run(&["lint", "b.yaml"]);
+    ran.expect(0, "", &["note: b.yaml: line 2: yes, no, on or off without quotes"]);
+    assert!(!ran.messages.contains("cannot read"), "{}", ran.messages);
+    // the line of the likely mistake says enough
+    let likely = Workplace::new(&[("a.yaml", &text.replace("{{ .Values.k }}", "k"))]);
+    let ran = likely.run(&["lint", "a.yaml"]);
+    ran.expect(0, "", &["note: a.yaml:3:"]);
+    assert!(!ran.messages.contains("cannot read"), "{}", ran.messages);
+}
+
+#[test]
 fn values_in_a_template_change_no_answer() {
     let text = "{{- if .Values.on }}\nkind: Pod\ndebug: no\nother: off\nzip: 01234\n{{- end }}\n";
     let place = Workplace::new(&[("a.yaml", text)]);

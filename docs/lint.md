@@ -405,8 +405,8 @@ note: deployment.yaml:4:3: probably a mistake: a colon is missing. Write a colon
 no findings in 0 files
 ```
 
-If nothing of this kind is wrong, `lint` names values that programs read differently. The note has the rule but not the value, because that
-could be a password:
+If ymlio can read the whole template, `lint` also names values that programs read differently. Otherwise a note says from which line on it
+cannot. The note about a value has the rule but not the value, because that could be a password:
 
 <!-- file: configmap.yaml -->
 ```yaml

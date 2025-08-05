@@ -123,7 +123,7 @@ fn run(call: &Call) -> Result<Answer> {
             }
         };
         if let Some(place) = report.template {
-            templates.push((shown.to_string(), place.line));
+            templates.push((shown.to_string(), place.line, report.unread.map(|place| place.line)));
             about_templates.push((shown.to_string(), checked.len()));
             notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
             checked.push(Checked {
@@ -191,17 +191,23 @@ fn ignored(call: &Call) -> Result<Vec<Rule>> {
     names.iter().map(|name| name.trim().parse().map_err(wrong)).collect()
 }
 
-fn say_templates(templates: &[(String, usize)]) {
+/// Each template with its first line that is no YAML yet, and the line from which on it cannot be read.
+fn say_templates(templates: &[(String, usize, Option<usize>)]) {
     const MOST_SHOWN: usize = 3;
     if templates.len() <= MOST_SHOWN {
-        for (name, line) in templates {
+        for (name, line, unread) in templates {
             say_note(format!(
                 "{name}: template, not everything is checked (line {line} only becomes YAML when the template runs)"
             ));
+            if let Some(line) = unread {
+                say_note(format!(
+                    "{name}: ymlio cannot read this template from line {line} on, so its values are not checked"
+                ));
+            }
         }
         return;
     }
-    let names: Vec<_> = templates.iter().map(|(name, _)| name.clone()).collect();
+    let names: Vec<_> = templates.iter().map(|(name, ..)| name.clone()).collect();
     say_note(format!(
         "not everything is checked in {} templates, because they are not YAML before they have run: {}",
         templates.len(),

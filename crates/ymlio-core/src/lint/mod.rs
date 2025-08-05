@@ -212,6 +212,8 @@ pub struct Report {
     pub template: Option<Place>,
     /// The first line of a template that is probably a mistake. Only the running template can tell.
     pub likely: Option<Finding>,
+    /// Where a template cannot be read any more, so its values are not checked. Not set beside `likely`.
+    pub unread: Option<Place>,
     /// Values in a template that programs read differently. The texts are the ones of the rule and show no value.
     pub values: Vec<Finding>,
     /// What is allowed, but probably a mistake or a problem for other programs. No rule belongs to it.
@@ -287,9 +289,12 @@ fn only_notes(template: &Tree, place: Option<Place>, ignored: &[Rule]) -> Report
     let is_wanted = |finding: &Finding| !ignored.contains(&finding.rule) && !exceptions.allows(finding);
     let mut values = values::values(template);
     values.retain(is_wanted);
+    let likely = likely::mistake(template).filter(is_wanted);
+    let problem = template.problems().first().filter(|_| likely.is_none());
     Report {
         template: place,
-        likely: likely::mistake(template).filter(is_wanted),
+        likely,
+        unread: problem.and_then(|problem| problem.place),
         values,
         notes: wrong.into_iter().map(note_about_rule).collect(),
         ..Report::default()
