@@ -1,6 +1,6 @@
 //! Finds the value that is meant: by its path or its line, and in one of several documents.
 
-use crate::command_line::{Call, completion, example, shell_word, suggested};
+use crate::command_line::{Call, completion, example, shell_word};
 use crate::conditions::{Condition, Conditions, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, is_same_file, shown_name};
@@ -133,7 +133,7 @@ pub(crate) fn lists_them(file: &str, address: &Address) -> String {
     let address = from_other_tools(&typed).filter(|_| typed.starts_with('$'));
     let address = address.map_or(typed, |address| address.to_string());
     let words = [file, &address].map(shell_word).join(" ");
-    format!("{} lists them", suggested(format!("ymlio get --path {words}")))
+    format!("ymlio get --path {words} lists them")
 }
 
 /// True for a command such as `why`, which refuses a path with `[*]`.
@@ -538,7 +538,10 @@ impl Choice {
         if let (Wanted::Line { typed, .. }, "several-values", Some(place)) = (wanted, problem.code, problem.place) {
             let with_column = format!("{typed}:{}", place.column);
             let failure = Failure::new(problem.message).in_file(name);
-            return failure.tip(format!("{} takes the first one", call.corrected(typed, &with_column)));
+            return failure.tip(example(format!(
+                "{} takes the first one",
+                call.corrected(typed, &with_column)
+            )));
         }
         if problem.code == "no-such-document"
             && let Some(wrong) = &self.document
@@ -699,7 +702,7 @@ fn needs_a_list(source: &Source, tree: &Tree, document: usize, list: &Address) -
     }
     let part = [&source.name, &list.to_string()].map(|word| shell_word(word)).join(" ");
     let command = in_document(format!("ymlio edit {part}"), tree, document);
-    format!("{dash}, {} opens this part", suggested(command))
+    format!("{dash}, {command} opens this part")
 }
 
 fn titles_of_documents(tree: &Tree) -> Vec<String> {

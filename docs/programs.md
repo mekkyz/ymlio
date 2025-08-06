@@ -174,8 +174,10 @@ $ ymlio set compose.yml 'services.*.restart' always --format json 2> /dev/null
 }
 ```
 
-`command` is a whole command line that probably helps, for you to check. It is null if there is none, or if the one in `tips` is only an example,
-such as for one of several documents. The words in `message` and `tips` can change with every version, the fields and the exit code do not.
+`command` is your own command with all its flags and a correction, such as the right key or `--create`, for you to check. It is null if ymlio
+knows none. Any other command is only in `tips`: one that shows something, opens an editor, is an example for one of several documents, or
+writes in spite of a stop, such as with `--yaml` or `--text`. The words in `message` and `tips` can change with every version, the fields and
+the exit code do not.
 The same error stands on standard error, for a file that cannot be read also with a possible repair. If a list is on standard output already,
 such as for a folder with one broken file, the errors are only there. So are those of the other commands, as in 1.0.
 

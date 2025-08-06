@@ -3,7 +3,7 @@
 use super::changes::{Changing, Request, Work};
 use super::one_file::Count;
 use super::questions::{entries, none_has, none_has_document};
-use crate::command_line::Call;
+use crate::command_line::{Call, example};
 use crate::conditions::EmptyKeys;
 use crate::failure::{Failure, Result};
 use crate::input::shown_name;
@@ -153,7 +153,9 @@ impl Changing<'_> {
         };
         let typed = self.request.steps.iter().find_map(typed).unwrap_or_default();
         let command = self.call.corrected_without("--create", &typed, &other.to_string());
-        failure.tip(format!("{command} changes only the ones that are there, however deep"))
+        failure.tip(example(format!(
+            "{command} changes only the ones that are there, however deep"
+        )))
     }
 }
 

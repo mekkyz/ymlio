@@ -4,7 +4,7 @@ use super::image_tag::NewTag;
 use super::json_changes::Report;
 use super::many::{self, is_several};
 use super::one_file::Count;
-use crate::command_line::{Call, shell_word, suggested};
+use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::output::{one_line, plural, print_text, say_note, say_notes, some_of};
@@ -381,7 +381,7 @@ fn own_value_tip(
     }
     let words = [&source.name, &map.to_string()].map(|word| shell_word(word)).join(" ");
     let command = in_document(format!("ymlio edit {words}"), tree, *document);
-    Some(format!("{} opens {map}, for a value only there", suggested(command)))
+    Some(format!("{command} opens {map}, for a value only there"))
 }
 
 /// Where a value starts, the length of its path, and the value.
@@ -530,7 +530,7 @@ fn as_text(call: &Call, request: &Request, value: &str) -> String {
         "it as a text"
     };
     if request.steps.len() == 1 && request.options.read_as == ReadAs::LikeBefore {
-        format!("{} writes {what}", call.with("--text"))
+        example(format!("{} writes {what}", call.with("--text")))
     } else {
         format!("{} writes {what}", shell_word(&json::string(value)))
     }
@@ -629,9 +629,11 @@ fn check_action(
         // a text in it could be a password
         String::new()
     } else {
-        format!("{} puts it in quotes", suggested(command))
+        format!("{command} puts it in quotes")
     };
-    Err(failure.tip(other).tip(format!("{} replaces it", call.with("--yaml"))))
+    Err(failure
+        .tip(other)
+        .tip(example(format!("{} replaces it", call.with("--yaml")))))
 }
 
 fn check_collection(
@@ -655,7 +657,7 @@ fn check_collection(
     let tip = if wanted.address().is_some_and(|address| address.count_stars() > 0) {
         leave_out(call, tree, &Address::default(), &[], &(document, path.clone()))
     } else {
-        format!("{} replaces it", call.with("--yaml"))
+        example(format!("{} replaces it", call.with("--yaml")))
     };
     Err(Failure::new(message).in_file(source.shown_name()).tip(tip))
 }

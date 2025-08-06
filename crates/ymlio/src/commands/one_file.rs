@@ -7,7 +7,7 @@ use super::changes::{
 use super::image_tag::{self, NewTag};
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
-use crate::command_line::{Call, shell_word, suggested};
+use crate::command_line::{Call, shell_word};
 use crate::conditions::{Condition, EmptyKeys, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::{STANDARD_INPUT, shown_name};
@@ -721,7 +721,7 @@ fn lists_values(call: &Call, choice: &Choice, wanted: &Wanted) -> Option<String>
     if let Wanted::Path { address, .. } = wanted {
         command = format!("{command} {}", choice.as_words(address));
     }
-    Some(format!("{} lists what is there", suggested(command)))
+    Some(format!("{command} lists what is there"))
 }
 
 fn old_value(tree: &Tree, document: usize, path: &Path) -> Option<(String, String)> {

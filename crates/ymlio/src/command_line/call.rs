@@ -188,19 +188,19 @@ thread_local! {
     static EXAMPLES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Remembers a whole command for `--format json`, because a tip has words around it.
-pub(crate) fn suggested(command: String) -> String {
+/// Remembers the corrected command for `--format json`, because a tip has words around it.
+fn suggested(command: String) -> String {
     SUGGESTED.with_borrow_mut(|all| all.push(command.clone()));
     command
 }
 
-/// Remembers a tip whose command is only an example, such as for the first one of several documents.
+/// Remembers a tip whose command is no correction: one for the first of several documents, or one that writes in spite of a stop.
 pub(crate) fn example(tip: String) -> String {
     EXAMPLES.with_borrow_mut(|all| all.push(tip.clone()));
     tip
 }
 
-/// The command in this tip, ready to paste. `None` for an example.
+/// What was typed, corrected and with all its flags, if the tip has it. `None` for any other command, because a script could run it.
 pub(crate) fn command_in(tip: &str) -> Option<String> {
     if EXAMPLES.with_borrow(|all| all.iter().any(|one| one == tip)) {
         return None;

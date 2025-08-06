@@ -1,6 +1,6 @@
 //! Keys that none of the files has, and the ones that were probably meant.
 
-use crate::command_line::{Call, example, shell_word, suggested};
+use crate::command_line::{Call, example, shell_word};
 use crate::conditions::{AtEntries, Condition, Conditions, Fit, OtherValue};
 use crate::failure::{Failure, Result};
 use crate::files::read_content;
@@ -101,13 +101,8 @@ fn insert_command(call: &Call, typed: &str) -> Option<String> {
     let document = document_flag(call, &file)?;
     let trial = if call.has("dry-run") { " --dry-run" } else { "" };
     let command = format!("{print} {patch} | ymlio patch {} -{document}{trial}", shell_word(&file));
-    let does_all = words.len() == 2
-        && !["where", "without", "all-documents"]
-            .iter()
-            .any(|flag| call.is_given(flag));
     Some(format!(
-        "[+] adds an item at the end, and this puts one in front of [{position}]: {}",
-        if does_all { suggested(command) } else { command }
+        "[+] adds an item at the end, and this puts one in front of [{position}]: {command}"
     ))
 }
 

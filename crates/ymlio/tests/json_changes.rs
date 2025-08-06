@@ -333,7 +333,7 @@ fn files_that_are_left_out_have_a_reason() {
 
 #[cfg(unix)]
 #[test]
-fn the_command_of_an_error_can_be_run_as_it_is() {
+fn the_command_of_an_error_is_the_same_one_corrected() {
     let place = || {
         let place = place();
         for (name, text) in [
@@ -367,33 +367,25 @@ fn the_command_of_an_error_can_be_run_as_it_is() {
         vec!["set", "compose.yml", "services.web.iamge", "x"],
         vec!["set", "compose.yml", "services.web.image=x y"],
         vec!["set", "compose.yml", "services.web.image=-x"],
-        vec!["set", "compose.yml", "services.web.ports[+1]", "5"],
-        vec!["set", "compose.yml", "services.web.ports", "@a"],
-        vec!["set", "compose.yml", "services.web.image[+]", "a"],
-        vec!["set", "compose.yml", "services.web.image", "a:1", "--tag"],
-        vec!["set", "compose.yml:4", "a:1", "--tag"],
-        vec!["set", "k8s/shop.yml", "kind", "a:1", "--tag", "--document", "2"],
-        vec!["set", "k8s/shop.yml", "kind", "a:1", "--tag", "--all-documents"],
-        vec!["set", "kinds.yml", "x", "1", "--document", "2"],
-        vec!["set", "kinds.yml", "l[+]", "1", "--document", "2"],
         vec!["set", "iamge", "iamge", "2"],
         vec!["set", "iamge", "iamge", "2", "--where", "iamge"],
         vec!["delete", "p.json", "types[\"@types/node\"]"],
         vec!["delete", "compose.yml", "services.web.iamge"],
-        vec!["delete", "compose.yml", "services", "--where", "services.web.image=b"],
         vec!["get", "compose.yml", ".services[].image"],
-        vec!["get", "compose.yml", "services.web.ports[-1]"],
         vec!["get", "iamge", "iamge"],
-        vec!["patch", "k8s", "patch.yml"],
-        vec!["patch", "kinds.yml", "test.yml", "--document", "2"],
     ] {
         let place = place();
+        let trial = [&arguments[..], &["--dry-run"]].concat();
+        if arguments[0] != "get" {
+            let command = command_of(&place, &trial);
+            assert!(command.text().contains(" --dry-run"), "{command:?}");
+        }
         let command = command_of(&place, &arguments);
         let command = command.text();
+        assert!(command.starts_with(&format!("ymlio {} ", arguments[0])), "{command}");
         let program = env!("CARGO_BIN_EXE_ymlio");
         let ran = std::process::Command::new("sh")
             .args(["-c", &format!("ymlio() {{ '{program}' \"$@\"; }}; {command}")])
-            .env("EDITOR", "true")
             .current_dir(place.path(""))
             .output()
             .unwrap();
@@ -403,7 +395,25 @@ fn the_command_of_an_error_can_be_run_as_it_is() {
             String::from_utf8_lossy(&ran.stderr)
         );
     }
+    // each of these shows something, opens an editor, or writes in spite of a stop
     for arguments in [
+        vec!["set", "compose.yml", "services.web.ports[+1]", "5"],
+        vec!["set", "compose.yml", "services.web.ports", "@a"],
+        vec!["set", "compose.yml", "services.web.image[+]", "a"],
+        vec!["set", "compose.yml", "services.web.image", "a:1", "--tag"],
+        vec!["set", "compose.yml:4", "a:1", "--tag"],
+        vec!["set", "k8s/shop.yml", "kind", "a:1", "--tag", "--document", "2"],
+        vec!["set", "k8s/shop.yml", "kind", "a:1", "--tag", "--all-documents"],
+        vec!["set", "kinds.yml", "x", "1", "--document", "2"],
+        vec!["set", "kinds.yml", "l[+]", "1", "--document", "2"],
+        vec!["delete", "compose.yml", "services", "--where", "services.web.image=b"],
+        vec!["get", "compose.yml", "services.web.ports[-1]"],
+        vec!["patch", "k8s", "patch.yml"],
+        vec!["patch", "kinds.yml", "test.yml", "--document", "2"],
+        vec!["set", "compose.yml", "services.web", "x"],
+        vec!["set", "compose.yml:5", "x"],
+        vec!["set", "compose.yml", "services.web.x[*].y", "1", "--create"],
+        vec!["get", "k8s", "a[0"],
         vec!["set", "k8s/shop.yml", "metadata.name", "x"],
         vec!["set", "k8s", "spec.x", "1", "--create"],
         vec!["set", "k8s", "spec.x", "a:1", "--tag", "--where", "kind=Service"],

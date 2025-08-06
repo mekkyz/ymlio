@@ -1,6 +1,6 @@
 //! `--where` and `--without`: conditions for whole documents, or for the entries of a `[*]`.
 
-use crate::command_line::{Call, shell_word, suggested};
+use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::input::STANDARD_INPUT;
 use crate::places::Named;
@@ -80,7 +80,7 @@ impl OtherValue {
             String::new()
         };
         let command = format!("ymlio get {} {path}{condition}", shell_word(&file));
-        Some(format!("{} shows the values", suggested(command)))
+        Some(format!("{command} shows the values"))
     }
 }
 
