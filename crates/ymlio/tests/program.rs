@@ -592,6 +592,14 @@ fn a_likely_mistake_in_a_template_changes_no_answer() {
     place
         .run(&["lint", "c/b.yaml", "--ignore", "syntax"])
         .says(0, &["not everything is checked"]);
+    // with whole values alone, it is read as a normal file, as in version 1.0
+    let values = Workplace::new(&[("a.yaml", "name: {{ .Values.name }}\nimage x\n")]);
+    let ran = values.run(&["lint", "a.yaml"]);
+    assert!(
+        ran.output
+            .contains("a.yaml:2:8: This is not valid YAML: a colon is missing")
+    );
+    ran.says(1, &["2 findings in 1 file"]);
 }
 
 #[test]

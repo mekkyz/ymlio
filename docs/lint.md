@@ -439,4 +439,6 @@ on each of them. If the line could still be right, it says nothing, and so it do
   on standard error. At most 20 are shown for one file.
 - What is wrong without the template too is a finding with exit code 1, as in any other file: a merge conflict that git left, and most
   mistakes above the first line such as `{{- if }}`, such as a missing quote.
+- If the actions in a file are only whole values, as in `name: {{ .Values.name }}`, a missing colon or another mistake in it is a finding
+  with exit code 1 too, as in a normal file.
 - If a normal file is called a template, such as an Ansible playbook, a value that starts with `{{` needs quotes.
