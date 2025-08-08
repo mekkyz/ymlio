@@ -41,8 +41,8 @@ $ ymlio set compose.yml services.web.image ghcr.io/shop/web:2.0 --dry-run --form
 
 ## Read the answer
 
-The exit code is 0 if all went well, 1 for a finding or a difference, and 2 for an error. After an error nothing was written, also in a folder.
-The message has a command that probably helps, as JSON in the field `command`:
+The exit code is 0 if all went well, 1 for a finding or a difference, and 2 for an error. After an error nothing was written, also in a
+folder, unless only the answer could not be printed. If ymlio knows the right key, the field `command` has your command corrected:
 
 ```console
 $ ymlio set compose.yml services.wbe.image nginx:1.29 --format json 2> /dev/null
