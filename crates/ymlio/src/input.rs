@@ -9,9 +9,9 @@ use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use ymlio_core::lint::lint;
+use ymlio_core::lint::lint_as;
 use ymlio_core::suggest::closest;
-use ymlio_core::{Tree, is_yaml_name, parse, text};
+use ymlio_core::{Json, PartFormat, Problem, Tree, is_yaml_name, parse_named, parse_only_json, text};
 
 pub(crate) const STANDARD_INPUT: &str = "-";
 
@@ -77,6 +77,22 @@ pub(crate) fn check_input(call: &Call) -> Result<()> {
     Err(Failure::new(message).tip(format!("send a file to it: {} - < file.yml", command.trim_end())))
 }
 
+/// How a file is read. The folder counts too, as in `.vscode/settings.json`, also from inside of it.
+pub(crate) fn json_of(name: &str) -> Json {
+    let path = std::path::absolute(name).ok().filter(|_| name != STANDARD_INPUT);
+    Json::of_name(&path.map_or(name.into(), |path| path.to_string_lossy().into_owned()))
+}
+
+/// True for the names of YAML and of JSON files.
+pub(crate) fn is_known_name(name: &str) -> bool {
+    is_yaml_name(name) || Json::of_name(name).is_named()
+}
+
+pub(crate) fn no_yaml_in(place: &str) -> Failure {
+    Failure::new(format!("there are no .yml or .yaml files in {place}"))
+        .tip("JSON files are only found with a pattern that ends with .json, such as '**/*.json'")
+}
+
 pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     if Path::new(name).is_dir() {
         let paths = format!(
@@ -88,7 +104,7 @@ pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     match error.kind() {
         ErrorKind::NotFound => {
             let failure = Failure::new(format!("there is no file {name}"));
-            match similar_name(name, |entry| entry.to_str().is_some_and(is_yaml_name)) {
+            match similar_name(name, |entry| entry.to_str().is_some_and(is_known_name)) {
                 Some(similar) => failure.tip(call.did_you_mean(name, &similar)),
                 None => failure.tip("check the name and the folder you are in"),
             }
@@ -147,9 +163,36 @@ impl Source {
         valid(self.shown_name(), &self.text)
     }
 
+    /// To take the file apart. YAML files cannot hold comments with `//`.
+    pub(crate) fn tree_for_parts(&self, call: &Call, format: PartFormat) -> Result<Tree<'_>> {
+        let tree = self.tree()?;
+        let in_file = |problem: Problem| Failure::from(problem).in_file(self.shown_name());
+        tree.check_single_value().map_err(in_file)?;
+        if format == PartFormat::Json {
+            return self.json_tree(tree);
+        }
+        let tip = || format!("{} works with .json files", call.with("--json"));
+        let other = tree.for_yaml_parts().map_err(|problem| in_file(problem).tip(tip()))?;
+        Ok(other.unwrap_or(tree))
+    }
+
+    fn json_tree<'text>(&'text self, tree: Tree<'text>) -> Result<Tree<'text>> {
+        const TIP: &str = "leave out --json, then the parts are .yml files";
+        if tree.is_json() {
+            return Ok(tree);
+        }
+        if Json::of_name(&self.name) == Json::Never {
+            let message = "this is a YAML file, and only a JSON file has .json files as parts";
+            return Err(Failure::new(message).in_file(self.shown_name()).tip(TIP));
+        }
+        // standard input has no name that says JSON, but the flag does
+        explained(self.shown_name(), parse_only_json(&self.text)).map_err(|failure| failure.tip(TIP))
+    }
+
     /// For one of many files. `None` for a template, also if it can only be read after it has run.
     pub(crate) fn tree_unless_template(&self) -> Result<Option<Tree<'_>>> {
-        let is_for_later = || lint(self.text.as_bytes(), &[]).is_ok_and(|report| report.template.is_some());
+        let is_for_later =
+            || lint_as(self.text.as_bytes(), json_of(&self.name), &[]).is_ok_and(|report| report.template.is_some());
         match self.tree() {
             Ok(tree) => Ok(Some(tree).filter(|tree| !tree.is_template())),
             Err(_) if is_for_later() => Ok(None),
@@ -170,11 +213,25 @@ pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'
 
 /// Reads a text as YAML or as a template, and explains a broken one.
 pub(crate) fn valid<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
-    let tree = parse(text);
+    explained(name, parse_named(name, text))
+}
+
+/// The tree, or the explanation of its first mistake.
+pub(crate) fn explained<'text>(name: &str, tree: Tree<'text>) -> Result<Tree<'text>> {
     match broken::explain(name, &tree) {
         Some(broken) => Err(broken.into()),
         None => Ok(tree),
     }
+}
+
+/// Reads a part. YAML has no comments with `//`.
+pub(crate) fn valid_part<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
+    let tree = valid(name, text)?;
+    if tree.is_json() && tree.comments().next().is_some() {
+        let message = "this part is JSON with comments, and YAML cannot hold them";
+        return Err(Failure::new(message).in_file(name));
+    }
+    Ok(tree)
 }
 
 /// The explanation of the first broken file, if there is one.

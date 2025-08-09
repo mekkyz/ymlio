@@ -13,12 +13,12 @@ pub(crate) use plain::{check as trap_in_word, show_float};
 use crate::anchors::MergeKey;
 use crate::double_keys::DoubleKey;
 use crate::parser::template::has_marks;
-use crate::parser::{Options, Templates, parse_with};
+use crate::parser::{Json, Options, Templates, has_action, parse_as, parse_json, parse_with};
 use crate::problem::{Note, Problem, Result};
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
-use crate::tree::{Kind, NodeId, Style, Tree, Visit};
+use crate::tree::{Kind, NodeId, Style, Syntax, Tree, Visit};
 use exceptions::Exceptions;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -50,13 +50,17 @@ pub enum Rule {
     TemplateBraces,
     /// An invisible character.
     InvisibleCharacter,
-    /// This is not valid YAML.
+    /// JSON has a comma behind the last entry.
+    ExtraComma,
+    /// A comment in a file such as `package.json`.
+    CommentInJson,
+    /// This is not valid YAML or JSON.
     Syntax,
 }
 
 impl Rule {
     /// All rules.
-    pub const ALL: [Rule; 12] = [
+    pub const ALL: [Rule; 14] = [
         Rule::BooleanWord,
         Rule::LostZero,
         Rule::LeadingZero,
@@ -68,6 +72,8 @@ impl Rule {
         Rule::UnknownAlias,
         Rule::TemplateBraces,
         Rule::InvisibleCharacter,
+        Rule::ExtraComma,
+        Rule::CommentInJson,
         Rule::Syntax,
     ];
 
@@ -85,6 +91,8 @@ impl Rule {
             Rule::UnknownAlias => "unknown-alias",
             Rule::TemplateBraces => "template-braces",
             Rule::InvisibleCharacter => "invisible-character",
+            Rule::ExtraComma => "extra-comma",
+            Rule::CommentInJson => "comment-in-json",
             Rule::Syntax => "syntax",
         }
     }
@@ -103,7 +111,9 @@ impl Rule {
             Rule::UnknownAlias => "An alias without an anchor",
             Rule::TemplateBraces => "{{ }} without quotes",
             Rule::InvisibleCharacter => "An invisible character",
-            Rule::Syntax => "This is not valid YAML",
+            Rule::ExtraComma => "A comma behind the last entry in JSON",
+            Rule::CommentInJson => "A comment in a file such as package.json",
+            Rule::Syntax => "This is not valid YAML or JSON",
         }
     }
 
@@ -152,6 +162,14 @@ impl Rule {
             Rule::InvisibleCharacter => {
                 "Such a character is often copied from a web page or a chat. It makes a text different from what people \
                  see. Delete it."
+            }
+            Rule::ExtraComma => {
+                "JSON has no comma behind the last entry of a map or a list. Only programs that also allow comments in \
+                 JSON read the file then. Remove the comma."
+            }
+            Rule::CommentInJson => {
+                "npm and Composer refuse to read package.json, package-lock.json and composer.json if there is a comment \
+                 in them. Remove it."
             }
             Rule::Syntax => "No program can read this file before the mistake is repaired.",
         }
@@ -211,8 +229,13 @@ pub struct Report {
     pub notes: Vec<Note>,
 }
 
-/// Checks a file, without `ignored` rules and those disabled by comments. Only a wrong rule name is an error.
+/// Checks a YAML file, without `ignored` rules and those disabled by comments. Only a wrong rule name is an error.
 pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
+    lint_as(content, Json::Never, ignored)
+}
+
+/// Like [`lint`], for a file that can be JSON.
+pub fn lint_as(content: &[u8], json: Json, ignored: &[Rule]) -> Result<Report> {
     let is_ignored = |finding: &Finding| ignored.contains(&finding.rule);
     let text = match decode(content) {
         Ok(text) => text,
@@ -225,16 +248,50 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
             });
         }
     };
+    // a template of JSON is a template and no broken JSON
+    let is_template = json != Json::Never && has_marks(text) && {
+        let tree = parse_as(text, json);
+        tree.is_template() || !tree.is_json_lines() && !tree.problems().is_empty() && has_action(text)
+    };
+    let json = if is_template { Json::Never } else { json };
     let read = |templates| {
         let options = Options {
             templates,
+            json,
             ..Options::default()
         };
         parse_with(text, options)
     };
-    let tree = read(Templates::Never);
+    let mut tree = read(Templates::Never);
+    let wanted = match json {
+        Json::Expected | Json::Plain | Json::WithComments => Some(Syntax::Json),
+        Json::Lines => Some(Syntax::JsonLines),
+        Json::Json5 => Some(Syntax::Json5),
+        Json::Never | Json::IfClear => None,
+    };
+    if let Some(wanted) = wanted
+        && tree.syntax != wanted
+        && tree.problems().is_empty()
+        && only_for_a_template(&tree).is_none()
+        && !tree
+            .roots()
+            .flat_map(|root| tree.below(root))
+            .any(|id| tree.bare_action(id).is_some())
+    {
+        let options = Options {
+            json,
+            ..Options::default()
+        };
+        // it can be read as YAML, but not by a program that wants JSON
+        tree = parse_json(text, wanted, options);
+        if wanted == Syntax::JsonLines {
+            // the lines of a single value are all wrong for the same reason
+            tree.problems.truncate(1);
+        }
+    }
     if let Some(problem) = tree.problems().first()
         && has_marks(text)
+        && !tree.is_json()
     {
         let template = read(Templates::Always);
         let other = template.problems().first();
@@ -358,6 +415,8 @@ pub fn check(tree: &Tree) -> Vec<Finding> {
     linter.check_merge_keys();
     linter.check_aliases();
     linter.check_hidden();
+    linter.check_last_commas();
+    linter.check_comments_in_json();
     linter.findings()
 }
 
@@ -428,8 +487,9 @@ impl<'tree> Linter<'tree, '_> {
                     Rule::InvisibleCharacter,
                     span,
                     format!(
-                        "The control character U+{:04X} is not allowed in YAML, so the file cannot be read.",
-                        u32::from(character)
+                        "The control character U+{:04X} is not allowed in {}, so the file cannot be read.",
+                        u32::from(character),
+                        if tree.is_json() { "JSON" } else { "YAML" }
                     ),
                     "Delete it.",
                 ),
@@ -439,7 +499,12 @@ impl<'tree> Linter<'tree, '_> {
                     } else {
                         &problem.hint
                     };
-                    let message = format!("This is not valid YAML: {}.", problem.message);
+                    let what = match tree.json() {
+                        Json::Json5 if tree.is_json() => "This JSON5 cannot be read",
+                        _ if tree.is_json() => "This is not valid JSON",
+                        _ => "This is not valid YAML",
+                    };
+                    let message = format!("{what}: {}.", problem.message);
                     self.add(Rule::Syntax, span, message, sentence(hint));
                 }
             }
@@ -524,8 +589,12 @@ impl<'tree> Linter<'tree, '_> {
             self.check_color(node.span.end as usize);
         } else if node.is_plain() {
             let reading = tree.reading(id);
+            // only programs with YAML read these words in two ways
+            let is_only_for_yaml =
+                |rule: Rule| tree.is_json() && matches!(rule, Rule::BooleanWord | Rule::NumberOrText | Rule::Base60);
             if reading.needs_quotes()
                 && let Some((rule, message, fix)) = plain::check(&tree.value(id), &reading, above, is_key)
+                && !is_only_for_yaml(rule)
                 && !(rule == Rule::LostZero && list.is_some_and(|(list, key)| self.has_amounts(list, key)))
             {
                 self.add(rule, node.span, message, fix);
@@ -610,6 +679,38 @@ impl<'tree> Linter<'tree, '_> {
             for span in spans.filter(|span| span.end as usize <= sure_end) {
                 self.add(Rule::DuplicateKey, span, message.clone(), fix.clone());
             }
+        }
+    }
+
+    /// A file with comments is for a program that allows the comma too.
+    fn check_last_commas(&mut self) {
+        let tree = self.tree;
+        let is_plain = match tree.json() {
+            Json::Plain => true,
+            _ if tree.is_json_lines() => true,
+            Json::Expected => tree.comments().next().is_none(),
+            _ => false,
+        };
+        if !is_plain || !tree.is_json() {
+            return;
+        }
+        let end = self.sure_end;
+        let commas = tree.last_commas().into_iter();
+        for span in commas.filter(|span| span.end as usize <= end) {
+            let message = "Plain JSON has no comma behind the last entry, so many programs refuse the file.";
+            self.add(Rule::ExtraComma, span, message, "Remove it.");
+        }
+    }
+
+    fn check_comments_in_json(&mut self) {
+        let tree = self.tree;
+        if tree.json() != Json::Plain || !tree.is_json() {
+            return;
+        }
+        let end = self.sure_end;
+        for comment in tree.comments().filter(|comment| comment.span.end as usize <= end) {
+            let message = "npm and Composer refuse this file, because there is a comment in it.";
+            self.add(Rule::CommentInJson, comment.span, message, "Remove the comment.");
         }
     }
 

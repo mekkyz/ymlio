@@ -2,7 +2,7 @@
 
 use crate::change::{Edit, apply};
 use crate::editor::{Moves, TruePath};
-use crate::lines::{count_breaks, first_break, is_first_on_line, line_end, next_line, slice, text_start};
+use crate::lines::{blank_lines_between, count_breaks, is_first_on_line, line_end, next_line, slice, text_start};
 use crate::problem::Result;
 use crate::text::Span;
 use crate::tree::{Comment, Kind, Node, NodeId, Style, TokenKind, Tree};
@@ -63,7 +63,7 @@ impl<'text> Places<'text> {
             tree,
             text: tree.text(),
             comments: tree.all_comments(),
-            newline: first_break(tree.text()),
+            newline: tree.first_break(),
             true_path: TruePath::default(),
             moves: None,
             known: RefCell::default(),
@@ -303,6 +303,10 @@ impl<'text> Places<'text> {
     }
 
     fn first_comment_of(&self, collection: NodeId) -> usize {
+        if self.tree.is_json() {
+            // comments outside of the brackets are about the whole collection
+            return self.node(collection).span.start as usize + 1;
+        }
         match self.entry_of(collection) {
             None => self.region(self.node(collection).document as usize).span.start as usize,
             Some(entry) if entry.key == Some(collection) => self.start(collection),
@@ -311,6 +315,9 @@ impl<'text> Places<'text> {
     }
 
     fn last_comment_of(&self, mut collection: NodeId) -> usize {
+        if self.tree.is_json() {
+            return self.end(collection);
+        }
         loop {
             let Some(owner) = self.tree.parent(collection) else {
                 return self.region(self.node(collection).document as usize).span.end as usize;
@@ -350,7 +357,7 @@ impl<'text> Places<'text> {
         let end_before = before
             .last()
             .map_or(self.end(previous.value), |comment| comment.span.end as usize);
-        if is_flow || self.has_blank_line(end_before, start) {
+        if is_flow && !self.tree.is_json() || self.has_blank_line(end_before, start) {
             return start;
         }
         // comments directly below an entry belong to it if an empty line follows
@@ -362,6 +369,10 @@ impl<'text> Places<'text> {
     }
 
     pub(crate) fn has_blank_line(&self, start: usize, end: usize) -> bool {
+        if self.tree.is_json() {
+            // a comma can stand alone on its line
+            return blank_lines_between(slice(self.text, start, end)) > 0;
+        }
         // block text already ends after its line break
         let needed = if start > 0 && slice(self.text, start - 1, start) == "\n" {
             1
@@ -400,6 +411,8 @@ impl<'text> Places<'text> {
             document.span.start as usize + 3
         } else if document.has_start_mark {
             document.span.start as usize
+        } else if number > 0 {
+            span.start as usize
         } else {
             // only the first document can have a ... in its own region
             let mark = self.last_end_mark(document.span.start as usize);

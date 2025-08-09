@@ -234,7 +234,7 @@ impl Changing<'_> {
                 Work::Set { wanted, value } => {
                     // an earlier step may have added the place of this one
                     let text = editor.text().to_string();
-                    let again = (number > 0).then(|| parse(&text));
+                    let again = (number > 0).then(|| tree.read_again(&text));
                     let now = again.as_ref().unwrap_or(tree);
                     let creates = step.creates(request);
                     let found = request.choice.several(call, source, (now, tree), wanted, creates)?;
@@ -264,7 +264,7 @@ impl Changing<'_> {
             .filter_map(|change| already_there(tree, change, request.options.creates_path));
         let elsewhere: Vec<Note> = elsewhere.collect();
         changed.notes.extend(elsewhere);
-        changed.notes.extend(deleted.still_there(&changed.text));
+        changed.notes.extend(deleted.still_there(tree, &changed.text));
         Ok(changed)
     }
 
@@ -344,6 +344,7 @@ fn own_value_tip(
 
 /// Names the deleted keys that still have a value, because `<<` brings it from another map.
 pub(super) fn still_there<'path>(
+    before: &Tree,
     after: &str,
     deleted: impl ExactSizeIterator<Item = &'path (usize, Path)>,
 ) -> Option<Note> {
@@ -351,7 +352,7 @@ pub(super) fn still_there<'path>(
     if deleted.len() == 0 || !after.contains("<<") {
         return None;
     }
-    let tree = parse(after);
+    let tree = before.read_again(after);
     let has_documents = tree.documents().len() > 1;
     let still = |(document, path): &(usize, Path)| {
         let alias = tree.find(*document, path).ok()?.alias?;
@@ -395,11 +396,11 @@ impl Deleted {
         Ok(self.places.insert(place, (document, path)).is_none())
     }
 
-    pub(super) fn still_there(&self, after: &str) -> Option<Note> {
+    pub(super) fn still_there(&self, before: &Tree, after: &str) -> Option<Note> {
         if self.has_items {
             return None;
         }
-        still_there(after, self.places.values().rev())
+        still_there(before, after, self.places.values().rev())
     }
 
     /// The order can decide which comments stay, so calls that 1.0 knows try its order first.

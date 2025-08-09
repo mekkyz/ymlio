@@ -293,9 +293,64 @@ user: admin
 
 Some languages and emoji need such characters, and there they are not reported.
 
+## extra-comma
+
+Plain JSON has no comma behind the last entry of a map or a list.
+
+<!-- file: extra-comma.json -->
+```json
+{"name": "shop", "files": ["dist",]}
+```
+
+```console
+$ ymlio lint extra-comma.json
+extra-comma.json:1:34: Plain JSON has no comma behind the last entry, so many programs refuse the file. Remove it. (extra-comma)
+1 finding in 1 file
+```
+
+Corrected:
+
+<!-- file: fixed/extra-comma.json -->
+```json
+{"name": "shop", "files": ["dist"]}
+```
+
+It is not reported in files whose programs allow it, such as `tsconfig.json`, `.jsonc` and the ones in `.vscode`, and in other files with
+comments. In [`package.json`](#comment-in-json) it always is.
+
+## comment-in-json
+
+npm and Composer refuse to read `package.json`, `package-lock.json` and `composer.json` if there is a comment in them.
+
+<!-- file: package.json -->
+```json
+{
+  // the shop
+  "name": "shop"
+}
+```
+
+```console
+$ ymlio lint package.json
+package.json:2:3: npm and Composer refuse this file, because there is a comment in it. Remove the comment. (comment-in-json)
+1 finding in 1 file
+```
+
+Corrected:
+
+<!-- file: fixed/package.json -->
+```json
+{
+  "name": "shop"
+}
+```
+
+In other JSON files comments are not reported.
+
 ## syntax
 
-The file is not valid YAML, so no program can read it. `lint` shows a possible repair with it:
+The file is not valid YAML, so no program can read it. A file that ends with `.json`, `.jsonc` or `.code-workspace` has to be JSON, so YAML
+in it is reported too. `lint` shows a possible repair with it:
 
 <!-- file: syntax.yml -->
 ```yaml

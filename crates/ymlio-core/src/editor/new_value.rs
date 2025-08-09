@@ -1,22 +1,22 @@
 //! Reads new values and decides how they are written.
 
-use super::ReadAs;
 use super::same_form::cannot_be_block;
+use super::{ReadAs, read_again};
 use crate::change::apply;
 use crate::entries::Places;
 use crate::expected::Expected;
 use crate::json;
 use crate::lines::{count_breaks, is_blank_line, next_line, slice, with_breaks};
-use crate::parser::parse;
+use crate::parser::{Json, UNCLEAR, is_commented, parse, parse_as};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::put::edit;
 use crate::reader::{Form, Meaning, Reading};
 use crate::template::is_helm_action;
 use crate::text::BYTE_ORDER_MARK;
-use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
+use crate::tree::{Kind, NodeId, Style, Syntax, TokenKind, Tree};
 use crate::write::{
-    Braces, Spot, can_be_plain, double_quoted, in_braces, is_unsafe, literal, parse_plain, shortened, single_quoted,
-    written_tag,
+    Braces, Spot, can_be_plain, double_quoted, in_braces, is_unsafe, literal, other_numbers, parse_plain, parse_value,
+    shortened, single_quoted, written_tag,
 };
 
 pub(super) fn empty_value() -> Problem {
@@ -87,6 +87,28 @@ pub(super) fn new_value(
     let text = quoted.map_or(text, |quoted| &quoted.text);
     let value = adapted_breaks(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text), places.newline);
     let tree = parse(&value);
+    if places.tree.is_json()
+        && let Some(problem) = tree.unknown_aliases().into_iter().next()
+    {
+        return Err(problem.clone().without_place());
+    }
+    if places.tree.is_json() {
+        // YAML would take the comment for a part of the next key
+        let typed = parse_as(&value, Json::IfClear);
+        if is_commented(&value) || typed.is_json() && typed.comments().next().is_some() {
+            let hint = "leave them out, write them with ymlio edit, or put a text with // in quotes";
+            return Err(Problem::new("comments-in-value", "the new value has comments", hint));
+        }
+    }
+    if places.tree.syntax == Syntax::Json5
+        && let Some(problem) = read_again(&value, Syntax::Json5).problems().first()
+        && problem.code == UNCLEAR
+    {
+        return Err(problem.clone().without_place());
+    }
+    let number = tree
+        .first_root()
+        .and_then(|root| other_number_note(places, &tree, root));
     let value = match check_value(&tree, "the new value: ")? {
         None if tree.comments().next().is_some() => {
             let hint = "put it in quotes if the # belongs to it";
@@ -95,7 +117,7 @@ pub(super) fn new_value(
         None => return Err(empty_value()),
         Some(_) => in_file_form(places, braces, &tree).unwrap_or_else(|| value.clone()),
     };
-    let tree = parse_plain(&value);
+    let tree = parse_value(&value, places.tree.syntax);
     let Some(root) = tree.first_root() else {
         return Err(empty_value());
     };
@@ -104,9 +126,18 @@ pub(super) fn new_value(
             "{} gets quotes, because many programs refuse the file without them",
             quoted.first
         );
-        Note::new(message).advise(Advice::LeaveQuotesOut)
+        let note = Note::new(message);
+        if places.tree.is_json() {
+            note
+        } else {
+            note.advise(Advice::LeaveQuotesOut)
+        }
     });
-    let mut notes: Vec<_> = quotes.or_else(|| misread_note(&tree, root)).into_iter().collect();
+    let mut notes: Vec<_> = quotes
+        .or(number)
+        .or_else(|| misread_note(&tree, root))
+        .into_iter()
+        .collect();
     let Some(old) = old else { return Ok((value, notes)) };
     if notes.is_empty() {
         notes.extend(type_note(places.tree, old, &tree, root));
@@ -213,9 +244,10 @@ fn text_value(
             let message = format!("the quotes of {shown} are read as YAML and are not part of the text");
             Note::new(message).advise(Advice::KeepQuotes)
         });
-        let has_file_form = match braces {
-            Braces::Json => json::is_string(text.trim()),
-            _ => text.trim_start().starts_with('"'),
+        let has_file_form = if braces.is_json() {
+            json::is_string(text.trim())
+        } else {
+            text.trim_start().starts_with('"')
         };
         let in_form = in_file_form(places, braces, &parse_plain(text)).filter(|_| !has_file_form);
         let text = in_form.unwrap_or_else(|| adapted_breaks(text, places.newline));
@@ -263,7 +295,7 @@ fn text_styles(places: &Places, old: Option<NodeId>, text: &str, braces: Braces)
     let is_one_line = count_breaks(text) == 0;
     let has_own_tag = old.is_some_and(|old| keeps_tag(places.tree, old));
     let mut styles = Vec::new();
-    if braces == Braces::Json {
+    if braces.is_json() {
         return vec![json::string_for_file(text)];
     }
     if matches!(braces, Braces::Kyaml(_)) && !has_own_tag || text.contains(is_unsafe) {
@@ -392,6 +424,27 @@ fn type_note(old_tree: &Tree, old: NodeId, tree: &Tree, new: NodeId) -> Option<N
     } else {
         note
     })
+}
+
+/// Says which characters of a number do not go into a JSON file.
+pub(crate) fn other_number_note(places: &Places, value: &Tree, root: NodeId) -> Option<Note> {
+    let (typed, written, count) = other_numbers(value, root).filter(|_| places.tree.is_json())?;
+    let more = match count - 1 {
+        0 => String::new(),
+        more => format!(", and {more} more in the same way"),
+    };
+    let message = format!("{typed} is written as the number {written}, because JSON has no {typed}{more}");
+    let note = Note::new(message);
+    Some(if value.node(root).is_collection() {
+        note
+    } else {
+        note.advise(Advice::KeepAsText)
+    })
+}
+
+/// The value as JSON if the file is JSON.
+pub(crate) fn as_json(places: &Places, value: &Tree) -> Option<String> {
+    in_file_form(places, Braces::of(places, None), value)
 }
 
 /// The value as JSON or KYAML if the file is written so.

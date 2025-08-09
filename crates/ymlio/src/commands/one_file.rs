@@ -14,7 +14,7 @@ use crate::output::{plural, say_note};
 use crate::places::{Wanted, has_value, line_in_list};
 use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
-use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, TokenKind, Tree, parse};
+use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, Tree};
 
 pub(super) struct FileChange {
     pub(super) place: String,
@@ -273,7 +273,7 @@ impl Changing<'_> {
             let is_set = matches!(work, Work::Set { .. });
             // an earlier step may have added the place of this one, but paths to delete belong to the old text
             let text = editor.text().to_string();
-            let again = (number > 0 && is_set).then(|| parse(&text));
+            let again = (number > 0 && is_set).then(|| self.tree.read_again(&text));
             let mut seen = Seen::default();
             let found = self.find(number, work, again.as_ref(), &editor, &mut seen, count)?;
             is_meant |= seen.has_target || seen.lacking > 0;
@@ -302,7 +302,7 @@ impl Changing<'_> {
         let has_star = self.request.has_star();
         deleted.delete(&mut editor, has_star).map_err(in_file)?;
         let mut after = editor.finish().map_err(in_file)?;
-        let written = parse(&after.text);
+        let written = self.tree.read_again(&after.text);
         // a place such as `users[+].name` is not found again
         let has_place = |path: &Path| !path.steps().contains(&Step::NewItem);
         for value in values
@@ -330,7 +330,7 @@ impl Changing<'_> {
                 notes.extend(note.filter(|note| seen.insert(note.clone())));
             }
         }
-        notes.extend(deleted.still_there(&after.text));
+        notes.extend(deleted.still_there(self.tree, &after.text));
         after.notes = notes;
         Ok(Some(FileChange {
             place: self.source.shown_name().to_string(),
@@ -445,7 +445,7 @@ impl Changing<'_> {
             }
         })?;
         let after = editor.text().to_string();
-        let after = parse(&after);
+        let after = now.read_again(&after);
         if after.text() == now.text() {
             count.same += places.len();
             return Ok(Vec::new());
@@ -601,18 +601,9 @@ fn is_same(before: &Tree, after: &Tree, document: usize, path: &Path) -> bool {
         let start = found.key.map_or(value.outer_start, |key| tree.node(key).outer_start);
         let end = value.span.end as usize;
         let text = tree.text().get(start as usize..end)?.to_string();
-        Some((text, comment_behind(tree, end).map(str::to_string)))
+        Some((text, tree.comment_behind(end).map(str::to_string)))
     };
     written(before).is_some_and(|text| written(after) == Some(text))
-}
-
-/// The comment on the rest of this line.
-fn comment_behind<'text>(tree: &Tree<'text>, at: usize) -> Option<&'text str> {
-    let first = tree.tokens().partition_point(|token| (token.span.start as usize) < at);
-    let line = tree.tokens().get(first..)?.iter();
-    let mut line = line.take_while(|token| token.kind != TokenKind::Break);
-    let comment = line.find(|token| token.kind == TokenKind::Comment)?;
-    tree.text().get(comment.span.range())
 }
 
 /// The one of these places that a message names, or whose first steps it names.

@@ -382,34 +382,39 @@ fn help_is_a_command_and_standard_input_is_read_from_a_file() {
 fn a_json_file_with_comments_is_not_damaged() {
     let text =
         "{\n  // the port\n  \"port\": 80, // not 8080\n  \"url\": \"http://a//b\",\n  \"on\": true /* always */\n}\n";
-    let place = Workplace::new(&[("a.json", text), ("p.yml", "[{op: add, path: /new, value: 1}]")]);
-    let stops = "this is JSON with comments, and the change would damage it";
-    for arguments in [
-        &["set", "a.json", "on", "false"][..],
-        &["set", "a.json", "port", "81"],
-        &["set", "a.json", "url", "x"],
-        &["set", "a.json", "new", "1"],
-        &["set", "a.json", "new", "1", "--dry-run"],
-        &["patch", "a.json", "p.yml"],
-        &["delete", "a.json:4"],
+    let place = Workplace::new(&[("p.yml", "[{op: add, path: /new, value: 1}]")]);
+    let new = "true, /* always */\n  \"new\": 1";
+    for (arguments, old, new) in [
+        (&["set", "a.json", "on", "false"][..], "true", "false"),
+        (&["set", "a.json", "port", "81"], "80,", "81,"),
+        (&["set", "a.json", "url", "x"], "http://a//b", "x"),
+        (&["set", "a.json", "new", "1"], "true /* always */", new),
+        (&["patch", "a.json", "p.yml"], "true /* always */", new),
+        (&["delete", "a.json:4"], "  \"url\": \"http://a//b\",\n", ""),
     ] {
-        place.run(arguments).says(2, &[stops, "Take the comments out"]);
-        assert_eq!(place.read("a.json"), text, "{arguments:?}");
+        place.write("a.json", text);
+        place.run(arguments).says(0, &["changed a.json"]);
+        assert_eq!(place.read("a.json"), text.replace(old, new), "{arguments:?}");
     }
     // YAML takes this comment for the first item
     let list = "[ // one,\n  \"a\", \"b\", \"c\"]\n";
-    place.write("l.json", list);
-    place.run(&["set", "l.json", "[1]", "x"]).says(2, &[stops]);
-    assert_eq!(place.read("l.json"), list);
-    // a change that comes out right still works
-    let text = "{\n  \"port\": 80, // not 8080\n  \"url\": \"http://a//b\"\n}\n";
-    place.write("a.json", text);
-    place.run(&["set", "a.json", "port", "81"]).says(0, &["changed a.json"]);
-    assert_eq!(place.read("a.json"), text.replace("80,", "81,"));
-    place.write("a.json", "{\n  \"a\": 1,\n  \"b\": 2 // two\n}\n");
-    place.run(&["delete", "a.json", "b"]).says(0, &["changed a.json"]);
-    assert_eq!(place.read("a.json"), "{\n  \"a\": 1\n}\n");
-    // no comments, and a text with // in YAML
+    place.write("a.json", list);
+    place.run(&["set", "a.json", "[1]", "x"]).says(0, &["changed a.json"]);
+    assert_eq!(place.read("a.json"), list.replace("\"b\"", "\"x\""));
+    // these are read as YAML, so the comment is a part of the value
+    let stops = "this is JSON with comments, but it is read as YAML, and the change would damage it";
+    for (name, text, path) in [
+        ("b.yml", list, "[1]"),
+        ("b.yml", "{\"on\": true // always\n}\n", "on"),
+        (".babelrc", "[1, //x, 2\n3]\n", "[1]"),
+    ] {
+        place.write(name, text);
+        place
+            .run(&["set", name, path, "x"])
+            .says(2, &[stops, "the ending .json"]);
+        assert_eq!(place.read(name), text);
+    }
+    // a text with // in YAML
     for (text, path, after) in [
         ("{\"url\": \"http://a//b\"}\n", "url", "{\"url\": \"x\"}\n"),
         ("{url: http://a//b, c: d // e}\n", "url", "{url: x, c: d // e}\n"),

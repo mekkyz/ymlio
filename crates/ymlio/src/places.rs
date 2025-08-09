@@ -163,7 +163,7 @@ pub(crate) fn line_of(tree: &Tree, found: &Found) -> String {
 pub(crate) fn line_in_list(tree: &Tree, found: &Found) -> String {
     let is_single = tree.children(found.value).next().is_none();
     if found.key.is_some() || is_single {
-        return tree.line_of(found).0.to_string();
+        return tree.first_line_of(found).to_string();
     }
     line_of(tree, found)
 }

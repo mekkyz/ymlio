@@ -107,7 +107,7 @@ yqr refuses a block text if one of its lines starts with a space. edikt cannot c
   more widely used. Once yq has written a file, the next change hardly touches other lines. So if everybody in a project uses yq,
   its layout is no problem. With sed for the change, it is about twice as fast as ymlio for the three largest files.
 - **yq-keep**: every expression of yq, and it leaves the other lines as they are.
-- **edikt**: changes a value like ymlio, and also does it in TOML, INI, KDL, `.env` files and JSON with comments. It converts between them,
+- **edikt**: changes a value like ymlio, and also does it in TOML, INI, KDL and `.env` files. It converts between them,
   has conditions, calculates, and changes and adds comments. It needs less memory than ymlio for small files.
 - **yaml-rt**: changes one value or many like ymlio, and finds them with JSONPath. For files with thousands of lines it is about three
   times as fast as ymlio, and for very large ones even more. It also needs less memory.

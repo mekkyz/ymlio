@@ -11,8 +11,8 @@ mod together;
 pub(crate) mod unsaid;
 mod words;
 
-pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_pieces, insert};
-pub(crate) use new_value::{adapted_breaks, check_value, in_file_form};
+pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_pieces, insert, json_text};
+pub(crate) use new_value::{adapted_breaks, as_json, check_value, in_file_form, other_number_note};
 pub(crate) use together::{Moves, TruePath};
 
 use crate::anchors::Unreadable;
@@ -24,15 +24,15 @@ use crate::expected::{Checked, Expected, Item};
 use crate::find::Found;
 use crate::json_comments;
 use crate::lines::{line_end, slice};
-use crate::parser::{Options, Templates, parse_with};
+use crate::parser::{Json, Options, Templates, parse_as, parse_json, parse_with};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::Proof;
 use crate::put::{Put, Value, Way, first_possible, with_value};
 use crate::template::{self, has_helm_action};
 use crate::text::Span;
-use crate::tree::{Comment, Kind, NodeId, Tree};
-use crate::write::parse_plain;
+use crate::tree::{Comment, Kind, NodeId, Syntax, Tree};
+use crate::write::parse_value;
 use hidden::hidden_notes;
 use new_entry::{first_in_document, wrapped};
 use new_value::{Given, is_given_as_text, new_value, quoted_braces};
@@ -66,7 +66,8 @@ pub struct SetOptions {
 #[derive(Clone, Debug)]
 pub struct Editor<'t> {
     original: &'t str,
-    is_template: bool,
+    syntax: Syntax,
+    json: Json,
     text: String,
     moves: Moves<'t>,
     changes: Vec<Change>,
@@ -87,7 +88,8 @@ impl<'t> Editor<'t> {
         tree.check()?;
         Ok(Editor {
             original: tree.text(),
-            is_template: tree.is_template(),
+            json: tree.json(),
+            syntax: tree.syntax,
             text: tree.text().to_string(),
             moves: Moves::of(tree.text()),
             changes: Vec::new(),
@@ -108,7 +110,8 @@ impl<'t> Editor<'t> {
     }
 
     fn given<'v>(&self, value: &'v str) -> Given<'v> {
-        let quoted = quoted_braces(value).filter(|_| !self.is_template && !has_helm_action(self.original));
+        let quoted =
+            quoted_braces(value).filter(|_| self.syntax != Syntax::Template && !has_helm_action(self.original));
         Given { text: value, quoted }
     }
 
@@ -123,7 +126,8 @@ impl<'t> Editor<'t> {
     }
 
     pub(crate) fn step(&mut self, change: impl FnOnce(&Places) -> Result<Done>) -> Result<&mut Self> {
-        let tree = read_again(&self.text, self.is_template);
+        let mut tree = read_again(&self.text, self.syntax);
+        tree.json = self.json;
         let done = change(&Places::new(&tree).with_moves(&self.moves));
         let mut done = done.map_err(|problem| self.moves.true_problem(problem))?;
         self.write(&mut done);
@@ -133,7 +137,7 @@ impl<'t> Editor<'t> {
     }
 
     pub(crate) fn quoted_keys(&self) -> QuotedKeys {
-        QuotedKeys::of(&read_again(&self.text, self.is_template))
+        QuotedKeys::of(&read_again(&self.text, self.syntax))
     }
 
     /// The step of a patch. Whether its new keys `<<` stay is known only after the last one.
@@ -145,7 +149,7 @@ impl<'t> Editor<'t> {
     ) -> Result<()> {
         let (text, count) = (self.text.clone(), self.changes.len());
         self.step(change)?;
-        let [before, after] = [&text, &self.text].map(|text| read_again(text, self.is_template));
+        let [before, after] = [&text, &self.text].map(|text| read_again(text, self.syntax));
         keys.follow(
             &before,
             &after,
@@ -156,16 +160,17 @@ impl<'t> Editor<'t> {
     }
 
     pub(crate) fn name_quoted_keys(&mut self, keys: &QuotedKeys) {
-        let notes = keys.notes(&read_again(&self.text, self.is_template), &self.moves);
+        let notes = keys.notes(&read_again(&self.text, self.syntax), &self.moves);
         self.notes.extend(notes);
     }
 
     /// Checks the result with the second parser.
     pub fn finish(self) -> Result<Changed> {
         let (before, after) = (
-            read_again(self.original, self.is_template),
-            read_again(&self.text, self.is_template),
+            read_again(self.original, self.syntax),
+            read_again(&self.text, self.syntax),
         );
+        self.check_lines(&after)?;
         json_comments::check(&before, &self.text, &self.changes)?;
         let proof = Proof::of(self.checked, &[&before], &after)?;
         let mut notes = self.notes;
@@ -181,19 +186,39 @@ impl<'t> Editor<'t> {
     }
 }
 
-pub(crate) fn read_again(text: &str, is_template: bool) -> Tree<'_> {
-    let templates = if is_template {
+impl Editor<'_> {
+    /// Without the ending `.jsonl`, only a map or a list on the first line says that the lines are documents.
+    fn check_lines(&self, after: &Tree) -> Result<()> {
+        if self.syntax != Syntax::JsonLines || self.json == Json::Lines {
+            return Ok(());
+        }
+        let again = parse_as(&self.text, self.json);
+        if again.problems().is_empty() && again.documents().len() == after.documents().len() {
+            return Ok(());
+        }
+        let message = "ymlio could not read this file any more, because its first line would be no map and no list";
+        Err(Problem::new(
+            "not-json",
+            message,
+            "give the file the ending .jsonl first",
+        ))
+    }
+}
+
+pub(crate) fn read_again(text: &str, syntax: Syntax) -> Tree<'_> {
+    let templates = if syntax == Syntax::Template {
         Templates::Always
     } else {
         Templates::Never
     };
-    parse_with(
-        text,
-        Options {
-            templates,
-            ..Options::default()
-        },
-    )
+    let options = Options {
+        templates,
+        ..Options::default()
+    };
+    match syntax {
+        Syntax::Yaml | Syntax::Template => parse_with(text, options),
+        Syntax::Json | Syntax::Json5 | Syntax::JsonLines => parse_json(text, syntax, options),
+    }
 }
 
 /// Returns the first way that changes nothing else.
@@ -211,7 +236,7 @@ fn is_only_blanks(line: &str) -> bool {
 
 /// Adds the line break that block text needs at the end of a file.
 pub(crate) fn with_last_break(places: &Places, value: &str, mut edits: Vec<Edit>) -> Vec<Edit> {
-    let tree = parse_plain(value);
+    let tree = parse_value(value, places.tree.syntax);
     let value_places = Places::new(&tree);
     let ends_with_text = value_places
         .root(0)
@@ -227,7 +252,7 @@ pub(crate) fn with_last_break(places: &Places, value: &str, mut edits: Vec<Edit>
 }
 
 pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(String, Checked)> {
-    let tree = parse_plain(value);
+    let tree = parse_value(value, places.tree.syntax);
     let new = Places::new(&tree);
     let expected = |replaced: &[Span]| {
         let mut expected = Expected::like(places);
@@ -288,7 +313,7 @@ pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(St
 }
 
 fn prove_change(places: &Places, old: NodeId, value: &str, change: Edit) -> Result<(String, Checked)> {
-    let tree = parse_plain(value);
+    let tree = parse_value(value, places.tree.syntax);
     let mut expected = Expected::like(places);
     expected.replace(old, Item::whole(&tree));
     expected.prove(places, &[change])
@@ -306,7 +331,7 @@ fn comment_behind<'p>(places: &'p Places, id: NodeId) -> Option<&'p Comment> {
 
 pub(crate) fn put_edits(put: &Put, value: &str, way: Way) -> Result<Vec<Edit>> {
     let edits = put.edits(value, way)?;
-    with_value(value, way, false, |value| {
+    with_value((value, put.places.tree.syntax), way, false, |value| {
         Ok(with_last_break(put.places, value.places.text, edits.clone()))
     })
     .or(Ok(edits))
@@ -315,7 +340,7 @@ pub(crate) fn put_edits(put: &Put, value: &str, way: Way) -> Result<Vec<Edit>> {
 pub(crate) fn set(places: &Places, document: usize, path: &Path, value: &Given, options: SetOptions) -> Result<Done> {
     let done = set_given(places, document, path, value, options);
     let loses_map = |done: &Done| {
-        let after = read_again(&done.text, false);
+        let after = read_again(&done.text, places.tree.syntax);
         after.lost_map(&Unreadable::of(&[places.tree])).is_some()
     };
     if value.quoted.is_some() && done.as_ref().map_or(true, loses_map) {

@@ -282,6 +282,17 @@ impl Tree<'_> {
         Ok(self.locate_value(entry.value))
     }
 
+    /// The line of a value alone, which is faster. A map or a list is where its key or its dash is.
+    pub fn first_line_of(&self, found: &Found) -> usize {
+        let value = self.node(found.value);
+        let is_single = !value.is_collection() || self.children(found.value).next().is_none();
+        self.line(match found.key {
+            _ if is_single || self.parent(found.value).is_none() => value.outer_start,
+            Some(key) => self.node(key).outer_start,
+            None => self.start_of_item(found.value),
+        })
+    }
+
     /// The line of a value, and its column if the line alone leads to another one. [`Tree::locate_line`] finds it again there.
     /// A map or a list is where its key or its dash is.
     pub fn line_of(&self, found: &Found) -> (usize, Option<usize>) {

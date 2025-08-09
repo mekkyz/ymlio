@@ -1,4 +1,5 @@
-//! JSON with comments, such as a `tsconfig.json`. YAML takes `//` for text, so a new value can end up inside of a comment.
+//! JSON with comments in a file that is read as YAML, because of its name or because it makes sense as YAML. There `//` is text, so a
+//! new value can end up inside of a comment.
 
 use crate::change::{Action, Change};
 use crate::entries::Places;
@@ -8,12 +9,12 @@ use crate::tree::Tree;
 use crate::write::is_json;
 use std::ops::Range;
 
-const HINT: &str = "ymlio cannot change such a file yet. Take the comments out, or change the line in an editor";
+const HINT: &str = "give the file the ending .json or .jsonc, take the comments out, or change the line in an editor";
 
 /// Stops a change of such a file if it would hit a comment, or if the file would be no JSON any more.
 pub(crate) fn check(before: &Tree, after: &str, changes: &[Change]) -> Result<()> {
     let text = before.text();
-    if text == after {
+    if text == after || before.is_json() {
         return Ok(());
     }
     let ranges = comments(text).filter(|found| !found.is_empty());
@@ -46,7 +47,7 @@ pub(crate) fn check(before: &Tree, after: &str, changes: &[Change]) -> Result<()
     let lost = old.iter().zip(&new).take_while(|(old, new)| old == new).count();
     let at = ranges.get(lost).or(ranges.first()).map_or(0, |range| range.start);
     let place = before.place(u32::try_from(at).unwrap_or_default());
-    let message = "this is JSON with comments, and the change would damage it";
+    let message = "this is JSON with comments, but it is read as YAML, and the change would damage it";
     Err(Problem::new("json-comment", message, HINT).at(place))
 }
 

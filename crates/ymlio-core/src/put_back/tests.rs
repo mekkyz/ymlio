@@ -1,5 +1,5 @@
 use super::*;
-use crate::parse;
+use crate::{is_yaml_name, parse};
 
 const SITE: &str = "# file\nname: demo\n\nservices: # all\n  # the page\n  web:\n    image:   nginx:1.25   # pinned\n    ports: [\"80:80\", 443]\n\n  db:\n      image: postgres\n      # - below\n\n# end\nvolumes:\n  data:\n";
 

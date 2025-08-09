@@ -4,13 +4,13 @@ use super::{Entry, Group, option};
 use crate::broken::{Broken, Row, explain};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, read, shown_name};
+use crate::input::{STANDARD_INPUT, json_of, read, shown_name};
 use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::find_most_yaml;
 use clap::{Arg, ArgAction, Command, ValueHint};
-use ymlio_core::lint::{Checked, Finding, Format, Rule, lint};
+use ymlio_core::lint::{Checked, Finding, Format, Rule, lint_as};
 use ymlio_core::text::{self, visible};
-use ymlio_core::{Problem, parse};
+use ymlio_core::{Json, Problem, parse_named, parse_only_json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -29,6 +29,7 @@ twice, aliases without an anchor and invisible characters. Each finding says
 what happens and how to fix it.
 
 If you name a folder, all .yml and .yaml files in it and below it are checked.
+A pattern such as '**/*.json' finds JSON files.
 The exit code is 1 if something is found, so a build server can stop there.
 
 A comment allows a value that is right as it is:
@@ -92,7 +93,8 @@ fn run(call: &Call) -> Result<Answer> {
     let names = names(call, &words, &mut failures);
     if names.is_empty() {
         Failure::all(failures)?;
-        return Err(Failure::new("there are no .yml or .yaml files to look at"));
+        return Err(Failure::new("there are no .yml or .yaml files to look at")
+            .tip("JSON files are only found with a pattern that ends with .json, such as '**/*.json'"));
     }
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
     let (mut excerpts, mut broken, mut notes) = (Vec::new(), Vec::new(), Vec::new());
@@ -104,8 +106,9 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
+        let json = json_of(name);
         let name = shown_name(name);
-        let report = match lint(&content, &ignored) {
+        let report = match lint_as(&content, json, &ignored) {
             Ok(report) => report,
             Err(problem) => {
                 let place = problem
@@ -127,7 +130,10 @@ fn run(call: &Call) -> Result<Answer> {
         if !lines.is_empty() {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let text = text::decode(&content).ok().filter(|_| is_wanted);
-            let explained = text.and_then(|text| explain(name, &parse(text)));
+            let explained = text.and_then(|text| {
+                let as_json = || (json != Json::Lines).then(|| explain(name, &parse_only_json(text)))?;
+                explain(name, &parse_named(name, text)).or_else(as_json)
+            });
             broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));
         }
         if format == Format::Text && is_person_reading() {

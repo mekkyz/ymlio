@@ -91,6 +91,14 @@ pub(crate) fn count_breaks(text: &str) -> usize {
     lines(text).filter(|line| line.ends_with(['\n', '\r'])).count()
 }
 
+/// Between two words, so the first and the last line do not count.
+pub(crate) fn blank_lines_between(gap: &str) -> usize {
+    let below = lines(gap).skip(1);
+    below
+        .filter(|line| line.ends_with(['\n', '\r']) && is_blank_line(line, 0))
+        .count()
+}
+
 /// `\n` if there is none.
 pub(crate) fn first_break(text: &str) -> &str {
     let end = line_end(text, 0);
@@ -149,6 +157,28 @@ pub(crate) fn move_right(text: &str, columns: usize, moves_first: bool) -> Strin
     for (number, line) in lines(text).enumerate() {
         if (number > 0 || moves_first) && !without_break(line).is_empty() {
             result.extend(std::iter::repeat_n(' ', columns));
+        }
+        result.push_str(line);
+    }
+    result
+}
+
+/// Takes the margin of the last line away from every line, also if it is written with tabs.
+pub(crate) fn without_margin(text: &str) -> String {
+    let end = text.trim_end().len();
+    let last = slice(text, line_start_of_text(text, end), end);
+    let margin = slice(last, 0, skip_blanks(last, 0));
+    lines(text)
+        .map(|line| line.strip_prefix(margin).unwrap_or(line))
+        .collect()
+}
+
+/// Writes the margin in front of every line but the first.
+pub(crate) fn with_margin(text: &str, margin: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    for (number, line) in lines(text).enumerate() {
+        if number > 0 && !without_break(line).is_empty() {
+            result.push_str(margin);
         }
         result.push_str(line);
     }

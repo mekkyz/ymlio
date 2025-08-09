@@ -8,7 +8,7 @@ use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::places::{Choice, Wanted, document_names};
 use clap::Command;
 use std::collections::HashSet;
-use ymlio_core::{Action, Change, Changed, Editor, Kind, Note, Path, Problem, Tree, parse};
+use ymlio_core::{Action, Change, Changed, Editor, Kind, Note, Path, Problem, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "patch",
@@ -72,16 +72,16 @@ fn run(call: &Call) -> Result<Answer> {
             ..failure.tip(tip.unwrap_or_default())
         }
     })?;
-    changed.notes.extend(still_there_after(&changed));
+    changed.notes.extend(still_there_after(&tree, &changed));
     finish(&source, &tree, changed, call.has("dry-run"))
 }
 
 /// Names the removed keys that `<<` still brings, unless a path can lead to another place now.
-fn still_there_after(changed: &Changed) -> Option<Note> {
+fn still_there_after(before: &Tree, changed: &Changed) -> Option<Note> {
     if !changed.text.contains("<<") {
         return None;
     }
-    let after = parse(&changed.text);
+    let after = before.read_again(&changed.text);
     // then the alias brings the key, and not a merge key
     let is_own = |document, path: &Path| {
         let around = path
@@ -113,7 +113,7 @@ fn still_there_after(changed: &Changed) -> Option<Note> {
             deleted.push(place);
         }
     }
-    still_there(&changed.text, deleted.iter())
+    still_there(before, &changed.text, deleted.iter())
 }
 
 /// The command that shows the value of a test that failed, if the file has the same one.

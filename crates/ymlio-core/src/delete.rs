@@ -6,8 +6,8 @@ use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected};
 use crate::find::plural;
 use crate::lines::{
-    blanks_before, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, next_line,
-    skip_blanks, slice, text_start,
+    blanks_before, count_breaks, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, lines,
+    next_line, skip_blanks, slice, text_start, without_break,
 };
 use crate::path::{Path, Position};
 use crate::problem::{Note, Problem, Result};
@@ -130,7 +130,7 @@ pub(crate) fn note_replaced(places: &Places, old: NodeId, text: &str) -> Option<
     if inside.is_empty() {
         return None;
     }
-    let after = read_again(text, places.tree.is_template());
+    let after = read_again(text, places.tree.syntax);
     let mut lost: HashMap<&str, usize> = HashMap::new();
     places
         .tree
@@ -147,14 +147,17 @@ pub(crate) fn note_replaced(places: &Places, old: NodeId, text: &str) -> Option<
     note_about(places, lost.into_iter(), "this comment goes with the old value")
 }
 
-/// Shows the first comment and counts the others.
+/// Shows the first line and counts the others.
 fn note_about<'c>(places: &Places, mut comments: impl Iterator<Item = &'c Comment>, message: &str) -> Option<Note> {
     let first = comments.next()?;
-    let more = match comments.count() {
+    let mut shown = lines(places.comment_text(first));
+    let text = shown.next().map(without_break).unwrap_or_default();
+    let others = comments.map(|comment| lines(places.comment_text(comment)).count());
+    let more = match shown.count() + others.sum::<usize>() {
         0 => String::new(),
         count => format!(" and {}", plural(count, "more line")),
     };
-    let note = Note::new(format!("{message}: {}{more}", places.comment_text(first)));
+    let note = Note::new(format!("{message}: {text}{more}"));
     Some(note.at(places.tree.place(first.span.start)))
 }
 
@@ -180,6 +183,12 @@ pub(crate) fn remove(places: &Places, entry: &Entry, takes_all: bool) -> Result<
             places.end(previous.value).max(previous.mark.unwrap_or(0)),
             entry.start,
         )
+    {
+        expected.areas.push(Span::new(comma, comma + 1));
+    }
+    let end = places.end(entry.value).max(entry.mark.unwrap_or(0));
+    if places.is_flow(entry.owner)
+        && let Some(comma) = comma_after(places, end, places.end(entry.owner))
     {
         expected.areas.push(Span::new(comma, comma + 1));
     }
@@ -416,42 +425,72 @@ impl Removal<'_, '_> {
         if places.node(entry.owner).is_bare {
             return vec![edit(places.start(entry.owner), owner_end, "{}")];
         }
+        if self.leaves_empty_brackets() {
+            return vec![edit(
+                places.node(entry.owner).span.start as usize + 1,
+                owner_end - 1,
+                "",
+            )];
+        }
+        let start = self.start_on_its_line();
         let end = places.end(entry.value).max(entry.mark.unwrap_or(0));
         let is_last = entry.index + 1 == self.entries.len();
         let comma = comma_after(places, end, owner_end);
-        let mut after = comma.map_or(end, |comma| comma + 1);
         let mut edits = Vec::new();
-        for comment in self.comments {
-            let start = comment.span.start as usize;
-            if start >= after && start < line_end(text, after).min(owner_end) {
-                after = comment.span.end as usize;
-            } else if start < entry.start || start >= after {
-                edits.push(places.removal(comment.span, 0));
+        if let Some(comma) = comma
+            && let between = places.comments_between(end, comma)
+            && between.iter().any(|comment| !self.comments.contains(comment))
+        {
+            // the comma stands below a comment of the next entry
+            let mut last = end;
+            for comment in self.comments {
+                let at = comment.span.start as usize;
+                if at >= last && at < line_end(text, last) {
+                    last = comment.span.end as usize;
+                } else if at < start || at >= last {
+                    edits.push(places.removal(comment.span, 0));
+                }
+            }
+            edits.push(places.removal(Span::new(start, last), 0));
+            edits.push(places.removal(Span::new(comma, comma + 1), 0));
+            return edits;
+        }
+        let mut after = comma.map_or(end, |comma| comma + 1);
+        for comment in self.joined_comments() {
+            let at = comment.start as usize;
+            if at >= after && at < line_end(text, after).min(owner_end) {
+                after = comment.end as usize;
+            } else if at < start || at >= after {
+                edits.push(places.removal(comment, 0));
             }
         }
         if comma.is_some() {
             let next = skip_blanks(text, after);
             let length = break_length(text.as_bytes(), next);
-            edits.push(if length > 0 && is_first_on_line(text, entry.start) {
-                edit(line_start_of_text(text, entry.start), next + length, "")
+            edits.push(if length > 0 && is_first_on_line(text, start) {
+                edit(line_start_of_text(text, start), next + length, "")
             } else if is_last {
-                edit(blanks_before(text, entry.start), after, "")
+                edit(blanks_before(text, start), after, "")
             } else {
                 // two braces would start a template action
-                let would_join = slice(text, 0, entry.start).ends_with('{') && text.as_bytes().get(next) == Some(&b'{');
-                edit(entry.start, next, if would_join { " " } else { "" })
+                let would_join = slice(text, 0, start).ends_with('{') && text.as_bytes().get(next) == Some(&b'{');
+                edit(start, next, if would_join { " " } else { "" })
             });
             return edits;
         }
         let previous = entry.index.checked_sub(1).and_then(|index| self.entries.get(index));
         let previous_end = previous.map(|previous| places.end(previous.value).max(previous.mark.unwrap_or(0)));
-        let Some((previous_end, comma)) =
-            previous_end.and_then(|end| Some((end, comma_after(places, end, entry.start)?)))
+        let Some((previous_end, comma)) = previous_end.and_then(|end| Some((end, comma_after(places, end, start)?)))
         else {
-            edits.push(edit(entry.start, after, ""));
+            let is_alone = is_first_on_line(text, start) && is_blank_line(text, after);
+            edits.push(if is_alone && places.tree.is_json() {
+                places.removal(Span::new(start, after), 0)
+            } else {
+                edit(start, after, "")
+            });
             return edits;
         };
-        if places.comments_between(previous_end, entry.start).is_empty() {
+        if places.comments_between(previous_end, start).is_empty() {
             let is_before_bracket = matches!(text.as_bytes().get(end), Some(b'}' | b']'));
             let previous = slice(text, 0, previous_end);
             let kept = if is_before_bracket && places.ends_with_tag(previous_end) {
@@ -461,11 +500,66 @@ impl Removal<'_, '_> {
             };
             edits.push(edit(comma, after, kept));
         } else {
-            edits.push(edit(comma, comma + 1, ""));
-            edits.push(places.removal(Span::new(entry.start, after), 0));
+            let is_alone = is_first_on_line(text, comma) && is_blank_line(text, comma + 1);
+            edits.push(if is_alone && places.tree.is_json() {
+                places.removal(Span::new(comma, comma + 1), 0)
+            } else {
+                edit(comma, comma + 1, "")
+            });
+            edits.push(places.removal(Span::new(start, after), 0));
         }
         edits
     }
+
+    /// The only entry of a map or a list over several lines in JSON, with no comment that stays.
+    fn leaves_empty_brackets(&self) -> bool {
+        let places = self.places;
+        let inside = places.node(self.entry.owner).span;
+        places.tree.is_json()
+            && self.entries.len() == 1
+            && count_breaks(places.tree.raw(inside)) > 0
+            && places
+                .comments_between(inside.start as usize, inside.end as usize)
+                .iter()
+                .all(|comment| self.comments.contains(comment))
+    }
+
+    /// Comments with only blanks between them on one line count as one, because each removal takes its whole line.
+    fn joined_comments(&self) -> Vec<Span> {
+        let mut joined: Vec<Span> = Vec::new();
+        for comment in self.comments {
+            match joined.last_mut() {
+                Some(last) if is_only_blanks_between(self.places.text, *last, comment.span) => {
+                    last.end = comment.span.end
+                }
+                _ => joined.push(comment.span),
+            }
+        }
+        joined
+    }
+
+    /// The start of the entry, or of its comments in front of it on the same line.
+    fn start_on_its_line(&self) -> usize {
+        let text = self.places.text;
+        let mut start = self.entry.start;
+        for comment in self.comments.iter().rev() {
+            let end = comment.span.end as usize;
+            if end > start {
+                continue;
+            }
+            if count_breaks(slice(text, end, start)) > 0 || comma_after(self.places, end, start).is_some() {
+                break;
+            }
+            start = comment.span.start as usize;
+        }
+        start
+    }
+}
+
+fn is_only_blanks_between(text: &str, one: Span, two: Span) -> bool {
+    slice(text, one.end as usize, two.start as usize)
+        .bytes()
+        .all(|byte| matches!(byte, b' ' | b'\t'))
 }
 
 fn break_before(text: &str, at: usize) -> usize {
