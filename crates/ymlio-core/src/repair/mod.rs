@@ -18,6 +18,7 @@ use crate::tree::{Document, NodeId, Style, Token, TokenKind, Tree};
 use attempt::{Attempt, Attempts};
 use page::Page;
 use search::Search;
+use std::rc::Rc;
 
 /// A small change that makes the text readable. It is only a guess.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -146,7 +147,11 @@ fn tab_before_text(tree: &Tree, id: NodeId) -> Option<usize> {
 fn attempts(page: &Page, mistake: &Mistake) -> Vec<Attempt> {
     /// The bonus for a change that fixes the kind of mistake that the parser reported.
     const SAME_CODE: u32 = 25;
-    let mut attempts = Attempts { page, list: Vec::new() };
+    let mut attempts = Attempts {
+        page,
+        list: Vec::new(),
+        correct: Rc::default(),
+    };
     let mut all: Vec<Attempt> = Vec::new();
     for (number, distance) in lines_to_try(page, mistake) {
         indentation::collect(&mut attempts, number);

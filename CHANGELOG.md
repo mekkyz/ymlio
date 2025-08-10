@@ -2,6 +2,18 @@
 
 What changed for users of ymlio, the newest version first.
 
+## 1.4, not released yet
+
+### Added
+
+- `ymlio lsp` shows the findings of `ymlio lint` in your editor while you type, and offers the possible repairs there. If you ask
+  about a value, it shows what `ymlio why` says. The settings for six editors are on [a page of their own](docs/editors.md).
+
+### Fixed
+
+- The possible repair for a text such as `msg: Error: not found` only changes the lines that are wrong. It also put quotes around correct maps
+  such as `{cpu: 1}`, and so turned them into texts, and it changed lines in a script below a `|`.
+
 ## 1.2, not released yet
 
 The most important changes:

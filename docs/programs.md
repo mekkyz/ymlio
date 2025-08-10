@@ -19,6 +19,8 @@ so does `delete` with a star. `get` and `paths` also give 0 if nothing fits `--w
 `ymlio merge` always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
 wrote, and a line on standard error says which. Use the result only if the code is 0.
 
+`ymlio lsp` ends with 0 after your editor has said goodbye, and with 1 if the editor just stops.
+
 Data goes to standard output and messages to standard error. In a pipe there are no colours. Without a terminal, only `ymlio edit` can ask
 something: whether you want to edit again, if the text is not valid YAML. With `< /dev/null` it does not wait for an answer.
 

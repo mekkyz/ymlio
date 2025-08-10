@@ -209,20 +209,31 @@ pub struct Report {
     pub template: Option<Place>,
     /// What is allowed, but probably a mistake or a problem for other programs. No rule belongs to it.
     pub notes: Vec<Note>,
+    /// Comments such as `# ymlio: ignore nonsense`, only set by [`lint_all`].
+    pub wrong_comments: Vec<Problem>,
 }
 
 /// Checks a file, without `ignored` rules and those disabled by comments. Only a wrong rule name is an error.
 pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
+    let mut report = lint_all(content, ignored);
+    if report.wrong_comments.is_empty() {
+        return Ok(report);
+    }
+    Err(report.wrong_comments.swap_remove(0))
+}
+
+/// The same with the findings of a file in which a comment has a wrong rule name.
+pub fn lint_all(content: &[u8], ignored: &[Rule]) -> Report {
     let is_ignored = |finding: &Finding| ignored.contains(&finding.rule);
     let text = match decode(content) {
         Ok(text) => text,
         Err(problem) => {
             let mut findings = vec![unreadable(&problem)];
             findings.retain(|finding| !is_ignored(finding));
-            return Ok(Report {
+            return Report {
                 findings,
                 ..Report::default()
-            });
+            };
         }
     };
     let read = |templates| {
@@ -248,31 +259,32 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
             let mut findings = if place.is_some() { check(&template) } else { Vec::new() };
             findings.retain(|finding| Some(finding.place) == place && !is_ignored(finding));
             add_line_hashes(text, &mut findings);
-            return Ok(Report {
+            return Report {
                 template: problem.place.filter(|_| findings.is_empty()),
                 findings,
                 ..Report::default()
-            });
+            };
         }
     }
     if let Some(place) = only_for_a_template(&tree) {
-        return Ok(Report {
+        return Report {
             template: Some(place),
             ..Report::default()
-        });
+        };
     }
-    let exceptions = Exceptions::read(&tree)?;
+    let exceptions = Exceptions::read(&tree);
     let (mut findings, notes) = match tree.looks_like() {
         Some(words) => (vec![foreign(words)], Vec::new()),
         None => (check(&tree), notes::notes(&tree)),
     };
     findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(finding));
     add_line_hashes(text, &mut findings);
-    Ok(Report {
+    Report {
         findings,
         template: None,
         notes,
-    })
+        wrong_comments: exceptions.wrong_names,
+    }
 }
 
 fn add_line_hashes(text: &str, findings: &mut [Finding]) {

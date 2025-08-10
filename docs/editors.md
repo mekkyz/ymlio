@@ -1,0 +1,203 @@
+# See mistakes in your editor while you type
+
+`ymlio lsp` shows the findings of [`ymlio lint`](lint.md) in your editor, at the place where they are. Your editor starts it by itself and
+stops it again, so you only write a few lines of settings once. You need [ymlio on your computer](installation.md).
+
+It works in editors that speak the Language Server Protocol and let you name a program for it. The settings below are for
+[Neovim](#neovim), [Helix](#helix), [Emacs](#emacs), [Sublime Text](#sublime-text), [Kate](#kate) and [Zed](#zed).
+VS Code and the editors of JetBrains need an extension for that, and there is none for `ymlio lsp` yet.
+
+The folders are the ones of Linux and macOS. On Windows, they are `~/AppData/Local/nvim` for Neovim, `%AppData%\helix` for Helix,
+`%AppData%\.emacs.d` for Emacs and `%AppData%\Zed` for Zed.
+
+## Neovim
+
+This needs Neovim 0.11 or newer. Write this into `~/.config/nvim/lsp/ymlio.lua`:
+
+```lua
+return {
+  cmd = { 'ymlio', 'lsp' },
+  filetypes = { 'yaml', 'yaml.docker-compose', 'yaml.gitlab', 'yaml.helm-values', 'helm' },
+  -- Neovim 0.11 and 0.12 can do this, but do not say so
+  capabilities = { workspace = { workspaceEdit = { documentChanges = true } } },
+}
+```
+
+And this line into `~/.config/nvim/init.lua`:
+
+```lua
+vim.lsp.enable('ymlio')
+```
+
+Neovim underlines the place of a finding as soon as you leave the insert mode. `Ctrl-w` and then `d` show its text, and `gra` shows what you
+can choose. With this line in `init.lua` too, the text is always there, at the end of the line:
+
+```lua
+vim.diagnostic.config({ virtual_text = true })
+```
+
+## Helix
+
+Write this into `~/.config/helix/languages.toml`:
+
+```toml
+[language-server.ymlio]
+command = "ymlio"
+args = ["lsp"]
+
+[[language]]
+name = "yaml"
+language-servers = ["yaml-language-server", "ansible-language-server", "ymlio"]
+
+[[language]]
+name = "docker-compose"
+language-servers = ["docker-compose-langserver", "yaml-language-server", "ymlio"]
+
+[[language]]
+name = "helm"
+language-servers = ["helm_ls", "ymlio"]
+```
+
+Helix has a name of its own for files such as `compose.yml`, so there are three parts. If a file shows no findings, look for its name in the
+[list of Helix](https://docs.helix-editor.com/lang-support.html) and add a part for it. The other servers are the ones that Helix uses
+anyway, and a server that you do not have is left out.
+
+Helix puts a dot beside the line of a finding. `space` and then `d` list all of them with their text, and `space` and then `a` show what you
+can choose. With this in `~/.config/helix/config.toml`, you see the text below the line with the cursor:
+
+```toml
+[editor.inline-diagnostics]
+cursor-line = "warning"
+```
+
+## Emacs
+
+This needs Emacs 29.1 or newer. Install the mode for YAML once with `M-x package-install RET yaml-mode RET`, and write this into
+`~/.emacs.d/init.el`:
+
+```elisp
+;;; -*- lexical-binding: t -*-
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs '((yaml-mode yaml-ts-mode) . ("ymlio" "lsp"))))
+(add-hook 'yaml-mode-hook 'eglot-ensure)
+(add-hook 'yaml-ts-mode-hook 'eglot-ensure)
+```
+
+With the cursor on a marked word, its text is at the bottom, and `C-h .` shows all of it. `M-x eglot-code-actions` shows what you can
+choose. If there is only one offer, newer versions such as Emacs 31.1 make the change at once, and `C-/` takes it back. ymlio runs in place
+of `yaml-language-server` there.
+
+## Sublime Text
+
+Install the package `LSP` with Package Control. `Preferences: LSP Server Configurations` in the command palette opens the file
+`LanguageServers.sublime-settings`. Replace what is on its right side with this, and save it:
+
+```json
+{
+  "ymlio": {
+    "enabled": true,
+    "command": ["ymlio", "lsp"],
+    "selector": "source.yaml"
+  }
+}
+```
+
+Rest the mouse on a marked word to see its text. `LSP: Code Action` in the command palette shows what you can choose.
+
+## Kate
+
+Open `Settings`, `Configure Kate...`, `LSP Client`, `User Server Settings`, and write this there. The first `command` is for older
+versions such as 23.08, the second one for newer ones such as 26.12:
+
+```json
+{
+  "servers": {
+    "yaml": {
+      "command": ["ymlio", "lsp"],
+      "servers": {
+        "yaml-language-server": { "disabled": true },
+        "ymlio": {
+          "command": ["ymlio", "lsp"]
+        }
+      }
+    }
+  }
+}
+```
+
+On Linux, this is the file `~/.config/kate/lspclient/settings.json`. ymlio runs in place of `yaml-language-server` there, and Kate asks once
+if it may start the program. Rest the mouse on a marked word to see its text, or open `Diagnostics` at the bottom. Kate shows findings and
+explanations, but [no offers](#what-you-can-choose).
+
+## Zed
+
+Zed starts a program that it does not know only with an extension, and there is none for `ymlio lsp` yet. Without one, ymlio can run in
+place of the server for YAML that Zed has. You lose what that one does, such as completion and the check with a schema. Write this into
+`~/.config/zed/settings.json`:
+
+```json
+{
+  "lsp": {
+    "yaml-language-server": {
+      "binary": { "path": "ymlio", "arguments": ["lsp"] }
+    }
+  }
+}
+```
+
+Zed starts it after you have trusted the folder. `F8` leads to the next finding, and `Ctrl-.` shows what you can choose.
+
+## What you see
+
+| In the editor | What it is |
+|---|---|
+| Error | no program can read the file, or a comment names a rule that does not exist |
+| Warning | programs read a value differently than people, or a character is not allowed, as in [the rules of lint](lint.md) |
+| Information | a note, such as a list without spaces after its dashes |
+| Hint | the file is a template of Helm or Jinja, so it is not checked before it has run |
+
+A finding of lint has the name of its rule, with a link to [its part of the page about lint](lint.md) in editors that show one.
+
+A comment such as `# ymlio: ignore boolean-word` [allows a value](lint.md#exceptions) here too.
+With a wrong name in it, `ymlio lint` stops, but your editor still shows all other findings.
+
+In a file with more than 1,000 findings, you get the errors and the first of the others, and a note on line 1 says how many there are.
+`ymlio lint` lists all of them.
+
+Rest the cursor on a value and ask for its explanation, with `K` in Neovim, `space` and then `k` in Helix, or `C-h .` in
+Emacs. In Sublime Text, Kate and Zed, rest the mouse on it. You see what
+[`ymlio why`](commands/ymlio-why.md) says: how programs read the value, and which anchor or merge key brings it there.
+
+## What you can choose
+
+| At | Your editor offers |
+|---|---|
+| a mistake | up to three possible repairs. Each one names its line, because the cause is often above the line with the finding |
+| a word such as `no`, `3.10` or `22:22` | the same value in quotes |
+| `yes`, `no`, `on` or `off` | `true` or `false` too, for a switch |
+| a colour such as `#fff`, or a star as in `*.example.com` | the same in quotes |
+| an invisible character | to delete it, or a normal space in its place |
+| a warning | a comment such as `# ymlio: ignore boolean-word`, which allows it on this line |
+
+A repair is a guess, so nothing changes before you ask for it. If it changes more than one line, it says how many. Only your editor writes
+the file, and its key for undo works as always.
+
+In a file with a `syntax` mistake, only the mistake has offers, and an invisible character. The others come after the repair. On a line with
+several findings, the offers for the one at the cursor come first, and only the ten closest ones have offers.
+
+There are no quotes for a key such as `on`, for a value over several lines and for one that an alias uses in another place. A `.json` file
+gets no comments. A file over 2 MB gets only repairs, and so does one with a character such as U+2028, which ends a line for some programs.
+A file with the old line ends of Mac OS 9 gets no offers at all, and neither does an editor that does not say that it can apply such
+changes, such as Kate.
+
+## Leave out rules
+
+Write `--ignore` behind `lsp`, with [the names of the rules](lint.md):
+
+```lua
+cmd = { 'ymlio', 'lsp', '--ignore', 'boolean-word,lost-zero' },
+```
+
+---
+
+Next: [the same check for all files, before a commit](github-actions.md)

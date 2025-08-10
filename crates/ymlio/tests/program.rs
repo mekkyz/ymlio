@@ -20,6 +20,7 @@ const COMMANDS: &[&str] = &[
     "log",
     "diff",
     "lint",
+    "lsp",
     "completion",
     "version",
 ];
@@ -694,9 +695,11 @@ fn every_example_of_the_help_works() {
                 .env_remove("GIT_CONFIG_GLOBAL")
                 .output()
                 .unwrap();
-            let is_finding = example.contains("ymlio lint") && ran.status.code() == Some(1);
+            // a finding, or no editor that says goodbye
+            let can_be_one = ["ymlio lint", "ymlio lsp"].iter().any(|name| example.contains(name));
+            let is_expected = can_be_one && ran.status.code() == Some(1);
             assert!(
-                ran.status.success() || is_finding,
+                ran.status.success() || is_expected,
                 "{example}\n{}",
                 String::from_utf8_lossy(&ran.stderr)
             );

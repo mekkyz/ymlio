@@ -44,6 +44,7 @@ mistake in ymlio", the proof has stopped something. Nothing was written then, bu
 | Traps, and repairs for broken files | `lint`, `repair` |
 | Templates of Helm and Jinja | `template.rs`, `parser/template.rs` |
 | The interactive view | `ymlio/src/view` |
+| The server for editors | `ymlio/src/server` |
 | The history of a value | `ymlio/src/history` |
 | Merge two versions of a file, and prove it with other code | `three_way`, `witness`, `ymlio/src/merging` |
 

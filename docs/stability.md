@@ -19,7 +19,7 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - the form of paths, such as `services.web.ports[0]`, `containers[name=web]`, `services[*].image`, `[**].image` and `compose.yml:14`
 - what `split` calls the files, and how `combine` finds the keys again
 - `__RAW` and `__IMPORT`, and the comment `# ymlio: ignore`
-- the names of the lint rules
+- the names of the lint rules, also as the codes that `ymlio lsp` sends to an editor
 - the fields in the output of `--format json`, with their names and meaning
 - what a command writes to standard output, and that messages go to standard error
 
@@ -35,7 +35,7 @@ It may also write a changed value in another form, such as `|`, `>` or quotes. W
 **This may change at any time**
 - the wording of messages and of the help, and the order of notes
 - the interactive view, its keys and colours
-- which repair is shown for a broken file
+- which repair is shown for a broken file, and what `ymlio lsp` offers at a finding or says about a value
 - the library `ymlio-core`
 - the oldest Rust version that can compile it
 

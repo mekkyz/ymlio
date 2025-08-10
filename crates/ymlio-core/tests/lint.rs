@@ -699,6 +699,12 @@ fn comments_allow_a_rule() {
             &["3:4 boolean-word"],
         ),
         ("a: 1 # ymlio: ignore nonsense\n---\nb: c: d\n", &["3:5 syntax"]),
+        // a broken file may not pass because of a wrong name
+        ("# ymlio: ignore syntax, nonsense\na: @x\n", &["2:4 syntax"]),
+        (
+            "a: no # ymlio: ignore boolean-word, nonsense\nb: @x\n",
+            &["1:4 boolean-word", "2:4 syntax"],
+        ),
     ]);
     let ignored = [Rule::BooleanWord, Rule::LeadingZero];
     let found = lint(b"a: no\nb: 1.10\nc: 010\n", &ignored).unwrap().findings;
@@ -726,6 +732,11 @@ fn a_wrong_name_in_an_exception_is_an_error() {
         (
             "# ymlio: ignore boolean-word because\na: 1\n",
             "there is no rule \"because\"",
+            "",
+        ),
+        (
+            "# ymlio: ignore lost-zero, one, two\na: 1\n",
+            "there is no rule \"one\"",
             "",
         ),
     ] {
