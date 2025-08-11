@@ -10,6 +10,7 @@ use std::fs::{self, DirEntry, FileType};
 use std::io::{Error, ErrorKind};
 use std::path::{Component, Path};
 use ymlio_core::is_yaml_name;
+use ymlio_core::text::on_one_line;
 
 /// A file to read, and the name it gets in a combined file.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -108,15 +109,16 @@ impl<'call> Search<'call> {
         match links.as_slice() {
             [] => {}
             [link] => say_note(format!(
-                "{link} is a symbolic link and is left out, name it directly to add it"
+                "{} is a symbolic link and is left out, name it directly to add it",
+                on_one_line(link)
             )),
             _ => say_note(format!(
                 "{} are symbolic links and are left out, name them directly to add them",
-                some_of(&links, 3)
+                on_one_line(&some_of(&links, 3))
             )),
         }
         for place in self.others.iter().filter(is_wanted) {
-            say_note(format!("{place} is not a regular file and is left out"));
+            say_note(format!("{} is not a regular file and is left out", on_one_line(place)));
         }
     }
 
@@ -136,7 +138,7 @@ impl<'call> Search<'call> {
         let failures = self.failures.len();
         let places = self.matches(word);
         if places.is_empty() && self.failures.len() == failures && !self.has_excluded {
-            let failure = Failure::new(format!("no file matches the pattern {word}"));
+            let failure = Failure::new(format!("no file matches the pattern {}", on_one_line(word)));
             self.failures.push(failure);
         }
         for place in places {
@@ -235,7 +237,7 @@ impl<'call> Search<'call> {
     fn has_readable_name(&mut self, place: &str, entry: &DirEntry) -> bool {
         let is_readable = entry.file_name().to_str().is_some();
         if !is_readable && (self.is_wanted(place) || entry.path().is_dir()) {
-            let message = format!("{place} cannot be read: its name is not UTF-8 text");
+            let message = format!("{} cannot be read: its name is not UTF-8 text", on_one_line(place));
             self.failures.push(Failure::new(message));
         }
         is_readable

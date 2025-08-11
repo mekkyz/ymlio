@@ -8,11 +8,18 @@ What changed for users of ymlio, the newest version first.
 
 - `ymlio lsp` shows the findings of `ymlio lint` in your editor while you type, and offers the possible repairs there. If you ask
   about a value, it shows what `ymlio why` says. The settings for six editors are on [a page of their own](docs/editors.md).
+- `lint` has notes about templates of Helm and Jinja. They name the first line that is probably a mistake, such as a missing colon, a tab or
+  one space too few, values that programs read differently, such as `no` or `1.10` without quotes, and a key that is twice in one map. The
+  exit code stays 0, and no note shows a value. In doubt there is none, see [the page about lint](docs/lint.md#templates).
+- With `--format github`, these notes are shown at the lines of a pull request. JSON and SARIF have the same output as before.
 
 ### Fixed
 
 - The possible repair for a text such as `msg: Error: not found` only changes the lines that are wrong. It also put quotes around correct maps
   such as `{cpu: 1}`, and so turned them into texts, and it changed lines in a script below a `|`.
+- `lint` writes a file name with a line break in it on one line in its messages. Before, such a name could start a command in GitHub Actions.
+- A name such as `{{ block_size }}` or `{{ end_date }}` is no longer taken for the start or the end of a block in a template.
+- In a template, the message about too many spaces names the right line of the value above if it is in an `else`.
 
 ## 1.2, not released yet
 

@@ -9,6 +9,7 @@ mod mistakes;
 mod recover;
 mod scalar;
 pub(crate) mod template;
+pub(crate) mod ways;
 
 use crate::problem::Problem;
 use crate::text::{Lines, Span, break_length, offset};
@@ -282,6 +283,8 @@ struct Parser<'text> {
     other_branch: Option<usize>,
     /// True if this is only one branch of a larger text.
     is_branch: bool,
+    /// The number of the first line, larger in a branch.
+    first_line: usize,
     position: usize,
     line: usize,
     line_start: usize,
@@ -339,6 +342,7 @@ impl<'text> Parser<'text> {
             starts: HashMap::new(),
             other_branch: None,
             is_branch: false,
+            first_line: 1,
             position: 0,
             line: 1,
             line_start: 0,

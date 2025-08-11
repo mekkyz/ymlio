@@ -36,6 +36,11 @@ impl Link {
         matches!(self.role, Role::Opens | Role::Defines)
     }
 
+    /// `define` and `macro`, whose content is written elsewhere.
+    pub(super) fn defines(&self) -> bool {
+        self.role == Role::Defines
+    }
+
     pub(super) fn is_else(&self) -> bool {
         self.role == Role::Else
     }
@@ -53,6 +58,16 @@ pub(crate) fn has_marks(text: &str) -> bool {
 
 pub(super) fn has_definition(text: &str) -> bool {
     text.contains("define") || text.contains("macro")
+}
+
+/// Each `define` and `macro` up to its end, in source order.
+pub(crate) fn definitions(text: &str) -> Vec<Span> {
+    let (actions, links) = read_without_definitions(text);
+    let blocks = actions.into_iter().zip(links);
+    blocks
+        .filter(|(_, link)| link.role == Role::Defines)
+        .map(|(action, _)| action)
+        .collect()
 }
 
 /// All actions of a text and how they relate.
@@ -79,6 +94,27 @@ pub(super) fn read_without_definitions(text: &str) -> (Vec<Span>, Vec<Link>) {
     }
     let links = link(text, &joined);
     (joined, links)
+}
+
+/// The branch around each place: where it starts to count, and its range. `None` outside of all blocks.
+pub(crate) fn branches(text: &str) -> Vec<(usize, Option<Span>)> {
+    let (actions, links) = read(text);
+    let mut found = vec![(0, None)];
+    let mut open = Vec::new();
+    for (action, link) in actions.iter().zip(&links) {
+        if link.is_else() || link.ends() {
+            open.pop();
+        }
+        if link.opens() || link.is_else() {
+            let next = link.next.and_then(|next| actions.get(next));
+            let end = next.map_or(offset(text.len()), |next| next.start);
+            open.push(Span { end, ..*action });
+        }
+        if link.opens() || link.is_else() || link.ends() {
+            found.push((action.start as usize, open.last().copied()));
+        }
+    }
+    found
 }
 
 fn link(text: &str, actions: &[Span]) -> Vec<Link> {
@@ -125,8 +161,9 @@ fn role(action: &str) -> Role {
     if inside.starts_with("/*") || inside.starts_with('$') && is_assignment(inside) {
         return Role::Nothing;
     }
+    // {{ block_size }} and {{ end2 }} are names
     let word = inside
-        .split(|letter: char| !letter.is_ascii_alphabetic())
+        .split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_')
         .next()
         .unwrap_or_default();
     match word {
@@ -313,7 +350,7 @@ impl Parser<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Role, find_actions, read, read_without_definitions, role};
+    use super::{Role, branches, find_actions, read, read_without_definitions, role};
 
     fn actions(text: &str) -> Vec<&str> {
         find_actions(text.as_bytes())
@@ -389,6 +426,9 @@ mod tests {
         for (action, expected) in [
             ("{{-if x}}", Role::Opens),
             ("{{ iffy }}", Role::Alone),
+            ("{{ block_size }}", Role::Alone),
+            ("{{ end2 }}", Role::Alone),
+            ("{% if_x %}", Role::Alone),
             ("{{ $end }}", Role::Alone),
             ("{{ .end }}", Role::Alone),
             ("{%- endif -%}", Role::Ends),
@@ -405,6 +445,24 @@ mod tests {
         ] {
             assert_eq!(role(action), expected, "{action}");
         }
+    }
+
+    #[test]
+    fn each_place_knows_its_branch() {
+        let text = "a{{ if b }}c{{ if d }}e{{ end }}f{{ else }}g{{ end }}h{{ end }}i{{ if j }}k";
+        let branches = branches(text);
+        let around = |letter: char| {
+            let at = text.find(&format!("}}}}{letter}")).map_or(0, |at| at + 2);
+            let next = branches.partition_point(|(start, _)| *start <= at);
+            branches[next - 1].1.map(|branch| text.get(branch.range()).unwrap())
+        };
+        assert_eq!(around('a'), None);
+        assert_eq!(around('c'), Some("{{ if b }}c{{ if d }}e{{ end }}f"));
+        assert_eq!(around('e'), Some("{{ if d }}e"));
+        assert_eq!(around('f'), around('c'));
+        assert_eq!(around('g'), Some("{{ else }}g"));
+        assert_eq!((around('h'), around('i')), (None, None));
+        assert_eq!(around('k'), Some("{{ if j }}k"));
     }
 
     #[test]

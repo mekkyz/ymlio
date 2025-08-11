@@ -8,9 +8,10 @@ use crate::input::{STANDARD_INPUT, read, shown_name};
 use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::find_most_yaml;
 use clap::{Arg, ArgAction, Command, ValueHint};
-use ymlio_core::lint::{Checked, Finding, Format, Rule, lint};
-use ymlio_core::text::{self, visible};
-use ymlio_core::{Problem, parse};
+use std::collections::HashSet;
+use ymlio_core::lint::{Checked, Finding, Format, Rule, github_notices, likely_text, lint, notes_about, value_text};
+use ymlio_core::text::{self, on_one_line, visible};
+use ymlio_core::{Note, Problem, parse};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -36,8 +37,10 @@ A comment allows a value that is right as it is:
   # ymlio: ignore boolean-word        beside a line or above it: allowed there
   # ymlio: ignore file boolean-word   anywhere: allowed in the whole file
 
-Templates (Helm, Jinja) only become YAML when they run, so they are named and
-only checked for a merge conflict.",
+Templates (Helm, Jinja) only become YAML when they run, so not everything in them
+is checked. Notes name the first line that is probably a mistake, values such as
+no without quotes, and keys that appear twice. They do not change the exit code.
+What is wrong without the template too, such as a merge conflict, is a finding.",
     usage: "FILE... [OPTIONS]",
     examples: "
   ymlio lint compose.yml
@@ -97,6 +100,7 @@ fn run(call: &Call) -> Result<Answer> {
         return Err(Failure::new("there are no .yml or .yaml files to look at"));
     }
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
+    let mut about_templates = Vec::new();
     let (mut excerpts, mut broken, mut notes) = (Vec::new(), Vec::new(), Vec::new());
     for name in &names {
         let content = match read(call, name) {
@@ -107,6 +111,7 @@ fn run(call: &Call) -> Result<Answer> {
             }
         };
         let name = shown_name(name);
+        let shown = on_one_line(name);
         let report = match lint(&content, &ignored) {
             Ok(report) => report,
             Err(problem) => {
@@ -114,27 +119,35 @@ fn run(call: &Call) -> Result<Answer> {
                     .place
                     .map(|place| format!("line {}: ", place.line))
                     .unwrap_or_default();
-                let message = format!("{name}: {place}{}", problem.message);
+                let message = format!("{shown}: {place}{}", problem.message);
                 failures.push(Failure::new(message).tip(problem.hint));
                 continue;
             }
         };
         if let Some(place) = report.template {
-            templates.push((name.to_string(), place.line));
+            templates.push((shown.to_string(), place.line, report.unread.map(|place| place.line)));
+            about_templates.push((shown.to_string(), checked.len()));
+            notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
+            checked.push(Checked {
+                name: name.replace('\\', "/"),
+                findings: Vec::new(),
+                likely: report.likely,
+                values: report.values,
+            });
             continue;
         }
-        notes.extend(report.notes.into_iter().map(|note| (name.to_string(), note)));
+        notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
         let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
         if !lines.is_empty() {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let text = text::decode(&content).ok().filter(|_| is_wanted);
-            let explained = text.and_then(|text| explain(name, &parse(text)));
+            let explained = text.and_then(|text| explain(&shown, &parse(text)));
             broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));
         }
         if format == Format::Text && is_person_reading() {
             excerpts.push(with_excerpts(
-                name,
+                &shown,
                 &report.findings,
                 &String::from_utf8_lossy(&content),
             ));
@@ -142,9 +155,16 @@ fn run(call: &Call) -> Result<Answer> {
         checked.push(Checked {
             name: name.replace('\\', "/"),
             findings: report.findings,
+            likely: None,
+            values: Vec::new(),
         });
     }
     say_templates(&templates);
+    for (name, index) in &about_templates {
+        if let Some(file) = checked.get(*index) {
+            say_about_template(name, file, format);
+        }
+    }
     notes.iter().for_each(|(name, note)| say_notes(name, [note]));
     if excerpts.is_empty() {
         print_bytes(format.write(&checked).as_bytes())?;
@@ -173,22 +193,60 @@ pub(super) fn ignored(call: &Call) -> Result<Vec<Rule>> {
     names.iter().map(|name| name.trim().parse().map_err(wrong)).collect()
 }
 
-fn say_templates(templates: &[(String, usize)]) {
+/// Each template with its first line that is no YAML yet, and the line from which on it cannot be read.
+fn say_templates(templates: &[(String, usize, Option<usize>)]) {
     const MOST_SHOWN: usize = 3;
     if templates.len() <= MOST_SHOWN {
-        for (name, line) in templates {
+        for (name, line, unread) in templates {
             say_note(format!(
-                "{name}: template, not checked (line {line} only becomes YAML when the template runs)"
+                "{name}: template, not everything is checked (line {line} only becomes YAML when the template runs)"
             ));
+            if let Some(line) = unread {
+                say_note(format!(
+                    "{name}: ymlio cannot read this template from line {line} on, so its values are not checked"
+                ));
+            }
         }
         return;
     }
-    let names: Vec<_> = templates.iter().map(|(name, _)| name.clone()).collect();
+    let names: Vec<_> = templates.iter().map(|(name, ..)| name.clone()).collect();
     say_note(format!(
-        "{} templates are not checked, because they are not YAML before they have run: {}",
+        "not everything is checked in {} templates, because they are not YAML before they have run: {}",
         templates.len(),
         some_of(&names, MOST_SHOWN)
     ));
+}
+
+fn say_about_template(name: &str, file: &Checked, format: Format) {
+    const MOST_SHOWN: usize = 20;
+    let hidden = if format == Format::GitHub {
+        let notices = github_notices(file, MOST_SHOWN);
+        notices.iter().for_each(say);
+        notes_about(file).count() - notices.len()
+    } else {
+        if let Some(likely) = &file.likely {
+            let (line, column) = (likely.place.line, likely.place.column);
+            say_note(format!("{name}:{line}:{column}: {}", likely_text(likely)));
+        }
+        // the same note about many lines comes only once
+        let mut shown = HashSet::new();
+        let mut notes = Vec::new();
+        for value in &file.values {
+            let kind = (value.rule, value.message.as_str());
+            if shown.contains(&kind) || shown.len() < MOST_SHOWN {
+                shown.insert(kind);
+                notes.push(Note::new(value_text(value)).at(value.place));
+            }
+        }
+        say_notes(name, &notes);
+        file.values.len() - notes.len()
+    };
+    if hidden > 0 {
+        say_note(format!(
+            "{name}: {}, shown when the ones above are corrected",
+            plural(hidden, "more note")
+        ));
+    }
 }
 
 /// Looking for a repair takes a moment for each file.

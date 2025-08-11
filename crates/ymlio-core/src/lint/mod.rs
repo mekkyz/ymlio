@@ -3,11 +3,14 @@
 mod exceptions;
 mod format;
 mod hidden;
+mod layout;
+mod likely;
 mod line_hash;
 mod notes;
 mod plain;
+mod values;
 
-pub use format::{Checked, Format};
+pub use format::{Checked, Format, github_notices, likely_text, notes_about, value_text};
 pub(crate) use plain::{check as trap_in_word, show_float};
 
 use crate::anchors::MergeKey;
@@ -205,11 +208,17 @@ pub struct Finding {
 pub struct Report {
     /// In source order.
     pub findings: Vec<Finding>,
-    /// Set if the file is a template that only becomes YAML when it runs. Then nothing is checked.
+    /// Set if the file is a template that only becomes YAML when it runs. Then there are no findings.
     pub template: Option<Place>,
+    /// The first line of a template that is probably a mistake. Only the running template can tell.
+    pub likely: Option<Finding>,
+    /// Where a template cannot be read any more, so its values are not checked. Not set beside `likely`.
+    pub unread: Option<Place>,
+    /// Values in a template that programs read differently. The texts are the ones of the rule and show no value.
+    pub values: Vec<Finding>,
     /// What is allowed, but probably a mistake or a problem for other programs. No rule belongs to it.
     pub notes: Vec<Note>,
-    /// Comments such as `# ymlio: ignore nonsense`, only set by [`lint_all`].
+    /// Comments such as `# ymlio: ignore nonsense`, only set by [`lint_all`]. In a template, they are notes.
     pub wrong_comments: Vec<Problem>,
 }
 
@@ -259,18 +268,17 @@ pub fn lint_all(content: &[u8], ignored: &[Rule]) -> Report {
             let mut findings = if place.is_some() { check(&template) } else { Vec::new() };
             findings.retain(|finding| Some(finding.place) == place && !is_ignored(finding));
             add_line_hashes(text, &mut findings);
+            if findings.is_empty() {
+                return only_notes(&template, problem.place, ignored);
+            }
             return Report {
-                template: problem.place.filter(|_| findings.is_empty()),
                 findings,
                 ..Report::default()
             };
         }
     }
     if let Some(place) = only_for_a_template(&tree) {
-        return Report {
-            template: Some(place),
-            ..Report::default()
-        };
+        return only_notes(&read(Templates::Always), Some(place), ignored);
     }
     let exceptions = Exceptions::read(&tree);
     let (mut findings, notes) = match tree.looks_like() {
@@ -281,10 +289,43 @@ pub fn lint_all(content: &[u8], ignored: &[Rule]) -> Report {
     add_line_hashes(text, &mut findings);
     Report {
         findings,
-        template: None,
         notes,
-        wrong_comments: exceptions.wrong_names,
+        // the mistake comes first
+        wrong_comments: exceptions
+            .wrong_names
+            .into_iter()
+            .filter(|_| tree.problems().is_empty())
+            .collect(),
+        ..Report::default()
     }
+}
+
+/// For a template. A wrong rule name in a comment only gets a note, because in version 1.0 nobody read it.
+fn only_notes(template: &Tree, place: Option<Place>, ignored: &[Rule]) -> Report {
+    let exceptions = Exceptions::read(template);
+    let is_wanted = |finding: &Finding| !ignored.contains(&finding.rule) && !exceptions.allows(finding);
+    let mut values = values::values(template);
+    values.retain(is_wanted);
+    let likely = likely::mistake(template).filter(is_wanted);
+    let problem = template.problems().first().filter(|_| likely.is_none());
+    Report {
+        template: place,
+        likely,
+        unread: problem.and_then(|problem| problem.place),
+        values,
+        notes: exceptions.wrong_names.into_iter().map(note_about_rule).collect(),
+        ..Report::default()
+    }
+}
+
+fn note_about_rule(problem: Problem) -> Note {
+    let hint = if problem.hint.is_empty() {
+        String::new()
+    } else {
+        format!(", {}", problem.hint)
+    };
+    let note = Note::new(format!("{}{hint}", problem.message));
+    problem.place.map_or(note.clone(), |place| note.at(place))
 }
 
 fn add_line_hashes(text: &str, findings: &mut [Finding]) {

@@ -84,8 +84,29 @@ normal text for ymlio.
 
 ## Check what the template produces
 
-In a template, `ymlio lint` only reports a merge conflict that git left, and a missing quote above the first line such as `{{- if }}`. Let
-Helm fill it in and check the result. The `-` stands for standard input:
+`ymlio lint` names the first line of a template that is probably a mistake, such as one with a tab, one space too few or a missing colon. It
+also looks at the lines that your values turn off. It is a [note, not a finding](lint.md#templates), because only the running template can
+tell for sure:
+
+<!-- file: service.yaml -->
+```yaml
+kind: Service
+spec:
+  type: {{ .Values.service.type }}
+  {{- if .Values.service.nodePort }}
+    nodePort: {{ .Values.service.nodePort }}
+  {{- end }}
+```
+
+```console
+$ ymlio lint service.yaml
+note: service.yaml: template, not everything is checked (line 4 only becomes YAML when the template runs)
+note: service.yaml:5:5: probably a mistake: this line has 4 spaces, so it is read as a part of the value on line 3. Use 2 spaces, like the keys before it, because the text of every branch has to fit the text around it. This is a template, so only its result can tell for sure.
+no findings in 0 files
+```
+
+It also has notes about values such as `no` without quotes, and about a key that is twice in one map. What an action writes is not
+checked. Let Helm fill it in and check the result. The `-` stands for standard input:
 
 <!-- not run: needs Helm and a chart -->
 ```sh

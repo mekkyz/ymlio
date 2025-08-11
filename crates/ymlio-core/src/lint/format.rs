@@ -14,6 +14,10 @@ pub struct Checked {
     pub name: String,
     /// What was found in it.
     pub findings: Vec<Finding>,
+    /// What is probably a mistake in a template, for a note.
+    pub likely: Option<Finding>,
+    /// Values in a template that programs read differently, for notes.
+    pub values: Vec<Finding>,
 }
 
 /// An output format.
@@ -88,6 +92,11 @@ fn text_line(name: &str, finding: &Finding) -> String {
 }
 
 fn github_line(name: &str, finding: &Finding) -> String {
+    let level = if finding.rule.is_error() { "error" } else { "warning" };
+    github_command(level, name, finding, &format!("{} {}", finding.message, finding.fix)) + "\n"
+}
+
+fn github_command(level: &str, name: &str, finding: &Finding, message: &str) -> String {
     let in_text = |text: &str| {
         on_one_line(&visible(
             &text.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A"),
@@ -95,15 +104,42 @@ fn github_line(name: &str, finding: &Finding) -> String {
         .into_owned()
     };
     let in_property = |text: &str| in_text(text).replace(':', "%3A").replace(',', "%2C");
-    let level = if finding.rule.is_error() { "error" } else { "warning" };
     format!(
-        "::{level} file={},line={},col={},title={}::{}\n",
+        "::{level} file={},line={},col={},title={}::{}",
         in_property(name),
         finding.place.line,
         finding.place.column,
         finding.rule,
-        in_text(&format!("{} {}", finding.message, finding.fix))
+        in_text(message)
     )
+}
+
+/// The first notes about a template for standard error, where GitHub reads such lines too.
+pub fn github_notices(file: &Checked, most: usize) -> Vec<String> {
+    let notes = notes_about(file);
+    notes
+        .take(most)
+        .map(|(note, text)| github_command("notice", &file.name, note, &text))
+        .collect()
+}
+
+/// All notes about a template with their texts.
+pub fn notes_about(file: &Checked) -> impl Iterator<Item = (&Finding, String)> {
+    let likely = file.likely.iter().map(|likely| (likely, likely_text(likely)));
+    likely.chain(file.values.iter().map(|value| (value, value_text(value))))
+}
+
+/// The message about what is probably a mistake in a template.
+pub fn likely_text(likely: &Finding) -> String {
+    format!(
+        "probably a mistake: {}. {} This is a template, so only its result can tell for sure.",
+        likely.message, likely.fix
+    )
+}
+
+/// The message about a value in a template.
+pub fn value_text(value: &Finding) -> String {
+    format!("{}. {} ({})", value.message, value.fix, value.rule)
 }
 
 fn json_object(name: &str, finding: &Finding) -> String {

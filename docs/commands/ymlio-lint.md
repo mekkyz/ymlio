@@ -19,7 +19,7 @@ A comment allows a value that is right as it is:
 # ymlio: ignore file boolean-word   anywhere: allowed in the whole file
 ```
 
-Templates (Helm, Jinja) only become YAML when they run, so they are named and only checked for a merge conflict.
+Templates (Helm, Jinja) only become YAML when they run, so not everything in them is checked. Notes name the first line that is probably a mistake, values such as no without quotes, and keys that appear twice. They do not change the exit code. What is wrong without the template too, such as a merge conflict, is a finding.
 
 ## Examples
 
