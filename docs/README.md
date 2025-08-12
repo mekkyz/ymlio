@@ -21,6 +21,8 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Keep blank lines with yq](yq-blank-lines.md): yq changes more lines than you want
 - [Update an image tag from a script](image-versions.md): your build made a new image, and the manifests need its tag
 - [kustomize edit set image in another folder](kustomize-edit.md): you do not want to change the folder for each overlay
+- [Change a YAML file from Python](python.md): your script should change a value and keep the comments
+- [Change a YAML file from JavaScript](javascript.md): the same for a script that runs with Node
 - [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
 - [Find out who changed a value](log.md): `git blame` only shows who formatted the file
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved

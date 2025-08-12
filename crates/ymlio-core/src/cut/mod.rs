@@ -304,11 +304,11 @@ impl<'p, 't> Cutter<'p, 't> {
     fn prepare(&mut self, open: Vec<NodeId>) -> Result<()> {
         let tree = self.places.tree;
         let mut wanted: Vec<_> = self.needed_anchors(open)?.into_iter().collect();
+        // an anchor always ends before its aliases start
+        wanted.sort_by_key(|target| tree.node(*target).span.end);
         for target in &wanted {
             self.spend(*target, *target)?;
         }
-        // an anchor always ends before its aliases start
-        wanted.sort_by_key(|target| tree.node(*target).span.end);
         for target in wanted {
             let text = self.copy(target)?;
             self.values.insert(target, text);

@@ -69,6 +69,8 @@ installing it:
 npx @ymlio/cli compose.yml
 ```
 
+In a project, `npm install @ymlio/cli` works too, and [a script in JavaScript](javascript.md) can load it then.
+
 ## pipx and uv
 
 On Linux, macOS and Windows, with [pipx](https://pipx.pypa.io) or with [uv](https://docs.astral.sh/uv/), one of the two lines:
@@ -80,7 +82,7 @@ uv tool install ymlio
 ```
 
 `pipx upgrade ymlio` or `uv tool upgrade ymlio` updates it, and `pipx uninstall ymlio` or `uv tool uninstall ymlio` removes it. In a
-virtual environment, `pip install ymlio` works too.
+virtual environment, `pip install ymlio` works too, and [a Python script](python.md) can `import ymlio` then.
 
 ## Cargo
 

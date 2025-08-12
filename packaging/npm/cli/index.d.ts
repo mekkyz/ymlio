@@ -1,0 +1,88 @@
+/**
+ * Changes values in YAML files and leaves every other byte as it is.
+ *
+ *     import * as ymlio from "@ymlio/cli";
+ *     const doc = ymlio.open("compose.yml");
+ *     doc.set("services.web.image", "nginx:1.29");
+ *     doc.save();
+ */
+
+/** A string is always a text in the file, also "3.10" or "no". An object with an interface fits as `{ ...it }`. */
+export type Value = string | number | bigint | boolean | null | readonly Value[] | { readonly [key: string]: Value };
+
+/** One of several documents in a text: its number, counted from 1, or `kind/name`. */
+export interface InDocument {
+  document?: number | string | null;
+}
+
+export interface GetOptions extends InDocument {
+  /** The answer if the path is not there. Without it, that is an error. */
+  default?: unknown;
+}
+
+export interface SetOptions extends InDocument {
+  /** Also adds the keys on the way. */
+  create?: boolean;
+  /** Allows a text in place of a number, and a single value in place of a whole list or object. */
+  replace?: boolean;
+  /** Reads the value as YAML. */
+  yaml?: boolean;
+}
+
+/** A value and where it is. */
+export interface Entry {
+  path: string;
+  value: any;
+  line: number;
+  /** Works as `document` in the options too. */
+  document: string;
+}
+
+/** Something to know about a change that was made. */
+export interface Note {
+  message: string;
+  line: number | null;
+}
+
+/** Something is wrong, and nothing was changed. */
+export class Problem extends Error {
+  /** The place in the text. */
+  readonly line: number | null;
+}
+
+/** The path leads to nothing. */
+export class Missing extends Problem {}
+
+/** Reads a YAML file, by its name or a `file:` URL. It stays as it is until `save`. */
+export function open(file: string | { readonly href: string }): Yaml;
+
+/** A YAML text, with or without a file. A path looks like `services.web.ports[0]`. */
+export class Yaml {
+  constructor(text: string | Uint8Array);
+
+  /** The whole text with all changes. */
+  readonly text: string;
+
+  notes: Note[];
+
+  /** The same as `text`. */
+  toString(): string;
+
+  /** The value at the path, a list and a map as a copy. A whole number above 2^53 is a `bigint`. */
+  get(path: string, options?: GetOptions): any;
+
+  /** The value as it is written in the file, such as 1.10 for the number 1.1, and a text with its quotes. */
+  source(path: string, options?: InDocument): string;
+
+  /** All single values at the path and below it. */
+  paths(path?: string, options?: InDocument): Entry[];
+
+  /** Changes a value or adds a key. */
+  set(path: string, value: Value, options?: SetOptions): void;
+
+  /** Removes a key or an item, with its comments. */
+  delete(path: string, options?: InDocument): void;
+
+  /** Writes the file. It is a `Problem` if somebody else has written another text there since `open`. */
+  save(): void;
+}

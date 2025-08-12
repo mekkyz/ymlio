@@ -57,12 +57,37 @@ YMLIO_RELEASES=http://127.0.0.1:$port YMLIO_FOLDER=$work/installed sh "$script"
 check install.sh "./installed/$program"
 
 tar -xf "$files/registries.tar"
-mkdir -p "node_modules/@ymlio"
-cp -R registries/npm/cli "registries/npm/$node-$chip" node_modules/@ymlio/
+# packed as for npm, so that a file missing in the list "files" is noticed
+for name in cli "$node-$chip"; do
+  packed=$(cd "registries/npm/$name" && npm pack --silent | tr -d '\r')
+  mkdir -p "node_modules/@ymlio/$name"
+  tar -xzf "registries/npm/$name/$packed" --strip-components 1 -C "node_modules/@ymlio/$name"
+done
 check npm node node_modules/@ymlio/cli/bin/ymlio.js
+
+printf 'a: x # one\r\nb: 2\r\n' > module.yml
+node - <<'EOF'
+const ymlio = require("@ymlio/cli");
+const doc = ymlio.open("module.yml");
+doc.set("a", "no");
+doc.save();
+EOF
+printf 'a: "no" # one\r\nb: 2\r\n' | cmp - module.yml
+echo "JavaScript module: fine"
 
 "$python" -m venv environment
 bin=environment/bin
 [ -d "$bin" ] || bin=environment/Scripts
 "$bin/python" -m pip install --quiet --no-index --find-links registries/pypi ymlio
 check wheel "$bin/$program"
+
+printf 'a: x # one\r\nb: 2\r\n' > module.yml
+"$bin/python" - <<'EOF'
+import ymlio
+
+doc = ymlio.open("module.yml")
+doc.set("a", "no")
+doc.save()
+EOF
+printf 'a: "no" # one\r\nb: 2\r\n' | cmp - module.yml
+echo "Python module: fine"

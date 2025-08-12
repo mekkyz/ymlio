@@ -1,0 +1,178 @@
+//! What an answer says. It can end in a log, so it has the words of the language and no value or comment of a file.
+
+use super::language::Language;
+use crate::failure::{Cause, Failure, Message};
+use ymlio_core::text::visible;
+use ymlio_core::{Advice, Note, json};
+
+/// The codes of problems whose messages name only paths, lines and documents.
+const OPEN_CODES: &[&str] = &[
+    "bare-pair",
+    "comment-in-brackets",
+    "directive",
+    "double-key",
+    "empty-value",
+    "endless-alias",
+    "long-key",
+    "lost-anchor",
+    "merge-without-map",
+    "no-such-document",
+    "no-such-item",
+    "no-such-key",
+    "not-a-list",
+    "not-a-map",
+    "other-action",
+    "several-documents",
+    "several-items",
+    "several-places",
+    "template",
+    "template-action",
+    "through-alias",
+    "too-large",
+    "wrong-character",
+    "wrong-path",
+    "wrong-step",
+];
+
+const MORE_DOCUMENTS: &str = "this is more than one document";
+
+/// The key is there, and only the path is wrong.
+const KEY_WITH_DOT: &str = ", write it in double quotes because of the dot";
+
+pub(super) fn is_key_with_dot(message: &str) -> bool {
+    message.contains(KEY_WITH_DOT)
+}
+
+/// What the program says in front of all names in a list.
+const ITEM_NAMES: &str = ": the items have the ";
+
+/// Leaves out what a message can show of a file or a new value.
+pub(super) fn without_values(mut failure: Failure, path: &str) -> Failure {
+    let start = if path.is_empty() { "" } else { &format!("{path}: ") };
+    for message in &mut failure.messages {
+        if let Some((text, line)) = without_action(&message.text) {
+            message.text = text;
+            // only the template knows if something is there
+            (message.cause.is_missing, message.cause.line) = (false, line);
+            continue;
+        }
+        if is_key_with_dot(&message.text) {
+            message.cause.is_missing = false;
+        }
+        let Cause { code, line, .. } = message.cause;
+        message.text = match code {
+            "" => continue,
+            "broken" => format!("this is not valid YAML (line {})", line.unwrap_or(1)),
+            "broken-value" => format!("{start}the new value is not valid YAML"),
+            "other-comment" => format!("{start}a comment would be lost"),
+            "unknown-alias" => format!("{start}an alias has no anchor before it"),
+            code if OPEN_CODES.contains(&code) => match message.text.split_once(ITEM_NAMES) {
+                Some((before, _)) => format!("{before}: no item of the list has this value"),
+                None => continue,
+            },
+            _ => match message.text.split_once(" cannot be read: ") {
+                Some((definition, _)) if definition.contains("the definition around line ") => {
+                    format!("{definition} cannot be read")
+                }
+                _ => format!("{start}this is not possible here"),
+            },
+        };
+    }
+    failure
+}
+
+/// The same sentence without the action, because a password can stand in it, and the line that it names.
+fn without_action(text: &str) -> Option<(String, Option<usize>)> {
+    let (before, rest) = text.split_once("the template action ")?;
+    let (_, rest) = rest.rsplit_once(" on line ")?;
+    let (line, rest) = rest.split_once(' ')?;
+    // nothing can be added below an action
+    let rest = rest.split_once(". The rest").map_or(rest, |(rest, _)| rest);
+    // the path of the whole document is empty
+    let before = before
+        .strip_suffix(": : ")
+        .map_or(before.into(), |name| format!("{name}: "));
+    let before = before.strip_prefix(": ").unwrap_or(&before);
+    Some((
+        format!("{before}a template action on line {line} {rest}"),
+        line.parse().ok(),
+    ))
+}
+
+/// The sentence of the program, with the words of the language in place of its flags.
+pub(super) fn error_text(message: &Message, language: Language) -> String {
+    let create = language.switch("create");
+    let mut text = message
+        .text
+        .replace("--create adds all of it", &format!("{create} adds all of it"));
+    if let Some((sentence, list)) = text.split_once(", choose one with --document:\n") {
+        text = match list.split_whitespace().next() {
+            Some(first) => {
+                let argument = language.argument("document", first);
+                format!("{sentence}, choose one such as {argument}:\n{list}")
+            }
+            None => MORE_DOCUMENTS.into(),
+        };
+    }
+    if text.ends_with(MORE_DOCUMENTS) {
+        text = "the new value has more than one document".into();
+    }
+    // nobody wants to create it below a wrong key
+    if let Some((before, _)) = text
+        .split_once(". The rest of the path")
+        .filter(|_| is_key_with_dot(&text))
+    {
+        text = before.into();
+    }
+    if text.contains(" in place of [-") {
+        text.push_str(", items cannot be counted from the end");
+    }
+    let names_the_right_one = text.contains(" typo of ") || text.contains(", but there is ");
+    for tip in &message.tips {
+        if tip.starts_with("if it is mounted into a container") {
+            text.push_str(&format!(", {tip}"));
+        } else if tip.starts_with("--create adds") {
+            text.push_str(&format!(", {create} adds it as a new key"));
+        } else if tip.starts_with("every entry is [*]") {
+            text.push_str(", every entry is [*]");
+        } else if tip.starts_with("did you mean ") && !names_the_right_one {
+            text.push_str(&format!(", {tip}"));
+        }
+    }
+    text
+}
+
+pub(super) fn note_text(note: &Note, language: Language) -> String {
+    let yaml = language.switch("yaml");
+    // a comment comes last, and so does a tip for the shell
+    let ends = [": #", ", and in bash"].iter().filter_map(|end| note.message.find(end));
+    let text = ends.min().and_then(|end| note.message.get(..end));
+    let text = text.unwrap_or(&note.message);
+    match note.advice {
+        // a password such as !a1 is a type for YAML
+        _ if text.contains(" of the type ") => "the value has another type now".into(),
+        None => text.into(),
+        Some(Advice::ChangeComment) => format!("{text}, 'VALUE # COMMENT' with {yaml} changes both"),
+        Some(Advice::KeepAsText) if text.starts_with("the value was ") => text.into(),
+        Some(Advice::KeepAsText) if text.ends_with(" is read as a comment") => {
+            "the end of the new value is read as a comment".into()
+        }
+        Some(_) => format!("not every program reads the new value as it looks, without {yaml} it is a text"),
+    }
+}
+
+/// A note in JSON.
+pub(super) fn note(text: &str, line: Option<usize>) -> String {
+    format!("{{{}}}", with_line(text, line))
+}
+
+/// An answer that says what is wrong.
+pub(super) fn error(text: &str, cause: Cause) -> String {
+    let (message, is_missing) = (with_line(text, cause.line), cause.is_missing);
+    format!("{{\"error\": {{{message}, \"is_missing\": {is_missing}}}}}")
+}
+
+fn with_line(text: &str, line: Option<usize>) -> String {
+    let line = line.map_or("null".to_string(), |line| line.to_string());
+    format!("\"message\": {}, \"line\": {line}", json::string(&visible(text)))
+}

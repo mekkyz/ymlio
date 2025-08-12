@@ -69,18 +69,30 @@ def npm(version, programs, output):
     # npm refuses the name "ymlio", it is too similar to another one
     main = output / "cli"
     names = [f"@{NAME}/{system}-{processor}" for system, processor, _ in TARGETS.values()]
+    source = ROOT / "packaging" / "npm" / main.name
+    files = ["bin/ymlio.js", "index.d.ts", "index.js", "program.js"]
     npm_package(
         main,
         version,
         DESCRIPTION,
-        ["bin"],
+        files,
+        main="index.js",
+        types="index.d.ts",
         bin={NAME: f"bin/{NAME}.js"},
         engines={"node": ">=18"},
         keywords=["yaml", "split", "combine", "lint", "cli"],
         optionalDependencies=dict.fromkeys(names, version),
     )
-    write(main / "bin" / f"{NAME}.js", (ROOT / "packaging" / "npm" / f"{NAME}.js").read_bytes(), 0o755)
+    for name in files:
+        write(main / name, (source / name).read_bytes(), 0o755 if name.startswith("bin") else 0o644)
     write(main / "README.md", (ROOT / "README.md").read_bytes())
+
+
+def module(version):
+    """The Python module, which asks only a program with the same version."""
+    for name in ("__init__.py", "_program.py", "py.typed"):
+        content = (ROOT / "packaging" / "python" / NAME / name).read_bytes()
+        yield f"{NAME}/{name}", content.replace(b'VERSION = "0.0.0"', f'VERSION = "{version}"'.encode()), 0o644
 
 
 def wheel(version, target, binary, data, output):
@@ -93,6 +105,7 @@ def wheel(version, target, binary, data, output):
         f"Project-URL: Homepage, {HOMEPAGE}\nProject-URL: Source, {REPOSITORY}\nDescription-Content-Type: text/markdown\n\n"
     )
     files = [
+        *module(version),
         (f"{NAME}-{version}.data/scripts/{binary}", data, 0o755),
         (f"{info}/METADATA", metadata.encode() + (ROOT / "README.md").read_bytes(), 0o644),
         (f"{info}/WHEEL", f"Wheel-Version: 1.0\nGenerator: {NAME}\nRoot-Is-Purelib: false\n{wheel_tags}".encode(), 0o644),

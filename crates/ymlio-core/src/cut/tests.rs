@@ -370,7 +370,9 @@ fn exploding_aliases_are_refused_at_once() {
     }
     assert_eq!(cut(&text, "a199").unwrap_err().code, "too-large");
     let tree = parse(&text);
-    assert_eq!(tree.get(0, &"a199".parse().unwrap()).unwrap_err().code, "too-large");
+    let problem = tree.get(0, &"a199".parse().unwrap()).unwrap_err();
+    // the first anchor that is too much, and not another one each time
+    assert_eq!((problem.code, problem.place.unwrap().line), ("too-large", 13));
     let mut chain = String::from("a0: &a0 [1]\n");
     for level in 1..500 {
         chain.push_str(&format!("a{level}: &a{level} [*a{}]\n", level - 1));

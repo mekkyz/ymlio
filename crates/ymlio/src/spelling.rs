@@ -2,7 +2,7 @@
 
 use crate::command_line::{Call, shell_word};
 use crate::conditions::{AtEntries, Condition, Conditions, Fit, OtherValue};
-use crate::failure::{Failure, Result};
+use crate::failure::{Cause, Failure, Result};
 use crate::files::read_content;
 use crate::input::STANDARD_INPUT;
 use crate::places::{Named, document_names, lists_them, takes_one_value};
@@ -351,7 +351,7 @@ impl Spelling {
         let meant = self.meant.as_ref().filter(|_| !self.is_there)?;
         let message = format!("nothing here has {}, but there is {meant}", self.address);
         let tip = corrected_everywhere(call, words, &self.address, meant).unwrap_or_else(|| self.tip(call, meant));
-        Some(Failure::new(message).tip(tip))
+        Some(Failure::new(message).tip(tip).because(Cause::MISSING))
     }
 
     /// The command with the closest key for a `--where`, if no file has the one that was typed.

@@ -10,6 +10,7 @@ mod docs;
 mod edit;
 mod get;
 mod json_values;
+pub(crate) mod library;
 mod lint;
 mod log;
 pub(crate) mod look;
