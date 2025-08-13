@@ -13,6 +13,10 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
   them. In 1.0, it wrote the value without quotes there. `--yaml` still does. Nothing is different for a value of Helm, such as
   `{{ .Values.image }}`, and in a file that has one.
 
+**Version 1.3 makes one exception**
+- If one `set` gives an anchor (`&name`) and its alias (`*name`) the same new value, the alias stays, because it has this value then. In
+  1.0, the value was written there too, and in a template it still is.
+
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
 - the meaning of the exit codes 0, 1 and 2
@@ -20,7 +24,7 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - what `split` calls the files, and how `combine` finds the keys again
 - `__RAW` and `__IMPORT`, and the comment `# ymlio: ignore`
 - the names of the lint rules
-- the fields in the output of `--format json`, with their names and meaning
+- the fields in the output of `--format json`: new ones can come, but none is removed or gets another meaning
 - what a command writes to standard output, and that messages go to standard error
 
 **A minor version (1.1, 1.2) may add**

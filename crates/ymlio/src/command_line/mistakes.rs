@@ -65,7 +65,8 @@ fn unknown_flag(word: &str, entry: &Entry, arguments: &[String]) -> Failure {
     let is_start = |flag: &&str| word.len() > "--no".len() && flag.starts_with(word);
     let known = || flags.iter().map(String::as_str);
     match (known().find(is_start).or_else(|| closest(word, known())), typed) {
-        (Some(flag), Some(typed)) => {
+        // behind a -- it is no flag
+        (Some(flag), Some(typed)) if flag != word => {
             let right = typed.replacen(word, flag, 1);
             failure.tip(format!("did you mean {}", corrected(arguments, typed, &right)))
         }

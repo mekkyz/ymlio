@@ -12,9 +12,10 @@ pub(super) struct Exceptions {
 }
 
 impl Exceptions {
-    pub(super) fn allows(&self, finding: &Finding) -> bool {
+    pub(super) fn allows(&self, tree: &Tree, finding: &Finding) -> bool {
         let is_allowed_there = |rules: &Vec<Rule>| rules.contains(&finding.rule);
-        is_allowed_there(&self.file) || self.lines.get(&finding.place.line).is_some_and(is_allowed_there)
+        let is_allowed_on = |line| self.lines.get(&line).is_some_and(is_allowed_there);
+        is_allowed_there(&self.file) || (first_line(tree, finding)..=finding.place.line).any(is_allowed_on)
     }
 
     /// A wrong rule name is ignored if the text has a mistake, which is reported first.
@@ -82,6 +83,19 @@ fn entries_behind(tree: &Tree) -> Vec<bool> {
         }
     }
     found
+}
+
+/// No comment can be in the text of an item, so for this rule it counts from the dash of the item on.
+fn first_line(tree: &Tree, finding: &Finding) -> usize {
+    let line = finding.place.line;
+    if finding.rule != Rule::ListInText {
+        return line;
+    }
+    let tokens = tree.tokens();
+    let behind = tokens.partition_point(|token| token.span.start as usize <= finding.place.offset);
+    let mut before = tokens.get(..behind).unwrap_or_default().iter().rev();
+    let dash = before.find(|token| token.kind == TokenKind::Dash);
+    dash.map_or(line, |dash| tree.line(dash.span.start))
 }
 
 /// `None` for any other comment.

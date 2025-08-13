@@ -39,6 +39,9 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
     {
         return Err(unknown_command(first, &arguments));
     }
+    if arguments.iter().skip(1).any(|word| word == "--help" || word == "-h") {
+        return help::show(&[]);
+    }
     let (mut options, names) = read_words(&arguments)?;
     let Some(name) = names.first() else {
         return without_file(&options);

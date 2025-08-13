@@ -1,6 +1,7 @@
 //! The same step in many places: each piece of the text changes alone, and the whole text is proven once at the end.
 
-use super::{Done, Editor, SetOptions, read_again, set};
+use super::new_value::empty_value;
+use super::{Done, Editor, SetOptions, SetStep, read_again, set};
 use crate::change::{Edit, apply};
 use crate::delete;
 use crate::entries::{Entry, Places};
@@ -19,7 +20,7 @@ use std::sync::Arc;
 /// A problem comes with the number of its document.
 type Result<T> = std::result::Result<T, (usize, Problem)>;
 
-type Change<'c> = &'c dyn Fn(&Places, usize, &Path) -> crate::Result<Done>;
+type Change<'c> = &'c dyn Fn(&Places, &Target) -> crate::Result<Done>;
 
 /// So many places change one after the other.
 const FEW: usize = 8;
@@ -63,16 +64,47 @@ impl Editor<'_> {
         value: &str,
         options: SetOptions,
     ) -> Result<&mut Self> {
-        let value = self.given(value);
-        let change = |text: &Places, document, path: &Path| set(text, document, path, &value, options);
+        self.set_step(SetStep {
+            places: places.to_vec(),
+            values: vec![value.to_string()],
+            options,
+        })
+    }
+
+    /// Like [`Editor::set_in_documents`], with a value for each place.
+    pub fn set_each_in_documents(
+        &mut self,
+        values: Vec<((usize, Path), String)>,
+        options: SetOptions,
+    ) -> Result<&mut Self> {
+        let (places, values) = values.into_iter().unzip();
+        self.set_step(SetStep {
+            places,
+            values,
+            options,
+        })
+    }
+
+    pub(super) fn set_step(&mut self, step: SetStep) -> Result<&mut Self> {
+        let values: Vec<_> = step.values.iter().map(|value| self.given(value)).collect();
+        let change = |text: &Places, target: &Target| {
+            let value = values.get(target.number).or(values.first()).ok_or_else(empty_value)?;
+            set(text, target.document, &target.path, value, step.options)
+        };
         // the new key in a merged map would look like one that is there in the others
-        let order = |tree: &Tree| merge_depths(tree, places);
-        self.step_in_places(places, &change, FEW, &order)
+        let order = |tree: &Tree| merge_depths(tree, &step.places);
+        self.step_in_places(&step.places, &change, FEW, &order)?;
+        if let Some(sets) = &mut self.sets {
+            sets.push(step);
+        }
+        Ok(self)
     }
 
     /// Like [`Editor::delete`] in several places, in all of them or in none. Items of a list need the order of [`crate::delete_order`].
     pub fn delete_in_documents(&mut self, places: &[(usize, Path)]) -> Result<&mut Self> {
-        self.step_in_places(places, &delete::delete, FEW, &|_| Vec::new())
+        self.step_in_places(places, &delete_target, FEW, &|_| Vec::new())?;
+        self.sets = self.sets.take().filter(|_| places.is_empty());
+        Ok(self)
     }
 
     /// `order` has a number for each place, and places with a higher one change first.
@@ -112,7 +144,7 @@ impl Editor<'_> {
                 for target in &open {
                     let done = self.one(target, change);
                     let done = done.map_err(|problem| {
-                        stopped = Some(target.path.clone());
+                        stopped = Some(target.clone());
                         (target.document, problem)
                     })?;
                     remarks.insert(target.number, done);
@@ -123,10 +155,10 @@ impl Editor<'_> {
         if let Err((document, problem)) = steps() {
             *self = before;
             // the way through the alias has to be the one before this step
-            let again = stopped.filter(|_| problem.code == "through-alias").and_then(|path| {
+            let again = stopped.filter(|_| problem.code == "through-alias").and_then(|target| {
                 let tree = read_again(&self.text, self.syntax);
                 let places = Places::new(&tree).with_moves(&self.moves);
-                let problem = change(&places, document, &path).err()?;
+                let problem = change(&places, &target).err()?;
                 Some(self.moves.true_problem(problem))
             });
             return Err((document, again.unwrap_or(problem)));
@@ -146,7 +178,7 @@ impl Editor<'_> {
         if let Some(step) = target.indent_step {
             places.keep_indent_step(target.document, step);
         }
-        let done = change(&places, target.document, &target.path);
+        let done = change(&places, target);
         let mut done = done.map_err(|problem| self.moves.true_problem(problem))?;
         self.write(&mut done);
         for change in &mut done.changes {
@@ -171,7 +203,7 @@ impl Editor<'_> {
         open: &[Target],
         change: Change,
         remarks: &mut Remarks,
-        stopped: &mut Option<Path>,
+        stopped: &mut Option<Target>,
     ) -> Result<Option<Vec<Target>>> {
         let tree = read_again(&self.text, self.syntax);
         let places = Places::new(&tree).with_moves(&self.moves);
@@ -184,8 +216,8 @@ impl Editor<'_> {
             let done = match piece.change(&places, change, &self.moves) {
                 Ok(done) => done,
                 Err(target) => {
-                    *stopped = Some(target.path.clone());
-                    let whole = change(&places, target.document, &target.path);
+                    *stopped = Some(target.clone());
+                    let whole = change(&places, &target);
                     let failed = |problem| (target.document, self.moves.true_problem(problem));
                     return whole.map(|_| None).map_err(failed);
                 }
@@ -258,6 +290,10 @@ impl Editor<'_> {
         self.checked += checked;
         Ok(Some(rest))
     }
+}
+
+fn delete_target(places: &Places, target: &Target) -> crate::Result<Done> {
+    delete::delete(places, target.document, &target.path)
 }
 
 /// For each place, how many merge keys lie between the map that gets a new key there and the last map it takes in.
@@ -574,16 +610,7 @@ impl Piece {
         if !has_no_break && first_break(&before) != places.newline {
             return Ok(None);
         }
-        let mut editor = Editor {
-            original: &before,
-            moves: Moves::of(&before),
-            json: Json::Never,
-            syntax: places.tree.syntax,
-            text: before.clone(),
-            changes: Vec::new(),
-            notes: Vec::new(),
-            checked: crate::expected::Checked::default(),
-        };
+        let mut editor = Editor::of(&before, places.tree.syntax, Json::Never);
         let in_text = |at: usize| at.saturating_sub(self.before.len()) + self.span.start as usize;
         let mut remarks = Remarks::new();
         for (target, sub) in &self.targets {
@@ -878,8 +905,8 @@ mod tests {
         let tree = read(text).valid()?;
         let mut editor = Editor::new(&tree)?;
         let new = value.unwrap_or_default().into();
-        let set = |text: &Places, document, path: &Path| set(text, document, path, &new, OPTIONS);
-        let change: Change = if value.is_some() { &set } else { &delete::delete };
+        let set = |text: &Places, target: &Target| set(text, target.document, &target.path, &new, OPTIONS);
+        let change: Change = if value.is_some() { &set } else { &delete_target };
         editor
             .step_in_places(targets, change, few, &|_| Vec::new())
             .map_err(|(_, problem)| problem)?;
@@ -922,6 +949,42 @@ mod tests {
             let mut editor = Editor::new(&tree).unwrap();
             editor.set_in_documents(&places, "2", OPTIONS).unwrap();
             assert_eq!(editor.finish().unwrap().text, text("    b: 2\n"));
+        }
+    }
+
+    #[test]
+    fn each_place_gets_its_own_value() {
+        // the same paths are in every document
+        let document = |new: &dyn Fn(usize) -> String| {
+            let entry = |number: usize| format!("  s{number}: {{a: 1, image: {}}} # c\n", new(number));
+            format!("top: {}\nm:\n{}", new(20), (0..20).map(entry).collect::<String>())
+        };
+        for documents in [1, 3, 20] {
+            let all = |new: &dyn Fn(usize, usize) -> String| {
+                let text = |number| document(&|entry| new(number, entry));
+                (0..documents).map(text).collect::<Vec<_>>().join("---\n")
+            };
+            let text = all(&|_, _| "old".into());
+            let tree = parse(&text).valid().unwrap();
+            let places = [every(&tree, "m[*].image"), targets("top", 0..documents)].concat();
+            let value = |(document, path): &(usize, Path)| {
+                let entry = path.steps().get(1).and_then(Step::as_key).unwrap_or("s20");
+                format!("v{document}-{}", entry.trim_start_matches('s'))
+            };
+            let values: Vec<_> = places.iter().map(|place| (place.clone(), value(place))).collect();
+            let mut editor = Editor::new(&tree).unwrap();
+            editor.set_each_in_documents(values.clone(), OPTIONS).unwrap();
+            let done = editor.finish().unwrap();
+            assert_eq!(done.text, all(&|document, entry| format!("v{document}-{entry}")));
+            let changed: Vec<_> = done
+                .changes
+                .into_iter()
+                .map(|one| match one.action {
+                    crate::Action::Replace(value) => ((one.document, one.path), value),
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            assert_eq!(changed, values);
         }
     }
 
@@ -997,7 +1060,7 @@ mod tests {
         let tree = parse(text).valid().unwrap();
         for few in [1, FEW] {
             let mut editor = Editor::new(&tree).unwrap();
-            let failed = editor.step_in_places(&targets("a", 0..3), &delete::delete, few, &|_| Vec::new());
+            let failed = editor.step_in_places(&targets("a", 0..3), &delete_target, few, &|_| Vec::new());
             let (document, problem) = failed.unwrap_err();
             assert_eq!((document, problem.code), (1, "lost-anchor"));
             assert_eq!(problem.place.unwrap().line, 4);

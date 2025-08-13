@@ -1,6 +1,6 @@
 //! Puts the files of a split back into the text that they came from.
 
-mod document;
+pub(crate) mod document;
 mod json;
 mod part;
 #[cfg(test)]
@@ -300,8 +300,9 @@ impl<'w> Work<'w> {
     fn note_lost_comments(&mut self, before: &Places, missing: &[PartChange]) {
         for change in missing {
             if change.path.is_empty() {
-                let end = end_of_removal(before, change.document);
-                let note = delete::note_around(before, change.document, end, &change.name);
+                let start = before.region(change.document).span.start as usize;
+                let gone = before.comments_between(start, end_of_removal(before, change.document));
+                let note = delete::note_around(before, change.document, gone, &change.name);
                 self.notes.extend(note);
                 continue;
             }

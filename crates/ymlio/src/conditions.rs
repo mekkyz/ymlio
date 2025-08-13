@@ -79,10 +79,8 @@ impl OtherValue {
         } else {
             String::new()
         };
-        Some(format!(
-            "ymlio get {} {path}{condition} shows the values",
-            shell_word(&file)
-        ))
+        let command = format!("ymlio get {} {path}{condition}", shell_word(&file));
+        Some(format!("{command} shows the values"))
     }
 }
 

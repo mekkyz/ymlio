@@ -137,11 +137,11 @@ fn a_file_that_json_cannot_hold_gives_an_error() {
     let json = ["--format", "json"];
     let run = |arguments: &[&str]| place.run(&[arguments, &json].concat());
     for path in ["x", "[*]"] {
-        run(&["get", "bad/b.yml", path]).expect(2, "", &[twice]);
-        run(&["get", "bad/c.yml", path]).expect(2, "", &["bad/c.yml"]);
+        run(&["get", "bad/b.yml", path]).says(2, &[twice]);
+        run(&["get", "bad/c.yml", path]).says(2, &["bad/c.yml"]);
     }
     place.write("bad/f.yaml", "x: &x {b: secret, b: secret}\ny: *x\n");
-    run(&["paths", "bad/f.yaml"]).expect(2, "", &["bad/f.yaml: the key \"b\" appears twice"]);
+    run(&["paths", "bad/f.yaml"]).says(2, &["bad/f.yaml: the key \"b\" appears twice"]);
     let ran = run(&["get", "bad", "x"]);
     ran.says(2, &[twice, "bad/c.yml", "bad/d.yml: the anchor x contains itself"]);
     ran.says(
@@ -150,7 +150,7 @@ fn a_file_that_json_cannot_hold_gives_an_error() {
     );
     assert!(!ran.messages.contains("secret"), "{}", ran.messages);
     assert_eq!(entries(&ran.output), ["bad/a.yml:1 x = map", "bad/e.yml:1 x = !A"]);
-    run(&["get", "--path", "compose.yml", "services"]).expect(2, "", &["--path is not needed with --format json"]);
+    run(&["get", "--path", "compose.yml", "services"]).says(2, &["--path is not needed with --format json"]);
     place
         .run(&["get", "compose.yml", "services", "--format", "jsn"])
         .expect(
@@ -284,9 +284,8 @@ fn paths_with_json_shows_the_actions_of_a_template() {
     ];
     assert_eq!(entries(&ran.output), expected);
     let ran = place.run(&["paths", "b.yaml", "--format", "json"]);
-    ran.expect(
+    ran.says(
         2,
-        "",
         &["b.yaml: h: the template action {{- if .g }} on line 10 belongs to this value"],
     );
     assert!(!ran.messages.contains("secret"), "{}", ran.messages);

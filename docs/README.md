@@ -25,6 +25,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Change JSON files and keep their comments](json.md): `tsconfig.json` has comments, and many tools refuse them or throw them away
 - [Find out who changed a value](log.md): `git blame` only shows who formatted the file
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
+- [ymlio for scripts and AI agents](scripts-and-agents.md): a program changes your files, and you want small changes that it can check
 - [Check files in GitHub Actions and before a commit](github-actions.md): mistakes should not reach the server
 
 ## When something goes wrong

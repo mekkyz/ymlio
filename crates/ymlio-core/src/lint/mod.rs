@@ -12,8 +12,9 @@ pub(crate) use plain::{check as trap_in_word, show_float};
 
 use crate::anchors::MergeKey;
 use crate::double_keys::DoubleKey;
+use crate::lines::{lines, slice};
 use crate::parser::template::has_marks;
-use crate::parser::{Json, Options, Templates, has_action, parse_as, parse_json, parse_with};
+use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, parse_json, parse_with};
 use crate::problem::{Note, Problem, Result};
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
@@ -48,6 +49,8 @@ pub enum Rule {
     UnknownAlias,
     /// An unquoted `{{ name }}` is a map in a map.
     TemplateBraces,
+    /// A deeper `- b` below `- a` is a part of the text.
+    ListInText,
     /// An invisible character.
     InvisibleCharacter,
     /// JSON has a comma behind the last entry.
@@ -60,7 +63,7 @@ pub enum Rule {
 
 impl Rule {
     /// All rules.
-    pub const ALL: [Rule; 14] = [
+    pub const ALL: [Rule; 15] = [
         Rule::BooleanWord,
         Rule::LostZero,
         Rule::LeadingZero,
@@ -71,6 +74,7 @@ impl Rule {
         Rule::DuplicateKey,
         Rule::UnknownAlias,
         Rule::TemplateBraces,
+        Rule::ListInText,
         Rule::InvisibleCharacter,
         Rule::ExtraComma,
         Rule::CommentInJson,
@@ -90,6 +94,7 @@ impl Rule {
             Rule::DuplicateKey => "duplicate-key",
             Rule::UnknownAlias => "unknown-alias",
             Rule::TemplateBraces => "template-braces",
+            Rule::ListInText => "list-in-text",
             Rule::InvisibleCharacter => "invisible-character",
             Rule::ExtraComma => "extra-comma",
             Rule::CommentInJson => "comment-in-json",
@@ -110,6 +115,7 @@ impl Rule {
             Rule::DuplicateKey => "The same key twice in one map",
             Rule::UnknownAlias => "An alias without an anchor",
             Rule::TemplateBraces => "{{ }} without quotes",
+            Rule::ListInText => "A list item that is read as a part of the text above it",
             Rule::InvisibleCharacter => "An invisible character",
             Rule::ExtraComma => "A comma behind the last entry in JSON",
             Rule::CommentInJson => "A comment in a file such as package.json",
@@ -158,6 +164,10 @@ impl Rule {
             Rule::TemplateBraces => {
                 "YAML reads {{ name }} without quotes as a map whose key is a map. Ansible and other programs with PyYAML \
                  cannot read the file then. Write it in quotes."
+            }
+            Rule::ListInText => {
+                "A line that is deeper than the dash of an item goes on with the text of this item, also if it starts \
+                 with a dash. So several items become one text. Give all dashes of a list the same column."
             }
             Rule::InvisibleCharacter => {
                 "Such a character is often copied from a web page or a chat. It makes a text different from what people \
@@ -323,7 +333,7 @@ pub fn lint_as(content: &[u8], json: Json, ignored: &[Rule]) -> Result<Report> {
         Some(words) => (vec![foreign(words)], Vec::new()),
         None => (check(&tree), notes::notes(&tree)),
     };
-    findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(finding));
+    findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(&tree, finding));
     add_line_hashes(text, &mut findings);
     Ok(Report {
         findings,
@@ -569,6 +579,9 @@ impl<'tree> Linter<'tree, '_> {
                 if !is_allowed {
                     self.check_plain(id, &above, is_key, list);
                 }
+                if open.last().is_some_and(|list| !list.is_map) {
+                    self.check_dashes(id);
+                }
             }
             if node.is_collection() {
                 open.push(Open {
@@ -619,6 +632,37 @@ impl<'tree> Linter<'tree, '_> {
             found
         });
         found.contains(key) && !plain::is_about_versions(key)
+    }
+
+    /// An item of a list goes on with a line such as `- b`. Behind a key, it can be a formula.
+    fn check_dashes(&mut self, id: NodeId) {
+        let text = self.tree.text();
+        let node = self.tree.node(id);
+        let is_in_brackets = |list| self.tree.node(list).style == Style::Flow;
+        if node.style != Style::Plain || self.tree.parent(id).is_some_and(is_in_brackets) {
+            return;
+        }
+        let first = node.span.start as usize;
+        let mut at = first;
+        for line in lines(slice(text, first, node.span.end as usize)) {
+            let content = line.trim_start_matches([' ', '\t']);
+            let start = at + line.len() - content.len();
+            let is_dash = content.starts_with('-') && is_space(text.as_bytes().get(start + 1).copied());
+            if at > first && is_dash {
+                let above = self.lines.line(first);
+                self.add(
+                    Rule::ListInText,
+                    Span::new(start, start + 1),
+                    format!(
+                        "This is no new item, it is a part of the text on line {above}, because its dash is deeper than \
+                         the one above."
+                    ),
+                    "Put the dash in the column of the one above, or write the text in quotes.",
+                );
+                return;
+            }
+            at += line.len();
+        }
     }
 
     /// A comment such as `#fff` after an empty value.

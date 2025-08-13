@@ -62,9 +62,7 @@ pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Do
     let key = entry.key.map(|key| places.tree.value(key));
     let mut notes = alias_notes(places, entry.owner, key.as_deref());
     if end_of_top_comment(places, &entry).is_some() {
-        notes.push(Note::new(
-            "the comment at the top stays, because it can be about the whole file",
-        ));
+        notes.push(note_top());
     }
     notes.extend(note_below(places, &entry, path));
     Ok(Done {
@@ -73,6 +71,10 @@ pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Do
         changes,
         notes,
     })
+}
+
+pub(crate) fn note_top() -> Note {
+    Note::new("the comment at the top stays, because it can be about the whole file")
 }
 
 /// Such a comment can also be a switched-off entry, or be about the next one.
@@ -102,13 +104,15 @@ pub(crate) fn note_between(places: &Places, entry: &Entry, name: &str) -> Option
     note_about(places, all.filter(|comment| !own.contains(comment)), &was_in(name))
 }
 
-/// The same for a document that is removed up to `end`. A comment at the top can be about the whole file.
-pub(crate) fn note_around(places: &Places, number: usize, end: usize, name: &str) -> Option<Note> {
-    let comments = places.comments_between(places.region(number).span.start as usize, end);
+/// The same for the comments that go with a document. The first one of the file can be about the whole file.
+pub(crate) fn note_around(places: &Places, number: usize, comments: &[Comment], name: &str) -> Option<Note> {
     let root = places.root(number).filter(|root| !places.is_absent(*root));
-    let (value_start, value_end) = root.map_or((end, end), |root| (places.start(root), places.end(root)));
+    let end = places.text.len();
+    // a comment can also stand between a tag and its value
+    let value = |root| (places.node(root).span.start as usize, places.end(root));
+    let (value_start, value_end) = root.map_or((end, end), value);
     let start = |comment: &Comment| comment.span.start as usize;
-    let is_top = |comment: &Comment| number == 0 && comments.first() == Some(comment);
+    let is_top = |comment: &Comment| number == 0 && places.comments.first() == Some(comment);
     let mut own = value_start;
     for comment in comments.iter().rev().filter(|comment| start(comment) < value_start) {
         if is_top(comment) || root.is_none() || places.has_blank_line(comment.span.end as usize, own) {

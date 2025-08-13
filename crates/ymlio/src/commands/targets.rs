@@ -3,7 +3,7 @@
 use super::changes::{Changing, Request, Work};
 use super::one_file::Count;
 use super::questions::{entries, none_has, none_has_document};
-use crate::command_line::Call;
+use crate::command_line::{Call, example};
 use crate::conditions::EmptyKeys;
 use crate::failure::{Failure, Result};
 use crate::input::shown_name;
@@ -153,7 +153,9 @@ impl Changing<'_> {
         };
         let typed = self.request.steps.iter().find_map(typed).unwrap_or_default();
         let command = self.call.corrected_without("--create", &typed, &other.to_string());
-        failure.tip(format!("{command} changes only the ones that are there, however deep"))
+        failure.tip(example(format!(
+            "{command} changes only the ones that are there, however deep"
+        )))
     }
 }
 
@@ -218,7 +220,8 @@ fn without_nested(targets: Vec<Target>, work: &Work) -> Result<Vec<(usize, Path)
     let mut outer = Vec::new();
     for target in &targets {
         match (around(target), work) {
-            (None, _) => outer.push(target.clone()),
+            // the outer one is no image
+            (None, _) | (Some(_), Work::Tag { .. }) => outer.push(target.clone()),
             (Some(_), Work::Delete { .. }) => {}
             (Some(around), Work::Set { .. }) => {
                 let message = format!("{} is inside of {around}, so both cannot be set", target.1);
@@ -251,9 +254,10 @@ impl Seen {
     ) -> Option<Failure> {
         let address = work.wanted().address()?;
         let conditions = request.choice.conditions();
-        let with_create = || format!("{} adds it", call.with("--create"));
         if work.can_add() && self.lacking > 0 && conditions.wants_missing(address) {
-            return Some(Failure::new(needs_create(&entries(self.lacking), self.lacking, address)).tip(with_create()));
+            return Some(
+                Failure::new(needs_create(&entries(self.lacking), self.lacking, address)).tip(call.create_adds_it()),
+            );
         }
         if self.has_target || self.left_out > 0 {
             return None;
@@ -300,7 +304,11 @@ impl Seen {
                 let place = format!("{entry}{with}{wanted}");
                 new(no_entry_has(self.lacking, &place, &address.to_string()))
             };
-            let tip = if work.can_add() { with_create() } else { String::new() };
+            let tip = if work.can_add() {
+                call.create_adds_it()
+            } else {
+                String::new()
+            };
             return Some(failure.tip(spelling.advice(call)).tip(tip));
         }
         let message = if conditions.wanted_of_entries(address).is_empty() {

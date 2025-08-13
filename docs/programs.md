@@ -1,7 +1,7 @@
 # Exit codes, JSON and JSON Patch for scripts
 
-A script or an AI agent can read the answers of ymlio from its exit code and from JSON. For whole workflows see
-[GitHub Actions and pre-commit](github-actions.md).
+A script or an AI agent can read the answers of ymlio from its exit code and from JSON. The five commands
+for most changes are on [one page](scripts-and-agents.md), whole workflows in [GitHub Actions and pre-commit](github-actions.md).
 
 ## Exit codes
 
@@ -94,7 +94,7 @@ also turns an error into a success.
 
 ## JSON
 
-`--format json` works for `get`, `paths`, `split --dry-run`, `check`, `diff`, `lint` and `log`.
+`--format json` works for `get`, `paths`, `set`, `delete`, `patch`, `split --dry-run`, `check`, `diff`, `lint` and `log`.
 
 ```console
 $ ymlio get compose.yml 'services[*].image' --format json
@@ -145,6 +145,55 @@ text, and not what the template makes of it. `get` refuses the same values as wi
 The exit code is 2 if JSON cannot hold the data: if a map in `data` has a key or a `<<` twice, if a value contains itself, or if all values
 from one file together would become more than 10 MB plus ten times its size, for example through aliases. For a folder, the list has the
 other files then, as it does if one cannot be read. `paths` lists both values of a key that is there twice.
+
+`set`, `delete` and `patch` print what they changed, here with a value from a dry run:
+
+```console
+$ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always --dry-run --format json
+{
+  "written": false,
+  "changes": [
+    {"file": "compose.yml", "document": null, "path": "services.web.image", "change": "changed", "old": "nginx:1.27", "old_line": 3, "new": "nginx:1.29", "new_line": 3},
+    {"file": "compose.yml", "document": null, "path": "services.db.restart", "change": "added", "new": "always", "new_line": 7}
+  ],
+  "skipped": []
+}
+```
+
+| Field | What it is |
+|---|---|
+| `written` | true if a file was written. False after a dry run, and if everything was right already |
+| `changes` | what is different in the end, each value once, with `file`, `document` and `path` as for `get` |
+| `change` | `changed`, `added` or `removed` |
+| `old_line`, `new_line` | the line in the old and in the new file, if the value is there |
+| `old`, `new` | the text that `get` prints, without its last line break. Only with `--dry-run`, because a value could be a password in a public log |
+| `skipped` | files in a folder that were left out: `reason` is `template` or `link` |
+
+Notes stay on standard error, and the exit codes are the same as without JSON. If `get` refuses a value, such as `{{ name }}` in a
+template, `old` and `new` have it as it is in the file. With `-` as the file, `--format json` needs `--dry-run`.
+
+For `patch`, `path` has the real position too, so a new item at `/ports/-` is `ports[2]`: for `removed` the position in the old file,
+otherwise the one in the new file. A `move` is one `removed` and one `added`, and a value at the place of a removed one is
+`changed`. What a later operation removes again is not listed, and there are no lines and no values.
+
+After an error, `get`, `paths`, `set`, `delete` and `patch` print the errors in place of the list. Nothing was written then, unless only the
+list could not be printed, for example into a file on a full disk:
+
+```console
+$ ymlio set compose.yml 'services.*.restart' always --format json 2> /dev/null
+{
+  "errors": [
+    {"message": "compose.yml: there is nothing at services.*: the keys are web, db", "tips": ["every entry is [*]: ymlio set compose.yml 'services[*].restart' always --format json"], "command": "ymlio set compose.yml 'services[*].restart' always --format json"}
+  ]
+}
+```
+
+`command` is your own command with all its flags and a correction, such as the right key or `--create`, for you to check. It is null if ymlio
+knows none. Any other command is only in `tips`: one that shows something, opens an editor, is an example for one of several documents, or
+writes in spite of a stop, such as with `--yaml` or `--text`. The words in `message` and `tips` can change with every version, the fields and
+the exit code do not.
+The same error stands on standard error, for a file that cannot be read also with a possible repair. If a list is on standard output already,
+such as for a folder with one broken file, the errors are only there. So are those of the other commands, as in 1.0.
 
 For `diff`, `new.yml` is `compose.yml` with `nginx:1.29`:
 

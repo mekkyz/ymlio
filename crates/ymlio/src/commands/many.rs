@@ -1,17 +1,18 @@
 //! The same change in many files, in all of them or in none.
 
 use super::changes::{ChangedValue, Changing, Request, Work, similar_key};
+use super::json_changes::Report;
 use super::one_file::{Count, FileChange, Lacking};
 use super::questions::{none_has, none_has_document};
 use super::targets::needs_create;
-use crate::command_line::Call;
+use crate::command_line::{Call, example};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
 use crate::input::{STANDARD_INPUT, Source, no_yaml_in, settle, settle_folder};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
-use crate::spelling::{instead_of, no_language};
+use crate::spelling::{as_condition, instead_of, no_language};
 use crate::writing::write_all;
 use std::path::Path as Folder;
 use ymlio_core::suggest::{from_other_tools, needs_language};
@@ -33,7 +34,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     if request.options.creates_path && !request.choice.has_conditions() && !request.steps.iter().all(Work::has_star) {
         let message = "--create needs --where or a [*] for several files, so that not every file gets the new value";
         let command = call.with("--where kind=Deployment");
-        return Err(Failure::wrong_use(message).tip(format!("such as {command}")));
+        return Err(Failure::wrong_use(message).tip(example(format!("such as {command}"))));
     }
     if request
         .steps
@@ -51,18 +52,20 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     if !request.is_trial {
         settle_folder(&folder)?;
     }
-    let mut files = find_yaml(call, word)?;
+    let (mut files, mut left_out) = find_yaml(call, word)?;
     if !request.is_trial && settle_all(&files)? {
-        files = find_yaml(call, word)?;
+        (files, left_out) = find_yaml(call, word)?;
     }
     if files.is_empty() {
         return Err(no_yaml_in(word));
     }
     let (mut changes, mut failures, mut count) = (Vec::new(), Vec::new(), Count::new(request));
-    let mut links = 0;
+    let (mut links, mut report) = (0, Report::default());
+    left_out.iter().for_each(|link| report.skip(link, "link"));
     for file in &files {
         if std::fs::symlink_metadata(&file.place).is_ok_and(|found| found.file_type().is_symlink()) {
             links += 1;
+            report.skip(&file.place, "link");
             say_note(format!(
                 "{} is a symbolic link and is left out, name it alone to change it",
                 file.place
@@ -89,15 +92,24 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     let mut missing = count.failures(call, request, (word, Some(looked_at)));
     missing.extend(not_found(call, request, &count, (word, looked_at)));
     Failure::all(missing)?;
+    count.check_images(call, request, word)?;
     count.say_idle(request, word);
     for change in &changes {
         say_notes(&change.place, &change.after.notes);
     }
-    say_lacking(&count.lacking, request);
-    if request.is_trial {
+    if !request.has_tag() {
+        say_lacking(&count.lacking, request);
+    }
+    if !request.is_trial && !changes.is_empty() {
+        write(&folder, &changes)?;
+    }
+    if request.has_json {
+        changes.iter().for_each(|change| report.add(change, request.is_trial));
+        count.templates.iter().for_each(|file| report.skip(file, "template"));
+        report.print(!request.is_trial && !changes.is_empty())?;
+    } else if request.is_trial {
         print_bytes(as_list(&changes, |value| value.line.clone(), with_values).as_bytes())?;
     } else if !changes.is_empty() {
-        write(&folder, &changes)?;
         say_changes(&changes);
     }
     if changes.is_empty() {
@@ -163,7 +175,7 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
         }
         if seen.lacking > 0 && work.can_add() && conditions.wants_missing(address) {
             let message = needs_create(&plural(seen.lacking, "document"), seen.lacking, address);
-            return Some(Failure::new(message).tip(format!("{} adds it", call.with("--create"))));
+            return Some(Failure::new(message).tip(call.create_adds_it()));
         }
         if seen.left_out == 0 {
             missing.push(typed.as_str());
@@ -177,8 +189,13 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
     if conditions.is_empty() {
         let failure = Failure::new(none_has(word, files, &wanted));
         let other = from_other_tools(first).filter(|right| right.count_stars() > 0);
-        let tip = other.map(|right| instead_of(call, first, &right));
-        return Some(failure.tip(tip.unwrap_or_else(|| "check the path with 'ymlio paths FILE'".into())));
+        if let Some(right) = other {
+            return Some(failure.tip(instead_of(call, first, &right)));
+        }
+        let address = first.parse().ok();
+        let condition = address.and_then(|address| as_condition(call, first, &address));
+        let failure = failure.tip("check the path with 'ymlio paths FILE'");
+        return Some(failure.tip(condition.unwrap_or_default()));
     }
     let Some(lacking) = count.lacking.iter().find(|lacking| lacking.entry.is_none()) else {
         let failure = Failure::new(none_has_document(word, files, &conditions.in_words()));
@@ -196,7 +213,7 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
     };
     Some(match similar_path(&tree, lacking.document, first) {
         Some(similar) => failure.tip(call.did_you_mean(first, &similar)),
-        None if adds && !is_star() => failure.tip(format!("{} adds it", call.with("--create"))),
+        None if adds && !is_star() => failure.tip(call.create_adds_it()),
         None => failure,
     })
 }

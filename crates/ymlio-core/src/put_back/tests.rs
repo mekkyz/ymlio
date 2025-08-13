@@ -84,6 +84,24 @@ fn the_three_dots_above_a_percent_sign_stay_without_their_document() {
 }
 
 #[test]
+fn a_document_between_others_goes_without_a_change_to_them() {
+    let options = PutBackOptions {
+        deletes_missing: true,
+        ..Default::default()
+    };
+    for (text, expected) in [
+        ("a: |+\n  x\n\n---\nb: 1\n...\n---\nc: 1\n", "a: |+\n  x\n\n---\nc: 1\n"),
+        ("a: 1\n---\nb: 1\n...\nc: 1\n", "a: 1\n...\nc: 1\n"),
+        // a script can count on this empty line, it was there in 1.1.0
+        ("a: 1\n---\nb: 1\n...\n---\nc: 1\n", "a: 1\n\n---\nc: 1\n"),
+        ("a: 1\n---\nb: 1\n---\nc: 1\n", "a: 1\n---\nc: 1\n"),
+    ] {
+        let found = back(text, &options, &[("document-2.yml", "gone")]).unwrap();
+        assert_eq!(found.changed.text, expected, "{text:?}");
+    }
+}
+
+#[test]
 fn comments_that_go_with_a_document_are_named() {
     let options = PutBackOptions {
         deletes_missing: true,

@@ -9,6 +9,8 @@ mod diff;
 mod docs;
 mod edit;
 mod get;
+mod image_tag;
+mod json_changes;
 mod json_values;
 mod lint;
 mod log;
@@ -18,6 +20,7 @@ mod merge;
 mod one_file;
 mod parts;
 mod patch;
+mod patched;
 mod paths;
 mod put_back;
 mod questions;
@@ -97,6 +100,24 @@ pub(crate) const ALL: &[Entry] = &[
     version::ENTRY,
     docs::ENTRY,
 ];
+
+/// Commands that had `--format json` in 1.0 leave standard output empty after an error.
+const WITH_JSON_ERRORS: [&str; 5] = ["get", "paths", "set", "delete", "patch"];
+
+pub(crate) fn prints_errors_as_json(arguments: &[String]) -> bool {
+    let words = arguments.iter().take_while(|word| *word != "--");
+    let words: Vec<&str> = words.map(String::as_str).collect();
+    // the last one counts
+    let format = words
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(place, word)| match word.strip_prefix("--format")? {
+            "" => words.get(place + 1).copied(),
+            value => value.strip_prefix('='),
+        });
+    format == Some("json") && words.first().is_some_and(|name| WITH_JSON_ERRORS.contains(name))
+}
 
 pub(crate) fn find(name: &str) -> Option<&'static Entry> {
     ALL.iter().find(|entry| entry.name == name)

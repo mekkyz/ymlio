@@ -96,8 +96,8 @@ pub(crate) fn no_yaml_in(place: &str) -> Failure {
 pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     if Path::new(name).is_dir() {
         let paths = format!(
-            "name a file in it, or list the values of all files with ymlio paths {}",
-            shell_word(name)
+            "name a file in it, or list the values of all files with {}",
+            format_args!("ymlio paths {}", shell_word(name))
         );
         return Failure::new(format!("{name} is a folder")).tip(paths);
     }

@@ -1,6 +1,7 @@
 //! Sets values and adds entries.
 
 mod hidden;
+mod kept_aliases;
 mod new_entry;
 mod new_value;
 mod same_comments;
@@ -29,6 +30,7 @@ use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::Proof;
 use crate::put::{Put, Value, Way, first_possible, with_value};
+use crate::put_back::document::{own_lines, remove_lines};
 use crate::template::{self, has_helm_action};
 use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Syntax, Tree};
@@ -73,6 +75,29 @@ pub struct Editor<'t> {
     changes: Vec<Change>,
     notes: Vec<Note>,
     checked: Checked,
+    /// `None` after a step of another kind.
+    sets: Option<Vec<SetStep>>,
+}
+
+#[derive(Clone, Debug)]
+struct SetStep {
+    places: Vec<(usize, Path)>,
+    /// One for all places, or one for each.
+    values: Vec<String>,
+    options: SetOptions,
+}
+
+impl SetStep {
+    fn without(&self, left_out: &HashSet<&(usize, Path)>) -> SetStep {
+        let is_left = |place: &(usize, Path)| !left_out.contains(place);
+        let values = self.values.iter().zip(&self.places);
+        let values = values.filter(|(_, place)| self.values.len() == 1 || is_left(place));
+        SetStep {
+            values: values.map(|(value, _)| value.clone()).collect(),
+            places: self.places.iter().filter(|place| is_left(place)).cloned().collect(),
+            options: self.options,
+        }
+    }
 }
 
 pub(crate) struct Done {
@@ -86,16 +111,21 @@ impl<'t> Editor<'t> {
     /// Fails if the text has mistakes.
     pub fn new(tree: &Tree<'t>) -> Result<Editor<'t>> {
         tree.check()?;
-        Ok(Editor {
-            original: tree.text(),
-            json: tree.json(),
-            syntax: tree.syntax,
-            text: tree.text().to_string(),
-            moves: Moves::of(tree.text()),
+        Ok(Editor::of(tree.text(), tree.syntax, tree.json()))
+    }
+
+    fn of(original: &'t str, syntax: Syntax, json: Json) -> Editor<'t> {
+        Editor {
+            original,
+            json,
+            syntax,
+            text: original.to_string(),
+            moves: Moves::of(original),
             changes: Vec::new(),
             notes: Vec::new(),
             checked: Checked::default(),
-        })
+            sets: Some(Vec::new()),
+        }
     }
 
     /// The text after all steps so far.
@@ -105,8 +135,8 @@ impl<'t> Editor<'t> {
 
     /// Sets a value. A missing last key is added to its map, and `[+]` appends to a list.
     pub fn set(&mut self, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<&mut Self> {
-        let value = self.given(value);
-        self.step(|places| set(places, document, path, &value, options))
+        self.set_in_documents(&[(document, path.clone())], value, options)
+            .map_err(|(_, problem)| problem)
     }
 
     fn given<'v>(&self, value: &'v str) -> Given<'v> {
@@ -133,6 +163,7 @@ impl<'t> Editor<'t> {
         self.write(&mut done);
         self.changes.extend(done.changes);
         self.notes.extend(done.notes);
+        self.sets = None;
         Ok(self)
     }
 
@@ -164,6 +195,36 @@ impl<'t> Editor<'t> {
         self.notes.extend(notes);
     }
 
+    /// Deletes a whole document with the comments in it. One at the top can be about the whole text and stays.
+    pub fn delete_document(&mut self, document: usize) -> Result<&mut Self> {
+        self.step(|places| {
+            if places.tree.is_template() {
+                let message = "a document of a template cannot be deleted, because its actions can lead out of it";
+                return Err(Problem::new(
+                    "template-action",
+                    message,
+                    "delete its lines in your editor",
+                ));
+            }
+            let own = own_lines(places, document);
+            let gone = |span: &Span| places.comments_between(span.start as usize, span.end as usize);
+            let gone: Vec<Comment> = own.spans.iter().flat_map(gone).copied().collect();
+            let top = own.keeps_top.then(delete::note_top);
+            let around = delete::note_around(places, document, &gone, "the document");
+            let (text, checked) = remove_lines(places, document, &own.spans)?;
+            Ok(Done {
+                text,
+                checked,
+                changes: vec![Change {
+                    document,
+                    path: Path::default(),
+                    action: Action::Delete,
+                }],
+                notes: top.into_iter().chain(around).collect(),
+            })
+        })
+    }
+
     /// Checks the result with the second parser.
     pub fn finish(self) -> Result<Changed> {
         let (before, after) = (
@@ -174,6 +235,10 @@ impl<'t> Editor<'t> {
         json_comments::check(&before, &self.text, &self.changes)?;
         let proof = Proof::of(self.checked, &[&before], &after)?;
         let mut notes = self.notes;
+        let replaced = self.changes.iter();
+        let replaced = replaced.filter(|change| matches!(change.action, Action::Replace(_)));
+        let replaced = replaced.map(|change| (change.document, change.path.clone())).collect();
+        notes.retain(|note| !is_about_lost_alias(note, &before, &after, &replaced));
         notes.extend(hidden_notes(&before, &after));
         notes.extend(proof.note());
         notes.extend(unsaid::circle_notes(&before, &after));
@@ -203,6 +268,24 @@ impl Editor<'_> {
             "give the file the ending .jsonl first",
         ))
     }
+}
+
+/// True if a later step put a value of its own in place of the alias.
+fn is_about_lost_alias(note: &Note, before: &Tree, after: &Tree, replaced: &HashSet<(usize, Path)>) -> bool {
+    let Some(place) = note.place.filter(|_| note.message.ends_with(FOLLOWS_ANCHOR)) else {
+        return false;
+    };
+    let is_alias = |tree: &Tree, document, path: &Path| {
+        let found = tree.find(document, path);
+        found.is_ok_and(|found| tree.node(found.value).kind == Kind::Alias)
+    };
+    let Ok((document, path)) = before.locate_line(place.line, Some(place.column)) else {
+        return false;
+    };
+    let around = |path: &Path| path.split_last().map(|(around, _)| around);
+    let is_replaced =
+        || std::iter::successors(Some(path.clone()), around).any(|path| replaced.contains(&(document, path)));
+    is_alias(before, document, &path) && !is_alias(after, document, &path) && is_replaced()
 }
 
 pub(crate) fn read_again(text: &str, syntax: Syntax) -> Tree<'_> {
@@ -614,6 +697,8 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
     }
 }
 
+const FOLLOWS_ANCHOR: &str = "gets the new value too";
+
 /// A change inside an anchored value also affects its aliases, and the aliases of what they are in.
 /// `key` is the one that comes or goes if `changed` is a map.
 pub(crate) fn alias_notes(places: &Places, changed: NodeId, key: Option<&str>) -> Vec<Note> {
@@ -633,7 +718,7 @@ pub(crate) fn alias_notes(places: &Places, changed: NodeId, key: Option<&str>) -
         let Some(keys) = affected.0.get(&target).cloned() else {
             continue;
         };
-        let message = format!("the alias *{} gets the new value too", tree.alias(id));
+        let message = format!("the alias *{} {FOLLOWS_ANCHOR}", tree.alias(id));
         notes.push(Note::new(message).at(tree.place_of(id)));
         match merging_map(tree, id) {
             Some(map) => {

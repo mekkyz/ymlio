@@ -187,7 +187,7 @@ impl<'call> Question<'call> {
         let words: Vec<_> = spellings.iter().map(|spelling| spelling.word()).collect();
         let mut mistakes = spellings
             .iter()
-            .filter_map(|spelling| spelling.mistake(self.call, &words));
+            .filter_map(|spelling| spelling.mistake(self.call, &words, &[&self.address]));
         if let Some(mistake) = mistakes.next() {
             rest.failures.push(mistake.in_file(shown_name(&self.word)));
             return Err(rest.into_failure());

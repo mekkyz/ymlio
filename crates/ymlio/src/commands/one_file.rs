@@ -4,17 +4,21 @@ use super::changes::{
     ChangedValue, Changing, Deleted, Request, Work, already_there, check_value, close_key, leave_out, say_typed_break,
     there_is,
 };
+use super::image_tag::{self, NewTag};
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
 use crate::conditions::{Condition, EmptyKeys, Fit};
 use crate::failure::{Failure, Result};
-use crate::input::shown_name;
+use crate::input::{STANDARD_INPUT, shown_name};
 use crate::output::{plural, say_note};
-use crate::places::{Wanted, has_value, line_in_list};
+use crate::places::{Choice, Named, Wanted, has_value, line_in_list};
 use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
-use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, Tree};
+use ymlio_core::{
+    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Position, Problem, ReadAs, SetOptions, Step,
+    Tree,
+};
 
 pub(super) struct FileChange {
     pub(super) place: String,
@@ -48,9 +52,20 @@ pub(super) struct Count {
     /// One for each path.
     pub(super) seen: Vec<Seen>,
     pub(super) empty: EmptyKeys,
+    /// For `set --tag`.
+    images: Images,
     /// One for each path, `None` without a star.
     paths: Vec<Option<Spelling>>,
     conditions: Vec<Spelling>,
+}
+
+/// An image that several places have through an alias counts once.
+#[derive(Default)]
+struct Images {
+    has_fitting: bool,
+    lost_digests: usize,
+    with_variables: usize,
+    tags_beside: usize,
 }
 
 const TAKE_AWAY: &str = "take this --without away if that is right";
@@ -100,8 +115,13 @@ impl Count {
             Some(Failure::new(message).tip(tip.unwrap_or_else(|| TAKE_AWAY.into())))
         };
         let words = self.words(request);
+        let paths: Vec<&Address> = request
+            .steps
+            .iter()
+            .filter_map(|work| work.wanted().address())
+            .collect();
         let of_condition = |(spelling, condition): (&Spelling, &Condition)| {
-            let mistake = spelling.mistake(call, &words);
+            let mistake = spelling.mistake(call, &words, &paths);
             let mistake = mistake.or_else(|| only_deeper(call, request, spelling, condition));
             mistake.or_else(|| idle(spelling))
         };
@@ -111,7 +131,7 @@ impl Count {
             return condition;
         }
         let path = |(spelling, work): (&Option<Spelling>, &Work)| {
-            let failure = spelling.as_ref()?.mistake(call, &words)?;
+            let failure = spelling.as_ref()?.mistake(call, &words, &paths)?;
             Some(if work.can_add() {
                 failure.tip("--create adds it as a new key")
             } else {
@@ -137,12 +157,51 @@ impl Count {
         }
     }
 
+    /// Stops if `set --tag` finds no image, and says what is special about the others.
+    pub(super) fn check_images(&self, call: &Call, request: &Request, place: &str) -> Result<()> {
+        let [Work::Tag { wanted, tag }] = request.steps.as_slice() else {
+            return Ok(());
+        };
+        let place = shown_name(place);
+        let images = &self.images;
+        let count = images.with_variables;
+        if count > 0 {
+            let what = plural(count, "image");
+            let stay = if count == 1 { "it is" } else { "they are" };
+            say_note(format!("{place}: {what} with the tag in a variable, left as {stay}"));
+        }
+        if images.tags_beside > 0 {
+            let what = plural(images.tags_beside, "image");
+            let tag = if images.tags_beside == 1 { "its tag" } else { "the tag" };
+            say_note(format!(
+                "{place}: {what} not changed, because {tag} is in the key beside it"
+            ));
+        }
+        let is_left_out = |seen: &Seen| !seen.has_target && seen.left_out > 0;
+        if !images.has_fitting && !self.seen.iter().any(is_left_out) {
+            let none_at = |typed: &str| Failure::new(format!("no image at {typed} has the name {}", tag.name()));
+            let failure = match wanted {
+                Wanted::Path { typed, .. } => none_at(typed).in_file(place),
+                // it names the file already
+                Wanted::Line { typed, .. } => none_at(typed),
+            };
+            return Err(failure.tip(lists_values(call, &request.choice, wanted).unwrap_or_default()));
+        }
+        if images.lost_digests > 0 {
+            let what = plural(images.lost_digests, "digest");
+            say_note(format!(
+                "{place}: {what} (@sha256:…) removed, because the new tag has another one"
+            ));
+        }
+        Ok(())
+    }
+
     /// Counts the documents of one file that fit and stay without a value, for each path that `set` changes.
     pub(super) fn say_lacking_in_file(&self, request: &Request, place: &str) {
         for work in &request.steps {
             let path = work.wanted().address().map(ToString::to_string).unwrap_or_default();
             let count = self.lacking.iter().filter(|lacking| lacking.wanted == path).count();
-            if count == 0 || matches!(work, Work::Delete { .. }) {
+            if count == 0 || !matches!(work, Work::Set { .. }) {
                 continue;
             }
             let (have, stay) = if count == 1 {
@@ -236,6 +295,10 @@ fn only_deeper(call: &Call, request: &Request, spelling: &Spelling, condition: &
             Work::Set {
                 wanted: Wanted::Path { typed, .. },
                 ..
+            }
+            | Work::Tag {
+                wanted: Wanted::Path { typed, .. },
+                ..
             },
         ] = request.steps.as_slice()
         else {
@@ -277,17 +340,24 @@ impl Changing<'_> {
             let mut seen = Seen::default();
             let found = self.find(number, work, again.as_ref(), &editor, &mut seen, count)?;
             is_meant |= seen.has_target || seen.lacking > 0;
+            if let Work::Tag { tag, .. } = work {
+                values.extend(self.set_tag(tag, work, found, &mut editor, count)?);
+                continue;
+            }
             if is_set {
                 values.extend(self.set(work, again.as_ref().unwrap_or(self.tree), found, &mut editor, count)?);
                 continue;
             }
+            let choice = &self.request.choice;
+            let explain = |problem| choice.explain(self.call, self.source, self.tree, work.wanted(), problem);
             for (document, path) in found {
                 let (line, old) = old_value(self.tree, document, &path).unzip();
-                if deleted.add(self.tree, document, path.clone()).map_err(in_file)? {
+                if deleted.add(self.tree, document, path.clone()).map_err(explain)? {
                     values.push(ChangedValue {
+                        document,
                         line: line.unwrap_or_default(),
                         line_after: None,
-                        document,
+                        place: path.clone(),
                         path,
                         old,
                         new: None,
@@ -295,6 +365,7 @@ impl Changing<'_> {
                 }
             }
         }
+        editor.keep_aliases();
         count.other_files += usize::from(!is_meant);
         if values.is_empty() && editor.text() == self.tree.text() {
             return Ok(None);
@@ -410,6 +481,79 @@ impl Changing<'_> {
         Ok(targets.found)
     }
 
+    /// Gives a new tag to the images that fit, each with its own name.
+    fn set_tag(
+        &self,
+        tag: &NewTag,
+        work: &Work,
+        places: Vec<(usize, Path)>,
+        editor: &mut Editor,
+        count: &mut Count,
+    ) -> Result<Vec<ChangedValue>> {
+        let (mut known, mut new) = (HashSet::new(), Vec::new());
+        for (document, path) in places {
+            let found = self.tree.find(document, &path);
+            let found = found.map_err(|problem| self.nothing_there(work, (document, &path), problem))?;
+            let Ok(value) = self.tree.resolve(found.value) else {
+                continue;
+            };
+            if self.tree.node(value).kind != Kind::Scalar || self.tree.type_name(value) != "str" {
+                continue;
+            }
+            let is_first = usize::from(known.insert(value));
+            match tag.fit(&self.tree.value(value)) {
+                image_tag::Fit::No => continue,
+                image_tag::Fit::HasVariable { fits } => {
+                    count.images.with_variables += is_first;
+                    count.images.has_fitting |= fits;
+                    continue;
+                }
+                image_tag::Fit::Same => count.same += 1,
+                image_tag::Fit::Yes { .. } if self.has_tag_beside(document, &path, value) => {
+                    count.images.tags_beside += is_first;
+                }
+                image_tag::Fit::Yes { image, loses_digest } => {
+                    if self.tree.is_template() {
+                        // the template decides about a value with an action
+                        let shown = self.tree.get(document, &path);
+                        shown.map_err(|problem| Failure::from(problem).in_file(self.source.shown_name()))?;
+                    }
+                    count.images.lost_digests += if loses_digest { is_first } else { 0 };
+                    new.push(((document, path), image));
+                }
+            }
+            count.images.has_fitting = true;
+        }
+        // an image is a text, also if it looks like a number
+        let options = SetOptions {
+            read_as: ReadAs::Text,
+            creates_path: false,
+        };
+        let places: Vec<(usize, Path)> = new.iter().map(|(place, _)| place.clone()).collect();
+        let result = editor.set_each_in_documents(new, options).map(drop);
+        result.map_err(|place| self.cannot_set(self.tree, work, &places, place))?;
+        Ok(changed_values(self.tree, places, editor, count))
+    }
+
+    /// True for a name without a tag that has the key `tag` beside it, as in the values of Helm. A second one would be wrong.
+    fn has_tag_beside(&self, document: usize, path: &Path, value: NodeId) -> bool {
+        let beside = path.split_last().map(|(map, _)| map.join(Step::Key("tag".into())));
+        let is_there = beside.is_some_and(|beside| self.tree.find(document, &beside).is_ok());
+        is_there && !image_tag::has_tag(&self.tree.value(value))
+    }
+
+    /// The same as for a value that is not there without `--tag`, but nothing adds it.
+    fn nothing_there(&self, work: &Work, place: (usize, &Path), problem: Problem) -> Failure {
+        let (wanted, options) = (work.wanted(), self.request.options);
+        match check_value(self.call, self.source, self.tree, place, wanted, "", options) {
+            Err(mistake) => mistake,
+            Ok(()) => {
+                let choice = &self.request.choice;
+                choice.explain(self.call, self.source, self.tree, wanted, problem)
+            }
+        }
+    }
+
     /// Writes one value in all these places and lists what changed.
     fn set(
         &self,
@@ -444,32 +588,7 @@ impl Changing<'_> {
                 _ => failure,
             }
         })?;
-        let after = editor.text().to_string();
-        let after = now.read_again(&after);
-        if after.text() == now.text() {
-            count.same += places.len();
-            return Ok(Vec::new());
-        }
-        let mut values = Vec::new();
-        for (document, path) in places {
-            if is_same(now, &after, document, &path) {
-                count.same += 1;
-                continue;
-            }
-            let (line, old) = old_value(now, document, &path).unzip();
-            let path = new_path(&after, document, &path);
-            let added = || after.find(document, &path).map(|found| line_in_list(&after, &found));
-            values.push(ChangedValue {
-                // a place such as `users[+].name` is not found again
-                line: line.or_else(|| added().ok()).unwrap_or_else(|| "1".into()),
-                line_after: None,
-                old,
-                new: Some(text_of(&after, document, &path)),
-                document,
-                path,
-            });
-        }
-        Ok(values)
+        Ok(changed_values(now, places, editor, count))
     }
 
     pub(super) fn look_at_conditions(&self, count: &mut Count) -> Result<()> {
@@ -574,6 +693,47 @@ impl Changing<'_> {
     }
 }
 
+/// Lists what changed in these places, and counts the others.
+fn changed_values(now: &Tree, places: Vec<(usize, Path)>, editor: &Editor, count: &mut Count) -> Vec<ChangedValue> {
+    let after = now.read_again(editor.text());
+    if after.text() == now.text() {
+        count.same += places.len();
+        return Vec::new();
+    }
+    let mut values = Vec::new();
+    for (document, path) in places {
+        if is_same((now, &path), (&after, &path), document) {
+            count.same += 1;
+            continue;
+        }
+        let (line, old) = old_value(now, document, &path).unzip();
+        let place = place_of_new_item(&after, document, &path);
+        let path = new_path(&after, document, &path);
+        let added = || after.find(document, &path).map(|found| line_in_list(&after, &found));
+        values.push(ChangedValue {
+            document,
+            // a place such as `users[+].name` is not found again
+            line: line.or_else(|| added().ok()).unwrap_or_else(|| "1".into()),
+            line_after: None,
+            old,
+            new: Some(text_of(&after, document, &path)),
+            path,
+            place,
+        });
+    }
+    values
+}
+
+/// The command that lists what is at this place.
+fn lists_values(call: &Call, choice: &Choice, wanted: &Wanted) -> Option<String> {
+    let file = call.file().filter(|file| Named::read(file).file != STANDARD_INPUT)?;
+    let mut command = format!("ymlio paths {}", shell_word(&file));
+    if let Wanted::Path { address, .. } = wanted {
+        command = format!("{command} {}", choice.as_words(address));
+    }
+    Some(format!("{command} lists what is there"))
+}
+
 fn old_value(tree: &Tree, document: usize, path: &Path) -> Option<(String, String)> {
     let found = tree.find(document, path).ok()?;
     Some((line_in_list(tree, &found), text_of(tree, document, path)))
@@ -589,13 +749,33 @@ fn new_path(after: &Tree, document: usize, path: &Path) -> Path {
     list.join(Step::Index(count.saturating_sub(1)))
 }
 
+/// The same with the number of every new item, also in front of a key and for the `-` of a JSON Pointer.
+fn place_of_new_item(after: &Tree, document: usize, path: &Path) -> Path {
+    let is_new = |step: &Step| step.as_position() == Some(Position::End);
+    if !path.steps().iter().any(is_new) {
+        return path.clone();
+    }
+    let mut place = Path::default();
+    for step in path.steps() {
+        let around = after
+            .find(document, &place)
+            .and_then(|found| after.resolve(found.value));
+        let list = around.ok().filter(|around| after.node(*around).kind == Kind::List);
+        place = place.join(match list.filter(|_| is_new(step)) {
+            Some(list) => Step::Index(after.children(list).count().saturating_sub(1)),
+            None => step.clone(),
+        });
+    }
+    place
+}
+
 fn text_of(tree: &Tree, document: usize, path: &Path) -> String {
     tree.get(document, path).map(|shown| shown.text).unwrap_or_default()
 }
 
 /// True if a value is written as before, with the comment behind it.
-fn is_same(before: &Tree, after: &Tree, document: usize, path: &Path) -> bool {
-    let written = |tree: &Tree| {
+pub(super) fn is_same((before, old): (&Tree, &Path), (after, new): (&Tree, &Path), document: usize) -> bool {
+    let written = |tree: &Tree, path: &Path| {
         let found = tree.find(document, path).ok()?;
         let value = tree.node(found.value);
         let start = found.key.map_or(value.outer_start, |key| tree.node(key).outer_start);
@@ -603,7 +783,7 @@ fn is_same(before: &Tree, after: &Tree, document: usize, path: &Path) -> bool {
         let text = tree.text().get(start as usize..end)?.to_string();
         Some((text, tree.comment_behind(end).map(str::to_string)))
     };
-    written(before).is_some_and(|text| written(after) == Some(text))
+    written(before, old).is_some_and(|text| written(after, new) == Some(text))
 }
 
 /// The one of these places that a message names, or whose first steps it names.

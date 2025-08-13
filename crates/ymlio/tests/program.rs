@@ -50,6 +50,26 @@ fn every_command_has_a_help_with_examples() {
 }
 
 #[test]
+fn the_first_page_says_enough_for_the_usual_changes() {
+    let place = Workplace::new(&[("compose.yml", "a: 1\n")]);
+    let page = place.run(&["--help"]);
+    for word in [
+        "--document",
+        "--where",
+        "--without",
+        "--create",
+        "[+]",
+        "-n shows",
+        "ymlio delete",
+    ] {
+        assert!(page.output.contains(word), "{word} is missing in {}", page.output);
+    }
+    for arguments in [["compose.yml", "--help"], ["compose.yml", "-h"]] {
+        place.run(&arguments).expect(0, &page.output, &[]);
+    }
+}
+
+#[test]
 fn no_help_has_more_than_52_lines() {
     let place = Workplace::new(&[]);
     for name in COMMANDS {
@@ -635,7 +655,7 @@ fn every_example_of_the_help_works() {
         ("other.yml", SHOP),
         (
             "k8s.yml",
-            "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, namespace: shop}\nspec: {replicas: 1, paused: no}\n\
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, namespace: shop}\nspec: {replicas: 1, paused: no, containers: [{image: ghcr.io/shop/web:2.0}]}\n\
              ---\napiVersion: v1\nkind: Service\nmetadata: {name: web}\n",
         ),
         (

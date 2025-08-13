@@ -4,6 +4,7 @@ use crate::failure::{Failure, Result};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{ErrorKind, IsTerminal, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use ymlio_core::text::visible;
 use ymlio_core::{Advice, Note};
 
@@ -88,7 +89,15 @@ pub(crate) fn is_person_reading() -> bool {
     std::io::stdout().is_terminal() && !is_build_server()
 }
 
+static HAS_PRINTED: AtomicBool = AtomicBool::new(false);
+
+/// True if something is on standard output already.
+pub(crate) fn has_printed() -> bool {
+    HAS_PRINTED.load(Ordering::Relaxed)
+}
+
 pub(crate) fn print_bytes(content: &[u8]) -> Result<()> {
+    HAS_PRINTED.store(true, Ordering::Relaxed);
     let mut output = std::io::stdout().lock();
     match output.write_all(content).and_then(|()| output.flush()) {
         Ok(()) => Ok(()),

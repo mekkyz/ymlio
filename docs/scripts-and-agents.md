@@ -1,0 +1,81 @@
+# ymlio for scripts and AI agents
+
+Five commands are enough for most changes. Each one changes only the lines that it has to, so comments stay, and nobody has to read the whole
+file first or check it again afterwards.
+
+<!-- file: compose.yml -->
+```yaml
+services:
+  web:
+    image: ghcr.io/shop/web:1.9 # set by the release
+    ports: ["8080:80"]
+  db:
+    image: postgres:17
+```
+
+| Command | What it does |
+|---|---|
+| `ymlio paths FILE` | lists every value with its path and line, `grep` finds one of them |
+| `ymlio get FILE PATH` | prints a value |
+| `ymlio set FILE PATH VALUE` | changes a value, or adds it if only the last key is missing |
+| `ymlio delete FILE PATH` | removes an entry with its comments |
+| `ymlio lint FILE` | says why a file does not load, and which values surprise |
+
+`FILE` can be a folder. A path is such as `spec.containers[name=web].image`, `'services[*].image'` for every service or `'[**].image'` for any
+depth. `--where kind=Deployment` or `--document Service/web` choose one of several objects. [All about paths](path-syntax.md)
+
+## Try it first
+
+With `--dry-run`, nothing is written. `--format json` prints the change with its path and line:
+
+```console
+$ ymlio set compose.yml services.web.image ghcr.io/shop/web:2.0 --dry-run --format json
+{
+  "written": false,
+  "changes": [
+    {"file": "compose.yml", "document": null, "path": "services.web.image", "change": "changed", "old": "ghcr.io/shop/web:1.9", "old_line": 3, "new": "ghcr.io/shop/web:2.0", "new_line": 3}
+  ],
+  "skipped": []
+}
+```
+
+## Read the answer
+
+The exit code is 0 if all went well, 1 for a finding or a difference, and 2 for an error. After an error nothing was written, also in a
+folder, unless only the answer could not be printed. If ymlio knows the right key, the field `command` has your command corrected:
+
+```console
+$ ymlio set compose.yml services.wbe.image nginx:1.29 --format json 2> /dev/null
+{
+  "errors": [
+    {"message": "compose.yml: there is nothing at services.wbe: the keys are web, db. The rest of the path is missing too, --create adds all of it", "tips": ["did you mean ymlio set compose.yml services.web.image nginx:1.29 --format json"], "command": "ymlio set compose.yml services.web.image nginx:1.29 --format json"}
+  ]
+}
+```
+
+Values are on standard output and messages on standard error. Without a terminal, ymlio asks nothing. The fields and the exit codes
+[stay the same](stability.md) in every version 1.x. [Every field](programs.md#json)
+
+## Undo
+
+ymlio makes no backup file. In a git repository, `git diff` shows the change and `git restore` takes it back:
+
+<!-- run
+git init -q . && git add . && git -c user.name=a -c user.email=a@example.com commit -qm start
+-->
+```console
+$ ymlio set compose.yml services.db.image postgres:18
+changed compose.yml (1 line changed, 5 stay exactly as they are)
+$ git restore compose.yml
+$ ymlio get compose.yml services.db.image
+postgres:17
+```
+
+## Tell an agent about it
+
+Two lines in its instruction file are enough, because the first page of the help has the rest:
+
+```text
+Change YAML and JSON files with ymlio, not with sed or by writing the file again. Comments and all other lines stay.
+`ymlio --help` shows the usual commands. It says what it changed, so there is no need to read the file again.
+```
