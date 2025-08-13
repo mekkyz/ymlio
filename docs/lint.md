@@ -437,6 +437,7 @@ on each of them. If the line could still be right, it says nothing, and so it do
   hide the mistakes in normal files.
 - With `--format github`, a note is shown at the line of a pull request. JSON and SARIF only have the findings, so there the notes are just
   on standard error. At most 20 are shown for one file.
+- [In your editor](editors.md), the notes are shown at their lines while you type.
 - What is wrong without the template too is a finding with exit code 1, as in any other file: a merge conflict that git left, and most
   mistakes above the first line such as `{{- if }}`, such as a missing quote.
 - If the actions in a file are only whole values, as in `name: {{ .Values.name }}`, a missing colon or another mistake in it is a finding

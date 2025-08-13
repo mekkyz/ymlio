@@ -94,7 +94,7 @@ fn the_kind_of_a_finding_is_its_severity() {
     assert_eq!(kinds("a: \"x\n"), kind(1, "syntax"));
     assert_eq!(kinds("a: no\n"), kind(2, "boolean-word"));
     assert_eq!(kinds("ports:\n  -\"80:80\"\n"), kind(3, ""));
-    assert_eq!(kinds("{{- if x }}\na: no\n{{- end }}\n"), kind(4, ""));
+    assert_eq!(kinds("{{- if x }}\na: 1\n{{- end }}\n"), kind(4, ""));
     let wrong = findings("a: 1\nb: no # ymlio: ignore nonsense\n");
     assert_eq!((wrong.len(), wrong[0].severity, wrong[0].line), (2, 1, 1));
     assert!(
@@ -102,6 +102,54 @@ fn the_kind_of_a_finding_is_its_severity() {
         "{}",
         wrong[0].message
     );
+}
+
+#[test]
+fn a_template_has_notes() {
+    let notes = |text: &str| -> Vec<(i64, usize, String, String)> {
+        let found = findings(text).into_iter();
+        found
+            .map(|note| (note.severity, note.line, note.code, note.message))
+            .collect()
+    };
+    let template =
+        "This is a template, so not everything is checked. This line only becomes YAML when the template runs.";
+    let expected = |found: &[(i64, usize, &str, &str)]| -> Vec<(i64, usize, String, String)> {
+        let found = found
+            .iter()
+            .map(|(kind, line, code, start)| (*kind, *line, code.to_string(), start.to_string()));
+        found.collect()
+    };
+    let text = "{{- if .Values.a }}\nkind: x\nmetadata:\n  name {{ .Values.b }}\n  labels: y\n{{- end }}\n";
+    let found = notes(text);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[0], expected(&[(4, 0, "", template)])[0]);
+    assert_eq!((found[1].0, found[1].1, found[1].2.as_str()), (3, 3, "syntax"));
+    assert!(found[1].3.starts_with("probably a mistake: "), "{found:?}");
+    let unread = "ymlio cannot read this template from this line on, so its values are not checked.";
+    let found = notes(&format!("# ymlio: ignore file syntax\n{text}"));
+    assert_eq!(found, expected(&[(4, 1, "", template), (4, 4, "", unread)]));
+    // no value in a note
+    let text = "a: {{ .Values.a }}\npassword: 0123\nb: no\nb: x # ymlio: ignore nonsense\n";
+    let found = notes(text);
+    let kinds: Vec<_> = found
+        .iter()
+        .map(|(kind, line, code, _)| (*kind, *line, code.as_str()))
+        .collect();
+    let notes_of_lines = [
+        (3, 1, "leading-zero"),
+        (3, 2, "boolean-word"),
+        (3, 3, "duplicate-key"),
+        (3, 3, ""),
+    ];
+    assert_eq!(kinds[0], (4, 0, ""));
+    assert_eq!(kinds[1..], notes_of_lines);
+    assert!(found.iter().all(|(.., message)| !message.contains("0123")), "{found:?}");
+    let mut editor = start(&["--ignore", "leading-zero,duplicate-key"]);
+    editor.open(URI, "helm", text);
+    assert_eq!(editor.findings(URI).len(), 3);
+    assert!(editor.actions(URI, (2, 0), (2, 0), None).is_empty());
+    bye(editor);
 }
 
 #[test]

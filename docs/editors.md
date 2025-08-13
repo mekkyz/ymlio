@@ -153,8 +153,8 @@ Zed starts it after you have trusted the folder. `F8` leads to the next finding,
 |---|---|
 | Error | no program can read the file, or a comment names a rule that does not exist |
 | Warning | programs read a value differently than people, or a character is not allowed, as in [the rules of lint](lint.md) |
-| Information | a note, such as a list without spaces after its dashes |
-| Hint | the file is a template of Helm or Jinja, so it is not checked before it has run |
+| Information | a note, such as a list without spaces after its dashes, or what is probably wrong in [a template](lint.md#templates) |
+| Hint | the file is a template of Helm or Jinja, so not everything is checked, or it cannot be read from this line on |
 
 A finding of lint has the name of its rule, with a link to [its part of the page about lint](lint.md) in editors that show one.
 
@@ -187,8 +187,8 @@ several findings, the offers for the one at the cursor come first, and only the 
 
 There are no quotes for a key such as `on`, for a value over several lines and for one that an alias uses in another place. A `.json` file
 gets no comments. A file over 2 MB gets only repairs, and so does one with a character such as U+2028, which ends a line for some programs.
-A file with the old line ends of Mac OS 9 gets no offers at all, and neither does an editor that does not say that it can apply such
-changes, such as Kate.
+A note about a template has no offers, and a value in a template has no explanation. A file with the old line ends of Mac OS 9 gets no
+offers at all, and neither does an editor that does not say that it can apply such changes, such as Kate.
 
 ## Leave out rules
 

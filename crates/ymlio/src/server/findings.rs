@@ -4,7 +4,7 @@ use super::hover::Form;
 use super::message::{Field, Places};
 use std::collections::{HashMap, HashSet};
 use ymlio_core::json::string;
-use ymlio_core::lint::{Finding, Report, Rule};
+use ymlio_core::lint::{Finding, Report, Rule, likely_text};
 use ymlio_core::{DoubleKey, Place, Problem, Span, parse};
 
 /// An editor gets all of them again after each change, and 100,000 are 28 MB.
@@ -111,10 +111,15 @@ impl<'t> Shown<'t> {
         let mut found = Vec::new();
         if let Some(place) = report.template {
             let message =
-                "This is a template and not checked, because this line only becomes YAML when the template runs.";
+                "This is a template, so not everything is checked. This line only becomes YAML when the template runs.";
             found.push(self.note(place, Severity::Hint, message));
         }
-        let count = report.wrong_comments.len() + report.findings.len() + report.notes.len();
+        if let Some(place) = report.unread {
+            let message = "ymlio cannot read this template from this line on, so its values are not checked.";
+            found.push(self.note(place, Severity::Hint, message));
+        }
+        let notes_about_templates = report.likely.iter().count() + report.values.len();
+        let count = report.wrong_comments.len() + report.findings.len() + notes_about_templates + report.notes.len();
         if count > MOST_FINDINGS {
             let message = format!(
                 "There are {count} findings, and only {MOST_FINDINGS} of them are shown here. 'ymlio lint' lists all."
@@ -123,11 +128,30 @@ impl<'t> Shown<'t> {
         }
         let comments = report.wrong_comments.iter().map(|problem| self.wrong_comment(problem));
         let findings = findings.iter().map(|finding| self.one(finding));
+        let about_template = |finding: &Finding, message: &str| {
+            let place = (finding.place, finding.end);
+            self.diagnostic(place, Severity::Information, Some(finding.rule), message)
+        };
+        let likely = report
+            .likely
+            .iter()
+            .map(|likely| about_template(likely, &likely_text(likely)));
+        let values = report
+            .values
+            .iter()
+            .map(|value| about_template(value, &format!("{}. {}", value.message, value.fix)));
         let notes = report.notes.iter().map(|note| {
             let place = note.place.unwrap_or(START);
             self.note(place, Severity::Information, &note.message)
         });
-        found.extend(comments.chain(findings).chain(notes).take(MOST_FINDINGS));
+        found.extend(
+            comments
+                .chain(findings)
+                .chain(likely)
+                .chain(values)
+                .chain(notes)
+                .take(MOST_FINDINGS),
+        );
         found
     }
 
