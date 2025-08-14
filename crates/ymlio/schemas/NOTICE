@@ -1,0 +1,11 @@
+The schemas in this folder are made from the files of other projects by packaging/schemas.py, without their descriptions.
+All of them have the Apache License 2.0, which is in the file LICENSE in this folder.
+
+kubernetes.json: Kubernetes, Copyright The Kubernetes Authors
+https://github.com/kubernetes/kubernetes
+
+compose.json: The Compose Specification, Copyright 2020 The Compose Specification Authors
+https://github.com/compose-spec/compose-spec
+
+github-workflow.json and github-action.json: JSON Schema Store, Copyright 2015-Current Mads Kristensen and Contributors
+https://github.com/SchemaStore/schemastore

@@ -1,0 +1,532 @@
+//! Puts what does not fit into words. No message shows a value of the file, because it could be a password.
+
+use super::checker::{Checker, Counted, Found, Mistake};
+use super::rules::{Count, Type};
+use super::sources::At;
+use super::values::Single;
+use crate::lint::{AnyRule, Finding, rule_named};
+use crate::path::{Path, Step};
+use crate::problem::{Problem, Result};
+use crate::reader::read;
+use crate::suggest::{closest, path_of};
+use crate::text::{excerpt, listed};
+use crate::tree::{Kind, NodeId, Style, Tree};
+use std::fmt;
+use std::str::FromStr;
+
+/// What can be wrong in a file that has a schema.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Rule {
+    /// The schema does not have this key here.
+    UnknownKey,
+    /// A key has to be there and is not.
+    MissingKey,
+    /// Such as a text in place of a number.
+    WrongType,
+    /// The schema has a list of values, and this is not one of them.
+    WrongValue,
+    /// A number is too small or too large.
+    WrongNumber,
+    /// A text, a list or a map is too short or too long.
+    WrongLength,
+    /// A text does not have the form that the schema wants.
+    WrongForm,
+    /// A list has the same item twice.
+    SameItem,
+    /// Something is there that must not be there.
+    Forbidden,
+}
+
+impl Rule {
+    /// All rules.
+    pub const ALL: [Rule; 9] = [
+        Rule::UnknownKey,
+        Rule::MissingKey,
+        Rule::WrongType,
+        Rule::WrongValue,
+        Rule::WrongNumber,
+        Rule::WrongLength,
+        Rule::WrongForm,
+        Rule::SameItem,
+        Rule::Forbidden,
+    ];
+
+    /// The stable name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Rule::UnknownKey => "unknown-key",
+            Rule::MissingKey => "missing-key",
+            Rule::WrongType => "wrong-type",
+            Rule::WrongValue => "wrong-value",
+            Rule::WrongNumber => "wrong-number",
+            Rule::WrongLength => "wrong-length",
+            Rule::WrongForm => "wrong-form",
+            Rule::SameItem => "same-item",
+            Rule::Forbidden => "forbidden",
+        }
+    }
+}
+
+impl fmt::Display for Rule {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+impl FromStr for Rule {
+    type Err = Problem;
+
+    fn from_str(text: &str) -> Result<Rule> {
+        rule_named(text)
+    }
+}
+
+impl AnyRule for Rule {
+    const RULES: &'static [Rule] = &Rule::ALL;
+
+    fn summary(self) -> &'static str {
+        match self {
+            Rule::UnknownKey => "A key that the schema does not know",
+            Rule::MissingKey => "A key that has to be there is missing",
+            Rule::WrongType => "A value of another type, such as a text for a number",
+            Rule::WrongValue => "A value that is not in the list of the schema",
+            Rule::WrongNumber => "A number that is too small or too large",
+            Rule::WrongLength => "Too few or too many letters, items or keys",
+            Rule::WrongForm => "A text with another form than the schema wants",
+            Rule::SameItem => "The same item twice in one list",
+            Rule::Forbidden => "Something that must not be there",
+        }
+    }
+
+    fn explanation(self) -> &'static str {
+        match self {
+            Rule::UnknownKey => {
+                "Most programs ignore a key that they do not know, or refuse the file. Often it is a typing mistake, or \
+                 the key belongs to another place."
+            }
+            Rule::MissingKey => {
+                "The program needs this key. Add it, or look for a typing mistake in the keys around it."
+            }
+            Rule::WrongType => {
+                "The program expects another type here. A number in quotes is a text, and a version without quotes is a \
+                 number."
+            }
+            Rule::WrongValue => "Only the values in the list of the schema are allowed. Capital letters can count.",
+            Rule::WrongNumber => "The schema has a smallest or a largest number, or steps between the numbers.",
+            Rule::WrongLength => "The schema says how many letters, items or keys there may be.",
+            Rule::WrongForm => "The schema describes the form of the text with a pattern.",
+            Rule::SameItem => "Every item of this list may be there only once.",
+            Rule::Forbidden => "The schema does not allow this here, or not together with what stands next to it.",
+        }
+    }
+
+    fn is_error(self) -> bool {
+        true
+    }
+}
+
+pub(super) fn findings(checker: &Checker, found: Vec<Found>) -> Vec<Finding<Rule>> {
+    let tree = checker.tree;
+    let mut words = Words {
+        checker,
+        tree,
+        found: &found,
+    };
+    let mut findings: Vec<Finding<Rule>> = found.iter().filter_map(|found| words.finding(found)).collect();
+    findings.sort_by_key(|finding| (finding.place.offset, finding.rule));
+    // two parts of a schema can ask for the same
+    findings.dedup();
+    findings
+}
+
+pub(super) fn wrong_kind(tree: &Tree, kind: NodeId, version: &str, meant: &str) -> Finding<Rule> {
+    let message = format!("There is no such kind in {version}.");
+    finding_at(tree, Rule::WrongValue, kind, message, format!("Did you mean {meant}?"))
+}
+
+fn finding_at(tree: &Tree, rule: Rule, node: NodeId, message: String, fix: String) -> Finding<Rule> {
+    let span = tree.node(node).span;
+    let is_single = !tree.node(node).is_collection();
+    let place = tree.place(span.start);
+    Finding {
+        rule,
+        place,
+        end: if is_single { tree.place(span.end) } else { place },
+        message: capital(message),
+        fix,
+        line_hash: String::new(),
+    }
+}
+
+struct Words<'c, 's, 't> {
+    checker: &'c Checker<'s, 't>,
+    tree: &'t Tree<'t>,
+    found: &'c [Found],
+}
+
+impl Words<'_, '_, '_> {
+    /// `None` if another finding says the same.
+    fn finding(&mut self, found: &Found) -> Option<Finding<Rule>> {
+        let node = found.node;
+        let name = || self.name(node);
+        let (rule, place, message, fix) = match &found.mistake {
+            Mistake::UnknownKey(key, schemas) => {
+                let around = self.tree.parent(node)?;
+                let message = format!("{} is no key of {}.", shown(key), self.place_name(around));
+                (
+                    Rule::UnknownKey,
+                    node,
+                    message,
+                    self.fix_of_unknown(around, key, schemas),
+                )
+            }
+            Mistake::WrongName(key) => {
+                let around = self.tree.parent(node)?;
+                let message = format!(
+                    "The schema does not allow the key {} in {}.",
+                    shown(key),
+                    self.name(around)
+                );
+                (Rule::UnknownKey, node, message, "Its name needs another form.".into())
+            }
+            Mistake::MissingKeys(keys) => return self.missing(node, keys),
+            Mistake::MissingWith(key, others) => {
+                let message = format!(
+                    "{} has the key {}, so it also needs {}.",
+                    name(),
+                    shown(key),
+                    keys(others)
+                );
+                (Rule::MissingKey, self.start(node), message, "Add it.".into())
+            }
+            Mistake::WrongType(wanted) => {
+                let wanted = one_of(wanted.iter().map(|one| one.words()));
+                let message = format!("{} is {}, but it has to be {wanted}.", name(), self.type_of(node));
+                (Rule::WrongType, node, message, self.fix_of_type(node, &found.mistake))
+            }
+            Mistake::WrongValue(allowed) => {
+                let message = format!("{} has a value that is not allowed.", name());
+                (Rule::WrongValue, node, message, self.fix_of_value(node, allowed))
+            }
+            Mistake::TooSmall(limit, is_exclusive) => {
+                let least = if *is_exclusive { "more than" } else { "at least" };
+                let fix = format!("It has to be {least} {limit}.");
+                (Rule::WrongNumber, node, format!("{} is too small.", name()), fix)
+            }
+            Mistake::TooLarge(limit, is_exclusive) => {
+                let most = if *is_exclusive { "less than" } else { "at most" };
+                let fix = format!("It has to be {most} {limit}.");
+                (Rule::WrongNumber, node, format!("{} is too large.", name()), fix)
+            }
+            Mistake::NoMultiple(step) => {
+                let message = format!("{} is no multiple of {step}.", name());
+                (Rule::WrongNumber, node, message, "Take the next one that is.".into())
+            }
+            Mistake::WrongCount(counted, count) => {
+                let place = if *counted == Counted::Letters {
+                    node
+                } else {
+                    self.start(node)
+                };
+                let message = format!("{} has the wrong number of {}.", name(), counted.words());
+                (
+                    Rule::WrongLength,
+                    place,
+                    message,
+                    format!("Allowed: {}.", count.words()),
+                )
+            }
+            Mistake::WrongForm => {
+                let message = format!("{} does not have the form that the schema wants.", name());
+                (
+                    Rule::WrongForm,
+                    node,
+                    message,
+                    "Look for blanks, capital letters and signs.".into(),
+                )
+            }
+            Mistake::SameItem(first) => {
+                let message = format!("{} is the same as item [{first}].", name());
+                (Rule::SameItem, node, message, "Remove one of them.".into())
+            }
+            Mistake::TooManyItems(most) => {
+                let message = format!("{} is one item too many.", name());
+                (Rule::WrongLength, node, message, format!("The list ends after {most}."))
+            }
+            Mistake::NothingContained(count) => {
+                let message = format!("{} has the wrong number of items of the kind that it needs.", name());
+                let fix = format!("Allowed: {}.", count.words());
+                (Rule::WrongLength, self.start(node), message, fix)
+            }
+            Mistake::Several => {
+                let message = format!("{} fits several forms of the schema, but only one is allowed.", name());
+                (
+                    Rule::Forbidden,
+                    self.start(node),
+                    message,
+                    "Take keys out that belong to another form.".into(),
+                )
+            }
+            Mistake::Forbidden => {
+                let message = format!("{} is not allowed like this.", name());
+                (
+                    Rule::Forbidden,
+                    self.start(node),
+                    message,
+                    "Remove it, or what does not go with it.".into(),
+                )
+            }
+        };
+        Some(finding_at(self.tree, rule, place, message, fix))
+    }
+
+    /// Such as `spec in a Deployment`.
+    fn place_name(&self, node: NodeId) -> String {
+        match &self.checker.object {
+            Some((object, kind)) if *object == node => with_article(kind),
+            Some((_, kind)) => format!("{} in {}", self.name(node), with_article(kind)),
+            None => self.name(node),
+        }
+    }
+
+    /// The path of a value, or words for the whole file.
+    fn name(&self, node: NodeId) -> String {
+        if let Some((_, kind)) = self.checker.object.as_ref().filter(|(object, _)| *object == node) {
+            return format!("this {}", shown(kind));
+        }
+        let path = path_of(self.tree, node);
+        match (path.is_empty(), self.tree.documents().len()) {
+            (true, 0 | 1) => "this file".into(),
+            (true, _) => "this document".into(),
+            _ => path.to_string(),
+        }
+    }
+
+    /// The key of a map or a list, because that is where people look for it.
+    fn start(&self, node: NodeId) -> NodeId {
+        let around = self.tree.parent(node);
+        let mut entries = around.into_iter().flat_map(|around| self.tree.entries(around));
+        entries.find(|(_, value)| *value == node).map_or(node, |(key, _)| key)
+    }
+
+    /// Keys of the map that no schema of it knows.
+    fn unknown_keys(&self, map: NodeId) -> Vec<String> {
+        let known = self.checker.all_names(map);
+        let entries = self.tree.entries(map).map(|(key, _)| self.tree.value(key).into_owned());
+        entries.filter(|key| !known.contains(key)).collect()
+    }
+
+    /// Every other unknown key says which one was meant, so only the rest is named.
+    fn missing(&self, map: NodeId, missing: &[String]) -> Option<Finding<Rule>> {
+        let is_unknown = |key: &String| {
+            self.found.iter().any(|found| {
+                matches!(&found.mistake, Mistake::UnknownKey(name, _) if name == key)
+                    && self.tree.parent(found.node) == Some(map)
+            })
+        };
+        let unknown = self.unknown_keys(map);
+        let similar = |wanted: &String| {
+            unknown
+                .iter()
+                .find(|key| closest(key, missing.iter().map(String::as_str)) == Some(wanted))
+        };
+        let rest: Vec<String> = missing
+            .iter()
+            .filter(|key| !similar(key).is_some_and(is_unknown))
+            .cloned()
+            .collect();
+        if rest.is_empty() {
+            return None;
+        }
+        let message = format!("{} needs {}.", self.name(map), keys(&rest));
+        let fix = match rest.iter().find_map(similar) {
+            Some(key) => format!("Is {} a typing mistake?", shown(key)),
+            None if rest.len() == 1 => "Add it.".into(),
+            None => "Add them.".into(),
+        };
+        Some(finding_at(self.tree, Rule::MissingKey, self.start(map), message, fix))
+    }
+
+    fn fix_of_unknown(&self, map: NodeId, key: &str, schemas: &[At]) -> String {
+        const MOST_SHOWN: usize = 8;
+        let known = self.checker.names(schemas);
+        let there: Vec<String> = self
+            .tree
+            .entries(map)
+            .map(|(key, _)| self.tree.value(key).into_owned())
+            .collect();
+        // an if can have the same key as its else
+        let is_template = self.tree.is_template();
+        let free = || {
+            known
+                .iter()
+                .filter(|name| is_template || !there.contains(name))
+                .map(String::as_str)
+        };
+        if let Some(name) = closest(key, free()) {
+            return format!("Did you mean {}?", shown(name));
+        }
+        if self.checker.all_names(map).contains(key) {
+            return "It belongs to another form of this map.".into();
+        }
+        let names: Vec<String> = known.iter().map(|name| shown(name)).collect();
+        match names.len() {
+            0 => "No key is allowed there.".into(),
+            1 => format!("The only key there is {}.", names.concat()),
+            2..=MOST_SHOWN => format!("The keys there are {}.", listed(&names, MOST_SHOWN)),
+            _ => "Look for a typing mistake or a wrong indentation.".into(),
+        }
+    }
+
+    fn type_of(&self, node: NodeId) -> &'static str {
+        match self.tree.node(node).kind {
+            Kind::Map => "a map",
+            Kind::List => "a list",
+            Kind::Alias => "an alias",
+            Kind::Scalar if self.tree.node(node).style == Style::Empty => "empty",
+            Kind::Scalar => match Single::of(self.tree, node, self.tree.reading(node).yaml12) {
+                Single::Null => "null",
+                Single::Boolean(_) => "true or false",
+                Single::Number { .. } => "a number",
+                Single::Text(_) => "a text",
+            },
+        }
+    }
+
+    /// True if another entry stands behind this one.
+    fn has_next(&self, value: NodeId) -> bool {
+        let around = self.tree.parent(value);
+        let last = around.and_then(|around| self.tree.children(around).last());
+        last != Some(value)
+    }
+
+    fn fix_of_type(&self, node: NodeId, mistake: &Mistake) -> String {
+        let Mistake::WrongType(wanted) = mistake else {
+            return String::new();
+        };
+        let wants = |one: Type| wanted.contains(&one);
+        let own = self.tree.node(node);
+        let text = self.tree.value(node);
+        let is_quoted = matches!(own.style, Style::Single | Style::Double);
+        let without_quotes = || Single::of(self.tree, node, read(&text).yaml12);
+        match own.kind {
+            _ if own.style == Style::Empty && self.has_next(node) && (wants(Type::Map) || wants(Type::List)) => {
+                "If the next line belongs to it, indent that line more. Otherwise add the value, or remove the key."
+            }
+            _ if self.tree.is_tagged(node, "null") => "Add the value, or remove the key.",
+            Kind::Scalar if own.style == Style::Plain && wants(Type::Text) => "Write it in quotes.",
+            Kind::Scalar if is_quoted && wanted.iter().any(|one| one.is(&without_quotes())) => "Remove the quotes.",
+            Kind::Scalar if wants(Type::List) => "Write it as an item, with a dash in front.",
+            Kind::Map if wants(Type::List) => "Put a dash in front of each item.",
+            Kind::List if wants(Type::Map) => "Write keys with a colon, without the dashes.",
+            _ => "Look for a wrong indentation or a typing mistake.",
+        }
+        .into()
+    }
+
+    fn fix_of_value(&self, node: NodeId, allowed: &[Option<String>]) -> String {
+        const MOST_SHOWN: usize = 10;
+        let names: Vec<&str> = allowed.iter().flatten().map(String::as_str).collect();
+        let text = self.tree.value(node);
+        let similar = closest(&text, names.iter().copied()).filter(|_| self.tree.node(node).kind == Kind::Scalar);
+        if let Some(name) = similar {
+            return format!("Did you mean {}?", in_words(name));
+        }
+        let names: Vec<String> = names.into_iter().map(in_words).collect();
+        match names.len() {
+            0 => "The schema has a list of the allowed values.".into(),
+            1 => format!("The only allowed value is {}.", names.concat()),
+            _ => format!("Allowed: {}.", listed(&names, MOST_SHOWN)),
+        }
+    }
+}
+
+/// A key as in a path.
+fn shown(key: &str) -> String {
+    Path::from_iter([Step::Key(key.into())]).to_string()
+}
+
+/// A value of the schema.
+fn in_words(value: &str) -> String {
+    let is_word = !value.is_empty() && !value.contains([' ', ',', '"']);
+    if is_word { value.to_string() } else { excerpt(value) }
+}
+
+fn keys(names: &[String]) -> String {
+    const MOST_SHOWN: usize = 10;
+    let names: Vec<String> = names.iter().map(|name| shown(name)).collect();
+    let what = if names.len() == 1 { "the key" } else { "the keys" };
+    format!("{what} {}", listed(&names, MOST_SHOWN))
+}
+
+/// `a list, a map or a text`
+fn one_of(words: impl Iterator<Item = &'static str>) -> String {
+    let words: Vec<_> = words.collect();
+    match words.split_last() {
+        Some((last, [])) => (*last).to_string(),
+        Some((last, others)) => format!("{} or {last}", others.join(", ")),
+        None => String::new(),
+    }
+}
+
+fn with_article(kind: &str) -> String {
+    let article = if kind.starts_with(['A', 'E', 'I', 'O', 'U']) {
+        "an"
+    } else {
+        "a"
+    };
+    format!("{article} {}", shown(kind))
+}
+
+fn capital(message: String) -> String {
+    // a path stays as it is written
+    match message.strip_prefix("this ") {
+        Some(rest) => format!("This {rest}"),
+        None => message,
+    }
+}
+
+impl Type {
+    fn words(self) -> &'static str {
+        match self {
+            Type::Map => "a map",
+            Type::List => "a list",
+            Type::Text => "a text",
+            Type::Integer => "a whole number",
+            Type::Number => "a number",
+            Type::Boolean => "true or false",
+            Type::Null => "null",
+        }
+    }
+
+    pub(super) fn is(self, single: &Single) -> bool {
+        match single {
+            Single::Null => self == Type::Null,
+            Single::Boolean(_) => self == Type::Boolean,
+            Single::Number { is_whole, .. } => self == Type::Number || *is_whole && self == Type::Integer,
+            Single::Text(_) => self == Type::Text,
+        }
+    }
+}
+
+impl Counted {
+    fn words(self) -> &'static str {
+        match self {
+            Counted::Letters => "letters",
+            Counted::Items => "items",
+            Counted::Keys => "keys",
+        }
+    }
+}
+
+impl Count {
+    fn words(self) -> String {
+        match (self.least, self.most) {
+            (Some(least), Some(most)) if least == most => format!("exactly {least}"),
+            (Some(least), Some(most)) => format!("{least} to {most}"),
+            (Some(least), None) => format!("at least {least}"),
+            (None, Some(most)) => format!("at most {most}"),
+            (None, None) => "any".into(),
+        }
+    }
+}

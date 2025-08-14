@@ -1,5 +1,6 @@
 //! The list of all commands. Each one has a file of its own.
 
+mod built_in;
 mod changes;
 mod check;
 mod combine;
@@ -8,8 +9,11 @@ mod delete;
 mod diff;
 mod docs;
 mod edit;
+mod findings;
 mod get;
 mod json_values;
+mod judges;
+mod kustomize;
 mod lint;
 mod log;
 pub(crate) mod look;
@@ -21,9 +25,11 @@ mod patch;
 mod paths;
 mod put_back;
 mod questions;
+mod schema_files;
 mod set;
 mod split;
 mod targets;
+mod validate;
 mod version;
 mod why;
 
@@ -93,6 +99,7 @@ pub(crate) const ALL: &[Entry] = &[
     log::ENTRY,
     diff::ENTRY,
     lint::ENTRY,
+    validate::ENTRY,
     completion::ENTRY,
     version::ENTRY,
     docs::ENTRY,

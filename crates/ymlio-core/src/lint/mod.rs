@@ -25,6 +25,37 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
 
+/// What the output [`Format`]s need to know about a rule.
+pub trait AnyRule: Copy + PartialEq + fmt::Display + 'static {
+    /// All rules of this kind.
+    const RULES: &'static [Self];
+
+    /// What the rule finds, in a few words.
+    fn summary(self) -> &'static str;
+
+    /// What happens and what helps.
+    fn explanation(self) -> &'static str;
+
+    /// True if programs cannot read the file because of it.
+    fn is_error(self) -> bool;
+}
+
+impl AnyRule for Rule {
+    const RULES: &'static [Rule] = &Rule::ALL;
+
+    fn summary(self) -> &'static str {
+        self.summary()
+    }
+
+    fn explanation(self) -> &'static str {
+        self.explanation()
+    }
+
+    fn is_error(self) -> bool {
+        self.is_error()
+    }
+}
+
 /// A lint rule.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Rule {
@@ -163,6 +194,17 @@ impl Rule {
     }
 }
 
+/// The rule with this name, otherwise an error with all names.
+pub(crate) fn rule_named<Rule: AnyRule>(text: &str) -> Result<Rule> {
+    let mut rules = Rule::RULES.iter().copied();
+    rules.find(|rule| rule.to_string() == text).ok_or_else(|| {
+        let names: Vec<String> = Rule::RULES.iter().map(ToString::to_string).collect();
+        let message = format!("there is no rule {}, the rules are {}", excerpt(text), names.join(", "));
+        let hint = closest(text, names.iter().map(String::as_str)).map(|name| format!("did you mean {name}"));
+        Problem::new("no-such-rule", message, hint.unwrap_or_default())
+    })
+}
+
 impl fmt::Display for Rule {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.name())
@@ -173,21 +215,15 @@ impl FromStr for Rule {
     type Err = Problem;
 
     fn from_str(text: &str) -> Result<Rule> {
-        let names = || Rule::ALL.into_iter().map(Rule::name);
-        Rule::ALL.into_iter().find(|rule| rule.name() == text).ok_or_else(|| {
-            let known = names().collect::<Vec<_>>().join(", ");
-            let message = format!("there is no rule {}, the rules are {known}", excerpt(text));
-            let hint = closest(text, names()).map(|name| format!("did you mean {name}"));
-            Problem::new("no-such-rule", message, hint.unwrap_or_default())
-        })
+        rule_named(text)
     }
 }
 
 /// One finding.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Finding {
+pub struct Finding<AnyRule = Rule> {
     /// The rule.
-    pub rule: Rule,
+    pub rule: AnyRule,
     /// The start.
     pub place: Place,
     /// The end.
@@ -275,7 +311,7 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
     })
 }
 
-fn add_line_hashes(text: &str, findings: &mut [Finding]) {
+pub(crate) fn add_line_hashes<Rule>(text: &str, findings: &mut [Finding<Rule>]) {
     if findings.is_empty() {
         return;
     }

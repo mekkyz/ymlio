@@ -62,6 +62,30 @@ pub(super) fn read(text: &str) -> (Vec<Span>, Vec<Link>) {
     (actions, links)
 }
 
+/// From each `if` or `else` to the next `else` or `end`.
+pub(crate) fn branches(text: &str) -> Vec<Span> {
+    let (actions, links) = read(text);
+    let of = |(action, link): (&Span, &Link)| {
+        let next = link.next.filter(|_| matches!(link.role, Role::Opens | Role::Else))?;
+        let end = actions.get(next)?.start;
+        Some(Span { end, ..*action })
+    };
+    actions.iter().zip(&links).filter_map(of).collect()
+}
+
+/// From each `define` to its `end`.
+pub(crate) fn definitions(text: &str) -> Vec<Span> {
+    if !has_definition(text) {
+        return Vec::new();
+    }
+    let (actions, links) = read(text);
+    let of = |(action, link): (&Span, &Link)| {
+        let end = actions.get(link.next.filter(|_| link.role == Role::Defines)?)?.end;
+        Some(Span { end, ..*action })
+    };
+    actions.iter().zip(&links).filter_map(of).collect()
+}
+
 /// Like [`read`], but everything from a `define` to its `end` is one action.
 pub(super) fn read_without_definitions(text: &str) -> (Vec<Span>, Vec<Link>) {
     let (actions, links) = read(text);
