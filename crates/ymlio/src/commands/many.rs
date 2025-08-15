@@ -17,7 +17,10 @@ use crate::writing::write_all;
 use std::path::Path as Folder;
 use ymlio_core::suggest::{from_other_tools, needs_language};
 use ymlio_core::text::visible;
-use ymlio_core::{Path, Step, Tree, parse_named};
+use ymlio_core::{Advice, Note, Path, Step, Tree, json, parse_named};
+
+/// How many notes of the same kind there are at most.
+const MOST_SHOWN: usize = 5;
 
 /// True if the word means several files.
 pub(super) fn is_several(word: &str) -> bool {
@@ -94,8 +97,18 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     Failure::all(missing)?;
     count.check_images(call, request, word)?;
     count.say_idle(request, word);
+    let mut elsewhere = 0;
     for change in &changes {
-        say_notes(&change.place, &change.after.notes);
+        let is_shown = |note: &&Note| {
+            let is_elsewhere = note.advice == Some(Advice::ChangeOthers);
+            elsewhere += usize::from(is_elsewhere);
+            !is_elsewhere || elsewhere <= MOST_SHOWN
+        };
+        say_notes(&change.place, change.after.notes.iter().filter(is_shown));
+    }
+    if elsewhere > MOST_SHOWN {
+        let more = plural(elsewhere - MOST_SHOWN, "more file");
+        say_note(format!("{more} with the old name in other places"));
     }
     if !request.has_tag() {
         say_lacking(&count.lacking, request);
@@ -129,8 +142,7 @@ pub(super) fn say_templates(templates: &[String]) {
 
 /// Names the documents and entries that are meant and do not have the value.
 pub(super) fn say_lacking(documents: &[Lacking], request: &Request) {
-    const MOST_SHOWN: usize = 5;
-    let adds = request.steps.iter().any(|work| matches!(work, Work::Set { .. }));
+    let adds = request.steps.iter().any(Work::is_set);
     let advice = if adds { ", --create adds it" } else { "" };
     for lacking in documents.iter().take(MOST_SHOWN) {
         let line = lacking.line.map(|line| format!(":{line}")).unwrap_or_default();
@@ -138,7 +150,12 @@ pub(super) fn say_lacking(documents: &[Lacking], request: &Request) {
             Some(entry) => format!("{}: {entry}", lacking.file),
             None => format!("{}{line}", lacking.file),
         };
-        say_note(format!("{place} does not have this value and stays as it is{advice}"));
+        say_note(if request.steps.len() == 1 {
+            format!("{place} does not have this value and stays as it is{advice}")
+        } else {
+            // another path of the same call can change it
+            format!("{place} has no {}{advice}", lacking.wanted)
+        });
     }
     if documents.len() > MOST_SHOWN {
         say_note(format!("{} more do not have it", documents.len() - MOST_SHOWN));
@@ -203,7 +220,7 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
         return Some(failure.tip(tip.unwrap_or_default()));
     };
     let failure = Failure::new(conditions.no_document_has(&wanted));
-    let adds = request.steps.iter().any(|work| matches!(work, Work::Set { .. }));
+    let adds = request.steps.iter().any(Work::is_set);
     let text = std::fs::read_to_string(&lacking.file).unwrap_or_default();
     let tree = parse_named(&lacking.file, &text);
     let is_star = || {
@@ -231,7 +248,9 @@ fn similar_path(tree: &Tree, document: usize, wanted: &str) -> Option<String> {
 /// Lists what was changed. The values are not shown, because one could be a password in the public log of a build server.
 pub(super) fn say_changes(changes: &[FileChange]) {
     let word = |value: &ChangedValue| match (&value.old, &value.new) {
+        _ if value.name.is_some() || value.to.is_some() => with_values(value),
         (Some(_), Some(_)) => "changed".into(),
+        (None, None) => "sorted".into(),
         (None, _) => "new".into(),
         (Some(_), None) => "removed".into(),
     };
@@ -272,11 +291,19 @@ fn as_list(
 const LONGEST: usize = 60;
 
 fn with_values(value: &ChangedValue) -> String {
+    if let Some(name) = &value.name {
+        let has_blanks = name.trim() != name || name.contains(char::is_control);
+        let shown = if has_blanks { json::string(name) } else { name.clone() };
+        return format!("renamed to {}", one_line(&shown, LONGEST));
+    }
+    if let Some(to) = &value.to {
+        return format!("moved to {to}");
+    }
     match (&value.old, &value.new) {
         (Some(old), Some(new)) => old_and_new(old, new),
         (None, Some(new)) => format!("new: {}", one_line(new, LONGEST)),
         (Some(old), None) => format!("removed: {}", one_line(old, LONGEST)),
-        (None, None) => String::new(),
+        (None, None) => "sorted".into(),
     }
 }
 

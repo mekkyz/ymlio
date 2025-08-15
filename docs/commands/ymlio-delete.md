@@ -18,7 +18,7 @@ All paths refer to the file as it is now, so `a[0]` `a[1]` are the first two ite
 
 `--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries: with the path `services[*].ports`, `--without` `services[*].restart` is about the services that have no restart.
 
-Without `PATH`, `--document` removes this whole document (`---`) and the comments in it. A comment at the top of the file stays, or a note says that it goes. With `-` as `FILE`, the changed text is printed.
+Without `PATH`, `--document` removes a whole document with its comments. One at the top of the file stays, or a note says that it goes. `FILE:LINE` is the value on this line, also one of two equal keys. With `-` as `FILE`, the text is printed.
 
 ## Examples
 

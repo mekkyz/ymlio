@@ -38,9 +38,9 @@ then the entries are removed in all files that have them, or in none.
 they choose entries: with the path 'services[*].ports', --without
 'services[*].restart' is about the services that have no restart.
 
-Without PATH, --document removes this whole document (---) and the comments in
-it. A comment at the top of the file stays, or a note says that it goes. With -
-as FILE, the changed text is printed.",
+Without PATH, --document removes a whole document with its comments. One at the
+top of the file stays, or a note says that it goes. FILE:LINE is the value on
+this line, also one of two equal keys. With - as FILE, the text is printed.",
     usage: "FILE PATH... [OPTIONS]\nFILE:LINE [OPTIONS]\nFILE --document NUMBER|NAME [OPTIONS]",
     examples: "
   ymlio delete compose.yml services.db --dry-run
@@ -146,6 +146,8 @@ fn delete_document(call: &Call, name: &str) -> Result<Answer> {
             path,
             old: Some(old),
             new: None,
+            name: None,
+            to: None,
         }],
     };
     let mut report = Report::default();

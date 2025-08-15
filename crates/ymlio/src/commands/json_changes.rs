@@ -1,4 +1,4 @@
-//! What changed as JSON, for `set`, `delete` and `patch`.
+//! What changed as JSON, for all commands that change values.
 
 use super::json_values::{self, without_pointer};
 use super::one_file::{FileChange, is_same};
@@ -38,34 +38,45 @@ impl Report {
         let names = document_names(&before);
         let mut known = HashSet::new();
         for value in &change.values {
-            let (document, path) = (value.document, &value.place);
-            let in_tree = |tree: &Tree| {
+            let document = value.document;
+            let find = |tree: &Tree, path: &Path| {
                 let found = tree.find(document, path).ok()?;
-                Some((text_in(tree, document, path, found.value), tree.line_number(&found)))
+                let text = text_in(tree, document, path, found.value);
+                Some((Some(text), tree.line_number(&found)))
             };
             // a later pair can have changed a value again, or have put another one around it
-            let old = in_tree(&before);
-            let new = value.new.as_ref().and_then(|_| in_tree(&after));
-            let Some(what) = what_changed(&old, &new) else {
-                continue;
-            };
-            // an alias can be as before and have a new value
-            let has_same_text = || old.as_ref().map(|(text, _)| text) == new.as_ref().map(|(text, _)| text);
-            let is_as_before = || is_same((&before, path), (&after, path), document) && has_same_text();
-            let tree = if new.is_some() { &after } else { &before };
-            let shown = without_pointer(tree, document, path).to_string();
-            if what == "changed" && is_as_before() || !known.insert((document, shown.clone())) {
-                continue;
-            }
-            let mut fields = fields(&change.place, &names, document, &shown, what);
-            for (name, found) in [("old", old), ("new", new)] {
-                let Some((text, line)) = found else { continue };
-                if is_trial {
-                    fields.push(format!("\"{name}\": {}", json::string(&text)));
+            let mut places = vec![match &value.to {
+                Some(_) => (&value.place, find(&before, &value.place), None),
+                None if value.is_removed() => {
+                    // one of two equal keys has only a line
+                    let typed = || Some((None, value.line.parse().ok()?));
+                    (&value.place, find(&before, &value.place).or_else(typed), None)
                 }
-                fields.push(format!("\"{name}_line\": {line}"));
+                None => (&value.place, find(&before, &value.place), find(&after, &value.place)),
+            }];
+            places.extend(value.to.as_ref().map(|to| (to, None, find(&after, to))));
+            for (path, old, new) in places {
+                let Some(what) = what_changed(&old, &new) else {
+                    continue;
+                };
+                // an alias can be as before and have a new value
+                let has_same_text = || old.as_ref().map(|(text, _)| text) == new.as_ref().map(|(text, _)| text);
+                let is_as_before = || is_same((&before, path), (&after, path), document) && has_same_text();
+                let tree = if new.is_some() { &after } else { &before };
+                let shown = without_pointer(tree, document, path).to_string();
+                if what == "changed" && is_as_before() || !known.insert((document, shown.clone())) {
+                    continue;
+                }
+                let mut fields = fields(&change.place, &names, document, &shown, what);
+                for (name, found) in [("old", old), ("new", new)] {
+                    let Some((text, line)) = found else { continue };
+                    if let Some(text) = text.filter(|_| is_trial) {
+                        fields.push(format!("\"{name}\": {}", json::string(&text)));
+                    }
+                    fields.push(format!("\"{name}_line\": {line}"));
+                }
+                self.changes.push(object(&fields));
             }
-            self.changes.push(object(&fields));
         }
     }
 

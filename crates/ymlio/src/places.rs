@@ -11,7 +11,7 @@ use clap::{Arg, ArgAction, Command};
 use std::collections::HashMap;
 use ymlio_core::suggest::{closest, closest_address, from_other_tools, needs_language, paths};
 use ymlio_core::text::visible;
-use ymlio_core::{Address, DocumentTitle, Found, Match, NodeId, Path, Problem, Style, Tree, is_yaml_name};
+use ymlio_core::{Address, DocumentTitle, DoubleKey, Found, Match, NodeId, Path, Problem, Style, Tree, is_yaml_name};
 
 /// A file with a line and a column if they are given, as in `compose.yml:14:7`.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -63,6 +63,8 @@ pub(crate) enum Wanted {
         typed: String,
         line: usize,
         column: Option<usize>,
+        /// The key on the line is meant and not the value.
+        is_key: bool,
     },
 }
 
@@ -89,6 +91,18 @@ impl Wanted {
             typed: typed.to_string(),
             line,
             column,
+            is_key: false,
+        })
+    }
+
+    /// The key of `FILE:LINE`.
+    pub(crate) fn key_on_line(typed: &str, named: &Named) -> Option<Wanted> {
+        let (line, column) = named.line?;
+        Some(Wanted::Line {
+            typed: typed.to_string(),
+            line,
+            column,
+            is_key: true,
         })
     }
 
@@ -138,7 +152,9 @@ pub(crate) fn lists_them(file: &str, address: &Address) -> String {
 
 /// True for a command such as `why`, which refuses a path with `[*]`.
 pub(crate) fn takes_one_value(call: &Call) -> bool {
-    !["ymlio get", "ymlio paths", "ymlio set", "ymlio delete"].contains(&call.command().as_str())
+    const WITH_STAR: [&str; 6] = ["get", "paths", "set", "delete", "rename", "sort"];
+    let command = call.command();
+    !WITH_STAR.contains(&command.strip_prefix("ymlio ").unwrap_or(&command))
 }
 
 /// `set --tag` only changes what is there.
@@ -408,11 +424,19 @@ impl Choice {
     pub(crate) fn one(&self, call: &Call, source: &Source, tree: &Tree, wanted: &Wanted) -> Result<(usize, Path)> {
         let wrong = |problem| self.explain(call, source, tree, wanted, problem);
         let document = self.document.as_deref();
-        let (typed, line, column) = match wanted {
-            Wanted::Line { typed, line, column } => (typed, line, column),
+        let (typed, found) = match wanted {
             Wanted::Path { address, .. } => return tree.choose(address, document).map_err(wrong),
+            Wanted::Line {
+                typed,
+                line,
+                column,
+                is_key: true,
+            } => (typed, tree.locate_key(*line, *column)),
+            Wanted::Line {
+                typed, line, column, ..
+            } => (typed, tree.locate_line(*line, *column)),
         };
-        let found = tree.locate_line(*line, *column).map_err(wrong)?;
+        let found = found.map_err(wrong)?;
         if let Some(document) = document
             && tree.choose_document(&Path::default(), Some(document)).map_err(wrong)? != found.0
         {
@@ -542,6 +566,18 @@ impl Choice {
                 "{} takes the first one",
                 call.corrected(typed, &with_column)
             )));
+        }
+        if let ("ymlio rename", "double-key", Some(place)) = (call.command().as_str(), problem.code, problem.place)
+            && let Some(key) = call.values("words").last()
+        {
+            let (file, line, key) = (shell_word(&source.name), place.line, shell_word(key));
+            let failure = Failure::new(problem.message).in_file(name);
+            return failure.tip(format!("ymlio rename {file}:{line} {key} takes the one on line {line}"));
+        }
+        if problem.code == "double-key"
+            && let Some(tip) = removes_twin(source, tree, &problem)
+        {
+            return Failure::from(Problem { hint: tip, ..problem }).in_file(name);
         }
         if problem.code == "no-such-document"
             && let Some(wrong) = &self.document
@@ -692,6 +728,26 @@ impl Choice {
             .or_else(|problem| chosen.unwrap_or(Err(problem)))
             .unwrap_or_else(|_| tree.closest_document(address))
     }
+}
+
+/// The command that removes the first one of two equal keys. Most programs do not read that one.
+fn removes_twin(source: &Source, tree: &Tree, problem: &Problem) -> Option<String> {
+    if tree.is_template() || source.name == STANDARD_INPUT || tree.text() != source.text {
+        return None;
+    }
+    let is_meant = |double: &DoubleKey| Some(tree.place(tree.node(double.second).span.start)) == problem.place;
+    let first = tree.double_keys().into_iter().find(is_meant)?.first;
+    let first = tree.place(tree.node(first).span.start);
+    let leads_to = |column| tree.locate_line(first.line, column).ok();
+    let place = if leads_to(None).is_some_and(|found| leads_to(Some(first.column)) == Some(found)) {
+        first.line.to_string()
+    } else {
+        format!("{}:{}", first.line, first.column)
+    };
+    let file = shell_word(&source.name);
+    Some(format!(
+        "ymlio delete {file}:{place} removes the first one, which most programs do not read"
+    ))
 }
 
 /// ymlio does not make a list of a single entry, because the program that reads the file may not take one.

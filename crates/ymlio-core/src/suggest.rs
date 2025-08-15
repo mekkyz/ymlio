@@ -374,10 +374,16 @@ pub fn from_other_tools(typed: &str) -> Option<Address> {
                 // such as [name=web]
                 None => steps.extend(format!("[{text}]").parse::<Address>().ok()?.0),
             }
-            rest = after;
+            let without_mark = after.strip_prefix('?');
+            is_other |= without_mark.is_some();
+            rest = without_mark.unwrap_or(after);
             continue;
         }
         let (key, after) = rest.split_at(rest.find(['.', '[']).unwrap_or(rest.len()));
+        // jq has a question mark behind a key that can be missing
+        let without_mark = key.strip_suffix('?');
+        is_other |= without_mark.is_some();
+        let key = without_mark.unwrap_or(key);
         if key.is_empty() || key != "*" && key.contains(['"', '\'', '*', '|', '(']) {
             return None;
         }
@@ -675,6 +681,9 @@ mod tests {
             ("..image", "[**].image"),
             ("$..image", "[**].image"),
             (".. | .image", "[**].image"),
+            (".. | .image?", "[**].image"),
+            (".services[]?.image?", "services[*].image"),
+            (".services?.web", "services.web"),
             ("$.spec..containers[*].image", "spec[**].containers[*].image"),
             (".spec.containers[name=web].image", "spec.containers[name=web].image"),
             ("types[\"@types/node\"]", "types.@types/node"),

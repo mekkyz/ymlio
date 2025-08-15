@@ -2123,11 +2123,22 @@ fn one_note_counts_the_documents_of_a_file_that_lack_the_value() {
     two.says(
         0,
         &[
-            "7 documents with kind=A have no spec.x and",
-            "1 document with kind=A has no spec.y and",
+            // the other value changes them
+            "7 documents with kind=A have no spec.x\n",
+            "1 document with kind=A has no spec.y\n",
         ],
     );
     assert!(!two.messages.contains("--create"));
+    let folder = Workplace::new(&[("k/a.yml", "kind: A\nx: 1\n"), ("k/b.yml", "kind: A\ny: 1\n")]);
+    let two = folder.run(&["set", "k", "x", "5", "y", "2", "--where", "kind=A"]);
+    two.says(
+        0,
+        &[
+            "note: k/a.yml has no y, --create adds it\n",
+            "note: k/b.yml has no x, --create adds it\n",
+            "2 values in 2 files changed",
+        ],
+    );
 }
 
 /// Runs the first command of ymlio in the tips, as somebody would copy it.

@@ -31,6 +31,10 @@ fn the_tab_key_completes_commands_and_the_keys_of_the_file() {
         ["services.web.ports.0", "services.web.ports.1"]
     );
     assert_eq!(
+        values(&["rename", "compose.yml", "services.d"]),
+        values(&["get", "compose.yml", "services.d"])
+    );
+    assert_eq!(
         values(&["split", "compose.yml", "--at", "serv"]),
         ["services", "services.db", "services.web"]
     );

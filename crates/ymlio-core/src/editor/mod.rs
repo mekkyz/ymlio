@@ -12,7 +12,10 @@ mod together;
 pub(crate) mod unsaid;
 mod words;
 
-pub(crate) use new_entry::{NewEntry, comma_after, common_break, entry_text, flow_pieces, insert, json_text};
+pub(crate) use new_entry::{
+    NewEntry, comma_after, common_break, entry_text, flow_pieces, has_blank_lines, insert, json_text,
+    pieces_in_brackets,
+};
 pub(crate) use new_value::{adapted_breaks, as_json, check_value, in_file_form, other_number_note};
 pub(crate) use together::{Moves, TruePath};
 
@@ -78,6 +81,9 @@ pub struct Editor<'t> {
     /// `None` after a step of another kind.
     sets: Option<Vec<SetStep>>,
 }
+
+/// A problem comes with the number of its document.
+pub(crate) type InDocument<T> = std::result::Result<T, (usize, Problem)>;
 
 #[derive(Clone, Debug)]
 struct SetStep {
@@ -150,16 +156,30 @@ impl<'t> Editor<'t> {
         self.step(|places| delete::delete(places, document, path))
     }
 
+    /// Deletes the entry on a line, also if its map has the same key twice. Lines and columns count from 1.
+    pub fn delete_on_line(&mut self, line: usize, column: Option<usize>) -> Result<&mut Self> {
+        self.step(|places| delete::delete_on_line(places, line, column))
+    }
+
     /// Replaces a value by the edited text from [`Tree::edit_text`]. Lines that were not edited stay the same.
     pub fn replace(&mut self, document: usize, path: &Path, edited: &str) -> Result<&mut Self> {
         self.step(|places| edit_text::replace(places, document, path, edited))
     }
 
     pub(crate) fn step(&mut self, change: impl FnOnce(&Places) -> Result<Done>) -> Result<&mut Self> {
+        self.step_in_documents(|places| change(places).map_err(|problem| (0, problem)))
+            .map_err(|(_, problem)| problem)
+    }
+
+    /// The same if a problem comes with the number of its document.
+    pub(crate) fn step_in_documents(
+        &mut self,
+        change: impl FnOnce(&Places) -> InDocument<Done>,
+    ) -> InDocument<&mut Self> {
         let mut tree = read_again(&self.text, self.syntax);
         tree.json = self.json;
         let done = change(&Places::new(&tree).with_moves(&self.moves));
-        let mut done = done.map_err(|problem| self.moves.true_problem(problem))?;
+        let mut done = done.map_err(|(document, problem)| (document, self.moves.true_problem(problem)))?;
         self.write(&mut done);
         self.changes.extend(done.changes);
         self.notes.extend(done.notes);
@@ -697,28 +717,38 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
     }
 }
 
-const FOLLOWS_ANCHOR: &str = "gets the new value too";
+pub(crate) const FOLLOWS_ANCHOR: &str = "gets the new value too";
 
 /// A change inside an anchored value also affects its aliases, and the aliases of what they are in.
 /// `key` is the one that comes or goes if `changed` is a map.
 pub(crate) fn alias_notes(places: &Places, changed: NodeId, key: Option<&str>) -> Vec<Note> {
+    notes_at_aliases(places, &[changed], key, FOLLOWS_ANCHOR)
+}
+
+/// `what` says what the aliases get.
+pub(crate) fn notes_at_aliases(places: &Places, changed: &[NodeId], key: Option<&str>, what: &str) -> Vec<Note> {
     let tree = places.tree;
     if tree.anchors().are_unused() {
         return Vec::new();
     }
     let mut affected = Affected::default();
-    affected.add(places, changed, key.map(str::to_string));
-    let root = places.root(tree.node(changed).document as usize);
+    for changed in changed {
+        affected.add(places, *changed, key.map(str::to_string));
+    }
+    let documents: HashSet<_> = changed.iter().map(|id| tree.node(*id).document).collect();
+    let roots = tree
+        .roots()
+        .filter(|root| documents.contains(&tree.node(*root).document));
     let mut notes = Vec::new();
     // an anchor comes before its aliases, so everything in it was already looked at
-    for id in root.into_iter().flat_map(|root| tree.aliases_below(root)) {
+    for id in roots.flat_map(|root| tree.aliases_below(root)) {
         let Some(target) = tree.anchors().target(id) else {
             continue;
         };
         let Some(keys) = affected.0.get(&target).cloned() else {
             continue;
         };
-        let message = format!("the alias *{} {FOLLOWS_ANCHOR}", tree.alias(id));
+        let message = format!("the alias *{} {what}", tree.alias(id));
         notes.push(Note::new(message).at(tree.place_of(id)));
         match merging_map(tree, id) {
             Some(map) => {

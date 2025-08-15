@@ -16,8 +16,8 @@ use crate::places::{Choice, Named, Wanted, has_value, line_in_list};
 use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
 use ymlio_core::{
-    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Position, Problem, ReadAs, SetOptions, Step,
-    Tree,
+    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Position, Problem, ReadAs, SetOptions,
+    SortOptions, Step, Tree,
 };
 
 pub(super) struct FileChange {
@@ -35,7 +35,7 @@ pub(super) struct Lacking {
     pub(super) line: Option<usize>,
     pub(super) entry: Option<Path>,
     /// The path that was asked for.
-    wanted: String,
+    pub(super) wanted: String,
 }
 
 /// What was found in all files together.
@@ -131,7 +131,14 @@ impl Count {
             return condition;
         }
         let path = |(spelling, work): (&Option<Spelling>, &Work)| {
-            let failure = spelling.as_ref()?.mistake(call, &words, &paths)?;
+            let spelling = spelling.as_ref()?;
+            if let Work::Rename { wanted, name } = work
+                && spelling.means(|meant| wanted.address().and_then(|old| meant.key_beside(old)) == Some(name))
+            {
+                // an earlier call has renamed it
+                return None;
+            }
+            let failure = spelling.mistake(call, &words, &paths)?;
             Some(if work.can_add() {
                 failure.tip("--create adds it as a new key")
             } else {
@@ -201,20 +208,22 @@ impl Count {
         for work in &request.steps {
             let path = work.wanted().address().map(ToString::to_string).unwrap_or_default();
             let count = self.lacking.iter().filter(|lacking| lacking.wanted == path).count();
-            if count == 0 || !matches!(work, Work::Set { .. }) {
+            if count == 0 || !work.is_set() {
                 continue;
             }
-            let (have, stay) = if count == 1 {
-                ("has", "stays as it is")
-            } else {
-                ("have", "stay as they are")
+            let have = if count == 1 { "has" } else { "have" };
+            // another path of the same call can change them
+            let stay = match (request.steps.len(), count) {
+                (1, 1) => " and stays as it is",
+                (1, _) => " and stay as they are",
+                _ => "",
             };
             let what = format!(
                 "{} {}",
                 plural(count, "document"),
                 request.choice.conditions().in_words()
             );
-            say_note(format!("{place}: {what} {have} no {path} and {stay}"));
+            say_note(format!("{place}: {what} {have} no {path}{stay}"));
         }
     }
 
@@ -241,7 +250,7 @@ impl Count {
         let (mut failures, mut gone) = (Vec::new(), Vec::new());
         let deeper: String = self.conditions.iter().map(Spelling::but_deeper).collect();
         let mut works = self.seen.iter().zip(&request.steps);
-        if works.any(|(seen, work)| seen.has_target && matches!(work, Work::Delete { .. })) {
+        if works.any(|(seen, work)| seen.has_target && !work.is_set()) {
             let stop = |message| Failure::new(message).in_file(shown_name(place.0)).tip(TAKE_AWAY);
             failures.extend(self.idle(request).map(stop));
         }
@@ -251,7 +260,7 @@ impl Count {
             let Some(failure) = seen.failure(call, request, work, place, spelling, similar.unwrap_or_default()) else {
                 continue;
             };
-            if seen.has_start && matches!(work, Work::Delete { .. }) {
+            if seen.has_start && !work.is_set() {
                 gone.extend(
                     failure
                         .messages
@@ -283,10 +292,10 @@ impl Count {
 fn only_deeper(call: &Call, request: &Request, spelling: &Spelling, condition: &Condition) -> Option<Failure> {
     let (message, deeper) = spelling.only_deeper(call)?;
     let failure = Failure::new(message);
-    let only_deletes = request.steps.iter().all(|work| matches!(work, Work::Delete { .. }));
+    let only_takes = !request.steps.iter().any(Work::is_set);
     if !condition.is_without {
         // what no --where fits is not deleted, and a script can run it again
-        return (!only_deletes).then(|| failure.tip(deeper));
+        return (!only_takes).then(|| failure.tip(deeper));
     }
     let same = || {
         let conditions = request.choice.conditions().iter();
@@ -332,8 +341,9 @@ impl Changing<'_> {
         let mut editor = Editor::new(self.tree).map_err(in_file)?;
         let mut values = Vec::new();
         let (mut is_meant, mut deleted) = (false, Deleted::default());
+        let mut sorted = Vec::new();
         for (number, work) in self.request.steps.iter().enumerate() {
-            let is_set = matches!(work, Work::Set { .. });
+            let is_set = work.is_set();
             // an earlier step may have added the place of this one, but paths to delete belong to the old text
             let text = editor.text().to_string();
             let again = (number > 0 && is_set).then(|| self.tree.read_again(&text));
@@ -348,41 +358,68 @@ impl Changing<'_> {
                 values.extend(self.set(work, again.as_ref().unwrap_or(self.tree), found, &mut editor, count)?);
                 continue;
             }
+            if let Work::Rename { wanted, name } = work {
+                values.extend(self.new_names(wanted, found, name, &mut editor)?);
+                continue;
+            }
+            if let Work::Move { wanted, to } = work {
+                values.extend(self.new_places(wanted, &found, to, &mut editor)?);
+                continue;
+            }
+            if let Work::Sort { options, .. } = work {
+                let count = found.len();
+                let found = found.into_iter().filter(|place| self.can_sort(work, options, place));
+                let found: Vec<_> = found.collect();
+                if found.is_empty() && count > 0 && !self.is_one_of_several {
+                    return Err(nothing_to_sort(work, count).in_file(self.source.shown_name()));
+                }
+                sorted.extend(found);
+                continue;
+            }
             let choice = &self.request.choice;
             let explain = |problem| choice.explain(self.call, self.source, self.tree, work.wanted(), problem);
             for (document, path) in found {
                 let (line, old) = old_value(self.tree, document, &path).unzip();
-                if deleted.add(self.tree, document, path.clone()).map_err(explain)? {
+                if deleted
+                    .add(self.tree, document, path.clone(), work.wanted())
+                    .map_err(explain)?
+                {
                     values.push(ChangedValue {
                         document,
-                        line: line.unwrap_or_default(),
+                        line: line.unwrap_or_else(|| typed_line(work.wanted())),
                         line_after: None,
                         place: path.clone(),
                         path,
-                        old,
+                        // one of two equal keys has no path
+                        old: Some(old.unwrap_or_default()),
                         new: None,
+                        name: None,
+                        to: None,
                     });
                 }
             }
         }
         editor.keep_aliases();
         count.other_files += usize::from(!is_meant);
+        self.sort(&sorted, &mut editor)?;
         if values.is_empty() && editor.text() == self.tree.text() {
             return Ok(None);
         }
         let has_star = self.request.has_star();
         deleted.delete(&mut editor, has_star).map_err(in_file)?;
         let mut after = editor.finish().map_err(in_file)?;
+        values.extend(self.new_orders(&after.changes));
         let written = self.tree.read_again(&after.text);
         // a place such as `users[+].name` is not found again
         let has_place = |path: &Path| !path.steps().contains(&Step::NewItem);
-        for value in values
-            .iter_mut()
-            .filter(|value| value.new.is_some() && has_place(&value.path))
-        {
+        for value in values.iter_mut().filter(|value| !value.is_removed()) {
+            let place = value.to.as_ref().unwrap_or(&value.path);
+            if !has_place(place) {
+                continue;
+            }
             // a later step can have replaced all of the map around it
             let around = |path: &Path| path.split_last().map(|(around, _)| around);
-            let mut ways = std::iter::successors(Some(value.path.clone()), around);
+            let mut ways = std::iter::successors(Some(place.clone()), around);
             let found = ways.find_map(|path| written.find(value.document, &path).ok());
             value.line_after = found.map(|found| line_in_list(&written, &found));
         }
@@ -409,6 +446,102 @@ impl Changing<'_> {
             after,
             values,
         }))
+    }
+
+    /// The maps and lists with another order, from the top of the file to its end.
+    fn new_orders(&self, changes: &[Change]) -> Vec<ChangedValue> {
+        let sorted = changes.iter().filter(|change| change.action == Action::Sort);
+        let mut found: Vec<_> = sorted
+            .filter_map(|change| Some((change, self.tree.find(change.document, &change.path).ok()?)))
+            .collect();
+        found.sort_by_key(|(_, found)| self.tree.node(found.value).span.start);
+        let value = |(change, found): (&Change, ymlio_core::Found)| ChangedValue {
+            document: change.document,
+            line: line_in_list(self.tree, &found),
+            line_after: None,
+            path: change.path.clone(),
+            place: change.path.clone(),
+            old: None,
+            new: None,
+            name: None,
+            to: None,
+        };
+        found.into_iter().map(value).collect()
+    }
+
+    /// A star leads to single values too, and `[**]` to lists that nobody thought of.
+    fn can_sort(&self, work: &Work, options: &SortOptions, (document, path): &(usize, Path)) -> bool {
+        let kind = self
+            .tree
+            .find(*document, path)
+            .map(|found| self.tree.node(found.value).kind);
+        let is_deep = work.wanted().address().is_some_and(Address::is_only_for_existing);
+        let takes_lists = !is_deep || options.values || options.by.is_some();
+        !work.has_star() || kind.is_ok_and(|kind| kind == Kind::Map || kind == Kind::List && takes_lists)
+    }
+
+    /// Renames the keys, each one once however its path is written, and lists them.
+    fn new_names(
+        &self,
+        wanted: &Wanted,
+        found: Vec<(usize, Path)>,
+        name: &str,
+        editor: &mut Editor,
+    ) -> Result<Vec<ChangedValue>> {
+        self.rename(wanted, &found, name, editor)?;
+        let is_new = |(_, path): &&(usize, Path)| path.steps().last().and_then(Step::as_key) != Some(name);
+        let line = |(document, path): &(usize, Path)| match wanted {
+            Wanted::Line { .. } => typed_line(wanted),
+            Wanted::Path { .. } => old_value(self.tree, *document, path).unzip().0.unwrap_or_default(),
+        };
+        // a renamed key can be inside of another one
+        let names: HashSet<_> = found.iter().collect();
+        let renamed = |(document, path): &(usize, Path)| {
+            let steps = path.steps().iter().enumerate().map(|(index, step)| {
+                let start: Path = path.steps().iter().take(index + 1).cloned().collect();
+                match names.contains(&(*document, start)) {
+                    true => Step::Key(name.to_string()),
+                    false => step.clone(),
+                }
+            });
+            steps.collect()
+        };
+        let value = |place: &(usize, Path)| ChangedValue {
+            document: place.0,
+            line: line(place),
+            line_after: None,
+            path: place.1.clone(),
+            place: place.1.clone(),
+            old: None,
+            new: None,
+            name: Some(name.to_string()),
+            to: Some(renamed(place)),
+        };
+        Ok(found.iter().filter(is_new).map(value).collect())
+    }
+
+    /// Moves the entries and lists the ones with another path.
+    fn new_places(
+        &self,
+        wanted: &Wanted,
+        found: &[(usize, Path)],
+        to: &Address,
+        editor: &mut Editor,
+    ) -> Result<Vec<ChangedValue>> {
+        let new = self.move_entries(wanted, found, to, editor)?;
+        let changed = found.iter().zip(new).filter(|((_, path), new)| path != new);
+        let value = |((document, path), new): (&(usize, Path), Path)| ChangedValue {
+            document: *document,
+            line: old_value(self.tree, *document, path).unzip().0.unwrap_or_default(),
+            line_after: None,
+            path: path.clone(),
+            place: path.clone(),
+            old: None,
+            new: None,
+            name: None,
+            to: Some(new),
+        };
+        Ok(changed.map(value).collect())
     }
 
     /// Names a key such as `services[*].image` if a path with a star adds `images` next to it.
@@ -719,6 +852,8 @@ fn changed_values(now: &Tree, places: Vec<(usize, Path)>, editor: &Editor, count
             new: Some(text_of(&after, document, &path)),
             path,
             place,
+            name: None,
+            to: None,
         });
     }
     values
@@ -732,6 +867,27 @@ fn lists_values(call: &Call, choice: &Choice, wanted: &Wanted) -> Option<String>
         command = format!("{command} {}", choice.as_words(address));
     }
     Some(format!("{command} lists what is there"))
+}
+
+/// The failure if a path with a star leads only to values that are not sorted.
+fn nothing_to_sort(work: &Work, count: usize) -> Failure {
+    let path = work.wanted().address().map(ToString::to_string).unwrap_or_default();
+    let failure = Failure::new(format!(
+        "{} at {path}, but no map that can be sorted",
+        plural(count, "value")
+    ));
+    if work.wanted().address().is_some_and(Address::is_only_for_existing) {
+        failure.tip("--by or --values also sorts lists")
+    } else {
+        failure
+    }
+}
+
+fn typed_line(wanted: &Wanted) -> String {
+    match wanted {
+        Wanted::Line { line, .. } => line.to_string(),
+        Wanted::Path { .. } => String::new(),
+    }
 }
 
 fn old_value(tree: &Tree, document: usize, path: &Path) -> Option<(String, String)> {

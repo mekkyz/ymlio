@@ -116,7 +116,7 @@ impl Operation<'_> {
         let mut place = self.place.clone();
         for other in later {
             let is_lost = match other.action {
-                Action::Add(_) => false,
+                Action::Add(_) | Action::Rename(_) | Action::Sort | Action::Move(_) => false,
                 Action::Replace(_) => other.is_around(&place),
                 Action::Delete => other.is_around(&place) || !is_removed && other.place == place,
             };
@@ -136,7 +136,7 @@ impl Operation<'_> {
             match other.action {
                 Action::Add(_) if other.place == place || other.is_around(&place) => return (None, true),
                 Action::Replace(_) => is_in_new_value |= other.is_around(&place),
-                Action::Add(_) | Action::Delete => {}
+                _ => {}
             }
             other.move_items(&mut place, matches!(other.action, Action::Delete));
         }

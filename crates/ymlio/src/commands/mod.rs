@@ -17,6 +17,7 @@ mod log;
 pub(crate) mod look;
 mod many;
 mod merge;
+mod move_entry;
 mod one_file;
 mod parts;
 mod patch;
@@ -24,7 +25,9 @@ mod patched;
 mod paths;
 mod put_back;
 mod questions;
+mod rename;
 mod set;
+mod sort;
 mod split;
 mod targets;
 mod version;
@@ -89,6 +92,9 @@ pub(crate) const ALL: &[Entry] = &[
     get::ENTRY,
     set::ENTRY,
     delete::ENTRY,
+    rename::ENTRY,
+    move_entry::ENTRY,
+    sort::ENTRY,
     edit::ENTRY,
     patch::ENTRY,
     paths::ENTRY,
@@ -102,7 +108,7 @@ pub(crate) const ALL: &[Entry] = &[
 ];
 
 /// Commands that had `--format json` in 1.0 leave standard output empty after an error.
-const WITH_JSON_ERRORS: [&str; 5] = ["get", "paths", "set", "delete", "patch"];
+const WITH_JSON_ERRORS: [&str; 8] = ["get", "paths", "set", "delete", "patch", "move", "rename", "sort"];
 
 pub(crate) fn prints_errors_as_json(arguments: &[String]) -> bool {
     let words = arguments.iter().take_while(|word| *word != "--");

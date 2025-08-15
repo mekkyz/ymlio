@@ -23,7 +23,16 @@ pub(crate) fn common<Item: Eq + Hash>(old: &[Item], new: &[Item]) -> Vec<(usize,
     let old_middle = old_rest.get(..old_rest.len() - behind).unwrap_or_default();
     let new_middle = new_rest.get(..new_rest.len() - behind).unwrap_or_default();
     let mut pairs: Vec<_> = (0..before).map(|place| (place, place)).collect();
-    let middle = shortest_way(old_middle, new_middle).unwrap_or_else(|| between_anchors(old_middle, new_middle));
+    let middle = shortest_way(old_middle, new_middle).unwrap_or_else(|| {
+        let anchored = between_anchors(old_middle, new_middle);
+        // such as one key that changed at thousands of places
+        let in_place = same_places(old_middle, new_middle);
+        if in_place.len() > anchored.len() {
+            in_place
+        } else {
+            anchored
+        }
+    });
     pairs.extend(middle.into_iter().map(|(one, two)| (one + before, two + before)));
     pairs.extend((0..behind).map(|place| (old.len() - behind + place, new.len() - behind + place)));
     pairs
@@ -49,6 +58,13 @@ pub(crate) fn changes<Item: Eq + Hash>(old: &[Item], new: &[Item]) -> Vec<Change
         (old_start, new_start) = (old_end + 1, new_end + 1);
     }
     changes
+}
+
+/// Equal items at the same position, if both sides have as many.
+fn same_places<Item: Eq>(old: &[Item], new: &[Item]) -> Vec<(usize, usize)> {
+    let pairs = old.iter().zip(new).enumerate().filter(|_| old.len() == new.len());
+    let same = pairs.filter(|(_, (one, two))| one == two);
+    same.map(|(place, _)| (place, place)).collect()
 }
 
 /// Splits long inputs at items that are unique on both sides.

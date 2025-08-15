@@ -243,6 +243,12 @@ impl Nodes {
     }
 }
 
+impl Nodes {
+    fn contains(&self, id: NodeId) -> bool {
+        id.0.get() as usize <= self.0.len()
+    }
+}
+
 impl Index<NodeId> for Nodes {
     type Output = Node;
 
@@ -399,6 +405,10 @@ impl<'text> Tree<'text> {
     /// A node of this tree.
     pub fn node(&self, id: NodeId) -> &Node {
         &self.nodes[id]
+    }
+
+    pub(crate) fn has_node(&self, id: NodeId) -> bool {
+        self.nodes.contains(id)
     }
 
     /// The map or list that contains a node.

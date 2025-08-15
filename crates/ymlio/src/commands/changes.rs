@@ -14,10 +14,11 @@ use crate::spelling::has_entries;
 use crate::writing::save;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::str::FromStr;
 use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
-    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Step, Style, Tree,
-    delete_order, is_go_action, is_helm_action, json, parse, shown_action,
+    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, SortOptions, Step,
+    Style, Tree, delete_order, is_go_action, is_helm_action, json, parse, shown_action,
 };
 
 /// The tip for the one of several entries that cannot change. An example has to leave it out.
@@ -66,12 +67,34 @@ pub(super) enum Work {
     Delete {
         wanted: Wanted,
     },
+    Rename {
+        wanted: Wanted,
+        name: String,
+    },
+    Sort {
+        wanted: Wanted,
+        options: SortOptions,
+    },
+    Move {
+        wanted: Wanted,
+        to: Address,
+    },
 }
 
 impl Work {
     pub(super) fn wanted(&self) -> &Wanted {
-        let (Work::Set { wanted, .. } | Work::Tag { wanted, .. } | Work::Delete { wanted }) = self;
+        let (Work::Set { wanted, .. }
+        | Work::Tag { wanted, .. }
+        | Work::Delete { wanted }
+        | Work::Rename { wanted, .. }
+        | Work::Sort { wanted, .. }
+        | Work::Move { wanted, .. }) = self;
         wanted
+    }
+
+    /// The other ones never add a value.
+    pub(super) fn is_set(&self) -> bool {
+        matches!(self, Work::Set { .. })
     }
 
     pub(super) fn has_star(&self) -> bool {
@@ -81,14 +104,13 @@ impl Work {
     /// `[**]` leads only to what is there.
     pub(super) fn can_add(&self) -> bool {
         let is_for_existing = |address: &Address| address.is_only_for_existing();
-        matches!(self, Work::Set { .. }) && !self.wanted().address().is_some_and(is_for_existing)
+        self.is_set() && !self.wanted().address().is_some_and(is_for_existing)
     }
 
     /// True if one file gets this value also where it is missing.
     pub(super) fn creates(&self, request: &Request) -> bool {
         let wants_missing = |address| request.choice.conditions().wants_missing(address);
-        let is_set = matches!(self, Work::Set { .. });
-        is_set && (request.options.creates_path || self.wanted().address().is_some_and(wants_missing))
+        self.is_set() && (request.options.creates_path || self.wanted().address().is_some_and(wants_missing))
     }
 }
 
@@ -113,7 +135,12 @@ impl Request {
     pub(super) fn with_other_path(&self, path: &Address, other: &Address) -> Request {
         let mut steps = self.steps.clone();
         for work in &mut steps {
-            let (Work::Set { wanted, .. } | Work::Tag { wanted, .. } | Work::Delete { wanted }) = work;
+            let (Work::Set { wanted, .. }
+            | Work::Tag { wanted, .. }
+            | Work::Delete { wanted }
+            | Work::Rename { wanted, .. }
+            | Work::Sort { wanted, .. }
+            | Work::Move { wanted, .. }) = work;
             if wanted.address() == Some(path) {
                 *wanted = Wanted::Path {
                     typed: other.to_string(),
@@ -162,6 +189,16 @@ pub(super) struct ChangedValue {
     pub(super) place: Path,
     pub(super) old: Option<String>,
     pub(super) new: Option<String>,
+    /// The new name of its key.
+    pub(super) name: Option<String>,
+    /// The new path of a renamed or moved entry.
+    pub(super) to: Option<Path>,
+}
+
+impl ChangedValue {
+    pub(super) fn is_removed(&self) -> bool {
+        self.old.is_some() && self.new.is_none()
+    }
 }
 
 /// Changes one file, or all files of a folder or a pattern.
@@ -274,6 +311,7 @@ impl Changing<'_> {
         let in_file = |problem: Problem| Failure::from(problem).in_file(source.shown_name());
         let mut editor = Editor::new(tree).map_err(in_file)?;
         let mut deleted = Deleted::default();
+        let mut sorted = Vec::new();
         for (number, step) in request.steps.iter().enumerate() {
             match step {
                 Work::Set { wanted, value } => {
@@ -297,12 +335,24 @@ impl Changing<'_> {
                     let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
                     for (document, path) in found {
                         deleted
-                            .add(tree, document, path)
+                            .add(tree, document, path, wanted)
                             .map_err(|problem| request.choice.explain(call, source, tree, wanted, problem))?;
                     }
                 }
+                Work::Rename { wanted, name } => {
+                    let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
+                    self.rename(wanted, &found, name, &mut editor)?;
+                }
+                Work::Move { wanted, to } => {
+                    let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
+                    self.move_entries(wanted, &found, to, &mut editor)?;
+                }
+                Work::Sort { wanted, .. } => {
+                    sorted.extend(request.choice.several(call, source, (tree, tree), wanted, false)?);
+                }
             }
         }
+        self.sort(&sorted, &mut editor)?;
         deleted.delete(&mut editor, request.has_star()).map_err(in_file)?;
         editor.keep_aliases();
         let mut changed = editor.finish().map_err(in_file)?;
@@ -314,6 +364,81 @@ impl Changing<'_> {
         changed.notes.extend(elsewhere);
         changed.notes.extend(deleted.still_there(tree, &changed.text));
         Ok(changed)
+    }
+
+    /// The paths of all steps belong to the text before the call, so all of them are sorted together.
+    pub(super) fn sort(&self, places: &[(usize, Path)], editor: &mut Editor) -> Result<()> {
+        let Some(Work::Sort { wanted, options }) = self.request.steps.first() else {
+            return Ok(());
+        };
+        editor.sort(places, options).map(drop).map_err(|(document, problem)| {
+            let tip = match problem.code {
+                "list-of-values" => format!("{} sorts it", self.call.with("--values")),
+                "list-of-maps" => {
+                    let keys = problem.message.split_once(" have ").map_or("", |(_, keys)| keys);
+                    let keys: Vec<&str> = keys.split(", ").filter(|key| !key.is_empty()).collect();
+                    let key = keys.iter().find(|key| **key == "name").or(keys.first());
+                    let with_key = |key: &&str| self.call.with(&format!("--by {}", shell_word(key)));
+                    key.map(with_key).unwrap_or_default()
+                }
+                _ => String::new(),
+            };
+            self.explained(wanted, places, (document, problem)).tip(tip)
+        })
+    }
+
+    /// Names the document if several of them would change.
+    fn explained(
+        &self,
+        wanted: &Wanted,
+        places: &[(usize, Path)],
+        (document, mut problem): (usize, Problem),
+    ) -> Failure {
+        let is_path = matches!(wanted, Wanted::Path { .. });
+        if is_path && places.iter().any(|(other, _)| *other != document) && problem.place.is_none() {
+            problem.message = format!("document {}: {}", document + 1, problem.message);
+        }
+        self.request
+            .choice
+            .explain(self.call, self.source, self.tree, wanted, problem)
+    }
+
+    /// Each entry stays in its document. Returns the new paths.
+    pub(super) fn move_entries(
+        &self,
+        wanted: &Wanted,
+        places: &[(usize, Path)],
+        to: &Address,
+        editor: &mut Editor,
+    ) -> Result<Vec<Path>> {
+        let mut new = Vec::new();
+        for (document, path) in places {
+            let place = self.tree.locate(*document, to).or_else(|problem| {
+                // such as an item that is not there
+                Path::from_str(&to.to_string()).map_err(|_| problem)
+            });
+            let moved = place.and_then(|to| editor.move_entry(*document, path, &to).map(|_| to));
+            new.push(moved.map_err(|problem| self.explained(wanted, places, (*document, problem)))?);
+        }
+        Ok(new)
+    }
+
+    /// Only the key on the line of `FILE:LINE`, also if its map has it twice.
+    pub(super) fn rename(
+        &self,
+        wanted: &Wanted,
+        places: &[(usize, Path)],
+        name: &str,
+        editor: &mut Editor,
+    ) -> Result<()> {
+        let result = match wanted {
+            Wanted::Line { line, column, .. } if !places.is_empty() => {
+                let renamed = editor.rename_on_line(*line, *column, name).map(drop);
+                renamed.map_err(|problem| (0, problem))
+            }
+            _ => editor.rename(places, name).map(drop),
+        };
+        result.map_err(|problem| self.explained(wanted, places, problem))
     }
 
     /// Why a value could not be written in one of the places.
@@ -329,7 +454,7 @@ impl Changing<'_> {
         } = *self;
         let (wanted, value) = match work {
             Work::Set { wanted, value } => (wanted, value.as_str()),
-            Work::Tag { wanted, .. } | Work::Delete { wanted } => (wanted, ""),
+            work => (work.wanted(), ""),
         };
         if let Some(failure) = broken_value(call, source, request, value, &problem) {
             return failure;
@@ -426,12 +551,28 @@ pub(super) struct Deleted {
     places: BTreeMap<Reverse<Position>, (usize, Path)>,
     /// True if a list item goes, because then the numbers of the others change.
     has_items: bool,
+    /// The line and the column of one of two equal keys, which no path can name.
+    double: Option<(usize, Option<usize>)>,
 }
 
 impl Deleted {
     /// False if the place is there already.
-    pub(super) fn add(&mut self, tree: &Tree, document: usize, path: Path) -> ymlio_core::Result<bool> {
-        let found = tree.find(document, &path)?;
+    pub(super) fn add(
+        &mut self,
+        tree: &Tree,
+        document: usize,
+        path: Path,
+        wanted: &Wanted,
+    ) -> ymlio_core::Result<bool> {
+        let found = match (tree.find(document, &path), wanted) {
+            (Err(problem), Wanted::Line { line, column, .. })
+                if problem.code == "double-key" && !tree.is_template() =>
+            {
+                self.double = Some((*line, *column));
+                return Ok(true);
+            }
+            (found, _) => found?,
+        };
         let start = tree.node(found.alias.unwrap_or(found.value)).span.start;
         let place = Reverse((start, path.steps().len(), found.value));
         self.has_items |= found.key.is_none();
@@ -447,6 +588,10 @@ impl Deleted {
 
     /// The order can decide which comments stay, so calls that 1.0 knows try its order first.
     pub(super) fn delete(&self, editor: &mut Editor, has_star: bool) -> ymlio_core::Result<()> {
+        if let Some((line, column)) = self.double {
+            // no number of a list item changes, because this is an entry of a map
+            editor.delete_on_line(line, column)?;
+        }
         let before = editor.clone();
         let mut delete = |rounds: Vec<Vec<(usize, Path)>>| {
             *editor = before.clone();

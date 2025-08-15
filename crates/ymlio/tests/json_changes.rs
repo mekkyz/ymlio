@@ -1,4 +1,4 @@
-//! `--format json` for `set`, `delete` and `patch`.
+//! `--format json` for the commands that change files.
 
 #[cfg(test)]
 mod workplace;
@@ -99,6 +99,32 @@ fn the_list_has_every_change_and_values_only_in_a_dry_run() {
                 "compose.yml [-] services.web.image changed ->-",
             ],
             vec!["", "", ""],
+        ),
+        (
+            vec!["rename", "compose.yml", "services[*].image", "picture"],
+            vec![
+                "compose.yml [-] services.web.image removed 4>-",
+                "compose.yml [-] services.web.picture added ->4",
+                "compose.yml [-] services.db.image removed 7>-",
+                "compose.yml [-] services.db.picture added ->7",
+            ],
+            vec![" nginx:1.27 -", " - nginx:1.27", " postgres:17 -", " - postgres:17"],
+        ),
+        (
+            vec!["move", "compose.yml", "services.web.ports", "ports"],
+            vec![
+                "compose.yml [-] services.web.ports removed 5>-",
+                "compose.yml [-] ports added ->7",
+            ],
+            vec![" [80, 81] -", " - [80, 81]"],
+        ),
+        (
+            vec!["sort", "compose.yml", "services"],
+            vec!["compose.yml [-] services changed 2>2"],
+            vec![concat!(
+                " web:\n  image: nginx:1.27 # page\n  ports: [80, 81]\ndb:\n  image: postgres:17",
+                " db:\n  image: postgres:17\nweb:\n  image: nginx:1.27 # page\n  ports: [80, 81]"
+            )],
         ),
     ] {
         let (place, without_json) = (place(), place());
@@ -468,6 +494,23 @@ fn the_last_format_decides_how_an_error_is_printed() {
     run(&["--format", "json", "--format=text"]).expect(2, "", &["there is nothing at nothing"]);
     let json = run(&["--format=text", "--format", "json"]);
     assert_eq!(read_json(&json.output).get("errors").list().len(), 1);
+}
+
+#[test]
+fn each_command_that_changes_files_has_errors_in_json() {
+    for (command, rest) in [
+        ("set", &["a.b.c", "1"][..]),
+        ("delete", &["nothing"]),
+        ("patch", &["nothing.yml"]),
+        ("move", &["nothing", "new"]),
+        ("rename", &["nothing", "new"]),
+        ("sort", &["nothing"]),
+    ] {
+        let ran = place().run(&[&[command, "shared.yml"], rest, &["--format", "json"]].concat());
+        let errors = read_json(&ran.output);
+        let message = errors.get("errors").list()[0].get("message").text().to_string();
+        ran.says(2, &[&message]);
+    }
 }
 
 #[cfg(unix)]

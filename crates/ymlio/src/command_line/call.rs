@@ -142,6 +142,23 @@ impl Call {
         corrected(&arguments, "", "")
     }
 
+    /// The whole command with other words, each in place of the last one that is the wrong one.
+    pub(crate) fn corrected_from_the_end(&self, words: &[(&str, &str)]) -> String {
+        let mut arguments = self.arguments.clone();
+        for (wrong, right) in words {
+            let Some(at) = arguments.iter().rposition(|word| word == wrong) else {
+                continue;
+            };
+            arguments.remove(at);
+            if right.starts_with('-') && !arguments.iter().any(|word| word == "--") {
+                arguments.extend(["--".to_string(), (*right).to_string()]);
+            } else {
+                arguments.insert(at, (*right).to_string());
+            }
+        }
+        corrected(&arguments, "", "")
+    }
+
     /// The whole command with another flag and word in place of a flag and its value.
     pub(crate) fn did_you_mean_flag(&self, (flag, word): (&str, &str), (other, right): (&str, &str)) -> String {
         let mut arguments = self.arguments.clone();

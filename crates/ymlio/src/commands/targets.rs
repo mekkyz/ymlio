@@ -69,7 +69,7 @@ impl Changing<'_> {
             }
             return Err(choice.explain_missing(self.call, self.source, tree, work.wanted(), problem));
         }
-        let is_set = matches!(work, Work::Set { .. });
+        let is_set = work.is_set();
         let adds = is_set && (!self.is_one_of_several || self.request.options.creates_path);
         let counts =
             |place: &Match| adds || place.found.is_some() || is_set && has_list_for_new_item(tree, address, place);
@@ -223,6 +223,8 @@ fn without_nested(targets: Vec<Target>, work: &Work) -> Result<Vec<(usize, Path)
             // the outer one is no image
             (None, _) | (Some(_), Work::Tag { .. }) => outer.push(target.clone()),
             (Some(_), Work::Delete { .. }) => {}
+            // only the characters of the keys change, and they do not overlap
+            (Some(_), Work::Rename { .. } | Work::Sort { .. } | Work::Move { .. }) => outer.push(target.clone()),
             (Some(around), Work::Set { .. }) => {
                 let message = format!("{} is inside of {around}, so both cannot be set", target.1);
                 return Err(Failure::new(message).tip("name one of them"));
