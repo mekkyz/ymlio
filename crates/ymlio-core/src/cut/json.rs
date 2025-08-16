@@ -111,7 +111,7 @@ impl<'t> JsonPart<'t> {
         !self.above.is_empty() || !self.below.is_empty()
     }
 
-    fn text(&self, newline: &str) -> String {
+    pub(crate) fn text(&self, newline: &str) -> String {
         let mut text = String::new();
         for remark in &self.above {
             text.push_str(&remark.written("", newline));

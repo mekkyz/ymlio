@@ -510,6 +510,12 @@ fn step(base: &Places) -> &'static str {
     if base.text.contains("\n\t") { "\t" } else { "  " }
 }
 
+/// Adds one entry with its comments at the end of a map.
+pub(crate) fn add_entry(text: &str, like: &Tree, map: &Path, name: &str, part: &str) -> Result<(String, Checked)> {
+    let key = Some(name.to_string());
+    add(text, like, map, &[New { name, key, text: part }])
+}
+
 /// Adds new parts at the end of a map or a list.
 fn add(text: &str, like: &Tree, path: &Path, new: &[New]) -> Result<(String, Checked)> {
     let trees = read_all(like, new.iter().map(|part| (part.name, part.text)))?;

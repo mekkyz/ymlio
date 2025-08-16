@@ -1,5 +1,7 @@
 //! Which lines belong to each entry of a map or a list, and which ones stand between them. An entry moves with its lines.
 
+use crate::delete::comments_of;
+use crate::editor::comma_after;
 use crate::entries::{Entry, Places, is_gap};
 use crate::lines::{is_blank_line, is_first_on_line, is_line_start, lines, next_line, skip_blanks, slice, spaces};
 use crate::problem::{Problem, Result};
@@ -21,6 +23,8 @@ pub(crate) struct Layout {
     pub(crate) fixed: Vec<Fixed>,
     /// The column of the entries if the first one stands behind a dash.
     pub(crate) behind_dash: Option<usize>,
+    /// Where the comma of each entry is, only for JSON with an entry on each line.
+    pub(crate) commas: Option<Vec<Option<usize>>>,
 }
 
 /// A comment that touches an entry.
@@ -82,12 +86,26 @@ impl Layout {
 
     fn in_brackets(places: &Places, owner: NodeId, entries: Vec<Entry>) -> Result<Layout> {
         let node = places.node(owner);
-        if let Some(comment) = places
+        let mut comments = places
             .comments_between(node.span.start as usize, places.end(owner))
-            .first()
-        {
+            .iter();
+        let is_json = places.tree.is_json();
+        let is_inside = |comment: &Comment| {
+            let next = entries.partition_point(|entry| entry.start <= comment.span.start as usize);
+            let entry = next.checked_sub(1).and_then(|index| entries.get(index));
+            entry.is_some_and(|entry| places.node(entry.value).span.contains(comment.span))
+        };
+        if let Some(comment) = comments.find(|comment| !is_json || !is_inside(comment)) {
+            if let Some(layout) = Layout::of_json_lines(places, owner, &entries).filter(|_| is_json) {
+                return Ok(layout);
+            }
             let message = "it is not clear which entry a comment in brackets belongs to";
-            return Err(Problem::new("unclear-comment", message, "").at(places.tree.place(comment.span.start)));
+            let hint = if is_json {
+                "put each entry with its comments on lines of its own first"
+            } else {
+                ""
+            };
+            return Err(Problem::new("unclear-comment", message, hint).at(places.tree.place(comment.span.start)));
         }
         let part = |entry: &Entry| Span::new(entry.start, end_of(places, entry));
         Ok(Layout {
@@ -95,7 +113,46 @@ impl Layout {
             groups: groups(places, &entries, |_| false),
             fixed: Vec::new(),
             behind_dash: None,
+            commas: None,
             entries,
+        })
+    }
+
+    /// `None` if two entries, or an entry and a bracket, are on the same line.
+    fn of_json_lines(places: &Places, owner: NodeId, entries: &[Entry]) -> Option<Layout> {
+        let text = places.text;
+        let mut commas = Vec::new();
+        let mut parts: Vec<Span> = Vec::new();
+        for (index, entry) in entries.iter().enumerate() {
+            let own = comments_of(places, entries, index, false);
+            let value_end = end_of(places, entry);
+            let comma = comma_after(places, value_end, places.end(owner));
+            let first = own.first().map(|comment| comment.span.start as usize);
+            let last = own.last().map(|comment| comment.span.end as usize);
+            let start = first.map_or(entry.start, |first| first.min(entry.start));
+            let end = value_end.max(last.unwrap_or(0)).max(comma.map_or(0, |comma| comma + 1));
+            let line = places.line_start(start);
+            let is_apart = parts.last().is_none_or(|above| above.end as usize <= line);
+            if !is_apart || !is_first_on_line(text, start) || !is_blank_line(text, end) {
+                return None;
+            }
+            parts.push(Span::new(line, next_line(text, end)));
+            commas.push(comma);
+        }
+        let has_others = |index: usize| {
+            let above = index.checked_sub(1).and_then(|index| parts.get(index));
+            let here = parts.get(index).map(|part| part.start as usize);
+            above
+                .zip(here)
+                .is_some_and(|(above, here)| !places.comments_between(above.end as usize, here).is_empty())
+        };
+        Some(Layout {
+            groups: groups(places, entries, has_others),
+            fixed: Vec::new(),
+            behind_dash: None,
+            commas: Some(commas),
+            entries: entries.to_vec(),
+            parts,
         })
     }
 
@@ -181,6 +238,7 @@ impl Layout {
             groups,
             fixed,
             behind_dash: first.map(|first| places.column(first.start)),
+            commas: None,
             entries,
         }
     }
@@ -191,6 +249,18 @@ impl Layout {
         let text = slice(places.text, part.start as usize, part.end as usize);
         let column = self.behind_dash.filter(|_| index == 0).unwrap_or_default();
         (spaces(column), text)
+    }
+
+    /// The lines of an entry in JSON, with a comma or without one.
+    pub(crate) fn json_lines(&self, places: &Places, index: usize, has_comma: bool) -> String {
+        let (_, lines) = self.lines(places, index);
+        let start = self.parts.get(index).map_or(0, |part| part.start as usize);
+        let comma = self.commas.as_ref().and_then(|commas| *commas.get(index)?);
+        let end = self.entries.get(index).map_or(start, |entry| end_of(places, entry));
+        let at = comma.unwrap_or(end) - start;
+        let rest = lines.get(at + usize::from(comma.is_some())..).unwrap_or_default();
+        let comma = if has_comma { "," } else { "" };
+        format!("{}{comma}{rest}", slice(lines, 0, at))
     }
 
     /// What stands between an entry and the one above it.
@@ -236,6 +306,14 @@ pub(crate) fn check_order(before: &Places, after: &Places, owner: NodeId, order:
     }
     for (index, from) in order.iter().enumerate() {
         let ((old_start, old_text), (new_start, new_text)) = (old.lines(before, *from), new.lines(after, index));
+        let without_comma = [(&old, before, *from), (&new, after, index)].map(|(layout, places, index)| {
+            let has_lines = layout.commas.is_some();
+            has_lines.then(|| layout.json_lines(places, index, false))
+        });
+        let [old_text, new_text] = match &without_comma {
+            [Some(old), Some(new)] => [old.as_str(), new.as_str()],
+            _ => [old_text, new_text],
+        };
         let is_same_break = old_text.ends_with(['\n', '\r']) != new_text.ends_with(['\n', '\r'])
             || old_text.ends_with("\r\n") == new_text.ends_with("\r\n");
         let [old_lines, new_lines] = [old_text, new_text].map(without_last_break);

@@ -1,7 +1,7 @@
 //! Puts the files of a split back into the text that they came from.
 
 pub(crate) mod document;
-mod json;
+pub(crate) mod json;
 mod part;
 #[cfg(test)]
 mod tests;

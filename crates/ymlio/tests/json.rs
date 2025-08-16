@@ -353,3 +353,78 @@ fn a_json_file_stays_json_when_its_parts_come_back() {
     place.run(&command).says(0, &["changed x.json"]);
     assert_eq!(place.read("x.json"), "{\n  \"a\": {\"x\": \"hello\"}\n}\n");
 }
+
+const OPTIONS: &str = r#"{
+  // the compiler
+  "options": {
+    "target": "es5", // old
+
+    /* no mistakes */
+    "strict": true
+  },
+  "include": ["src"], // files
+  "empty": {}, "full": {
+    // later
+  }
+}
+"#;
+
+#[test]
+fn entries_of_json_are_renamed_moved_and_sorted_with_their_comments() {
+    let changed = |call: &[&str]| {
+        let place = Workplace::new(&[("a.jsonc", OPTIONS)]);
+        place.run(call).says(0, &["changed a.jsonc ("]);
+        place.read("a.jsonc")
+    };
+    assert_eq!(
+        changed(&["rename", "a.jsonc", "options.strict", "all \"strict\""]),
+        OPTIONS.replace("\"strict\"", r#""all \"strict\"""#)
+    );
+    assert_eq!(
+        changed(&["sort", "a.jsonc", "options"]),
+        OPTIONS.replace(
+            "    \"target\": \"es5\", // old\n\n    /* no mistakes */\n    \"strict\": true\n",
+            "    /* no mistakes */\n    \"strict\": true,\n\n    \"target\": \"es5\" // old\n"
+        )
+    );
+    let without_include = OPTIONS.replace("  \"include\": [\"src\"], // files\n", "");
+    assert_eq!(
+        changed(&["move", "a.jsonc", "include", "options.files"]),
+        without_include.replace(
+            "\"strict\": true\n",
+            "\"strict\": true,\n    \"files\": [\"src\"] // files\n"
+        )
+    );
+    assert_eq!(
+        changed(&["move", "a.jsonc", "include", "empty.include"]),
+        without_include.replace(
+            "\"empty\": {}",
+            "\"empty\": {\n    \"include\": [\"src\"] // files\n  }"
+        )
+    );
+}
+
+#[test]
+fn sort_and_move_stop_if_a_comment_in_json_would_be_lost_or_change_its_entry() {
+    let place = Workplace::new(&[("a.jsonc", OPTIONS)]);
+    place.run(&["sort", "a.jsonc", ""]).says(
+        2,
+        &[
+            "it is not clear which entry a comment in brackets belongs to",
+            "put each entry with its comments on lines of its own first",
+        ],
+    );
+    place.run(&["move", "a.jsonc", "include", "full.include"]).says(
+        2,
+        &["include cannot be moved to full.include: the brackets there have a comment in them"],
+    );
+    assert_eq!(place.read("a.jsonc"), OPTIONS);
+    let text = "{\n  \"c\": 1, // one\n  \"b\": {},\n  \"a\": {}\n}\n";
+    place.write("a.yml", text);
+    for call in [&["sort", "a.yml", ""][..], &["move", "a.yml", "c", "a.c"]] {
+        place
+            .run(call)
+            .says(2, &["this is JSON with comments, but it is read as YAML"]);
+    }
+    assert_eq!(place.read("a.yml"), text);
+}

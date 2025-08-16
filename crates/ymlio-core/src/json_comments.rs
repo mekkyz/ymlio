@@ -40,7 +40,10 @@ pub(crate) fn check(before: &Tree, after: &str, changes: &[Change]) -> Result<()
         Some(tree.node(found.value).span.start)
     };
     let is_same_place = |change: &Change| start(before, change) == start(&plain, change);
-    if new.as_ref().is_some_and(is_fine) && changes.iter().all(is_same_place) {
+    // only JSON knows which entry a comment goes with
+    let is_moved = |change: &Change| matches!(change.action, Action::Sort | Action::Move(_));
+    let is_safe = |change: &Change| is_same_place(change) && !is_moved(change);
+    if new.as_ref().is_some_and(is_fine) && changes.iter().all(is_safe) {
         return Ok(());
     }
     let new = new.unwrap_or_default();

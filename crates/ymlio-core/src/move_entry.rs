@@ -1,7 +1,8 @@
 //! Moves an entry from one map to another. It goes with its lines and its comments.
 
 use crate::change::{Action, Change, Edit};
-use crate::delete::{note_below_with, ways_to_remove};
+use crate::cut::JsonPart;
+use crate::delete::{comments_of, delete, note_below_with, ways_to_remove};
 use crate::editor::{Done, Editor, has_blank_lines, pieces_in_brackets, read_again};
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
@@ -17,6 +18,7 @@ use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::proof::MISTAKE;
 use crate::put::edit;
+use crate::put_back::json::add_entry;
 use crate::rename::{Key, check_name, is_same_type, key_text, named_key, rename, shown};
 use crate::sort::check_actions;
 use crate::suggest::path_of;
@@ -97,9 +99,56 @@ fn move_entry(places: &Places, document: usize, path: &Path, to: &Path) -> Resul
         Err(problem) if problem.is_missing() => {}
         Err(problem) => return Err(problem),
     }
+    if tree.is_json() && !places.comments.is_empty() {
+        return move_in_json(places, (document, path, to), &entry, name)
+            .map_err(|problem| problem.during(cannot(path, to)));
+    }
     Move::new(places, path, to, key, entry, map, name)
         .and_then(|moving| moving.done())
         .map_err(|problem| problem.during(cannot(path, to)))
+}
+
+/// In JSON, an entry and its comments are cut out and added again, as for `split` and `combine`.
+fn move_in_json(
+    places: &Places,
+    (document, path, to): (usize, &Path, &Path),
+    entry: &Entry,
+    name: &str,
+) -> Result<Done> {
+    let entries = places.entries(entry.owner);
+    let own = comments_of(places, &entries, entry.index, false);
+    let range = own.iter().fold(places.node(entry.value).span, |range, comment| Span {
+        start: range.start.min(comment.span.start),
+        end: range.end.max(comment.span.end),
+    });
+    let part = JsonPart::of(places, entry.value, range).text(places.newline);
+    let removed = delete(places, document, path)?;
+    let around = to.split_last().map(|(around, _)| around).unwrap_or_default();
+    let (text, checked) = add_entry(&removed.text, places.tree, &around, name, &part).map_err(|problem| {
+        if problem.code == "comment-in-brackets" {
+            wrong(
+                "the brackets there have a comment in them",
+                "write the first entry there yourself",
+            )
+        } else {
+            problem
+        }
+    })?;
+    if read_again(&text, places.tree.syntax).comments().count() != places.comments.len() {
+        return Err(wrong("a comment would be lost", MISTAKE));
+    }
+    let mut all = removed.checked;
+    all += checked;
+    Ok(Done {
+        text,
+        checked: all,
+        changes: vec![Change {
+            document,
+            path: path.clone(),
+            action: Action::Move(to.clone()),
+        }],
+        notes: Vec::new(),
+    })
 }
 
 fn cannot(path: &Path, to: &Path) -> String {

@@ -235,7 +235,9 @@ impl Sorted {
                 start: part(group.start).start,
                 end: part(group.end - 1).end,
             };
-            let text = if places.is_flow(self.owner) {
+            let text = if self.layout.commas.is_some() {
+                self.in_json(places, group)
+            } else if places.is_flow(self.owner) {
                 self.in_brackets(places, group, span.end)
             } else {
                 self.lines(places, group, span)?
@@ -248,6 +250,21 @@ impl Sorted {
     /// The old indexes of the entries that are now in this group.
     fn old(&self, group: &Range<usize>) -> &[usize] {
         self.order.get(group.clone()).unwrap_or_default()
+    }
+
+    /// The last entry has a comma only if the old last one had one.
+    fn in_json(&self, places: &Places, group: &Range<usize>) -> String {
+        let commas = self.layout.commas.as_deref().unwrap_or_default();
+        let has_last_comma = commas.last().is_some_and(Option::is_some);
+        let mut text = String::new();
+        for (index, from) in group.clone().zip(self.old(group)) {
+            if index > group.start {
+                text += self.blanks_above(places, group, index);
+            }
+            let has_comma = has_last_comma || index + 1 < commas.len();
+            text += &self.layout.json_lines(places, *from, has_comma);
+        }
+        text
     }
 
     fn in_brackets(&self, places: &Places, group: &Range<usize>, end: u32) -> String {
