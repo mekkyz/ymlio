@@ -1,6 +1,6 @@
 # Change JSON files and keep their comments
 
-`ymlio get`, `set`, `delete`, `edit`, `patch` and `lint` work in JSON files too, also with `//`, `/* */` and a comma behind the last entry.
+`ymlio get`, `set`, `delete`, `rename`, `move`, `sort`, `edit`, `patch` and `lint` work in JSON files too, also with `//`, `/* */` and a comma behind the last entry.
 
 <!-- file: tsconfig.json -->
 ```json
@@ -39,6 +39,9 @@ $ cat tsconfig.json
 A comment above an entry or behind it goes with this entry, as [in YAML](changing-values.md#delete). In `1, /* two */ 2` it belongs to the 2.
 If the last entry of a map or a list goes, `{}` or `[]` is left. `set` always writes a new value as JSON, so `[a, 0x1F]` becomes
 `["a", 31]`, also in an empty file. It takes no value with comments, but `ymlio edit` does.
+
+`move` and `sort` take these comments along. If two entries are on one line and have comments, `sort` stops, because it is not clear which
+one a comment belongs to.
 
 ## Which files are JSON
 
@@ -99,9 +102,8 @@ $ cat events.jsonl
 {"text": "end"}
 ```
 
-A new value always stays on its line. Such lines are also read in a `.json` file, in standard input and in a file with a name that ymlio
-does not know, such as `app.log`, if each line is a whole map or list. Comments are refused. To remove a whole line, use `grep` or an
-editor.
+`ymlio delete events.jsonl --document 2` removes a whole line. A new value always stays on its line. Such lines are also read in a `.json` file, in standard input and in a file with a name that ymlio
+does not know, such as `app.log`, if each line is a whole map or list. Comments are refused.
 
 ## One file for each key
 
@@ -214,7 +216,8 @@ package.json:3: possible repair: write a comma behind the entry above
 
 - `split`, `check` and `combine --into` refuse JSON with comments without `--json`, because the parts would be YAML files.
 - `combine` without `--into` makes only YAML files, and the interactive view takes a file apart only into YAML files.
-- `split` cannot take a file with JSON Lines apart, and `delete` cannot remove a whole line of it.
+- `split` cannot take a file with JSON Lines apart.
+- `move` cannot put an entry into empty brackets with a comment in them.
 - `patch` does not move the comments around a value along with it. A note says how many are gone.
 - A template such as `a.json.j2` with `{{ }}` outside of quotes is still read as YAML, and there comments with `//` are part of a text.
 - `ymlio merge` does not look into JSON with comments. It gives the result of git and says so.

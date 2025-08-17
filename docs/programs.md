@@ -94,7 +94,7 @@ also turns an error into a success.
 
 ## JSON
 
-`--format json` works for `get`, `paths`, `set`, `delete`, `patch`, `split --dry-run`, `check`, `diff`, `lint` and `log`.
+`--format json` works for `get`, `paths`, `set`, `delete`, `rename`, `move`, `sort`, `patch`, `split --dry-run`, `check`, `diff`, `lint` and `log`.
 
 ```console
 $ ymlio get compose.yml 'services[*].image' --format json
@@ -146,7 +146,7 @@ The exit code is 2 if JSON cannot hold the data: if a map in `data` has a key or
 from one file together would become more than 10 MB plus ten times its size, for example through aliases. For a folder, the list has the
 other files then, as it does if one cannot be read. `paths` lists both values of a key that is there twice.
 
-`set`, `delete` and `patch` print what they changed, here with a value from a dry run:
+`set`, `delete`, `rename`, `move`, `sort` and `patch` print what they changed, here with the values, because it is a dry run:
 
 ```console
 $ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always --dry-run --format json
@@ -172,11 +172,13 @@ $ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always
 Notes stay on standard error, and the exit codes are the same as without JSON. If `get` refuses a value, such as `{{ name }}` in a
 template, `old` and `new` have it as it is in the file. With `-` as the file, `--format json` needs `--dry-run`.
 
+An entry with a new path, from `rename` or `move`, is one `removed` and one `added`. After `sort`, the map or the list is `changed`.
+
 For `patch`, `path` has the real position too, so a new item at `/ports/-` is `ports[2]`: for `removed` the position in the old file,
 otherwise the one in the new file. A `move` is one `removed` and one `added`, and a value at the place of a removed one is
 `changed`. What a later operation removes again is not listed, and there are no lines and no values.
 
-After an error, `get`, `paths`, `set`, `delete` and `patch` print the errors in place of the list. Nothing was written then, unless only the
+After an error, `get`, `paths` and the commands that print what they changed print the errors in place of the list. Nothing was written then, unless only the
 list could not be printed, for example into a file on a full disk:
 
 ```console
