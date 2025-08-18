@@ -540,6 +540,15 @@ fn paths_lists_what_the_program_lists() {
     let values = paths("a: |\n  one\nb: &b {c: 0x1F}\nd: *b\ne: {}\nf: ~\n", "");
     let found = (0..5).map(|number| values.at(&format!("entries[{number}].value")));
     assert_eq!(found.collect::<Vec<_>>(), ["one\n", "31", "{\"c\": 31}", "{}", "null"]);
+    // an action can write entries there, so {} would be wrong
+    let action = paths("a: {\n  {{ include \"x\" . }}\n}\nb: {{ .y }}-z\nc: {}\n", "");
+    let found = (0..3).map(|number| action.at(&format!("entries[{number}].value")));
+    assert_eq!(
+        found.collect::<Vec<_>>(),
+        ["{\n  {{ include \"x\" . }}\n}", "{{ .y }}-z", "{}"]
+    );
+    let twice = paths("{{- if .x }}\na: {}\n{{- end }}\na: {}\n", "");
+    assert_eq!(twice.at("entries[1].line"), "4");
     let odd = paths("\"\u{200b}k\": 1\n", "").at("entries[0].path");
     assert_eq!(get("\"\u{200b}k\": 1\n", &odd).at("value"), "1");
     assert_eq!(

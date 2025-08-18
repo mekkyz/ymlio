@@ -220,18 +220,22 @@ impl Request {
         let names = document_names(&tree);
         let mut entries = Vec::new();
         for Answered { document, path, found } in found {
-            let document = json::string(names.get(document).map_or("", String::as_str));
-            let path = json::string(&path.to_string());
+            let name = json::string(names.get(document).map_or("", String::as_str));
+            let text = |value| tree.resolve(value).map(|id| json::string(tree.raw(tree.node(id).span)));
+            let is_template = |problem: &Problem| problem.code == "template-action";
+            // an empty map can get entries from an action in it
+            let is_open = tree.node(found.value).is_collection()
+                && tree.get(document, &path).is_err_and(|problem| is_template(&problem));
             let value = match value_as_json(&tree, found.value, self.language) {
-                // the text of it, as for an action in a template
-                Err(problem) if problem.code == "template-action" => {
-                    json::string(tree.raw(tree.node(tree.resolve(found.value)?).span))
-                }
-                value => value?,
+                Ok(value) if !is_open => value,
+                Err(problem) if !is_template(&problem) => return Err(problem.into()),
+                // as for an action in a template
+                _ => text(found.value)?,
             };
+            let path = json::string(&path.to_string());
             let line = tree.line_number(&found);
             entries.push(format!(
-                "{{\"path\": {path}, \"value\": {value}, \"line\": {line}, \"document\": {document}}}"
+                "{{\"path\": {path}, \"value\": {value}, \"line\": {line}, \"document\": {name}}}"
             ));
         }
         Ok(format!("{{\"entries\": [{}]}}", entries.join(", ")))
