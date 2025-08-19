@@ -21,7 +21,7 @@ use std::io::{IsTerminal, Read};
 use value::{is_same_number, single_as_json, value_as_json, word_as_json};
 use words::{error, error_text, is_key_with_dot, note, note_text, without_values};
 use ymlio_core::reader::Meaning;
-use ymlio_core::{Action, Changed, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, json};
+use ymlio_core::{Action, Changed, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, json, parse};
 
 /// Prints the answer as one line of JSON. Only a request that cannot be understood is a failure.
 pub(crate) fn answer(words: &[String]) -> Result<Answer> {
@@ -54,6 +54,9 @@ pub(crate) fn answer(words: &[String]) -> Result<Answer> {
 
 impl Request {
     fn answer(&self) -> Result<String> {
+        if !matches!(self.task, Task::Save(_)) {
+            self.check_comments()?;
+        }
         // these functions need a call for their tips, which are not in the answer
         let call = empty_call(&set::ENTRY);
         match &self.task {
@@ -68,6 +71,15 @@ impl Request {
             }
             Task::Save(before) => self.save(before),
         }
+    }
+
+    /// YAML takes a comment in JSON for a part of the key below it, so no path would be right.
+    fn check_comments(&self) -> Result<()> {
+        let Some(place) = parse(&self.text).json_comment() else {
+            return Ok(());
+        };
+        let message = "this is JSON with comments, which is not possible yet, so take them out";
+        Err(Problem::new("json-comment", message, "").at(place).into())
     }
 
     fn source(&self) -> Source {

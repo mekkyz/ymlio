@@ -151,8 +151,12 @@ impl Writer<'_> {
     fn entries(&mut self, map: NodeId, depth: usize) -> Result<Vec<(String, NodeId)>> {
         let tree = self.tree;
         let (mut own, mut merged) = (Entries::default(), Entries::default());
+        let mut merge_key = None;
         for (key, value) in tree.entries(map) {
             if tree.is_merge_key(key) {
+                if merge_key.replace(key).is_some() {
+                    return Err(self.problem("double-key", "the merge key << appears twice", key));
+                }
                 self.merge(key, value, depth + 1, &mut merged)?;
                 continue;
             }

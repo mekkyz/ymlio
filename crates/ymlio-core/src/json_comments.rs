@@ -4,11 +4,29 @@ use crate::change::{Action, Change};
 use crate::entries::Places;
 use crate::parser::parse;
 use crate::problem::{Problem, Result};
+use crate::text::{Place, offset};
 use crate::tree::Tree;
 use crate::write::is_json;
 use std::ops::Range;
 
 const HINT: &str = "ymlio cannot change such a file yet. Take the comments out, or change the line in an editor";
+
+impl Tree<'_> {
+    /// The place of the first comment if this is JSON with comments.
+    pub fn json_comment(&self) -> Option<Place> {
+        let text = self.text();
+        if !text
+            .trim_start_matches('\u{FEFF}')
+            .trim_start()
+            .starts_with(['{', '[', '/'])
+        {
+            return None;
+        }
+        let ranges = comments(text)?;
+        let first = ranges.first()?.start;
+        json_without(text, &ranges).map(|_| self.place(offset(first)))
+    }
+}
 
 /// Stops a change of such a file if it would hit a comment, or if the file would be no JSON any more.
 pub(crate) fn check(before: &Tree, after: &str, changes: &[Change]) -> Result<()> {

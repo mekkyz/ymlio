@@ -440,13 +440,15 @@ fn a_template_action_is_no_map() {
 
 #[test]
 fn a_map_has_the_keys_from_its_merge_keys() {
-    let text = "a: &a {x: 1, y: 2}\nb: &b {y: 3, z: 4}\nc:\n  y: 5\n  <<: [*a, *b]\n  w: *a\nd: {<<: 7}\ne: {x: 1, \"x\": 2}\n";
+    let text = "a: &a {x: 1, y: 2}\nb: &b {y: 3, z: 4}\nc:\n  y: 5\n  <<: [*a, *b]\n  w: *a\nd: {<<: 7}\ne: {x: 1, \"x\": 2}\nf:\n  <<: *a\n  <<: *b\n";
     assert_eq!(
         get(text, "c").at("value"),
         "{\"x\": 1, \"z\": 4, \"y\": 5, \"w\": {\"x\": 1, \"y\": 2}}"
     );
     get(text, "d").fails("a.yml: a merge key << has no map (line 7)", "7", false);
     get(text, "e").fails("a.yml: the key \"x\" appears twice (line 8)", "8", false);
+    // programs read it differently, so the command prints no JSON either
+    get(text, "f").fails("a.yml: the merge key << appears twice (line 11)", "11", false);
     // each line doubles the work
     let mut endless = "a0: &a0 {x: 1}\n".to_string();
     for number in 1..60 {
@@ -795,6 +797,17 @@ fn notes_are_in_the_answer() {
     }
 }
 
+/// YAML reads the comment as a part of the key below it.
+#[test]
+fn json_with_comments_is_refused() {
+    let text = "{\n  // one\n  \"a\": 1\n}\n";
+    let message = "a.yml: this is JSON with comments, which is not possible yet, so take them out (line 2)";
+    get(text, "a").fails(message, "2", false);
+    paths(text, "").fails(message, "2", false);
+    change(text, &[set("a", "2")], "").fails(message, "2", false);
+    assert_eq!(get("{\"a\": \"http://x\"} # two\n", "a").at("value"), "http://x");
+}
+
 /// Whoever writes a log of a script does not want a password in it.
 #[test]
 fn no_message_has_a_value_or_a_flag() {
@@ -818,6 +831,10 @@ fn no_message_has_a_value_or_a_flag() {
         "a: hunter2\n---\na: hunter2\n---\nb: hunter2\n",
         "a: 1 # v1.2\n<<: hunter2\nb:\n",
         "a:\n  - name: hunter2\n  - {name: 1, hunter: hunter2}\nb: 1\n",
+        "x: &x\n  b: hunter2 # hunter2\na: &a\n  <<: *x\n  c: hunter2 # hunter2\nb:\n  <<: [*a, *x]\n  # hunter2\n  b: 1\n",
+        "x: &x {b: hunter2}\ny: &y {b: hunter2}\na:\n  <<: *x\n  <<: *y\nb: 1\n",
+        "{\n  // hunter2\n  \"a\": \"hunter2\", // hunter2\n  \"b\": 1\n}\n",
+        "a: 1\n<<<<<<< hunter2\nb: hunter2\n=======\nb: 2 # hunter2\n>>>>>>> hunter2\n",
     ] {
         for path in ["a", "b", "a.b", "a.b.c", "[*].b", "a[0]", "a[name=x].b", "bb", ""] {
             let path_only = format!("\"path\": {}", string(path));

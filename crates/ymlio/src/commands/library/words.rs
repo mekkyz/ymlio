@@ -13,6 +13,7 @@ const OPEN_CODES: &[&str] = &[
     "double-key",
     "empty-value",
     "endless-alias",
+    "json-comment",
     "long-key",
     "lost-anchor",
     "merge-without-map",
