@@ -23,6 +23,7 @@ const OPEN_CODES: &[&str] = &[
     "not-a-list",
     "not-a-map",
     "other-action",
+    "other-type",
     "several-documents",
     "several-items",
     "several-places",
@@ -33,6 +34,7 @@ const OPEN_CODES: &[&str] = &[
     "wrong-character",
     "wrong-path",
     "wrong-step",
+    "wrong-value",
 ];
 
 const MORE_DOCUMENTS: &str = "this is more than one document";
@@ -54,7 +56,11 @@ pub(super) fn without_values(mut failure: Failure, path: &str) -> Failure {
         if let Some((text, line)) = without_action(&message.text) {
             message.text = text;
             // only the template knows if something is there
-            (message.cause.is_missing, message.cause.line) = (false, line);
+            message.cause = Cause {
+                code: "template-action",
+                line,
+                is_missing: false,
+            };
             continue;
         }
         if is_key_with_dot(&message.text) {
@@ -168,9 +174,26 @@ pub(super) fn note(text: &str, line: Option<usize>) -> String {
 }
 
 /// An answer that says what is wrong.
-pub(super) fn error(text: &str, cause: Cause) -> String {
-    let (message, is_missing) = (with_line(text, cause.line), cause.is_missing);
-    format!("{{\"error\": {{{message}, \"is_missing\": {is_missing}}}}}")
+pub(super) fn error(text: &str, line: Option<usize>, code: &str) -> String {
+    let message = with_line(text, line);
+    format!("{{\"error\": {{{message}, \"code\": \"{code}\"}}}}")
+}
+
+/// The code for a script. The pages promise these words, so they stay when a message changes.
+pub(super) fn code(cause: Cause, is_saving: bool) -> &'static str {
+    match cause.code {
+        "changed" => "file-changed",
+        _ if is_saving => "not-written",
+        _ if cause.is_missing => "missing",
+        "broken" => "not-yaml",
+        "broken-value" | "wrong-value" => "wrong-value",
+        "double-key" | "several-documents" | "several-items" | "several-places" => "several-places",
+        "no-such-document" | "no-such-item" | "no-such-key" | "wrong-path" | "wrong-step" => "wrong-path",
+        "other-type" => "other-type",
+        "template" | "template-action" => "template",
+        "through-alias" => "alias",
+        _ => "not-possible",
+    }
 }
 
 fn with_line(text: &str, line: Option<usize>) -> String {

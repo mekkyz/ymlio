@@ -78,8 +78,8 @@ environment:
   PORT: "5432"
 ```
 
-A list or a dict replaces everything that was at the path, also the comments. So do not read a whole map, change it and write it back. Name
-the one entry: `services.db.environment.PORT`.
+A list or a dict replaces everything that was at the path. A comment inside can go with the old entries, and `doc.notes` names its line. So
+do not read a whole map, change it and write it back. Name the one entry: `services.db.environment.PORT`.
 
 ## Read values
 
@@ -122,13 +122,13 @@ try:
     doc.set("services.web.replicas", "5")
 except ymlio.Problem as problem:
     print(problem)
-    print("look at line", problem.line)
+    print("look at line", problem.line, "for", problem.code)
 print(doc.get("services.web.image"))
 ```
 
 ```text
 compose.yml: services.web.replicas is a number and the new value is a text, so pass a number, or a text with replace=True (line 4)
-look at line 4
+look at line 4 for other-type
 nginx:1.30
 ```
 
@@ -162,6 +162,24 @@ compose.yml: there is nothing at services.cache: the keys are web, db (line 2)
 ```
 
 If somebody else has changed the file since `open`, `save` gives a `Problem` too and writes nothing.
+
+Each problem has a `code`, one word that stays also when a message changes:
+
+| `code` | What is wrong |
+|---|---|
+| `missing` | the path leads to nothing. The error is always a `ymlio.Missing` |
+| `not-yaml` | the file is no valid YAML, or no UTF-8 text |
+| `wrong-path` | the path is not written correctly, such as `services[web`, or there is no such `document` |
+| `several-places` | the path is there more than once, in several documents or because a key is there twice |
+| `other-type` | the new value has another type than the old one, see the table above |
+| `wrong-value` | the new value cannot be written |
+| `alias` | the value comes from an alias such as `*base`, so change it at the anchor |
+| `template` | only a template action such as `{{ .Values.image }}` knows the value |
+| `file-changed` | somebody else has changed or removed the file since `open` |
+| `not-written` | the file cannot be written, for example because it is read-only |
+| `no-file` | `save` without a file |
+| `no-program` | the program `ymlio` is missing, does not start or has another version |
+| `not-possible` | the change would damage something else in the file, or ymlio cannot do it yet |
 
 ## Several documents, and a key with a dot
 
@@ -208,6 +226,7 @@ Deployment/worker 3
 - `yaml=True` reads a `str` as YAML. This is the way to write a date without quotes, or a value with a comment:
   `doc.set("since", "2026-01-02 # new", yaml=True)`.
 - Each call starts the program `ymlio`. That takes a few milliseconds, and in a large file longer. `[*]` changes many values in one call.
+- A JSON file stays JSON. JSON with comments, such as a `tsconfig.json`, is not possible yet.
 - To delete several items of a list, go backwards, because the items behind a deleted one move up:
   `for entry in reversed(doc.paths("env")): ... doc.delete(entry.path)`.
 - No message shows a value from the file, because it could be a password in a log.

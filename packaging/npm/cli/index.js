@@ -17,9 +17,10 @@ const OPTIONS = {
 };
 
 class Problem extends Error {
-  constructor(message, line = null) {
+  constructor(message, line = null, code = "not-possible") {
     super(message);
     this.line = line;
+    this.code = code;
   }
 }
 Problem.prototype.name = "Problem";
@@ -106,7 +107,7 @@ class Yaml {
       throw new TypeError("save writes only the file that was opened, so write doc.text yourself to another one");
     }
     if (!this.#place) {
-      throw new Problem("this document has no file, so write doc.text where you want it");
+      throw new Problem("this document has no file, so write doc.text where you want it", null, "no-file");
     }
     const answer = ask({ do: "save", file: this.#place, text: this.#text, document: null, before: this.#saved });
     this.#saved = this.#text;
@@ -129,7 +130,7 @@ class Yaml {
 /** The answer to one request. An error in it is thrown. */
 function ask(request) {
   const program = find();
-  if (!program) throw new Problem(missing);
+  if (!program) throw new Problem(missing, null, "no-program");
   // each step is JSON already
   const fields = Object.entries({ version, language: "javascript", ...request }).map(
     ([name, value]) => `"${name}": ${name === "steps" ? `[${value}]` : JSON.stringify(value)}`,
@@ -142,18 +143,18 @@ function ask(request) {
   if (ran.status !== 0) {
     const said = String(ran.stderr ?? "").replace("error: ", "").split("\n")[0];
     const why = said || ran.signal || ran.error?.code || `exit code ${ran.status}`;
-    throw new Problem(`the program ${program} did not answer: ${why}`);
+    throw new Problem(`the program ${program} did not answer: ${why}`, null, "no-program");
   }
   let answer;
   try {
     answer = JSON.parse(ran.stdout);
   } catch {
     // the error of JSON.parse would show a part of the file
-    throw new Problem(`the program ${program} did not answer with JSON`);
+    throw new Problem(`the program ${program} did not answer with JSON`, null, "no-program");
   }
   if (answer.error) {
-    const { message, line, is_missing: isMissing } = answer.error;
-    throw new (isMissing ? Missing : Problem)(message, line);
+    const { message, line, code } = answer.error;
+    throw new (code === "missing" ? Missing : Problem)(message, line, code);
   }
   return answer;
 }
@@ -172,7 +173,7 @@ function decode(bytes, name) {
   if (again.equals(buffer)) return text;
   const before = buffer.subarray(0, buffer.findIndex((byte, index) => byte !== again[index]));
   const line = before.filter((byte) => byte === 10).length + 1;
-  throw new Problem(`${name ?? "this"} is not UTF-8 text, save it as UTF-8 (line ${line})`, line);
+  throw new Problem(`${name ?? "this"} is not UTF-8 text, save it as UTF-8 (line ${line})`, line, "not-yaml");
 }
 
 function checkPath(path) {

@@ -509,6 +509,17 @@ test("the types name everything that is there", () => {
   assert.deepEqual(options.sort(), [...new Set(known)].sort());
 });
 
+test("the page and the types have every code", () => {
+  assert.equal(stops(ymlio.Missing, () => new ymlio.Yaml(COMPOSE).get("x")).code, "missing");
+  assert.equal(stops(ymlio.Problem, () => new ymlio.Yaml(Buffer.from([0xff]))).code, "not-yaml");
+  assert.equal(stops(ymlio.Problem, () => new ymlio.Yaml("a: 1").save()).code, "no-file");
+  const types = fs.readFileSync(path.join(MODULES, "@ymlio/cli/index.d.ts"), "utf8");
+  const codes = [...types.matchAll(/^  \| "([a-z-]+)"/gm)].map(([, name]) => name);
+  const [, table] = fs.readFileSync(path.join(ROOT, "docs/javascript.md"), "utf8").split("| `code` |");
+  const listed = [...table.split("\n\n")[0].matchAll(/^\| `([a-z-]+)`/gm)].map(([, name]) => name);
+  assert.deepEqual(listed.sort(), codes.sort());
+});
+
 test("the package has every file of the module", () => {
   const files = fs.readdirSync(path.join(ROOT, "packaging/npm/cli"), { recursive: true }).map((name) => name.replaceAll("\\", "/"));
   const data = require(path.join(MODULES, "@ymlio/cli/package.json"));

@@ -338,8 +338,16 @@ class Problems(Case):
         self.assertEqual(problem.line, 3)
         for error in [problem, self.stops(ymlio.Missing, doc.get, "services.web.x")]:
             for other in [pickle.loads(pickle.dumps(error)), copy.copy(error), copy.deepcopy(error)]:
-                self.assertEqual((type(other), str(other), other.line), (type(error), str(error), error.line))
+                self.assertEqual((type(other), str(other), vars(other)), (type(error), str(error), vars(error)))
         self.assertTrue(issubclass(ymlio.Missing, ymlio.Problem))
+
+    def test_the_page_has_every_code(self):
+        self.assertEqual(self.stops(ymlio.Missing, ymlio.Yaml(COMPOSE).get, "x").code, "missing")
+        self.assertEqual(self.stops(ymlio.Problem, ymlio.Yaml, b"a: \xff").code, "not-yaml")
+        self.assertEqual(self.stops(ymlio.Problem, ymlio.Yaml("a: 1").save).code, "no-file")
+        page = (ROOT / "docs" / "python.md").read_text(encoding="utf-8")
+        table = page.partition("| `code` |")[2].partition("\n\n")[0]
+        self.assertEqual(sorted(re.findall(r"^\| `([a-z-]+)`", table, re.MULTILINE)), sorted(_program.Code.__args__))
 
 
 class Page(Case):

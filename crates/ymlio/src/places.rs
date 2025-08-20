@@ -2,7 +2,7 @@
 
 use crate::command_line::{Call, completion, shell_word};
 use crate::conditions::{Condition, Conditions, Fit};
-use crate::failure::{Failure, Result};
+use crate::failure::{Cause, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, is_same_file, shown_name};
 use crate::spelling::{Word, corrected_everywhere, has_entries, instead_of, no_language, read_path, with_other_start};
 use clap::{Arg, ArgAction, Command};
@@ -496,6 +496,17 @@ impl Choice {
         wanted: &Wanted,
         problem: Problem,
     ) -> Failure {
+        let cause = Cause::from(&problem);
+        let mut failure = self.in_words(call, source, tree, wanted, problem);
+        for message in &mut failure.messages {
+            if message.cause == Cause::default() {
+                message.cause = cause;
+            }
+        }
+        failure
+    }
+
+    fn in_words(&self, call: &Call, source: &Source, tree: &Tree, wanted: &Wanted, problem: Problem) -> Failure {
         let name = source.shown_name();
         if let Wanted::Path { typed, .. } = wanted
             && problem.is_missing()
@@ -522,7 +533,10 @@ impl Choice {
         {
             let names = titles_of_documents(tree);
             let similar = closest(wrong, names.iter().map(String::as_str));
-            let failure = Failure::new(problem.message).in_file(name);
+            // the path can be right in another document
+            let failure = Failure::new(problem.message)
+                .because(Cause::of(problem.code))
+                .in_file(name);
             return failure.tip(
                 similar
                     .map(|similar| call.did_you_mean(wrong, similar))

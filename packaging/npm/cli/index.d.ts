@@ -44,10 +44,27 @@ export interface Note {
   line: number | null;
 }
 
+/** The word for a kind of problem. It stays when a message changes. */
+export type Code =
+  | "alias"
+  | "file-changed"
+  | "missing"
+  | "no-file"
+  | "no-program"
+  | "not-possible"
+  | "not-written"
+  | "not-yaml"
+  | "other-type"
+  | "several-places"
+  | "template"
+  | "wrong-path"
+  | "wrong-value";
+
 /** Something is wrong, and nothing was changed. */
 export class Problem extends Error {
   /** The place in the text. */
   readonly line: number | null;
+  readonly code: Code;
 }
 
 /** The path leads to nothing. */

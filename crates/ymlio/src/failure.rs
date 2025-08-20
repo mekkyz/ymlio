@@ -41,6 +41,13 @@ impl Cause {
         line: None,
         is_missing: true,
     };
+
+    pub(crate) fn of(code: &'static str) -> Cause {
+        Cause {
+            code,
+            ..Cause::default()
+        }
+    }
 }
 
 impl From<&Problem> for Cause {

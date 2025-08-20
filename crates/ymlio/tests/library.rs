@@ -48,7 +48,7 @@ impl Json {
     fn fails(&self, message: &str, line: &str, is_missing: bool) {
         assert_eq!(self.at("error.message"), message);
         assert_eq!(self.at("error.line"), line, "{message}");
-        assert_eq!(self.at("error.is_missing"), is_missing.to_string(), "{message}");
+        assert_eq!(self.at("error.code") == "missing", is_missing, "{message}");
     }
 }
 
@@ -296,7 +296,7 @@ fn a_change_of_the_type_or_of_a_whole_map_needs_replace() {
     ] {
         let answer = change(text, &[set(path, value)], "");
         assert_eq!(answer.messages(), [format!("a.yml: {expected}")], "{path}");
-        assert_eq!(answer.at("error.is_missing"), "false");
+        assert_ne!(answer.at("error.code"), "missing");
         let replaced = change(text, &[set(path, value)], "replace=True");
         assert_eq!(get(&replaced.at("text"), path).0, format!("{{\"value\": {value}}}\n"));
         if value.starts_with('"') {
@@ -405,7 +405,7 @@ fn a_key_with_a_dot_is_not_missing() {
         let answer = change(text, &[set("m.a.b/c", "2")], arguments);
         assert!(answer.messages()[0].starts_with(message), "{}", answer.0);
         assert!(!answer.0.contains("create"), "{}", answer.0);
-        assert_eq!(answer.at("error.is_missing"), "false");
+        assert_ne!(answer.at("error.code"), "missing");
     }
     change(text, &[delete("m.a.b/c")], "").fails(&format!("{message} (line 2)"), "2", false);
     for path in ["m.x.a.b", "m.b.c", "m.\"a.b\".c"] {
@@ -716,7 +716,7 @@ fn an_error_names_the_way_out_in_words_of_python() {
             .at("error.message")
             .starts_with("a.yml: there is no document 9, the documents are:\n")
     );
-    assert_eq!(wrong.at("error.is_missing"), "false");
+    assert_ne!(wrong.at("error.code"), "missing");
     let template = change("a: 1\n", &[set_text("a", "{% x %}")], "yaml=True");
     template.fails("a.yml: the new value: this is a template and not YAML", "null", false);
     for document in ["null", "\"1\""] {
@@ -794,6 +794,47 @@ fn notes_are_in_the_answer() {
         ),
     ] {
         assert_eq!(answer.messages(), [format!("a.yml: {message}")]);
+    }
+}
+
+/// The pages for Python and JavaScript promise these words.
+#[test]
+fn each_problem_has_a_code_that_stays() {
+    let text = "a: 1\nl: [x]\nm: &m {k: 1}\nn: *m\no: {{ .Values.o }}\nd: 1\nd: 2\n";
+    let path = |path: &str| format!("\"path\": {}", string(path));
+    let two = "a: 1\n---\na: 2\n";
+    for (answer, code) in [
+        (get(text, "x"), "missing"),
+        (get(text, "l[3]"), "missing"),
+        (question("get", two, "\"5\"", &path("a")), "wrong-path"),
+        (change(text, &[set_text("x.y", "1")], ""), "missing"),
+        (get("a: [1\nb: 2\n", "a"), "not-yaml"),
+        (get(text, "a[b"), "wrong-path"),
+        (get("a.b: 1\n", "a.b"), "wrong-path"),
+        (get(two, "a"), "several-places"),
+        (get(text, "[*].k"), "several-places"),
+        (get(text, "d"), "several-places"),
+        (change(text, &[set_text("a", "x")], ""), "other-type"),
+        (change(text, &[set("m", "1")], ""), "other-type"),
+        (change(text, &[set_text("a", "[1")], "yaml=True"), "wrong-value"),
+        (change(text, &[set("a", "\"\\ud800\"")], ""), "wrong-value"),
+        (change(text, &[set_text("n.k", "2")], "replace=True"), "alias"),
+        (change(text, &[set_text("o.p", "2")], "create=True"), "template"),
+        (
+            change("{\n  // one\n  \"a\": 1\n}\n", &[set("a", "2")], ""),
+            "not-possible",
+        ),
+    ] {
+        assert_eq!(answer.at("error.code"), code, "{}", answer.0);
+    }
+    let place = Workplace::new(&[("a.yml", "a: 1\n"), ("folder/b.yml", "b: 1\n")]);
+    for (file, code) in [
+        ("a.yml", "file-changed"),
+        ("b.yml", "file-changed"),
+        ("folder", "not-written"),
+    ] {
+        let answer = save(&place, file, "a: 5\n", "a: 3\n");
+        assert_eq!(answer.at("error.code"), code, "{}", answer.0);
     }
 }
 

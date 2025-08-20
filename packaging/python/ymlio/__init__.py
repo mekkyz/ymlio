@@ -61,7 +61,8 @@ class Yaml:
                 text = text.decode()
             except UnicodeDecodeError as error:
                 line = error.object.count(b"\n", 0, error.start) + 1
-                raise Problem(f"{_file or 'this'} is not UTF-8 text, save it as UTF-8 (line {line})", line) from None
+                message = f"{_file or 'this'} is not UTF-8 text, save it as UTF-8 (line {line})"
+                raise Problem(message, line, "not-yaml") from None
         self._name = _file
         # the script can change its folder before it saves
         self._place = _file if _file is None or os.path.isabs(_file) else os.path.join(os.getcwd(), _file)
@@ -131,7 +132,7 @@ class Yaml:
     def save(self) -> None:
         """Writes the file. It is a Problem if somebody else has written another text there since open."""
         if self._place is None:
-            raise Problem("this document has no file, so write doc.text where you want it")
+            raise Problem("this document has no file, so write doc.text where you want it", code="no-file")
         with self._lock:
             answer = ask(do="save", file=self._place, text=self._text, document=None, before=self._saved)
             self._saved = self._text

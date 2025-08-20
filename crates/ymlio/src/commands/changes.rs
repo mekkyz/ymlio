@@ -486,10 +486,7 @@ pub(super) fn broken_value(
         return None;
     }
     let message = format!("the new value: this is not valid YAML: {first}");
-    let cause = Cause {
-        code: "broken-value",
-        ..Cause::default()
-    };
+    let cause = Cause::of("broken-value");
     let failure = Failure::new(message).in_file(source.shown_name()).because(cause);
     if value.contains(['\n', '\r']) {
         return Some(failure.tip(&first.hint));

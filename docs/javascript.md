@@ -78,8 +78,8 @@ environment:
   PORT: "5432"
 ```
 
-A list or an object replaces everything that was at the path, also the comments. So do not read a whole map, change it and write it back.
-Name the one entry: `services.db.environment.PORT`.
+A list or an object replaces everything that was at the path. A comment inside can go with the old entries, and `doc.notes` names its line.
+So do not read a whole map, change it and write it back. Name the one entry: `services.db.environment.PORT`.
 
 `undefined`, a `Date`, a `Map` or a function is an error and never left out in silence. So is a whole number above
 `Number.MAX_SAFE_INTEGER`, because JavaScript has rounded it already. Write it as a `BigInt`, such as `12345678901234567890n`.
@@ -127,14 +127,14 @@ try {
 } catch (error) {
   if (!(error instanceof ymlio.Problem)) throw error;
   console.log(error.message);
-  console.log("look at line", error.line);
+  console.log("look at line", error.line, "for", error.code);
 }
 console.log(doc.get("services.web.image"));
 ```
 
 ```text
 compose.yml: services.web.replicas is a number and the new value is a text, so pass a number, or a text with { replace: true } (line 4)
-look at line 4
+look at line 4 for other-type
 nginx:1.30
 ```
 
@@ -169,6 +169,24 @@ true compose.yml: there is nothing at services.cache: the keys are web, db (line
 ```
 
 If somebody else has changed the file since `open`, `save` gives a `Problem` too and writes nothing.
+
+Each problem has a `code`, one word that stays also when a message changes:
+
+| `code` | What is wrong |
+|---|---|
+| `missing` | the path leads to nothing. The error is always a `ymlio.Missing` |
+| `not-yaml` | the file is no valid YAML, or no UTF-8 text |
+| `wrong-path` | the path is not written correctly, such as `services[web`, or there is no such `document` |
+| `several-places` | the path is there more than once, in several documents or because a key is there twice |
+| `other-type` | the new value has another type than the old one, see the table above |
+| `wrong-value` | the new value cannot be written |
+| `alias` | the value comes from an alias such as `*base`, so change it at the anchor |
+| `template` | only a template action such as `{{ .Values.image }}` knows the value |
+| `file-changed` | somebody else has changed or removed the file since `open` |
+| `not-written` | the file cannot be written, for example because it is read-only |
+| `no-file` | `save` without a file |
+| `no-program` | the program `ymlio` is missing, does not start or has another version |
+| `not-possible` | the change would damage something else in the file, or ymlio cannot do it yet |
 
 ## Several documents, and a key with a dot
 
@@ -219,6 +237,7 @@ Deployment/worker 3
 - JavaScript puts keys such as `80` in front of all other keys of an object, so a whole map can get another order if you read and write it.
 - Each call starts the program `ymlio` and waits for it. That takes a few milliseconds, and in a large file longer. `[*]` changes many values
   in one call. A browser cannot do this.
+- A JSON file stays JSON. JSON with comments, such as a `tsconfig.json`, is not possible yet.
 - To delete several items of a list, go backwards, because the items behind a deleted one move up:
   `for (const entry of doc.paths("env").reverse()) { ... doc.delete(entry.path); }`.
 - No message shows a value from the file, because it could be a password in a log.

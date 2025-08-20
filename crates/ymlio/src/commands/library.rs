@@ -19,7 +19,7 @@ use language::Language;
 use request::{Request, Step, Task, Value, Way, has_half_character, parse_json};
 use std::io::{IsTerminal, Read};
 use value::{is_same_number, single_as_json, value_as_json, word_as_json};
-use words::{error, error_text, is_key_with_dot, note, note_text, without_values};
+use words::{code, error, error_text, is_key_with_dot, note, note_text, without_values};
 use ymlio_core::reader::Meaning;
 use ymlio_core::{Action, Changed, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, json, parse};
 
@@ -42,7 +42,7 @@ pub(crate) fn answer(words: &[String]) -> Result<Answer> {
     let tree = parse_json(&json);
     let answer = if has_half_character(&tree) {
         let message = "a text has half of a character, such as \\ud800, and no file can hold that";
-        error(message, Cause::default())
+        error(message, None, "wrong-value")
     } else {
         let request = Request::read(&tree)?;
         keep_notes();
@@ -160,7 +160,7 @@ impl Request {
     /// `None` if nothing changes.
     fn make(&self, call: &Call, source: &Source, step: &Step, way: Way) -> Result<Option<Changed>> {
         let tree = source.tree()?;
-        let wanted = Wanted::path(call, &step.path)?;
+        let wanted = wanted_at(call, &step.path)?;
         let new = step.value.as_ref().filter(|_| !way.is_yaml);
         if new.is_some_and(|new| self.is_there_already(call, source, &tree, &wanted, new)) {
             return Ok(None);
@@ -177,7 +177,7 @@ impl Request {
             Some(_) if way.is_yaml => {
                 let argument = self.language.switch("yaml");
                 let message = format!("{argument} reads a text as YAML, and the new value is no text");
-                return Err(Failure::new(message));
+                return Err(because(message, "wrong-value"));
             }
             Some(Value::Word(json) | Value::Several(json)) => {
                 let value = tree.write_json(&parse_json(json)).unwrap_or_default();
@@ -206,10 +206,10 @@ impl Request {
     fn get(&self, call: &Call, path: &str, is_source: bool) -> Result<String> {
         let (source, choice) = (self.source(), self.choice());
         let tree = source.tree()?;
-        let wanted = Wanted::path(call, path)?;
+        let wanted = wanted_at(call, path)?;
         if wanted.address().is_some_and(|address| address.count_stars() > 0) {
             let message = format!("{path} means several values and get gives only one, paths lists all of them");
-            return Err(Failure::new(message));
+            return Err(because(message, "several-places"));
         }
         let (document, path) = choice.one(call, &source, &tree, &wanted)?;
         // this refuses what only a template knows
@@ -228,7 +228,7 @@ impl Request {
     fn paths(&self, call: &Call, path: &str) -> Result<String> {
         let source = self.source();
         let tree = source.tree()?;
-        let found = paths::listed(call, &self.choice(), &source, &tree, &Wanted::path(call, path)?)?;
+        let found = paths::listed(call, &self.choice(), &source, &tree, &wanted_at(call, path)?)?;
         let names = document_names(&tree);
         let mut entries = Vec::new();
         for Answered { document, path, found } in found {
@@ -284,8 +284,17 @@ impl Request {
             .map(|message| self.named(&error_text(message, self.language)));
         let first = failure.messages.first();
         let cause = first.map(|message| message.cause).unwrap_or_default();
-        error(&texts.collect::<Vec<_>>().join("\n"), cause)
+        let code = code(cause, matches!(self.task, Task::Save(_)));
+        error(&texts.collect::<Vec<_>>().join("\n"), cause.line, code)
     }
+}
+
+fn because(message: String, code: &'static str) -> Failure {
+    Failure::new(message).because(Cause::of(code))
+}
+
+fn wanted_at(call: &Call, path: &str) -> Result<Wanted> {
+    Wanted::path(call, path).map_err(|failure| failure.because(Cause::of("wrong-path")))
 }
 
 /// What a value is in YAML 1.2.
@@ -338,7 +347,7 @@ fn check_kinds(tree: &Tree, changed: &Changed, new: &Value, language: Language) 
         let path = if path.is_empty() { "the document" } else { &path };
         let message = format!("{path} is {problem}");
         let place = tree.place(tree.node(found.key.unwrap_or(found.value)).outer_start);
-        return Err(Problem::new("", message, "").at(place).into());
+        return Err(Problem::new("other-type", message, "").at(place).into());
     }
     Ok(())
 }
