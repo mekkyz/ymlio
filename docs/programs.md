@@ -111,6 +111,7 @@ a text over several lines is no error. For the same path, both have the same ent
 | `type` | `str`, `int`, `float`, `bool`, `null`, `map`, `seq` or a tag such as `!Ref` |
 | `value` | the text without its quotes, `""` for null, and null for a map or a list |
 | `data` | what a program with YAML 1.2 reads. Aliases and merge keys (`<<`) are followed |
+| `entries` | only with `paths --depth`, in place of `data`: the number of entries in a map or list that is not opened |
 
 | In the file | `value` | `data` |
 |---|---|---|

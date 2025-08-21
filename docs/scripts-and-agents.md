@@ -24,6 +24,14 @@ services:
 `FILE` can be a folder. A path is such as `spec.containers[name=web].image`, `'services[*].image'` for every service or `'[**].image'` for any
 depth. `--where kind=Deployment` or `--document Service/web` choose one of several objects. [All about paths](path-syntax.md)
 
+For a large file, start with an outline. `--depth 2` opens two steps, and shows how much is below:
+
+```console
+$ ymlio paths compose.yml --depth 2
+services.web	{2 keys}
+services.db	{1 key}
+```
+
 ## Try it first
 
 With `--dry-run`, nothing is written. `--format json` prints the change with its path and line:
