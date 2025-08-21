@@ -53,6 +53,20 @@ services:
 `doc.delete("services.db")` would remove a service, with everything below it. `set`, `delete` and `save` return nothing. To write another
 file, write `doc.text` there.
 
+## If you know ruamel.yaml
+
+ruamel.yaml keeps the comments too, but it writes the whole file again. In the file above, it moves the items of `ports` and writes the text
+`no` without quotes, which programs with YAML 1.1 read as false. The same steps with both:
+
+| ruamel.yaml | ymlio |
+|---|---|
+| `data = yaml.load(file)` | `doc = ymlio.open("compose.yml")` |
+| `data["services"]["web"]["image"]` | `doc.get("services.web.image")` |
+| `data["services"]["web"]["image"] = "nginx:1.29"` | `doc.set("services.web.image", "nginx:1.29")` |
+| `data["services"]["web"]["ports"].append("8443:443")` | `doc.set("services.web.ports[+]", "8443:443")` |
+| `del data["services"]["db"]` | `doc.delete("services.db")` |
+| `yaml.dump(data, file)` | `doc.save()` |
+
 ## What a value becomes
 
 The type decides. A `str` is always a text in the file. It only gets quotes if YAML would read something else without them:

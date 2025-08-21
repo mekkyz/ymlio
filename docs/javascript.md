@@ -53,6 +53,20 @@ services:
 `doc.delete("services.db")` would remove a service, with everything below it. No call returns a promise, so you need no `await`. To write
 another file, use `fs.writeFileSync(other, doc.text)`.
 
+## If you know the package yaml
+
+The npm package `yaml` keeps the comments too, but it writes the whole file again, so spaces and line breaks can change in other places. It
+writes the text `no` without quotes, which programs with YAML 1.1 read as false. The same steps with both:
+
+| yaml | ymlio |
+|---|---|
+| `const doc = YAML.parseDocument(text)` | `const doc = ymlio.open("compose.yml")` |
+| `doc.getIn(["services", "web", "image"])` | `doc.get("services.web.image")` |
+| `doc.setIn(["services", "web", "image"], "nginx:1.29")` | `doc.set("services.web.image", "nginx:1.29")` |
+| `doc.addIn(["services", "web", "ports"], "8443:443")` | `doc.set("services.web.ports[+]", "8443:443")` |
+| `doc.deleteIn(["services", "db"])` | `doc.delete("services.db")` |
+| `fs.writeFileSync("compose.yml", doc.toString())` | `doc.save()` |
+
 ## What a value becomes
 
 The type decides. A string is always a text in the file. It only gets quotes if YAML would read something else without them:
