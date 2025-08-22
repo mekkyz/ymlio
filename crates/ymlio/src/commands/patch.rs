@@ -67,7 +67,7 @@ fn run(call: &Call) -> Result<Answer> {
             source.shown_name()
         };
         let tip = show_value(&source, &tree, document, &problem).filter(|_| is_difference);
-        let failure = Failure::from(problem).in_file(name);
+        let failure = Failure::from(problem).in_file(name).has_other_value(is_difference);
         Failure {
             is_difference,
             ..failure.tip(tip.unwrap_or_default())

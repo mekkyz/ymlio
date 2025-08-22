@@ -47,6 +47,21 @@ $ ymlio set compose.yml services.web.image ghcr.io/shop/web:2.0 --dry-run --form
 }
 ```
 
+If nothing would change, `changes` is `[]`, and without JSON the standard output is empty.
+
+To change a value only if it is still the old one, name that with `--where`:
+
+```console
+$ ymlio set compose.yml services.db.image postgres:18 --where services.db.image=postgres:16 --format json 2> /dev/null
+{
+  "errors": [
+    {"message": "compose.yml: services.db.image has another value than postgres:16", "code": "other-value", "tips": ["ymlio get compose.yml services.db.image shows the values"], "command": null}
+  ]
+}
+```
+
+`code` is `other-value` then, and the exit code is 2.
+
 ## Read the answer
 
 The exit code is 0 if all went well, 1 for a finding or a difference, and 2 for an error. After an error nothing was written, also in a
@@ -56,7 +71,7 @@ folder, unless only the answer could not be printed. If ymlio knows the right ke
 $ ymlio set compose.yml services.wbe.image nginx:1.29 --format json 2> /dev/null
 {
   "errors": [
-    {"message": "compose.yml: there is nothing at services.wbe: the keys are web, db. The rest of the path is missing too, --create adds all of it", "tips": ["did you mean ymlio set compose.yml services.web.image nginx:1.29 --format json"], "command": "ymlio set compose.yml services.web.image nginx:1.29 --format json"}
+    {"message": "compose.yml: there is nothing at services.wbe: the keys are web, db. The rest of the path is missing too, --create adds all of it", "code": null, "tips": ["did you mean ymlio set compose.yml services.web.image nginx:1.29 --format json"], "command": "ymlio set compose.yml services.web.image nginx:1.29 --format json"}
   ]
 }
 ```

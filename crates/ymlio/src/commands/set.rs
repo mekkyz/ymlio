@@ -38,7 +38,7 @@ With - as FILE, the changed text is printed. FILE:LINE is the value there.",
     usage: "FILE PATH VALUE [PATH VALUE]... [OPTIONS]\nFILE:LINE VALUE [OPTIONS]",
     examples: "
   ymlio set compose.yml services.web.image nginx:1.29
-  ymlio set compose.yml:7 postgres:18   # the value on line 7
+  ymlio set k8s.yml spec.replicas 3 --where spec.replicas=1   # if it is still 1
   ymlio set compose.yml 'services.web.ports[+]' 8443:443 --dry-run
   ymlio set compose.yml services.web.deploy.replicas 2 --create
   ymlio set k8s spec.replicas 3 --where kind=Deployment   # all files in k8s

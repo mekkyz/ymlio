@@ -463,10 +463,12 @@ impl Choice {
                 if !left_out.is_empty() {
                     return Ok(Vec::new());
                 }
-                let message = format!("no document has {wanted_values}");
+                let other = self.conditions.other_value_in_words(tree);
+                let message = other.unwrap_or_else(|| format!("no document has {wanted_values}"));
                 let tip = self.conditions.other_value(call, tree);
                 let tip = tip.or_else(|| self.close_condition(call, tree, (typed, address)));
                 let failure = Failure::new(message).in_file(source.shown_name());
+                let failure = failure.has_other_value(self.conditions.has_other_value(tree));
                 return Err(failure.tip(tip.unwrap_or_default()));
             };
             let mut found = Vec::new();

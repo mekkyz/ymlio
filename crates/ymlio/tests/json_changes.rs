@@ -450,6 +450,85 @@ fn the_command_of_an_error_is_the_same_one_corrected() {
 }
 
 #[test]
+fn a_value_that_somebody_else_changed_has_a_code() {
+    let place = place();
+    place.write("test.yml", "[{op: test, path: /services/web/image, value: a}]\n");
+    let (image, old) = ("services.web.image", "services.web.image=nginx:1.26");
+    let all = place.all();
+    for (arguments, code) in [
+        (
+            vec!["set", "compose.yml", image, "x", "--where", old],
+            Some("other-value"),
+        ),
+        (
+            vec!["delete", "compose.yml", image, "--where", old],
+            Some("other-value"),
+        ),
+        (
+            vec![
+                "set",
+                "compose.yml",
+                "services[*].image",
+                "x",
+                "--where",
+                "services[*].image=a",
+            ],
+            Some("other-value"),
+        ),
+        (
+            vec![
+                "set",
+                "k8s",
+                "spec.replicas",
+                "3",
+                "--where",
+                "kind=Deployment",
+                "--where",
+                "spec.replicas=2",
+            ],
+            Some("other-value"),
+        ),
+        (vec!["patch", "compose.yml", "test.yml"], Some("other-value")),
+        // the key is not there, or only in the other document
+        (
+            vec!["set", "compose.yml", image, "x", "--where", "services.web.restart=a"],
+            None,
+        ),
+        (
+            vec![
+                "set",
+                "k8s/shop.yml",
+                "metadata.x",
+                "3",
+                "--where",
+                "kind=Service",
+                "--where",
+                "spec.replicas=1",
+            ],
+            None,
+        ),
+        (vec!["set", "compose.yml", "services.web.iamge", "x"], None),
+    ] {
+        let ran = place.run(&[&arguments[..], &["--format", "json"]].concat());
+        let errors = read_json(&ran.output);
+        let found = errors.get("errors").list()[0].get("code").clone();
+        let code = code.map_or(Json::Null, |code| Json::Text(code.into()));
+        assert_eq!(found, code, "{arguments:?}");
+    }
+    assert_eq!(place.all(), all);
+    let ran = place.run(&["set", "compose.yml", image, "x", "--where", old]);
+    ran.expect(
+        2,
+        "",
+        &["compose.yml: services.web.image has another value than nginx:1.26\n"],
+    );
+    let right = "services.web.image=nginx:1.27";
+    place
+        .run(&["set", "compose.yml", image, "x", "--where", right])
+        .says(0, &["1 line changed"]);
+}
+
+#[test]
 fn delete_has_the_same_tips_with_json() {
     let place = place();
     for path in ["services.web.iamge", "services.*.image"] {

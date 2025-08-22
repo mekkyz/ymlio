@@ -199,6 +199,7 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
     }
     let Some(lacking) = count.lacking.iter().find(|lacking| lacking.entry.is_none()) else {
         let failure = Failure::new(none_has_document(word, files, &conditions.in_words()));
+        let failure = failure.has_other_value(count.has_other_value);
         let tip = count.similar.clone().or_else(|| count.close_condition(call, request));
         return Some(failure.tip(tip.unwrap_or_default()));
     };

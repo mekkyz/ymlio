@@ -49,6 +49,8 @@ pub(super) struct Count {
     pub(super) templates: Vec<String>,
     /// The command with a value for `--where` that one of the files has.
     pub(super) similar: Option<String>,
+    /// True if a file has the keys of all `--where`, which counts if nothing fits.
+    pub(super) has_other_value: bool,
     /// One for each path.
     pub(super) seen: Vec<Seen>,
     pub(super) empty: EmptyKeys,
@@ -247,7 +249,7 @@ impl Count {
         }
         for ((seen, spelling), work) in self.seen.iter().zip(&self.paths).zip(&request.steps) {
             let Some(spelling) = spelling else { continue };
-            let similar = self.similar.clone().unwrap_or_default();
+            let similar = (self.similar.clone().unwrap_or_default(), self.has_other_value);
             let Some(failure) = seen.failure(call, request, work, place, spelling, similar) else {
                 continue;
             };
@@ -319,6 +321,7 @@ impl Changing<'_> {
         if count.similar.is_none() && others.map_err(in_file)?.len() == self.tree.documents().len() {
             count.similar = conditions.other_value(self.call, self.tree);
         }
+        count.has_other_value |= conditions.has_other_value(self.tree);
         let mut editor = Editor::new(self.tree).map_err(in_file)?;
         let mut values = Vec::new();
         let (mut is_meant, mut deleted) = (false, Deleted::default());

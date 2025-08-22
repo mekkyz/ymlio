@@ -92,6 +92,20 @@ k8s/pod.yml:4  spec.containers[0].image  changed
 1 value in 1 file changed, 2 files have nothing to change
 ```
 
+In one file, this also changes a value only if nobody else did so in the meantime. If it is another one, that is an error:
+
+<!-- run
+printf 'kind: Deployment\nmetadata: {name: web}\nspec: {replicas: 1}\n' > k8s.yml
+-->
+```console
+$ ymlio set k8s.yml spec.replicas 3 --where spec.replicas=1
+changed k8s.yml (1 line changed, 2 stay exactly as they are)
+$ ymlio set k8s.yml spec.replicas 5 --where spec.replicas=1
+error: k8s.yml: spec.replicas has another value than 1
+
+  tip: ymlio get k8s.yml spec.replicas shows the values
+```
+
 `--tag` gives many images the same new tag, and each keeps its name:
 
 <!-- run

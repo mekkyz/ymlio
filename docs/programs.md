@@ -170,10 +170,13 @@ list could not be printed, for example into a file on a full disk:
 $ ymlio set compose.yml 'services.*.restart' always --format json 2> /dev/null
 {
   "errors": [
-    {"message": "compose.yml: there is nothing at services.*: the keys are web, db", "tips": ["every entry is [*]: ymlio set compose.yml 'services[*].restart' always --format json"], "command": "ymlio set compose.yml 'services[*].restart' always --format json"}
+    {"message": "compose.yml: there is nothing at services.*: the keys are web, db", "code": null, "tips": ["every entry is [*]: ymlio set compose.yml 'services[*].restart' always --format json"], "command": "ymlio set compose.yml 'services[*].restart' always --format json"}
   ]
 }
 ```
+
+`code` is `other-value` if the file has the key of a `--where`, or of a `test` in a patch, but with another value. Otherwise it is null, and
+other codes can come.
 
 `command` is your own command with all its flags and a correction, such as the right key or `--create`, for you to check. It is null if ymlio
 knows none. Any other command is only in `tips`: one that shows something, opens an editor, is an example for one of several documents, or
