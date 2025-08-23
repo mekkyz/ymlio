@@ -76,6 +76,43 @@ exit code 0
 If `server.yml` cannot be read, ymlio ends with 2, and `set -e` stops the script there. Do not put a `!` in front of the call, because it
 also turns an error into a success.
 
+## Stop if a value is not right
+
+With `--dry-run`, `set` prints the lines that would change on standard output, and nothing if everything is right. So this script fails if a
+service has another `restart`, and writes nothing:
+
+<!-- file: check-value.sh -->
+```sh
+set -e
+found=$(ymlio set server.yml 'services[*].restart' unless-stopped --dry-run)
+test -z "$found" || { echo "$found"; exit 1; }
+```
+
+```console
+$ sh check-value.sh 2> /dev/null || echo "exit code $?"
+--- server.yml
++++ server.yml (changed)
+@@ -1,7 +1,7 @@
+ services:
+   web:
+     image: nginx:1.27
+-    restart: always
++    restart: unless-stopped
+   worker:
+     image: shop/worker:2.1
+-    restart: always
++    restart: unless-stopped
+exit code 1
+$ ymlio set server.yml 'services[*].restart' unless-stopped
+server.yml:4  services.web.restart     changed
+server.yml:7  services.worker.restart  changed
+changed server.yml (2 lines changed, 5 stay exactly as they are)
+$ sh check-value.sh 2> /dev/null && echo "exit code $?"
+exit code 0
+```
+
+With `--format json`, `changes` is `[]` then.
+
 ## Environment variables
 
 | Variable | What it does |
