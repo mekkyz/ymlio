@@ -528,6 +528,59 @@ fn a_value_that_somebody_else_changed_has_a_code() {
         .says(0, &["1 line changed"]);
 }
 
+/// The field `command` of the only error.
+fn corrected(place: &Workplace, arguments: &[&str]) -> Json {
+    let ran = place.run(&[arguments, &["--format", "json"]].concat());
+    assert_eq!(ran.code, 2, "{arguments:?}\n{}", ran.messages);
+    let errors = read_json(&ran.output);
+    let error = errors.get("errors").list().first();
+    error.map_or(Json::Null, |error| error.get("command").clone())
+}
+
+#[test]
+fn the_corrected_command_is_complete() {
+    let place = place();
+    for (arguments, expected) in [
+        (
+            vec![
+                "set",
+                "compose.yml",
+                "services.wbe.image",
+                "x",
+                "services.wbe.tty",
+                "true",
+            ],
+            "ymlio set compose.yml services.web.image x services.web.tty true",
+        ),
+        (
+            vec![
+                "set",
+                "compose.yml",
+                "services.wbe.image",
+                "services.wbe.tty",
+                "services.wbe.tty",
+                "x",
+            ],
+            "ymlio set compose.yml services.web.image services.wbe.tty services.wbe.tty x",
+        ),
+        (
+            vec!["delete", "compose.yml", "servcies.web.image", "servcies.db"],
+            "ymlio delete compose.yml services.web.image services.db",
+        ),
+        (
+            vec!["set", "compose.yml", "services.wbe.ports[+]", "82"],
+            "ymlio set compose.yml 'services.web.ports[+]' 82",
+        ),
+        (
+            vec!["set", "compose.yml", "services[*].prots[+]", "82"],
+            "ymlio set compose.yml 'services[*].ports[+]' 82",
+        ),
+    ] {
+        let command = Json::Text(format!("{expected} --format json"));
+        assert_eq!(corrected(&place, &arguments), command, "{arguments:?}");
+    }
+}
+
 #[test]
 fn delete_has_the_same_tips_with_json() {
     let place = place();

@@ -273,7 +273,9 @@ fn corrected(
     let mut steps: Vec<Typed> = Vec::new();
     let mut here: Vec<NodeId> = tree.roots().collect();
     for typed in &wrong.0 {
-        if *typed == Typed::Anywhere {
+        let is_list = |id: &NodeId| tree.resolve(*id).is_ok_and(|id| tree.node(id).kind == Kind::List);
+        let is_new_item = *typed == Typed::Step(Step::NewItem) && here.iter().any(is_list);
+        if *typed == Typed::Anywhere || is_new_item {
             steps.push(typed.clone());
             continue;
         }
@@ -453,6 +455,10 @@ fn repair(tree: &Tree, mut here: NodeId, wrong: &[Step]) -> Option<Vec<Step>> {
     let mut steps = Vec::new();
     for (depth, step) in wrong.iter().enumerate() {
         here = tree.resolve(here).ok()?;
+        if *step == Step::NewItem && tree.node(here).kind == Kind::List {
+            steps.push(step.clone());
+            break;
+        }
         if let Ok(found) = tree.child(here, step) {
             steps.push(step.clone());
             here = found.value;

@@ -47,9 +47,11 @@ pub(crate) type Word<'typed> = (&'typed str, &'typed Address, &'typed str);
 
 /// The command with the same correction in several paths and conditions, `None` if only one of them has the mistake.
 pub(crate) fn corrected_everywhere(call: &Call, words: &[Word], wrong: &Address, right: &Address) -> Option<String> {
-    let corrected = words.iter().filter_map(|(typed, address, end)| {
+    let others = other_paths(call, words);
+    let others = others.iter().map(|(typed, address)| (typed.as_str(), address, ""));
+    let corrected = words.iter().copied().chain(others).filter_map(|(typed, address, end)| {
         let right = corrected_alike(address, wrong, right)?;
-        Some((*typed, format!("{right}{end}")))
+        Some((typed, format!("{right}{end}")))
     });
     let corrected: Vec<_> = corrected.collect();
     let pairs: Vec<_> = corrected
@@ -57,6 +59,23 @@ pub(crate) fn corrected_everywhere(call: &Call, words: &[Word], wrong: &Address,
         .map(|(typed, right)| (*typed, right.as_str()))
         .collect();
     (pairs.len() > 1).then(|| format!("did you mean {}", call.corrected_words(&pairs)))
+}
+
+/// The other paths of a `set` or `delete`, without those that are also a value.
+fn other_paths(call: &Call, known: &[Word]) -> Vec<(String, Address)> {
+    let step = match call.command().as_str() {
+        "ymlio set" => 2,
+        "ymlio delete" => 1,
+        _ => return Vec::new(),
+    };
+    let words = call.values("words");
+    let is_alone = |typed: &&String| words.iter().filter(|word| word == typed).count() == 1;
+    let is_other = |typed: &&String| known.iter().all(|(known, ..)| known != typed);
+    let paths = words.chunks_exact(step).filter_map(<[String]>::first);
+    let paths = paths.filter(is_alone).filter(is_other);
+    paths
+        .filter_map(|typed| Some((typed.clone(), typed.parse().ok()?)))
+        .collect()
 }
 
 /// The path with the closest key in place of a wrong one in front of its first `[*]`.
