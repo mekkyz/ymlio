@@ -7,10 +7,13 @@ use crate::reader::Meaning;
 use crate::template::{check_collection, unreadable_definition};
 use crate::text::{MOST_SHOWN, excerpt, listed};
 use crate::tree::{Kind, NodeId, Style, Tree};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 const THE_KEY: &str = "the key";
 const MANY_ENTRIES: usize = 32;
+/// A key that is written out counts before an alias with the same name.
+const KINDS_OF_NAMES: [Kind; 2] = [Kind::Scalar, Kind::Alias];
 
 /// For each large map its entries by their keys. A key can appear twice.
 pub(crate) type LargeMaps = HashMap<NodeId, HashMap<String, Vec<(NodeId, NodeId)>>>;
@@ -178,6 +181,18 @@ impl Tree<'_> {
         Err(self.unknown_key(map, wanted))
     }
 
+    /// The name of a key in a path. An alias as a key stands for the text behind it. `None` for a map or a list.
+    pub fn key_name(&self, key: NodeId) -> Option<Cow<'_, str>> {
+        let key = self.resolve(key).ok()?;
+        (self.node(key).kind == Kind::Scalar).then(|| self.value(key))
+    }
+
+    /// False for an alias as a key if its name is written out in the same map too.
+    pub(crate) fn counts(&self, map: NodeId, key: NodeId, name: &str) -> bool {
+        let is_other = || matches!(self.entry(map, name), Ok(Some((other, _))) if other != key);
+        self.node(key).kind != Kind::Alias || !is_other()
+    }
+
     /// A duplicate key is an error, because programs disagree on which one counts.
     pub(crate) fn entry(&self, map: NodeId, wanted: &str) -> Result<Option<(NodeId, NodeId)>> {
         if self.entries(map).nth(MANY_ENTRIES).is_some() {
@@ -188,14 +203,19 @@ impl Tree<'_> {
                 _ => Ok(None),
             };
         }
-        let mut entries = self
-            .entries(map)
-            .filter(|(key, _)| self.node(*key).kind == Kind::Scalar && self.value(*key) == wanted);
-        let first = entries.next();
-        if let (Some((first, _)), Some((second, _))) = (first, entries.next()) {
-            return Err(self.double_key_problem(THE_KEY, first, second));
+        for kind in KINDS_OF_NAMES {
+            let mut entries = self.entries(map).filter(|(key, _)| {
+                self.node(*key).kind == kind && self.key_name(*key).is_some_and(|name| name == wanted)
+            });
+            let first = entries.next();
+            if let (Some((first, _)), Some((second, _))) = (first, entries.next()) {
+                return Err(self.double_key_problem(THE_KEY, first, second));
+            }
+            if first.is_some() {
+                return Ok(first);
+            }
         }
-        Ok(first)
+        Ok(None)
     }
 
     /// The entries of each large map by their keys, because many searches would go through all of them again.
@@ -205,12 +225,16 @@ impl Tree<'_> {
             let large = maps.filter(|map| self.entries(*map).nth(MANY_ENTRIES).is_some());
             let keys = |map: NodeId| {
                 let mut keys: HashMap<String, Vec<(NodeId, NodeId)>> = HashMap::new();
-                for (key, value) in self
-                    .entries(map)
-                    .filter(|(key, _)| self.node(*key).kind == Kind::Scalar)
-                {
-                    let name = self.value(key).into_owned();
-                    keys.entry(name).or_default().push((key, value));
+                for kind in KINDS_OF_NAMES {
+                    let mut own: HashMap<String, Vec<(NodeId, NodeId)>> = HashMap::new();
+                    for (key, value) in self.entries(map).filter(|(key, _)| self.node(*key).kind == kind) {
+                        if let Some(name) = self.key_name(key) {
+                            own.entry(name.into_owned()).or_default().push((key, value));
+                        }
+                    }
+                    for (name, entries) in own {
+                        keys.entry(name).or_insert(entries);
+                    }
                 }
                 (map, keys)
             };
@@ -231,10 +255,7 @@ impl Tree<'_> {
     }
 
     fn unknown_key(&self, map: NodeId, wanted: &str) -> Problem {
-        let single = self
-            .entries(map)
-            .filter(|(key, _)| self.node(*key).kind == Kind::Scalar);
-        let keys: Vec<_> = single.map(|(key, _)| self.value(key)).collect();
+        let keys: Vec<_> = self.entries(map).filter_map(|(key, _)| self.key_name(key)).collect();
         let show = |key: &str| Path::from_iter([Step::Key(key.into())]).to_string();
         let place = self.place_of(map);
         let hint = match wanted {
@@ -342,6 +363,21 @@ mod tests {
             ("u.c", "4", true),
         ] {
             assert_eq!(find(text, path), Ok((expected.into(), is_from_alias)), "{path}");
+        }
+    }
+
+    #[test]
+    fn an_alias_as_a_key_has_the_name_behind_it() {
+        for count in [0, 100] {
+            let more: String = (0..count).map(|number| format!("  k{number}: 1\n")).collect();
+            let text = format!(
+                "a: &x b\nl: &l [1]\nm:\n  *x : 2\n  ? *l\n  : 3\n{more}both:\n  *x : 4\n  b: 5\n{more}\
+                 twice:\n  *x : 1\n  *x : 2\n{more}"
+            );
+            assert_eq!(find(&text, "m.b"), Ok(("2".into(), false)));
+            assert_eq!(find(&text, "both.b"), Ok(("5".into(), false)));
+            assert!(find(&text, "m.x").unwrap_err().contains("the keys are b"));
+            assert!(find(&text, "twice.b").unwrap_err().starts_with("double-key"));
         }
     }
 

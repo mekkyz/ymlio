@@ -278,8 +278,8 @@ impl Tree<'_> {
         for (key, value) in self.entries(map) {
             if self.is_merge_key(key) {
                 has_merge_key = true;
-            } else if self.node(key).kind == Kind::Scalar {
-                let name = self.value(key).into_owned();
+            } else if let Some(name) = self.key_name(key).filter(|name| self.counts(map, key, name)) {
+                let name = name.into_owned();
                 if let Some(first) = known.insert(name.clone(), key) {
                     return Err(self.double_key_problem(&format!("the key {name}"), first, key));
                 }
@@ -311,10 +311,9 @@ impl Tree<'_> {
             let mut tasks = Vec::new();
             let mut first = None;
             for (key, value) in self.entries(id) {
-                if self.node(key).kind != Kind::Scalar {
+                let Some(name) = self.key_name(key).filter(|name| self.counts(id, key, name)) else {
                     continue;
-                }
-                let name = self.value(key);
+                };
                 if name == wanted
                     && let Some(first) = first.replace(key)
                 {

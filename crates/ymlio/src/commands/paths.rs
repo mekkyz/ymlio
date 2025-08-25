@@ -9,6 +9,7 @@ use crate::input::Source;
 use crate::output::{Colour, Ink, is_person_reading, one_line, print_bytes};
 use crate::places::{Choice, Named, Wanted, document_names};
 use clap::Command;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use ymlio_core::text::visible;
 use ymlio_core::{Found, Kind, NodeId, Path, Step, Tree};
@@ -259,12 +260,8 @@ fn found_at(value: NodeId) -> Found {
 
 /// No path leads to a map or a list as a key, so it is shown as it is written.
 fn key_name(tree: &Tree, key: NodeId) -> String {
-    let node = tree.node(key);
-    if node.is_collection() {
-        tree.raw(node.span).to_string()
-    } else {
-        tree.value(key).into_owned()
-    }
+    let name = tree.key_name(key).map(Cow::into_owned);
+    name.unwrap_or_else(|| tree.raw(tree.node(key).span).to_string())
 }
 
 fn shown_value(tree: &Tree, id: NodeId) -> String {
