@@ -142,14 +142,15 @@ impl Call {
         corrected(&arguments, "", "")
     }
 
-    /// The whole command with another flag and word in place of a flag and its value.
-    pub(crate) fn did_you_mean_flag(&self, (flag, word): (&str, &str), (other, right): (&str, &str)) -> String {
+    /// The whole command with other flags and words in place of a flag and its value.
+    pub(crate) fn did_you_mean_flag(&self, (flag, word): (&str, &str), right: &[&str]) -> String {
         let mut arguments = self.arguments.clone();
+        let right = right.iter().map(ToString::to_string);
         let joined = format!("{flag}={word}");
         if let Some(at) = arguments.iter().position(|argument| *argument == joined) {
-            arguments.splice(at..=at, [other.to_string(), right.to_string()]);
+            arguments.splice(at..=at, right);
         } else if let Some(at) = arguments.windows(2).position(|pair| pair == [flag, word]) {
-            arguments.splice(at..at + 2, [other.to_string(), right.to_string()]);
+            arguments.splice(at..at + 2, right);
         }
         format!("did you mean {}", corrected(&arguments, "", ""))
     }
@@ -189,7 +190,7 @@ thread_local! {
 }
 
 /// Remembers the corrected command for `--format json`, because a tip has words around it.
-fn suggested(command: String) -> String {
+pub(crate) fn suggested(command: String) -> String {
     SUGGESTED.with_borrow_mut(|all| all.push(command.clone()));
     command
 }

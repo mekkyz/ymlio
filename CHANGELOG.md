@@ -33,6 +33,7 @@ A script for 1.0 works with 1.3 too, with the [five exceptions](docs/stability.m
 - There is a tip for `services[image=postgres:17]` if `services` is a map, for `[-1]`, and for a key in brackets with a `/`.
 - After a `set` with several pairs, the note about aliases names only those that are still there.
 - The corrected command in a tip has the correction in all paths of a `set` or `delete`, and there is one for a new item such as `prots[+]`.
+- For `--document` with a folder, and for a patch that is written in place of its file, there is a tip with the whole command.
 
 ## 1.2, not released yet
 

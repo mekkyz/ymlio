@@ -3,11 +3,13 @@
 use super::changes::{finish, finish_with};
 use super::json_changes::{Report, wants_json_of_changes};
 use super::{Entry, Group, dry_run, file_word, json_format, yaml_file};
-use crate::command_line::{Call, shell_word};
+use crate::command_line::{Call, shell_word, suggested};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::places::{Choice, Wanted, in_document};
+use crate::spelling::print_command;
 use clap::Command;
+use std::path::Path;
 use ymlio_core::{Editor, Problem, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
@@ -48,6 +50,9 @@ fn run(call: &Call) -> Result<Answer> {
         settle(&name)?;
     }
     let source = Source::read(call, &name)?;
+    if patch.trim_start().starts_with(['[', '{']) && !Path::new(&patch).exists() {
+        return Err(patch_as_word(call, &patch));
+    }
     let patch = Source::read(call, &patch)?;
     let tree = source.tree()?;
     // a broken patch is explained like any other file
@@ -79,6 +84,16 @@ fn run(call: &Call) -> Result<Answer> {
         return finish_with(&source, &tree, changed, &report, call.has("dry-run"));
     }
     finish(&source, &tree, changed, call.has("dry-run"))
+}
+
+/// For the operations themselves in place of a file.
+fn patch_as_word(call: &Call, patch: &str) -> Failure {
+    let command = suggested(format!(
+        "{} | {}",
+        print_command(patch),
+        call.corrected(patch, STANDARD_INPUT)
+    ));
+    Failure::wrong_use("PATCH is a file, or - for standard input").tip(format!("did you mean {command}"))
 }
 
 /// The command that shows the value of a test that failed, if the file has the same one.

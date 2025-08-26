@@ -28,8 +28,7 @@ pub(super) fn is_several(word: &str) -> bool {
 /// Changes all YAML files of a folder or a pattern.
 pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result<Answer> {
     if request.choice.has_document() {
-        let message = "--document is for one file, use --where for several";
-        return Err(Failure::wrong_use(message));
+        return Err(request.choice.no_document_of_several(call));
     }
     if request.options.creates_path && !request.choice.has_conditions() && !request.steps.iter().all(Work::has_star) {
         let message = "--create needs --where or a [*] for several files, so that not every file gets the new value";

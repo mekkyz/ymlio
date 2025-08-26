@@ -69,8 +69,7 @@ impl<'call> Question<'call> {
             return Ok(None);
         }
         if is_folder && choice.has_document() {
-            let message = "--document is for one file, use --where for several";
-            return Err(Failure::wrong_use(message));
+            return Err(choice.no_document_of_several(call));
         }
         choice.conditions().check(&[address])?;
         Ok(Some(Question {

@@ -188,6 +188,12 @@ pub(crate) fn misses_star(tree: &Tree, document: usize, address: &Address) -> bo
     false
 }
 
+/// The conditions that mean the same as `--document Service/web`.
+pub(crate) fn kind_and_name(document: &str) -> Option<[String; 2]> {
+    let (kind, name) = document.split_once('/')?;
+    Some([format!("kind={kind}"), format!("metadata.name={name}")])
+}
+
 /// The name that `--document` takes: `kind/name`, or the number if a document has none.
 pub(crate) fn document_name(title: &DocumentTitle, number: usize) -> String {
     if title.kind.is_empty() || title.name.is_empty() {
@@ -390,6 +396,18 @@ impl Choice {
         let conditions = self.conditions.iter().map(Condition::as_words);
         let words = [shown.clone()].into_iter().chain(document).chain(all).chain(conditions);
         words.collect::<Vec<_>>().join(" ")
+    }
+
+    /// `--document Service/web` for a folder, with the conditions that mean the same.
+    pub(crate) fn no_document_of_several(&self, call: &Call) -> Failure {
+        let failure = Failure::wrong_use("--document is for one file, use --where for several");
+        let typed = self.document.as_deref().unwrap_or_default();
+        match kind_and_name(typed) {
+            Some([kind, name]) => {
+                failure.tip(call.did_you_mean_flag(("--document", typed), &["--where", &kind, "--where", &name]))
+            }
+            None => failure,
+        }
     }
 
     pub(crate) fn has_document(&self) -> bool {

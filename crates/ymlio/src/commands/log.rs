@@ -118,7 +118,7 @@ fn run(call: &Call) -> Result<Answer> {
 fn explain_time(call: &Call, report: &Report) -> Option<String> {
     let (time, typed) = report.unclear_time.as_ref().zip(call.value("since"))?;
     let commit = time.committed.as_ref().map(|date| {
-        let right = call.did_you_mean_flag(("--since", &typed), ("--since", date));
+        let right = call.did_you_mean_flag(("--since", &typed), &["--since", date]);
         format!(", {} starts at this commit", right.trim_start_matches("did you mean "))
     });
     let (typed, read_as) = (excerpt(&typed), &time.read_as);
@@ -176,7 +176,7 @@ fn in_other_documents(call: &Call, tree: &Tree, wanted: &Wanted) -> Option<Strin
         .collect();
     match names.as_slice() {
         [] => None,
-        [name] => Some(call.did_you_mean_flag(("--document", &call.value("document")?), ("--document", name))),
+        [name] => Some(call.did_you_mean_flag(("--document", &call.value("document")?), &["--document", name])),
         _ => Some(format!("these documents have it: {}", some_of(&names, MOST_SHOWN))),
     }
 }

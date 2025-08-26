@@ -540,6 +540,7 @@ fn corrected(place: &Workplace, arguments: &[&str]) -> Json {
 #[test]
 fn the_corrected_command_is_complete() {
     let place = place();
+    let item = "[{op: add, path: /services/web/ports/0, value: 79}]";
     for (arguments, expected) in [
         (
             vec![
@@ -550,7 +551,7 @@ fn the_corrected_command_is_complete() {
                 "services.wbe.tty",
                 "true",
             ],
-            "ymlio set compose.yml services.web.image x services.web.tty true",
+            "ymlio set compose.yml services.web.image x services.web.tty true".to_string(),
         ),
         (
             vec![
@@ -561,24 +562,43 @@ fn the_corrected_command_is_complete() {
                 "services.wbe.tty",
                 "x",
             ],
-            "ymlio set compose.yml services.web.image services.wbe.tty services.wbe.tty x",
+            "ymlio set compose.yml services.web.image services.wbe.tty services.wbe.tty x".into(),
         ),
         (
             vec!["delete", "compose.yml", "servcies.web.image", "servcies.db"],
-            "ymlio delete compose.yml services.web.image services.db",
+            "ymlio delete compose.yml services.web.image services.db".into(),
         ),
         (
             vec!["set", "compose.yml", "services.wbe.ports[+]", "82"],
-            "ymlio set compose.yml 'services.web.ports[+]' 82",
+            "ymlio set compose.yml 'services.web.ports[+]' 82".into(),
         ),
         (
             vec!["set", "compose.yml", "services[*].prots[+]", "82"],
-            "ymlio set compose.yml 'services[*].ports[+]' 82",
+            "ymlio set compose.yml 'services[*].ports[+]' 82".into(),
+        ),
+        (
+            vec!["set", "k8s", "spec.replicas", "4", "--document", "Deployment/web"],
+            "ymlio set k8s spec.replicas 4 --where kind=Deployment --where metadata.name=web".into(),
+        ),
+        (
+            vec!["get", "k8s", "[**].name", "--document=Service/web"],
+            "ymlio get k8s '[**].name' --where kind=Service --where metadata.name=web".into(),
+        ),
+        (
+            vec!["patch", "compose.yml", item],
+            format!("echo '{item}' | ymlio patch compose.yml -"),
         ),
     ] {
         let command = Json::Text(format!("{expected} --format json"));
         assert_eq!(corrected(&place, &arguments), command, "{arguments:?}");
     }
+    assert_eq!(
+        corrected(&place, &["set", "k8s", "kind", "x", "--document", "2"]),
+        Json::Null
+    );
+    let ran = place.run(&["delete", "k8s", "--document", "Service/web"]);
+    let tip = "tip: ymlio paths k8s --where kind=Service --where metadata.name=web names the file";
+    ran.expect(2, "", &["--document is for one file", tip]);
 }
 
 #[test]

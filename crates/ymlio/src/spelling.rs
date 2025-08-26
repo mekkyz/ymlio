@@ -114,15 +114,21 @@ fn insert_command(call: &Call, typed: &str) -> Option<String> {
         .chunks(2)
         .find(|pair| pair.first().is_some_and(|path| path == typed))?;
     let value = value_in_patch(pair.get(1)?, call.has("text"))?;
-    let patch = shell_word(&format!("[{{op: add, path: {pointer}/{position}, value: {value}}}]"));
-    // some shells read a backslash in the words of echo
-    let print = if patch.contains('\\') { "printf '%s\\n'" } else { "echo" };
+    let print = print_command(&format!("[{{op: add, path: {pointer}/{position}, value: {value}}}]"));
     let document = document_flag(call, &file)?;
     let trial = if call.has("dry-run") { " --dry-run" } else { "" };
-    let command = format!("{print} {patch} | ymlio patch {} -{document}{trial}", shell_word(&file));
+    let command = format!("{print} | ymlio patch {} -{document}{trial}", shell_word(&file));
     Some(format!(
         "[+] adds an item at the end, and this puts one in front of [{position}]: {command}"
     ))
+}
+
+/// The command that prints a patch for `ymlio patch FILE -`.
+pub(crate) fn print_command(patch: &str) -> String {
+    let patch = shell_word(patch);
+    // some shells read a backslash in the words of echo
+    let print = if patch.contains('\\') { "printf '%s\\n'" } else { "echo" };
+    format!("{print} {patch}")
 }
 
 /// The document of this call for `ymlio patch`, which has no `--where`. `None` if it is not a single one.
@@ -397,7 +403,7 @@ impl Spelling {
             let flag = condition.flag();
             let failure = Failure::wrong_use(format!("{flag} compares with = and knows no {operator}"));
             return Some(match right {
-                Some((other, right)) => failure.tip(call.did_you_mean_flag((flag, &condition.typed), (other, &right))),
+                Some((other, right)) => failure.tip(call.did_you_mean_flag((flag, &condition.typed), &[other, &right])),
                 None => failure.tip(YQ),
             });
         }
