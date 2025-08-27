@@ -210,3 +210,31 @@ fn several_runs_into_one_folder_never_mix_their_files() {
         assert!(!all.iter().any(|name| name.contains(".ymlio")), "{all:?}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_file_of_another_user_in_a_shared_folder_leaves_nothing_behind() {
+    use std::os::unix::fs::{PermissionsExt, chown};
+    use std::os::unix::process::CommandExt;
+    const NOBODY: u32 = 65534;
+    if !rustix::process::geteuid().is_root() {
+        eprintln!("not tested, only root can work as another user");
+        return;
+    }
+    let place = Workplace::new(&[("a.yml", "a: 1\n"), ("own.yml", "a: 1\n")]);
+    let set_mode = |name: &str, mode| {
+        std::fs::set_permissions(place.path(name), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    // such as /tmp
+    set_mode("", 0o1777);
+    set_mode("a.yml", 0o666);
+    chown(place.path("own.yml"), Some(NOBODY), None).unwrap();
+    chown(place.home(), Some(NOBODY), None).unwrap();
+    let run = |arguments: &[&str]| place.finish(place.command(arguments).uid(NOBODY).output().unwrap());
+    let before = place.all();
+    for _ in 0..2 {
+        run(&["set", "a.yml", "a", "2"]).expect(2, "", &["no permission for a.yml (nothing was changed)"]);
+        assert_eq!(place.all(), before);
+    }
+    run(&["set", "own.yml", "a", "2"]).expect(0, "", &["changed own.yml"]);
+}
