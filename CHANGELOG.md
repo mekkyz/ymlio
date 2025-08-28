@@ -20,6 +20,8 @@ A script for 1.0 works with 1.3 too, with the [five exceptions](docs/stability.m
 
 - `lint` has the new rule [list-in-text](docs/lint.md#list-in-text). It finds an item with a dash that is too far to the right, because
   programs read it as a part of the text above it.
+- `paths --depth 2` is [an outline of a large file](docs/scripts-and-agents.md): it opens two steps and shows how many entries are below.
+- If a value is not the one of `--where` or of a `test` in a patch, the error as JSON has the code `other-value`, and the message says it too.
 
 ### Changed
 
