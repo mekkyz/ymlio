@@ -26,7 +26,7 @@ use walk::{Aim, Before, End, Event, LeftOut, Walk};
 use ymlio_core::text::excerpt;
 use ymlio_core::{Problem, Result};
 
-pub(crate) use git::find_program;
+pub(crate) use git::{find_program, git_stopped};
 pub(crate) use names::has_key_number;
 pub use origin::{Match, Rule};
 pub use report::{Layout, to_json, to_text};
