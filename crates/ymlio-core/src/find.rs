@@ -18,6 +18,8 @@ const KINDS_OF_NAMES: [Kind; 2] = [Kind::Scalar, Kind::Alias];
 /// For each large map its entries by their keys. A key can appear twice.
 pub(crate) type LargeMaps = HashMap<NodeId, HashMap<String, Vec<(NodeId, NodeId)>>>;
 
+pub(crate) type LargeLists = HashMap<NodeId, Vec<NodeId>>;
+
 /// The target of a path.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Found {
@@ -120,7 +122,7 @@ impl Tree<'_> {
         let (is_for_map, position) = (step.as_key().is_some(), step.as_position());
         match (node.kind, step.as_key(), position) {
             (Kind::Map, Some(key), _) => self.child_of_map(collection, key),
-            (Kind::List, _, Some(Position::At(index))) => match self.children(collection).nth(index) {
+            (Kind::List, _, Some(Position::At(index))) => match self.item(collection, index) {
                 Some(value) => Ok(Found {
                     key: None,
                     value,
@@ -218,6 +220,23 @@ impl Tree<'_> {
         Ok(None)
     }
 
+    fn item(&self, list: NodeId, index: usize) -> Option<NodeId> {
+        if index < MANY_ENTRIES {
+            return self.children(list).nth(index);
+        }
+        self.large_lists().get(&list)?.get(index).copied()
+    }
+
+    /// The items of each large list, because every search for one would go through those before it.
+    fn large_lists(&self) -> &LargeLists {
+        self.large_lists.get_or_init(|| {
+            let lists = self.roots().flat_map(|root| self.below(root));
+            let lists = lists.filter(|list| self.node(*list).kind == Kind::List);
+            let large = lists.filter(|list| self.children(*list).nth(MANY_ENTRIES).is_some());
+            large.map(|list| (list, self.children(list).collect())).collect()
+        })
+    }
+
     /// The entries of each large map by their keys, because many searches would go through all of them again.
     fn large_maps(&self) -> &LargeMaps {
         self.large_maps.get_or_init(|| {
@@ -307,6 +326,7 @@ pub(crate) fn plural(count: usize, word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use crate::parse;
+    use crate::path::{Path, Step};
 
     fn find(text: &str, path: &str) -> Result<(String, bool), String> {
         let tree = parse(text).valid().unwrap();
@@ -346,6 +366,32 @@ mod tests {
             assert!(find(&text, "twice").unwrap_err().starts_with("double-key: "), "{count}");
             assert!(find(&text, "none").unwrap_err().starts_with("no-such-key: "), "{count}");
         }
+    }
+
+    #[test]
+    fn a_large_list_is_searched_like_a_small_one() {
+        for count in [31, 32, 33, 34, 500] {
+            let items: String = (0..count).map(|number| format!("- [{number}]\n")).collect();
+            for index in [0, 30, 31, 32, 33, 499] {
+                let found = find(&items, &format!("[{index}][0]"));
+                match index < count {
+                    true => assert_eq!(found, Ok((index.to_string(), false)), "{count}"),
+                    false => assert!(found.unwrap_err().contains(&format!("the list has {count} items"))),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn all_items_of_a_long_list_are_found_quickly() {
+        const COUNT: usize = 100_000;
+        let text = "- 1\n".repeat(COUNT);
+        let tree = parse(&text).valid().unwrap();
+        let start = std::time::Instant::now();
+        for index in 0..COUNT {
+            assert!(tree.find(0, &Path::from_iter([Step::Index(index)])).is_ok());
+        }
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
     }
 
     #[test]
