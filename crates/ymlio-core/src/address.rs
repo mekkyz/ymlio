@@ -375,8 +375,10 @@ impl Tree<'_> {
                     continue;
                 }
                 let span = node.outer().range();
+                // a table of TOML can be in several places
+                let is_elsewhere = !self.is_toml() && (span.start >= range.end || span.end < range.start);
                 // {{ name }} is one value, although YAML reads a map in a map
-                if span.start >= range.end || span.end < range.start || self.bare_action(id).is_some() {
+                if is_elsewhere || self.bare_action(id).is_some() {
                     walk.leave_out(id);
                     continue;
                 }

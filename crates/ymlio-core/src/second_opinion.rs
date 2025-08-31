@@ -30,6 +30,9 @@ pub fn ask(_tree: &Tree) -> Result<SecondOpinion> {
 /// Compares the tree with what the second parser reads.
 #[cfg(feature = "second-opinion")]
 pub fn ask(tree: &Tree) -> Result<SecondOpinion> {
+    if tree.is_toml() {
+        return Ok(SecondOpinion::NotAsked);
+    }
     granit::compare(tree)
 }
 

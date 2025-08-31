@@ -18,6 +18,7 @@ use crate::problem::{Note, Problem, Result};
 use crate::put::{Put, WAYS, Way, edit};
 use crate::template;
 use crate::text::{Span, break_length};
+use crate::toml;
 use crate::tree::{Comment, Kind, NodeId, Style, TokenKind, Tree};
 use crate::write::parse_plain;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -514,6 +515,9 @@ pub struct Shown {
 impl Tree<'_> {
     /// The value at a path, with aliases and merge keys resolved.
     pub fn get(&self, document: usize, path: &Path) -> Result<Shown> {
+        if self.is_toml() {
+            return toml::get(self, path);
+        }
         let places = Places::new(self);
         let found = places.tree.find(document, path)?;
         template::check(&places, found.value, path)?;
