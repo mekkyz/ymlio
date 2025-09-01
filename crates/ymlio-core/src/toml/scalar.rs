@@ -209,3 +209,83 @@ pub(crate) fn unescaped(text: &str) -> Option<String> {
     result.push_str(rest);
     Some(result)
 }
+
+/// How a text is written.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Quotes {
+    pub(crate) is_literal: bool,
+    pub(crate) is_long: bool,
+}
+
+impl Quotes {
+    pub(crate) fn of(raw: &str) -> Quotes {
+        Quotes {
+            is_literal: raw.starts_with('\''),
+            is_long: raw.len() >= 6 && (raw.starts_with("'''") || raw.starts_with("\"\"\"")),
+        }
+    }
+}
+
+/// Writes a text in the wanted quotes, or in `"` if it does not fit there.
+pub(crate) fn written(text: &str, quotes: Quotes, newline: &str) -> String {
+    let has_lines = text.contains('\n');
+    let is_long = quotes.is_long || has_lines;
+    let is_control = |letter: char| letter.is_control() && letter != '\t' && !(is_long && letter == '\n');
+    let has_control = text.contains(is_control);
+    if quotes.is_literal && !has_control {
+        if is_long && !text.contains("'''") && !text.ends_with('\'') {
+            let first = if has_lines { newline } else { "" };
+            return format!("'''{first}{}'''", text.replace('\n', newline));
+        }
+        if !is_long && !text.contains('\'') {
+            return format!("'{text}'");
+        }
+    }
+    basic(text, is_long, newline)
+}
+
+/// Writes a text in `"`.
+fn basic(text: &str, is_long: bool, newline: &str) -> String {
+    let has_lines = is_long && text.contains('\n');
+    let is_control = |letter: char| letter.is_control() && letter != '\t';
+    let mut result = String::with_capacity(text.len() + 8);
+    result.push_str(if is_long { "\"\"\"" } else { "\"" });
+    if has_lines {
+        result.push_str(newline);
+    }
+    let mut quotes_before = 0;
+    let mut letters = text.chars().peekable();
+    while let Some(letter) = letters.next() {
+        let is_quote = letter == '"';
+        // three quotes, or one at the end, would close the text
+        let must_escape = !is_long || quotes_before == 2 || letters.peek().is_none();
+        match letter {
+            '"' if must_escape => result.push_str("\\\""),
+            '\\' => result.push_str("\\\\"),
+            '\n' if is_long => result.push_str(newline),
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\t' if !is_long => result.push_str("\\t"),
+            _ if is_control(letter) => result.push_str(&format!("\\u{:04X}", u32::from(letter))),
+            _ => result.push(letter),
+        }
+        quotes_before = if is_quote && !must_escape { quotes_before + 1 } else { 0 };
+    }
+    result.push_str(if is_long { "\"\"\"" } else { "\"" });
+    result
+}
+
+pub(crate) fn is_bare_key(key: &str) -> bool {
+    !key.is_empty()
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+/// A key as it has to be written.
+pub(crate) fn written_key(key: &str) -> String {
+    if is_bare_key(key) {
+        return key.to_string();
+    }
+    basic(key, false, "\n")
+}

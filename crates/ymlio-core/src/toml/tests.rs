@@ -1,5 +1,5 @@
 use super::parse_toml;
-use crate::Path;
+use crate::{Editor, Path, ReadAs, SetOptions};
 
 const CARGO: &str = "\
 # The license of this file
@@ -37,15 +37,202 @@ fn path(text: &str) -> Path {
     text.parse().unwrap()
 }
 
+fn set_with(text: &str, at: &str, value: &str, options: SetOptions) -> Result<String, String> {
+    let tree = parse_toml(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    editor
+        .set(0, &path(at), value, options)
+        .map_err(|problem| problem.code.to_string())?;
+    Ok(editor.finish().unwrap().text)
+}
+
+fn set(text: &str, at: &str, value: &str) -> String {
+    let options = SetOptions {
+        creates_path: true,
+        ..SetOptions::default()
+    };
+    set_with(text, at, value, options).unwrap()
+}
+
+fn delete(text: &str, at: &str) -> String {
+    let tree = parse_toml(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    editor.delete(0, &path(at)).unwrap();
+    editor.finish().unwrap().text
+}
+
 fn get(text: &str, at: &str) -> String {
     let shown = parse_toml(text).valid().unwrap().get(0, &path(at)).unwrap();
     shown.single.unwrap_or(shown.text)
 }
 
 #[test]
-fn a_table_in_several_places_is_shown_as_one() {
+fn a_changed_value_keeps_its_quotes_and_everything_around_it() {
+    for (at, value, old, new) in [
+        ("package.name", "x", "\"demo\"   #", "\"x\"   #"),
+        ("package.version", "1.10", "'1.2.0'", "'1.10'"),
+        ("package.version", "it's", "'1.2.0'", "\"it's\""),
+        ("package.name", "a\"b\\", "\"demo\"", "\"a\\\"b\\\\\""),
+        ("dependencies.serde.version", "2", "\"1.0\"", "\"2\""),
+        ("dependencies.serde.features[0]", "rc", "\"derive\"", "\"rc\""),
+        (
+            "dependencies.tokio.version",
+            "2",
+            "\"1\"\n\n[target",
+            "\"2\"\n\n[target",
+        ),
+        (
+            "target.\"cfg(unix)\".dependencies.rustix",
+            "2",
+            "rustix = \"1\"",
+            "rustix = \"2\"",
+        ),
+        ("bin[1].tool.y", "3", "tool.y = 2", "tool.y = 3"),
+    ] {
+        assert_eq!(CARGO.matches(old).count(), 1, "{old}");
+        assert_eq!(set(CARGO, at, value), CARGO.replace(old, new), "{at}");
+    }
+    assert_eq!(set(CARGO, "package.name", "demo"), CARGO);
+}
+
+#[test]
+fn a_new_key_goes_to_the_end_of_its_table() {
+    for (at, value, old, new) in [
+        (
+            "package.edition",
+            "\"2024\"",
+            "both\n]\n",
+            "both\n]\nedition = \"2024\"\n",
+        ),
+        ("package.license", "MIT", "both\n]\n", "both\n]\nlicense = \"MIT\"\n"),
+        ("package.publish", "false", "both\n]\n", "both\n]\npublish = false\n"),
+        (
+            "package.authors[+]",
+            "Eve",
+            "\"Bob\" # both\n",
+            "\"Bob\", # both\n    \"Eve\"\n",
+        ),
+        ("dependencies.log", "'0.4'", "clap=\"4\"\n", "clap=\"4\"\nlog='0.4'\n"),
+        (
+            "dependencies.serde.optional",
+            "true",
+            "\"derive\"] }",
+            "\"derive\"], optional = true }",
+        ),
+        (
+            "dependencies.serde.features[+]",
+            "rc",
+            "[\"derive\"]",
+            "[\"derive\", \"rc\"]",
+        ),
+        ("bin[1].tool.z", "3", "tool.y = 2\n", "tool.y = 2\ntool.z = 3\n"),
+        ("target.x", "1", "[target.'", "[target]\nx = 1\n\n[target.'"),
+        ("bin[0].tool.x", "1", "\"one\"\n", "\"one\"\n\n[bin.tool]\nx = 1\n"),
+        ("top", "1", "file\n", "file\ntop = 1\n\n"),
+        (
+            "bin[+]",
+            "{name = 'x', test = true}",
+            "# end\n",
+            "# end\n\n[[bin]]\nname = 'x'\ntest = true\n",
+        ),
+        (
+            "profile.release.lto",
+            "true",
+            "# end\n",
+            "# end\n\n[profile.release]\nlto = true\n",
+        ),
+    ] {
+        assert_eq!(CARGO.matches(old).count(), 1, "{old}");
+        assert_eq!(set(CARGO, at, value), CARGO.replace(old, new), "{at}");
+    }
+}
+
+#[test]
+fn small_and_odd_files_get_new_keys_too() {
+    for (text, at, value, expected) in [
+        ("", "a", "1", "a = 1\n"),
+        ("", "a.b", "1", "[a]\nb = 1\n"),
+        ("# x", "a", "1", "# x\na = 1\n"),
+        ("a = 1", "b", "2", "a = 1\nb = 2"),
+        ("a = 1\r\n[t]\r\n", "t.b", "2", "a = 1\r\n[t]\r\nb = 2\r\n"),
+        ("[t]\n  a = 1\n", "t.b", "2", "[t]\n  a = 1\n  b = 2\n"),
+        ("a = {}\n", "a.b", "1", "a = { b = 1 }\n"),
+        ("a = []\n", "a[+]", "1", "a = [1]\n"),
+        ("a = [\n  1,\n]\n", "a[+]", "2", "a = [\n  1,\n  2,\n]\n"),
+        ("a = [\n  1,\n  2]\n", "a[+]", "3", "a = [\n  1,\n  2, 3]\n"),
+        ("a = { b.c = 1 }\n", "a.b.d", "2", "a = { b.c = 1, b.d = 2 }\n"),
+        (
+            "a.\"b c\".d = 1\n[t]\n",
+            "a.\"b c\".e",
+            "2",
+            "a.\"b c\".d = 1\na.\"b c\".e = 2\n[t]\n",
+        ),
+        (
+            "[t]\na.b = 1\n[t.a.c]\nd = 1\n",
+            "t.a.x",
+            "2",
+            "[t]\na.b = 1\na.x = 2\n[t.a.c]\nd = 1\n",
+        ),
+        (
+            "p.a.b = 1\np.c.d = 1\n",
+            "p.c.x",
+            "2",
+            "p.a.b = 1\np.c.d = 1\np.c.x = 2\n",
+        ),
+        ("a = 1\n", "\"x.y\"", "2", "a = 1\n\"x.y\" = 2\n"),
+        ("a = 1\n", "b[+].c", "2", "a = 1\nb = [{ c = 2 }]\n"),
+        ("a = \"\"\"\nx\"\"\"\n", "a", "y\nz", "a = \"\"\"\ny\nz\"\"\"\n"),
+        ("a = 1\n", "b", "y\nz\"", "a = 1\nb = \"\"\"\ny\nz\\\"\"\"\"\n"),
+    ] {
+        assert_eq!(set(text, at, value), expected, "{text:?} {at}");
+    }
+}
+
+#[test]
+fn a_deleted_entry_takes_its_lines_and_its_comments() {
+    for (at, gone) in [
+        ("package.version", "version = '1.2.0'\n"),
+        ("package.authors[0]", "    \"Ada\",\n"),
+        ("package.authors[1]", "    \"Bob\" # both\n"),
+        ("dependencies.clap", "clap=\"4\"\n"),
+        ("dependencies.serde.version", "version = \"1.0\", "),
+        ("dependencies.serde.features", ", features = [\"derive\"]"),
+        ("dependencies.tokio", "[dependencies.tokio]\nversion = \"1\"\n\n"),
+        ("target", "[target.'cfg(unix)'.dependencies]\nrustix = \"1\"\n\n"),
+        (
+            "target.\"cfg(unix)\".dependencies",
+            "[target.'cfg(unix)'.dependencies]\nrustix = \"1\"\n\n",
+        ),
+        ("bin[0]", "# the first\n[[bin]]\nname = \"one\"\n\n"),
+        ("bin[1]", "\n[[bin]]\nname = \"two\"\ntool.x = 1\ntool.y = 2\n# end\n"),
+        ("bin[1].tool", "tool.x = 1\ntool.y = 2\n"),
+        ("bin[1].tool.x", "tool.x = 1\n"),
+    ] {
+        assert_eq!(CARGO.matches(gone).count(), 1, "{gone}");
+        assert_eq!(delete(CARGO, at), CARGO.replace(gone, ""), "{at}");
+    }
+}
+
+#[test]
+fn longer_keys_in_brackets_are_deleted_alone() {
+    let text = "a = { b.c = 1, b.d = 2, e = 3 }\n";
+    assert_eq!(delete(text, "a.b.d"), "a = { b.c = 1, e = 3 }\n");
+    assert_eq!(delete(text, "a.b.c"), "a = { b.d = 2, e = 3 }\n");
+    assert_eq!(delete(text, "a.e"), "a = { b.c = 1, b.d = 2 }\n");
+}
+
+#[test]
+fn a_file_can_become_empty() {
+    assert_eq!(delete("a = 1\n", "a"), "");
+    assert_eq!(delete("\n[a]\nb = 1\n", "a"), "");
+    assert_eq!(delete("# mine\n\n[a]\nb = 1\n", "a"), "# mine\n");
+}
+
+#[test]
+fn a_table_in_several_places_is_shown_and_deleted_as_one() {
     let text = "[a.b]\nx = 1\n\n[c]\ny = 2\n\n[a]\nz = 3\n\n[a.d]\n";
     assert_eq!(get(text, "a"), "z = 3\n\n[b]\nx = 1\n\n[d]\n");
+    assert_eq!(delete(text, "a"), "[c]\ny = 2\n");
 }
 
 #[test]
@@ -68,6 +255,28 @@ fn paths_are_the_same_as_in_yaml() {
     assert_eq!(found.to_string(), "dependencies.serde");
     let (_, found) = tree.locate_line(27, None).unwrap();
     assert_eq!(found.to_string(), "bin[1].tool.x");
+}
+
+#[test]
+fn what_is_not_clear_is_refused() {
+    let options = SetOptions::default();
+    for (at, value, code) in [
+        ("package", "1", "whole-table"),
+        ("bin", "[]", "whole-table"),
+        ("x.y", "1", "missing-steps"),
+        ("package.name.x", "1", "not-a-map"),
+        ("bin[+]", "1", "not-a-map"),
+        ("package.x", "[1", "unclosed-bracket"),
+        ("package.x", "1\ny = 2", "several-values"),
+    ] {
+        let read_as = if value.contains('\n') {
+            ReadAs::Yaml
+        } else {
+            options.read_as
+        };
+        let result = set_with(CARGO, at, value, SetOptions { read_as, ..options });
+        assert_eq!(result, Err(code.to_string()), "{at} {value}");
+    }
 }
 
 #[test]

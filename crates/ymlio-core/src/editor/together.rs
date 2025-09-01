@@ -10,6 +10,7 @@ use crate::path::{Path, Position, Step};
 use crate::problem::Problem;
 use crate::sequence;
 use crate::text::{Lines, Place, Span, line_start};
+use crate::toml;
 use crate::tree::{Kind, NodeId, Tree, Visit};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
@@ -62,6 +63,9 @@ impl Editor<'_> {
         value: &str,
         options: SetOptions,
     ) -> Result<&mut Self> {
+        if self.is_toml {
+            return self.step_in_toml(places, |text, path| toml::set(text, path, value, options));
+        }
         let value = self.given(value);
         let change = |text: &Places, document, path: &Path| set(text, document, path, &value, options);
         // the new key in a merged map would look like one that is there in the others
@@ -71,6 +75,9 @@ impl Editor<'_> {
 
     /// Like [`Editor::delete`] in several places, in all of them or in none. Items of a list need the order of [`crate::delete_order`].
     pub fn delete_in_documents(&mut self, places: &[(usize, Path)]) -> Result<&mut Self> {
+        if self.is_toml {
+            return self.step_in_toml(places, toml::delete);
+        }
         self.step_in_places(places, &delete::delete, FEW, &|_| Vec::new())
     }
 
@@ -530,6 +537,7 @@ impl Piece {
             original: &before,
             moves: Moves::of(&before),
             is_template: false,
+            is_toml: false,
             text: before.clone(),
             changes: Vec::new(),
             notes: Vec::new(),

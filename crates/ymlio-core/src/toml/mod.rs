@@ -1,12 +1,14 @@
 //! TOML in the same tree as YAML, so paths, conditions and answers are the same.
 
 mod data;
+mod edit;
 mod reader;
 mod scalar;
 mod show;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use edit::{delete, finish, set};
 pub use reader::parse_toml;
 pub(crate) use scalar::value;
 pub(crate) use show::get;
