@@ -15,9 +15,11 @@ use crate::double_keys::DoubleKey;
 use crate::parser::template::has_marks;
 use crate::parser::{Options, Templates, parse_with};
 use crate::problem::{Note, Problem, Result};
+use crate::reader::read;
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
+use crate::toml::parse_toml;
 use crate::tree::{Kind, NodeId, Style, Tree, Visit};
 use exceptions::Exceptions;
 use std::borrow::Cow;
@@ -275,6 +277,23 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
     })
 }
 
+/// Like [`lint`] for TOML. Only a few traps of YAML are left there.
+pub fn lint_toml(content: &[u8], ignored: &[Rule]) -> Result<Report> {
+    let (mut findings, exceptions, text) = match decode(content) {
+        Ok(text) => {
+            let tree = parse_toml(text);
+            (check(&tree), Exceptions::read(&tree)?, text)
+        }
+        Err(problem) => (vec![unreadable(&problem)], Exceptions::default(), ""),
+    };
+    findings.retain(|finding| !ignored.contains(&finding.rule) && !exceptions.allows(finding));
+    add_line_hashes(text, &mut findings);
+    Ok(Report {
+        findings,
+        ..Report::default()
+    })
+}
+
 fn add_line_hashes(text: &str, findings: &mut [Finding]) {
     if findings.is_empty() {
         return;
@@ -354,6 +373,8 @@ pub fn check(tree: &Tree) -> Vec<Finding> {
     for root in tree.roots() {
         linter.check_document(root);
     }
+    // the parts of a table can be anywhere
+    linter.scalars.sort_by_key(|scalar| scalar.span.start);
     linter.check_double_keys();
     linter.check_merge_keys();
     linter.check_aliases();
@@ -428,8 +449,9 @@ impl<'tree> Linter<'tree, '_> {
                     Rule::InvisibleCharacter,
                     span,
                     format!(
-                        "The control character U+{:04X} is not allowed in YAML, so the file cannot be read.",
-                        u32::from(character)
+                        "The control character U+{:04X} is not allowed in {}, so the file cannot be read.",
+                        u32::from(character),
+                        if tree.is_toml() { "TOML" } else { "YAML" }
                     ),
                     "Delete it.",
                 ),
@@ -439,8 +461,11 @@ impl<'tree> Linter<'tree, '_> {
                     } else {
                         &problem.hint
                     };
-                    let message = format!("This is not valid YAML: {}.", problem.message);
-                    self.add(Rule::Syntax, span, message, sentence(hint));
+                    let language = if tree.is_toml() { "TOML" } else { "YAML" };
+                    let is_double = tree.is_toml() && problem.code == "double-key";
+                    let rule = if is_double { Rule::DuplicateKey } else { Rule::Syntax };
+                    let message = format!("This is not valid {language}: {}.", problem.message);
+                    self.add(rule, span, message, sentence(hint));
                 }
             }
         }
@@ -523,9 +548,16 @@ impl<'tree> Linter<'tree, '_> {
         if node.style == Style::Empty && node.tag.is_none() && !is_key {
             self.check_color(node.span.end as usize);
         } else if node.is_plain() {
-            let reading = tree.reading(id);
+            let reading = if tree.is_toml() {
+                read(&tree.value(id))
+            } else {
+                tree.reading(id)
+            };
+            let is_for_yaml = |rule| tree.is_toml() && !matches!(rule, Rule::LostZero | Rule::RoundedNumber);
             if reading.needs_quotes()
+                && (!is_key || !tree.is_toml())
                 && let Some((rule, message, fix)) = plain::check(&tree.value(id), &reading, above, is_key)
+                && !is_for_yaml(rule)
                 && !(rule == Rule::LostZero && list.is_some_and(|(list, key)| self.has_amounts(list, key)))
             {
                 self.add(rule, node.span, message, fix);

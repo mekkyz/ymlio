@@ -1,4 +1,5 @@
 use super::parse_toml;
+use crate::lint::{Rule, lint_toml};
 use crate::{Editor, Path, ReadAs, SetOptions};
 
 const CARGO: &str = "\
@@ -314,4 +315,20 @@ fn many_tables_in_each_other_are_refused_and_do_not_stop_the_program() {
     ] {
         assert_eq!(parse_toml(&text).valid().unwrap_err().code, "too-deep");
     }
+}
+
+#[test]
+fn lint_knows_the_traps_that_are_left() {
+    let rules = |text: &str| {
+        let report = lint_toml(text.as_bytes(), &[]).unwrap();
+        report.findings.iter().map(|finding| finding.rule).collect::<Vec<_>>()
+    };
+    assert_eq!(rules(CARGO), []);
+    assert_eq!(rules("rust-version = 1.80\n"), [Rule::LostZero]);
+    assert_eq!(rules("rust-version = 1.80 # ymlio: ignore lost-zero\n"), []);
+    assert_eq!(rules("id = 12345678901234567\n"), [Rule::RoundedNumber]);
+    assert_eq!(rules("a = 1_000\nb = 0o17\nc = 1e3\nd = 12:30:00\n"), []);
+    assert_eq!(rules("a = 1\na = 2\n"), [Rule::DuplicateKey]);
+    assert_eq!(rules("a = no\n"), [Rule::Syntax]);
+    assert_eq!(rules("a = \"x\u{200B}y\"\n"), [Rule::InvisibleCharacter]);
 }
