@@ -8,7 +8,7 @@ use crate::editor::{Done, ReadAs, SetOptions};
 use crate::expected::Checked;
 use crate::find::Found;
 use crate::lines::{first_break, is_first_on_line, line_end, line_start_of_text, next_line, slice, text_start};
-use crate::path::{Path, Step};
+use crate::path::{Path, Position, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::proof::{MISTAKE, Proof};
 use crate::second_opinion::SecondOpinion;
@@ -37,7 +37,17 @@ pub(crate) fn set(text: &str, path: &Path, value: &str, options: SetOptions) -> 
 pub(crate) fn delete(text: &str, path: &Path) -> Result<Done> {
     let tree = parse_toml(text).valid()?;
     let plan = remove(&tree, path)?;
-    prove(&tree, plan)
+    let value = tree.find(0, path)?.value;
+    prove(&tree, plan).map_err(|problem| {
+        let around = std::iter::successors(Some(value), |id| tree.parent(*id));
+        let mut origins = around.filter_map(|id| tree.origin(id));
+        // { a.b = 1, x = 2, a.c = 3 }
+        if origins.any(|origin| origin == Origin::Dotted) && origins.any(|origin| origin == Origin::Inline) {
+            let message = format!("{path} is in brackets where the keys of one table stand apart");
+            return Problem::new("no-place", message, "delete it by hand").at(tree.place_of(value));
+        }
+        problem
+    })
 }
 
 /// Reads the last text once more, and says that no second parser has read it.
@@ -332,10 +342,22 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
             break (found.value, around);
         }
     };
-    let missing = path.steps().get(depth..).unwrap_or_default();
+    let is_in_list = tree.node(around).kind == Kind::List;
+    let missing = path.steps().iter().skip(depth).enumerate();
+    // a step of a JSON Pointer can mean a key or the end of a list
+    let missing = missing.map(|(number, step)| match step {
+        Step::Pointer(_) if number == 0 && is_in_list => match step.as_position() {
+            Some(Position::End) => Step::NewItem,
+            _ => step.clone(),
+        },
+        Step::Pointer(key) => Step::Key(key.clone()),
+        step => step.clone(),
+    });
+    let missing: Vec<Step> = missing.collect();
+    let path: &Path = &path_around.steps().iter().chain(&missing).cloned().collect();
     let fits = match (tree.node(around).kind, missing.first()) {
         (Kind::Map, Some(step)) => step.as_key().is_some(),
-        (Kind::List, Some(step)) => step.as_position() == Some(crate::Position::End),
+        (Kind::List, Some(step)) => step.as_position() == Some(Position::End),
         _ => false,
     };
     if !fits {
@@ -361,7 +383,7 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
     }
     let count = tree.children(around).count();
     let steps = path.steps().iter().enumerate().map(|(number, step)| match step {
-        _ if number == depth && step.as_position() == Some(crate::Position::End) => Step::Index(count),
+        _ if number == depth && step.as_position() == Some(Position::End) => Step::Index(count),
         step => step.clone(),
     });
     let change = change(&steps.collect(), Action::Add(value.text.clone()));
@@ -369,7 +391,7 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
         tree,
         around,
         path_around,
-        missing,
+        missing: &missing,
         value,
         newline: first_break(tree.text()),
     };

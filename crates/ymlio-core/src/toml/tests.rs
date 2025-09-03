@@ -181,6 +181,9 @@ fn small_and_odd_files_get_new_keys_too() {
             "p.a.b = 1\np.c.d = 1\np.c.x = 2\n",
         ),
         ("a = 1\n", "\"x.y\"", "2", "a = 1\n\"x.y\" = 2\n"),
+        ("a = [1]\n", "/a/-", "2", "a = [1, 2]\n"),
+        ("[[a]]\nb = 1\n", "/a/-/b", "2", "[[a]]\nb = 1\n\n[[a]]\nb = 2\n"),
+        ("a = 1\n", "/b/-", "2", "a = 1\n\n[b]\n- = 2\n"),
         ("a = 1\n", "b[+].c", "2", "a = 1\nb = [{ c = 2 }]\n"),
         ("a = \"\"\"\nx\"\"\"\n", "a", "y\nz", "a = \"\"\"\ny\nz\"\"\"\n"),
         ("a = 1\n", "b", "y\nz\"", "a = 1\nb = \"\"\"\ny\nz\\\"\"\"\"\n"),
@@ -220,6 +223,9 @@ fn longer_keys_in_brackets_are_deleted_alone() {
     assert_eq!(delete(text, "a.b.d"), "a = { b.c = 1, e = 3 }\n");
     assert_eq!(delete(text, "a.b.c"), "a = { b.d = 2, e = 3 }\n");
     assert_eq!(delete(text, "a.e"), "a = { b.c = 1, b.d = 2 }\n");
+    let tree = parse_toml("a = { b.c = 1, x = 2, b.d = 3 }\n").valid().unwrap();
+    let problem = Editor::new(&tree).unwrap().delete(0, &path("a.b.d")).unwrap_err();
+    assert_eq!(problem.code, "no-place");
 }
 
 #[test]
