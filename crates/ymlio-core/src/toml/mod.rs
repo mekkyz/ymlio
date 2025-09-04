@@ -4,6 +4,8 @@ mod data;
 mod edit;
 mod reader;
 mod scalar;
+#[cfg(feature = "second-opinion")]
+pub(crate) mod second_opinion;
 mod show;
 #[cfg(test)]
 mod tests;

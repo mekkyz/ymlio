@@ -11,7 +11,7 @@ use crate::lines::{first_break, is_first_on_line, line_end, line_start_of_text, 
 use crate::path::{Path, Position, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::proof::{MISTAKE, Proof};
-use crate::second_opinion::SecondOpinion;
+use crate::second_opinion::{self, SecondOpinion};
 use crate::suggest::path_of;
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Tree};
@@ -50,14 +50,27 @@ pub(crate) fn delete(text: &str, path: &Path) -> Result<Done> {
     })
 }
 
-/// Reads the last text once more, and says that no second parser has read it.
-pub(crate) fn finish(text: String, checked: Checked, changes: Vec<Change>, notes: Vec<Note>) -> Result<Changed> {
-    parse_toml(&text).check()?;
+/// Asks the second parser about the last text. It has to read it if it could read the first one.
+pub(crate) fn finish(
+    original: &str,
+    text: String,
+    checked: Checked,
+    changes: Vec<Change>,
+    mut notes: Vec<Note>,
+) -> Result<Changed> {
+    let before = second_opinion::ask(&parse_toml(original).valid()?)?;
+    let after = second_opinion::ask(&parse_toml(&text).valid()?)?;
+    if let (SecondOpinion::Agrees, SecondOpinion::Refused(reason)) = (&before, &after) {
+        let message = format!("a second parser cannot read the new text ({reason})");
+        return Err(Problem::new("second-opinion", message, MISTAKE));
+    }
+    let proof = Proof::known(checked, before.and(after));
+    notes.extend(proof.note());
     Ok(Changed {
         text,
         changes,
         notes,
-        proof: Proof::known(checked, SecondOpinion::NotAsked),
+        proof,
     })
 }
 

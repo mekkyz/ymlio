@@ -311,6 +311,36 @@ fn a_mistake_has_its_place_and_no_value_is_shown() {
     }
 }
 
+#[cfg(feature = "second-opinion")]
+#[test]
+fn a_second_parser_finds_each_value_at_the_same_place() {
+    use crate::second_opinion::{SecondOpinion, ask};
+    let odd = "a.'b.c'.\"d\\u00e9\" = [1, [2.5, {x.y = 0x1F, z = []}], {}]\r\n[t]\r\nd = 2026-12-24 10:00:00Z\r\ns = '''\r\none\r\ntwo'''\r\n\
+               [[t.l]]\r\n[[t.l]]\r\n[t.l.m]\r\n[t.l.m.n.o]\r\nb = true\r\n[u.v]\r\n[u]\r\n";
+    for text in [
+        "",
+        CARGO,
+        odd,
+        "a = \"x\\r\\ny\"\r\nb = \"\"\"\r\nx\\r\\n\r\n\"\"\"\r\n",
+    ] {
+        let tree = parse_toml(text).valid().unwrap();
+        assert_eq!(ask(&tree), Ok(SecondOpinion::Agrees), "{text}");
+    }
+    // the mistakes that a reader of our own could make: a value at the wrong key, and a key in the wrong table
+    let read = || parse_toml("[a]\nb = 1\nc = 2\n[d]\ne = 3\n").valid().unwrap();
+    let at = |tree: &crate::Tree, text: &str| tree.find(0, &path(text)).unwrap().value;
+    let mut wrong = read();
+    let (one, two) = (at(&wrong, "a.b"), at(&wrong, "a.c"));
+    let (first, second) = (wrong.nodes[one].span, wrong.nodes[two].span);
+    (wrong.nodes[one].span, wrong.nodes[two].span) = (second, first);
+    assert_eq!(ask(&wrong).unwrap_err().code, "second-opinion");
+    let mut wrong = read();
+    let (one, two) = (at(&wrong, "a"), at(&wrong, "d"));
+    let (first, second) = (wrong.nodes[one].first, wrong.nodes[two].first);
+    (wrong.nodes[one].first, wrong.nodes[two].first) = (second, first);
+    assert_eq!(ask(&wrong).unwrap_err().code, "second-opinion");
+}
+
 #[test]
 fn many_tables_in_each_other_are_refused_and_do_not_stop_the_program() {
     for text in [

@@ -31,7 +31,7 @@ pub fn ask(_tree: &Tree) -> Result<SecondOpinion> {
 #[cfg(feature = "second-opinion")]
 pub fn ask(tree: &Tree) -> Result<SecondOpinion> {
     if tree.is_toml() {
-        return Ok(SecondOpinion::NotAsked);
+        return crate::toml::second_opinion::compare(tree);
     }
     granit::compare(tree)
 }

@@ -18,7 +18,9 @@ workspace = true
 [features]
 default = ["second-opinion"]
 # Checks every result with an independent parser.
-second-opinion = ["dep:granit-parser"]
+second-opinion = ["dep:granit-parser", "dep:toml_parser"]
 
 [dependencies]
 granit-parser = { version = "=3.1.1", optional = true, default-features = false, features = ["comments", "error_messages", "std"] }
+# reads TOML a second time, and brings only winnow along
+toml_parser = { version = "=1.1.7", optional = true, default-features = false, features = ["std"] }

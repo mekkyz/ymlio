@@ -200,7 +200,7 @@ impl<'t> Editor<'t> {
     /// Checks the result with the second parser.
     pub fn finish(self) -> Result<Changed> {
         if self.is_toml {
-            return toml::finish(self.text, self.checked, self.changes, self.notes);
+            return toml::finish(self.original, self.text, self.checked, self.changes, self.notes);
         }
         let (before, after) = (
             read_again(self.original, self.is_template),
