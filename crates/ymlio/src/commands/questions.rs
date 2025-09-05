@@ -131,7 +131,7 @@ impl<'call> Question<'call> {
             let read = if self.is_folder {
                 source.tree_unless_template()
             } else {
-                source.tree().map(Some)
+                source.any_tree().map(Some)
             };
             let tree = match read {
                 Ok(Some(tree)) => tree,

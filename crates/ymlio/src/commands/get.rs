@@ -83,7 +83,7 @@ fn run(call: &Call) -> Result<Answer> {
     let choice = Choice::of(call)?;
     let wanted = Wanted::of(call, &word, &named)?;
     let source = Source::read(call, &named.file)?;
-    let tree = source.tree()?;
+    let tree = source.any_tree()?;
     let (document, path) = choice.one(call, &source, &tree, &wanted)?;
     let wrong = |problem| choice.explain(call, &source, &tree, &wanted, problem);
     if call.has("path-only") {

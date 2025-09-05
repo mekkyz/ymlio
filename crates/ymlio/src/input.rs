@@ -11,7 +11,7 @@ use std::path::{Component, Path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use ymlio_core::lint::lint;
 use ymlio_core::suggest::closest;
-use ymlio_core::{Tree, is_yaml_name, parse, text};
+use ymlio_core::{Tree, is_toml_name, is_yaml_name, parse, parse_toml, text};
 
 pub(crate) const STANDARD_INPUT: &str = "-";
 
@@ -144,15 +144,25 @@ impl Source {
     }
 
     pub(crate) fn tree(&self) -> Result<Tree<'_>> {
+        refuse_toml(&self.name)?;
         valid(self.shown_name(), &self.text)
+    }
+
+    /// For commands that also know TOML.
+    pub(crate) fn any_tree(&self) -> Result<Tree<'_>> {
+        if is_toml_name(&self.name) {
+            valid_toml(self.shown_name(), &self.text)
+        } else {
+            self.tree()
+        }
     }
 
     /// For one of many files. `None` for a template, also if it can only be read after it has run.
     pub(crate) fn tree_unless_template(&self) -> Result<Option<Tree<'_>>> {
         let is_for_later = || lint(self.text.as_bytes(), &[]).is_ok_and(|report| report.template.is_some());
-        match self.tree() {
+        match self.any_tree() {
             Ok(tree) => Ok(Some(tree).filter(|tree| !tree.is_template())),
-            Err(_) if is_for_later() => Ok(None),
+            Err(_) if !is_toml_name(&self.name) && is_for_later() => Ok(None),
             Err(failure) => Err(failure),
         }
     }
@@ -166,6 +176,28 @@ pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'
         };
         Failure::new(format!("{}: {what}", shown_name(name))).tip("save the file as UTF-8")
     })
+}
+
+/// For commands that only know YAML.
+pub(crate) fn refuse_toml(name: &str) -> Result<()> {
+    if !is_toml_name(name) {
+        return Ok(());
+    }
+    let message = "this is TOML, and only get, paths, set, delete and lint can read it";
+    Err(Failure::new(message).in_file(name))
+}
+
+/// Reads a text as TOML, and explains a broken one.
+fn valid_toml<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
+    parse_toml(text).valid().map_err(|problem| {
+        let failure = Failure::new(format!("this is not valid TOML: {problem}")).in_file(name);
+        failure.tip(problem.hint)
+    })
+}
+
+/// Reads the text again in the language of a tree.
+pub(crate) fn parse_like<'text>(tree: &Tree, text: &'text str) -> Tree<'text> {
+    if tree.is_toml() { parse_toml(text) } else { parse(text) }
 }
 
 /// Reads a text as YAML or as a template, and explains a broken one.

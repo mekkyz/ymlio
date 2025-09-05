@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::sync::OnceLock;
 use ymlio_core::text::visible;
-use ymlio_core::{Address, Kind, NodeId, Path, Step, Tree, is_yaml_name, parse};
+use ymlio_core::{Address, Kind, NodeId, Path, Step, Tree, is_toml_name, is_yaml_name, parse, parse_toml};
 
 /// The scripts ask with this variable.
 const VARIABLE: &str = "YMLIO_COMPLETE";
@@ -152,7 +152,12 @@ fn on_named_file<Found>(with_file: impl FnOnce(&Tree) -> Found) -> Option<Found>
         .filter(|word| !word.starts_with('-'))
         .find(is_small)?;
     let content = read_content(std::path::Path::new(&Named::read(name).file)).ok()?;
-    let tree = parse(decode(name, &content).ok()?);
+    let text = decode(name, &content).ok()?;
+    let tree = if is_toml_name(&Named::read(name).file) {
+        parse_toml(text)
+    } else {
+        parse(text)
+    };
     Some(with_file(&tree))
 }
 

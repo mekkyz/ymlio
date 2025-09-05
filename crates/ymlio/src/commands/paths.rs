@@ -74,7 +74,7 @@ fn run(call: &Call) -> Result<Answer> {
     } else {
         Some(Wanted::of(call, &word, &named)?)
     };
-    let tree = source.tree()?;
+    let tree = source.any_tree()?;
     let found = match wanted {
         None => whole_documents(&tree),
         Some(wanted) => {
@@ -137,7 +137,7 @@ fn parts_of(file: &Answers, is_folder: bool) -> Vec<Part> {
 }
 
 pub(crate) fn print_all(source: &Source) -> Result<()> {
-    let tree = source.tree()?;
+    let tree = source.any_tree()?;
     print(&tree, &whole_documents(&tree))
 }
 
