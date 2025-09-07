@@ -265,6 +265,20 @@ fn paths_are_the_same_as_in_yaml() {
 }
 
 #[test]
+fn a_header_means_its_own_table_with_every_column() {
+    let text = "[a.b]\nx = 1\n[[c]]\ny = 1\n[[c]]\n[a]\n[[d.e]]\n";
+    let tree = parse_toml(text);
+    for (line, expected) in [(1, "a.b"), (3, "c[0]"), (5, "c[1]"), (6, "a"), (7, "d.e[0]")] {
+        for column in [None, Some(1), Some(2), Some(3), Some(4)] {
+            let (_, found) = tree.locate_line(line, column).unwrap();
+            assert_eq!(found.to_string(), expected, "{line}:{column:?}");
+        }
+        let found = tree.find(0, &path(expected)).unwrap();
+        assert_eq!((tree.line_of(&found), tree.line_number(&found)), ((line, None), line));
+    }
+}
+
+#[test]
 fn what_is_not_clear_is_refused() {
     let options = SetOptions::default();
     for (at, value, code) in [

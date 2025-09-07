@@ -74,6 +74,14 @@ fn a_broken_file_is_explained_and_stays() {
 }
 
 #[test]
+fn the_line_of_the_first_item_never_deletes_the_whole_list() {
+    let place = place();
+    place.run(&["delete", "two/Cargo.toml:5"]).says(0, &[]);
+    let expected = "[package]\nname = \"two\"\nversion = '1.0.0'\n\n[[bin]]\nname = \"b\"\n";
+    assert_eq!(place.read("two/Cargo.toml"), expected);
+}
+
+#[test]
 fn other_commands_do_not_touch_toml() {
     let place = place();
     for command in [
