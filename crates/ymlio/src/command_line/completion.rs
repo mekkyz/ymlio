@@ -3,7 +3,7 @@
 use super::{Call, command, shell_word, shells};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::read_content;
-use crate::input::decode;
+use crate::input::{decode, parse_named};
 use crate::output::{one_line, plural, print_bytes};
 use crate::places::{Named, document_name};
 use clap::{Arg, ArgAction};
@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::sync::OnceLock;
 use ymlio_core::text::visible;
-use ymlio_core::{Address, Kind, NodeId, Path, Step, Tree, is_toml_name, is_yaml_name, parse, parse_toml};
+use ymlio_core::{Address, Kind, NodeId, Path, Step, Tree, is_yaml_name};
 
 /// The scripts ask with this variable.
 const VARIABLE: &str = "YMLIO_COMPLETE";
@@ -153,11 +153,7 @@ fn on_named_file<Found>(with_file: impl FnOnce(&Tree) -> Found) -> Option<Found>
         .find(is_small)?;
     let content = read_content(std::path::Path::new(&Named::read(name).file)).ok()?;
     let text = decode(name, &content).ok()?;
-    let tree = if is_toml_name(&Named::read(name).file) {
-        parse_toml(text)
-    } else {
-        parse(text)
-    };
+    let tree = parse_named(&Named::read(name).file, text);
     Some(with_file(&tree))
 }
 
@@ -301,6 +297,7 @@ fn short_value(tree: &Tree, value: NodeId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ymlio_core::parse;
 
     const COMPOSE: &str = "name: shop\nservices:\n  web:\n    image: nginx\n    ports: [80, 443]\n  worker: {image: x}\n\"a.b\": {c: 1}\n";
 

@@ -4,7 +4,7 @@ use super::{Entry, Group, dry_run, file_word, switch};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
-use crate::input::{STANDARD_INPUT, check_input, explain, is_same_file, read, refuse_toml, shown_name};
+use crate::input::{STANDARD_INPUT, check_input, explain, is_same_file, read, refuse_toml_file, shown_name};
 use crate::merging::{
     Merged, Outcome, Report, Scope, Version, file_with_lines, install, is_installed, merge_versions, show_changes,
     uninstall,
@@ -152,7 +152,7 @@ fn answer(merged: &Merged) -> Answer {
 }
 
 fn version(call: &Call, name: &str) -> Result<Version> {
-    refuse_toml(name)?;
+    refuse_toml_file(name)?;
     if name == STANDARD_INPUT {
         check_input(call)?;
     }

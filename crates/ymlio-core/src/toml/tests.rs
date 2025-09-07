@@ -279,6 +279,25 @@ fn a_header_means_its_own_table_with_every_column() {
 }
 
 #[test]
+fn only_a_text_that_is_no_toml_can_be_yaml() {
+    for (text, expected) in [
+        ("a: 1\n", false),
+        ("- a\n- b\n", false),
+        ("a: 1\n---\nb: 2\n", false),
+        ("a = 1\n", true),
+        ("a = 1\na = 2\n", true),
+        ("a = \"b: c\na = \"d: e\n", true),
+        ("[a]\n", true),
+        ("", true),
+        ("hello\n", true),
+        ("a: [1\n", true),
+    ] {
+        assert_eq!(super::reads_as_toml("x.toml", text), expected, "{text:?}");
+        assert!(!super::reads_as_toml("x.yml", text));
+    }
+}
+
+#[test]
 fn what_is_not_clear_is_refused() {
     let options = SetOptions::default();
     for (at, value, code) in [

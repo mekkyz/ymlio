@@ -74,6 +74,19 @@ fn a_broken_file_is_explained_and_stays() {
 }
 
 #[test]
+fn a_yaml_text_with_this_name_is_yaml_as_before() {
+    let place = Workplace::new(&[("a.toml", "a: no # x\nb:\n  c: 2\n"), ("b.toml", "a: no\nb:\n  c: 3\n")]);
+    place.run(&["get", "a.toml", "b.c"]).expect(0, "2\n", &[]);
+    place.run(&["lint", "a.toml"]).says(1, &[]);
+    place.run(&["split", "a.toml", "-o", "parts"]).says(0, &[]);
+    place.run(&["check", "a.toml", "parts"]).says(0, &[]);
+    place.run(&["diff", "a.toml", "b.toml"]).says(1, &[]);
+    place.run(&["a.toml"]).expect(0, "a\tno\nb.c\t2\n", &[]);
+    place.run(&["set", "*.toml", "b.c", "4"]).says(0, &[]);
+    assert_eq!(place.read("a.toml"), "a: no # x\nb:\n  c: 4\n");
+}
+
+#[test]
 fn the_line_of_the_first_item_never_deletes_the_whole_list() {
     let place = place();
     place.run(&["delete", "two/Cargo.toml:5"]).says(0, &[]);

@@ -25,6 +25,21 @@ pub fn is_toml_name(name: &str) -> bool {
     end.is_some_and(|end| end.eq_ignore_ascii_case(".toml"))
 }
 
+/// True for a file that is read as TOML. A text named `.toml` that only YAML can read stays YAML, as in 1.0.
+pub fn reads_as_toml(name: &str, text: &str) -> bool {
+    is_toml_name(name) && (parse_toml(text).problems().is_empty() || !is_yaml_collection(text))
+}
+
+fn is_yaml_collection(text: &str) -> bool {
+    let tree = crate::parse(text);
+    // each line of a broken TOML file can look like a key, as in: a = "b: c"
+    let is_line = |(key, _): (NodeId, NodeId)| tree.raw(tree.node(key).span).contains('=');
+    tree.problems().is_empty()
+        && tree
+            .first_root()
+            .is_some_and(|root| tree.node(root).is_collection() && !tree.entries(root).any(is_line))
+}
+
 /// How a map or a list came into the file.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Origin {
