@@ -95,6 +95,23 @@ fn the_line_of_the_first_item_never_deletes_the_whole_list() {
 }
 
 #[test]
+fn a_typo_gets_the_right_key() {
+    let place = place();
+    let typo = ["set", "*/Cargo.toml", "package.versoin", "2", "--where", "package.name"];
+    place
+        .run(&typo)
+        .says(2, &["did you mean ymlio set '*/Cargo.toml' package.version 2"]);
+    let one = ["set", "one/Cargo.toml", "package.versoin", "2"];
+    place
+        .run(&one)
+        .says(2, &["did you mean ymlio set one/Cargo.toml package.version 2"]);
+    let from_yq = ["get", "one/Cargo.toml", ".package.version"];
+    place
+        .run(&from_yq)
+        .says(2, &["did you mean ymlio get one/Cargo.toml package.version"]);
+}
+
+#[test]
 fn other_commands_do_not_touch_toml() {
     let place = place();
     for command in [

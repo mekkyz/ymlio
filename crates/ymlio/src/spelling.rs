@@ -4,7 +4,7 @@ use crate::command_line::{Call, shell_word};
 use crate::conditions::{AtEntries, Condition, Conditions, Fit, OtherValue};
 use crate::failure::{Failure, Result};
 use crate::files::read_content;
-use crate::input::STANDARD_INPUT;
+use crate::input::{STANDARD_INPUT, parse_named};
 use crate::places::{Named, document_names, lists_them, takes_one_value};
 use ymlio_core::suggest::{
     address_without_slips, address_without_typing_mistakes, closest_address, corrected_alike, from_other_tools,
@@ -117,7 +117,7 @@ fn document_flag(call: &Call, file: &str) -> Option<String> {
         return Some(String::new());
     }
     let content = read_content(std::path::Path::new(file)).ok()?;
-    let tree = parse(std::str::from_utf8(&content).ok()?);
+    let tree = parse_named(file, std::str::from_utf8(&content).ok()?);
     let fitting = conditions.documents(&tree, &Address::default(), Fit::Yes).ok()?;
     let [number] = fitting.as_slice() else { return None };
     let names = document_names(&tree);
@@ -214,8 +214,9 @@ fn with_quoted_dot(typed: &str) -> Option<Address> {
 
 /// `None` if the command line does not name one file that can be read.
 fn is_in_named_file(call: &Call, address: &Address) -> Option<bool> {
-    let content = read_content(std::path::Path::new(&Named::read(&call.file()?).file)).ok()?;
-    let tree = ymlio_core::parse(std::str::from_utf8(&content).ok()?);
+    let file = Named::read(&call.file()?).file;
+    let content = read_content(std::path::Path::new(&file)).ok()?;
+    let tree = parse_named(&file, std::str::from_utf8(&content).ok()?);
     Some((0..tree.documents().len()).any(|number| has_entries(&tree, number, address)))
 }
 

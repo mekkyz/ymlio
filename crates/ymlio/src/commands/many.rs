@@ -7,7 +7,7 @@ use super::targets::needs_create;
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
-use crate::input::{STANDARD_INPUT, Source, settle, settle_folder};
+use crate::input::{STANDARD_INPUT, Source, parse_named, settle, settle_folder};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
@@ -16,7 +16,7 @@ use crate::writing::write_all;
 use std::path::Path as Folder;
 use ymlio_core::suggest::{from_other_tools, needs_language};
 use ymlio_core::text::visible;
-use ymlio_core::{Path, Step, Tree, parse};
+use ymlio_core::{Path, Step, Tree};
 
 /// True if the word means several files.
 pub(super) fn is_several(word: &str) -> bool {
@@ -188,7 +188,7 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
     let failure = Failure::new(conditions.no_document_has(&wanted));
     let adds = request.steps.iter().any(|work| matches!(work, Work::Set { .. }));
     let text = std::fs::read_to_string(&lacking.file).unwrap_or_default();
-    let tree = parse(&text);
+    let tree = parse_named(&lacking.file, &text);
     let is_star = || {
         first
             .parse()
