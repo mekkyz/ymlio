@@ -6,7 +6,7 @@ use super::{Origin, Statement, parse_toml};
 use crate::change::{Action, Change, Changed, Edit, apply};
 use crate::editor::{Done, ReadAs, SetOptions};
 use crate::expected::Checked;
-use crate::find::Found;
+use crate::find::{Found, plural};
 use crate::lines::{first_break, is_first_on_line, line_end, line_start_of_text, next_line, slice, text_start};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Note, Problem, Result};
@@ -14,7 +14,7 @@ use crate::proof::{MISTAKE, Proof};
 use crate::second_opinion::{self, SecondOpinion};
 use crate::suggest::path_of;
 use crate::text::Span;
-use crate::tree::{Kind, NodeId, Tree};
+use crate::tree::{Comment, Kind, NodeId, Tree};
 
 /// A text with the edits that lead to it.
 struct Plan {
@@ -149,7 +149,7 @@ impl Value {
     fn text(text: &str, quotes: Quotes, newline: &str) -> Value {
         Value {
             text: written(text, quotes, newline),
-            data: Data::Single(Type::Text.name(), text.replace("\r\n", "\n")),
+            data: Data::Single(Type::Text.name(), text.to_string()),
             kind: Type::Text,
             is_collection: false,
             lines: None,
@@ -242,7 +242,9 @@ fn replace(tree: &Tree, path: &Path, found: &Found, value: &str, read_as: ReadAs
         .filter(|comment| old.span.contains(comment.span))
         .count();
     if lost > 0 {
-        notes.push(Note::new(format!("{lost} comments in the old value are gone")));
+        let verb = if lost == 1 { "is" } else { "are" };
+        let message = format!("{} in the old value {verb} gone", plural(lost, "comment"));
+        notes.push(Note::new(message));
     }
     let is_same = Data::of(tree, found.value) == new.data;
     let edits = if is_same {
@@ -730,6 +732,7 @@ fn remove(tree: &Tree, path: &Path) -> Result<Plan> {
         let message = format!("{gone} has nothing left, so it is gone too, because TOML writes no empty table there");
         notes.push(Note::new(message));
     }
+    notes.extend(note_below(tree, target, &gone));
     let mut edits = lines_of(tree, target);
     if edits.is_empty() {
         edits.push(in_brackets(tree, target));
@@ -798,6 +801,27 @@ fn end_with_comments(tree: &Tree, line_end: usize) -> usize {
     } else {
         end
     }
+}
+
+/// Such a comment can also be a switched-off key, or be about something else.
+fn note_below(tree: &Tree, target: NodeId, path: &Path) -> Option<Note> {
+    let tables = Table::all(tree);
+    let is_gone = |table: &&Table| table.header.is_some_and(|header| tree.is_within(header.node, target));
+    let below = tables.iter().filter(is_gone).filter_map(|table| {
+        let last = table.last_line()?;
+        Some(Span::new(last, end_with_comments(tree, last)))
+    });
+    let below: Vec<Span> = below.collect();
+    let is_below = |comment: &&Comment| below.iter().any(|span| span.contains(comment.span));
+    let mut comments = tree.all_comments().iter().filter(is_below);
+    let first = comments.next()?;
+    let more = match comments.count() {
+        0 => String::new(),
+        count => format!(" and {}", plural(count, "more line")),
+    };
+    let shown = tree.raw(first.span).trim_end();
+    let note = Note::new(format!("the comment below {path} goes with it: {shown}{more}"));
+    Some(note.at(tree.place(first.span.start)))
 }
 
 /// Leaves one gap of empty lines where there would be two.

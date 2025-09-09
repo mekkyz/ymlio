@@ -279,6 +279,59 @@ fn a_header_means_its_own_table_with_every_column() {
 }
 
 #[test]
+fn comments_that_go_with_a_table_are_named() {
+    let text = "[a]\nx = 1\n# y = 2\n# z = 3 \n\n[b]\nx = [ # one\n]\n# w\n";
+    let notes = |at: &str| {
+        let tree = parse_toml(text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.delete(0, &path(at)).unwrap();
+        let notes = editor.finish().unwrap().notes;
+        notes.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let expected = "line 3, column 1: the comment below a goes with it: # y = 2 and 1 more line";
+    assert_eq!(notes("a"), [expected]);
+    assert_eq!(notes("b"), ["line 9, column 1: the comment below b goes with it: # w"]);
+    assert_eq!(notes("a.x"), [""; 0]);
+    let tree = parse_toml(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    editor.set(0, &path("b.x"), "[2]", SetOptions::default()).unwrap();
+    let notes = editor.finish().unwrap().notes;
+    assert_eq!(
+        notes.iter().map(|note| &note.message).collect::<Vec<_>>(),
+        ["1 comment in the old value is gone"]
+    );
+}
+
+#[test]
+fn a_line_break_of_windows_in_a_new_text_stays_what_it_is() {
+    let expected = "a = \"x\\r\\ny\"\r\n";
+    for text in [
+        "a = \"b\"\r\n",
+        "a = 'b'\r\n",
+        "a = \"\"\"b\"\"\"\r\n",
+        "a = '''\r\nb\r\n'''\r\n",
+    ] {
+        assert_eq!(set(text, "a", "x\r\ny"), expected, "{text:?}");
+    }
+}
+
+#[test]
+fn a_table_and_what_is_in_it_can_be_deleted_in_one_call() {
+    let tree = parse_toml(CARGO).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    let places = [
+        "bin[1].tool.x",
+        "bin[1]",
+        "target.\"cfg(unix)\".dependencies.rustix",
+        "target",
+    ];
+    let places: Vec<_> = places.iter().map(|at| (0, path(at))).collect();
+    editor.delete_in_documents(&places).unwrap();
+    let text = editor.finish().unwrap().text;
+    assert_eq!(text, delete(&delete(CARGO, "bin[1]"), "target"));
+}
+
+#[test]
 fn only_a_text_that_is_no_toml_can_be_yaml() {
     for (text, expected) in [
         ("a: 1\n", false),

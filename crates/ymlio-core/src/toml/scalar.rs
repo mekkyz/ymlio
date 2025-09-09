@@ -229,7 +229,8 @@ impl Quotes {
 /// Writes a text in the wanted quotes, or in `"` if it does not fit there.
 pub(crate) fn written(text: &str, quotes: Quotes, newline: &str) -> String {
     let has_lines = text.contains('\n');
-    let is_long = quotes.is_long || has_lines;
+    // a long text would mix \r with the line breaks of the file
+    let is_long = (quotes.is_long || has_lines) && !text.contains('\r');
     let is_control = |letter: char| letter.is_control() && letter != '\t' && !(is_long && letter == '\n');
     let has_control = text.contains(is_control);
     if quotes.is_literal && !has_control {
