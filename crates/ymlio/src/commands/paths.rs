@@ -31,7 +31,9 @@ path, line and type, its text and its data. An alias has the value behind it.
 
 --where and --without choose documents. If they start with the same [*] as PATH,
 they choose entries: with the path 'services[*].image', --without
-'services[*].restart' leaves the services that have no restart.",
+'services[*].restart' leaves the services that have no restart.
+
+A .toml file is read as TOML, with the same paths.",
     usage: "FILE [PATH] [OPTIONS]",
     examples: "
   ymlio paths compose.yml | grep image

@@ -18,8 +18,8 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Print values",
     text: "
 A single value is printed without its quotes, a map or a list as it is in the
-file. Values that come from aliases and merge keys (<<) are found too. If an
-alias in a map leads out of it, its value is written out in full.
+file. Values from aliases and merge keys (<<) are found too. If an alias in a
+map leads out of it, its value is written out in full. A .toml file is TOML.
 
 Keys are separated by dots, and items of a list are counted from [0]: ports[0]
 or ports.0, or containers[name=web] for the item with this name. Keys with dots

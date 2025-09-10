@@ -21,6 +21,8 @@ A comment allows a value that is right as it is:
 
 Templates (Helm, Jinja) only become YAML when they run, so they are named and only checked for a merge conflict.
 
+A `.toml` file is checked as TOML if you name it or a pattern such as `*.toml`.
+
 ## Examples
 
 <!-- file: compose.yml -->

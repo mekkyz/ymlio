@@ -2,6 +2,13 @@
 
 What changed for users of ymlio, the newest version first.
 
+## 1.4, not released yet
+
+### Added
+
+- `get`, `paths`, `set`, `delete` and `lint` also read [TOML files](docs/toml.md) such as `Cargo.toml`, with the same paths. The other commands
+  say that they cannot.
+
 ## 1.2, not released yet
 
 The most important changes:
@@ -17,8 +24,6 @@ A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stabil
 
 ### Added
 
-- `get`, `paths`, `set`, `delete` and `lint` also read [TOML files](docs/toml.md) such as `Cargo.toml`, with the same paths. The other commands
-  say that they cannot.
 - `delete` says in a note if a key is still there because a merge key such as `<<: *base` brings it from another map.
 - Three new pages show how to do [what `kustomize edit set image` does](docs/kustomize-edit.md) in all overlays at once, how to
   [get lost comments back](docs/lost-comments.md) from git, and what [ymlio, yamllint and ryl](docs/yamllint-and-ryl.md) are for.
