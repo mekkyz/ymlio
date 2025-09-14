@@ -2,7 +2,7 @@
 
 What changed for users of ymlio, the newest version first.
 
-## 1.2, not released yet
+## 1.2.0, 2026-12-25
 
 The most important changes:
 
