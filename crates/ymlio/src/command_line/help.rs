@@ -8,6 +8,7 @@ use ymlio_core::suggest::closest;
 
 const TRY: &[&str] = &[
     "ymlio compose.yml",
+    "ymlio paths compose.yml --depth 2",
     "ymlio get compose.yml services.web.image",
     "ymlio get k8s '[**].containers[*].image'",
     "ymlio set compose.yml services.web.image nginx:1.29",

@@ -252,7 +252,7 @@ impl Seen {
         work: &Work,
         (word, files): (&str, Option<usize>),
         spelling: &Spelling,
-        similar: String,
+        (similar, has_other_value): (String, bool),
     ) -> Option<Failure> {
         let address = work.wanted().address()?;
         let conditions = request.choice.conditions();
@@ -282,7 +282,7 @@ impl Seen {
                 None => format!("no document has {of_documents}"),
                 Some(files) => none_has_document(word, files, &format!("with {of_documents}")),
             };
-            return Some(new(message).tip(similar));
+            return Some(new(message).has_other_value(has_other_value).tip(similar));
         }
         let is_for_existing = address.is_only_for_existing();
         let (entry, _) = address.split_at_star(address.count_stars());
@@ -318,7 +318,7 @@ impl Seen {
         } else {
             no_entry_has(self.entries, &entry.to_string(), &wanted)
         };
-        Some(new(message).tip(similar))
+        Some(new(message).has_other_value(has_other_value).tip(similar))
     }
 }
 

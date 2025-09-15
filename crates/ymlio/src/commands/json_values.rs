@@ -12,9 +12,18 @@ use ymlio_core::{JsonWriter, Kind, NodeId, Path, Position, Step, Tree, json};
 pub(super) struct Entries {
     lines: Vec<String>,
     lost_tags: usize,
+    /// A map or a list with something in it has the number of its entries in place of its data.
+    is_outline: bool,
 }
 
 impl Entries {
+    pub(super) fn new(is_outline: bool) -> Entries {
+        Entries {
+            is_outline,
+            ..Entries::default()
+        }
+    }
+
     /// Adds these values of a file, or none if one of them cannot be written.
     pub(super) fn add(&mut self, file: &str, tree: &Tree, found: &[Answered]) -> ymlio_core::Result<()> {
         let names = document_names(tree);
@@ -24,15 +33,23 @@ impl Entries {
         for Answered { document, path, found } in found {
             let value = tree.resolve(found.value)?;
             let name = names.get(*document).filter(|_| names.len() > 1);
+            let count = match tree.node(value).kind {
+                Kind::Map if self.is_outline => tree.entries(value).count(),
+                Kind::List if self.is_outline => tree.children(value).count(),
+                _ => 0,
+            };
+            let last = match count {
+                0 => format!("\"data\": {}", writer.write(value, path)?),
+                count => format!("\"entries\": {count}"),
+            };
             lines.push(format!(
-                "  {{\"file\": {}, \"document\": {}, \"path\": {}, \"line\": {}, \"type\": {}, \"value\": {}, \"data\": {}}}",
+                "  {{\"file\": {}, \"document\": {}, \"path\": {}, \"line\": {}, \"type\": {}, \"value\": {}, {last}}}",
                 json::string(file),
                 word(name.map(Cow::from)),
                 json::string(&without_pointer(tree, *document, path).to_string()),
                 tree.line_number(found),
                 json::string(&tree.type_name(value)),
                 word(text_of(tree, value)),
-                writer.write(value, path)?,
             ));
         }
         self.lines.append(&mut lines);
@@ -91,9 +108,10 @@ pub(super) fn text_of<'tree>(tree: &'tree Tree, value: NodeId) -> Option<Cow<'tr
 /// In a folder, a file with a value that cannot be written does not stop the others.
 pub(super) fn answer_as_json(
     question: &Question,
+    is_outline: bool,
     add: impl Fn(&mut Entries, &Answers) -> ymlio_core::Result<()>,
 ) -> Result<Answer> {
-    let mut entries = Entries::default();
+    let mut entries = Entries::new(is_outline);
     let mut failures = Vec::new();
     let mut rest = question.ask(|file| match add(&mut entries, file) {
         Ok(()) => Ok(()),

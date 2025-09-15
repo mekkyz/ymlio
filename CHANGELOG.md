@@ -36,6 +36,8 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
 - A pattern such as `'packages/**/package.json'` finds JSON files, for all commands that take a folder. A folder still means its `.yml` and
   `.yaml` files.
 - Simple JSON5 is read. If something in a `.json5` file cannot be read for certain, ymlio stops before it writes.
+- `paths --depth 2` is [an outline of a large file](docs/scripts-and-agents.md): it opens two steps and shows how many entries are below.
+- If a value is not the one of `--where` or of a `test` in a patch, the error as JSON has the code `other-value`, and the message says it too.
 
 ### Changed
 
@@ -62,6 +64,8 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
   path of jq with a question mark, such as `.. | .image?`, has the right path.
 - After a `set` with several pairs, the note about aliases names only those that are still there. No note says any more that a document
   without one of the values stays as it is, because another pair can change it.
+- The corrected command in a tip has the correction in all paths of a `set` or `delete`, and there is one for a new item such as `prots[+]`.
+- For `--document` with a folder, and for a patch that is written in place of its file, there is a tip with the whole command.
 
 ## 1.2, not released yet
 

@@ -7,7 +7,7 @@ mod mistakes;
 mod numbers;
 mod shells;
 
-pub(crate) use call::{Call, command_in, corrected, example, shell_word};
+pub(crate) use call::{Call, command_in, corrected, example, shell_word, suggested};
 
 use crate::commands::{self, ALL, Entry, look};
 use crate::failure::{Answer, Failure, Result};

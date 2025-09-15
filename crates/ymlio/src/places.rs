@@ -204,6 +204,12 @@ pub(crate) fn misses_star(tree: &Tree, document: usize, address: &Address) -> bo
     false
 }
 
+/// The conditions that mean the same as `--document Service/web`.
+pub(crate) fn kind_and_name(document: &str) -> Option<[String; 2]> {
+    let (kind, name) = document.split_once('/')?;
+    Some([format!("kind={kind}"), format!("metadata.name={name}")])
+}
+
 /// The name that `--document` takes: `kind/name`, or the number if a document has none.
 pub(crate) fn document_name(title: &DocumentTitle, number: usize) -> String {
     if title.kind.is_empty() || title.name.is_empty() {
@@ -408,6 +414,18 @@ impl Choice {
         words.collect::<Vec<_>>().join(" ")
     }
 
+    /// `--document Service/web` for a folder, with the conditions that mean the same.
+    pub(crate) fn no_document_of_several(&self, call: &Call) -> Failure {
+        let failure = Failure::wrong_use("--document is for one file, use --where for several");
+        let typed = self.document.as_deref().unwrap_or_default();
+        match kind_and_name(typed) {
+            Some([kind, name]) => {
+                failure.tip(call.did_you_mean_flag(("--document", typed), &["--where", &kind, "--where", &name]))
+            }
+            None => failure,
+        }
+    }
+
     pub(crate) fn has_document(&self) -> bool {
         self.document.is_some()
     }
@@ -487,10 +505,12 @@ impl Choice {
                 if !left_out.is_empty() {
                     return Ok(Vec::new());
                 }
-                let message = format!("no document has {wanted_values}");
+                let other = self.conditions.other_value_in_words(tree);
+                let message = other.unwrap_or_else(|| format!("no document has {wanted_values}"));
                 let tip = self.close_condition(call, tree, (typed, address));
                 let tip = tip.or_else(|| self.conditions.other_value(call, tree));
                 let failure = Failure::new(message).in_file(source.shown_name());
+                let failure = failure.has_other_value(self.conditions.has_other_value(tree));
                 return Err(failure.tip(tip.unwrap_or_default()));
             };
             let mut found = Vec::new();

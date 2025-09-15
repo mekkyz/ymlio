@@ -31,8 +31,7 @@ pub(super) fn is_several(word: &str) -> bool {
 /// Changes all YAML files of a folder or a pattern.
 pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result<Answer> {
     if request.choice.has_document() {
-        let message = "--document is for one file, use --where for several";
-        return Err(Failure::wrong_use(message));
+        return Err(request.choice.no_document_of_several(call));
     }
     if request.options.creates_path && !request.choice.has_conditions() && !request.steps.iter().all(Work::has_star) {
         let message = "--create needs --where or a [*] for several files, so that not every file gets the new value";
@@ -216,6 +215,7 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
     }
     let Some(lacking) = count.lacking.iter().find(|lacking| lacking.entry.is_none()) else {
         let failure = Failure::new(none_has_document(word, files, &conditions.in_words()));
+        let failure = failure.has_other_value(count.has_other_value);
         let tip = count.close_condition(call, request).or_else(|| count.similar.clone());
         return Some(failure.tip(tip.unwrap_or_default()));
     };
