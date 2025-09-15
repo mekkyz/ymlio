@@ -4,6 +4,7 @@ use crate::anchors::Anchors;
 use crate::find::LargeMaps;
 use crate::problem::Problem;
 use crate::text::{Lines, Place, Span, line_start};
+use crate::toml::Layout;
 use std::num::NonZeroU32;
 use std::ops::{Index, IndexMut};
 use std::sync::OnceLock;
@@ -33,6 +34,10 @@ pub enum TokenKind {
     Question,
     /// `:` after a key.
     Colon,
+    /// `=` after a key in TOML.
+    Equals,
+    /// `.` between two keys in TOML.
+    Dot,
     /// `,`
     Comma,
     /// `[`
@@ -255,6 +260,8 @@ pub struct Tree<'text> {
     pub(crate) problems: Vec<Problem>,
     pub(crate) remarks: Vec<Problem>,
     pub(crate) is_template: bool,
+    /// Only for TOML.
+    pub(crate) toml: Option<Layout>,
     pub(crate) lines: OnceLock<Lines>,
     pub(crate) anchors: OnceLock<Anchors>,
     pub(crate) comments: OnceLock<Vec<Comment>>,

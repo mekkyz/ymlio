@@ -48,6 +48,7 @@ pub(crate) fn front_page(ink: Ink) -> String {
     page.push_str(&format!(
         "\n{}\n  A path such as services.web.ports[0] leads to a value, and so does a line: compose.yml:14\n  \
          [*] is every entry and [**] any depth, in a file or a folder.\n  \
+         get, paths, set, delete and lint also read TOML in a .toml file.\n  \
          The file name - is standard input. Data and messages never mix.\n  \
          ymlio FILE takes --theme dark|light|terminal and --no-mouse too.\n  \
          Exit codes: 0 fine, 1 a difference, a finding or a conflict, 2 wrong use or an error.\n  \

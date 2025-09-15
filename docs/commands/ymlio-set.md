@@ -7,9 +7,9 @@ ymlio set FILE PATH VALUE [PATH VALUE]... [OPTIONS]
 ymlio set FILE:LINE VALUE [OPTIONS]
 ```
 
-All changes are made or none. Comments and blank lines stay as they are.
+All changes are made or none. A file with a name that ends with `.toml` is TOML.
 
-A text stays a text and keeps its quotes: `"3.9"` becomes `"3.10"` and not the number `3.1`. In place of anything else, and for a new key, `VALUE` is read as YAML: 8080 is a number, `[a, b]` is a list. `--text` and `--yaml` choose one of the two ways for all values. A text of several lines keeps its form unless most is new.
+A text stays a text and keeps its quotes: `"3.9"` becomes `"3.10"` and not the number `3.1`. In place of anything else, and for a new key, `VALUE` is read as YAML: 8080 is a number, `[a, b]` is a list. `--text` and `--yaml` choose for all values.
 
 If only the last key of `PATH` is missing, it is added at the end of its map. A new key that looks like a typo needs `--create`. `[+]` adds an item at the end of a list, `[name=web]` is the item with this name, `[*]` every entry of all documents.
 
@@ -107,7 +107,7 @@ Write every `VALUE` as a text, exactly as given.
 
 ### `--yaml`
 
-Read every `VALUE` as YAML, with its # comment.
+Read every `VALUE` as YAML, with its # comment, or as TOML in a `.toml` file.
 
 ### `--create`
 

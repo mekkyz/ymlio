@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::fs::{self, DirEntry, FileType};
 use std::io::{Error, ErrorKind};
 use std::path::{Component, Path};
-use ymlio_core::is_yaml_name;
+use ymlio_core::{is_toml_name, is_yaml_name};
 
 /// A file to read, and the name it gets in a combined file.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -72,6 +72,8 @@ struct Search<'call> {
     excluded: &'call [String],
     has_excluded: bool,
     has_only_yaml: bool,
+    /// A pattern such as `*.toml` asks for TOML, a folder does not.
+    has_toml: bool,
     found: Vec<FoundFile>,
     failures: Vec<Failure>,
     links: Vec<String>,
@@ -86,6 +88,7 @@ impl<'call> Search<'call> {
             excluded,
             has_excluded: false,
             has_only_yaml: false,
+            has_toml: false,
             found: Vec::new(),
             failures: Vec::new(),
             links: Vec::new(),
@@ -139,9 +142,11 @@ impl<'call> Search<'call> {
             let failure = Failure::new(format!("no file matches the pattern {word}"));
             self.failures.push(failure);
         }
+        self.has_toml = is_toml_name(word);
         for place in places {
             self.add_place(&place, false);
         }
+        self.has_toml = false;
         if self.has_only_yaml {
             // a folder such as x.yml can fit, and what is in it too
             let mut known = HashSet::new();
@@ -171,7 +176,7 @@ impl<'call> Search<'call> {
     }
 
     fn is_wanted(&self, name: &str) -> bool {
-        !self.has_only_yaml || is_yaml_name(name)
+        !self.has_only_yaml || is_yaml_name(name) || self.has_toml && is_toml_name(name)
     }
 
     /// Adds everything below a folder in the order of the names, but nothing below a link.

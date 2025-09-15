@@ -32,7 +32,9 @@ path, line and type, its text and its data. An alias has the value behind it.
 
 --where and --without choose documents. If they start with the same [*] as PATH,
 they choose entries: with the path 'services[*].image', --without
-'services[*].restart' leaves the services that have no restart.",
+'services[*].restart' leaves the services that have no restart.
+
+A .toml file is read as TOML, with the same paths.",
     usage: "FILE [PATH] [OPTIONS]",
     examples: "
   ymlio paths compose.yml | grep image
@@ -75,7 +77,7 @@ fn run(call: &Call) -> Result<Answer> {
     } else {
         Some(Wanted::of(call, &word, &named)?)
     };
-    let tree = source.tree()?;
+    let tree = source.any_tree()?;
     let found = match wanted {
         None => whole_documents(&tree),
         Some(wanted) => {
@@ -180,7 +182,7 @@ fn parts_of(file: &Answers, is_folder: bool) -> Vec<Part> {
 }
 
 pub(crate) fn print_all(source: &Source) -> Result<()> {
-    let tree = source.tree()?;
+    let tree = source.any_tree()?;
     print(&tree, &whole_documents(&tree))
 }
 

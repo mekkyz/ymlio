@@ -8,9 +8,9 @@ use crate::input::{STANDARD_INPUT, read, shown_name};
 use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::find_most_yaml;
 use clap::{Arg, ArgAction, Command, ValueHint};
-use ymlio_core::lint::{Checked, Finding, Format, Rule, lint};
+use ymlio_core::lint::{Checked, Finding, Format, Rule, lint, lint_toml};
 use ymlio_core::text::{self, visible};
-use ymlio_core::{Problem, parse};
+use ymlio_core::{Problem, is_toml_name, parse, reads_as_toml};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -37,7 +37,9 @@ A comment allows a value that is right as it is:
   # ymlio: ignore file boolean-word   anywhere: allowed in the whole file
 
 Templates (Helm, Jinja) only become YAML when they run, so they are named and
-only checked for a merge conflict.",
+only checked for a merge conflict.
+
+A .toml file is checked as TOML if you name it or a pattern such as *.toml.",
     usage: "FILE... [OPTIONS]",
     examples: "
   ymlio lint compose.yml
@@ -105,7 +107,10 @@ fn run(call: &Call) -> Result<Answer> {
             }
         };
         let name = shown_name(name);
-        let report = match lint(&content, &ignored) {
+        let text = text::decode(&content).ok();
+        let is_toml = text.map_or_else(|| is_toml_name(name), |text| reads_as_toml(name, text));
+        let check = if is_toml { lint_toml } else { lint };
+        let report = match check(&content, &ignored) {
             Ok(report) => report,
             Err(problem) => {
                 let place = problem
@@ -124,10 +129,9 @@ fn run(call: &Call) -> Result<Answer> {
         notes.extend(report.notes.into_iter().map(|note| (name.to_string(), note)));
         let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
-        if !lines.is_empty() {
+        if !lines.is_empty() && !is_toml {
             let is_wanted = broken.len() < MOST_EXPLAINED;
-            let text = text::decode(&content).ok().filter(|_| is_wanted);
-            let explained = text.and_then(|text| explain(name, &parse(text)));
+            let explained = text.filter(|_| is_wanted).and_then(|text| explain(name, &parse(text)));
             broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));
         }
         if format == Format::Text && is_person_reading() {

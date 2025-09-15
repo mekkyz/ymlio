@@ -15,12 +15,11 @@ pub(super) const ENTRY: Entry = Entry {
     line: "change or add values",
     summary: "Change or add values, every other line stays the same",
     text: "
-All changes are made or none. Comments and blank lines stay as they are.
+All changes are made or none. A file with a name that ends with .toml is TOML.
 
 A text stays a text and keeps its quotes: \"3.9\" becomes \"3.10\" and not the
 number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:
-8080 is a number, '[a, b]' is a list. --text and --yaml choose one of the two
-ways for all values. A text of several lines keeps its form unless most is new.
+8080 is a number, '[a, b]' is a list. --text and --yaml choose for all values.
 
 If only the last key of PATH is missing, it is added at the end of its map. A
 new key that looks like a typo needs --create. [+] adds an item at the end of a
@@ -59,7 +58,10 @@ fn define(command: Command) -> Command {
         )
         .arg(dry_run("Show the changed lines, write nothing"))
         .arg(switch("text", "Write every VALUE as a text, exactly as given"))
-        .arg(switch("yaml", "Read every VALUE as YAML, with its # comment"))
+        .arg(switch(
+            "yaml",
+            "Read every VALUE as YAML, with its # comment,\nor as TOML in a .toml file",
+        ))
         .arg(switch(
             "create",
             "Add all maps and lists that are missing, and keys\nthat look like a typo",

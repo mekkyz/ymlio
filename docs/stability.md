@@ -13,6 +13,11 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
   them. In 1.0, it wrote the value without quotes there. `--yaml` still does. Nothing is different for a value of Helm, such as
   `{{ .Values.image }}`, and in a file that has one.
 
+**TOML makes one more exception**
+- A file with a name that ends with `.toml` is read as TOML. If it is no TOML, but YAML with a map or a list, it is read as YAML as before.
+  A few texts are both, such as `[a]` alone, an empty file or one with only comments, and they are TOML now. So is a file with a single
+  text such as `hello`, or with a `=` in a key at the top. Before, they were read as YAML.
+
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
 - the meaning of the exit codes 0, 1 and 2

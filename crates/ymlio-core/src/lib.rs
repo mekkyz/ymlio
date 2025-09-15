@@ -62,6 +62,7 @@ pub mod text;
 #[cfg(feature = "second-opinion")]
 pub mod three_way;
 mod to_json;
+mod toml;
 mod tree;
 mod value;
 pub mod why;
@@ -92,4 +93,5 @@ pub use split::{IMPORT_MARK, Import, RAW_MARK, SplitBy, SplitOptions};
 pub use template::{first_ruby_action, is_go_action, is_helm_action, shown_action};
 pub use text::{Place, Span};
 pub use to_json::JsonWriter;
+pub use toml::{is_toml_name, parse_toml, reads_as_toml};
 pub use tree::{Comment, Document, Kind, Node, NodeId, Style, TagPrefix, Token, TokenKind, Tree, Visit, Walk};

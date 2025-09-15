@@ -1,0 +1,103 @@
+# Change values in TOML and keep the comments
+
+ymlio also reads and changes TOML files such as `Cargo.toml` and `pyproject.toml`, with the same paths as in YAML. Only the value that you
+name changes.
+
+<!-- file: Cargo.toml -->
+```toml
+# The shop, ask Ada before you change it
+[package]
+name = "shop"
+version = '1.4.0'   # the same as in the image
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+
+[[bin]]
+name = "server"
+
+[[bin]]
+name = "worker"
+```
+
+```console
+$ ymlio set Cargo.toml package.version 1.5.0 --dry-run
+--- Cargo.toml
++++ Cargo.toml (changed)
+@@ -1,7 +1,7 @@
+ # The shop, ask Ada before you change it
+ [package]
+ name = "shop"
+-version = '1.4.0'   # the same as in the image
++version = '1.5.0'   # the same as in the image
+ 
+ [dependencies]
+ serde = { version = "1.0", features = ["derive"] }
+dry run, nothing was written (1 line changed, 12 stay exactly as they are)
+```
+
+```console
+$ ymlio get Cargo.toml 'dependencies.serde.features[0]'
+derive
+$ ymlio get Cargo.toml 'bin[*].name'
+server
+worker
+$ ymlio paths Cargo.toml package
+package.name	shop
+package.version	1.4.0
+```
+
+A new key goes to the end of its table, and `[+]` adds an item or a new `[[bin]]`:
+
+```console
+$ ymlio set Cargo.toml 'bin[+]' '{ name = "backup" }' --dry-run
+--- Cargo.toml
++++ Cargo.toml (changed)
+@@ -11,3 +11,6 @@
+ 
+ [[bin]]
+ name = "worker"
++
++[[bin]]
++name = "backup"
+dry run, nothing was written (3 lines added, 13 stay exactly as they are)
+```
+
+A pattern in quotes changes many files, all of them or none:
+
+<!-- not run: needs a workspace with several packages -->
+```sh
+ymlio set '*/Cargo.toml' package.version 1.5.0
+```
+
+A folder still means only its YAML files, so name TOML files or a pattern that ends with `.toml`. With a line such as `Cargo.toml:10`, a line
+`[name]` or `[[name]]` means this one table. The whole list of `[[bin]]` is only `bin`.
+
+## What is different from YAML
+
+- A text always has quotes in TOML. `set` keeps the kind of quotes that is there. A value that is no valid TOML, such as `1.5.0` for a new
+  key, is written as a text. `1.5` for a new key becomes a number, and a note says so. `--text` makes a text of it.
+- `--yaml` reads the value as TOML here, the language of the file.
+- TOML has no null and no empty place for a table. If the last entry goes and the table has no line `[name]` of its own, the table goes too,
+  and a note says so.
+- `delete` takes the comments directly above an entry with it, and for a whole table also the ones directly below its last line. Comments at
+  the start of the file stay.
+- ymlio reads TOML 1.1. A program that only knows 1.0 can refuse a file that ymlio accepts.
+- `lint` finds mistakes, versions that lose their last zero, such as `rust-version = 1.80`, very long numbers and invisible characters.
+
+Before a file is written, the new text is read twice, by ymlio and by
+[toml_parser](https://crates.io/crates/toml_parser), which was written by other people. Both have to find every value at the same place.
+
+## What does not work yet
+
+- Only `get`, `paths`, `set`, `delete` and `lint` know TOML. All other commands and the interactive view say so and change nothing.
+- `--format json` does not work for `get` and `paths`.
+- Standard input (`-`) is always read as YAML, because it has no name.
+- Many places of one file in one call are slow, because each change is checked on its own: twice the places take four times as long.
+- A whole table such as `[dependencies]` cannot be replaced, only the values in it.
+- In `{ a.b = 1, x = 2, a.c = 3 }`, where the parts of `a` stand apart, nothing in `a` can be deleted.
+- A broken file is explained with its line, but no repair is shown.
+
+---
+
+Next: [how to write a path](path-syntax.md)

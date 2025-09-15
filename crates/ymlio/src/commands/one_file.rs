@@ -9,12 +9,12 @@ use super::targets::{Seen, Targets, several_documents};
 use crate::command_line::Call;
 use crate::conditions::{Condition, EmptyKeys, Fit};
 use crate::failure::{Failure, Result};
-use crate::input::shown_name;
+use crate::input::{parse_like, shown_name};
 use crate::output::{plural, say_note};
 use crate::places::{Wanted, has_value, line_in_list};
 use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
-use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, TokenKind, Tree, parse};
+use ymlio_core::{Action, Address, Change, Changed, Editor, Note, Path, Problem, Step, TokenKind, Tree};
 
 pub(super) struct FileChange {
     pub(super) place: String,
@@ -273,7 +273,7 @@ impl Changing<'_> {
             let is_set = matches!(work, Work::Set { .. });
             // an earlier step may have added the place of this one, but paths to delete belong to the old text
             let text = editor.text().to_string();
-            let again = (number > 0 && is_set).then(|| parse(&text));
+            let again = (number > 0 && is_set).then(|| parse_like(self.tree, &text));
             let mut seen = Seen::default();
             let found = self.find(number, work, again.as_ref(), &editor, &mut seen, count)?;
             is_meant |= seen.has_target || seen.lacking > 0;
@@ -302,7 +302,7 @@ impl Changing<'_> {
         let has_star = self.request.has_star();
         deleted.delete(&mut editor, has_star).map_err(in_file)?;
         let mut after = editor.finish().map_err(in_file)?;
-        let written = parse(&after.text);
+        let written = parse_like(self.tree, &after.text);
         // a place such as `users[+].name` is not found again
         let has_place = |path: &Path| !path.steps().contains(&Step::NewItem);
         for value in values
@@ -445,7 +445,7 @@ impl Changing<'_> {
             }
         })?;
         let after = editor.text().to_string();
-        let after = parse(&after);
+        let after = parse_like(self.tree, &after);
         if after.text() == now.text() {
             count.same += places.len();
             return Ok(Vec::new());

@@ -2,7 +2,7 @@
 
 What changed for users of ymlio, the newest version first.
 
-## The modules for Python and JavaScript, not released yet
+## 1.5, not released yet
 
 ### Added
 
@@ -11,6 +11,13 @@ What changed for users of ymlio, the newest version first.
 - `require("@ymlio/cli")` or `import` does the same [from JavaScript](docs/javascript.md). The module comes with `npm install @ymlio/cli`,
   has types for TypeScript and needs Node 18 or newer. It is new too.
 - In both, an error has the line and a `code` such as `missing` or `other-type`, which stays also when a message changes.
+
+## 1.4, not released yet
+
+### Added
+
+- `get`, `paths`, `set`, `delete` and `lint` also read [TOML files](docs/toml.md) such as `Cargo.toml`, with the same paths. The other commands
+  say that they cannot.
 
 ## 1.2, not released yet
 

@@ -386,6 +386,7 @@ impl<'text> Parser<'text> {
             problems,
             remarks,
             is_template: self.reading != Reading::Plain,
+            toml: None,
             lines,
             anchors: OnceLock::new(),
             comments: OnceLock::new(),

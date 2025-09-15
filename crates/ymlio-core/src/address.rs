@@ -6,6 +6,7 @@ use crate::path::{Path, Step, Typed, read_steps, split_value};
 use crate::problem::{Problem, Result};
 use crate::suggest::path_of;
 use crate::text::{BYTE_ORDER_MARK, MOST_SHOWN, break_length, excerpt, listed};
+use crate::toml::Origin;
 use crate::tree::{Kind, NodeId, Style, Token, TokenKind, Tree, Visit};
 use std::fmt;
 use std::ops::Range;
@@ -248,6 +249,11 @@ impl Tree<'_> {
             let message = format!("there is no line {line}, the last one is {count}");
             return Err(Problem::new("no-such-line", message, ""));
         };
+        let mut headers = self.statements().iter().filter(|statement| statement.is_header);
+        if let Some(header) = headers.find(|header| range.contains(&(header.span.start as usize))) {
+            // [[name]] is its own item, also the first one, and never the whole list
+            return Ok(self.locate_value(header.node));
+        }
         let on_line = self.entries_in(&range);
         let entry = match column {
             Some(column) => {
@@ -286,6 +292,9 @@ impl Tree<'_> {
     /// A map or a list is where its key or its dash is.
     pub fn line_of(&self, found: &Found) -> (usize, Option<usize>) {
         let value = self.node(found.value);
+        if self.has_header(found.value) {
+            return (self.place(value.outer_start).line, None);
+        }
         if self.is_on_own_line(found.value) {
             let place = self.place(value.outer_start);
             let key = found.key.map(|key| self.place(self.node(key).outer_start));
@@ -314,8 +323,14 @@ impl Tree<'_> {
         self.children(value).next().is_none() || self.parent(value).is_none()
     }
 
+    /// True for a table or a list of tables in TOML with a header, which can be far away from the first use of its name.
+    fn has_header(&self, value: NodeId) -> bool {
+        matches!(self.origin(value), Some(Origin::Header | Origin::Tables)) && self.parent(value).is_some()
+    }
+
     fn start_of(&self, found: &Found) -> u32 {
         match found.key {
+            _ if self.has_header(found.value) => self.node(found.value).outer_start,
             _ if self.is_on_own_line(found.value) => self.node(found.value).outer_start,
             Some(key) => self.node(key).outer_start,
             None => self.start_of_item(found.value),
@@ -375,8 +390,10 @@ impl Tree<'_> {
                     continue;
                 }
                 let span = node.outer().range();
+                // a table of TOML can be in several places
+                let is_elsewhere = !self.is_toml() && (span.start >= range.end || span.end < range.start);
                 // {{ name }} is one value, although YAML reads a map in a map
-                if span.start >= range.end || span.end < range.start || self.bare_action(id).is_some() {
+                if is_elsewhere || self.bare_action(id).is_some() {
                     walk.leave_out(id);
                     continue;
                 }

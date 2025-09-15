@@ -4,7 +4,7 @@ use super::{Entry, Group, json_format, option, path_word, switch, wants_json, ya
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::history::{Layout, Report, Request, has_key_number, history, to_json, to_text};
-use crate::input::{STANDARD_INPUT, Source, explain};
+use crate::input::{STANDARD_INPUT, Source, explain, refuse_toml_file};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_note, some_of};
 use crate::places::{Choice, Named, Wanted, document_names, has_value};
 use clap::Command;
@@ -62,6 +62,7 @@ fn run(call: &Call) -> Result<Answer> {
     if named.file == STANDARD_INPUT {
         return Err(Failure::wrong_use("standard input has no history, name a file"));
     }
+    refuse_toml_file(&named.file)?;
     let has_json = wants_json(call)?;
     let choice = Choice::of(call)?;
     let path = call.value("path");

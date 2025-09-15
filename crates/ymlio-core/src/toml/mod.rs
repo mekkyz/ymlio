@@ -1,0 +1,102 @@
+//! TOML in the same tree as YAML, so paths, conditions and answers are the same.
+
+mod data;
+mod edit;
+mod reader;
+mod scalar;
+#[cfg(feature = "second-opinion")]
+pub(crate) mod second_opinion;
+mod show;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use edit::{delete, finish, set};
+pub use reader::parse_toml;
+pub(crate) use scalar::value;
+pub(crate) use show::get;
+
+use crate::text::Span;
+use crate::tree::{NodeId, Tree};
+use std::collections::HashMap;
+
+/// True for a name that ends with `.toml`.
+pub fn is_toml_name(name: &str) -> bool {
+    let end = name.len().checked_sub(5).and_then(|start| name.get(start..));
+    end.is_some_and(|end| end.eq_ignore_ascii_case(".toml"))
+}
+
+/// True for a file that is read as TOML. A text named `.toml` that only YAML can read stays YAML, as in 1.0.
+pub fn reads_as_toml(name: &str, text: &str) -> bool {
+    is_toml_name(name) && (parse_toml(text).problems().is_empty() || !is_yaml_collection(text))
+}
+
+fn is_yaml_collection(text: &str) -> bool {
+    let tree = crate::parse(text);
+    // each line of a broken TOML file can look like a key, as in: a = "b: c"
+    let is_line = |(key, _): (NodeId, NodeId)| tree.raw(tree.node(key).span).contains('=');
+    tree.problems().is_empty()
+        && tree
+            .first_root()
+            .is_some_and(|root| tree.node(root).is_collection() && !tree.entries(root).any(is_line))
+}
+
+/// How a map or a list came into the file.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Origin {
+    /// Only a part of a longer header, such as `a` in `[a.b]`.
+    Implied,
+    /// `[a]`, or one item of `[[a]]`.
+    Header,
+    /// All items of `[[a]]`.
+    Tables,
+    /// Only a part of a longer key, such as `a` in `a.b = 1`.
+    Dotted,
+    /// Written in brackets as a value.
+    Inline,
+}
+
+/// A header or a key with its value, both start on a line of their own.
+#[derive(Clone, Debug)]
+pub(crate) struct Statement {
+    pub(crate) is_header: bool,
+    /// Without the comment behind it.
+    pub(crate) span: Span,
+    /// The single keys between the dots.
+    pub(crate) keys: Vec<Span>,
+    /// The table of a header, or the value of a key.
+    pub(crate) node: NodeId,
+}
+
+/// Where the parts of the tables are, in the order of the text.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Layout {
+    pub(crate) statements: Vec<Statement>,
+    pub(crate) origins: HashMap<NodeId, Origin>,
+}
+
+impl Tree<'_> {
+    /// True if the text was read as TOML.
+    pub fn is_toml(&self) -> bool {
+        self.toml.is_some()
+    }
+
+    pub(crate) fn statements(&self) -> &[Statement] {
+        self.toml.as_ref().map_or(&[], |layout| &layout.statements)
+    }
+
+    pub(crate) fn origin(&self, id: NodeId) -> Option<Origin> {
+        self.toml.as_ref()?.origins.get(&id).copied()
+    }
+
+    /// True if `id` is `around` or something in it.
+    pub(crate) fn is_within(&self, id: NodeId, around: NodeId) -> bool {
+        std::iter::successors(Some(id), |id| self.parent(*id)).any(|id| id == around)
+    }
+
+    /// How many keys lead to a node. Items of a list have none.
+    pub(crate) fn key_depth(&self, id: NodeId) -> usize {
+        std::iter::successors(self.parent(id), |id| self.parent(*id))
+            .filter(|around| self.node(*around).kind == crate::Kind::Map)
+            .count()
+    }
+}

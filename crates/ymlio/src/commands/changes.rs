@@ -4,7 +4,7 @@ use super::many::{self, is_several};
 use super::one_file::Count;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Cause, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, settle};
+use crate::input::{STANDARD_INPUT, Source, parse_like, settle};
 use crate::output::{one_line, plural, print_text, say_note, say_notes, some_of};
 use crate::places::{Choice, Wanted, document_names, misses_star};
 use crate::preview::Changes;
@@ -158,7 +158,7 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
         settle(name)?;
     }
     let source = Source::read(call, name)?;
-    let tree = source.tree()?;
+    let tree = source.any_tree()?;
     let changed = change_text(call, &source, &tree, request)?;
     finish(&source, &tree, changed, request.is_trial)
 }
@@ -239,7 +239,7 @@ impl Changing<'_> {
                 Work::Set { wanted, value } => {
                     // an earlier step may have added the place of this one
                     let text = editor.text().to_string();
-                    let again = (number > 0).then(|| parse(&text));
+                    let again = (number > 0).then(|| parse_like(tree, &text));
                     let now = again.as_ref().unwrap_or(tree);
                     let creates = step.creates(request);
                     let found = request.choice.several(call, source, (now, tree), wanted, creates)?;
@@ -628,6 +628,8 @@ fn check_collection(
     let message = format!("{path} is {what} with {count}, and {value} would replace all of it");
     let tip = if wanted.address().is_some_and(|address| address.count_stars() > 0) {
         leave_out(call, tree, &Address::default(), &[], &(document, path.clone()))
+    } else if tree.is_toml() && tree.node(old).style == Style::Block {
+        "name a key in it, or delete it first".to_string()
     } else {
         format!("{} replaces it", call.with("--yaml"))
     };

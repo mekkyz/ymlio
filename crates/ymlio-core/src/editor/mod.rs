@@ -31,6 +31,7 @@ use crate::proof::Proof;
 use crate::put::{Put, Value, Way, first_possible, with_value};
 use crate::template::{self, has_helm_action};
 use crate::text::Span;
+use crate::toml;
 use crate::tree::{Comment, Kind, NodeId, Tree};
 use crate::write::parse_plain;
 use hidden::hidden_notes;
@@ -67,6 +68,7 @@ pub struct SetOptions {
 pub struct Editor<'t> {
     original: &'t str,
     is_template: bool,
+    is_toml: bool,
     text: String,
     moves: Moves<'t>,
     changes: Vec<Change>,
@@ -88,6 +90,7 @@ impl<'t> Editor<'t> {
         Ok(Editor {
             original: tree.text(),
             is_template: tree.is_template(),
+            is_toml: tree.is_toml(),
             text: tree.text().to_string(),
             moves: Moves::of(tree.text()),
             changes: Vec::new(),
@@ -103,6 +106,10 @@ impl<'t> Editor<'t> {
 
     /// Sets a value. A missing last key is added to its map, and `[+]` appends to a list.
     pub fn set(&mut self, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<&mut Self> {
+        if self.is_toml {
+            let done = self.set_in_documents(&[(document, path.clone())], value, options);
+            return done.map_err(|(_, problem)| problem);
+        }
         let value = self.given(value);
         self.step(|places| set(places, document, path, &value, options))
     }
@@ -114,6 +121,10 @@ impl<'t> Editor<'t> {
 
     /// Deletes an entry with its adjacent comments. An emptied collection becomes `{}` or `[]`.
     pub fn delete(&mut self, document: usize, path: &Path) -> Result<&mut Self> {
+        if self.is_toml {
+            let done = self.delete_in_documents(&[(document, path.clone())]);
+            return done.map_err(|(_, problem)| problem);
+        }
         self.step(|places| delete::delete(places, document, path))
     }
 
@@ -123,6 +134,9 @@ impl<'t> Editor<'t> {
     }
 
     pub(crate) fn step(&mut self, change: impl FnOnce(&Places) -> Result<Done>) -> Result<&mut Self> {
+        if self.is_toml {
+            return Err(Problem::new("only-yaml", "this change is only possible in YAML", ""));
+        }
         let tree = read_again(&self.text, self.is_template);
         let done = change(&Places::new(&tree).with_moves(&self.moves));
         let mut done = done.map_err(|problem| self.moves.true_problem(problem))?;
@@ -160,8 +174,35 @@ impl<'t> Editor<'t> {
         self.notes.extend(notes);
     }
 
+    /// One place after the other. After a problem, nothing is changed.
+    pub(super) fn step_in_toml(
+        &mut self,
+        places: &[(usize, Path)],
+        change: impl Fn(&str, &Path) -> Result<Done>,
+    ) -> Result<&mut Self, (usize, Problem)> {
+        let before = self.clone();
+        for (document, path) in places {
+            match change(&self.text, path) {
+                Ok(mut done) => {
+                    self.write(&mut done);
+                    self.changes.extend(done.changes);
+                    self.notes.extend(done.notes);
+                }
+                Err(problem) => {
+                    let problem = self.moves.true_problem(problem);
+                    *self = before;
+                    return Err((*document, problem));
+                }
+            }
+        }
+        Ok(self)
+    }
+
     /// Checks the result with the second parser.
     pub fn finish(self) -> Result<Changed> {
+        if self.is_toml {
+            return toml::finish(self.original, self.text, self.checked, self.changes, self.notes);
+        }
         let (before, after) = (
             read_again(self.original, self.is_template),
             read_again(&self.text, self.is_template),
