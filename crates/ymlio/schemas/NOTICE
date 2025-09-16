@@ -1,5 +1,6 @@
 The schemas in this folder are made from the files of other projects by packaging/schemas.py, without their descriptions.
-All of them have the Apache License 2.0, which is in the file LICENSE in this folder.
+
+kubernetes.json and compose.json have the Apache License 2.0, which is in the file LICENSE in this folder.
 
 kubernetes.json: Kubernetes, Copyright The Kubernetes Authors
 https://github.com/kubernetes/kubernetes
@@ -7,5 +8,28 @@ https://github.com/kubernetes/kubernetes
 compose.json: The Compose Specification, Copyright 2020 The Compose Specification Authors
 https://github.com/compose-spec/compose-spec
 
-github-workflow.json and github-action.json: JSON Schema Store, Copyright 2015-Current Mads Kristensen and Contributors
-https://github.com/SchemaStore/schemastore
+github-workflow.json and github-action.json have the MIT License. They come from two projects:
+
+GitHub Actions Runner, Copyright (c) 2019 GitHub
+https://github.com/actions/runner
+
+GitHub Actions Language Services, Copyright GitHub
+https://github.com/actions/languageservices
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

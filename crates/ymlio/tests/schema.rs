@@ -191,6 +191,64 @@ fn nothing_is_missing_in_a_patch_for_kustomize() {
         .expect(0, "", &["no findings in 1 file"]);
 }
 
+/// Every line runs in a real project.
+const WORKFLOW: &str = "description: x
+cache-mode: read
+on:
+  push:
+    branches: main
+    paths:
+  create:
+    tags: [v*]
+  merge_group:
+    paths-ignore: ['**.md']
+  repository_dispatch:
+    types: rebuild
+env:
+  EMPTY:
+jobs:
+  test:
+    runs-on: x
+    strategy:
+      matrix:
+        features: ['', null, serde]
+        include:
+          - suffix:
+    steps:
+      - {uses: a/b@v1, with: {globs: }}
+      - {run: x, background: true, id: one}
+      - wait: one
+";
+
+#[test]
+fn what_github_runs_is_no_finding() {
+    let action =
+        "name: x\nauthor: y\ninputs:\n  a: {type: string, required: true}\nruns: {using: composite, steps: []}\n";
+    let place = Workplace::new(&[
+        (".github/workflows/a.yml", WORKFLOW),
+        ("action.yml", action),
+        // of Ansible
+        ("tasks/action.yml", "- name: x\n  debug:\n"),
+    ]);
+    place.run(&["validate", "."]).expect(
+        0,
+        "",
+        &["no findings in 2 files, compared with the schema for GitHub workflows and the schema for GitHub actions"],
+    );
+    let wrong = "on:\n  pull_request:\n    push: {branch: x}\njobs:\n  a: {runs-on: x, brand-new: 1, step: []}\n";
+    place.write(".github/workflows/a.yml", wrong);
+    place.write("action.yml", &action.replace("required", "requried"));
+    place.run(&["validate", "."]).expect(
+        1,
+        ".github/workflows/a.yml:3:5: push is no key of on.pull_request. It is a key of on, so look at the indentation. \
+         (unknown-key)
+.github/workflows/a.yml:5:33: step is no key of jobs.a. Did you mean steps? (unknown-key)
+action.yml:4:21: requried is no key of inputs.a. Did you mean required? (unknown-key)
+",
+        &["brand-new is a key that this version of ymlio does not know, so it is not checked"],
+    );
+}
+
 #[test]
 fn the_name_of_a_file_chooses_its_schema() {
     let place = Workplace::new(&[

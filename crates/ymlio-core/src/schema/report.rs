@@ -8,10 +8,13 @@ use crate::lint::{AnyRule, Finding, rule_named};
 use crate::path::{Path, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::read;
-use crate::suggest::{closest, path_of};
+use crate::suggest::{closest, path_of, slip};
 use crate::text::{excerpt, listed};
 use crate::tree::{Kind, NodeId, Style, Tree};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::rc::Rc;
 use std::str::FromStr;
 
 /// What can be wrong in a file that has a schema.
@@ -131,7 +134,13 @@ pub(super) fn findings(checker: &Checker, found: Vec<Found>) -> Vec<Finding<Rule
         checker,
         tree,
         found: &found,
+        new_keys: HashSet::new(),
+        has_new_key: HashSet::new(),
+        there: RefCell::default(),
     };
+    let new_keys = words.new_keys();
+    words.new_keys = new_keys.keys().copied().collect();
+    words.has_new_key = new_keys.values().copied().collect();
     let mut findings: Vec<Finding<Rule>> = found.iter().filter_map(|found| words.finding(found)).collect();
     findings.sort_by_key(|finding| (finding.place.offset, finding.rule));
     // two parts of a schema can ask for the same
@@ -162,6 +171,12 @@ struct Words<'c, 's, 't> {
     checker: &'c Checker<'s, 't>,
     tree: &'t Tree<'t>,
     found: &'c [Found],
+    /// Keys that may be newer than the schema.
+    new_keys: HashSet<NodeId>,
+    /// The maps with such keys.
+    has_new_key: HashSet<NodeId>,
+    /// The keys of a map, for each one that was looked at.
+    there: RefCell<HashMap<NodeId, Rc<HashSet<String>>>>,
 }
 
 impl Words<'_, '_, '_> {
@@ -172,6 +187,10 @@ impl Words<'_, '_, '_> {
         let (rule, place, message, fix) = match &found.mistake {
             Mistake::UnknownKey(key, schemas) => {
                 let around = self.tree.parent(node)?;
+                if self.new_keys.contains(&node) {
+                    self.checker.book.new_keys.borrow_mut().insert(key.clone());
+                    return None;
+                }
                 let message = format!("{} is no key of {}.", shown(key), self.place_name(around));
                 (
                     Rule::UnknownKey,
@@ -316,8 +335,24 @@ impl Words<'_, '_, '_> {
         entries.filter(|key| !known.contains(key)).collect()
     }
 
+    /// The keys that may be newer than the schema, each with its map.
+    fn new_keys(&self) -> HashMap<NodeId, NodeId> {
+        let new = self.found.iter().filter_map(|found| match &found.mistake {
+            Mistake::UnknownKey(key, schemas) if self.checker.book.is_new(key) => {
+                let map = self.tree.parent(found.node)?;
+                self.meant(map, key, schemas).is_none().then_some((found.node, map))
+            }
+            _ => None,
+        });
+        new.collect()
+    }
+
     /// Every other unknown key says which one was meant, so only the rest is named.
     fn missing(&self, map: NodeId, missing: &[String]) -> Option<Finding<Rule>> {
+        // a new key can stand for the missing one
+        if self.has_new_key.contains(&map) {
+            return None;
+        }
         let is_unknown = |key: &String| {
             self.found.iter().any(|found| {
                 matches!(&found.mistake, Mistake::UnknownKey(name, _) if name == key)
@@ -347,28 +382,38 @@ impl Words<'_, '_, '_> {
         Some(finding_at(self.tree, Rule::MissingKey, self.start(map), message, fix))
     }
 
-    fn fix_of_unknown(&self, map: NodeId, key: &str, schemas: &[At]) -> String {
-        const MOST_SHOWN: usize = 8;
+    /// The free key of the map that is closest to this one.
+    fn meant(&self, map: NodeId, key: &str, schemas: &[At]) -> Option<String> {
         let known = self.checker.names(schemas);
-        let there: Vec<String> = self
-            .tree
-            .entries(map)
-            .map(|(key, _)| self.tree.value(key).into_owned())
-            .collect();
+        let keys = || self.tree.entries(map).map(|(key, _)| self.tree.value(key).into_owned());
+        let there = Rc::clone(
+            self.there
+                .borrow_mut()
+                .entry(map)
+                .or_insert_with(|| Rc::new(keys().collect())),
+        );
         // an if can have the same key as its else
         let is_template = self.tree.is_template();
-        let free = || {
-            known
-                .iter()
-                .filter(|name| is_template || !there.contains(name))
-                .map(String::as_str)
-        };
-        if let Some(name) = closest(key, free()) {
-            return format!("Did you mean {}?", shown(name));
+        let free = known
+            .iter()
+            .filter(|name| is_template || !there.contains(name.as_str()));
+        let free: Vec<&str> = free.map(String::as_str).collect();
+        let meant = closest(key, free.iter().copied()).or_else(|| slip(key, &free));
+        meant.map(String::from)
+    }
+
+    fn fix_of_unknown(&self, map: NodeId, key: &str, schemas: &[At]) -> String {
+        const MOST_SHOWN: usize = 8;
+        if let Some(name) = self.meant(map, key, schemas) {
+            return format!("Did you mean {}?", shown(&name));
         }
         if self.checker.all_names(map).contains(key) {
             return "It belongs to another form of this map.".into();
         }
+        if let Some(around) = self.checker.belongs_around(map, key) {
+            return format!("It is a key of {}, so look at the indentation.", self.name(around));
+        }
+        let known = self.checker.names(schemas);
         let names: Vec<String> = known.iter().map(|name| shown(name)).collect();
         match names.len() {
             0 => "No key is allowed there.".into(),

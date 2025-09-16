@@ -16,13 +16,15 @@ pub use report::Rule;
 pub use sources::Draft;
 
 use crate::lint::{Finding, add_line_hashes};
+use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
-use crate::tree::{Style, Tree};
+use crate::text::listed;
+use crate::tree::{NodeId, Style, Tree};
 use checker::{Checker, Outcome};
 use rules::Rules;
 use sources::{At, Sources};
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use values::Values;
 
@@ -32,12 +34,17 @@ const DEEPEST: usize = 200;
 /// The file that is compared, next to the numbers of the schema files.
 const INSTANCE: usize = usize::MAX;
 
+const MOST_SHOWN: usize = 5;
+
 /// The rules of some schema files, each read when it is needed.
 #[derive(Debug)]
 struct Book<'t> {
     sources: Sources<'t>,
     /// Null counts as a key that is not there.
     is_kubernetes: bool,
+    /// All keys of a schema that gets new ones at any time. A key that nobody knows is no mistake there.
+    all_keys: Option<HashSet<String>>,
+    new_keys: RefCell<BTreeSet<String>>,
     rules: RefCell<HashMap<At, Rc<Rules>>>,
     values: RefCell<Values>,
 }
@@ -47,6 +54,8 @@ impl<'t> Book<'t> {
         Book {
             sources,
             is_kubernetes,
+            all_keys: None,
+            new_keys: RefCell::default(),
             rules: RefCell::default(),
             values: RefCell::default(),
         }
@@ -59,6 +68,11 @@ impl<'t> Book<'t> {
         let rules = Rc::new(Rules::read(&self.sources, at, &mut self.values.borrow_mut()));
         self.rules.borrow_mut().insert(at, Rc::clone(&rules));
         rules
+    }
+
+    /// True for a key that may have come after this version. Such a key is named in a note.
+    fn is_new(&self, key: &str) -> bool {
+        self.all_keys.as_ref().is_some_and(|known| !known.contains(key))
     }
 
     fn checker<'c>(&'c self, tree: &'c Tree<'c>) -> Checker<'c, 'c> {
@@ -82,7 +96,22 @@ impl<'t> Book<'t> {
                 "{patterns} patterns of the schema cannot be read, so they are not checked"
             )),
         };
-        missing.chain(unread).map(Note::new).collect()
+        let new = self.new_keys.borrow();
+        let new: Vec<String> = new
+            .iter()
+            .map(|key| Path::from_iter([Step::Key(key.clone())]).to_string())
+            .collect();
+        let strange = match new.as_slice() {
+            [] => None,
+            [key] => Some(format!(
+                "{key} is a key that this version of ymlio does not know, so it is not checked"
+            )),
+            _ => Some(format!(
+                "these keys are not known in this version of ymlio, so they are not checked: {}",
+                listed(&new, MOST_SHOWN)
+            )),
+        };
+        missing.chain(unread).chain(strange).map(Note::new).collect()
     }
 }
 
@@ -105,7 +134,10 @@ impl<'t> Schema<'t> {
             root = root.or(start);
         }
         let root = root.ok_or_else(|| Problem::new("no-schema", "there is no schema", "name its file"))?;
-        let book = Book::new(sources, false);
+        let mut book = Book::new(sources, false);
+        if book.sources.get(root, "x-grows").is_some() {
+            book.all_keys = Some(files.iter().flat_map(|(_, tree)| keys_in(tree)).collect());
+        }
         Ok(Schema { book, root })
     }
 
@@ -141,4 +173,19 @@ impl<'t> Schema<'t> {
         let outcome = root.map(|root| checker.check(self.root, root));
         (checker, outcome.unwrap_or_default())
     }
+}
+
+/// Every key that is written below a `properties`.
+fn keys_in(tree: &Tree) -> Vec<String> {
+    let mut open: Vec<NodeId> = tree.roots().collect();
+    let mut keys = Vec::new();
+    while let Some(node) = open.pop() {
+        for (key, value) in tree.entries(node) {
+            if tree.value(key) == "properties" {
+                keys.extend(tree.entries(value).map(|(key, _)| tree.value(key).into_owned()));
+            }
+        }
+        open.extend(tree.children(node));
+    }
+    keys
 }

@@ -12,13 +12,14 @@ import urllib.request
 
 FOLDER = pathlib.Path(__file__).resolve().parent.parent / "crates/ymlio/schemas"
 KUBERNETES = ["v1.31.0", "v1.32.0", "v1.33.0", "v1.34.0", "v1.35.0", "v1.36.0", "v1.37.0", "v1.38.0"]
-STORE = "https://raw.githubusercontent.com/SchemaStore/schemastore/95eb9b7b31bb14d7000fbf75bdba10e170e0eda2/src/schemas/json/"
-OTHERS = {
-    "compose.json": "https://raw.githubusercontent.com/compose-spec/compose-spec/"
-    "2109aa20513b6aa60c40c994b7b1496911734187/schema/compose-spec.json",
-    "github-workflow.json": STORE + "github-workflow.json",
-    "github-action.json": STORE + "github-action.json",
-}
+COMPOSE = (
+    "https://raw.githubusercontent.com/compose-spec/compose-spec/2109aa20513b6aa60c40c994b7b1496911734187/schema/compose-spec.json"
+)
+# what GitHub itself reads these files with: the runner, and the parser behind the editors
+RUNNER = "https://raw.githubusercontent.com/actions/runner/55f52e57985ab40b2bce0e5747564787525abaae/src/"
+EDITORS = "https://raw.githubusercontent.com/actions/languageservices/8e5973b4c9a14ebd526a44799823ac168dbcd291/workflow-parser/src/"
+WORKFLOW = [RUNNER + "Sdk/WorkflowParser/workflow-v1.0.json", EDITORS + "workflow-v1.0.json"]
+ACTION = [RUNNER + "Runner.Worker/action_yaml.json", EDITORS + "action-v1.0.json"]
 SWAGGER = "https://raw.githubusercontent.com/kubernetes/kubernetes/{}/api/openapi-spec/swagger.json"
 
 # what the text of swagger.json says, but not its type
@@ -31,7 +32,7 @@ KEPT = ("type", "required", "properties", "additionalProperties", "items", "$ref
 
 def download(address):
     with urllib.request.urlopen(address, timeout=60) as answer:
-        return json.load(answer)
+        return json.loads(answer.read().decode("utf-8-sig"))
 
 
 def short(name):
@@ -94,21 +95,165 @@ def without_words(schema):
     return kept
 
 
-def as_github_reads_it(name, schema):
-    """The schemas of SchemaStore ask for more than GitHub does, see action_yaml.json in actions/runner and workflow-v1.0.json in
-    actions/languageservices."""
-    if name == "github-workflow.json":
-        for job in ("normalJob", "reusableWorkflowCallJob"):
-            del schema["definitions"][job]["properties"]["strategy"]["required"]
-    if name == "github-action.json":
-        schema["required"] = ["runs"]
-        (entry,) = schema["properties"]["inputs"]["patternProperties"].values()
-        del entry["required"]
-        entry["properties"]["default"] = {"type": ["string", "number", "boolean"]}
-        for outputs in ("outputs", "outputs-composite"):
-            (entry,) = schema["definitions"][outputs]["patternProperties"].values()
-            entry["required"].remove("description")
-    return schema
+def compose():
+    return without_words(download(COMPOSE))
+
+
+# GitHub reads a number, true or nothing as a text
+TEXT = {"type": ["string", "number", "boolean", "null"]}
+FILLED = {"type": ["string", "number", "boolean"], "minLength": 1}
+SIMPLE = {
+    "any": {},
+    "boolean": {"type": "boolean"},
+    "mapping": {"type": "object"},
+    "non-empty-string": FILLED,
+    "null": {"type": "null"},
+    "number": {"type": "number"},
+    "scalar": TEXT,
+    "sequence": {"type": "array"},
+    "string": TEXT,
+}
+
+
+def github(addresses, root):
+    """Turns the definitions of GitHub into a JSON Schema that fits if one of them does. GitHub adds keys at any time, and `x-grows`
+    makes a note of a key that nobody knows, not a finding."""
+    sources = [download(address)["definitions"] for address in addresses]
+    names, definitions = [root], {}
+    for name in names:
+        if name not in definitions:
+            forms = [one_form(source, name) for source in sources if name in source]
+            forms = [form for index, form in enumerate(forms) if form not in forms[:index]]
+            definitions[name] = forms[0] if len(forms) == 1 else united(forms)
+            names.extend(references(definitions[name]))
+    return {"$ref": f"#/definitions/{root}", "x-grows": True, "definitions": dict(sorted(definitions.items()))}
+
+
+def workflow():
+    """GitHub also runs what its definitions do not have: `cache-mode`, and events with other keys or without a value."""
+    schema = github(WORKFLOW, "workflow-root-strict")
+    definitions = schema["definitions"]
+    for name in ("workflow-root-strict", "job-factory", "workflow-job"):
+        definitions[name]["properties"]["cache-mode"] = {"enum": ["read", "write", "write-only", "none"]}
+    filters = ["branches", "branches-ignore", "names", "paths", "paths-ignore", "tags", "tags-ignore", "types", "versions", "workflows"]
+    events = definitions["on-mapping-strict"]["properties"]
+    for name, event in events.items():
+        if name in ("schedule", "workflow_call", "workflow_dispatch"):
+            continue
+        types = [word for part in names_in(definitions, event) for word in part]
+        events[name] = {"$ref": "#/definitions/event"}
+        if types:
+            own = {"properties": {"types": one_or_many({"x-words": sorted(set(types))})}}
+            events[name] = {"allOf": [events[name], own]}
+    definitions["event"] = {
+        "type": ["object", "null"],
+        "properties": {key: one_or_many({}) for key in filters},
+        "additionalProperties": {},
+        "x-other-names": [],
+    }
+    names = definitions["on-string-strict"]
+    definitions["on-string-strict"] = TEXT | {"x-words": names["enum"]}
+    return with_needed(schema)
+
+
+def one_or_many(word):
+    return {"anyOf": [TEXT | word, {"type": "array", "items": TEXT | word}]}
+
+
+def names_in(definitions, schema):
+    """The lists of words in a schema and in the ones that it refers to."""
+    if isinstance(schema, dict):
+        yield from [schema["enum"]] if "enum" in schema else []
+        if "$ref" in schema:
+            yield from names_in(definitions, definitions[schema["$ref"].removeprefix("#/definitions/")])
+        for value in schema.values():
+            yield from names_in(definitions, value)
+    elif isinstance(schema, list):
+        for value in schema:
+            yield from names_in(definitions, value)
+
+
+def with_needed(schema):
+    """Without the definitions that nothing leads to."""
+    names = [schema["$ref"].removeprefix("#/definitions/")]
+    for name in names:
+        names.extend(other for other in references(schema["definitions"][name]) if other not in names)
+    return schema | {"definitions": {name: schema["definitions"][name] for name in sorted(names)}}
+
+
+def one_form(source, name):
+    definition = source[name]
+    if "allowed-values" in definition:
+        return {"enum": definition["allowed-values"]}
+    if "one-of" in definition:
+        return united([reference(source, other) for other in definition["one-of"]])
+    if "sequence" in definition:
+        return {"type": "array", "items": reference(source, definition["sequence"]["item-type"])}
+    if "mapping" in definition:
+        mapping = definition["mapping"]
+        properties = {
+            key: value if isinstance(value, dict) else {"type": value}
+            for key, value in mapping.get("properties", {}).items()
+        }
+        schema = {
+            "type": "object",
+            "properties": {key: reference(source, value["type"]) for key, value in properties.items()},
+            "required": sorted(key for key, value in properties.items() if value.get("required")),
+            "additionalProperties": False,
+        }
+        if "loose-value-type" in mapping:
+            schema["additionalProperties"] = reference(source, mapping["loose-value-type"])
+        known = source.get(name + "-strict", {}).get("mapping", {}).get("properties", {})
+        if schema["additionalProperties"] == {} and properties:
+            schema["x-other-names"] = sorted(set(known) - set(properties))
+        return {key: value for key, value in schema.items() if value or key == "additionalProperties"}
+    if "string" in definition:
+        rules = definition["string"]
+        if "constant" in rules:
+            return {"enum": [rules["constant"]]}
+        return FILLED if rules.get("require-non-empty") else TEXT
+    (kind,) = definition.keys() & SIMPLE.keys()
+    return SIMPLE[kind]
+
+
+def reference(source, name):
+    """Simple values stand where they are used."""
+    if name not in source:
+        return SIMPLE[name]
+    form = one_form(source, name) if not {"mapping", "sequence", "one-of"} & source[name].keys() else {}
+    return form or {"$ref": f"#/definitions/{name}"}
+
+
+def united(forms):
+    """One schema for several forms, with all words in one list."""
+    parts = [part for form in forms for part in form.get("anyOf", [form])]
+    words = [word for part in parts for word in part.get("enum", [])]
+    maps = [part for part in parts if "properties" in part]
+    lists = [part for part in parts if "items" in part]
+    parts = [part for part in parts if part not in maps + lists and "enum" not in part and not (part == FILLED and TEXT in parts)]
+    if lists:
+        parts.append({"type": "array", "items": united([part["items"] for part in lists])})
+    if maps:
+        parts.append(one_map(maps))
+    if words:
+        parts.append({"enum": list(dict.fromkeys(words))})
+    parts = [part for index, part in enumerate(parts) if part not in parts[:index]]
+    return parts[0] if len(parts) == 1 else {"anyOf": parts}
+
+
+def one_map(forms):
+    """Knows a key if one form has it, and requires it only if all do."""
+    if len(forms) == 1:
+        return forms[0]
+    first = {key: value for key, value in forms[0].items() if key != "required"}
+    keys = dict.fromkeys(key for form in forms for key in form["properties"])
+    first["properties"] = {
+        key: united([form["properties"][key] for form in forms if key in form["properties"]]) for key in keys
+    }
+    required = set.intersection(*(set(form.get("required", [])) for form in forms))
+    names = {name for form in forms for name in form.get("x-other-names", [])} - set(keys)
+    others = {"required": sorted(required), "x-other-names": sorted(names)}
+    return first | {key: value for key, value in others.items() if value}
 
 
 def references(schema):
@@ -163,8 +308,12 @@ def lines(schema):
 
 def main():
     is_check = sys.argv[1:] == ["--check"]
-    files = {"kubernetes.json": kubernetes()}
-    files |= {name: as_github_reads_it(name, without_words(download(address))) for name, address in OTHERS.items()}
+    files = {
+        "kubernetes.json": kubernetes(),
+        "compose.json": compose(),
+        "github-workflow.json": workflow(),
+        "github-action.json": github(ACTION, "action-root"),
+    }
     for name, schema in files.items():
         place, text = FOLDER / name, lines(schema)
         if is_check and place.read_text() != text:

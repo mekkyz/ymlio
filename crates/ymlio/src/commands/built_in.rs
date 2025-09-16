@@ -52,7 +52,8 @@ impl BuiltIn {
     }
 
     /// The one that the name or the folder of a file asks for. The content is no reason, because a `values.yaml` can have
-    /// `services` too. But a name such as `compose-1.yml` is only enough together with a key of Compose.
+    /// `services` too. But a name such as `compose-1.yml` is only enough together with a key of Compose, and an `action.yml` can belong
+    /// to Ansible.
     pub(super) fn of_file(file: &str, has_key: impl Fn(&str) -> bool) -> Option<BuiltIn> {
         const KEYS: [&str; 7] = [
             "services", "include", "networks", "volumes", "configs", "secrets", "models",
@@ -67,7 +68,7 @@ impl BuiltIn {
             return Some(BuiltIn::Workflow);
         }
         if stem == "action" {
-            return Some(BuiltIn::Action);
+            return has_key("runs").then_some(BuiltIn::Action);
         }
         let rest = stem.strip_prefix("docker-").unwrap_or(stem).strip_prefix("compose")?;
         let is_longer = rest.starts_with(['.', '-', '_']) && KEYS.into_iter().any(has_key);
@@ -90,13 +91,16 @@ mod tests {
             ("my-compose.yml", None),
             (".github/workflows/test.yml", Some(BuiltIn::Workflow)),
             ("x/.github/workflows/compose.yaml", Some(BuiltIn::Workflow)),
-            (".github/workflows/lint/action.yml", Some(BuiltIn::Action)),
+            (".github/workflows/lint/action.yml", None),
             (".github/dependabot.yml", None),
             ("workflows/test.yml", None),
-            ("action.yaml", Some(BuiltIn::Action)),
+            ("action.yaml", None),
             ("chart/values.yaml", None),
         ] {
             assert_eq!(BuiltIn::of_file(file, |key| key == "services"), expected, "{file}");
+        }
+        for file in ["action.yaml", ".github/workflows/lint/action.yml"] {
+            assert_eq!(BuiltIn::of_file(file, |key| key == "runs"), Some(BuiltIn::Action));
         }
         assert_eq!(BuiltIn::of_file("compose.yml", |_| false), Some(BuiltIn::Compose));
         assert_eq!(BuiltIn::of_file("compose-1.yml", |_| false), None);

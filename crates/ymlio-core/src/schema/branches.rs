@@ -2,16 +2,16 @@
 
 use super::checker::{Checker, Found, Mistake, Outcome};
 use super::rules::Type;
-use crate::suggest::typing_mistake;
-use crate::tree::{NodeId, Tree};
+use crate::suggest::closest;
+use crate::tree::{Kind, NodeId, Tree};
 use std::cmp::Reverse;
 
 /// First the parts for the right type, then the one that knows the most keys.
 pub(super) fn nearest(checker: &Checker, node: NodeId, parts: Vec<Outcome>) -> Outcome {
     let tree = checker.tree;
     let types = other_types(node, &parts);
-    let parts: Vec<Outcome> = match parts.iter().any(|part| is_for_type(node, part)) {
-        true => parts.into_iter().filter(|part| is_for_type(node, part)).collect(),
+    let parts: Vec<Outcome> = match parts.iter().any(|part| is_for_type(tree, node, part)) {
+        true => parts.into_iter().filter(|part| is_for_type(tree, node, part)).collect(),
         false if !types.is_empty() => return Outcome::only(node, Mistake::WrongType(types)),
         false => parts,
     };
@@ -47,8 +47,15 @@ fn own(node: NodeId, part: &Outcome) -> impl Iterator<Item = &Mistake> {
     own.map(|found| &found.mistake)
 }
 
-fn is_for_type(node: NodeId, part: &Outcome) -> bool {
-    !own(node, part).any(|mistake| matches!(mistake, Mistake::WrongType(_) | Mistake::Forbidden))
+fn is_for_type(tree: &Tree, node: NodeId, part: &Outcome) -> bool {
+    let is_collection = tree.node(node).is_collection();
+    let is_other = |mistake: &Mistake| match mistake {
+        Mistake::WrongType(_) | Mistake::Forbidden => true,
+        // a list of words is not for a map
+        Mistake::WrongValue(allowed) => is_collection && allowed.iter().all(Option::is_some),
+        _ => false,
+    };
+    !own(node, part).any(is_other)
 }
 
 fn other_types(node: NodeId, parts: &[Outcome]) -> Vec<Type> {
@@ -114,7 +121,8 @@ fn with_fewest_wrong_words(tree: &Tree, node: NodeId, mut parts: Vec<Outcome>) -
 }
 
 fn is_wrong_word(tree: &Tree, map: NodeId, found: &Found) -> bool {
-    tree.parent(found.node) == Some(map) && matches!(found.mistake, Mistake::WrongValue(_))
+    let is_single = tree.node(found.node).kind == Kind::Scalar;
+    is_single && tree.parent(found.node) == Some(map) && matches!(found.mistake, Mistake::WrongValue(_))
 }
 
 fn stands_twice(tree: &Tree, map: NodeId, value: NodeId) -> bool {
@@ -138,7 +146,7 @@ fn distance(checker: &Checker, node: NodeId, part: &Outcome) -> (Reverse<usize>,
         if checker.tree.parent(found.node) == Some(node) {
             let names = checker.names(schemas);
             unknown += 1;
-            misspelled += usize::from(typing_mistake(key, names.iter().map(String::as_str)).is_some());
+            misspelled += usize::from(closest(key, names.iter().map(String::as_str)).is_some());
         }
     }
     let known = part.seen.keys.len().saturating_sub(unknown);

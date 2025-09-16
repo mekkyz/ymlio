@@ -73,6 +73,10 @@ pub(super) struct Rules {
     pub(super) properties: HashMap<String, At>,
     pub(super) patterns: Vec<(Pattern, At)>,
     pub(super) other_properties: Option<At>,
+    /// Keys without a schema, in a map that takes every other key too. Only a mistake with a known key is worth saying there.
+    pub(super) other_names: Option<Vec<String>>,
+    /// The usual words of a text that can also be another one. Only a typing mistake is worth saying there.
+    pub(super) usual_words: Vec<String>,
     /// No other keys are allowed than these and the ones in `properties`.
     pub(super) closed: Option<Vec<String>>,
     pub(super) names: Option<At>,
@@ -142,6 +146,7 @@ impl Rules {
 
     pub(super) fn names(&self) -> Vec<String> {
         let names = self.properties.keys().chain(self.closed.iter().flatten());
+        let names = names.chain(self.other_names.iter().flatten());
         names.cloned().collect()
     }
 
@@ -182,6 +187,8 @@ impl Rules {
                     .collect();
             }
             "additionalProperties" => self.other_properties = schema(),
+            "x-other-names" => self.other_names = Some(texts(value)),
+            "x-words" => self.usual_words = texts(value),
             "propertyNames" if draft >= Draft::Six => self.names = schema(),
             "required" => self.required = texts(value),
             "dependentRequired" if draft >= Draft::Of2019 => {

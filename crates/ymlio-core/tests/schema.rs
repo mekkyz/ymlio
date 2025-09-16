@@ -131,6 +131,72 @@ fn each_finding_says_what_is_wrong_and_what_helps() {
     }
 }
 
+/// Like the built-in schemas for GitHub.
+const GROWING: &str = "x-grows: true
+type: object
+additionalProperties: false
+properties:
+  on:
+    type: object
+    properties:
+      push: {type: [object, 'null'], properties: {branches: {}}, additionalProperties: {}, x-other-names: [paths]}
+      pull: {type: 'null'}
+  kind: {type: string, x-words: [opened, closed]}
+  steps:
+    type: array
+    items:
+      anyOf:
+        - {type: object, properties: {run: {}, shell: {}}, required: [run], additionalProperties: false}
+        - {type: object, properties: {uses: {}, with: {}}, required: [uses], additionalProperties: false}
+  access:
+    anyOf:
+      - {type: object, properties: {read: {enum: [all, none]}}, additionalProperties: false}
+      - {enum: [read-all, write-all]}
+";
+
+#[test]
+fn a_schema_can_leave_room_for_keys_that_come_later() {
+    for (text, expected) in [
+        ("on: {push: {anything: 1, branches: [a]}, pull: }\nkind: moved\n", ""),
+        (
+            "later: 1\nsteps: [{new: 1, run: x}, {new: 1}]\naccess: {read: all}\n",
+            "",
+        ),
+        (
+            "on: {push: {path: 1}}\n",
+            "1:13 path is no key of on.push. Did you mean paths? (unknown-key)",
+        ),
+        (
+            "on: {push: {pull: 1}}\n",
+            "1:13 pull is no key of on.push. It is a key of on, so look at the indentation. (unknown-key)",
+        ),
+        (
+            "kind: opend\n",
+            "1:7 kind has a value that is not allowed. Did you mean opened? (wrong-value)",
+        ),
+        (
+            "steps: [{wiht: 1, uses: x}]\n",
+            "1:10 wiht is no key of steps[0]. Did you mean with? (unknown-key)",
+        ),
+        (
+            "steps: [{steps: 1, uses: x}]\n",
+            "1:10 steps is no key of steps[0]. It is a key of this file, so look at the indentation. (unknown-key)",
+        ),
+        (
+            "access: {read: alll}\n",
+            "1:16 access.read has a value that is not allowed. Did you mean all? (wrong-value)",
+        ),
+    ] {
+        assert_eq!(findings(GROWING, text).join("\n"), expected, "{text}");
+    }
+    let tree = parse(GROWING);
+    let schema = Schema::new(&[("", &tree)], Draft::Seven).unwrap();
+    schema.check(&parse("later: 1\nsteps: [{newer: 1}]\n"), 0);
+    let notes: Vec<String> = schema.notes().into_iter().map(|note| note.message).collect();
+    let expected = "these keys are not known in this version of ymlio, so they are not checked: later, newer";
+    assert_eq!(notes, [expected]);
+}
+
 #[test]
 fn no_message_shows_a_value() {
     let text = "image: {hunter2: hunter3}\nports: hunter2\nreplicas: hunter2\nrestart: hunter2\nname: HUNTER2 hunter2\n\

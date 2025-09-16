@@ -7,6 +7,7 @@ use super::values::Single;
 use super::{Book, DEEPEST, INSTANCE};
 use crate::parser::template::{branches, definitions};
 use crate::reader::Meaning;
+use crate::suggest::{closest, slip, typing_mistake};
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Tree};
 use std::borrow::Cow;
@@ -153,7 +154,7 @@ struct Entry<'t> {
 }
 
 pub(super) struct Checker<'s, 't> {
-    book: &'s Book<'s>,
+    pub(super) book: &'s Book<'s>,
     pub(super) tree: &'t Tree<'t>,
     /// The object of Kubernetes that is compared, and its kind.
     pub(super) object: Option<(NodeId, String)>,
@@ -424,6 +425,12 @@ impl<'s, 't> Checker<'s, 't> {
                 if !rules.letters.allows(text.chars().count()) {
                     add(Mistake::WrongCount(Counted::Letters, rules.letters));
                 }
+                let usual = || rules.usual_words.iter().map(String::as_str);
+                if typing_mistake(&text, usual()).is_some() && !usual().any(|word| word == text) {
+                    add(Mistake::WrongValue(
+                        rules.usual_words.iter().cloned().map(Some).collect(),
+                    ));
+                }
                 match rules.pattern.as_ref().map(|pattern| pattern.fits(&text)) {
                     Some(Some(false)) => add(Mistake::WrongForm),
                     Some(None) => outcome.is_guess = true,
@@ -439,6 +446,37 @@ impl<'s, 't> Checker<'s, 't> {
         let is_object = || self.object.as_ref().is_some_and(|(object, _)| *object == map);
         let is_other = self.book.is_kubernetes && !rules.properties.contains_key(&*entry.name);
         is_other && (entry.name.starts_with('$') || entry.name == "sops" && is_object())
+    }
+
+    /// In a map that takes every key, a key is only wrong if it is a typing mistake or belongs one level further out.
+    fn misplaced(&self, rules: &Rules, map: NodeId, entries: &[Entry]) -> HashSet<NodeId> {
+        let Some(others) = &rules.other_names else {
+            return HashSet::new();
+        };
+        let is_there = |known: &str| entries.iter().any(|entry| entry.name == known);
+        let known: Vec<&str> = rules.properties.keys().chain(others).map(String::as_str).collect();
+        let free: Vec<&str> = known.iter().copied().filter(|known| !is_there(known)).collect();
+        let around = self.map_around(map).map(|around| self.all_names(around));
+        let is_wrong = |entry: &&Entry| {
+            let name = &*entry.name;
+            let is_similar = || closest(name, free.iter().copied()).is_some() || slip(name, &free).is_some();
+            !known.contains(&name) && (is_similar() || around.as_ref().is_some_and(|names| names.contains(name)))
+        };
+        entries.iter().filter(is_wrong).map(|entry| entry.key).collect()
+    }
+
+    fn map_around(&self, map: NodeId) -> Option<NodeId> {
+        let mut around = self.tree.parent(map)?;
+        while self.tree.node(around).kind == Kind::List {
+            around = self.tree.parent(around)?;
+        }
+        Some(around)
+    }
+
+    /// The map around this one if only that one has such a key.
+    pub(super) fn belongs_around(&self, map: NodeId, name: &str) -> Option<NodeId> {
+        self.map_around(map)
+            .filter(|around| self.all_names(*around).contains(name))
     }
 
     /// All keys that the schemas of a map know, whatever form is meant.
@@ -465,6 +503,7 @@ impl<'s, 't> Checker<'s, 't> {
             let mistake = Mistake::WrongCount(Counted::Keys, rules.keys);
             outcome.add_if_complete(is_complete, found(mistake));
         }
+        let misplaced = self.misplaced(rules, map, &entries);
         for entry in &entries {
             let mut is_known = false;
             // the API server takes null for a key that is not there
@@ -494,6 +533,13 @@ impl<'s, 't> Checker<'s, 't> {
                     let value = self.check(*schema, entry.value);
                     outcome.add_inner(value);
                 }
+            }
+            if !is_known && misplaced.contains(&entry.key) {
+                is_known = true;
+                outcome.found.push(Found {
+                    node: entry.key,
+                    mistake: Mistake::UnknownKey(entry.name.to_string(), vec![at]),
+                });
             }
             if let Some(schema) = rules.other_properties.filter(|_| !is_known) {
                 is_known = true;
