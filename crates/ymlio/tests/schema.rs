@@ -250,6 +250,15 @@ action.yml:4:21: requried is no key of inputs.a. Did you mean required? (unknown
 }
 
 #[test]
+fn compose_takes_equal_items() {
+    let place = Workplace::new(&[(
+        "compose.yml",
+        "services:\n  web: {image: x, environment: [A=1, B=1, A=1]}\n",
+    )]);
+    place.run(&["validate", "."]).expect(0, "", &["no findings in 1 file"]);
+}
+
+#[test]
 fn the_name_of_a_file_chooses_its_schema() {
     let place = Workplace::new(&[
         ("compose.yml", "services:\n  web: {imagee: x}\n"),

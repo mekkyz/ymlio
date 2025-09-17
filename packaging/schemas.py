@@ -96,7 +96,14 @@ def without_words(schema):
 
 
 def compose():
-    return without_words(download(COMPOSE))
+    return without_unique(without_words(download(COMPOSE)))
+
+
+def without_unique(schema):
+    """Compose takes the last of two equal items before it looks at the schema."""
+    if isinstance(schema, dict):
+        return {key: without_unique(value) for key, value in schema.items() if key != "uniqueItems"}
+    return [without_unique(entry) for entry in schema] if isinstance(schema, list) else schema
 
 
 # GitHub reads a number, true or nothing as a text
