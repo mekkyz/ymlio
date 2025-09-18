@@ -707,6 +707,28 @@ fn null_is_no_value_for_kubernetes() {
 }
 
 #[test]
+fn nothing_is_missing_in_an_object_that_is_only_a_part() {
+    let kinds = "kinds: {apps/v1 Deployment: D}
+definitions:
+  D: {properties: {spec: {type: object, required: [selector, template]}}}
+";
+    let start = "apiVersion: apps/v1\nkind: Deployment\nspec: ";
+    for (spec, findings, parts) in [
+        ("{replicas: 3}", 0, 1),
+        ("{template: {spec: {}}}", 0, 1),
+        // somebody forgot the selector
+        ("{template: {metadata: {labels: {app: a}}}}", 1, 0),
+        ("{selector: {}}", 1, 0),
+        ("{selector: {}, template: {}}", 0, 0),
+    ] {
+        let tree = parse(kinds);
+        let text = format!("{start}{spec}\n");
+        let found = Kinds::new(&[&tree]).unwrap().check(&parse(&text), 0);
+        assert_eq!((found.findings.len(), found.parts.len()), (findings, parts), "{spec}");
+    }
+}
+
+#[test]
 fn a_template_that_writes_the_kind_leaves_the_object_out() {
     for start in [
         "apiVersion: {{ .v }}\nkind: Pod\n",

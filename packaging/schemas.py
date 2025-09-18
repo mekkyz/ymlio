@@ -56,7 +56,7 @@ def stripped(schema):
     return kept
 
 
-def merged(schemas):
+def merged(kind, schemas):
     """Knows a key if one version has it, and requires it only if all versions do."""
     result = dict(schemas[-1])
     properties = {}
@@ -70,11 +70,27 @@ def merged(schemas):
             name: forms[0] if len(forms) == 1 else {"anyOf": forms} for name, forms in sorted(properties.items())
         }
         result["additionalProperties"] = False
-    required = set.intersection(*(set(schema.get("required", [])) for schema in schemas))
+    required = needed(kind, set.intersection(*(set(schema.get("required", [])) for schema in schemas)))
     result.pop("required", None)
     if required:
         result["required"] = sorted(required)
     return result
+
+
+def needed(name, required):
+    """Without the keys that the API server does not miss: it reads nothing as an empty text, false or an empty list, and ignores a
+    status."""
+    if name.endswith(("Status", "Condition")) and not name.endswith("MatchCondition"):
+        return []
+    empty = {
+        "CustomResourceDefinitionVersion": ("served", "storage"),
+        "HTTPHeader": ("value",),
+        "LimitRangeSpec": ("limits",),
+        "SleepAction": ("seconds",),
+        "Sysctl": ("value",),
+    }
+    others = ("items",) if name.endswith("List") else empty.get(name.rsplit(".", 1)[-1], ())
+    return [key for key in required if key not in others]
 
 
 def without_words(schema):
@@ -285,7 +301,7 @@ def kubernetes():
                 if "metadata" in schema.get("properties", {}) and name.endswith("." + kind["kind"]):
                     group = kind["group"] + "/" if kind["group"] else ""
                     kinds[f"{group}{kind['version']} {kind['kind']}"] = short(name)
-    definitions = {name: merged(schemas) for name, schemas in found.items()}
+    definitions = {name: merged(name, schemas) for name, schemas in found.items()}
     needed, open_names = set(), list(kinds.values())
     while open_names:
         name = open_names.pop()

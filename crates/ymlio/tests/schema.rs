@@ -166,7 +166,8 @@ k8s/web.yml:5:3: replcias is no key of spec in a Deployment. Did you mean replic
 
 #[test]
 fn nothing_is_missing_in_a_patch_for_kustomize() {
-    let patch = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nspec: {replicas: 3}\n";
+    let patch = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nspec: {replicas: 3, template: {metadata: \
+                 {labels: {app: web}}}}\n";
     let place = Workplace::new(&[
         ("base/other.yml", patch),
         ("prod/more/replicas.yml", patch),
@@ -181,7 +182,7 @@ fn nothing_is_missing_in_a_patch_for_kustomize() {
             "commonLabels: {app: web}\nresources:\n  - web.yml\n",
         ),
     ]);
-    let missing = "base/other.yml:4:1: spec needs the keys selector, template. Add them. (missing-key)\n";
+    let missing = "base/other.yml:4:1: spec needs the key selector. Add it. (missing-key)\n";
     let wrong =
         "prod/wrong.yml:4:8: replcias is no key of spec in a Deployment. Did you mean replicas? (unknown-key)\n";
     let ran = place.run(&["validate", "."]);
@@ -189,6 +190,13 @@ fn nothing_is_missing_in_a_patch_for_kustomize() {
     place
         .run(&["validate", "prod/more/replicas.yml"])
         .expect(0, "", &["no findings in 1 file"]);
+    place.write(
+        "part.yml",
+        "apiVersion: apps/v1\nkind: Deployment\nspec: {replicas: 3}\n",
+    );
+    let note =
+        "1 object without a selector and labels, taken for a part, so nothing is called missing: apps/v1 Deployment";
+    place.run(&["validate", "part.yml"]).expect(0, "", &[note]);
 }
 
 /// Every line runs in a real project.
@@ -256,6 +264,35 @@ fn compose_takes_equal_items() {
         "services:\n  web: {image: x, environment: [A=1, B=1, A=1]}\n",
     )]);
     place.run(&["validate", "."]).expect(0, "", &["no findings in 1 file"]);
+}
+
+#[test]
+fn what_another_file_or_the_server_adds_is_not_missing() {
+    let place = Workplace::new(&[
+        (
+            "crd.yml",
+            "apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: a}
+spec: {group: a, scope: x, names: {kind: A, plural: as}, versions: [{name: v1}]}
+status: {conditions: [{type: x}]}
+---
+apiVersion: v1
+kind: ConfigMapList
+items:
+",
+        ),
+        // --set or another file brings the rest
+        ("chart/values.yaml", "imagee: x\n"),
+        (
+            "chart/values.schema.json",
+            r#"{"required": ["name"], "properties": {"image": {}}, "additionalProperties": false}"#,
+        ),
+    ]);
+    let line = "chart/values.yaml:1:1: imagee is no key of this file. Did you mean image? (unknown-key)\n";
+    place
+        .run(&["validate", "."])
+        .expect(1, line, &["1 finding in 1 of 2 files"]);
 }
 
 #[test]

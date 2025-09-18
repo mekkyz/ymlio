@@ -31,6 +31,8 @@ pub struct Compared {
     pub objects: usize,
     /// The kind of each object without a schema, such as `argoproj.io/v1alpha1 Application`.
     pub without_schema: Vec<String>,
+    /// The kind of each object that is only a part, because something else completes it. Nothing is missing in it.
+    pub parts: Vec<String>,
     /// The number of objects whose kind a template writes.
     pub open: usize,
     /// The number of documents that are no object of Kubernetes.
@@ -175,7 +177,15 @@ impl<'t> Kinds<'t> {
             self.add_metadata(&mut checker, object, &mut outcome);
         }
         compared.objects += 1;
-        compared.findings.extend(findings(&checker, outcome.found));
+        let mut found = findings(&checker, outcome.found);
+        let all = found.len();
+        if is_part(tree, object, &name) {
+            found.retain(|finding| finding.rule != Rule::MissingKey);
+        }
+        if found.len() < all {
+            compared.parts.push(name);
+        }
+        compared.findings.extend(found);
     }
 
     /// A CustomResourceDefinition says nothing about it.
@@ -200,6 +210,23 @@ fn version_of(kind: &str) -> Option<&'static str> {
         "Job" | "CronJob" => Some("batch/v1"),
         _ => None,
     }
+}
+
+/// True without a selector and without the labels that it would look for. Somebody who only forgets the selector has the labels.
+fn is_part(tree: &Tree, object: NodeId, name: &str) -> bool {
+    let get = |map: NodeId, wanted: &str| {
+        let mut entries = tree.entries(map);
+        let (_, value) = entries.find(|(key, _)| tree.value(*key) == wanted)?;
+        tree.resolve(value).ok()
+    };
+    let has_selector = name
+        .strip_prefix("apps/")
+        .is_some_and(|name| !name.ends_with(" ControllerRevision"));
+    let Some(spec) = get(object, "spec").filter(|_| has_selector) else {
+        return false;
+    };
+    let labels = || get(get(get(spec, "template")?, "metadata")?, "labels");
+    get(spec, "selector").is_none() && labels().is_none()
 }
 
 fn word(tree: &Tree, map: NodeId, wanted: &str) -> Word {

@@ -31,6 +31,8 @@ pub(super) struct Remarks {
     used: BTreeSet<(bool, Option<BuiltIn>, String)>,
     /// The number of objects without a schema for each kind.
     kinds: BTreeMap<String, usize>,
+    /// The number of objects that are only a part for each kind.
+    parts: BTreeMap<String, usize>,
     /// Objects whose kind a template writes.
     open: usize,
     files: Vec<String>,
@@ -69,15 +71,19 @@ impl<'t> Judges<'t> {
         let named = named_in(tree);
         let address = named.as_deref().filter(|named| named.contains("://"));
         let wanted = address.and_then(BuiltIn::of_address);
+        let values = schema_for_values(&source.name).filter(|_| named.is_none());
+        let is_for_values = values.is_some();
         let place = match (&named, address, wanted) {
             (Some(_), Some(address), None) => {
                 remarks.add_address(source.shown_name(), address);
                 None
             }
             (Some(named), None, _) => Some(beside(&source.name, named)),
-            _ => schema_for_values(&source.name),
+            _ => values,
         };
-        if let Some(found) = place.and_then(|place| compare_with_file(call, source, tree, &place, remarks)) {
+        if let Some(mut found) = place.and_then(|place| compare_with_file(call, source, tree, &place, remarks)) {
+            // another file or --set can bring it
+            found.retain(|finding| !is_for_values || finding.rule != Rule::MissingKey);
             return Some(found);
         }
         let has_key = |wanted: &str| {
@@ -204,6 +210,9 @@ impl Remarks {
         for kind in all.iter().flat_map(|compared| &compared.without_schema) {
             *self.kinds.entry(kind.clone()).or_default() += 1;
         }
+        for kind in all.iter().flat_map(|compared| &compared.parts) {
+            *self.parts.entry(kind.clone()).or_default() += 1;
+        }
         self.open += all.iter().map(|compared| compared.open).sum::<usize>();
         let is_other =
             |compared: &Compared| compared.objects == 0 && compared.open == 0 && compared.without_schema.is_empty();
@@ -236,17 +245,23 @@ impl Remarks {
                 say_note(format!("there is no {kind}, did you mean {similar}?"));
             }
         }
-        if !self.kinds.is_empty() {
-            let count = plural(self.kinds.values().sum(), "object");
-            let names = self.kinds.iter().map(|(name, count)| match count {
+        for (kinds, what) in [
+            (&self.kinds, "without a schema, not compared"),
+            (
+                &self.parts,
+                "without a selector and labels, taken for a part, so nothing is called missing",
+            ),
+        ] {
+            if kinds.is_empty() {
+                continue;
+            }
+            let count = plural(kinds.values().sum(), "object");
+            let names = kinds.iter().map(|(name, count)| match count {
                 1 => name.clone(),
                 _ => format!("{name} ({count})"),
             });
             let names: Vec<_> = names.collect();
-            say_note(format!(
-                "{count} without a schema, not compared: {}",
-                some_of(&names, MOST_SHOWN)
-            ));
+            say_note(format!("{count} {what}: {}", some_of(&names, MOST_SHOWN)));
         }
         if self.open > 0 {
             let count = plural(self.open, "object");
