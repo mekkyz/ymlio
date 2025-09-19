@@ -296,6 +296,26 @@ items:
 }
 
 #[test]
+fn a_comment_allows_a_finding() {
+    let place = Workplace::new(&[(
+        "compose.yml",
+        "services:\n  web:\n    imagee: x # ymlio: ignore unknown-key\n    # ymlio: ignore boolean-word, unknown-key\n    \
+         portss: no\n    restrat: x\n",
+    )]);
+    let line = "compose.yml:6:5: restrat is no key of services.web. Did you mean restart? (unknown-key)\n";
+    place.run(&["validate", "compose.yml"]).expect(1, line, &["1 finding"]);
+    // both commands know the names of each other
+    place.run(&["lint", "compose.yml"]).expect(0, "", &["no findings"]);
+    place.write("compose.yml", "# ymlio: ignore file unknown-key\nservicess:\n");
+    place.run(&["validate", "compose.yml"]).expect(0, "", &["no findings"]);
+    place.write("compose.yml", "a: 1\n# ymlio: ignore unknwn-key\n");
+    for command in ["validate", "lint"] {
+        let messages = ["compose.yml: line 2: there is no rule \"unknwn-key\""];
+        place.run(&[command, "compose.yml"]).expect(2, "", &messages);
+    }
+}
+
+#[test]
 fn the_name_of_a_file_chooses_its_schema() {
     let place = Workplace::new(&[
         ("compose.yml", "services:\n  web: {imagee: x}\n"),

@@ -194,6 +194,13 @@ impl Rule {
     }
 }
 
+/// Without the findings that a comment such as `# ymlio: ignore boolean-word` allows.
+pub fn without_exceptions<Rule: AnyRule>(tree: &Tree, mut findings: Vec<Finding<Rule>>) -> Result<Vec<Finding<Rule>>> {
+    let exceptions = Exceptions::read(tree)?;
+    findings.retain(|finding| !exceptions.allows(finding));
+    Ok(findings)
+}
+
 /// The rule with this name, otherwise an error with all names.
 pub(crate) fn rule_named<Rule: AnyRule>(text: &str) -> Result<Rule> {
     let mut rules = Rule::RULES.iter().copied();

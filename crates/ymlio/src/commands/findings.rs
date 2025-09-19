@@ -77,6 +77,13 @@ pub(super) fn names(call: &Call, words: &[String], failures: &mut Vec<Failure>) 
     names
 }
 
+/// For a comment such as `# ymlio: ignore` with a wrong name behind it.
+pub(super) fn wrong_comment(name: &str, problem: Problem) -> Failure {
+    let line = problem.place.map(|place| format!("line {}: ", place.line));
+    let message = format!("{name}: {}{}", line.unwrap_or_default(), problem.message);
+    Failure::new(message).tip(problem.hint)
+}
+
 /// `how` can say what the files were compared with.
 pub(super) fn say_summary<Rule: AnyRule>(checked: &[Checked<Rule>], count: usize, how: &str) -> Answer {
     let findings: usize = checked.iter().map(|file| file.findings.len()).sum();

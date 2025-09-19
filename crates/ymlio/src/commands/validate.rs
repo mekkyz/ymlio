@@ -1,7 +1,7 @@
 //! `ymlio validate`: do files fit the schemas of the programs that read them?
 
 use super::built_in::BuiltIn;
-use super::findings::{findings_arguments, format, ignored, names, say_summary, with_excerpts};
+use super::findings::{findings_arguments, format, ignored, names, say_summary, with_excerpts, wrong_comment};
 use super::judges::{Judges, Remarks};
 use super::kustomize::Patches;
 use super::schema_files::{SchemaFile, read_definitions, read_schema, schema_of};
@@ -12,7 +12,7 @@ use crate::input::{STANDARD_INPUT, Source, shown_name};
 use crate::output::{is_person_reading, plural, print_bytes, say, say_note, say_notes, some_of};
 use clap::{Command, ValueHint};
 use std::path::Path;
-use ymlio_core::lint::{Checked, Finding, Format};
+use ymlio_core::lint::{Checked, Finding, Format, without_exceptions};
 use ymlio_core::schema::{Rule, defines_kinds};
 use ymlio_core::{Tree, parse};
 
@@ -119,8 +119,15 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
-        let Some(mut findings) = judges.compare(call, &source, &tree, &mut remarks) else {
+        let Some(findings) = judges.compare(call, &source, &tree, &mut remarks) else {
             continue;
+        };
+        let mut findings = match without_exceptions(&tree, findings) {
+            Ok(findings) => findings,
+            Err(problem) => {
+                failures.push(wrong_comment(name, problem));
+                continue;
+            }
         };
         if tree.is_template() {
             templates.push(name.to_string());

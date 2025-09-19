@@ -1,6 +1,6 @@
 //! `ymlio lint`: values that programs read differently than people.
 
-use super::findings::{findings_arguments, format, ignored, names, say_summary, with_excerpts};
+use super::findings::{findings_arguments, format, ignored, names, say_summary, with_excerpts, wrong_comment};
 use super::{Entry, Group};
 use crate::broken::{Broken, Row, explain};
 use crate::command_line::Call;
@@ -81,12 +81,7 @@ fn run(call: &Call) -> Result<Answer> {
         let report = match lint(&content, &ignored) {
             Ok(report) => report,
             Err(problem) => {
-                let place = problem
-                    .place
-                    .map(|place| format!("line {}: ", place.line))
-                    .unwrap_or_default();
-                let message = format!("{name}: {place}{}", problem.message);
-                failures.push(Failure::new(message).tip(problem.hint));
+                failures.push(wrong_comment(name, problem));
                 continue;
             }
         };
