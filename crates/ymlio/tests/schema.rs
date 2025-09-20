@@ -65,7 +65,9 @@ fn files_are_compared_with_a_schema() {
         .run(&["validate", ".", "--schema", "schema.json", "--format", "sarif"])
         .output;
     assert!(
-        sarif.contains("\"ruleId\": \"unknown-key\"") && !sarif.contains("hunter2"),
+        sarif.contains("\"ruleId\": \"unknown-key\"")
+            && sarif.contains("\"automationDetails\": {\"id\": \"validate/\"}")
+            && !sarif.contains("hunter2"),
         "{sarif}"
     );
 }

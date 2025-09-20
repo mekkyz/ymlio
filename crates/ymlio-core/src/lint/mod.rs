@@ -30,6 +30,9 @@ pub trait AnyRule: Copy + PartialEq + fmt::Display + 'static {
     /// All rules of this kind.
     const RULES: &'static [Self];
 
+    /// Keeps the findings on GitHub apart from the ones with other rules.
+    const CATEGORY: Option<&'static str> = None;
+
     /// What the rule finds, in a few words.
     fn summary(self) -> &'static str;
 

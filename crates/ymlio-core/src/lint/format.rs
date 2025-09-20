@@ -128,6 +128,8 @@ fn sarif<Rule: AnyRule>(files: &[Checked<Rule>]) -> String {
     } else {
         format!("[\n{results}\n      ]")
     };
+    let category = Rule::CATEGORY.map(|id| format!("\"automationDetails\": {{\"id\": \"{id}\"}},\n      "));
+    let category = category.unwrap_or_default();
     format!(
         r#"{{
   "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
@@ -144,7 +146,7 @@ fn sarif<Rule: AnyRule>(files: &[Checked<Rule>]) -> String {
           ]
         }}
       }},
-      "columnKind": "unicodeCodePoints",
+      {category}"columnKind": "unicodeCodePoints",
       "results": {results}
     }}
   ]

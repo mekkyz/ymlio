@@ -86,6 +86,7 @@ impl FromStr for Rule {
 
 impl AnyRule for Rule {
     const RULES: &'static [Rule] = &Rule::ALL;
+    const CATEGORY: Option<&'static str> = Some("validate/");
 
     fn summary(self) -> &'static str {
         match self {
