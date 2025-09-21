@@ -14,7 +14,7 @@ use clap::{Command, ValueHint};
 use std::path::Path;
 use ymlio_core::lint::{Checked, Finding, Format, without_exceptions};
 use ymlio_core::schema::{Rule, defines_kinds};
-use ymlio_core::{Tree, parse};
+use ymlio_core::{Tree, parse, without_json_comments};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "validate",
@@ -100,13 +100,15 @@ fn run(call: &Call) -> Result<Answer> {
     let (mut templates, mut left_out) = (Vec::new(), Vec::new());
     let (mut remarks, mut patches) = (Remarks::default(), Patches::default());
     for name in &names {
-        let source = match Source::read(call, name) {
+        let mut source = match Source::read(call, name) {
             Ok(source) => source,
             Err(failure) => {
                 failures.push(failure);
                 continue;
             }
         };
+        let plain = without_json_comments(&source.text);
+        let with_comments = plain.map(|plain| std::mem::replace(&mut source.text, plain));
         let name = source.shown_name();
         let tree = match source.tree() {
             Ok(tree) => tree,
@@ -139,7 +141,8 @@ fn run(call: &Call) -> Result<Answer> {
             findings.retain(|finding| finding.rule != Rule::MissingKey);
         }
         if format == Format::Text && is_person_reading() {
-            excerpts.push(with_excerpts(name, &findings, &source.text));
+            let text = with_comments.as_ref().unwrap_or(&source.text);
+            excerpts.push(with_excerpts(name, &findings, text));
         }
         checked.push(Checked {
             name: name.replace('\\', "/"),

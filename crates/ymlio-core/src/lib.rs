@@ -80,6 +80,7 @@ pub use documents::DocumentTitle;
 pub use double_keys::DoubleKey;
 pub use editor::{Editor, ReadAs, SetOptions};
 pub use find::Found;
+pub use json_comments::without_json_comments;
 pub use names::{file_name, is_yaml_name, short_key};
 pub use parser::{Options, Templates, parse, parse_with};
 pub use path::{Path, Position, Step};

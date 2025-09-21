@@ -6,7 +6,7 @@ use crate::input::{STANDARD_INPUT, Source, joined, shown_name, valid};
 use crate::search::find_yaml;
 use std::path::Path;
 use ymlio_core::schema::{Draft, Schema, defines_kinds};
-use ymlio_core::{Path as Keys, Step, Tree, parse};
+use ymlio_core::{Path as Keys, Step, Tree, parse, without_json_comments};
 
 /// For a schema that does not say which draft it uses.
 const DRAFT: Draft = Draft::Seven;
@@ -18,6 +18,14 @@ pub(super) struct SchemaFile {
 }
 
 impl SchemaFile {
+    fn read(call: &Call, place: &str, address: String) -> Result<SchemaFile> {
+        let mut source = Source::read(call, place)?;
+        if let Some(plain) = without_json_comments(&source.text) {
+            source.text = plain;
+        }
+        Ok(SchemaFile { source, address })
+    }
+
     pub(super) fn tree(&self) -> Result<Tree<'_>> {
         valid(self.source.shown_name(), &self.source.text)
     }
@@ -30,17 +38,14 @@ pub(super) fn read_schema(call: &Call, place: &str) -> Result<Vec<SchemaFile>> {
         let words = shell_word(place);
         return Err(failure.tip(format!("curl -fLO {words} downloads it")));
     }
-    let source = Source::read(call, place)?;
     let address = if place == STANDARD_INPUT {
         String::new()
     } else {
         place.replace('\\', "/")
     };
-    let own = id_of(&valid(source.shown_name(), &source.text)?);
-    let mut files = vec![SchemaFile {
-        source,
-        address: address.clone(),
-    }];
+    let first = SchemaFile::read(call, place, address.clone())?;
+    let own = id_of(&first.tree()?);
+    let mut files = vec![first];
     loop {
         let trees: Vec<Tree> = files.iter().map(SchemaFile::tree).collect::<Result<_>>()?;
         let named: Vec<_> = files
@@ -55,11 +60,7 @@ pub(super) fn read_schema(call: &Call, place: &str) -> Result<Vec<SchemaFile>> {
         for wanted in missing {
             let place = place_of(&wanted, &address, own.as_deref());
             if let Some(place) = place.filter(|place| Path::new(place).is_file()) {
-                let source = Source::read(call, &place)?;
-                new.push(SchemaFile {
-                    source,
-                    address: wanted,
-                });
+                new.push(SchemaFile::read(call, &place, wanted)?);
             }
         }
         if new.is_empty() {

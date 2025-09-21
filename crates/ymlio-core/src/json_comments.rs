@@ -50,6 +50,12 @@ pub(crate) fn check(before: &Tree, after: &str, changes: &[Change]) -> Result<()
     Err(Problem::new("json-comment", message, HINT).at(place))
 }
 
+/// JSON with blanks in place of its comments, so that each value stays at its place. `None` for a text without such comments.
+pub fn without_json_comments(text: &str) -> Option<String> {
+    let found = comments(text).filter(|found| !found.is_empty())?;
+    json_without(text, &found)
+}
+
 /// The comments with `//` and `/* */` outside of texts. `None` if a text or a comment has no end.
 fn comments(text: &str) -> Option<Vec<Range<usize>>> {
     let bytes = text.as_bytes();

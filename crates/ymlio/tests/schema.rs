@@ -318,6 +318,22 @@ fn a_comment_allows_a_finding() {
 }
 
 #[test]
+fn comments_in_json_are_no_keys() {
+    let schema = "// a map\n{\"additionalProperties\": false, /* all */ \"properties\": {\"a\": {}, \"b\": {}}}\n";
+    let place = Workplace::new(&[
+        ("schema.json", schema),
+        (
+            "a.json",
+            "{\n  // one\n  \"a\": 1, // two\n  \"b\": 2,\n  \"c\": \"http://x\"\n}\n",
+        ),
+    ]);
+    let line = "a.json:5:3: c is no key of this file. The keys there are a, b. (unknown-key)\n";
+    place
+        .run(&["validate", "a.json", "--schema", "schema.json"])
+        .expect(1, line, &["1 finding"]);
+}
+
+#[test]
 fn the_name_of_a_file_chooses_its_schema() {
     let place = Workplace::new(&[
         ("compose.yml", "services:\n  web: {imagee: x}\n"),
