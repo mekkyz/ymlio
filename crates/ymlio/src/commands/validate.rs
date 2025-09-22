@@ -31,7 +31,8 @@ ymlio has these schemas inside and never goes online:
   Compose                   files such as compose.yml
   GitHub                    .github/workflows and action.yml
 
-A key of Kubernetes is only unknown if none of these versions has it.
+A key of Kubernetes is only unknown if none of these versions has it. GitHub adds
+keys at any time, so there a key that looks like no known one is only a note.
 
 For other files, --schema names a JSON Schema, in JSON or YAML and in the drafts 4
 to 2020-12. For your own kinds of Kubernetes, it names a CustomResourceDefinition
@@ -39,8 +40,11 @@ or a folder with some. A file can also name its schema in a comment at its top:
 
   # yaml-language-server: $schema=schema.json
 
-Next to a values.yaml, values.schema.json is the schema, as in Helm. Notes name
-what has no schema and what could not be compared.
+Next to a values.yaml, values.schema.json is the schema, as in Helm. Nothing is
+called missing there, because --set can bring it. Notes name what has no schema and
+what could not be compared.
+
+A comment such as '# ymlio: ignore unknown-key' allows a finding, as for lint.
 
 If you name a folder, all .yml and .yaml files in it and below it are compared.
 The exit code is 1 if something does not fit, so a build server can stop there.

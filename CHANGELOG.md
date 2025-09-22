@@ -2,6 +2,14 @@
 
 What changed for users of ymlio, the newest version first.
 
+## 1.4, not released yet
+
+### Added
+
+- `ymlio validate` finds keys and values that a program does not know, such as `replcias` in a Deployment. It has the schemas of Kubernetes,
+  Compose and GitHub inside and never goes online. `--schema` takes a JSON Schema or a CustomResourceDefinition for other files
+  ([more](docs/commands/ymlio-validate.md)).
+
 ## 1.2, not released yet
 
 The most important changes:

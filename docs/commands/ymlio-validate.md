@@ -16,7 +16,7 @@ Compose                   files such as compose.yml
 GitHub                    .github/workflows and action.yml
 ```
 
-A key of Kubernetes is only unknown if none of these versions has it.
+A key of Kubernetes is only unknown if none of these versions has it. GitHub adds keys at any time, so there a key that looks like no known one is only a note.
 
 For other files, `--schema` names a JSON Schema, in JSON or YAML and in the drafts 4 to 2020-12. For your own kinds of Kubernetes, it names a CustomResourceDefinition or a folder with some. A file can also name its schema in a comment at its top:
 
@@ -24,7 +24,9 @@ For other files, `--schema` names a JSON Schema, in JSON or YAML and in the draf
 # yaml-language-server: $schema=schema.json
 ```
 
-Next to a `values.yaml`, `values.schema.json` is the schema, as in Helm. Notes name what has no schema and what could not be compared.
+Next to a `values.yaml`, `values.schema.json` is the schema, as in Helm. Nothing is called missing there, because `--set` can bring it. Notes name what has no schema and what could not be compared.
+
+A comment such as `# ymlio: ignore unknown-key` allows a finding, as for lint.
 
 If you name a folder, all `.yml` and `.yaml` files in it and below it are compared. The exit code is 1 if something does not fit, so a build server can stop there.
 
@@ -112,6 +114,19 @@ web.yml:3:10: restart has a value that is not allowed. Did you mean always? (wro
 $ ymlio validate web.yml --schema schema.json --ignore wrong-value --format github
 ::error file=web.yml,line=2,col=1,title=unknown-key::port is no key of this file. Did you mean ports?
 1 finding in 1 file, compared with schema.json
+```
+
+A comment allows one finding, with the name of its rule. `# ymlio: ignore file unknown-key` counts for the whole file:
+
+<!-- file: api.yml -->
+```yaml
+image: nginx:1.29
+port: 80 # ymlio: ignore unknown-key # our own tool reads it
+```
+
+```console
+$ ymlio validate api.yml --schema schema.json
+no findings in 1 file, compared with schema.json
 ```
 
 Many schemas are at [schemastore.org](https://www.schemastore.org). Download one and name it, or write a comment into the file:

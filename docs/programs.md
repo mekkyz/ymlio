@@ -94,7 +94,7 @@ also turns an error into a success.
 
 ## JSON
 
-`--format json` works for `get`, `paths`, `split --dry-run`, `check`, `diff`, `lint` and `log`.
+`--format json` works for `get`, `paths`, `split --dry-run`, `check`, `diff`, `lint`, `validate` and `log`.
 
 ```console
 $ ymlio get compose.yml 'services[*].image' --format json
@@ -222,7 +222,7 @@ $ ymlio lint compose.yml --format json 2> /dev/null
 ]
 ```
 
-If a file cannot be opened, the list has the findings of the others, and the exit code is 2. GitHub code scanning wants `--format sarif`.
+`validate` has the same fields. If a file cannot be opened, the list has the findings of the others, and the exit code is 2. GitHub code scanning wants `--format sarif`.
 
 <!-- run
 git init -q && git add compose.yml
