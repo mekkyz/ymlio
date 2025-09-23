@@ -62,6 +62,11 @@ pub(crate) fn named_key(places: &Places, value: NodeId, path: Path) -> Result<Ke
         format!("only the template decides the name of {}", path.name())
     } else if node.style == Style::Empty {
         "this key has no text that could be replaced".to_string()
+    } else if node.kind == Kind::Alias {
+        format!(
+            "this key is the alias *{0}, so its name is the text at &{0}",
+            tree.alias(id)
+        )
     } else if matches!(node.style, Style::Literal | Style::Folded) || node.kind != Kind::Scalar {
         "this key is not written on one line".to_string()
     } else {
@@ -482,6 +487,11 @@ mod tests {
                 "a cannot be renamed: line 2 uses the anchor &k of this key",
             ),
             ("? |\n  a\n: 1\n", "/a\n", "this key is not written on one line"),
+            (
+                "a: &x b\nc: {*x : 1}\n",
+                "/c/b",
+                "this key is the alias *x, so its name is the text at &x",
+            ),
             (": 1\n", "\"\"", "this key has no text that could be replaced"),
             ("a: 1\n", "b", "there is nothing at b"),
         ] {

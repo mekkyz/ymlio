@@ -102,6 +102,14 @@ fn an_empty_answer_of_git_is_no_result() {
         &base.replace("b: 1", "b: 2"),
     );
     ran.expect(2, "", &["git gave back an empty file"]);
+    place.with_program("git", &script.replace(" esac", " merge-file) exit 255;; esac"));
+    let ran = run(
+        &place,
+        base,
+        &base.replace("a: 1", "a: 2"),
+        &base.replace("b: 1", "b: 2"),
+    );
+    ran.expect(2, "", &["git stopped and did not say why (exit status: 255)"]);
 }
 
 #[test]

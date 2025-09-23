@@ -1,7 +1,7 @@
 //! The parsed text: tokens, nodes, comments and documents with their positions.
 
 use crate::anchors::Anchors;
-use crate::find::LargeMaps;
+use crate::find::{LargeLists, LargeMaps};
 use crate::parser::{Json, parse_as, parse_part};
 use crate::problem::Problem;
 use crate::text::{Lines, Place, Span};
@@ -286,6 +286,7 @@ pub struct Tree<'text> {
     pub(crate) anchors: OnceLock<Anchors>,
     pub(crate) comments: OnceLock<Vec<Comment>>,
     pub(crate) large_maps: OnceLock<LargeMaps>,
+    pub(crate) large_lists: OnceLock<LargeLists>,
 }
 
 impl<'text> Tree<'text> {

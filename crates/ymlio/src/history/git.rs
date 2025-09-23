@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use ymlio_core::{Problem, Result};
 
 const PROGRAM: &str = if cfg!(windows) { "git.exe" } else { "git" };
@@ -77,7 +77,7 @@ impl Git {
         if output.status.success() {
             return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }
-        Err(explain(&String::from_utf8_lossy(&output.stderr)))
+        Err(explain(&String::from_utf8_lossy(&output.stderr), output.status))
     }
 
     fn start(&self, arguments: &[&str]) -> Result<Child> {
@@ -158,7 +158,17 @@ fn not_started(error: std::io::Error) -> Problem {
     Problem::new("no-git", format!("git cannot be started: {error}"), "")
 }
 
-fn explain(message: &str) -> Problem {
+/// git can also stop without a word, for example after a kill.
+pub(crate) fn git_stopped(first: &str, status: ExitStatus) -> Problem {
+    let message = if first.is_empty() {
+        format!("git stopped and did not say why ({status})")
+    } else {
+        format!("git stopped: {first}")
+    };
+    Problem::new("git-failed", message, "")
+}
+
+fn explain(message: &str, status: ExitStatus) -> Problem {
     if message.contains("not a git repository") {
         return Problem::new(
             "no-repository",
@@ -175,7 +185,7 @@ fn explain(message: &str) -> Problem {
     }
     let first = message.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
     let first = first.strip_prefix("fatal: ").unwrap_or(first);
-    Problem::new("git-failed", format!("git stopped: {first}"), "")
+    git_stopped(first, status)
 }
 
 #[derive(Debug)]
@@ -329,6 +339,7 @@ mod tests {
 
     #[test]
     fn what_git_says_is_explained() {
+        let explain = |message: &str| explain(message, ExitStatus::default());
         let code = |message: &str| explain(message).code;
         assert_eq!(
             code("fatal: not a git repository (or any of the parent directories): .git"),
@@ -339,5 +350,6 @@ mod tests {
             "foreign-repository"
         );
         assert_eq!(explain("fatal: bad object\nmore").message, "git stopped: bad object");
+        assert!(explain("\n").message.starts_with("git stopped and did not say why ("));
     }
 }

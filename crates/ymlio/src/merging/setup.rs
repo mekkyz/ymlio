@@ -231,7 +231,7 @@ fn check_program(git: &Git) -> Result<(), Problems> {
     let output = super::git::output_of(command)?;
     // git itself has a problem, such as a mistake in its settings
     if output.status.code() == Some(128) {
-        return Err(super::git::explain(&output.stderr).into());
+        return Err(super::git::explain(&output).into());
     }
     let version = env!("CARGO_PKG_VERSION");
     if output.stdout.trim_ascii_end() == format!("ymlio version {version}").as_bytes() {

@@ -1233,6 +1233,224 @@ a: 1
 - name: n
   v: 2
 -> stop: [0] and [3] have the same name, which neither side wrote
+=== both mount the same volume at another path
+volumeMounts:
+- name: x
+  mountPath: /x
+- name: y
+  mountPath: /y
+-> ours
+volumeMounts:
+- name: n
+  mountPath: /a
+- name: x
+  mountPath: /x
+- name: y
+  mountPath: /y
+-> theirs
+volumeMounts:
+- name: x
+  mountPath: /x
+- name: y
+  mountPath: /y
+- name: n
+  mountPath: /b
+-> git joins them
+volumeMounts:
+- name: n
+  mountPath: /a
+- name: x
+  mountPath: /x
+- name: y
+  mountPath: /y
+- name: n
+  mountPath: /b
+-> fine
+=== both add a parameter with the same name at another place of the request
+parameters:
+- name: x
+  in: query
+- name: y
+  in: query
+-> ours
+parameters:
+- name: id
+  in: path
+- name: x
+  in: query
+- name: y
+  in: query
+-> theirs
+parameters:
+- name: x
+  in: query
+- name: y
+  in: query
+- name: id
+  in: query
+-> git joins them
+parameters:
+- name: id
+  in: path
+- name: x
+  in: query
+- name: y
+  in: query
+- name: id
+  in: query
+-> fine
+=== both tolerate the same key with another effect
+tolerations:
+- key: x
+  effect: NoSchedule
+- key: y
+  effect: NoSchedule
+-> ours
+tolerations:
+- key: n
+  effect: NoSchedule
+- key: x
+  effect: NoSchedule
+- key: y
+  effect: NoSchedule
+-> theirs
+tolerations:
+- key: x
+  effect: NoSchedule
+- key: y
+  effect: NoSchedule
+- key: n
+  effect: NoExecute
+-> git joins them
+tolerations:
+- key: n
+  effect: NoSchedule
+- key: x
+  effect: NoSchedule
+- key: y
+  effect: NoSchedule
+- key: n
+  effect: NoExecute
+-> fine
+=== both mount the same volume at the same path
+volumeMounts:
+- name: x
+  mountPath: /x
+- name: y
+  mountPath: /y
+-> ours
+volumeMounts:
+- name: n
+  mountPath: /a
+- name: x
+  mountPath: /x
+- name: y
+  mountPath: /y
+-> theirs
+volumeMounts:
+- name: x
+  mountPath: /x
+- name: y
+  mountPath: /y
+- name: n
+  mountPath: /a
+  readOnly: true
+-> git joins them
+volumeMounts:
+- name: n
+  mountPath: /a
+- name: x
+  mountPath: /x
+- name: y
+  mountPath: /y
+- name: n
+  mountPath: /a
+  readOnly: true
+-> stop: volumeMounts[0] and volumeMounts[3] have the same name, which neither side wrote
+=== only one of two mounts has a path
+volumeMounts:
+- name: x
+  mountPath: /x
+- name: y
+  mountPath: /y
+-> ours
+volumeMounts:
+- name: n
+  mountPath: /a
+- name: x
+  mountPath: /x
+- name: y
+  mountPath: /y
+-> theirs
+volumeMounts:
+- name: x
+  mountPath: /x
+- name: y
+  mountPath: /y
+- name: n
+  readOnly: true
+-> git joins them
+volumeMounts:
+- name: n
+  mountPath: /a
+- name: x
+  mountPath: /x
+- name: y
+  mountPath: /y
+- name: n
+  readOnly: true
+-> stop: volumeMounts[0] and volumeMounts[3] have the same name, which neither side wrote
+=== both move a mount to another place and path
+volumeMounts:
+- name: a
+  mountPath: /a
+- name: b
+  mountPath: /b
+- name: n
+  mountPath: /n
+- name: c
+  mountPath: /c
+- name: d
+  mountPath: /d
+-> ours
+volumeMounts:
+- name: n
+  mountPath: /n1
+- name: a
+  mountPath: /a
+- name: b
+  mountPath: /b
+- name: c
+  mountPath: /c
+- name: d
+  mountPath: /d
+-> theirs
+volumeMounts:
+- name: a
+  mountPath: /a
+- name: b
+  mountPath: /b
+- name: c
+  mountPath: /c
+- name: d
+  mountPath: /d
+- name: n
+  mountPath: /n2
+-> git joins them
+volumeMounts:
+- name: n
+  mountPath: /n1
+- name: a
+  mountPath: /a
+- name: b
+  mountPath: /b
+- name: c
+  mountPath: /c
+- name: d
+  mountPath: /d
+- name: n
+  mountPath: /n2
+-> stop: volumeMounts[0] and volumeMounts[5] have the same name, which neither side wrote
 === an item without a name, changed by both
 - uses: checkout@v3
   with:

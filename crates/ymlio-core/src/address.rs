@@ -519,7 +519,7 @@ impl Tree<'_> {
         ways.any(|id| {
             let Some(around) = self.parent(id) else { return false };
             let mut entries = self.entries(around);
-            entries.any(|(key, value)| (value == id || key == id) && self.node(key).kind != Kind::Scalar)
+            entries.any(|(key, value)| (value == id || key == id) && self.key_name(key).is_none())
         })
     }
 }

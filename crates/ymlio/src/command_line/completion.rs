@@ -267,11 +267,10 @@ fn children(tree: &Tree, above: &str) -> Vec<(String, NodeId)> {
         let mut add = |step: Step, value: NodeId| found.push((typed_form(&path.join(step).to_string()), value));
         match tree.node(value).kind {
             Kind::Map => {
-                for (key, value) in tree
-                    .entries(value)
-                    .filter(|(key, _)| tree.node(*key).kind == Kind::Scalar)
-                {
-                    add(Step::Key(tree.value(key).into_owned()), value);
+                for (key, value) in tree.entries(value) {
+                    if let Some(name) = tree.key_name(key) {
+                        add(Step::Key(name.into_owned()), value);
+                    }
                 }
             }
             Kind::List => tree

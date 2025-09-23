@@ -447,7 +447,7 @@ pub(crate) fn path_of(tree: &Tree, mut id: NodeId) -> Path {
     let mut steps = Vec::new();
     while let Some(around) = tree.parent(id) {
         let step = match tree.entries(around).find(|(key, value)| *value == id || *key == id) {
-            Some((key, _)) => Step::Key(tree.value(key).into_owned()),
+            Some((key, _)) => Step::Key(tree.key_name(key).unwrap_or_default().into_owned()),
             None => Step::Index(tree.children(around).position(|item| item == id).unwrap_or_default()),
         };
         steps.push(step);
@@ -504,8 +504,8 @@ pub(crate) fn keys(tree: &Tree, map: NodeId) -> Vec<String> {
         for (key, value) in tree.entries(map) {
             if tree.is_merge_key(key) {
                 open.extend(tree.merged_maps(value));
-            } else if tree.node(key).kind == Kind::Scalar {
-                keys.push(tree.value(key).into_owned());
+            } else if let Some(name) = tree.key_name(key) {
+                keys.push(name.into_owned());
             }
         }
     }

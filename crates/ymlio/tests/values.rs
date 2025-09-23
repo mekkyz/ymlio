@@ -157,6 +157,27 @@ fn set_keeps_texts_and_all_other_lines() {
 }
 
 #[test]
+fn an_alias_as_a_key_is_no_reason_for_a_second_one() {
+    let text = "name: &x foo\nm:\n  *x : 1\n  b: 2\nl:\n  - foo: 3\n  - *x : 4\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    place
+        .run(&["paths", "a.yml"])
+        .expect(0, "name\tfoo\nm.foo\t1\nm.b\t2\nl[0].foo\t3\nl[1].foo\t4\n", &[]);
+    place.run(&["get", "a.yml", "[**].foo"]).expect(0, "1\n3\n4\n", &[]);
+    place.run(&["get", "a.yml:3"]).expect(0, "1\n", &[]);
+    let ran = place.run(&["set", "a.yml", "m.foo", "5"]);
+    ran.expect(0, "", &["1 line changed"]);
+    assert!(!ran.messages.contains("new key"), "{}", ran.messages);
+    assert_eq!(place.read("a.yml"), text.replace("*x : 1", "*x : 5"));
+    place.run(&["set", "a.yml", "l[*].foo", "6"]).expect(0, "", &[]);
+    place.run(&["delete", "a.yml", "m.foo"]).expect(0, "", &[]);
+    assert_eq!(
+        place.read("a.yml"),
+        "name: &x foo\nm:\n  b: 2\nl:\n  - foo: 6\n  - *x : 6\n"
+    );
+}
+
+#[test]
 fn set_refuses_what_is_probably_a_mistake() {
     let place = Workplace::new(&[("compose.yml", COMPOSE)]);
     let before = place.all();

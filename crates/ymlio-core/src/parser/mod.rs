@@ -447,6 +447,7 @@ impl<'text> Parser<'text> {
             anchors: OnceLock::new(),
             comments: OnceLock::new(),
             large_maps: OnceLock::new(),
+            large_lists: OnceLock::new(),
         }
     }
 
