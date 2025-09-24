@@ -1,10 +1,11 @@
 //! What went wrong, in words for people.
 
 use crate::broken::{Broken, Row};
+use crate::command_line::command_in;
 use crate::files::Problems;
 use crate::output::{Colour, Ink, say_line, tip_line};
-use ymlio_core::Problem;
 use ymlio_core::text::visible;
+use ymlio_core::{Problem, json};
 
 /// What the exit code says about a command that worked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -119,6 +120,23 @@ impl Failure {
             say_line("");
             say_line(&format!("See '{command} --help' for examples."));
         }
+    }
+}
+
+impl Failure {
+    pub(crate) fn as_json(&self) -> String {
+        let error = |message: &Message| {
+            let tips: Vec<String> = message.tips.iter().map(|tip| json::string(tip)).collect();
+            let command = message.tips.iter().find_map(|tip| command_in(tip));
+            format!(
+                "    {{\"message\": {}, \"tips\": [{}], \"command\": {}}}",
+                json::string(&message.text),
+                tips.join(", "),
+                command.map_or("null".into(), |command| json::string(&command))
+            )
+        };
+        let errors: Vec<String> = self.messages.iter().map(error).collect();
+        format!("{{\n  \"errors\": [\n{}\n  ]\n}}\n", errors.join(",\n"))
     }
 }
 

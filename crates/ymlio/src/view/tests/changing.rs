@@ -560,3 +560,23 @@ fn a_pasted_text_is_never_read_as_keys() {
         player.text()
     );
 }
+
+#[test]
+fn a_json_file_keeps_its_comments_and_stays_json() {
+    let text = "{\n  // the port\n  \"port\": 80, /* web */\n  \"tags\": [],\n}\n";
+    let mut player = Player::with_file("shop.jsonc", text, (80, 24), Options::default());
+    player.press("<enter><back><back>1e5");
+    player.has("a number").has_not("YAML");
+    player.press("<enter><down>aweb<enter>");
+    let expected = text.replace("80", "1e5").replace("[]", "[\"web\"]");
+    assert_eq!(player.text(), expected);
+    player.press("s<enter>").has("shop.jsonc is written");
+    assert_eq!(
+        std::fs::read_to_string(player.folder.join("shop.jsonc")).unwrap(),
+        expected
+    );
+    let broken = "{\n  \"port\": 80 // web\n  \"tags\": []\n}\n";
+    let mut player = Player::with_file("shop.json", broken, (80, 24), Options::default());
+    player.has("a comma is missing").press("r");
+    player.has("80, // web");
+}

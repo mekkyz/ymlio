@@ -7,28 +7,26 @@ mod mistakes;
 mod numbers;
 mod shells;
 
-pub(crate) use call::{Call, corrected, shell_word};
+pub(crate) use call::{Call, command_in, corrected, example, shell_word};
 
 use crate::commands::{self, ALL, Entry, look};
 use crate::failure::{Answer, Failure, Result};
+use crate::output::{has_printed, print_bytes};
 use crate::view::Options;
 use clap::{ArgAction, Command};
 use std::process::ExitCode;
 
 /// Runs the command line. Exit codes: 0 fine, 1 a difference, a finding or a conflict, 2 wrong use or an error.
 pub fn run() -> ExitCode {
-    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    let given: Vec<_> = std::env::args_os().skip(1).collect();
+    let arguments: Vec<String> = given.iter().map(|word| word.to_string_lossy().into_owned()).collect();
+    let has_json_errors = commands::prints_errors_as_json(&arguments);
     // git gives the names of a file and of its branches, and they are only shown
     let is_from_git =
         arguments.first().is_some_and(|word| word == "merge") && arguments.iter().any(|word| word == "--git");
-    let arguments = arguments.into_iter().map(|word| match word.into_string() {
-        Err(word) if is_from_git => Ok(word.to_string_lossy().into_owned()),
-        word => word,
-    });
-    let Ok(arguments) = arguments.collect::<std::result::Result<Vec<_>, _>>() else {
-        Failure::new("an argument is not UTF-8 text").show("ymlio");
-        return ExitCode::from(2);
-    };
+    if !is_from_git && given.iter().any(|word| word.to_str().is_none()) {
+        return show(&Failure::new("an argument is not UTF-8 text"), "ymlio", has_json_errors);
+    }
     if completion::answer_shell(&arguments) {
         return ExitCode::SUCCESS;
     }
@@ -39,11 +37,17 @@ pub fn run() -> ExitCode {
     match start(arguments) {
         Ok(Answer::Fine) => ExitCode::SUCCESS,
         Ok(Answer::Different) => ExitCode::from(1),
-        Err(failure) => {
-            failure.show(&command);
-            ExitCode::from(if failure.is_difference { 1 } else { 2 })
-        }
+        Err(failure) => show(&failure, &command, has_json_errors),
     }
+}
+
+fn show(failure: &Failure, command: &str, is_json: bool) -> ExitCode {
+    failure.show(command);
+    if is_json && !has_printed() {
+        // if standard output is closed, the text on standard error is left
+        let _ = print_bytes(failure.as_json().as_bytes());
+    }
+    ExitCode::from(if failure.is_difference { 1 } else { 2 })
 }
 
 fn start(arguments: Vec<String>) -> Result<Answer> {

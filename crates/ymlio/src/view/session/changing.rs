@@ -418,7 +418,13 @@ impl Session {
 
     /// The first line that programs cannot read, also because of an alias without an anchor.
     pub(crate) fn what_is_unreadable(&self) -> Option<String> {
-        let first_alias = || parse(&self.outline.text).unknown_aliases().into_iter().next();
+        let first_alias = || {
+            self.outline
+                .read(&self.outline.text)
+                .unknown_aliases()
+                .into_iter()
+                .next()
+        };
         let problem = self.outline.problem.clone().or_else(first_alias)?;
         let line = problem.place.map_or(1, |place| place.line);
         Some(format!("{line} still cannot be read: {}", problem.message))

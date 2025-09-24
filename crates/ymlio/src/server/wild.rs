@@ -13,31 +13,40 @@ use super::{Server, State};
 use ymlio_core::json::string;
 use ymlio_core::lint::{Finding, Rule, lint_all};
 use ymlio_core::text::break_length;
+use ymlio_core::{Json, parse_as};
 
-const URI: &str = "file:///t.yml";
+const FILES: [(&str, Json); 5] = [
+    ("file:///t.yml", Json::Never),
+    ("file:///t.json", Json::Expected),
+    ("file:///tsconfig.json", Json::WithComments),
+    ("file:///package.json", Json::Plain),
+    ("file:///t.jsonl", Json::Lines),
+];
 /// Lines with a finding that are asked for offers.
 const MOST_LINES: usize = 6;
 
 /// Versions of a text, with a line of four equal signs between them.
 pub(super) fn play_input(input: &[u8]) {
-    let mut server = Server::new(Vec::new());
-    server.state = State::Running;
-    server.abilities.takes_edits = true;
-    let texts = std::str::from_utf8(input)
-        .into_iter()
-        .flat_map(|input| input.split("\n====\n"));
-    for (version, text) in (1..).zip(texts) {
-        play(&mut server, version, text);
+    for file in FILES {
+        let mut server = Server::new(Vec::new());
+        server.state = State::Running;
+        server.abilities.takes_edits = true;
+        let texts = std::str::from_utf8(input)
+            .into_iter()
+            .flat_map(|input| input.split("\n====\n"));
+        for (version, text) in (1..).zip(texts) {
+            play(&mut server, file, version, text);
+        }
     }
 }
 
-fn play(server: &mut Server, version: i64, text: &str) {
+fn play(server: &mut Server, (uri, json): (&str, Json), version: i64, text: &str) {
     let written = string(text);
     let (method, params) = if version == 1 {
-        let document = format!(r#"{{"uri":"{URI}","languageId":"yaml","version":1,"text":{written}}}"#);
+        let document = format!(r#"{{"uri":"{uri}","languageId":"yaml","version":1,"text":{written}}}"#);
         ("textDocument/didOpen", format!(r#"{{"textDocument":{document}}}"#))
     } else {
-        let document = format!(r#"{{"uri":"{URI}","version":{version}}}"#);
+        let document = format!(r#"{{"uri":"{uri}","version":{version}}}"#);
         let params = format!(r#"{{"textDocument":{document},"contentChanges":[{{"text":{written}}}]}}"#);
         ("textDocument/didChange", params)
     };
@@ -45,7 +54,7 @@ fn play(server: &mut Server, version: i64, text: &str) {
     let tree = parse(&message).expect("a message can be read");
     let answers = server.notice(method, Field::of(&tree).unwrap());
     assert!(answers.is_empty(), "{text:?}");
-    let published = server.findings(URI).unwrap();
+    let published = server.findings(uri).unwrap();
     let published = parse(&published).expect("the findings can be read");
     let published = Field::of(&published).unwrap();
     assert_eq!(published.get("params.version").unwrap().number(), Some(version));
@@ -53,11 +62,11 @@ fn play(server: &mut Server, version: i64, text: &str) {
         let (start, end) = range(text, finding.get("range").unwrap());
         assert!(start <= end, "{text:?}");
     }
-    let report = lint_all(text.as_bytes(), &[]);
+    let report = lint_all(text.as_bytes(), json, &[]);
     for (line, content) in text.lines().enumerate().take(MOST_LINES) {
         for character in 0..content.len().min(30) {
             let place = format!(r#"{{"line":{line},"character":{character}}}"#);
-            let question = format!(r#"{{"params":{{"textDocument":{{"uri":"{URI}"}},"position":{place}}}}}"#);
+            let question = format!(r#"{{"params":{{"textDocument":{{"uri":"{uri}"}},"position":{place}}}}}"#);
             let question = parse(&question).unwrap();
             if let Some(answer) = server.hover(Field::of(&question).unwrap()) {
                 let answer = parse(&answer).expect("an answer can be read");
@@ -71,16 +80,16 @@ fn play(server: &mut Server, version: i64, text: &str) {
     for line in lines.into_iter().take(MOST_LINES) {
         let place = format!(r#"{{"line":{},"character":0}}"#, line - 1);
         let question = format!(
-            r#"{{"params":{{"textDocument":{{"uri":"{URI}"}},"range":{{"start":{place},"end":{place}}},"context":{{}}}}}}"#
+            r#"{{"params":{{"textDocument":{{"uri":"{uri}"}},"range":{{"start":{place},"end":{place}}},"context":{{}}}}}}"#
         );
         let question = parse(&question).unwrap();
         for action in server.actions(Field::of(&question).unwrap()).unwrap_or_default() {
-            check(text, version, line, &report.findings, &action);
+            check((text, json), version, line, &report.findings, &action);
         }
     }
 }
 
-fn check(text: &str, version: i64, line: usize, findings: &[Finding], action: &str) {
+fn check((text, json): (&str, Json), version: i64, line: usize, findings: &[Finding], action: &str) {
     let action = parse(action).expect("an offer can be read");
     let action = Field::of(&action).unwrap();
     let title = action.get("title").unwrap().text().unwrap();
@@ -92,10 +101,15 @@ fn check(text: &str, version: i64, line: usize, findings: &[Finding], action: &s
     let mut changed = text.to_string();
     changed.replace_range(start..end, &new);
     assert_ne!(changed, text, "{title}");
-    let after = lint_all(changed.as_bytes(), &[]);
+    let after = lint_all(changed.as_bytes(), json, &[]);
     if title.starts_with("Possible repair") {
         let is_broken = after.findings.iter().any(|finding| finding.rule == Rule::Syntax);
         assert!(!is_broken, "{title}: {text:?} {changed:?}");
+        let comments = |text: &str| parse_as(text, json).comments().count();
+        assert!(
+            json == Json::Never || !parse_as(&changed, json).is_json() || comments(text) <= comments(&changed),
+            "{title}: {text:?} {changed:?}"
+        );
         return;
     }
     let on_line = |findings: &[Finding]| findings.iter().filter(|finding| finding.place.line == line).count();
@@ -130,6 +144,8 @@ fn check(text: &str, version: i64, line: usize, findings: &[Finding], action: &s
         new.contains(['"', '\''])
     } else if is_about_a_character {
         changed.len() < text.len()
+    } else if title.starts_with("Delete the comma") {
+        new.is_empty()
     } else {
         title.starts_with("Write true ") || title.starts_with("Write false ")
     };
@@ -245,6 +261,11 @@ mod tests {
             "a:\n\u{a0}\u{a0}b: 1\n",
             "a: \u{1f468}\u{200d}\u{1f469}x\u{200d}\n",
             "a: |\n  x\u{200b}\n  y\u{200b}\n",
+            "{\n  // why\n  \"a\": 1,\n  \"b\": [1, 2,], /* no */\n}\n",
+            "{\n  \"a\": 1\n  \"b\": \"http://x\" // no\n}\n",
+            "{\"a\": \"x // y, \"b\": 12345678901234567890, \"a\": \"\u{200b}\"}\n",
+            "{\"a\": 1 /* x, \"b\": 2}\n",
+            "{\"a\": 1}\n{\"a\": 1,}\n{\"a\": 'x'}\n",
         ] {
             play_input(text.as_bytes());
         }

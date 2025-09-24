@@ -79,7 +79,7 @@ pub(super) fn without_pointer<'path>(tree: &Tree, document: usize, path: &'path 
 }
 
 /// As in `log`: without quotes, empty for null, and `None` for a map or a list.
-fn text_of<'tree>(tree: &'tree Tree, value: NodeId) -> Option<Cow<'tree, str>> {
+pub(super) fn text_of<'tree>(tree: &'tree Tree, value: NodeId) -> Option<Cow<'tree, str>> {
     let node = tree.node(value);
     match tree.bare_action(value) {
         Some(action) => Some(action.into()),

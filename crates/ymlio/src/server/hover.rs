@@ -5,7 +5,7 @@ use std::ops::Range;
 use ymlio_core::json::string;
 use ymlio_core::text::excerpt;
 use ymlio_core::why::why;
-use ymlio_core::{NodeId, Tree, parse};
+use ymlio_core::{Json, NodeId, Tree, parse_as};
 
 /// The form of a text that an editor can show.
 #[derive(Clone, Copy, Default)]
@@ -16,10 +16,16 @@ pub(super) enum Form {
 }
 
 /// `None` beside of a key and a value, and in a text that cannot be read.
-pub(super) fn hover(text: &str, places: &Places, line: usize, character: usize, form: Form) -> Option<String> {
+pub(super) fn hover(
+    (text, json): (&str, Json),
+    places: &Places,
+    line: usize,
+    character: usize,
+    form: Form,
+) -> Option<String> {
     let at = places.offset(line, character)?;
-    let tree = parse(text);
-    if !tree.problems().is_empty() || tree.is_template() {
+    let tree = parse_as(text, json);
+    if !tree.problems().is_empty() || tree.is_template() || json.is_named() && !tree.is_json() {
         return None;
     }
     let place = tree.place(u32::try_from(at).ok()?);

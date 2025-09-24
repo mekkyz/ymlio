@@ -550,3 +550,23 @@ fn a_file_that_gets_its_first_name_back_is_renamed() {
     ];
     expect(&repository, "a.yml", "services.db.user", &expected);
 }
+
+#[test]
+fn a_file_that_became_json_with_comments_keeps_its_history() {
+    let repository = Repository::new("became-json");
+    repository.commit(
+        "Alice",
+        "first",
+        &[("a.yml", "image: nginx:1.27\nrestart: always\nuser: shop\n")],
+    );
+    repository.delete("a.yml");
+    let json = "{\n  // the web server\n  \"image\": \"nginx:1.27\", // old\n  \"restart\": \"always\",\n  \"user\": \"shop\"\n}\n";
+    repository.commit("Bob", "json", &[("a.jsonc", json)]);
+    repository.commit("Carol", "update", &[("a.jsonc", &json.replace("1.27", "1.28"))]);
+    let expected = [
+        "Carol changed image: \"nginx:1.27\" -> \"nginx:1.28\"",
+        "Bob renamed  from a.yml (3 of 3)",
+        "Alice added image: nginx:1.27",
+    ];
+    expect(&repository, "a.jsonc", "image", &expected);
+}

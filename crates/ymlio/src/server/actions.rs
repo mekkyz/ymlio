@@ -10,7 +10,8 @@ use ymlio_core::preview::Preview;
 use ymlio_core::reader::Meaning;
 use ymlio_core::text::{excerpt, line_start};
 use ymlio_core::{
-    Document, Editor, Kind, NodeId, Path, Place, ReadAs, Repair, SetOptions, Style, Tree, parse, same_value,
+    Comment, Document, Editor, Json, Kind, NodeId, Path, Place, ReadAs, Repair, SetOptions, Style, Tree, parse_as,
+    parse_only_json, same_value,
 };
 
 /// A whole file can be on one line.
@@ -85,9 +86,8 @@ impl Kept {
         findings: &[&Finding],
         closest: &[&Finding],
         shown: &Shown,
-        can_have_comments: bool,
     ) -> Vec<String> {
-        let text = shown.text;
+        let (text, json) = (shown.text, shown.json);
         let action = |offer: &Offer| offer.action(version, findings, shown);
         if self.line != line {
             self.line = line;
@@ -96,7 +96,7 @@ impl Kept {
         }
         let mut offers: Vec<String> = Vec::new();
         if findings.iter().any(|finding| finding.rule == Rule::Syntax) {
-            let repairs = self.repairs.get_or_insert_with(|| possible_repairs(text));
+            let repairs = self.repairs.get_or_insert_with(|| possible_repairs(text, json));
             offers.extend(repairs.iter().map(action));
         }
         if closest.is_empty() {
@@ -108,7 +108,7 @@ impl Kept {
                 .values
                 .entry((finding.place.offset, finding.rule))
                 .or_insert_with(|| {
-                    let tree = tree.get_or_insert_with(|| parse(text));
+                    let tree = tree.get_or_insert_with(|| parse_as(text, json));
                     let mut found = for_value(tree, finding);
                     if findings.len() > 1 {
                         let column = format!(" (column {})", finding.place.column);
@@ -119,8 +119,8 @@ impl Kept {
             offers.extend(known.iter().cloned());
         }
         let comments = self.comments.get_or_insert_with(|| {
-            let tree = tree.get_or_insert_with(|| parse(text));
-            let found = if can_have_comments {
+            let tree = tree.get_or_insert_with(|| parse_as(text, json));
+            let found = if json == Json::Never {
                 comments(tree, findings)
             } else {
                 Vec::new()
@@ -137,7 +137,7 @@ fn comments(tree: &Tree, findings: &[&Finding]) -> Vec<Offer> {
     let mut rules: Vec<Rule> = findings.iter().map(|finding| finding.rule).collect();
     rules.sort_unstable();
     rules.dedup();
-    let old = lint_all(tree.text().as_bytes(), &[]).findings;
+    let old = lint_all(tree.text().as_bytes(), tree.json(), &[]).findings;
     let most = MOST_WORK.checked_div(2 * tree.text().len()).unwrap_or(0);
     let offers = rules
         .into_iter()
@@ -146,9 +146,17 @@ fn comments(tree: &Tree, findings: &[&Finding]) -> Vec<Offer> {
     offers.collect()
 }
 
-fn possible_repairs(text: &str) -> Vec<Offer> {
+fn possible_repairs(text: &str, json: Json) -> Vec<Offer> {
+    let mut tree = parse_as(text, json);
+    if json.is_named() && !tree.is_json() {
+        // lint also wants JSON there if the text is valid YAML
+        tree = parse_only_json(text);
+    }
     let mut offers: Vec<Offer> = Vec::new();
-    for repair in parse(text).repairs() {
+    for repair in tree.repairs() {
+        if tree.is_json() && !is_safe_in_json(&tree, &repair, json) {
+            continue;
+        }
         let title = title(&repair, text);
         if offers.iter().all(|known| known.title != title) {
             let text = repair.text;
@@ -157,6 +165,26 @@ fn possible_repairs(text: &str) -> Vec<Offer> {
         }
     }
     offers
+}
+
+/// True if the file can be read then, and no text becomes a comment or a comment a text.
+fn is_safe_in_json(tree: &Tree, repair: &Repair, json: Json) -> bool {
+    let report = lint_all(repair.text.as_bytes(), json, &[]);
+    let is_broken = report.findings.iter().any(|finding| finding.rule == Rule::Syntax);
+    let after = tree.read_again(&repair.text);
+    // a broken text is only read up to the mistake
+    let mut comments = after.comments().map(|comment| after.raw(comment.span));
+    let is_same = |comment: Comment| comments.next() == Some(tree.raw(comment.span));
+    let quotes = |text: &str| text.matches('"').count();
+    let is_conflict = repair.causes.iter().any(|cause| cause.code == "merge-conflict");
+    let mut lines = tree.text().lines().zip(repair.text.lines());
+    // nobody can say if the missing quote belongs before or behind the //
+    let is_unclear =
+        |(old, new): (&str, &str)| quotes(old) != quotes(new) && (new.contains("//") || new.contains("/*"));
+    !is_broken
+        && report.template.is_none()
+        && tree.comments().all(is_same)
+        && (is_conflict || after.comments().next().is_none() || !lines.any(is_unclear))
 }
 
 /// Such as `Possible repair, line 4: write " at the end of the value`. The line can be another one than the one of the finding.
@@ -188,6 +216,9 @@ fn lines_that_change(old: &str, new: &str) -> String {
 }
 
 fn for_value(tree: &Tree, finding: &Finding) -> Vec<Offer> {
+    if tree.json().is_named() && !tree.is_json() {
+        return Vec::new();
+    }
     let offers = match finding.rule {
         Rule::BooleanWord => vec![in_quotes(tree, finding), as_switch(tree, finding)],
         Rule::LostZero | Rule::LeadingZero | Rule::Base60 | Rule::NumberOrText | Rule::RoundedNumber => {
@@ -197,7 +228,8 @@ fn for_value(tree: &Tree, finding: &Finding) -> Vec<Offer> {
         Rule::LostColor => vec![color_in_quotes(tree, finding)],
         Rule::UnknownAlias => vec![star_in_quotes(tree, finding)],
         Rule::InvisibleCharacter => without_character(tree, finding),
-        Rule::DuplicateKey | Rule::Syntax => Vec::new(),
+        Rule::ExtraComma => vec![without_comma(tree, finding)],
+        Rule::DuplicateKey | Rule::ListInText | Rule::CommentInJson | Rule::Syntax => Vec::new(),
     };
     offers.into_iter().flatten().collect()
 }
@@ -209,7 +241,7 @@ fn braces_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
         return None;
     }
     let text = replaced(tree, tree.node(value.node).span.range(), &quoted(value.text));
-    has_one_less(tree, &parse(&text), finding).then(|| Offer {
+    has_one_less(tree, &tree.read_again(&text), finding).then(|| Offer {
         title: format!("Write {} in quotes", excerpt(value.text)),
         text,
         solves: Solves::Place(finding.place),
@@ -264,7 +296,7 @@ fn color_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     let span = span.start..span.end + if rest.contains('\t') { rest.len() } else { 0 };
     let title = format!("Write \"{color}\" in quotes");
     let text = replaced(tree, span, &format!("\"{color}\""));
-    let after = parse(&text);
+    let after = tree.read_again(&text);
     let report = compare(&Data::read(tree).ok()?, &Data::read(&after).ok()?);
     let is_one = report.is_complete && report.differences.len() == 1;
     is_one.then_some(Offer {
@@ -289,8 +321,18 @@ fn star_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     }
     let title = format!("Write {} in quotes", excerpt(star));
     let text = replaced(tree, span, &quoted(star));
-    has_one_less(tree, &parse(&text), finding).then_some(Offer {
+    has_one_less(tree, &tree.read_again(&text), finding).then_some(Offer {
         title,
+        text,
+        solves: Solves::Place(finding.place),
+    })
+}
+
+fn without_comma(tree: &Tree, finding: &Finding) -> Option<Offer> {
+    let text = replaced(tree, finding.place.offset..finding.end.offset, "");
+    let after = tree.read_again(&text);
+    (has_one_less(tree, &after, finding) && has_same_data(tree, &after)).then_some(Offer {
+        title: "Delete the comma behind the last entry".into(),
         text,
         solves: Solves::Place(finding.place),
     })
@@ -367,7 +409,16 @@ fn is_same_when_allowed(letter: char, (line, is_at_mark): (usize, bool), before:
     let is_refused = |other: char| other == '\u{feff}' || other.is_control() && !matches!(other, '\n' | '\r' | '\t');
     let allowed = |other: char| if is_refused(other) { ALLOWED } else { other };
     let [old, new] = [before, after].map(|tree| tree.text().chars().map(allowed).collect::<String>());
-    let mistake = |text: &str| Some(parse(text).problems().first()?.place.map_or(1, |place| place.line));
+    let mistake = |text: &str| {
+        Some(
+            before
+                .read_again(text)
+                .problems()
+                .first()?
+                .place
+                .map_or(1, |place| place.line),
+        )
+    };
     match (mistake(&old), mistake(&new)) {
         // this line has another mistake, so nothing can be compared, but a # may not start a comment
         (Some(old), _) if old <= line => !is_at_mark,
@@ -377,9 +428,11 @@ fn is_same_when_allowed(letter: char, (line, is_at_mark): (usize, bool), before:
             let ends = mistake.map_or([usize::MAX; 2], |mistake| [mistake - 1, line]);
             let parts =
                 ends.map(|end| [&old, &new].map(|text| text.split_inclusive('\n').take(end).collect::<String>()));
-            let can_be_read = |[old, _]: &&[String; 2]| parse(old).problems().is_empty();
+            let can_be_read = |[old, _]: &&[String; 2]| before.read_again(old).problems().is_empty();
             let part = parts.iter().find(can_be_read);
-            part.is_some_and(|[old, new]| is_same_but_for(allowed(letter), &parse(old), &parse(new)))
+            part.is_some_and(|[old, new]| {
+                is_same_but_for(allowed(letter), &before.read_again(old), &before.read_again(new))
+            })
         }
     }
 }
@@ -418,12 +471,12 @@ fn with_other_character(tree: &Tree, finding: &Finding, letter: char, new: &str)
             let is_letter = text.get(at..).is_some_and(|rest| rest.starts_with(letter));
             other.rule == Rule::InvisibleCharacter && is_letter && (first..end).contains(&at)
         };
-        next = check(&parse(&text))
+        next = check(&tree.read_again(&text))
             .into_iter()
             .find(is_same)
             .map(|other| other.place.offset);
     }
-    let after = parse(&text);
+    let after = tree.read_again(&text);
     let is_better = if tree.problems().is_empty() {
         has_one_less(tree, &after, finding) && is_same_but_for(letter, tree, &after)
     } else {
@@ -478,12 +531,12 @@ fn allowed(tree: &Tree, old: &[Finding], findings: &[&Finding], rule: Rule) -> O
     };
     let space = if span.is_empty() { " " } else { "" };
     let text = replaced(tree, span, &format!("{space}{comment}"));
-    let after = parse(&text);
+    let after = tree.read_again(&text);
     // the comment moves all offsets behind it
     let place = |finding: &Finding| (finding.rule, finding.place.line, finding.place.column);
     let others = old.iter().map(place);
     let others = others.filter(|(other, line, _)| (*other, *line) != (rule, line_number));
-    let new = lint_all(text.as_bytes(), &[]).findings;
+    let new = lint_all(text.as_bytes(), tree.json(), &[]).findings;
     let is_allowed = after.problems().is_empty() && new.iter().map(place).eq(others);
     let what = if count > 1 { format!("all {count}") } else { "it".into() };
     let title = format!("Allow {what} on this line with {comment}");

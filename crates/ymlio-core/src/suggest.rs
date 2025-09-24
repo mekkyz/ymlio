@@ -325,12 +325,22 @@ pub fn from_other_tools(typed: &str) -> Option<Address> {
         Ok(index) if is_number(text) => Typed::Step(Step::Index(index)),
         _ => Typed::Step(Step::Key(text.to_string())),
     };
-    if typed.contains('/') {
+    let mut depth = 0_usize;
+    let mut has_slash = |letter: char| {
+        match letter {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth == 0 && letter == '/'
+    };
+    if typed.contains(&mut has_slash) {
+        if typed.contains('[') {
+            // a slash would become a part of a key
+            return None;
+        }
         let parts: Vec<&str> = typed.trim_end_matches('/').split('/').collect();
-        let is_folder = parts.len() > 1
-            && parts
-                .iter()
-                .all(|part| !part.is_empty() && !part.contains(['.', '[', '"']));
+        let is_folder = parts.len() > 1 && parts.iter().all(|part| !part.is_empty() && !part.contains(['.', '"']));
         return is_folder.then(|| Address(parts.into_iter().map(step).collect()));
     }
     // yq can write a.b as a | .b, and any depth as ..
@@ -364,10 +374,16 @@ pub fn from_other_tools(typed: &str) -> Option<Address> {
                 // such as [name=web]
                 None => steps.extend(format!("[{text}]").parse::<Address>().ok()?.0),
             }
-            rest = after;
+            let without_mark = after.strip_prefix('?');
+            is_other |= without_mark.is_some();
+            rest = without_mark.unwrap_or(after);
             continue;
         }
         let (key, after) = rest.split_at(rest.find(['.', '[']).unwrap_or(rest.len()));
+        // jq has a question mark behind a key that can be missing
+        let without_mark = key.strip_suffix('?');
+        is_other |= without_mark.is_some();
+        let key = without_mark.unwrap_or(key);
         if key.is_empty() || key != "*" && key.contains(['"', '\'', '*', '|', '(']) {
             return None;
         }
@@ -665,8 +681,13 @@ mod tests {
             ("..image", "[**].image"),
             ("$..image", "[**].image"),
             (".. | .image", "[**].image"),
+            (".. | .image?", "[**].image"),
+            (".services[]?.image?", "services[*].image"),
+            (".services?.web", "services.web"),
             ("$.spec..containers[*].image", "spec[**].containers[*].image"),
             (".spec.containers[name=web].image", "spec.containers[name=web].image"),
+            ("types[\"@types/node\"]", "types.@types/node"),
+            ("jobs.*.steps[uses=a/b@v1].uses", "jobs[*].steps[uses=a/b@v1].uses"),
         ] {
             let found = from_other_tools(typed).map(|address| address.to_string());
             assert_eq!(found.as_deref(), Some(expected), "{typed}");
@@ -680,6 +701,11 @@ mod tests {
             "a[name=b].c",
             ".a | keys",
             "a//b",
+            "a/b[0]",
+            "/a/b[0]",
+            "jobs/build/steps[]/uses",
+            "a.steps[]/uses",
+            "services[\"side car\"]/image",
             "web-*",
             ".a.web-*",
             ".",

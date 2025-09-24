@@ -1,14 +1,15 @@
 //! `ymlio patch`: apply a JSON Patch.
 
-use super::changes::{finish, still_there};
-use super::{Entry, Group, dry_run, file_word, yaml_file};
+use super::changes::{finish, finish_with, still_there};
+use super::json_changes::{Report, wants_json_of_changes};
+use super::{Entry, Group, dry_run, file_word, json_format, yaml_file};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
-use crate::places::{Choice, Wanted, document_names};
+use crate::places::{Choice, Wanted, in_document};
 use clap::Command;
 use std::collections::HashSet;
-use ymlio_core::{Action, Change, Changed, Editor, Kind, Note, Path, Problem, Tree, parse};
+use ymlio_core::{Action, Change, Changed, Editor, Kind, Note, Path, Problem, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "patch",
@@ -34,7 +35,7 @@ fn define(command: Command) -> Command {
         .arg(yaml_file())
         .arg(file_word("patch", "PATCH", "The operations, - is standard input"))
         .arg(dry_run("Show the changed lines, write nothing"));
-    Choice::flag(command)
+    Choice::flag(command.arg(json_format("How to show what changed")))
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -42,6 +43,7 @@ fn run(call: &Call) -> Result<Answer> {
     if name == STANDARD_INPUT && patch == STANDARD_INPUT {
         return Err(Failure::wrong_use("only one of the two files can be standard input"));
     }
+    let has_json = wants_json_of_changes(call, &name)?;
     let choice = Choice::of(call)?;
     if !call.has("dry-run") {
         settle(&name)?;
@@ -72,16 +74,21 @@ fn run(call: &Call) -> Result<Answer> {
             ..failure.tip(tip.unwrap_or_default())
         }
     })?;
-    changed.notes.extend(still_there_after(&changed));
+    changed.notes.extend(still_there_after(&tree, &changed));
+    if has_json {
+        let mut report = Report::default();
+        report.add_patch(source.shown_name(), &tree, &changed, document);
+        return finish_with(&source, &tree, changed, &report, call.has("dry-run"));
+    }
     finish(&source, &tree, changed, call.has("dry-run"))
 }
 
 /// Names the removed keys that `<<` still brings, unless a path can lead to another place now.
-fn still_there_after(changed: &Changed) -> Option<Note> {
+fn still_there_after(before: &Tree, changed: &Changed) -> Option<Note> {
     if !changed.text.contains("<<") {
         return None;
     }
-    let after = parse(&changed.text);
+    let after = before.read_again(&changed.text);
     // then the alias brings the key, and not a merge key
     let is_own = |document, path: &Path| {
         let around = path
@@ -113,7 +120,7 @@ fn still_there_after(changed: &Changed) -> Option<Note> {
             deleted.push(place);
         }
     }
-    still_there(&changed.text, deleted.iter())
+    still_there(before, &changed.text, deleted.iter())
 }
 
 /// The command that shows the value of a test that failed, if the file has the same one.
@@ -121,13 +128,12 @@ fn show_value(source: &Source, tree: &Tree, document: usize, problem: &Problem) 
     let (_, message) = problem.message.split_once(" of the patch: ")?;
     let path = message.strip_suffix(" has another value than the test wants")?;
     let path = if path.starts_with('/') { path } else { "" };
+    // an operation before the test can have added it
+    tree.get(document, &path.parse().ok()?).ok()?;
     if source.name == STANDARD_INPUT {
         return None;
     }
-    let mut command = format!("ymlio get {} {}", shell_word(&source.name), shell_word(path));
-    if tree.documents().len() > 1 {
-        let names = document_names(tree);
-        command = format!("{command} --document {}", shell_word(names.get(document)?));
-    }
+    let words = [&source.name, path].map(shell_word).join(" ");
+    let command = in_document(format!("ymlio get {words}"), tree, document);
     Some(format!("{command} shows the value"))
 }

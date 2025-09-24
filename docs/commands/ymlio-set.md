@@ -15,9 +15,7 @@ If only the last key of `PATH` is missing, it is added at the end of its map. A 
 
 `FILE` can be a folder or a pattern in quotes. Then all values at `PATH` are changed in all files, or none, and a list shows them. `--create` then needs `--where` or a `[*]`. Templates with lines such as `{{- if }}` are left out and named.
 
-`--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries, such as single services. `=80` finds 80 and "80", not 8080.
-
-With `-` as `FILE`, the changed text is printed. `FILE:LINE` is the value there.
+`--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries, such as single services. `=80` finds 80 and "80", not 8080. With `-` as `FILE`, the changed text is printed. `FILE:LINE` is the value there.
 
 ## Examples
 
@@ -83,6 +81,29 @@ k8s/web.yml:4   spec.replicas  changed
 2 values in 2 files changed
 ```
 
+A `--where` with the same path changes a value wherever the old one stands:
+
+<!-- run
+printf 'kind: Pod\nspec:\n  containers:\n    - image: nginx:1.27\n    - image: fluent:1\n' > k8s/pod.yml
+-->
+```console
+$ ymlio set k8s '[**].image' nginx:1.29 --where '[**].image=nginx:1.27'
+k8s/pod.yml:4  spec.containers[0].image  changed
+1 value in 1 file changed, 2 files have nothing to change
+```
+
+`--tag` gives many images the same new tag, and each keeps its name:
+
+<!-- run
+printf 'kind: Pod\nspec:\n  containers:\n    - image: ghcr.io/shop/web:2.0\n    - image: ghcr.io/shop/cart:2.0\n    - image: fluent:1\n' > k8s/pod.yml
+-->
+```console
+$ ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.1' --tag
+k8s/pod.yml:4  spec.containers[0].image  changed
+k8s/pod.yml:5  spec.containers[1].image  changed
+2 values in 1 file changed, 2 files have no such value
+```
+
 With `-`, the changed text is printed and no file is written:
 
 <!-- not run: needs a cluster -->
@@ -109,9 +130,19 @@ Write every `VALUE` as a text, exactly as given.
 
 Read every `VALUE` as YAML, with its # comment.
 
+### `--tag`
+
+A new tag for images, `VALUE` is such as `shop/*:2.1`.
+
 ### `--create`
 
 Add all maps and lists that are missing, and keys that look like a typo.
+
+### `--format`
+
+`--format <text|json>`
+
+How to show what changed.
 
 ### `--document`
 

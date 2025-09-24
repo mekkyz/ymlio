@@ -25,6 +25,24 @@ pub(super) fn quote_hint(value: &str) -> String {
     format!("put the whole value in quotes: {quote}{value}{quote}")
 }
 
+/// The first mark of a merge conflict in the whole text.
+pub(super) fn first_conflict(text: &str) -> Option<Finding> {
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        if line.starts_with('<') && is_conflict_mark(line.trim_end()) {
+            return Some(conflict(start));
+        }
+        start += line.len();
+    }
+    None
+}
+
+fn conflict(line: usize) -> Finding {
+    let hint = "put both changes together or keep one of them, and remove the lines with <<<<<<<, ======= and >>>>>>>";
+    let message = "this line is a mark of a merge conflict in git";
+    Finding::new(line, "merge-conflict", message, hint)
+}
+
 /// `<<<<<<< HEAD`, `=======` and the like.
 fn is_conflict_mark(line: &str) -> bool {
     ["<<<<<<<", "=======", ">>>>>>>", "|||||||"].iter().any(|mark| {
@@ -556,14 +574,7 @@ impl Parser<'_> {
     pub(super) fn explain(&self, finding: &mut Finding) {
         let line = line_start(self.text, finding.at.min(self.bytes.len()));
         if is_conflict_mark(self.rest_of_line(line)) {
-            let hint =
-                "put both changes together or keep one of them, and remove the lines with <<<<<<<, ======= and >>>>>>>";
-            *finding = Finding::new(
-                line,
-                "merge-conflict",
-                "this line is a mark of a merge conflict in git",
-                hint,
-            );
+            *finding = conflict(line);
             return;
         }
         if self.rest_of_line(line).starts_with("```") {

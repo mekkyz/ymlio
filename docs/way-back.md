@@ -231,7 +231,8 @@ part. A note names the comment. If you want to keep it, write it back to the top
 In the other direction, `split` never deletes a file. If a service is gone from `compose.yml`, a new split names the old part. Remove that
 part, or the next `combine` brings the service back.
 
-If you split with `--by` or `--name`, give `check` and `combine` the same flags.
+If you split with `--by`, `--name` or `--json`, give `check` and `combine` the same flags. `--json` is for
+[JSON files](json.md#one-file-for-each-key).
 
 ## Check it yourself
 

@@ -11,10 +11,11 @@ use crate::failure::Answer;
 use actions::{Kept, closest};
 use findings::{Abilities, Shown};
 use message::{Field, Incoming, Places, parse, read, repaired};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, channel};
+use ymlio_core::Json;
 use ymlio_core::json::string;
 use ymlio_core::lint::{Finding, Report, Rule, lint_all};
 
@@ -61,7 +62,7 @@ enum State {
     Closing,
 }
 
-type Check = fn(&[u8], &[Rule]) -> Report;
+type Check = fn(&[u8], Json, &[Rule]) -> Report;
 
 struct OpenText {
     version: i64,
@@ -84,8 +85,8 @@ struct Server {
     abilities: Abilities,
     /// `None` if the newest text is not known.
     texts: BTreeMap<String, Option<OpenText>>,
-    /// The open files that cannot have comments.
-    json: BTreeSet<String>,
+    /// How the open files are read.
+    json: BTreeMap<String, Json>,
     /// The open texts that were not checked yet, in the order of their changes.
     unchecked: Vec<String>,
 }
@@ -98,7 +99,7 @@ impl Server {
             state: State::New,
             abilities: Abilities::default(),
             texts: BTreeMap::new(),
-            json: BTreeSet::new(),
+            json: BTreeMap::new(),
             unchecked: Vec::new(),
         }
     }
@@ -194,11 +195,11 @@ impl Server {
 
     fn remember_language(&mut self, uri: &str, language: Option<Field>) {
         let language = language.and_then(Field::text).unwrap_or_default();
-        if language.starts_with("json") || uri.to_lowercase().ends_with(".json") {
-            self.json.insert(uri.to_string());
-        } else {
-            self.json.remove(uri);
-        }
+        self.json.insert(uri.to_string(), json_of(uri, &language));
+    }
+
+    fn json_of(&self, uri: &str) -> Json {
+        self.json.get(uri).copied().unwrap_or_default()
     }
 
     /// Forgets a text if this was a change of it, because the old findings would be at wrong places.
@@ -269,12 +270,13 @@ impl Server {
     }
 
     fn findings(&mut self, uri: &str) -> Option<String> {
+        let json = self.json_of(uri);
         let open = self.texts.get_mut(uri)?.as_mut()?;
         let places = Places::new(&open.text);
         let report = open
             .report
-            .get_or_insert_with(|| (self.check)(open.text.as_bytes(), &self.ignored));
-        let shown = Shown::new(uri, &open.text, &places, self.abilities);
+            .get_or_insert_with(|| (self.check)(open.text.as_bytes(), json, &self.ignored));
+        let shown = Shown::new(uri, (&open.text, json), &places, self.abilities);
         Some(published(uri, Some(open.version), &shown.all(report)))
     }
 
@@ -286,7 +288,7 @@ impl Server {
         let is_known = !has_lone_return(&open.text);
         is_known.then(|| {
             hover::hover(
-                &open.text,
+                (&open.text, self.json_of(&uri)),
                 &Places::new(&open.text),
                 line,
                 character,
@@ -307,6 +309,7 @@ impl Server {
         let get = |name| usize::try_from(message.get(name)?.number()?).ok();
         let line = get("params.range.start.line")?;
         let character = get("params.range.start.character").unwrap_or_default();
+        let json = self.json_of(&uri);
         let open = self.texts.get_mut(&uri)?.as_mut()?;
         // some editors do not count a \r alone as the end of a line, so the edit would land somewhere else
         if has_lone_return(&open.text) {
@@ -315,7 +318,7 @@ impl Server {
         let text = &open.text;
         let report = open
             .report
-            .get_or_insert_with(|| (self.check)(text.as_bytes(), &self.ignored));
+            .get_or_insert_with(|| (self.check)(text.as_bytes(), json, &self.ignored));
         let here: Vec<&Finding> = report
             .findings
             .iter()
@@ -323,10 +326,22 @@ impl Server {
             .collect();
         let places = Places::new(text);
         let closest = closest(text, &here, places.offset(line, character).unwrap_or_default());
-        let shown = Shown::new(&uri, text, &places, self.abilities).with_first_keys(&here);
-        let can_have_comments = !self.json.contains(&uri);
+        let shown = Shown::new(&uri, (text, json), &places, self.abilities).with_first_keys(&here);
         let place = (line, open.version);
-        Some(open.offers.offers(place, &here, &closest, &shown, can_have_comments))
+        Some(open.offers.offers(place, &here, &closest, &shown))
+    }
+}
+
+/// The name of a file says more than its language, because a `tsconfig.json` can have comments.
+fn json_of(uri: &str, language: &str) -> Json {
+    let named = Json::of_name(uri);
+    match language {
+        _ if named.is_named() && !(named == Json::Expected && language == "jsonc") => named,
+        "jsonc" => Json::WithComments,
+        "json5" => Json::Json5,
+        "jsonl" | "ndjson" => Json::Lines,
+        "json" => Json::Expected,
+        _ => Json::Never,
     }
 }
 
@@ -365,7 +380,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn broken(text: &[u8], _: &[Rule]) -> Report {
+    fn broken(text: &[u8], _: Json, _: &[Rule]) -> Report {
         panic!("{}", String::from_utf8_lossy(text))
     }
 
@@ -417,9 +432,9 @@ mod tests {
     #[test]
     fn a_text_is_checked_once() {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
-        let check: Check = |text, ignored| {
+        let check: Check = |text, json, ignored| {
             COUNT.fetch_add(1, Ordering::Relaxed);
-            lint_all(text, ignored)
+            lint_all(text, json, ignored)
         };
         let question = r#"{"id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"a"},"range":{"start":{"line":0}}}}"#;
         let (_, sent) = answers(check, &[question, question]);
@@ -453,6 +468,6 @@ mod tests {
     #[ignore = "started by the test above"]
     fn a_panic_in_a_program_of_its_own() {
         hide_the_words_of_panics();
-        assert!(catch_unwind(|| broken(b"secret", &[])).is_err());
+        assert!(catch_unwind(|| broken(b"secret", Json::Never, &[])).is_err());
     }
 }

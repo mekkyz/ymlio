@@ -5,7 +5,7 @@ use std::fmt;
 use ymlio_core::compare::{Data, compare};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::text::visible;
-use ymlio_core::{LARGEST_FOR_REPAIRS, Problem, Repair, Tree, first_ruby_action, is_yaml_name, parse};
+use ymlio_core::{Json, LARGEST_FOR_REPAIRS, Problem, Repair, Tree, first_ruby_action, is_yaml_name};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Broken {
@@ -61,7 +61,7 @@ pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
     }
     show_changes(&mut rows, tree.text(), best);
     rows.push(text(""));
-    rows.push(text(match parse(&best.text).unknown_aliases().first() {
+    rows.push(text(match tree.read_again(&best.text).unknown_aliases().first() {
         None => "With this change the file can be read. Nothing was written.".into(),
         Some(next) => format!(
             "After this change one thing is left: {}. Nothing was written.",
@@ -76,7 +76,7 @@ pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
     let mut known = vec![advice(best)];
     for other in others {
         let advice = advice(other);
-        if known.contains(&advice) || says_the_same(&other.text, &best.text) {
+        if known.contains(&advice) || says_the_same(tree, &other.text, &best.text) {
             continue;
         }
         // the cause is already there, so only what to do is new
@@ -104,8 +104,8 @@ pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
     Some(broken(name, first, &first.message, rows))
 }
 
-fn says_the_same(one: &str, two: &str) -> bool {
-    let (one, two) = (parse(one), parse(two));
+fn says_the_same(tree: &Tree, one: &str, two: &str) -> bool {
+    let (one, two) = (tree.read_again(one), tree.read_again(two));
     match (Data::read(&one), Data::read(&two)) {
         (Ok(one), Ok(two)) => compare(&one, &two).differences.is_empty(),
         _ => false,
@@ -147,8 +147,16 @@ fn template(name: &str, tree: &Tree, problem: &Problem) -> Broken {
     broken(name, problem, &what, vec![text(sentence)])
 }
 
+pub(crate) fn not_valid(tree: &Tree) -> &'static str {
+    match tree.json() {
+        Json::Json5 if tree.is_json() => "this JSON5 cannot be read",
+        _ if tree.is_json() => "this is not valid JSON",
+        _ => "this is not valid YAML",
+    }
+}
+
 fn without_repair(name: &str, tree: &Tree, problem: &Problem) -> Broken {
-    let what = "this is not valid YAML";
+    let what = not_valid(tree);
     let mut rows = Vec::new();
     if !problem.hint.is_empty() {
         rows.push(Row::Tip(visible(&problem.hint).into_owned()));
@@ -254,6 +262,7 @@ impl fmt::Display for Broken {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ymlio_core::parse;
 
     fn said(text: &str) -> String {
         explain("web.yml", &parse(text)).unwrap().to_string()

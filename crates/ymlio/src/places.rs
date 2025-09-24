@@ -1,15 +1,17 @@
 //! Finds the value that is meant: by its path or its line, and in one of several documents.
 
-use crate::command_line::{Call, completion, shell_word};
+use crate::command_line::{Call, completion, example, shell_word};
 use crate::conditions::{Condition, Conditions, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, is_same_file, shown_name};
-use crate::spelling::{Word, corrected_everywhere, has_entries, instead_of, no_language, read_path, with_other_start};
+use crate::spelling::{
+    Word, as_condition, corrected_everywhere, has_entries, instead_of, no_language, read_path, with_other_start,
+};
 use clap::{Arg, ArgAction, Command};
 use std::collections::HashMap;
 use ymlio_core::suggest::{closest, closest_address, from_other_tools, needs_language, paths};
 use ymlio_core::text::visible;
-use ymlio_core::{Address, DocumentTitle, Found, Match, NodeId, Path, Problem, Style, Tree, is_yaml_name};
+use ymlio_core::{Address, DocumentTitle, DoubleKey, Found, Match, NodeId, Path, Problem, Style, Tree, is_yaml_name};
 
 /// A file with a line and a column if they are given, as in `compose.yml:14:7`.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -61,6 +63,8 @@ pub(crate) enum Wanted {
         typed: String,
         line: usize,
         column: Option<usize>,
+        /// The key on the line is meant and not the value.
+        is_key: bool,
     },
 }
 
@@ -87,6 +91,18 @@ impl Wanted {
             typed: typed.to_string(),
             line,
             column,
+            is_key: false,
+        })
+    }
+
+    /// The key of `FILE:LINE`.
+    pub(crate) fn key_on_line(typed: &str, named: &Named) -> Option<Wanted> {
+        let (line, column) = named.line?;
+        Some(Wanted::Line {
+            typed: typed.to_string(),
+            line,
+            column,
+            is_key: true,
         })
     }
 
@@ -136,7 +152,14 @@ pub(crate) fn lists_them(file: &str, address: &Address) -> String {
 
 /// True for a command such as `why`, which refuses a path with `[*]`.
 pub(crate) fn takes_one_value(call: &Call) -> bool {
-    !["ymlio get", "ymlio paths", "ymlio set", "ymlio delete"].contains(&call.command().as_str())
+    const WITH_STAR: [&str; 6] = ["get", "paths", "set", "delete", "rename", "sort"];
+    let command = call.command();
+    !WITH_STAR.contains(&command.strip_prefix("ymlio ").unwrap_or(&command))
+}
+
+/// `set --tag` only changes what is there.
+pub(crate) fn adds_keys(call: &Call) -> bool {
+    call.command() == "ymlio set" && !call.has("tag")
 }
 
 /// An error if it is not clear, such as for a key that appears twice.
@@ -163,7 +186,7 @@ pub(crate) fn line_of(tree: &Tree, found: &Found) -> String {
 pub(crate) fn line_in_list(tree: &Tree, found: &Found) -> String {
     let is_single = tree.children(found.value).next().is_none();
     if found.key.is_some() || is_single {
-        return tree.line_of(found).0.to_string();
+        return tree.first_line_of(found).to_string();
     }
     line_of(tree, found)
 }
@@ -209,6 +232,15 @@ pub(crate) fn document_names(tree: &Tree) -> Vec<String> {
         }
     };
     titles.iter().enumerate().map(name).collect()
+}
+
+/// The same command for this document if the file has several.
+pub(crate) fn in_document(command: String, tree: &Tree, document: usize) -> String {
+    let names = document_names(tree);
+    match names.get(document).filter(|_| names.len() > 1) {
+        Some(name) => format!("{command} --document {}", shell_word(name)),
+        None => command,
+    }
 }
 
 /// Which documents of a file are meant.
@@ -262,7 +294,8 @@ impl Choice {
     }
 
     pub(crate) fn of(call: &Call) -> Result<Choice> {
-        let document = call.value("document");
+        // the last one counts
+        let document = call.values("document").pop();
         if let Some(wanted) = &document {
             let is_number = wanted.bytes().all(|byte| byte.is_ascii_digit()) && !wanted.is_empty();
             let has_name = wanted
@@ -362,6 +395,19 @@ impl Choice {
         self.explain(call, source, tree, wanted, problem)
     }
 
+    /// A path with the flags for the same documents, for `get`, which has no `--all-documents`.
+    pub(crate) fn as_words(&self, path: &Address) -> String {
+        let shown = shell_word(&path.to_string());
+        let all = (self.has_all && path.count_stars() == 0).then(|| format!("--where {shown}"));
+        let document = self
+            .document
+            .as_ref()
+            .map(|name| format!("--document {}", shell_word(name)));
+        let conditions = self.conditions.iter().map(Condition::as_words);
+        let words = [shown.clone()].into_iter().chain(document).chain(all).chain(conditions);
+        words.collect::<Vec<_>>().join(" ")
+    }
+
     pub(crate) fn has_document(&self) -> bool {
         self.document.is_some()
     }
@@ -378,11 +424,19 @@ impl Choice {
     pub(crate) fn one(&self, call: &Call, source: &Source, tree: &Tree, wanted: &Wanted) -> Result<(usize, Path)> {
         let wrong = |problem| self.explain(call, source, tree, wanted, problem);
         let document = self.document.as_deref();
-        let (typed, line, column) = match wanted {
-            Wanted::Line { typed, line, column } => (typed, line, column),
+        let (typed, found) = match wanted {
             Wanted::Path { address, .. } => return tree.choose(address, document).map_err(wrong),
+            Wanted::Line {
+                typed,
+                line,
+                column,
+                is_key: true,
+            } => (typed, tree.locate_key(*line, *column)),
+            Wanted::Line {
+                typed, line, column, ..
+            } => (typed, tree.locate_line(*line, *column)),
         };
-        let found = tree.locate_line(*line, *column).map_err(wrong)?;
+        let found = found.map_err(wrong)?;
         if let Some(document) = document
             && tree.choose_document(&Path::default(), Some(document)).map_err(wrong)? != found.0
         {
@@ -475,9 +529,7 @@ impl Choice {
         let similar = path.map(|path| paths(tree, first, &path)).unwrap_or_default();
         match similar.first() {
             Some(similar) => failure.tip(call.did_you_mean(typed, &similar.to_string())),
-            None if call.command() == "ymlio set" && !misses_star(tree, first, address) => {
-                failure.tip(format!("{} adds it", call.with("--create")))
-            }
+            None if adds_keys(call) && !misses_star(tree, first, address) => failure.tip(call.create_adds_it()),
             None => failure,
         }
     }
@@ -510,7 +562,22 @@ impl Choice {
         if let (Wanted::Line { typed, .. }, "several-values", Some(place)) = (wanted, problem.code, problem.place) {
             let with_column = format!("{typed}:{}", place.column);
             let failure = Failure::new(problem.message).in_file(name);
-            return failure.tip(format!("{} takes the first one", call.corrected(typed, &with_column)));
+            return failure.tip(example(format!(
+                "{} takes the first one",
+                call.corrected(typed, &with_column)
+            )));
+        }
+        if let ("ymlio rename", "double-key", Some(place)) = (call.command().as_str(), problem.code, problem.place)
+            && let Some(key) = call.values("words").last()
+        {
+            let (file, line, key) = (shell_word(&source.name), place.line, shell_word(key));
+            let failure = Failure::new(problem.message).in_file(name);
+            return failure.tip(format!("ymlio rename {file}:{line} {key} takes the one on line {line}"));
+        }
+        if problem.code == "double-key"
+            && let Some(tip) = removes_twin(source, tree, &problem)
+        {
+            return Failure::from(Problem { hint: tip, ..problem }).in_file(name);
         }
         if problem.code == "no-such-document"
             && let Some(wrong) = &self.document
@@ -553,27 +620,62 @@ impl Choice {
             Wanted::Path { typed, address }
                 if problem.code.starts_with("no-such") || problem.code.starts_with("not-a") =>
             {
-                let document = self.document_of(tree, address);
-                let exact = tree.locate(document, address).ok().or_else(|| typed.parse().ok());
-                let similar = exact.map(|path| paths(tree, document, &path)).unwrap_or_default();
+                const MOST_DOCUMENTS: usize = 100;
+                let similar_in = |document: usize| {
+                    let exact = tree.locate(document, address).ok().or_else(|| typed.parse().ok());
+                    let similar = exact.map(|path| paths(tree, document, &path)).unwrap_or_default();
+                    Some(similar).filter(|similar| !similar.is_empty())
+                };
+                let others = 0..tree.documents().len().min(MOST_DOCUMENTS);
+                let others = others.filter(|_| self.document.is_none());
+                let similar = [self.document_of(tree, address)].into_iter().chain(others);
+                let similar = similar.into_iter().find_map(similar_in).unwrap_or_default();
                 let tip = |path: &Path| self.did_you_mean(call, (typed, address), &Address::from(path.clone()));
                 similar.iter().map(tip).collect()
             }
             _ => Vec::new(),
         };
         let is_no_list = problem.code == "not-a-list";
+        let is_new_key = similar.is_empty() && problem.code == "no-such-key";
         let failure = Failure::from(problem).in_file(name);
+        if is_new_key && let Some(tip) = self.document_for_new_key(call, tree, wanted) {
+            return failure.tip(tip);
+        }
         if let Wanted::Path { address, .. } = wanted
             && is_no_list
             && let Some(list) = address.list_of_new_item().filter(|list| list.count_stars() == 0)
         {
-            return failure.tip(needs_a_list(source, &list));
+            return failure.tip(needs_a_list(source, tree, self.document_of(tree, &list), &list));
+        }
+        if let Wanted::Path { typed, address } = wanted
+            && is_no_list
+            && similar.is_empty()
+            && self.document.is_none()
+        {
+            return failure.tip(as_condition(call, typed, address).unwrap_or_default());
         }
         match similar.split_first() {
             Some((first, more)) => more
                 .iter()
                 .fold(failure.only_tip(first), |failure, tip| failure.tip(tip)),
             None => failure,
+        }
+    }
+
+    /// How a new key gets into one of several documents.
+    fn document_for_new_key(&self, call: &Call, tree: &Tree, wanted: &Wanted) -> Option<String> {
+        let address = wanted.address().filter(|address| address.count_stars() == 0)?;
+        let is_open = self.document.is_none() && !self.has_all && !self.has_conditions();
+        if !is_open || !adds_keys(call) || tree.documents().len() < 2 {
+            return None;
+        }
+        match tree.documents_without_last(address).as_slice() {
+            [] => None,
+            [number] => Some(format!("{} adds it", call.with(&format!("--document {}", number + 1)))),
+            numbers => Some(format!(
+                "a new key could go into {} documents, choose one with --document",
+                numbers.len()
+            )),
         }
     }
 
@@ -615,27 +717,48 @@ impl Choice {
         };
         let name = words.next().filter(|word| word.contains('/') && !word.contains('{'));
         let first = name.filter(leads_there).unwrap_or(number);
-        failure.tip(call.with(&format!("--document {}", shell_word(first))))
+        failure.tip(example(call.with(&format!("--document {}", shell_word(first)))))
     }
 
     fn document_of(&self, tree: &Tree, address: &Address) -> usize {
         let wanted = self.document.as_deref();
-        let chosen = tree.choose_document(&Path::default(), wanted.or(Some("1")));
+        let chosen = wanted.map(|wanted| tree.choose_document(&Path::default(), Some(wanted)));
         tree.choose(address, wanted)
             .map(|(number, _)| number)
-            .or(chosen)
-            .unwrap_or_default()
+            .or_else(|problem| chosen.unwrap_or(Err(problem)))
+            .unwrap_or_else(|_| tree.closest_document(address))
     }
 }
 
+/// The command that removes the first one of two equal keys. Most programs do not read that one.
+fn removes_twin(source: &Source, tree: &Tree, problem: &Problem) -> Option<String> {
+    if tree.is_template() || source.name == STANDARD_INPUT || tree.text() != source.text {
+        return None;
+    }
+    let is_meant = |double: &DoubleKey| Some(tree.place(tree.node(double.second).span.start)) == problem.place;
+    let first = tree.double_keys().into_iter().find(is_meant)?.first;
+    let first = tree.place(tree.node(first).span.start);
+    let leads_to = |column| tree.locate_line(first.line, column).ok();
+    let place = if leads_to(None).is_some_and(|found| leads_to(Some(first.column)) == Some(found)) {
+        first.line.to_string()
+    } else {
+        format!("{}:{}", first.line, first.column)
+    };
+    let file = shell_word(&source.name);
+    Some(format!(
+        "ymlio delete {file}:{place} removes the first one, which most programs do not read"
+    ))
+}
+
 /// ymlio does not make a list of a single entry, because the program that reads the file may not take one.
-fn needs_a_list(source: &Source, list: &Address) -> String {
+fn needs_a_list(source: &Source, tree: &Tree, document: usize, list: &Address) -> String {
     let dash = "every item of a list has a dash in front of it";
     if source.name == STANDARD_INPUT {
         return dash.into();
     }
     let part = [&source.name, &list.to_string()].map(|word| shell_word(word)).join(" ");
-    format!("{dash}, ymlio edit {part} opens this part")
+    let command = in_document(format!("ymlio edit {part}"), tree, document);
+    format!("{dash}, {command} opens this part")
 }
 
 fn titles_of_documents(tree: &Tree) -> Vec<String> {

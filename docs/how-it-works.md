@@ -53,9 +53,10 @@ If a command changes many files, it changes all of them or none. If it is killed
 - `split` writes out the aliases that lead to another part. It stops if that makes more than 10 MB plus ten times the size of the file,
   because such files are usually made to fill the memory.
 - `ymlio diff` shows the first 1000 differences and says that there are more.
-- `ymlio set` and `ymlio delete` with `[*]` change 2000 values of one file in less than a second. If the whole file is in brackets, as in
-  JSON, or if the entries have anchors or aliases, ymlio checks each one on its own. Then 1000 of them can take a few seconds, and 2000 of
-  them ten seconds or more.
+- `ymlio set` and `ymlio delete` with `[*]` change 2000 values of one file in less than a second. The same goes for JSON files. If a
+  YAML file is in brackets as a whole, or if the entries have anchors or aliases, ymlio checks each one on its own. Then 1000 of them can
+  take a few seconds, and 2000 of them ten seconds or more. So do the direct entries of one long map or list in JSON, as in `[*]` for a file
+  with 2000 keys and no map below them.
 - `ymlio patch` checks each operation on its own. With 1000 operations for a file of 100 KB, that took 10 to 20 seconds on a laptop.
 
 ymlio never connects to the internet and has no settings file. It makes no backup either, so git is your way back. To check it on your own

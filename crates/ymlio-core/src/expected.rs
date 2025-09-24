@@ -2,15 +2,17 @@
 
 use crate::anchors::Unreadable;
 use crate::change::Edit;
+use crate::editor::read_again;
 use crate::entries::{Places, is_gap};
-use crate::lines::line_end;
+use crate::layout::{Layout, check_order};
+use crate::lines::{count_breaks, line_end, lines};
 use crate::parser::template::find_actions;
-use crate::parser::{Options, Templates, parse_with};
 use crate::problem::{Problem, Result};
 use crate::proof::{MISTAKE, difference};
 use crate::tabs::words_before_tabs;
 use crate::text::{Span, excerpt};
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree, Visit, Walk};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug)]
@@ -46,6 +48,15 @@ pub(crate) enum Aliases {
     Gone,
 }
 
+impl Source<'_> {
+    /// Compares two values with what their aliases lead to, and without comments.
+    pub(crate) fn has_same_data(self, tree: &Tree, other: NodeId) -> bool {
+        let mut expected = Expected::documents(vec![Item::Value(self)]);
+        expected.aliases = Aliases::Gone;
+        expected.is_value(tree, other)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Expected<'a> {
     pub(crate) documents: Vec<Item<'a>>,
@@ -55,6 +66,8 @@ pub(crate) struct Expected<'a> {
     deleted: HashSet<NodeId>,
     before: HashMap<NodeId, Vec<Item<'a>>>,
     added: HashMap<NodeId, Vec<Item<'a>>>,
+    /// The old indexes of the entries of a map or a list in their new order.
+    orders: HashMap<NodeId, Vec<usize>>,
     /// Where aliases without an anchor of their own have to point in the old text.
     targets: HashMap<(*const Tree<'a>, NodeId), NodeId>,
     pub(crate) aliases: Aliases,
@@ -90,6 +103,7 @@ impl<'a> Expected<'a> {
             deleted: HashSet::new(),
             before: HashMap::new(),
             added: HashMap::new(),
+            orders: HashMap::new(),
             targets: HashMap::new(),
             aliases: Aliases::Stay,
             inner_anchors_move: false,
@@ -124,6 +138,17 @@ impl<'a> Expected<'a> {
 
     pub(crate) fn add(&mut self, collection: NodeId, new: impl IntoIterator<Item = Item<'a>>) {
         self.added.entry(collection).or_default().extend(new);
+    }
+
+    /// An entry leaves its map and becomes the last one of another map, with everything in it.
+    pub(crate) fn move_entry(&mut self, tree: &'a Tree<'a>, key: NodeId, value: NodeId, to: NodeId) {
+        self.delete(Some(key), value);
+        self.add(to, [key, value].map(|node| Item::Value(Source { tree, node })));
+    }
+
+    /// The entries of a map or a list change their places, and each one keeps its lines and comments.
+    pub(crate) fn reorder(&mut self, collection: NodeId, order: Vec<usize>) {
+        self.orders.insert(collection, order);
     }
 
     /// An alias in a new value must point to an anchor of the old text.
@@ -218,10 +243,10 @@ impl<'a> Expected<'a> {
     }
 
     fn check_comments(&self, after: &Tree) -> Result<usize> {
-        let mut expected = self.comments.clone();
-        let comments = after.comment_texts();
+        let mut expected: Vec<_> = self.comments.iter().map(|text| without_margins(text)).collect();
         // expected in neither of the two
-        let mut found: Vec<_> = comments.chain(self.dropped.iter().copied()).collect();
+        let found = after.comment_texts().chain(self.dropped.iter().copied());
+        let mut found: Vec<_> = found.map(without_margins).collect();
         expected.sort_unstable();
         found.sort_unstable();
         if expected == found {
@@ -231,12 +256,12 @@ impl<'a> Expected<'a> {
             .iter()
             .enumerate()
             .find(|(index, text)| found.get(*index) != Some(*text));
-        let is_lost = |text: &&str| count(&expected, text) > count(&found, text);
+        let is_lost = |text: &&Cow<str>| count(&expected, text) > count(&found, text);
         let message = match lost.map(|(_, text)| text).filter(|text| is_lost(text)) {
             Some(text) => format!("the comment {} would be lost", excerpt(text)),
             None => {
                 let new = found.iter().find(|text| count(&found, text) > count(&expected, text));
-                format!("the comment {} would be new", excerpt(new.copied().unwrap_or_default()))
+                format!("the comment {} would be new", excerpt(new.map_or("", |text| text)))
             }
         };
         Err(Problem::new("other-comment", message, MISTAKE))
@@ -259,17 +284,12 @@ impl<'a> Expected<'a> {
 
     pub(crate) fn prove_text(&self, places: &Places<'a>, edits: &[Edit], after: &str) -> Result<Checked> {
         self.check_edits(places, edits, after)?;
-        let templates = if places.tree.is_template() {
-            Templates::Always
-        } else {
-            Templates::Never
-        };
-        let options = Options {
-            templates,
-            ..Options::default()
-        };
-        let tree = parse_with(after, options);
+        let tree = read_again(after, places.tree.syntax);
         let checked = self.check(&tree)?;
+        let after_places = Places::new(&tree);
+        for (owner, order) in &self.orders {
+            check_order(places, &after_places, *owner, order)?;
+        }
         let words = words_before_tabs(&tree);
         if let Some(word) = words
             .last()
@@ -284,7 +304,7 @@ impl<'a> Expected<'a> {
             ));
         }
         let changes_end = edits.iter().any(|edit| edit.span.end as usize == places.text.len());
-        if changes_end && Places::new(&tree).ends_with_open_line() {
+        if changes_end && after_places.ends_with_open_line() {
             let message = "other programs do not count the last line, which has only blanks";
             return Err(Problem::new("open-line", message, "add a line break at the end"));
         }
@@ -361,6 +381,11 @@ impl<'a> Expected<'a> {
                 areas.push(Span::new(start, places.end(owner)));
             }
         }
+        let layouts = self.orders.keys().filter_map(|id| Layout::of(places, *id).ok());
+        areas.extend(layouts.filter_map(|layout| {
+            let (first, last) = (layout.parts.first()?, layout.parts.last()?);
+            Some(Span::new(first.start as usize, last.end as usize))
+        }));
         for id in self.before.keys() {
             // a new item may go above the comments of the next one
             let Some(entry) = places.entry_of(*id) else { continue };
@@ -392,8 +417,16 @@ impl<'a> Expected<'a> {
     }
 }
 
-fn count(sorted: &[&str], wanted: &str) -> usize {
-    sorted.partition_point(|text| *text <= wanted) - sorted.partition_point(|text| *text < wanted)
+fn count(sorted: &[Cow<str>], wanted: &str) -> usize {
+    sorted.partition_point(|text| **text <= *wanted) - sorted.partition_point(|text| **text < *wanted)
+}
+
+/// The lines of a comment such as `/* */` move with the value that they are in.
+pub(crate) fn without_margins(comment: &str) -> Cow<'_, str> {
+    if count_breaks(comment) == 0 {
+        return comment.into();
+    }
+    lines(comment).map(str::trim).collect::<Vec<_>>().join("\n").into()
 }
 
 /// The template actions must be the same in the same order, and nothing else may look like the start of one.
@@ -493,6 +526,8 @@ enum Frame<'a> {
 #[derive(Clone, Copy)]
 enum Pending<'a> {
     Item(Item<'a>, Option<NodeId>),
+    /// A collection without its entries.
+    Enter(Source<'a>),
     Leave(Source<'a>),
 }
 
@@ -539,6 +574,13 @@ impl<'a> Iterator for Steps<'a, '_> {
                     match items.next() {
                         None => drop(self.open.pop()),
                         Some(Pending::Leave(source)) => return Some(Step::Leave(source)),
+                        Some(Pending::Enter(source)) => {
+                            return Some(Step::Node {
+                                source,
+                                is_copy: false,
+                                stands_for: None,
+                            });
+                        }
                         Some(Pending::Item(Item::Key(key), _)) => return Some(Step::Key(key)),
                         Some(Pending::Item(Item::Nothing, _)) => return Some(Step::Nothing),
                         Some(Pending::Item(Item::Value(source), stands_for)) => self.push(source, false, stands_for),
@@ -559,8 +601,9 @@ impl<'a> Iterator for Steps<'a, '_> {
                     if let Visit::Enter(id) = visit
                         && expected.is_base(tree)
                         && !*is_copy
-                        && (expected.deleted.contains(&id)
+                        && (expected.deleted.contains(&id) && id != *root
                             || expected.replaced.contains_key(&id)
+                            || expected.orders.contains_key(&id)
                             || expected.before.contains_key(&id) && id != *root)
                     {
                         walk.leave_out(id);
@@ -580,12 +623,20 @@ impl<'a> Iterator for Steps<'a, '_> {
                 continue;
             }
             if has_changes {
-                if expected.deleted.contains(&id) {
+                // a moved entry has a walk of its own at its new place
+                if expected.deleted.contains(&id) && id != root {
                     continue;
                 }
                 if let Some(new) = expected.before.get(&id).filter(|_| id != root) {
                     let items = new.iter().map(|item| Pending::Item(*item, None));
                     self.push_items(items.chain([Pending::Item(Item::Value(source), None)]).collect());
+                    continue;
+                }
+                if let Some(order) = expected.orders.get(&id) {
+                    let items = in_order(tree, id, order).map(|node| Item::Value(Source { tree, node }));
+                    let items = items.map(|item| Pending::Item(item, None));
+                    let around = [Pending::Enter(source)].into_iter().chain(items);
+                    self.push_items(around.chain([Pending::Leave(source)]).collect());
                     continue;
                 }
                 if let Some(new) = expected.replaced.get(&id) {
@@ -607,6 +658,15 @@ impl<'a> Iterator for Steps<'a, '_> {
             });
         }
     }
+}
+
+/// The keys and values of a map, or the items of a list.
+fn in_order(tree: &Tree, collection: NodeId, order: &[usize]) -> impl Iterator<Item = NodeId> {
+    let children: Vec<NodeId> = tree.children(collection).collect();
+    let width = if tree.node(collection).kind == Kind::Map { 2 } else { 1 };
+    let entries = order.iter().map(move |index| index * width..(index + 1) * width);
+    let nodes = entries.map(move |entry| children.get(entry).unwrap_or_default().to_vec());
+    nodes.collect::<Vec<_>>().into_iter().flatten()
 }
 
 impl Expected<'_> {

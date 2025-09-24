@@ -1935,6 +1935,11 @@ fn a_change_with_a_deeper_key_keeps_the_question_in_its_tip() {
             tips,
             [format!("if that is right: {same}"), format!("did you mean {deeper}")]
         );
+        let tips = ask(&place, &["set", file, "[**].image", "*:2", "--tag"], &[]);
+        assert_eq!(
+            tips[0],
+            format!("if that is right: {}", same.replace(" q ", " '*:2' --tag "))
+        );
         let tips = ask(&place, &["delete", file, "[**].image"], &[]);
         assert_eq!((tips.len(), tips[0].as_str()), (2, take_away));
     }
@@ -2118,11 +2123,22 @@ fn one_note_counts_the_documents_of_a_file_that_lack_the_value() {
     two.says(
         0,
         &[
-            "7 documents with kind=A have no spec.x and",
-            "1 document with kind=A has no spec.y and",
+            // the other value changes them
+            "7 documents with kind=A have no spec.x\n",
+            "1 document with kind=A has no spec.y\n",
         ],
     );
     assert!(!two.messages.contains("--create"));
+    let folder = Workplace::new(&[("k/a.yml", "kind: A\nx: 1\n"), ("k/b.yml", "kind: A\ny: 1\n")]);
+    let two = folder.run(&["set", "k", "x", "5", "y", "2", "--where", "kind=A"]);
+    two.says(
+        0,
+        &[
+            "note: k/a.yml has no y, --create adds it\n",
+            "note: k/b.yml has no x, --create adds it\n",
+            "2 values in 2 files changed",
+        ],
+    );
 }
 
 /// Runs the first command of ymlio in the tips, as somebody would copy it.

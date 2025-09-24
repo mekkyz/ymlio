@@ -35,8 +35,13 @@ pub(super) fn explain(error: &clap::Error, entry: &Entry, arguments: &[String]) 
             Failure::wrong_use(sentence.strip_prefix("error: ").unwrap_or(sentence))
         }
     };
-    if entry.name == "set" && error.kind() == ErrorKind::UnknownArgument && word.starts_with('-') {
-        return failure.tip(format!("if {word} is the value, put -- in front of it"));
+    let what = match entry.name {
+        "set" => "value",
+        "rename" => "new key",
+        _ => return failure,
+    };
+    if error.kind() == ErrorKind::UnknownArgument && word.starts_with('-') {
+        return failure.tip(format!("if {word} is the {what}, put -- in front of it"));
     }
     failure
 }
@@ -65,7 +70,8 @@ fn unknown_flag(word: &str, entry: &Entry, arguments: &[String]) -> Failure {
     let is_start = |flag: &&str| word.len() > "--no".len() && flag.starts_with(word);
     let known = || flags.iter().map(String::as_str);
     match (known().find(is_start).or_else(|| closest(word, known())), typed) {
-        (Some(flag), Some(typed)) => {
+        // behind a -- it is no flag
+        (Some(flag), Some(typed)) if flag != word => {
             let right = typed.replacen(word, flag, 1);
             failure.tip(format!("did you mean {}", corrected(arguments, typed, &right)))
         }

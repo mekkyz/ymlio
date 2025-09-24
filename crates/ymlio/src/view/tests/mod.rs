@@ -73,11 +73,15 @@ impl Player {
         Player::with(text, (80, 24), Options::default())
     }
 
-    fn with(text: &str, (width, height): (u16, u16), options: Options) -> Player {
+    fn with(text: &str, size: (u16, u16), options: Options) -> Player {
+        Player::with_file("shop.yml", text, size, options)
+    }
+
+    fn with_file(name: &str, text: &str, (width, height): (u16, u16), options: Options) -> Player {
         let folder = new_folder();
-        let file = folder.join("shop.yml");
+        let file = folder.join(name);
         std::fs::write(&file, text).unwrap();
-        let session = Session::new(Some(file), "shop.yml".into(), text.into()).unwrap();
+        let session = Session::new(Some(file), name.into(), text.into()).unwrap();
         let paper = Paper::new(width, height);
         let view = View::new(session, Theme::without_colours(), paper, options);
         let mut player = Player { view, folder };

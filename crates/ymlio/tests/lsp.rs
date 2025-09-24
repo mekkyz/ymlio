@@ -669,6 +669,66 @@ fn an_invisible_character_can_go() {
 }
 
 #[test]
+fn json_with_comments_is_right_and_keeps_them() {
+    let mut editor = start(&[]);
+    let mut version = 0;
+    let mut open = |name: &str, language: &str, text: &str| -> (Vec<String>, Vec<(String, String)>) {
+        version += 1;
+        let uri = format!("file:///w/{version}/{name}");
+        editor.open(&uri, language, text);
+        let found = editor.findings(&uri);
+        let mut lines: Vec<_> = found.iter().map(|finding| finding.line).collect();
+        lines.dedup();
+        let mut offers = Vec::new();
+        for line in lines {
+            for action in editor.actions(&uri, (line, 0), (line, 0), None) {
+                let text = editor.applied(&action);
+                offers.push((action.title, text));
+            }
+        }
+        (found.into_iter().map(|finding| finding.code).collect(), offers)
+    };
+    let right = "{\n  // why\n  \"a\": \"http://x\",\n  \"b\": [1, 1e5,], /* no */\n}\n";
+    for (name, language) in [
+        ("tsconfig.json", "json"),
+        ("tsconfig.json", "jsonc"),
+        (".vscode/settings.json", "json"),
+        ("a.jsonc", "yaml"),
+        ("a.json", "jsonc"),
+        ("untitled", "jsonc"),
+        ("a.json5", "json5"),
+    ] {
+        assert_eq!(open(name, language, right), (vec![], vec![]), "{name} {language}");
+    }
+    let expected = |code: &str, offers: &[(&str, &str)]| {
+        let offers = offers.iter().map(|(title, text)| (title.to_string(), text.to_string()));
+        (vec![code.to_string()], offers.collect::<Vec<_>>())
+    };
+    let comma = "Possible repair, line 3: write a comma behind the entry above";
+    assert_eq!(
+        open("tsconfig.json", "json", "{ // x\n  \"a\": 1\n  \"b\": 2 // y\n}\n"),
+        expected("syntax", &[(comma, "{ // x\n  \"a\": 1,\n  \"b\": 2 // y\n}\n")])
+    );
+    assert_eq!(
+        open("a.json", "json", "{\"a\": 1,}\n"),
+        expected(
+            "extra-comma",
+            &[("Delete the comma behind the last entry", "{\"a\": 1}\n")]
+        )
+    );
+    assert_eq!(
+        open("package.json", "json", "{\"a\": 1} // x\n"),
+        expected("comment-in-json", &[])
+    );
+    // the quote can be missing before or behind the //
+    let unclear = "{\n  \"a\": \"x // y,\n  \"b\": 1 // z\n}\n";
+    assert_eq!(open("tsconfig.json", "json", unclear), expected("syntax", &[]));
+    // YAML, but no JSON
+    assert_eq!(open("a.json", "json", "{a: 1, b: no}\n"), expected("syntax", &[]));
+    bye(editor);
+}
+
+#[test]
 fn a_comment_can_allow_a_value() {
     for (text, line, title, expected) in [
         (

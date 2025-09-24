@@ -642,7 +642,9 @@ fn a_path_for_yq_gets_the_one_for_ymlio() {
         (
             vec!["get", "compose.yml", "services.web.ports[-1]"],
             "the path services.web.ports[-1] needs a number such as [0] in place of [-1]",
-            vec!["items count from the first one, which is [0]"],
+            vec![
+                "items count from the first one, which is [0], and ymlio get --path compose.yml 'services.web.ports[*]' lists them",
+            ],
         ),
     ] {
         let ran = place.run(&arguments);
@@ -1103,4 +1105,348 @@ fn a_command_for_one_value_names_the_keys_and_no_star() {
     place
         .run(&["get", "--path", "c.yml", "services[*]"])
         .expect(0, "services.web\nservices.db\n", &[]);
+}
+
+#[test]
+fn an_item_of_a_map_and_a_key_in_brackets_get_a_command() {
+    let place = place();
+    place.write("p.json", "{\"types\": {\"@types/node\": \"1\"}}\n");
+    place.write("shops/one.yml", COMPOSE);
+    place.write("shops/two.yml", COMPOSE);
+    let item = "services[image=postgres:17].image";
+    let where_ = "'services[*].image' postgres:18 --where 'services[*].image=postgres:17'";
+    let on_map = "tip: [key=value] is an item of a list, for the entries of a map: ymlio";
+    for (arguments, message, tip) in [
+        (
+            vec!["set", "compose.yml", item, "postgres:18"],
+            "this is a map, not a list",
+            format!("{on_map} set compose.yml {where_}\n"),
+        ),
+        (
+            vec!["set", "shops", item, "postgres:18"],
+            "none of the 2 files has services[image=postgres:17].image\n",
+            format!("{on_map} set shops {where_}\n"),
+        ),
+        (
+            vec!["set", "k8s", "spec.*[name=log/x].image", "fluent:2"],
+            "none of the 2 files has",
+            "did you mean ymlio set k8s 'spec[*][name=log/x].image' fluent:2\n".to_string(),
+        ),
+        (
+            vec!["get", "p.json", "types[\"@types/node\"]"],
+            "is written as for yq",
+            "did you mean ymlio get p.json types.@types/node\n".to_string(),
+        ),
+    ] {
+        place.run(&arguments).expect(2, "", &[message, &tip]);
+    }
+    place
+        .run(&[
+            "set",
+            "shops",
+            "services[*].image",
+            "postgres:18",
+            "--where",
+            "services[*].image=postgres:17",
+        ])
+        .says(0, &["2 values in 2 files changed"]);
+}
+
+#[test]
+fn many_images_get_a_new_tag_and_keep_their_names() {
+    const IMAGES: &str = "a: {image: \"io/shop/a:1\"} # one\nb: {image: &b io/shop/b:1@sha256:0a}\nc: {image: *b}\nd: {image: other:1}\n\
+                          e: {image: 'io/shop/e:${TAG:-1}'}\nf: {image: {name: io/shop/f}}\ng: {}\n";
+    let place = Workplace::new(&[("x/one.yml", IMAGES), ("x/two.yml", "image: io/shop/z\n")]);
+    let set = ["set", "x/one.yml", "[*].image", "io/shop/*:2.0", "--tag"];
+    let notes = [
+        "note: x/one.yml: 1 image with the tag in a variable, left as it is\n",
+        "note: x/one.yml: 1 digest (@sha256:…) removed, because the new tag has another one\n",
+        "changed x/one.yml (2 lines changed, 5 stay exactly as they are)\n",
+    ];
+    place.run(&set).expect(0, "", &notes);
+    let expected = IMAGES.replace("a:1\"", "a:2.0\"").replace("b:1@sha256:0a", "b:2.0");
+    assert_eq!(place.read("x/one.yml"), expected);
+    place.run(&set).says(0, &["x/one.yml stays as it is"]);
+    let folder = ["set", "x", "[**].image", "*/z:3", "--tag"];
+    place
+        .run(&folder)
+        .says(0, &["x/two.yml:1  image  changed\n1 value in 1 file changed"]);
+    assert_eq!(place.read("x/one.yml"), expected);
+    let before = place.all();
+    for (more, message) in [
+        (
+            vec!["[*].image", "io/shpo/*:2", "--tag"],
+            "no image at [*].image has the name io/shpo/*",
+        ),
+        (vec!["[*].image", "2.0", "--tag"], "VALUE is a name and a tag"),
+        (
+            vec!["a.image", "*:2", "d.image", "*:2", "--tag"],
+            "one PATH and one VALUE",
+        ),
+        (
+            vec!["a.image", "*:2", "--tag", "--create"],
+            "use --tag or --create, not both",
+        ),
+    ] {
+        let arguments = [&["set", "x/one.yml"], &more[..]].concat();
+        place.run(&arguments).expect(2, "", &[message]);
+    }
+    assert_eq!(place.all(), before);
+}
+
+#[test]
+fn only_a_text_is_an_image() {
+    let place = Workplace::new(&[
+        (
+            "f.yml",
+            "web:\n  image: web:1\n  replicas: 3\n  debug: true\n  cmd: null\n  rate: 1.5\n  note: see web:1\n  ports: [web:1]\n",
+        ),
+        (
+            "f.json",
+            "{\"web\": {\"image\": \"web:1\", \"replicas\": 3, \"debug\": true, \"cmd\": null}}\n",
+        ),
+        ("odd.yml", "image: \"3:1\"\n"),
+        ("nested.yml", "image:\n  image: web:1\n  tag: 1\n"),
+    ]);
+    for (file, path) in [("f.yml", "web[*]"), ("f.json", "web[*]"), ("nested.yml", "[**].image")] {
+        let expected = place.read(file).replacen("web:1", "web:2", 1);
+        let ran = place.run(&["set", file, path, "*:2", "--tag"]);
+        ran.says(0, &["(1 line changed"]);
+        assert!(!ran.messages.contains("note"), "{}", ran.messages);
+        assert_eq!(place.read(file), expected);
+    }
+    let odd = place.run(&["set", "odd.yml", "image", "*:2", "--tag"]);
+    assert_eq!(odd.messages.lines().count(), 2, "{}", odd.messages);
+    assert_eq!(place.read("odd.yml"), "image: \"3:2\"\n");
+    place.run(&["set", "f.yml", "web.replicas", "*:2", "--tag"]).expect(
+        2,
+        "",
+        &["f.yml: no image at web.replicas has the name *\n"],
+    );
+}
+
+#[test]
+fn a_variable_in_the_name_stays_and_one_in_the_tag_keeps_the_image() {
+    const IMAGES: &str = "a: ${REG}/x:1\nb: ${REG:-ghcr.io/shop}/db:1\nc: \"{{ reg }}/y:1\"\nd: $REG/z\ne: web:${TAG}\nf: ${IMAGE}\n\
+                          g: \"db:{{ tag }}\"\nh: {{ image }}\ni: see web:1\n";
+    let place = Workplace::new(&[("f.yml", IMAGES), ("b.yml", "b: ${REG}/db:1\n")]);
+    let set = ["set", "f.yml", "[*]", "*:2", "--tag"];
+    let note = "note: f.yml: 3 images with the tag in a variable, left as they are\n";
+    place
+        .run(&set)
+        .says(0, &[note, "(4 lines changed, 5 stay exactly as they are)"]);
+    let expected = IMAGES.replace("x:1", "x:2").replace("db:1", "db:2");
+    let expected = expected.replace("y:1", "y:2").replace("$REG/z", "$REG/z:2");
+    assert_eq!(place.read("f.yml"), expected);
+    place.run(&set).says(0, &[note, "f.yml stays as it is"]);
+    // the name is compared as it is written
+    place
+        .run(&["set", "b.yml", "b", "ghcr.io/*:2", "--tag"])
+        .says(2, &["no image at b has the name ghcr.io/*"]);
+    place.run(&["set", "b.yml", "b", "${REG}/db:2", "--tag"]).says(0, &[]);
+    assert_eq!(place.read("b.yml"), "b: ${REG}/db:2\n");
+    // the action of a template cannot change
+    place.write(
+        "t.yml",
+        "{{- if .Values.a }}\nimage: {{ .Values.reg }}/web:1\n{{- end }}\n",
+    );
+    let [with_tag, without] = [&["*:2", "--tag"][..], &["x"]].map(|end| {
+        let ran = place.run(&[&["set", "t.yml", "image"], end].concat());
+        (ran.code, ran.messages)
+    });
+    assert_eq!(with_tag, without);
+    assert!(with_tag.1.contains("belongs to this value"), "{}", with_tag.1);
+}
+
+#[test]
+fn a_digest_stays_if_the_tag_is_the_same() {
+    let place = Workplace::new(&[
+        ("x/same.yml", "image: web:2.1@sha256:abc\n"),
+        (
+            "x/alias.yml",
+            "image: &x web:1@sha256:abc\nb: {image: *x}\nc: {image: &y \"web:$TAG\"}\nd: {image: *y}\n",
+        ),
+    ]);
+    place.run(&["set", "x/same.yml", "image", "*:2.1", "--tag"]).expect(
+        0,
+        "",
+        &["x/same.yml stays as it is, nothing is different\n"],
+    );
+    let ran = place.run(&["set", "x", "[**].image", "*:2.1", "--tag"]);
+    let notes = [
+        "note: x: 1 digest (@sha256:…) removed, because the new tag has another one\n",
+        "note: x: 1 image with the tag in a variable, left as it is\n",
+        "x/alias.yml:1  image    changed\nx/alias.yml:2  b.image  changed\n2 values in 1 file changed, 1 is so already\n",
+    ];
+    ran.expect(0, "", &notes);
+    assert_eq!(place.read("x/same.yml"), "image: web:2.1@sha256:abc\n");
+    assert!(
+        place
+            .read("x/alias.yml")
+            .starts_with("image: &x web:2.1\nb: {image: *x}\n")
+    );
+    // an alias to an image that has the tag stays too
+    let base = "x: &x web:2.1@sha256:abc\nb: {image: *x}\nc: {image: web:1}\n";
+    place.write("base.yml", base);
+    place
+        .run(&["set", "base.yml", "[*].image", "*:2.1", "--tag"])
+        .says(0, &["base.yml:3  c.image  changed\n"]);
+    assert_eq!(place.read("base.yml"), base.replace("web:1", "web:2.1"));
+}
+
+#[test]
+fn an_image_whose_tag_is_somewhere_else_stays() {
+    let ci = "steps:\n  - uses: actions/checkout@v4\nimage: cimg/node:<<parameters.version>>\n\
+              db: {image: 'pg:$[[ inputs.tag ]]'}\nweb: {image: shop/web:1}\n";
+    let values = "web:\n  image: shop/web\n  tag: \"1.9\"\ncart: {image: shop/cart:1.9}\n";
+    let place = Workplace::new(&[
+        ("ci.yml", ci),
+        ("values.yml", values),
+        ("x/web.yml", "image: shop/web:1\n"),
+        ("x/log.yml", "image: ${LOG:-fluent:3}\n"),
+    ]);
+    let action = place.run(&["set", "ci.yml", "steps[*].uses", "*:2", "--tag"]);
+    action.says(2, &["ci.yml: no image at steps[*].uses has the name *"]);
+    let ran = place.run(&["set", "ci.yml", "[**].image", "*:2", "--tag"]);
+    ran.says(0, &["ci.yml: 2 images with the tag in a variable, left as they are"]);
+    assert_eq!(place.read("ci.yml"), ci.replace("shop/web:1", "shop/web:2"));
+    let ran = place.run(&["set", "values.yml", "[*].image", "*:2", "--tag"]);
+    ran.says(
+        0,
+        &["values.yml: 1 image not changed, because its tag is in the key beside it"],
+    );
+    assert_eq!(place.read("values.yml"), values.replace("cart:1.9", "cart:2"));
+    // the variable could have this name, but a typo is more likely
+    let ran = place.run(&["set", "x", "[**].image", "shpo/*:2", "--tag"]);
+    ran.says(2, &["x: no image at [**].image has the name shpo/*"]);
+    let ran = place.run(&["set", "x", "[**].image", "shop/*:2@", "--tag"]);
+    ran.says(2, &["with --tag, VALUE is a name and a tag"]);
+}
+
+#[test]
+fn an_image_that_is_not_there_is_named_as_typed() {
+    let place = Workplace::new(&[
+        ("a.yml", "a: web:1\nb: {c: {d: web:1}}\n"),
+        ("several.yml", "kind: A\nimage: web:1\n---\nkind: B\nimage: web:1\n"),
+        ("k/a.yml", "kind: A\nimage: web:1\n"),
+    ]);
+    for (arguments, message, command) in [
+        (vec!["a.yml:1"], "no image at a.yml:1 has", "a.yml:1"),
+        (vec!["a.yml:2"], "no image at a.yml:2 has", "a.yml:2"),
+        (vec!["a.yml:1", "--where", "a"], "no image at a.yml:1 has", "a.yml:1"),
+        (vec!["a.yml", "b[*]"], "a.yml: no image at b[*] has", "a.yml 'b[*]'"),
+        (
+            vec!["several.yml", "image", "--document", "2"],
+            "several.yml: no image at image has",
+            "several.yml image --document 2",
+        ),
+        (
+            vec!["several.yml", "image", "--where", "kind=B", "--without", "kind=A"],
+            "several.yml: no image at image has",
+            "several.yml image --where kind=B --without kind=A",
+        ),
+        (
+            vec!["several.yml", "image", "--all-documents"],
+            "several.yml: no image at image has",
+            "several.yml image --where image",
+        ),
+        (
+            vec!["k", "[**].image"],
+            "k: no image at [**].image has",
+            "k '[**].image'",
+        ),
+    ] {
+        let at = arguments.iter().position(|word| word.starts_with("--"));
+        let (words, flags) = arguments.split_at(at.unwrap_or(arguments.len()));
+        let ran = place.run(&[&["set"], words, &["db:2", "--tag"], flags].concat());
+        let expected = format!("error: {message} the name db\n\n  tip: ymlio paths {command} lists what is there\n");
+        assert_eq!((ran.code, ran.messages), (2, expected), "{arguments:?}");
+        let words: Vec<&str> = command.split(' ').map(|word| word.trim_matches('\'')).collect();
+        let listed = place.run(&[&["paths"], &words[..]].concat());
+        assert!(listed.code == 0 && listed.output.contains("web:1"), "{command}");
+    }
+    let ran = place.run_with("a: web:1\n", &["set", "-:1", "db:2", "--tag"]);
+    assert_eq!(ran.messages, "error: no image at -:1 has the name db\n");
+    // what --without leaves out is no mistake, as without --tag
+    for file in ["several.yml", "k", "k/a.yml"] {
+        let ran = place.run(&["set", file, "image", "db:2", "--tag", "--without", "kind"]);
+        ran.says(0, &["left out by --without\n"]);
+    }
+}
+
+#[test]
+fn a_new_tag_adds_no_key_and_a_typo_is_named() {
+    let place = Workplace::new(&[
+        ("a.yml", "image: web:1\n"),
+        ("b.yml", "x: {image: web:1}\ny: {image: web:1}\n"),
+        ("several.yml", "image: web:1\n---\nimage: web:1\n"),
+        ("k/a.yml", "image: web:1\nx: {image: web:1}\n"),
+        ("k/b.yml", "image: web:1\n"),
+    ]);
+    let before = place.all();
+    // the same error and the same correction as without --tag
+    for (file, path, flags) in [
+        ("a.yml", "iamge", vec![]),
+        ("a.yml", "image[0]", vec![]),
+        ("b.yml", "[*].iamge", vec![]),
+        ("b.yml", "x.iamge", vec![]),
+        ("several.yml", "iamge", vec![]),
+        ("several.yml", "iamge", vec!["--document", "2"]),
+        ("several.yml", "iamge", vec!["--all-documents"]),
+        ("several.yml", "iamge", vec!["--where", "image"]),
+        ("several.yml", "iamge.x", vec![]),
+        ("several.yml", "other", vec![]),
+        ("k", "iamge", vec![]),
+        ("k", "[*].iamge", vec![]),
+        ("k", "[**].iamge", vec![]),
+    ] {
+        let run = |end: &[&str]| {
+            let ran = place.run(&[&["set", file, path], end, &flags].concat());
+            assert_eq!(ran.code, 2, "{file} {path} {end:?} {}", ran.messages);
+            ran.messages
+        };
+        let plain = run(&["1.2"]).replace(" 1.2", " '*:2' --tag");
+        let adds_key = |line: &str| line.contains("--create") || line.contains("a new key");
+        let plain: Vec<&str> = plain.lines().filter(|line| !adds_key(line)).collect();
+        assert_eq!(run(&["*:2", "--tag"]).trim_end(), plain.join("\n").trim_end());
+    }
+    // these add a key without --tag
+    for (file, path, message) in [
+        (
+            "a.yml",
+            "other",
+            "a.yml: there is nothing at other: the keys are image\n",
+        ),
+        ("a.yml", "a.b", "a.yml: there is nothing at a: the keys are image\n"),
+        (
+            "b.yml",
+            "[*].other",
+            "b.yml: none of the 2 entries at [*] has [*].other\n",
+        ),
+        ("b.yml", "x.image[+]", "b.yml: there is nothing at x.image[+]"),
+        ("k", "[*].other", "none of the 3 entries at [*] has [*].other\n"),
+    ] {
+        let ran = place.run(&["set", file, path, "*:2", "--tag"]);
+        ran.expect(2, "", &[message]);
+        assert!(!ran.messages.contains("--create"), "{}", ran.messages);
+    }
+    place
+        .run(&["set", "several.yml", "other", "*:2", "--tag", "--where", "image"])
+        .expect(2, "", &["no document with image has other\n"]);
+    assert_eq!(place.all(), before);
+}
+
+#[test]
+fn many_different_images_change_quickly() {
+    let start = std::time::Instant::now();
+    let text = |tag: &str| {
+        let service = |number: usize| format!("  s{number}:\n    image: shop/web{number}:{tag}\n    restart: always\n");
+        format!("services:\n{}", (0..2_000).map(service).collect::<String>())
+    };
+    let place = Workplace::new(&[("a.yml", &text("1"))]);
+    place
+        .run(&["set", "a.yml", "services[*].image", "shop/*:2", "--tag"])
+        .says(0, &["(2000 lines changed, 4001 stay exactly as they are)"]);
+    assert!(place.read("a.yml") == text("2"));
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }

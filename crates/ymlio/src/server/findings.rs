@@ -5,7 +5,7 @@ use super::message::{Field, Places};
 use std::collections::{HashMap, HashSet};
 use ymlio_core::json::string;
 use ymlio_core::lint::{Finding, Report, Rule, likely_text};
-use ymlio_core::{DoubleKey, Place, Problem, Span, parse};
+use ymlio_core::{DoubleKey, Json, Place, Problem, Span, parse_as};
 
 /// An editor gets all of them again after each change, and 100,000 are 28 MB.
 const MOST_FINDINGS: usize = 1000;
@@ -63,6 +63,7 @@ const START: Place = Place {
 pub(super) struct Shown<'t> {
     pub uri: &'t str,
     pub text: &'t str,
+    pub json: Json,
     pub places: &'t Places<'t>,
     abilities: Abilities,
     /// For each key that is there again, the range of the first one.
@@ -70,10 +71,16 @@ pub(super) struct Shown<'t> {
 }
 
 impl<'t> Shown<'t> {
-    pub(super) fn new(uri: &'t str, text: &'t str, places: &'t Places<'t>, abilities: Abilities) -> Shown<'t> {
+    pub(super) fn new(
+        uri: &'t str,
+        (text, json): (&'t str, Json),
+        places: &'t Places<'t>,
+        abilities: Abilities,
+    ) -> Shown<'t> {
         Shown {
             uri,
             text,
+            json,
             places,
             abilities,
             first_keys: HashMap::new(),
@@ -86,7 +93,7 @@ impl<'t> Shown<'t> {
         if !self.abilities.jumps || twice.is_empty() {
             return self;
         }
-        let tree = parse(self.text);
+        let tree = parse_as(self.text, self.json);
         let keys = tree.double_keys().into_iter();
         let spans =
             keys.map(|DoubleKey { first, second }| (tree.node(first).span, tree.node(second).span.start as usize));
