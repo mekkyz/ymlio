@@ -37,7 +37,7 @@ class Note(NamedTuple):
 
 
 def open(file: Union[str, "os.PathLike[str]"]) -> "Yaml":
-    """Reads a YAML file. It stays as it is until save."""
+    """Reads a YAML file, or a TOML file such as Cargo.toml. It stays as it is until save."""
     name = os.fspath(file)
     try:
         with io.open(name, "rb") as opened:
@@ -62,7 +62,7 @@ class Yaml:
             except UnicodeDecodeError as error:
                 line = error.object.count(b"\n", 0, error.start) + 1
                 message = f"{_file or 'this'} is not UTF-8 text, save it as UTF-8 (line {line})"
-                raise Problem(message, line, "not-yaml") from None
+                raise Problem(message, line, "not-valid") from None
         self._name = _file
         # the script can change its folder before it saves
         self._place = _file if _file is None or os.path.isabs(_file) else os.path.join(os.getcwd(), _file)
@@ -118,7 +118,7 @@ class Yaml:
         """Changes a value or adds a key.
 
         `create` also adds the keys on the way. `replace` allows a text in place of a number, and a single value in
-        place of a whole list or dict. `yaml` reads the value as YAML.
+        place of a whole list or dict. `yaml` reads the value as YAML, or as TOML in a TOML file.
         """
         _check(value)
         if yaml and not isinstance(value, str):

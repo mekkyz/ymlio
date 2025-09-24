@@ -17,11 +17,14 @@ const OPEN_CODES: &[&str] = &[
     "long-key",
     "lost-anchor",
     "merge-without-map",
+    "no-null",
+    "no-place",
     "no-such-document",
     "no-such-item",
     "no-such-key",
     "not-a-list",
     "not-a-map",
+    "not-a-table",
     "other-action",
     "other-type",
     "several-documents",
@@ -30,10 +33,12 @@ const OPEN_CODES: &[&str] = &[
     "template",
     "template-action",
     "through-alias",
+    "too-deep",
     "too-large",
     "wrong-character",
     "wrong-path",
     "wrong-step",
+    "whole-table",
     "wrong-value",
 ];
 
@@ -70,6 +75,7 @@ pub(super) fn without_values(mut failure: Failure, path: &str) -> Failure {
         message.text = match code {
             "" => continue,
             "broken" => format!("this is not valid YAML (line {})", line.unwrap_or(1)),
+            "broken-toml" => format!("this is not valid TOML (line {})", line.unwrap_or(1)),
             "broken-value" => format!("{start}the new value is not valid YAML"),
             "other-comment" => format!("{start}a comment would be lost"),
             "unknown-alias" => format!("{start}an alias has no anchor before it"),
@@ -140,6 +146,8 @@ pub(super) fn error_text(message: &Message, language: Language) -> String {
             text.push_str(&format!(", {tip}"));
         } else if tip.starts_with("--create adds") {
             text.push_str(&format!(", {create} adds it as a new key"));
+        } else if tip.starts_with("name a key in it") {
+            text.push_str(", so name a key in it");
         } else if tip.starts_with("every entry is [*]") {
             text.push_str(", every entry is [*]");
         } else if tip.starts_with("did you mean ") && !names_the_right_one {
@@ -185,8 +193,8 @@ pub(super) fn code(cause: Cause, is_saving: bool) -> &'static str {
         "changed" => "file-changed",
         _ if is_saving => "not-written",
         _ if cause.is_missing => "missing",
-        "broken" => "not-yaml",
-        "broken-value" | "wrong-value" => "wrong-value",
+        "broken" | "broken-toml" => "not-valid",
+        "broken-value" | "no-null" | "not-a-table" | "too-deep" | "wrong-value" => "wrong-value",
         "double-key" | "several-documents" | "several-items" | "several-places" => "several-places",
         "no-such-document" | "no-such-item" | "no-such-key" | "wrong-path" | "wrong-step" => "wrong-path",
         "other-type" => "other-type",

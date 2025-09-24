@@ -2,6 +2,7 @@
 
 mod data;
 mod edit;
+mod json;
 mod reader;
 mod scalar;
 #[cfg(feature = "second-opinion")]
@@ -11,6 +12,8 @@ mod show;
 mod tests;
 
 pub(crate) use edit::{delete, finish, set};
+pub(crate) use json::from_json;
+pub use json::is_toml_value;
 pub use reader::parse_toml;
 pub(crate) use scalar::value;
 pub(crate) use show::get;

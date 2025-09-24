@@ -21,7 +21,9 @@ use std::io::{IsTerminal, Read};
 use value::{is_same_number, single_as_json, value_as_json, word_as_json};
 use words::{code, error, error_text, is_key_with_dot, note, note_text, without_values};
 use ymlio_core::reader::Meaning;
-use ymlio_core::{Action, Changed, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, json, parse};
+use ymlio_core::{
+    Action, Changed, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, is_toml_value, json, parse, reads_as_toml,
+};
 
 /// Prints the answer as one line of JSON. Only a request that cannot be understood is a failure.
 pub(crate) fn answer(words: &[String]) -> Result<Answer> {
@@ -54,7 +56,8 @@ pub(crate) fn answer(words: &[String]) -> Result<Answer> {
 
 impl Request {
     fn answer(&self) -> Result<String> {
-        if !matches!(self.task, Task::Save(_)) {
+        let name = self.file.as_deref().unwrap_or_default();
+        if !matches!(self.task, Task::Save(_)) && !reads_as_toml(name, &self.text) {
             self.check_comments()?;
         }
         // these functions need a call for their tips, which are not in the answer
@@ -97,7 +100,7 @@ impl Request {
     fn change(&self, call: &Call, steps: &[Step], way: Way) -> Result<String> {
         let mut source = self.source();
         if steps.is_empty() {
-            source.tree().map_err(|failure| without_values(failure, ""))?;
+            source.any_tree().map_err(|failure| without_values(failure, ""))?;
         }
         let mut notes = Vec::new();
         for step in steps {
@@ -159,7 +162,7 @@ impl Request {
 
     /// `None` if nothing changes.
     fn make(&self, call: &Call, source: &Source, step: &Step, way: Way) -> Result<Option<Changed>> {
-        let tree = source.tree()?;
+        let tree = source.any_tree()?;
         let wanted = wanted_at(call, &step.path)?;
         let new = step.value.as_ref().filter(|_| !way.is_yaml);
         if new.is_some_and(|new| self.is_there_already(call, source, &tree, &wanted, new)) {
@@ -167,6 +170,14 @@ impl Request {
         }
         if way.creates_path {
             self.check_dots(call, source, &tree, &wanted)?;
+        }
+        if let Some(Value::Text(text)) = &step.value
+            && way.is_yaml
+            && tree.is_toml()
+            && !is_toml_value(text)
+        {
+            let message = format!("{}: the new value is not valid TOML", step.path);
+            return Err(because(message, "wrong-value"));
         }
         let (work, read_as) = match &step.value {
             None => (Work::Delete { wanted }, ReadAs::Text),
@@ -180,7 +191,11 @@ impl Request {
                 return Err(because(message, "wrong-value"));
             }
             Some(Value::Word(json) | Value::Several(json)) => {
-                let value = tree.write_json(&parse_json(json)).unwrap_or_default();
+                let written = tree.write_json(&parse_json(json));
+                let value = written.map_err(|problem| {
+                    let message = format!("{}: {}", step.path, problem.message);
+                    Problem { message, ..problem }
+                })?;
                 (Work::Set { wanted, value }, ReadAs::Yaml)
             }
         };
@@ -205,7 +220,7 @@ impl Request {
     /// The value for the script, or the text of it.
     fn get(&self, call: &Call, path: &str, is_source: bool) -> Result<String> {
         let (source, choice) = (self.source(), self.choice());
-        let tree = source.tree()?;
+        let tree = source.any_tree()?;
         let wanted = wanted_at(call, path)?;
         if wanted.address().is_some_and(|address| address.count_stars() > 0) {
             let message = format!("{path} means several values and get gives only one, paths lists all of them");
@@ -227,7 +242,7 @@ impl Request {
 
     fn paths(&self, call: &Call, path: &str) -> Result<String> {
         let source = self.source();
-        let tree = source.tree()?;
+        let tree = source.any_tree()?;
         let found = paths::listed(call, &self.choice(), &source, &tree, &wanted_at(call, path)?)?;
         let names = document_names(&tree);
         let mut entries = Vec::new();
@@ -236,7 +251,8 @@ impl Request {
             let text = |value| tree.resolve(value).map(|id| json::string(tree.raw(tree.node(id).span)));
             let is_template = |problem: &Problem| problem.code == "template-action";
             // an empty map can get entries from an action in it
-            let is_open = tree.node(found.value).is_collection()
+            let is_open = tree.is_template()
+                && tree.node(found.value).is_collection()
                 && tree.get(document, &path).is_err_and(|problem| is_template(&problem));
             let value = match value_as_json(&tree, found.value, self.language) {
                 Ok(value) if !is_open => value,
@@ -300,9 +316,12 @@ fn wanted_at(call: &Call, path: &str) -> Result<Wanted> {
 /// What a value is in YAML 1.2.
 fn kind(tree: &Tree, value: NodeId) -> &'static str {
     let is = |name| tree.is_tagged(value, name);
+    let in_toml = tree.meaning_in_toml(value);
     match tree.node(value).kind {
         Kind::Map => "map",
         Kind::List => "list",
+        _ if matches!(in_toml, Some(Meaning::Boolean(_))) => "bool",
+        _ if matches!(in_toml, Some(Meaning::Integer(_) | Meaning::Float(_))) => "number",
         _ if is("null") => "null",
         _ if is("bool") => "bool",
         _ if is("int") || is("float") => "number",
@@ -312,7 +331,8 @@ fn kind(tree: &Tree, value: NodeId) -> &'static str {
 
 /// YAML 1.2 has no dates, but many programs read them.
 fn is_date(tree: &Tree, value: NodeId) -> bool {
-    tree.reading(value).yaml11 == Meaning::Date || tree.is_tagged(value, "timestamp")
+    tree.meaning_in_toml(value).unwrap_or(tree.reading(value).yaml11) == Meaning::Date
+        || tree.is_tagged(value, "timestamp")
 }
 
 /// Stops at what nobody would see in a script: a text in place of a number, or a single value in place of many.

@@ -1,7 +1,7 @@
 //! Changes of a TOML text. Each one is proven by reading the new text again.
 
 use super::data::Data;
-use super::scalar::{Quotes, Type, type_of, written, written_key};
+use super::scalar::{NORMAL, Quotes, Type, type_of, written, written_key};
 use super::{Origin, Statement, parse_toml};
 use crate::change::{Action, Change, Changed, Edit, apply};
 use crate::editor::{Done, ReadAs, SetOptions};
@@ -194,11 +194,6 @@ impl Value {
         })
     }
 }
-
-const NORMAL: Quotes = Quotes {
-    is_literal: false,
-    is_long: false,
-};
 
 /// A word that is no TOML is a text, as in YAML.
 fn new_value(tree: &Tree, old: Option<NodeId>, value: &str, read_as: ReadAs) -> Result<Value> {
@@ -507,7 +502,7 @@ impl Adding<'_, '_> {
         };
         let Some(lines) = lines else {
             let message = format!("{} is a list of tables, so a new item has to be one", self.path_around);
-            return Err(Problem::new("not-a-map", message, "write it as { key = \"value\" }"));
+            return Err(Problem::new("not-a-table", message, "write it as { key = \"value\" }"));
         };
         Ok(self.at_end(&format!("[[{name}]]"), &lines))
     }

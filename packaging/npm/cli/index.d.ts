@@ -25,7 +25,7 @@ export interface SetOptions extends InDocument {
   create?: boolean;
   /** Allows a text in place of a number, and a single value in place of a whole list or object. */
   replace?: boolean;
-  /** Reads the value as YAML. */
+  /** Reads the value as YAML, or as TOML in a TOML file. */
   yaml?: boolean;
 }
 
@@ -53,7 +53,7 @@ export type Code =
   | "no-program"
   | "not-possible"
   | "not-written"
-  | "not-yaml"
+  | "not-valid"
   | "other-type"
   | "several-places"
   | "template"
@@ -70,7 +70,7 @@ export class Problem extends Error {
 /** The path leads to nothing. */
 export class Missing extends Problem {}
 
-/** Reads a YAML file, by its name or a `file:` URL. It stays as it is until `save`. */
+/** Reads a YAML file, or a TOML file such as Cargo.toml, by its name or a `file:` URL. It stays as it is until `save`. */
 export function open(file: string | { readonly href: string }): Yaml;
 
 /** A YAML text, with or without a file. A path looks like `services.web.ports[0]`. */

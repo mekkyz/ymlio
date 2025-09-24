@@ -18,6 +18,7 @@ use crate::problem::{Problem, Result};
 use crate::put::{Site, edit, no_way, with_value};
 use crate::reader::Meaning;
 use crate::template;
+use crate::toml;
 use crate::tree::{Kind, NodeId, Tree};
 use crate::write::{Braces, in_braces, in_lines, is_json, parse_plain};
 
@@ -76,9 +77,14 @@ impl Tree<'_> {
         self.problems().is_empty() && is_json(&Places::new(self))
     }
 
-    /// Writes a JSON value as [`Editor::patch`] writes it into this text. `None` if there is no value.
-    pub fn write_json(&self, json: &Tree) -> Option<String> {
-        written(&Places::new(self), json, json.first_root()?)
+    /// Writes a JSON value as [`Editor::patch`] writes it into this text, or as TOML for a TOML text.
+    pub fn write_json(&self, json: &Tree) -> Result<String> {
+        let nothing = || Problem::new("no-value", "there is no value", "");
+        let value = json.first_root().ok_or_else(nothing)?;
+        if self.is_toml() {
+            return toml::from_json(json, value);
+        }
+        written(&Places::new(self), json, value).ok_or_else(nothing)
     }
 }
 

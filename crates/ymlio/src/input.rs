@@ -2,7 +2,7 @@
 
 use crate::broken;
 use crate::command_line::{Call, shell_word};
-use crate::failure::{Failure, Result};
+use crate::failure::{Cause, Failure, Result};
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
 use crate::output::say_messages;
 use std::fs;
@@ -208,8 +208,12 @@ pub(crate) fn parse_named<'text>(name: &str, text: &'text str) -> Tree<'text> {
 /// Reads a text as TOML, and explains a broken one.
 fn valid_toml<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
     parse_toml(text).valid().map_err(|problem| {
+        let cause = Cause {
+            code: "broken-toml",
+            ..Cause::from(&problem)
+        };
         let failure = Failure::new(format!("this is not valid TOML: {problem}")).in_file(name);
-        failure.tip(problem.hint)
+        failure.because(cause).tip(problem.hint)
     })
 }
 

@@ -173,7 +173,7 @@ function decode(bytes, name) {
   if (again.equals(buffer)) return text;
   const before = buffer.subarray(0, buffer.findIndex((byte, index) => byte !== again[index]));
   const line = before.filter((byte) => byte === 10).length + 1;
-  throw new Problem(`${name ?? "this"} is not UTF-8 text, save it as UTF-8 (line ${line})`, line, "not-yaml");
+  throw new Problem(`${name ?? "this"} is not UTF-8 text, save it as UTF-8 (line ${line})`, line, "not-valid");
 }
 
 function checkPath(path) {

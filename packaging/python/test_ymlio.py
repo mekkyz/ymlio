@@ -343,7 +343,7 @@ class Problems(Case):
 
     def test_the_page_has_every_code(self):
         self.assertEqual(self.stops(ymlio.Missing, ymlio.Yaml(COMPOSE).get, "x").code, "missing")
-        self.assertEqual(self.stops(ymlio.Problem, ymlio.Yaml, b"a: \xff").code, "not-yaml")
+        self.assertEqual(self.stops(ymlio.Problem, ymlio.Yaml, b"a: \xff").code, "not-valid")
         self.assertEqual(self.stops(ymlio.Problem, ymlio.Yaml("a: 1").save).code, "no-file")
         page = (ROOT / "docs" / "python.md").read_text(encoding="utf-8")
         table = page.partition("| `code` |")[2].partition("\n\n")[0]

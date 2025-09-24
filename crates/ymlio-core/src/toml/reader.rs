@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// Tables in tables. Real files need fewer than ten.
-const DEEPEST: u32 = 200;
+pub(super) const DEEPEST: u32 = 200;
 
 /// Reads a text as TOML. Always returns a tree, a mistake is in [`Tree::problems`].
 pub fn parse_toml(text: &str) -> Tree<'_> {

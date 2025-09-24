@@ -1,6 +1,8 @@
+use super::is_toml_value;
 use super::parse_toml;
 use crate::lint::{Rule, lint_toml};
-use crate::{Editor, Path, ReadAs, SetOptions};
+use crate::reader::Meaning;
+use crate::{Editor, Path, ReadAs, SetOptions, parse};
 
 const CARGO: &str = "\
 # The license of this file
@@ -358,7 +360,7 @@ fn what_is_not_clear_is_refused() {
         ("bin", "[]", "whole-table"),
         ("x.y", "1", "missing-steps"),
         ("package.name.x", "1", "not-a-map"),
-        ("bin[+]", "1", "not-a-map"),
+        ("bin[+]", "1", "not-a-table"),
         ("package.x", "[1", "unclosed-bracket"),
         ("package.x", "1\ny = 2", "several-values"),
     ] {
@@ -453,4 +455,50 @@ fn lint_knows_the_traps_that_are_left() {
     assert_eq!(rules("a = 1\na = 2\n"), [Rule::DuplicateKey]);
     assert_eq!(rules("a = no\n"), [Rule::Syntax]);
     assert_eq!(rules("a = \"x\u{200B}y\"\n"), [Rule::InvisibleCharacter]);
+}
+
+#[test]
+fn each_word_has_its_meaning() {
+    for (word, meaning) in [
+        ("+1_000", Meaning::Integer(Some(1000))),
+        ("-0", Meaning::Integer(Some(0))),
+        ("0xFF_ff", Meaning::Integer(Some(65535))),
+        ("0o17", Meaning::Integer(Some(15))),
+        ("0b11", Meaning::Integer(Some(3))),
+        ("1_0.5e-1", Meaning::Float(1.05)),
+        ("-inf", Meaning::Float(f64::NEG_INFINITY)),
+        ("false", Meaning::Boolean(false)),
+        ("10:20:30", Meaning::Date),
+        ("'1'", Meaning::Text),
+    ] {
+        let text = format!("a = {word}\n");
+        let tree = parse_toml(&text);
+        let value = tree.find(0, &"a".parse().unwrap()).unwrap().value;
+        assert_eq!(tree.meaning_in_toml(value), Some(meaning), "{word}");
+    }
+    let yaml = parse("a: 1\n");
+    assert_eq!(yaml.meaning_in_toml(yaml.first_root().unwrap()), None);
+}
+
+#[test]
+fn a_json_value_is_written_as_toml() {
+    let tree = parse_toml("");
+    for (json, expected) in [
+        (
+            "{\"a b\": [1, -1.5, true, []], \"c\": {}}",
+            Some("{ \"a b\" = [1, -1.5, true, []], c = {} }"),
+        ),
+        ("\"a\\\"b\\u0001\"", Some("\"a\\\"b\\u0001\"")),
+        ("[\"a\\nb\"]", Some("[\"\"\"\na\nb\"\"\"]")),
+        ("[1, {\"a\": null}]", None),
+    ] {
+        let written = tree.write_json(&parse(json));
+        assert_eq!(written.as_deref().ok(), expected, "{json}");
+        assert!(written.is_err() || is_toml_value(&written.unwrap()), "{json}");
+    }
+    let deep = format!("{}1{}", "[".repeat(201), "]".repeat(201));
+    assert_eq!(tree.write_json(&parse(&deep)).unwrap_err().code, "too-deep");
+    for wrong in ["", "1 # a", "1\nb = 2", "a"] {
+        assert!(!is_toml_value(wrong), "{wrong}");
+    }
 }

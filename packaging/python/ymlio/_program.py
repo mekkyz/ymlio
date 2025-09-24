@@ -17,7 +17,7 @@ Code = Literal[
     "no-program",
     "not-possible",
     "not-written",
-    "not-yaml",
+    "not-valid",
     "other-type",
     "several-places",
     "template",

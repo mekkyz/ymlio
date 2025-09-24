@@ -808,7 +808,7 @@ fn each_problem_has_a_code_that_stays() {
         (get(text, "l[3]"), "missing"),
         (question("get", two, "\"5\"", &path("a")), "wrong-path"),
         (change(text, &[set_text("x.y", "1")], ""), "missing"),
-        (get("a: [1\nb: 2\n", "a"), "not-yaml"),
+        (get("a: [1\nb: 2\n", "a"), "not-valid"),
         (get(text, "a[b"), "wrong-path"),
         (get("a.b: 1\n", "a.b"), "wrong-path"),
         (get(two, "a"), "several-places"),
@@ -836,6 +836,220 @@ fn each_problem_has_a_code_that_stays() {
         let answer = save(&place, file, "a: 5\n", "a: 3\n");
         assert_eq!(answer.at("error.code"), code, "{}", answer.0);
     }
+}
+
+const TOML: &str = "# one\n[package]\nname = \"shop\"\nversion = '1.4.0'   # two\nedition = 2024\nmask = 0xFF_FF\nrate = 1_000.5\n\
+                    when = 2026-01-02\non = true\n\n[dependencies]\nserde = { version = \"1.0\", features = [\"derive\"] }\n\n\
+                    [[bin]]\nname = \"server\"\n\n[[bin]]\nname = \"worker\"\n";
+
+/// A question about a TOML file.
+#[track_caller]
+fn in_toml(task: &str, text: &str, more: &str) -> Json {
+    let text = string(text);
+    ask(
+        &Workplace::new(&[]),
+        &format!("\"do\": \"{task}\", \"file\": \"a.toml\", \"text\": {text}, \"document\": null, {more}"),
+    )
+}
+
+#[track_caller]
+fn change_toml(text: &str, step: &str, arguments: &str) -> Json {
+    let switch = |name: &str| arguments.contains(&format!("{name}=True"));
+    let more = format!(
+        "\"steps\": [{step}], \"create\": {}, \"replace\": {}, \"yaml\": {}",
+        switch("create"),
+        switch("replace"),
+        switch("yaml")
+    );
+    in_toml("change", text, &more)
+}
+
+#[test]
+fn a_toml_file_has_values_with_their_types() {
+    let get = |path: &str| in_toml("get", TOML, &format!("\"path\": {}", string(path)));
+    assert_eq!(
+        get("package").at("value"),
+        "{\"name\": \"shop\", \"version\": \"1.4.0\", \"edition\": 2024, \"mask\": 65535, \"rate\": 1000.5, \
+         \"when\": \"2026-01-02\", \"on\": true}"
+    );
+    assert_eq!(
+        get("bin").at("value"),
+        "[{\"name\": \"server\"}, {\"name\": \"worker\"}]"
+    );
+    get("package.x").fails(
+        "a.toml: there is nothing at package.x: the keys are name, version, edition, mask, rate, when, on (line 2)",
+        "2",
+        true,
+    );
+    let paths = in_toml("paths", TOML, "\"path\": \"bin[*].name\"");
+    assert_eq!(
+        (paths.at("entries[1].value"), paths.at("entries[1].line")),
+        ("worker".into(), "18".into())
+    );
+    let source = in_toml("source", TOML, "\"path\": \"package.mask\"");
+    assert_eq!(source.at("source"), "0xFF_FF");
+}
+
+/// The command reads a new value as TOML with `--yaml`.
+#[test]
+fn a_toml_file_gets_the_same_changes_as_from_the_command() {
+    for (path, value, typed, flag) in [
+        ("package.version", "\"1.5.0\"", "1.5.0", "--text"),
+        ("package.name", "\"a \\\"b\\\"\"", "a \"b\"", "--text"),
+        ("package.edition", "2027", "2027", "--yaml"),
+        ("package.on", "false", "false", "--yaml"),
+        ("package.license", "\"MIT\"", "MIT", "--text"),
+        ("package.keywords", "[\"a\", 1.5]", "[\"a\", 1.5]", "--yaml"),
+        (
+            "dependencies.x",
+            "{\"version\": \"1.0\", \"a.b\": []}",
+            "{ version = \"1.0\", \"a.b\" = [] }",
+            "--yaml",
+        ),
+        ("bin[+]", "{\"name\": \"b\"}", "{ name = \"b\" }", "--yaml"),
+        ("bin[*].test", "false", "false", "--yaml"),
+        ("profile.release.lto", "true", "true", "--yaml"),
+    ] {
+        let place = Workplace::new(&[("a.toml", TOML)]);
+        let ran = place.run(&["set", "a.toml", path, typed, flag, "--create"]);
+        assert_eq!(ran.code, 0, "{}", ran.messages);
+        let answer = change_toml(TOML, &set(path, value), "create=True");
+        assert_eq!(answer.at("text"), place.read("a.toml"), "{path}");
+        assert_ne!(answer.at("text"), TOML, "{path}");
+    }
+    for path in ["dependencies.serde.features", "bin[0]", "dependencies"] {
+        let place = Workplace::new(&[("a.toml", TOML)]);
+        place.run(&["delete", "a.toml", path]);
+        assert_eq!(
+            change_toml(TOML, &delete(path), "").at("text"),
+            place.read("a.toml"),
+            "{path}"
+        );
+    }
+    let date = change_toml(TOML, &set_text("package.when", "2027-01-02"), "yaml=True");
+    assert!(date.at("text").contains("\nwhen = 2027-01-02\n"), "{}", date.0);
+    // values that are there already keep their form
+    for (path, value) in [
+        ("mask", "65535"),
+        ("rate", "1000.5"),
+        ("when", "\"2026-01-02\""),
+        ("on", "true"),
+    ] {
+        let same = change_toml(TOML, &set(&format!("package.{path}"), value), "");
+        assert_eq!(same.at("text"), TOML, "{path}");
+    }
+}
+
+#[test]
+fn what_toml_cannot_hold_is_an_error_with_a_code() {
+    let broken = "[a]\nb = 1\nb = hunter2\n";
+    in_toml("get", broken, "\"path\": \"a\"").fails("a.toml: this is not valid TOML (line 3)", "3", false);
+    let number =
+        "package.edition is a number and the new value is a text, so pass a number, or a text with replace=True";
+    let table = "package is a table, and a table cannot be replaced as a whole (line 2), so name a key in it";
+    for (step, arguments, message, code) in [
+        (set_text("package.edition", "2027"), "", number, "other-type"),
+        (
+            set("package.x", "null"),
+            "",
+            "package.x: TOML has no null, so leave it out",
+            "wrong-value",
+        ),
+        (
+            set("package.x", "{\"a\": [null]}"),
+            "",
+            "package.x: TOML has no null, so leave it out",
+            "wrong-value",
+        ),
+        (
+            set_text("package.x", "2026-01-02 # a"),
+            "yaml=True",
+            "package.x: the new value is not valid TOML",
+            "wrong-value",
+        ),
+        (
+            set_text("bin[+]", "x"),
+            "",
+            "bin is a list of tables, so a new item has to be one",
+            "wrong-value",
+        ),
+        (set("package", "{\"a\": 1}"), "replace=True", table, "not-possible"),
+        (
+            delete("package.x"),
+            "",
+            "there is nothing at package.x: the keys are name, version, edition, mask, rate, when, on (line 2)",
+            "missing",
+        ),
+    ] {
+        let answer = change_toml(TOML, &step, arguments);
+        let start = format!("a.toml: {message}");
+        assert!(answer.at("error.message").starts_with(&start), "{}", answer.0);
+        assert_eq!(answer.at("error.code"), code, "{}", answer.0);
+    }
+    let broken = in_toml("get", broken, "\"path\": \"a\"");
+    assert_eq!(broken.at("error.code"), "not-valid");
+    // a text without a name is YAML
+    assert_eq!(get("a: 1\n", "a").at("value"), "1");
+}
+
+#[test]
+fn no_message_about_toml_has_a_value() {
+    let mut count = 0;
+    for text in [
+        "a = \"hunter2\" # hunter2\nb = 1\n",
+        "a = hunter2\n",
+        "a = \"hunter2\nb = 1\n",
+        "a = 1\na = \"hunter2\"\n",
+        "# hunter2\n[a]\nb = \"hunter2\"\n# hunter2\n\n# hunter2\n[b]\nc = 1\n",
+        "a = [\n  \"hunter2\", # hunter2\n]\nb = { c = \"hunter2\" }\n",
+        "[[a]]\nname = \"hunter2\"\n# hunter2\n[[a]]\nname = \"x\"\n",
+        "a.b = \"hunter2\"\nb = 2026-01-02\n",
+    ] {
+        for path in [
+            "a",
+            "b",
+            "a.b",
+            "a.b.c",
+            "[*].b",
+            "a[0]",
+            "a[+]",
+            "a[name=x].b",
+            "bb",
+            "",
+        ] {
+            let mut answers = vec![
+                in_toml("get", text, &format!("\"path\": {}", string(path))),
+                change_toml(text, &delete(path), ""),
+            ];
+            answers.retain(|answer| answer.has("error") || answer.has("notes"));
+            for value in [
+                "hunter2",
+                "\"hunter2",
+                "[hunter2",
+                "{ hunter2 = 1 }",
+                "1 # hunter2",
+                "1",
+            ] {
+                answers.push(change_toml(text, &set_text(path, value), "replace=True"));
+                answers.push(change_toml(
+                    text,
+                    &set_text(path, value),
+                    "yaml=True, create=True, replace=True",
+                ));
+            }
+            answers.push(change_toml(
+                text,
+                &set(path, "{\"c\": [\"hunter2\", null]}"),
+                "replace=True",
+            ));
+            for message in answers.iter().flat_map(Json::messages) {
+                assert!(!message.contains("hunter2"), "{message}\n{text}");
+                assert!(!message.contains(" --") && !message.contains("ymlio "), "{message}");
+                count += 1;
+            }
+        }
+    }
+    assert!(count > 300, "{count} messages");
 }
 
 /// YAML reads the comment as a part of the key below it.

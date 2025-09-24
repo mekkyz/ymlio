@@ -29,6 +29,9 @@ pub(super) fn value_as_json(tree: &Tree, value: NodeId, language: Language) -> R
 /// A single value. A number has the form that Python would give it.
 pub(super) fn single_as_json(tree: &Tree, value: NodeId) -> String {
     let (tag, text) = (tree.tag(value), tree.value(value));
+    if let Some(meaning) = tree.meaning_in_toml(value) {
+        return meaning_as_json(meaning, &text).unwrap_or_else(|| string(&text));
+    }
     match tag.strip_prefix("tag:yaml.org,2002:") {
         Some("float") => word_as_json(&text).map(|word| match read(&text).yaml12 {
             Meaning::Integer(_) => word + ".0",
@@ -42,7 +45,11 @@ pub(super) fn single_as_json(tree: &Tree, value: NodeId) -> String {
 
 /// `None` for a text. Python also reads `NaN` and `Infinity`.
 pub(super) fn word_as_json(word: &str) -> Option<String> {
-    match read(word).yaml12 {
+    meaning_as_json(read(word).yaml12, word)
+}
+
+fn meaning_as_json(meaning: Meaning, word: &str) -> Option<String> {
+    match meaning {
         Meaning::Null => Some("null".into()),
         Meaning::Boolean(is_true) => Some(is_true.to_string()),
         Meaning::Integer(Some(number)) => Some(number.to_string()),

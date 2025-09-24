@@ -217,6 +217,12 @@ pub(crate) struct Quotes {
     pub(crate) is_long: bool,
 }
 
+/// `"`, for a new text.
+pub(crate) const NORMAL: Quotes = Quotes {
+    is_literal: false,
+    is_long: false,
+};
+
 impl Quotes {
     pub(crate) fn of(raw: &str) -> Quotes {
         Quotes {
