@@ -73,6 +73,8 @@ ymlio set '*/Cargo.toml' package.version 1.5.0
 A folder still means only its YAML files, so name TOML files or a pattern that ends with `.toml`. With a line such as `Cargo.toml:10`, a line
 `[name]` or `[[name]]` means this one table. The whole list of `[[bin]]` is only `bin`.
 
+In a script, the modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a-toml-file) change TOML files in the same way.
+
 ## What is different from YAML
 
 - A text always has quotes in TOML. `set` keeps the kind of quotes that is there. A value that is no valid TOML, such as `1.5.0` for a new

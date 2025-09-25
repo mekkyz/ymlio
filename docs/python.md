@@ -182,11 +182,11 @@ Each problem has a `code`, one word that stays also when a message changes:
 | `code` | What is wrong |
 |---|---|
 | `missing` | the path leads to nothing. The error is always a `ymlio.Missing` |
-| `not-yaml` | the file is no valid YAML, or no UTF-8 text |
+| `not-valid` | the file is no valid YAML or TOML, or no UTF-8 text |
 | `wrong-path` | the path is not written correctly, such as `services[web`, or there is no such `document` |
 | `several-places` | the path is there more than once, in several documents or because a key is there twice |
 | `other-type` | the new value has another type than the old one, see the table above |
-| `wrong-value` | the new value cannot be written |
+| `wrong-value` | the new value cannot be written, such as `None` in TOML |
 | `alias` | the value comes from an alias such as `*base`, so change it at the anchor |
 | `template` | only a template action such as `{{ .Values.image }}` knows the value |
 | `file-changed` | somebody else has changed or removed the file since `open` |
@@ -234,9 +234,43 @@ Deployment/worker 3
 
 [How to write a path](path-syntax.md) has more, such as `containers[name=web]`.
 
+## A TOML file
+
+If the name ends with `.toml`, the file is read and written as TOML. The calls and the paths stay the same:
+
+<!-- file: pyproject.toml -->
+```toml
+[project]
+name = "shop"
+version = "1.4.0"  # the same as in the image
+dependencies = ["requests"]
+```
+
+```python
+doc = ymlio.open("pyproject.toml")
+doc.set("project.version", "1.5.0")
+doc.set("project.dependencies[+]", "rich")
+doc.set("tool.mypy.strict", True, create=True)
+doc.save()
+```
+
+<!-- now: pyproject.toml -->
+```toml
+[project]
+name = "shop"
+version = "1.5.0"  # the same as in the image
+dependencies = ["requests", "rich"]
+
+[tool.mypy]
+strict = true
+```
+
+TOML has no null, so `None` is an error there. A whole table such as `[project]` cannot be replaced, only the values in it. A date is a `str`
+here too, and `yaml=True` reads a `str` as TOML. [The page about TOML](toml.md) has more.
+
 ## Good to know
 
-- `ymlio.Yaml(text)` is a document without a file. `doc.text` is the whole text with all changes.
+- `ymlio.Yaml(text)` is a YAML document without a file. `doc.text` is the whole text with all changes.
 - `yaml=True` reads a `str` as YAML. This is the way to write a date without quotes, or a value with a comment:
   `doc.set("since", "2026-01-02 # new", yaml=True)`.
 - Each call starts the program `ymlio`. That takes a few milliseconds, and in a large file longer. `[*]` changes many values in one call.
