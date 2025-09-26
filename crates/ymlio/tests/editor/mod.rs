@@ -171,7 +171,7 @@ impl Json {
     }
 
     /// A text without its quotes, any other value as JSON, and nothing for null.
-    fn plain(&self) -> String {
+    pub(crate) fn plain(&self) -> String {
         match self {
             Json::Null => String::new(),
             Json::Text(text) => text.clone(),
@@ -565,7 +565,8 @@ pub(crate) fn usual_capabilities() -> Json {
         "workspace": {"workspaceEdit": {"documentChanges": true}},
         "textDocument": {
             "publishDiagnostics": {"versionSupport": true},
-            "codeAction": {"codeActionLiteralSupport": kinds, "isPreferredSupport": true}
+            "codeAction": {"codeActionLiteralSupport": kinds, "isPreferredSupport": true},
+            "rename": {"prepareSupport": true}
         }
     })
 }
@@ -815,6 +816,23 @@ impl Editor {
     /// The text after the edit of an action; the open text stays as it is.
     pub(crate) fn applied(&self, action: &Action) -> String {
         edited(&self.texts, action.raw.get("edit"))
+    }
+
+    /// The text after the edit of an answer to `textDocument/rename`.
+    pub(crate) fn renamed(&self, answer: &Json) -> String {
+        edited(&self.texts, answer.get("result"))
+    }
+
+    /// The messages for the person so far.
+    pub(crate) fn told(&mut self) -> Vec<String> {
+        self.poll();
+        let fits = |message: &&Json| message.get("method").plain() == "window/showMessage";
+        let told = self.received.iter().filter(fits);
+        told.map(|message| {
+            message.get("params").check("type: whole, message: text");
+            message.get("params.message").plain()
+        })
+        .collect()
     }
 
     pub(crate) fn shutdown(&mut self) {

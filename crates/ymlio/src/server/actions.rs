@@ -601,12 +601,9 @@ fn with_value(tree: &Tree, value: &Value, new: &str, read_as: ReadAs) -> Option<
 }
 
 impl Offer {
-    /// A `CodeAction` with one edit from the first to the last changed character.
+    /// A `CodeAction`.
     pub(super) fn action(&self, version: i64, findings: &[&Finding], shown: &Shown) -> String {
-        let (span, new) = difference(shown.text, &self.text);
-        let edit = format!(r#"{{"range":{},"newText":{}}}"#, shown.places.range(span), string(new));
-        let document = format!(r#"{{"uri":{},"version":{version}}}"#, string(shown.uri));
-        let changes = format!(r#"{{"textDocument":{document},"edits":[{edit}]}}"#);
+        let edit = workspace_edit(shown, version, &self.text);
         let is_solved = |finding: &&&Finding| match self.solves {
             Solves::Rule(rule) => finding.rule == rule,
             Solves::Place(place) => finding.place == place,
@@ -614,10 +611,16 @@ impl Offer {
         let solved = findings.iter().filter(is_solved).take(MOST_VALUES);
         let solved: Vec<_> = solved.map(|finding| shown.one(finding)).collect();
         let (title, solved) = (string(&self.title), solved.join(","));
-        format!(
-            r#"{{"title":{title},"kind":"quickfix","diagnostics":[{solved}],"edit":{{"documentChanges":[{changes}]}}}}"#
-        )
+        format!(r#"{{"title":{title},"kind":"quickfix","diagnostics":[{solved}],"edit":{edit}}}"#)
     }
+}
+
+/// A `WorkspaceEdit` with one edit from the first to the last changed character.
+pub(super) fn workspace_edit(shown: &Shown, version: i64, new: &str) -> String {
+    let (span, new) = difference(shown.text, new);
+    let edit = format!(r#"{{"range":{},"newText":{}}}"#, shown.places.range(span), string(new));
+    let document = format!(r#"{{"uri":{},"version":{version}}}"#, string(shown.uri));
+    format!(r#"{{"documentChanges":[{{"textDocument":{document},"edits":[{edit}]}}]}}"#)
 }
 
 /// The part of the old text that goes and the text that comes. Neither ends inside of a letter or of a line break.

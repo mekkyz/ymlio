@@ -669,6 +669,82 @@ fn an_invisible_character_can_go() {
 }
 
 #[test]
+fn a_key_gets_another_name() {
+    let mut editor = start(&[]);
+    let at = |uri: &str, (line, character): (usize, usize)| {
+        let position = json!({"line": line, "character": character});
+        vec![
+            ("textDocument".to_string(), json!({"uri": uri})),
+            ("position".to_string(), position),
+        ]
+    };
+    let text = "services:\n  db: 1 # why\n  web:\n    depends_on: [db]\nx: {\"a b\": \u{1f389}, c: db}\n<<: 1\n";
+    editor.open(URI, "yaml", text);
+    let mut key = |place| {
+        let answer = editor.request("textDocument/prepareRename", Json::map(at(URI, place)));
+        answer.get("result.placeholder").plain()
+    };
+    for (place, expected) in [
+        ((1, 2), "db"),
+        ((1, 4), "db"),
+        ((1, 6), ""),
+        ((3, 17), ""),
+        ((4, 5), "a b"),
+        ((4, 15), "c"),
+        ((5, 1), ""),
+    ] {
+        assert_eq!(key(place), expected, "{place:?}");
+    }
+    let rename = |editor: &mut Editor, uri: &str, place, name: &str| {
+        let mut params = at(uri, place);
+        params.push(("newName".to_string(), json!(name)));
+        let answer = editor.request("textDocument/rename", Json::map(params));
+        if answer.has("error") {
+            assert_eq!(answer.get("error.code").number(), -32803);
+            return answer.get("error.message").plain();
+        }
+        editor.renamed(&answer)
+    };
+    assert_eq!(rename(&mut editor, URI, (1, 3), "data"), text.replacen("db", "data", 1));
+    assert_eq!(
+        rename(&mut editor, URI, (1, 3), "1.10"),
+        text.replacen("db", "\"1.10\"", 1)
+    );
+    assert_eq!(rename(&mut editor, URI, (4, 5), "d"), text.replacen("a b", "d", 1));
+    for (place, name, expected) in [
+        ((1, 3), "web", "the key web is there already, on line 3"),
+        ((1, 3), "", "the new name is empty"),
+        ((1, 3), "\"x\"", "without quotes"),
+        ((3, 17), "x", "there is no key at the cursor"),
+    ] {
+        let reason = rename(&mut editor, URI, place, name);
+        assert!(reason.contains(expected), "{reason}");
+    }
+    let json = "{\n  // why\n  \"a\": 1,\n}\n";
+    editor.open("file:///tsconfig.json", "json", json);
+    let renamed = rename(&mut editor, "file:///tsconfig.json", (2, 4), "b");
+    assert_eq!(renamed, json.replace("\"a\"", "\"b\""));
+    let note = "ymlio: line 4: db is also at services.web.depends_on[0]";
+    assert!(editor.told()[0].starts_with(note), "{:?}", editor.told());
+    editor.change(URI, "a: [\n");
+    assert!(rename(&mut editor, URI, (0, 0), "b").contains("there is no key at the cursor"));
+    bye(editor);
+    for (capabilities, expected) in [
+        (json!({}), Json::Null),
+        (
+            json!({"workspace": {"workspaceEdit": {"documentChanges": true}}}),
+            json!(true),
+        ),
+        (usual_capabilities(), json!({"prepareProvider": true})),
+    ] {
+        let mut editor = Editor::start(env!("CARGO_BIN_EXE_ymlio"), &["lsp"]);
+        let hello = editor.hello(capabilities);
+        assert_eq!(*hello.get("capabilities.renameProvider"), expected);
+        bye(editor);
+    }
+}
+
+#[test]
 fn json_with_comments_is_right_and_keeps_them() {
     let mut editor = start(&[]);
     let mut version = 0;

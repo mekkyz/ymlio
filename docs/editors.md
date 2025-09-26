@@ -194,6 +194,12 @@ character such as U+2028, which ends a line for some programs.
 A note about a template has no offers, and a value in a template has no explanation. A file with the old line ends of Mac OS 9 gets no
 offers at all, and neither does an editor that does not say that it can apply such changes, such as Kate.
 
+## Rename a key
+
+With the cursor on a key, your editor can give it another name: with `grn` in Neovim, `space` and then `r` in Helix, or `M-x eglot-rename` in
+Emacs. This does the same as [`ymlio rename`](commands/ymlio-rename.md). Only the key changes, and a name that the map has already is
+refused. If the old name is also in other places, such as in `depends_on`, a message says where. Nothing changes there.
+
 ## Leave out rules
 
 Write `--ignore` behind `lsp`, with [the names of the rules](lint.md):

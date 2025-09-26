@@ -15,6 +15,10 @@ const MOST_FINDINGS: usize = 1000;
 pub(super) struct Abilities {
     /// Applies an edit that is only for one version of a text.
     pub takes_edits: bool,
+    /// Shows such edits as offers.
+    pub takes_offers: bool,
+    /// Asks if there is a key before it asks for the new name.
+    pub asks_first: bool,
     /// Opens the page of a rule.
     pub opens_links: bool,
     /// Jumps to a second place of a finding.
@@ -31,9 +35,11 @@ impl Abilities {
             .unwrap_or_default();
         let is_plain = |form: &Field| form.text().is_some_and(|form| form == "plaintext");
         let can = |name| get(name).is_some_and(Field::is_true);
+        let takes_edits = can("workspace.workspaceEdit.documentChanges");
         Abilities {
-            takes_edits: can("workspace.workspaceEdit.documentChanges")
-                && get("textDocument.codeAction.codeActionLiteralSupport").is_some(),
+            takes_edits,
+            takes_offers: takes_edits && get("textDocument.codeAction.codeActionLiteralSupport").is_some(),
+            asks_first: can("textDocument.rename.prepareSupport"),
             opens_links: can("textDocument.publishDiagnostics.codeDescriptionSupport"),
             jumps: can("textDocument.publishDiagnostics.relatedInformation"),
             hover: if forms.is_empty() || forms.iter().any(is_plain) {

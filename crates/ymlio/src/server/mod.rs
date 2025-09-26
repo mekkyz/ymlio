@@ -4,6 +4,7 @@ mod actions;
 mod findings;
 mod hover;
 mod message;
+mod rename;
 #[cfg(any(test, fuzzing))]
 mod wild;
 
@@ -24,6 +25,7 @@ const INVALID_REQUEST: i32 = -32600;
 const UNKNOWN_METHOD: i32 = -32601;
 const NO_ANSWER: i32 = -32603;
 const NOT_STARTED: i32 = -32002;
+const REFUSED: i32 = -32803;
 
 /// Answers until the editor says goodbye or closes the pipe.
 pub(crate) fn serve(ignored: Vec<Rule>) -> Answer {
@@ -89,6 +91,8 @@ struct Server {
     json: BTreeMap<String, Json>,
     /// The open texts that were not checked yet, in the order of their changes.
     unchecked: Vec<String>,
+    /// What a person should know after an answer.
+    notes: Vec<String>,
 }
 
 impl Server {
@@ -101,6 +105,7 @@ impl Server {
             texts: BTreeMap::new(),
             json: BTreeMap::new(),
             unchecked: Vec::new(),
+            notes: Vec::new(),
         }
     }
 
@@ -146,7 +151,14 @@ impl Server {
             }
             let id = message.get("id").map(Field::raw);
             let done = catch_unwind(AssertUnwindSafe(|| match id {
-                Some(id) if !method.is_empty() => vec![self.answer(id, &method, message)],
+                Some(id) if !method.is_empty() => {
+                    let answer = self.answer(id, &method, message);
+                    let notes = std::mem::take(&mut self.notes);
+                    [answer]
+                        .into_iter()
+                        .chain(notes.iter().map(|note| told(note)))
+                        .collect()
+                }
                 // the answer to a question that was never asked
                 Some(_) => Vec::new(),
                 None => self.notice(&method, message),
@@ -167,13 +179,18 @@ impl Server {
                 self.state = State::Running;
                 let version = string(env!("CARGO_PKG_VERSION"));
                 self.abilities = Abilities::of(message);
-                let actions = if self.abilities.takes_edits {
+                let actions = if self.abilities.takes_offers {
                     r#","codeActionProvider":{"codeActionKinds":["quickfix"]}"#
                 } else {
                     ""
                 };
-                let abilities =
-                    format!(r#"{{"textDocumentSync":{{"openClose":true,"change":1}},"hoverProvider":true{actions}}}"#);
+                let rename = match self.abilities {
+                    Abilities { takes_edits: false, .. } => "",
+                    Abilities { asks_first: true, .. } => r#","renameProvider":{"prepareProvider":true}"#,
+                    _ => r#","renameProvider":true"#,
+                };
+                let sync = r#""textDocumentSync":{"openClose":true,"change":1}"#;
+                let abilities = format!(r#"{{{sync},"hoverProvider":true{actions}{rename}}}"#);
                 let server = format!(r#"{{"name":"ymlio","version":{version}}}"#);
                 success(id, &format!(r#"{{"capabilities":{abilities},"serverInfo":{server}}}"#))
             }
@@ -188,6 +205,23 @@ impl Server {
                 success(id, &format!("[{}]", actions.join(",")))
             }
             (State::Running, "textDocument/hover") => success(id, &self.hover(message).unwrap_or("null".into())),
+            (State::Running, "textDocument/prepareRename") => {
+                let key = self
+                    .with_place(message, |shown, _, at| rename::prepare(shown, at))
+                    .flatten();
+                success(id, &key.unwrap_or("null".into()))
+            }
+            (State::Running, "textDocument/rename") => {
+                let name = message.get("params.newName").and_then(Field::text).unwrap_or_default();
+                let renamed = self.with_place(message, |shown, version, at| rename::rename(shown, version, at, &name));
+                match renamed.unwrap_or_else(|| Err("ymlio does not know the text at this place".into())) {
+                    Ok((edit, notes)) => {
+                        self.notes = notes;
+                        success(id, &edit)
+                    }
+                    Err(reason) => failure(id, REFUSED, &reason),
+                }
+            }
             (State::Closing, _) | (_, "initialize") => failure(id, INVALID_REQUEST, "this comes at the wrong time"),
             _ => failure(id, UNKNOWN_METHOD, "ymlio does not know this method"),
         }
@@ -297,12 +331,27 @@ impl Server {
         })?
     }
 
+    /// What `find` says about the offset of the cursor in an open text and its version.
+    fn with_place<T>(&self, message: Field, find: impl Fn(&Shown, i64, usize) -> T) -> Option<T> {
+        let uri = message.get("params.textDocument.uri")?.text()?;
+        let get = |name| usize::try_from(message.get(name)?.number()?).ok();
+        let open = self
+            .texts
+            .get(&uri)?
+            .as_ref()
+            .filter(|open| !has_lone_return(&open.text))?;
+        let places = Places::new(&open.text);
+        let at = places.offset(get("params.position.line")?, get("params.position.character")?)?;
+        let shown = Shown::new(&uri, (&open.text, self.json_of(&uri)), &places, self.abilities);
+        Some(find(&shown, open.version, at))
+    }
+
     /// The offers for the first selected line. `None` if there can be none.
     fn actions(&mut self, message: Field) -> Option<Vec<String>> {
         // some editors apply what they get while saving, and nobody has looked at it then
         let is_wanted = |kind: Field| kind.text().is_some_and(|kind| kind.is_empty() || kind == "quickfix");
         let only = message.get("params.context.only").map(Field::items);
-        if !self.abilities.takes_edits || only.is_some_and(|kinds| !kinds.into_iter().any(is_wanted)) {
+        if !self.abilities.takes_offers || only.is_some_and(|kinds| !kinds.into_iter().any(is_wanted)) {
             return None;
         }
         let uri = message.get("params.textDocument.uri")?.text()?;
@@ -364,6 +413,12 @@ fn success(id: &str, result: &str) -> String {
 fn failure(id: &str, code: i32, message: &str) -> String {
     let message = string(message);
     format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":{code},"message":{message}}}}}"#)
+}
+
+/// The editor shows this to the person.
+fn told(note: &str) -> String {
+    let params = format!(r#"{{"type":3,"message":{}}}"#, string(&format!("ymlio: {note}")));
+    format!(r#"{{"jsonrpc":"2.0","method":"window/showMessage","params":{params}}}"#)
 }
 
 fn published(uri: &str, version: Option<i64>, findings: &[String]) -> String {

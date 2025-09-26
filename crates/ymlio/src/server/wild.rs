@@ -30,7 +30,7 @@ pub(super) fn play_input(input: &[u8]) {
     for file in FILES {
         let mut server = Server::new(Vec::new());
         server.state = State::Running;
-        server.abilities.takes_edits = true;
+        server.abilities.takes_offers = true;
         let texts = std::str::from_utf8(input)
             .into_iter()
             .flat_map(|input| input.split("\n====\n"));
