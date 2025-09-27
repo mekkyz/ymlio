@@ -68,8 +68,15 @@ fn unknown_flag(word: &str, entry: &Entry, arguments: &[String]) -> Failure {
         .find(|argument| argument.split('=').next() == Some(word));
     // --with is the start of --without, and only looks like --path
     let is_start = |flag: &&str| word.len() > "--no".len() && flag.starts_with(word);
+    // other linters call it so
+    let is_other_word = |flag: &&str| word == "--fix" && *flag == "--repair";
     let known = || flags.iter().map(String::as_str);
-    match (known().find(is_start).or_else(|| closest(word, known())), typed) {
+    match (
+        known()
+            .find(|flag| is_start(flag) || is_other_word(flag))
+            .or_else(|| closest(word, known())),
+        typed,
+    ) {
         // behind a -- it is no flag
         (Some(flag), Some(typed)) if flag != word => {
             let right = typed.replacen(word, flag, 1);

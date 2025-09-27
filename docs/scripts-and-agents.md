@@ -19,7 +19,7 @@ services:
 | `ymlio get FILE PATH` | prints a value |
 | `ymlio set FILE PATH VALUE` | changes a value, or adds it if only the last key is missing |
 | `ymlio delete FILE PATH` | removes an entry with its comments |
-| `ymlio lint FILE` | says why a file does not load, and which values surprise |
+| `ymlio lint FILE` | says why a file does not load, and which values surprise. `--repair` writes the possible repair that it shows |
 
 `ymlio rename FILE PATH NEW-KEY`, `ymlio move FILE PATH NEW-PATH` and `ymlio sort FILE PATH` change the name of a key, its place or the
 order, and the comments go with their entries.

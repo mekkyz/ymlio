@@ -205,7 +205,7 @@ package.json:3: possible repair: write a comma behind the entry above
   - 2 |   "name": "shop"
   + 2 |   "name": "shop",
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint package.json --repair writes it.
 
 1 finding in 1 file
 ```

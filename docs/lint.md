@@ -395,7 +395,7 @@ syntax.yml:1: possible repair: write "Shop: the start page"
   - 1 | title: Shop: the start page
   + 1 | title: "Shop: the start page"
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint syntax.yml --repair writes it.
   Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line
 
 1 finding in 1 file

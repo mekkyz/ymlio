@@ -33,6 +33,8 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
   programs read it as a part of the text above it.
 - `lint` knows JSON: a missing comma, quote or bracket with a repair, text without quotes, and the new rules `extra-comma` and
   `comment-in-json`, the second one only for files such as `package.json`.
+- `ymlio lint FILE --repair` writes the possible repair of a broken file that `lint` shows. Look at it then, because it is a guess. In a file
+  with a merge conflict, it changes nothing.
 - A pattern such as `'packages/**/package.json'` finds JSON files, for all commands that take a folder. A folder still means its `.yml` and
   `.yaml` files.
 - Simple JSON5 is read. If something in a `.json5` file cannot be read for certain, ymlio stops before it writes.

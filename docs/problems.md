@@ -22,14 +22,14 @@ compose.yml:3: possible repair: write " at the end of the value
   - 3 |     image: "nginx:1.29
   + 3 |     image: "nginx:1.29"
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint compose.yml --repair writes it.
 
 1 finding in 1 file
 ```
 
 Docker Compose names line 4 here. You can also type `ymlio compose.yml`, which opens the file at the mistake. There `r` makes the repair,
-and `s` and enter save it. The repair is a guess, so read it first. With broken files from questions on the web, it was exactly what the
-person had meant in about 6 of 10 cases.
+and `s` and enter save it. `ymlio lint compose.yml --repair` does the same without a screen. The repair is a guess, so read it. With broken
+files from questions on the web, it was exactly what the person had meant in about 6 of 10 cases.
 
 Without ymlio, `yamllint compose.yml` or `yq . compose.yml` also tell you if a file can be read, with the messages below.
 
@@ -67,7 +67,7 @@ colon.yml:3: possible repair: write "Shop: the start page"
   - 3 |   title: Shop: the start page
   + 3 |   title: "Shop: the start page"
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint colon.yml --repair writes it.
   Another possible repair, line 3, two keys cannot be on the same line: start the second key on the next line
 
 1 finding in 1 file
@@ -89,7 +89,7 @@ too-far.yml:3: possible repair: write 2 spaces before it
   - 3 |    ports: ["80:80"]
   + 3 |   ports: ["80:80"]
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint too-far.yml --repair writes it.
   Another possible repair, line 3, this line has 3 spaces too many at the start: write 0 spaces before it
 
 1 finding in 1 file
@@ -111,7 +111,7 @@ missing.yml:2: possible repair: write a colon at the end of this line
   - 2 |   environment
   + 2 |   environment:
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint missing.yml --repair writes it.
   Another possible repair, line 3, this line has 4 spaces too many at the start: write 0 spaces before it
 
 1 finding in 1 file
@@ -139,7 +139,7 @@ too-short.yml:4: possible repair: write 4 spaces before it
   - 4 |    ports: ["80:80"]
   + 4 |     ports: ["80:80"]
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint too-short.yml --repair writes it.
   Another possible repair, line 4, this line has 1 space too many at the start: write 2 spaces before it
   Another possible repair, line 4, this line has 3 spaces too many at the start: write 0 spaces before it
 
@@ -169,7 +169,7 @@ open-quote.yml:2: possible repair: write " at the end of the value
   - 2 |   image: "nginx:1.29
   + 2 |   image: "nginx:1.29"
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint open-quote.yml --repair writes it.
 
 1 finding in 1 file
 ```
@@ -193,7 +193,7 @@ no-dash.yml:3: possible repair: start it below the first letter after the dash
   - 3 |   run: make
   + 3 |     run: make
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint no-dash.yml --repair writes it.
   Another possible repair, line 3, this line is among the items of a list, but it has no dash: write - and a space before it
   Another possible repair, line 3, this line has 2 spaces too many at the start: write 0 spaces before it
 
@@ -218,7 +218,7 @@ tab.yml:2: possible repair: write 2 spaces and no tab
   - 2 | 	image: nginx
   + 2 |   image: nginx
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint tab.yml --repair writes it.
 
 1 finding in 1 file
 ```
@@ -246,7 +246,7 @@ no-colon.yml:3: possible repair: write a colon at the end of this line
   - 3 |   ports
   + 3 |   ports:
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint no-colon.yml --repair writes it.
   Another possible repair, line 3, this line belongs to the value above, so it needs spaces at its start: write spaces before it
 
 1 finding in 1 file
@@ -276,7 +276,7 @@ bracket.yml:2: possible repair: write ] at the end of this line
   - 2 |   ports: ["80:80"
   + 2 |   ports: ["80:80"]
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint bracket.yml --repair writes it.
   Another possible repair, line 2, a value that starts with [ needs quotes if it is a text: put quotes around the whole value
 
 1 finding in 1 file
@@ -298,7 +298,7 @@ backslash.yml:1: possible repair: write two backslashes
   - 1 | volumes: ["C:\Users\anna:/data"]
   + 1 | volumes: ["C:\\Users\anna:/data"]
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint backslash.yml --repair writes it.
 
 1 finding in 1 file
 ```
