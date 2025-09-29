@@ -60,6 +60,7 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
 - After more than about 500 changes in one file, the messages count only the lines that changed. Before, they could count nearly every line,
   and `-n` showed the other ones as removed and added.
 - If a path is in none of several documents, the message is about the document that comes closest, and the tip has a whole command.
+- `get compose.yml` without a path has a tip with `ymlio paths compose.yml`, and `blame`, `history` and `insert` name the command that does it.
 - There is a tip for `services[image=postgres:17]` if `services` is a map, for `[-1]`, and for a key in brackets with a `/`. The one for a
   path of jq with a question mark, such as `.. | .image?`, has the right path.
 - After a `set` with several pairs, the note about aliases names only those that are still there. No note says any more that a document
