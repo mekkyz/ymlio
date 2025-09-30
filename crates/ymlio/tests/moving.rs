@@ -30,7 +30,8 @@ fn an_entry_goes_to_another_map() {
     let moved = "services:\n  web:\n    image: nginx # new\n  db:\n    image: postgres\n    # ports: [5432]\n\n    # secrets\n    \
                  environment:\n      TOKEN: hunter2\nname: shop\n";
     assert_eq!(place.read("compose.yml"), moved);
-    place.run(&call).says(2, &["there is nothing at services.web.env"]);
+    place.run(&call).says(0, &["this is done already"]);
+    assert_eq!(place.read("compose.yml"), moved);
     let printed = place.run_with("a: {b: 1}\nc:\n  d: 1\n", &["move", "-", "a.b", "c.e"]);
     printed.expect(0, "a: {}\nc:\n  d: 1\n  e: 1\n", &[""]);
 }

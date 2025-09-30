@@ -1,5 +1,6 @@
 //! The list of all commands. Each one has a file of its own.
 
+mod again;
 mod changes;
 mod check;
 mod combine;

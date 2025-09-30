@@ -203,6 +203,24 @@ impl Count {
         Ok(())
     }
 
+    /// True if each step finds something and all of it is right.
+    pub(super) fn has_everything(&self, request: &Request) -> bool {
+        let is_right = self.same > 0
+            || !request
+                .steps
+                .iter()
+                .any(|work| work.is_set() || matches!(work, Work::Tag { .. }));
+        is_right && self.seen.iter().all(|seen| seen.has_target)
+    }
+
+    /// The failure of [`Count::failures`] or [`Count::check_images`], without a word about it.
+    pub(super) fn why_nothing(&self, call: &Call, request: &Request, place: (&str, Option<usize>)) -> Option<Failure> {
+        let (failures, _) = self.failures_and_gone(call, request, place);
+        let has_no_image = request.has_tag() && !self.images.has_fitting;
+        let failure = Failure::all(failures).err();
+        failure.or_else(|| has_no_image.then(Failure::default))
+    }
+
     /// Counts the documents of one file that fit and stay without a value, for each path that `set` changes.
     pub(super) fn say_lacking_in_file(&self, request: &Request, place: &str) {
         for work in &request.steps {
@@ -247,6 +265,18 @@ impl Count {
 
     /// Why nothing changes at one of the paths with a star. For `delete`, this is only a note.
     pub(super) fn failures(&self, call: &Call, request: &Request, place: (&str, Option<usize>)) -> Vec<Failure> {
+        let (failures, gone) = self.failures_and_gone(call, request, place);
+        let mut seen = HashSet::new();
+        gone.iter().filter(|line| seen.insert(*line)).for_each(say_note);
+        failures
+    }
+
+    fn failures_and_gone(
+        &self,
+        call: &Call,
+        request: &Request,
+        place: (&str, Option<usize>),
+    ) -> (Vec<Failure>, Vec<String>) {
         let (mut failures, mut gone) = (Vec::new(), Vec::new());
         let deeper: String = self.conditions.iter().map(Spelling::but_deeper).collect();
         let mut works = self.seen.iter().zip(&request.steps);
@@ -271,7 +301,9 @@ impl Count {
                 failures.push(failure);
             }
         }
-        if failures.is_empty() {
+        if !failures.is_empty() {
+            gone.clear();
+        } else {
             // a path without a star brings the tip with its own failure
             let has_all_stars = self.paths.iter().all(Option::is_some);
             let tip = self
@@ -281,10 +313,8 @@ impl Count {
                 None => format!("{}: {tip}", shown_name(place.0)),
                 Some(_) => tip,
             }));
-            let mut seen = HashSet::new();
-            gone.iter().filter(|line| seen.insert(*line)).for_each(say_note);
         }
-        failures
+        (failures, gone)
     }
 }
 

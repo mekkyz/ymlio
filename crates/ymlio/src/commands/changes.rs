@@ -1,5 +1,6 @@
 //! Changes of values, for `set` and `delete`.
 
+use super::again::say_done;
 use super::image_tag::NewTag;
 use super::json_changes::Report;
 use super::many::{self, is_several};
@@ -92,6 +93,16 @@ impl Work {
         wanted
     }
 
+    pub(super) fn wanted_mut(&mut self) -> &mut Wanted {
+        let (Work::Set { wanted, .. }
+        | Work::Tag { wanted, .. }
+        | Work::Delete { wanted }
+        | Work::Rename { wanted, .. }
+        | Work::Sort { wanted, .. }
+        | Work::Move { wanted, .. }) = self;
+        wanted
+    }
+
     /// The other ones never add a value.
     pub(super) fn is_set(&self) -> bool {
         matches!(self, Work::Set { .. })
@@ -135,12 +146,7 @@ impl Request {
     pub(super) fn with_other_path(&self, path: &Address, other: &Address) -> Request {
         let mut steps = self.steps.clone();
         for work in &mut steps {
-            let (Work::Set { wanted, .. }
-            | Work::Tag { wanted, .. }
-            | Work::Delete { wanted }
-            | Work::Rename { wanted, .. }
-            | Work::Sort { wanted, .. }
-            | Work::Move { wanted, .. }) = work;
+            let wanted = work.wanted_mut();
             if wanted.address() == Some(path) {
                 *wanted = Wanted::Path {
                     typed: other.to_string(),
@@ -225,6 +231,12 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
         request,
         is_one_of_several: false,
     };
+    let again = request.again().filter(|again| changing.is_done(again));
+    if again.is_some() {
+        say_done(source.shown_name());
+    }
+    let request = again.as_ref().unwrap_or(request);
+    let changing = Changing { request, ..changing };
     let choice = &request.choice;
     let is_for_several = choice.conditions().has_without()
         || tree.documents().len() > 1 && (choice.has_conditions() || choice.has_all());

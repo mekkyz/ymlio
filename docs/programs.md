@@ -12,7 +12,11 @@ for most changes are on [one page](scripts-and-agents.md), whole workflows in [G
 | 2 | wrong use or an error, nothing was written |
 
 So `ymlio delete . 'services[*].container_name'` can run twice, unless a key that is left looks like the deleted one, such as `https_proxy`
-for `http_proxy`, or comes from a merge key. `set` ends with 2 if it finds nothing to change, but not if everything is right already. A key
+for `http_proxy`, or comes from a merge key. Without a star, `delete` gives 2 the second time, and so does a patch with `remove` or `move`.
+
+`set` ends with 2 if it finds nothing to change, but not if everything is right already. That is also so if the command looks for the old
+value, as in `ymlio set k8s spec.replicas 3 --where spec.replicas=1`: the second time it gives 0, because there is a `3` now, and a note
+says so. `rename` and `move` give 0 if the entry has its new name or place already and the old one is gone. A key
 that is most likely a typo, such as `iamge`, gives 2. If only a letter at its end is missing or too many, `set` just has a note, and
 so does `delete` with a star. `get` and `paths` also give 0 if nothing fits `--where`.
 

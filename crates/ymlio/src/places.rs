@@ -408,6 +408,27 @@ impl Choice {
         words.collect::<Vec<_>>().join(" ")
     }
 
+    /// The documents that are meant, if the conditions are not about entries of the path.
+    pub(crate) fn documents(&self, tree: &Tree, address: &Address) -> ymlio_core::Result<Vec<usize>> {
+        match self.document.as_deref() {
+            Some(wanted) => Ok(vec![tree.choose_document(&Path::default(), Some(wanted))?]),
+            None => self.conditions.documents(tree, address, Fit::Yes),
+        }
+    }
+
+    pub(crate) fn document(&self) -> Option<&str> {
+        self.document.as_deref()
+    }
+
+    /// The same choice with other conditions, and with another document if there is one.
+    pub(crate) fn after(&self, conditions: Conditions, document: Option<String>) -> Choice {
+        Choice {
+            conditions,
+            document: document.or_else(|| self.document.clone()),
+            has_all: self.has_all,
+        }
+    }
+
     pub(crate) fn has_document(&self) -> bool {
         self.document.is_some()
     }

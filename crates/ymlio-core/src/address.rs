@@ -120,6 +120,50 @@ impl Address {
         }
     }
 
+    /// This address after another one got a value: `users[name=ada].id` if `users[name=bob].name` is `ada` now.
+    pub fn after_change(&self, changed: &Address, value: &str) -> Address {
+        let mut after = self.clone();
+        if let Some(number) = changed.item_with_key()
+            && self.0.get(..=number) == changed.0.get(..=number)
+            && let Some(Typed::Item { value: old, .. }) = after.0.get_mut(number)
+        {
+            *old = value.to_string();
+        }
+        after
+    }
+
+    /// This address after an entry has moved.
+    pub fn after_move(&self, from: &Address, to: &Address) -> Address {
+        match self.0.strip_prefix(from.0.as_slice()) {
+            Some(rest) => Address([&to.0, rest].concat()),
+            None => self.clone(),
+        }
+    }
+
+    /// The same address with another key at its end.
+    pub fn with_last_key(&self, key: &str) -> Address {
+        let around = self.0.split_last().map_or(&[][..], |(_, around)| around);
+        Address([around, &[Typed::Step(Step::Key(key.into()))]].concat())
+    }
+
+    /// For `users[name=bob].name`, which changes the value that it looks for: `users[*].name` and `bob`.
+    pub fn all_items_of_change(&self) -> Option<(Address, String)> {
+        let number = self.item_with_key()?;
+        let mut all = self.clone();
+        match std::mem::replace(all.0.get_mut(number)?, Typed::Every) {
+            Typed::Item { value, .. } => Some((all, value)),
+            _ => None,
+        }
+    }
+
+    /// Where the item is if the address ends with the key that it names.
+    fn item_with_key(&self) -> Option<usize> {
+        match self.0.as_slice() {
+            [.., Typed::Item { key, .. }, Typed::Step(step)] if step.as_key() == Some(key) => Some(self.0.len() - 2),
+            _ => None,
+        }
+    }
+
     /// The list that gets a new item, if the address ends with `[+]`.
     pub fn list_of_new_item(&self) -> Option<Address> {
         match self.0.split_last() {

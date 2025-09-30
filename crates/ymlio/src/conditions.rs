@@ -167,6 +167,25 @@ impl Conditions {
         typed.collect::<Vec<_>>().join(" and ")
     }
 
+    /// The same conditions with the path and, if there is one, the value that `change` gives for each.
+    pub(crate) fn after(&self, change: impl Fn(&Condition) -> (Address, Option<String>)) -> Conditions {
+        let after = |condition: &Condition| {
+            let (address, value) = change(condition);
+            if address == condition.address && value.is_none() {
+                return condition.clone();
+            }
+            let value = value.or_else(|| condition.value.clone());
+            let end = value.as_ref().map(|value| format!("={value}")).unwrap_or_default();
+            Condition {
+                typed: format!("{address}{end}"),
+                address,
+                value,
+                is_without: condition.is_without,
+            }
+        };
+        Conditions(self.0.iter().map(after).collect())
+    }
+
     /// Only the ones with `--where`.
     pub(crate) fn wanted(&self) -> String {
         Conditions::list(self.0.iter().filter(|one| !one.is_without))
@@ -423,6 +442,10 @@ impl Condition {
 
     pub(crate) fn has_value(&self) -> bool {
         self.value.is_some()
+    }
+
+    pub(crate) fn value(&self) -> Option<&str> {
+        self.value.as_deref()
     }
 
     /// `=VALUE` as it was typed.
