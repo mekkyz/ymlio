@@ -63,6 +63,7 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
 - `get compose.yml` without a path has a tip with `ymlio paths compose.yml`, and `blame`, `history` and `insert` name the command that does it.
 - There is a tip for `services[image=postgres:17]` if `services` is a map, for `[-1]`, and for a key in brackets with a `/`. The one for a
   path of jq with a question mark, such as `.. | .image?`, has the right path.
+- Without `--tag`, `set` says in a note that the `*` of `ghcr.io/shop/*:2.0` is written into the image as it is.
 - After a `set` with several pairs, the note about aliases names only those that are still there. No note says any more that a document
   without one of the values stays as it is, because another pair can change it.
 

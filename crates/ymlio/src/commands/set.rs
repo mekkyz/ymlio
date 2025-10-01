@@ -6,6 +6,7 @@ use super::json_changes::wants_json_of_changes;
 use super::{Entry, Group, dry_run, json_format, switch, yaml_file};
 use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
+use crate::output::say_note;
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
 use ymlio_core::suggest::from_other_tools;
@@ -125,6 +126,9 @@ fn run(call: &Call) -> Result<Answer> {
 
 fn with_new_tag(call: &Call, steps: Vec<Work>) -> Result<Vec<Work>> {
     if !call.has("tag") {
+        steps.iter().filter(|work| is_pattern_for_images(work)).for_each(|_| {
+            say_note("a * in the name of an image is written as it is, only --tag reads it as any letters");
+        });
         return Ok(steps);
     }
     for other in ["text", "yaml", "create"] {
@@ -137,6 +141,16 @@ fn with_new_tag(call: &Call, steps: Vec<Work>) -> Result<Vec<Work>> {
     };
     let (wanted, tag) = (wanted.clone(), NewTag::read(value)?);
     Ok(vec![Work::Tag { wanted, tag }])
+}
+
+/// Such as `ghcr.io/shop/*:2.1` for `[**].image`, where the flag was probably forgotten.
+fn is_pattern_for_images(work: &Work) -> bool {
+    let Work::Set { wanted, value } = work else {
+        return false;
+    };
+    let path = wanted.address().map(ToString::to_string).unwrap_or_default();
+    let is_image = path == "image" || path.ends_with(".image");
+    is_image && NewTag::read(value).is_ok_and(|tag| tag.name().contains('*'))
 }
 
 /// Helps somebody who writes `PATH=VALUE` as for other programs.
