@@ -424,8 +424,21 @@ impl Changing<'_> {
         editor: &mut Editor,
     ) -> Result<Vec<Path>> {
         let mut new = Vec::new();
+        let from = wanted.address().cloned().unwrap_or_default();
+        // all at once, so that no note says that the next one keeps its name
+        if from.count_stars() > 0
+            && let Some(name) = to.key_beside(&from).filter(|name| from.with_last_key(name) == *to)
+        {
+            self.rename(wanted, places, name, editor)?;
+            let new = |(_, path): &(usize, Path)| {
+                let around = path.split_last().map(|(around, _)| around);
+                around.unwrap_or_default().join(Step::Key(name.into()))
+            };
+            return Ok(places.iter().map(new).collect());
+        }
         for (document, path) in places {
-            let place = self.tree.locate(*document, to).or_else(|problem| {
+            let to = to.with_entries_of(&from, path);
+            let place = self.tree.locate(*document, &to).or_else(|problem| {
                 // such as an item that is not there
                 Path::from_str(&to.to_string()).map_err(|_| problem)
             });

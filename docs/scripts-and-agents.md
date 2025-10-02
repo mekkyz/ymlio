@@ -24,8 +24,8 @@ services:
 `ymlio rename FILE PATH NEW-KEY`, `ymlio move FILE PATH NEW-PATH` and `ymlio sort FILE PATH` change the name of a key, its place or the
 order, and the comments go with their entries.
 
-`FILE` can be a folder, but not for `move`. A path is such as `spec.containers[name=web].image`, `'services[*].image'` for every service or `'[**].image'` for any
-depth. `--where kind=Deployment` or `--document Service/web` choose one of several objects. [All about paths](path-syntax.md)
+`FILE` can be a folder. A path is such as `spec.containers[name=web].image`, `'services[*].image'` for every service or `'[**].image'` for
+any depth. `--where kind=Deployment` or `--document Service/web` choose one of several objects. [All about paths](path-syntax.md)
 
 ## Try it first
 

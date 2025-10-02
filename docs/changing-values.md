@@ -477,6 +477,30 @@ another one, the key gets this name.
 The map around the new place has to be there, and nothing may be at the new place yet. An entry with an anchor cannot go below an alias that
 uses it. If another map takes in one of the two with `<<` or an alias, a note names what it loses or gets.
 
+With a `[*]` in both paths, the entry of every service moves, each one in its own service. A folder works as with `set`:
+
+<!-- file: swarm.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27
+    labels: {team: shop} # for the bill
+    deploy:
+      replicas: 2
+  db:
+    image: postgres:17
+    labels: {team: data}
+    deploy:
+      replicas: 1
+```
+
+```console
+$ ymlio move swarm.yml 'services[*].labels' 'services[*].deploy.labels'
+swarm.yml:6   services.web.labels  moved to services.web.deploy.labels
+swarm.yml:11  services.db.labels   moved to services.db.deploy.labels
+changed swarm.yml (2 lines added, 2 removed, 9 stay exactly as they are)
+```
+
 ## Put keys or items in order
 
 `ymlio sort` sorts the keys of one map or the items of one list. Each entry moves with its lines and its comments, and no character in them
