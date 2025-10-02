@@ -1,7 +1,7 @@
 # ymlio for scripts and AI agents
 
-Five commands are enough for most changes. Each one changes only the lines that it has to, so comments stay, and nobody has to read the whole
-file first or check it again afterwards.
+Each command changes only the lines that it has to, so comments stay, and nobody has to read the whole file first or check it again
+afterwards. The examples below use this file:
 
 <!-- file: compose.yml -->
 ```yaml
@@ -13,19 +13,30 @@ services:
     image: postgres:17
 ```
 
-| Command | What it does |
+| To | Command |
 |---|---|
-| `ymlio paths FILE` | lists every value with its path and line, `grep` finds one of them |
-| `ymlio get FILE PATH` | prints a value |
-| `ymlio set FILE PATH VALUE` | changes a value, or adds it if only the last key is missing |
-| `ymlio delete FILE PATH` | removes an entry with its comments |
-| `ymlio lint FILE` | says why a file does not load, and which values surprise. `--repair` writes the possible repair that it shows |
+| list every value with its path | `ymlio paths compose.yml` |
+| read a value | `ymlio get compose.yml services.web.image` |
+| change or add values | `ymlio set compose.yml services.web.image nginx:1.29 services.web.tty true` |
+| add an item at the end of a list | `ymlio set compose.yml 'services.web.ports[+]' 8443:443` |
+| put an item in front of another one | `echo '[{op: add, path: /services/web/ports/0, value: "81:81"}]' \| ymlio patch compose.yml -` |
+| remove an entry with its comments | `ymlio delete compose.yml services.db` |
+| rename a key | `ymlio rename compose.yml services.db data`, a note names other places with the old name, such as in `depends_on` |
+| find out who changed a value, when and why | `ymlio log compose.yml services.web.image` |
+| find out why a file does not load | `ymlio lint compose.yml`, and `--repair` writes the possible repair that it shows |
 
-`ymlio rename FILE PATH NEW-KEY`, `ymlio move FILE PATH NEW-PATH` and `ymlio sort FILE PATH` change the name of a key, its place or the
-order, and the comments go with their entries.
+With several objects or files, `FILE` can be a folder:
 
-`FILE` can be a folder, but not for `move`. A path is such as `spec.containers[name=web].image`, `'services[*].image'` for every service or `'[**].image'` for any
-depth. `--where kind=Deployment` or `--document Service/web` choose one of several objects. [All about paths](path-syntax.md)
+| To | Command |
+|---|---|
+| change one kind of object | `ymlio set k8s spec.replicas 3 --where kind=Deployment` |
+| change one object of a file, or remove it | `ymlio delete k8s/shop.yml --document Service/web` |
+| change a value only where it is still the old one | `ymlio set ci.yml '[**].uses' actions/checkout@v5 --where '[**].uses=actions/checkout@v4'` |
+| add a key where it is missing | `ymlio set k8s '[**].containers[*].tty' true --without '[**].containers[*].tty' --create` |
+| give images a new tag | `ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.0' --tag` |
+
+In a path, `[*]` is every entry and `[**]` any depth, `containers[name=web]` is the item with this name, and a key with a dot or a star is in
+double quotes: `'paths."@app/*"'`. [All about paths](path-syntax.md)
 
 ## Try it first
 
@@ -41,6 +52,8 @@ $ ymlio set compose.yml services.web.image ghcr.io/shop/web:2.0 --dry-run --form
   "skipped": []
 }
 ```
+
+Without `--dry-run`, `old` and `new` are missing, because a value could be a password in a public log.
 
 ## Read the answer
 
