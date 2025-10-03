@@ -535,10 +535,15 @@ impl Piece {
             (previous.start, spaces(places.column(previous.start)))
         };
         let end = places.end(next.value).max(next.mark.unwrap_or(0));
-        let end = if is_line_start(places.text, end) {
-            end
+        let (end, before, after) = if places.tree.is_json() {
+            let [open, close] = if entry.key.is_some() { ["{", "}"] } else { ["[", "]"] };
+            let has_lines = slice(places.text, start, end).contains(['\n', '\r']);
+            let newline = if has_lines { places.newline } else { "" };
+            (end, format!("{open}{newline}{before}"), format!("{newline}{close}"))
+        } else if is_line_start(places.text, end) {
+            (end, before, String::new())
         } else {
-            next_line(places.text, end)
+            (next_line(places.text, end), before, String::new())
         };
         let inside = |target: &Target| {
             let depth = way.len();
@@ -565,7 +570,7 @@ impl Piece {
             is_value: false,
             document: places.node(entry.value).document as usize,
             before,
-            after: String::new(),
+            after,
             span: Span::new(start, end),
             aliases,
         })
@@ -606,7 +611,8 @@ impl Piece {
     fn change(&self, places: &Places, change: Change, moves: &Moves) -> std::result::Result<Option<Finished>, Target> {
         let inside = places.tree.raw(self.span);
         let before = format!("{}{inside}{}", self.before, self.after);
-        let has_no_break = self.is_value && !inside.contains(['\n', '\r']);
+        let is_json = places.tree.is_json();
+        let has_no_break = is_json && !before.contains(['\n', '\r']);
         if !has_no_break && first_break(&before) != places.newline {
             return Ok(None);
         }
@@ -634,11 +640,17 @@ impl Piece {
         } else {
             let mut edit = changed_lines(&before, &after);
             let margin = self.before.get(edit.span.start as usize..).unwrap_or_default();
-            if self.is_value
-                && let Some(rest) = edit.text.strip_prefix(margin)
-            {
+            if is_json && let Some(rest) = edit.text.strip_prefix(margin) {
                 edit = Edit {
                     span: Span::new(edit.span.start as usize + margin.len(), edit.span.end as usize),
+                    text: rest.to_string(),
+                };
+            }
+            let limit = self.before.len() + inside.len();
+            let over = (edit.span.end as usize).saturating_sub(limit);
+            if let Some(rest) = self.after.get(..over).and_then(|end| edit.text.strip_suffix(end)) {
+                edit = Edit {
+                    span: Span::new(edit.span.start as usize, edit.span.end as usize - over),
                     text: rest.to_string(),
                 };
             }
@@ -793,7 +805,10 @@ impl Plan {
                             plan.pieces.push(piece);
                         }
                         true => collections.push((entry.value, way, targets)),
-                        false => plan.leave(targets, &way),
+                        false => match Piece::entry(places, &entries, index, &way, &targets) {
+                            Some(piece) => plan.pieces.push(piece),
+                            None => plan.leave(targets, &way),
+                        },
                     }
                     continue;
                 }
@@ -893,8 +908,10 @@ mod tests {
     }
 
     fn read(text: &str) -> Tree<'_> {
-        if text.starts_with('{') {
+        if text.starts_with("{\"image") {
             parse_as(text, Json::Lines)
+        } else if text.starts_with('{') {
+            parse_as(text, Json::WithComments)
         } else {
             parse(text)
         }
@@ -913,7 +930,7 @@ mod tests {
         editor.finish()
     }
 
-    const TEXTS: [&str; 9] = [
+    const TEXTS: [&str; 11] = [
         "# the shop\nservices:\n  # one\n  web:\n    image: a # x\n    ports: [80, 443]\n    restart: no\n\n  # two\n  db:\n    \
          image: 'b'\n    # below\n\n  log:\n    image: \"c\"\n    run: |+\n      a\n      b\n\n  # last\n  end:\n    image: d\nnetworks: {a: 1}\n",
         "- name: a\n  image: x\n- name: b\n  image: y\n  # c\n\n- name: c\n-\n  image: z\n- {name: d, image: q}\n- &e\n  image: w\n- *e\n",
@@ -927,6 +944,9 @@ mod tests {
         "{\r\n  \"a\": {\"image\": 1, \"b\": {\"image\": 2}},\r\n  \"services\": {\"image\": {\"ports\": [1, 2]},\"c\":{}},\r\n  \"d\": [{\"image\": \
          3}, {\"image\":4 }]\r\n}\r\n",
         "{\"image\": 1, \"a\": {\"image\": 2}}\r\n\r\n  {\"image\":{\"b\":[1]},\"services\":{\"x\":{\"ports\":[1, 2]}}}\r\n[{\"image\": 1}]\r\n[]\r\n7",
+        "{\n  // one\n  \"a\": 1, // two\n\n  /* three */ \"b\": {\"image\": 2},\n  // four\n\n  \"c\": [1, 2, 3, 4, 5], \"d\": [\n    1, // \
+         five\n    2,\n    {\"image\": 3} // six\n    , 4,\n  ],\n  \"image\": null, // seven\n  // eight\n}\n",
+        "{\"services\": {\n    \"a\" : {\"ports\": [1,2,3,4]}\n  , \"b\" : {\"ports\": [\n1\n,2\n,3\n]}\n  , \"c\" : {}\n  , \"image\" : \"x\" }}",
     ];
 
     #[test]
@@ -1098,6 +1118,21 @@ mod tests {
             editor.finish().unwrap().text,
             text.replace("v: 1", "v: 2").replace("    kind: A\n", "")
         );
+        assert!(start.elapsed().as_secs() < 20);
+    }
+
+    #[test]
+    fn all_entries_of_a_json_file_are_changed_quickly() {
+        let start = std::time::Instant::now();
+        let entry = |number: usize| format!("  \"s{number}\": 1");
+        let entries: Vec<_> = (0..2_000).map(entry).collect();
+        let text = format!("{{\n{}\n}}\n", entries.join(",\n"));
+        let tree = parse_as(&text, Json::Expected).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.set_in_documents(&every(&tree, "[*]"), "2", OPTIONS).unwrap();
+        assert_eq!(editor.text, text.replace(": 1", ": 2"));
+        editor.delete_in_documents(&every(&tree, "[*]")).unwrap();
+        assert_eq!(editor.finish().unwrap().text, "{}\n");
         assert!(start.elapsed().as_secs() < 20);
     }
 }
