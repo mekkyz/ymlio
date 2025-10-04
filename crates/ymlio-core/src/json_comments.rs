@@ -3,13 +3,16 @@
 
 use crate::change::{Action, Change};
 use crate::entries::Places;
-use crate::parser::parse;
+use crate::parser::template::has_marks;
+use crate::parser::{parse, without_actions};
 use crate::problem::{Problem, Result};
 use crate::tree::Tree;
 use crate::write::is_json;
+use std::borrow::Cow;
 use std::ops::Range;
 
 const HINT: &str = "give the file the ending .json or .jsonc, take the comments out, or change the line in an editor";
+const HINT_IN_TEMPLATE: &str = "take the comments out, or change the line in an editor";
 
 /// Stops a change of such a file if it would hit a comment, or if the file would be no JSON any more.
 pub(crate) fn check(before: &Tree, after: &str, changes: &[Change]) -> Result<()> {
@@ -17,8 +20,14 @@ pub(crate) fn check(before: &Tree, after: &str, changes: &[Change]) -> Result<()
     if text == after || before.is_json() {
         return Ok(());
     }
-    let ranges = comments(text).filter(|found| !found.is_empty());
-    let Some((plain, ranges)) = ranges.and_then(|found| Some((json_without(text, &found)?, found))) else {
+    let is_template = has_marks(text);
+    let readable = |text| match is_template {
+        true => Cow::Owned(without_actions(text)),
+        false => Cow::Borrowed(text),
+    };
+    let (old_text, new_text) = (readable(text), readable(after));
+    let ranges = comments(&old_text).filter(|found| !found.is_empty());
+    let Some((plain, ranges)) = ranges.and_then(|found| Some((json_without(&old_text, &found)?, found))) else {
         return Ok(());
     };
     let texts = |text: &str, ranges: &[Range<usize>]| -> Vec<String> {
@@ -27,7 +36,7 @@ pub(crate) fn check(before: &Tree, after: &str, changes: &[Change]) -> Result<()
     };
     let old = texts(text, &ranges);
     // `None` if it is no JSON any more
-    let new = comments(after).filter(|found| json_without(after, found).is_some());
+    let new = comments(&new_text).filter(|found| json_without(&new_text, found).is_some());
     let new = new.map(|found| texts(after, &found));
     // a deleted entry takes its comments along
     let is_deleted = changes.iter().all(|change| change.action == Action::Delete);
@@ -51,7 +60,8 @@ pub(crate) fn check(before: &Tree, after: &str, changes: &[Change]) -> Result<()
     let at = ranges.get(lost).or(ranges.first()).map_or(0, |range| range.start);
     let place = before.place(u32::try_from(at).unwrap_or_default());
     let message = "this is JSON with comments, but it is read as YAML, and the change would damage it";
-    Err(Problem::new("json-comment", message, HINT).at(place))
+    let hint = if is_template { HINT_IN_TEMPLATE } else { HINT };
+    Err(Problem::new("json-comment", message, hint).at(place))
 }
 
 /// The comments with `//` and `/* */` outside of texts. `None` if a text or a comment has no end.

@@ -21,6 +21,7 @@ pub(crate) use json::{
 };
 use std::collections::HashMap;
 use std::sync::OnceLock;
+pub(crate) use template::without_actions;
 
 /// When `{{ }}`, `{% %}` and `{# #}` are read as template actions.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

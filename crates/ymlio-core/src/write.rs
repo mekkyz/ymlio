@@ -4,7 +4,8 @@ use crate::editor::comma_after;
 use crate::entries::Places;
 use crate::json;
 use crate::lines::{is_first_on_line, is_mark, lines, move_right, spaces, without_break};
-use crate::parser::{LONGEST_KEY, Options, Templates, parse_json_value, parse_with};
+use crate::parser::template::has_marks;
+use crate::parser::{LONGEST_KEY, Options, Templates, parse, parse_json_value, parse_with, without_actions};
 use crate::reader::{Meaning, read};
 use crate::text::excerpt;
 use crate::tree::{Kind, NodeId, Style, Syntax, Tree, Visit};
@@ -451,7 +452,17 @@ pub(crate) fn is_json(places: &Places) -> bool {
         }
     };
     let has_property = |id: NodeId| places.node(id).anchor.is_some() || places.node(id).tag.is_some();
-    !document.has_start_mark && tree.below(root).all(|id| is_written_so(id) && !has_property(id))
+    if document.has_start_mark {
+        return false;
+    }
+    if tree.below(root).all(|id| is_written_so(id) && !has_property(id)) {
+        return true;
+    }
+    // a template of JSON, such as {"port": {{ port }}}
+    has_marks(tree.text()) && {
+        let plain = without_actions(tree.text());
+        !has_marks(&plain) && is_json(&Places::new(&parse(&plain)))
+    }
 }
 
 fn is_key_of(tree: &Tree, id: NodeId, has_map: bool) -> bool {

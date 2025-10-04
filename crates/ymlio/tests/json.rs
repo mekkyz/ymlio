@@ -428,3 +428,31 @@ fn sort_and_move_stop_if_a_comment_in_json_would_be_lost_or_change_its_entry() {
     }
     assert_eq!(place.read("a.yml"), text);
 }
+
+#[test]
+fn a_template_of_json_gets_json_and_no_change_hits_a_comment() {
+    let text = "{\n  \"a\": 1, // one\n  \"b\": {{ b }},\n  \"c\": \"x\"\n}\n";
+    let place = Workplace::new(&[("a.json.j2", text), ("b.json.j2", &text.replace(" // one", ""))]);
+    for call in [&["a", "[1, z]"][..], &["b", "2"], &["d", "2"]] {
+        let ran = place.run(&[&["set", "a.json.j2"], call].concat());
+        ran.says(
+            2,
+            &[
+                "this is JSON with comments, but it is read as YAML",
+                "tip: take the comments out",
+            ],
+        );
+    }
+    assert_eq!(place.read("a.json.j2"), text);
+    place
+        .run(&["set", "a.json.j2", "a", "2"])
+        .says(0, &["changed a.json.j2"]);
+    assert_eq!(place.read("a.json.j2"), text.replace('1', "2"));
+    place
+        .run(&["set", "b.json.j2", "d", "y", "a", "[z]"])
+        .says(0, &["changed b.json.j2"]);
+    assert_eq!(
+        place.read("b.json.j2"),
+        "{\n  \"a\": [\"z\"],\n  \"b\": {{ b }},\n  \"c\": \"x\",\n  \"d\": \"y\"\n}\n"
+    );
+}
