@@ -42,6 +42,8 @@ services.web	{2 keys}
 services.db	{1 key}
 ```
 
+The same commands work in [JSON files](json.md) such as `tsconfig.json`, also with comments, and what they write there is always JSON.
+
 ## Try it first
 
 With `--dry-run`, nothing is written. `--format json` prints the change with its path and line:

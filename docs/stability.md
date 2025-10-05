@@ -13,15 +13,18 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
   them. In 1.0, it wrote the value without quotes there. `--yaml` still does. Nothing is different for a value of Helm, such as
   `{{ .Values.image }}`, and in a file that has one.
 
-**Version 1.3 makes these exceptions**, all but the first one for JSON files, because the result was wrong or was not JSON any more
+**Version 1.3 makes these exceptions**, all but the first two for JSON files, because the result was wrong or was not JSON any more
 - If one `set` gives an anchor (`&name`) and its alias (`*name`) the same new value, the alias stays, because it has this value then. In
   1.0, the value was written there too, and in a template it still is.
+- `paths` shows an entry with an alias as its key, such as `*x : 1`, with the name behind it. In 1.0, it was the name of the alias.
 - `//` and `/* */` are comments and no part of a key or a value, also in a file such as `.babelrc`, in standard input and in a patch. JSON with
   comments that has a mistake, and JSON5 that ymlio cannot read for certain, are refused. Nothing is different in `.yml` files.
+  In a template such as `a.json.j2`, a change that would hit a comment stops.
 - `split`, `check` and `combine --into` stop at JSON with comments, unless they get `--json`. `combine --into` also stops if a part has YAML
   that JSON does not know, such as `x: hello`.
 - What `set` and `patch` write is JSON: `{"a": 1}` for the first entry of an empty file or `{}`, and 31 for `0x1F`. In 1.0, it was `a: 1` and
-  `0x1F`. A value that JSON does not have is refused, such as `&x 1`, `.inf` or `{{ .Values.x }}`.
+  `0x1F`. A template of JSON gets a new entry as JSON too. A value that JSON does not have is refused, such as `&x 1`, `.inf` or
+  `{{ .Values.x }}`.
 - `delete` and `patch` leave `{}` or `[]` if they take the last entry. In 1.0, a line with only spaces could stay between the brackets.
 - In a `.jsonl` or `.ndjson` file, each line is a document. In 1.0, `1` and `2` on two lines were the text `1 2`.
 - `lint` no longer reports `1e5`.

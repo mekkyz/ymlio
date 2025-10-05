@@ -43,8 +43,10 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
 
 - If one `set` gives an anchor such as `&app` and its alias `*app` the same new value, the alias stays. Before, the value was written there
   too.
-- `set` and `delete` with a star are quick in JSON files with many maps. In a `package-lock.json` with 49,669 lines, `set '[**].version'`
-  takes less than a second, and took more than two minutes before.
+- `set` and `delete` with a star are quick in long lists and in JSON files with many entries. In a `package-lock.json` with 49,669 lines,
+  `set '[**].version'` takes less than a second, and took more than two minutes before.
+- `ymlio merge` no longer stops at two new mounts, parameters or tolerations with the same name if a `mountPath`, `devicePath`, `in`, `effect`
+  or `operator` tells them apart.
 - `ymlio --help` says how to change a folder, one of several documents, or a new item, and `ymlio FILE --help` shows this page too.
 - If only the key of a line is different, the messages and the preview count it as one changed line, and not as one removed and one added.
 - If `delete` or `combine` takes away a line that is switched off, such as `# password: x`, the note shows only `# password: ...`.
@@ -53,10 +55,15 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
 
 - `set` for the first key in a `.json` file with `{}` wrote `a: 1`, and values such as `0x1F` and `&x 1` as they are. No JSON program can
   read that.
+- In a template of JSON such as `a.json.j2`, `set` writes a new entry as JSON, so `"d": "y"` and not `d: y`. A change that would hit a comment
+  with `//` there stops.
+- An alias as a key, such as `*x : 1`, has the name behind it. Before, `set` did not find this key and added a second one.
 - `delete` left a line with only spaces between the brackets if it took the last entry of a map or a list in a JSON file.
 - `set` and `patch` refused to add an entry in `{ }` with a comment behind it if the closing bracket was on the line of the last value.
   `delete` refused an entry whose comma stood below a comment. Both work now, in YAML too.
 - `lint` no longer reports numbers such as `1e5` in JSON, which only programs with YAML 1.1 read differently.
+- If a change of a file of another user in a folder such as `/tmp` is refused, no copy of the file is left behind.
+- If git stops without a word, the message has its exit code.
 - After more than about 500 changes in one file, the messages count only the lines that changed. Before, they could count nearly every line,
   and `-n` showed the other ones as removed and added.
 - If a path is in none of several documents, the message is about the document that comes closest, and the tip has a whole command.

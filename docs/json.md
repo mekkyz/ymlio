@@ -1,6 +1,7 @@
 # Change JSON files and keep their comments
 
-`ymlio get`, `set`, `delete`, `rename`, `move`, `sort`, `edit`, `patch` and `lint` work in JSON files too, also with `//`, `/* */` and a comma behind the last entry.
+`ymlio get`, `set`, `delete`, `rename`, `move`, `sort`, `edit`, `patch` and `lint` work in JSON files too, also with `//`, `/* */` and a comma
+behind the last entry.
 
 <!-- file: tsconfig.json -->
 ```json
@@ -102,8 +103,8 @@ $ cat events.jsonl
 {"text": "end"}
 ```
 
-`ymlio delete events.jsonl --document 2` removes a whole line. A new value always stays on its line. Such lines are also read in a `.json` file, in standard input and in a file with a name that ymlio
-does not know, such as `app.log`, if each line is a whole map or list. Comments are refused.
+`ymlio delete events.jsonl --document 2` removes a whole line. A new value always stays on its line. Such lines are also read in a `.json`
+file, in standard input and in a file with a name that ymlio does not know, such as `app.log`, if each line is a whole map or list. Comments are refused.
 
 ## One file for each key
 
@@ -219,6 +220,7 @@ package.json:3: possible repair: write a comma behind the entry above
 - `split` cannot take a file with JSON Lines apart.
 - `move` cannot put an entry into empty brackets with a comment in them.
 - `patch` does not move the comments around a value along with it. A note says how many are gone.
-- A template such as `a.json.j2` with `{{ }}` outside of quotes is still read as YAML, and there comments with `//` are part of a text.
+- A template such as `a.json.j2` with `{{ }}` outside of quotes is still read as YAML, and there comments with `//` are part of a text. A change
+  that would hit such a comment stops.
 - `ymlio merge` does not look into JSON with comments. It gives the result of git and says so.
 - Half of a character, such as `"\ud83d"` without its second part, is refused.
