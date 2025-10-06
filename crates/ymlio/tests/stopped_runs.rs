@@ -231,6 +231,10 @@ fn a_file_of_another_user_in_a_shared_folder_leaves_nothing_behind() {
     chown(place.path("own.yml"), Some(NOBODY), None).unwrap();
     chown(place.home(), Some(NOBODY), None).unwrap();
     let run = |arguments: &[&str]| place.finish(place.command(arguments).uid(NOBODY).output().unwrap());
+    if place.command(&["--version"]).uid(NOBODY).output().is_err() {
+        eprintln!("not tested, another user cannot start the program from this folder");
+        return;
+    }
     let before = place.all();
     for _ in 0..2 {
         run(&["set", "a.yml", "a", "2"]).expect(2, "", &["no permission for a.yml (nothing was changed)"]);
