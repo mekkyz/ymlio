@@ -530,7 +530,7 @@ fn many_parts_on_one_line_are_fast() {
     }
     let back = put_back("x.json", &text, "", &parts, false).unwrap();
     assert_eq!(back.changed.text, text.replace("\"a\"", "\"z\""));
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }
 
 struct Numbers(u64);

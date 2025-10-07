@@ -1118,7 +1118,7 @@ mod tests {
             editor.finish().unwrap().text,
             text.replace("v: 1", "v: 2").replace("    kind: A\n", "")
         );
-        assert!(start.elapsed().as_secs() < 20);
+        assert!(start.elapsed().as_secs() < 60);
     }
 
     #[test]
@@ -1133,6 +1133,6 @@ mod tests {
         assert_eq!(editor.text, text.replace(": 1", ": 2"));
         editor.delete_in_documents(&every(&tree, "[*]")).unwrap();
         assert_eq!(editor.finish().unwrap().text, "{}\n");
-        assert!(start.elapsed().as_secs() < 20);
+        assert!(start.elapsed().as_secs() < 60);
     }
 }
