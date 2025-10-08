@@ -502,3 +502,102 @@ fn a_json_value_is_written_as_toml() {
         assert!(!is_toml_value(wrong), "{wrong}");
     }
 }
+
+/// The new line and the notes of a value that is typed without a flag.
+fn typed(text: &str, path: &str, value: &str) -> (String, Vec<String>) {
+    let tree = parse_toml(text);
+    let options = SetOptions {
+        read_as: ReadAs::LikeBefore,
+        creates_path: true,
+    };
+    let mut editor = Editor::new(&tree).unwrap();
+    editor.set(0, &path.parse().unwrap(), value, options).unwrap();
+    let changed = editor.finish().unwrap();
+    let old: Vec<&str> = text.lines().collect();
+    let new = changed.text.lines().filter(|line| !old.contains(line));
+    (
+        new.collect::<Vec<_>>().join("\n"),
+        changed.notes.into_iter().map(|note| note.message).collect(),
+    )
+}
+
+#[test]
+fn a_version_for_cargo_and_python_is_a_text() {
+    let text = "[package]\nname = \"a\"\n\n[dependencies]\nb = \"1\"\n\n[server]\nport = 80\n";
+    for (path, value, line) in [
+        ("dependencies.regex", "1.10", "regex = \"1.10\""),
+        ("dependencies.regex", "1", "regex = \"1\""),
+        (
+            "dependencies.regex",
+            "{ version = \"1\" }",
+            "regex = { version = \"1\" }",
+        ),
+        ("build-dependencies.cc", "1", "[build-dependencies]\ncc = \"1\""),
+        (
+            "workspace.dependencies.cc",
+            "1.2",
+            "[workspace.dependencies]\ncc = \"1.2\"",
+        ),
+        ("package.rust-version", "1.85", "rust-version = \"1.85\""),
+        ("package.edition", "2024", "edition = \"2024\""),
+        (
+            "tool.mypy.python_version",
+            "3.10",
+            "[tool.mypy]\npython_version = \"3.10\"",
+        ),
+    ] {
+        assert_eq!(typed(text, path, value), (line.into(), vec![]), "{path} {value}");
+    }
+    // a number can be right there
+    for (path, value, line) in [
+        ("server.version", "1", "version = 1"),
+        ("server.timeout", "1.5", "timeout = 1.5"),
+        ("dependencies.regex", "true", "regex = true"),
+    ] {
+        assert_eq!(typed(text, path, value).0, line, "{path} {value}");
+    }
+}
+
+#[test]
+fn a_table_or_a_list_can_take_the_place_of_a_text() {
+    let text = "a = \"1.0\" # one\nb = 'x'\n";
+    assert_eq!(
+        typed(text, "a", "{ version = \"1.0\", features = [\"b\"] }"),
+        (
+            "a = { version = \"1.0\", features = [\"b\"] } # one".into(),
+            vec!["a was a text and is a table now, --text writes a text".into()]
+        )
+    );
+    assert_eq!(
+        typed(text, "b", "[1, 2]"),
+        (
+            "b = [1, 2]".into(),
+            vec!["b was a text and is a list now, --text writes a text".into()]
+        )
+    );
+    // these are no TOML, so they are texts as before
+    for value in ["{ version", "[draft] title", "{a: 1}", "1.5", "true"] {
+        let (line, notes) = typed(text, "b", value);
+        assert_eq!((line, notes), (format!("b = '{value}'"), vec![]), "{value}");
+    }
+}
+
+#[test]
+fn words_that_toml_does_not_know_get_a_note() {
+    let text = "a = 1\nb = true\nc = \"x\"\n";
+    let switch = "is the text True now, because TOML only knows true and false";
+    assert_eq!(
+        typed(text, "d", "True"),
+        ("d = \"True\"".into(), vec![format!("d {switch}")])
+    );
+    assert_eq!(
+        typed(text, "b", "True"),
+        ("b = \"True\"".into(), vec![format!("b {switch}")])
+    );
+    for word in ["null", "None", "~"] {
+        let note = format!("d is the text {word} now, because TOML has no null");
+        assert_eq!(typed(text, "d", word), (format!("d = \"{word}\""), vec![note]));
+    }
+    assert_eq!(typed(text, "c", "None"), ("c = \"None\"".into(), vec![]));
+    assert_eq!(typed(text, "d", "none"), ("d = \"none\"".into(), vec![]));
+}

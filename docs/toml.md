@@ -79,6 +79,10 @@ In a script, the modules for [Python](python.md#a-toml-file) and [JavaScript](ja
 
 - A text always has quotes in TOML. `set` keeps the kind of quotes that is there. A value that is no valid TOML, such as `1.5.0` for a new
   key, is written as a text. `1.5` for a new key becomes a number, and a note says so. `--text` makes a text of it.
+- A version is a text, also without `--text`, because Cargo and the tools of Python take no number there. This counts for a new entry in a
+  table such as `[dependencies]` or `[dev-dependencies]`, and for new keys such as `edition`, `rust-version` and `python_version`.
+- If you type a table or a list for a text, as in `ymlio set Cargo.toml dependencies.serde '{ version = "1.0", features = ["derive"] }'`,
+  it takes the place of the text, and a note says so. In YAML, it would stay a text.
 - `--yaml` reads the value as TOML here, the language of the file.
 - TOML has no null and no empty place for a table. If the last entry goes and the table has no line `[name]` of its own, the table goes too,
   and a note says so.

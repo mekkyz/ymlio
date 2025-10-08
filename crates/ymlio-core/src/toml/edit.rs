@@ -195,6 +195,44 @@ impl Value {
     }
 }
 
+/// Cargo and the tools of Python take a version only as a text, also `1` and `1.10`.
+fn is_version(path: &Path, kind: Type) -> bool {
+    let keys: Vec<&str> = path.steps().iter().filter_map(Step::as_key).collect();
+    let Some((last, around)) = keys.split_last() else {
+        return false;
+    };
+    let ends = ["-version", "_version"];
+    let has_version = *last == "version" || ends.iter().any(|end| last.ends_with(end));
+    let is_in = |keys: &[&str]| keys.last().is_some_and(|key| is_for_dependencies(key));
+    match kind {
+        Type::Integer | Type::Float if is_in(around) || *last == "edition" => true,
+        Type::Integer => *last == "version" && around.iter().any(|key| is_for_dependencies(key)),
+        Type::Float => has_version || *last == "requires-python",
+        _ => false,
+    }
+}
+
+/// Such as `dev-dependencies`.
+fn is_for_dependencies(key: &str) -> bool {
+    key.ends_with("dependencies")
+}
+
+/// What to know about a word that means something else in other languages.
+fn note_about_word(path: &Path, value: &str) -> Option<Note> {
+    let reason = match value {
+        "True" | "False" | "TRUE" | "FALSE" => "TOML only knows true and false",
+        "null" | "Null" | "NULL" | "None" | "~" => "TOML has no null",
+        _ => return None,
+    };
+    Some(Note::new(format!("{path} is the text {value} now, because {reason}")))
+}
+
+/// A table or a list in brackets, if a text that is valid TOML is typed.
+fn in_brackets_typed(value: &str, newline: &str) -> Option<Value> {
+    let is_open = value.trim_start().starts_with(['{', '[']);
+    is_open.then(|| Value::read(value, newline).ok()).flatten()
+}
+
 /// A word that is no TOML is a text, as in YAML.
 fn new_value(tree: &Tree, old: Option<NodeId>, value: &str, read_as: ReadAs) -> Result<Value> {
     let newline = first_break(tree.text());
@@ -203,7 +241,7 @@ fn new_value(tree: &Tree, old: Option<NodeId>, value: &str, read_as: ReadAs) -> 
     let text = || Value::text(value, quotes.unwrap_or(NORMAL), newline);
     match read_as {
         ReadAs::Text => Ok(text()),
-        ReadAs::LikeBefore if quotes.is_some() => Ok(text()),
+        ReadAs::LikeBefore if quotes.is_some() => Ok(in_brackets_typed(value, newline).unwrap_or_else(text)),
         ReadAs::Yaml => Value::read(value, newline).map_err(|problem| problem.during("the new value")),
         ReadAs::LikeBefore => match Value::read(value, newline) {
             Ok(value) => Ok(value),
@@ -228,8 +266,16 @@ fn replace(tree: &Tree, path: &Path, found: &Found, value: &str, read_as: ReadAs
     let mut expected = Data::of(tree, root(tree)?);
     let mut notes = Vec::new();
     let was = type_of(tree.raw(old.span)).filter(|_| !old.is_collection());
-    if let Some(was) = was.filter(|was| *was != new.kind && !new.is_collection) {
+    let is_typed = read_as == ReadAs::LikeBefore;
+    let is_word = is_typed && new.kind == Type::Text && was != Some(Type::Text);
+    if let Some(note) = note_about_word(path, value).filter(|_| is_word) {
+        notes.push(note);
+    } else if let Some(was) = was.filter(|was| *was != new.kind && !new.is_collection) {
         let message = format!("{path} was {} and is {} now", was.name(), new.kind.name());
+        notes.push(Note::new(message));
+    } else if is_typed && was == Some(Type::Text) && new.is_collection {
+        let what = if new.text.starts_with('{') { "a table" } else { "a list" };
+        let message = format!("{path} was a text and is {what} now, --text writes a text");
         notes.push(Note::new(message));
     }
     let lost = tree
@@ -381,13 +427,18 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
             ..problem
         });
     }
-    let value = new_value(tree, None, value, options.read_as)?;
+    let (typed, is_typed) = (value, options.read_as == ReadAs::LikeBefore);
+    let mut value = new_value(tree, None, typed, options.read_as)?;
+    if is_typed && !value.is_collection && is_version(path, value.kind) {
+        value = new_value(tree, None, typed, ReadAs::Text)?;
+    }
     let mut expected = Data::of(tree, root(tree)?);
     if !expected.set(path, value.data.clone()) {
         return Err(problem);
     }
     let mut notes = Vec::new();
-    if options.read_as == ReadAs::LikeBefore && matches!(value.kind, Type::Float | Type::Time) && !value.is_collection {
+    notes.extend(note_about_word(path, typed).filter(|_| is_typed));
+    if is_typed && matches!(value.kind, Type::Float | Type::Time) && !value.is_collection {
         let message = format!("{path} is {} now, --text writes a text", value.kind.name());
         notes.push(Note::new(message));
     }
