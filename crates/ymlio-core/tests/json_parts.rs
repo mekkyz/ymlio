@@ -266,6 +266,9 @@ fn what_has_no_place_is_named() {
         notes,
         ["line 1, column 1: no part has the comment \"// for everybody\", because it is outside of the brackets"]
     );
+    let plan = split("x.jsonc", "// password: hunter2\n{\"a\": 1}", "").unwrap();
+    let note = plan.notes().next().unwrap().message.clone();
+    assert!(note.contains("the comment \"// password: ...\","), "{note}");
     assert_eq!(
         split("x.jsonc", SETTINGS, "compilerOptions").unwrap().notes().count(),
         0
