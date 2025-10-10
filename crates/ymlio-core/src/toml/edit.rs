@@ -217,6 +217,10 @@ fn is_for_dependencies(key: &str) -> bool {
     key.ends_with("dependencies")
 }
 
+fn is_step_for_dependencies(step: &Step) -> bool {
+    step.as_key().is_some_and(is_for_dependencies)
+}
+
 /// What to know about a word that means something else in other languages.
 fn note_about_word(path: &Path, value: &str) -> Option<Note> {
     let reason = match value {
@@ -472,10 +476,28 @@ impl Adding<'_, '_> {
             (Some(Origin::Inline), _) => self.in_brackets(),
             (Some(Origin::Tables), _) => self.new_item(),
             (Some(Origin::Dotted), _) => self.beside_dotted(),
-            (_, Some([around @ .., last])) if !around.is_empty() => Ok(self.new_table(around, last)),
+            (Some(Origin::Header), Some([_, _, ..])) if self.has_tables_on_one_line() => Ok(self.new_line()),
+            (_, Some([around @ .., last])) if !around.is_empty() => self.new_table(around, last),
             (Some(Origin::Implied), _) => self.new_header(),
             _ => Ok(self.new_line()),
         }
+    }
+
+    /// True if a new table belongs into the lines of this one, as `a = { b = 1 }` or as `a.b = 1`.
+    fn has_tables_on_one_line(&self) -> bool {
+        self.has_dotted_tables() || self.path_around.steps().last().is_some_and(is_step_for_dependencies)
+    }
+
+    /// True if the last table in the lines of this one is written as `a.b = 1`.
+    fn has_dotted_tables(&self) -> bool {
+        let tree = self.tree;
+        let values = tree.entries(self.around).map(|(_, value)| value);
+        let tables = values.filter(|value| tree.node(*value).kind == Kind::Map);
+        tables
+            .filter_map(|table| tree.origin(table))
+            .filter(|origin| matches!(origin, Origin::Dotted | Origin::Inline))
+            .last()
+            == Some(Origin::Dotted)
     }
 
     /// `key = value`, with the rest of the missing steps in the value.
@@ -504,9 +526,13 @@ impl Adding<'_, '_> {
         };
         let table = tables.iter().find(is_here);
         let last = table.and_then(|table| table.entries.last());
-        let pair = self
-            .pair(last.map_or(" ", |last| space_of(tree, last)))
-            .unwrap_or_default();
+        let space = last.map_or(" ", |last| space_of(tree, last));
+        let keys: Option<Vec<_>> = self.missing.iter().map(|step| step.as_key().map(written_key)).collect();
+        let dotted = keys.filter(|keys| keys.len() > 1 && self.has_dotted_tables());
+        let pair = match dotted {
+            Some(keys) => format!("{}{space}={space}{}", keys.join("."), self.value.text),
+            None => self.pair(space).unwrap_or_default(),
+        };
         if let Some(end) = table.and_then(Table::last_line) {
             let indent = last.map_or("", |last| indent_of(text, last.span.start as usize));
             return Adding::insert(end, format!("{}{indent}{pair}", self.newline));
@@ -520,12 +546,22 @@ impl Adding<'_, '_> {
         Adding::insert(end, format!("{before}{pair}{}{after}", self.newline))
     }
 
-    /// `[a.b]` and the line below it, at the end of what is there.
-    fn new_table(&self, around: &[&str], last: &str) -> Vec<Edit> {
-        let steps = around.iter().map(|key| Step::Key((*key).to_string()));
-        let path: Path = self.path_around.steps().iter().cloned().chain(steps).collect();
-        let pair = format!("{} = {}", written_key(last), self.value.text);
-        self.at_end(&format!("[{}]", header_name(&path)), &[pair])
+    /// `[a.b]` and the line below it, at the end of what is there. A dependency gets no header of its own.
+    fn new_table(&self, around: &[&str], last: &str) -> Result<Vec<Edit>> {
+        let key = |key: &&str| Step::Key((*key).to_string());
+        let of_all = around.iter().position(|key| is_for_dependencies(key));
+        let (header, inside) = around.split_at(of_all.map_or(around.len(), |of_all| of_all + 1));
+        let path: Path = self
+            .path_around
+            .steps()
+            .iter()
+            .cloned()
+            .chain(header.iter().map(key))
+            .collect();
+        let rest: Vec<Step> = inside.iter().chain([&last]).map(key).skip(1).collect();
+        let first = inside.first().copied().unwrap_or(last);
+        let pair = format!("{} = {}", written_key(first), wrapped(&rest, &self.value.text)?);
+        Ok(self.at_end(&format!("[{}]", header_name(&path)), &[pair]))
     }
 
     /// A line `[a]` for a table that only has tables so far.

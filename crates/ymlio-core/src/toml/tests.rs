@@ -601,3 +601,40 @@ fn words_that_toml_does_not_know_get_a_note() {
     assert_eq!(typed(text, "c", "None"), ("c = \"None\"".into(), vec![]));
     assert_eq!(typed(text, "d", "none"), ("d = \"none\"".into(), vec![]));
 }
+
+#[test]
+fn a_new_table_looks_like_the_ones_beside_it() {
+    let create = |text: &str, path: &str, value: &str| typed(text, path, value).0;
+    let mixed = "[dependencies]\na = { version = \"1\" }\nb.workspace = true\n\n[dependencies.c]\nversion = \"1\"\n";
+    assert_eq!(create(mixed, "dependencies.d.workspace", "true"), "d.workspace = true");
+    let inline = mixed.replace("b.workspace = true", "b = { workspace = true }");
+    assert_eq!(
+        create(&inline, "dependencies.d.version", "1.10"),
+        "d = { version = \"1.10\" }"
+    );
+    // a header would be far away from the other dependencies
+    let texts = "[package]\nname = \"a\"\n\n[dependencies]\na = \"1\"\n\n[features]\nb = []\n";
+    assert_eq!(
+        create(texts, "dependencies.d.workspace", "true"),
+        "d = { workspace = true }"
+    );
+    assert_eq!(
+        create(texts, "build-dependencies.cc.version", "1"),
+        "[build-dependencies]\ncc = { version = \"1\" }"
+    );
+    let ruff = "[tool.ruff]\nline-length = 100\n";
+    assert_eq!(
+        create(ruff, "tool.ruff.format.quote-style", "single"),
+        "\n[tool.ruff.format]\nquote-style = \"single\""
+    );
+    let dotted = "[tool.ruff]\nlint.select = [\"E\"]\nexclude = [\"a\"]\n";
+    assert_eq!(
+        create(dotted, "tool.ruff.format.quote-style", "single"),
+        "format.quote-style = \"single\""
+    );
+    let profile = "[profile.release]\nlto = true\n";
+    assert_eq!(
+        create(profile, "profile.dev.debug", "false"),
+        "\n[profile.dev]\ndebug = false"
+    );
+}
