@@ -553,7 +553,10 @@ fn column_inside(places: &Places, entry: &Entry) -> usize {
 /// The first line of a comment up to a colon or an equals sign. What is behind it could be a password.
 pub(crate) fn without_value(comment: &str) -> String {
     let line = comment.lines().next().unwrap_or_default().trim_end();
-    let code = line.trim_start_matches(['#', ' ', '\t']);
+    let code = line.trim_start_matches(['#', '/', '*', ' ', '\t']);
+    if code.starts_with(['"', '\'']) && !has_key_in_quotes(code) {
+        return format!("{}...", slice(line, 0, line.len() - code.len()));
+    }
     let (from, rest) = match (line.find([':', '=']), code.strip_prefix("- ")) {
         (Some(at), _) => (at + 1, slice(line, at + 1, line.len())),
         (None, Some(item)) => (line.len() - item.len(), item),
@@ -564,6 +567,19 @@ pub(crate) fn without_value(comment: &str) -> String {
     }
     let blank = if rest.starts_with([' ', '\t']) { " " } else { "" };
     format!("{}{blank}...", slice(line, 0, from))
+}
+
+/// True for `"name": web`, and false for an item such as `"web",`.
+fn has_key_in_quotes(code: &str) -> bool {
+    let quote = code.chars().next();
+    let mut is_escaped = false;
+    let end = code.char_indices().skip(1).find(|(_, letter)| {
+        let is_end = Some(*letter) == quote && !is_escaped;
+        is_escaped = *letter == '\\' && !is_escaped;
+        is_end
+    });
+    let behind = end.map_or("", |(at, _)| slice(code, at + 1, code.len()));
+    behind.trim_start().starts_with([':', '='])
 }
 
 /// The same for a message, in quotes and not longer than a few words.
@@ -785,6 +801,11 @@ mod tests {
             ("# - hunter2", "# - ..."),
             ("# web:", "# web:"),
             ("# --- the data ---", "# --- the data ---"),
+            ("/* \"hunter2\", */", "/* ..."),
+            ("// 'hunter2',", "// ..."),
+            ("# \"hunter:2\",", "# ..."),
+            ("// \"password\": \"hunter2\"", "// \"password\": ..."),
+            ("// see \"a\"", "// see \"a\""),
         ] {
             assert_eq!(without_value(comment), shown);
         }
