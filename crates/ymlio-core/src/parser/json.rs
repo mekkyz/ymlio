@@ -647,12 +647,12 @@ fn is_meant_as_yaml(yaml: &Tree, comments: &Comments, is_valid_json: bool) -> bo
         .iter()
         .filter(|comment| is_valid_json || !is_in_url(comment));
     let spans: Vec<Span> = spans.copied().collect();
-    // a # in such a comment would hide the rest of it
+    // a # in such a comment would hide the rest of it, but the /* of /lib/* starts no comment
     let is_hidden = |inner: Comment| {
         let next = spans.partition_point(|comment| comment.end <= inner.span.start);
         spans.get(next).is_some_and(|comment| comment.start < inner.span.start)
     };
-    if yaml.comments().any(is_hidden) {
+    if is_valid_json && yaml.comments().any(is_hidden) {
         return false;
     }
     let is_inside = |span: Span| {

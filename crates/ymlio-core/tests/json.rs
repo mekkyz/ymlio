@@ -894,9 +894,13 @@ fn other_texts_are_read_as_before() {
         ("x.json", "{\"a\": 1}\n{\"a\": 2} // c\n"),
         ("x.jsonc", "{\"a\": 1}\n{\"a\": 2}\n"),
         ("package.json", "{\"a\": 1}\n{\"a\": 2}\n"),
+        ("x.json", "{\"a\": tru // see #1\n}"),
     ] {
         assert!(!parse_named(name, text).problems().is_empty(), "{name}: {text}");
     }
+    let yaml = "{\"src\": /lib/*, \"b\": 2} # c\n";
+    let found = set("x.json", yaml, &[(0, "b".parse().unwrap())], "3", ReadAs::LikeBefore).unwrap();
+    assert_eq!(found, yaml.replace('2', "3"));
 }
 
 #[test]
