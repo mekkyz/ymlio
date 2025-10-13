@@ -51,7 +51,17 @@ pub(crate) fn check(before: &Tree, after: &str, changes: &[Change]) -> Result<()
     let is_same_place = |change: &Change| start(before, change) == start(&plain, change);
     // only JSON knows which entry a comment goes with
     let is_moved = |change: &Change| matches!(change.action, Action::Sort | Action::Move(_));
-    let is_safe = |change: &Change| is_same_place(change) && !is_moved(change);
+    // for YAML, the value can end in a comment, and an entry behind it there would count without this value
+    let switches_on = |change: &Change| {
+        let found = before.find(change.document, &change.path).ok();
+        let end = found.map(|found| before.node(found.value).span.end as usize);
+        let rest = end.and_then(|end| {
+            let comment = ranges.iter().find(|comment| comment.start < end && end < comment.end)?;
+            text.get(end..comment.end)
+        });
+        change.action == Action::Delete && rest.is_some_and(|rest| !rest.trim().is_empty())
+    };
+    let is_safe = |change: &Change| is_same_place(change) && !is_moved(change) && !switches_on(change);
     if new.as_ref().is_some_and(is_fine) && changes.iter().all(is_safe) {
         return Ok(());
     }
