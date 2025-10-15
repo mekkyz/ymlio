@@ -35,7 +35,7 @@ use crate::proof::Proof;
 use crate::put::{Put, Value, Way, first_possible, with_value};
 use crate::put_back::document::{own_lines, remove_lines};
 use crate::template::{self, has_helm_action};
-use crate::text::Span;
+use crate::text::{Lines, Span};
 use crate::tree::{Comment, Kind, NodeId, Syntax, Tree};
 use crate::write::parse_value;
 use hidden::hidden_notes;
@@ -257,8 +257,18 @@ impl<'t> Editor<'t> {
         let mut notes = self.notes;
         let replaced = self.changes.iter();
         let replaced = replaced.filter(|change| matches!(change.action, Action::Replace(_)));
-        let replaced = replaced.map(|change| (change.document, change.path.clone())).collect();
-        notes.retain(|note| !is_about_lost_alias(note, &before, &after, &replaced));
+        let replaced: HashSet<_> = replaced.map(|change| (change.document, change.path.clone())).collect();
+        let spans = replaced.iter().filter_map(|(document, path)| {
+            let found = before.find(*document, path).ok()?;
+            Some(before.node(found.value).span.range())
+        });
+        let spans: Vec<_> = spans.collect();
+        // it takes a moment to look for a place
+        let can_be_lost = |note: &Note| {
+            let place = note.place;
+            place.is_some_and(|place| spans.iter().any(|span| span.contains(&place.offset)))
+        };
+        notes.retain(|note| !(can_be_lost(note) && is_about_lost_alias(note, &before, &after, &replaced)));
         notes.extend(hidden_notes(&before, &after));
         notes.extend(proof.note());
         notes.extend(unsaid::circle_notes(&before, &after));
@@ -740,6 +750,8 @@ pub(crate) fn notes_at_aliases(places: &Places, changed: &[NodeId], key: Option<
         .roots()
         .filter(|root| documents.contains(&tree.node(*root).document));
     let mut notes = Vec::new();
+    let lines = Lines::new(tree.text());
+    let mut last = lines.place(tree.text(), 0);
     // an anchor comes before its aliases, so everything in it was already looked at
     for id in roots.flat_map(|root| tree.aliases_below(root)) {
         let Some(target) = tree.anchors().target(id) else {
@@ -749,7 +761,8 @@ pub(crate) fn notes_at_aliases(places: &Places, changed: &[NodeId], key: Option<
             continue;
         };
         let message = format!("the alias *{} {what}", tree.alias(id));
-        notes.push(Note::new(message).at(tree.place_of(id)));
+        last = lines.place_behind(tree.text(), last, tree.node(id).span.start as usize);
+        notes.push(Note::new(message).at(last));
         match merging_map(tree, id) {
             Some(map) => {
                 for key in keys
