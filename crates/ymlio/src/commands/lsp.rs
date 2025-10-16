@@ -1,6 +1,6 @@
 //! `ymlio lsp`: the findings of `ymlio lint` in an editor, while somebody types.
 
-use super::lint::{ignore, ignored};
+use super::findings::{ignore, ignored};
 use super::{Entry, Group, switch};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
@@ -42,7 +42,7 @@ fn define(command: Command) -> Command {
 }
 
 fn run(call: &Call) -> Result<Answer> {
-    let ignored = ignored(call)?;
+    let ignored = ignored::<ymlio_core::lint::Rule>(call)?;
     if std::io::stdin().is_terminal() {
         let failure = Failure::wrong_use("ymlio lsp is started by an editor and not by hand");
         return Err(failure.tip("https://ymlio.com/docs/editors has the settings for your editor"));

@@ -16,6 +16,13 @@ DESCRIPTION = "Takes big YAML files apart and puts them together again without c
 HOMEPAGE = "https://ymlio.com"
 REPOSITORY = "https://github.com/mekkyz/ymlio"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+# The schemas inside the program have their own licence.
+LICENSE = "MIT AND Apache-2.0"
+LICENSE_FILES = {
+    "LICENSE": ROOT / "LICENSE",
+    "schemas/LICENSE": ROOT / "crates" / NAME / "schemas" / "LICENSE",
+    "schemas/NOTICE": ROOT / "crates" / NAME / "schemas" / "NOTICE",
+}
 
 # System and processor for npm, tags for PyPI. The Linux programs are static, so one wheel fits glibc and musl.
 TARGETS = {
@@ -64,8 +71,11 @@ def npm(version, programs, output):
     for target, (binary, data) in programs.items():
         system, processor, _ = TARGETS[target]
         folder = output / f"{system}-{processor}"
-        npm_package(folder, version, f"The program {NAME} for {system} {processor}", [binary], os=[system], cpu=[processor])
+        about = f"The program {NAME} for {system} {processor}"
+        npm_package(folder, version, about, [binary, "schemas"], license=LICENSE, os=[system], cpu=[processor])
         write(folder / binary, data, 0o755)
+        for path, source in LICENSE_FILES.items():
+            write(folder / path, source.read_bytes())
     # npm refuses the name "ymlio", it is too similar to another one
     main = output / "cli"
     names = [f"@{NAME}/{system}-{processor}" for system, processor, _ in TARGETS.values()]
@@ -87,16 +97,17 @@ def wheel(version, target, binary, data, output):
     tags = TARGETS[target][2]
     info = f"{NAME}-{version}.dist-info"
     wheel_tags = "".join(f"Tag: py3-none-{tag}\n" for tag in tags.split("."))
+    licenses = "".join(f"License-File: {path}\n" for path in LICENSE_FILES)
     metadata = (
         f"Metadata-Version: 2.4\nName: {NAME}\nVersion: {version}\nSummary: {DESCRIPTION}\n"
-        "License-Expression: MIT\nLicense-File: LICENSE\nRequires-Python: >=3.8\n"
+        f"License-Expression: {LICENSE}\n{licenses}Requires-Python: >=3.8\n"
         f"Project-URL: Homepage, {HOMEPAGE}\nProject-URL: Source, {REPOSITORY}\nDescription-Content-Type: text/markdown\n\n"
     )
     files = [
         (f"{NAME}-{version}.data/scripts/{binary}", data, 0o755),
         (f"{info}/METADATA", metadata.encode() + (ROOT / "README.md").read_bytes(), 0o644),
         (f"{info}/WHEEL", f"Wheel-Version: 1.0\nGenerator: {NAME}\nRoot-Is-Purelib: false\n{wheel_tags}".encode(), 0o644),
-        (f"{info}/licenses/LICENSE", (ROOT / "LICENSE").read_bytes(), 0o644),
+        *((f"{info}/licenses/{path}", source.read_bytes(), 0o644) for path, source in LICENSE_FILES.items()),
     ]
     record = ""
     for path, content, _ in files:

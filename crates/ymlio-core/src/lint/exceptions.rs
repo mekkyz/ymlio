@@ -1,28 +1,34 @@
 //! Comments that disable a rule, such as `# ymlio: ignore boolean-word`.
 
-use super::{Finding, Rule};
+use super::{AnyRule, Finding, rule_named};
 use crate::problem::Problem;
 use crate::tree::{Comment, TokenKind, Tree};
+use crate::{lint, schema};
 use std::collections::HashMap;
+use std::str::FromStr;
 
-#[derive(Debug, Default)]
-pub(super) struct Exceptions {
+#[derive(Debug)]
+pub(super) struct Exceptions<Rule> {
     file: Vec<Rule>,
     lines: HashMap<usize, Vec<Rule>>,
     /// The first wrong name of each comment.
     pub wrong_names: Vec<Problem>,
 }
 
-impl Exceptions {
-    pub(super) fn allows(&self, tree: &Tree, finding: &Finding) -> bool {
+impl<Rule: AnyRule> Exceptions<Rule> {
+    pub(super) fn allows(&self, tree: &Tree, finding: &Finding<Rule>) -> bool {
         let is_allowed_there = |rules: &Vec<Rule>| rules.contains(&finding.rule);
         let is_allowed_on = |line| self.lines.get(&line).is_some_and(is_allowed_there);
         is_allowed_there(&self.file) || (first_line(tree, finding)..=finding.place.line).any(is_allowed_on)
     }
 
     /// The rules in a comment with a wrong name only count if the text has no mistake that they could hide.
-    pub(super) fn read(tree: &Tree) -> Exceptions {
-        let mut exceptions = Exceptions::default();
+    pub(super) fn read(tree: &Tree) -> Exceptions<Rule> {
+        let mut exceptions = Exceptions {
+            file: Vec::new(),
+            lines: HashMap::new(),
+            wrong_names: Vec::new(),
+        };
         if !tree.text().contains("ymlio:") {
             return exceptions;
         }
@@ -96,9 +102,9 @@ fn entries_behind(tree: &Tree) -> Vec<bool> {
 }
 
 /// No comment can be in the text of an item, so for this rule it counts from the dash of the item on.
-fn first_line(tree: &Tree, finding: &Finding) -> usize {
+fn first_line<Rule: AnyRule>(tree: &Tree, finding: &Finding<Rule>) -> usize {
     let line = finding.place.line;
-    if finding.rule != Rule::ListInText {
+    if !finding.rule.is_in_a_text() {
         return line;
     }
     let tokens = tree.tokens();
@@ -118,17 +124,23 @@ fn names_after_mark(comment: &str) -> Option<Vec<&str>> {
 }
 
 /// The rules that exist, and the first name that is none.
-fn read_rules(names: &[&str]) -> (Vec<Rule>, Option<Problem>) {
+fn read_rules<Rule: AnyRule>(names: &[&str]) -> (Vec<Rule>, Option<Problem>) {
     if names.is_empty() {
-        let rules = Rule::ALL.map(Rule::name).join(", ");
-        let message = format!("the name of a rule is missing after ignore, the rules are {rules}");
+        let rules: Vec<_> = Rule::RULES.iter().map(ToString::to_string).collect();
+        let message = format!(
+            "the name of a rule is missing after ignore, the rules are {}",
+            rules.join(", ")
+        );
         let problem = Problem::new("no-such-rule", message, "write the rule after ignore");
         return (Vec::new(), Some(problem));
     }
+    // a comment can be for lint or for validate
+    let is_of_others = |name: &str| lint::Rule::from_str(name).is_ok() || schema::Rule::from_str(name).is_ok();
     let (mut rules, mut wrong) = (Vec::new(), None);
     for name in names {
-        match name.parse() {
+        match rule_named(name) {
             Ok(rule) => rules.push(rule),
+            Err(_) if is_of_others(name) => {}
             Err(problem) => wrong = wrong.or(Some(problem)),
         }
     }

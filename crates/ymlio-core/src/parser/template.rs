@@ -62,6 +62,9 @@ pub(super) fn has_definition(text: &str) -> bool {
 
 /// Each `define` and `macro` up to its end, in source order.
 pub(crate) fn definitions(text: &str) -> Vec<Span> {
+    if !has_definition(text) {
+        return Vec::new();
+    }
     let (actions, links) = read_without_definitions(text);
     let blocks = actions.into_iter().zip(links);
     blocks
@@ -115,6 +118,12 @@ pub(crate) fn branches(text: &str) -> Vec<(usize, Option<Span>)> {
         }
     }
     found
+}
+
+/// `branches` are from [`branches`].
+pub(crate) fn branch_around(branches: &[(usize, Option<Span>)], at: usize) -> Option<Span> {
+    let next = branches.partition_point(|(start, _)| *start <= at);
+    branches.get(next.checked_sub(1)?)?.1
 }
 
 fn link(text: &str, actions: &[Span]) -> Vec<Link> {
@@ -350,7 +359,7 @@ impl Parser<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Role, branches, find_actions, read, read_without_definitions, role};
+    use super::{Role, branch_around, branches, find_actions, read, read_without_definitions, role};
 
     fn actions(text: &str) -> Vec<&str> {
         find_actions(text.as_bytes())
@@ -453,8 +462,7 @@ mod tests {
         let branches = branches(text);
         let around = |letter: char| {
             let at = text.find(&format!("}}}}{letter}")).map_or(0, |at| at + 2);
-            let next = branches.partition_point(|(start, _)| *start <= at);
-            branches[next - 1].1.map(|branch| text.get(branch.range()).unwrap())
+            branch_around(&branches, at).map(|branch| text.get(branch.range()).unwrap())
         };
         assert_eq!(around('a'), None);
         assert_eq!(around('c'), Some("{{ if b }}c{{ if d }}e{{ end }}f"));

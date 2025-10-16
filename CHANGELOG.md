@@ -9,6 +9,9 @@ What changed for users of ymlio, the newest version first.
 - `ymlio lsp` shows the findings of `ymlio lint` in your editor while you type, and offers the possible repairs there. If you ask
   about a value, it shows what `ymlio why` says. The settings for six editors are on [a page of their own](docs/editors.md).
   With the cursor on a key, the editor can also rename it.
+- `ymlio validate` finds keys and values that a program does not know, such as `replcias` in a Deployment. It has the schemas of Kubernetes,
+  Compose and GitHub inside and never goes online. `--schema` takes a JSON Schema or a CustomResourceDefinition for other files
+  ([more](docs/commands/ymlio-validate.md)).
 - `lint` has notes about templates of Helm and Jinja. They name the first line that is probably a mistake, such as a missing colon, a tab or
   one space too few, values that programs read differently, such as `no` or `1.10` without quotes, and a key that is twice in one map. The
   exit code stays 0, and no note shows a value. In doubt there is none, see [the page about lint](docs/lint.md#templates).

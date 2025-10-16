@@ -32,13 +32,13 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - the form of paths, such as `services.web.ports[0]`, `containers[name=web]`, `services[*].image`, `[**].image` and `compose.yml:14`
 - what `split` calls the files, and how `combine` finds the keys again
 - `__RAW` and `__IMPORT`, and the comment `# ymlio: ignore`
-- the names of the lint rules, also as the codes that `ymlio lsp` sends to an editor
+- the names of the rules of `lint` and `validate`, also as the codes that `ymlio lsp` sends to an editor
 - the fields in the output of `--format json`: new ones can come, but none is removed or gets another meaning
 - what a command writes to standard output, and that messages go to standard error
 
 **A minor version (1.1, 1.2) may add**
 - commands, flags and fields in JSON
-- lint rules, so an update can bring new findings. Name a fixed version on a build server, as in the example
+- lint rules and newer schemas for `validate`, so an update can bring new findings. Name a fixed version on a build server, as in the example
   for [GitHub Actions](github-actions.md)
 - support for files that ymlio refused before
 - conflicts that `ymlio merge` can join, and checks that make it stop with exit code 1
@@ -62,6 +62,7 @@ under "Deprecated". It keeps working until the next major version.
 | What | Standard |
 |---|---|
 | YAML | [1.2.2](https://yaml.org/spec/1.2.2/). `lint` and `why` also know what programs with 1.1 read |
+| `ymlio validate --schema` | [JSON Schema](https://json-schema.org), the drafts 4 to 2020-12 |
 | `ymlio patch` | JSON Patch, [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902) |
 | Paths that start with `/` | JSON Pointer, [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) |
-| `ymlio lint --format sarif` | [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) |
+| `--format sarif` of `lint` and `validate` | [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) |

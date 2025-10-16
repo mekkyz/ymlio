@@ -54,6 +54,7 @@ mod put_back;
 pub mod reader;
 mod rename;
 mod repair;
+pub mod schema;
 pub mod second_opinion;
 mod sequence;
 mod several;

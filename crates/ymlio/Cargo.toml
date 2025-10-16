@@ -4,12 +4,12 @@ description = "Takes big YAML files apart and puts them together again without c
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "MIT AND Apache-2.0" # Apache is for /schemas
 authors.workspace = true
 homepage.workspace = true
 repository.workspace = true
 readme = "../../README.md"
-include = ["/src", "/LICENSE"]
+include = ["/src", "/schemas", "/LICENSE"]
 keywords = ["yaml", "split", "combine", "cli"]
 categories = ["command-line-utilities"]
 

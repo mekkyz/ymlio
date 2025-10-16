@@ -14,7 +14,7 @@ FORMULA = """\
 class Ymlio < Formula
   desc "{description}"
   homepage "{homepage}"
-  license "MIT"
+  license all_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     on_arm do
@@ -44,6 +44,7 @@ class Ymlio < Formula
     bash_completion.install "completion/ymlio.bash" => "ymlio"
     zsh_completion.install "completion/_ymlio"
     fish_completion.install "completion/ymlio.fish"
+    doc.install "schemas"
   end
 
   test do
@@ -98,7 +99,7 @@ PublisherUrl: https://github.com/mekkyz
 PublisherSupportUrl: {repository}/issues
 PackageName: ymlio
 PackageUrl: {homepage}
-License: MIT
+License: MIT AND Apache-2.0
 LicenseUrl: {repository}/blob/v{version}/LICENSE
 ShortDescription: {description}
 Moniker: ymlio
@@ -129,7 +130,7 @@ def scoop(values):
         "version": values["version"],
         "description": DESCRIPTION,
         "homepage": HOMEPAGE,
-        "license": "MIT",
+        "license": "MIT,Apache-2.0",
         "architecture": {
             key: entry(name, values["version"], {"hash": values[f"windows-{name}"]}) for key, name in names.items()
         },

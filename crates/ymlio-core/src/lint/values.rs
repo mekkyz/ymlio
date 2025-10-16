@@ -5,7 +5,7 @@ use super::likely::is_for_another_language;
 use super::{Finding, Rule, check};
 use crate::double_keys::DoubleKey;
 use crate::lines::{is_first_on_line, line_end, skip_blanks, slice};
-use crate::parser::template::{branches, definitions, find_actions};
+use crate::parser::template::{branch_around, branches, definitions, find_actions};
 use crate::template::{is_silent, own_indent};
 use crate::text::{Lines, Place, Span, line_start};
 use crate::tree::Tree;
@@ -163,12 +163,8 @@ fn double_keys(template: &Tree, around: &mut Around) -> Vec<Finding> {
         return Vec::new();
     }
     let branches = branches(text);
-    let branch_around = |at: usize| {
-        let next = branches.partition_point(|(start, _)| *start <= at);
-        next.checked_sub(1).and_then(|last| branches.get(last)?.1)
-    };
     let is_always_with = |one: usize, other: usize| {
-        branch_around(one).is_none_or(|branch| (branch.start as usize..branch.end as usize).contains(&other))
+        branch_around(&branches, one).is_none_or(|branch| (branch.start as usize..branch.end as usize).contains(&other))
     };
     let breakers = breakers(text, &around.actions);
     let mut place = around.lines.place(text, 0);

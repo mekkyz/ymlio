@@ -1,0 +1,138 @@
+//! Reads the files of a schema.
+
+use crate::command_line::{Call, shell_word};
+use crate::failure::{Failure, Result};
+use crate::input::{STANDARD_INPUT, Source, joined, shown_name};
+use crate::search::find_most_yaml;
+use std::path::Path;
+use ymlio_core::schema::{Draft, Schema, defines_kinds};
+use ymlio_core::{Path as Keys, Step, Tree, parse};
+
+/// For a schema that does not say which draft it uses.
+const DRAFT: Draft = Draft::Seven;
+
+/// A file of the schema with the address that a `$ref` can have.
+pub(super) struct SchemaFile {
+    source: Source,
+    address: String,
+}
+
+impl SchemaFile {
+    fn read(call: &Call, place: &str, address: String) -> Result<SchemaFile> {
+        let source = Source::read(call, place)?;
+        Ok(SchemaFile { source, address })
+    }
+
+    pub(super) fn tree(&self) -> Result<Tree<'_>> {
+        self.source.tree()
+    }
+}
+
+/// The schema, and the files next to it that it needs.
+pub(super) fn read_schema(call: &Call, place: &str) -> Result<Vec<SchemaFile>> {
+    if place.contains("://") {
+        let failure = Failure::new(format!("{place} is an address, and ymlio never goes online"));
+        let words = shell_word(place);
+        return Err(failure.tip(format!("curl -fLO {words} downloads it")));
+    }
+    let address = if place == STANDARD_INPUT {
+        String::new()
+    } else {
+        place.replace('\\', "/")
+    };
+    let first = SchemaFile::read(call, place, address.clone())?;
+    let own = id_of(&first.tree()?);
+    let mut files = vec![first];
+    loop {
+        let trees: Vec<Tree> = files.iter().map(SchemaFile::tree).collect::<Result<_>>()?;
+        let named: Vec<_> = files
+            .iter()
+            .zip(&trees)
+            .map(|(file, tree)| (file.address.as_str(), tree))
+            .collect();
+        let schema = Schema::new(&named, DRAFT).map_err(|problem| Failure::from(problem).in_file(shown_name(place)))?;
+        let missing = schema.missing_files();
+        drop(trees);
+        let mut new = Vec::new();
+        for wanted in missing {
+            let place = place_of(&wanted, &address, own.as_deref());
+            if let Some(place) = place.filter(|place| Path::new(place).is_file()) {
+                new.push(SchemaFile::read(call, &place, wanted)?);
+            }
+        }
+        if new.is_empty() {
+            return Ok(files);
+        }
+        files.append(&mut new);
+    }
+}
+
+/// The schema of files that belong together.
+pub(super) fn schema_of<'t>(place: &str, files: &'t [SchemaFile], trees: &'t [Tree<'t>]) -> Result<Schema<'t>> {
+    let files = files.iter().zip(trees);
+    let files: Vec<_> = files.map(|(file, tree)| (file.address.as_str(), tree)).collect();
+    Schema::new(&files, DRAFT).map_err(|problem| Failure::from(problem).in_file(shown_name(place)))
+}
+
+/// All files of a folder that define kinds of Kubernetes with CustomResourceDefinitions.
+pub(super) fn read_definitions(call: &Call, folder: &str) -> Result<Vec<SchemaFile>> {
+    let (mut files, mut failures) = (Vec::new(), Vec::new());
+    let found = find_most_yaml(call, folder, &[], &mut failures);
+    Failure::all(failures)?;
+    for found in found {
+        let source = Source::read(call, &found.place)?;
+        // others can be templates that only become YAML when they run
+        if source.text.contains("CustomResourceDefinition") && defines_kinds(&parse(&source.text)) {
+            files.push(SchemaFile {
+                source,
+                address: String::new(),
+            });
+        }
+    }
+    if files.is_empty() {
+        let failure = Failure::new(format!("there is no CustomResourceDefinition in {folder}"));
+        return Err(failure.tip("a JSON Schema has to be named as a file"));
+    }
+    Ok(files)
+}
+
+/// The schema that a comment at the top of a file names, for editors with the YAML language server or from JetBrains.
+pub(super) fn named_in(tree: &Tree) -> Option<String> {
+    let start = tree.documents().first()?.root.map(|root| tree.node(root).span.start)?;
+    let comments = tree.comments().take_while(|comment| comment.span.start < start);
+    let mut names = comments.filter_map(|comment| {
+        let text = tree.raw(comment.span).trim_start_matches('#').trim_start();
+        let name = match text.strip_prefix("yaml-language-server:") {
+            Some(rest) => rest.split_once("$schema=")?.1,
+            None => text.strip_prefix("$schema:")?.trim_start(),
+        };
+        let name = name.split_whitespace().next().filter(|name| !name.is_empty())?;
+        Some(name.to_string())
+    });
+    names.next()
+}
+
+/// The address that the schema gives itself.
+fn id_of(tree: &Tree) -> Option<String> {
+    let get = |key: &str| tree.get(0, &Keys::from_iter([Step::Key(key.into())])).ok();
+    let id = ["$id", "id"].into_iter().find_map(get)?;
+    Some(id.text.trim().trim_matches(['"', '\'']).to_string())
+}
+
+/// Where the file with this address would be. A schema with an address of its own has its neighbours next to it.
+fn place_of(wanted: &str, schema: &str, own: Option<&str>) -> Option<String> {
+    if !wanted.contains("://") {
+        return Some(wanted.to_string());
+    }
+    let (own_folder, _) = own?.rsplit_once('/')?;
+    let name = wanted.strip_prefix(own_folder)?.strip_prefix('/')?;
+    let is_below = !name.split('/').any(|part| part == "..");
+    let folder = schema.rsplit_once('/').map_or("", |(folder, _)| folder);
+    is_below.then(|| {
+        if folder.is_empty() {
+            name.to_string()
+        } else {
+            joined(folder, name)
+        }
+    })
+}
