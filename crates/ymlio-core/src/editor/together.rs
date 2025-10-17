@@ -531,6 +531,8 @@ impl Piece {
         let aliases = aliases_in(places, entry, targets)?;
         let (start, before) = if is_first_on_line(places.text, previous.start) {
             (line_start(places.text, previous.start), String::new())
+        } else if places.tree.is_json() {
+            (previous.start, String::new())
         } else {
             (previous.start, spaces(places.column(previous.start)))
         };
@@ -1133,6 +1135,12 @@ mod tests {
         assert_eq!(editor.text, text.replace(": 1", ": 2"));
         editor.delete_in_documents(&every(&tree, "[*]")).unwrap();
         assert_eq!(editor.finish().unwrap().text, "{}\n");
+        // each piece had as many blanks in front of it as the line is long
+        let text = format!("[{}]\n", vec!["1"; 8_000].join(","));
+        let tree = parse_as(&text, Json::Expected).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.set_in_documents(&every(&tree, "[*]"), "2", OPTIONS).unwrap();
+        assert_eq!(editor.finish().unwrap().text, text.replace('1', "2"));
         assert!(start.elapsed().as_secs() < 60);
     }
 }
