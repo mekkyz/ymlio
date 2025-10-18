@@ -13,7 +13,7 @@ use crate::failure::{Answer, Cause, Failure, Result};
 use crate::files::Options;
 use crate::input::{Source, settle, shown_name};
 use crate::output::{keep_notes, plural, print_bytes, take_notes};
-use crate::places::{Choice, Wanted, document_names};
+use crate::places::{Choice, Wanted, document_names, with_quotes_for};
 use crate::writing::write_named;
 use language::Language;
 use request::{Request, Step, Task, Value, Way, has_half_character, parse_json};
@@ -92,6 +92,11 @@ impl Request {
         }
     }
 
+    fn wanted(&self, call: &Call, path: &str) -> Result<Wanted> {
+        let path = with_quotes_for(self.file.as_deref().unwrap_or_default(), path);
+        Wanted::path(call, &path).map_err(|failure| failure.because(Cause::of("wrong-path")))
+    }
+
     fn choice(&self) -> Choice {
         Choice::of_document(self.document.clone())
     }
@@ -163,7 +168,7 @@ impl Request {
     /// `None` if nothing changes.
     fn make(&self, call: &Call, source: &Source, step: &Step, way: Way) -> Result<Option<Changed>> {
         let tree = source.any_tree()?;
-        let wanted = wanted_at(call, &step.path)?;
+        let wanted = self.wanted(call, &step.path)?;
         let new = step.value.as_ref().filter(|_| !way.is_yaml);
         if new.is_some_and(|new| self.is_there_already(call, source, &tree, &wanted, new)) {
             return Ok(None);
@@ -221,7 +226,7 @@ impl Request {
     fn get(&self, call: &Call, path: &str, is_source: bool) -> Result<String> {
         let (source, choice) = (self.source(), self.choice());
         let tree = source.any_tree()?;
-        let wanted = wanted_at(call, path)?;
+        let wanted = self.wanted(call, path)?;
         if wanted.address().is_some_and(|address| address.count_stars() > 0) {
             let message = format!("{path} means several values and get gives only one, paths lists all of them");
             return Err(because(message, "several-places"));
@@ -243,7 +248,7 @@ impl Request {
     fn paths(&self, call: &Call, path: &str) -> Result<String> {
         let source = self.source();
         let tree = source.any_tree()?;
-        let found = paths::listed(call, &self.choice(), &source, &tree, &wanted_at(call, path)?)?;
+        let found = paths::listed(call, &self.choice(), &source, &tree, &self.wanted(call, path)?)?;
         let names = document_names(&tree);
         let mut entries = Vec::new();
         for Answered { document, path, found } in found {
@@ -307,10 +312,6 @@ impl Request {
 
 fn because(message: String, code: &'static str) -> Failure {
     Failure::new(message).because(Cause::of(code))
-}
-
-fn wanted_at(call: &Call, path: &str) -> Result<Wanted> {
-    Wanted::path(call, path).map_err(|failure| failure.because(Cause::of("wrong-path")))
 }
 
 /// What a value is in YAML 1.2.

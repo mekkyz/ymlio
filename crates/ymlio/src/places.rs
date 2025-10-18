@@ -9,7 +9,10 @@ use clap::{Arg, ArgAction, Command};
 use std::collections::HashMap;
 use ymlio_core::suggest::{closest, closest_address, from_other_tools, needs_language, paths};
 use ymlio_core::text::visible;
-use ymlio_core::{Address, DocumentTitle, Found, Match, NodeId, Path, Problem, Style, Tree, is_yaml_name};
+use ymlio_core::{
+    Address, DocumentTitle, Found, Match, NodeId, Path, Problem, Step, Style, Tree, is_toml_name, is_yaml_name,
+    with_double_quotes,
+};
 
 /// A file with a line and a column if they are given, as in `compose.yml:14:7`.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -64,6 +67,26 @@ pub(crate) enum Wanted {
     },
 }
 
+/// For a new item, the lists with this name.
+fn similar_paths(tree: &Tree, document: usize, path: &Path) -> Vec<Path> {
+    match path.split_last() {
+        Some((list, Step::NewItem)) => {
+            let lists = paths(tree, document, &list).into_iter();
+            lists.map(|list| list.join(Step::NewItem)).collect()
+        }
+        _ => paths(tree, document, path),
+    }
+}
+
+/// The path as it is typed. For a TOML file or a pattern such as `*.toml`, a key can stand in `'`, as in the file.
+pub(crate) fn with_quotes_for(file: &str, typed: &str) -> String {
+    if is_toml_name(file) {
+        with_double_quotes(typed)
+    } else {
+        typed.to_string()
+    }
+}
+
 impl Wanted {
     /// `None` for a line.
     pub(crate) fn address(&self) -> Option<&Address> {
@@ -74,9 +97,10 @@ impl Wanted {
     }
 
     pub(crate) fn path(call: &Call, typed: &str) -> Result<Wanted> {
+        let typed = with_quotes_for(&call.file().unwrap_or_default(), typed);
         Ok(Wanted::Path {
-            typed: typed.to_string(),
-            address: read_path(call, typed, "")?,
+            address: read_path(call, &typed, "")?,
+            typed,
         })
     }
 
@@ -574,7 +598,8 @@ impl Choice {
             {
                 let document = self.document_of(tree, address);
                 let exact = tree.locate(document, address).ok().or_else(|| typed.parse().ok());
-                let similar = exact.map(|path| paths(tree, document, &path)).unwrap_or_default();
+                let similar = exact.map(|path| similar_paths(tree, document, &path));
+                let similar = similar.unwrap_or_default();
                 let tip = |path: &Path| self.did_you_mean(call, (typed, address), &Address::from(path.clone()));
                 similar.iter().map(tip).collect()
             }

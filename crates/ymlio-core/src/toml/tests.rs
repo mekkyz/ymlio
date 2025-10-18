@@ -1,5 +1,5 @@
-use super::is_toml_value;
 use super::parse_toml;
+use super::{is_toml_value, with_double_quotes};
 use crate::lint::{Rule, lint_toml};
 use crate::reader::Meaning;
 use crate::{Editor, Path, ReadAs, SetOptions, parse};
@@ -637,4 +637,23 @@ fn a_new_table_looks_like_the_ones_beside_it() {
         create(profile, "profile.dev.debug", "false"),
         "\n[profile.dev]\ndebug = false"
     );
+}
+
+#[test]
+fn a_path_can_have_the_quotes_of_toml() {
+    for (typed, expected) in [
+        (
+            "target.'cfg(unix)'.dependencies.a",
+            "target.\"cfg(unix)\".dependencies.a",
+        ),
+        ("'a.b'.c=x.'d'", "\"a.b\".c=x.'d'"),
+        ("t.'cfg(os = \"x\")'.c", "t.\"cfg(os = \\\"x\\\")\".c"),
+        ("\"it's\".'b'[0]", "\"it's\".\"b\"[0]"),
+        ("it's.a", "it's.a"),
+        ("a.'b", "a.'b"),
+        ("a.b[name='c']", "a.b[name='c']"),
+        ("", ""),
+    ] {
+        assert_eq!(with_double_quotes(typed), expected, "{typed}");
+    }
 }

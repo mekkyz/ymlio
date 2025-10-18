@@ -28,6 +28,43 @@ pub fn is_toml_name(name: &str) -> bool {
     end.is_some_and(|end| end.eq_ignore_ascii_case(".toml"))
 }
 
+/// A path with keys in `'` as TOML writes them, such as `target.'cfg(unix)'.dependencies`, with `"` in their place.
+pub fn with_double_quotes(path: &str) -> String {
+    let mut written = String::with_capacity(path.len() + 4);
+    let mut rest = path;
+    let mut is_key_start = true;
+    while let Some(letter) = rest.chars().next() {
+        let quoted = rest.strip_prefix(letter).and_then(|inside| {
+            let is_end = |at: &usize| {
+                let behind = inside.get(at + 1..).unwrap_or_default();
+                behind.is_empty() || behind.starts_with(['.', '[', '='])
+            };
+            let mut ends = inside.match_indices(letter).map(|(at, _)| at);
+            let end = ends
+                .find(is_end)
+                .filter(|_| is_key_start && matches!(letter, '\'' | '"'))?;
+            Some((inside.get(..end)?, inside.get(end + 1..)?))
+        });
+        if let Some((key, behind)) = quoted {
+            let key = match letter {
+                '\'' => key.replace('\\', "\\\\").replace('"', "\\\""),
+                _ => key.to_string(),
+            };
+            written.push_str(&format!("\"{key}\""));
+            rest = behind;
+            is_key_start = false;
+            continue;
+        }
+        if letter == '=' {
+            break;
+        }
+        written.push(letter);
+        rest = rest.get(letter.len_utf8()..).unwrap_or_default();
+        is_key_start = letter == '.';
+    }
+    written + rest
+}
+
 /// True for a file that is read as TOML. A text named `.toml` that only YAML can read stays YAML, as in 1.0.
 pub fn reads_as_toml(name: &str, text: &str) -> bool {
     is_toml_name(name) && (parse_toml(text).problems().is_empty() || !is_yaml_collection(text))
