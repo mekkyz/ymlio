@@ -91,6 +91,7 @@ In a script, the modules for [Python](python.md#a-toml-file) and [JavaScript](ja
 - `delete` takes the comments directly above an entry with it, and for a whole table also the ones directly below its last line. Comments at
   the start of the file stay.
 - ymlio reads TOML 1.1. A program that only knows 1.0 can refuse a file that ymlio accepts.
+- With `--format json`, `get` and `paths` give the data in JSON. A date is a text there, and so are `inf` and `nan`.
 - `lint` finds mistakes, versions that lose their last zero, such as `rust-version = 1.80`, very long numbers and invisible characters.
 
 Before a file is written, the new text is read twice, by ymlio and by
@@ -99,7 +100,6 @@ Before a file is written, the new text is read twice, by ymlio and by
 ## What does not work yet
 
 - Only `get`, `paths`, `set`, `delete` and `lint` know TOML. All other commands and the interactive view say so and change nothing.
-- `--format json` does not work for `get` and `paths`.
 - Standard input (`-`) is always read as YAML, because it has no name.
 - Many places of one file in one call are slow, because each change is checked on its own: twice the places take four times as long.
 - A whole table such as `[dependencies]` cannot be replaced, only the values in it.

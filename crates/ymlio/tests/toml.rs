@@ -127,7 +127,29 @@ fn other_commands_do_not_touch_toml() {
         let message = "Cargo.toml: this is TOML, and only get, paths, set, delete and lint can read it";
         place.run(&command).says(2, &[message]);
     }
-    let json = ["get", "one/Cargo.toml", "package", "--format", "json"];
-    place.run(&json).says(2, &["TOML cannot be shown as JSON yet"]);
     assert_eq!(place.read("one/Cargo.toml"), ONE);
+}
+
+#[test]
+fn values_can_be_json() {
+    let text =
+        "a = 0xF_F\nb = 1_0.50\nc = -inf\nd = 2026-01-02\ne = true\n\"<<\" = { x = 'y' }\n\n[[f]]\ng = [1, \"2\"]\n";
+    let place = Workplace::new(&[("a.toml", text)]);
+    let ran = place.run(&["get", "a.toml", "", "--format", "json"]);
+    let data = "\"type\": \"map\", \"value\": null, \"data\": {\"a\": 255, \"b\": 10.50, \"c\": \"-inf\", \"d\": \"2026-01-02\", \
+                \"e\": true, \"<<\": {\"x\": \"y\"}, \"f\": [{\"g\": [1, \"2\"]}]}";
+    assert!(ran.code == 0 && ran.output.contains(data), "{}", ran.output);
+    let ran = place.run(&["paths", "a.toml", "--format", "json"]);
+    for (path, line, name, value, data) in [
+        ("a", 1, "int", "0xF_F", "255"),
+        ("b", 2, "float", "1_0.50", "10.50"),
+        ("d", 4, "timestamp", "2026-01-02", "\"2026-01-02\""),
+        ("e", 5, "bool", "true", "true"),
+        ("f[0].g[1]", 9, "str", "2", "\"2\""),
+    ] {
+        let entry = format!(
+            "\"path\": \"{path}\", \"line\": {line}, \"type\": \"{name}\", \"value\": \"{value}\", \"data\": {data}}}"
+        );
+        assert!(ran.output.contains(&entry), "{entry} in {}", ran.output);
+    }
 }

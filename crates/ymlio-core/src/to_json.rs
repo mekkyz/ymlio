@@ -49,13 +49,6 @@ impl<'t> JsonWriter<'t> {
     /// The data on one line. The path is only for messages.
     pub fn write(&mut self, value: NodeId, path: &Path) -> Result<String> {
         let tree = self.tree;
-        if tree.is_toml() {
-            return Err(Problem::new(
-                "only-yaml",
-                "TOML cannot be shown as JSON yet",
-                "leave --format out",
-            ));
-        }
         let value = tree.resolve(value)?;
         let mut written = String::new();
         let mut around = HashSet::new();
@@ -181,6 +174,14 @@ fn single_value(tree: &Tree, id: NodeId) -> String {
         return string(action);
     }
     let text = tree.value(id);
+    if let Some(meaning) = tree.meaning_in_toml(id) {
+        return match meaning {
+            Meaning::Boolean(value) => value.to_string(),
+            Meaning::Integer(Some(number)) => number.to_string(),
+            Meaning::Float(_) => number(&text.replace('_', "")).unwrap_or_else(|| string(&text)),
+            _ => string(&text),
+        };
+    }
     let meaning = match tree.explicit_tag(id).filter(|tag| tag != "!") {
         Some(tag) => {
             let reading = read(&text);

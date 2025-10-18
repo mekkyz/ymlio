@@ -80,6 +80,10 @@ impl Tree<'_> {
         if self.bare_action(id).is_some() {
             return "str".into();
         }
+        if let Some(meaning) = self.meaning_in_toml(id) {
+            let tag = meaning.tag();
+            return tag.strip_prefix("tag:yaml.org,2002:").unwrap_or(tag).into();
+        }
         let tag = self.tag(id);
         tag.strip_prefix("tag:yaml.org,2002:").unwrap_or(&tag).to_string()
     }

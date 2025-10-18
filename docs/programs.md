@@ -122,7 +122,7 @@ ymlio get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'    
 | `file` | the file, or `standard input` |
 | `document` | the name or the number for `--document`, null if the file has only one document |
 | `path`, `line` | the place of the value. An alias is where it stands, and not where its anchor is |
-| `type` | `str`, `int`, `float`, `bool`, `null`, `map`, `seq`, or another tag such as `!Ref`, or `binary` for `!!binary` |
+| `type` | `str`, `int`, `float`, `bool`, `null`, `map`, `seq`, `timestamp` for a date in TOML, or another tag such as `!Ref`, or `binary` for `!!binary` |
 | `value` | the text without its quotes, `""` for null, and null for a map or a list |
 | `data` | what a program with YAML 1.2 reads. Aliases and merge keys (`<<`) are followed |
 
