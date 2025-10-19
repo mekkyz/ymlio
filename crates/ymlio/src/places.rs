@@ -67,6 +67,29 @@ pub(crate) enum Wanted {
     },
 }
 
+/// The command that writes a table in place of a text in TOML, such as `serde = "1.0"`.
+fn with_table(source: &Source, tree: &Tree, document: usize, typed: &str) -> Option<String> {
+    let path: Path = typed.parse().ok().filter(|_| tree.is_toml())?;
+    let (around, key) = path.split_last()?;
+    let old = tree.find(document, &around).ok()?.value;
+    if tree.node(old).is_collection() {
+        return None;
+    }
+    let is_dependency = around.split_last().is_some_and(|(table, _)| {
+        let name = table.steps().last().and_then(Step::as_key);
+        name.is_some_and(|name| name.ends_with("dependencies"))
+    });
+    let key = Path::from_iter([Step::Key(key.as_key()?.to_string())]);
+    let version = if is_dependency && key.to_string() != "version" {
+        "version = \"...\", "
+    } else {
+        ""
+    };
+    let table = shell_word(&format!("{{ {version}{key} = ... }}"));
+    let (file, around) = (shell_word(&source.name), shell_word(&around.to_string()));
+    Some(format!("ymlio set {file} {around} {table}"))
+}
+
 /// For a new item, the lists with this name.
 fn similar_paths(tree: &Tree, document: usize, path: &Path) -> Vec<Path> {
     match path.split_last() {
@@ -605,6 +628,7 @@ impl Choice {
             }
             _ => Vec::new(),
         };
+        let is_no_map = problem.code == "not-a-map";
         let is_no_list = problem.code == "not-a-list";
         let failure = Failure::from(problem).in_file(name);
         if let Wanted::Path { address, .. } = wanted
@@ -612,6 +636,13 @@ impl Choice {
             && let Some(list) = address.list_of_new_item().filter(|list| list.count_stars() == 0)
         {
             return failure.tip(needs_a_list(source, &list));
+        }
+        if let Wanted::Path { typed, address } = wanted
+            && is_no_map
+            && call.command() == "ymlio set"
+            && let Some(command) = with_table(source, tree, self.document_of(tree, address), typed)
+        {
+            return failure.tip(format!("put a table in its place: {command}"));
         }
         match similar.split_first() {
             Some((first, more)) => more

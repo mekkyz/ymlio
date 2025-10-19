@@ -4,19 +4,19 @@ use super::changes::{ChangedValue, Changing, Request, Work, similar_key};
 use super::one_file::{Count, FileChange, Lacking};
 use super::questions::{none_has, none_has_document};
 use super::targets::needs_create;
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
 use crate::input::{STANDARD_INPUT, Source, parse_named, settle, settle_folder};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
-use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
+use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, no_yaml_in, stored_name};
 use crate::spelling::{instead_of, no_language};
 use crate::writing::write_all;
 use std::path::Path as Folder;
 use ymlio_core::suggest::{from_other_tools, needs_language};
 use ymlio_core::text::visible;
-use ymlio_core::{Path, Step, Tree};
+use ymlio_core::{Path, Step, Tree, is_toml_name};
 
 /// True if the word means several files.
 pub(super) fn is_several(word: &str) -> bool {
@@ -32,7 +32,9 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     }
     if request.options.creates_path && !request.choice.has_conditions() && !request.steps.iter().all(Work::has_star) {
         let message = "--create needs --where or a [*] for several files, so that not every file gets the new value";
-        let command = call.with("--where kind=Deployment");
+        let around = request.steps.iter().find_map(around_in_toml(word));
+        let condition = around.unwrap_or_else(|| "kind=Deployment".into());
+        let command = call.with(&format!("--where {condition}"));
         return Err(Failure::wrong_use(message).tip(format!("such as {command}")));
     }
     if request
@@ -56,7 +58,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         files = find_yaml(call, word)?;
     }
     if files.is_empty() {
-        return Err(Failure::new(format!("there are no .yml or .yaml files in {word}")));
+        return Err(no_yaml_in(word));
     }
     let (mut changes, mut failures, mut count) = (Vec::new(), Vec::new(), Count::new(request));
     let mut links = 0;
@@ -150,6 +152,17 @@ fn prepare(call: &Call, file: &FoundFile, request: &Request, count: &mut Count) 
     changing.prepare(count)
 }
 
+/// The table that gets a new key, for a pattern such as `*.toml`. TOML has no `kind` to choose files by.
+fn around_in_toml(word: &str) -> impl Fn(&Work) -> Option<String> {
+    let is_toml = is_toml_name(word);
+    move |work| {
+        let Work::Set { wanted, .. } = work else { return None };
+        let path: Path = wanted.address().filter(|_| is_toml)?.to_string().parse().ok()?;
+        let around = path.split_last()?.0.to_string();
+        (!around.is_empty()).then(|| shell_word(&around))
+    }
+}
+
 /// The failure if none of the files has one of the paths without a star.
 fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str, usize)) -> Option<Failure> {
     let conditions = request.choice.conditions();
@@ -178,7 +191,13 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
         let failure = Failure::new(none_has(word, files, &wanted));
         let other = from_other_tools(first).filter(|right| right.count_stars() > 0);
         let tip = other.map(|right| instead_of(call, first, &right));
-        return Some(failure.tip(tip.unwrap_or_else(|| "check the path with 'ymlio paths FILE'".into())));
+        let failure = failure.tip(tip.unwrap_or_else(|| "check the path with 'ymlio paths FILE'".into()));
+        let around = request.steps.iter().find_map(around_in_toml(word));
+        let adds_it = |around| {
+            let command = call.with(&format!("--create --where {around}"));
+            format!("{command} adds it to every file with {around}")
+        };
+        return Some(failure.tip(around.map(adds_it).unwrap_or_default()));
     }
     let Some(lacking) = count.lacking.iter().find(|lacking| lacking.entry.is_none()) else {
         let failure = Failure::new(none_has_document(word, files, &conditions.in_words()));

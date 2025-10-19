@@ -153,3 +153,77 @@ fn values_can_be_json() {
         assert!(ran.output.contains(&entry), "{entry} in {}", ran.output);
     }
 }
+
+#[test]
+fn a_path_can_be_copied_from_the_file() {
+    let text = "[target.'cfg(unix)'.dependencies]\nnix = \"0.27\"\n";
+    let place = Workplace::new(&[("a.toml", text), ("b.toml", text), ("a.yml", "\"'a'\": 1\na: 2\n")]);
+    let path = "target.'cfg(unix)'.dependencies";
+    place
+        .run(&["get", "a.toml", &format!("{path}.nix")])
+        .expect(0, "0.27\n", &[]);
+    let set = ["set", "*.toml", &format!("{path}.nix"), "0.29", "--where", path];
+    place.run(&set).says(0, &["changed"]);
+    assert_eq!(place.read("b.toml"), text.replace("0.27", "0.29"));
+    // in YAML, a ' stays a part of the key, as in 1.0
+    place.run(&["get", "a.yml", "'a'"]).expect(0, "1\n", &[]);
+}
+
+#[test]
+fn a_new_entry_that_does_not_fit_gets_the_way_on() {
+    let place = place();
+    let features = [
+        "set",
+        "one/Cargo.toml",
+        "dependencies.serde.features",
+        "[\"derive\"]",
+        "--create",
+    ];
+    place.run(&features).says(
+        2,
+        &[
+            "dependencies.serde.features: this is a single value, not a map (line 6)",
+            "tip: put a table in its place: ymlio set one/Cargo.toml dependencies.serde '{ version = \"...\", features = ... }'",
+        ],
+    );
+    let list = ["set", "one/Cargo.toml", "package.name.x", "1"];
+    place.run(&list).says(
+        2,
+        &["put a table in its place: ymlio set one/Cargo.toml package.name '{ x = ... }'"],
+    );
+    let all = ["set", "*/Cargo.toml", "package.license", "MIT"];
+    place.run(&all).says(
+        2,
+        &[
+            "none of the 2 files has package.license",
+            "tip: ymlio set '*/Cargo.toml' package.license MIT --create --where package adds it to every file with package",
+        ],
+    );
+    place.run(&[&all[..], &["--create"]].concat()).says(
+        2,
+        &["such as ymlio set '*/Cargo.toml' package.license MIT --create --where package"],
+    );
+    place
+        .run(&[&all[..], &["--create", "--where", "package"]].concat())
+        .says(0, &["2 values in 2 files changed"]);
+    assert_eq!(
+        place.read("one/Cargo.toml"),
+        ONE.replace("two\n", "two\nlicense = \"MIT\"\n")
+    );
+}
+
+#[test]
+fn a_folder_with_toml_alone_names_the_pattern() {
+    let place = Workplace::new(&[("one/Cargo.toml", ONE), ("one/readme.txt", "x")]);
+    let message = "there are no .yml or .yaml files in one";
+    let tip = "tip: a folder means its YAML files, so name TOML with a pattern: 'one/**/Cargo.toml'";
+    for arguments in [
+        vec!["get", "one", "[**].name"],
+        vec!["set", "one", "[**].name", "b"],
+        vec!["delete", "one", "[**].name"],
+    ] {
+        place.run(&arguments).says(2, &[message, tip]);
+    }
+    let ran = place.run(&["get", "one/**/Cargo.toml", "[**].name"]);
+    ran.expect(0, "one\n", &[]);
+}

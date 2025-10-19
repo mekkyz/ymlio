@@ -1,6 +1,6 @@
 //! Finds files by name, by folder and by a pattern such as `k8s/**/*.yml`.
 
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::is_own;
 use crate::input::{explain, explain_folder};
@@ -386,6 +386,44 @@ fn parts_of(path: &str) -> Vec<&str> {
 /// Files of the system, and what a killed run left behind.
 fn is_rubbish(name: &str) -> bool {
     matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini") || is_own(name)
+}
+
+/// The failure for a folder without YAML, with a pattern if there is TOML in it.
+pub(crate) fn no_yaml_in(word: &str) -> Failure {
+    const DEEPEST: usize = 3;
+    let failure = Failure::new(format!("there are no .yml or .yaml files in {word}"));
+    let Some(name) = name_of_toml(Path::new(word), DEEPEST) else {
+        return failure;
+    };
+    let start = match word.trim_end_matches('/') {
+        "." => String::new(),
+        folder => format!("{folder}/"),
+    };
+    let pattern = shell_word(&format!("{start}**/{name}"));
+    failure.tip(format!(
+        "a folder means its YAML files, so name TOML with a pattern: {pattern}"
+    ))
+}
+
+/// The name of the first TOML file, the ones closest to the folder first.
+fn name_of_toml(folder: &Path, deepest: usize) -> Option<String> {
+    let entries = fs::read_dir(folder).ok()?.filter_map(|entry| {
+        let entry = entry.ok()?;
+        let name = entry.file_name().to_str()?.to_string();
+        let is_shown = !name.starts_with('.') && !name.contains(char::is_control);
+        is_shown.then(|| (name, entry.path(), entry.file_type().is_ok_and(|kind| kind.is_dir())))
+    });
+    let mut entries: Vec<_> = entries.collect();
+    entries.sort();
+    let mut files = entries
+        .iter()
+        .filter(|(name, _, is_folder)| !is_folder && is_toml_name(name));
+    if let Some((name, _, _)) = files.next() {
+        return Some(name.clone());
+    }
+    let below = deepest.checked_sub(1)?;
+    let mut folders = entries.iter().filter(|(_, _, is_folder)| *is_folder);
+    folders.find_map(|(_, path, _)| name_of_toml(path, below))
 }
 
 /// The key in a combined file. It never leads out of the folder, because a split would refuse that.
