@@ -457,6 +457,12 @@ pub(crate) fn has_action(text: &str) -> bool {
     find_comments(text).has_action
 }
 
+/// The comments of a JSON text. `None` if a text or a comment has no end.
+pub(crate) fn closed_comments(text: &str) -> Option<Vec<Span>> {
+    let comments = find_comments(text);
+    (comments.unclosed.is_none() && comments.open_quote.is_none()).then_some(comments.spans)
+}
+
 fn find_comments(text: &str) -> Comments {
     let bytes = text.as_bytes();
     let byte = |at: usize| bytes.get(at).copied();
@@ -565,7 +571,8 @@ pub(crate) fn without_comments<'text>(tree: &Tree<'text>) -> std::borrow::Cow<'t
     masked(tree.text, &spans)
 }
 
-fn masked<'text>(text: &'text str, comments: &[Span]) -> std::borrow::Cow<'text, str> {
+/// The same for these comments.
+pub(crate) fn masked<'text>(text: &'text str, comments: &[Span]) -> std::borrow::Cow<'text, str> {
     if comments.is_empty() {
         return text.into();
     }
