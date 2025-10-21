@@ -18,8 +18,8 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
   1.0, the value was written there too, and in a template it still is.
 - `paths` shows an entry with an alias as its key, such as `*x : 1`, with the name behind it. In 1.0, it was the name of the alias.
 - `//` and `/* */` are comments and no part of a key or a value, also in a file such as `.babelrc`, in standard input and in a patch. JSON with
-  comments that has a mistake, and JSON5 that ymlio cannot read for certain, are refused. Nothing is different in `.yml` files.
-  In a template such as `a.json.j2`, a change that would hit a comment stops.
+  comments that has a mistake, and JSON5 that ymlio cannot read for certain, are refused. In `.yml` files and in templates such as
+  `a.json.j2`, they are still a part of a text, but a change that would damage them stops.
 - `split`, `check` and `combine --into` stop at JSON with comments, unless they get `--json`. `combine --into` also stops if a part has YAML
   that JSON does not know, such as `x: hello`.
 - What `set` and `patch` write is JSON: `{"a": 1}` for the first entry of an empty file or `{}`, and 31 for `0x1F`. In 1.0, it was `a: 1` and
