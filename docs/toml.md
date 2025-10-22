@@ -73,6 +73,9 @@ ymlio set '*/Cargo.toml' package.version 1.5.0
 A folder still means only its YAML files, so name TOML files or a pattern that ends with `.toml`. With a line such as `Cargo.toml:10`, a line
 `[name]` or `[[name]]` means this one table. The whole list of `[[bin]]` is only `bin`.
 
+A key with a point needs quotes in a path, and both kinds work, as in `target.'cfg(unix)'.dependencies.libc` or `tool."setuptools.dynamic"`.
+`--create --where package` adds a new key in every file that has `[package]`, and leaves the `Cargo.toml` of the workspace alone.
+
 In a script, the modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a-toml-file) change TOML files in the same way.
 
 ## What is different from YAML
