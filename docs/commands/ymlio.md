@@ -42,7 +42,7 @@ every path with its value.
 - [diff](ymlio-diff.md): what is different in meaning
 - [lint](ymlio-lint.md): mistakes, and values that programs read differently than people
 - [validate](ymlio-validate.md): do files fit Kubernetes, Compose, GitHub or your own schema?
-- [lsp](ymlio-lsp.md): the findings of lint in your editor, while you type
+- [lsp](ymlio-lsp.md): the findings of lint and validate in your editor, while you type
 
 ### More
 

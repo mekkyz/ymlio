@@ -1,10 +1,11 @@
-//! A language server: it gets the text of an editor and answers with the findings of `ymlio lint`.
+//! A language server: it gets the text of an editor and answers with the findings of `ymlio lint` and `ymlio validate`.
 
 mod actions;
 mod findings;
 mod hover;
 mod message;
 mod rename;
+mod schemas;
 #[cfg(any(test, fuzzing))]
 mod wild;
 
@@ -12,6 +13,7 @@ use crate::failure::Answer;
 use actions::{Kept, closest};
 use findings::{Abilities, Shown};
 use message::{Field, Incoming, Places, parse, read, repaired};
+use schemas::Schemas;
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -19,6 +21,7 @@ use std::sync::mpsc::{Receiver, channel};
 use ymlio_core::Json;
 use ymlio_core::json::string;
 use ymlio_core::lint::{Finding, Report, Rule, lint_all};
+use ymlio_core::schema;
 
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
@@ -28,7 +31,7 @@ const NOT_STARTED: i32 = -32002;
 const REFUSED: i32 = -32803;
 
 /// Answers until the editor says goodbye or closes the pipe.
-pub(crate) fn serve(ignored: Vec<Rule>) -> Answer {
+pub(crate) fn serve(ignored: Vec<Rule>, ignored_of_validate: Vec<schema::Rule>) -> Answer {
     hide_the_words_of_panics();
     let (sender, messages) = channel();
     std::thread::spawn(move || {
@@ -45,7 +48,9 @@ pub(crate) fn serve(ignored: Vec<Rule>) -> Answer {
         let frame = format!("Content-Length: {}\r\n\r\n{message}", message.len());
         output.write_all(frame.as_bytes()).and_then(|()| output.flush()).is_ok()
     };
-    Server::new(ignored).run(&messages, send)
+    let mut server = Server::new(ignored);
+    server.schemas.ignored = ignored_of_validate;
+    server.run(&messages, send)
 }
 
 /// They could have a part of the file in them, and many editors write standard error into a log.
@@ -83,6 +88,7 @@ pub fn play(input: &[u8]) {
 struct Server {
     ignored: Vec<Rule>,
     check: Check,
+    schemas: Schemas,
     state: State,
     abilities: Abilities,
     /// `None` if the newest text is not known.
@@ -100,6 +106,7 @@ impl Server {
         Server {
             ignored,
             check: lint_all,
+            schemas: Schemas::default(),
             state: State::New,
             abilities: Abilities::default(),
             texts: BTreeMap::new(),
@@ -179,6 +186,7 @@ impl Server {
                 self.state = State::Running;
                 let version = string(env!("CARGO_PKG_VERSION"));
                 self.abilities = Abilities::of(message);
+                self.schemas.open_folders(message);
                 let actions = if self.abilities.takes_offers {
                     r#","codeActionProvider":{"codeActionKinds":["quickfix"]}"#
                 } else {
@@ -310,8 +318,9 @@ impl Server {
         let report = open
             .report
             .get_or_insert_with(|| (self.check)(open.text.as_bytes(), json, &self.ignored));
+        let fit = self.schemas.check(uri, &open.text, json);
         let shown = Shown::new(uri, (&open.text, json), &places, self.abilities);
-        Some(published(uri, Some(open.version), &shown.all(report)))
+        Some(published(uri, Some(open.version), &shown.all(report, &fit)))
     }
 
     fn hover(&self, message: Field) -> Option<String> {

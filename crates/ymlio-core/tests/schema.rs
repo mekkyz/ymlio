@@ -191,10 +191,17 @@ fn a_schema_can_leave_room_for_keys_that_come_later() {
     }
     let tree = parse(GROWING);
     let schema = Schema::new(&[("", &tree)], Draft::Seven).unwrap();
-    schema.check(&parse("later: 1\nsteps: [{newer: 1}]\n"), 0);
+    let file = parse("later: 1\nsteps: [{newer: 1}, {newer: 1}]\n");
+    schema.check(&file, 0);
     let notes: Vec<String> = schema.notes().into_iter().map(|note| note.message).collect();
     let expected = "these keys are not known in this version of ymlio, so they are not checked: later, newer";
     assert_eq!(notes, [expected]);
+    let notes = schema.new_keys(&file);
+    let places: Vec<_> = notes.iter().map(|note| note.place.unwrap()).collect();
+    let places: Vec<_> = places.iter().map(|place| (place.line, place.column)).collect();
+    assert_eq!(places, [(1, 1), (2, 10), (2, 22)]);
+    let expected = "newer is a key that this version of ymlio does not know, so it is not checked";
+    assert_eq!(notes[1].message, expected);
 }
 
 #[test]
@@ -627,7 +634,12 @@ name: no object
     ];
     assert_eq!(lines, expected);
     assert_eq!((found.objects, found.open, found.others), (2, 0, 1));
-    assert_eq!(found.without_schema, ["shop.com/v1 Shop"]);
+    let without: Vec<_> = found
+        .without_schema
+        .iter()
+        .map(|(kind, place)| (kind.as_str(), place.line))
+        .collect();
+    assert_eq!(without, [("shop.com/v1 Shop", 10)]);
 }
 
 #[test]

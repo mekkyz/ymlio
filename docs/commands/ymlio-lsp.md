@@ -1,6 +1,6 @@
 # ymlio lsp
 
-Show the findings of lint in an editor, while you type.
+Show the findings of lint and validate in an editor, while you type.
 
 ```text
 ymlio lsp [OPTIONS]
@@ -8,7 +8,9 @@ ymlio lsp [OPTIONS]
 
 An editor starts this command and talks to it over standard input and output, in the Language Server Protocol. The settings for your editor are on the page `https://ymlio.com/docs/editors`.
 
-The findings are the ones of `ymlio lint`, and a comment such as `# ymlio: ignore boolean-word` counts here too. At a mistake the editor offers the possible repairs, and at a word such as no the quotes, true or false, or a comment that allows it. Nothing changes before you choose one, and only the editor writes the file. If you ask your editor about a value, it shows what `ymlio why` says. It can also rename a key, as `ymlio rename` does.
+The findings are the ones of `ymlio lint` and `ymlio validate`, and a comment such as `# ymlio: ignore boolean-word` counts here too. ymlio never goes online, and a schema that a file names is only read from the folder that is open.
+
+At a mistake the editor offers the possible repairs, and at a word such as no the quotes, true or false, or a comment that allows it. Nothing changes before you choose one, and only the editor writes the file. If you ask your editor about a value, it shows what `ymlio why` says. It can also rename a key, as `ymlio rename` does.
 
 The exit code is 0 after the editor has said goodbye, and 1 if it just stops.
 

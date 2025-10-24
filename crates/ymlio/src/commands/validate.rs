@@ -2,9 +2,9 @@
 
 use super::built_in::BuiltIn;
 use super::findings::{findings_arguments, format, ignored, names, say_summary, with_excerpts, wrong_comment};
-use super::judges::{Judges, Remarks};
+use super::judges::{File, Judges, Remarks};
 use super::kustomize::Patches;
-use super::schema_files::{SchemaFile, read_definitions, read_schema, schema_of};
+use super::schema_files::{SchemaFile, from_disk, read_definitions, read_schema, schema_of};
 use super::{Entry, Group, option};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
@@ -12,7 +12,7 @@ use crate::input::{STANDARD_INPUT, Source, shown_name};
 use crate::output::{is_person_reading, plural, print_bytes, say, say_note, say_notes, some_of};
 use clap::{Command, ValueHint};
 use std::path::Path;
-use ymlio_core::lint::{Checked, Finding, Format, without_exceptions};
+use ymlio_core::lint::{Checked, Format, without_exceptions};
 use ymlio_core::schema::{Rule, defines_kinds};
 use ymlio_core::text::on_one_line;
 use ymlio_core::{Tree, parse};
@@ -125,7 +125,11 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
-        let Some(findings) = judges.compare(call, &source, &tree, &mut remarks) else {
+        let file = File {
+            place: &source.name,
+            shown: name,
+        };
+        let Some(findings) = judges.compare(&from_disk(call), file, &tree, &mut remarks) else {
             continue;
         };
         let (mut findings, wrong_comments) = without_exceptions(&tree, findings);
@@ -137,10 +141,8 @@ fn run(call: &Call) -> Result<Answer> {
             templates.push(name.to_string());
         }
         findings.retain(|finding| !ignored.contains(&finding.rule));
-        let is_built_in = matches!(judges, Judges::BuiltIn { .. });
-        let lacks_key = |findings: &[Finding<Rule>]| findings.iter().any(|finding| finding.rule == Rule::MissingKey);
-        if is_built_in && lacks_key(&findings) && patches.has(name) {
-            findings.retain(|finding| finding.rule != Rule::MissingKey);
+        if matches!(judges, Judges::BuiltIn { .. }) {
+            patches.complete(&source.name, &mut findings);
         }
         if format == Format::Text && is_person_reading() {
             excerpts.push(with_excerpts(name, &findings, &source.text));

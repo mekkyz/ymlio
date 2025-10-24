@@ -189,7 +189,8 @@ impl Words<'_, '_, '_> {
             Mistake::UnknownKey(key, schemas) => {
                 let around = self.tree.parent(node)?;
                 if self.new_keys.contains(&node) {
-                    self.checker.book.new_keys.borrow_mut().insert(key.clone());
+                    let start = self.tree.node(node).span.start;
+                    self.checker.book.new_keys.borrow_mut().insert((key.clone(), start));
                     return None;
                 }
                 let message = format!("{} is no key of {}.", shown(key), self.place_name(around));

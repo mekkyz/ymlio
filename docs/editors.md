@@ -1,7 +1,8 @@
 # See mistakes in your editor while you type
 
-`ymlio lsp` shows the findings of [`ymlio lint`](lint.md) in your editor, at the place where they are. Your editor starts it by itself and
-stops it again, so you only write a few lines of settings once. You need [ymlio on your computer](installation.md).
+`ymlio lsp` shows the findings of [`ymlio lint`](lint.md) and [`ymlio validate`](commands/ymlio-validate.md) in your editor, at the place
+where they are. Your editor starts it by itself and stops it again, so you only write a few lines of settings once. You need
+[ymlio on your computer](installation.md).
 
 It works in editors that speak the Language Server Protocol and let you name a program for it. The settings below are for
 [Neovim](#neovim), [Helix](#helix), [Emacs](#emacs), [Sublime Text](#sublime-text), [Kate](#kate) and [Zed](#zed).
@@ -18,6 +19,8 @@ This needs Neovim 0.11 or newer. Write this into `~/.config/nvim/lsp/ymlio.lua`:
 return {
   cmd = { 'ymlio', 'lsp' },
   filetypes = { 'yaml', 'yaml.docker-compose', 'yaml.gitlab', 'yaml.helm-values', 'helm' },
+  -- your project is the folder with .git, and a schema in it can be read
+  root_markers = { '.git' },
   -- Neovim 0.11 and 0.12 can do this, but do not say so
   capabilities = { workspace = { workspaceEdit = { documentChanges = true } } },
 }
@@ -132,8 +135,8 @@ explanations, but [no offers](#what-you-can-choose).
 ## Zed
 
 Zed starts a program that it does not know only with an extension, and there is none for `ymlio lsp` yet. Without one, ymlio can run in
-place of the server for YAML that Zed has. You lose what that one does, such as completion and the check with a schema. Write this into
-`~/.config/zed/settings.json`:
+place of the server for YAML that Zed has. You lose what that one does, such as completion and the schemas from the internet. Write this
+into `~/.config/zed/settings.json`:
 
 ```json
 {
@@ -151,9 +154,9 @@ Zed starts it after you have trusted the folder. `F8` leads to the next finding,
 
 | In the editor | What it is |
 |---|---|
-| Error | no program can read the file, or a comment names a rule that does not exist |
+| Error | no program can read the file, a key or a value does not [fit its schema](#schemas), or a comment names a rule that does not exist |
 | Warning | programs read a value differently than people, or a character is not allowed, as in [the rules of lint](lint.md) |
-| Information | a note, such as a list without spaces after its dashes, or what is probably wrong in [a template](lint.md#templates) |
+| Information | a note, such as a list without spaces after its dashes, or what is probably wrong in [a template](lint.md#templates), or a schema that cannot be read |
 | Hint | the file is a template of Helm or Jinja, so not everything is checked, or it cannot be read from this line on |
 
 A finding of lint has the name of its rule, with a link to [its part of the page about lint](lint.md) in editors that show one.
@@ -164,12 +167,32 @@ With a wrong name in it, `ymlio lint` stops, but your editor still shows all oth
 If your editor also sends JSON files to `ymlio lsp`, it reads them as [the page about JSON](json.md) says. Comments and a comma behind the
 last entry are right in files such as `tsconfig.json`, and a finding in `package.json`.
 
-In a file with more than 1,000 findings, you get the errors and the first of the others, and a note on line 1 says how many there are.
-`ymlio lint` lists all of them.
+In a file with more than 1,000 findings, you get the errors of lint and the first of the others, and a note on line 1 says how many there
+are. `ymlio lint` and `ymlio validate` list all of them.
 
 Rest the cursor on a value and ask for its explanation, with `K` in Neovim, `space` and then `k` in Helix, or `C-h .` in
 Emacs. In Sublime Text, Kate and Zed, rest the mouse on it. You see what
 [`ymlio why`](commands/ymlio-why.md) says: how programs read the value, and which anchor or merge key brings it there.
+
+## Schemas
+
+ymlio compares objects of Kubernetes, files such as `compose.yml`, and the workflows and actions of GitHub with
+[the schemas that are in it](commands/ymlio-validate.md). It finds a key such as `replcias`, a key that is missing, and a text in the
+place of a number. It never goes online for that.
+
+A file can name another schema in a comment at its top:
+
+```yaml
+# yaml-language-server: $schema=schema.json
+port: 80
+```
+
+ymlio only reads it from the folder that your editor has open, because a file from somebody else could name any place on your computer.
+Otherwise a note at the comment says why it is not used. A `values.schema.json` next to a `values.yaml` needs no comment, but it has to be
+in the open folder too.
+
+There is no note for a file or an object without a schema. `ymlio validate` names them. If `yaml-language-server` runs too, you can see the
+same mistake twice, and [you can leave out](#leave-out-rules) `unknown-key` and the other rules here.
 
 ## What you can choose
 
@@ -191,8 +214,8 @@ several findings, the offers for the one at the cursor come first, and only the 
 There are no quotes for a key such as `on`, for a value over several lines and for one that an alias uses in another place. A JSON file
 gets no comments, and no repair if a `//` could be a comment or a part of a text. A file over 2 MB gets only repairs, and so does one with a
 character such as U+2028, which ends a line for some programs.
-A note about a template has no offers, and a value in a template has no explanation. A file with the old line ends of Mac OS 9 gets no
-offers at all, and neither does an editor that does not say that it can apply such changes, such as Kate.
+A finding of a schema has no offers, and neither has a note about a template. A value in a template has no explanation. A file with the old
+line ends of Mac OS 9 gets no offers at all, and neither does an editor that does not say that it can apply such changes, such as Kate.
 
 ## Rename a key
 
@@ -202,7 +225,8 @@ refused. If the old name is also in other places, such as in `depends_on`, a mes
 
 ## Leave out rules
 
-Write `--ignore` behind `lsp`, with [the names of the rules](lint.md):
+Write `--ignore` behind `lsp`, with [the names of the rules](lint.md). The ones for schemas are `unknown-key`, `missing-key`, `wrong-type`,
+`wrong-value`, `wrong-number`, `wrong-length`, `wrong-form`, `same-item` and `forbidden`.
 
 ```lua
 cmd = { 'ymlio', 'lsp', '--ignore', 'boolean-word,lost-zero' },

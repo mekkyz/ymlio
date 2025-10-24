@@ -1,11 +1,12 @@
-//! The findings of lint in the form of the Language Server Protocol.
+//! The findings of lint and validate in the form of the Language Server Protocol.
 
 use super::hover::Form;
 use super::message::{Field, Places};
+use super::schemas::Fit;
 use std::collections::{HashMap, HashSet};
 use ymlio_core::json::string;
-use ymlio_core::lint::{Finding, Report, Rule, likely_text};
-use ymlio_core::{DoubleKey, Json, Place, Problem, Span, parse_as};
+use ymlio_core::lint::{AnyRule, Finding, Report, Rule, likely_text};
+use ymlio_core::{DoubleKey, Json, Place, Problem, Span, lint, parse_as};
 
 /// An editor gets all of them again after each change, and 100,000 are 28 MB.
 const MOST_FINDINGS: usize = 1000;
@@ -112,15 +113,15 @@ impl<'t> Shown<'t> {
     }
 
     /// If there are too many, the errors come first and a note names the number.
-    pub(super) fn all(self, report: &Report) -> Vec<String> {
+    pub(super) fn all(self, report: &Report, fit: &Fit) -> Vec<String> {
         let errors = report.findings.iter().filter(|finding| finding.rule.is_error());
         let others = report.findings.iter().filter(|finding| !finding.rule.is_error());
         let findings: Vec<_> = errors.chain(others).take(MOST_FINDINGS).collect();
         let shown = self.with_first_keys(&findings);
-        shown.these(report, &findings)
+        shown.these(report, &findings, fit)
     }
 
-    fn these(&self, report: &Report, findings: &[&Finding]) -> Vec<String> {
+    fn these(&self, report: &Report, findings: &[&Finding], fit: &Fit) -> Vec<String> {
         let mut found = Vec::new();
         if let Some(place) = report.template {
             let message =
@@ -132,11 +133,19 @@ impl<'t> Shown<'t> {
             found.push(self.note(place, Severity::Hint, message));
         }
         let notes_about_templates = report.likely.iter().count() + report.values.len();
-        let count = report.wrong_comments.len() + report.findings.len() + notes_about_templates + report.notes.len();
+        let about_schemas = fit.findings.len() + fit.notes.len();
+        let count = report.wrong_comments.len()
+            + report.findings.len()
+            + notes_about_templates
+            + report.notes.len()
+            + about_schemas;
         if count > MOST_FINDINGS {
-            let message = format!(
-                "There are {count} findings, and only {MOST_FINDINGS} of them are shown here. 'ymlio lint' lists all."
-            );
+            let commands = match about_schemas {
+                0 => "'ymlio lint' lists all",
+                _ => "'ymlio lint' and 'ymlio validate' list all",
+            };
+            let message =
+                format!("There are {count} findings, and only {MOST_FINDINGS} of them are shown here. {commands}.");
             found.push(self.note(START, Severity::Information, &message));
         }
         let comments = report.wrong_comments.iter().map(|problem| self.wrong_comment(problem));
@@ -153,13 +162,15 @@ impl<'t> Shown<'t> {
             .values
             .iter()
             .map(|value| about_template(value, &format!("{}. {}", value.message, value.fix)));
-        let notes = report.notes.iter().map(|note| {
+        let of_schemas = fit.findings.iter().map(|finding| self.one(finding));
+        let notes = report.notes.iter().chain(&fit.notes).map(|note| {
             let place = note.place.unwrap_or(START);
             self.note(place, Severity::Information, &note.message)
         });
         found.extend(
             comments
                 .chain(findings)
+                .chain(of_schemas)
                 .chain(likely)
                 .chain(values)
                 .chain(notes)
@@ -168,7 +179,7 @@ impl<'t> Shown<'t> {
         found
     }
 
-    pub(super) fn one(&self, finding: &Finding) -> String {
+    pub(super) fn one<Rule: AnyRule>(&self, finding: &Finding<Rule>) -> String {
         let severity = if finding.rule.is_error() {
             Severity::Error
         } else {
@@ -179,11 +190,9 @@ impl<'t> Shown<'t> {
     }
 
     /// The first place of a key that is there twice.
-    fn other_place(&self, start: Place, rule: Option<Rule>) -> Option<String> {
-        let range = self
-            .first_keys
-            .get(&start.offset)
-            .filter(|_| rule == Some(Rule::DuplicateKey))?;
+    fn other_place(&self, start: Place, rule: &str) -> Option<String> {
+        let is_double = rule == Rule::DuplicateKey.name();
+        let range = self.first_keys.get(&start.offset).filter(|_| is_double)?;
         let location = format!(r#"{{"uri":{},"range":{range}}}"#, string(self.uri));
         let message = r#""The first one is here.""#;
         Some(format!(
@@ -199,10 +208,10 @@ impl<'t> Shown<'t> {
     }
 
     fn note(&self, place: Place, severity: Severity, message: &str) -> String {
-        self.diagnostic((place, place), severity, None, message)
+        self.diagnostic::<Rule>((place, place), severity, None, message)
     }
 
-    fn diagnostic(
+    fn diagnostic<Rule: AnyRule>(
         &self,
         (start, end): (Place, Place),
         severity: Severity,
@@ -211,11 +220,16 @@ impl<'t> Shown<'t> {
     ) -> String {
         let range = self.places.range(start.offset..end.offset);
         let code = rule.map(|rule| format!(r#""code":"{rule}","#)).unwrap_or_default();
-        let link = rule
-            .filter(|_| self.abilities.opens_links)
-            .map(|rule| format!(r##""codeDescription":{{"href":"https://ymlio.com/docs/lint/#{rule}"}},"##));
+        let link = rule.filter(|_| self.abilities.opens_links).map(|rule| {
+            let page = match rule.to_string().parse::<lint::Rule>() {
+                Ok(rule) => format!("lint/#{rule}"),
+                Err(_) => "commands/ymlio-validate".to_string(),
+            };
+            format!(r#""codeDescription":{{"href":"https://ymlio.com/docs/{page}"}},"#)
+        });
         let link = link.unwrap_or_default();
-        let other = self.other_place(start, rule).unwrap_or_default();
+        let other = rule.and_then(|rule| self.other_place(start, &rule.to_string()));
+        let other = other.unwrap_or_default();
         let (severity, message) = (severity as i32, string(message));
         format!(r#"{{"range":{range},"severity":{severity},{code}{link}{other}"source":"ymlio","message":{message}}}"#)
     }

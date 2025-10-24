@@ -4,7 +4,7 @@ use std::path::Path;
 
 /// A schema for files with a certain name.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(super) enum BuiltIn {
+pub(crate) enum BuiltIn {
     Kubernetes,
     Compose,
     Workflow,
@@ -12,14 +12,14 @@ pub(super) enum BuiltIn {
 }
 
 impl BuiltIn {
-    pub(super) const ALL: [BuiltIn; 4] = [
+    pub(crate) const ALL: [BuiltIn; 4] = [
         BuiltIn::Kubernetes,
         BuiltIn::Compose,
         BuiltIn::Workflow,
         BuiltIn::Action,
     ];
 
-    pub(super) fn text(self) -> &'static str {
+    pub(crate) fn text(self) -> &'static str {
         match self {
             BuiltIn::Kubernetes => include_str!("../../schemas/kubernetes.json"),
             BuiltIn::Compose => include_str!("../../schemas/compose.json"),
@@ -29,7 +29,7 @@ impl BuiltIn {
     }
 
     /// For the last line of the answer.
-    pub(super) fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             BuiltIn::Kubernetes => "Kubernetes 1.31 to 1.38",
             BuiltIn::Compose => "the Compose Specification",
@@ -39,7 +39,7 @@ impl BuiltIn {
     }
 
     /// The one behind an address on the internet, whatever version is there.
-    pub(super) fn of_address(address: &str) -> Option<BuiltIn> {
+    pub(crate) fn of_address(address: &str) -> Option<BuiltIn> {
         let (_, place) = address.split_once("://")?;
         let name = place.rsplit('/').next()?.split(['#', '?']).next()?;
         match name.strip_suffix(".json").unwrap_or(name) {
@@ -54,7 +54,7 @@ impl BuiltIn {
     /// The one that the name or the folder of a file asks for. The content is no reason, because a `values.yaml` can have
     /// `services` too. But a name such as `compose-1.yml` is only enough together with a key of Compose, and an `action.yml` can belong
     /// to Ansible.
-    pub(super) fn of_file(file: &str, has_key: impl Fn(&str) -> bool) -> Option<BuiltIn> {
+    pub(crate) fn of_file(file: &str, has_key: impl Fn(&str) -> bool) -> Option<BuiltIn> {
         const KEYS: [&str; 7] = [
             "services", "include", "networks", "volumes", "configs", "secrets", "models",
         ];

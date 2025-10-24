@@ -3,18 +3,28 @@
 use crate::input::joined;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use ymlio_core::lint::Finding;
+use ymlio_core::schema::Rule;
 use ymlio_core::{Address, Tree, parse};
 
 const NAMES: [&str; 3] = ["kustomization.yaml", "kustomization.yml", "Kustomization"];
 
 /// The patches of each folder that was looked at.
 #[derive(Default)]
-pub(super) struct Patches(HashMap<PathBuf, HashSet<PathBuf>>);
+pub(crate) struct Patches(HashMap<PathBuf, HashSet<PathBuf>>);
 
 impl Patches {
+    /// Leaves out what is only missing because Kustomize adds it.
+    pub(crate) fn complete(&mut self, file: &str, findings: &mut Vec<Finding<Rule>>) {
+        let is_missing = |finding: &Finding<Rule>| finding.rule == Rule::MissingKey;
+        if findings.iter().any(is_missing) && self.has(file) {
+            findings.retain(|finding| !is_missing(finding));
+        }
+    }
+
     /// True if a file of Kustomize in its folder, or in one of the two folders around it, uses this file as a patch or adds a selector
     /// to it.
-    pub(super) fn has(&mut self, file: &str) -> bool {
+    fn has(&mut self, file: &str) -> bool {
         let file = Path::new(file);
         let folders = file.ancestors().skip(1).take(3);
         let folders: Vec<PathBuf> = folders.map(Path::to_path_buf).collect();
@@ -50,7 +60,7 @@ fn values(tree: &Tree, path: &str) -> Vec<String> {
 }
 
 /// Without `.` and `..`, as far as they can be left out.
-fn plain(path: &Path) -> PathBuf {
+pub(crate) fn plain(path: &Path) -> PathBuf {
     let mut plain = PathBuf::new();
     for part in path.components() {
         match part {

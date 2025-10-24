@@ -44,7 +44,8 @@ struct Book<'t> {
     is_kubernetes: bool,
     /// All keys of a schema that gets new ones at any time. A key that nobody knows is no mistake there.
     all_keys: Option<HashSet<String>>,
-    new_keys: RefCell<BTreeSet<String>>,
+    /// With the offset of each.
+    new_keys: RefCell<BTreeSet<(String, u32)>>,
     rules: RefCell<HashMap<At, Rc<Rules>>>,
     values: RefCell<Values>,
 }
@@ -97,15 +98,11 @@ impl<'t> Book<'t> {
             )),
         };
         let new = self.new_keys.borrow();
-        let new: Vec<String> = new
-            .iter()
-            .map(|key| Path::from_iter([Step::Key(key.clone())]).to_string())
-            .collect();
+        let new: BTreeSet<&String> = new.iter().map(|(key, _)| key).collect();
+        let new: Vec<String> = new.into_iter().map(|key| shown_key(key)).collect();
         let strange = match new.as_slice() {
             [] => None,
-            [key] => Some(format!(
-                "{key} is a key that this version of ymlio does not know, so it is not checked"
-            )),
+            [key] => Some(about_new_key(key)),
             _ => Some(format!(
                 "these keys are not known in this version of ymlio, so they are not checked: {}",
                 listed(&new, MOST_SHOWN)
@@ -151,6 +148,14 @@ impl<'t> Schema<'t> {
         self.book.notes()
     }
 
+    /// A note at each key of the files that may have come after the schema, if `tree` was the only file so far.
+    pub fn new_keys(&self, tree: &Tree) -> Vec<Note> {
+        let new = self.book.new_keys.borrow();
+        let new = new.iter();
+        new.map(|(key, start)| Note::new(about_new_key(&shown_key(key))).at(tree.place(*start)))
+            .collect()
+    }
+
     /// True if a document fits the schema, as far as ymlio understands both.
     pub fn fits(&self, tree: &Tree, document: usize) -> bool {
         let (_, outcome) = self.compare(tree, document);
@@ -173,6 +178,14 @@ impl<'t> Schema<'t> {
         let outcome = root.map(|root| checker.check(self.root, root));
         (checker, outcome.unwrap_or_default())
     }
+}
+
+fn shown_key(key: &str) -> String {
+    Path::from_iter([Step::Key(key.to_string())]).to_string()
+}
+
+fn about_new_key(key: &str) -> String {
+    format!("{key} is a key that this version of ymlio does not know, so it is not checked")
 }
 
 /// Every key that is written below a `properties`.

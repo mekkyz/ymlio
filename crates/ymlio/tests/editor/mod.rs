@@ -640,7 +640,24 @@ impl Editor {
 
     /// Sends `initialize` and `initialized`, and returns the result of the first.
     pub(crate) fn hello(&mut self, capabilities: Json) -> Json {
-        let params = json!({"processId": (process::id()), "rootUri": null, "capabilities": capabilities});
+        self.hello_in(&[], capabilities)
+    }
+
+    /// Like [`Editor::hello`], with these folders open.
+    pub(crate) fn hello_in(&mut self, folders: &[&str], capabilities: Json) -> Json {
+        let first = folders.first().map_or(Json::Null, |uri| Json::from(*uri));
+        let folders: Vec<Json> = folders.iter().map(|uri| json!({"uri": (*uri), "name": "x"})).collect();
+        let folders = if folders.is_empty() {
+            Json::Null
+        } else {
+            Json::from(folders)
+        };
+        let params = json!({
+            "processId": (process::id()),
+            "rootUri": first,
+            "workspaceFolders": folders,
+            "capabilities": capabilities
+        });
         let answer = self.request("initialize", params);
         let capabilities = answer.get("result.capabilities");
         assert!(capabilities.kind() == "map", "no capabilities: {answer}");

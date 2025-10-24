@@ -7,6 +7,7 @@ use super::sources::{At, Draft, Sources};
 use crate::lint::{Finding, add_line_hashes};
 use crate::problem::{Note, Problem, Result};
 use crate::suggest::{slip, typing_mistake};
+use crate::text::Place;
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -29,8 +30,8 @@ pub struct Compared {
     pub findings: Vec<Finding<Rule>>,
     /// The number of objects with a schema.
     pub objects: usize,
-    /// The kind of each object without a schema, such as `argoproj.io/v1alpha1 Application`.
-    pub without_schema: Vec<String>,
+    /// The kind of each object without a schema, such as `argoproj.io/v1alpha1 Application`, and where it is written.
+    pub without_schema: Vec<(String, Place)>,
     /// The kind of each object that is only a part, because something else completes it. Nothing is missing in it.
     pub parts: Vec<String>,
     /// The number of objects whose kind a template writes.
@@ -166,7 +167,10 @@ impl<'t> Kinds<'t> {
                     compared.objects += 1;
                     compared.findings.push(wrong_kind(tree, place, &version, meant));
                 }
-                None => compared.without_schema.push(name),
+                None => {
+                    let start = tree.node(place.unwrap_or(object)).span.start;
+                    compared.without_schema.push((name, tree.place(start)));
+                }
             }
             return;
         };

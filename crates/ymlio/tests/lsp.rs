@@ -84,6 +84,202 @@ fn the_findings_are_the_ones_of_lint() {
     bye(editor);
 }
 
+const DEPLOYMENT: &str = "apiVersion: apps/v1
+kind: Deployment
+metadata: {name: a}
+spec:
+  replcias: hunter2
+  template:
+    metadata: {labels: {a: b}}
+    spec: {containers: [{name: a, image: b, ports: [{containerPort: '80'}]}]}
+";
+
+/// The address of a file or folder, as VS Code writes it.
+fn address(place: &Workplace, name: &str) -> String {
+    let path = place.path(name).to_str().unwrap().replace('\\', "/");
+    let path = path.trim_end_matches('/').replace(':', "%3A").replace(' ', "%20");
+    format!("file:///{}", path.trim_start_matches('/'))
+}
+
+fn start_in(place: &Workplace, folder: &str, arguments: &[&str]) -> Editor {
+    let arguments: Vec<_> = ["lsp"].iter().chain(arguments).copied().collect();
+    let mut editor = Editor::start(env!("CARGO_BIN_EXE_ymlio"), &arguments);
+    editor.hello_in(&[&address(place, folder)], usual_capabilities());
+    editor
+}
+
+#[test]
+fn the_findings_of_validate_are_there_too() {
+    let named = "# yaml-language-server: $schema=../my%20schema.json\nport: hunter2\nprot: 1\n";
+    let place = Workplace::new(&[
+        ("deployment.yml", DEPLOYMENT),
+        (
+            "compose.yml",
+            "services:\n  web:\n    imge: x # ymlio: ignore unknown-key\n    prots: [80]\n",
+        ),
+        (
+            ".github/workflows/a.yml",
+            "on: psh\njobs: {a: {runs-on: x, steps: [{rnu: x}]}}\n",
+        ),
+        (
+            "action.yml",
+            "name: a\ndescription: b\nruns: {using: composite, stesp: []}\n",
+        ),
+        ("a/named.yml", &named.replace("%20", "-")),
+        (
+            "my-schema.json",
+            "{ // ours\n\"properties\": {\"port\": {\"type\": \"integer\"}}, \"additionalProperties\": false,}",
+        ),
+        ("chart/values.yaml", "port: hunter2\n"),
+        (
+            "chart/values.schema.json",
+            "{\"properties\": {\"port\": {\"type\": \"integer\"}}, \"required\": [\"name\"]}",
+        ),
+        ("patches/kustomization.yaml", "patches: [{path: web.yml}]\n"),
+        ("patches/web.yml", DEPLOYMENT),
+        (
+            "a b/object.json",
+            "{\"apiVersion\": \"v1\", \"kind\": \"Pod\", \"spce\": 1}",
+        ),
+        ("other.yml", "a: 1\n"),
+        ("broken.yml", "apiVersion: v1\nkind: Pod\nspce: \"1\n"),
+        (
+            "template.yml",
+            "{{- if .Values.a }}\napiVersion: v1\nkind: Pod\nspce: {{ .Values.b }}\n{{- end }}\n",
+        ),
+    ]);
+    let mut editor = start_in(&place, "", &[]);
+    let mut count = 0;
+    for name in place.names().iter().filter(|name| !name.ends_with('/')) {
+        let expected = place.run(&["validate", "--format", "json", name]).output;
+        let expected = if expected.is_empty() {
+            json!([])
+        } else {
+            Json::read(&expected)
+        };
+        let uri = address(&place, name);
+        editor.open(&uri, "yaml", &place.read(name));
+        let found = editor.findings(&uri);
+        let rules = ymlio_core::schema::Rule::ALL.map(ymlio_core::schema::Rule::name);
+        let found: Vec<_> = found
+            .iter()
+            .filter(|finding| rules.contains(&finding.code.as_str()))
+            .collect();
+        let shown = |finding: &&Finding| (finding.line + 1, finding.code.clone(), finding.message.clone());
+        let found_there = |finding: &Json| {
+            let message = format!("{} {}", finding.get("message").text(), finding.get("fix").text());
+            let line = usize::try_from(finding.get("line").number()).unwrap();
+            (line, finding.get("rule").text().to_string(), message)
+        };
+        let found: Vec<_> = found.iter().map(shown).collect();
+        let expected: Vec<_> = expected.list().iter().map(found_there).collect();
+        assert_eq!(found, expected, "{name}");
+        count += found.len();
+    }
+    bye(editor);
+    assert_eq!(count, 14);
+}
+
+#[test]
+fn a_schema_is_only_read_from_an_open_folder() {
+    let schema = "{\"properties\": {\"port\": {\"type\": \"integer\"}}}";
+    let place = Workplace::new(&[
+        ("open/s.json", schema),
+        ("closed/s.json", schema),
+        ("open/values.yaml", ""),
+    ]);
+    let about = |folders: &[&str], file: &str, schema: &str| -> Vec<(i64, usize, String)> {
+        let mut editor = Editor::start(env!("CARGO_BIN_EXE_ymlio"), &["lsp"]);
+        let folders: Vec<_> = folders.iter().map(|folder| address(&place, folder)).collect();
+        let folders: Vec<_> = folders.iter().map(String::as_str).collect();
+        editor.hello_in(&folders, usual_capabilities());
+        let uri = address(&place, file);
+        editor.open(
+            &uri,
+            "yaml",
+            &format!("# hello\n# yaml-language-server: $schema={schema}\nport: x\n"),
+        );
+        let found = editor.findings(&uri).into_iter();
+        let found = found
+            .map(|finding| (finding.severity, finding.line, finding.message))
+            .collect();
+        bye(editor);
+        found
+    };
+    let read = [(
+        1,
+        2,
+        "port is a text, but it has to be a whole number. Look for a wrong indentation or a typing mistake."
+            .to_string(),
+    )];
+    assert_eq!(about(&["open"], "open/a.yml", "s.json"), read);
+    assert_eq!(about(&["closed", "open"], "open/a.yml", "s.json"), read);
+    assert_eq!(about(&["open"], "open/a.yml", "./../open/s.json"), read);
+    let outside = "which is not in a folder that is open here, so it is not read";
+    let far = place.path("closed/s.json");
+    place.write("open/large.json", &format!("{schema}{}", " ".repeat(5 << 20)));
+    for (folders, schema, reason) in [
+        (&["open"][..], "../closed/s.json", outside),
+        (&["open"], "x/../../closed/s.json", outside),
+        (&["open"], far.to_str().unwrap(), outside),
+        (&["ope"], "s.json", outside),
+        (&[], "s.json", outside),
+        (&["open"], "gone.json", "which is not there"),
+        (&["open"], "values.yaml", "which cannot be read"),
+        (&["open"], "large.json", "which is too large to be read while you type"),
+        (
+            &["open"],
+            "https://x.com/s.json",
+            "and ymlio never goes online: curl -fLO https://x.com/s.json downloads it",
+        ),
+    ] {
+        let found = about(folders, "open/a.yml", schema);
+        assert_eq!((found.len(), found[0].0, found[0].1), (1, 3, 1), "{schema}: {found:?}");
+        assert!(
+            found[0].2.starts_with("This file names ") && found[0].2.ends_with(reason),
+            "{schema}: {found:?}"
+        );
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(far, place.path("open/link.json")).unwrap();
+        assert!(about(&["open"], "open/a.yml", "link.json")[0].2.ends_with(outside));
+    }
+}
+
+#[test]
+fn the_notes_of_validate_stand_at_their_lines() {
+    let place = Workplace::new(&[]);
+    let mut editor = start_in(&place, "", &[]);
+    let mut notes = |uri: &str, text: &str| -> Vec<(i64, usize, usize, String)> {
+        editor.open(uri, "yaml", text);
+        let found = editor.findings(uri).into_iter();
+        found
+            .map(|note| (note.severity, note.line, note.start, note.message))
+            .collect()
+    };
+    let new = "zebra is a key that this version of ymlio does not know, so it is not checked";
+    let expected = |line, start, message: &str| (3, line, start, message.to_string());
+    let text = "on: push\njobs:\n  a:\n    zebra: 1\n    runs-on: x\n    steps:\n      - {run: x, zebra: 1}\n";
+    let workflow = "file:///x/.github/workflows/a.yml";
+    let found = notes(workflow, text);
+    assert_eq!(found, [expected(3, 4, new), expected(6, 17, new)]);
+    // nothing is left of the text before
+    assert_eq!(
+        notes(
+            "file:///y/.github/workflows/b.yml",
+            &text.replace("zebra: 1", "name: x")
+        ),
+        []
+    );
+    let kind = "there is no resource.k8s.io/v1beta1 ResourceClam, did you mean resource.k8s.io/v1beta1 ResourceClaim?";
+    let object = "apiVersion: resource.k8s.io/v1beta1\nkind: ResourceClam\n---\n";
+    let found = notes("untitled:Untitled-1", &object.repeat(2));
+    assert_eq!(found, [expected(1, 6, kind), expected(4, 6, kind)]);
+    assert_eq!(notes("file:///shop.yml", "apiVersion: shop.com/v1\nkind: Shop\n"), []);
+    bye(editor);
+}
+
 #[test]
 fn the_kind_of_a_finding_is_its_severity() {
     let kinds = |text: &str| -> Vec<(i64, String)> {
@@ -198,9 +394,17 @@ fn rules_can_be_left_out() {
     assert_eq!(found[0].code, "leading-zero");
     bye(editor);
     let place = Workplace::new(&[]);
+    let mut editor = start(&["--ignore", "wrong-type,unknown-key"]);
+    editor.open(URI, "yaml", DEPLOYMENT);
+    let found = editor.findings(URI);
+    assert_eq!((found.len(), found[0].code.as_str()), (1, "missing-key"));
+    bye(editor);
     place
         .run(&["lsp", "--ignore", "nonsense"])
-        .says(2, &["there is no rule \"nonsense\""]);
+        .says(2, &["there is no rule \"nonsense\"", "boolean-word", "wrong-type"]);
+    place
+        .run(&["lsp", "--ignore", "boolean-word,wrong-tpye"])
+        .says(2, &["did you mean wrong-type"]);
 }
 
 #[test]
@@ -922,6 +1126,13 @@ fn a_finding_leads_to_its_rule() {
     };
     let page = "https://ymlio.com/docs/lint/#boolean-word";
     assert_eq!((link(true).as_deref(), link(false)), (Some(page), None));
+    let mut editor = Editor::start(env!("CARGO_BIN_EXE_ymlio"), &["lsp"]);
+    editor.hello(json!({"textDocument": {"publishDiagnostics": {"codeDescriptionSupport": true}}}));
+    editor.open("file:///compose.yml", "yaml", "servics: {}\n");
+    let found = editor.findings("file:///compose.yml").remove(0).raw;
+    bye(editor);
+    let page = "https://ymlio.com/docs/commands/ymlio-validate";
+    assert_eq!(found.get("codeDescription.href").text(), page);
 }
 
 #[test]

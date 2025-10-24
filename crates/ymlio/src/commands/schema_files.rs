@@ -6,10 +6,40 @@ use crate::input::{STANDARD_INPUT, Source, joined, shown_name};
 use crate::search::find_most_yaml;
 use std::path::Path;
 use ymlio_core::schema::{Draft, Schema, defines_kinds};
-use ymlio_core::{Path as Keys, Step, Tree, parse};
+use ymlio_core::{Path as Keys, Span, Step, Tree, parse};
 
 /// For a schema that does not say which draft it uses.
 const DRAFT: Draft = Draft::Seven;
+
+/// Why a schema that a file names cannot be used.
+pub(crate) enum Unread {
+    Missing,
+    Refused(&'static str),
+    Broken(Failure),
+}
+
+impl Unread {
+    /// The end of a sentence about it. The file can come from a stranger, so nothing of the failure is in it.
+    pub(super) fn reason(&self) -> &'static str {
+        match self {
+            Unread::Missing => "is not there",
+            Unread::Refused(reason) => reason,
+            Unread::Broken(_) => "cannot be read",
+        }
+    }
+}
+
+/// Reads a file that another one names.
+pub(crate) type Reader<'r> = dyn Fn(&str) -> Result<Source, Unread> + 'r;
+
+pub(super) fn from_disk(call: &Call) -> impl Fn(&str) -> Result<Source, Unread> {
+    move |place| {
+        if !Path::new(place).is_file() {
+            return Err(Unread::Missing);
+        }
+        Source::read(call, place).map_err(Unread::Broken)
+    }
+}
 
 /// A file of the schema with the address that a `$ref` can have.
 pub(super) struct SchemaFile {
@@ -18,11 +48,6 @@ pub(super) struct SchemaFile {
 }
 
 impl SchemaFile {
-    fn read(call: &Call, place: &str, address: String) -> Result<SchemaFile> {
-        let source = Source::read(call, place)?;
-        Ok(SchemaFile { source, address })
-    }
-
     pub(super) fn tree(&self) -> Result<Tree<'_>> {
         self.source.tree()
     }
@@ -35,12 +60,20 @@ pub(super) fn read_schema(call: &Call, place: &str) -> Result<Vec<SchemaFile>> {
         let words = shell_word(place);
         return Err(failure.tip(format!("curl -fLO {words} downloads it")));
     }
+    with_neighbours(&from_disk(call), place, Source::read(call, place)?)
+}
+
+/// A schema that was read already, and the files that it needs.
+pub(super) fn with_neighbours(read: &Reader, place: &str, first: Source) -> Result<Vec<SchemaFile>> {
     let address = if place == STANDARD_INPUT {
         String::new()
     } else {
         place.replace('\\', "/")
     };
-    let first = SchemaFile::read(call, place, address.clone())?;
+    let first = SchemaFile {
+        source: first,
+        address: address.clone(),
+    };
     let own = id_of(&first.tree()?);
     let mut files = vec![first];
     loop {
@@ -56,8 +89,15 @@ pub(super) fn read_schema(call: &Call, place: &str) -> Result<Vec<SchemaFile>> {
         let mut new = Vec::new();
         for wanted in missing {
             let place = place_of(&wanted, &address, own.as_deref());
-            if let Some(place) = place.filter(|place| Path::new(place).is_file()) {
-                new.push(SchemaFile::read(call, &place, wanted)?);
+            let Some(place) = place else { continue };
+            match read(&place) {
+                Ok(source) => new.push(SchemaFile {
+                    source,
+                    address: wanted,
+                }),
+                Err(Unread::Broken(failure)) => return Err(failure),
+                // a note says that this part is not checked
+                Err(_) => {}
             }
         }
         if new.is_empty() {
@@ -96,8 +136,9 @@ pub(super) fn read_definitions(call: &Call, folder: &str) -> Result<Vec<SchemaFi
     Ok(files)
 }
 
-/// The schema that a comment at the top of a file names, for editors with the YAML language server or from JetBrains.
-pub(super) fn named_in(tree: &Tree) -> Option<String> {
+/// The schema that a comment at the top of a file names, for editors with the YAML language server or from JetBrains, and where the
+/// comment is.
+pub(crate) fn named_in(tree: &Tree) -> Option<(Span, String)> {
     let start = tree.documents().first()?.root.map(|root| tree.node(root).span.start)?;
     let comments = tree.comments().take_while(|comment| comment.span.start < start);
     let mut names = comments.filter_map(|comment| {
@@ -107,7 +148,7 @@ pub(super) fn named_in(tree: &Tree) -> Option<String> {
             None => text.strip_prefix("$schema:")?.trim_start(),
         };
         let name = name.split_whitespace().next().filter(|name| !name.is_empty())?;
-        Some(name.to_string())
+        Some((comment.span, name.to_string()))
     });
     names.next()
 }

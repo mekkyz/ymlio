@@ -1,8 +1,8 @@
 //! Which schema belongs to a file, and what has none.
 
 use super::built_in::BuiltIn;
-use super::schema_files::{named_in, read_schema, schema_of};
-use crate::command_line::{Call, shell_word};
+use super::schema_files::{Reader, Unread, named_in, schema_of, with_neighbours};
+use crate::command_line::shell_word;
 use crate::failure::Result;
 use crate::input::{Source, joined, shown_name};
 use crate::output::{plural, say_note, some_of};
@@ -10,12 +10,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use ymlio_core::lint::Finding;
 use ymlio_core::schema::{Compared, Draft, Kinds, Rule, Schema};
-use ymlio_core::{Note, Tree};
+use ymlio_core::{Note, Place, Tree};
 
 const MOST_SHOWN: usize = 5;
 
 /// What the files are compared with.
-pub(super) enum Judges<'t> {
+pub(crate) enum Judges<'t> {
     /// The schema behind `--schema`, with its name.
     Own(Schema<'t>, String),
     BuiltIn {
@@ -24,13 +24,21 @@ pub(super) enum Judges<'t> {
     },
 }
 
+/// The file that is compared.
+#[derive(Clone, Copy)]
+pub(crate) struct File<'f> {
+    pub(crate) place: &'f str,
+    /// How a note names it.
+    pub(crate) shown: &'f str,
+}
+
 /// What the answer says beside the findings.
 #[derive(Default)]
-pub(super) struct Remarks {
+pub(crate) struct Remarks {
     /// The schemas that were used, the built-in ones first.
     used: BTreeSet<(bool, Option<BuiltIn>, String)>,
-    /// The number of objects without a schema for each kind.
-    kinds: BTreeMap<String, usize>,
+    /// The objects without a schema for each kind.
+    kinds: BTreeMap<String, Vec<Place>>,
     /// The number of objects that are only a part for each kind.
     parts: BTreeMap<String, usize>,
     /// Objects whose kind a template writes.
@@ -41,7 +49,7 @@ pub(super) struct Remarks {
 
 impl<'t> Judges<'t> {
     /// `definitions` are files with CustomResourceDefinitions.
-    pub(super) fn built_in(trees: &'t [(BuiltIn, Tree<'t>)], definitions: &'t [Tree<'t>]) -> Result<Judges<'t>> {
+    pub(crate) fn built_in(trees: &'t [(BuiltIn, Tree<'t>)], definitions: &'t [Tree<'t>]) -> Result<Judges<'t>> {
         let (kinds, others): (Vec<_>, Vec<_>) = trees.iter().partition(|(schema, _)| *schema == BuiltIn::Kubernetes);
         let kinds: Vec<&Tree> = kinds.into_iter().map(|(_, tree)| tree).chain(definitions).collect();
         let others = others
@@ -53,11 +61,11 @@ impl<'t> Judges<'t> {
         })
     }
 
-    /// `None` if there is no schema for the file.
-    pub(super) fn compare(
+    /// `None` if there is no schema for the file. `read` gives the schemas that files name.
+    pub(crate) fn compare(
         &self,
-        call: &Call,
-        source: &Source,
+        read: &Reader,
+        file: File,
         tree: &Tree,
         remarks: &mut Remarks,
     ) -> Option<Vec<Finding<Rule>>> {
@@ -68,20 +76,28 @@ impl<'t> Judges<'t> {
             }
             Judges::BuiltIn { kinds, others } => (kinds, others),
         };
-        let named = named_in(tree);
+        let named = named_in(tree).map(|(_, named)| named);
         let address = named.as_deref().filter(|named| named.contains("://"));
         let wanted = address.and_then(BuiltIn::of_address);
-        let values = schema_for_values(&source.name).filter(|_| named.is_none());
+        let values = schema_for_values(file.place).filter(|_| named.is_none());
         let is_for_values = values.is_some();
         let place = match (&named, address, wanted) {
             (Some(_), Some(address), None) => {
-                remarks.add_address(source.shown_name(), address);
+                remarks.add_address(file.shown, address);
                 None
             }
-            (Some(named), None, _) => Some(beside(&source.name, named)),
+            (Some(named), None, _) => Some(beside(file.place, named)),
             _ => values,
         };
-        if let Some(mut found) = place.and_then(|place| compare_with_file(call, source, tree, &place, remarks)) {
+        let schema = place.and_then(|place| {
+            match read(&place) {
+                Ok(schema) => return Some((place, schema)),
+                Err(Unread::Missing | Unread::Refused(_)) if is_for_values => {}
+                Err(unread) => remarks.add_unread(file, &place, &unread),
+            }
+            None
+        });
+        if let Some(mut found) = schema.and_then(|schema| compare_with_file(read, file, tree, schema, remarks)) {
             // another file or --set can bring it
             found.retain(|finding| !is_for_values || finding.rule != Rule::MissingKey);
             return Some(found);
@@ -91,19 +107,27 @@ impl<'t> Judges<'t> {
             let mut keys = roots.flat_map(|root| tree.entries(root));
             keys.any(|(key, _)| tree.value(key) == wanted)
         };
-        let wanted = wanted.or_else(|| BuiltIn::of_file(&source.name, has_key));
+        let wanted = wanted.or_else(|| BuiltIn::of_file(file.place, has_key));
         if let Some((wanted, schema)) = others.iter().find(|(schema, _)| Some(*schema) == wanted) {
             remarks.add_built_in(*wanted);
             return Some(all_documents(schema, tree));
         }
         let documents = 0..tree.documents().len();
         let all: Vec<Compared> = documents.map(|document| kinds.check(tree, document)).collect();
-        remarks.add_objects(source.shown_name(), &all);
+        remarks.add_objects(file.shown, &all);
         if all.iter().all(|compared| compared.objects == 0) {
             return None;
         }
         remarks.add_built_in(BuiltIn::Kubernetes);
         Some(all.into_iter().flat_map(|compared| compared.findings).collect())
+    }
+
+    /// A note at each key that may have come after this version of ymlio.
+    pub(crate) fn new_keys(&self, tree: &Tree) -> Vec<Note> {
+        match self {
+            Judges::Own(schema, _) => schema.new_keys(tree),
+            Judges::BuiltIn { others, .. } => others.iter().flat_map(|(_, schema)| schema.new_keys(tree)).collect(),
+        }
     }
 
     /// The kind that was probably meant by one without a schema.
@@ -147,27 +171,19 @@ fn schema_for_values(file: &str) -> Option<String> {
     let is_values = Path::new(file)
         .file_name()
         .is_some_and(|name| name == "values.yaml" || name == "values.yml");
-    let place = is_values.then(|| beside(file, "values.schema.json"))?;
-    Path::new(&place).is_file().then_some(place)
+    is_values.then(|| beside(file, "values.schema.json"))
 }
 
 /// With a schema that the file itself has chosen. It can come from a stranger, so no message shows what is in it.
 fn compare_with_file(
-    call: &Call,
-    source: &Source,
+    read: &Reader,
+    file: File,
     tree: &Tree,
-    place: &str,
+    (place, first): (String, Source),
     remarks: &mut Remarks,
 ) -> Option<Vec<Finding<Rule>>> {
-    let name = source.shown_name();
-    if !Path::new(place).is_file() {
-        remarks
-            .notes
-            .push(format!("{name} names the schema {place}, which is not there"));
-        return None;
-    }
-    let unread = |_| format!("{name} names the schema {place}, which cannot be read");
-    let found = read_schema(call, place).and_then(|files| {
+    let place = place.as_str();
+    let found = with_neighbours(read, place, first).and_then(|files| {
         let trees: Vec<Tree> = files.iter().map(|file| file.tree()).collect::<Result<_>>()?;
         let schema = schema_of(place, &files, &trees)?;
         let found = all_documents(&schema, tree);
@@ -178,13 +194,13 @@ fn compare_with_file(
         remarks.notes.extend(notes);
         Ok(found)
     });
-    match found.map_err(unread) {
+    match found {
         Ok(found) => {
             remarks.add_used(place);
             Some(found)
         }
-        Err(note) => {
-            remarks.notes.push(note);
+        Err(failure) => {
+            remarks.add_unread(file, place, &Unread::Broken(failure));
             None
         }
     }
@@ -199,6 +215,12 @@ impl Remarks {
         self.used.insert((true, None, name.to_string()));
     }
 
+    fn add_unread(&mut self, file: File, place: &str, unread: &Unread) {
+        let (name, reason) = (file.shown, unread.reason());
+        self.notes
+            .push(format!("{name} names the schema {place}, which {reason}"));
+    }
+
     fn add_address(&mut self, name: &str, address: &str) {
         let word = shell_word(address);
         self.notes.push(format!(
@@ -207,8 +229,8 @@ impl Remarks {
     }
 
     fn add_objects(&mut self, name: &str, all: &[Compared]) {
-        for kind in all.iter().flat_map(|compared| &compared.without_schema) {
-            *self.kinds.entry(kind.clone()).or_default() += 1;
+        for (kind, place) in all.iter().flat_map(|compared| &compared.without_schema) {
+            self.kinds.entry(kind.clone()).or_default().push(*place);
         }
         for kind in all.iter().flat_map(|compared| &compared.parts) {
             *self.parts.entry(kind.clone()).or_default() += 1;
@@ -234,19 +256,30 @@ impl Remarks {
         }
     }
 
+    /// About the schemas that files name.
+    pub(crate) fn about_schemas(&self) -> BTreeSet<&String> {
+        self.notes.iter().collect()
+    }
+
+    /// A note for each kind that was probably misspelled, and the places of its objects.
+    pub(crate) fn about_kinds(&self, judges: &Judges) -> Vec<(String, &Vec<Place>)> {
+        let kinds = self.kinds.iter();
+        kinds
+            .filter_map(|(kind, places)| {
+                let similar = judges.similar(kind)?;
+                Some((format!("there is no {kind}, did you mean {similar}?"), places))
+            })
+            .collect()
+    }
+
     pub(super) fn say(&self, judges: &Judges) {
-        self.notes
-            .iter()
-            .collect::<BTreeSet<_>>()
+        self.about_schemas().into_iter().for_each(say_note);
+        self.about_kinds(judges)
             .into_iter()
-            .for_each(say_note);
-        for kind in self.kinds.keys() {
-            if let Some(similar) = judges.similar(kind) {
-                say_note(format!("there is no {kind}, did you mean {similar}?"));
-            }
-        }
+            .for_each(|(note, _)| say_note(note));
+        let kinds = self.kinds.iter().map(|(kind, places)| (kind.clone(), places.len()));
         for (kinds, what) in [
-            (&self.kinds, "without a schema, not compared"),
+            (&kinds.collect(), "without a schema, not compared"),
             (
                 &self.parts,
                 "without a selector and labels, taken for a part, so nothing is called missing",
