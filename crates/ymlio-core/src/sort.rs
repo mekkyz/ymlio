@@ -214,6 +214,7 @@ impl Sorted {
             let sorted: Vec<usize> = sorted.into_iter().map(|(index, _)| index).collect();
             anchors_first(&sorted, group, &needs, &mut order, &mut kept);
         }
+        check_blocks(places, &layout, &order, path)?;
         Ok(Sorted {
             owner,
             document,
@@ -698,6 +699,46 @@ pub(crate) fn check_actions(places: &Places, layout: &Layout) -> Result<()> {
     Err(Problem::new("template-action", message, "").at(tree.place(start)))
 }
 
+/// A file that is also valid YAML can have actions in comments and texts. Half of a condition or a loop must not move, and
+/// a variable is set for the lines below.
+fn check_blocks(places: &Places, layout: &Layout, order: &[usize], path: &Path) -> Result<()> {
+    if !places.text.contains("{{") && !places.text.contains("{%") {
+        return Ok(());
+    }
+    let actions = find_actions(places.text.as_bytes());
+    let is_changed = |group: &&Range<usize>| {
+        !order
+            .get((*group).clone())
+            .unwrap_or_default()
+            .iter()
+            .copied()
+            .eq((*group).clone())
+    };
+    for index in layout.groups.iter().filter(is_changed).cloned().flatten() {
+        let part = layout.parts.get(index).copied().unwrap_or_default();
+        let half = template::half_of_block(places, &actions, (part.start as usize, part.end as usize));
+        let sets = |action: &&Span| {
+            part.contains(**action) && template::part_of_block(places.tree.raw(**action)) == Some(template::Part::Sets)
+        };
+        let (action, what) = match (half, actions.iter().find(sets)) {
+            (Some(action), _) => (
+                action,
+                "belongs to a condition or a loop that is not only about one entry",
+            ),
+            (None, Some(action)) => (*action, "sets a variable, and the entries below can use it"),
+            (None, None) => continue,
+        };
+        let place = places.tree.place(action.start);
+        let message = format!(
+            "{} cannot be sorted: the template action on line {} {what}",
+            path.name(),
+            place.line
+        );
+        return Err(Problem::new("template-action", message, "").at(place));
+    }
+    Ok(())
+}
+
 /// The entries with an anchor that another entry of the same map or list uses, by the index of that one.
 fn needs(places: &Places, layout: &Layout) -> HashMap<usize, Vec<usize>> {
     let tree = places.tree;
@@ -1021,6 +1062,52 @@ mod tests {
         ] {
             let (_, problem) = sorted(text, path, &SortOptions::default()).unwrap_err();
             assert!(problem.message.contains(message), "{text}: {problem}");
+        }
+    }
+
+    #[test]
+    fn entries_stay_in_their_condition() {
+        let values = SortOptions { by: None, values: true };
+        for (text, line) in [
+            (
+                "env:\n  LOG: info\n  # {% if debug %}\n  DEBUG: \"1\"\n  # {% endif %}\n  PORT: \"80\"\n",
+                "on line 3 belongs to a condition",
+            ),
+            (
+                "env:\n  LOG: info\n  DEBUG: 1 # {{- if .x }}\n  # {{- end }}\n  PORT: 80\n",
+                "on line 3 belongs to a condition",
+            ),
+            (
+                "env:\n  - --b\n    {{- if .Values.x }}\n  - --a\n    {{- end }}\n  - --c\n",
+                "on line 3 belongs to a condition",
+            ),
+            (
+                "env:\n  # {% set x = 1 %}\n  b: 1\n  a: \"{{ x }}\"\n",
+                "on line 2 sets a variable",
+            ),
+        ] {
+            let (_, problem) = sorted(text, "env", &values).unwrap_err();
+            assert!(
+                problem.code == "template-action" && problem.message.contains(line),
+                "{text}: {problem}"
+            );
+        }
+        // a whole condition goes with its entry, and entries between two halves stay there
+        for (text, expected) in [
+            (
+                "env:\n  b: \"{% if x %}1{% endif %}\"\n  a: \"{{ y }}\"\n",
+                "env:\n  a: \"{{ y }}\"\n  b: \"{% if x %}1{% endif %}\"\n",
+            ),
+            (
+                "env:\n  c: 1\n\n  # {% if x %}\n\n  b: 1\n  a: 1\n\n  # {% endif %}\n",
+                "env:\n  c: 1\n\n  # {% if x %}\n\n  a: 1\n  b: 1\n\n  # {% endif %}\n",
+            ),
+            (
+                "env:\n  # {% if x %}\n  a: 1\n  # {% endif %}\n  b: 1\n",
+                "env:\n  # {% if x %}\n  a: 1\n  # {% endif %}\n  b: 1\n",
+            ),
+        ] {
+            assert_eq!(sort_twice(text, "env", &values).0, expected);
         }
     }
 

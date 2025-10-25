@@ -556,7 +556,8 @@ services:
   left.
 - **Anchors:** an entry with an anchor stays above the ones that use it.
 
-If it is not clear where a comment belongs, `sort` stops and says what would help. Lines with `{{ }}` in a template are not sorted.
+If it is not clear where a comment belongs, `sort` stops and says what would help. Lines with `{{ }}` in a template are not sorted. In
+other files, half of a condition or a loop such as `# {% if debug %}` does not move either.
 
 ## If another tool fits better
 
