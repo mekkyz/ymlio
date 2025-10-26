@@ -295,10 +295,7 @@ fn below(places: &Places, collection: NodeId, entries: &[NewEntry], way: Way, is
         next_line(text, end)
     };
     let stand_apart = has_blank_lines(places, &old);
-    let leaf = places.last_leaf(last.value);
-    let header = slice(text, places.node(leaf).span.start as usize, places.header_end(leaf));
-    // an empty line right below such a text would become part of it
-    let keeps_empty_lines = places.is_block_text(leaf) && header.contains('+') && end == places.end(leaf);
+    let keeps_empty_lines = places.keeps_empty_lines(last.value) && end == places.end(last.value);
     let mut written = String::new();
     for (number, entry) in entries.iter().enumerate() {
         let is_below_comment = number == 0 && is_apart && is_comment;

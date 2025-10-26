@@ -2,7 +2,7 @@
 
 use crate::change::{Action, Change, Edit};
 use crate::editor::{Done, Editor, InDocument, read_again};
-use crate::entries::{Entry, Places, is_gap};
+use crate::entries::{Places, is_gap};
 use crate::expected::Expected;
 use crate::layout::{Fixed, Layout, Why, check_order, shown_comment, without_last_break};
 use crate::lines::slice;
@@ -415,16 +415,7 @@ impl Sorted {
             );
         }
         let entries = &self.layout.entries;
-        let is_keep = |entry: &Entry| {
-            let last = places
-                .tree
-                .below(entry.value)
-                .last()
-                .filter(|last| places.is_block_text(*last));
-            let header = last.and_then(|last| places.tree.raw(places.node(last).span).lines().next());
-            header.is_some_and(|header| header.contains('+'))
-        };
-        if let Some(index) = entries.iter().position(is_keep) {
+        if let Some(index) = entries.iter().position(|entry| places.keeps_empty_lines(entry.value)) {
             let reason = format!(
                 "the blank lines below {} belong to its text behind |+ or >+",
                 self.name(index)
@@ -1044,6 +1035,11 @@ mod tests {
                 "- b: 1\n  # a\n  a: 2\n",
                 "[0]",
                 "would have to go to the line of the dash",
+            ),
+            (
+                "s:\n    # x\n  b: |2- # a+b\n    x\n  a: 1\n",
+                "s",
+                "the comment above \"b\" is indented deeper",
             ),
             ("b: 1\na: |\n  x", "", "the file has no line break at its end"),
             ("b: |\n  x\na: 1", "", "the file has no line break at its end"),

@@ -909,14 +909,10 @@ impl<'a, 't> Move<'a, 't> {
     /// Why no way of writing keeps everything.
     fn explained(&self, problem: Problem) -> Problem {
         let places = self.places;
-        let ends_with_text = |value: NodeId| {
-            let leaf = places.last_leaf(value);
-            places.is_block_text(leaf).then_some(leaf)
-        };
         let there = places.node(self.map).last.unwrap_or(self.map);
         let is_open = |value: NodeId| {
             let is_last = places.end(value) >= places.text.len() && !places.text.ends_with(['\n', '\r']);
-            is_last && ends_with_text(value).is_some()
+            is_last && places.is_block_text(places.last_leaf(value))
         };
         if is_open(self.entry.value) || is_open(there) {
             let message = "the file has no line break at its end, and a text behind | or > would change";
@@ -926,18 +922,12 @@ impl<'a, 't> Move<'a, 't> {
             let message = "in the brackets there, it would mean something else";
             return wrong(message, "write the map without brackets first");
         }
-        let keeps = |value: NodeId| {
-            ends_with_text(value).is_some_and(|leaf| {
-                let start = places.node(leaf).span.start as usize;
-                slice(places.text, start, places.header_end(leaf)).contains('+')
-            })
-        };
         let previous = self
             .entry
             .index
             .checked_sub(1)
             .and_then(|index| self.layout.entries.get(index));
-        if previous.is_some_and(|previous| keeps(previous.value)) && problem.code == "other-data" {
+        if previous.is_some_and(|previous| places.keeps_empty_lines(previous.value)) && problem.code == "other-data" {
             return wrong(
                 "the entry above it ends with a text behind |+ or >+, where a blank line would count",
                 "",
@@ -947,10 +937,10 @@ impl<'a, 't> Move<'a, 't> {
             let message = "the comment above it has another indentation, so it can belong to something else";
             return wrong(message, "give it the indentation of the entry first");
         }
-        if keeps(self.entry.value) {
+        if places.keeps_empty_lines(self.entry.value) {
             return wrong("the blank lines below it belong to its text behind |+ or >+", "");
         }
-        if keeps(there) {
+        if places.keeps_empty_lines(there) {
             return wrong(
                 "above the new place, a text behind |+ or >+ ends, where a blank line would count",
                 "",
