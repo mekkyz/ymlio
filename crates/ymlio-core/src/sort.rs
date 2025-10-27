@@ -305,7 +305,7 @@ impl Sorted {
                     if !blanks.trim_start_matches(' ').is_empty() || rest.starts_with([' ', '#']) || rest.is_empty() {
                         let message = format!(
                             "the comment above {} would have to go to the line of the dash",
-                            self.name(*from)
+                            self.name(places, *from)
                         );
                         return Err(self.problem(places, *from, &message, "move the comment to another place first"));
                     }
@@ -354,8 +354,15 @@ impl Sorted {
         self.layout.gap(places, from)
     }
 
-    fn name(&self, index: usize) -> String {
-        excerpt(self.ranks.get(index).map_or("", |rank| &rank.text))
+    /// The value of an item can be a password.
+    fn name(&self, places: &Places, index: usize) -> String {
+        match self.layout.entries.get(index) {
+            Some(item) if item.key.is_none() => {
+                let start = u32::try_from(item.start).unwrap_or_default();
+                format!("the item on line {}", places.true_line(start))
+            }
+            _ => excerpt(self.ranks.get(index).map_or("", |rank| &rank.text)),
+        }
     }
 
     fn problem(&self, places: &Places, index: usize, reason: &str, hint: &str) -> Problem {
@@ -378,10 +385,10 @@ impl Sorted {
         };
         let top = self.layout.fixed.iter().find(|fixed| fixed.why == Why::Top);
         if let Some(top) = top.filter(|_| has_comment(first)) {
-            let line = places.tree.place(top.comment.end).line;
+            let line = places.true_line(top.comment.end);
             let reason = format!(
                 "the comment above {} would touch the one at the top of the file",
-                self.name(first)
+                self.name(places, first)
             );
             return self.problem(
                 places,
@@ -405,8 +412,11 @@ impl Sorted {
                 .any(|comment| comment.has_own_line)
         };
         if let Some(end) = end.filter(|_| has_comment_below(last)) {
-            let line = places.tree.place(end.comment.start).line;
-            let reason = format!("the comment below {} would touch the one at the end", self.name(last));
+            let line = places.true_line(end.comment.start);
+            let reason = format!(
+                "the comment below {} would touch the one at the end",
+                self.name(places, last)
+            );
             return self.problem(
                 places,
                 last,
@@ -418,7 +428,7 @@ impl Sorted {
         if let Some(index) = entries.iter().position(|entry| places.keeps_empty_lines(entry.value)) {
             let reason = format!(
                 "the blank lines below {} belong to its text behind |+ or >+",
-                self.name(index)
+                self.name(places, index)
             );
             return self.problem(places, index, &reason, "");
         }
@@ -430,7 +440,7 @@ impl Sorted {
             .iter()
             .any(is_deeper)
         {
-            let reason = format!("the comment above {} is indented deeper", self.name(0));
+            let reason = format!("the comment above {} is indented deeper", self.name(places, 0));
             let hint = "below another entry it would belong to that one, so give it the indentation of the entry first";
             return self.problem(places, 0, &reason, hint);
         }
@@ -439,7 +449,10 @@ impl Sorted {
             .iter()
             .position(|entry| Some(entry.start) == at)
             .unwrap_or_default();
-        let reason = format!("{} or the entry next to it would get another comment", self.name(index));
+        let reason = format!(
+            "{} or the entry next to it would get another comment",
+            self.name(places, index)
+        );
         self.problem(places, index, &reason, "put a blank line above the comment first")
     }
 
@@ -493,7 +506,7 @@ impl Sorted {
                 continue;
             }
             let text = shown_comment(tree.raw(*comment));
-            let (before, now) = (self.name(*index), self.name(now));
+            let (before, now) = (self.name(places, *index), self.name(places, now));
             let message = match why {
                 Why::Top => {
                     let what = if self.document == 0 { "file" } else { "document" };
@@ -517,8 +530,8 @@ impl Sorted {
             let place = entry.map(|entry| tree.place(u32::try_from(entry.start).unwrap_or_default()));
             let message = format!(
                 "{} stays above {}, because an anchor in it is used there",
-                self.name(*above),
-                self.name(*below)
+                self.name(places, *above),
+                self.name(places, *below)
             );
             let note = Note::new(message);
             notes.push(place.map_or(note.clone(), |place| note.at(place)));
@@ -719,13 +732,12 @@ fn check_blocks(places: &Places, layout: &Layout, order: &[usize], path: &Path) 
             (None, Some(action)) => (*action, "sets a variable, and the entries below can use it"),
             (None, None) => continue,
         };
-        let place = places.tree.place(action.start);
+        let line = places.true_line(action.start);
         let message = format!(
-            "{} cannot be sorted: the template action on line {} {what}",
-            path.name(),
-            place.line
+            "{} cannot be sorted: the template action on line {line} {what}",
+            path.name()
         );
-        return Err(Problem::new("template-action", message, "").at(place));
+        return Err(Problem::new("template-action", message, "").at(places.tree.place(action.start)));
     }
     Ok(())
 }
@@ -1105,6 +1117,47 @@ mod tests {
         ] {
             assert_eq!(sort_twice(text, "env", &values).0, expected);
         }
+    }
+
+    /// It could be a password.
+    #[test]
+    fn no_message_shows_the_value_of_an_item() {
+        let by = |key: &str| SortOptions {
+            by: Some(key.parse().unwrap()),
+            values: false,
+        };
+        let values = SortOptions { by: None, values: true };
+        for (text, path, options, message) in [
+            (
+                "a: 1\ntokens:\n  - s3b\n  - s3a\n  # these are old\n",
+                "tokens",
+                &values,
+                "below the item on line 4 and is now below the item on line 3",
+            ),
+            (
+                "- {token: s3b, n: &x 1}\n- {token: s3a, n: *x}\n",
+                "",
+                &by("token"),
+                "the item on line 1 stays above the item on line 2",
+            ),
+            (
+                "- {token: s3b}\n- {token: s3a}\n# these are old\n",
+                "",
+                &by("token"),
+                "below the item on line 2 and is now below the item on line 1",
+            ),
+        ] {
+            let (_, notes) = sort_twice(text, path, options);
+            let notes = notes.join("\n");
+            assert!(notes.contains(message) && !notes.contains("s3"), "{notes}");
+        }
+        let text = "a:\n- - s3b\n  # x\n  - s3a\n";
+        let (_, problem) = sorted(text, "a[0]", &values).unwrap_err();
+        assert!(
+            problem.message.contains("the comment above the item on line 4"),
+            "{problem}"
+        );
+        assert!(!problem.to_string().contains("s3"), "{problem}");
     }
 
     #[test]
