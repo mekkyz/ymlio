@@ -425,6 +425,8 @@ fn the_command_of_an_error_is_the_same_one_corrected() {
     for arguments in [
         vec!["set", "compose.yml", "services.web.ports[+1]", "5"],
         vec!["set", "compose.yml", "services.web.ports", "@a"],
+        vec!["set", "compose.yml", "services.web.image", ""],
+        vec!["set", "compose.yml", "services.web.tty", "*x"],
         vec!["set", "compose.yml", "services.web.image[+]", "a"],
         vec!["set", "compose.yml", "services.web.image", "a:1", "--tag"],
         vec!["set", "compose.yml:4", "a:1", "--tag"],
