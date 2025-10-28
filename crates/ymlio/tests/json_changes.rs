@@ -477,6 +477,42 @@ fn the_command_of_an_error_is_the_same_one_corrected() {
     }
 }
 
+/// Such as the name of the command, or a VALUE that is equal to a path.
+#[test]
+fn the_command_corrects_only_the_word_that_is_wrong() {
+    let text =
+        "delte: 1\nimage: 2\na: 3\ns:\n  x: {image: 1, deploy: {labels: 1}}\n  y: {image: 1, deploy: {labels: 1}}\n";
+    let place = Workplace::new(&[("q.yml", text)]);
+    let image = "s[*].imgae";
+    for (arguments, expected) in [
+        (vec!["delete", "q.yml", "delete"], Some("ymlio delete q.yml delte")),
+        (vec!["set", "q.yml", "imgae", "x"], Some("ymlio set q.yml image x")),
+        (vec!["set", "q.yml", "a", "imgae", "imgae", "x"], None),
+        (vec!["set", "q.yml", "imgae", "imgae"], None),
+        (
+            vec!["set", "q.yml", image, "x", "--where", image],
+            Some("ymlio set q.yml 's[*].image' x --where 's[*].image'"),
+        ),
+        (vec!["set", "q.yml", image, image, "--where", image], None),
+        // the first tip asks the same in spite of the stop
+        (
+            vec!["set", "q.yml", "[**].image", "x", "--without", "[**].labels"],
+            Some("ymlio set q.yml '[**].image' x --without '[**].deploy.labels'"),
+        ),
+    ] {
+        let ran = place.run(&[&arguments[..], &["--format", "json"]].concat());
+        assert_eq!(ran.code, 2, "{arguments:?}");
+        let errors = read_json(&ran.output);
+        let error = errors.get("errors").list().first().unwrap();
+        let expected = expected.map_or(Json::Null, |command| Json::Text(format!("{command} --format json")));
+        assert_eq!(error.get("command"), &expected, "{arguments:?}");
+        if expected == Json::Null {
+            assert!(!ran.messages.contains("did you mean ymlio"), "{}", ran.messages);
+        }
+    }
+    assert_eq!(place.read("q.yml"), text);
+}
+
 #[test]
 fn delete_has_the_same_tips_with_json() {
     let place = place();

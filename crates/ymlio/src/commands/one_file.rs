@@ -322,7 +322,7 @@ fn only_deeper(call: &Call, request: &Request, spelling: &Spelling, condition: &
             (typed.as_str(), &*path.to_string()),
             (&condition.typed, &right.to_string()),
         ];
-        let command = call.corrected_words(&words);
+        let command = call.corrected_words(&words)?;
         Some(example(format!("if that is right: {command}")))
     };
     Some(failure.tip(same().unwrap_or_else(|| TAKE_AWAY.into())).tip(deeper))
