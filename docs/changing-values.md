@@ -554,7 +554,8 @@ services:
   line below this entry, or above the comment at the end.
 - **Switched-off lines:** a line such as `#    restart: always` below a service goes with this service, although its `#` stands further
   left.
-- **Anchors:** an entry with an anchor stays above the ones that use it.
+- **Anchors:** an entry with an anchor stays above the ones that use it. If a list with an anchor gets a new order, a note names each alias
+  of it. A list of maps behind `<<` is not sorted, because the first one wins.
 
 If it is not clear where a comment belongs, `sort` stops and says what would help. Lines with `{{ }}` in a template are not sorted. In
 other files, half of a condition or a loop such as `# {% if debug %}` does not move either.

@@ -1,7 +1,7 @@
 //! Sorts the entries of maps and lists. Each one moves with its lines and its comments.
 
 use crate::change::{Action, Change, Edit};
-use crate::editor::{Done, Editor, InDocument, read_again};
+use crate::editor::{Done, Editor, InDocument, notes_at_aliases, read_again};
 use crate::entries::{Places, is_gap};
 use crate::expected::Expected;
 use crate::layout::{Fixed, Layout, Why, check_order, shown_comment, without_last_break};
@@ -166,6 +166,9 @@ fn sort(places: &Places, targets: &[&(usize, Path)], options: &SortOptions) -> I
     for sorted in &all {
         notes.extend(sorted.notes(places));
     }
+    let lists = all.iter().map(|sorted| sorted.owner);
+    let lists: Vec<NodeId> = lists.filter(|owner| places.node(*owner).kind == Kind::List).collect();
+    notes.extend(notes_at_aliases(places, &lists, None, "gets the new order too"));
     let change = |sorted: Sorted| Change {
         document: sorted.document,
         path: sorted.path,
@@ -192,6 +195,13 @@ impl Sorted {
                 return Err(Problem::new("wrong-sort", message, "").at(place_of_key(places, owner)));
             }
             Kind::Map => ranks_of_keys(places, owner, path)?,
+            Kind::List if is_merged(places, owner) => {
+                let message = format!(
+                    "{} cannot be sorted: of the maps behind <<, the first one wins",
+                    path.name()
+                );
+                return Err(Problem::new("wrong-sort", message, "").at(place_of_key(places, owner)));
+            }
             Kind::List => ranks_of_items(places, owner, path, options)?,
             _ => {
                 let message = format!(
@@ -538,6 +548,17 @@ impl Sorted {
         }
         notes
     }
+}
+
+/// True if the list stands behind `<<`, itself or as an alias.
+fn is_merged(places: &Places, list: NodeId) -> bool {
+    let tree = places.tree;
+    let is_behind_merge = |id: NodeId| {
+        let key = places.entry_of(id).and_then(|entry| entry.key);
+        key.is_some_and(|key| tree.is_merge_key(key))
+    };
+    let mut aliases = tree.roots().flat_map(|root| tree.aliases_below(root));
+    is_behind_merge(list) || aliases.any(|alias| tree.anchors().target(alias) == Some(list) && is_behind_merge(alias))
 }
 
 /// The place of its key or its dash, which can be some lines above it.
@@ -1116,6 +1137,37 @@ mod tests {
             ),
         ] {
             assert_eq!(sort_twice(text, "env", &values).0, expected);
+        }
+    }
+
+    #[test]
+    fn the_order_of_a_list_can_count_in_other_places() {
+        let values = SortOptions { by: None, values: true };
+        let (text, notes) = sort_twice(
+            "a: &a\n  m: {d: 1, c: 1}\n  l: [2, 1]\nb: *a\nc: {<<: *a}\n",
+            "a.l",
+            &values,
+        );
+        assert_eq!(text, "a: &a\n  m: {d: 1, c: 1}\n  l: [1, 2]\nb: *a\nc: {<<: *a}\n");
+        let [one, two] = [(4, 4), (5, 9)]
+            .map(|(line, column)| format!("line {line}, column {column}: the alias *a gets the new order too"));
+        assert_eq!(notes, [one, two]);
+        // the keys of a map have no order
+        let (_, notes) = sort_twice("a: &a\n  m: {d: 1, c: 1}\nb: *a\n", "a.m", &values);
+        assert!(notes.is_empty(), "{notes:?}");
+        // and a list that is in order already stays as it is
+        let (_, notes) = sort_twice("a: &a [1, 2]\nb: *a\n", "a", &values);
+        assert!(notes.is_empty(), "{notes:?}");
+        let by = SortOptions {
+            by: Some("n".parse().unwrap()),
+            values: false,
+        };
+        for (text, path) in [
+            ("a: &a {n: 2}\nb: &b {n: 1}\nx:\n  <<: [*a, *b]\n", "x.<<"),
+            ("a: &a {n: 2}\nb: &b {n: 1}\nl: &l [*a, *b]\nx:\n  <<: *l\n", "l"),
+        ] {
+            let (_, problem) = sorted(text, path, &by).unwrap_err();
+            assert!(problem.message.contains("the first one wins"), "{problem}");
         }
     }
 
