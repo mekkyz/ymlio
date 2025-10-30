@@ -54,7 +54,7 @@ impl NewTag {
 
     pub(super) fn fit(&self, old: &str) -> Fit {
         let Image { name, tag, digest } = Image::read(old);
-        if name.is_empty() || without_variables(old).contains(char::is_whitespace) {
+        if name.is_empty() || is_address(old) || without_variables(old).contains(char::is_whitespace) {
             return Fit::No;
         }
         // such as actions/checkout@v4
@@ -87,6 +87,12 @@ impl NewTag {
             }
         }
     }
+}
+
+/// True for a picture or a file, such as `https://x.io/a.png`, `./web` or `data:image/png`.
+fn is_address(value: &str) -> bool {
+    let is_image = ["docker://", "oci://"].iter().any(|start| value.starts_with(start));
+    value.starts_with(['.', '/']) || value.starts_with("data:") || value.contains("://") && !is_image
 }
 
 /// The parts of `ghcr.io/shop/web:2.1@sha256:0a`. A colon, a slash or an @ in a variable divides nothing.
@@ -228,6 +234,13 @@ mod tests {
             ("localhost:5000/*:2", "localhost:5000/web", Some("localhost:5000/web:2")),
             ("*:2@sha256:b", "web:1@sha256:a", Some("web:2@sha256:b")),
             ("*:2@sha256:b", "web:2", Some("web:2@sha256:b")),
+            ("*:2", "https://x.io/a.png", None),
+            ("*:2", "https://x.io/a:1", None),
+            ("*:2", "./web", None),
+            ("*:2", "/web:1", None),
+            ("*:2", "data:image/png", None),
+            ("*:2", "docker://alpine:3", Some("docker://alpine:2")),
+            ("*:2", "oci://x.io/chart:1", Some("oci://x.io/chart:2")),
             ("*:2", "see web:1", None),
             ("*:2", "", None),
             ("*:2", "${REG}/x:1", Some("${REG}/x:2")),
