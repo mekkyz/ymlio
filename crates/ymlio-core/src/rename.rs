@@ -387,6 +387,22 @@ mod tests {
     }
 
     #[test]
+    fn many_keys_on_one_line_change_quickly() {
+        let start = std::time::Instant::now();
+        let entry = |number: usize| format!("k{number}: {{old: {number}, text: \"{}\"}}", "x".repeat(300));
+        let text = format!("{{{}}}\n", (0..6_000).map(entry).collect::<Vec<_>>().join(", "));
+        let tree = parse(&text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        let places: Vec<_> = (0..6_000)
+            .map(|number| (0, format!("k{number}.old").parse().unwrap()))
+            .collect();
+        editor.rename(&places, "new").unwrap();
+        assert_eq!(editor.finish().unwrap().text, text.replace("{old:", "{new:"));
+        // more than a minute if each key looks for the end of the line
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+
+    #[test]
     fn nothing_below_the_key_moves() {
         for below in [
             ": |\n      one\n\n        two\n  z: 1\n",
