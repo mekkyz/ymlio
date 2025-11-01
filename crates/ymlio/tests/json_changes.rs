@@ -514,6 +514,29 @@ fn the_command_corrects_only_the_word_that_is_wrong() {
 }
 
 #[test]
+fn equal_items_that_change_places_are_no_change() {
+    let place = Workplace::new(&[("l.yml", "l: [1, 1, 1]\nm: [1, 2, 1]\nb: 1\n")]);
+    for (operations, expected) in [
+        ("{op: move, from: /l/0, path: /l/2}", vec![]),
+        (
+            "{op: move, from: /l/0, path: /l/2}, {op: replace, path: /b, value: 2}",
+            vec!["b changed"],
+        ),
+        ("{op: move, from: /m/0, path: /m/2}", vec!["m[0] removed", "m[2] added"]),
+        ("{op: remove, path: /l/0}", vec!["l[0] removed"]),
+    ] {
+        let arguments = ["patch", "l.yml", "-", "--format", "json", "-n"];
+        let ran = place.run_with(&format!("[{operations}]"), &arguments);
+        let report = read_json(&ran.output);
+        let changes = report.get("changes").list().iter();
+        let changes: Vec<_> = changes
+            .map(|one| format!("{} {}", one.get("path").text(), one.get("change").text()))
+            .collect();
+        assert_eq!(changes, expected, "{operations}");
+    }
+}
+
+#[test]
 fn delete_has_the_same_tips_with_json() {
     let place = place();
     for path in ["services.web.iamge", "services.*.image"] {
