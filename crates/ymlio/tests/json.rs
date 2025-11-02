@@ -428,3 +428,16 @@ fn sort_and_move_stop_if_a_comment_in_json_would_be_lost_or_change_its_entry() {
     }
     assert_eq!(place.read("a.yml"), text);
 }
+
+#[test]
+fn a_moved_entry_has_the_indentation_of_the_file() {
+    let place = Workplace::new(&[(
+        "a.json",
+        "{\n    \"a\": {\n        \"b\": 1 // b\n    },\n    \"c\": {}\n}\n",
+    )]);
+    place
+        .run(&["move", "a.json", "a.b", "c.b"])
+        .says(0, &["changed a.json"]);
+    let moved = "{\n    \"a\": {},\n    \"c\": {\n        \"b\": 1 // b\n    }\n}\n";
+    assert_eq!(place.read("a.json"), moved);
+}

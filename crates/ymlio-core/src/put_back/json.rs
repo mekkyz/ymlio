@@ -506,8 +506,16 @@ fn margin_beside(base: &Places, start: usize) -> String {
     format!("{margin}{}", step(base))
 }
 
-fn step(base: &Places) -> &'static str {
-    if base.text.contains("\n\t") { "\t" } else { "  " }
+/// The indentation of the first entry in the outermost brackets.
+fn step<'t>(base: &Places<'t>) -> &'t str {
+    let first = base
+        .root(0)
+        .and_then(|root| base.entries(root).first().map(|entry| entry.start));
+    let first = first.filter(|start| is_first_on_line(base.text, *start));
+    let step = first
+        .map(|start| base.blanks_of_line(start))
+        .filter(|step| !step.is_empty());
+    step.unwrap_or(if base.text.contains("\n\t") { "\t" } else { "  " })
 }
 
 /// Adds one entry with its comments at the end of a map.
