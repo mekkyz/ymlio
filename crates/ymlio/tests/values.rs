@@ -407,9 +407,11 @@ fn delete_means_the_paths_of_the_file_as_it_is() {
         &["line 2 uses the anchor &x", "tip: change that line first"],
     );
     place.run(&["delete", "anchor.yml"]).expect(2, "", &["PATH is missing"]);
-    place
-        .run(&["delete", "anchor.yml", ""])
-        .expect(2, "", &["a whole document cannot be deleted"]);
+    place.run(&["delete", "anchor.yml", ""]).expect(
+        2,
+        "",
+        &["this is the whole document", "tip: name a key or an item in it"],
+    );
 }
 
 #[test]

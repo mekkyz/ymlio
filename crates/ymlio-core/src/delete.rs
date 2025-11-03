@@ -43,7 +43,7 @@ fn place(path: &Path) -> Vec<(Option<usize>, String)> {
 
 pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Done> {
     if path.is_empty() {
-        let message = "a whole document cannot be deleted";
+        let message = "this is the whole document";
         return Err(Problem::new("wrong-path", message, "name a key or an item in it"));
     }
     let found = template::target(places, document, path)?;
@@ -1086,7 +1086,7 @@ mod tests {
                 "c.b",
                 "c.b comes from the alias on line 2, change it at the anchor &x on line 1",
             ),
-            ("a: 1\n", "", "a whole document cannot be deleted"),
+            ("a: 1\n", "", "this is the whole document"),
             ("a: 1\n", "b", "there is nothing at b"),
             ("{{ if x }}\na: 1\n{{ end }}\n", "a", "belongs to this value"),
             (
