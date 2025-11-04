@@ -7,7 +7,7 @@ for most changes are on [one page](scripts-and-agents.md), whole workflows in [G
 
 | Code | Meaning |
 |---|---|
-| 0 | fine. For `get`, `paths` and `delete` also if `[*]` or `[**]` finds nothing, as long as the keys in front of it are there |
+| 0 | fine. For `get`, `paths`, `delete`, `rename` and `sort` also if `[*]` or `[**]` finds nothing, as long as the keys in front of it are there |
 | 1 | a difference, a finding, a failed test of a patch, or a file from `ymlio merge` that somebody has to look at |
 | 2 | wrong use or an error, nothing was written |
 
@@ -104,9 +104,10 @@ $ ymlio get compose.yml 'services[*].image' --format json
 ]
 ```
 
-`get` and `paths` always print a list, also for one value, and `[]` if there is none. With JSON, `get` leaves out no maps and no lists, and
-a text over several lines is no error. `ymlio get compose.yml '' --format json` prints the whole file. For the same path, both have the same
-entry, so `paths` shows the value behind an alias too.
+`get` and `paths` always print a list, also for one value, and `[]` if there is none. After an error, it is an object with `errors` instead,
+as below. With JSON, `get` leaves out no maps and no lists, and a text over several lines is no error.
+`ymlio get compose.yml '' --format json` prints the whole file. For the same path, both have the same entry, so `paths` shows the value
+behind an alias too.
 
 With [jq](https://jqlang.org), `.[]` is every value and `.[0]` the first one:
 
