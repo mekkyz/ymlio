@@ -441,3 +441,50 @@ fn a_moved_entry_has_the_indentation_of_the_file() {
     let moved = "{\n    \"a\": {},\n    \"c\": {\n        \"b\": 1 // b\n    }\n}\n";
     assert_eq!(place.read("a.json"), moved);
 }
+
+#[test]
+fn a_heading_in_json_stays_and_a_note_names_it() {
+    let launch = "{\n    // Use IntelliSense to learn about possible attributes.\n    \"version\": \"0.2.0\",\n    \
+                  \"configurations\": [\n        {\"name\": \"Run\"}\n    ],\n    \"inputs\": {}\n}\n";
+    let options = "{\n  \"o\": {\n    /* Visit the page */\n\n    /* Basic Options */\n    \"target\": \"es5\", /* one */\n    \
+                   \"module\": \"commonjs\",\n    // \"lib\": [],\n    \"declaration\": true,\n\n    /* Strict Options */\n    \
+                   \"strict\": true,\n    \"alwaysStrict\": true\n    // \"x\": 1\n  }\n}\n";
+    let place = Workplace::new(&[("launch.json", launch), ("tsconfig.json", options)]);
+    place
+        .run(&["sort", "launch.json", ""])
+        .says(0, &["the comment at the top stays"]);
+    let sorted = "{\n    // Use IntelliSense to learn about possible attributes.\n    \"configurations\": [\n        \
+                  {\"name\": \"Run\"}\n    ],\n    \"inputs\": {},\n    \"version\": \"0.2.0\"\n}\n";
+    assert_eq!(place.read("launch.json"), sorted);
+    // four spaces, as in the rest of the file
+    place.write("launch.json", launch);
+    place
+        .run(&["move", "launch.json", "version", "inputs.version"])
+        .says(0, &["the comment at the top stays"]);
+    let moved = "{\n    // Use IntelliSense to learn about possible attributes.\n    \"configurations\": [\n        \
+                 {\"name\": \"Run\"}\n    ],\n    \"inputs\": {\n        \"version\": \"0.2.0\"\n    }\n}\n";
+    assert_eq!(place.read("launch.json"), moved);
+
+    let unclear = place.run(&["sort", "tsconfig.json", "o"]);
+    unclear.says(
+        2,
+        &[
+            "the comment above \"declaration\" would touch the heading above it",
+            "add a blank line below line 5 first",
+        ],
+    );
+    let options = options.replace("    // \"lib\": [],\n", "");
+    place.write("tsconfig.json", &options);
+    place.run(&["sort", "tsconfig.json", "o"]).says(
+        0,
+        &[
+            "\"/* Basic Options */\" stays as a heading, it was above \"target\" and is now above \"declaration\"",
+            "\"/* Strict Options */\" stays as a heading, it was above \"strict\" and is now above \"alwaysStrict\"",
+            "\"// \"x\": ...\" stays at the end, it was below \"alwaysStrict\" and is now below \"strict\"",
+        ],
+    );
+    let sorted = "{\n  \"o\": {\n    /* Visit the page */\n\n    /* Basic Options */\n    \"declaration\": true,\n    \
+                  \"module\": \"commonjs\",\n    \"target\": \"es5\", /* one */\n\n    /* Strict Options */\n    \
+                  \"alwaysStrict\": true,\n    \"strict\": true\n    // \"x\": 1\n  }\n}\n";
+    assert_eq!(place.read("tsconfig.json"), sorted);
+}

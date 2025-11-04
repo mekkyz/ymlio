@@ -387,25 +387,28 @@ impl Sorted {
 
     /// Why no place of the blank lines keeps every comment at its entry.
     fn cannot(&self, places: &Places, problem: Problem) -> Problem {
-        let first = self.order.first().copied().unwrap_or_default();
         let has_comment = |index: usize| {
             let part = self.layout.parts.get(index).copied().unwrap_or_default();
             let entry = self.layout.entries.get(index).map_or(0, |entry| entry.start);
             !places.comments_between(part.start as usize, entry).is_empty()
         };
-        let top = self.layout.fixed.iter().find(|fixed| fixed.why == Why::Top);
-        if let Some(top) = top.filter(|_| has_comment(first)) {
-            let line = places.true_line(top.comment.end);
-            let reason = format!(
-                "the comment above {} would touch the one at the top of the file",
-                self.name(places, first)
-            );
-            return self.problem(
-                places,
-                first,
-                &reason,
-                &format!("add a blank line below line {line} first"),
-            );
+        for fixed in &self.layout.fixed {
+            let first = self.order.get(fixed.index).copied().unwrap_or(fixed.index);
+            let what = match fixed.why {
+                Why::Top => "the one at the top of the file",
+                Why::Heading => "the heading above it",
+                Why::End | Why::SwitchedOff => continue,
+            };
+            if first != fixed.index && has_comment(first) {
+                let line = places.true_line(fixed.comment.end);
+                let reason = format!("the comment above {} would touch {what}", self.name(places, first));
+                return self.problem(
+                    places,
+                    first,
+                    &reason,
+                    &format!("add a blank line below line {line} first"),
+                );
+            }
         }
         let last = self.order.last().copied().unwrap_or_default();
         let end = self.layout.fixed.iter().find(|fixed| fixed.why == Why::End);

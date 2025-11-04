@@ -40,8 +40,9 @@ A comment above an entry or behind it goes with this entry, as [in YAML](changin
 If the last entry of a map or a list goes, `{}` or `[]` is left. `set` always writes a new value as JSON, so `[a, 0x1F]` becomes
 `["a", 31]`, also in an empty file. It takes no value with comments, but `ymlio edit` does.
 
-`move` and `sort` take these comments along. If two entries are on one line and have comments, `sort` stops, because it is not clear which
-one a comment belongs to.
+`move` and `sort` take these comments along. A comment at the top, a heading above several entries such as `/* Basic Options */` and a
+comment below the last entry stay, by [the rules for YAML](changing-values.md#put-keys-or-items-in-order), and a note names them. If two
+entries are on one line and have comments, `sort` stops, because it is not clear which one a comment belongs to.
 
 ## Which files are JSON
 

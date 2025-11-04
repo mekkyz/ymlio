@@ -2,12 +2,12 @@
 
 use crate::change::{Action, Change, Edit};
 use crate::cut::JsonPart;
-use crate::delete::{comments_of, delete, note_below_with, ways_to_remove};
+use crate::delete::{comments_of, note_below_with, remove, ways_to_remove};
 use crate::editor::{Done, Editor, has_blank_lines, pieces_in_brackets, read_again};
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
 use crate::layout::{
-    Layout, Why, code_column, goes_on, next_content, shown_comment, switched_off_at, without_last_break,
+    Fixed, Layout, Why, code_column, goes_on, next_content, shown_comment, switched_off_at, without_last_break,
 };
 use crate::lines::{
     blanks_before, count_spaces, is_blank_line, is_line_start, line_end, lines, move_lines, next_line, skip_blanks,
@@ -116,15 +116,20 @@ fn move_in_json(
     name: &str,
 ) -> Result<Done> {
     let entries = places.entries(entry.owner);
+    let layout = Layout::of(places, entry.owner).ok();
     let own = comments_of(places, &entries, entry.index, false);
+    // a heading stays
+    let part = layout.as_ref().and_then(|layout| layout.parts.get(entry.index));
+    let stay = part.map_or(0, |part| own.partition_point(|comment| comment.span.end <= part.start));
+    let own = own.get(stay..).unwrap_or_default();
     let range = own.iter().fold(places.node(entry.value).span, |range, comment| Span {
         start: range.start.min(comment.span.start),
         end: range.end.max(comment.span.end),
     });
     let part = JsonPart::of(places, entry.value, range).text(places.newline);
-    let removed = delete(places, document, path)?;
+    let (removed, mut all) = remove(places, entry, own)?;
     let around = to.split_last().map(|(around, _)| around).unwrap_or_default();
-    let (text, checked) = add_entry(&removed.text, places.tree, &around, name, &part).map_err(|problem| {
+    let (text, checked) = add_entry(&removed, places.tree, &around, name, &part).map_err(|problem| {
         if problem.code == "comment-in-brackets" {
             wrong(
                 "the brackets there have a comment in them",
@@ -137,7 +142,6 @@ fn move_in_json(
     if read_again(&text, places.tree.syntax).comments().count() != places.comments.len() {
         return Err(wrong("a comment would be lost", MISTAKE));
     }
-    let mut all = removed.checked;
     all += checked;
     Ok(Done {
         text,
@@ -147,8 +151,47 @@ fn move_in_json(
             path: path.clone(),
             action: Action::Move(to.clone()),
         }],
-        notes: Vec::new(),
+        notes: layout.map_or(Vec::new(), |layout| notes_about_fixed(places, &layout, entry.index)),
     })
+}
+
+fn name_of(places: &Places, layout: &Layout, index: usize) -> Option<String> {
+    let key = layout.entries.get(index)?.key?;
+    Some(excerpt(&places.tree.value(key)))
+}
+
+/// The comments that touch the entry `index`, if a rule decides whether they stay.
+fn notes_about_fixed(places: &Places, layout: &Layout, index: usize) -> Vec<Note> {
+    let tree = places.tree;
+    let name = |index: usize| name_of(places, layout, index);
+    let own_name = name(index).unwrap_or_default();
+    let (above, below) = (index.checked_sub(1).and_then(name), name(index + 1));
+    let note = |fixed: &Fixed| {
+        let text = shown_comment(tree.raw(fixed.comment));
+        let now = |other: &Option<String>, where_: &str| {
+            let now = other.as_ref().map(|other| format!(" and is now {where_} {other}"));
+            now.unwrap_or_default()
+        };
+        let message = match fixed.why {
+            Why::Top => "the comment at the top stays, because it can be about the whole file".into(),
+            Why::Heading => format!(
+                "{text} stays as a heading, it was above {own_name}{}",
+                now(&below, "above")
+            ),
+            Why::End => format!(
+                "{text} stays at the end, it was below {own_name}{}",
+                now(&above, "below")
+            ),
+            Why::SwitchedOff => format!("{text} counts as switched off and goes with {own_name}"),
+        };
+        Note::new(message).at(tree.place(fixed.comment.start))
+    };
+    layout
+        .fixed
+        .iter()
+        .filter(|fixed| fixed.index == index)
+        .map(note)
+        .collect()
 }
 
 fn cannot(path: &Path, to: &Path) -> String {
@@ -991,33 +1034,9 @@ impl<'a, 't> Move<'a, 't> {
 
     fn notes_about_comments(&self) -> Vec<Note> {
         let (places, tree) = (self.places, self.places.tree);
-        let name = |index: Option<usize>| {
-            let entry = index.and_then(|index| self.layout.entries.get(index))?;
-            Some(excerpt(&tree.value(entry.key?)))
-        };
-        let (index, mut notes) = (self.entry.index, Vec::new());
-        let own_name = name(Some(index)).unwrap_or_default();
-        let (above, below) = (name(index.checked_sub(1)), name(Some(index + 1)));
-        for fixed in self.layout.fixed.iter().filter(|fixed| fixed.index == index) {
-            let text = shown_comment(tree.raw(fixed.comment));
-            let now = |other: &Option<String>, where_: &str| {
-                let now = other.as_ref().map(|other| format!(" and is now {where_} {other}"));
-                now.unwrap_or_default()
-            };
-            let message = match fixed.why {
-                Why::Top => "the comment at the top stays, because it can be about the whole file".into(),
-                Why::Heading => format!(
-                    "{text} stays as a heading, it was above {own_name}{}",
-                    now(&below, "above")
-                ),
-                Why::End => format!(
-                    "{text} stays at the end, it was below {own_name}{}",
-                    now(&above, "below")
-                ),
-                Why::SwitchedOff => format!("{text} counts as switched off and goes with {own_name}"),
-            };
-            notes.push(Note::new(message).at(tree.place(fixed.comment.start)));
-        }
+        let index = self.entry.index;
+        let own_name = name_of(places, &self.layout, index).unwrap_or_default();
+        let mut notes = notes_about_fixed(places, &self.layout, index);
         let place = |comment: &Comment| tree.place(comment.span.start);
         let shown = |comment: &Comment| shown_comment(places.comment_text(comment));
         // a line that is switched off and stands below the new entry now
@@ -1050,7 +1069,7 @@ impl<'a, 't> Move<'a, 't> {
         let is_other =
             |comment: &&Comment| off.is_none_or(|off| comment.span.start < off) || !goes_on(places, comment, 0);
         let own_below = own.iter().filter(is_other).copied().collect::<Vec<_>>();
-        if below.is_some() {
+        if index + 1 < self.layout.entries.len() {
             notes.extend(note_below_with(places, &self.entry, &own_below, self.path));
         }
         let previous = index.checked_sub(1).and_then(|index| self.layout.parts.get(index));
