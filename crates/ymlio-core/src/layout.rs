@@ -186,7 +186,8 @@ impl Layout {
                     .chain(self.entries.get(index + 1).map(|entry| entry.start))
                     .min();
                 let follows = next.is_some_and(|next| !has_blank_line(text, part.end as usize, next));
-                let is_top = places.tree.parent(owner).is_none() && places.comments.first() == Some(first);
+                let is_root = places.tree.parent(owner).is_none() && places.true_path.is_document();
+                let is_top = is_root && places.comments.first() == Some(first);
                 let why = if is_top && index == 0 && stays(Why::Top, 0) {
                     Some(Why::Top)
                 } else if (index == 0 && !self.fixed.is_empty() || has_blank_line(text, end, part.start as usize))

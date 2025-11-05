@@ -56,7 +56,7 @@ struct Move<'a, 't> {
     order: Vec<NodeId>,
 }
 
-fn move_entry(places: &Places, document: usize, path: &Path, to: &Path) -> Result<Done> {
+pub(crate) fn move_entry(places: &Places, document: usize, path: &Path, to: &Path) -> Result<Done> {
     let tree = places.tree;
     let value = template::own_value(places, document, path)?.value;
     let Some(entry) = places.entry_of(value).filter(|entry| entry.key.is_some()) else {
@@ -82,7 +82,7 @@ fn move_entry(places: &Places, document: usize, path: &Path, to: &Path) -> Resul
             rename(places, vec![key], name).map_err(|(_, problem)| problem)
         };
     }
-    let start = |id: NodeId| tree.place_of(id).line;
+    let start = |id: NodeId| places.true_line(tree.node(id).span.start);
     match tree.find(document, to) {
         Ok(there) => {
             let place = there.key.unwrap_or(there.value);
@@ -560,7 +560,7 @@ impl<'a, 't> Move<'a, 't> {
                 return Err(wrong(message, "write the map without brackets first"));
             }
             if let Some(comment) = self.own_comments().first() {
-                let line = places.tree.place(comment.span.start).line;
+                let line = places.true_line(comment.span.start);
                 let message = format!("the map there is in brackets, where the comment on line {line} has no place");
                 return Err(wrong(message, "write the map without brackets first"));
             }
@@ -590,7 +590,7 @@ impl<'a, 't> Move<'a, 't> {
         let Some(comment) = own.iter().find(is_wrong) else {
             return Ok(());
         };
-        let line = places.tree.place(comment.span.start).line;
+        let line = places.true_line(comment.span.start);
         let message = format!("line {line} is switched off and cannot move to the left with the other lines");
         Err(wrong(message, "put its # above the first letter of the entry first"))
     }
@@ -690,7 +690,7 @@ impl<'a, 't> Move<'a, 't> {
         let rank = |id: NodeId| ranks.get(&id).copied().unwrap_or_default();
         let document = self.places.node(self.map).document as usize;
         let anchors = self.places.anchors(document);
-        let line = |id: NodeId| tree.place_of(id).line;
+        let line = |id: NodeId| self.places.true_line(tree.node(id).span.start);
         let aliases = self
             .places
             .root(document)
@@ -738,7 +738,7 @@ impl<'a, 't> Move<'a, 't> {
         let Some(twin) = twin else { return Ok(()) };
         let other = if twin.second == *key { twin.first } else { twin.second };
         let before = nodes.iter().find(|(_, now)| **now == other).map(|(before, _)| *before);
-        let line = before.map_or(0, |before| self.places.tree.place_of(before).line);
+        let line = before.map_or(0, |before| self.places.true_line(self.places.node(before).span.start));
         let written = after.raw(after.node(other).span);
         let message = format!(
             "programs read {} as the same key as {written} on line {line}",
@@ -1126,8 +1126,8 @@ impl<'a, 't> Move<'a, 't> {
                 let target = tree.anchors().target(*alias).filter(|target| changed.contains(target));
                 let Some(target) = target else { return true };
                 let what = match (from.contains(&target), to.contains(&target)) {
-                    (true, false) => format!("loses {} too", self.path),
-                    (false, true) => format!("gets {} too", self.to),
+                    (true, false) => format!("loses {} too", self.places.true_path.of(self.path)),
+                    (false, true) => format!("gets {} too", self.places.true_path.of(self.to)),
                     _ => "changes too".to_string(),
                 };
                 if named_aliases < MOST_NAMED {
@@ -1147,7 +1147,7 @@ impl<'a, 't> Move<'a, 't> {
                 let place = tree.place_of(*merge);
                 if named < MOST_NAMED {
                     // a path is only made for the ones that are shown
-                    let path = path_of(tree, *map);
+                    let path = self.places.true_path.of(&path_of(tree, *map));
                     let note = |(step, what): &(Step, &str)| Note::new(format!("{} {what}", path.join(step.clone())));
                     notes.extend(found.iter().map(|change| note(change).at(place)));
                     named += usize::from(!found.is_empty());

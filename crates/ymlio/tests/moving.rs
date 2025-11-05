@@ -223,3 +223,12 @@ fn rename_with_the_path_of_another_map_names_move() {
         .run(&["rename", "compose.yml:5", "services.db.env"])
         .says(0, &["changed compose.yml (1 line changed"]);
 }
+
+#[test]
+fn no_note_says_that_an_entry_of_the_next_document_stays() {
+    let place = Workplace::new(&[("k.yml", "a:\n  b: 1\n---\na:\n  b: 2\n---\nc: {b: 3}\n")]);
+    let moved = place.run(&["move", "k.yml", "a.b", "a.d", "--all-documents"]);
+    moved.says(0, &["b is also at c.b, nothing changes there"]);
+    assert!(!moved.messages.contains("a.b, nothing"), "{}", moved.messages);
+    assert_eq!(place.read("k.yml"), "a:\n  d: 1\n---\na:\n  d: 2\n---\nc: {b: 3}\n");
+}

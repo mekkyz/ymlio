@@ -506,15 +506,15 @@ fn margin_beside(base: &Places, start: usize) -> String {
     format!("{margin}{}", step(base))
 }
 
-/// The indentation of the first entry in the outermost brackets.
+/// How much deeper the first entry in the outermost brackets is.
 fn step<'t>(base: &Places<'t>) -> &'t str {
+    let outer = base.root(0).map_or("", |root| base.blanks_of_line(base.start(root)));
     let first = base
         .root(0)
         .and_then(|root| base.entries(root).first().map(|entry| entry.start));
     let first = first.filter(|start| is_first_on_line(base.text, *start));
-    let step = first
-        .map(|start| base.blanks_of_line(start))
-        .filter(|step| !step.is_empty());
+    let step = first.and_then(|start| base.blanks_of_line(start).strip_prefix(outer));
+    let step = step.filter(|step| !step.is_empty());
     step.unwrap_or(if base.text.contains("\n\t") { "\t" } else { "  " })
 }
 
