@@ -25,7 +25,8 @@ services:
 | find out who changed a value, when and why | `ymlio log compose.yml services.web.image` |
 | find out why a file does not load | `ymlio lint compose.yml`, and `--repair` writes the possible repair that it shows |
 
-With several objects or files, `FILE` can be a folder:
+`FILE` can also be a folder, which means its `.yml` and `.yaml` files. JSON files need a pattern such as `'packages/**/package.json'`.
+`--where kind=Deployment` chooses every object that fits, and `--document Service/web` a single one in one file:
 
 | To | Command |
 |---|---|
@@ -69,12 +70,13 @@ $ ymlio set compose.yml services.wbe.image nginx:1.29 --format json 2> /dev/null
 }
 ```
 
-Values are on standard output and messages on standard error. Without a terminal, ymlio asks nothing. The fields and the exit codes
-[stay the same](stability.md) in every version 1.x. [Every field](programs.md#json)
+Values are on standard output and messages on standard error. Without a terminal, only `ymlio edit` can ask something. The fields and the
+exit codes [stay the same](stability.md) in every version 1.x. [Every field](programs.md#json)
 
 ## Undo
 
-ymlio makes no backup file. In a git repository, `git diff` shows the change and `git restore` takes it back:
+ymlio makes no backup file. In a git repository, `git diff` shows the change and `git restore` takes it back. It also takes back everything
+else in the file that is not committed, so commit your own changes first:
 
 <!-- run
 git init -q . && git add . && git -c user.name=a -c user.email=a@example.com commit -qm start
