@@ -13,11 +13,9 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
   them. In 1.0, it wrote the value without quotes there. `--yaml` still does. Nothing is different for a value of Helm, such as
   `{{ .Values.image }}`, and in a file that has one.
 
-**Version 1.3 makes these exceptions**, all but the first two for JSON files, because the result was wrong or was not JSON any more
+**Version 1.3 makes these exceptions**, all but the first one for JSON files, because the result was wrong or was not JSON any more
 - If one `set` gives an anchor (`&name`) and its alias (`*name`) the same new value, the alias stays, because it has this value then. In
   1.0, the value was written there too, and in a template it still is.
-- If `set` looks for the old value, as in `users[name=ada].name eve` or `--where spec.replicas=1`, and only finds the new one, it ends
-  with 0 and a note. In 1.0, it ended with 2, so a script could not run it twice.
 - `//` and `/* */` are comments and no part of a key or a value, also in a file such as `.babelrc`, in standard input and in a patch. JSON with
   comments that has a mistake, and JSON5 that ymlio cannot read for certain, are refused. Nothing is different in `.yml` files.
 - `split`, `check` and `combine --into` stop at JSON with comments, unless they get `--json`. `combine --into` also stops if a part has YAML

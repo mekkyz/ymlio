@@ -2686,70 +2686,40 @@ fn the_list_after_a_change_has_the_lines_of_the_new_file() {
 }
 
 const ONE_REPLICA: &str = "kind: Deployment\nmetadata: {name: web}\nspec:\n  replicas: 1\n";
-const TWO_SERVICES: &str = "services:\n  web:\n    image: nginx:1.27\n    replicas: 1\n  db:\n    image: postgres:16\n    replicas: 1\n\
-                    users:\n  - name: ada\n    id: 1\n  - name: bob\n    id: 2\n";
 
 fn shop() -> Workplace {
-    let service = "kind: Service\nmetadata: {name: web}\nspec:\n  port: 1\n";
+    let services = "services:\n  web: {image: nginx, replicas: 1}\n  db: {image: postgres, replicas: 1}\n";
     let both = format!("{ONE_REPLICA}---\n{}", ONE_REPLICA.replace("web", "api"));
     Workplace::new(&[
-        ("a.yml", TWO_SERVICES),
+        ("a.yml", services),
         ("k/one.yml", ONE_REPLICA),
-        ("k/two.yml", service),
+        ("k/two.yml", "kind: Service\nmetadata: {name: web}\nspec:\n  port: 1\n"),
         ("m.yml", &both),
     ])
 }
 
-/// The first run takes away what the condition or the path looks for.
+/// A script can ask in this way if the old value is still there.
 #[test]
-fn a_set_that_has_run_before_is_no_error() {
+fn a_set_that_looks_for_the_old_value_is_an_error_the_second_time() {
     for call in [
-        "a.yml users[id=1].id 5",
-        "a.yml users[name=ada].name eve",
-        "a.yml users[name=ada].id 5 users[name=ada].name eve",
-        "a.yml services.web.replicas 4 users[name=ada].name eve",
-        "a.yml services[*].replicas 5 --where services[*].replicas=1",
-        "a.yml services[*].replicas 5 --where services[*].replicas=1 --format json",
-        "a.yml services.web.image nginx:1.29 --where services.web.image=nginx:1.27",
-        "a.yml services[*].image *:9 --tag --where services[*].image=nginx:1.27",
+        "k/one.yml spec.replicas 5 --where spec.replicas=1",
         "k spec.replicas 5 --where spec.replicas=1",
-        "k spec.replicas 5 --where kind=Deployment --where spec.replicas=1",
-        "k/one.yml metadata.name shop --where metadata.name=web",
-        "k/one.yml metadata.name shop --document Deployment/web",
+        "m.yml spec.replicas 5 --where spec.replicas=1",
+        "a.yml services[*].replicas 5 --where services[*].replicas=1",
     ] {
         let place = shop();
         let arguments: Vec<&str> = ["set"].into_iter().chain(call.split(' ')).collect();
         place.run(&arguments).says(0, &["changed"]);
         let after = place.all();
-        let ran = place.run(&arguments);
-        ran.says(0, &["this is done already, most likely by the same command"]);
-        assert_eq!(ran.messages.matches("done already").count(), 1, "{}", ran.messages);
+        place.run(&arguments).says(2, &["replicas has the new value already"]);
         assert_eq!(place.all(), after, "{call}");
-    }
-}
-
-#[test]
-fn a_set_that_finds_nothing_stays_an_error() {
-    for call in [
-        // nothing has the new value
-        "a.yml users[id=7].id 5",
-        "a.yml services[*].replicas 5 --where services[*].replicas=7",
-        "k spec.replicas 5 --where spec.replicas=7",
-        "k/one.yml metadata.name shop --document Deployment/api",
-        // only one of the two pairs is there
-        "a.yml users[id=7].id 1 services.web.replicas 4",
-        // the name is misspelled
-        "a.yml users[name=aad].name bob",
-        "a.yml users[name=boob].name ada",
-        // another value has the new one
-        "a.yml users[name=eve].id 2",
-        "a.yml services[*].replicas 1 --where services[*].image=redis:7",
-    ] {
-        let place = shop();
-        let arguments: Vec<&str> = ["set"].into_iter().chain(call.split(' ')).collect();
-        let ran = place.run(&arguments);
-        assert_eq!(ran.code, 2, "{call}: {}", ran.messages);
-        assert_eq!(place.all(), shop().all(), "{call}");
+        // and nothing about it if there is another value
+        let other: Vec<&str> = arguments
+            .iter()
+            .map(|word| if *word == "5" { "6" } else { word })
+            .collect();
+        let ran = place.run(&other);
+        assert!(ran.code == 2 && !ran.messages.contains("already"), "{}", ran.messages);
     }
 }
 
@@ -2757,17 +2727,13 @@ fn a_set_that_finds_nothing_stays_an_error() {
 fn a_rename_and_a_move_can_run_twice() {
     for call in [
         "rename a.yml services.web shop",
-        "rename a.yml services.web web2",
-        "rename a.yml users[name=ada].id number",
         "rename k spec.replicas count",
-        "rename k spec.replicas count --where kind=Deployment",
-        "rename k spec.replicas count --where spec.replicas=1",
+        "rename k spec.replicas count --where kind=Deployment --format json",
         "rename m.yml spec.replicas count --document Deployment/web",
         "rename m.yml spec.replicas count --where metadata.name=web",
         "move m.yml spec.replicas metadata.replicas --all-documents",
         "move a.yml services.web web",
-        "move a.yml services.web.replicas services.db.count",
-        "move k/one.yml spec.replicas metadata.replicas --where spec.replicas=1",
+        "move k/one.yml spec.replicas metadata.replicas",
     ] {
         let place = shop();
         let arguments: Vec<&str> = call.split(' ').collect();
@@ -2775,20 +2741,20 @@ fn a_rename_and_a_move_can_run_twice() {
         let after = place.all();
         place
             .run(&arguments)
-            .says(0, &["this is done already, most likely by the same command"]);
+            .says(0, &["is there already and ", " is not, so nothing changes"]);
         assert_eq!(place.all(), after, "{call}");
     }
+    let printed = shop().run_with("a: 1 # x\n", &["rename", "-", "b", "a"]);
+    printed.expect(0, "a: 1 # x\n", &["a is there already and b is not"]);
     for call in [
         // both are there
         "rename a.yml services.web db",
         "move a.yml services.web.image services.db.image",
-        // none of them
+        // none of them, or not in a document that fits
         "rename a.yml services.api shop",
         "move a.yml services.api shop",
         "rename k spec.paused stopped",
-        // the old name is misspelled
-        "rename a.yml services.wbe db",
-        "move a.yml services.web.imag services.db.image",
+        "rename k spec.count replicas --where kind=Service",
     ] {
         let place = shop();
         let ran = place.run(&call.split(' ').collect::<Vec<_>>());

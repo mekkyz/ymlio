@@ -30,7 +30,10 @@ fn an_entry_goes_to_another_map() {
     let moved = "services:\n  web:\n    image: nginx # new\n  db:\n    image: postgres\n    # ports: [5432]\n\n    # secrets\n    \
                  environment:\n      TOKEN: hunter2\nname: shop\n";
     assert_eq!(place.read("compose.yml"), moved);
-    place.run(&call).says(0, &["this is done already"]);
+    place.run(&call).says(
+        0,
+        &["services.db.environment is there already and services.web.env is not"],
+    );
     assert_eq!(place.read("compose.yml"), moved);
     let printed = place.run_with("a: {b: 1}\nc:\n  d: 1\n", &["move", "-", "a.b", "c.e"]);
     printed.expect(0, "a: {}\nc:\n  d: 1\n  e: 1\n", &[""]);
@@ -193,9 +196,13 @@ fn a_folder_moves_the_entry_in_all_files_or_in_none() {
         .says(0, &["2 values in 2 files changed, 1 file has no such value"]);
     assert_eq!(place.read("k/a.yml"), "metadata:\n  labels:\n    app: web # a\n");
     assert_eq!(place.read("k/b.yml"), "metadata:\n  labels:\n    x: 1\n    app: db\n");
-    place
-        .run(&call)
-        .says(0, &["this is done already", "nothing to change in 3 files"]);
+    place.run(&call).says(
+        0,
+        &[
+            "metadata.labels.app is there already and app is not",
+            "nothing to change in 3 files",
+        ],
+    );
     place.write("k/a.yml", "app: web\n");
     place.write("k/b.yml", "app: db\nmetadata:\n  labels:\n    x: 1\n");
     let before = place.all();
@@ -229,6 +236,6 @@ fn no_note_says_that_an_entry_of_the_next_document_stays() {
     let place = Workplace::new(&[("k.yml", "a:\n  b: 1\n---\na:\n  b: 2\n---\nc: {b: 3}\n")]);
     let moved = place.run(&["move", "k.yml", "a.b", "a.d", "--all-documents"]);
     moved.says(0, &["b is also at c.b, nothing changes there"]);
-    assert!(!moved.messages.contains("a.b, nothing"), "{}", moved.messages);
+    assert!(!moved.messages.contains("also at a.b"), "{}", moved.messages);
     assert_eq!(place.read("k.yml"), "a:\n  d: 1\n---\na:\n  d: 2\n---\nc: {b: 3}\n");
 }

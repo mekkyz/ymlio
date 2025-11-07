@@ -44,9 +44,8 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
   too.
 - `set` and `delete` with a star are quick in JSON files with many maps. In a `package-lock.json` with 49,669 lines, `set '[**].version'`
   takes less than a second, and took more than two minutes before.
-- `set`, `rename` and `move` can [run twice](docs/programs.md#exit-codes). If the first run has taken away what the command looks for, as in
-  `ymlio set k8s spec.replicas 3 --where spec.replicas=1`, and the new value, name or place is there, the exit code is 0 and a note says so.
-  Before, it was 2. If nothing has the new value either, or a word is most likely a typo, it still is.
+- If `set` looks for the old value and the new one is there already, as in `ymlio set k8s spec.replicas 3 --where spec.replicas=1` the second
+  time, the error says so. The exit code is still 2.
 - `ymlio --help` says how to change a folder, one of several documents, or a new item, and `ymlio FILE --help` shows this page too.
 - If only the key of a line is different, the messages and the preview count it as one changed line, and not as one removed and one added.
 - If `delete` or `combine` takes away a line that is switched off, such as `# password: x`, the note shows only `# password: ...`.

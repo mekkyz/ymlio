@@ -1,6 +1,6 @@
 //! The same change in many files, in all of them or in none.
 
-use super::again::say_done;
+use super::again::Again;
 use super::changes::{ChangedValue, Changing, Request, Work, similar_key};
 use super::json_changes::Report;
 use super::one_file::{Count, FileChange, Lacking};
@@ -64,12 +64,16 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         return Err(no_yaml_in(word));
     }
     let (mut changes, mut failures, mut count) = (Vec::new(), Vec::new(), Count::new(request));
-    let (mut links, mut report) = (Vec::new(), Report::default());
+    let (mut links, mut report) = (0, Report::default());
     left_out.iter().for_each(|link| report.skip(link, "link"));
     for file in &files {
-        if std::fs::symlink_metadata(&file.place).is_ok_and(|found| found.file_type().is_symlink()) {
-            links.push(file.place.as_str());
+        if is_link(file) {
+            links += 1;
             report.skip(&file.place, "link");
+            say_note(format!(
+                "{} is a symbolic link and is left out, name it alone to change it",
+                file.place
+            ));
             continue;
         }
         match prepare(call, file, request, &mut count) {
@@ -77,27 +81,8 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
             Err(failure) => failures.push(failure),
         }
     }
-    let looked_at = files.len() - links.len() - count.templates.len();
-    if failures.is_empty()
-        && let Some(again) = request.again()
-        && let Some(failure) = why_nothing(call, request, &count, (word, looked_at))
-        && !request.has_typing_mistake(&again, &failure)
-        && has_everything(
-            call,
-            files.iter().filter(|file| !links.contains(&&*file.place)),
-            request,
-            &again,
-        )
-    {
-        say_done(shown_name(word));
-        return change_files(call, word, &again);
-    }
-    for link in &links {
-        say_note(format!(
-            "{link} is a symbolic link and is left out, name it alone to change it"
-        ));
-    }
     say_templates(&count.templates);
+    let looked_at = files.len() - links - count.templates.len();
     if !failures.is_empty() {
         say(format!(
             "nothing was written, because of {}",
@@ -105,13 +90,20 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         ));
         Failure::all(failures)?;
     }
-    if let Some(mistake) = count.mistake(call, request) {
-        return Err(mistake.in_file(word));
+    if let Err(failure) = check(call, request, &count, (word, looked_at)) {
+        let mut again = Again::new(request);
+        for file in files.iter().filter(|file| !is_link(file)) {
+            if let Some(tree) = Source::read(call, &file.place)?.tree_unless_template()? {
+                again.look(&tree);
+            }
+        }
+        again.explain(shown_name(word), failure)?;
+        if request.has_json {
+            report.print(false)?;
+        }
+        say(summary(&changes, &count, request, looked_at));
+        return Ok(Answer::Fine);
     }
-    let mut missing = count.failures(call, request, (word, Some(looked_at)));
-    missing.extend(not_found(call, request, &count, (word, looked_at)));
-    Failure::all(missing)?;
-    count.check_images(call, request, word)?;
     count.say_idle(request, word);
     let mut elsewhere = 0;
     for change in &changes {
@@ -148,41 +140,19 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     Ok(Answer::Fine)
 }
 
-/// The failure if there is nothing to change in any file, without a word about it.
-fn why_nothing(call: &Call, request: &Request, count: &Count, (word, files): (&str, usize)) -> Option<Failure> {
-    let mistake = count.mistake(call, request);
-    let missing = || count.why_nothing(call, request, (word, Some(files)));
-    mistake
-        .or_else(missing)
-        .or_else(|| not_found(call, request, count, (word, files)))
+/// The failure if there is nothing to change in any file.
+fn check(call: &Call, request: &Request, count: &Count, (word, files): (&str, usize)) -> Result<()> {
+    if let Some(mistake) = count.mistake(call, request) {
+        return Err(mistake.in_file(word));
+    }
+    let mut missing = count.failures(call, request, (word, Some(files)));
+    missing.extend(not_found(call, request, count, (word, files)));
+    Failure::all(missing)?;
+    count.check_images(call, request, word)
 }
 
-/// True if the files are as `again` leaves them.
-fn has_everything<'file>(
-    call: &Call,
-    files: impl Iterator<Item = &'file FoundFile>,
-    request: &Request,
-    again: &Request,
-) -> bool {
-    let mut count = Count::new(again);
-    let is_right = |file: &FoundFile| {
-        let source = Source::read(call, &file.place)?;
-        let Some(tree) = source.tree_unless_template()? else {
-            return Ok(true);
-        };
-        let changing = Changing {
-            call,
-            source: &source,
-            tree: &tree,
-            request: again,
-            is_one_of_several: true,
-        };
-        Ok(changing.prepare(&mut count)?.is_none() && !request.misspells_item(&tree))
-    };
-    files
-        .map(is_right)
-        .all(|is_right: Result<bool>| is_right.unwrap_or(false))
-        && count.has_everything(again)
+fn is_link(file: &FoundFile) -> bool {
+    std::fs::symlink_metadata(&file.place).is_ok_and(|found| found.file_type().is_symlink())
 }
 
 pub(super) fn say_templates(templates: &[String]) {

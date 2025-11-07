@@ -48,7 +48,8 @@ The exit code is 0 if all went well, 1 for a finding or a difference, and 2 for 
 folder, unless only the answer could not be printed.
 
 A script can run `set`, `rename`, `move` and `sort` again: the second time, nothing changes and the exit code is 0. Only `[+]` adds one more
-item each time. `delete` gives 2 if the entry is gone already, but not for a path with a star.
+item each time. `delete` gives 2 if the entry is gone already, but not for a path with a star, and `set` gives 2 if it looks for the old
+value, such as with `--where`.
 
 If ymlio knows the right key, the field `command` has your command corrected:
 
