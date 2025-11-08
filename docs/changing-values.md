@@ -537,7 +537,7 @@ If it is not clear where a comment belongs, `sort` stops and says what would hel
 ## If another tool fits better
 
 [yq](https://github.com/mikefarah/yq) is the better choice for a value that has to be computed, for questions with "or" or "larger than",
-and for JSON, XML or TOML. It writes the whole file again, so [blank lines and spaces can change](yq-blank-lines.md). In a Python script,
+and for XML or TOML. It writes the whole file again, so [blank lines and spaces can change](yq-blank-lines.md). In a Python script,
 [ruamel.yaml](https://pypi.org/project/ruamel.yaml/) keeps the comments and PyYAML drops them. `sed` changes only what you tell it to, but
 it does not know which `image:` belongs to which service.
 

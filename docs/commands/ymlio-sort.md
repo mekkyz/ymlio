@@ -11,7 +11,7 @@ Each entry moves with its lines and its comments, and not one character in them 
 
 The order is the one of the characters, as yamllint checks it: capital letters come first, and web10 comes before web2. Values that are numbers have the order of numbers.
 
-A list of maps needs `--by`, the key that decides, such as name. A list of single values is only sorted with `--values`, because its order can have a meaning, as in command: `[serve`, `--port`, `"80"]`. `[**].labels` leaves out lists without a flag.
+A list of maps needs `--by`, the key that decides, such as name. A list of single values is only sorted with `--values`, because its order can have a meaning, as in `command: [serve, --port, "80"]`. `[**].labels` leaves out lists without a flag.
 
 Some lines stay where they are, and a note says so: a comment that stands alone, a comment above several entries, which is their heading, the comment at the top or at the end, and a merge key (`<<`). Nothing goes past them. An entry with an anchor stays above the ones that use it.
 
