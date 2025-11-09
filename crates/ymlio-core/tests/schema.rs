@@ -473,6 +473,14 @@ fn no_file_takes_long() {
                  uniqueItems: false, items: {$ref: '#/definitions/l'}}]}}\n";
     assert_eq!(findings(lists, &bomb), [""; 0]);
     assert!(!findings("additionalProperties: {uniqueItems: true}\n", &bomb).is_empty());
+    // a mistake at every place of a long map and a long list
+    let item = "properties: {image: {}}, required: [image], additionalProperties: false";
+    let long = format!("properties: {{a: {{additionalProperties: {{{item}}}}}, b: {{items: {{{item}}}}}}}\n");
+    let entries: String = (0..20_000)
+        .map(|number| format!("  k{number}: {{imag: x}}\n"))
+        .collect();
+    let items = "  - {imag: x}\n".repeat(20_000);
+    assert_eq!(findings(&long, &format!("a:\n{entries}b:\n{items}")).len(), 40_000);
     // very deep, and a list that contains itself
     let deep = format!("a: {}{}\n", "[".repeat(5000), "]".repeat(5000));
     assert_eq!(findings(lists, &deep), [""; 0]);

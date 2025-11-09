@@ -5,6 +5,7 @@ mod checker;
 mod kinds;
 mod number;
 mod pattern;
+mod places;
 mod report;
 mod rules;
 mod sources;

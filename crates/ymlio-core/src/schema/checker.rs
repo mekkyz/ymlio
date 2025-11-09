@@ -1,6 +1,7 @@
 //! Compares a value with the rules of a schema.
 
 use super::branches::nearest;
+use super::places::Places;
 use super::rules::{Allowed, Count, Limit, Rules, Type};
 use super::sources::At;
 use super::values::Single;
@@ -11,8 +12,10 @@ use crate::suggest::{closest, slip, typing_mistake};
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Tree};
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 /// What does not fit.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -156,10 +159,13 @@ struct Entry<'t> {
 pub(super) struct Checker<'s, 't> {
     pub(super) book: &'s Book<'s>,
     pub(super) tree: &'t Tree<'t>,
+    pub(super) places: Places<'t>,
     /// The object of Kubernetes that is compared, and its kind.
     pub(super) object: Option<(NodeId, String)>,
     /// For each map the schemas that it was compared with.
     maps: HashMap<NodeId, HashSet<At>>,
+    /// The keys that some schemas know together.
+    known_names: RefCell<HashMap<Vec<At>, Rc<BTreeSet<String>>>>,
     /// Values that a `$ref` or an alias leads to are looked at only once. `None` while this is going on.
     done: HashMap<(At, NodeId, Option<Reading>), Option<Outcome>>,
     reading: Option<Reading>,
@@ -179,8 +185,10 @@ impl<'s, 't> Checker<'s, 't> {
         Checker {
             book,
             tree,
+            places: Places::new(tree),
             object: None,
             maps: HashMap::new(),
+            known_names: RefCell::default(),
             done: HashMap::new(),
             reading: None,
             definitions: in_template(definitions),
@@ -367,15 +375,19 @@ impl<'s, 't> Checker<'s, 't> {
             || self.branch_end(collection).is_some_and(|end| span.start >= end)
     }
 
+    /// The start of a map or a list, or of the key in front of it.
+    fn start(&self, collection: NodeId) -> u32 {
+        self.tree.node(self.places.start(collection)).outer_start
+    }
+
     /// Where the branch ends in which the key of a map or a list stands. What follows at the same indentation, such as in the
     /// `else`, belongs to something else.
     fn branch_end(&self, collection: NodeId) -> Option<u32> {
         if self.branches.is_empty() {
             return None;
         }
-        let around = self.tree.parent(collection)?;
-        let key = self.tree.entries(around).find(|(_, value)| *value == collection);
-        let start = self.tree.node(key.map_or(collection, |(key, _)| key)).outer_start;
+        self.tree.parent(collection)?;
+        let start = self.start(collection);
         let around = self
             .branches
             .iter()
@@ -480,13 +492,21 @@ impl<'s, 't> Checker<'s, 't> {
     }
 
     /// All keys that the schemas of a map know, whatever form is meant.
-    pub(super) fn all_names(&self, map: NodeId) -> BTreeSet<String> {
+    pub(super) fn all_names(&self, map: NodeId) -> Rc<BTreeSet<String>> {
         self.names(self.maps.get(&map).into_iter().flatten())
     }
 
-    pub(super) fn names<'a>(&self, schemas: impl IntoIterator<Item = &'a At>) -> BTreeSet<String> {
-        let names = schemas.into_iter().flat_map(|at| self.book.rules(*at).names());
-        names.collect()
+    pub(super) fn names<'a>(&self, schemas: impl IntoIterator<Item = &'a At>) -> Rc<BTreeSet<String>> {
+        let mut schemas: Vec<At> = schemas.into_iter().copied().collect();
+        schemas.sort();
+        let mut known = self.known_names.borrow_mut();
+        if let Some(names) = known.get(&schemas) {
+            return Rc::clone(names);
+        }
+        let names = schemas.iter().flat_map(|at| self.book.rules(*at).names());
+        let names: Rc<BTreeSet<String>> = Rc::new(names.collect());
+        known.insert(schemas, Rc::clone(&names));
+        names
     }
 
     fn compare_map(&mut self, rules: &Rules, at: At, map: NodeId, outcome: &mut Outcome) {
