@@ -293,7 +293,7 @@ impl<'s, 't> Checker<'s, 't> {
             return outcome;
         }
         if !rules.types.is_empty() && !rules.types.iter().any(|one| self.is_a(node, *one)) {
-            if self.is_behind_action(node) {
+            if self.is_behind_action(node) || self.is_placeholder(node) {
                 outcome.add(Outcome::unknown());
                 return outcome;
             }
@@ -345,9 +345,36 @@ impl<'s, 't> Checker<'s, 't> {
             || has_variable()
     }
 
+    /// True for `YOUR_KEY`, `[YOUR_KEY]` and `{YOUR_KEY: ""}`, which a script or a person replaces.
+    fn is_placeholder(&self, node: NodeId) -> bool {
+        let is_word = |node: NodeId| {
+            let own = self.tree.node(node);
+            own.kind == Kind::Scalar && (is_placeholder(&self.tree.value(node)) || self.stands_for_something(node))
+        };
+        match self.tree.node(node).kind {
+            Kind::Scalar => is_word(node),
+            Kind::List => {
+                let mut items = self.tree.children(node);
+                items.next().is_some_and(is_word) && items.next().is_none()
+            }
+            Kind::Map => {
+                let mut entries = self.tree.entries(node);
+                let first = entries.next();
+                first.is_some_and(|(key, value)| is_word(key) && self.is_nothing(value)) && entries.next().is_none()
+            }
+            Kind::Alias => false,
+        }
+    }
+
+    /// True for an empty text and for null.
+    fn is_nothing(&self, value: NodeId) -> bool {
+        self.tree.node(value).kind == Kind::Scalar && (self.tree.value(value).is_empty() || self.is_null(value))
+    }
+
     /// Unlike a value, a key such as `$ref` can really have this name.
-    fn is_open_key(&self, key: NodeId) -> bool {
-        self.stands_for_something(key) && !self.tree.value(key).strip_prefix('$').is_some_and(is_name)
+    fn is_open_key(&self, entry: &Entry) -> bool {
+        let is_name = entry.name.strip_prefix('$').is_some_and(is_name);
+        self.stands_for_something(entry.key) && !is_name || is_placeholder(&entry.name) && self.is_nothing(entry.value)
     }
 
     fn is_null(&self, value: NodeId) -> bool {
@@ -516,7 +543,7 @@ impl<'s, 't> Checker<'s, 't> {
         }
         let mut entries = self.entries(map);
         let all = entries.len();
-        entries.retain(|entry| !self.is_open_key(entry.key) && !self.is_for_tools(map, entry, rules));
+        entries.retain(|entry| !self.is_open_key(entry) && !self.is_for_tools(map, entry, rules));
         let is_complete = !self.tree.is_template() && entries.len() == all;
         let found = |mistake| Found { node: map, mistake };
         if !rules.keys.allows(entries.len()) {
@@ -778,6 +805,12 @@ impl<'s, 't> Checker<'s, 't> {
 /// Such as `${PORT:-80}` and `$PORT`, which Compose, Flux or envsubst fill in.
 fn has_variable(text: &str) -> bool {
     text.contains("${") || text.strip_prefix('$').is_some_and(is_name)
+}
+
+/// Capital letters with `_` between them, such as `YOUR_KEY`.
+fn is_placeholder(text: &str) -> bool {
+    let is_right = |sign: char| sign.is_ascii_uppercase() || sign.is_ascii_digit() || sign == '_';
+    text.contains('_') && text.starts_with(|first: char| first.is_ascii_uppercase()) && text.chars().all(is_right)
 }
 
 fn is_name(text: &str) -> bool {

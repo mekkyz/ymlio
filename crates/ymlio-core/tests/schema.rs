@@ -429,6 +429,29 @@ fn a_variable_can_be_any_value() {
 }
 
 #[test]
+fn a_placeholder_can_be_any_value() {
+    let schema = "additionalProperties: false
+properties: {a: {type: integer}, b: {type: string}, c: {type: array, items: {type: object}}, d: {type: boolean}}
+";
+    for text in [
+        "a: YOUR_NUMBER\nd: X_1\n",
+        "b: [YOUR_BASE64_KEY]\n",
+        "b: {$IMAGE}\nc: {SUBST_ITEMS: \"\"}\n",
+        "c: [SUBST_RULE]\nSUBST_MORE: \"\"\n",
+    ] {
+        assert_eq!(findings(schema, text), [""; 0], "{text}");
+    }
+    for text in [
+        "a: NUMBER\n",
+        "b: [YOUR_KEY, a]\n",
+        "b: {YOUR_KEY: 1}\n",
+        "NODE_ENV: x\n",
+    ] {
+        assert_eq!(findings(schema, text).len(), 1, "{text}");
+    }
+}
+
+#[test]
 fn words_that_programs_read_in_two_ways_fit_both() {
     let schema = "properties: {a: {type: boolean}, b: {type: string}, c: {enum: [true]}, d: {not: {type: boolean}}}\n";
     assert_eq!(findings(schema, "a: yes\nb: yes\nc: yes\nd: yes\n"), [""; 0]);
