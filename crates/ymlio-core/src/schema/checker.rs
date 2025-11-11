@@ -6,7 +6,7 @@ use super::rules::{Allowed, Count, Limit, Rules, Type};
 use super::sources::At;
 use super::values::Single;
 use super::{Book, DEEPEST, INSTANCE};
-use crate::parser::template::{branches, definitions};
+use crate::parser::template::{branches, definitions, version_checks};
 use crate::reader::Meaning;
 use crate::suggest::{closest, slip, typing_mistake};
 use crate::text::Span;
@@ -172,6 +172,8 @@ pub(super) struct Checker<'s, 't> {
     /// What a template writes in another place.
     definitions: Vec<Span>,
     branches: Vec<Span>,
+    /// What is only for some versions of Kubernetes.
+    version_checks: Vec<Span>,
     depth: usize,
     pub(super) is_too_deep: bool,
 }
@@ -193,6 +195,7 @@ impl<'s, 't> Checker<'s, 't> {
             reading: None,
             definitions: in_template(definitions),
             branches: in_template(branches),
+            version_checks: in_template(version_checks),
             depth: 0,
             is_too_deep: false,
         }
@@ -400,6 +403,10 @@ impl<'s, 't> Checker<'s, 't> {
         let span = self.tree.node(part).outer();
         self.definitions.iter().any(|definition| definition.contains(span))
             || self.branch_end(collection).is_some_and(|end| span.start >= end)
+            || self.version_checks.iter().any(|check| {
+                let is_in = |place| check.start <= place && place < check.end;
+                is_in(span.start) && !is_in(self.start(collection))
+            })
     }
 
     /// The start of a map or a list, or of the key in front of it.

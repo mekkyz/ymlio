@@ -346,6 +346,26 @@ size:
 }
 
 #[test]
+fn what_is_for_another_version_of_kubernetes_is_left_out() {
+    let schema = "properties: {backend: {properties: {service: {}}, additionalProperties: false}}\n";
+    let with = |check: &str| {
+        format!(
+            "backend:\n  {{{{- if {check} }}}}\n  service: a\n  {{{{- else }}}}\n  serviceName: a\n  {{{{- end }}}}\n"
+        )
+    };
+    for check in [
+        ".Capabilities.APIVersions.Has \"networking.k8s.io/v1\"",
+        "semverCompare \">=1.19\" $version",
+    ] {
+        assert_eq!(findings(schema, &with(check)), [""; 0], "{check}");
+    }
+    assert_eq!(findings(schema, &with(".Values.new")).len(), 1);
+    // the whole map is in the block
+    let whole = "{{- if .Capabilities.KubeVersion }}\nbackend:\n  services: a\n{{- end }}\n";
+    assert_eq!(findings(schema, whole).len(), 1);
+}
+
+#[test]
 fn a_template_can_leave_the_form_open() {
     let form = |kind: &str, key: &str| {
         format!("{{properties: {{kind: {{enum: [{kind}]}}, {key}: {{type: array}}}}, additionalProperties: false}}")

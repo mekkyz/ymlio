@@ -73,6 +73,24 @@ pub(crate) fn branches(text: &str) -> Vec<Span> {
     actions.iter().zip(&links).filter_map(of).collect()
 }
 
+/// Each block that asks the cluster for its version, from the `if` to the `end`.
+pub(crate) fn version_checks(text: &str) -> Vec<Span> {
+    let asks = |part: &str| part.contains(".Capabilities.") || part.contains("semverCompare");
+    if !asks(text) {
+        return Vec::new();
+    }
+    let (actions, links) = read(text);
+    let of = |(action, link): (&Span, &Link)| {
+        let first = actions.get(link.first.filter(|_| link.role == Role::Ends)?)?;
+        let is_check = text.get(first.range()).is_some_and(asks);
+        is_check.then_some(Span {
+            start: first.start,
+            ..*action
+        })
+    };
+    actions.iter().zip(&links).filter_map(of).collect()
+}
+
 /// From each `define` to its `end`.
 pub(crate) fn definitions(text: &str) -> Vec<Span> {
     if !has_definition(text) {
