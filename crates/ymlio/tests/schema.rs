@@ -285,10 +285,11 @@ items:
 ",
         ),
         // --set or another file brings the rest
-        ("chart/values.yaml", "imagee: x\n"),
+        ("chart/values.yaml", "imagee: x\npolicy:\n"),
         (
             "chart/values.schema.json",
-            r#"{"required": ["name"], "properties": {"image": {}}, "additionalProperties": false}"#,
+            r#"{"required": ["name", "policy"], "properties": {"image": {}, "policy": {"type": "string"}},
+                "additionalProperties": false}"#,
         ),
     ]);
     let line = "chart/values.yaml:1:1: imagee is no key of this file. Did you mean image? (unknown-key)\n";

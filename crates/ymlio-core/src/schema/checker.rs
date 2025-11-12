@@ -551,7 +551,8 @@ impl<'s, 't> Checker<'s, 't> {
         let mut entries = self.entries(map);
         let all = entries.len();
         entries.retain(|entry| !self.is_open_key(entry) && !self.is_for_tools(map, entry, rules));
-        let is_complete = !self.tree.is_template() && entries.len() == all;
+        // --set or another file can bring more values
+        let is_complete = !self.tree.is_template() && !self.book.is_for_values && entries.len() == all;
         let found = |mistake| Found { node: map, mistake };
         if !rules.keys.allows(entries.len()) {
             let mistake = Mistake::WrongCount(Counted::Keys, rules.keys);
@@ -560,11 +561,9 @@ impl<'s, 't> Checker<'s, 't> {
         let misplaced = self.misplaced(rules, map, &entries);
         for entry in &entries {
             let mut is_known = false;
-            // the API server takes null for a key that is not there
-            if self.book.is_kubernetes
-                && self.is_null(entry.value)
-                && !rules.required.iter().any(|key| *key == entry.name)
-            {
+            // the API server and Helm take null for a key that is not there
+            let is_optional = || self.book.is_kubernetes && !rules.required.iter().any(|key| *key == entry.name);
+            if (self.book.is_for_values || is_optional()) && self.is_null(entry.value) {
                 let is_unknown = rules
                     .other_properties
                     .is_some_and(|at| self.book.rules(at).always == Some(false));

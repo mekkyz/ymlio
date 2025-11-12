@@ -71,19 +71,17 @@ impl<'t> Judges<'t> {
         let named = named_in(tree);
         let address = named.as_deref().filter(|named| named.contains("://"));
         let wanted = address.and_then(BuiltIn::of_address);
-        let values = schema_for_values(&source.name).filter(|_| named.is_none());
-        let is_for_values = values.is_some();
         let place = match (&named, address, wanted) {
             (Some(_), Some(address), None) => {
                 remarks.add_address(source.shown_name(), address);
                 None
             }
             (Some(named), None, _) => Some(beside(&source.name, named)),
-            _ => values,
+            _ => schema_for_values(&source.name),
         };
-        if let Some(mut found) = place.and_then(|place| compare_with_file(call, source, tree, &place, remarks)) {
-            // another file or --set can bring it
-            found.retain(|finding| !is_for_values || finding.rule != Rule::MissingKey);
+        let is_for_values = named.is_none();
+        let compare = |place: String| compare_with_file(call, source, tree, &place, is_for_values, remarks);
+        if let Some(found) = place.and_then(compare) {
             return Some(found);
         }
         let has_key = |wanted: &str| {
@@ -157,6 +155,7 @@ fn compare_with_file(
     source: &Source,
     tree: &Tree,
     place: &str,
+    is_for_values: bool,
     remarks: &mut Remarks,
 ) -> Option<Vec<Finding<Rule>>> {
     let name = source.shown_name();
@@ -170,6 +169,7 @@ fn compare_with_file(
     let found = read_schema(call, place).and_then(|files| {
         let trees: Vec<Tree> = files.iter().map(|file| file.tree()).collect::<Result<_>>()?;
         let schema = schema_of(place, &files, &trees)?;
+        let schema = if is_for_values { schema.for_values() } else { schema };
         let found = all_documents(&schema, tree);
         let notes = schema
             .notes()
