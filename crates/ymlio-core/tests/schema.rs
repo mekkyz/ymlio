@@ -780,6 +780,27 @@ definitions:
 }
 
 #[test]
+fn a_misspelled_version_or_kind_is_found() {
+    for (text, expected) in [
+        (
+            "apiVesion: v1\nkind: Pod\nmetadata: {name: a}\n",
+            "1:1 apiVesion is no key of an object of Kubernetes. Did you mean apiVersion? (unknown-key)",
+        ),
+        (
+            "apiVersion: v1\nknid: Pod\nmetadata: {name: a}\n",
+            "2:1 knid is no key of an object of Kubernetes. Did you mean kind? (unknown-key)",
+        ),
+        // of another program
+        ("version: v7\nkind: role\nmetadata: {name: a}\n", ""),
+        ("apiVesion: v1\nkind: Pod\n", ""),
+    ] {
+        let found = compared(&[KINDS], text);
+        let lines: Vec<_> = found.findings.iter().map(line).collect();
+        assert_eq!(lines.join("\n"), expected, "{text}");
+    }
+}
+
+#[test]
 fn a_template_that_writes_the_kind_leaves_the_object_out() {
     for start in [
         "apiVersion: {{ .v }}\nkind: Pod\n",

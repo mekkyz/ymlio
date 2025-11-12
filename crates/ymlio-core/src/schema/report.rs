@@ -161,6 +161,11 @@ pub(super) fn wrong_kind(tree: &Tree, kind: NodeId, version: &str, meant: &str) 
     finding_at(tree, Rule::WrongValue, kind, message, format!("Did you mean {meant}?"))
 }
 
+pub(super) fn misspelled(tree: &Tree, key: NodeId, meant: &str) -> Finding<Rule> {
+    let message = format!("{} is no key of an object of Kubernetes.", shown(&tree.value(key)));
+    finding_at(tree, Rule::UnknownKey, key, message, format!("Did you mean {meant}?"))
+}
+
 fn finding_at(tree: &Tree, rule: Rule, node: NodeId, message: String, fix: String) -> Finding<Rule> {
     let span = tree.node(node).span;
     let is_single = !tree.node(node).is_collection();

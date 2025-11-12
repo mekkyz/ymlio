@@ -2,7 +2,7 @@
 
 use super::Book;
 use super::checker::{Checker, Outcome};
-use super::report::{Rule, findings, wrong_kind};
+use super::report::{Rule, findings, misspelled, wrong_kind};
 use super::sources::{At, Draft, Sources};
 use crate::lint::{Finding, add_line_hashes};
 use crate::problem::{Note, Problem, Result};
@@ -134,6 +134,8 @@ impl<'t> Kinds<'t> {
     /// The objects in a `List` go to the `open` ones.
     fn add(&self, tree: &Tree, object: NodeId, open: &mut Vec<NodeId>, compared: &mut Compared) {
         let (version, kind) = match (word(tree, object, "apiVersion"), word(tree, object, "kind")) {
+            (Word::Missing, Word::Is(_)) if self.add_misspelled(tree, object, "apiVersion", compared) => return,
+            (Word::Is(_), Word::Missing) if self.add_misspelled(tree, object, "kind", compared) => return,
             (Word::Missing, _) | (_, Word::Missing) => {
                 compared.others += 1;
                 return;
@@ -186,6 +188,18 @@ impl<'t> Kinds<'t> {
             compared.parts.push(name);
         }
         compared.findings.extend(found);
+    }
+
+    /// Such as `apiVesion`. Without the right key, nobody would compare the object. True if there is one.
+    fn add_misspelled(&self, tree: &Tree, object: NodeId, wanted: &str, compared: &mut Compared) -> bool {
+        let has_metadata = tree.entries(object).any(|(key, _)| tree.value(key) == "metadata");
+        let mut keys = tree.entries(object).map(|(key, _)| key).filter(|_| has_metadata);
+        let Some(key) = keys.find(|key| typing_mistake(&tree.value(*key), [wanted]).is_some()) else {
+            return false;
+        };
+        compared.objects += 1;
+        compared.findings.push(misspelled(tree, key, wanted));
+        true
     }
 
     /// A CustomResourceDefinition says nothing about it.
