@@ -1,6 +1,7 @@
 //! Which schema belongs to a file, and what has none.
 
 use super::built_in::BuiltIn;
+use super::kustomize::Patches;
 use super::schema_files::{named_in, read_schema, schema_of};
 use crate::command_line::{Call, shell_word};
 use crate::failure::Result;
@@ -59,6 +60,7 @@ impl<'t> Judges<'t> {
         call: &Call,
         source: &Source,
         tree: &Tree,
+        patches: &mut Patches,
         remarks: &mut Remarks,
     ) -> Option<Vec<Finding<Rule>>> {
         let (kinds, others) = match self {
@@ -95,7 +97,8 @@ impl<'t> Judges<'t> {
             return Some(all_documents(schema, tree));
         }
         let documents = 0..tree.documents().len();
-        let all: Vec<Compared> = documents.map(|document| kinds.check(tree, document)).collect();
+        let role = patches.role(source.shown_name());
+        let all: Vec<Compared> = documents.map(|document| kinds.check(tree, document, role)).collect();
         remarks.add_objects(source.shown_name(), &all);
         if all.iter().all(|compared| compared.objects == 0) {
             return None;
@@ -249,7 +252,7 @@ impl Remarks {
             (&self.kinds, "without a schema, not compared"),
             (
                 &self.parts,
-                "without a selector and labels, taken for a part, so nothing is called missing",
+                "that something else seems to complete, so nothing is called missing",
             ),
         ] {
             if kinds.is_empty() {

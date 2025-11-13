@@ -12,7 +12,7 @@ use crate::input::{STANDARD_INPUT, Source, shown_name};
 use crate::output::{is_person_reading, plural, print_bytes, say, say_note, say_notes, some_of};
 use clap::{Command, ValueHint};
 use std::path::Path;
-use ymlio_core::lint::{Checked, Finding, Format, without_exceptions};
+use ymlio_core::lint::{Checked, Format, without_exceptions};
 use ymlio_core::schema::{Rule, defines_kinds};
 use ymlio_core::{Tree, parse, without_json_comments};
 
@@ -125,7 +125,7 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
-        let Some(findings) = judges.compare(call, &source, &tree, &mut remarks) else {
+        let Some(findings) = judges.compare(call, &source, &tree, &mut patches, &mut remarks) else {
             continue;
         };
         let mut findings = match without_exceptions(&tree, findings) {
@@ -139,11 +139,6 @@ fn run(call: &Call) -> Result<Answer> {
             templates.push(name.to_string());
         }
         findings.retain(|finding| !ignored.contains(&finding.rule));
-        let is_built_in = matches!(judges, Judges::BuiltIn { .. });
-        let lacks_key = |findings: &[Finding<Rule>]| findings.iter().any(|finding| finding.rule == Rule::MissingKey);
-        if is_built_in && lacks_key(&findings) && patches.has(name) {
-            findings.retain(|finding| finding.rule != Rule::MissingKey);
-        }
         if format == Format::Text && is_person_reading() {
             let text = with_comments.as_ref().unwrap_or(&source.text);
             excerpts.push(with_excerpts(name, &findings, text));

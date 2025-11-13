@@ -1,6 +1,7 @@
 //! Compares a value with the rules of a schema.
 
 use super::branches::nearest;
+use super::kinds::Role;
 use super::places::Places;
 use super::rules::{Allowed, Count, Limit, Rules, Type};
 use super::sources::At;
@@ -174,6 +175,7 @@ pub(super) struct Checker<'s, 't> {
     branches: Vec<Span>,
     /// What is only for some versions of Kubernetes.
     version_checks: Vec<Span>,
+    pub(super) role: Role,
     depth: usize,
     pub(super) is_too_deep: bool,
 }
@@ -196,6 +198,7 @@ impl<'s, 't> Checker<'s, 't> {
             definitions: in_template(definitions),
             branches: in_template(branches),
             version_checks: in_template(version_checks),
+            role: Role::Whole,
             depth: 0,
             is_too_deep: false,
         }

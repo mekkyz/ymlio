@@ -12,7 +12,7 @@ mod sources;
 mod uri;
 mod values;
 
-pub use kinds::{Compared, Kinds, defines_kinds};
+pub use kinds::{Compared, Kinds, Role, defines_kinds};
 pub use report::Rule;
 pub use sources::Draft;
 

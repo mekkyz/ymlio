@@ -3,7 +3,7 @@
 
 use ymlio_core::lint::Finding;
 use ymlio_core::parse;
-use ymlio_core::schema::{Compared, Draft, Kinds, Rule, Schema, defines_kinds};
+use ymlio_core::schema::{Compared, Draft, Kinds, Role, Rule, Schema, defines_kinds};
 
 /// `LINE:COLUMN MESSAGE FIX (RULE)`
 fn line(finding: &Finding<Rule>) -> String {
@@ -644,7 +644,7 @@ fn compared(files: &[&str], text: &str) -> Compared {
     let tree = parse(text);
     let mut all = Compared::default();
     for document in 0..tree.documents().len() {
-        let one = kinds.check(&tree, document);
+        let one = kinds.check(&tree, document, Role::Whole);
         all.findings.extend(one.findings);
         all.without_schema.extend(one.without_schema);
         (all.objects, all.open, all.others) = (all.objects + one.objects, all.open + one.open, all.others + one.others);
@@ -774,8 +774,27 @@ definitions:
     ] {
         let tree = parse(kinds);
         let text = format!("{start}{spec}\n");
-        let found = Kinds::new(&[&tree]).unwrap().check(&parse(&text), 0);
+        let found = Kinds::new(&[&tree]).unwrap().check(&parse(&text), 0, Role::Whole);
         assert_eq!((found.findings.len(), found.parts.len()), (findings, parts), "{spec}");
+    }
+}
+
+#[test]
+fn a_definition_that_defines_nothing_is_a_patch() {
+    let kinds = "kinds: {apiextensions.k8s.io/v1 CustomResourceDefinition: C}
+definitions:
+  C: {type: object, required: [spec], properties: {metadata: {}, spec: {type: object, required: [group, names], properties: {group: {},
+    names: {}, conversion: {}}, additionalProperties: false}}}
+";
+    let start = "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n";
+    for (rest, expected) in [
+        ("metadata: {annotations: {a: b}}\n", 0),
+        ("spec: {conversion: {strategy: Webhook}, forOthers: 1}\n", 0),
+        ("spec: {convresion: {strategy: Webhook}}\n", 1),
+        ("spec: {group: a.com}\n", 1),
+    ] {
+        let found = compared(&[kinds], &format!("{start}{rest}"));
+        assert_eq!(found.findings.len(), expected, "{rest}: {:?}", found.findings);
     }
 }
 

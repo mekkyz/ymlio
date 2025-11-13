@@ -1,6 +1,7 @@
 //! Puts what does not fit into words. No message shows a value of the file, because it could be a password.
 
 use super::checker::{Checker, Counted, Found, Mistake};
+use super::kinds::Role;
 use super::rules::{Count, Type};
 use super::sources::At;
 use super::values::Single;
@@ -206,6 +207,11 @@ impl Words<'_, '_, '_> {
                     self.checker.book.new_keys.borrow_mut().insert(key.clone());
                     return None;
                 }
+                let is_wrong =
+                    || self.meant(around, key, schemas).is_some() || self.checker.belongs_around(around, key).is_some();
+                if self.checker.role == Role::Patch && !is_wrong() {
+                    return None;
+                }
                 let message = format!("{} is no key of {}.", shown(key), self.place_name(around));
                 (
                     Rule::UnknownKey,
@@ -363,7 +369,7 @@ impl Words<'_, '_, '_> {
     /// Every other unknown key says which one was meant, so only the rest is named.
     fn missing(&self, map: NodeId, missing: &[String]) -> Option<Finding<Rule>> {
         // a new key can stand for the missing one
-        if self.has_new_key.contains(&map) {
+        if self.has_new_key.contains(&map) || self.checker.role != Role::Whole {
             return None;
         }
         let is_unknown = |key: &String| self.unknown.get(&map).is_some_and(|keys| keys.contains(key.as_str()));
