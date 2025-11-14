@@ -346,7 +346,10 @@ impl<'a> Expected<'a> {
         let mut areas = self.areas.clone();
         areas.extend(&self.gone);
         let filled = self.added.keys().filter(|id| places.node(**id).first.is_none());
-        let changed = self.replaced.keys().chain(&self.deleted).chain(filled);
+        let mut changed: Vec<&NodeId> = self.replaced.keys().chain(&self.deleted).chain(filled).collect();
+        // from the top, so that a long line is only searched once
+        changed.sort();
+        let mut line = 0..0;
         for id in changed {
             let outer = places.node(*id).outer();
             let entry = places.entry_of(*id);
@@ -358,8 +361,10 @@ impl<'a> Expected<'a> {
                     entry.mark.unwrap_or(outer.start as usize)
                 }
             });
-            let line_end = line_end(places.text, outer.end as usize);
-            let beside = places.comments_between(outer.end as usize, line_end).last();
+            if !line.contains(&(outer.end as usize)) {
+                line = outer.end as usize..line_end(places.text, outer.end as usize);
+            }
+            let beside = places.comments_between(outer.end as usize, line.end).last();
             let end = beside.map_or(outer.end, |comment| comment.span.end);
             areas.push(Span::new(start, end as usize));
             if entry.is_none() && places.is_absent(*id) {

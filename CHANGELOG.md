@@ -25,7 +25,8 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
   empty one still is.
 - `ymlio delete FILE:LINE` also takes one of two equal keys, which every command refused before. A note says so if it is the last one, which
   most programs read. The message about two equal keys names the command.
-- `rename` and `sort` take a folder, `[*]`, `--where` and `--without` as `set` does. `rename` counts the other places with the old name in a
+- `rename`, `move` and `sort` take a folder, `[*]`, `--where` and `--without` as `set` does. For `move`, a `[*]` in the new path is the same
+  entry as in the old one: `ymlio move compose.yml 'services[*].labels' 'services[*].deploy.labels'`. `rename` counts the other places with the old name in a
   note, such as in `depends_on`. `sort --by KEY` sorts a list of maps, and `--values` a list of single values.
 - `split`, `check` and `combine --into` have the flag `--json`. The parts of a JSON file are `.json` files then, with the comments of their
   entries. [One file for each key](docs/json.md#one-file-for-each-key) shows the way there and back.
@@ -47,6 +48,8 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
   `set '[**].version'` takes less than a second, and took more than two minutes before.
 - `ymlio merge` no longer stops at two new mounts, parameters or tolerations with the same name if a `mountPath`, `devicePath`, `in`, `effect`
   or `operator` tells them apart.
+- If `set` looks for the old value and the new one is there already, as in `ymlio set k8s spec.replicas 3 --where spec.replicas=1` the second
+  time, the error says so. The exit code is still 2.
 - `ymlio --help` says how to change a folder, one of several documents, or a new item, and `ymlio FILE --help` shows this page too.
 - If only the key of a line is different, the messages and the preview count it as one changed line, and not as one removed and one added.
 - If `delete` or `combine` takes away a line that is switched off, such as `# password: x`, the note shows only `# password: ...`.

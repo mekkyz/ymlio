@@ -41,9 +41,11 @@ fn only_the_key_changes() {
     let changed = "changed compose.yml (1 line changed, 9 stay exactly as they are)\n";
     place.run(&call).expect(0, "", &[noted, changed]);
     assert_eq!(place.read("compose.yml"), COMPOSE.replace("'db':", "'data':"));
-    place
-        .run(&call)
-        .expect(2, "", &["there is nothing at services.db: the keys are web, data"]);
+    place.run(&call).expect(
+        0,
+        "",
+        &["services.data is there already and services.db is not, so nothing changes"],
+    );
     let printed = place.run_with("a: 1 # x\n", &["rename", "-", "a", "no"]);
     printed.expect(0, "\"no\": 1 # x\n", &[""]);
 }

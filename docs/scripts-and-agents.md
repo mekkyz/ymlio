@@ -24,7 +24,7 @@ services:
 `ymlio rename FILE PATH NEW-KEY`, `ymlio move FILE PATH NEW-PATH` and `ymlio sort FILE PATH` change the name of a key, its place or the
 order, and the comments go with their entries.
 
-`FILE` can be a folder, but not for `move`. `--where kind=Deployment` chooses one of several objects there, and in one file also
+`FILE` can be a folder. `--where kind=Deployment` chooses one of several objects there, and in one file also
 `--document Deployment/web`. [All about paths](path-syntax.md)
 
 | Path | What it is |
@@ -88,7 +88,13 @@ changed compose.yml (1 line changed, 5 stay exactly as they are)
 ## Read the answer
 
 The exit code is 0 if all went well, 1 for a finding or a difference, and 2 for an error. After an error nothing was written, also in a
-folder, unless only the answer could not be printed. If ymlio knows the right key, the field `command` has your command corrected:
+folder, unless only the answer could not be printed.
+
+A script can run `set`, `rename`, `move` and `sort` again: the second time, nothing changes and the exit code is 0. Only `[+]` adds one more
+item each time. `delete` gives 2 if the entry is gone already, but not for a path with a star, and `set` gives 2 if it looks for the old
+value, such as with `--where`.
+
+If ymlio knows the right key, the field `command` has your command corrected:
 
 ```console
 $ ymlio set compose.yml services.wbe.image nginx:1.29 --format json 2> /dev/null

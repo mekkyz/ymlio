@@ -152,7 +152,7 @@ pub(crate) fn lists_them(file: &str, address: &Address) -> String {
 
 /// True for a command such as `why`, which refuses a path with `[*]`.
 pub(crate) fn takes_one_value(call: &Call) -> bool {
-    const WITH_STAR: [&str; 6] = ["get", "paths", "set", "delete", "rename", "sort"];
+    const WITH_STAR: [&str; 7] = ["get", "paths", "set", "delete", "rename", "move", "sort"];
     let command = call.command();
     !WITH_STAR.contains(&command.strip_prefix("ymlio ").unwrap_or(&command))
 }
@@ -424,6 +424,10 @@ impl Choice {
             }
             None => failure,
         }
+    }
+
+    pub(crate) fn document(&self) -> Option<&str> {
+        self.document.as_deref()
     }
 
     pub(crate) fn has_document(&self) -> bool {

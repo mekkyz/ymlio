@@ -2,14 +2,16 @@
 
 use super::new_value::empty_value;
 use super::{Done, Editor, SetOptions, SetStep, read_again, set};
-use crate::change::{Edit, apply};
+use crate::change::{Action, Edit, apply};
 use crate::delete;
 use crate::entries::{Entry, Places};
 use crate::expected::{Expected, Item, Source};
 use crate::lines::{first_break, is_first_on_line, is_line_start, lines, next_line, skip_blanks, slice, spaces};
+use crate::move_entry::move_entry;
 use crate::parser::Json;
 use crate::path::{Path, Position, Step};
 use crate::problem::Problem;
+use crate::put::no_way;
 use crate::sequence;
 use crate::text::{Lines, Place, Span, line_start};
 use crate::tree::{Kind, NodeId, Syntax, Tree, Visit};
@@ -39,6 +41,18 @@ impl TruePath {
         let missing = self.replaced.saturating_sub(steps.len());
         let start = self.start.iter().take(self.start.len().saturating_sub(missing));
         start.chain(steps.iter().skip(self.replaced)).cloned().collect()
+    }
+
+    /// A true path in the same piece as `beside`, which is a path in the piece. `None` if it leads out of it.
+    fn back(&self, path: &Path, beside: &Path) -> Option<Path> {
+        let rest = path.steps().strip_prefix(self.start.as_slice())?;
+        let start = beside.steps().get(..self.replaced)?;
+        Some(start.iter().chain(rest).cloned().collect())
+    }
+
+    /// True if the piece is a whole document.
+    pub(crate) fn is_document(&self) -> bool {
+        self.of(&Path::default()).is_empty()
     }
 }
 
@@ -104,6 +118,34 @@ impl Editor<'_> {
     pub fn delete_in_documents(&mut self, places: &[(usize, Path)]) -> Result<&mut Self> {
         self.step_in_places(places, &delete_target, FEW, &|_| Vec::new())?;
         self.sets = self.sets.take().filter(|_| places.is_empty());
+        Ok(self)
+    }
+
+    /// Like [`Editor::move_entry`] for several entries, all of them or none. Each one has its document, its path and the new path.
+    pub fn move_in_documents(&mut self, moves: &[(usize, Path, Path)]) -> Result<&mut Self> {
+        self.move_with(moves, FEW)
+    }
+
+    fn move_with(&mut self, moves: &[(usize, Path, Path)], few: usize) -> Result<&mut Self> {
+        let places: Vec<_> = moves
+            .iter()
+            .map(|(document, path, _)| (*document, path.clone()))
+            .collect();
+        let change = |text: &Places, target: &Target| {
+            let to = moves
+                .get(target.number)
+                .and_then(|(_, _, to)| target.true_path.back(to, &target.path));
+            // the other map or an anchor can be outside of this piece, and then the whole text is needed
+            let is_rename =
+                |to: &Path| to.split_last().map(|(map, _)| map) == target.path.split_last().map(|(map, _)| map);
+            let has_all = |to: &Path| {
+                target.true_path.start.is_empty() || text.tree.anchors().unknown().is_empty() && !is_rename(to)
+            };
+            let to = to.filter(has_all).ok_or_else(no_way)?;
+            move_entry(text, target.document, &target.path, &to)
+        };
+        self.step_in_places(&places, &change, few, &|_| Vec::new())?;
+        self.sets = self.sets.take().filter(|_| moves.is_empty());
         Ok(self)
     }
 
@@ -183,6 +225,9 @@ impl Editor<'_> {
         self.write(&mut done);
         for change in &mut done.changes {
             change.path = target.true_path.of(&change.path);
+            if let Action::Move(to) = &mut change.action {
+                *to = target.true_path.of(to);
+            }
         }
         Ok(done)
     }
@@ -211,15 +256,20 @@ impl Editor<'_> {
             return Ok(None);
         };
         let mut finished: Vec<(&Piece, Finished)> = Vec::new();
-        let mut end = 0;
+        let (mut end, mut failed) = (0, 0);
         for piece in &pieces {
             let done = match piece.change(&places, change, &self.moves) {
                 Ok(done) => done,
                 Err(target) => {
                     *stopped = Some(target.clone());
                     let whole = change(&places, &target);
-                    let failed = |problem| (target.document, self.moves.true_problem(problem));
-                    return whole.map(|_| None).map_err(failed);
+                    whole.map_err(|problem| (target.document, self.moves.true_problem(problem)))?;
+                    // this one needs the whole text
+                    failed += 1;
+                    if failed > FEW {
+                        return Ok(None);
+                    }
+                    None
                 }
             };
             // two entries can both change what is between them
@@ -435,6 +485,9 @@ type Way = Vec<(NodeId, usize)>;
 impl Target {
     /// The same place if items before it are gone.
     fn after_removal(mut self, places: &Places, way: &Way, removed: &HashMap<NodeId, Vec<usize>>) -> Target {
+        if removed.is_empty() {
+            return self;
+        }
         let start: Path = self.path.steps().iter().take(way.len()).cloned().collect();
         if way.len() > self.true_path.replaced {
             self.true_path = TruePath {
@@ -1092,6 +1145,112 @@ mod tests {
         let twice = [targets("a", [0]), targets("b", [0])].concat();
         editor.set_in_documents(&twice, "2", OPTIONS).unwrap();
         assert!(editor.text().starts_with("a: 2\nb: 2\n---\n"));
+    }
+
+    #[test]
+    fn entries_move_in_pieces_as_one_after_the_other() {
+        let yaml = |number: usize| {
+            let extra = [
+                "",
+                "    # e\n    e: 1\n",
+                "\n    # f\n    f: 1\n    g: 2\n",
+                "    <<: *x\n",
+            ][number % 4];
+            format!(
+                "  s{number}: # s\n    # l\n    l: [{number}] # {{{{ x }}}}\n    d:\n      x: 1\n      # y: 1\n{extra}"
+            )
+        };
+        let entries = |count: usize| (0..count).map(yaml).collect::<String>();
+        let json = |comment: &str| {
+            let entry = |number: usize| {
+                format!("    \"s{number}\": {{{comment}\n      \"l\": [{number}],\n      \"d\": {{\"x\": 1}}\n    }}")
+            };
+            let entries: Vec<String> = (0..12).map(entry).collect();
+            format!("{{\n  \"m\": {{\n{}\n  }}\n}}\n", entries.join(",\n"))
+        };
+        for (text, from, to) in [
+            (format!("x: &x {{l: 1}}\nm:\n{}", entries(12)), "m[*].l", "d.l"),
+            (
+                format!("x: &x {{l: 1}}\nm: &m\n{}n: *m\n", entries(12)),
+                "m[*].l",
+                "d.l",
+            ),
+            (
+                format!("---\nx: &x {{b: 1}}\nm:\n{}", entries(3)).repeat(4),
+                "m[*].l",
+                "d.k",
+            ),
+            ("---\na: {l: 1}\nd: {}\n".repeat(12), "a.l", "d.l"),
+            ("{\"a\": {\"l\": 1}, \"d\": {}}\n".repeat(12), "a.l", "d.l"),
+            ("- l: 1 # l\n  d: {}\n".repeat(12), "[*].l", "d.l"),
+            (json(""), "m[*].l", "d.l"),
+            (json(" // s"), "m[*].l", "d.l"),
+            (json("\n      // l"), "m[*].l", "d.l"),
+        ] {
+            let tree = if text.starts_with("{\n") {
+                parse_as(&text, Json::WithComments).valid().unwrap()
+            } else {
+                read(&text).valid().unwrap()
+            };
+            let to: Path = to.parse().unwrap();
+            let moves = every(&tree, from).into_iter().rev().map(|(document, path)| {
+                let depth = path.steps().len() - 1 - usize::from(from == "a.l");
+                let around = path.steps().iter().take(depth).cloned();
+                (
+                    document,
+                    path.clone(),
+                    around.chain(to.steps().iter().cloned()).collect(),
+                )
+            });
+            let moves: Vec<(usize, Path, Path)> = moves.collect();
+            assert_eq!(moves.len(), 12, "{text}");
+            let [one, many] = [1_000, 1].map(|few| {
+                let mut editor = Editor::new(&tree).unwrap();
+                editor.move_with(&moves, few).map_err(|(_, problem)| problem)?;
+                let done = editor.finish()?;
+                let notes: Vec<String> = done.notes.iter().map(ToString::to_string).collect();
+                Ok::<_, Problem>((done.text, done.changes, notes))
+            });
+            assert_ne!(one.as_ref().unwrap().0, text);
+            assert_eq!(one, many, "{text}");
+        }
+    }
+
+    #[test]
+    fn many_entries_move_quickly() {
+        let start = std::time::Instant::now();
+        let document = "---\nkind: A\nmetadata:\n  labels: {a: b} # c\nspec:\n  v: 1\n".repeat(1_000);
+        let entry = |number: usize| format!("  s{number}:\n    labels: {{a: b}} # c\n    deploy:\n      v: 1\n");
+        let entries = format!("s:\n{}", (0..1_000).map(entry).collect::<String>());
+        for (text, from, to) in [
+            (document, "metadata.labels", "spec.labels"),
+            (entries, "s[*].labels", "deploy.labels"),
+        ] {
+            let tree = parse(&text).valid().unwrap();
+            let places = every(&tree, from).into_iter().rev();
+            let moves = places.map(|(document, path)| {
+                let around = path.steps().iter().take(path.steps().len() - 1).cloned();
+                let to: Path = to.parse().unwrap();
+                let around: Path = if document > 0 || from.starts_with('m') {
+                    Path::default()
+                } else {
+                    around.collect()
+                };
+                (
+                    document,
+                    path,
+                    around.steps().iter().chain(to.steps()).cloned().collect(),
+                )
+            });
+            let moves: Vec<(usize, Path, Path)> = moves.collect();
+            let mut editor = Editor::new(&tree).unwrap();
+            editor.move_in_documents(&moves).unwrap();
+            let done = editor.finish().unwrap();
+            assert_eq!(done.changes.len(), 1_000);
+            assert_eq!(done.text.lines().count(), text.lines().count());
+        }
+        // more than a minute if each entry reads the whole text
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
     #[test]

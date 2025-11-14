@@ -548,6 +548,13 @@ impl<'text> Places<'text> {
         }
         leaf
     }
+
+    /// True if it ends with a text behind `|+` or `>+`. An empty line below would become a part of it.
+    pub(crate) fn keeps_empty_lines(&self, id: NodeId) -> bool {
+        let leaf = self.last_leaf(id);
+        let start = self.node(leaf).span.start as usize;
+        self.is_block_text(leaf) && slice(self.text, start, self.header_end(leaf)).contains('+')
+    }
 }
 
 /// Tokens that can appear anywhere.

@@ -98,8 +98,9 @@ fn delete_value(places: &Places, value: NodeId, path: &Path) -> Result<Done> {
     if is_only && let Some((around, _)) = path.split_last() {
         template::check(places, entry.owner, &around)?;
     }
+    let own = comments_of(places, &places.entries(entry.owner), entry.index, false);
     let (text, checked) =
-        remove(places, &entry, false).map_err(|problem| problem.during(format!("{path} cannot be deleted")))?;
+        remove(places, &entry, own).map_err(|problem| problem.during(format!("{path} cannot be deleted")))?;
     let changes = vec![Change {
         document,
         path: path.clone(),
@@ -223,11 +224,10 @@ enum EmptyLines {
     AllGo,
 }
 
-/// `takes_all` also removes the comments that only a split would count as part of the entry.
-pub(crate) fn remove(places: &Places, entry: &Entry, takes_all: bool) -> Result<(String, Checked)> {
+/// Takes out an entry with these comments.
+pub(crate) fn remove(places: &Places, entry: &Entry, comments: &[Comment]) -> Result<(String, Checked)> {
     check_anchors(places, entry)?;
     let entries = places.entries(entry.owner);
-    let comments = comments_of(places, &entries, entry.index, takes_all);
     let mut expected = Expected::like(places);
     expected.delete(entry.key, entry.value);
     expected.drop_comments(places, comments.iter().map(|comment| comment.span));

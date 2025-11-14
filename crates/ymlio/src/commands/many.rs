@@ -1,5 +1,6 @@
 //! The same change in many files, in all of them or in none.
 
+use super::again::Again;
 use super::changes::{ChangedValue, Changing, Request, Work, similar_key};
 use super::json_changes::Report;
 use super::one_file::{Count, FileChange, Lacking};
@@ -8,7 +9,7 @@ use super::targets::needs_create;
 use crate::command_line::{Call, example};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
-use crate::input::{STANDARD_INPUT, Source, no_yaml_in, settle, settle_folder};
+use crate::input::{STANDARD_INPUT, Source, no_yaml_in, settle, settle_folder, shown_name};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
@@ -65,7 +66,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     let (mut links, mut report) = (0, Report::default());
     left_out.iter().for_each(|link| report.skip(link, "link"));
     for file in &files {
-        if std::fs::symlink_metadata(&file.place).is_ok_and(|found| found.file_type().is_symlink()) {
+        if is_link(file) {
             links += 1;
             report.skip(&file.place, "link");
             say_note(format!(
@@ -88,13 +89,20 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         ));
         Failure::all(failures)?;
     }
-    if let Some(mistake) = count.mistake(call, request) {
-        return Err(mistake.in_file(word));
+    if let Err(failure) = check(call, request, &count, (word, looked_at)) {
+        let mut again = Again::new(request);
+        for file in files.iter().filter(|file| !is_link(file)) {
+            if let Some(tree) = Source::read(call, &file.place)?.tree_unless_template()? {
+                again.look(&tree);
+            }
+        }
+        again.explain(shown_name(word), failure)?;
+        if request.has_json {
+            report.print(false)?;
+        }
+        say(summary(&changes, &count, request, looked_at));
+        return Ok(Answer::Fine);
     }
-    let mut missing = count.failures(call, request, (word, Some(looked_at)));
-    missing.extend(not_found(call, request, &count, (word, looked_at)));
-    Failure::all(missing)?;
-    count.check_images(call, request, word)?;
     count.say_idle(request, word);
     let mut elsewhere = 0;
     for change in &changes {
@@ -129,6 +137,21 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     }
     say(summary(&changes, &count, request, looked_at));
     Ok(Answer::Fine)
+}
+
+/// The failure if there is nothing to change in any file.
+fn check(call: &Call, request: &Request, count: &Count, (word, files): (&str, usize)) -> Result<()> {
+    if let Some(mistake) = count.mistake(call, request) {
+        return Err(mistake.in_file(word));
+    }
+    let mut missing = count.failures(call, request, (word, Some(files)));
+    missing.extend(not_found(call, request, count, (word, files)));
+    Failure::all(missing)?;
+    count.check_images(call, request, word)
+}
+
+fn is_link(file: &FoundFile) -> bool {
+    std::fs::symlink_metadata(&file.place).is_ok_and(|found| found.file_type().is_symlink())
 }
 
 pub(super) fn say_templates(templates: &[String]) {
