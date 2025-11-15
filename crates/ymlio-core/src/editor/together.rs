@@ -1187,8 +1187,8 @@ mod tests {
             (json(" // s"), "m[*].l", "d.l"),
             (json("\n      // l"), "m[*].l", "d.l"),
         ] {
-            let tree = if text.starts_with("{\n") {
-                parse_as(&text, Json::WithComments).valid().unwrap()
+            let tree = if text.starts_with("{\"a") {
+                parse_as(&text, Json::Lines).valid().unwrap()
             } else {
                 read(&text).valid().unwrap()
             };

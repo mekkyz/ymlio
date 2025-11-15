@@ -58,7 +58,9 @@ pub(crate) fn corrected_everywhere(call: &Call, words: &[Word], wrong: &Address,
         .iter()
         .map(|(typed, right)| (*typed, right.as_str()))
         .collect();
-    (pairs.len() > 1).then(|| format!("did you mean {}", call.corrected_words(&pairs)))
+    let command = Some(pairs).filter(|pairs| pairs.len() > 1);
+    let command = command.and_then(|pairs| call.corrected_words(&pairs))?;
+    Some(format!("did you mean {command}"))
 }
 
 /// The other paths of a `set` or `delete`, without those that are also a value.
@@ -285,7 +287,7 @@ pub(crate) fn as_condition(call: &Call, typed: &str, address: &Address) -> Optio
     };
     let has_star = |flag: &&str| call.values(flag).iter().any(|condition| condition.contains("[*"));
     // the condition would not fit the other paths, or another one would not fit this path
-    let command = if has_other_paths || ["where", "without"].iter().any(has_star) {
+    let command = if has_other_paths || call.is_unclear(typed) || ["where", "without"].iter().any(has_star) {
         format!("{} --where {}", shell_word(&path.to_string()), shell_word(&condition))
     } else {
         call.with_condition(typed, &path.to_string(), &condition)

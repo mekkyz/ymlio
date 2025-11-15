@@ -428,9 +428,11 @@ fn delete_means_the_paths_of_the_file_as_it_is() {
         &["line 2 uses the anchor &x", "tip: change that line first"],
     );
     place.run(&["delete", "anchor.yml"]).expect(2, "", &["PATH is missing"]);
-    place
-        .run(&["delete", "anchor.yml", ""])
-        .expect(2, "", &["a whole document cannot be deleted"]);
+    place.run(&["delete", "anchor.yml", ""]).expect(
+        2,
+        "",
+        &["this is the whole document", "tip: name a key or an item in it"],
+    );
 }
 
 #[test]
@@ -782,11 +784,13 @@ fn a_repair_says_what_is_left() {
     place.run(&["get", "a.yml", "b"]).expect(
         2,
         "",
-        &["After this change one thing is left: line 2, the alias \"*foo\" has no anchor before it. Nothing was written."],
+        &["After this change one thing is left: line 2, the alias \"*foo\" has no anchor before it. Nothing was written, "],
     );
-    place
-        .run(&["get", "b.yml", "b"])
-        .expect(2, "", &["With this change the file can be read. Nothing was written."]);
+    place.run(&["get", "b.yml", "b"]).expect(
+        2,
+        "",
+        &["With this change the file can be read. Nothing was written, ymlio lint b.yml --repair writes it."],
+    );
 }
 
 /// Such as `command[-c=]` for `-c=/etc/app.conf`.
@@ -837,7 +841,7 @@ fn broken_files_name_their_line() {
             "error: broken.yml:2: ",
             "\n\n  possible repair: ",
             "\n  + 2 | b: \"c: d\"\n",
-            "Nothing was written.\n",
+            "Nothing was written, ymlio lint broken.yml --repair writes it.\n",
         ],
     );
     place.run(&["get", "chart.yaml", "a"]).expect(

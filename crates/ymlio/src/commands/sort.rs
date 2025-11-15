@@ -26,7 +26,7 @@ of numbers.
 
 A list of maps needs --by, the key that decides, such as name. A list of single
 values is only sorted with --values, because its order can have a meaning, as in
-command: [serve, --port, \"80\"]. '[**].labels' leaves out lists without a flag.
+'command: [serve, --port, \"80\"]'. '[**].labels' leaves out lists without a flag.
 
 Some lines stay where they are, and a note says so: a comment that stands alone,
 a comment above several entries, which is their heading, the comment at the top

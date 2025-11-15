@@ -34,6 +34,8 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
   programs read it as a part of the text above it.
 - `lint` knows JSON: a missing comma, quote or bracket with a repair, text without quotes, and the new rules `extra-comma` and
   `comment-in-json`, the second one only for files such as `package.json`.
+- `ymlio lint FILE --repair` writes the possible repair of a broken file that `lint` shows. Look at it then, because it is a guess. In a file
+  with a merge conflict, it changes nothing.
 - A pattern such as `'packages/**/package.json'` finds JSON files, for all commands that take a folder. A folder still means its `.yml` and
   `.yaml` files.
 - Simple JSON5 is read. If something in a `.json5` file cannot be read for certain, ymlio stops before it writes.
@@ -71,8 +73,12 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
 - After more than about 500 changes in one file, the messages count only the lines that changed. Before, they could count nearly every line,
   and `-n` showed the other ones as removed and added.
 - If a path is in none of several documents, the message is about the document that comes closest, and the tip has a whole command.
+- `get compose.yml` without a path has a tip with `ymlio paths compose.yml`, and `blame`, `history` and `insert` name the command that does it.
+- The corrected command in a tip never has another name of the command or another value, as after `ymlio delete a.yml delete`. If the wrong
+  word is there twice, the tip shows only the right word.
 - There is a tip for `services[image=postgres:17]` if `services` is a map, for `[-1]`, and for a key in brackets with a `/`. The one for a
   path of jq with a question mark, such as `.. | .image?`, has the right path.
+- Without `--tag`, `set` says in a note that the `*` of `ghcr.io/shop/*:2.0` is written into the image as it is.
 - After a `set` with several pairs, the note about aliases names only those that are still there. No note says any more that a document
   without one of the values stays as it is, because another pair can change it.
 - The corrected command in a tip has the correction in all paths of a `set` or `delete`, and there is one for a new item such as `prots[+]`.

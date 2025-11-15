@@ -54,7 +54,9 @@ pub(crate) fn front_page(ink: Ink) -> String {
          --where kind=Deployment is every one that fits. If --where or --without starts with\n  \
          the same [*] as the path, it chooses entries, such as services.\n  \
          set adds a key if only the last one of the path is missing, --create adds the others too.\n  \
-         'ports[+]' is a new item. A text stays a text. For a new key, VALUE can be '{{a: 1, b: [2]}}'.\n  \
+         In a folder, every new key needs --create, with --where or a [*].\n  \
+         'ports[+]' is a new item at the end, patch puts one in the middle.\n  \
+         A text stays a text. For a new key, VALUE can be '{{a: 1, b: [2]}}'.\n  \
          set --tag gives images a new tag and keeps their names, such as 'shop/*:2.1'.\n  \
          delete takes the comments of an entry along. With --document and no path, all of it goes.\n  \
          -n shows the changed lines and writes nothing.\n",

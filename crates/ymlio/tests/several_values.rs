@@ -1226,6 +1226,21 @@ fn only_a_text_is_an_image() {
 }
 
 #[test]
+fn a_forgotten_tag_flag_is_named() {
+    let place = Workplace::new(&[("a.yml", "image: shop/web:1\nport: x\n")]);
+    let note = "note: a * in the name of an image is written as it is, only --tag reads it as any letters\n";
+    let ran = place.run(&["set", "a.yml", "[**].image", "shop/*:2"]);
+    ran.says(0, &[note, "changed a.yml (1 line changed"]);
+    assert_eq!(place.read("a.yml"), "image: shop/*:2\nport: x\n");
+    for (path, value) in [("image", "shop/web:3"), ("port", "shop/*:2")] {
+        let ran = place.run(&["set", "a.yml", path, value]);
+        assert!(!ran.messages.contains("--tag"), "{}", ran.messages);
+    }
+    let ran = place.run(&["set", "a.yml", "image", "shop/*:4", "--tag"]);
+    assert!(!ran.messages.contains("any letters"), "{}", ran.messages);
+}
+
+#[test]
 fn a_variable_in_the_name_stays_and_one_in_the_tag_keeps_the_image() {
     const IMAGES: &str = "a: ${REG}/x:1\nb: ${REG:-ghcr.io/shop}/db:1\nc: \"{{ reg }}/y:1\"\nd: $REG/z\ne: web:${TAG}\nf: ${IMAGE}\n\
                           g: \"db:{{ tag }}\"\nh: {{ image }}\ni: see web:1\n";

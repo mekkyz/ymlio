@@ -127,7 +127,9 @@ impl Wanted {
                     Some((_, "0")) => Failure::wrong_use(format!("{word} is not a line, the first one is 1")),
                     Some((file, end)) => Failure::wrong_use(format!("{end} is not a line of {file}"))
                         .tip(format!("a line is a number, such as {file}:14")),
-                    None => Failure::wrong_use("PATH is missing").tip(format!("a line works too, such as {word}:14")),
+                    None => Failure::wrong_use("PATH is missing")
+                        .tip(format!("ymlio paths {} lists them", shell_word(word)))
+                        .tip(format!("a line works too, such as {word}:14")),
                 },
             ),
         }

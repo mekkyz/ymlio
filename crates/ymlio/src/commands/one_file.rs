@@ -7,7 +7,7 @@ use super::changes::{
 use super::image_tag::{self, NewTag};
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
-use crate::command_line::{Call, shell_word};
+use crate::command_line::{Call, example, shell_word};
 use crate::conditions::{Condition, EmptyKeys, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::{STANDARD_INPUT, shown_name};
@@ -325,8 +325,8 @@ fn only_deeper(call: &Call, request: &Request, spelling: &Spelling, condition: &
             (typed.as_str(), &*path.to_string()),
             (&condition.typed, &right.to_string()),
         ];
-        let command = call.corrected_words(&words);
-        Some(format!("if that is right: {command}"))
+        let command = call.corrected_words(&words)?;
+        Some(example(format!("if that is right: {command}")))
     };
     Some(failure.tip(same().unwrap_or_else(|| TAKE_AWAY.into())).tip(deeper))
 }

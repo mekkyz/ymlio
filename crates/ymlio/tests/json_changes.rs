@@ -425,6 +425,8 @@ fn the_command_of_an_error_is_the_same_one_corrected() {
     for arguments in [
         vec!["set", "compose.yml", "services.web.ports[+1]", "5"],
         vec!["set", "compose.yml", "services.web.ports", "@a"],
+        vec!["set", "compose.yml", "services.web.image", ""],
+        vec!["set", "compose.yml", "services.web.tty", "*x"],
         vec!["set", "compose.yml", "services.web.image[+]", "a"],
         vec!["set", "compose.yml", "services.web.image", "a:1", "--tag"],
         vec!["set", "compose.yml:4", "a:1", "--tag"],
@@ -472,6 +474,65 @@ fn the_command_of_an_error_is_the_same_one_corrected() {
         vec!["get", "compose.yml", "services[image=a].image", "--where", "[**].x=1"],
     ] {
         assert_eq!(command_of(&place(), &arguments), Json::Null, "{arguments:?}");
+    }
+}
+
+/// Such as the name of the command, or a VALUE that is equal to a path.
+#[test]
+fn the_command_corrects_only_the_word_that_is_wrong() {
+    let text =
+        "delte: 1\nimage: 2\na: 3\ns:\n  x: {image: 1, deploy: {labels: 1}}\n  y: {image: 1, deploy: {labels: 1}}\n";
+    let place = Workplace::new(&[("q.yml", text)]);
+    let image = "s[*].imgae";
+    for (arguments, expected) in [
+        (vec!["delete", "q.yml", "delete"], Some("ymlio delete q.yml delte")),
+        (vec!["set", "q.yml", "imgae", "x"], Some("ymlio set q.yml image x")),
+        (vec!["set", "q.yml", "a", "imgae", "imgae", "x"], None),
+        (vec!["set", "q.yml", "imgae", "imgae"], None),
+        (
+            vec!["set", "q.yml", image, "x", "--where", image],
+            Some("ymlio set q.yml 's[*].image' x --where 's[*].image'"),
+        ),
+        (vec!["set", "q.yml", image, image, "--where", image], None),
+        // the first tip asks the same in spite of the stop
+        (
+            vec!["set", "q.yml", "[**].image", "x", "--without", "[**].labels"],
+            Some("ymlio set q.yml '[**].image' x --without '[**].deploy.labels'"),
+        ),
+    ] {
+        let ran = place.run(&[&arguments[..], &["--format", "json"]].concat());
+        assert_eq!(ran.code, 2, "{arguments:?}");
+        let errors = read_json(&ran.output);
+        let error = errors.get("errors").list().first().unwrap();
+        let expected = expected.map_or(Json::Null, |command| Json::Text(format!("{command} --format json")));
+        assert_eq!(error.get("command"), &expected, "{arguments:?}");
+        if expected == Json::Null {
+            assert!(!ran.messages.contains("did you mean ymlio"), "{}", ran.messages);
+        }
+    }
+    assert_eq!(place.read("q.yml"), text);
+}
+
+#[test]
+fn equal_items_that_change_places_are_no_change() {
+    let place = Workplace::new(&[("l.yml", "l: [1, 1, 1]\nm: [1, 2, 1]\nb: 1\n")]);
+    for (operations, expected) in [
+        ("{op: move, from: /l/0, path: /l/2}", vec![]),
+        (
+            "{op: move, from: /l/0, path: /l/2}, {op: replace, path: /b, value: 2}",
+            vec!["b changed"],
+        ),
+        ("{op: move, from: /m/0, path: /m/2}", vec!["m[0] removed", "m[2] added"]),
+        ("{op: remove, path: /l/0}", vec!["l[0] removed"]),
+    ] {
+        let arguments = ["patch", "l.yml", "-", "--format", "json", "-n"];
+        let ran = place.run_with(&format!("[{operations}]"), &arguments);
+        let report = read_json(&ran.output);
+        let changes = report.get("changes").list().iter();
+        let changes: Vec<_> = changes
+            .map(|one| format!("{} {}", one.get("path").text(), one.get("change").text()))
+            .collect();
+        assert_eq!(changes, expected, "{operations}");
     }
 }
 

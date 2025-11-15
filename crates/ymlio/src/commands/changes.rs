@@ -744,7 +744,7 @@ pub(super) fn about_value(call: &Call, request: &Request, value: &str, problem: 
         _ => return problem,
     };
     Problem {
-        hint: as_text(call, request, value) + rest,
+        hint: example(as_text(call, request, value) + rest),
         ..problem
     }
 }

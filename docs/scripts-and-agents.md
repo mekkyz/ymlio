@@ -1,7 +1,7 @@
 # ymlio for scripts and AI agents
 
-Five commands are enough for most changes. Each one changes only the lines that it has to, so comments stay, and nobody has to read the whole
-file first or check it again afterwards.
+Each command changes only the lines that it has to, so comments stay, and nobody has to read the whole file first or check it again
+afterwards. The examples below use this file:
 
 <!-- file: compose.yml -->
 ```yaml
@@ -13,26 +13,31 @@ services:
     image: postgres:17
 ```
 
-| Command | What it does |
+| To | Command |
 |---|---|
-| `ymlio paths FILE` | lists every value with its path and line, `grep` finds one of them |
-| `ymlio get FILE PATH` | prints a value |
-| `ymlio set FILE PATH VALUE` | changes a value, or adds it if only the last key is missing |
-| `ymlio delete FILE PATH` | removes an entry with its comments |
-| `ymlio lint FILE` | says why a file does not load, and which values surprise |
+| list every value with its path | `ymlio paths compose.yml` |
+| read a value | `ymlio get compose.yml services.web.image` |
+| change or add values | `ymlio set compose.yml services.web.image nginx:1.29 services.web.tty true` |
+| add an item at the end of a list | `ymlio set compose.yml 'services.web.ports[+]' 8443:443` |
+| put an item in front of another one | `echo '[{op: add, path: /services/web/ports/0, value: "81:81"}]' \| ymlio patch compose.yml -` |
+| remove an entry with its comments | `ymlio delete compose.yml services.db` |
+| rename a key | `ymlio rename compose.yml services.db data`, a note names other places with the old name, such as in `depends_on` |
+| find out who changed a value, when and why | `ymlio log compose.yml services.web.image` |
+| find out why a file does not load | `ymlio lint compose.yml`, and `--repair` writes the possible repair that it shows |
 
-`ymlio rename FILE PATH NEW-KEY`, `ymlio move FILE PATH NEW-PATH` and `ymlio sort FILE PATH` change the name of a key, its place or the
-order, and the comments go with their entries.
+`FILE` can also be a folder, which means its `.yml` and `.yaml` files. JSON files need a pattern such as `'packages/**/package.json'`.
+`--where kind=Deployment` chooses every object that fits, and `--document Service/web` a single one in one file:
 
-`FILE` can be a folder. `--where kind=Deployment` chooses one of several objects there, and in one file also
-`--document Deployment/web`. [All about paths](path-syntax.md)
-
-| Path | What it is |
+| To | Command |
 |---|---|
-| `spec.containers[name=web].image` | the image of the item with this name |
-| `'services[*].image'`, `'[**].image'` | the image of every service, and every image at any depth |
-| `'services.web.ports[+]'` | a new item at the end of the list |
-| `'metadata.labels."app.io/name"'` | a key with a dot, in double quotes |
+| change one kind of object | `ymlio set k8s spec.replicas 3 --where kind=Deployment` |
+| change one object of a file, or remove it | `ymlio delete k8s/shop.yml --document Service/web` |
+| change a value only where it is still the old one | `ymlio set ci.yml '[**].uses' actions/checkout@v5 --where '[**].uses=actions/checkout@v4'` |
+| add a key where it is missing | `ymlio set k8s '[**].containers[*].tty' true --without '[**].containers[*].tty' --create` |
+| give images a new tag | `ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.0' --tag` |
+
+In a path, `[*]` is every entry and `[**]` any depth, `containers[name=web]` is the item with this name, and a key with a dot or a star is in
+double quotes: `'paths."@app/*"'`. [All about paths](path-syntax.md)
 
 For a large file, start with an outline. `--depth 2` opens two steps, and shows how much is below:
 
@@ -59,6 +64,8 @@ $ ymlio set compose.yml services.web.image ghcr.io/shop/web:2.0 --dry-run --form
 }
 ```
 
+Without `--dry-run`, `old` and `new` are missing, because a value could be a password in a public log.
+
 If nothing would change, `changes` is `[]`, and without JSON the standard output is empty.
 
 To change a value only if it is still the old one, name that with `--where`:
@@ -72,18 +79,12 @@ $ ymlio set compose.yml services.db.image postgres:18 --where services.db.image=
 }
 ```
 
-`code` is `other-value` then, and the exit code is 2. For every place at once, both paths have the same stars:
-`ymlio set ci.yml '[**].uses' actions/checkout@v5 --where '[**].uses=actions/checkout@v4'`.
+`code` is `other-value` then, and the exit code is 2.
 
 ## Several changes at once
 
-`set` takes more than one pair of a path and a value, and `delete` more than one path. `patch` takes a list of operations, which can also put
-an item in front of the first one. All of it is written or nothing:
-
-```console
-$ echo '[{op: add, path: /services/web/ports/0, value: "443:443"}]' | ymlio patch compose.yml -
-changed compose.yml (1 line changed, 5 stay exactly as they are)
-```
+`set` takes more than one pair of a path and a value, `delete` more than one path, and `patch` a list of operations. All of it is written or
+nothing.
 
 ## Read the answer
 
@@ -105,12 +106,13 @@ $ ymlio set compose.yml services.wbe.image nginx:1.29 --format json 2> /dev/null
 }
 ```
 
-Values are on standard output and messages on standard error. Without a terminal, ymlio asks nothing. The fields and the exit codes
-[stay the same](stability.md) in every version 1.x. [Every field](programs.md#json)
+Values are on standard output and messages on standard error. Without a terminal, only `ymlio edit` can ask something. The fields and the
+exit codes [stay the same](stability.md) in every version 1.x. [Every field](programs.md#json)
 
 ## Undo
 
-ymlio makes no backup file. In a git repository, `git diff` shows the change and `git restore` takes it back:
+ymlio makes no backup file. In a git repository, `git diff` shows the change and `git restore` takes it back. It also takes back everything
+else in the file that is not committed, so commit your own changes first:
 
 <!-- run
 git init -q . && git add . && git -c user.name=a -c user.email=a@example.com commit -qm start
