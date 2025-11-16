@@ -820,10 +820,8 @@ fn an_edited_value_goes_back_on_its_line() {
     let first = EVENTS.lines().next().unwrap();
     let new = "{\"level\": \"info\", \"list\": [1]}";
     assert_eq!(done.text, EVENTS.replace(first, new));
-    assert_eq!(
-        done.proof.second_opinion(),
-        &ymlio_core::second_opinion::SecondOpinion::Agrees
-    );
+    let has_agreed = *done.proof.second_opinion() == ymlio_core::second_opinion::SecondOpinion::Agrees;
+    assert_eq!(has_agreed, cfg!(feature = "second-opinion"));
     let problem = edit("{\n  \"a\": 1 // c\n}").unwrap_err();
     assert!(problem.message.contains("has no comments"), "{problem}");
     for edited in ["{\"a\": /* c */ 1}", "{\"a\": 1} // c", "{\"a\": 1}\n{\"b\": 2}"] {
