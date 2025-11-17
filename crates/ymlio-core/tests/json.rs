@@ -711,7 +711,9 @@ fn lint_knows_json() {
         ["1:8 rounded-number"]
     );
     // only programs with YAML 1.1 have a problem with these
-    assert_eq!(rules("x.json", "[1e5, 1E400, \"no\"]"), none);
+    assert_eq!(rules("x.json", "[1e5, \"no\"]"), none);
+    // for programs with JSON too, this one is infinite or a mistake
+    assert_eq!(rules("x.json", "[1e5, 1e999]"), ["1:7 number-or-text"]);
     for text in [
         "{'a': 1}",
         "{\"a\": tru}",
@@ -892,9 +894,13 @@ fn other_texts_are_read_as_before() {
         ("x.json", "{\"a\": 1}\n{\"a\": 2} // c\n"),
         ("x.jsonc", "{\"a\": 1}\n{\"a\": 2}\n"),
         ("package.json", "{\"a\": 1}\n{\"a\": 2}\n"),
+        ("x.json", "{\"a\": tru // see #1\n}"),
     ] {
         assert!(!parse_named(name, text).problems().is_empty(), "{name}: {text}");
     }
+    let yaml = "{\"src\": /lib/*, \"b\": 2} # c\n";
+    let found = set("x.json", yaml, &[(0, "b".parse().unwrap())], "3", ReadAs::LikeBefore).unwrap();
+    assert_eq!(found, yaml.replace('2', "3"));
 }
 
 #[test]

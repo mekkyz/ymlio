@@ -62,6 +62,11 @@ pub(crate) fn named_key(places: &Places, value: NodeId, path: Path) -> Result<Ke
         format!("only the template decides the name of {}", path.name())
     } else if node.style == Style::Empty {
         "this key has no text that could be replaced".to_string()
+    } else if node.kind == Kind::Alias {
+        format!(
+            "this key is the alias *{0}, so its name is the text at &{0}",
+            tree.alias(id)
+        )
     } else if matches!(node.style, Style::Literal | Style::Folded) || node.kind != Kind::Scalar {
         "this key is not written on one line".to_string()
     } else {
@@ -387,6 +392,22 @@ mod tests {
     }
 
     #[test]
+    fn many_keys_on_one_line_change_quickly() {
+        let start = std::time::Instant::now();
+        let entry = |number: usize| format!("k{number}: {{old: {number}, text: \"{}\"}}", "x".repeat(300));
+        let text = format!("{{{}}}\n", (0..6_000).map(entry).collect::<Vec<_>>().join(", "));
+        let tree = parse(&text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        let places: Vec<_> = (0..6_000)
+            .map(|number| (0, format!("k{number}.old").parse().unwrap()))
+            .collect();
+        editor.rename(&places, "new").unwrap();
+        assert_eq!(editor.finish().unwrap().text, text.replace("{old:", "{new:"));
+        // more than a minute if each key looks for the end of the line
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+
+    #[test]
     fn nothing_below_the_key_moves() {
         for below in [
             ": |\n      one\n\n        two\n  z: 1\n",
@@ -482,6 +503,11 @@ mod tests {
                 "a cannot be renamed: line 2 uses the anchor &k of this key",
             ),
             ("? |\n  a\n: 1\n", "/a\n", "this key is not written on one line"),
+            (
+                "a: &x b\nc: {*x : 1}\n",
+                "/c/b",
+                "this key is the alias *x, so its name is the text at &x",
+            ),
             (": 1\n", "\"\"", "this key has no text that could be replaced"),
             ("a: 1\n", "b", "there is nothing at b"),
         ] {

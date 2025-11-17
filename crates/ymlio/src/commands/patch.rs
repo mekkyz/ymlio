@@ -3,10 +3,11 @@
 use super::changes::{finish, finish_with, still_there};
 use super::json_changes::{Report, wants_json_of_changes};
 use super::{Entry, Group, dry_run, file_word, json_format, yaml_file};
-use crate::command_line::{Call, shell_word};
+use crate::command_line::{Call, shell_word, suggested};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
 use crate::places::{Choice, Wanted, in_document};
+use crate::spelling::print_command;
 use clap::Command;
 use std::collections::HashSet;
 use ymlio_core::{Action, Change, Changed, Editor, Kind, Note, Path, Problem, Tree};
@@ -19,6 +20,9 @@ pub(super) const ENTRY: Entry = Entry {
     text: "
 PATCH is a list of operations as JSON or YAML. Every line of FILE that no
 operation touches stays the same, comments too.
+
+A number at the end of an add, as in /services/web/ports/0, puts the new item in
+front of the one with this number, so also in the middle of a list.
 
 If a test in the patch fails, nothing is changed and the exit code is 1.",
     usage: "FILE PATCH [OPTIONS]",
@@ -49,6 +53,9 @@ fn run(call: &Call) -> Result<Answer> {
         settle(&name)?;
     }
     let source = Source::read(call, &name)?;
+    if patch.trim_start().starts_with(['[', '{']) && !std::path::Path::new(&patch).exists() {
+        return Err(patch_as_word(call, &patch));
+    }
     let patch = Source::read(call, &patch)?;
     let tree = source.tree()?;
     // a broken patch is explained like any other file
@@ -68,7 +75,7 @@ fn run(call: &Call) -> Result<Answer> {
             source.shown_name()
         };
         let tip = show_value(&source, &tree, document, &problem).filter(|_| is_difference);
-        let failure = Failure::from(problem).in_file(name);
+        let failure = Failure::from(problem).in_file(name).has_other_value(is_difference);
         Failure {
             is_difference,
             ..failure.tip(tip.unwrap_or_default())
@@ -121,6 +128,16 @@ fn still_there_after(before: &Tree, changed: &Changed) -> Option<Note> {
         }
     }
     still_there(before, &changed.text, deleted.iter())
+}
+
+/// For the operations themselves in place of a file.
+fn patch_as_word(call: &Call, patch: &str) -> Failure {
+    let command = suggested(format!(
+        "{} | {}",
+        print_command(patch),
+        call.corrected(patch, STANDARD_INPUT)
+    ));
+    Failure::wrong_use("PATCH is a file, or - for standard input").tip(format!("did you mean {command}"))
 }
 
 /// The command that shows the value of a test that failed, if the file has the same one.

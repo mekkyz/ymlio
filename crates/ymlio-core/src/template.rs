@@ -301,9 +301,13 @@ pub(crate) fn part_of_block(action: &str) -> Option<Part> {
 
 /// The first action in this part of the text whose other half is not in it.
 pub(crate) fn half_of_block(places: &Places, actions: &[Span], (start, end): (usize, usize)) -> Option<Span> {
-    let inside = |action: &&Span| action.start as usize >= start && action.end as usize <= end;
+    let first = actions.partition_point(|action| (action.end as usize) <= start);
+    let here = actions.get(first..).unwrap_or_default().iter();
     let mut open = Vec::new();
-    for action in actions.iter().filter(inside) {
+    for action in here.take_while(|action| (action.start as usize) < end) {
+        if (action.start as usize) < start || action.end as usize > end {
+            return Some(*action);
+        }
         match part_of_block(places.tree.raw(*action)) {
             Some(Part::Opens) => open.push(*action),
             Some(Part::GoesOn) if open.is_empty() => return Some(*action),

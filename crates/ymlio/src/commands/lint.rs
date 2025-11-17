@@ -1,12 +1,14 @@
 //! `ymlio lint`: values that programs read differently than people.
 
 use super::findings::{findings_arguments, format, ignored, names, say_summary, with_excerpts, wrong_comment};
-use super::{Entry, Group};
-use crate::broken::{Broken, Row, explain};
+use super::many::is_several;
+use super::{Entry, Group, dry_run, switch};
+use crate::broken::{Broken, Row, explain, explain_written, is_conflict};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{json_of, read, shown_name};
+use crate::input::{STANDARD_INPUT, Source, json_of, read, settle, shown_name};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
+use crate::writing::save;
 use clap::Command;
 use std::collections::HashSet;
 use ymlio_core::lint::{Checked, Format, Rule, github_notices, likely_text, lint_as, notes_about, value_text};
@@ -20,8 +22,8 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Find mistakes, and values that programs read differently than people",
     text: "
 If a file cannot be read, the line, the reason and a possible repair are shown.
-The repair is a guess, so it is not written here. 'ymlio FILE' opens the file at
-the mistake, and the key r makes the repair there.
+The repair is a guess, so only --repair writes it, for one file and before it is
+checked. 'ymlio FILE' opens the file at the mistake, and the key r repairs it.
 
 In all other files it finds values that programs read differently than people:
 words such as no and on without quotes, versions such as 1.10 that become 1.1,
@@ -57,6 +59,8 @@ What is wrong without the template too, such as a merge conflict, is a finding."
 
 fn define(command: Command) -> Command {
     findings_arguments(command)
+        .arg(switch("repair", "Write the possible repair of a broken file"))
+        .arg(dry_run("With --repair: only show it, write nothing"))
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -66,6 +70,21 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let format = format(call)?;
     let ignored = ignored::<Rule>(call)?;
+    if call.has("repair") {
+        match words.as_slice() {
+            [name] if name != STANDARD_INPUT && !is_several(name) => {
+                // without a repair, the possible one is shown in any case
+                if !call.has("dry-run") {
+                    repair(call, name)?;
+                }
+            }
+            _ => {
+                return Err(Failure::wrong_use(
+                    "--repair is for one file, so that you can look at the change",
+                ));
+            }
+        }
+    }
     let mut failures = Vec::new();
     let names = names(call, &words, &mut failures);
     if names.is_empty() {
@@ -147,6 +166,43 @@ fn run(call: &Call) -> Result<Answer> {
     say_explanations(broken);
     Failure::all(failures)?;
     Ok(say_summary(&checked, names.len() - templates.len(), ""))
+}
+
+/// Writes the best repair and shows it. The rest of the command looks at the file after that.
+fn repair(call: &Call, name: &str) -> Result<()> {
+    settle(name)?;
+    let source = Source::read(call, name)?;
+    let json = json_of(name);
+    let named = parse_named(name, &source.text);
+    let is_read_as_json = named.problems().is_empty() && json != Json::Lines && is_broken(&source.text, json);
+    let tree = if is_read_as_json {
+        parse_only_json(&source.text)
+    } else {
+        named
+    };
+    if tree.problems().is_empty() {
+        say_note(format!("{name} can be read, so there is nothing to repair"));
+        return Ok(());
+    }
+    let best = tree.repairs().into_iter().next();
+    let best = best.filter(|best| !is_conflict(&tree) && tree.read_again(&best.text).problems().is_empty());
+    let (Some(best), Some(written)) = (best, explain_written(name, &tree)) else {
+        let reason = if is_conflict(&tree) {
+            "one side of a merge conflict would be lost, so choose one yourself"
+        } else {
+            "no repair is known"
+        };
+        say_note(format!("{name}: {reason}, nothing was written"));
+        return Ok(());
+    };
+    say_explanations(vec![Some(written)]);
+    save(name, &source.text, &best.text)
+}
+
+/// The same question as the rule `syntax`.
+fn is_broken(text: &str, json: Json) -> bool {
+    lint_as(text.as_bytes(), json, &[])
+        .is_ok_and(|report| report.findings.iter().any(|finding| finding.rule == Rule::Syntax))
 }
 
 /// Each template with its first line that is no YAML yet, and the line from which on it cannot be read.

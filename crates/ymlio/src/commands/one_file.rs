@@ -7,7 +7,7 @@ use super::changes::{
 use super::image_tag::{self, NewTag};
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
-use crate::command_line::{Call, shell_word};
+use crate::command_line::{Call, example, shell_word};
 use crate::conditions::{Condition, EmptyKeys, Fit};
 use crate::failure::{Failure, Result};
 use crate::input::{STANDARD_INPUT, shown_name};
@@ -49,6 +49,8 @@ pub(super) struct Count {
     pub(super) templates: Vec<String>,
     /// The command with a value for `--where` that one of the files has.
     pub(super) similar: Option<String>,
+    /// True if a file has the keys of all `--where`, which counts if nothing fits.
+    pub(super) has_other_value: bool,
     /// One for each path.
     pub(super) seen: Vec<Seen>,
     pub(super) empty: EmptyKeys,
@@ -257,7 +259,8 @@ impl Count {
         for ((seen, spelling), work) in self.seen.iter().zip(&self.paths).zip(&request.steps) {
             let Some(spelling) = spelling else { continue };
             let similar = self.close_condition(call, request).or_else(|| self.similar.clone());
-            let Some(failure) = seen.failure(call, request, work, place, spelling, similar.unwrap_or_default()) else {
+            let similar = (similar.unwrap_or_default(), self.has_other_value);
+            let Some(failure) = seen.failure(call, request, work, place, spelling, similar) else {
                 continue;
             };
             if seen.has_start && !work.is_set() {
@@ -322,8 +325,8 @@ fn only_deeper(call: &Call, request: &Request, spelling: &Spelling, condition: &
             (typed.as_str(), &*path.to_string()),
             (&condition.typed, &right.to_string()),
         ];
-        let command = call.corrected_words(&words);
-        Some(format!("if that is right: {command}"))
+        let command = call.corrected_words(&words)?;
+        Some(example(format!("if that is right: {command}")))
     };
     Some(failure.tip(same().unwrap_or_else(|| TAKE_AWAY.into())).tip(deeper))
 }
@@ -338,6 +341,7 @@ impl Changing<'_> {
         if count.similar.is_none() && others.map_err(in_file)?.len() == self.tree.documents().len() {
             count.similar = conditions.other_value(self.call, self.tree);
         }
+        count.has_other_value |= conditions.has_other_value(self.tree);
         let mut editor = Editor::new(self.tree).map_err(in_file)?;
         let mut values = Vec::new();
         let (mut is_meant, mut deleted) = (false, Deleted::default());

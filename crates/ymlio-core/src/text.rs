@@ -72,6 +72,8 @@ impl fmt::Display for Place {
 #[derive(Clone, Debug)]
 pub struct Lines {
     starts: Vec<u32>,
+    /// Then the characters of a very long line need not be counted.
+    is_ascii: bool,
 }
 
 impl Lines {
@@ -84,7 +86,10 @@ impl Lines {
                 starts.push(offset(at + 1));
             }
         }
-        Lines { starts }
+        Lines {
+            starts,
+            is_ascii: text.is_ascii(),
+        }
     }
 
     /// The line of an offset, counted from 1.
@@ -112,10 +117,15 @@ impl Lines {
             start = BYTE_ORDER_MARK.len();
         }
         let before = text.as_bytes().get(start..at).unwrap_or_default();
+        let characters = if self.is_ascii {
+            before.len()
+        } else {
+            before.iter().filter(|byte| **byte & 0xC0 != 0x80).count()
+        };
         Place {
             offset: at,
             line,
-            column: 1 + before.iter().filter(|byte| **byte & 0xC0 != 0x80).count(),
+            column: 1 + characters,
         }
     }
 

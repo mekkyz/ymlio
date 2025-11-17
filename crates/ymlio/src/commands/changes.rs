@@ -1,5 +1,6 @@
 //! Changes of values, for `set` and `delete`.
 
+use super::again::Again;
 use super::image_tag::NewTag;
 use super::json_changes::Report;
 use super::many::{self, is_several};
@@ -217,7 +218,6 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     }
     let source = Source::read(call, name)?;
     let tree = source.tree()?;
-    let mut count = Count::new(request);
     let changing = Changing {
         call,
         source: &source,
@@ -225,39 +225,12 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
         request,
         is_one_of_several: false,
     };
-    let choice = &request.choice;
-    let is_for_several = choice.conditions().has_without()
-        || tree.documents().len() > 1 && (choice.has_conditions() || choice.has_all());
-    // nobody has typed the path that belongs to a line
-    let is_line = request.steps.iter().any(|work| work.wanted().address().is_none());
-    if !request.has_star() && !is_for_several && !is_line && !request.has_json && !request.has_tag() {
-        changing.look_at_conditions(&mut count)?;
-        let changed = changing.apply()?;
-        count.say_idle(request, source.shown_name());
-        return finish(&source, &tree, changed, request.is_trial);
-    }
-    let change = changing.prepare(&mut count)?;
-    Failure::all(count.failures(call, request, (name, None)))?;
-    count.check_images(call, request, name)?;
-    count.say_idle(request, source.shown_name());
-    count.say_lacking_in_file(request, source.shown_name());
-    let Some(change) = change else {
-        count.say_left_out(request, source.shown_name());
-        if request.has_json {
-            return Report::default().print(false);
-        }
-        let same = Editor::new(&tree).and_then(Editor::finish).map_err(Failure::from)?;
-        return finish(&source, &tree, same, request.is_trial);
-    };
-    if request.has_json {
-        let mut report = Report::default();
-        report.add(&change, request.is_trial);
-        return finish_with(&source, &tree, change.after, &report, request.is_trial);
-    }
-    if !request.is_trial {
-        many::say_changes(std::slice::from_ref(&change));
-    }
-    finish(&source, &tree, change.after, request.is_trial)
+    changing.change(name).or_else(|failure| {
+        let mut again = Again::new(request);
+        again.look(&tree);
+        again.explain(source.shown_name(), failure)?;
+        changing.leave()
+    })
 }
 
 /// Saves the new text, prints it for standard input, or only shows what would change.
@@ -300,6 +273,56 @@ pub(super) fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
 }
 
 impl Changing<'_> {
+    /// Changes the only file of this call.
+    fn change(&self, name: &str) -> Result<Answer> {
+        let Changing {
+            call,
+            source,
+            tree,
+            request,
+            ..
+        } = *self;
+        let mut count = Count::new(request);
+        let choice = &request.choice;
+        let is_for_several = choice.conditions().has_without()
+            || tree.documents().len() > 1 && (choice.has_conditions() || choice.has_all());
+        // nobody has typed the path that belongs to a line
+        let is_line = request.steps.iter().any(|work| work.wanted().address().is_none());
+        if !request.has_star() && !is_for_several && !is_line && !request.has_json && !request.has_tag() {
+            self.look_at_conditions(&mut count)?;
+            let changed = self.apply()?;
+            count.say_idle(request, source.shown_name());
+            return finish(source, tree, changed, request.is_trial);
+        }
+        let change = self.prepare(&mut count)?;
+        Failure::all(count.failures(call, request, (name, None)))?;
+        count.check_images(call, request, name)?;
+        count.say_idle(request, source.shown_name());
+        count.say_lacking_in_file(request, source.shown_name());
+        let Some(change) = change else {
+            count.say_left_out(request, source.shown_name());
+            return self.leave();
+        };
+        if request.has_json {
+            let mut report = Report::default();
+            report.add(&change, request.is_trial);
+            return finish_with(source, tree, change.after, &report, request.is_trial);
+        }
+        if !request.is_trial {
+            many::say_changes(std::slice::from_ref(&change));
+        }
+        finish(source, tree, change.after, request.is_trial)
+    }
+
+    /// Nothing changes. Standard input is still printed.
+    fn leave(&self) -> Result<Answer> {
+        if self.request.has_json {
+            return Report::default().print(false);
+        }
+        let same = Editor::new(self.tree).and_then(Editor::finish).map_err(Failure::from)?;
+        finish(self.source, self.tree, same, self.request.is_trial)
+    }
+
     fn apply(&self) -> Result<Changed> {
         let Changing {
             call,
@@ -411,16 +434,32 @@ impl Changing<'_> {
         to: &Address,
         editor: &mut Editor,
     ) -> Result<Vec<Path>> {
-        let mut new = Vec::new();
-        for (document, path) in places {
-            let place = self.tree.locate(*document, to).or_else(|problem| {
+        let from = wanted.address().cloned().unwrap_or_default();
+        let moves = places.iter().map(|(document, path)| {
+            let to = to.with_entries_of(&from, path);
+            let place = self.tree.locate(*document, &to).or_else(|problem| {
                 // such as an item that is not there
                 Path::from_str(&to.to_string()).map_err(|_| problem)
             });
-            let moved = place.and_then(|to| editor.move_entry(*document, path, &to).map(|_| to));
-            new.push(moved.map_err(|problem| self.explained(wanted, places, (*document, problem)))?);
+            place
+                .map(|to| (*document, path.clone(), to))
+                .map_err(|problem| self.explained(wanted, places, (*document, problem)))
+        });
+        let moves: Vec<(usize, Path, Path)> = moves.collect::<Result<_>>()?;
+        let new_key = |(_, path, to): &(usize, Path, Path)| {
+            let ((around, _), (there, key)) = (path.split_last()?, to.split_last()?);
+            key.as_key().filter(|_| around == there).map(str::to_string)
+        };
+        let mut keys: Vec<Option<String>> = moves.iter().map(new_key).collect();
+        keys.dedup();
+        // all at once, so that no note says that the next one keeps its name
+        if let ([Some(name)], true) = (keys.as_slice(), places.len() > 1) {
+            self.rename(wanted, places, name, editor)?;
+        } else {
+            let moved = editor.move_in_documents(&moves).map(drop);
+            moved.map_err(|problem| self.explained(wanted, places, problem))?;
         }
-        Ok(new)
+        Ok(moves.into_iter().map(|(_, _, to)| to).collect())
     }
 
     /// Only the key on the line of `FILE:LINE`, also if its map has it twice.
@@ -705,7 +744,7 @@ pub(super) fn about_value(call: &Call, request: &Request, value: &str, problem: 
         _ => return problem,
     };
     Problem {
-        hint: as_text(call, request, value) + rest,
+        hint: example(as_text(call, request, value) + rest),
         ..problem
     }
 }

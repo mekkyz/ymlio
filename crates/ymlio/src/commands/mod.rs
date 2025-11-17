@@ -1,5 +1,6 @@
 //! The list of all commands. Each one has a file of its own.
 
+mod again;
 pub(crate) mod built_in;
 mod changes;
 mod check;

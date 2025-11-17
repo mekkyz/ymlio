@@ -120,6 +120,25 @@ impl Address {
         }
     }
 
+    /// This address with the entries of a path in place of each `[*]`. The path is one that `pattern` finds.
+    pub fn with_entries_of(&self, pattern: &Address, path: &Path) -> Address {
+        let steps = pattern.0.iter().zip(path.steps());
+        let mut entries = steps
+            .filter(|(typed, _)| matches!(typed, Typed::Every))
+            .map(|(_, step)| step);
+        let filled = self.0.iter().map(|typed| match typed {
+            Typed::Every => entries.next().cloned().map_or(Typed::Every, Typed::Step),
+            other => other.clone(),
+        });
+        Address(filled.collect())
+    }
+
+    /// The same address with another key at its end.
+    pub fn with_last_key(&self, key: &str) -> Address {
+        let around = self.0.split_last().map_or(&[][..], |(_, around)| around);
+        Address([around, &[Typed::Step(Step::Key(key.into()))]].concat())
+    }
+
     /// The list that gets a new item, if the address ends with `[+]`.
     pub fn list_of_new_item(&self) -> Option<Address> {
         match self.0.split_last() {
@@ -519,7 +538,7 @@ impl Tree<'_> {
         ways.any(|id| {
             let Some(around) = self.parent(id) else { return false };
             let mut entries = self.entries(around);
-            entries.any(|(key, value)| (value == id || key == id) && self.node(key).kind != Kind::Scalar)
+            entries.any(|(key, value)| (value == id || key == id) && self.key_name(key).is_none())
         })
     }
 }

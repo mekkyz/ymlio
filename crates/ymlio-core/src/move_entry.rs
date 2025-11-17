@@ -2,12 +2,12 @@
 
 use crate::change::{Action, Change, Edit};
 use crate::cut::JsonPart;
-use crate::delete::{comments_of, delete, note_below_with, ways_to_remove};
+use crate::delete::{comments_of, note_below_with, remove, ways_to_remove};
 use crate::editor::{Done, Editor, has_blank_lines, pieces_in_brackets, read_again};
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
 use crate::layout::{
-    Layout, Why, code_column, goes_on, next_content, shown_comment, switched_off_at, without_last_break,
+    Fixed, Layout, Why, code_column, goes_on, next_content, shown_comment, switched_off_at, without_last_break,
 };
 use crate::lines::{
     blanks_before, count_spaces, is_blank_line, is_line_start, line_end, lines, move_lines, next_line, skip_blanks,
@@ -56,7 +56,7 @@ struct Move<'a, 't> {
     order: Vec<NodeId>,
 }
 
-fn move_entry(places: &Places, document: usize, path: &Path, to: &Path) -> Result<Done> {
+pub(crate) fn move_entry(places: &Places, document: usize, path: &Path, to: &Path) -> Result<Done> {
     let tree = places.tree;
     let value = template::own_value(places, document, path)?.value;
     let Some(entry) = places.entry_of(value).filter(|entry| entry.key.is_some()) else {
@@ -82,7 +82,7 @@ fn move_entry(places: &Places, document: usize, path: &Path, to: &Path) -> Resul
             rename(places, vec![key], name).map_err(|(_, problem)| problem)
         };
     }
-    let start = |id: NodeId| tree.place_of(id).line;
+    let start = |id: NodeId| places.true_line(tree.node(id).span.start);
     match tree.find(document, to) {
         Ok(there) => {
             let place = there.key.unwrap_or(there.value);
@@ -116,15 +116,20 @@ fn move_in_json(
     name: &str,
 ) -> Result<Done> {
     let entries = places.entries(entry.owner);
+    let layout = Layout::of(places, entry.owner).ok();
     let own = comments_of(places, &entries, entry.index, false);
+    // a heading stays
+    let part = layout.as_ref().and_then(|layout| layout.parts.get(entry.index));
+    let stay = part.map_or(0, |part| own.partition_point(|comment| comment.span.end <= part.start));
+    let own = own.get(stay..).unwrap_or_default();
     let range = own.iter().fold(places.node(entry.value).span, |range, comment| Span {
         start: range.start.min(comment.span.start),
         end: range.end.max(comment.span.end),
     });
     let part = JsonPart::of(places, entry.value, range).text(places.newline);
-    let removed = delete(places, document, path)?;
+    let (removed, mut all) = remove(places, entry, own)?;
     let around = to.split_last().map(|(around, _)| around).unwrap_or_default();
-    let (text, checked) = add_entry(&removed.text, places.tree, &around, name, &part).map_err(|problem| {
+    let (text, checked) = add_entry(&removed, places.tree, &around, name, &part).map_err(|problem| {
         if problem.code == "comment-in-brackets" {
             wrong(
                 "the brackets there have a comment in them",
@@ -137,7 +142,6 @@ fn move_in_json(
     if read_again(&text, places.tree.syntax).comments().count() != places.comments.len() {
         return Err(wrong("a comment would be lost", MISTAKE));
     }
-    let mut all = removed.checked;
     all += checked;
     Ok(Done {
         text,
@@ -147,8 +151,47 @@ fn move_in_json(
             path: path.clone(),
             action: Action::Move(to.clone()),
         }],
-        notes: Vec::new(),
+        notes: layout.map_or(Vec::new(), |layout| notes_about_fixed(places, &layout, entry.index)),
     })
+}
+
+fn name_of(places: &Places, layout: &Layout, index: usize) -> Option<String> {
+    let key = layout.entries.get(index)?.key?;
+    Some(excerpt(&places.tree.value(key)))
+}
+
+/// The comments that touch the entry `index`, if a rule decides whether they stay.
+fn notes_about_fixed(places: &Places, layout: &Layout, index: usize) -> Vec<Note> {
+    let tree = places.tree;
+    let name = |index: usize| name_of(places, layout, index);
+    let own_name = name(index).unwrap_or_default();
+    let (above, below) = (index.checked_sub(1).and_then(name), name(index + 1));
+    let note = |fixed: &Fixed| {
+        let text = shown_comment(tree.raw(fixed.comment));
+        let now = |other: &Option<String>, where_: &str| {
+            let now = other.as_ref().map(|other| format!(" and is now {where_} {other}"));
+            now.unwrap_or_default()
+        };
+        let message = match fixed.why {
+            Why::Top => "the comment at the top stays, because it can be about the whole file".into(),
+            Why::Heading => format!(
+                "{text} stays as a heading, it was above {own_name}{}",
+                now(&below, "above")
+            ),
+            Why::End => format!(
+                "{text} stays at the end, it was below {own_name}{}",
+                now(&above, "below")
+            ),
+            Why::SwitchedOff => format!("{text} counts as switched off and goes with {own_name}"),
+        };
+        Note::new(message).at(tree.place(fixed.comment.start))
+    };
+    layout
+        .fixed
+        .iter()
+        .filter(|fixed| fixed.index == index)
+        .map(note)
+        .collect()
 }
 
 fn cannot(path: &Path, to: &Path) -> String {
@@ -517,7 +560,7 @@ impl<'a, 't> Move<'a, 't> {
                 return Err(wrong(message, "write the map without brackets first"));
             }
             if let Some(comment) = self.own_comments().first() {
-                let line = places.tree.place(comment.span.start).line;
+                let line = places.true_line(comment.span.start);
                 let message = format!("the map there is in brackets, where the comment on line {line} has no place");
                 return Err(wrong(message, "write the map without brackets first"));
             }
@@ -547,7 +590,7 @@ impl<'a, 't> Move<'a, 't> {
         let Some(comment) = own.iter().find(is_wrong) else {
             return Ok(());
         };
-        let line = places.tree.place(comment.span.start).line;
+        let line = places.true_line(comment.span.start);
         let message = format!("line {line} is switched off and cannot move to the left with the other lines");
         Err(wrong(message, "put its # above the first letter of the entry first"))
     }
@@ -647,7 +690,7 @@ impl<'a, 't> Move<'a, 't> {
         let rank = |id: NodeId| ranks.get(&id).copied().unwrap_or_default();
         let document = self.places.node(self.map).document as usize;
         let anchors = self.places.anchors(document);
-        let line = |id: NodeId| tree.place_of(id).line;
+        let line = |id: NodeId| self.places.true_line(tree.node(id).span.start);
         let aliases = self
             .places
             .root(document)
@@ -695,7 +738,7 @@ impl<'a, 't> Move<'a, 't> {
         let Some(twin) = twin else { return Ok(()) };
         let other = if twin.second == *key { twin.first } else { twin.second };
         let before = nodes.iter().find(|(_, now)| **now == other).map(|(before, _)| *before);
-        let line = before.map_or(0, |before| self.places.tree.place_of(before).line);
+        let line = before.map_or(0, |before| self.places.true_line(self.places.node(before).span.start));
         let written = after.raw(after.node(other).span);
         let message = format!(
             "programs read {} as the same key as {written} on line {line}",
@@ -909,14 +952,10 @@ impl<'a, 't> Move<'a, 't> {
     /// Why no way of writing keeps everything.
     fn explained(&self, problem: Problem) -> Problem {
         let places = self.places;
-        let ends_with_text = |value: NodeId| {
-            let leaf = places.last_leaf(value);
-            places.is_block_text(leaf).then_some(leaf)
-        };
         let there = places.node(self.map).last.unwrap_or(self.map);
         let is_open = |value: NodeId| {
             let is_last = places.end(value) >= places.text.len() && !places.text.ends_with(['\n', '\r']);
-            is_last && ends_with_text(value).is_some()
+            is_last && places.is_block_text(places.last_leaf(value))
         };
         if is_open(self.entry.value) || is_open(there) {
             let message = "the file has no line break at its end, and a text behind | or > would change";
@@ -926,18 +965,12 @@ impl<'a, 't> Move<'a, 't> {
             let message = "in the brackets there, it would mean something else";
             return wrong(message, "write the map without brackets first");
         }
-        let keeps = |value: NodeId| {
-            ends_with_text(value).is_some_and(|leaf| {
-                let start = places.node(leaf).span.start as usize;
-                slice(places.text, start, places.header_end(leaf)).contains('+')
-            })
-        };
         let previous = self
             .entry
             .index
             .checked_sub(1)
             .and_then(|index| self.layout.entries.get(index));
-        if previous.is_some_and(|previous| keeps(previous.value)) && problem.code == "other-data" {
+        if previous.is_some_and(|previous| places.keeps_empty_lines(previous.value)) && problem.code == "other-data" {
             return wrong(
                 "the entry above it ends with a text behind |+ or >+, where a blank line would count",
                 "",
@@ -947,10 +980,10 @@ impl<'a, 't> Move<'a, 't> {
             let message = "the comment above it has another indentation, so it can belong to something else";
             return wrong(message, "give it the indentation of the entry first");
         }
-        if keeps(self.entry.value) {
+        if places.keeps_empty_lines(self.entry.value) {
             return wrong("the blank lines below it belong to its text behind |+ or >+", "");
         }
-        if keeps(there) {
+        if places.keeps_empty_lines(there) {
             return wrong(
                 "above the new place, a text behind |+ or >+ ends, where a blank line would count",
                 "",
@@ -1001,33 +1034,9 @@ impl<'a, 't> Move<'a, 't> {
 
     fn notes_about_comments(&self) -> Vec<Note> {
         let (places, tree) = (self.places, self.places.tree);
-        let name = |index: Option<usize>| {
-            let entry = index.and_then(|index| self.layout.entries.get(index))?;
-            Some(excerpt(&tree.value(entry.key?)))
-        };
-        let (index, mut notes) = (self.entry.index, Vec::new());
-        let own_name = name(Some(index)).unwrap_or_default();
-        let (above, below) = (name(index.checked_sub(1)), name(Some(index + 1)));
-        for fixed in self.layout.fixed.iter().filter(|fixed| fixed.index == index) {
-            let text = shown_comment(tree.raw(fixed.comment));
-            let now = |other: &Option<String>, where_: &str| {
-                let now = other.as_ref().map(|other| format!(" and is now {where_} {other}"));
-                now.unwrap_or_default()
-            };
-            let message = match fixed.why {
-                Why::Top => "the comment at the top stays, because it can be about the whole file".into(),
-                Why::Heading => format!(
-                    "{text} stays as a heading, it was above {own_name}{}",
-                    now(&below, "above")
-                ),
-                Why::End => format!(
-                    "{text} stays at the end, it was below {own_name}{}",
-                    now(&above, "below")
-                ),
-                Why::SwitchedOff => format!("{text} counts as switched off and goes with {own_name}"),
-            };
-            notes.push(Note::new(message).at(tree.place(fixed.comment.start)));
-        }
+        let index = self.entry.index;
+        let own_name = name_of(places, &self.layout, index).unwrap_or_default();
+        let mut notes = notes_about_fixed(places, &self.layout, index);
         let place = |comment: &Comment| tree.place(comment.span.start);
         let shown = |comment: &Comment| shown_comment(places.comment_text(comment));
         // a line that is switched off and stands below the new entry now
@@ -1060,7 +1069,7 @@ impl<'a, 't> Move<'a, 't> {
         let is_other =
             |comment: &&Comment| off.is_none_or(|off| comment.span.start < off) || !goes_on(places, comment, 0);
         let own_below = own.iter().filter(is_other).copied().collect::<Vec<_>>();
-        if below.is_some() {
+        if index + 1 < self.layout.entries.len() {
             notes.extend(note_below_with(places, &self.entry, &own_below, self.path));
         }
         let previous = index.checked_sub(1).and_then(|index| self.layout.parts.get(index));
@@ -1117,8 +1126,8 @@ impl<'a, 't> Move<'a, 't> {
                 let target = tree.anchors().target(*alias).filter(|target| changed.contains(target));
                 let Some(target) = target else { return true };
                 let what = match (from.contains(&target), to.contains(&target)) {
-                    (true, false) => format!("loses {} too", self.path),
-                    (false, true) => format!("gets {} too", self.to),
+                    (true, false) => format!("loses {} too", self.places.true_path.of(self.path)),
+                    (false, true) => format!("gets {} too", self.places.true_path.of(self.to)),
                     _ => "changes too".to_string(),
                 };
                 if named_aliases < MOST_NAMED {
@@ -1138,7 +1147,7 @@ impl<'a, 't> Move<'a, 't> {
                 let place = tree.place_of(*merge);
                 if named < MOST_NAMED {
                     // a path is only made for the ones that are shown
-                    let path = path_of(tree, *map);
+                    let path = self.places.true_path.of(&path_of(tree, *map));
                     let note = |(step, what): &(Step, &str)| Note::new(format!("{} {what}", path.join(step.clone())));
                     notes.extend(found.iter().map(|change| note(change).at(place)));
                     named += usize::from(!found.is_empty());

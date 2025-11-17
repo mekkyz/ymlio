@@ -5,11 +5,11 @@ use super::json_changes::{Report, wants_json_of_changes};
 use super::many::is_several;
 use super::one_file::FileChange;
 use super::{Entry, Group, dry_run, json_format, yaml_file};
-use crate::command_line::{Call, completion};
+use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, settle};
 use crate::output::say_note;
-use crate::places::{Choice, Named, Wanted, document_name, refuse_files_as_paths};
+use crate::places::{Choice, Named, Wanted, document_name, kind_and_name, refuse_files_as_paths};
 use clap::{Arg, ArgAction, Command};
 use ymlio_core::{Editor, Problem, SetOptions};
 
@@ -106,7 +106,12 @@ fn delete_document(call: &Call, name: &str) -> Result<Answer> {
         return Err(Failure::wrong_use(message));
     }
     if is_several(name) {
-        return Err(Failure::wrong_use("--document is for one file"));
+        let document = call.value("document").unwrap_or_default();
+        let tip = kind_and_name(&document).map(|[kind, object]| {
+            let (name, kind, object) = (shell_word(name), shell_word(&kind), shell_word(&object));
+            format!("ymlio paths {name} --where {kind} --where {object} names the file")
+        });
+        return Err(Failure::wrong_use("--document is for one file").tip(tip.unwrap_or_default()));
     }
     if !is_trial {
         settle(name)?;

@@ -4,6 +4,7 @@ use crate::anchors::Unreadable;
 use crate::cut::{Cut, Cutter};
 use crate::entries::{Entry, Places};
 use crate::expected::Checked;
+use crate::layout::shown_comment;
 use crate::names::{PartFormat, Subject, clean, folder_of};
 use crate::parser::parse;
 use crate::path::{Path, Step};
@@ -452,7 +453,7 @@ impl<'t> Planner<'_, 't> {
             0 => String::new(),
             count => format!(" and {count} more"),
         };
-        let text = excerpt(self.places.comment_text(first));
+        let text = shown_comment(self.places.comment_text(first));
         let message = format!("no part has the comment {text}{more}, because it is outside of the brackets");
         let place = self.places.tree.place(first.span.start);
         self.planned.plan.add_note(Note::new(message).at(place));
@@ -461,7 +462,7 @@ impl<'t> Planner<'_, 't> {
     fn note_comments(&mut self, start: usize, end: usize, name: &str) {
         for comment in self.places.comments_between(start, end) {
             let place = self.places.tree.place(comment.span.start);
-            let text = excerpt(self.places.comment_text(comment));
+            let text = shown_comment(self.places.comment_text(comment));
             self.planned
                 .plan
                 .add_note(Note::new(format!("{name} has no place for the comment {text}")).at(place));
@@ -862,7 +863,7 @@ mod tests {
             import: Some(&import),
             ..SplitOptions::default()
         };
-        let text = "./.env:\n  __RAW: |\n    A=1\n    B=2\n./raw: {__RAW: 'x'}\n./md:\n  # lost\n  __IMPORT: m1.md\na.yml:\n  b: 1\n";
+        let text = "./.env:\n  __RAW: |\n    A=1\n    B=2\n./raw: {__RAW: 'x'}\n./md:\n  # lost: 1\n  __IMPORT: m1.md\na.yml:\n  b: 1\n";
         let found = plan(text, &options).unwrap();
         let files: Vec<_> = found
             .files()
@@ -879,7 +880,7 @@ mod tests {
             ]
         );
         let notes: Vec<_> = found.notes().map(|note| note.message.as_str()).collect();
-        assert_eq!(notes, ["md has no place for the comment \"# lost\""]);
+        assert_eq!(notes, ["md has no place for the comment \"# lost: ...\""]);
         let only = SplitOptions {
             only: &["b".into()],
             ..SplitOptions::default()

@@ -8,6 +8,8 @@ ymlio paths FILE [PATH] [OPTIONS]
 
 Each line has the path, a tab and the value. A line break in a value is shown as `\n`. With several documents (`---`), a third column names the document for `--document`. With `PATH`, only the values below it are listed.
 
+`--depth 2` is an outline of a large file: a map or a list that is two steps deep is one line, with the number of its entries.
+
 For a folder or a pattern in quotes, FILE:LINE and a tab come first. In a terminal, the line number comes first. `ymlio FILE` does the same in a pipe.
 
 `--format json` prints a list with one entry for each value: its file, document, path, line and type, its text and its data. An alias has the value behind it.
@@ -43,6 +45,14 @@ services.web.image
 services.web.ports[0]
 services.web.environment.DEBUG
 services.db.image
+```
+
+`--depth` makes an outline of a large file. It opens only so many steps, and says how much is below:
+
+```console
+$ ymlio paths compose.yml --depth 2
+services.web	{3 keys}
+services.db	{1 key}
 ```
 
 For a folder, each line starts with the file and the line:
@@ -86,6 +96,12 @@ ymlio get compose.yml "$(ymlio paths compose.yml | fzf | cut -f 1)"
 What the paths mean is in [How to write a path](../path-syntax.md).
 
 ## Flags
+
+### `--depth`
+
+`--depth <NUMBER>`
+
+Only so many steps deep, with the number of entries of each map and list there.
 
 ### `--format`
 

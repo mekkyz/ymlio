@@ -2684,3 +2684,81 @@ fn the_list_after_a_change_has_the_lines_of_the_new_file() {
         assert!(found.starts_with(&format!("{key}:")), "{line} is {found} in\n{after}");
     }
 }
+
+const ONE_REPLICA: &str = "kind: Deployment\nmetadata: {name: web}\nspec:\n  replicas: 1\n";
+
+fn shop() -> Workplace {
+    let services = "services:\n  web: {image: nginx, replicas: 1}\n  db: {image: postgres, replicas: 1}\n";
+    let both = format!("{ONE_REPLICA}---\n{}", ONE_REPLICA.replace("web", "api"));
+    Workplace::new(&[
+        ("a.yml", services),
+        ("k/one.yml", ONE_REPLICA),
+        ("k/two.yml", "kind: Service\nmetadata: {name: web}\nspec:\n  port: 1\n"),
+        ("m.yml", &both),
+    ])
+}
+
+/// A script can ask in this way if the old value is still there.
+#[test]
+fn a_set_that_looks_for_the_old_value_is_an_error_the_second_time() {
+    for call in [
+        "k/one.yml spec.replicas 5 --where spec.replicas=1",
+        "k spec.replicas 5 --where spec.replicas=1",
+        "m.yml spec.replicas 5 --where spec.replicas=1",
+        "a.yml services[*].replicas 5 --where services[*].replicas=1",
+    ] {
+        let place = shop();
+        let arguments: Vec<&str> = ["set"].into_iter().chain(call.split(' ')).collect();
+        place.run(&arguments).says(0, &["changed"]);
+        let after = place.all();
+        place.run(&arguments).says(2, &["replicas has the new value already"]);
+        assert_eq!(place.all(), after, "{call}");
+        // and nothing about it if there is another value
+        let other: Vec<&str> = arguments
+            .iter()
+            .map(|word| if *word == "5" { "6" } else { word })
+            .collect();
+        let ran = place.run(&other);
+        assert!(ran.code == 2 && !ran.messages.contains("already"), "{}", ran.messages);
+    }
+}
+
+#[test]
+fn a_rename_and_a_move_can_run_twice() {
+    for call in [
+        "rename a.yml services.web shop",
+        "rename k spec.replicas count",
+        "rename k spec.replicas count --where kind=Deployment --format json",
+        "rename m.yml spec.replicas count --document Deployment/web",
+        "rename m.yml spec.replicas count --where metadata.name=web",
+        "move m.yml spec.replicas metadata.replicas --all-documents",
+        "move a.yml services.web web",
+        "move k/one.yml spec.replicas metadata.replicas",
+    ] {
+        let place = shop();
+        let arguments: Vec<&str> = call.split(' ').collect();
+        place.run(&arguments).says(0, &["changed"]);
+        let after = place.all();
+        place
+            .run(&arguments)
+            .says(0, &["is there already and ", " is not, so nothing changes"]);
+        assert_eq!(place.all(), after, "{call}");
+    }
+    let printed = shop().run_with("a: 1 # x\n", &["rename", "-", "b", "a"]);
+    printed.expect(0, "a: 1 # x\n", &["a is there already and b is not"]);
+    for call in [
+        // both are there
+        "rename a.yml services.web db",
+        "move a.yml services.web.image services.db.image",
+        // none of them, or not in a document that fits
+        "rename a.yml services.api shop",
+        "move a.yml services.api shop",
+        "rename k spec.paused stopped",
+        "rename k spec.count replicas --where kind=Service",
+    ] {
+        let place = shop();
+        let ran = place.run(&call.split(' ').collect::<Vec<_>>());
+        assert_eq!(ran.code, 2, "{call}: {}", ran.messages);
+        assert_eq!(place.all(), shop().all(), "{call}");
+    }
+}

@@ -313,6 +313,17 @@ fn long_text_end(bytes: &[u8], start: usize, limit: usize, quote: u8, marks: [[u
     None
 }
 
+/// The text with a number in place of each action that prints something, and blanks in place of the others.
+pub(crate) fn without_actions(text: &str) -> String {
+    let (actions, links) = read(text);
+    let mut plain = text.to_string();
+    for (action, link) in actions.iter().zip(&links) {
+        let filler = if link.role == Role::Alone { "1" } else { " " };
+        plain.replace_range(action.range(), &filler.repeat(action.range().len()));
+    }
+    plain
+}
+
 impl Parser<'_> {
     pub(super) fn action_end(&self, at: usize) -> Option<usize> {
         if self.actions.is_empty() || self.byte(at) != Some(b'{') {

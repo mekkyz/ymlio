@@ -130,6 +130,17 @@ fn mistakes_come_with_the_whole_corrected_command() {
         ),
         (vec!["nothing.yml"], vec!["there is no file nothing.yml"]),
         (
+            vec!["blame", "compose.yml", "services.db.image"],
+            vec!["did you mean ymlio log compose.yml services.db.image"],
+        ),
+        (
+            vec!["insert", "compose.yml", "patch.yml"],
+            vec![
+                "there is no command insert",
+                "did you mean ymlio patch compose.yml patch.yml",
+            ],
+        ),
+        (
             vec!["join", "a.yml", "b.yml", "-o", "c.yml"],
             vec![
                 "there is no command join",
@@ -224,7 +235,14 @@ fn mistakes_come_with_the_whole_corrected_command() {
             vec!["split", "compose.yml", "--at"],
             vec!["flag needs an argument: --at", "See 'ymlio split --help'"],
         ),
-        (vec!["get", "compose.yml"], vec!["PATH is missing", "compose.yml:14"]),
+        (
+            vec!["get", "compose.yml"],
+            vec![
+                "PATH is missing",
+                "ymlio paths compose.yml lists them",
+                "compose.yml:14",
+            ],
+        ),
         (
             vec!["split", "compose.yml", "--by", "documnt"],
             vec!["did you mean ymlio split compose.yml --by document"],

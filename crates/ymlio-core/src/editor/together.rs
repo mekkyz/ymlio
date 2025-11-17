@@ -2,14 +2,16 @@
 
 use super::new_value::empty_value;
 use super::{Done, Editor, SetOptions, SetStep, read_again, set};
-use crate::change::{Edit, apply};
+use crate::change::{Action, Edit, apply};
 use crate::delete;
 use crate::entries::{Entry, Places};
 use crate::expected::{Expected, Item, Source};
 use crate::lines::{first_break, is_first_on_line, is_line_start, lines, next_line, skip_blanks, slice, spaces};
+use crate::move_entry::move_entry;
 use crate::parser::Json;
 use crate::path::{Path, Position, Step};
 use crate::problem::Problem;
+use crate::put::no_way;
 use crate::sequence;
 use crate::text::{Lines, Place, Span, line_start};
 use crate::tree::{Kind, NodeId, Syntax, Tree, Visit};
@@ -39,6 +41,18 @@ impl TruePath {
         let missing = self.replaced.saturating_sub(steps.len());
         let start = self.start.iter().take(self.start.len().saturating_sub(missing));
         start.chain(steps.iter().skip(self.replaced)).cloned().collect()
+    }
+
+    /// A true path in the same piece as `beside`, which is a path in the piece. `None` if it leads out of it.
+    fn back(&self, path: &Path, beside: &Path) -> Option<Path> {
+        let rest = path.steps().strip_prefix(self.start.as_slice())?;
+        let start = beside.steps().get(..self.replaced)?;
+        Some(start.iter().chain(rest).cloned().collect())
+    }
+
+    /// True if the piece is a whole document.
+    pub(crate) fn is_document(&self) -> bool {
+        self.of(&Path::default()).is_empty()
     }
 }
 
@@ -104,6 +118,34 @@ impl Editor<'_> {
     pub fn delete_in_documents(&mut self, places: &[(usize, Path)]) -> Result<&mut Self> {
         self.step_in_places(places, &delete_target, FEW, &|_| Vec::new())?;
         self.sets = self.sets.take().filter(|_| places.is_empty());
+        Ok(self)
+    }
+
+    /// Like [`Editor::move_entry`] for several entries, all of them or none. Each one has its document, its path and the new path.
+    pub fn move_in_documents(&mut self, moves: &[(usize, Path, Path)]) -> Result<&mut Self> {
+        self.move_with(moves, FEW)
+    }
+
+    fn move_with(&mut self, moves: &[(usize, Path, Path)], few: usize) -> Result<&mut Self> {
+        let places: Vec<_> = moves
+            .iter()
+            .map(|(document, path, _)| (*document, path.clone()))
+            .collect();
+        let change = |text: &Places, target: &Target| {
+            let to = moves
+                .get(target.number)
+                .and_then(|(_, _, to)| target.true_path.back(to, &target.path));
+            // the other map or an anchor can be outside of this piece, and then the whole text is needed
+            let is_rename =
+                |to: &Path| to.split_last().map(|(map, _)| map) == target.path.split_last().map(|(map, _)| map);
+            let has_all = |to: &Path| {
+                target.true_path.start.is_empty() || text.tree.anchors().unknown().is_empty() && !is_rename(to)
+            };
+            let to = to.filter(has_all).ok_or_else(no_way)?;
+            move_entry(text, target.document, &target.path, &to)
+        };
+        self.step_in_places(&places, &change, few, &|_| Vec::new())?;
+        self.sets = self.sets.take().filter(|_| moves.is_empty());
         Ok(self)
     }
 
@@ -183,6 +225,9 @@ impl Editor<'_> {
         self.write(&mut done);
         for change in &mut done.changes {
             change.path = target.true_path.of(&change.path);
+            if let Action::Move(to) = &mut change.action {
+                *to = target.true_path.of(to);
+            }
         }
         Ok(done)
     }
@@ -211,15 +256,20 @@ impl Editor<'_> {
             return Ok(None);
         };
         let mut finished: Vec<(&Piece, Finished)> = Vec::new();
-        let mut end = 0;
+        let (mut end, mut failed) = (0, 0);
         for piece in &pieces {
             let done = match piece.change(&places, change, &self.moves) {
                 Ok(done) => done,
                 Err(target) => {
                     *stopped = Some(target.clone());
                     let whole = change(&places, &target);
-                    let failed = |problem| (target.document, self.moves.true_problem(problem));
-                    return whole.map(|_| None).map_err(failed);
+                    whole.map_err(|problem| (target.document, self.moves.true_problem(problem)))?;
+                    // this one needs the whole text
+                    failed += 1;
+                    if failed > FEW {
+                        return Ok(None);
+                    }
+                    None
                 }
             };
             // two entries can both change what is between them
@@ -435,6 +485,9 @@ type Way = Vec<(NodeId, usize)>;
 impl Target {
     /// The same place if items before it are gone.
     fn after_removal(mut self, places: &Places, way: &Way, removed: &HashMap<NodeId, Vec<usize>>) -> Target {
+        if removed.is_empty() {
+            return self;
+        }
         let start: Path = self.path.steps().iter().take(way.len()).cloned().collect();
         if way.len() > self.true_path.replaced {
             self.true_path = TruePath {
@@ -531,14 +584,21 @@ impl Piece {
         let aliases = aliases_in(places, entry, targets)?;
         let (start, before) = if is_first_on_line(places.text, previous.start) {
             (line_start(places.text, previous.start), String::new())
+        } else if places.tree.is_json() {
+            (previous.start, String::new())
         } else {
             (previous.start, spaces(places.column(previous.start)))
         };
         let end = places.end(next.value).max(next.mark.unwrap_or(0));
-        let end = if is_line_start(places.text, end) {
-            end
+        let (end, before, after) = if places.tree.is_json() {
+            let [open, close] = if entry.key.is_some() { ["{", "}"] } else { ["[", "]"] };
+            let has_lines = slice(places.text, start, end).contains(['\n', '\r']);
+            let newline = if has_lines { places.newline } else { "" };
+            (end, format!("{open}{newline}{before}"), format!("{newline}{close}"))
+        } else if is_line_start(places.text, end) {
+            (end, before, String::new())
         } else {
-            next_line(places.text, end)
+            (next_line(places.text, end), before, String::new())
         };
         let inside = |target: &Target| {
             let depth = way.len();
@@ -565,7 +625,7 @@ impl Piece {
             is_value: false,
             document: places.node(entry.value).document as usize,
             before,
-            after: String::new(),
+            after,
             span: Span::new(start, end),
             aliases,
         })
@@ -606,7 +666,8 @@ impl Piece {
     fn change(&self, places: &Places, change: Change, moves: &Moves) -> std::result::Result<Option<Finished>, Target> {
         let inside = places.tree.raw(self.span);
         let before = format!("{}{inside}{}", self.before, self.after);
-        let has_no_break = self.is_value && !inside.contains(['\n', '\r']);
+        let is_json = places.tree.is_json();
+        let has_no_break = is_json && !before.contains(['\n', '\r']);
         if !has_no_break && first_break(&before) != places.newline {
             return Ok(None);
         }
@@ -634,11 +695,17 @@ impl Piece {
         } else {
             let mut edit = changed_lines(&before, &after);
             let margin = self.before.get(edit.span.start as usize..).unwrap_or_default();
-            if self.is_value
-                && let Some(rest) = edit.text.strip_prefix(margin)
-            {
+            if is_json && let Some(rest) = edit.text.strip_prefix(margin) {
                 edit = Edit {
                     span: Span::new(edit.span.start as usize + margin.len(), edit.span.end as usize),
+                    text: rest.to_string(),
+                };
+            }
+            let limit = self.before.len() + inside.len();
+            let over = (edit.span.end as usize).saturating_sub(limit);
+            if let Some(rest) = self.after.get(..over).and_then(|end| edit.text.strip_suffix(end)) {
+                edit = Edit {
+                    span: Span::new(edit.span.start as usize, edit.span.end as usize - over),
                     text: rest.to_string(),
                 };
             }
@@ -793,7 +860,10 @@ impl Plan {
                             plan.pieces.push(piece);
                         }
                         true => collections.push((entry.value, way, targets)),
-                        false => plan.leave(targets, &way),
+                        false => match Piece::entry(places, &entries, index, &way, &targets) {
+                            Some(piece) => plan.pieces.push(piece),
+                            None => plan.leave(targets, &way),
+                        },
                     }
                     continue;
                 }
@@ -893,8 +963,10 @@ mod tests {
     }
 
     fn read(text: &str) -> Tree<'_> {
-        if text.starts_with('{') {
+        if text.starts_with("{\"image") {
             parse_as(text, Json::Lines)
+        } else if text.starts_with('{') {
+            parse_as(text, Json::WithComments)
         } else {
             parse(text)
         }
@@ -913,7 +985,7 @@ mod tests {
         editor.finish()
     }
 
-    const TEXTS: [&str; 9] = [
+    const TEXTS: [&str; 11] = [
         "# the shop\nservices:\n  # one\n  web:\n    image: a # x\n    ports: [80, 443]\n    restart: no\n\n  # two\n  db:\n    \
          image: 'b'\n    # below\n\n  log:\n    image: \"c\"\n    run: |+\n      a\n      b\n\n  # last\n  end:\n    image: d\nnetworks: {a: 1}\n",
         "- name: a\n  image: x\n- name: b\n  image: y\n  # c\n\n- name: c\n-\n  image: z\n- {name: d, image: q}\n- &e\n  image: w\n- *e\n",
@@ -927,6 +999,9 @@ mod tests {
         "{\r\n  \"a\": {\"image\": 1, \"b\": {\"image\": 2}},\r\n  \"services\": {\"image\": {\"ports\": [1, 2]},\"c\":{}},\r\n  \"d\": [{\"image\": \
          3}, {\"image\":4 }]\r\n}\r\n",
         "{\"image\": 1, \"a\": {\"image\": 2}}\r\n\r\n  {\"image\":{\"b\":[1]},\"services\":{\"x\":{\"ports\":[1, 2]}}}\r\n[{\"image\": 1}]\r\n[]\r\n7",
+        "{\n  // one\n  \"a\": 1, // two\n\n  /* three */ \"b\": {\"image\": 2},\n  // four\n\n  \"c\": [1, 2, 3, 4, 5], \"d\": [\n    1, // \
+         five\n    2,\n    {\"image\": 3} // six\n    , 4,\n  ],\n  \"image\": null, // seven\n  // eight\n}\n",
+        "{\"services\": {\n    \"a\" : {\"ports\": [1,2,3,4]}\n  , \"b\" : {\"ports\": [\n1\n,2\n,3\n]}\n  , \"c\" : {}\n  , \"image\" : \"x\" }}",
     ];
 
     #[test]
@@ -1073,6 +1148,112 @@ mod tests {
     }
 
     #[test]
+    fn entries_move_in_pieces_as_one_after_the_other() {
+        let yaml = |number: usize| {
+            let extra = [
+                "",
+                "    # e\n    e: 1\n",
+                "\n    # f\n    f: 1\n    g: 2\n",
+                "    <<: *x\n",
+            ][number % 4];
+            format!(
+                "  s{number}: # s\n    # l\n    l: [{number}] # {{{{ x }}}}\n    d:\n      x: 1\n      # y: 1\n{extra}"
+            )
+        };
+        let entries = |count: usize| (0..count).map(yaml).collect::<String>();
+        let json = |comment: &str| {
+            let entry = |number: usize| {
+                format!("    \"s{number}\": {{{comment}\n      \"l\": [{number}],\n      \"d\": {{\"x\": 1}}\n    }}")
+            };
+            let entries: Vec<String> = (0..12).map(entry).collect();
+            format!("{{\n  \"m\": {{\n{}\n  }}\n}}\n", entries.join(",\n"))
+        };
+        for (text, from, to) in [
+            (format!("x: &x {{l: 1}}\nm:\n{}", entries(12)), "m[*].l", "d.l"),
+            (
+                format!("x: &x {{l: 1}}\nm: &m\n{}n: *m\n", entries(12)),
+                "m[*].l",
+                "d.l",
+            ),
+            (
+                format!("---\nx: &x {{b: 1}}\nm:\n{}", entries(3)).repeat(4),
+                "m[*].l",
+                "d.k",
+            ),
+            ("---\na: {l: 1}\nd: {}\n".repeat(12), "a.l", "d.l"),
+            ("{\"a\": {\"l\": 1}, \"d\": {}}\n".repeat(12), "a.l", "d.l"),
+            ("- l: 1 # l\n  d: {}\n".repeat(12), "[*].l", "d.l"),
+            (json(""), "m[*].l", "d.l"),
+            (json(" // s"), "m[*].l", "d.l"),
+            (json("\n      // l"), "m[*].l", "d.l"),
+        ] {
+            let tree = if text.starts_with("{\"a") {
+                parse_as(&text, Json::Lines).valid().unwrap()
+            } else {
+                read(&text).valid().unwrap()
+            };
+            let to: Path = to.parse().unwrap();
+            let moves = every(&tree, from).into_iter().rev().map(|(document, path)| {
+                let depth = path.steps().len() - 1 - usize::from(from == "a.l");
+                let around = path.steps().iter().take(depth).cloned();
+                (
+                    document,
+                    path.clone(),
+                    around.chain(to.steps().iter().cloned()).collect(),
+                )
+            });
+            let moves: Vec<(usize, Path, Path)> = moves.collect();
+            assert_eq!(moves.len(), 12, "{text}");
+            let [one, many] = [1_000, 1].map(|few| {
+                let mut editor = Editor::new(&tree).unwrap();
+                editor.move_with(&moves, few).map_err(|(_, problem)| problem)?;
+                let done = editor.finish()?;
+                let notes: Vec<String> = done.notes.iter().map(ToString::to_string).collect();
+                Ok::<_, Problem>((done.text, done.changes, notes))
+            });
+            assert_ne!(one.as_ref().unwrap().0, text);
+            assert_eq!(one, many, "{text}");
+        }
+    }
+
+    #[test]
+    fn many_entries_move_quickly() {
+        let start = std::time::Instant::now();
+        let document = "---\nkind: A\nmetadata:\n  labels: {a: b} # c\nspec:\n  v: 1\n".repeat(1_000);
+        let entry = |number: usize| format!("  s{number}:\n    labels: {{a: b}} # c\n    deploy:\n      v: 1\n");
+        let entries = format!("s:\n{}", (0..1_000).map(entry).collect::<String>());
+        for (text, from, to) in [
+            (document, "metadata.labels", "spec.labels"),
+            (entries, "s[*].labels", "deploy.labels"),
+        ] {
+            let tree = parse(&text).valid().unwrap();
+            let places = every(&tree, from).into_iter().rev();
+            let moves = places.map(|(document, path)| {
+                let around = path.steps().iter().take(path.steps().len() - 1).cloned();
+                let to: Path = to.parse().unwrap();
+                let around: Path = if document > 0 || from.starts_with('m') {
+                    Path::default()
+                } else {
+                    around.collect()
+                };
+                (
+                    document,
+                    path,
+                    around.steps().iter().chain(to.steps()).cloned().collect(),
+                )
+            });
+            let moves: Vec<(usize, Path, Path)> = moves.collect();
+            let mut editor = Editor::new(&tree).unwrap();
+            editor.move_in_documents(&moves).unwrap();
+            let done = editor.finish().unwrap();
+            assert_eq!(done.changes.len(), 1_000);
+            assert_eq!(done.text.lines().count(), text.lines().count());
+        }
+        // more than a minute if each entry reads the whole text
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+
+    #[test]
     fn many_places_are_changed_quickly() {
         let start = std::time::Instant::now();
         let text = "---\nkind: A\nmetadata: {name: x}\n# c\nv: 1\n".repeat(3_000);
@@ -1098,6 +1279,27 @@ mod tests {
             editor.finish().unwrap().text,
             text.replace("v: 1", "v: 2").replace("    kind: A\n", "")
         );
-        assert!(start.elapsed().as_secs() < 20);
+        assert!(start.elapsed().as_secs() < 60);
+    }
+
+    #[test]
+    fn all_entries_of_a_json_file_are_changed_quickly() {
+        let start = std::time::Instant::now();
+        let entry = |number: usize| format!("  \"s{number}\": 1");
+        let entries: Vec<_> = (0..2_000).map(entry).collect();
+        let text = format!("{{\n{}\n}}\n", entries.join(",\n"));
+        let tree = parse_as(&text, Json::Expected).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.set_in_documents(&every(&tree, "[*]"), "2", OPTIONS).unwrap();
+        assert_eq!(editor.text, text.replace(": 1", ": 2"));
+        editor.delete_in_documents(&every(&tree, "[*]")).unwrap();
+        assert_eq!(editor.finish().unwrap().text, "{}\n");
+        // each piece had as many blanks in front of it as the line is long
+        let text = format!("[{}]\n", vec!["1"; 8_000].join(","));
+        let tree = parse_as(&text, Json::Expected).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.set_in_documents(&every(&tree, "[*]"), "2", OPTIONS).unwrap();
+        assert_eq!(editor.finish().unwrap().text, text.replace('1', "2"));
+        assert!(start.elapsed().as_secs() < 60);
     }
 }

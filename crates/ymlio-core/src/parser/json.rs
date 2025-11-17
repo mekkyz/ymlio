@@ -283,6 +283,7 @@ fn read<'text>(text: &'text str, comments: &Comments, reading: Reading, options:
         anchors: OnceLock::new(),
         comments: OnceLock::new(),
         large_maps: OnceLock::new(),
+        large_lists: OnceLock::new(),
     };
     let lines = Lines::new(text);
     // the columns were counted without the comments
@@ -456,6 +457,12 @@ pub(crate) fn has_action(text: &str) -> bool {
     find_comments(text).has_action
 }
 
+/// The comments of a JSON text. `None` if a text or a comment has no end.
+pub(crate) fn closed_comments(text: &str) -> Option<Vec<Span>> {
+    let comments = find_comments(text);
+    (comments.unclosed.is_none() && comments.open_quote.is_none()).then_some(comments.spans)
+}
+
 fn find_comments(text: &str) -> Comments {
     let bytes = text.as_bytes();
     let byte = |at: usize| bytes.get(at).copied();
@@ -564,7 +571,8 @@ pub(crate) fn without_comments<'text>(tree: &Tree<'text>) -> std::borrow::Cow<'t
     masked(tree.text, &spans)
 }
 
-fn masked<'text>(text: &'text str, comments: &[Span]) -> std::borrow::Cow<'text, str> {
+/// The same for these comments.
+pub(crate) fn masked<'text>(text: &'text str, comments: &[Span]) -> std::borrow::Cow<'text, str> {
     if comments.is_empty() {
         return text.into();
     }
@@ -646,12 +654,12 @@ fn is_meant_as_yaml(yaml: &Tree, comments: &Comments, is_valid_json: bool) -> bo
         .iter()
         .filter(|comment| is_valid_json || !is_in_url(comment));
     let spans: Vec<Span> = spans.copied().collect();
-    // a # in such a comment would hide the rest of it
+    // a # in such a comment would hide the rest of it, but the /* of /lib/* starts no comment
     let is_hidden = |inner: Comment| {
         let next = spans.partition_point(|comment| comment.end <= inner.span.start);
         spans.get(next).is_some_and(|comment| comment.start < inner.span.start)
     };
-    if yaml.comments().any(is_hidden) {
+    if is_valid_json && yaml.comments().any(is_hidden) {
         return false;
     }
     let is_inside = |span: Span| {

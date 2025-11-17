@@ -1,8 +1,8 @@
 //! Sorts the entries of maps and lists. Each one moves with its lines and its comments.
 
 use crate::change::{Action, Change, Edit};
-use crate::editor::{Done, Editor, InDocument, read_again};
-use crate::entries::{Entry, Places, is_gap};
+use crate::editor::{Done, Editor, InDocument, notes_at_aliases, read_again};
+use crate::entries::{Places, is_gap};
 use crate::expected::Expected;
 use crate::layout::{Fixed, Layout, Why, check_order, shown_comment, without_last_break};
 use crate::lines::slice;
@@ -166,6 +166,9 @@ fn sort(places: &Places, targets: &[&(usize, Path)], options: &SortOptions) -> I
     for sorted in &all {
         notes.extend(sorted.notes(places));
     }
+    let lists = all.iter().map(|sorted| sorted.owner);
+    let lists: Vec<NodeId> = lists.filter(|owner| places.node(*owner).kind == Kind::List).collect();
+    notes.extend(notes_at_aliases(places, &lists, None, "gets the new order too"));
     let change = |sorted: Sorted| Change {
         document: sorted.document,
         path: sorted.path,
@@ -192,6 +195,13 @@ impl Sorted {
                 return Err(Problem::new("wrong-sort", message, "").at(place_of_key(places, owner)));
             }
             Kind::Map => ranks_of_keys(places, owner, path)?,
+            Kind::List if is_merged(places, owner) => {
+                let message = format!(
+                    "{} cannot be sorted: of the maps behind <<, the first one wins",
+                    path.name()
+                );
+                return Err(Problem::new("wrong-sort", message, "").at(place_of_key(places, owner)));
+            }
             Kind::List => ranks_of_items(places, owner, path, options)?,
             _ => {
                 let message = format!(
@@ -214,6 +224,7 @@ impl Sorted {
             let sorted: Vec<usize> = sorted.into_iter().map(|(index, _)| index).collect();
             anchors_first(&sorted, group, &needs, &mut order, &mut kept);
         }
+        check_blocks(places, &layout, &order, path)?;
         Ok(Sorted {
             owner,
             document,
@@ -304,7 +315,7 @@ impl Sorted {
                     if !blanks.trim_start_matches(' ').is_empty() || rest.starts_with([' ', '#']) || rest.is_empty() {
                         let message = format!(
                             "the comment above {} would have to go to the line of the dash",
-                            self.name(*from)
+                            self.name(places, *from)
                         );
                         return Err(self.problem(places, *from, &message, "move the comment to another place first"));
                     }
@@ -353,8 +364,15 @@ impl Sorted {
         self.layout.gap(places, from)
     }
 
-    fn name(&self, index: usize) -> String {
-        excerpt(self.ranks.get(index).map_or("", |rank| &rank.text))
+    /// The value of an item can be a password.
+    fn name(&self, places: &Places, index: usize) -> String {
+        match self.layout.entries.get(index) {
+            Some(item) if item.key.is_none() => {
+                let start = u32::try_from(item.start).unwrap_or_default();
+                format!("the item on line {}", places.true_line(start))
+            }
+            _ => excerpt(self.ranks.get(index).map_or("", |rank| &rank.text)),
+        }
     }
 
     fn problem(&self, places: &Places, index: usize, reason: &str, hint: &str) -> Problem {
@@ -369,25 +387,28 @@ impl Sorted {
 
     /// Why no place of the blank lines keeps every comment at its entry.
     fn cannot(&self, places: &Places, problem: Problem) -> Problem {
-        let first = self.order.first().copied().unwrap_or_default();
         let has_comment = |index: usize| {
             let part = self.layout.parts.get(index).copied().unwrap_or_default();
             let entry = self.layout.entries.get(index).map_or(0, |entry| entry.start);
             !places.comments_between(part.start as usize, entry).is_empty()
         };
-        let top = self.layout.fixed.iter().find(|fixed| fixed.why == Why::Top);
-        if let Some(top) = top.filter(|_| has_comment(first)) {
-            let line = places.tree.place(top.comment.end).line;
-            let reason = format!(
-                "the comment above {} would touch the one at the top of the file",
-                self.name(first)
-            );
-            return self.problem(
-                places,
-                first,
-                &reason,
-                &format!("add a blank line below line {line} first"),
-            );
+        for fixed in &self.layout.fixed {
+            let first = self.order.get(fixed.index).copied().unwrap_or(fixed.index);
+            let what = match fixed.why {
+                Why::Top => "the one at the top of the file",
+                Why::Heading => "the heading above it",
+                Why::End | Why::SwitchedOff => continue,
+            };
+            if first != fixed.index && has_comment(first) {
+                let line = places.true_line(fixed.comment.end);
+                let reason = format!("the comment above {} would touch {what}", self.name(places, first));
+                return self.problem(
+                    places,
+                    first,
+                    &reason,
+                    &format!("add a blank line below line {line} first"),
+                );
+            }
         }
         let last = self.order.last().copied().unwrap_or_default();
         let end = self.layout.fixed.iter().find(|fixed| fixed.why == Why::End);
@@ -404,8 +425,11 @@ impl Sorted {
                 .any(|comment| comment.has_own_line)
         };
         if let Some(end) = end.filter(|_| has_comment_below(last)) {
-            let line = places.tree.place(end.comment.start).line;
-            let reason = format!("the comment below {} would touch the one at the end", self.name(last));
+            let line = places.true_line(end.comment.start);
+            let reason = format!(
+                "the comment below {} would touch the one at the end",
+                self.name(places, last)
+            );
             return self.problem(
                 places,
                 last,
@@ -414,19 +438,10 @@ impl Sorted {
             );
         }
         let entries = &self.layout.entries;
-        let is_keep = |entry: &Entry| {
-            let last = places
-                .tree
-                .below(entry.value)
-                .last()
-                .filter(|last| places.is_block_text(*last));
-            let header = last.and_then(|last| places.tree.raw(places.node(last).span).lines().next());
-            header.is_some_and(|header| header.contains('+'))
-        };
-        if let Some(index) = entries.iter().position(is_keep) {
+        if let Some(index) = entries.iter().position(|entry| places.keeps_empty_lines(entry.value)) {
             let reason = format!(
                 "the blank lines below {} belong to its text behind |+ or >+",
-                self.name(index)
+                self.name(places, index)
             );
             return self.problem(places, index, &reason, "");
         }
@@ -438,7 +453,7 @@ impl Sorted {
             .iter()
             .any(is_deeper)
         {
-            let reason = format!("the comment above {} is indented deeper", self.name(0));
+            let reason = format!("the comment above {} is indented deeper", self.name(places, 0));
             let hint = "below another entry it would belong to that one, so give it the indentation of the entry first";
             return self.problem(places, 0, &reason, hint);
         }
@@ -447,7 +462,10 @@ impl Sorted {
             .iter()
             .position(|entry| Some(entry.start) == at)
             .unwrap_or_default();
-        let reason = format!("{} or the entry next to it would get another comment", self.name(index));
+        let reason = format!(
+            "{} or the entry next to it would get another comment",
+            self.name(places, index)
+        );
         self.problem(places, index, &reason, "put a blank line above the comment first")
     }
 
@@ -501,7 +519,7 @@ impl Sorted {
                 continue;
             }
             let text = shown_comment(tree.raw(*comment));
-            let (before, now) = (self.name(*index), self.name(now));
+            let (before, now) = (self.name(places, *index), self.name(places, now));
             let message = match why {
                 Why::Top => {
                     let what = if self.document == 0 { "file" } else { "document" };
@@ -525,14 +543,25 @@ impl Sorted {
             let place = entry.map(|entry| tree.place(u32::try_from(entry.start).unwrap_or_default()));
             let message = format!(
                 "{} stays above {}, because an anchor in it is used there",
-                self.name(*above),
-                self.name(*below)
+                self.name(places, *above),
+                self.name(places, *below)
             );
             let note = Note::new(message);
             notes.push(place.map_or(note.clone(), |place| note.at(place)));
         }
         notes
     }
+}
+
+/// True if the list stands behind `<<`, itself or as an alias.
+fn is_merged(places: &Places, list: NodeId) -> bool {
+    let tree = places.tree;
+    let is_behind_merge = |id: NodeId| {
+        let key = places.entry_of(id).and_then(|entry| entry.key);
+        key.is_some_and(|key| tree.is_merge_key(key))
+    };
+    let mut aliases = tree.roots().flat_map(|root| tree.aliases_below(root));
+    is_behind_merge(list) || aliases.any(|alias| tree.anchors().target(alias) == Some(list) && is_behind_merge(alias))
 }
 
 /// The place of its key or its dash, which can be some lines above it.
@@ -696,6 +725,45 @@ pub(crate) fn check_actions(places: &Places, layout: &Layout) -> Result<()> {
     };
     let message = "in a template, lines with {{ }} can depend on their place";
     Err(Problem::new("template-action", message, "").at(tree.place(start)))
+}
+
+/// A file that is also valid YAML can have actions in comments and texts. Half of a condition or a loop must not move, and
+/// a variable is set for the lines below.
+fn check_blocks(places: &Places, layout: &Layout, order: &[usize], path: &Path) -> Result<()> {
+    if !places.text.contains("{{") && !places.text.contains("{%") {
+        return Ok(());
+    }
+    let actions = find_actions(places.text.as_bytes());
+    let is_changed = |group: &&Range<usize>| {
+        !order
+            .get((*group).clone())
+            .unwrap_or_default()
+            .iter()
+            .copied()
+            .eq((*group).clone())
+    };
+    for index in layout.groups.iter().filter(is_changed).cloned().flatten() {
+        let part = layout.parts.get(index).copied().unwrap_or_default();
+        let half = template::half_of_block(places, &actions, (part.start as usize, part.end as usize));
+        let sets = |action: &&Span| {
+            part.contains(**action) && template::part_of_block(places.tree.raw(**action)) == Some(template::Part::Sets)
+        };
+        let (action, what) = match (half, actions.iter().find(sets)) {
+            (Some(action), _) => (
+                action,
+                "belongs to a condition or a loop that is not only about one entry",
+            ),
+            (None, Some(action)) => (*action, "sets a variable, and the entries below can use it"),
+            (None, None) => continue,
+        };
+        let line = places.true_line(action.start);
+        let message = format!(
+            "{} cannot be sorted: the template action on line {line} {what}",
+            path.name()
+        );
+        return Err(Problem::new("template-action", message, "").at(places.tree.place(action.start)));
+    }
+    Ok(())
 }
 
 /// The entries with an anchor that another entry of the same map or list uses, by the index of that one.
@@ -1004,6 +1072,11 @@ mod tests {
                 "[0]",
                 "would have to go to the line of the dash",
             ),
+            (
+                "s:\n    # x\n  b: |2- # a+b\n    x\n  a: 1\n",
+                "s",
+                "the comment above \"b\" is indented deeper",
+            ),
             ("b: 1\na: |\n  x", "", "the file has no line break at its end"),
             ("b: |\n  x\na: 1", "", "the file has no line break at its end"),
             ("a: 1\nb: 1\na: 2\n", "", "appears twice, on line 1 and on line 3"),
@@ -1022,6 +1095,124 @@ mod tests {
             let (_, problem) = sorted(text, path, &SortOptions::default()).unwrap_err();
             assert!(problem.message.contains(message), "{text}: {problem}");
         }
+    }
+
+    #[test]
+    fn entries_stay_in_their_condition() {
+        let values = SortOptions { by: None, values: true };
+        for (text, line) in [
+            (
+                "env:\n  LOG: info\n  # {% if debug %}\n  DEBUG: \"1\"\n  # {% endif %}\n  PORT: \"80\"\n",
+                "on line 3 belongs to a condition",
+            ),
+            (
+                "env:\n  LOG: info\n  DEBUG: 1 # {{- if .x }}\n  # {{- end }}\n  PORT: 80\n",
+                "on line 3 belongs to a condition",
+            ),
+            (
+                "env:\n  - --b\n    {{- if .Values.x }}\n  - --a\n    {{- end }}\n  - --c\n",
+                "on line 3 belongs to a condition",
+            ),
+            (
+                "env:\n  # {% set x = 1 %}\n  b: 1\n  a: \"{{ x }}\"\n",
+                "on line 2 sets a variable",
+            ),
+        ] {
+            let (_, problem) = sorted(text, "env", &values).unwrap_err();
+            assert!(
+                problem.code == "template-action" && problem.message.contains(line),
+                "{text}: {problem}"
+            );
+        }
+        // a whole condition goes with its entry, and entries between two halves stay there
+        for (text, expected) in [
+            (
+                "env:\n  b: \"{% if x %}1{% endif %}\"\n  a: \"{{ y }}\"\n",
+                "env:\n  a: \"{{ y }}\"\n  b: \"{% if x %}1{% endif %}\"\n",
+            ),
+            (
+                "env:\n  c: 1\n\n  # {% if x %}\n\n  b: 1\n  a: 1\n\n  # {% endif %}\n",
+                "env:\n  c: 1\n\n  # {% if x %}\n\n  a: 1\n  b: 1\n\n  # {% endif %}\n",
+            ),
+            (
+                "env:\n  # {% if x %}\n  a: 1\n  # {% endif %}\n  b: 1\n",
+                "env:\n  # {% if x %}\n  a: 1\n  # {% endif %}\n  b: 1\n",
+            ),
+        ] {
+            assert_eq!(sort_twice(text, "env", &values).0, expected);
+        }
+    }
+
+    #[test]
+    fn the_order_of_a_list_can_count_in_other_places() {
+        let values = SortOptions { by: None, values: true };
+        let (text, notes) = sort_twice(
+            "a: &a\n  m: {d: 1, c: 1}\n  l: [2, 1]\nb: *a\nc: {<<: *a}\n",
+            "a.l",
+            &values,
+        );
+        assert_eq!(text, "a: &a\n  m: {d: 1, c: 1}\n  l: [1, 2]\nb: *a\nc: {<<: *a}\n");
+        let [one, two] = [(4, 4), (5, 9)]
+            .map(|(line, column)| format!("line {line}, column {column}: the alias *a gets the new order too"));
+        assert_eq!(notes, [one, two]);
+        // the keys of a map have no order
+        let (_, notes) = sort_twice("a: &a\n  m: {d: 1, c: 1}\nb: *a\n", "a.m", &values);
+        assert!(notes.is_empty(), "{notes:?}");
+        // and a list that is in order already stays as it is
+        let (_, notes) = sort_twice("a: &a [1, 2]\nb: *a\n", "a", &values);
+        assert!(notes.is_empty(), "{notes:?}");
+        let by = SortOptions {
+            by: Some("n".parse().unwrap()),
+            values: false,
+        };
+        for (text, path) in [
+            ("a: &a {n: 2}\nb: &b {n: 1}\nx:\n  <<: [*a, *b]\n", "x.<<"),
+            ("a: &a {n: 2}\nb: &b {n: 1}\nl: &l [*a, *b]\nx:\n  <<: *l\n", "l"),
+        ] {
+            let (_, problem) = sorted(text, path, &by).unwrap_err();
+            assert!(problem.message.contains("the first one wins"), "{problem}");
+        }
+    }
+
+    /// It could be a password.
+    #[test]
+    fn no_message_shows_the_value_of_an_item() {
+        let by = |key: &str| SortOptions {
+            by: Some(key.parse().unwrap()),
+            values: false,
+        };
+        let values = SortOptions { by: None, values: true };
+        for (text, path, options, message) in [
+            (
+                "a: 1\ntokens:\n  - s3b\n  - s3a\n  # these are old\n",
+                "tokens",
+                &values,
+                "below the item on line 4 and is now below the item on line 3",
+            ),
+            (
+                "- {token: s3b, n: &x 1}\n- {token: s3a, n: *x}\n",
+                "",
+                &by("token"),
+                "the item on line 1 stays above the item on line 2",
+            ),
+            (
+                "- {token: s3b}\n- {token: s3a}\n# these are old\n",
+                "",
+                &by("token"),
+                "below the item on line 2 and is now below the item on line 1",
+            ),
+        ] {
+            let (_, notes) = sort_twice(text, path, options);
+            let notes = notes.join("\n");
+            assert!(notes.contains(message) && !notes.contains("s3"), "{notes}");
+        }
+        let text = "a:\n- - s3b\n  # x\n  - s3a\n";
+        let (_, problem) = sorted(text, "a[0]", &values).unwrap_err();
+        assert!(
+            problem.message.contains("the comment above the item on line 4"),
+            "{problem}"
+        );
+        assert!(!problem.to_string().contains("s3"), "{problem}");
     }
 
     #[test]

@@ -2179,3 +2179,14 @@ fn a_comment_at_the_top_stays_without_the_first_document() {
         );
     }
 }
+
+#[test]
+fn a_note_for_each_of_many_aliases_is_fast() {
+    let start = std::time::Instant::now();
+    let text = format!("a: &x 1\nl:\n{}", "  - *x\n".repeat(20_000));
+    let changed = set_with(&text, "a", "2", SetOptions::default()).unwrap();
+    assert_eq!(changed.text, text.replace('1', "2"));
+    assert_eq!(changed.notes.len(), 20_000);
+    assert_eq!(changed.notes.last().unwrap().place.unwrap().line, 20_002);
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}

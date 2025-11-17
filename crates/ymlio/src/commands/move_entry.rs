@@ -2,13 +2,12 @@
 
 use super::changes::{Request, Work, change};
 use super::json_changes::wants_json_of_changes;
-use super::many::is_several;
 use super::{Entry, Group, dry_run, json_format, yaml_file};
 use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
-use ymlio_core::SetOptions;
+use ymlio_core::{Address, SetOptions};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "move",
@@ -23,6 +22,10 @@ another name.
 PATH and NEW-PATH are both complete. The map around NEW-PATH has to be there, and
 nothing may be at NEW-PATH yet. If both paths have the same map around them, only
 the key changes, as with rename. Items of a list cannot be moved.
+
+'services[*].old' is the entry old in every service, and a [*] in NEW-PATH is the
+same service: 'services[*].deploy.old'. FILE can be a folder or a pattern in
+quotes. Then the entries move in all files, or in none, and a list shows them.
 
 A comment at the top, a heading above several entries and a comment below the
 last entry stay where they are, and a note says so. An alias has to stay below
@@ -44,7 +47,7 @@ ones that change. The entry stays in its document.",
 
 fn define(command: Command) -> Command {
     let command = command
-        .arg(yaml_file())
+        .arg(yaml_file().help("The YAML file, a folder or a pattern in quotes,\n- is standard input"))
         .arg(
             Arg::new("words")
                 .value_name("PATH NEW-PATH")
@@ -65,9 +68,6 @@ fn run(call: &Call) -> Result<Answer> {
             "move needs two paths and no line, so not {word}"
         )));
     }
-    if is_several(&word) {
-        return Err(Failure::wrong_use("move changes one file, not a folder or a pattern"));
-    }
     if words.len() != 2 {
         refuse_files_as_paths(call, &word, &words)?;
     }
@@ -81,13 +81,16 @@ fn run(call: &Call) -> Result<Answer> {
     };
     let (wanted, new) = (Wanted::path(call, path)?, Wanted::path(call, to)?);
     let addresses = [&wanted, &new].map(|wanted| wanted.address().cloned().unwrap_or_default());
-    for (typed, address) in [path, to].into_iter().zip(&addresses) {
-        if address.count_stars() > 0 {
-            let message = format!("move takes one entry, and {typed} can be several");
-            return Err(Failure::wrong_use(message).tip("name one of them"));
-        }
+    let has_any_depth = |address: &Address| address.to_string().contains("[**]");
+    if addresses.iter().any(has_any_depth) {
+        let message = "move takes no [**], because the new place of each entry would not be clear";
+        return Err(Failure::wrong_use(message).tip("[*] is every entry of a map or a list"));
     }
-    let [_, new] = addresses;
+    let [old, new] = addresses;
+    if old.count_stars() != new.count_stars() {
+        let message = "PATH and NEW-PATH need the same number of [*], so that each entry has a place of its own";
+        return Err(Failure::wrong_use(message).tip("such as 'services[*].image' 'services[*].build.image'"));
+    }
     let request = Request {
         steps: vec![Work::Move { wanted, to: new }],
         choice: Choice::of_changes(call)?,

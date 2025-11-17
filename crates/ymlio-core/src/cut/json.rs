@@ -8,7 +8,7 @@ use crate::lines::{
     blank_lines_between, count_breaks, is_blank_line, line_end, lines, next_line, skip_blanks, slice, without_break,
 };
 use crate::problem::Result;
-use crate::text::Span;
+use crate::text::{Span, line_start};
 use crate::tree::{Comment, NodeId};
 
 /// A comment outside of the value.
@@ -127,7 +127,10 @@ impl<'t> JsonPart<'t> {
             } else {
                 text.push_str(&newline.repeat(1 + remark.blank_lines));
             }
-            text.push_str(&remark.written("", newline));
+            // the same line gives the comment its margin when the part is read again
+            let line = slice(&text, line_start(&text, text.len()), text.len());
+            let margin = slice(line, 0, skip_blanks(line, 0)).to_string();
+            text.push_str(&remark.written(&margin, newline));
         }
         text.push_str(newline);
         text
