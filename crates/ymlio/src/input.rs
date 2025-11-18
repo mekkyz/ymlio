@@ -150,11 +150,22 @@ impl Source {
 
     /// For commands that also know TOML.
     pub(crate) fn any_tree(&self) -> Result<Tree<'_>> {
-        if reads_as_toml(&self.name, &self.text) {
+        self.tree_named(&self.name)
+    }
+
+    /// In the language of a file with this name.
+    fn tree_named(&self, name: &str) -> Result<Tree<'_>> {
+        if reads_as_toml(name, &self.text) {
             valid_toml(self.shown_name(), &self.text)
         } else {
-            self.tree()
+            valid(self.shown_name(), &self.text)
         }
+    }
+
+    /// For one of two files. A pipe has no ending, so it is read like the other one.
+    pub(crate) fn tree_beside(&self, other: &Source) -> Result<Tree<'_>> {
+        let has_ending = Path::new(&self.name).extension().is_some();
+        self.tree_named(if has_ending { &self.name } else { &other.name })
     }
 
     /// For one of many files. `None` for a template, also if it can only be read after it has run.
@@ -183,7 +194,7 @@ pub(crate) fn refuse_toml(name: &str, text: &str) -> Result<()> {
     if !reads_as_toml(name, text) {
         return Ok(());
     }
-    let message = "this is TOML, and only get, paths, set, delete and lint can read it";
+    let message = "this is TOML, and only get, paths, set, delete, lint and diff can read it";
     Err(Failure::new(message).in_file(name))
 }
 

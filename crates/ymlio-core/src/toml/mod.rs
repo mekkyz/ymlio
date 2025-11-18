@@ -15,7 +15,7 @@ pub(crate) use edit::{delete, finish, set};
 pub(crate) use json::from_json;
 pub use json::is_toml_value;
 pub use reader::parse_toml;
-pub(crate) use scalar::value;
+pub(crate) use scalar::{is_bare_key, value};
 pub(crate) use show::get;
 
 use crate::text::Span;

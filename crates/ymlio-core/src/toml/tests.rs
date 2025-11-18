@@ -1,8 +1,9 @@
 use super::parse_toml;
 use super::{is_toml_value, with_double_quotes};
+use crate::compare::{Data, compare};
 use crate::lint::{Rule, lint_toml};
 use crate::reader::Meaning;
-use crate::{Editor, Path, ReadAs, SetOptions, parse};
+use crate::{Editor, Path, ReadAs, SetOptions, Tree, parse};
 
 const CARGO: &str = "\
 # The license of this file
@@ -656,4 +657,70 @@ fn a_path_can_have_the_quotes_of_toml() {
     ] {
         assert_eq!(with_double_quotes(typed), expected, "{typed}");
     }
+}
+
+/// The differences between two texts, one on each line.
+fn compared(old: &Tree, new: &Tree) -> Vec<String> {
+    let report = compare(&Data::read(old).unwrap(), &Data::read(new).unwrap());
+    report.differences.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn another_spelling_is_no_difference() {
+    for (one, two) in [
+        ("2026-01-02T10:20:30Z", "2026-01-02 10:20:30z"),
+        ("2026-01-02T10:20:30Z", "2026-01-02t10:20:30.000+00:00"),
+        ("2026-01-02T10:20:30.5-02:00", "2026-01-02 10:20:30.500-02:00"),
+        ("2026-01-02T10:20", "2026-01-02 10:20:00"),
+        ("10:20", "10:20:00.0"),
+        ("0xFF", "255"),
+        ("+1_000", "1000"),
+        ("0b11", "0o3"),
+        ("1e3", "1_000.0"),
+        ("+inf", "inf"),
+        ("nan", "-nan"),
+        ("'a'", "\"\"\"a\"\"\""),
+        ("{ b = 1, \"c\" = 2 }", "{ c = 2, b = 1 }"),
+    ] {
+        let [one, two] = [one, two].map(|value| format!("a = {value}\n"));
+        assert_eq!(compared(&parse_toml(&one), &parse_toml(&two)), [""; 0], "{one}{two}");
+    }
+    let (one, two) = (
+        "[a]\nb.c = 1\n[[d]]\ne = 1\n",
+        "d = [{ e = 1 }]\na = { b = { c = 1 } }\n",
+    );
+    assert_eq!(compared(&parse_toml(one), &parse_toml(two)), [""; 0]);
+}
+
+#[test]
+fn a_difference_is_shown_as_toml() {
+    for (one, two, expected) in [
+        ("a = 1", "a = 1.0", "~ a: 1 -> 1.0"),
+        ("a = 1", "a = \"1\"", "~ a: 1 -> \"1\""),
+        ("a = inf", "a = 'inf'", "~ a: inf -> \"inf\""),
+        ("a = 10:20:30", "a = '10:20:30'", "~ a: 10:20:30 -> \"10:20:30\""),
+        (
+            "a = 2026-01-02T10:00:00Z",
+            "a = 2026-01-02T10:00:00+02:00",
+            "~ a: 2026-01-02T10:00:00Z -> 2026-01-02T10:00:00+02:00",
+        ),
+        ("a = 'web'", "a = 'a: b'", "~ a: \"web\" -> \"a: b\""),
+        ("", "[a.'x y']\nb = ['c', 1]", "+ a: { \"x y\" = { b = [\"c\", 1] } }"),
+        ("[a.'x y']\nb = 1", "[a.'x y']\nb = 2", "~ a.\"x y\".b: 1 -> 2"),
+        ("1 = 1", "'1' = 2", "~ 1: 1 -> 2"),
+        (
+            "[[b]]\nname = 'x'\n[[b]]\nname = 'y'",
+            "[[b]]\nname = 'y'",
+            "- b[0]: { name = \"x\" }",
+        ),
+    ] {
+        assert_eq!(compared(&parse_toml(one), &parse_toml(two)), [expected], "{one}");
+    }
+}
+
+#[test]
+fn the_same_data_in_yaml_and_toml_is_no_difference() {
+    let yaml = "a: 1\nb: [web, 1.50, true, \"1.10\"]\n1: x\nd: 2026-01-02\n";
+    let toml = "a = 0x1\nb = [\"web\", 1.5, true, \"1.10\"]\nd = 2026-01-02\n";
+    assert_eq!(compared(&parse(yaml), &parse_toml(toml)), ["- 1: x"]);
 }

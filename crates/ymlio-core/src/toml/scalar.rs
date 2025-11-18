@@ -135,6 +135,24 @@ fn is_clock(text: &str) -> bool {
         && fraction.is_none_or(is_fraction)
 }
 
+/// The same time in one spelling: with `T`, `Z` and seconds, and without zeros at the end of a fraction.
+pub(crate) fn one_time(raw: &str) -> String {
+    let text = raw.to_ascii_uppercase().replace(' ', "T");
+    let (date, clock) = match text.split_once('T') {
+        Some((date, clock)) => (format!("{date}T"), clock),
+        None if text.contains(':') => (String::new(), text.as_str()),
+        None => return text,
+    };
+    let zone = clock.find(['Z', '+', '-']).unwrap_or(clock.len());
+    let (clock, zone) = clock.split_at(zone);
+    let zone = if zone == "+00:00" { "Z" } else { zone };
+    let (clock, fraction) = clock.split_once('.').unwrap_or((clock, ""));
+    let seconds = if clock.len() == "10:20".len() { ":00" } else { "" };
+    let fraction = fraction.trim_end_matches('0');
+    let point = if fraction.is_empty() { "" } else { "." };
+    format!("{date}{clock}{seconds}{point}{fraction}{zone}")
+}
+
 /// The text of a scalar. Anything but a text stays as it is written.
 pub(crate) fn value<'text>(node: &Node, raw: &'text str) -> Cow<'text, str> {
     let quote = match node.style {

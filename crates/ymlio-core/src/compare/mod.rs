@@ -5,6 +5,7 @@ mod data;
 mod show;
 
 pub use data::Data;
+pub(crate) use data::decimal;
 
 use crate::path::{Path, Step};
 use crate::text::{Place, visible};

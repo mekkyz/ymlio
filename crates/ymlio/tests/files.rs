@@ -804,7 +804,7 @@ fn lint_says_in_a_note_that_a_list_is_one_text() {
 fn git_shows_differences_in_meaning() {
     use std::process::Command;
     let place = Workplace::new(&[
-        (".gitattributes", "*.yml diff=ymlio\n"),
+        (".gitattributes", "*.yml diff=ymlio\n*.toml diff=ymlio\n"),
         ("a.yml", "a: 1\nb: 2\n"),
         ("b.yml", "x: 1\n"),
         ("-h.yml", "x: 1\n"),
@@ -856,6 +856,14 @@ fn git_shows_differences_in_meaning() {
         "ymlio diff a.yml\n--- a.yml\n+++ a.yml (changed)\n@@ -1,3 +1,3 @@\n {{ if .x }}\n-a: 6\n+a: 7\n {{ end }}\n\
          ymlio diff b.yml\n--- b.yml\n+++ b.yml (changed)\n@@ -1,1 +1,1 @@\n-\"x\": 1\n+\"x\": [\n"
     );
+    git(&["reset", "-q", "--hard"]);
+    let comment = "# the same long line in both files, so that git sees a new name\n";
+    place.write("b.yml", &format!("{comment}x: 1\n"));
+    git(&["commit", "-qam", "third"]);
+    git(&["mv", "b.yml", "b.toml"]);
+    place.write("b.toml", &format!("{comment}x = 2\n"));
+    git(&["add", "."]);
+    assert_eq!(git(&["diff", "--cached", "-M"]), "ymlio diff b.yml\n~ x: 1 -> 2\n");
 }
 
 /// The name of the temporary file would lead nowhere, because git removes it.

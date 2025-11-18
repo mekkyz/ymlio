@@ -121,10 +121,9 @@ fn other_commands_do_not_touch_toml() {
         vec!["patch", "one/Cargo.toml", "two/a.yml"],
         vec!["why", "one/Cargo.toml", "package.name"],
         vec!["log", "one/Cargo.toml"],
-        vec!["diff", "one/Cargo.toml", "two/Cargo.toml"],
         vec!["merge", "one/Cargo.toml", "one/Cargo.toml", "two/Cargo.toml"],
     ] {
-        let message = "Cargo.toml: this is TOML, and only get, paths, set, delete and lint can read it";
+        let message = "Cargo.toml: this is TOML, and only get, paths, set, delete, lint and diff can read it";
         place.run(&command).says(2, &[message]);
     }
     assert_eq!(place.read("one/Cargo.toml"), ONE);
@@ -226,4 +225,29 @@ fn a_folder_with_toml_alone_names_the_pattern() {
     }
     let ran = place.run(&["get", "one/**/Cargo.toml", "[**].name"]);
     ran.expect(0, "one\n", &[]);
+}
+
+#[test]
+fn two_files_are_compared_by_meaning() {
+    let old = "[package]\nname = \"one\"\nsince = 2026-01-02T10:00:00Z\n\n[dependencies]\nserde = \"1\"\n";
+    let new = "[dependencies]\nrand = { version = \"0.9\", features = [\"std\"] }\n# a text\nserde = '1.0'\n\n\
+               [package]\nsince = 2026-01-02 10:00:00Z\nname = \"one\"\n";
+    let place = Workplace::new(&[("a.toml", old), ("b.toml", new), ("c.yml", "package: {name: one}\n")]);
+    let expected = "~ dependencies.serde: \"1\" -> \"1.0\"\n\
+                    + dependencies.rand: { version = \"0.9\", features = [\"std\"] }\n";
+    place.run(&["diff", "a.toml", "b.toml"]).expect(1, expected, &[]);
+    let json = place.run(&["diff", "a.toml", "b.toml", "--format", "json"]);
+    let change = "{\"change\": \"changed\", \"path\": \"dependencies.serde\", \"old\": \"\\\"1\\\"\", \"old_line\": 6, \
+                  \"new\": \"\\\"1.0\\\"\", \"new_line\": 4}";
+    assert!(json.code == 1 && json.output.contains(change), "{}", json.output);
+    // a pipe has no name, so it is read like the other file
+    place.run_with(old, &["diff", "-", "b.toml"]).expect(1, expected, &[]);
+    place.run(&["diff", "c.yml", "a.toml"]).expect(
+        1,
+        "+ package.since: 2026-01-02T10:00:00Z\n+ dependencies: { serde = \"1\" }\n",
+        &[],
+    );
+    place.write("b.toml", "a = 1\na = 2\n");
+    let message = "b.toml: this is not valid TOML: line 2, column 1: \"a\" is already there";
+    place.run(&["diff", "a.toml", "b.toml"]).says(2, &[message]);
 }

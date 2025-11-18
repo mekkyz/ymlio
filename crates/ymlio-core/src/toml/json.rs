@@ -1,7 +1,8 @@
 //! What a value means, and values from JSON.
 
 use super::reader::{DEEPEST, parse_toml};
-use super::scalar::{NORMAL, Type, type_of, written, written_key};
+use super::scalar::{NORMAL, Type, one_time, type_of, written, written_key};
+use crate::compare::decimal;
 use crate::problem::{Problem, Result};
 use crate::reader::Meaning;
 use crate::tree::{Kind, NodeId, Style, Tree};
@@ -20,6 +21,20 @@ impl Tree<'_> {
             Type::Integer => Meaning::Integer(integer(&number)),
             Type::Float => Meaning::Float(number.parse().ok()?),
             Type::Time => Meaning::Date,
+        })
+    }
+}
+
+impl Tree<'_> {
+    /// A single value of TOML in one spelling, the same for `0xFF` and `255`. `None` in YAML.
+    pub fn one_spelling_in_toml(&self, id: NodeId) -> Option<String> {
+        let raw = self.raw(self.node(id).span);
+        Some(match self.meaning_in_toml(id)? {
+            Meaning::Boolean(value) => value.to_string(),
+            Meaning::Integer(Some(number)) => number.to_string(),
+            Meaning::Float(number) => decimal(raw, number),
+            Meaning::Date => one_time(raw),
+            _ => self.value(id).into_owned(),
         })
     }
 }

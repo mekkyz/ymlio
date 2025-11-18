@@ -76,7 +76,31 @@ A folder still means only its YAML files, so name TOML files or a pattern that e
 A key with a point needs quotes in a path, and both kinds work, as in `target.'cfg(unix)'.dependencies.libc` or `tool."setuptools.dynamic"`.
 `--create --where package` adds a new key in every file that has `[package]`, and leaves the `Cargo.toml` of the workspace alone.
 
-In a script, the modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a-toml-file) change TOML files in the same way.
+## Compare two versions
+
+[`ymlio diff`](diff.md) compares the values and not the lines. Another order, other quotes or `0xFF` for `255` is no difference:
+
+<!-- file: old/Cargo.toml -->
+```toml
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[package]
+version = "1.4.0"
+name = "shop"
+```
+
+```console
+$ ymlio diff old/Cargo.toml Cargo.toml
+~ dependencies.serde.version: "1" -> "1.0"
++ bin: [{ name = "server" }, { name = "worker" }]
+```
+
+In `git diff` it works [as for YAML](diff.md#in-git-diff), with the line `*.toml diff=ymlio`.
+
+## In a script
+
+The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a-toml-file) change TOML files in the same way.
 
 ## What is different from YAML
 
@@ -102,7 +126,7 @@ Before a file is written, the new text is read twice, by ymlio and by
 
 ## What does not work yet
 
-- Only `get`, `paths`, `set`, `delete` and `lint` know TOML. All other commands and the interactive view say so and change nothing.
+- Only `get`, `paths`, `set`, `delete`, `lint` and `diff` know TOML. All other commands and the interactive view say so and change nothing.
 - Standard input (`-`) is always read as YAML, because it has no name.
 - Many places of one file in one call are slow, because each change is checked on its own: twice the places take four times as long.
 - A whole table such as `[dependencies]` cannot be replaced, only the values in it.
