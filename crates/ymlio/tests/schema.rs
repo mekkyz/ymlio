@@ -174,11 +174,12 @@ fn nothing_is_missing_in_a_patch_for_kustomize() {
         ("base/other.yml", patch),
         ("prod/more/replicas.yml", patch),
         ("prod/wrong.yml", &patch.replace("replicas", "replcias")),
+        ("prod/other.yml", &patch.replace("replicas", "forAnotherProgram")),
         (
             "prod/kustomization.yaml",
-            "patches:\n  - path: ./more/replicas.yml\n  - wrong.yml\n",
+            "patches:\n  - path: ./more/replicas.yml\n  - wrong.yml\n  - other.yml\n",
         ),
-        ("labels/web.yml", patch),
+        ("labels/web.yml", &patch.replace("replicas", "anything")),
         (
             "labels/kustomization.yaml",
             "commonLabels: {app: web}\nresources:\n  - web.yml\n",
@@ -188,7 +189,13 @@ fn nothing_is_missing_in_a_patch_for_kustomize() {
     let wrong =
         "prod/wrong.yml:4:8: replcias is no key of spec in a Deployment. Did you mean replicas? (unknown-key)\n";
     let ran = place.run(&["validate", "."]);
-    ran.expect(1, &format!("{missing}{wrong}"), &["2 findings in 2 of 4 files"]);
+    let unknown = "labels/web.yml:4:8: anything is no key of spec in a Deployment. Look for a typing mistake or a wrong \
+                   indentation. (unknown-key)\n";
+    ran.expect(
+        1,
+        &format!("{missing}{unknown}{wrong}"),
+        &["3 findings in 3 of 5 files"],
+    );
     place
         .run(&["validate", "prod/more/replicas.yml"])
         .expect(0, "", &["no findings in 1 file"]);
@@ -196,8 +203,7 @@ fn nothing_is_missing_in_a_patch_for_kustomize() {
         "part.yml",
         "apiVersion: apps/v1\nkind: Deployment\nspec: {replicas: 3}\n",
     );
-    let note =
-        "1 object without a selector and labels, taken for a part, so nothing is called missing: apps/v1 Deployment";
+    let note = "1 object that something else seems to complete, so nothing is called missing: apps/v1 Deployment";
     place.run(&["validate", "part.yml"]).expect(0, "", &[note]);
 }
 
@@ -285,10 +291,11 @@ items:
 ",
         ),
         // --set or another file brings the rest
-        ("chart/values.yaml", "imagee: x\n"),
+        ("chart/values.yaml", "imagee: x\npolicy:\n"),
         (
             "chart/values.schema.json",
-            r#"{"required": ["name"], "properties": {"image": {}}, "additionalProperties": false}"#,
+            r#"{"required": ["name", "policy"], "properties": {"image": {}, "policy": {"type": "string"}},
+                "additionalProperties": false}"#,
         ),
     ]);
     let line = "chart/values.yaml:1:1: imagee is no key of this file. Did you mean image? (unknown-key)\n";
