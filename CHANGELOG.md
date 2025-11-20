@@ -2,6 +2,12 @@
 
 What changed for users of ymlio, the newest version first.
 
+## 1.4, not released yet
+
+### Changed
+
+- After `rename`, the note names up to five other places with the old name. Before, it named the first one and counted the rest.
+
 ## 1.3, not released yet
 
 The most important changes:

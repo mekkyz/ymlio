@@ -331,13 +331,16 @@ fn note_elsewhere((tree, after): (&Tree, &Tree), keys: &[Key]) -> Option<Note> {
     let name = tree.value(keys.first()?.id);
     let is_name =
         |id: &NodeId| tree.node(*id).kind == Kind::Scalar && tree.value(*id) == name && !left_out.contains(id);
+    const MOST_SHOWN: usize = 5;
     let mut found = tree.roots().flat_map(|root| tree.below(root)).filter(is_name);
-    let first = found.next()?;
+    let places: Vec<NodeId> = found.by_ref().take(MOST_SHOWN).collect();
+    let first = *places.first()?;
+    let names: Vec<String> = places.iter().map(|id| path_of(after, *id).to_string()).collect();
     let more = match found.count() {
         0 => String::new(),
         count => format!(" and in {}", plural(count, "more place")),
     };
-    let note = Note::new(format!("{} is also at {}{more}", shown(&name), path_of(after, first)));
+    let note = Note::new(format!("{} is also at {}{more}", shown(&name), names.join(", ")));
     Some(note.at(tree.place_of(first)).advise(Advice::ChangeOthers))
 }
 
@@ -599,8 +602,13 @@ mod tests {
     #[test]
     fn notes_name_the_other_places_with_the_old_name() {
         let text = "s:\n  web: {}\n  db:\n    needs: [web]\nnets: {web: 1}\nx: a web\n";
-        let expected = "# line 4, column 13: web is also at s.db.needs[0] and in 1 more place\n";
+        let expected = "# line 4, column 13: web is also at s.db.needs[0], nets.web\n";
         assert!(rename(text, &["s.web"], "front").ends_with(expected));
+        let many = rename("a: 1\nb: [a, a, a, a, a, a, a]\n", &["a"], "z");
+        assert!(
+            many.ends_with("a is also at b[0], b[1], b[2], b[3], b[4] and in 2 more places\n"),
+            "{many}"
+        );
         // the path after the change
         let found = rename("web:\n  name: web\n", &["web"], "front");
         assert!(
