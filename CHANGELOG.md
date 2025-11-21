@@ -4,6 +4,11 @@ What changed for users of ymlio, the newest version first.
 
 ## 1.4, not released yet
 
+### Added
+
+- [SKILL.md](skills/ymlio/SKILL.md) has the usual commands for AI agents, in the open form that many of them read.
+  [How to use it](docs/scripts-and-agents.md#tell-an-agent-about-it)
+
 ### Changed
 
 - After `rename`, the note names up to five other places with the old name. Before, it named the first one and counted the rest.
