@@ -28,6 +28,11 @@ pub fn is_toml_name(name: &str) -> bool {
     end.is_some_and(|end| end.eq_ignore_ascii_case(".toml"))
 }
 
+/// True for a key that needs no quotes in TOML.
+pub fn is_bare_toml_key(key: &str) -> bool {
+    is_bare_key(key)
+}
+
 /// A path with keys in `'` as TOML writes them, such as `target.'cfg(unix)'.dependencies`, with `"` in their place.
 pub fn with_double_quotes(path: &str) -> String {
     let mut written = String::with_capacity(path.len() + 4);
@@ -126,6 +131,23 @@ impl Tree<'_> {
 
     pub(crate) fn origin(&self, id: NodeId) -> Option<Origin> {
         self.toml.as_ref()?.origins.get(&id).copied()
+    }
+
+    /// The lines of each table and of each list of tables, from its first header or key to the last one that follows
+    /// without another table between them. Empty in YAML.
+    pub fn table_spans(&self) -> HashMap<NodeId, Span> {
+        let mut found: HashMap<NodeId, (Span, usize)> = HashMap::new();
+        for (number, statement) in self.statements().iter().enumerate() {
+            let around = std::iter::successors(Some(statement.node), |id| self.parent(*id));
+            let is_table = |id: &NodeId| !matches!(self.origin(*id), None | Some(Origin::Inline));
+            for id in around.filter(|id| is_table(id) && self.parent(*id).is_some()) {
+                let (span, last) = found.entry(id).or_insert((statement.span, number));
+                if *last + 1 == number {
+                    (span.end, *last) = (statement.span.end, number);
+                }
+            }
+        }
+        found.into_iter().map(|(id, (span, _))| (id, span)).collect()
     }
 
     /// True if `id` is `around` or something in it.

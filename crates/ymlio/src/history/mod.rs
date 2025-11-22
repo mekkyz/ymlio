@@ -24,7 +24,7 @@ use std::hash::RandomState;
 use std::rc::Rc;
 use walk::{Aim, Before, End, Event, LeftOut, Walk};
 use ymlio_core::text::excerpt;
-use ymlio_core::{Problem, Result};
+use ymlio_core::{Problem, Result, is_toml_name};
 
 pub(crate) use git::find_program;
 pub(crate) use names::has_key_number;
@@ -100,6 +100,8 @@ pub struct Report {
     pub changes: Vec<Change>,
     /// The commits whose version of the file could not be read, each with the reason.
     pub skipped: Vec<(Option<Rc<Commit>>, String)>,
+    /// What the skipped versions should have been, `YAML` or `TOML`.
+    pub skipped_language: &'static str,
     /// The oldest commits of a shallow copy, if its history ends at them.
     pub ends: Vec<Rc<Commit>>,
     /// Notes for people, in whole sentences.
@@ -469,8 +471,19 @@ fn no_readable_version(walk: &Walk) -> Problem {
     }
     let count = walk.skipped.len();
     let reason = walk.skipped.values().next().cloned().unwrap_or_default();
-    let message = format!("none of the {count} versions can be read as YAML: {reason}");
+    let language = skipped_language(walk);
+    let message = format!("none of the {count} versions can be read as {language}: {reason}");
     Problem::new("unreadable", message, "")
+}
+
+fn skipped_language(walk: &Walk) -> &'static str {
+    let is_toml = |(file, _): &(FileId, CommitId)| is_toml_name(walk.repository.name(*file));
+    let count = walk.skipped.keys().filter(|version| is_toml(version)).count();
+    match count {
+        0 => "YAML",
+        _ if count == walk.skipped.len() => "TOML",
+        _ => "YAML or TOML",
+    }
 }
 
 struct Builder<'all, 'run> {
@@ -627,6 +640,7 @@ impl Builder<'_, '_> {
             has_other_place: false,
             changes,
             skipped,
+            skipped_language: skipped_language(walk),
             ends,
             notes,
             removed: 0,
@@ -661,9 +675,10 @@ fn explain_changes(report: &Report) -> Vec<String> {
             .map(|(commit, _)| short(commit))
             .collect();
         let more = if report.skipped.len() > MOST_SHOWN { ", ..." } else { "" };
+        let language = report.skipped_language;
         let what = match report.skipped.len() {
-            1 => "1 version is not valid YAML and was".to_string(),
-            count => format!("{count} versions are not valid YAML and were"),
+            1 => format!("1 version is not valid {language} and was"),
+            count => format!("{count} versions are not valid {language} and were"),
         };
         notes.push(format!(
             "{what} skipped, a change in it is listed at the next one: {}{more}",

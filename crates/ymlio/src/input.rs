@@ -194,7 +194,7 @@ pub(crate) fn refuse_toml(name: &str, text: &str) -> Result<()> {
     if !reads_as_toml(name, text) {
         return Ok(());
     }
-    let message = "this is TOML, and only get, paths, set, delete, lint and diff can read it";
+    let message = "this is TOML, and only get, paths, set, delete, lint, diff and log can read it";
     Err(Failure::new(message).in_file(name))
 }
 

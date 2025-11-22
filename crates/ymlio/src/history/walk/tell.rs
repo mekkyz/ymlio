@@ -308,7 +308,7 @@ impl Walk<'_> {
         Piece {
             value: is_single.then(|| self.names.text(entry.written).to_string()),
             raw: snapshot.raw_value(entry).to_string(),
-            type_name: type_name(entry, self.names).to_string(),
+            type_name: type_name(snapshot, entry, self.names).to_string(),
             values: if entry.is_value {
                 1
             } else {

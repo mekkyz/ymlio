@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use ymlio_core::{Path, Problem, Result, Step as CoreStep};
+use ymlio_core::{Path, Problem, Result, Step as CoreStep, is_bare_toml_key};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(super) struct TextId(u32);
@@ -65,6 +65,8 @@ pub(super) struct Names {
     numbered_keys: HashSet<TextId>,
     /// Some versions were read with numbers where names are needed.
     pub(super) is_outdated: bool,
+    /// A version was TOML, so keys are written with the quotes that TOML needs.
+    pub(super) has_toml: bool,
     /// Nothing is read again, so the numbers stay.
     pub(super) is_last_attempt: bool,
 }
@@ -88,6 +90,7 @@ impl Names {
             variable_keys: HashSet::new(),
             numbered_keys: HashSet::new(),
             is_outdated: false,
+            has_toml: false,
             is_last_attempt: false,
         }
     }
@@ -222,6 +225,10 @@ impl Names {
                 Step::Document(DocumentName::Only) => {}
                 Step::Document(DocumentName::Object(name)) => document = Some(self.text(name).to_string()),
                 Step::Document(DocumentName::Number(number)) => document = Some(number.to_string()),
+                Step::Key(key) if self.has_toml && !is_bare_toml_key(self.text(key)) => {
+                    let dot = if shown.is_empty() { "" } else { "." };
+                    shown.push_str(&format!("{dot}\"{}\"", escaped(self.text(key))));
+                }
                 Step::Key(key) => shown.push_str(&show_key(self.text(key), shown.is_empty())),
                 Step::Entry(field, name) => shown.push_str(&show_entry(field, self.text(name))),
                 Step::Number(number) => shown.push_str(&format!("[{number}]")),
@@ -255,10 +262,14 @@ fn show_entry(field: Field, name: &str) -> String {
 
 fn quote_if_needed(name: &str) -> String {
     if name.contains(['"', '\\', ']', '[', '=']) || name.chars().any(|character| character.is_control()) {
-        format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+        format!("\"{}\"", escaped(name))
     } else {
         name.to_string()
     }
+}
+
+fn escaped(name: &str) -> String {
+    name.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 /// Comes after a key that is there again.

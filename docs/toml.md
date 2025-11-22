@@ -98,6 +98,30 @@ $ ymlio diff old/Cargo.toml Cargo.toml
 
 In `git diff` it works [as for YAML](diff.md#in-git-diff), with the line `*.toml diff=ymlio`.
 
+## Who changed a version
+
+[`ymlio log`](log.md) lists the commits that changed a value, here in the history of a small library. A commit that only sorted the file or
+wrote a table in another way is not in the list:
+
+<!-- run
+commit() { GIT_AUTHOR_NAME=$1 GIT_COMMITTER_NAME=$1 GIT_AUTHOR_EMAIL=$1@example.org GIT_COMMITTER_EMAIL=$1@example.org GIT_AUTHOR_DATE="$2 10:00:00 +0000" GIT_COMMITTER_DATE="$2 10:00:00 +0000" git commit -q -m "$3"; }
+mkdir library && cd library && git init -q
+printf '[package]\nname = "library"\n\n[dependencies]\nrand = "0.8"\nserde = "1.0"\n' > Cargo.toml
+git add -A && commit Ada 2026-01-12 "a library"
+printf '[package]\nname = "library"\n\n[dependencies]\nrand = "0.9"\nserde = "1.0"\n' > Cargo.toml
+git add -A && commit Sam 2026-02-03 "new random numbers"
+printf '[dependencies]\nserde = "1.0"\nrand = "0.9"\n\n[package]\nname = "library"\n' > Cargo.toml
+git add -A && commit Sam 2026-03-20 "sort"
+cd ..
+-->
+```console
+$ ymlio log library/Cargo.toml dependencies.rand
+2026-02-03  677eadf5  Sam  changed  "0.8" -> "0.9"  new random numbers
+2026-01-12  a2a5a5df  Ada  added    "0.8"           a library
+```
+
+If the file was YAML before and got its new name when it became TOML, the list goes on with the YAML file.
+
 ## In a script
 
 The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a-toml-file) change TOML files in the same way.
@@ -118,6 +142,8 @@ The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a
 - `delete` takes the comments directly above an entry with it, and for a whole table also the ones directly below its last line. Comments at
   the start of the file stay.
 - ymlio reads TOML 1.1. A program that only knows 1.0 can refuse a file that ymlio accepts.
+- `log` and `diff` write a key such as `"cfg(unix)"` with its quotes. All commands take a path with or without them.
+- In `log`, an item such as `"attrs==24.1"` is known by its number, and not by the name in front of the `=` as in YAML.
 - With `--format json`, `get` and `paths` give the data in JSON. A date is a text there, and so are `inf` and `nan`.
 - `lint` finds mistakes, versions that lose their last zero, such as `rust-version = 1.80`, very long numbers and invisible characters.
 
@@ -126,8 +152,10 @@ Before a file is written, the new text is read twice, by ymlio and by
 
 ## What does not work yet
 
-- Only `get`, `paths`, `set`, `delete`, `lint` and `diff` know TOML. All other commands and the interactive view say so and change nothing.
-- Standard input (`-`) is always read as YAML, because it has no name.
+- Only `get`, `paths`, `set`, `delete`, `lint`, `diff` and `log` know TOML. All other commands and the interactive view say so and change nothing.
+- Standard input (`-`) is read as YAML, because it has no name. Only `diff` reads it like the other file.
+- `Cargo.lock`, `poetry.lock` and `uv.lock` are TOML too, but ymlio reads only a file that ends with `.toml` as TOML.
+- If the parts of a table stand apart in the file, `log --patch` shows only the first part when the whole table comes or goes.
 - Many places of one file in one call are slow, because each change is checked on its own: twice the places take four times as long.
 - A whole table such as `[dependencies]` cannot be replaced, only the values in it.
 - In `{ a.b = 1, x = 2, a.c = 3 }`, where the parts of `a` stand apart, nothing in `a` can be deleted.
