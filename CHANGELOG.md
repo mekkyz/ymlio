@@ -12,6 +12,8 @@ What changed for users of ymlio, the newest version first.
   has types for TypeScript and needs Node 18 or newer. It is new too.
 - Both also read and change [TOML files](docs/toml.md) such as `pyproject.toml`, with the same calls.
 - In both, an error has the line and a `code` such as `missing` or `other-type`, which stays also when a message changes.
+- `diff` compares [TOML files](docs/toml.md#compare-two-versions) by meaning, also in `git diff`, and `log` shows
+  [who changed a value](docs/toml.md#who-changed-a-version) in one, also if the file was YAML before.
 - For TOML, `get` and `paths` print JSON too, `set` writes a version for Cargo or Python as a text, and a path can have the quotes of the
   file, as in `target.'cfg(unix)'.dependencies.libc`.
 
