@@ -374,7 +374,7 @@ port: 80
 port: 8080
 >>>>>>> other
 -> 2:1 merge-conflict: this line is a mark of a merge conflict in git
-   keep one of the two versions and remove the lines with <<<<<<<, ======= and >>>>>>>
+   put both changes together or keep one of them, and remove the lines with <<<<<<<, ======= and >>>>>>>
 -> 5:1 double-key: the key "port" appears twice, on line 3 and on line 5
    remove one of them
 === spaces from a web page

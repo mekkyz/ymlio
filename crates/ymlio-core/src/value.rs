@@ -71,6 +71,15 @@ impl Tree<'_> {
         })
     }
 
+    /// The tag in short, such as `str`, `map` or `!Ref`. A `{{ name }}` without quotes counts as a text.
+    pub fn type_name(&self, id: NodeId) -> String {
+        if self.bare_action(id).is_some() {
+            return "str".into();
+        }
+        let tag = self.tag(id);
+        tag.strip_prefix("tag:yaml.org,2002:").unwrap_or(&tag).to_string()
+    }
+
     /// Compares with a tag of YAML itself, such as `str`. The tag `!my:str` is not one.
     pub fn is_tagged(&self, id: NodeId, name: &str) -> bool {
         self.tag(id).strip_prefix("tag:yaml.org,2002:") == Some(name)

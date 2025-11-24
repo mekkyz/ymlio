@@ -5,17 +5,20 @@ Remove keys or items, every other line stays the same.
 ```text
 ymlio delete FILE PATH... [OPTIONS]
 ymlio delete FILE:LINE [OPTIONS]
+ymlio delete FILE --document NUMBER|NAME [OPTIONS]
 ```
 
 All entries are removed or none. If nothing is left in a map or a list, it becomes `{}` or `[]`.
 
 Comments above, beside and directly below an entry go with it, and a note names the ones below. If the next entry follows them without a blank line, the ones in its column belong to it and stay. Comments after a blank line always stay, but a blank line at the end of a text behind `|+` or `>+` is a part of the text.
 
+If a merge key (`<<`) brings the same key from another map, that value counts afterwards, and a note says so.
+
 All paths refer to the file as it is now, so `a[0]` `a[1]` are the first two items, and `a[*]` is every item. `FILE` can be a folder or a pattern in quotes, then the entries are removed in all files that have them, or in none.
 
 `--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries: with the path `services[*].ports`, `--without` `services[*].restart` is about the services that have no restart.
 
-With `-` as `FILE`, the changed text is printed. `FILE:LINE` is the value on this line.
+Without `PATH`, `--document` removes a whole document with its comments. One at the top of the file stays, or a note says that it goes. `FILE:LINE` is the value on this line, also one of two equal keys. With `-` as `FILE`, the text is printed.
 
 ## Examples
 
@@ -72,6 +75,24 @@ k8s/web.yml:4   spec.replicas  removed
 2 values in 2 files changed
 ```
 
+Without a path, `--document` removes a whole object with its comments, one object at a time. The licence or another comment at the top of
+the file stays:
+
+<!-- run
+printf '# The shop\n\nkind: Service\nmetadata: {name: web}\n---\nkind: Deployment\nmetadata: {name: web}\n' > k8s.yml
+-->
+```console
+$ ymlio delete k8s.yml --document Service/web
+note: k8s.yml: document 1, Service/web, is deleted
+changed k8s.yml (2 lines removed, 5 stay exactly as they are)
+$ cat k8s.yml
+# The shop
+
+---
+kind: Deployment
+metadata: {name: web}
+```
+
 With `-`, the changed text is printed and no file is written:
 
 <!-- not run: needs a cluster -->
@@ -88,6 +109,12 @@ The guide shows this together with `set`: [Change a YAML value and keep comments
 `-n`, `--dry-run`
 
 Show the changed lines, write nothing.
+
+### `--format`
+
+`--format <text|json>`
+
+How to show what changed.
 
 ### `--document`
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::parse;
+use crate::{is_yaml_name, parse};
 
 const SITE: &str = "# file\nname: demo\n\nservices: # all\n  # the page\n  web:\n    image:   nginx:1.25   # pinned\n    ports: [\"80:80\", 443]\n\n  db:\n      image: postgres\n      # - below\n\n# end\nvolumes:\n  data:\n";
 
@@ -80,6 +80,24 @@ fn the_three_dots_above_a_percent_sign_stay_without_their_document() {
     ] {
         let found = back(&format!("{text}{end}"), &options, &[("document-2.yml", "gone")]).unwrap();
         assert_eq!(found.changed.text, format!("{expected}{end}"), "{text:?}");
+    }
+}
+
+#[test]
+fn a_document_between_others_goes_without_a_change_to_them() {
+    let options = PutBackOptions {
+        deletes_missing: true,
+        ..Default::default()
+    };
+    for (text, expected) in [
+        ("a: |+\n  x\n\n---\nb: 1\n...\n---\nc: 1\n", "a: |+\n  x\n\n---\nc: 1\n"),
+        ("a: 1\n---\nb: 1\n...\nc: 1\n", "a: 1\n...\nc: 1\n"),
+        // a script can count on this empty line, it was there in 1.1.0
+        ("a: 1\n---\nb: 1\n...\n---\nc: 1\n", "a: 1\n\n---\nc: 1\n"),
+        ("a: 1\n---\nb: 1\n---\nc: 1\n", "a: 1\n---\nc: 1\n"),
+    ] {
+        let found = back(text, &options, &[("document-2.yml", "gone")]).unwrap();
+        assert_eq!(found.changed.text, expected, "{text:?}");
     }
 }
 

@@ -1,8 +1,8 @@
 //! Finds out which marks, comments and lines belong to an entry.
 
 use crate::change::{Edit, apply};
-use crate::editor::TruePath;
-use crate::lines::{count_breaks, first_break, is_first_on_line, line_end, next_line, slice, text_start};
+use crate::editor::{Moves, TruePath};
+use crate::lines::{blank_lines_between, count_breaks, is_first_on_line, line_end, next_line, slice, text_start};
 use crate::problem::Result;
 use crate::text::Span;
 use crate::tree::{Comment, Kind, Node, NodeId, Style, TokenKind, Tree};
@@ -43,6 +43,8 @@ pub(crate) struct Places<'text> {
     pub(crate) newline: &'text str,
     /// Where a piece of a text belongs, see `together.rs`.
     pub(crate) true_path: TruePath,
+    /// Leads to the text before the call, if this one is newer.
+    pub(crate) moves: Option<&'text Moves<'text>>,
     /// Many questions are about the same map.
     known: RefCell<Known>,
 }
@@ -61,10 +63,22 @@ impl<'text> Places<'text> {
             tree,
             text: tree.text(),
             comments: tree.all_comments(),
-            newline: first_break(tree.text()),
+            newline: tree.first_break(),
             true_path: TruePath::default(),
+            moves: None,
             known: RefCell::default(),
         }
+    }
+
+    pub(crate) fn with_moves(self, moves: &'text Moves<'text>) -> Places<'text> {
+        let moves = Some(moves);
+        Places { moves, ..self }
+    }
+
+    /// The line that a message names.
+    pub(crate) fn true_line(&self, at: u32) -> usize {
+        let place = self.tree.place(at);
+        self.moves.map_or(place, |moves| moves.true_place(place)).line
     }
 
     pub(crate) fn node(&self, id: NodeId) -> &'text Node {
@@ -289,6 +303,10 @@ impl<'text> Places<'text> {
     }
 
     fn first_comment_of(&self, collection: NodeId) -> usize {
+        if self.tree.is_json() {
+            // comments outside of the brackets are about the whole collection
+            return self.node(collection).span.start as usize + 1;
+        }
         match self.entry_of(collection) {
             None => self.region(self.node(collection).document as usize).span.start as usize,
             Some(entry) if entry.key == Some(collection) => self.start(collection),
@@ -297,6 +315,9 @@ impl<'text> Places<'text> {
     }
 
     fn last_comment_of(&self, mut collection: NodeId) -> usize {
+        if self.tree.is_json() {
+            return self.end(collection);
+        }
         loop {
             let Some(owner) = self.tree.parent(collection) else {
                 return self.region(self.node(collection).document as usize).span.end as usize;
@@ -336,7 +357,7 @@ impl<'text> Places<'text> {
         let end_before = before
             .last()
             .map_or(self.end(previous.value), |comment| comment.span.end as usize);
-        if is_flow || self.has_blank_line(end_before, start) {
+        if is_flow && !self.tree.is_json() || self.has_blank_line(end_before, start) {
             return start;
         }
         // comments directly below an entry belong to it if an empty line follows
@@ -348,6 +369,10 @@ impl<'text> Places<'text> {
     }
 
     pub(crate) fn has_blank_line(&self, start: usize, end: usize) -> bool {
+        if self.tree.is_json() {
+            // a comma can stand alone on its line
+            return blank_lines_between(slice(self.text, start, end)) > 0;
+        }
         // block text already ends after its line break
         let needed = if start > 0 && slice(self.text, start - 1, start) == "\n" {
             1
@@ -386,6 +411,8 @@ impl<'text> Places<'text> {
             document.span.start as usize + 3
         } else if document.has_start_mark {
             document.span.start as usize
+        } else if number > 0 {
+            span.start as usize
         } else {
             // only the first document can have a ... in its own region
             let mark = self.last_end_mark(document.span.start as usize);
@@ -520,6 +547,13 @@ impl<'text> Places<'text> {
             leaf = last;
         }
         leaf
+    }
+
+    /// True if it ends with a text behind `|+` or `>+`. An empty line below would become a part of it.
+    pub(crate) fn keeps_empty_lines(&self, id: NodeId) -> bool {
+        let leaf = self.last_leaf(id);
+        let start = self.node(leaf).span.start as usize;
+        self.is_block_text(leaf) && slice(self.text, start, self.header_end(leaf)).contains('+')
     }
 }
 

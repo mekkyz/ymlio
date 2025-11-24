@@ -50,6 +50,16 @@ impl Tree<'_> {
         found
     }
 
+    /// The keys of a map that are equal to one of them, in source order and without this one.
+    pub(crate) fn twins(&self, map: NodeId, key: NodeId) -> Vec<NodeId> {
+        let Some(identity) = self.identity(key) else {
+            return Vec::new();
+        };
+        let keys = self.entries(map).map(|(other, _)| other);
+        keys.filter(|other| *other != key && self.identity(*other).as_ref() == Some(&identity))
+            .collect()
+    }
+
     /// A problem for each of the [`double_keys`](Tree::double_keys).
     pub fn double_key_problems(&self) -> Vec<Problem> {
         let problem = |double: DoubleKey| {

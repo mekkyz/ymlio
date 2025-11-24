@@ -13,7 +13,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use ymlio_core::reader::{Form, read};
 use ymlio_core::text::{Lines, decode, line_start};
-use ymlio_core::{Problem, Result, Span, parse};
+use ymlio_core::{Json, Problem, Result, Span, parse_as};
 
 /// What is at a place. Two of them are equal if every program reads the same.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -118,6 +118,7 @@ pub(super) struct Snapshot {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Reading<'run> {
     pub(super) has_comments: bool,
+    pub(super) json: Json,
     pub(super) hasher: &'run RandomState,
 }
 
@@ -127,7 +128,7 @@ impl Snapshot {
             Ok(text) => text,
             Err(error) => return Err(decode(error.as_bytes()).err().unwrap_or_else(unreadable)),
         };
-        let tree = parse(&text).valid()?;
+        let tree = parse_as(&text, reading.json).valid()?;
         let mut flat = Flat::new(&tree, names, reading);
         flat.find_variable_keys();
         flat.read_documents(Care::Usual);

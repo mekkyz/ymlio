@@ -16,18 +16,26 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 
 - [Split a Compose file and put it back](way-back.md): your `compose.yml` has become too long
 - [Split a Kubernetes manifest](documents.md): one file holds many objects with `---` between them
-- [Change a value and keep the comments](changing-values.md): one line should change and nothing else, or the same key at every service
-- [Update an image version from a script](image-versions.md): your build made a new image, and the manifests need its version
+- [Include one YAML file in another](include.md): your program reads only one file, or has its own word for it
+- [Change a value and keep the comments](changing-values.md): one line should change, one key at every service, a name or the order
+- [Keep blank lines with yq](yq-blank-lines.md): yq changes more lines than you want
+- [Update an image tag from a script](image-versions.md): your build made a new image, and the manifests need its tag
+- [kustomize edit set image in another folder](kustomize-edit.md): you do not want to change the folder for each overlay
 - [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
+- [Change JSON files and keep their comments](json.md): `tsconfig.json` has comments, and many tools refuse them or throw them away
 - [Change the YAML at the top of Markdown files](markdown.md): the pages of your site have a title and a date there
 - [Find out who changed a value](log.md): `git blame` only shows who formatted the file
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
+- [ymlio for scripts and AI agents](scripts-and-agents.md): a program changes your files, and you want small changes that it can check
 - [Check files in GitHub Actions and before a commit](github-actions.md): mistakes should not reach the server
 
 ## When something goes wrong
 
 - [Error messages and what to do](problems.md): a program refuses your file
-- [Why no is false and 3.10 is 3.1](surprising-values.md): the file loads, but a value arrives as something else
+- [Solve a git conflict in a YAML file](merge.md): the file has lines with `<<<<<<<` in it
+- [Why no is false and 3.10 is 3.1](surprising-values.md): a value arrives as something else, and when a text needs quotes
+- [ymlio, yamllint and ryl](yamllint-and-ryl.md): you want to know which program finds what
+- [Get lost comments back](lost-comments.md): a script or an editor wrote the file again
 
 ## Commands
 
@@ -40,7 +48,7 @@ Every command with its flags, the same text as in `--help`.
 - [How to write a path](path-syntax.md): a key has a dot in it, or you want one item of a list or all of them
 - [Keys of the interactive view](view.md): you have opened a file with `ymlio FILE`
 - [The rules of lint](lint.md): you want to know why something is reported, or allow it
-- [Exit codes, JSON and JSON Patch](programs.md): a script works with the answers of ymlio
+- [Exit codes, JSON and JSON Patch](programs.md): a script or an AI agent works with the answers of ymlio
 - [Links, permissions and stopped runs](files.md): a file is a link or read-only, or ymlio was killed
 - [What stays stable](stability.md): what an update can change, and what it cannot
 - [Coming from version 0.1](coming-from-0.1.md): your scripts use the old commands

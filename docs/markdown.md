@@ -1,7 +1,7 @@
 # Change the YAML at the top of Markdown files
 
-Pages for a site made with Hugo or Jekyll often start with YAML between two lines of `---`, called front matter. ymlio reads it, and a
-change there leaves every byte below it as it is.
+Pages for a site made with Hugo or Jekyll, or a file such as `SKILL.md`, often start with YAML between two lines of `---`, called front
+matter. ymlio reads it, and a change there leaves every byte below it as it is.
 
 <!-- file: content/first.md -->
 ```markdown
@@ -29,7 +29,8 @@ tags: [news, "team", shop]
 ---
 ```
 
-The names end with `.md`, `.markdown` or `.mdx`. `paths`, `why`, `delete`, `patch`, `edit`, `lint` and `diff` work in the same way.
+The names end with `.md`, `.markdown` or `.mdx`. `paths`, `why`, `delete`, `rename`, `move`, `sort`, `patch`, `edit`, `lint` and `diff`
+work in the same way, and so does `--format json`.
 
 ## All pages at once
 
@@ -70,7 +71,9 @@ note: content/README.md has no YAML at the top and is left out
 
 Either all files change or none.
 
-`lint` also finds a merge conflict that git left in the text below.
+`paths`, `delete`, `rename`, `move` and `sort` take a pattern too. A pattern with `**` leaves out `node_modules`, unless it has this name.
+
+`lint` also finds a merge conflict that git left in the text below. `ymlio lint FILE --repair` repairs only the YAML at the top.
 
 ## Where the YAML ends
 

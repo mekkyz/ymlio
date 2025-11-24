@@ -3,6 +3,7 @@
 use crate::failure::{Failure, Result};
 use clap::ArgMatches;
 use clap::parser::ValueSource;
+use std::cell::RefCell;
 use std::iter::repeat_n;
 use ymlio_core::suggest::closest;
 
@@ -64,14 +65,53 @@ impl Call {
         Ok(())
     }
 
+    /// The whole command with another word in place of the wrong one, or only this word if the wrong one is there twice.
     pub(crate) fn corrected(&self, wrong: &str, right: &str) -> String {
-        corrected(&self.arguments, wrong, right)
+        if self.is_unclear(wrong) {
+            return shell_word(right);
+        }
+        corrected_from(self.start_of_paths(wrong), &self.arguments, wrong, right)
+    }
+
+    /// Behind the name of the command, and behind the file if a path has the same name, because then only the path is wrong.
+    fn start_of_paths(&self, wrong: &str) -> usize {
+        let start = usize::from(self.arguments.first().is_some_and(|word| word == self.name));
+        let words = (1..).zip(&self.arguments).skip(start);
+        let mut same = words.filter(|(_, word)| *word == wrong);
+        match (same.next(), same.next()) {
+            (Some((file, _)), Some(_)) if std::path::Path::new(wrong).exists() => file,
+            _ => start,
+        }
+    }
+
+    /// True if a word is there more than once, so that nobody knows which one is wrong. A VALUE can be equal to a path.
+    pub(crate) fn is_unclear(&self, wrong: &str) -> bool {
+        self.count(wrong) > 1
+    }
+
+    /// How often a word is there, alone or behind a flag such as `--where=`.
+    fn count(&self, wrong: &str) -> usize {
+        let words = self.arguments.iter().skip(self.start_of_paths(wrong));
+        words
+            .filter(|word| !wrong.is_empty() && flag_before(word, wrong).is_some())
+            .count()
+    }
+
+    /// The same with one more word at the end, also if that starts with a minus.
+    pub(crate) fn corrected_with(&self, wrong: &str, right: &str, last: &str) -> String {
+        let is_flag = last.len() > 1 && last.starts_with('-') && !super::numbers::is_value(last);
+        let needs_end = is_flag && !self.arguments.iter().any(|word| word == "--");
+        let end = if needs_end { "-- " } else { "" };
+        format!("{} {end}{}", self.corrected(wrong, right), shell_word(last))
     }
 
     /// The same without one flag.
     pub(crate) fn corrected_without(&self, flag: &str, wrong: &str, right: &str) -> String {
+        if self.is_unclear(wrong) {
+            return shell_word(right);
+        }
         let others = self.arguments.iter().filter(|word| *word != flag).cloned();
-        corrected(&others.collect::<Vec<_>>(), wrong, right)
+        corrected_from(self.start_of_paths(wrong), &others.collect::<Vec<_>>(), wrong, right)
     }
 
     pub(crate) fn unknown_word(&self, message: String, typed: &str, known: &[&str]) -> Failure {
@@ -91,46 +131,73 @@ impl Call {
         format!("did you mean {command}")
     }
 
-    /// The whole command with all words that are the wrong one corrected.
+    /// The whole command with the same path or condition corrected wherever it is.
     pub(crate) fn did_you_mean_everywhere(&self, wrong: &str, right: &str) -> String {
-        let count = self.arguments.iter().filter(|word| *word == wrong).count();
-        let correct = |word: &String| if word == wrong { right } else { word }.to_string();
-        let arguments: Vec<String> = self.arguments.iter().map(correct).collect();
-        if count > 1 {
-            format!("did you mean {}", corrected(&arguments, "", ""))
-        } else {
-            self.did_you_mean(wrong, right)
+        let count = self.count(wrong);
+        if count < 2 || self.is_value(wrong) {
+            return self.did_you_mean(wrong, right);
         }
+        let command = self.corrected_words(&vec![(wrong, right); count]);
+        format!("did you mean {}", command.unwrap_or_else(|| shell_word(right)))
     }
 
-    /// The whole command with several other words, each in place of the first one that is the wrong one.
-    pub(crate) fn corrected_words(&self, words: &[(&str, &str)]) -> String {
+    /// True for a VALUE of `set`.
+    fn is_value(&self, word: &str) -> bool {
+        if self.name != "set" {
+            return false;
+        }
+        let words = self.values("words");
+        // FILE:LINE has a value and no path
+        words.iter().rev().step_by(2).any(|value| value == word)
+    }
+
+    /// The whole command with several other words, `None` if a wrong one is there more often than it is corrected.
+    pub(crate) fn corrected_words(&self, words: &[(&str, &str)]) -> Option<String> {
         let mut arguments = self.arguments.clone();
         for (wrong, right) in words {
-            // the word alone, or behind a flag such as --without=
-            let flag = |word: &String| {
-                let flag = word.strip_suffix(wrong)?;
-                let is_flag = flag.is_empty() || (flag.starts_with("--") && flag.ends_with('='));
-                is_flag.then(|| flag.to_string())
-            };
+            if self.count(wrong) > words.iter().filter(|(other, _)| other == wrong).count() {
+                return None;
+            }
             if let Some((word, flag)) = arguments
                 .iter_mut()
-                .find_map(|word| flag(word).map(|flag| (word, flag)))
+                .skip(self.start_of_paths(wrong))
+                .find_map(|word| flag_before(word, wrong).map(str::to_string).map(|flag| (word, flag)))
             {
                 *word = flag + right;
+            }
+        }
+        Some(corrected(&arguments, "", ""))
+    }
+
+    /// The whole command with other words, each in place of the last one that is the wrong one.
+    pub(crate) fn corrected_from_the_end(&self, words: &[(&str, &str)]) -> String {
+        let mut arguments = self.arguments.clone();
+        for (wrong, right) in words {
+            if self.count(wrong) > words.iter().filter(|(other, _)| other == wrong).count() {
+                return shell_word(right);
+            }
+            let Some(at) = arguments.iter().rposition(|word| word == wrong) else {
+                continue;
+            };
+            arguments.remove(at);
+            if right.starts_with('-') && !arguments.iter().any(|word| word == "--") {
+                arguments.extend(["--".to_string(), (*right).to_string()]);
+            } else {
+                arguments.insert(at, (*right).to_string());
             }
         }
         corrected(&arguments, "", "")
     }
 
-    /// The whole command with another flag and word in place of a flag and its value.
-    pub(crate) fn did_you_mean_flag(&self, (flag, word): (&str, &str), (other, right): (&str, &str)) -> String {
+    /// The whole command with other flags and words in place of a flag and its value.
+    pub(crate) fn did_you_mean_flag(&self, (flag, word): (&str, &str), right: &[&str]) -> String {
         let mut arguments = self.arguments.clone();
+        let right = right.iter().map(ToString::to_string);
         let joined = format!("{flag}={word}");
         if let Some(at) = arguments.iter().position(|argument| *argument == joined) {
-            arguments.splice(at..=at, [other.to_string(), right.to_string()]);
+            arguments.splice(at..=at, right);
         } else if let Some(at) = arguments.windows(2).position(|pair| pair == [flag, word]) {
-            arguments.splice(at..at + 2, [other.to_string(), right.to_string()]);
+            arguments.splice(at..at + 2, right);
         }
         format!("did you mean {}", corrected(&arguments, "", ""))
     }
@@ -143,10 +210,65 @@ impl Call {
         format!("did you mean {}", corrected(&arguments, "", ""))
     }
 
+    /// The whole command with another path and one more condition.
+    pub(crate) fn with_condition(&self, typed: &str, path: &str, condition: &str) -> String {
+        let correct = |word: &String| if word == typed { path } else { word }.to_string();
+        let arguments: Vec<String> = self.arguments.iter().map(correct).collect();
+        with_flag(&arguments, &format!("--where {}", shell_word(condition)))
+    }
+
+    /// The tip for a key that is missing, empty for `--tag`, which adds nothing.
+    pub(crate) fn create_adds_it(&self) -> String {
+        if self.has("tag") {
+            return String::new();
+        }
+        format!("{} adds it", self.with("--create"))
+    }
+
     /// The whole command with one more flag, in front of a `--`.
     pub(crate) fn with(&self, flag: &str) -> String {
         with_flag(&self.arguments, flag)
     }
+}
+
+/// What stands in front of a word: nothing, or a flag such as `--without=`.
+fn flag_before<'word>(word: &'word str, wrong: &str) -> Option<&'word str> {
+    let flag = word.strip_suffix(wrong)?;
+    (flag.is_empty() || flag.starts_with("--") && flag.ends_with('=')).then_some(flag)
+}
+
+thread_local! {
+    static SUGGESTED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static EXAMPLES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Remembers the corrected command for `--format json`, because a tip has words around it.
+pub(crate) fn suggested(command: String) -> String {
+    SUGGESTED.with_borrow_mut(|all| all.push(command.clone()));
+    command
+}
+
+/// Remembers a tip whose command is no correction: one for the first of several documents, or one that writes in spite of a stop.
+pub(crate) fn example(tip: String) -> String {
+    EXAMPLES.with_borrow_mut(|all| all.push(tip.clone()));
+    tip
+}
+
+/// What was typed, corrected and with all its flags, if the tip has it. `None` for any other command, because a script could run it.
+pub(crate) fn command_in(tip: &str) -> Option<String> {
+    if EXAMPLES.with_borrow(|all| all.iter().any(|one| one == tip)) {
+        return None;
+    }
+    let meant = tip
+        .strip_prefix("did you mean ")
+        .filter(|rest| rest.starts_with("ymlio "));
+    let longest = || {
+        SUGGESTED.with_borrow(|all| {
+            let found = all.iter().filter(|command| tip.contains(command.as_str()));
+            found.max_by_key(|command| command.len()).cloned()
+        })
+    };
+    meant.map(str::to_string).or_else(longest)
 }
 
 fn with_flag(arguments: &[String], flag: &str) -> String {
@@ -160,17 +282,23 @@ fn with_flag(arguments: &[String], flag: &str) -> String {
         command.push(' ');
         command.push_str(&shell_word(word));
     }
-    command
+    suggested(command)
 }
 
 /// The command with one word replaced, ready to paste into a shell.
 pub(crate) fn corrected(arguments: &[String], wrong: &str, right: &str) -> String {
+    corrected_from(0, arguments, wrong, right)
+}
+
+/// The same without a look at the words before `start`.
+fn corrected_from(start: usize, arguments: &[String], wrong: &str, right: &str) -> String {
     const LONGEST: usize = 200;
     let mut is_done = wrong.is_empty();
     let mut words = vec!["ymlio".to_string()];
-    for argument in arguments {
+    for (number, argument) in arguments.iter().enumerate() {
         let flag = argument.split_once('=').filter(|(flag, _)| flag.starts_with("--"));
         let word = match flag {
+            _ if number < start => argument.clone(),
             _ if !is_done && argument == wrong => {
                 is_done = true;
                 right.to_string()
@@ -188,7 +316,7 @@ pub(crate) fn corrected(arguments: &[String], wrong: &str, right: &str) -> Strin
     if is_long && !right.is_empty() {
         shell_word(right)
     } else {
-        command
+        suggested(command)
     }
 }
 

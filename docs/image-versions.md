@@ -1,6 +1,6 @@
-# Update an image version from a script or GitHub Actions
+# Update an image tag in YAML from a script or GitHub Actions
 
-`ymlio set` writes the new version of an image into your manifests and leaves every other line alone, with its comments.
+`ymlio set` writes the new tag of an image into your manifests and leaves every other line alone, with its comments.
 
 In a Compose file it is one line:
 
@@ -120,6 +120,33 @@ k8s/web/deployment.yaml:12	spec.template.spec.containers[1].image
 Templates with lines such as `{{- if }}` are left out, and `set` names them. The exit code is still 0, so let the script look for the old
 version with `grep -r fluent-bit:3.1.0 k8s` too.
 
+## A release with many images
+
+If all your images get the same new tag, `--tag` keeps the name of each one. `*` stands for any letters, so `ghcr.io/shop/*` leaves the
+images of others alone:
+
+```console
+$ ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.1.0' --tag
+k8s/cart/all.yaml:10        spec.template.spec.containers[0].image  changed
+k8s/web/deployment.yaml:10  spec.template.spec.containers[0].image  changed
+2 values in 2 files changed
+$ ymlio get k8s '[**].image' | sort -u
+fluent/fluent-bit:3.1.9
+ghcr.io/shop/cart:2.1.0
+ghcr.io/shop/web:2.1.0
+```
+
+Only a text can be an image, so a number, `true` or `actions/checkout@v4` at the same path stays. The rest depends on what is there now:
+
+- **A variable in the name:** `${REGISTRY}/web:2.0` becomes `${REGISTRY}/web:2.1.0`. The name is compared as it is written, so `*/web` fits
+  here and `ghcr.io/shop/*` does not.
+- **A variable as the tag**, such as `web:${TAG}`, or as all of it, such as `${IMAGE}`: the image stays as it is, and a note counts them.
+- **The tag in a key of its own**, such as `tag: "2.0"` below `image: ghcr.io/shop/web`: the image stays too, with a note. Set `tag` itself.
+- **A digest** (`@sha256:…`): it goes with the old tag, because it belongs to the old image. If the image has the new tag already, the digest
+  stays too. To pin the new image, write its digest behind the tag.
+
+If no image has this name, the exit code is 2. `--tag` never adds a key, so a wrong path is an error too.
+
 ## Helm and Kustomize
 
 There the version is a value of its own. In a chart it is in `values.yaml` and `Chart.yaml`:
@@ -167,16 +194,23 @@ note: kustomization.yaml: line 3: the old value is a text, so 1.10 is written as
 changed kustomization.yaml (1 line changed, 2 stay exactly as they are)
 ```
 
-Without quotes `1.10` would be the number 1.1, and Kubernetes would look for an image with the tag 1.1. Here the old value was a text, so
-the new one is written as a text too. If yours is still a number, add `--text`.
+If the image also has a `digest`, delete it, because a new tag does nothing next to it.
+
+Without quotes `1.10` would be the number 1.1. Then Helm writes an image with the tag 1.1, and Kustomize stops with
+[an error](surprising-values.md#cannot-unmarshal-number-into-go-struct-field). Here the old value was a text, so the new one is written as a
+text too. If yours is still a number, add `--text`.
+
+Kustomize has a command for this, `kustomize edit set image ghcr.io/shop/web:1.10`. It is shorter and adds the image if it is not in the
+list yet. But it writes the whole file anew, so comments can get lost or move to another place, also outside of the list.
+[The page about this command](kustomize-edit.md) shows how to do it in another folder, or for all overlays at once.
 
 ## Only the tag
 
-If the script knows the new version but not the name of the image, read the old value first. In bash and zsh, `${image%:*}` is the part
-before the last colon. This does not fit an image with a digest (`@sha256:`), or one without a tag whose registry has a port.
+If the script knows the new version but not the name of the image, `--tag` with a `*` as the name keeps it:
 
 ```console
-$ image=$(ymlio get compose.yml services.web.image); ymlio set compose.yml services.web.image "${image%:*}:1.11.0"
+$ ymlio set compose.yml services.web.image '*:1.11.0' --tag
+compose.yml:3  services.web.image  changed
 changed compose.yml (1 line changed, 3 stay exactly as they are)
 $ ymlio get compose.yml services.web.image
 ghcr.io/shop/web:1.11.0
@@ -202,7 +236,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: mekkyz/ymlio@v1.1.0
+      - uses: mekkyz/ymlio@v1.1.2
       - env:
           VERSION: ${{ inputs.version }}
         run: |
@@ -216,6 +250,13 @@ jobs:
 - `set` also ends with exit code 0 if the version was there already. So `git diff --quiet` decides whether there is something to commit.
 - GitHub does not start other workflows for a commit that a workflow pushed with its own token. If one has to follow, give
   `actions/checkout` another token.
+
+## Without a script
+
+If the new tag comes from a registry and not from your own build, other programs look there and change the file for you:
+[Renovate](https://docs.renovatebot.com/docker/) opens a pull request, and
+[Flux](https://fluxcd.io/flux/guides/image-update/) and [Argo CD Image Updater](https://argocd-image-updater.readthedocs.io/) can write to git
+from inside the cluster.
 
 ## What can go wrong
 

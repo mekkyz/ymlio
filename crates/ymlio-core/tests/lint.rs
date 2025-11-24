@@ -1,8 +1,9 @@
 //! What lint finds, what it ignores, and the output formats.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
 
-use ymlio_core::lint::{Checked, Finding, Format, Rule, check, conflict_in_page, lint};
-use ymlio_core::parse;
+use std::collections::BTreeMap;
+use ymlio_core::lint::{Checked, Finding, Format, Rule, check, conflict_in_page, lint, lint_as};
+use ymlio_core::{Json, Kind, parse};
 
 fn findings(text: &str) -> Vec<Finding> {
     let report = lint(text.as_bytes(), &[]).unwrap();
@@ -170,7 +171,9 @@ fn what_is_fine_gives_no_alarm() {
         "1: a\n'1': b\n",
         "a: 1\nA: 2\n",
         "a: 1\n---\na: 1\n",
-        "x: &x {a: 1}\ny: &y {b: 1}\nz:\n  <<: *x\n  <<: *y\n",
+        "x: &x {a: 1}\ny: &y {b: 1}\nz:\n  <<: [*x, *y]\n",
+        "x: &x {a: 1}\ny:\n  <<: *x\nz:\n  - <<: *x\n  - <<: *x\n---\nx: &x {a: 1}\nz: {<<: {<<: *x}}\n",
+        "steps:\n  <<: << parameters.before >>\n  <<: << parameters.after >>\n",
         "a: &x 1\nb: *x\nc: &x 2\nd: *x\ne: &s [*s]\n",
         "a: 1\nb: &x {c: 1}\nd: *x\ne: *x\n",
         "a: '*.js'\nb: x*y\n",
@@ -447,6 +450,146 @@ fn a_missing_space_gets_a_note_where_the_text_can_be_read() {
     }
 }
 
+const BASES: &str = "a: &a {x: 1, a: 1}\nb: &b {x: 2, b: 2}\nc: &c {x: 3, b: 3}\nweb:\n";
+
+#[test]
+fn several_merge_keys_in_one_map_are_found() {
+    let list = |last: &str, first: &str| {
+        format!(
+            "Write one with a list: <<: [{last}] keeps the values of PyYAML, Ruby and Helm, <<: [{first}] those of \
+             js-yaml 4."
+        )
+    };
+    let no_names = "Write one with a list of these maps. If two have the same key, most programs take the first one.";
+    let long = "l: &a_very_long_name_for_an_anchor {a: 1}\nm: &another_very_long_name_for_an_anchor {a: 2}\n";
+    for (web, expected, fix) in [
+        ("  <<: *a\n  <<: *b\n", vec!["6:3"], list("*b, *a", "*a, *b")),
+        (
+            "  <<: *a\n  <<: *b\n  own: 1\n  <<: *c\n",
+            vec!["6:3", "8:3"],
+            list("*c, *b, *a", "*a, *b, *c"),
+        ),
+        (
+            "  <<: [*a, *b]\n  <<: *c\n",
+            vec!["6:3"],
+            list("*c, *a, *b", "*a, *b, *c"),
+        ),
+        (
+            "  <<: *a\n  <<: *b\n  <<: *a\n",
+            vec!["6:3", "7:3"],
+            "Write one with a list: <<: [*a, *b].".into(),
+        ),
+        ("  <<: *a\n  <<: *a\n", vec!["6:3"], "Remove one of them.".into()),
+        // the two aliases have one name and stand for two maps
+        ("  <<: *a\n  k: &a {z: 1}\n  <<: *a\n", vec!["7:3"], no_names.into()),
+        ("  <<: *a\n  <<: {password: hunter2}\n", vec!["6:3"], no_names.into()),
+        (
+            "  <<: *all\n  <<: *c\nall: &all [*a, *b]\n",
+            vec!["5:7", "6:3"],
+            no_names.into(),
+        ),
+        (
+            "  - &all [*a, *b]\n  - <<: *all\n    <<: *c\n",
+            vec!["7:5"],
+            no_names.into(),
+        ),
+        (
+            &format!(
+                "  1: 1\n{long}n:\n  <<: *a_very_long_name_for_an_anchor\n  <<: *another_very_long_name_for_an_anchor\n"
+            ),
+            vec!["10:3"],
+            no_names.into(),
+        ),
+        (
+            "  <<: *a\n  <<: *b # ymlio: ignore duplicate-key\n",
+            vec![],
+            String::new(),
+        ),
+    ] {
+        let found = findings(&format!("{BASES}{web}"));
+        let places: Vec<_> = found
+            .iter()
+            .map(|finding| format!("{}:{}", finding.place.line, finding.place.column))
+            .collect();
+        assert_eq!(places, expected, "{web}");
+        for finding in found.iter().filter(|finding| finding.rule == Rule::DuplicateKey) {
+            assert_eq!(finding.fix, fix, "{web}");
+            assert!(!finding.message.contains("hunter2"), "{}", finding.message);
+        }
+    }
+    for (second, harm) in [
+        ("*b", "some programs refuse the file, and others lose keys"),
+        ("*a", "some programs refuse the file"),
+    ] {
+        let message = &findings(&format!("{BASES}  <<: *a\n  <<: {second}\n"))[0].message;
+        assert_eq!(message, &format!("The merge key << is already on line 5, so {harm}."));
+    }
+    let template = format!("{BASES}  <<: *a\n  {{{{- if .x }}}}\n  <<: *b\n  {{{{- end }}}}\n");
+    assert!(lint(template.as_bytes(), &[]).unwrap().findings.is_empty());
+}
+
+/// The values of `web`, like Ruby if the last `<<` counts, and else like js-yaml 4.
+fn read_web(text: &str, last_counts: bool) -> BTreeMap<String, String> {
+    let tree = parse(text).valid().unwrap();
+    let web = tree.find(0, &"web".parse().unwrap()).unwrap().value;
+    let (merges, own): (Vec<_>, Vec<_>) = tree.entries(web).partition(|(key, _)| tree.value(*key) == "<<");
+    let mut merges: Vec<_> = merges.into_iter().map(|(_, value)| value).collect();
+    if last_counts {
+        merges.reverse();
+    }
+    let maps = merges.into_iter().flat_map(|value| match tree.node(value).kind {
+        Kind::List => tree.children(value).collect(),
+        _ => vec![value],
+    });
+    let entries = own
+        .into_iter()
+        .chain(maps.flat_map(|map| tree.entries(tree.resolve(map).unwrap()).collect::<Vec<_>>()));
+    let mut values = BTreeMap::new();
+    for (key, value) in entries {
+        values
+            .entry(tree.value(key).into_owned())
+            .or_insert_with(|| tree.value(value).into_owned());
+    }
+    values
+}
+
+#[test]
+fn one_merge_key_with_a_list_keeps_the_values() {
+    for merges in [
+        "  <<: *a\n  <<: *b\n",
+        "  <<: *a\n  <<: *b\n  <<: *c\n",
+        "  <<: [*a, *b]\n  <<: *c\n",
+        "  <<: *c\n  <<:\n    - *b\n    - *a\n",
+        "  <<: *a\n  <<: *b\n  <<: *a\n",
+    ] {
+        let before = format!("{BASES}{merges}  own: x\n");
+        let fix = &findings(&before)[0].fix;
+        let lists: Vec<_> = fix
+            .split("<<: [")
+            .skip(1)
+            .map(|part| part.split(']').next().unwrap())
+            .collect();
+        for (list, last_counts) in lists.iter().cycle().zip([true, false]) {
+            let after = format!("{BASES}  <<: [{list}]\n  own: x\n");
+            assert_eq!(
+                read_web(&after, last_counts),
+                read_web(&before, last_counts),
+                "{merges}{list}"
+            );
+        }
+        let is_same = read_web(&before, true) == read_web(&before, false);
+        assert_eq!(lists.len(), if is_same { 1 } else { 2 }, "{merges}");
+    }
+}
+
+#[test]
+fn thousands_of_merge_keys_in_one_map_do_not_take_long() {
+    let start = std::time::Instant::now();
+    let text = format!("{BASES}{}", "  <<: *a\n  <<: *b\n".repeat(3000));
+    assert_eq!(findings(&text).len(), 5999);
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}
+
 #[test]
 fn templates_are_not_checked_but_broken_workflows_are() {
     let template = |text: &str| lint(text.as_bytes(), &[]).unwrap().template.map(|place| place.line);
@@ -520,6 +663,7 @@ fn comments_allow_a_rule() {
         ),
         ("a: no # yamllint disable-line # ymlio: ignore boolean-word\n", &[]),
         ("a: no #ymlio:ignore boolean-word # Ansible wants it\n", &[]),
+        ("a: 1\n...\n\u{feff}# ymlio: ignore boolean-word\nb: no\n", &[]),
         (
             "a: no\nb: 1.10\n---\nc: no\n# ymlio: ignore file boolean-word\n",
             &["2:4 lost-zero"],
@@ -598,6 +742,9 @@ fn every_rule_has_a_name_and_finds_something() {
     let mut rules: Vec<_> = findings(text).iter().map(|finding| finding.rule).collect();
     rules.extend(findings("a: b: c\n").iter().map(|finding| finding.rule));
     rules.extend(findings("a: {{ b }}\n").iter().map(|finding| finding.rule));
+    let in_json = lint_as(b"[1,] // c", Json::Plain, &[]).unwrap().findings;
+    rules.extend(in_json.iter().map(|finding| finding.rule));
+    rules.extend(findings("- a\n  - b\n").iter().map(|finding| finding.rule));
     for rule in Rule::ALL {
         assert!(rules.contains(&rule), "{rule} was not found");
         assert_eq!(rule.name().parse::<Rule>().unwrap(), rule);
@@ -690,6 +837,8 @@ fn sarif_has_places_levels_and_addresses() {
     ] {
         assert!(sarif.contains(part), "{part} is missing in {sarif}");
     }
+    let double = Format::Sarif.write(&files("a: 1\na: 2\n", "a.yml"));
+    assert!(double.contains("or write two << as one with a list"), "{double}");
     let sarif = Format::Sarif.write(&files("'[x](http://y)': 1\n'[x](http://y)': 2\n", "a.yml"));
     assert!(
         sarif.contains("[x] (http://y)") && !sarif.contains("]("),
@@ -734,6 +883,87 @@ fn nothing_dangerous_reaches_a_terminal() {
     }
     assert_eq!(Format::Text.write(&checked).lines().count(), 1);
     assert_eq!(Format::GitHub.write(&checked).lines().count(), 1);
+}
+
+#[test]
+fn an_item_in_the_text_of_the_one_above_is_found() {
+    expect(&[
+        ("env:\n  - A=1\n   - B=2\n   - C=3\n  - D=4\n", &["3:4 list-in-text"]),
+        (
+            "env:\n- a\n  - b\n- c\n  - d\n",
+            &["3:3 list-in-text", "5:3 list-in-text"],
+        ),
+        ("- a\n\n  - b\n", &["3:3 list-in-text"]),
+        ("- - a\n    - b\n", &["2:5 list-in-text"]),
+        ("-\n  a\n - b\n", &["3:2 list-in-text"]),
+        ("- a\n   -\n", &["2:4 list-in-text"]),
+        ("- a\n   -", &["2:4 list-in-text"]),
+        ("- a\n   - # c\n", &["2:4 list-in-text"]),
+        ("- a\n   -\n  b\n", &["2:4 list-in-text"]),
+        ("- a\n   -\tb\n", &["2:4 list-in-text"]),
+        ("- a\n \t- b\n", &["2:3 list-in-text"]),
+        ("- a\r\n   -\r\n  b\r\n", &["2:4 list-in-text"]),
+        ("- !!str a\n   - b\n", &["2:4 list-in-text"]),
+        ("- &x a\n   - b\n", &["2:4 list-in-text"]),
+        ("- &x !t\n  a\n   - b\n", &["3:4 list-in-text"]),
+        (
+            "- a\n  -b\n  --- c\n  -- d\n- c - d\n- e\n  - \n",
+            &["7:3 list-in-text"],
+        ),
+        ("- a\n  -b\n  --- c\n  -- d -\n- c - d\n- e -\n-\n", &[]),
+        (
+            "- \"a\n  - b\"\n- !!str 'a\n  -\n  b'\n- |\n  a\n  - b\n- [a\n  - b]\n",
+            &[],
+        ),
+        (
+            "expr: a\n  - b\nlist:\n  - x: a\n      - b\n  - ? a\n      - b\n    : c\n",
+            &[],
+        ),
+        ("a\n- b\n", &[]),
+    ]);
+    let finding = findings("-\n  secret\n - hidden\n").remove(0);
+    assert_eq!(
+        (finding.message.as_str(), finding.fix.as_str()),
+        (
+            "This is no new item, it is a part of the text on line 2, because its dash is deeper than the one above.",
+            "Put the dash in the column of the one above, or write the text in quotes."
+        )
+    );
+    assert_eq!((finding.end.line, finding.end.column), (3, 3));
+}
+
+#[test]
+fn a_comment_at_the_start_of_an_item_allows_a_list_in_its_text() {
+    const NAME: &str = "# ymlio: ignore list-in-text";
+    for allowed in [
+        "NAME\n- a\n  - b\n  - c\n",
+        "NAME\r\n# because\r\n- a\r\n\r\n  - b\r\n",
+        "- NAME\n  a\n  c\n  - b\n",
+        "- &x NAME\n  !!str\n  a\n  - b\n",
+        "-\n  NAME\n  a\n  - b\n",
+        "x:\n  NAME\n  - - a\n      - b\n",
+        "- a\n  - b NAME\n",
+        "# ymlio: ignore file list-in-text\n- a\n  - b\n",
+    ] {
+        let text = allowed.replace("NAME", NAME);
+        assert_eq!(places(&findings(&text)), [""; 0], "{text:?}");
+    }
+    for (text, expected) in [
+        ("- a NAME\n- a\n  - b\n", "3:3 list-in-text"),
+        ("NAME\n- a\n- a\n  - b\n", "4:3 list-in-text"),
+        ("NAME\n\n- a\n  - b\n", "4:3 list-in-text"),
+        ("- a\n  - b\n- c NAME\n", "2:3 list-in-text"),
+        ("NAME\n- - a\n    - b\n  - c\n    - d\n", "5:5 list-in-text"),
+        (
+            "# ymlio: ignore invisible-character\n- a\n  - \u{200b}b\n",
+            "3:3 list-in-text",
+        ),
+    ] {
+        let text = text.replace("NAME", NAME);
+        assert_eq!(places(&findings(&text))[0], expected, "{text:?}");
+    }
+    let text = "# ymlio: ignore invisible-character, list-in-text\n- a\n  - \u{200b}b\n";
+    assert_eq!(places(&findings(text)), ["3:5 invisible-character"], "{text:?}");
 }
 
 #[test]

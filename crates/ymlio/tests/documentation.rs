@@ -23,6 +23,9 @@ fn project() -> PathBuf {
         .unwrap()
 }
 
+/// Instructions for AI agents. The folder has the name of the skill, so that they find it.
+const SKILL: &str = "skills/ymlio/SKILL.md";
+
 fn is_renewing() -> bool {
     std::env::var_os("YMLIO_RENEW").is_some()
 }
@@ -32,7 +35,15 @@ fn pages() -> BTreeMap<String, String> {
     let mut names: Vec<String> = ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]
         .map(String::from)
         .to_vec();
-    names.extend(["packaging/README.md", "playground/README.md", "website/README.md"].map(String::from));
+    names.extend(
+        [
+            "packaging/README.md",
+            "playground/README.md",
+            "website/README.md",
+            SKILL,
+        ]
+        .map(String::from),
+    );
     for folder in ["docs", "docs/commands"] {
         for entry in fs::read_dir(project().join(folder)).unwrap() {
             let name = entry.unwrap().file_name().into_string().unwrap();
@@ -175,7 +186,7 @@ fn played(name: &str, page: &str) -> String {
 
 /// Names of files and calls get the version of today.
 fn with_version(mut page: String) -> String {
-    for start in ["ymlio@v", "ymlio@", "ymlio-", "ymlio_", "YMLIO_VERSION="] {
+    for start in ["ymlio@v", "ymlio@", "ymlio==", "ymlio-", "ymlio_", "YMLIO_VERSION="] {
         let mut pieces = page.split(start);
         let mut renewed = pieces.next().unwrap().to_owned();
         for piece in pieces {
@@ -237,7 +248,8 @@ fn every_command_gives_the_output_of_the_page() {
 
 #[test]
 fn every_other_command_says_why_it_is_not_run() {
-    for (name, page) in pages() {
+    // the test below runs the commands of the skill, and a comment there would be read by every agent
+    for (name, page) in pages().into_iter().filter(|(name, _)| name != SKILL) {
         for piece in pieces(&page) {
             let is_command = matches!(piece.language.as_deref(), Some("sh" | "bash" | "powershell" | "shell"));
             let reason = marked(&piece.mark, "not run");
@@ -255,6 +267,53 @@ fn every_other_command_says_why_it_is_not_run() {
             );
         }
     }
+}
+
+#[test]
+fn every_command_of_the_skill_works() {
+    let page = fs::read_to_string(project().join(SKILL)).unwrap();
+    let (head, body) = page.strip_prefix("---\n").unwrap().split_once("\n---\n").unwrap();
+    let files = [
+        ("head.yml", head),
+        (
+            "compose.yml",
+            "services:\n  web:\n    image: nginx:1.27\n    ports: [\"80:80\"]\n    depends_on: [db]\n  db: {image: postgres:17}\n  \
+             cache: {image: redis:8}\n",
+        ),
+        (
+            "k8s/shop.yml",
+            "kind: Deployment\nmetadata: {name: web}\nspec:\n  replicas: 1\n  containers:\n    - name: web\n      \
+             image: ghcr.io/shop/web:1.9\n---\nkind: Service\nmetadata: {name: web}\n",
+        ),
+    ];
+    let shell = Shell::new();
+    files.iter().for_each(|(name, text)| shell.place.write(name, text));
+    shell.run("git init -q . && git add . && git -c user.name=a -c user.email=a@example.com commit -qm start");
+    assert_eq!(shell.run("ymlio get head.yml name"), "ymlio\n");
+    // the open form allows 1024 characters
+    let description = shell.run("ymlio get head.yml description").trim_end().chars().count();
+    assert!((100..=1024).contains(&description), "{description} characters");
+    let blocks = pieces(body)
+        .into_iter()
+        .filter(|piece| piece.language.as_deref() == Some("sh"));
+    let lines: Vec<String> = blocks.flat_map(|piece| typed_commands(&piece.text)).collect();
+    assert!(lines.len() > 10, "{lines:?}");
+    for line in lines {
+        shell.run("git checkout -q .");
+        let said = shell.run(&format!("{line}\necho \"exit $?\""));
+        assert!(said.ends_with("exit 0\n"), "{line}\n{said}");
+        let only_shows = ["paths", "get", "log", "lint"]
+            .iter()
+            .any(|name| line.starts_with(&format!("ymlio {name} ")));
+        let is_changed = !shell.run("git status --short").is_empty();
+        assert_eq!(is_changed, !only_shows, "{line}\n{said}");
+    }
+}
+
+/// The lines of a block without those that are only a comment.
+fn typed_commands(block: &str) -> Vec<String> {
+    let is_command = |line: &&str| !line.trim().is_empty() && !line.starts_with('#');
+    block.lines().filter(is_command).map(String::from).collect()
 }
 
 /// Everything between two backticks on a line.

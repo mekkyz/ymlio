@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: mekkyz/ymlio@v1.1.0
+      - uses: mekkyz/ymlio@v1.1.2
         with:
           files: .
           exclude: vendor,node_modules
@@ -52,7 +52,7 @@ service needs a key such as `restart`, [a script of three lines](programs.md#sto
 If `compose.yml` and its [parts](way-back.md) are both in git, somebody will change only one of them. This step finds it:
 
 ```yaml
-      - uses: mekkyz/ymlio@v1.1.0
+      - uses: mekkyz/ymlio@v1.1.2
       - run: ymlio check compose.yml services --at services
 ```
 
@@ -75,8 +75,8 @@ exit code 1
 The shortest way is a small hook of git, as [at the end of the first split](first-steps.md#let-git-watch-over-it). Everybody has to make it
 on their own computer.
 
-If your repository uses [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`. It runs the ymlio that you have
-installed:
+If your repository uses [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`. pre-commit gets ymlio from
+[PyPI](https://pypi.org/project/ymlio/) then, so nobody has to install it first:
 
 <!-- file: .pre-commit-config.yaml -->
 ```yaml
@@ -86,17 +86,22 @@ repos:
       - id: ymlio-lint
         name: ymlio lint
         entry: ymlio lint --
-        language: system
+        language: python
+        additional_dependencies: [ymlio==1.1.2]
         types: [yaml]
       - id: ymlio-check
         name: ymlio check
         entry: ymlio check compose.yml services --at services
-        language: system
+        language: python
+        additional_dependencies: [ymlio==1.1.2]
         pass_filenames: false
+        always_run: true
 ```
 
 Flags such as `--ignore boolean-word` go before the `--`. pre-commit only looks at what you added, so `ymlio check` also stops a commit in
-which you forgot `compose.yml`.
+which you forgot `compose.yml`. `always_run` is for a commit that only deletes a part.
+
+With `language: system` and without `additional_dependencies`, the hooks run the ymlio that is installed on the computer.
 
 ---
 

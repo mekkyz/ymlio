@@ -138,7 +138,8 @@ fn placeholders(entry: &Entry) -> BTreeSet<String> {
         .flatten();
     let names = names.map(ToString::to_string).chain([entry.usage.to_string()]);
     let words = |text: String| -> Vec<String> {
-        let words = text.split(|letter: char| !letter.is_ascii_uppercase());
+        let words = text.split(|letter: char| !letter.is_ascii_uppercase() && letter != '-');
+        let words = words.map(|word| word.trim_matches('-'));
         words.filter(|word| !word.is_empty()).map(String::from).collect()
     };
     names.flat_map(words).collect()

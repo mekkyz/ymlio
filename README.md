@@ -13,6 +13,7 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/apart-dark.gif"><img alt="A recording of a terminal: ymlio takes a compose.yml with 636 lines apart into 11 files, three lines are changed in one of them in an editor, ymlio puts everything back, and git diff shows only these three lines." src="https://raw.githubusercontent.com/mekkyz/ymlio/main/docs/pictures/apart-light.gif" width="620"></picture></p>
 
 ymlio splits a file into small parts, changes single values and repairs mistakes. Your comments, blank lines and order stay where they are.
+[JSON files](https://ymlio.com/docs/json/) such as `tsconfig.json` work too, also with comments.
 
 ## Install
 
@@ -51,7 +52,8 @@ If somebody else changes `compose.yml` in between, `combine` brings the older te
 
 In one file, [at every service](https://ymlio.com/docs/changing-values/#at-every-service), in
 [a whole folder](https://ymlio.com/docs/image-versions/) or in [a Helm template](https://ymlio.com/docs/templates/).
-`ymlio log` shows [who changed a value](https://ymlio.com/docs/log/). For calculations, use [yq](https://github.com/mikefarah/yq).
+`ymlio log` shows [who changed a value](https://ymlio.com/docs/log/), and `ymlio merge` solves
+[git conflicts](https://ymlio.com/docs/merge/) where both sides changed different entries. For calculations, use [yq](https://github.com/mikefarah/yq).
 
 ```console
 $ ymlio set compose.yml services.web.image nginx:1.29
@@ -69,6 +71,23 @@ For a broken file, ymlio shows the line and [a possible repair](https://ymlio.co
 $ ymlio lint compose.yml
 compose.yml:5:32: This is read as a number, so 1.10 becomes 1.1. Write "1.10" in quotes if it is a version or a name. (lost-zero)
 1 finding in 1 file
+```
+
+## For scripts and AI agents
+
+Many messages about a mistake name the command that helps, `--dry-run` shows a change without writing it, and `--format json` prints values
+with their path and line. Without a terminal, only `ymlio edit` can ask something.
+[The page for scripts and agents](https://ymlio.com/docs/scripts-and-agents/)
+
+```console
+$ ymlio set compose.yml services.wbe.image nginx:1.30
+error: compose.yml: there is nothing at services.wbe: the keys are web, db. The rest of the path is missing too, --create adds all of it
+
+  tip: did you mean ymlio set compose.yml services.web.image nginx:1.30
+$ ymlio get compose.yml services.web.image --format json
+[
+  {"file": "compose.yml", "document": null, "path": "services.web.image", "line": 4, "type": "str", "value": "nginx:1.29", "data": "nginx:1.29"}
+]
 ```
 
 ## Is it safe?

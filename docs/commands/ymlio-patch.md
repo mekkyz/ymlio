@@ -8,6 +8,8 @@ ymlio patch FILE PATCH [OPTIONS]
 
 `PATCH` is a list of operations as JSON or YAML. Every line of `FILE` that no operation touches stays the same, comments too.
 
+A number at the end of an add, as in `/services/web/ports/0`, puts the new item in front of the one with this number, so also in the middle of a list.
+
 If a test in the patch fails, nothing is changed and the exit code is 1.
 
 ## Examples
@@ -50,6 +52,13 @@ $ echo '[{op: remove, path: /services/db}]' | ymlio patch compose.yml -
 changed compose.yml (2 lines removed, 4 stay exactly as they are)
 ```
 
+A new port in front of the first one:
+
+```console
+$ echo '[{op: add, path: /services/web/ports/0, value: "81:81"}]' | ymlio patch compose.yml -
+changed compose.yml (1 line changed, 3 stay exactly as they are)
+```
+
 A second run stops at the test, because the image has changed:
 
 ```console
@@ -69,6 +78,12 @@ The exit codes and the limits are in [Exit codes, JSON and JSON Patch for script
 `-n`, `--dry-run`
 
 Show the changed lines, write nothing.
+
+### `--format`
+
+`--format <text|json>`
+
+How to show what changed.
 
 ### `--document`
 

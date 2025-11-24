@@ -294,6 +294,223 @@ fn braces_get_quotes_where_lint_would_report_them() {
 }
 
 #[test]
+fn a_new_text_in_kyaml_gets_double_quotes() {
+    use ReadAs::{LikeBefore, Text, Yaml};
+    for (text, path, value, read_as, expected) in [
+        ("{a: \"x\",}\n", "c", "z", LikeBefore, "{a: \"x\", c: \"z\",}\n"),
+        ("{a: \"x\",}\n", "c", "'z'", LikeBefore, "{a: \"x\", c: \"z\",}\n"),
+        ("{a: \"x\",}\n", "c", "12", Text, "{a: \"x\", c: \"12\",}\n"),
+        ("{a: \"x\",}\n", "a", "'z'", LikeBefore, "{a: \"z\",}\n"),
+        ("{a: \"x\", n: 5,}\n", "n", "z", LikeBefore, "{a: \"x\", n: \"z\",}\n"),
+        ("{a: \"x\", n: 5,}\n", "n", "z", Text, "{a: \"x\", n: \"z\",}\n"),
+        (
+            "{a: \"x\", n: {},}\n",
+            "n.b",
+            "z",
+            LikeBefore,
+            "{a: \"x\", n: {b: \"z\"},}\n",
+        ),
+        (
+            "{a: \"x\", l: [\"y\"],}\n",
+            "l[+]",
+            "z",
+            LikeBefore,
+            "{a: \"x\", l: [\"y\", \"z\"],}\n",
+        ),
+        (
+            "{\n  a: \"x\", # c\n}\n",
+            "b",
+            "z",
+            LikeBefore,
+            "{\n  a: \"x\", # c\n  b: \"z\",\n}\n",
+        ),
+        (
+            "{a: \"x\",}\n",
+            "c",
+            "{b: 1, d: [e, no]}",
+            Yaml,
+            "{a: \"x\", c: {b: 1, d: [\"e\", no]},}\n",
+        ),
+        // a word that is no text for every program stays as it was typed, and the next call sees the same form
+        ("{a: \"x\",}\n", "c", "no", LikeBefore, "{a: \"x\", c: no,}\n"),
+        (
+            "{a: \"x\", c: no,}\n",
+            "d",
+            "z",
+            LikeBefore,
+            "{a: \"x\", c: no, d: \"z\",}\n",
+        ),
+        (
+            "{a: \"x\", c: 2026-12-24,}\n",
+            "d",
+            "z",
+            LikeBefore,
+            "{a: \"x\", c: 2026-12-24, d: \"z\",}\n",
+        ),
+        ("{a: \"x\",}\n", "c", "1.10", LikeBefore, "{a: \"x\", c: 1.10,}\n"),
+        ("{a: \"x\",}\n", "c", "{{ name }}", Yaml, "{a: \"x\", c: {{ name }},}\n"),
+        (
+            "{a: \"x\", c: {{ name }},}\n",
+            "d",
+            "z",
+            LikeBefore,
+            "{a: \"x\", c: {{ name }}, d: \"z\",}\n",
+        ),
+        (
+            "{a: \"x\", c: pre-{{ .Values.c }}, d: {},}\n",
+            "d.e",
+            "z",
+            LikeBefore,
+            "{a: \"x\", c: pre-{{ .Values.c }}, d: {e: \"z\"},}\n",
+        ),
+        ("{a: \"x\",}\n", "c", "!Ref z", LikeBefore, "{a: \"x\", c: !Ref z,}\n"),
+        ("{a: \"x\", c: !t y,}\n", "c", "z", LikeBefore, "{a: \"x\", c: !t z,}\n"),
+        (
+            "{a: \"x\",}\n",
+            "c",
+            "[&x word, *x]",
+            LikeBefore,
+            "{a: \"x\", c: [&x \"word\", *x],}\n",
+        ),
+        ("{a: \"x\",}\n", "\"b c\"", "z", LikeBefore, "{a: \"x\", b c: \"z\",}\n"),
+    ] {
+        assert_eq!(
+            set(text, path, value, read_as),
+            expected,
+            "{text:?} at {path} becomes {value:?}"
+        );
+    }
+    let refused = set("{a: \"x\",}\n", "c", "z # c", ReadAs::LikeBefore);
+    assert!(refused.contains("a comment"), "{refused}");
+}
+
+#[test]
+fn a_new_map_in_kyaml_has_one_entry_per_line() {
+    const TEXT: &str = "---\n{\n  a: \"x\",\n  m: {},\n  l: [{\n    b: \"y\", # c\n  }],\n  s: [\"z\", 1],\n}\n";
+    for (path, value, old, new) in [
+        ("m.b", "z", "  m: {},\n", "  m: {\n    b: \"z\",\n  },\n"),
+        (
+            "m.b.c",
+            "[z, 1]",
+            "  m: {},\n",
+            "  m: {\n    b: {\n      c: [\n        \"z\",\n        1,\n      ],\n    },\n  },\n",
+        ),
+        (
+            "m",
+            "{b: {}, c: [], d: [{}]}",
+            "  m: {},\n",
+            "  m: {\n    b: {},\n    c: [],\n    d: [{}],\n  },\n",
+        ),
+        (
+            "m",
+            "[{b: 1}, {c: 2}]",
+            "  m: {},\n",
+            "  m: [{\n    b: 1,\n  }, {\n    c: 2,\n  }],\n",
+        ),
+        (
+            "m",
+            "[1, {c: 2}]",
+            "  m: {},\n",
+            "  m: [\n    1,\n    {\n      c: 2,\n    },\n  ],\n",
+        ),
+        ("a", "{b: z}", "  a: \"x\",\n", "  a: \"{b: z}\",\n"),
+        ("l[+]", "{b: z}", "  }],\n", "  }, {\n    b: \"z\",\n  }],\n"),
+        ("l[+]", "z", "  }],\n", "  }, \"z\"],\n"),
+        (
+            "l[0].d",
+            "{e: z}",
+            " # c\n",
+            " # c\n    d: {\n      e: \"z\",\n    },\n",
+        ),
+        ("s[+]", "{b: z}", "1],", "1, {b: \"z\"}],"),
+        ("s[1]", "{b: z}", "1],", "{b: \"z\"}],"),
+        (
+            "m",
+            "b: 1\nc: [z]\n",
+            "  m: {},\n",
+            "  m: {\n    b: 1,\n    c: [\n      \"z\",\n    ],\n  },\n",
+        ),
+        (
+            "m",
+            "{b: {{ name }}}",
+            "  m: {},\n",
+            "  m: {\n    b: \"{{ name }}\",\n  },\n",
+        ),
+        ("m", "{[b]: z}", "{}", "{[b]: z}"),
+    ] {
+        let options = SetOptions {
+            read_as: ReadAs::LikeBefore,
+            creates_path: true,
+        };
+        // the same with wider indentation and with the line breaks of Windows
+        for (step, newline) in [("  ", "\n"), ("    ", "\n"), ("  ", "\r\n")] {
+            let form = |text: &str| text.replace("  ", step).replace('\n', newline);
+            let changed = set_with(&form(TEXT), path, value, options);
+            let expected = form(&TEXT.replacen(old, new, 1));
+            assert_eq!(changed.unwrap().text, expected, "{path} becomes {value:?}");
+        }
+    }
+    let on_one_line = "{a: \"x\", m: {},}\n";
+    assert_eq!(
+        set(on_one_line, "m", "{b: [z]}", ReadAs::Yaml),
+        "{a: \"x\", m: {b: [\"z\"]},}\n"
+    );
+    let first_line = "{a: \"x\",\n m: {},}\n";
+    assert_eq!(
+        set(first_line, "m", "{b: 1}", ReadAs::Yaml),
+        "{a: \"x\",\n m: {\n   b: 1,\n },}\n"
+    );
+    let with_comment = "{\n  a: \"x\",\n  m: { # c\n  },\n}\n";
+    assert_eq!(
+        set(with_comment, "m.b", "{d: 1}", ReadAs::Yaml),
+        "{\n  a: \"x\",\n  m: { # c\n    b: {\n      d: 1,\n    },\n  },\n}\n"
+    );
+    let with_tabs = "{\n\ta: \"x\",\n\tm: {\n\t\tb: 1,\n\t},\n}\n";
+    assert_eq!(
+        set(with_tabs, "m.c", "{d: z}", ReadAs::Yaml),
+        with_tabs.replace("b: 1,\n", "b: 1,\n\t\tc: {d: \"z\"},\n")
+    );
+    // other programs read such a key only after a question mark
+    let long = "k".repeat(1100);
+    let changed = set(TEXT, "m", &format!("{{? {long} : z}}"), ReadAs::Yaml);
+    assert_eq!(
+        changed,
+        TEXT.replace("m: {}", &format!("m: {{\n    ? {long}: \"z\",\n  }}"))
+    );
+    let deep = format!("{}1{}", "{a: ".repeat(3000), "}".repeat(3000));
+    let changed = set(TEXT, "m", &deep, ReadAs::Yaml);
+    assert_eq!(changed, TEXT.replace("m: {}", &format!("m: {deep}")));
+}
+
+#[test]
+fn only_kyaml_gets_double_quotes() {
+    for (text, path, expected) in [
+        ("command: [\"a\"]\n", "command[+]", "command: [\"a\", z]\n"),
+        ("{a: \"x\"}\n", "c", "{a: \"x\", c: z}\n"),
+        ("{a: \"x\", b: word,}\n", "c", "{a: \"x\", b: word, c: z,}\n"),
+        ("{a: \"x\", b: 'y',}\n", "c", "{a: \"x\", b: 'y', c: z,}\n"),
+        ("{a: 1,}\n", "c", "{a: 1, c: z,}\n"),
+        ("[\"x\", \"y\"] # c\n", "[+]", "[\"x\", \"y\", z] # c\n"),
+        ("{\"a\": \"b\"}\n", "c", "{\"a\": \"b\", \"c\": \"z\"}\n"),
+        ("# c\n{\"a\": \"b\"}\n", "c", "# c\n{\"a\": \"b\", c: z}\n"),
+        ("---\n{\"a\": \"b\"}\n", "c", "---\n{\"a\": \"b\", c: z}\n"),
+        ("{\"a\": \"b\"}\n---\n1\n", "c", "{\"a\": \"b\", c: z}\n---\n1\n"),
+    ] {
+        assert_eq!(set(text, path, "z", ReadAs::LikeBefore), expected, "{text:?}");
+    }
+    let tree = parse("{a: \"x\",}\n---\n{a: x,}\n---\n{a: \"x\",}\n");
+    let mut editor = Editor::new(&tree).unwrap();
+    for document in 0..3 {
+        let path = "b".parse().unwrap();
+        editor.set(document, &path, "z", SetOptions::default()).unwrap();
+    }
+    assert_eq!(
+        editor.finish().unwrap().text,
+        "{a: \"x\", b: \"z\",}\n---\n{a: x, b: z,}\n---\n{a: \"x\", b: \"z\",}\n"
+    );
+}
+
+#[test]
 fn braces_without_a_place_for_quotes_are_written_as_before() {
     let options = SetOptions::default();
     for (text, path, expected) in [
@@ -362,6 +579,27 @@ fn a_text_stays_a_text() {
             "the old value is a text, so on is written as a text too",
         ),
         ("a: 'x'\n", "it's", LikeBefore, "a: 'it''s'\n", ""),
+        (
+            "{\"a\": \"x\"}\n",
+            "'8080'",
+            LikeBefore,
+            "{\"a\": \"8080\"}\n",
+            "the quotes of '8080' are read as YAML and are not part of the text",
+        ),
+        (
+            "{\"a\": \"x\"}\n",
+            r#""\x41""#,
+            LikeBefore,
+            "{\"a\": \"A\"}\n",
+            r#"the quotes of "\x41" are read as YAML and are not part of the text"#,
+        ),
+        (
+            "{\"a\": \"x\"}\n",
+            r#""\u00e9\/\\x\"""#,
+            LikeBefore,
+            "{\"a\": \"\\u00e9\\/\\\\x\\\"\"}\n",
+            r#"the quotes of "\u00e9\/\\x\"" are read as YAML and are not part of the text"#,
+        ),
         ("a: !t  &x   |\n  x\n", "z", LikeBefore, "a: !t  &x   z\n", ""),
         // for programs with YAML 1.1 these characters are line breaks
         ("a: !b x\n", "1\n\u{85}2", LikeBefore, "a: !b \"1\\n\\x852\"\n", ""),
@@ -1686,4 +1924,279 @@ fn other_programs_read_the_same_text() {
     ] {
         assert_eq!(set(text, path, value, ReadAs::Text), expected, "{text:?} {value:?}");
     }
+}
+
+#[test]
+fn an_alias_stays_if_its_anchor_gets_the_same_value() {
+    let place = |path: &str| (0, path.parse::<Path>().unwrap());
+    for (text, steps, expected, kept) in [
+        (
+            "a: &x one # 1\nb: *x # 2\nc: *x\n",
+            vec![("a", "two"), ("b", "two")],
+            "a: &x two # 1\nb: *x # 2\nc: *x\n",
+            vec!["b"],
+        ),
+        (
+            "a: &x one\nb: *x\n",
+            vec![("b", "two"), ("a", "two")],
+            "a: &x two\nb: *x\n",
+            vec!["b"],
+        ),
+        (
+            "a: &x 'one'\nb: *x\nc: [*x, *x]\n",
+            vec![("a", "3.10"), ("b", "3.10"), ("c[1]", "3.10")],
+            "a: &x '3.10'\nb: *x\nc: [*x, *x]\n",
+            vec!["b", "c[1]"],
+        ),
+        // also over several lines
+        (
+            "a: &x one\nb: # 1\n\n  # 2\n  *x # 3\nl:\n  -\n    *x\n",
+            vec![("b", "two"), ("a", "two"), ("l[0]", "two")],
+            "a: &x two\nb: # 1\n\n  # 2\n  *x # 3\nl:\n  -\n    *x\n",
+            vec!["b", "l[0]"],
+        ),
+        // each alias has its own anchor
+        (
+            "a: &x one\nb: *x\nc: &x one\nd: *x\n",
+            vec![("d", "two"), ("b", "two"), ("c", "two")],
+            "a: &x one\nb: two\nc: &x two\nd: *x\n",
+            vec!["d"],
+        ),
+        (
+            "a: &x one\nb: 1\nc: *x\nd: &y 1\ne: *y\n",
+            vec![("c", "two"), ("b", "&x 2"), ("a", "two"), ("e", "2"), ("d", "2")],
+            "a: &x two\nb: &x 2\nc: two\nd: &y 2\ne: *y\n",
+            vec!["e"],
+        ),
+        ("a: &x one\nb: *x\n", vec![("b", "one")], "a: &x one\nb: one\n", vec![]),
+        (
+            "a: &x one\nb: *x\n",
+            vec![("a", "two"), ("b", "three")],
+            "a: &x two\nb: three\n",
+            vec![],
+        ),
+        (
+            "a: &x 1\nb: *x\n",
+            vec![("a", "2"), ("b", "'2'")],
+            "a: &x 2\nb: '2'\n",
+            vec![],
+        ),
+    ] {
+        let tree = parse(text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        for (path, value) in &steps {
+            editor
+                .set(0, &path.parse().unwrap(), value, SetOptions::default())
+                .unwrap();
+        }
+        let kept: Vec<_> = kept.into_iter().map(place).collect();
+        assert_eq!(editor.keep_aliases(), kept, "{text:?} {steps:?}");
+        let changed = editor.finish().unwrap();
+        assert_eq!(changed.text, expected);
+        assert_eq!(changed.changes.len(), steps.len() - kept.len());
+    }
+}
+
+fn without_document(text: &str, number: usize) -> Result<Changed> {
+    let tree = parse(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    editor.delete_document(number)?;
+    editor.finish()
+}
+
+#[test]
+fn an_alias_goes_if_it_would_not_have_the_wanted_value() {
+    let as_yaml = SetOptions {
+        read_as: ReadAs::Yaml,
+        creates_path: false,
+    };
+    let near = "a: &x one\nb: 1\nc: *x\n";
+    let both = "a: &x one\nc: *x\n";
+    for (text, steps, expected) in [
+        // another anchor of this name comes between the two
+        (
+            near,
+            vec![("c", "two"), ("b", "&x 2"), ("a", "two")],
+            "a: &x two\nb: &x 2\nc: two\n",
+        ),
+        (
+            near,
+            vec![("a", "two"), ("c", "two"), ("b", "&x 2")],
+            "a: &x two\nb: &x 2\nc: two\n",
+        ),
+        (
+            "a: &x one\nm:\n  k: 1\nc: *x\n",
+            vec![("a", "two"), ("c", "two"), ("m.new", "&x 2")],
+            "a: &x two\nm:\n  k: 1\n  new: &x 2\nc: two\n",
+        ),
+        // without x, only the first anchor is there
+        (
+            "d: &x uno\n{{- if .x }}\na: &x one\n{{- end }}\nc: *x\n",
+            vec![("a", "two"), ("c", "two")],
+            "d: &x uno\n{{- if .x }}\na: &x two\n{{- end }}\nc: two\n",
+        ),
+        // many programs read only one of them as false
+        (both, vec![("a", "no"), ("c", "'no'")], "a: &x no\nc: 'no'\n"),
+        (both, vec![("a", "two"), ("c", "&y two")], "a: &x two\nc: &y two\n"),
+        (
+            both,
+            vec![("a", "two"), ("c", "two # new")],
+            "a: &x two\nc: two # new\n",
+        ),
+        (both, vec![("a", "two"), ("c", "two"), ("a", "3")], "a: &x 3\nc: two\n"),
+    ] {
+        let tree = parse(text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        for (path, value) in &steps {
+            editor.set(0, &path.parse().unwrap(), value, as_yaml).unwrap();
+        }
+        assert_eq!(editor.keep_aliases(), [], "{steps:?}");
+        let changed = editor.finish().unwrap();
+        assert_eq!(changed.text, expected);
+        assert_eq!(changed.changes.len(), steps.len());
+    }
+    let tree = parse(near);
+    let mut editor = Editor::new(&tree).unwrap();
+    let set = [(0, "a".parse().unwrap()), (0, "c".parse().unwrap())];
+    editor.set_in_documents(&set, "two", as_yaml).unwrap();
+    editor.delete(0, &"b".parse().unwrap()).unwrap();
+    assert_eq!(editor.keep_aliases(), [], "the steps cannot be made again");
+    assert_eq!(editor.text(), "a: &x two\nc: two\n");
+}
+
+#[test]
+fn a_whole_document_is_deleted() {
+    let text = "# top\na: 1\n---\n# two\nb: 2\n---\nc: 3\n";
+    let delete = |text: &str, number| without_document(text, number).map(|changed| changed.text);
+    assert_eq!(delete(text, 1).unwrap(), "# top\na: 1\n---\nc: 3\n");
+    assert_eq!(delete(text, 2).unwrap(), "# top\na: 1\n---\n# two\nb: 2\n");
+    for (text, expected) in [
+        ("# lic\n\n# one\na: 1 # x\n---\nb: 2\n", "# lic\n\n---\nb: 2\n"),
+        ("# top\na: 1\n---\nb: 2\n", "# top\n---\nb: 2\n"),
+        (
+            "# lic\n---\n# one\na: 1\n---\n# two\nb: 2\n",
+            "# lic\n---\n# two\nb: 2\n",
+        ),
+        ("a: 1\n---\nb: 2\n", "b: 2\n"),
+        ("%YAML 1.2\n---\na: 1\n---\nb: 2\n", "---\nb: 2\n"),
+        ("# lic\r\n\r\na: 1\r\n---\r\nb: 2", "# lic\r\n\r\n---\r\nb: 2"),
+    ] {
+        assert_eq!(delete(text, 0).unwrap(), expected, "{text:?}");
+    }
+    assert_eq!(delete("a: 1\n", 0).unwrap_err().code, "only-document");
+    let template = "{{- if .x }}\na: 1\n---\nb: 2\n{{- end }}\n";
+    let tree = crate::parse_with(
+        template,
+        crate::Options {
+            templates: crate::Templates::Always,
+            ..crate::Options::default()
+        },
+    );
+    let mut editor = Editor::new(&tree).unwrap();
+    assert_eq!(editor.delete_document(0).unwrap_err().code, "template-action");
+}
+
+#[test]
+fn no_line_is_added_for_a_deleted_document() {
+    for (text, number, expected) in [
+        (
+            "a: |+\n  x\n\n---\nb: 1\n...\n---\nc: 1\n",
+            1,
+            "a: |+\n  x\n\n---\nc: 1\n",
+        ),
+        ("a: 1\n---\nb: 1\n...\n---\nc: 1\n", 1, "a: 1\n---\nc: 1\n"),
+        (
+            "a: 1\r\n---\r\nb: 1\r\n... # b\r\n---\r\nc: 1",
+            1,
+            "a: 1\r\n---\r\nc: 1",
+        ),
+        ("a: 1\n...\n---\nb: 2", 1, "a: 1\n...\n"),
+        ("a: 1\n...\n---\nb: 2\n---\nc: 3", 1, "a: 1\n...\n---\nc: 3"),
+        ("\u{FEFF}a: 1\n---\nb: 2\n", 0, "\u{FEFF}b: 2\n"),
+        ("\u{FEFF}a: 1\n---\nb: 2\n", 1, "\u{FEFF}a: 1\n"),
+        ("a: 1\n---\n\n\nb: 2\n", 0, "\n\nb: 2\n"),
+        // the ... stays if the text above would get the empty line, or two documents would be one
+        (
+            "a: |+\n  x\n\n---\nb: 1\n...\n\n---\nc: 1\n",
+            1,
+            "a: |+\n  x\n\n...\n\n---\nc: 1\n",
+        ),
+        (
+            "a: |\n  x\n---\nb: 1\n...\n\n---\nc: 1\n",
+            1,
+            "a: |\n  x\n\n---\nc: 1\n",
+        ),
+        ("a: 1\n---\nb: 1\n...\nc: 1\n", 1, "a: 1\n...\nc: 1\n"),
+    ] {
+        assert_eq!(without_document(text, number).unwrap().text, expected, "{text:?}");
+    }
+}
+
+#[test]
+fn a_comment_at_the_top_stays_without_the_first_document() {
+    const STAYS: &str = "the comment at the top stays, because it can be about the whole file";
+    const GOES: &str = "this comment goes too, because it was in the document: # ";
+    for (text, expected, note) in [
+        ("---\n# lic\n\na: 1\n---\nb: 2\n", "---\n# lic\n\nb: 2\n", ""),
+        ("--- # lic\n\na: 1\n---\nb: 2\n", "--- # lic\n\nb: 2\n", ""),
+        // the first --- goes if the second one has to stay
+        ("---\n# lic\n\na: 1\n--- # b\nb: 2\n", "# lic\n\n--- # b\nb: 2\n", ""),
+        ("--- # lic\n\na: 1\n--- # b\nb: 2\n", "# lic\n\n--- # b\nb: 2\n", ""),
+        (
+            "---\n# lic\n\na: 1\n...\n%YAML 1.2\n---\nb: 2\n",
+            "# lic\n\n%YAML 1.2\n---\nb: 2\n",
+            "",
+        ),
+        ("---\n# lic\n\na: 1\n...\nb: 2\n", "---\n# lic\n\nb: 2\n", ""),
+        ("# lic\n\n%YAML 1.2\n---\na: 1\n---\nb: 2\n", "# lic\n\n---\nb: 2\n", ""),
+        ("%YAML 1.2\n---\n# lic\n\na: 1\n---\nb: 2\n", "---\n# lic\n\nb: 2\n", ""),
+        (
+            "# lic\n\n---\na: 1\n...\n%YAML 1.2\n---\nb: 2\n",
+            "# lic\n\n%YAML 1.2\n---\nb: 2\n",
+            "",
+        ),
+        ("# lic\n\na: 1\n...\nb: 2\n", "# lic\n\nb: 2\n", ""),
+        ("# lic\n\n# a\na: 1\n...\nb: 2\n", "# lic\n\nb: 2\n", ""),
+        ("---\n# lic\na: 1\n---\n# b\nb: 2\n", "---\n# lic\n# b\nb: 2\n", STAYS),
+        ("---\n# lic\n---\nb: 2\n", "---\n# lic\nb: 2\n", STAYS),
+        (
+            "# lic\n\n# a\n---\na: 1\n---\nb: 2\n",
+            "# lic\n\n---\nb: 2\n",
+            &format!("{GOES}a"),
+        ),
+        (
+            "# lic\n\n---\n# a\n\n---\nb: 2\n",
+            "# lic\n\n---\nb: 2\n",
+            &format!("{GOES}a"),
+        ),
+        (
+            "%YAML 1.2 # lic\n---\na: 1\n---\nb: 2\n",
+            "---\nb: 2\n",
+            &format!("{GOES}lic"),
+        ),
+        (
+            "--- !!map\n# lic\n\na: 1\n---\nb: 2\n",
+            "---\nb: 2\n",
+            &format!("{GOES}lic"),
+        ),
+    ] {
+        let changed = without_document(text, 0).unwrap();
+        let notes: Vec<_> = changed.notes.iter().map(|note| note.message.as_str()).collect();
+        assert_eq!(
+            (changed.text.as_str(), notes.concat().as_str()),
+            (expected, note),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_note_for_each_of_many_aliases_is_fast() {
+    let start = std::time::Instant::now();
+    let text = format!("a: &x 1\nl:\n{}", "  - *x\n".repeat(20_000));
+    let changed = set_with(&text, "a", "2", SetOptions::default()).unwrap();
+    assert_eq!(changed.text, text.replace('1', "2"));
+    assert_eq!(changed.notes.len(), 20_000);
+    assert_eq!(changed.notes.last().unwrap().place.unwrap().line, 20_002);
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }

@@ -29,6 +29,7 @@ cargo build -p ymlio-core --target wasm32-unknown-unknown
 | `website` | the [site](https://ymlio.com/) with these pages ([how to build it](website/README.md)) |
 | `comparison` | the script and the lists of files behind the [comparison with other tools](docs/comparison.md) |
 | `packaging` | everything for a [release](packaging/README.md) |
+| `skills` | instructions for AI agents, whose commands a test runs ([SKILL.md](skills/ymlio/SKILL.md)) |
 
 ## Rules
 

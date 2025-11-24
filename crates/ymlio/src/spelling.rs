@@ -1,16 +1,16 @@
 //! Keys that none of the files has, and the ones that were probably meant.
 
-use crate::command_line::{Call, shell_word};
-use crate::conditions::{AtEntries, Condition, OtherValue};
+use crate::command_line::{Call, example, shell_word};
+use crate::conditions::{AtEntries, Condition, Conditions, Fit, OtherValue};
 use crate::failure::{Failure, Result};
 use crate::files::read_content;
-use crate::input::STANDARD_INPUT;
-use crate::places::{Named, lists_them, takes_one_value};
+use crate::input::{STANDARD_INPUT, yaml_of};
+use crate::places::{Named, document_names, lists_them, takes_one_value};
 use ymlio_core::suggest::{
     address_without_slips, address_without_typing_mistakes, closest_address, corrected_alike, from_other_tools,
     needs_language, with_forgotten_star, with_star_for_any_depth,
 };
-use ymlio_core::{Address, Kind, Path, Step, Tree, json, parse};
+use ymlio_core::{Address, Kind, Path, Step, Tree, json, parse, parse_named};
 
 /// A path or a condition on the command line.
 pub(crate) struct Spelling {
@@ -47,16 +47,37 @@ pub(crate) type Word<'typed> = (&'typed str, &'typed Address, &'typed str);
 
 /// The command with the same correction in several paths and conditions, `None` if only one of them has the mistake.
 pub(crate) fn corrected_everywhere(call: &Call, words: &[Word], wrong: &Address, right: &Address) -> Option<String> {
-    let corrected = words.iter().filter_map(|(typed, address, end)| {
+    let others = other_paths(call, words);
+    let others = others.iter().map(|(typed, address)| (typed.as_str(), address, ""));
+    let corrected = words.iter().copied().chain(others).filter_map(|(typed, address, end)| {
         let right = corrected_alike(address, wrong, right)?;
-        Some((*typed, format!("{right}{end}")))
+        Some((typed, format!("{right}{end}")))
     });
     let corrected: Vec<_> = corrected.collect();
     let pairs: Vec<_> = corrected
         .iter()
         .map(|(typed, right)| (*typed, right.as_str()))
         .collect();
-    (pairs.len() > 1).then(|| format!("did you mean {}", call.corrected_words(&pairs)))
+    let command = Some(pairs).filter(|pairs| pairs.len() > 1);
+    let command = command.and_then(|pairs| call.corrected_words(&pairs))?;
+    Some(format!("did you mean {command}"))
+}
+
+/// The other paths of a `set` or `delete`, without those that are also a value.
+fn other_paths(call: &Call, known: &[Word]) -> Vec<(String, Address)> {
+    let step = match call.command().as_str() {
+        "ymlio set" => 2,
+        "ymlio delete" => 1,
+        _ => return Vec::new(),
+    };
+    let words = call.values("words");
+    let is_alone = |typed: &&String| words.iter().filter(|word| word == typed).count() == 1;
+    let is_other = |typed: &&String| known.iter().all(|(known, ..)| known != typed);
+    let paths = words.chunks_exact(step).filter_map(<[String]>::first);
+    let paths = paths.filter(is_alone).filter(is_other);
+    paths
+        .filter_map(|typed| Some((typed.clone(), typed.parse().ok()?)))
+        .collect()
 }
 
 /// The path with the closest key in place of a wrong one in front of its first `[*]`.
@@ -86,7 +107,7 @@ fn insert_command(call: &Call, typed: &str) -> Option<String> {
         pointer = format!("{pointer}/{name}");
     }
     let file = call.value("file").filter(|file| Named::read(file).line.is_none())?;
-    let is_set = call.command() == "ymlio set" && file != STANDARD_INPUT && !std::path::Path::new(&file).is_dir();
+    let is_set = call.command() == "ymlio set" && file != STANDARD_INPUT && std::path::Path::new(&file).is_file();
     if !is_set {
         return None;
     }
@@ -95,18 +116,43 @@ fn insert_command(call: &Call, typed: &str) -> Option<String> {
         .chunks(2)
         .find(|pair| pair.first().is_some_and(|path| path == typed))?;
     let value = value_in_patch(pair.get(1)?, call.has("text"))?;
-    let patch = shell_word(&format!("[{{op: add, path: {pointer}/{position}, value: {value}}}]"));
+    let print = print_command(&format!("[{{op: add, path: {pointer}/{position}, value: {value}}}]"));
+    let document = document_flag(call, &file)?;
+    let trial = if call.has("dry-run") { " --dry-run" } else { "" };
+    let command = format!("{print} | ymlio patch {} -{document}{trial}", shell_word(&file));
+    Some(format!(
+        "[+] adds an item at the end, and this puts one in front of [{position}]: {command}"
+    ))
+}
+
+/// The command that prints a patch for `ymlio patch FILE -`.
+pub(crate) fn print_command(patch: &str) -> String {
+    let patch = shell_word(patch);
     // some shells read a backslash in the words of echo
     let print = if patch.contains('\\') { "printf '%s\\n'" } else { "echo" };
-    let document = call
-        .value("document")
-        .map(|name| format!(" --document {}", shell_word(&name)));
-    let trial = if call.has("dry-run") { " --dry-run" } else { "" };
-    Some(format!(
-        "[+] adds an item at the end, and this puts one in front of [{position}]: {print} {patch} | ymlio patch {} -{}{trial}",
-        shell_word(&file),
-        document.unwrap_or_default()
-    ))
+    format!("{print} {patch}")
+}
+
+/// The document of this call for `ymlio patch`, which has no `--where`. `None` if it is not a single one.
+fn document_flag(call: &Call, file: &str) -> Option<String> {
+    let flag = |name: &str| format!(" --document {}", shell_word(name));
+    if let Some(name) = call.value("document") {
+        return Some(flag(&name));
+    }
+    let conditions = Conditions::of(call).ok()?;
+    if conditions.is_empty() {
+        return Some(String::new());
+    }
+    let content = read_content(std::path::Path::new(file)).ok()?;
+    let tree = parse_named(file, yaml_of(file, std::str::from_utf8(&content).ok()?));
+    let fitting = conditions.documents(&tree, &Address::default(), Fit::Yes).ok()?;
+    let [number] = fitting.as_slice() else { return None };
+    let names = document_names(&tree);
+    Some(if names.len() > 1 {
+        flag(names.get(*number)?)
+    } else {
+        String::new()
+    })
 }
 
 /// The value as it can stand between other ones in `{ }`. `None` if it needs lines of its own, an anchor or a tag.
@@ -114,7 +160,8 @@ fn value_in_patch(value: &str, is_text: bool) -> Option<String> {
     let typed = value.trim();
     // YAML reads {{ x }} as a map in a map
     let is_action = typed.starts_with("{{") || !typed.starts_with(['[', '{']);
-    if is_text || value.contains("{{") {
+    let has_quotes = typed.starts_with(['"', '\'']);
+    if is_text || value.contains("{{") && !has_quotes {
         return (is_text || is_action).then(|| json::string(value));
     }
     let tree = parse(value).valid().ok()?;
@@ -164,7 +211,9 @@ pub(crate) fn read_path(call: &Call, typed: &str, end: &str) -> Result<Address> 
         return Err(if needs_language(typed) {
             no_language()
         } else {
-            failure.tip(insert_command(call, typed).unwrap_or(problem.hint))
+            let command = insert_command(call, typed);
+            let command = command.unwrap_or_else(|| problem.hint + &items_command(call, typed).unwrap_or_default());
+            failure.tip(command)
         });
     };
     let is_there = is_known(&Some(right.clone()));
@@ -183,6 +232,14 @@ pub(crate) fn read_path(call: &Call, typed: &str, end: &str) -> Result<Address> 
     })
 }
 
+/// The command that shows the numbers of the items, for a path such as `ports[-1]`.
+fn items_command(call: &Call, typed: &str) -> Option<String> {
+    let (list, _) = typed.split_once("[-")?;
+    let items: Address = format!("{list}[*]").parse().ok()?;
+    let file = Named::read(&call.file().filter(|file| file != STANDARD_INPUT)?).file;
+    Some(format!(", and {}", lists_them(&file, &items)))
+}
+
 /// A key such as `.hidden` needs quotes.
 fn with_quoted_dot(typed: &str) -> Option<Address> {
     let name = typed.strip_prefix('.')?;
@@ -194,8 +251,9 @@ fn with_quoted_dot(typed: &str) -> Option<Address> {
 
 /// `None` if the command line does not name one file that can be read.
 fn is_in_named_file(call: &Call, address: &Address) -> Option<bool> {
-    let content = read_content(std::path::Path::new(&Named::read(&call.file()?).file)).ok()?;
-    let tree = ymlio_core::parse(std::str::from_utf8(&content).ok()?);
+    let name = Named::read(&call.file()?).file;
+    let content = read_content(std::path::Path::new(&name)).ok()?;
+    let tree = parse_named(&name, yaml_of(&name, std::str::from_utf8(&content).ok()?));
     Some((0..tree.documents().len()).any(|number| has_entries(&tree, number, address)))
 }
 
@@ -213,6 +271,30 @@ pub(crate) fn instead_of(call: &Call, typed: &str, right: &Address) -> String {
     } else {
         call.did_you_mean(typed, &right.to_string())
     }
+}
+
+/// The command for `services[image=nginx].ports` if `services` is a map.
+pub(crate) fn as_condition(call: &Call, typed: &str, address: &Address) -> Option<String> {
+    let takes_conditions = matches!(
+        call.command().as_str(),
+        "ymlio get" | "ymlio paths" | "ymlio set" | "ymlio delete"
+    );
+    let (path, condition) = address.for_entries_of_map().filter(|_| takes_conditions)?;
+    let has_other_paths = match call.command().as_str() {
+        "ymlio set" => call.values("words").len() > 2,
+        "ymlio delete" => call.values("words").len() > 1,
+        _ => false,
+    };
+    let has_star = |flag: &&str| call.values(flag).iter().any(|condition| condition.contains("[*"));
+    // the condition would not fit the other paths, or another one would not fit this path
+    let command = if has_other_paths || call.is_unclear(typed) || ["where", "without"].iter().any(has_star) {
+        format!("{} --where {}", shell_word(&path.to_string()), shell_word(&condition))
+    } else {
+        call.with_condition(typed, &path.to_string(), &condition)
+    };
+    Some(format!(
+        "[key=value] is an item of a list, for the entries of a map: {command}"
+    ))
 }
 
 const YQ: &str = "https://github.com/mikefarah/yq can do this";
@@ -311,27 +393,47 @@ impl Spelling {
         }
     }
 
+    /// True if this path was probably meant instead.
+    pub(crate) fn means(&self, is_meant: impl FnOnce(&Address) -> bool) -> bool {
+        self.meant.as_ref().is_some_and(is_meant)
+    }
+
     /// The word on the command line, its address and what stands behind it.
     pub(crate) fn word(&self) -> Word<'_> {
         (&self.typed, &self.address, &self.end)
     }
 
-    /// The failure if the key is most likely a mistake. The tip corrects it in all `words`, the paths and conditions.
-    pub(crate) fn mistake(&self, call: &Call, words: &[Word]) -> Option<Failure> {
+    /// The failure if the key is most likely a mistake. The tip corrects it in all `words`, the `paths` and conditions.
+    pub(crate) fn mistake(&self, call: &Call, words: &[Word], paths: &[&Address]) -> Option<Failure> {
         if let Some(condition) = self.condition.as_ref().filter(|_| !self.fits)
             && let Some((operator, right)) = condition.operator()
         {
             let flag = condition.flag();
             let failure = Failure::wrong_use(format!("{flag} compares with = and knows no {operator}"));
             return Some(match right {
-                Some((other, right)) => failure.tip(call.did_you_mean_flag((flag, &condition.typed), (other, &right))),
+                Some((other, right)) => failure.tip(call.did_you_mean_flag((flag, &condition.typed), &[other, &right])),
                 None => failure.tip(YQ),
             });
         }
         let meant = self.meant.as_ref().filter(|_| !self.is_there)?;
         let message = format!("nothing here has {}, but there is {meant}", self.address);
         let tip = corrected_everywhere(call, words, &self.address, meant).unwrap_or_else(|| self.tip(call, meant));
-        Some(Failure::new(message).tip(tip))
+        let has_new_star = self.address.count_stars() == 0 && meant.count_stars() > 0;
+        let is_shared = |path: &&Address| path.count_shared_stars(meant) > 0;
+        // a condition for the entries of one path is refused for another one
+        let is_refused =
+            has_new_star && paths.iter().any(|path| path.count_stars() > 0) && !paths.iter().all(is_shared);
+        Some(Failure::new(message).tip(if is_refused { example(tip) } else { tip }))
+    }
+
+    /// The command with the closest key for a `--where`, if no file has the one that was typed.
+    pub(crate) fn close_where(&self, call: &Call, words: &[Word]) -> Option<String> {
+        self.condition
+            .as_ref()
+            .filter(|one| !one.is_without && !self.is_there)?;
+        let similar = self.similar.as_ref()?;
+        let everywhere = corrected_everywhere(call, words, &self.address, similar);
+        Some(everywhere.unwrap_or_else(|| self.tip(call, similar)))
     }
 
     /// What to say about a condition whose key is only deeper than the entries, and the command with that key.

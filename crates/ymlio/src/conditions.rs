@@ -79,10 +79,8 @@ impl OtherValue {
         } else {
             String::new()
         };
-        Some(format!(
-            "ymlio get {} {path}{condition} shows the values",
-            shell_word(&file)
-        ))
+        let command = format!("ymlio get {} {path}{condition}", shell_word(&file));
+        Some(format!("{command} shows the values"))
     }
 }
 
@@ -300,6 +298,31 @@ impl Conditions {
                 .or_default()
                 .insert((file.to_string(), document, entry));
         }
+    }
+
+    /// True if a document has the keys of all `--where`. If nothing fits then, one of the values is another one.
+    /// A document of another kind or with another name does not count, unless nothing else is asked for.
+    pub(crate) fn has_other_value(&self, tree: &Tree) -> bool {
+        let wanted: Vec<&Condition> = self.0.iter().filter(|condition| !condition.is_without).collect();
+        let is_name = |condition: &Condition| condition.address.has_open_values();
+        let has_value = |is_open| move |condition: &&Condition| condition.has_value() && is_name(condition) == is_open;
+        let has_other = wanted.iter().any(has_value(false));
+        let is_near = |number, condition: &Condition| {
+            let values = condition.values_in(tree, number).unwrap_or_default();
+            !values.is_empty() && (!has_other || !is_name(condition) || condition.is_true(tree, &values))
+        };
+        let has_all = |number| wanted.iter().all(|condition| is_near(number, condition));
+        (has_other || wanted.iter().any(has_value(true))) && (0..tree.documents().len()).any(has_all)
+    }
+
+    /// Such as `spec.replicas has another value than 3`, if it is clear which value is meant.
+    pub(crate) fn other_value_in_words(&self, tree: &Tree) -> Option<String> {
+        let ([condition], [_]) = (self.0.as_slice(), tree.documents()) else {
+            return None;
+        };
+        let value = condition.value.as_ref().filter(|_| self.has_other_value(tree))?;
+        let address = &condition.address;
+        (address.count_stars() == 0).then(|| format!("{address} has another value than {value}"))
     }
 
     /// The tip for a `--where` with a value that the file does not have.

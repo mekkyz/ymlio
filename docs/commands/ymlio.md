@@ -21,12 +21,16 @@ every path with its value.
 - [split](ymlio-split.md): one file for each key or document
 - [combine](ymlio-combine.md): the parts back into one file
 - [check](ymlio-check.md): do a file and its parts still match?
+- [merge](ymlio-merge.md): two changed versions of a file into one, also for git
 
 ### Look and change
 
 - [get](ymlio-get.md): print values
 - [set](ymlio-set.md): change or add values
 - [delete](ymlio-delete.md): remove entries
+- [rename](ymlio-rename.md): give a key another name
+- [move](ymlio-move.md): move an entry to another map
+- [sort](ymlio-sort.md): put keys or items in order
 - [edit](ymlio-edit.md): open one part in your editor
 - [patch](ymlio-patch.md): apply a JSON Patch
 

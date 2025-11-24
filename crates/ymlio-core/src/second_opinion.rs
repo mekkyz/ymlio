@@ -36,8 +36,10 @@ pub fn ask(tree: &Tree) -> Result<SecondOpinion> {
 #[cfg(feature = "second-opinion")]
 mod granit {
     use super::SecondOpinion;
+    use crate::parser::without_comments;
     use crate::problem::{Problem, Result};
-    use crate::tree::{Kind, NodeId, Style, Tree, Visit};
+    use crate::text::BYTE_ORDER_MARK;
+    use crate::tree::{Kind, NodeId, Style, Syntax, Tree, Visit};
     use granit_parser::{Event, Parser, ScalarStyle};
     use std::borrow::Cow;
     use std::collections::HashMap;
@@ -77,7 +79,14 @@ mod granit {
     }
 
     fn compare_with(tree: &Tree, is_like_libyaml: bool) -> Result<SecondOpinion> {
-        let theirs = match read(tree.text(), is_like_libyaml) {
+        let text = if tree.syntax == Syntax::JsonLines {
+            as_documents(tree.text())
+        } else if tree.is_json() {
+            without_comments(tree)
+        } else {
+            Cow::Borrowed(tree.text())
+        };
+        let theirs = match read(&text, is_like_libyaml) {
             Ok(documents) => documents,
             Err(reason) => return Ok(SecondOpinion::Refused(reason)),
         };
@@ -110,6 +119,18 @@ mod granit {
         Ok(SecondOpinion::Agrees)
     }
 
+    /// It does not know that a line can be a document.
+    fn as_documents(text: &str) -> Cow<'_, str> {
+        let lines = text.trim_start_matches(BYTE_ORDER_MARK).split(['\n', '\r']);
+        let mut documents = String::with_capacity(text.len() + text.len() / 8);
+        for line in lines.filter(|line| !line.trim_matches([' ', '\t']).is_empty()) {
+            documents.push_str("--- ");
+            documents.push_str(line);
+            documents.push('\n');
+        }
+        documents.into()
+    }
+
     const HINT: &str = "nothing was written, write this place in a simpler way or report it";
 
     fn step<'tree>(tree: &'tree Tree, id: NodeId) -> Step<'tree> {
@@ -128,6 +149,7 @@ mod granit {
         let options = granit_parser::options! {
             strict_indentation: false,
             emit_anchor_events: true,
+            emit_comments: false,
             emit_unresolved_aliases: true,
             block_scalar_eof_without_line_feed: is_like_libyaml,
             flow_nesting_limit: DEEPEST,

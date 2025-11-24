@@ -418,7 +418,13 @@ impl Session {
 
     /// The first line that programs cannot read, also because of an alias without an anchor.
     pub(crate) fn what_is_unreadable(&self) -> Option<String> {
-        let first_alias = || parse(&self.outline.text).unknown_aliases().into_iter().next();
+        let first_alias = || {
+            self.outline
+                .read(&self.outline.text)
+                .unknown_aliases()
+                .into_iter()
+                .next()
+        };
         let problem = self.outline.problem.clone().or_else(first_alias)?;
         let line = problem.place.map_or(1, |place| place.line);
         Some(format!("{line} still cannot be read: {}", problem.message))
@@ -506,7 +512,7 @@ fn in_file(problem: Problem, first: usize) -> Problem {
 
 fn is_worth_saying(note: &Note) -> bool {
     // the screen shows this in its own way
-    note.advice.is_none() && !note.message.starts_with("the second parser") && !note.message.ends_with("is a new key")
+    note.advice.is_none() && !note.message.starts_with("the second parser") && !note.names_new_key()
 }
 
 pub(super) fn name_of(step: &Done) -> String {

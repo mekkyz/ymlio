@@ -126,6 +126,13 @@ fn messages_say_what_is_missing_at_the_top() {
             vec!["error: open.md: the YAML at the top has no end, a second line with --- is missing\n"],
         ),
         (
+            vec!["get", "pots.md", "title"],
+            vec![
+                "error: there is no file pots.md\n",
+                "did you mean ymlio get post.md title",
+            ],
+        ),
+        (
             vec!["get", "words.md", "title"],
             vec!["error: words.md: this Markdown file has no YAML at the top\n"],
         ),
@@ -191,7 +198,7 @@ fn a_change_keeps_every_byte_below() {
         assert!(TOP.contains(old));
         TOP.replacen(old, new, 1)
     };
-    let steps: [(&[&str], String); 9] = [
+    let steps: [(&[&str], String); 13] = [
         (&["set", "a.md", "draft", "false"], change("true", "false")),
         (&["set", "a.md:2", "x y"], change("Our first post", "x y")),
         (&["set", "a.md", "tags[+]", "x"], change("\"team\"]", "\"team\", x]")),
@@ -213,6 +220,13 @@ fn a_change_keeps_every_byte_below() {
             change("draft: true\n", "") + "n1: 1\n",
         ),
         (&["set", "a.md", "title", "Our first post"], TOP.into()),
+        (&["rename", "a.md", "draft", "hidden"], change("draft", "hidden")),
+        (&["move", "a.md", "title", "name"], change("title", "name")),
+        (
+            &["sort", "a.md", ""],
+            change("title: Our first post # shown\n", "") + "title: Our first post # shown\n",
+        ),
+        (&["delete", "a.md:3"], change("date: 2026-12-01\n", "")),
     ];
     let below = [
         PAGE,
@@ -241,6 +255,104 @@ fn a_change_keeps_every_byte_below() {
         assert!(!(trial.output + &trial.messages).contains("hunter2"));
         assert_eq!(place.read("a.md"), post());
     }
+}
+
+/// The page below would be no YAML, and its keys are not the ones that are meant.
+#[test]
+fn json_has_only_what_is_at_the_top() {
+    let place = Workplace::new(&[("a.md", &post()), ("README.md", "# Title\n\na: b: c\n")]);
+    let title = r#"[
+  {"file": "a.md", "document": null, "path": "title", "line": 2, "type": "str", "value": "Our first post", "data": "Our first post"}
+]
+"#;
+    for arguments in [
+        ["get", "a.md", "title"],
+        ["get", "*.md", "title"],
+        ["paths", "a.md", "title"],
+    ] {
+        let ran = place.run(&[&arguments[..], &["--format", "json"]].concat());
+        ran.expect(0, title, &[]);
+    }
+    let changed = r#"{
+  "written": true,
+  "changes": [
+    {"file": "a.md", "document": null, "path": "draft", "change": "changed", "old_line": 4, "new_line": 4}
+  ],
+  "skipped": SKIPPED
+}
+"#;
+    let skipped = "[\n    {\"file\": \"README.md\", \"reason\": \"no-yaml\"}\n  ]";
+    let patch = "[{op: replace, path: /draft, value: false}]";
+    for (file, skipped) in [("a.md", "[]"), ("*.md", skipped)] {
+        let ran = place.run(&["set", file, "draft", "maybe", "--format", "json"]);
+        ran.expect(0, &changed.replace("SKIPPED", skipped), &[]);
+        assert_eq!(place.read("a.md"), post().replace("draft: true", "draft: maybe"));
+        place.write("a.md", &post());
+    }
+    let ran = place.run_with(patch, &["patch", "a.md", "-", "--format", "json"]);
+    let without_lines = changed.replace(", \"old_line\": 4, \"new_line\": 4", "");
+    ran.expect(0, &without_lines.replace("SKIPPED", "[]"), &[]);
+    assert_eq!(place.read("a.md"), post().replace("draft: true", "draft: false"));
+}
+
+#[test]
+fn a_second_run_changes_nothing() {
+    let place = Workplace::new(&[("a.md", &post()), ("README.md", "# Title\n\na: b: c\n")]);
+    for file in ["a.md", "*.md"] {
+        let rename = ["rename", file, "draft", "hidden"];
+        place.run(&rename).says(0, &[]);
+        let renamed = place.read("a.md");
+        let note = format!("note: {file}: hidden is there already and draft is not, so nothing changes\n");
+        place.run(&rename).expect(0, "", &[&note]);
+        assert_eq!(place.read("a.md"), renamed);
+        place.write("a.md", &post());
+    }
+    let ran = place.run(&["delete", "a.md", "--document", "1"]);
+    ran.expect(
+        2,
+        "",
+        &["error: a.md: this is the only document, so nothing would be left"],
+    );
+}
+
+#[test]
+fn lint_repairs_only_the_yaml_at_the_top() {
+    let wrong = format!("---\ntags: [a, b\ntitle: x\n{PAGE}");
+    let place = Workplace::new(&[
+        ("a.md", &wrong),
+        ("README.md", "# Title\n\nlist: [1\n"),
+        ("open.md", "---\nlist: [1\n"),
+        ("list.md", "---\ntitle: a\n---\n- one\n"),
+    ]);
+    let ran = place.run(&["lint", "a.md", "--repair"]);
+    ran.expect(
+        0,
+        "",
+        &["  + 2 | tags: [a, b]\n", "changed a.md (1 line changed, 9 stay"],
+    );
+    assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
+    assert_eq!(place.read("a.md"), wrong.replace("[a, b", "[a, b]"));
+    let only_top = "only the YAML at the top of a Markdown file can be repaired, nothing was written\n";
+    for (name, code, message) in [
+        ("README.md", 0, only_top),
+        ("open.md", 1, only_top),
+        ("list.md", 0, "list.md can be read, so there is nothing to repair\n"),
+    ] {
+        let before = place.read(name);
+        place.run(&["lint", name, "--repair"]).says(code, &[message]);
+        assert_eq!(place.read(name), before);
+    }
+}
+
+#[test]
+fn a_pattern_leaves_out_installed_packages() {
+    let top = "---\ntitle: a\n---\n";
+    let place = Workplace::new(&[("a.md", top), ("node_modules/b/c.md", top)]);
+    let note = "note: node_modules is left out, a pattern with its name finds the files in it\n";
+    place.run(&["get", "**/*.md", "title"]).expect(0, "a\n", &[note]);
+    place
+        .run(&["get", "node_modules/**/*.md", "title"])
+        .expect(0, "a\n", &[]);
 }
 
 #[test]

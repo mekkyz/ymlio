@@ -1,6 +1,7 @@
 //! File names for keys and documents, and back.
 
 use crate::entries::Places;
+use crate::parser::Json;
 use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::tree::{Kind, NodeId, Tree};
@@ -78,18 +79,84 @@ pub fn short_key(name: &str, is_text: bool) -> String {
     }
 }
 
-/// Such as the paths of an OpenAPI file.
-pub(crate) fn are_routes(keys: &[String]) -> bool {
-    !keys.is_empty() && keys.iter().all(|key| key.starts_with('/')) && !keys.iter().all(|key| is_yaml_name(key))
+/// What the files of a split hold.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum PartFormat {
+    /// YAML, in files that end with `.yml`.
+    #[default]
+    Yaml,
+    /// JSON, in files that end with `.json`. Only for a text that was read as JSON.
+    Json,
 }
 
-/// `/pets/{id}` becomes `pets/{id}.yml`.
-pub(crate) fn route_name(route: &str) -> String {
-    let name = route.strip_prefix('/').unwrap_or(route);
-    if name.is_empty() || name.ends_with('/') {
-        format!("{name}index.yml")
-    } else {
-        format!("{name}.yml")
+impl PartFormat {
+    /// True if a new file with this name can be a part.
+    pub fn is_name(self, name: &str) -> bool {
+        match self {
+            PartFormat::Yaml => is_yaml_name(name),
+            PartFormat::Json => Json::of_name(name).is_named(),
+        }
+    }
+
+    pub(crate) fn ending(self) -> &'static str {
+        match self {
+            PartFormat::Yaml => ".yml",
+            PartFormat::Json => ".json",
+        }
+    }
+
+    /// The name pattern that always works.
+    pub(crate) fn hint(self) -> &'static str {
+        match self {
+            PartFormat::Yaml => "use a name pattern such as {index}.yml",
+            PartFormat::Json => "use --name '{index}.json'",
+        }
+    }
+
+    /// `None` if the key gives no usable name, such as an empty one.
+    pub(crate) fn file_name(self, key: &str, is_text: bool) -> Option<String> {
+        if self == PartFormat::Yaml {
+            return Some(file_name(key, is_text));
+        }
+        let last = key.rsplit('/').next().unwrap_or(key);
+        let name = clean(key);
+        (!matches!(last, "" | "." | "..")).then(|| if self.is_name(&name) { name } else { name + ".json" })
+    }
+
+    /// The key without the ending if a split gives the same file again, otherwise the one from [`Self::key_for`].
+    pub(crate) fn short_key(self, name: &str, is_text: bool) -> String {
+        if self == PartFormat::Yaml {
+            return short_key(name, is_text);
+        }
+        let short = name.strip_suffix(".json");
+        short
+            .filter(|short| self.file_name(short, false).as_deref() == Some(name))
+            .unwrap_or(name)
+            .to_string()
+    }
+
+    /// The key that gives this file name again in a split.
+    pub(crate) fn key_for(self, name: &str, is_text: bool) -> String {
+        match self {
+            PartFormat::Yaml => key_for(name, is_text),
+            PartFormat::Json => name.to_string(),
+        }
+    }
+
+    /// Such as the paths of an OpenAPI file.
+    pub(crate) fn are_routes(self, keys: &[String]) -> bool {
+        !keys.is_empty() && keys.iter().all(|key| key.starts_with('/')) && !keys.iter().all(|key| self.is_name(key))
+    }
+
+    /// `/pets/{id}` becomes `pets/{id}.yml`.
+    pub(crate) fn route_name(self, route: &str) -> String {
+        let name = route.strip_prefix('/').unwrap_or(route);
+        let index = if name.is_empty() || name.ends_with('/') {
+            "index"
+        } else {
+            ""
+        };
+        format!("{name}{index}{}", self.ending())
     }
 }
 
@@ -271,6 +338,30 @@ mod tests {
         }
         for name in ["md", "a.yml", "a.md/b", "a.mdown", "a.md.yml", "a.md ", "-", ""] {
             assert!(!is_markdown_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_json_name_leads_back_to_its_key() {
+        let json = PartFormat::Json;
+        for (key, name) in [
+            ("web", "web.json"),
+            ("a/b", "a/b.json"),
+            ("a.b", "a.b.json"),
+            ("a.yml", "a.yml.json"),
+            ("b.jsonc", "b.jsonc"),
+            (".JSON", ".JSON"),
+            (".json", ".json"),
+            ("a.json.json", "a.json.json"),
+            ("__RAW", "__RAW.json"),
+        ] {
+            assert_eq!(json.file_name(key, false).as_deref(), Some(name));
+            assert_eq!(json.short_key(name, false), key);
+        }
+        assert_eq!(json.file_name("a.json", false).as_deref(), Some("a.json"));
+        assert_eq!(json.file_name("./web", false).as_deref(), Some("web.json"));
+        for key in ["", ".", "..", "a/", "a/.", "/"] {
+            assert_eq!(json.file_name(key, false), None, "{key}");
         }
     }
 

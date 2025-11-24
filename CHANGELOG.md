@@ -2,18 +2,22 @@
 
 What changed for users of ymlio, the newest version first.
 
-## Not released yet
+## 1.4, not released yet
+
+The most important change: ymlio works with the YAML at the top of Markdown files. A script for 1.0 works with 1.4 too, with the
+exceptions of 1.1 and 1.3 and [two more](docs/stability.md) for `lint` with a Markdown file.
 
 ### Added
 
-- `get`, `paths`, `why`, `set`, `delete`, `patch` and `edit` work with [the YAML at the top of a Markdown file](docs/markdown.md), between
-  two lines of `---`, whatever is below it. A change there leaves every byte below it as it is. A call that worked before does the same as
-  before, and a note says if it changes the text of the page.
-- A pattern such as `'content/**/*.md'` finds Markdown files for `get`, `paths`, `set`, `delete` and `lint`. A file without YAML at the
-  top is left out, and a note names it.
+- `get`, `paths`, `why`, `set`, `delete`, `rename`, `move`, `sort`, `patch` and `edit` work with
+  [the YAML at the top of a Markdown file](docs/markdown.md) such as `SKILL.md`, between two lines of `---`, whatever is below it. A change
+  there leaves every byte below it as it is. A call that worked before does the same as before, and a note says if it changes the text of
+  the page.
+- A pattern such as `'content/**/*.md'` finds Markdown files for all of them but `why`, `patch` and `edit`, and for `lint`. A file without
+  YAML at the top is left out, and a note names it. With `--format json` it is in `skipped`, with `no-yaml` as the reason.
 - `lint` checks only the YAML at the top of a Markdown file, and finds a merge conflict in the text below. Before, it ended with 1 for most
   pages, because their text is no YAML. A page without YAML at the top is left out with a note. If all of a page can be read as YAML, it is
-  checked as before.
+  checked as before. `--repair` never changes the text below.
 - `diff` compares only the YAML at the top of Markdown files, and a note says if the text below is different too. If all of both files can
   be read as YAML, they are compared as before.
 
@@ -21,6 +25,158 @@ What changed for users of ymlio, the newest version first.
 
 - `set` says so if it leaves out the `---` in front of a value such as `'--- x'`. YAML reads it as the start of a document, and `--text`
   keeps it.
+
+## 1.3, not released yet
+
+The most important changes:
+
+- [JSON files](docs/json.md) work like YAML files, also with `//`, `/* */` and a comma behind the last entry, as in `tsconfig.json`. A
+  comment stays, or goes with its entry. In a `.jsonl` or `.ndjson` file, each line is a document.
+- `ymlio rename` gives [a key another name](docs/changing-values.md#rename-a-key), `ymlio move` moves an entry to another map, and
+  `ymlio sort` sorts the keys of a map or the items of a list. Each entry keeps its lines and its comments.
+- `set`, `delete`, `patch` and the three new commands can print [what they changed](docs/programs.md#json) as JSON with `--format json`, with
+  the path, the change and the lines. After an error, these and `get` and `paths` print the message, the tips and, if ymlio knows it, your
+  command corrected. [One page](docs/scripts-and-agents.md) shows what a script or an AI agent needs most.
+- `set --tag` gives [many images the same new tag](docs/image-versions.md#a-release-with-many-images), and each keeps its name:
+  `ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.1' --tag`.
+
+A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some more](docs/stability.md), nearly all of them for JSON files.
+
+### Added
+
+- [SKILL.md](skills/ymlio/SKILL.md) has the usual commands for AI agents, in the open form that many of them read.
+  [How to use it](docs/scripts-and-agents.md#tell-an-agent-about-it)
+- `delete` with `--document` and without a path removes [a whole document](docs/documents.md#delete-an-object) and the comments in it, as in
+  `ymlio delete k8s.yml --document Service/web`. Before, this was an error, so put the path in quotes if it comes from a variable. Then an
+  empty one still is.
+- `ymlio delete FILE:LINE` also takes one of two equal keys, which every command refused before. A note says so if it is the last one, which
+  most programs read. The message about two equal keys names the command.
+- `rename`, `move` and `sort` take a folder, `[*]`, `--where` and `--without` as `set` does. For `move`, a `[*]` in the new path is the same
+  entry as in the old one: `ymlio move compose.yml 'services[*].labels' 'services[*].deploy.labels'`. `rename` counts the other places with the old name in a
+  note, such as in `depends_on`. `sort --by KEY` sorts a list of maps, and `--values` a list of single values.
+- `split`, `check` and `combine --into` have the flag `--json`. The parts of a JSON file are `.json` files then, with the comments of their
+  entries. [One file for each key](docs/json.md#one-file-for-each-key) shows the way there and back.
+- `lint` has the new rule [list-in-text](docs/lint.md#list-in-text). It finds an item with a dash that is too far to the right, because
+  programs read it as a part of the text above it.
+- `lint` knows JSON: a missing comma, quote or bracket with a repair, text without quotes, and the new rules `extra-comma` and
+  `comment-in-json`, the second one only for files such as `package.json`.
+- `ymlio lint FILE --repair` writes the possible repair of a broken file that `lint` shows. Look at it then, because it is a guess. In a file
+  with a merge conflict, it changes nothing.
+- A pattern such as `'packages/**/package.json'` finds JSON files, for all commands that take a folder. A folder still means its `.yml` and
+  `.yaml` files.
+- Simple JSON5 is read. If something in a `.json5` file cannot be read for certain, ymlio stops before it writes.
+- `paths --depth 2` is [an outline of a large file](docs/scripts-and-agents.md): it opens two steps and shows how many entries are below.
+- If a value is not the one of `--where` or of a `test` in a patch, the error as JSON has the code `other-value`, and the message says it too.
+
+### Changed
+
+- If one `set` gives an anchor such as `&app` and its alias `*app` the same new value, the alias stays. Before, the value was written there
+  too.
+- `set` and `delete` with a star are quick in long lists and in JSON files with many entries. In a `package-lock.json` with 49,669 lines,
+  `set '[**].version'` takes less than a second, and took more than two minutes before.
+- `ymlio merge` no longer stops at two new mounts, parameters or tolerations with the same name if a `mountPath`, `devicePath`, `in`, `effect`
+  or `operator` tells them apart.
+- If `set` looks for the old value and the new one is there already, as in `ymlio set k8s spec.replicas 3 --where spec.replicas=1` the second
+  time, the error says so. The exit code is still 2.
+- `ymlio --help` says how to change a folder, one of several documents, or a new item, and `ymlio FILE --help` shows this page too.
+- If only the key of a line is different, the messages and the preview count it as one changed line, and not as one removed and one added.
+- If `delete` or `combine` takes away a line that is switched off, such as `# password: x`, the note shows only `# password: ...`.
+
+### Fixed
+
+- `set` for the first key in a `.json` file with `{}` wrote `a: 1`, and values such as `0x1F` and `&x 1` as they are. No JSON program can
+  read that.
+- In a template of JSON such as `a.json.j2`, `set` writes a new entry as JSON, so `"d": "y"` and not `d: y`. A change that would hit a comment
+  with `//` there stops.
+- `delete` in JSON with comments that has a name such as `x.yml` could switch on an entry that was in a comment. Now it stops.
+- An alias as a key, such as `*x : 1`, has the name behind it. Before, `set` did not find this key and added a second one.
+- `delete` left a line with only spaces between the brackets if it took the last entry of a map or a list in a JSON file.
+- `set` and `patch` refused to add an entry in `{ }` with a comment behind it if the closing bracket was on the line of the last value.
+  `delete` refused an entry whose comma stood below a comment. Both work now, in YAML too.
+- `lint` no longer reports numbers such as `1e5` in JSON, which only programs with YAML 1.1 read differently.
+- If a change of a file of another user in a folder such as `/tmp` is refused, no copy of the file is left behind.
+- If git stops without a word, the message has its exit code.
+- After more than about 500 changes in one file, the messages count only the lines that changed. Before, they could count nearly every line,
+  and `-n` showed the other ones as removed and added.
+- If a path is in none of several documents, the message is about the document that comes closest, and the tip has a whole command.
+- `get compose.yml` without a path has a tip with `ymlio paths compose.yml`, and `blame`, `history` and `insert` name the command that does it.
+- The corrected command in a tip never has another name of the command or another value, as after `ymlio delete a.yml delete`. If the wrong
+  word is there twice, the tip shows only the right word.
+- There is a tip for `services[image=postgres:17]` if `services` is a map, for `[-1]`, and for a key in brackets with a `/`. The one for a
+  path of jq with a question mark, such as `.. | .image?`, has the right path.
+- Without `--tag`, `set` says in a note that the `*` of `ghcr.io/shop/*:2.0` is written into the image as it is.
+- After a `set` with several pairs, the note about aliases names only those that are still there. No note says any more that a document
+  without one of the values stays as it is, because another pair can change it.
+- The corrected command in a tip has the correction in all paths of a `set` or `delete`, and there is one for a new item such as `prots[+]`.
+- For `--document` with a folder, and for a patch that is written in place of its file, there is a tip with the whole command.
+
+## 1.2, not released yet
+
+The most important changes:
+
+- `ymlio merge` joins two changed versions of a file by their entries where git has a conflict, and `ymlio merge --install` lets git use it
+  ([more](docs/merge.md)).
+- `get` and `paths` can print [JSON](docs/programs.md#json) with `--format json`: a list with the file, the document, the path, the line, the
+  type, the text and the data of each value.
+- `lint` finds two merge keys (`<<`) in one map, with the rule `duplicate-key`, and shows how to write them as one. Docker Compose refuses
+  such a file, and PyYAML 6.0.5 loses the keys of the first one without a word.
+
+A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stability.md) as in 1.1.
+
+### Added
+
+- `delete` and `patch` say in a note if a key is still there because a merge key such as `<<: *base` brings it from another map.
+- Three new pages show how to do [what `kustomize edit set image` does](docs/kustomize-edit.md) in all overlays at once, how to
+  [get lost comments back](docs/lost-comments.md) from git, and what [ymlio, yamllint and ryl](docs/yamllint-and-ryl.md) are for.
+
+### Changed
+
+- In [KYAML](docs/changing-values.md#in-kyaml), `set` and `patch` write a new text in double quotes and each entry of a new map or list on
+  its own line, as `kubectl` does, and so does `combine --into` for a new part. Before, a new `tier: "front",` became `tier: front,`. A word
+  such as `no` or `1.10` stays as you type it.
+- For a file with the marks of a git conflict, `get`, `set` and the others name the command that can take both changes, and `lint` no longer
+  advises to keep only one version.
+- `paths` is quick for a large file on one line too, as JSON often is. Before, 40,000 values took several seconds.
+
+### Fixed
+
+- If you type a value with quotes for a JSON file, `set` writes it as JSON, also for single quotes, as in `ymlio set a.json port "'8080'"`,
+  and for an escape that only YAML has, such as `"\x41"`. Before, the file was no JSON any more.
+- `why` says that some programs do not know the merge key `<<`. For a value that comes through `<<: *base`, it said "every program", but
+  js-yaml 5 and the npm package `yaml` only know it with an option. If a map has two `<<`, `why` says that programs disagree.
+- `set` and `patch` name each map that loses a key because a new one hides it. After `<<: [*a, *b]`, a new `d` in `a` hides the `d` of `b`.
+  If a map with an anchor takes in the changed one, as in `a: &a {<<: *x}`, the note names the lines with `*a` too.
+- With several changes in one call, the lines in notes and errors of `set`, `delete` and `patch` are the ones of the file before the call,
+  and the list after `set` has the lines of the new file. Before, they could be lines of a text between two changes, or after the first half
+  of a `move` in a patch.
+- With a pattern such as `f/**/*.yml`, the files in a folder with a name such as `x.yml` are found once. Before, `get` and `paths` showed them
+  twice, and `set` and `delete` stopped.
+- `paths` with a folder shows both values of a key that is there twice in one map. Before, only the first one was there.
+- `set` and `patch` name the comments that go with an old map or list if another value takes its place. `patch` also says if a key `<<`
+  inside of a new value gets quotes and takes in nothing.
+- The tips of `set` and `delete` also correct a wrong key in `--where`, such as `services.wbe.restart=always`, also if the path has a `[*]`.
+  The one for a new item in the middle of a list names the document that `--where` chooses.
+- The hook for pre-commit on [the page about GitHub Actions](docs/github-actions.md#before-a-commit) also stops a commit that only deletes
+  a part of a split file. pre-commit gets ymlio from PyPI now, so nobody has to install it first.
+
+## 1.1.2, 2026-12-24
+
+### Fixed
+
+- In JSON with comments, such as a `tsconfig.json`, `set`, `patch`, `delete` and `combine --into` stop before a change that would damage the
+  file. Before, a new value could end up in a comment with `//`, or beside the old one, and the exit code was 0.
+
+## 1.1.1, 2026-12-24
+
+### Fixed
+
+- A comment below a deleted value such as `restart: always` goes with it if it stands further to the right. `delete`, `patch` and
+  `combine --into --delete` now say so in a note.
+- Without `--yaml` or `--text`, `set` says in a note if `{{ name }}` or `null` takes the place of a whole map or list. With another single
+  value, it stops as before.
+- If the path ends with a new key `<<`, `set` and `patch` say in a note that it gets quotes and takes in nothing, and how to write a merge
+  key.
+- `patch` and `set` name a map or list that contains itself after the change, such as `d: &d {b: *d}`, because many programs cannot read that.
 
 ## 1.1.0, 2026-12-24
 

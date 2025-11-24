@@ -86,7 +86,7 @@ fn run(call: &Call) -> Result<Answer> {
         dry_run: true,
         ..Options::default()
     };
-    write_named(&source.name, &format!("{}\n", source.text), None, &trial)?;
+    write_named(&source.name, format!("{}\n", source.text), None, &trial)?;
     let ending = listen(ENDING);
     // some editors have a use of their own for Ctrl-C, so it must not end the program
     let interrupt = listen(&[SIGINT]);
@@ -180,12 +180,16 @@ fn changed(part: &Part, edited: &[u8]) -> Result<After> {
     let edited = crate::input::decode("the edited text", edited)?;
     let mut editor = Editor::new(part.tree)?;
     editor.replace(part.document, &part.path, edited).map_err(|problem| {
-        let tree = ymlio_core::parse(edited);
+        let tree = if part.tree.is_json() {
+            part.tree.read_part(edited)
+        } else {
+            part.tree.read_again(edited)
+        };
         let is_syntax = tree.problems().first().is_some_and(|first| first.code == problem.code);
         let Some(mut broken) = broken::explain("", &tree).filter(|_| is_syntax) else {
             return Failure::from(problem).in_file(shown_name(&part.source.name));
         };
-        broken.message = format!("this is not valid YAML: {}", broken.message);
+        broken.message = format!("{}: {}", broken::not_valid(&tree), broken.message);
         Failure::from(broken)
     })?;
     After::new(part.source, part.tree, editor.finish()?)
@@ -244,7 +248,7 @@ fn command_now(part: &Part, now: &str) -> Option<String> {
     } else {
         now
     };
-    let tree = ymlio_core::parse(now);
+    let tree = part.tree.read_again(now);
     let (document, path) = place_in_new(part.tree, &tree, part.document, &part.path)?;
     if tree.edit_text(document, &path).ok()? != part.text {
         return None;

@@ -1,18 +1,19 @@
 //! `ymlio lint`: values that programs read differently than people.
 
-use super::many::say_without_yaml;
-use super::{Entry, Group, option};
-use crate::broken::{Broken, Row, explain};
+use super::many::{is_several, say_without_yaml};
+use super::{Entry, Group, dry_run, option, switch};
+use crate::broken::{Broken, Row, explain, explain_written, is_conflict};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{NO_END, STANDARD_INPUT, read, shown_name};
+use crate::input::{NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, json_of, read, settle, shown_name};
 use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::{find_most_yaml, is_markdown_pattern};
+use crate::writing::save;
 use clap::{Arg, ArgAction, Command, ValueHint};
-use ymlio_core::lint::{Checked, Finding, Format, Report, Rule, conflict_in_page, lint};
+use ymlio_core::lint::{Checked, Finding, Format, Report, Rule, conflict_in_page, lint_as};
 use ymlio_core::markdown::{Top, top};
 use ymlio_core::text::{self, visible};
-use ymlio_core::{Problem, is_markdown_name, parse};
+use ymlio_core::{Json, Problem, is_markdown_name, parse_named, parse_only_json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -21,8 +22,8 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Find mistakes, and values that programs read differently than people",
     text: "
 If a file cannot be read, the line, the reason and a possible repair are shown.
-The repair is a guess, so it is not written here. 'ymlio FILE' opens the file at
-the mistake, and the key r makes the repair there.
+The repair is a guess, so only --repair writes it, for one file and before it is
+checked. 'ymlio FILE' opens the file at the mistake, and the key r repairs it.
 
 In all other files it finds values that programs read differently than people:
 words such as no and on without quotes, versions such as 1.10 that become 1.1,
@@ -31,6 +32,7 @@ twice, aliases without an anchor and invisible characters. Each finding says
 what happens and how to fix it.
 
 If you name a folder, all .yml and .yaml files in it and below it are checked.
+A pattern such as '**/*.json' finds JSON files.
 The exit code is 1 if something is found, so a build server can stop there.
 In a Markdown file, the YAML at the top is checked.
 
@@ -83,6 +85,8 @@ fn define(command: Command) -> Command {
             .action(ArgAction::Append)
             .value_delimiter(','),
         )
+        .arg(switch("repair", "Write the possible repair of a broken file"))
+        .arg(dry_run("With --repair: only show it, write nothing"))
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -92,13 +96,28 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let format = format(call)?;
     let ignored = ignored(call)?;
+    if call.has("repair") {
+        match words.as_slice() {
+            [name] if name != STANDARD_INPUT && !is_several(name) => {
+                // without a repair, the possible one is shown in any case
+                if !call.has("dry-run") {
+                    repair(call, name)?;
+                }
+            }
+            _ => {
+                return Err(Failure::wrong_use(
+                    "--repair is for one file, so that you can look at the change",
+                ));
+            }
+        }
+    }
     let mut failures = Vec::new();
     // 1.0 found none, so a finding in one would be a new stop for a call that names other files too
     let has_markdown = words.iter().all(|word| is_markdown_pattern(word));
     let names = names(call, &words, has_markdown, &mut failures);
     if names.is_empty() {
         Failure::all(failures)?;
-        return Err(Failure::new("there are no .yml or .yaml files to look at"));
+        return Err(Failure::new("there are no .yml or .yaml files to look at").tip(ONLY_BY_PATTERN));
     }
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
     let (mut excerpts, mut broken, mut notes) = (Vec::new(), Vec::new(), Vec::new());
@@ -111,10 +130,11 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
+        let json = json_of(name);
         let (mut yaml, mut conflict) = (content.as_slice(), None);
         // a named file that 1.0 could read is checked as a whole, as in 1.0
         if is_markdown_name(name)
-            && (has_markdown || !is_yaml(&content, &ignored))
+            && (has_markdown || !is_yaml(&content, json, &ignored))
             && let Ok(text) = text::decode(&content)
         {
             match top(text) {
@@ -131,7 +151,7 @@ fn run(call: &Call) -> Result<Answer> {
             }
         }
         let name = shown_name(name);
-        let mut report = match lint(yaml, &ignored) {
+        let mut report = match lint_as(yaml, json, &ignored) {
             Ok(report) => report,
             Err(problem) => {
                 let place = problem
@@ -153,7 +173,10 @@ fn run(call: &Call) -> Result<Answer> {
         if !lines.is_empty() {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let text = text::decode(yaml).ok().filter(|_| is_wanted);
-            let explained = text.and_then(|text| explain(name, &parse(text)));
+            let explained = text.and_then(|text| {
+                let as_json = || (json != Json::Lines).then(|| explain(name, &parse_only_json(text)))?;
+                explain(name, &parse_named(name, text)).or_else(as_json)
+            });
             broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));
         }
         report.findings.extend(conflict);
@@ -183,9 +206,56 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(say_summary(&checked, names.len() - left_out))
 }
 
-fn is_yaml(content: &[u8], ignored: &[Rule]) -> bool {
+fn is_yaml(content: &[u8], json: Json, ignored: &[Rule]) -> bool {
     let is_right = |report: Report| !report.findings.iter().any(|finding| finding.rule.is_error());
-    lint(content, ignored).is_ok_and(is_right)
+    lint_as(content, json, ignored).is_ok_and(is_right)
+}
+
+/// Writes the best repair and shows it. The rest of the command looks at the file after that.
+fn repair(call: &Call, name: &str) -> Result<()> {
+    settle(name)?;
+    let mut source = Source::read(call, name)?;
+    let json = json_of(name);
+    if is_markdown_name(name) && !is_yaml(source.text.as_bytes(), json, &[]) {
+        let Ok(only_top) = source.only_top() else {
+            say_note(format!(
+                "{name}: only the YAML at the top of a Markdown file can be repaired, nothing was written"
+            ));
+            return Ok(());
+        };
+        source = only_top;
+    }
+    let named = parse_named(name, source.yaml());
+    let is_read_as_json = named.problems().is_empty() && json != Json::Lines && is_broken(source.yaml(), json);
+    let tree = if is_read_as_json {
+        parse_only_json(source.yaml())
+    } else {
+        named
+    };
+    if tree.problems().is_empty() {
+        say_note(format!("{name} can be read, so there is nothing to repair"));
+        return Ok(());
+    }
+    let best = tree.repairs().into_iter().next();
+    let best = best.filter(|best| !is_conflict(&tree) && tree.read_again(&best.text).problems().is_empty());
+    let (Some(best), Some(written)) = (best, explain_written(name, &tree)) else {
+        let reason = if is_conflict(&tree) {
+            "one side of a merge conflict would be lost, so choose one yourself"
+        } else {
+            "no repair is known"
+        };
+        say_note(format!("{name}: {reason}, nothing was written"));
+        return Ok(());
+    };
+    let repaired = source.with_yaml(&best.text)?;
+    say_explanations(vec![Some(written)]);
+    save(name, &source.text, &repaired)
+}
+
+/// The same question as the rule `syntax`.
+fn is_broken(text: &str, json: Json) -> bool {
+    lint_as(text.as_bytes(), json, &[])
+        .is_ok_and(|report| report.findings.iter().any(|finding| finding.rule == Rule::Syntax))
 }
 
 fn format(call: &Call) -> Result<Format> {

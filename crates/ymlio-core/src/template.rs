@@ -9,7 +9,7 @@ use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Style, TokenKind, Tree};
-use crate::write::parse_plain;
+use crate::write::parse_value;
 
 impl Tree<'_> {
     /// An unquoted `{{ name }}`, which YAML reads as a map in a map. `None` in a template, where it is an action.
@@ -83,17 +83,23 @@ pub fn first_ruby_action(text: &str) -> Option<usize> {
 
 /// Refuses values behind an alias and values with an action.
 pub(crate) fn target(places: &Places, document: usize, path: &Path) -> Result<Found> {
-    let found = places.tree.find(document, path)?;
-    if let Some(alias) = found.alias {
-        return Err(comes_from_alias(places, alias, path));
-    }
+    let found = own_value(places, document, path)?;
     check(places, found.value, path)?;
     Ok(found)
 }
 
+/// Refuses only values behind an alias.
+pub(crate) fn own_value(places: &Places, document: usize, path: &Path) -> Result<Found> {
+    let found = places.tree.find(document, path)?;
+    match found.alias {
+        Some(alias) => Err(comes_from_alias(places, alias, path)),
+        None => Ok(found),
+    }
+}
+
 pub(crate) fn comes_from_alias(places: &Places, alias: NodeId, path: &Path) -> Problem {
     let tree = places.tree;
-    let line = |id: NodeId| tree.place_of(id).line;
+    let line = |id: NodeId| places.true_line(tree.node(id).span.start);
     let name = if tree.node(alias).kind == Kind::Alias {
         tree.alias(alias)
     } else {
@@ -103,7 +109,7 @@ pub(crate) fn comes_from_alias(places: &Places, alias: NodeId, path: &Path) -> P
         Some(anchor) => format!(
             "{path} comes from the alias on line {}, change it at the anchor &{name} on line {}",
             line(alias),
-            tree.place(tree.node(anchor).outer_start).line
+            places.true_line(tree.node(anchor).outer_start)
         ),
         None => format!(
             "{path} comes from the merge key on line {}, change it there",
@@ -153,9 +159,36 @@ pub(crate) fn check_collection(places: &Places, collection: NodeId, path: &Path)
     check(places, collection, path)
 }
 
+/// Refuses a map or a list that an action between its entries or below the last one can change.
+pub(crate) fn check_entries(tree: &Tree, collection: NodeId, path: &Path) -> Result<()> {
+    if !tree.is_template() {
+        return Ok(());
+    }
+    let (start, end) = (tree.node(collection).span.start, tree.node(collection).span.end);
+    let tokens = tree.tokens();
+    let first = tokens.partition_point(|token| token.span.start < start);
+    let near = tokens.get(first..).unwrap_or_default().iter();
+    let is_block = tree.node(collection).style == Style::Block;
+    let near = near.take_while(|token| token.span.start < end || is_block && is_gap(token.kind));
+    let mut actions = near.filter(|token| token.kind == TokenKind::Template);
+    let Some(token) = actions.find(|token| token.span.start < end || !is_silent(tree.raw(token.span))) else {
+        return Ok(());
+    };
+    // the token can have more than the action
+    let mut actions = find_actions(tree.text().as_bytes()).into_iter();
+    let action = actions.find(|action| action.end > token.span.start);
+    let effect = if token.span.start < end { BELONGS } else { CAN_ADD };
+    Err(belongs_to_template(
+        &Places::new(tree),
+        action.unwrap_or(token.span),
+        path,
+        effect,
+    ))
+}
+
 /// Refuses a value that would absorb the output of an action after it.
 pub(crate) fn check_new_value(places: &Places, old: NodeId, path: &Path, new: &str) -> Result<()> {
-    let tree = parse_plain(new);
+    let tree = parse_value(new, places.tree.syntax);
     let value = Places::new(&tree);
     let root = value.root(0).filter(|root| !value.is_absent(*root));
     check_actions(places, old, path, is_open(&value, root))
@@ -195,7 +228,7 @@ fn belongs_to_template(places: &Places, action: Span, path: &Path, effect: &str)
     let name = path.name();
     let place = places.tree.place(action.start);
     let shown = shown_action(places.tree.raw(action));
-    let line = place.line;
+    let line = places.true_line(action.start);
     let message =
         format!("{name}: the template action {shown} on line {line} {effect}, so only the template decides what it is");
     Problem::new("template-action", message, "change the template itself").at(place)
@@ -235,8 +268,58 @@ fn is_in_comment(places: &Places, action: Span) -> bool {
     token.is_some_and(|token| token.kind == TokenKind::Comment)
 }
 
+/// What an action has to do with an if, a loop or a variable.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Part {
+    Opens,
+    /// Such as an else.
+    GoesOn,
+    Ends,
+    Sets,
+}
+
+pub(crate) fn part_of_block(action: &str) -> Option<Part> {
+    let is_jinja = action.starts_with("{%");
+    let rest = action.trim_start_matches(['{', '%', '-', '+']).trim_start();
+    let end = rest.find(|letter: char| !letter.is_alphanumeric() && letter != '_');
+    let (word, rest) = rest.split_at(end.unwrap_or(rest.len()));
+    match word {
+        "set" if is_jinja && rest.contains('=') => Some(Part::Sets),
+        "for" | "macro" | "raw" | "call" | "filter" | "autoescape" | "set" | "block" if is_jinja => Some(Part::Opens),
+        "block" if rest.trim_start().starts_with('"') => Some(Part::Opens),
+        "if" | "with" => Some(Part::Opens),
+        "range" | "define" if !is_jinja => Some(Part::Opens),
+        "elif" if is_jinja => Some(Part::GoesOn),
+        "else" => Some(Part::GoesOn),
+        "break" | "continue" if !is_jinja => Some(Part::GoesOn),
+        "end" if !is_jinja => Some(Part::Ends),
+        _ if is_jinja && word.starts_with("end") => Some(Part::Ends),
+        "" if !is_jinja && !action.starts_with("{#") && is_silent(action) && rest.starts_with('$') => Some(Part::Sets),
+        _ => None,
+    }
+}
+
+/// The first action in this part of the text whose other half is not in it.
+pub(crate) fn half_of_block(places: &Places, actions: &[Span], (start, end): (usize, usize)) -> Option<Span> {
+    let first = actions.partition_point(|action| (action.end as usize) <= start);
+    let here = actions.get(first..).unwrap_or_default().iter();
+    let mut open = Vec::new();
+    for action in here.take_while(|action| (action.start as usize) < end) {
+        if (action.start as usize) < start || action.end as usize > end {
+            return Some(*action);
+        }
+        match part_of_block(places.tree.raw(*action)) {
+            Some(Part::Opens) => open.push(*action),
+            Some(Part::GoesOn) if open.is_empty() => return Some(*action),
+            Some(Part::Ends) if open.pop().is_none() => return Some(*action),
+            _ => {}
+        }
+    }
+    open.first().copied()
+}
+
 /// Conditions, loops, variables and comments print nothing.
-fn is_silent(action: &str) -> bool {
+pub(crate) fn is_silent(action: &str) -> bool {
     const GO: [&str; 8] = ["if", "else", "end", "range", "with", "define", "break", "continue"];
     const JINJA: [&str; 16] = [
         "if", "elif", "else", "endif", "for", "endfor", "set", "endset", "macro", "endmacro", "with", "endwith",

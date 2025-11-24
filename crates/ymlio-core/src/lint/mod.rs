@@ -10,15 +10,17 @@ mod plain;
 pub use format::{Checked, Format};
 pub(crate) use plain::{check as trap_in_word, show_float};
 
+use crate::anchors::MergeKey;
 use crate::double_keys::DoubleKey;
 use crate::lines::{lines, slice};
 use crate::parser::template::has_marks;
-use crate::parser::{Options, Templates, parse_with};
+use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, parse_json, parse_with};
 use crate::problem::{Note, Problem, Result};
+use crate::reader::Meaning;
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
-use crate::tree::{Kind, NodeId, Style, Tree, Visit};
+use crate::tree::{Kind, NodeId, Style, Syntax, Tree, Visit};
 use exceptions::Exceptions;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -48,15 +50,21 @@ pub enum Rule {
     UnknownAlias,
     /// An unquoted `{{ name }}` is a map in a map.
     TemplateBraces,
+    /// A deeper `- b` below `- a` is a part of the text.
+    ListInText,
     /// An invisible character.
     InvisibleCharacter,
-    /// This is not valid YAML.
+    /// JSON has a comma behind the last entry.
+    ExtraComma,
+    /// A comment in a file such as `package.json`.
+    CommentInJson,
+    /// This is not valid YAML or JSON.
     Syntax,
 }
 
 impl Rule {
     /// All rules.
-    pub const ALL: [Rule; 12] = [
+    pub const ALL: [Rule; 15] = [
         Rule::BooleanWord,
         Rule::LostZero,
         Rule::LeadingZero,
@@ -67,7 +75,10 @@ impl Rule {
         Rule::DuplicateKey,
         Rule::UnknownAlias,
         Rule::TemplateBraces,
+        Rule::ListInText,
         Rule::InvisibleCharacter,
+        Rule::ExtraComma,
+        Rule::CommentInJson,
         Rule::Syntax,
     ];
 
@@ -84,7 +95,10 @@ impl Rule {
             Rule::DuplicateKey => "duplicate-key",
             Rule::UnknownAlias => "unknown-alias",
             Rule::TemplateBraces => "template-braces",
+            Rule::ListInText => "list-in-text",
             Rule::InvisibleCharacter => "invisible-character",
+            Rule::ExtraComma => "extra-comma",
+            Rule::CommentInJson => "comment-in-json",
             Rule::Syntax => "syntax",
         }
     }
@@ -102,8 +116,11 @@ impl Rule {
             Rule::DuplicateKey => "The same key twice in one map",
             Rule::UnknownAlias => "An alias without an anchor",
             Rule::TemplateBraces => "{{ }} without quotes",
+            Rule::ListInText => "A list item that is read as a part of the text above it",
             Rule::InvisibleCharacter => "An invisible character",
-            Rule::Syntax => "This is not valid YAML",
+            Rule::ExtraComma => "A comma behind the last entry in JSON",
+            Rule::CommentInJson => "A comment in a file such as package.json",
+            Rule::Syntax => "This is not valid YAML or JSON",
         }
     }
 
@@ -139,7 +156,7 @@ impl Rule {
             }
             Rule::DuplicateKey => {
                 "Many programs take the last of the two values without a word, others refuse the file. Remove one of \
-                 them."
+                 them, or write two << as one with a list, such as <<: [*a, *b]."
             }
             Rule::UnknownAlias => {
                 "A * at the start of a value points to an anchor (&) further up in the same document. Without the anchor \
@@ -149,9 +166,21 @@ impl Rule {
                 "YAML reads {{ name }} without quotes as a map whose key is a map. Ansible and other programs with PyYAML \
                  cannot read the file then. Write it in quotes."
             }
+            Rule::ListInText => {
+                "A line that is deeper than the dash of an item goes on with the text of this item, also if it starts \
+                 with a dash. So several items become one text. Give all dashes of a list the same column."
+            }
             Rule::InvisibleCharacter => {
                 "Such a character is often copied from a web page or a chat. It makes a text different from what people \
                  see. Delete it."
+            }
+            Rule::ExtraComma => {
+                "JSON has no comma behind the last entry of a map or a list. Only programs that also allow comments in \
+                 JSON read the file then. Remove the comma."
+            }
+            Rule::CommentInJson => {
+                "npm and Composer refuse to read package.json, package-lock.json and composer.json if there is a comment \
+                 in them. Remove it."
             }
             Rule::Syntax => "No program can read this file before the mistake is repaired.",
         }
@@ -211,8 +240,13 @@ pub struct Report {
     pub notes: Vec<Note>,
 }
 
-/// Checks a file, without `ignored` rules and those disabled by comments. Only a wrong rule name is an error.
+/// Checks a YAML file, without `ignored` rules and those disabled by comments. Only a wrong rule name is an error.
 pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
+    lint_as(content, Json::Never, ignored)
+}
+
+/// Like [`lint`], for a file that can be JSON.
+pub fn lint_as(content: &[u8], json: Json, ignored: &[Rule]) -> Result<Report> {
     let is_ignored = |finding: &Finding| ignored.contains(&finding.rule);
     let text = match decode(content) {
         Ok(text) => text,
@@ -225,16 +259,50 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
             });
         }
     };
+    // a template of JSON is a template and no broken JSON
+    let is_template = json != Json::Never && has_marks(text) && {
+        let tree = parse_as(text, json);
+        tree.is_template() || !tree.is_json_lines() && !tree.problems().is_empty() && has_action(text)
+    };
+    let json = if is_template { Json::Never } else { json };
     let read = |templates| {
         let options = Options {
             templates,
+            json,
             ..Options::default()
         };
         parse_with(text, options)
     };
-    let tree = read(Templates::Never);
+    let mut tree = read(Templates::Never);
+    let wanted = match json {
+        Json::Expected | Json::Plain | Json::WithComments => Some(Syntax::Json),
+        Json::Lines => Some(Syntax::JsonLines),
+        Json::Json5 => Some(Syntax::Json5),
+        Json::Never | Json::IfClear => None,
+    };
+    if let Some(wanted) = wanted
+        && tree.syntax != wanted
+        && tree.problems().is_empty()
+        && only_for_a_template(&tree).is_none()
+        && !tree
+            .roots()
+            .flat_map(|root| tree.below(root))
+            .any(|id| tree.bare_action(id).is_some())
+    {
+        let options = Options {
+            json,
+            ..Options::default()
+        };
+        // it can be read as YAML, but not by a program that wants JSON
+        tree = parse_json(text, wanted, options);
+        if wanted == Syntax::JsonLines {
+            // the lines of a single value are all wrong for the same reason
+            tree.problems.truncate(1);
+        }
+    }
     if let Some(problem) = tree.problems().first()
         && has_marks(text)
+        && !tree.is_json()
     {
         let template = read(Templates::Always);
         let other = template.problems().first();
@@ -266,7 +334,7 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
         Some(words) => (vec![foreign(words)], Vec::new()),
         None => (check(&tree), notes::notes(&tree)),
     };
-    findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(finding));
+    findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(&tree, finding));
     add_line_hashes(text, &mut findings);
     Ok(Report {
         findings,
@@ -372,8 +440,11 @@ pub fn check(tree: &Tree) -> Vec<Finding> {
         linter.check_document(root);
     }
     linter.check_double_keys();
+    linter.check_merge_keys();
     linter.check_aliases();
     linter.check_hidden();
+    linter.check_last_commas();
+    linter.check_comments_in_json();
     linter.findings()
 }
 
@@ -444,8 +515,9 @@ impl<'tree> Linter<'tree, '_> {
                     Rule::InvisibleCharacter,
                     span,
                     format!(
-                        "The control character U+{:04X} is not allowed in YAML, so the file cannot be read.",
-                        u32::from(character)
+                        "The control character U+{:04X} is not allowed in {}, so the file cannot be read.",
+                        u32::from(character),
+                        if tree.is_json() { "JSON" } else { "YAML" }
                     ),
                     "Delete it.",
                 ),
@@ -455,7 +527,12 @@ impl<'tree> Linter<'tree, '_> {
                     } else {
                         &problem.hint
                     };
-                    let message = format!("This is not valid YAML: {}.", problem.message);
+                    let what = match tree.json() {
+                        Json::Json5 if tree.is_json() => "This JSON5 cannot be read",
+                        _ if tree.is_json() => "This is not valid JSON",
+                        _ => "This is not valid YAML",
+                    };
+                    let message = format!("{what}: {}.", problem.message);
                     self.add(Rule::Syntax, span, message, sentence(hint));
                 }
             }
@@ -520,6 +597,9 @@ impl<'tree> Linter<'tree, '_> {
                 if !is_allowed {
                     self.check_plain(id, &above, is_key, list);
                 }
+                if open.last().is_some_and(|list| !list.is_map) {
+                    self.check_dashes(id);
+                }
             }
             if node.is_collection() {
                 open.push(Open {
@@ -540,8 +620,16 @@ impl<'tree> Linter<'tree, '_> {
             self.check_color(node.span.end as usize);
         } else if node.is_plain() {
             let reading = tree.reading(id);
+            // only programs with YAML read these words in two ways
+            let is_infinite = matches!(reading.yaml12, Meaning::Float(number) if number.is_infinite());
+            let is_only_for_yaml = |rule: Rule| match rule {
+                Rule::BooleanWord | Rule::Base60 => tree.is_json(),
+                Rule::NumberOrText => tree.is_json() && !is_infinite,
+                _ => false,
+            };
             if reading.needs_quotes()
                 && let Some((rule, message, fix)) = plain::check(&tree.value(id), &reading, above, is_key)
+                && !is_only_for_yaml(rule)
                 && !(rule == Rule::LostZero && list.is_some_and(|(list, key)| self.has_amounts(list, key)))
             {
                 self.add(rule, node.span, message, fix);
@@ -566,6 +654,37 @@ impl<'tree> Linter<'tree, '_> {
             found
         });
         found.contains(key) && !plain::is_about_versions(key)
+    }
+
+    /// An item of a list goes on with a line such as `- b`. Behind a key, it can be a formula.
+    fn check_dashes(&mut self, id: NodeId) {
+        let text = self.tree.text();
+        let node = self.tree.node(id);
+        let is_in_brackets = |list| self.tree.node(list).style == Style::Flow;
+        if node.style != Style::Plain || self.tree.parent(id).is_some_and(is_in_brackets) {
+            return;
+        }
+        let first = node.span.start as usize;
+        let mut at = first;
+        for line in lines(slice(text, first, node.span.end as usize)) {
+            let content = line.trim_start_matches([' ', '\t']);
+            let start = at + line.len() - content.len();
+            let is_dash = content.starts_with('-') && is_space(text.as_bytes().get(start + 1).copied());
+            if at > first && is_dash {
+                let above = self.lines.line(first);
+                self.add(
+                    Rule::ListInText,
+                    Span::new(start, start + 1),
+                    format!(
+                        "This is no new item, it is a part of the text on line {above}, because its dash is deeper than \
+                         the one above."
+                    ),
+                    "Put the dash in the column of the one above, or write the text in quotes.",
+                );
+                return;
+            }
+            at += line.len();
+        }
     }
 
     /// A comment such as `#fff` after an empty value.
@@ -607,6 +726,60 @@ impl<'tree> Linter<'tree, '_> {
         }
     }
 
+    fn check_merge_keys(&mut self) {
+        let (tree, sure_end) = (self.tree, self.sure_end);
+        if tree.is_template() {
+            return;
+        }
+        let mut merge_keys = tree.merge_keys();
+        merge_keys.retain(|one| one.has_map);
+        for of_one_map in merge_keys.chunk_by(|one, next| tree.parent(one.key) == tree.parent(next.key)) {
+            let [first, others @ ..] = of_one_map else { continue };
+            if others.is_empty() {
+                continue;
+            }
+            let line = self.lines.line(tree.node(first.key).span.start as usize);
+            let (harm, fix) = one_merge_key(tree, of_one_map);
+            let message = format!("The merge key << is already on line {line}, so {harm}.");
+            let spans = others.iter().map(|other| tree.node(other.key).span);
+            for span in spans.filter(|span| span.end as usize <= sure_end) {
+                self.add(Rule::DuplicateKey, span, message.clone(), fix.clone());
+            }
+        }
+    }
+
+    /// A file with comments is for a program that allows the comma too.
+    fn check_last_commas(&mut self) {
+        let tree = self.tree;
+        let is_plain = match tree.json() {
+            Json::Plain => true,
+            _ if tree.is_json_lines() => true,
+            Json::Expected => tree.comments().next().is_none(),
+            _ => false,
+        };
+        if !is_plain || !tree.is_json() {
+            return;
+        }
+        let end = self.sure_end;
+        let commas = tree.last_commas().into_iter();
+        for span in commas.filter(|span| span.end as usize <= end) {
+            let message = "Plain JSON has no comma behind the last entry, so many programs refuse the file.";
+            self.add(Rule::ExtraComma, span, message, "Remove it.");
+        }
+    }
+
+    fn check_comments_in_json(&mut self) {
+        let tree = self.tree;
+        if tree.json() != Json::Plain || !tree.is_json() {
+            return;
+        }
+        let end = self.sure_end;
+        for comment in tree.comments().filter(|comment| comment.span.end as usize <= end) {
+            let message = "npm and Composer refuse this file, because there is a comment in it.";
+            self.add(Rule::CommentInJson, comment.span, message, "Remove the comment.");
+        }
+    }
+
     fn check_aliases(&mut self) {
         for alias in self.tree.anchors().unknown() {
             let span = self.tree.node(*alias).span;
@@ -644,6 +817,51 @@ impl<'tree> Linter<'tree, '_> {
             })
             .collect()
     }
+}
+
+/// What several `<<` do, and how one with a list says the same.
+fn one_merge_key(tree: &Tree, merge_keys: &[MergeKey]) -> (&'static str, String) {
+    const LONGEST: usize = 60;
+    const REFUSED: &str = "some programs refuse the file";
+    const LOST: &str = "some programs refuse the file, and others lose keys";
+    let alias = |id: NodeId| {
+        let map = tree.resolve(id).ok().filter(|map| *map != id)?;
+        // an alias to a list cannot stand in a list of maps
+        (tree.node(map).kind == Kind::Map).then(|| (tree.alias(id), map))
+    };
+    let aliases = |one: &MergeKey| match tree.node(one.value).kind {
+        Kind::List => tree.children(one.value).map(alias).collect::<Option<Vec<_>>>(),
+        _ => Some(vec![alias(one.value)?]),
+    };
+    let all: Option<Vec<_>> = merge_keys.iter().map(aliases).collect();
+    let mut all = all.unwrap_or_default();
+    if !all.is_empty() && all.iter().all(|aliases| Some(aliases) == all.first()) {
+        return (REFUSED, "Remove one of them.".into());
+    }
+    let mut maps = HashMap::new();
+    let is_clear = all
+        .iter()
+        .flatten()
+        .all(|(name, map)| *maps.entry(*name).or_insert(*map) == *map);
+    let list = |all: &[Vec<(&str, NodeId)>]| {
+        let mut seen = HashSet::new();
+        let names = all.iter().flatten().filter(|(name, _)| seen.insert(*name));
+        names.map(|(name, _)| format!("*{name}")).collect::<Vec<_>>().join(", ")
+    };
+    let first_counts = list(&all);
+    all.reverse();
+    let last_counts = list(&all);
+    let fix = if !is_clear || first_counts.is_empty() || first_counts.len() > LONGEST {
+        "Write one with a list of these maps. If two have the same key, most programs take the first one.".into()
+    } else if first_counts == last_counts {
+        format!("Write one with a list: <<: [{first_counts}].")
+    } else {
+        format!(
+            "Write one with a list: <<: [{last_counts}] keeps the values of PyYAML, Ruby and Helm, \
+             <<: [{first_counts}] those of js-yaml 4."
+        )
+    };
+    (LOST, fix)
 }
 
 fn sentence(text: &str) -> String {

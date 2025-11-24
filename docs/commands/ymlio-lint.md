@@ -6,11 +6,11 @@ Find mistakes, and values that programs read differently than people.
 ymlio lint FILE... [OPTIONS]
 ```
 
-If a file cannot be read, the line, the reason and a possible repair are shown. The repair is a guess, so it is not written here. `ymlio FILE` opens the file at the mistake, and the key r makes the repair there.
+If a file cannot be read, the line, the reason and a possible repair are shown. The repair is a guess, so only `--repair` writes it, for one file and before it is checked. `ymlio FILE` opens the file at the mistake, and the key r repairs it.
 
 In all other files it finds values that programs read differently than people: words such as no and on without quotes, versions such as `1.10` that become `1.1`, numbers with a zero at the start, times that become numbers, keys that appear twice, aliases without an anchor and invisible characters. Each finding says what happens and how to fix it.
 
-If you name a folder, all `.yml` and `.yaml` files in it and below it are checked. The exit code is 1 if something is found, so a build server can stop there. In a Markdown file, the YAML at the top is checked.
+If you name a folder, all `.yml` and `.yaml` files in it and below it are checked. A pattern such as `**/*.json` finds JSON files. The exit code is 1 if something is found, so a build server can stop there. In a Markdown file, the YAML at the top is checked.
 
 A comment allows a value that is right as it is:
 
@@ -91,10 +91,26 @@ broken.yml:1: possible repair: write "Note: read this"
   - 1 | title: Note: read this
   + 1 | title: "Note: read this"
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint broken.yml --repair writes it.
   Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line
 
 1 finding in 1 file
+```
+
+`--repair` writes the first one. Read it then, because it can be another one than the person meant who wrote the file:
+
+```console
+$ ymlio lint broken.yml --repair
+broken.yml:1: this value has a colon and a space in it, so it needs quotes
+  repair: write "Note: read this"
+  - 1 | title: Note: read this
+  + 1 | title: "Note: read this"
+
+  With this change the file can be read. A repair is a guess, so look at it.
+  Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line
+
+changed broken.yml (1 line changed)
+no findings in 1 file
 ```
 
 For a build server there are two other forms, and `-` checks what another program prints:
@@ -128,3 +144,13 @@ Leave out the findings of these rules.
 `--exclude <NAME,...>`
 
 Leave out files and folders with these names, also patterns and paths such as `charts/*/templates`.
+
+### `--repair`
+
+Write the possible repair of a broken file.
+
+### `--dry-run`
+
+`-n`, `--dry-run`
+
+With `--repair`: only show it, write nothing.

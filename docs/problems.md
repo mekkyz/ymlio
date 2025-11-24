@@ -1,8 +1,8 @@
-# YAML error messages and what to do
+# YAML errors: mapping values are not allowed, and others
 
-Look for the message of Docker Compose, kubectl, PyYAML or ymlio. Below it is the usual mistake and how to repair it.
+Look for the message of Docker Compose, kubectl, Helm, PyYAML or VS Code. Below it is the usual mistake and how to repair it.
 
-## Find the mistake
+## Check a file from the command line
 
 Many programs name a line, but often the mistake is further up. `ymlio lint` looks for the real place, says what is wrong and shows a
 possible repair:
@@ -22,18 +22,31 @@ compose.yml:3: possible repair: write " at the end of the value
   - 3 |     image: "nginx:1.29
   + 3 |     image: "nginx:1.29"
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint compose.yml --repair writes it.
 
 1 finding in 1 file
 ```
 
 Docker Compose names line 4 here. You can also type `ymlio compose.yml`, which opens the file at the mistake. There `r` makes the repair,
-and `s` and enter save it. The repair is a guess, so read it first. With broken files from questions on the web, it was exactly what the
-person had meant in about 6 of 10 cases.
+and `s` and enter save it. `ymlio lint compose.yml --repair` does the same without a screen. The repair is a guess, so read it. With broken
+files from questions on the web, it was exactly what the person had meant in about 6 of 10 cases.
+
+Without ymlio, `yamllint compose.yml` or `yq . compose.yml` also tell you if a file can be read, with the messages below.
 
 ## What Docker Compose, kubectl and PyYAML say
 
-kubectl and Helm often write `error converting YAML to JSON` in front of these messages.
+### error converting YAML to JSON
+
+kubectl and Helm write this in front of the real message, such as `did not find expected key`. So look for the part after it on this page.
+
+With Helm, the line number belongs to the finished text and not to your template. `helm template . --debug` prints this text, although it is
+broken. Helm counts from the first line of the broken object, so line 1 is usually its `apiVersion`.
+
+If the part after it is `invalid map key`, there is a `{{ }}` without quotes in the file:
+
+- If kubectl says it, the file is a template that Helm has to fill in first: `helm template . | kubectl apply -f -`.
+- If Helm says it about `values.yaml`, put the value there in quotes. Helm does not fill in `values.yaml` by itself, so for a key `url` also
+  write `{{ tpl .Values.url . }}` in the template.
 
 ### mapping values are not allowed in this context
 
@@ -54,7 +67,7 @@ colon.yml:3: possible repair: write "Shop: the start page"
   - 3 |   title: Shop: the start page
   + 3 |   title: "Shop: the start page"
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint colon.yml --repair writes it.
   Another possible repair, line 3, two keys cannot be on the same line: start the second key on the next line
 
 1 finding in 1 file
@@ -76,7 +89,7 @@ too-far.yml:3: possible repair: write 2 spaces before it
   - 3 |    ports: ["80:80"]
   + 3 |   ports: ["80:80"]
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint too-far.yml --repair writes it.
   Another possible repair, line 3, this line has 3 spaces too many at the start: write 0 spaces before it
 
 1 finding in 1 file
@@ -98,7 +111,7 @@ missing.yml:2: possible repair: write a colon at the end of this line
   - 2 |   environment
   + 2 |   environment:
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint missing.yml --repair writes it.
   Another possible repair, line 3, this line has 4 spaces too many at the start: write 0 spaces before it
 
 1 finding in 1 file
@@ -126,7 +139,7 @@ too-short.yml:4: possible repair: write 4 spaces before it
   - 4 |    ports: ["80:80"]
   + 4 |     ports: ["80:80"]
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint too-short.yml --repair writes it.
   Another possible repair, line 4, this line has 1 space too many at the start: write 2 spaces before it
   Another possible repair, line 4, this line has 3 spaces too many at the start: write 0 spaces before it
 
@@ -156,7 +169,7 @@ open-quote.yml:2: possible repair: write " at the end of the value
   - 2 |   image: "nginx:1.29
   + 2 |   image: "nginx:1.29"
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint open-quote.yml --repair writes it.
 
 1 finding in 1 file
 ```
@@ -180,7 +193,7 @@ no-dash.yml:3: possible repair: start it below the first letter after the dash
   - 3 |   run: make
   + 3 |     run: make
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint no-dash.yml --repair writes it.
   Another possible repair, line 3, this line is among the items of a list, but it has no dash: write - and a space before it
   Another possible repair, line 3, this line has 2 spaces too many at the start: write 0 spaces before it
 
@@ -205,7 +218,7 @@ tab.yml:2: possible repair: write 2 spaces and no tab
   - 2 | 	image: nginx
   + 2 |   image: nginx
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint tab.yml --repair writes it.
 
 1 finding in 1 file
 ```
@@ -233,7 +246,7 @@ no-colon.yml:3: possible repair: write a colon at the end of this line
   - 3 |   ports
   + 3 |   ports:
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint no-colon.yml --repair writes it.
   Another possible repair, line 3, this line belongs to the value above, so it needs spaces at its start: write spaces before it
 
 1 finding in 1 file
@@ -241,6 +254,9 @@ no-colon.yml:3: possible repair: write a colon at the end of this line
 
 A missing space gives the same message, after a colon as in `image:nginx` or after a dash as in `-"443:443"`. If no item of a list has the
 space, the whole list is one text, and Docker Compose says `must be a array`. `lint` says so in a note.
+
+If the line above starts with `<<<<<<<`, git has left a conflict in the file. See
+[in the middle of a conflict](merge.md#in-the-middle-of-a-conflict).
 
 ### did not find expected ',' or ']'
 
@@ -260,7 +276,7 @@ bracket.yml:2: possible repair: write ] at the end of this line
   - 2 |   ports: ["80:80"
   + 2 |   ports: ["80:80"]
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint bracket.yml --repair writes it.
   Another possible repair, line 2, a value that starts with [ needs quotes if it is a text: put quotes around the whole value
 
 1 finding in 1 file
@@ -282,7 +298,7 @@ backslash.yml:1: possible repair: write two backslashes
   - 1 | volumes: ["C:\Users\anna:/data"]
   + 1 | volumes: ["C:\\Users\anna:/data"]
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint backslash.yml --repair writes it.
 
 1 finding in 1 file
 ```
@@ -327,6 +343,31 @@ twice.yml:3:3: The key image is already on line 2, so one of the two values is l
 1 finding in 1 file
 ```
 
+Two merge keys in one map are refused as well: Docker Compose says `mapping key "<<" already defined`, js-yaml 5 `duplicated mapping key`,
+and the npm package `yaml` `Map keys must be unique`. `lint` shows how to [write one `<<` with a list](lint.md#duplicate-key).
+
+If both values are meant, give the key on one of the lines another name:
+
+```console
+$ ymlio rename twice.yml:3 image_proxy --dry-run
+--- twice.yml
++++ twice.yml (changed)
+@@ -1,3 +1,3 @@
+ web:
+   image: nginx
+-  image: caddy
++  image_proxy: caddy
+dry run, nothing was written (1 line changed, 2 stay exactly as they are)
+```
+
+If one of them is a mistake, delete it by its line. Without the first one, nothing changes for programs that take the last one:
+
+```console
+$ ymlio delete twice.yml:2
+twice.yml:2  web.image  removed
+changed twice.yml (1 line removed, 2 stay exactly as they are)
+```
+
 ### invalid leading UTF-8 octet
 
 The file was saved in the old Windows encoding, and it has a letter such as `ü` in it. PyYAML says
@@ -345,7 +386,30 @@ In VS Code, click on the encoding at the bottom right and choose "Reopen with En
 right, click there again and choose "Save with Encoding" and "UTF-8". If you save without the first step, the letters are lost. In Notepad,
 choose UTF-8 in the window of "Save as".
 
+### What VS Code, Prettier and other JavaScript programs say
+
+Prettier and the YAML extension of VS Code use the package `yaml`, and Serverless uses `js-yaml`. Both have other words for the same
+mistakes:
+
+| Message | Look at |
+|---|---|
+| `bad indentation of a mapping entry` | [mapping values are not allowed](#mapping-values-are-not-allowed-in-this-context), [did not find expected key](#did-not-find-expected-key) or [did not find expected '-' indicator](#did-not-find-expected---indicator) |
+| `Nested mappings are not allowed in compact mappings` | [mapping values are not allowed](#mapping-values-are-not-allowed-in-this-context) |
+| `All mapping items must start at the same column` | [did not find expected key](#did-not-find-expected-key) or [did not find expected '-' indicator](#did-not-find-expected---indicator) |
+| `can not read a block mapping entry; a multiline key may not be an implicit key` | [could not find expected ':'](#could-not-find-expected-) |
+| `Implicit keys need to be on a single line` | [could not find expected ':'](#could-not-find-expected-) |
+| `unexpected end of the stream within a double quoted scalar` | [found unexpected end of stream](#found-unexpected-end-of-stream) |
+| `deficient indentation` | [found unexpected end of stream](#found-unexpected-end-of-stream) or [did not find expected ','](#did-not-find-expected--or-) |
+| `Missing closing "quote` | [found unexpected end of stream](#found-unexpected-end-of-stream) |
+| `tab characters must not be used in indentation` | [found character that cannot start any token](#found-character-that-cannot-start-any-token) |
+| `Tabs are not allowed as indentation` | [found character that cannot start any token](#found-character-that-cannot-start-any-token) |
+| `duplicated mapping key` | [mapping key already defined](#mapping-key-image-already-defined) |
+| `Map keys must be unique` | [mapping key already defined](#mapping-key-image-already-defined) |
+
 ## What ymlio does not check
+
+If the message is `cannot unmarshal number into Go struct field`, the YAML is fine and
+[a value needs quotes](surprising-values.md#cannot-unmarshal-number-into-go-struct-field).
 
 If `ymlio lint` finds nothing and the program still refuses the file, a key is probably wrong for this program, for example `port:` instead
 of `ports:`. ymlio does not know which keys a program wants. These tools do:
@@ -354,7 +418,7 @@ of `ports:`. ymlio does not know which keys a program wants. These tools do:
 - GitHub workflows: [actionlint](https://github.com/rhysd/actionlint)
 - Kubernetes: [kubeconform](https://github.com/yannh/kubeconform)
 
-For the style of a file, such as long lines, there is [yamllint](https://yamllint.readthedocs.io). ymlio has no extension for VS Code. The
+For the style of a file, such as long lines, there are [yamllint and ryl](yamllint-and-ryl.md). ymlio has no extension for VS Code. The
 [YAML extension by Red Hat](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml) shows broken lines and unknown keys
 while you type.
 

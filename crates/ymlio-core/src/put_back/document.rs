@@ -4,10 +4,11 @@ use crate::change::Edit;
 use crate::combine::push_document;
 use crate::entries::Places;
 use crate::expected::{Checked, Expected, Item};
-use crate::lines::{is_blank_line, is_line_start, line_end, next_line};
+use crate::lines::{is_blank_line, is_line_start, line_end, next_line, skip_blanks, slice, text_start};
 use crate::problem::{Problem, Result};
 use crate::put::edit;
 use crate::text::Span;
+use crate::tree::TokenKind;
 use crate::write::parse_plain;
 
 pub(super) fn add_document(places: &Places, value: &str) -> Result<(String, Checked)> {
@@ -48,7 +49,7 @@ pub(super) fn add_document(places: &Places, value: &str) -> Result<(String, Chec
 }
 
 /// Up to where a document is removed.
-pub(super) fn end_of_removal(places: &Places, number: usize) -> usize {
+pub(crate) fn end_of_removal(places: &Places, number: usize) -> usize {
     let (text, documents) = (places.text, places.tree.documents());
     let region = places.region(number);
     let mut end = region.span.end as usize;
@@ -65,36 +66,35 @@ pub(super) fn end_of_removal(places: &Places, number: usize) -> usize {
             end = next_line(text, after);
         }
     }
-    if number == 0 && is_blank_line(text, end) {
-        // the line with ... goes as a whole
-        end = next_line(text, end);
-    }
     let above = number.checked_sub(1).and_then(|above| documents.get(above));
     let next = places.region(number + 1);
     let has_own_comments = || !places.comments_between(end, next.content_start).is_empty();
-    let needs_mark = number + 1 < documents.len() && (places.has_directives(number + 1) || has_own_comments());
+    let has_empty_line = || is_blank_line(text, next_line(text, end)) && is_below_open_text(places, number);
+    let needs_mark = documents.get(number + 1).is_some_and(|below| {
+        !below.has_start_mark || places.has_directives(number + 1) || has_own_comments() || has_empty_line()
+    });
     if above.is_some_and(|above| !above.has_end_mark) && needs_mark {
-        // without the ... a line with % is an error, and a comment goes to the document above
+        // without the ... a line with % is an error, and anything else goes to the document above
         end = region.content_end;
     }
     end
 }
 
-pub(super) fn remove_document(places: &Places, number: usize) -> Result<(String, Checked)> {
-    let (text, region) = (places.text, places.region(number).span);
-    if places.tree.documents().len() < 2 {
-        let message = "this is the only document, so nothing would be left";
-        return Err(Problem::new("only-document", message, "delete the file instead"));
+/// True if a text behind `|+` ends directly above this document. An empty line would become a part of it.
+fn is_below_open_text(places: &Places, number: usize) -> bool {
+    let start = places.region(number).span.start as usize;
+    let above = number.checked_sub(1).and_then(|above| places.root(above));
+    let last = above.and_then(|root| places.tree.below(root).filter(|id| places.is_block_text(*id)).last());
+    last.is_some_and(|text| places.keeps_empty_lines(text) && places.end(text) >= start)
+}
+
+pub(crate) fn remove_document(places: &Places, number: usize) -> Result<(String, Checked)> {
+    let (text, start) = (places.text, places.region(number).span.start as usize);
+    let mut end = end_of_removal(places, number);
+    if number == 0 && is_blank_line(text, end) {
+        // the line with ... goes as a whole
+        end = next_line(text, end);
     }
-    let end = end_of_removal(places, number);
-    let mut expected = Expected::like(places);
-    if number < expected.documents.len() {
-        expected.documents.remove(number);
-    }
-    let comments = places.comments_between(region.start as usize, end);
-    expected.drop_comments(places, comments.iter().map(|comment| comment.span));
-    expected.areas.push(Span::new(region.start as usize, end));
-    let start = region.start as usize;
     let needs_break = if end == text.len() {
         text.ends_with(['\n', '\r'])
     } else {
@@ -102,5 +102,108 @@ pub(super) fn remove_document(places: &Places, number: usize) -> Result<(String,
     };
     let is_open = start > 0 && !is_line_start(text, start);
     let between = if is_open && needs_break { places.newline } else { "" };
-    expected.prove(places, &[edit(start, end, between)])
+    remove(places, number, &[edit(start, end, between)])
+        .or_else(|problem| remove_lines(places, number, &[whole_lines(places, number)]).map_err(|_| problem))
+}
+
+/// A document can start and end behind the `...` of a line. That line belongs to the document above.
+fn whole_lines(places: &Places, number: usize) -> Span {
+    let start = places.region(number).span.start as usize;
+    let end = end_of_removal(places, number);
+    Span::new(line_below(places.text, start), line_below(places.text, end))
+}
+
+fn line_below(text: &str, at: usize) -> usize {
+    if is_line_start(text, at) || at == text_start(text) {
+        at
+    } else {
+        next_line(text, at)
+    }
+}
+
+/// What goes if somebody deletes only this document.
+pub(crate) struct OwnLines {
+    pub(crate) spans: Vec<Span>,
+    /// The comment at the top stays although no empty line separates it from the value.
+    pub(crate) keeps_top: bool,
+}
+
+/// A comment at the top can be about the whole file.
+pub(crate) fn own_lines(places: &Places, number: usize) -> OwnLines {
+    let (text, documents) = (places.text, places.tree.documents());
+    let top = if number == 0 { below_top(places) } else { None };
+    let Some((mut start, keeps_top)) = top else {
+        return OwnLines {
+            spans: vec![whole_lines(places, number)],
+            keeps_top: false,
+        };
+    };
+    let line = |at: usize| Span::new(places.line_start(at), next_line(text, at));
+    let above = places.tree.tokens().iter();
+    let above = above.take_while(|token| (token.span.start as usize) < start);
+    let directives = above.filter(|token| token.kind == TokenKind::Directive);
+    let mut spans: Vec<_> = directives.map(|token| line(token.span.start as usize)).collect();
+    let mark = |number: usize| {
+        let document = documents.get(number).filter(|document| document.has_start_mark);
+        document.map(|_| places.after_start_mark(number))
+    };
+    let has_comment_below = |mark: usize| !places.comments_between(mark, start).is_empty();
+    match (mark(0), mark(1)) {
+        (Some(own), _) if !has_comment_below(own) => start = start.min(places.line_start(own)),
+        // one of the two marks is enough
+        (Some(_), Some(next)) if is_blank_line(text, next) && !places.has_directives(1) => spans.push(line(next)),
+        (Some(own), Some(_)) if is_blank_line(text, own) => spans.push(line(own)),
+        (Some(own), Some(_)) => spans.push(Span::new(places.line_start(own), skip_blanks(text, own))),
+        _ => {}
+    }
+    let end = places.region(0).span.end as usize;
+    spans.push(Span::new(start, line_below(text, end)));
+    OwnLines { spans, keeps_top }
+}
+
+/// Where the first document starts below the comments that stay, and whether no empty line separates it from the first one.
+fn below_top(places: &Places) -> Option<(usize, bool)> {
+    let text = places.text;
+    let root = places.root(0).filter(|root| !places.is_absent(*root));
+    let value = root.map_or(places.after_start_mark(0), |root| places.start(root));
+    let end = root.map_or(places.region(0).content_end, |_| value);
+    let line = |at: u32| places.line_start(at as usize);
+    let mut comments = places.comments_between(0, end).iter();
+    // a comment behind a directive goes with it
+    let first = comments.find(|comment| !slice(text, line(comment.span.start), text.len()).starts_with('%'))?;
+    let mut end_of_first = next_line(text, first.span.end as usize);
+    for comment in comments {
+        if comment.has_own_line && line(comment.span.start) == end_of_first {
+            end_of_first = next_line(text, comment.span.end as usize);
+        }
+    }
+    let mut start = places.line_start(value);
+    while start > text_start(text) && !is_blank_line(text, places.line_start(start - 1)) {
+        start = places.line_start(start - 1);
+    }
+    Some((start.max(end_of_first), start < end_of_first))
+}
+
+pub(crate) fn remove_lines(places: &Places, number: usize, lines: &[Span]) -> Result<(String, Checked)> {
+    let edits = lines
+        .iter()
+        .map(|span| edit(span.start as usize, span.end as usize, ""));
+    remove(places, number, &edits.collect::<Vec<_>>())
+}
+
+fn remove(places: &Places, number: usize, edits: &[Edit]) -> Result<(String, Checked)> {
+    if places.tree.documents().len() < 2 {
+        let message = "this is the only document, so nothing would be left";
+        return Err(Problem::new("only-document", message, "delete the file instead"));
+    }
+    let mut expected = Expected::like(places);
+    if number < expected.documents.len() {
+        expected.documents.remove(number);
+    }
+    for Edit { span, .. } in edits {
+        let comments = places.comments_between(span.start as usize, span.end as usize);
+        expected.drop_comments(places, comments.iter().map(|comment| comment.span));
+        expected.areas.push(*span);
+    }
+    expected.prove(places, edits)
 }

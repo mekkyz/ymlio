@@ -8,9 +8,12 @@ use ymlio_core::suggest::closest;
 
 const TRY: &[&str] = &[
     "ymlio compose.yml",
+    "ymlio paths compose.yml --depth 2",
     "ymlio get compose.yml services.web.image",
     "ymlio get k8s '[**].containers[*].image'",
     "ymlio set compose.yml services.web.image nginx:1.29",
+    "ymlio set compose.yml 'services[*].restart' always --without 'services[*].restart'",
+    "ymlio delete compose.yml services.db",
     "ymlio split compose.yml --at services -o services",
 ];
 
@@ -46,11 +49,26 @@ pub(crate) fn front_page(ink: Ink) -> String {
         page.push_str(&format!("  {line}\n"));
     }
     page.push_str(&format!(
+        "\n{}\n  FILE can be a folder. Then all files in it are changed, or none.\n  \
+         --document 2 or --document Deployment/web is one of several documents (---), and\n  \
+         --where kind=Deployment is every one that fits. If --where or --without starts with\n  \
+         the same [*] as the path, it chooses entries, such as services.\n  \
+         set adds a key if only the last one of the path is missing, --create adds the others too.\n  \
+         In a folder, every new key needs --create, with --where or a [*].\n  \
+         'ports[+]' is a new item at the end, patch puts one in the middle.\n  \
+         A text stays a text. For a new key, VALUE can be '{{a: 1, b: [2]}}'.\n  \
+         set --tag gives images a new tag and keeps their names, such as 'shop/*:2.1'.\n  \
+         delete takes the comments of an entry along. With --document and no path, all of it goes.\n  \
+         -n shows the changed lines and writes nothing.\n",
+        ink.paint(Colour::Grey, "Good to know for set and delete")
+    ));
+    page.push_str(&format!(
         "\n{}\n  A path such as services.web.ports[0] leads to a value, and so does a line: compose.yml:14\n  \
          [*] is every entry and [**] any depth, in a file or a folder.\n  \
          The file name - is standard input. Data and messages never mix.\n  \
+         JSON files such as package.json and tsconfig.json work too, and keep their comments.\n  \
          ymlio FILE takes --theme dark|light|terminal and --no-mouse too.\n  \
-         Exit codes: 0 fine, 1 a difference or a finding, 2 wrong use or an error.\n  \
+         Exit codes: 0 fine, 1 a difference, a finding or a conflict, 2 wrong use or an error.\n  \
          ymlio COMMAND --help says more about a command.\n",
         ink.paint(Colour::Grey, "Paths, input and exit codes")
     ));

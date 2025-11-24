@@ -1,9 +1,10 @@
 //! The parsed text: tokens, nodes, comments and documents with their positions.
 
 use crate::anchors::Anchors;
-use crate::find::LargeMaps;
+use crate::find::{LargeLists, LargeMaps};
+use crate::parser::{Json, parse_as, parse_part};
 use crate::problem::Problem;
-use crate::text::{Lines, Place, Span, line_start};
+use crate::text::{Lines, Place, Span};
 use std::num::NonZeroU32;
 use std::ops::{Index, IndexMut};
 use std::sync::OnceLock;
@@ -190,8 +191,27 @@ pub struct Document {
 pub struct Comment {
     /// Its position, without the line break.
     pub span: Span,
-    /// Only blanks come before it on its line.
+    /// Only blanks come before it on its line, or in JSON an entry follows it there.
     pub has_own_line: bool,
+}
+
+/// What a text was read as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Syntax {
+    Yaml,
+    Template,
+    /// Also with comments and a comma behind the last entry.
+    Json,
+    /// With single quotes, keys without quotes or numbers such as `0xFF`.
+    Json5,
+    /// A value on each line, without comments.
+    JsonLines,
+}
+
+impl Syntax {
+    pub(crate) fn is_json(self) -> bool {
+        matches!(self, Syntax::Json | Syntax::Json5 | Syntax::JsonLines)
+    }
 }
 
 /// A step of a walk.
@@ -220,6 +240,12 @@ impl Nodes {
                 .and_then(NonZeroU32::new)
                 .unwrap_or(NonZeroU32::MAX),
         )
+    }
+}
+
+impl Nodes {
+    fn contains(&self, id: NodeId) -> bool {
+        id.0.get() as usize <= self.0.len()
     }
 }
 
@@ -254,11 +280,13 @@ pub struct Tree<'text> {
     pub(crate) documents: Vec<Document>,
     pub(crate) problems: Vec<Problem>,
     pub(crate) remarks: Vec<Problem>,
-    pub(crate) is_template: bool,
+    pub(crate) syntax: Syntax,
+    pub(crate) json: Json,
     pub(crate) lines: OnceLock<Lines>,
     pub(crate) anchors: OnceLock<Anchors>,
     pub(crate) comments: OnceLock<Vec<Comment>>,
     pub(crate) large_maps: OnceLock<LargeMaps>,
+    pub(crate) large_lists: OnceLock<LargeLists>,
 }
 
 impl<'text> Tree<'text> {
@@ -289,7 +317,34 @@ impl<'text> Tree<'text> {
 
     /// True if the text was read as a template, see [`Templates`](crate::Templates).
     pub fn is_template(&self) -> bool {
-        self.is_template
+        self.syntax == Syntax::Template
+    }
+
+    /// True if the text was read as JSON, see [`Json`].
+    pub fn is_json(&self) -> bool {
+        self.syntax.is_json()
+    }
+
+    /// True if the text was read as JSON with a value on each line.
+    pub fn is_json_lines(&self) -> bool {
+        self.syntax == Syntax::JsonLines
+    }
+
+    /// Reads another version of the same file.
+    pub fn read_again<'other>(&self, text: &'other str) -> Tree<'other> {
+        parse_as(text, self.json)
+    }
+
+    /// Reads a `.json` file that was split off from this JSON text. It can also be a single word.
+    pub fn read_part<'other>(&self, text: &'other str) -> Tree<'other> {
+        let is_json5 = self.syntax == Syntax::Json5 || self.json == Json::Json5;
+        let syntax = if is_json5 { Syntax::Json5 } else { Syntax::Json };
+        parse_part(text, syntax, self.json)
+    }
+
+    /// What the name of the file said about JSON in it.
+    pub fn json(&self) -> Json {
+        self.json
     }
 
     /// The tree, or its first mistake as an error.
@@ -320,6 +375,25 @@ impl<'text> Tree<'text> {
             .place(self.text, at as usize)
     }
 
+    /// The line of an offset, which is faster than its place.
+    pub fn line(&self, at: u32) -> usize {
+        self.lines.get_or_init(|| Lines::new(self.text)).line(at as usize)
+    }
+
+    pub(crate) fn first_break(&self) -> &'text str {
+        let lines = self.lines.get_or_init(|| Lines::new(self.text));
+        lines.first_break(self.text)
+    }
+
+    /// The comment behind an offset on the same line.
+    pub fn comment_behind(&self, at: usize) -> Option<&'text str> {
+        let comments = self.all_comments();
+        let next = comments.partition_point(|comment| (comment.span.start as usize) < at);
+        let span = comments.get(next)?.span;
+        let is_near = self.line(span.start) == self.line(u32::try_from(at).ok()?);
+        is_near.then(|| self.raw(span))
+    }
+
     pub(crate) fn place_of(&self, id: NodeId) -> Place {
         self.place(self.node(id).span.start)
     }
@@ -332,6 +406,10 @@ impl<'text> Tree<'text> {
     /// A node of this tree.
     pub fn node(&self, id: NodeId) -> &Node {
         &self.nodes[id]
+    }
+
+    pub(crate) fn has_node(&self, id: NodeId) -> bool {
+        self.nodes.contains(id)
     }
 
     /// The map or list that contains a node.
@@ -380,21 +458,44 @@ impl<'text> Tree<'text> {
 
     /// All comments in source order.
     pub fn comments(&self) -> impl Iterator<Item = Comment> + '_ {
-        self.tokens
-            .iter()
-            .filter(|token| token.kind == TokenKind::Comment)
-            .map(|token| {
-                let start = token.span.start as usize;
-                let before = self.text.get(line_start(self.text, start)..start).unwrap_or_default();
-                let has_own_line = before
-                    .trim_start_matches('\u{FEFF}')
-                    .bytes()
-                    .all(|byte| matches!(byte, b' ' | b'\t'));
-                Comment {
-                    span: token.span,
-                    has_own_line,
+        let mut comments: Vec<Comment> = Vec::new();
+        // only blanks so far on this line
+        let mut is_line_blank = true;
+        let mut is_behind_mark = false;
+        // the first comment for which it is not known yet if an entry follows it on its line
+        let mut open = None;
+        for token in &self.tokens {
+            match token.kind {
+                TokenKind::Comment => {
+                    if is_behind_mark && open.is_none() {
+                        open = Some(comments.len());
+                    }
+                    comments.push(Comment {
+                        span: token.span,
+                        has_own_line: is_line_blank,
+                    });
+                    continue;
                 }
-            })
+                TokenKind::Space => continue,
+                TokenKind::ByteOrderMark => continue,
+                _ => {}
+            }
+            let is_entry = !matches!(
+                token.kind,
+                TokenKind::Break | TokenKind::Comma | TokenKind::Colon | TokenKind::CloseMap | TokenKind::CloseList
+            );
+            let waiting = open.take().filter(|_| is_entry && self.is_json());
+            for comment in waiting
+                .and_then(|first| comments.get_mut(first..))
+                .into_iter()
+                .flatten()
+            {
+                comment.has_own_line = true;
+            }
+            is_behind_mark = matches!(token.kind, TokenKind::Comma | TokenKind::OpenMap | TokenKind::OpenList);
+            is_line_blank = self.raw(token.span).ends_with(['\n', '\r']);
+        }
+        comments.into_iter()
     }
 
     pub(crate) fn all_comments(&self) -> &[Comment] {
@@ -405,6 +506,20 @@ impl<'text> Tree<'text> {
     pub(crate) fn comment_texts(&self) -> impl Iterator<Item = &'text str> + '_ {
         self.comments()
             .map(|comment| self.raw(comment.span).trim_end_matches([' ', '\t']))
+    }
+
+    /// The commas behind the last entry of a map or a list in brackets.
+    pub(crate) fn last_commas(&self) -> Vec<Span> {
+        let (mut comma, mut found) = (None, Vec::new());
+        for token in &self.tokens {
+            match token.kind {
+                TokenKind::Comma => comma = Some(token.span),
+                TokenKind::Space | TokenKind::Break | TokenKind::Comment => {}
+                TokenKind::CloseMap | TokenKind::CloseList => found.extend(comma.take()),
+                _ => comma = None,
+            }
+        }
+        found
     }
 
     /// The anchors and aliases of the text.

@@ -24,8 +24,9 @@ use std::hash::RandomState;
 use std::rc::Rc;
 use walk::{Aim, Before, End, Event, LeftOut, Walk};
 use ymlio_core::text::excerpt;
-use ymlio_core::{Problem, Result};
+use ymlio_core::{Json, Problem, Result};
 
+pub(crate) use git::{find_program, git_stopped};
 pub(crate) use names::has_key_number;
 pub use origin::{Match, Rule};
 pub use report::{Layout, to_json, to_text};
@@ -111,12 +112,13 @@ pub struct Report {
 
 pub fn history(request: &Request) -> Result<Report> {
     let hasher = RandomState::new();
-    let reading = Reading {
-        has_comments: request.has_comments,
-        hasher: &hasher,
-    };
     let mut names = Names::new();
     let address = Address::read(&request.file)?;
+    let reading = Reading {
+        has_comments: request.has_comments,
+        json: Json::of_name(&address.file.to_string_lossy()),
+        hasher: &hasher,
+    };
     if address.line.is_some() && request.path.is_some() {
         return Err(Problem::new(
             "two-places",

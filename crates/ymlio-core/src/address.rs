@@ -94,9 +94,49 @@ impl Address {
         split_value(text)
     }
 
+    #[cfg(feature = "second-opinion")]
+    pub(crate) fn from_steps(steps: Vec<Typed>) -> Address {
+        Address(steps)
+    }
+
     /// True for a whole document.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// The last key, if the steps in front of it are the ones of the other address: `front` in `services.front` for `services.web`.
+    pub fn key_beside(&self, other: &Address) -> Option<&str> {
+        let is_same = |(one, two): (&Typed, &Typed)| match (one, two) {
+            (Typed::Every | Typed::Anywhere, _) | (_, Typed::Every | Typed::Anywhere) => true,
+            _ => one == two,
+        };
+        let ((last, around), (_, other)) = (self.0.split_last()?, other.0.split_last()?);
+        let is_beside = around.len() == other.len() && around.iter().zip(other).all(is_same);
+        // [**].old is no reason to refuse a.b
+        let has_same = around.iter().zip(other).any(|(one, two)| one == two);
+        match last {
+            Typed::Step(step) if is_beside && has_same => step.as_key(),
+            _ => None,
+        }
+    }
+
+    /// This address with the entries of a path in place of each `[*]`. The path is one that `pattern` finds.
+    pub fn with_entries_of(&self, pattern: &Address, path: &Path) -> Address {
+        let steps = pattern.0.iter().zip(path.steps());
+        let mut entries = steps
+            .filter(|(typed, _)| matches!(typed, Typed::Every))
+            .map(|(_, step)| step);
+        let filled = self.0.iter().map(|typed| match typed {
+            Typed::Every => entries.next().cloned().map_or(Typed::Every, Typed::Step),
+            other => other.clone(),
+        });
+        Address(filled.collect())
+    }
+
+    /// The same address with another key at its end.
+    pub fn with_last_key(&self, key: &str) -> Address {
+        let around = self.0.split_last().map_or(&[][..], |(_, around)| around);
+        Address([around, &[Typed::Step(Step::Key(key.into()))]].concat())
     }
 
     /// The list that gets a new item, if the address ends with `[+]`.
@@ -216,7 +256,9 @@ impl Tree<'_> {
 
     /// Every document in which the address exists, with its path there. A single document is returned in any case.
     pub fn locate_all(&self, address: &Address) -> Result<Vec<(usize, Path)>> {
-        let numbers = self.documents_where(|number| self.find(number, &self.locate(number, address)?).map(drop))?;
+        let numbers = self.documents_where(address, |number| {
+            self.find(number, &self.locate(number, address)?).map(drop)
+        })?;
         numbers
             .into_iter()
             .map(|number| Ok((number, self.locate(number, address)?)))
@@ -237,12 +279,51 @@ impl Tree<'_> {
 
     /// The document and path of the value at a line and column, both counted from 1.
     pub fn locate_line(&self, line: usize, column: Option<usize>) -> Result<(usize, Path)> {
-        let Some(range) = range_of_line(self.text(), line) else {
+        Ok(self.locate_value(self.value_on_line(line, column)?))
+    }
+
+    /// Like [`Tree::locate_line`], but for a key on the line, whatever its value is.
+    pub fn locate_key(&self, line: usize, column: Option<usize>) -> Result<(usize, Path)> {
+        Ok(self.locate_value(self.value_of_key(line, column)?))
+    }
+
+    /// The value of the key on a line. An item without a key is returned too.
+    pub(crate) fn value_of_key(&self, line: usize, column: Option<usize>) -> Result<NodeId> {
+        if column.is_none() {
+            let range = self.range_of_line(line)?;
+            let on_line = self.entries_in(&range);
+            let has_key = |entry: &&OnLine| entry.key.as_ref().is_some_and(|key| range.contains(&key.start));
+            let keys: Vec<_> = on_line.iter().filter(has_key).collect();
+            match keys.as_slice() {
+                [] => {}
+                [key] => return self.with_name(line, key.value),
+                _ => return Err(self.several_on_line(line, "keys", &keys)),
+            }
+        }
+        let value = self.value_on_line(line, column)?;
+        let map = self.parent(value);
+        let key = map.and_then(|map| self.entries(map).find(|(_, other)| *other == value));
+        let place = key.map(|(key, _)| self.place(self.node(key).outer_start));
+        if let Some(place) = place.filter(|place| place.line != line) {
+            // such as a line of a text below |
+            let message = format!("there is no key on line {line}, it belongs to {}", path_of(self, value));
+            let hint = format!("the key is on line {}", place.line);
+            return Err(Problem::new("wrong-key", message, hint));
+        }
+        Ok(value)
+    }
+
+    fn range_of_line(&self, line: usize) -> Result<Range<usize>> {
+        range_of_line(self.text(), line).ok_or_else(|| {
             let count = self.place(u32::try_from(self.text().len()).unwrap_or(u32::MAX)).line;
             let count = count - usize::from(count > 1 && self.text().ends_with(['\n', '\r']));
             let message = format!("there is no line {line}, the last one is {count}");
-            return Err(Problem::new("no-such-line", message, ""));
-        };
+            Problem::new("no-such-line", message, "")
+        })
+    }
+
+    pub(crate) fn value_on_line(&self, line: usize, column: Option<usize>) -> Result<NodeId> {
+        let range = self.range_of_line(line)?;
         let on_line = self.entries_in(&range);
         let entry = match column {
             Some(column) => {
@@ -256,7 +337,10 @@ impl Tree<'_> {
                 let mut values = on_line.iter().filter(|entry| entry.is_single);
                 match (values.next(), values.count()) {
                     (Some(value), 0) => Some(value),
-                    (Some(_), _) => return Err(self.several_values(line, &on_line)),
+                    (Some(_), _) => {
+                        let values: Vec<_> = on_line.iter().filter(|entry| entry.is_single).collect();
+                        return Err(self.several_on_line(line, "values", &values));
+                    }
                     // a dash alone on its line counts only if nothing else starts there
                     (None, _) => {
                         let mut from_last = on_line.iter().rev();
@@ -270,28 +354,40 @@ impl Tree<'_> {
             let message = format!("there is no value on line {line}");
             return Err(Problem::new("no-value", message, "name a line with a key or a value"));
         };
-        if self.has_key_without_name(entry.value) {
+        self.with_name(line, entry.value)
+    }
+
+    /// A value that a path can name.
+    fn with_name(&self, line: usize, value: NodeId) -> Result<NodeId> {
+        if self.has_key_without_name(value) {
             let message = format!("the key on line {line} is a map or a list, so no path leads there");
             return Err(Problem::new("no-value", message, ""));
         }
-        Ok(self.locate_value(entry.value))
+        Ok(value)
+    }
+
+    /// The line of a value alone, which is faster. A map or a list is where its key or its dash is.
+    pub fn first_line_of(&self, found: &Found) -> usize {
+        let value = self.node(found.value);
+        let is_single = !value.is_collection() || self.children(found.value).next().is_none();
+        self.line(match found.key {
+            _ if is_single || self.parent(found.value).is_none() => value.outer_start,
+            Some(key) => self.node(key).outer_start,
+            None => self.start_of_item(found.value),
+        })
     }
 
     /// The line of a value, and its column if the line alone leads to another one. [`Tree::locate_line`] finds it again there.
     /// A map or a list is where its key or its dash is.
     pub fn line_of(&self, found: &Found) -> (usize, Option<usize>) {
         let value = self.node(found.value);
-        let is_single = !value.is_collection() || self.children(found.value).next().is_none();
-        if is_single || self.parent(found.value).is_none() {
+        if self.is_on_own_line(found.value) {
             let place = self.place(value.outer_start);
             let key = found.key.map(|key| self.place(self.node(key).outer_start));
             let start = key.filter(|key| key.line == place.line).unwrap_or(place);
             return (place.line, self.has_neighbour(found.value).then_some(start.column));
         }
-        let start = self.place(match found.key {
-            Some(key) => self.node(key).outer_start,
-            None => self.start_of_item(found.value),
-        });
+        let start = self.place(self.start_of(found));
         let is_dash_of_two = found.key.is_none() && {
             let list = self.parent(found.value);
             let is_item = list
@@ -301,6 +397,24 @@ impl Tree<'_> {
         };
         let needs_column = is_dash_of_two || self.place(value.span.start).line == start.line;
         (start.line, needs_column.then_some(start.column))
+    }
+
+    /// The line of [`Tree::line_of`]. Without the column, it is quick for a file on one line too.
+    pub fn line_number(&self, found: &Found) -> usize {
+        self.line(self.start_of(found))
+    }
+
+    /// True for a single value, which can be below its key, and for a whole document.
+    fn is_on_own_line(&self, value: NodeId) -> bool {
+        self.children(value).next().is_none() || self.parent(value).is_none()
+    }
+
+    fn start_of(&self, found: &Found) -> u32 {
+        match found.key {
+            _ if self.is_on_own_line(found.value) => self.node(found.value).outer_start,
+            Some(key) => self.node(key).outer_start,
+            None => self.start_of_item(found.value),
+        }
     }
 
     /// True if a comma divides this value from another one on its line.
@@ -407,13 +521,12 @@ impl Tree<'_> {
         })
     }
 
-    fn several_values(&self, line: usize, entries: &[OnLine]) -> Problem {
-        let values: Vec<_> = entries.iter().filter(|entry| entry.is_single).collect();
+    fn several_on_line(&self, line: usize, what: &str, entries: &[&OnLine]) -> Problem {
         let column = |entry: &OnLine| self.place(u32::try_from(entry.start).unwrap_or(u32::MAX)).column;
         let show = |entry: &&OnLine| format!("{} (column {})", path_of(self, entry.value), column(entry));
-        let shown: Vec<_> = values.iter().map(show).collect();
-        let message = format!("line {line} has {} values: {}", values.len(), listed(&shown, 5));
-        let first = values.first().map_or(0, |entry| entry.start);
+        let shown: Vec<_> = entries.iter().map(show).collect();
+        let message = format!("line {line} has {} {what}: {}", entries.len(), listed(&shown, 5));
+        let first = entries.first().map_or(0, |entry| entry.start);
         let first = self.place(u32::try_from(first).unwrap_or(u32::MAX));
         let hint = format!("add the column, such as :{line}:{}, or give the path", first.column);
         Problem::new("several-values", message, hint).at(first)
@@ -425,7 +538,7 @@ impl Tree<'_> {
         ways.any(|id| {
             let Some(around) = self.parent(id) else { return false };
             let mut entries = self.entries(around);
-            entries.any(|(key, value)| (value == id || key == id) && self.node(key).kind != Kind::Scalar)
+            entries.any(|(key, value)| (value == id || key == id) && self.key_name(key).is_none())
         })
     }
 }
