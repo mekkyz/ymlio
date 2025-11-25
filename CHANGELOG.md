@@ -21,6 +21,11 @@ exceptions of 1.1 and 1.3 and [two more](docs/stability.md) for `lint` with a Ma
 - `diff` compares only the YAML at the top of Markdown files, and a note says if the text below is different too. If all of both files can
   be read as YAML, they are compared as before.
 
+### Changed
+
+- For a Markdown file, `split`, `check`, `combine --into`, `log` and the interactive view say that they cannot read only the YAML at the
+  top. Before, they showed a mistake in the text of the page.
+
 ### Fixed
 
 - `set` says so if it leaves out the `---` in front of a value such as `'--- x'`. YAML reads it as the start of a document, and `--text`

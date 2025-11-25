@@ -556,6 +556,21 @@ fn a_change_by_another_program_is_noticed() {
     assert_eq!(terminal.file(), SHOP.replace("name: shop", "name: store2"));
 }
 
+/// The key for a repair would change the page.
+#[test]
+fn a_markdown_page_is_not_opened_as_broken_yaml() {
+    let command = format!("mv shop.yml shop.md; exec {} shop.md", env!("CARGO_BIN_EXE_ymlio"));
+    let wish = Wish {
+        text: "---\ntitle: a\n---\n\n# Hello\n\npassword: hunter2: x\n",
+        shell: Some(&command),
+        ..Wish::default()
+    };
+    let mut terminal = Terminal::with(&wish);
+    terminal.wait_for("the interactive view cannot read only the YAML at the top");
+    assert!(!terminal.text().contains("hunter2"));
+    assert_eq!(terminal.wait_for_end().code(), Some(2));
+}
+
 #[test]
 fn the_older_values_come_from_git() {
     let wish = Wish {

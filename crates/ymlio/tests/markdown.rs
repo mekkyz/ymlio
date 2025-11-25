@@ -344,6 +344,21 @@ fn lint_repairs_only_the_yaml_at_the_top() {
     }
 }
 
+/// No tip offers to repair the page.
+#[test]
+fn a_command_that_needs_the_whole_file_says_so() {
+    let place = Workplace::new(&[("a.md", &post())]);
+    for command in ["split", "check"] {
+        let ran = place.run(&[command, "a.md"]);
+        let message = format!(
+            "error: a.md: ymlio {command} cannot read only the YAML at the top of a Markdown file\n\n  tip: ymlio paths a.md"
+        );
+        ran.expect(2, "", &[&message]);
+        assert!(!ran.messages.contains("repair"), "{}", ran.messages);
+        assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
+    }
+}
+
 #[test]
 fn a_pattern_leaves_out_installed_packages() {
     let top = "---\ntitle: a\n---\n";

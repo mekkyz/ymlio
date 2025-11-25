@@ -285,9 +285,30 @@ impl Source {
         valid(self.shown_name(), self.yaml())
     }
 
+    /// For what cannot work with only the YAML at the top of a Markdown file.
+    pub(crate) fn whole_tree(&self, what: &str) -> Result<Tree<'_>> {
+        self.tree().map_err(|failure| {
+            if is_markdown_name(&self.name) {
+                self.needs_whole(what)
+            } else {
+                failure
+            }
+        })
+    }
+
+    /// Says nothing about the page, because it is no broken YAML.
+    pub(crate) fn needs_whole(&self, what: &str) -> Failure {
+        let message = format!("{what} cannot read only the YAML at the top of a Markdown file");
+        let tip = format!(
+            "ymlio paths {} lists it, and set or edit changes it",
+            shell_word(&self.name)
+        );
+        Failure::new(message).in_file(self.shown_name()).tip(tip)
+    }
+
     /// To take the file apart. YAML files cannot hold comments with `//`.
     pub(crate) fn tree_for_parts(&self, call: &Call, format: PartFormat) -> Result<Tree<'_>> {
-        let tree = self.tree()?;
+        let tree = self.whole_tree(&call.command())?;
         let in_file = |problem: Problem| Failure::from(problem).in_file(self.shown_name());
         tree.check_single_value().map_err(in_file)?;
         if format == PartFormat::Json {

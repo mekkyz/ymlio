@@ -11,7 +11,7 @@ use clap::Command;
 use std::io::{Error, ErrorKind};
 use std::time::{SystemTime, UNIX_EPOCH};
 use ymlio_core::text::excerpt;
-use ymlio_core::{Problem, Tree};
+use ymlio_core::{Problem, Tree, is_markdown_name};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "log",
@@ -82,7 +82,7 @@ fn run(call: &Call) -> Result<Answer> {
     // looked up in the file of today, so that they mean the same as in every other command
     if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
         let source = Source::read(call, &named.file)?;
-        let tree = source.tree()?;
+        let tree = source.whole_tree(&call.command())?;
         let (document, path) = choice.one(call, &source, &tree, wanted)?;
         if named.line.is_some() && tree.find(document, &path).is_err() {
             // the key appears twice, so only the line is exact
@@ -191,6 +191,13 @@ fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, p
     let similar = problem.hint.strip_prefix("did you mean ");
     match problem.code {
         "wrong-path" | "wrong-time" | "wrong-number" => return Failure::wrong_use(problem.message).tip(problem.hint),
+        "unreadable" if is_markdown_name(&named.file) => {
+            let source = Source {
+                name: named.file.clone(),
+                ..Source::default()
+            };
+            return source.needs_whole(&call.command());
+        }
         "merge-key" => {
             let tip = call.did_you_mean(&typed, similar.unwrap_or_default());
             return Failure::new(problem.message).tip(tip);

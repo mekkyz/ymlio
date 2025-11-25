@@ -4,12 +4,13 @@ use super::ALL;
 use super::paths::print_all;
 use crate::command_line::{Call, corrected, help, run_entry, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, check_input, explain};
+use crate::input::{STANDARD_INPUT, Source, check_input, explain};
 use crate::output::{is_person_reading, say};
 use crate::places::Named;
 use crate::view::{Colours, Options, choose, open};
 use clap::ArgMatches;
 use std::path::Path;
+use ymlio_core::is_markdown_name;
 use ymlio_core::suggest::closest;
 
 /// The flags of `ymlio FILE`.
@@ -72,6 +73,9 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
             check_input(&call)?;
         } else if let Err(error) = std::fs::metadata(&named.file) {
             return Err(explain(&call, &named.file, &error));
+        }
+        if is_markdown_name(&named.file) {
+            Source::read(&call, &named.file)?.whole_tree("the interactive view")?;
         }
         (options.line, options.column) = named.line.map_or((None, None), |(line, column)| (Some(line), column));
         open(Path::new(&named.file), &options)?;
