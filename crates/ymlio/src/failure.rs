@@ -1,10 +1,11 @@
 //! What went wrong, in words for people.
 
 use crate::broken::{Broken, Row};
+use crate::command_line::command_in;
 use crate::files::Problems;
 use crate::output::{Colour, Ink, say_line, tip_line};
-use ymlio_core::Problem;
 use ymlio_core::text::visible;
+use ymlio_core::{Problem, json};
 
 /// What the exit code says about a command that worked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -19,6 +20,8 @@ pub(crate) type Result<Value, Error = Failure> = std::result::Result<Value, Erro
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Message {
     pub(crate) text: String,
+    /// For `--format json`, so that a script does not have to read the text.
+    pub(crate) code: Option<&'static str>,
     /// Lines that show more, such as a possible repair.
     pub(crate) rows: Vec<Row>,
     pub(crate) tips: Vec<String>,
@@ -86,6 +89,7 @@ impl Failure {
     pub(crate) fn new(text: impl Into<String>) -> Failure {
         let message = Message {
             text: text.into(),
+            code: None,
             rows: Vec::new(),
             tips: Vec::new(),
             cause: Cause::default(),
@@ -126,6 +130,14 @@ impl Failure {
         self.tip(tip)
     }
 
+    /// Marks a value that is not the one that a `--where` or a test of a patch wants.
+    pub(crate) fn has_other_value(mut self, has_other_value: bool) -> Failure {
+        if let Some(message) = self.messages.last_mut().filter(|_| has_other_value) {
+            message.code = Some("other-value");
+        }
+        self
+    }
+
     pub(crate) fn in_file(mut self, name: &str) -> Failure {
         for message in &mut self.messages {
             message.text = format!("{name}: {}", message.text);
@@ -163,6 +175,24 @@ impl Failure {
             say_line("");
             say_line(&format!("See '{command} --help' for examples."));
         }
+    }
+}
+
+impl Failure {
+    pub(crate) fn as_json(&self) -> String {
+        let error = |message: &Message| {
+            let tips: Vec<String> = message.tips.iter().map(|tip| json::string(tip)).collect();
+            let command = message.tips.iter().find_map(|tip| command_in(tip));
+            format!(
+                "    {{\"message\": {}, \"code\": {}, \"tips\": [{}], \"command\": {}}}",
+                json::string(&message.text),
+                message.code.map_or("null".into(), json::string),
+                tips.join(", "),
+                command.map_or("null".into(), |command| json::string(&command))
+            )
+        };
+        let errors: Vec<String> = self.messages.iter().map(error).collect();
+        format!("{{\n  \"errors\": [\n{}\n  ]\n}}\n", errors.join(",\n"))
     }
 }
 

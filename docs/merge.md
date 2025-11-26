@@ -201,7 +201,8 @@ Sometimes ymlio stops although the result can be right:
 
 - One side moved an entry below another key, made a map out of a list, or gave an entry a new name beside another one that looks just
   like it, and the other one changed something in it.
-- Both sides added an item with the same name, or the same item at different places of a list. It is then there twice.
+- Both sides added an item with the same name, or the same item at different places of a list. It is then there twice. Two new items with
+  the same name are fine if a `mountPath`, `devicePath`, `in`, `effect` or `operator` tells them apart.
 - Both sides changed the same item, and nothing tells it apart from a new one that looks like it.
 - One side changed the comment above the first entry, and the other one wrote a new first entry below this comment.
 

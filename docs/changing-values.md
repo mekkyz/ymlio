@@ -411,14 +411,160 @@ from another map, that value counts afterwards, and a note says so.
 
 ## Rename a key
 
-Open the map around the key, here with `ymlio edit compose.yml services`, and write `frontend:` in place of `web:`. The rest stays as it is,
-also other places that name the service, such as `depends_on`. Change those yourself.
+`ymlio rename` gives a key another name. Only the characters of the key change, so its value, its comments and its place stay.
+
+<!-- file: shop.yml -->
+```yaml
+services:
+  web:   # the page
+    image: nginx:1.27
+    depends_on: [db]
+  db:
+    image: postgres:17
+```
+
+```console
+$ ymlio rename shop.yml services.db database
+note: shop.yml: line 4: db is also at services.web.depends_on[0], nothing changes there
+changed shop.yml (1 line changed, 5 stay exactly as they are)
+$ ymlio set shop.yml 'services.web.depends_on[0]' database
+changed shop.yml (1 line changed, 5 stay exactly as they are)
+```
+
+The note counts all places where the old name is a whole key or value. They stay as they are, because only you know which ones mean the
+same service. A name inside of a longer text, such as in `http://db:5432`, is not counted.
+
+If the map has a key with the new name already, `rename` stops. `'services[*].container-name'` is this key in every service, and a folder
+works as with `set`. If a map has the same key twice, `ymlio rename shop.yml:5 cache` renames the one on line 5.
+
+## Move an entry to another map
+
+`ymlio move` cuts an entry out of one map and adds it at the end of another one. Its lines and its comments go with it, and only their
+indentation changes. Both paths are complete:
+
+<!-- file: logging.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27
+    # not more than 30 MB for all three
+    logging:
+      options: {max-size: 10m, max-file: "3"}
+  db:
+    image: postgres:17
+    # ports: ["5432:5432"]
+```
+
+```console
+$ ymlio move logging.yml services.web.logging services.db.logging
+changed logging.yml (4 lines added, 3 removed, 6 stay exactly as they are)
+$ cat logging.yml
+services:
+  web:
+    image: nginx:1.27
+  db:
+    image: postgres:17
+    # ports: ["5432:5432"]
+
+    # not more than 30 MB for all three
+    logging:
+      options: {max-size: 10m, max-file: "3"}
+```
+
+A line that is switched off with `#` stays at the entry above it, so a blank line comes between them here. If the last word of the new path is
+another one, the key gets this name.
+
+The map around the new place has to be there, and nothing may be at the new place yet. An entry with an anchor cannot go below an alias that
+uses it. If another map takes in one of the two with `<<` or an alias, a note names what it loses or gets.
+
+With a `[*]` in both paths, the entry of every service moves, each one in its own service. A folder works as with `set`:
+
+<!-- file: swarm.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27
+    labels: {team: shop} # for the bill
+    deploy:
+      replicas: 2
+  db:
+    image: postgres:17
+    labels: {team: data}
+    deploy:
+      replicas: 1
+```
+
+```console
+$ ymlio move swarm.yml 'services[*].labels' 'services[*].deploy.labels'
+swarm.yml:6   services.web.labels  moved to services.web.deploy.labels
+swarm.yml:11  services.db.labels   moved to services.db.deploy.labels
+changed swarm.yml (2 lines added, 2 removed, 9 stay exactly as they are)
+```
+
+## Put keys or items in order
+
+`ymlio sort` sorts the keys of one map or the items of one list. Each entry moves with its lines and its comments, and no character in them
+changes.
+
+<!-- file: order.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27
+  # The data is in the volume db.
+  db:
+    image: postgres:17
+
+  # Tools
+  mailer:
+    image: mailpit:1
+  cron:
+    image: cron:2
+```
+
+```console
+$ ymlio sort order.yml services
+note: order.yml: line 1: services has 2 parts with a comment between them, and each part is sorted on its own
+note: order.yml: line 8: "# Tools" stays as a heading, it was above "mailer" and is now above "cron"
+changed order.yml (4 lines added, 4 removed, 8 stay exactly as they are)
+$ cat order.yml
+services:
+  # The data is in the volume db.
+  db:
+    image: postgres:17
+  web:
+    image: nginx:1.27
+
+  # Tools
+  cron:
+    image: cron:2
+  mailer:
+    image: mailpit:1
+```
+
+- **Order:** it is the one of the characters, as the rule `key-ordering` of yamllint checks it. Capital letters come first, and `web10`
+  comes before `web2`. Only values that are numbers have the order of numbers.
+- **Which map:** only the one at the path, not the ones inside of it. `''` is the whole file, and `'services[*]'` is every service.
+- **Lists:** `--by name` sorts a list of maps by this key. A list of single values is only sorted with `--values`, because its order can
+  have a meaning, as in `command: [serve, --port, "80"]`.
+- **What stays:** nothing goes past a comment that stands alone between two blank lines, or past a merge key (`<<`). A comment above
+  several entries is their heading, if there is a blank line above it and none of these entries has a comment of its own. The first heading
+  of a map needs no blank line if another heading follows. The comment at the top of a document stays there, and so does one below the last
+  entry. A note names each of these comments if another entry is next to it now. If such a comment is about one entry only, put a blank
+  line below this entry, or above the comment at the end.
+- **Switched-off lines:** a line such as `#    restart: always` below a service goes with this service, although its `#` stands further
+  left.
+- **Anchors:** an entry with an anchor stays above the ones that use it. If a list with an anchor gets a new order, a note names each alias
+  of it. A list of maps behind `<<` is not sorted, because the first one wins.
+
+If it is not clear where a comment belongs, `sort` stops and says what would help. Lines with `{{ }}` in a template are not sorted. In
+other files, half of a condition or a loop such as `# {% if debug %}` does not move either.
 
 ## If another tool fits better
 
 [yq](https://github.com/mikefarah/yq) is the better choice for a value that has to be computed, for questions with "or" or "larger than",
-and for JSON or XML. It writes the whole file again, so [blank lines and spaces can change](yq-blank-lines.md). For `Cargo.toml` and other
-TOML files, ymlio has [its own page](toml.md). `sed` changes only what you tell it to, but it does not know which `image:` belongs to which
+and for XML. It writes the whole file again, so [blank lines and spaces can change](yq-blank-lines.md). For `Cargo.toml` and other TOML
+files, ymlio has [its own page](toml.md). `sed` changes only what you tell it to, but it does not know which `image:` belongs to which
 service.
 
 In a script, the modules for [Python](python.md) and [JavaScript](javascript.md) change values in the same way as these commands.

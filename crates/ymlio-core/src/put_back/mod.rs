@@ -1,18 +1,19 @@
 //! Puts the files of a split back into the text that they came from.
 
-mod document;
+pub(crate) mod document;
+pub(crate) mod json;
 mod part;
 #[cfg(test)]
 mod tests;
 
 use crate::change::{Action, Change, Changed};
 use crate::combine::{File, raw_value};
-use crate::delete;
+use crate::delete::{self, comments_of};
 use crate::editor::{NewEntry, adapted_breaks, insert};
 use crate::entries::{Entry, Places};
-use crate::expected::{Checked, Expected, Item};
+use crate::expected::{Checked, Expected, Item, without_margins};
 use crate::json_comments;
-use crate::names::{clean, compare_names, folder_of, is_yaml_name, key_for, safe_in_name, short_key};
+use crate::names::{PartFormat, clean, compare_names, folder_of, safe_in_name};
 use crate::path::{Path, Step};
 use crate::plan::{Origin, Plan, PlannedFile};
 use crate::problem::{Advice, Note, Problem, Result};
@@ -74,9 +75,13 @@ pub struct PutBack {
 }
 
 impl Plan {
-    /// True if a new file can become a part. Files that are not YAML only count if the text has some already.
+    /// True if a new file can become a part. Files that are not YAML only count if the text has some already,
+    /// and next to `.json` parts they never do.
     pub fn takes(&self, file: &File) -> bool {
-        !file.is_text || self.origins().has_texts
+        match self.origins().format {
+            PartFormat::Yaml => !file.is_text || self.origins().has_texts,
+            PartFormat::Json => PartFormat::Json.is_name(&file.name),
+        }
     }
 }
 
@@ -93,6 +98,7 @@ impl Tree<'_> {
             }
         }
         let mut work = Work {
+            source: self,
             options,
             plan: &planned.plan,
             given,
@@ -102,15 +108,20 @@ impl Tree<'_> {
             changes: Vec::new(),
             notes: Vec::new(),
         };
-        work.replace_parts(&places, &planned)?;
-        work.remove_parts(&places)?;
-        work.add_parts()?;
+        match options.split.format {
+            PartFormat::Yaml => {
+                work.replace_parts(&places, &planned)?;
+                work.remove_parts(&places)?;
+                work.add_parts()?;
+            }
+            PartFormat::Json => work.put_json_parts(&places)?,
+        }
         work.check_names()?;
         if work.parts.is_empty() {
             work.checked = Expected::like(&places).check(self)?;
         }
         json_comments::check(self, &work.text, &work.changes)?;
-        let proof = Proof::of(work.checked, &[self], &parse_plain(&work.text))?;
+        let proof = Proof::of(work.checked, &[self], &work.read(&work.text))?;
         let mut notes = work.notes;
         notes.extend(proof.note());
         let changed = Changed {
@@ -127,6 +138,7 @@ impl Tree<'_> {
 }
 
 struct Work<'w> {
+    source: &'w Tree<'w>,
     options: &'w PutBackOptions<'w>,
     plan: &'w Plan,
     given: BTreeMap<String, &'w File>,
@@ -137,7 +149,15 @@ struct Work<'w> {
     notes: Vec<Note>,
 }
 
-impl Work<'_> {
+impl<'w> Work<'w> {
+    /// Reads the text again after a change, or a part of it.
+    fn read<'text>(&self, text: &'text str) -> Tree<'text> {
+        match self.options.split.format {
+            PartFormat::Yaml => parse_plain(text),
+            PartFormat::Json => self.source.read_part(text),
+        }
+    }
+
     fn replace_parts(&mut self, places: &Places, planned: &Planned) -> Result<()> {
         let mut changed = Vec::new();
         for (index, (file, cut)) in planned.plan.files().iter().zip(&planned.cuts).enumerate() {
@@ -229,7 +249,7 @@ impl Work<'_> {
         self.note_lost_comments(before, &missing);
         self.remove_entries(missing)?;
         // a folder whose last file is gone
-        while !self.plan.origins().is_by_document {
+        while !self.plan.origins().is_by_document && self.options.split.format == PartFormat::Yaml {
             let tree = parse_plain(&self.text);
             let places = Places::new(&tree);
             let Ok(planned) = plan(&places, &self.options.split) else {
@@ -280,8 +300,9 @@ impl Work<'_> {
     fn note_lost_comments(&mut self, before: &Places, missing: &[PartChange]) {
         for change in missing {
             if change.path.is_empty() {
-                let end = end_of_removal(before, change.document);
-                let note = delete::note_around(before, change.document, end, &change.name);
+                let start = before.region(change.document).span.start as usize;
+                let gone = before.comments_between(start, end_of_removal(before, change.document));
+                let note = delete::note_around(before, change.document, gone, &change.name);
                 self.notes.extend(note);
                 continue;
             }
@@ -297,7 +318,8 @@ impl Work<'_> {
     /// Works backwards, so that indexes of items and documents stay valid.
     fn remove_entries(&mut self, missing: Vec<PartChange>) -> Result<()> {
         for change in missing.iter().rev() {
-            let tree = parse_plain(&self.text);
+            let text = self.text.clone();
+            let tree = self.read(&text);
             let places = Places::new(&tree);
             let removed = if change.path.is_empty() {
                 remove_document(&places, change.document)
@@ -306,7 +328,11 @@ impl Work<'_> {
                 found.and_then(|found| {
                     let entry = places.entry_of(found.value).ok_or_else(no_way)?;
                     self.check_comments_of(&places, &entry, &change.name)?;
-                    delete::remove(&places, &entry, true)
+                    delete::remove(
+                        &places,
+                        &entry,
+                        comments_of(&places, &places.entries(entry.owner), entry.index, true),
+                    )
                 })
             };
             let (text, checked) =
@@ -331,14 +357,14 @@ impl Work<'_> {
         if file.mark.is_some() {
             return Ok(());
         }
-        let before = parse_plain(&file.part.text);
-        let mut known: Vec<&str> = before
+        let before = self.read(&file.part.text);
+        let mut known: Vec<_> = before
             .comments()
-            .map(|comment| before.raw(comment.span).trim_end())
+            .map(|comment| without_margins(before.raw(comment.span).trim_end()))
             .collect();
         let range = places.comment_range(&places.entries(entry.owner), entry.index);
         for comment in places.comments_between(range.start as usize, range.end as usize) {
-            let text = places.comment_text(comment).trim_end();
+            let text = without_margins(places.comment_text(comment).trim_end());
             let Some(at) = known.iter().position(|known| *known == text) else {
                 let message = format!("the comment \"{text}\" of another part would go with it");
                 let hint = "move this comment away from the end of its file";
@@ -350,7 +376,7 @@ impl Work<'_> {
     }
 
     /// In natural order, so `document-2.yml` before `document-10.yml`.
-    fn add_parts(&mut self) -> Result<()> {
+    fn new_files(&self) -> Vec<(String, &'w File)> {
         let known: HashSet<&str> = self.plan.files().iter().map(|file| file.name.as_str()).collect();
         let is_new = |(name, file): &(&String, &&File)| !known.contains(name.as_str()) && self.plan.takes(file);
         let mut new: Vec<_> = self
@@ -360,6 +386,11 @@ impl Work<'_> {
             .map(|(name, file)| (name.clone(), *file))
             .collect();
         new.sort_by(|one, two| compare_names(&one.0, &two.0));
+        new
+    }
+
+    fn add_parts(&mut self) -> Result<()> {
+        let new = self.new_files();
         if self.add_together(&new).is_ok_and(|is_done| is_done) {
             return Ok(());
         }
@@ -471,7 +502,8 @@ impl Work<'_> {
         if self.parts.is_empty() {
             return Ok(());
         }
-        let tree = parse_plain(&self.text);
+        let text = self.text.clone();
+        let tree = self.read(&text);
         let places = Places::new(&tree);
         let mut options = self.options.split;
         let is_by_document = self.plan.origins().is_by_document;
@@ -534,7 +566,9 @@ impl Work<'_> {
                     "{name} would get the name {} from a split now, rename it",
                     listed(&others, MOST_SHOWN)
                 ),
-                Some(file) if has_same_data(&places, file, &given.text) => continue,
+                Some(file) if options.format == PartFormat::Json || has_same_data(&places, file, &given.text) => {
+                    continue;
+                }
                 Some(_) => format!(
                     "{name} still has an old value, because an alias in the text follows the change of another part, split again to renew it"
                 ),
@@ -662,14 +696,16 @@ fn entry_for<'p>(
         };
     }
     if origin.has_routes {
-        return Ok((origin, Some(format!("/{}", rest.strip_suffix(".yml").unwrap_or(rest)))));
+        let route = rest.strip_suffix(origins.format.ending()).unwrap_or(rest);
+        return Ok((origin, Some(format!("/{route}"))));
     }
-    let full = origin.keys.iter().filter(|key| is_yaml_name(key)).count();
+    let format = origins.format;
+    let full = origin.keys.iter().filter(|key| format.is_name(key)).count();
     let in_folder = |key: &str| folder.map_or(key.to_string(), |folder| format!("{folder}/{key}"));
     // the key of plain text is its name, so next to a Dockerfile the file Dockerfile.yml keeps its ending
     let is_taken = |key: &String| origin.keys.contains(key) || !is_text && given.contains_key(&in_folder(key));
-    let short = Some(short_key(rest, is_text)).filter(|key| 2 * full <= origin.keys.len() && !is_taken(key));
-    let key = short.unwrap_or_else(|| key_for(rest, is_text));
+    let short = Some(format.short_key(rest, is_text)).filter(|key| 2 * full <= origin.keys.len() && !is_taken(key));
+    let key = short.unwrap_or_else(|| format.key_for(rest, is_text));
     if origin.keys.contains(&key) {
         let message = format!("the key {key} is there already");
         return Err(Problem::new("same-key", message, "rename the file"));

@@ -121,6 +121,14 @@ fn other_commands_do_not_touch_toml() {
         vec!["patch", "one/Cargo.toml", "two/a.yml"],
         vec!["why", "one/Cargo.toml", "package.name"],
         vec!["merge", "one/Cargo.toml", "one/Cargo.toml", "two/Cargo.toml"],
+        vec!["rename", "one/Cargo.toml", "package.name", "title"],
+        vec!["rename", "*/Cargo.toml", "package.name", "title"],
+        vec!["move", "one/Cargo.toml", "package.name", "dependencies.name"],
+        vec!["move", "*/Cargo.toml", "package.name", "dependencies.name"],
+        vec!["sort", "one/Cargo.toml", "package"],
+        vec!["sort", "*/Cargo.toml", "bin", "--by", "name"],
+        vec!["split", "one/Cargo.toml", "--json"],
+        vec!["combine", "--into", "one/Cargo.toml", "one"],
     ] {
         let message = "Cargo.toml: this is TOML, and only get, paths, set, delete, lint, diff and log can read it";
         place.run(&command).says(2, &[message]);
@@ -249,4 +257,66 @@ fn two_files_are_compared_by_meaning() {
     place.write("b.toml", "a = 1\na = 2\n");
     let message = "b.toml: this is not valid TOML: line 2, column 1: \"a\" is already there";
     place.run(&["diff", "a.toml", "b.toml"]).says(2, &[message]);
+}
+
+#[test]
+fn the_flags_of_version_1_3_work_or_say_why_not() {
+    let text = ONE.replace("\n\n[dep", "\nimage = 'ghcr.io/shop/web:2.0' # it\n\n[dep");
+    let place = Workplace::new(&[("one/Cargo.toml", &text), ("broken.toml", "a = [\n")]);
+    let file = "one/Cargo.toml";
+    let tag = ["set", "*/Cargo.toml", "[**].image", "ghcr.io/shop/*:2.1", "--tag"];
+    place.run(&tag).says(0, &["1 value in 1 file changed"]);
+    assert_eq!(place.read(file), text.replace("2.0'", "2.1'"));
+    let outline = "package\t{3 keys}\ndependencies\t{1 key}\n";
+    place.run(&["paths", file, "--depth", "1"]).expect(0, outline, &[]);
+    place
+        .run(&["get", file, "package.name", "--document", "1"])
+        .expect(0, "one\n", &[]);
+    place.run(&["delete", file, "--document", "1"]).says(
+        2,
+        &["one/Cargo.toml: a TOML file has only one document, and that is the whole file"],
+    );
+    let repair = place.run(&["lint", "broken.toml", "--repair"]);
+    repair.says(1, &["broken.toml: no repair is known, nothing was written"]);
+    assert_eq!(place.read("broken.toml"), "a = [\n");
+}
+
+#[test]
+fn changes_and_errors_can_be_json() {
+    let place = place();
+    let file = "one/Cargo.toml";
+    let changed = "{\n  \"written\": true,\n  \"changes\": [\n    {\"file\": \"one/Cargo.toml\", \"document\": null, \"path\": \
+                   \"package.version\", \"change\": \"changed\", \"old_line\": 3, \"new_line\": 3},\n    {\"file\": \"one/Cargo.toml\", \
+                   \"document\": null, \"path\": \"dependencies.log\", \"change\": \"added\", \"new_line\": 7}\n  ],\n  \"skipped\": []\n}\n";
+    let set = [
+        "set",
+        file,
+        "package.version",
+        "1.1.0",
+        "dependencies.log",
+        "1",
+        "--format",
+        "json",
+    ];
+    place.run(&set).expect(0, changed, &[]);
+    let command = |arguments: &[&str]| {
+        let ran = place.run(&[arguments, &["--format", "json"]].concat());
+        assert_eq!(ran.code, 2);
+        ran.output
+            .split("\"command\": ")
+            .nth(1)
+            .unwrap()
+            .split('}')
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let typo = "\"ymlio set one/Cargo.toml package.version 2 --format json\"";
+    assert_eq!(command(&["set", file, "package.versoin", "2"]), typo);
+    // these need a look first, so no script gets them as the corrected command
+    assert_eq!(
+        command(&["set", file, "dependencies.serde.features", "[]", "--create"]),
+        "null"
+    );
+    assert_eq!(command(&["set", "*/Cargo.toml", "package.license", "MIT"]), "null");
 }

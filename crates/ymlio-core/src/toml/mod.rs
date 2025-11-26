@@ -19,7 +19,7 @@ pub(crate) use scalar::{is_bare_key, value};
 pub(crate) use show::get;
 
 use crate::text::Span;
-use crate::tree::{NodeId, Tree};
+use crate::tree::{NodeId, Syntax, Tree};
 use std::collections::HashMap;
 
 /// True for a name that ends with `.toml`.
@@ -122,7 +122,7 @@ pub(crate) struct Layout {
 impl Tree<'_> {
     /// True if the text was read as TOML.
     pub fn is_toml(&self) -> bool {
-        self.toml.is_some()
+        self.syntax == Syntax::Toml
     }
 
     pub(crate) fn statements(&self) -> &[Statement] {

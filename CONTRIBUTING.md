@@ -30,6 +30,7 @@ cargo build -p ymlio-core --target wasm32-unknown-unknown
 | `comparison` | the script and the lists of files behind the [comparison with other tools](docs/comparison.md) |
 | `packaging` | everything for a [release](packaging/README.md) |
 | `packaging/python`, `packaging/npm` | the modules for [Python](docs/python.md) and [JavaScript](docs/javascript.md) with their tests. They ask the program, and `crates/ymlio/src/commands/library.rs` answers |
+| `skills` | instructions for AI agents, whose commands a test runs ([SKILL.md](skills/ymlio/SKILL.md)) |
 
 ## Rules
 

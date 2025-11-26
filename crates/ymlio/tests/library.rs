@@ -5,7 +5,7 @@ mod workplace;
 
 use workplace::{COMPOSE, Ran, Workplace};
 use ymlio_core::json::string;
-use ymlio_core::{Path, parse};
+use ymlio_core::{Path, parse, parse_only_json};
 
 const HELM: &str =
     "{{- if .Values.on }}\nimage: x # page\nport: {{ .Values.port | default \"hunter2\" }}\n{{- end }}\n";
@@ -64,7 +64,7 @@ fn ask_in(language: &str, place: &Workplace, fields: &str) -> Json {
     let ran = send(place, language, fields);
     assert_eq!((ran.code, ran.messages.as_str()), (0, ""), "{fields}");
     assert_eq!(ran.output.matches('\n').count(), 1, "{}", ran.output);
-    assert!(parse(&ran.output).is_json(), "{}", ran.output);
+    assert!(parse_only_json(&ran.output).problems().is_empty(), "{}", ran.output);
     Json(ran.output)
 }
 
@@ -1052,11 +1052,31 @@ fn no_message_about_toml_has_a_value() {
     assert!(count > 300, "{count} messages");
 }
 
-/// YAML reads the comment as a part of the key below it.
 #[test]
-fn json_with_comments_is_refused() {
-    let text = "{\n  // one\n  \"a\": 1\n}\n";
-    let message = "a.yml: this is JSON with comments, which is not possible yet, so take them out (line 2)";
+fn json_with_comments_keeps_them() {
+    let place = Workplace::new(&[]);
+    let text = "{\n  // one\n  \"a\": 1, /* two */\n  \"b\": [],\n}\n";
+    // a text without a file can be JSON too
+    for file in ["\"tsconfig.json\"", "null"] {
+        let in_json = |task: &str, more: &str| {
+            let text = string(text);
+            let fields = format!("\"do\": \"{task}\", \"file\": {file}, \"text\": {text}, \"document\": null");
+            ask(&place, &format!("{fields}, {more}"))
+        };
+        assert_eq!(in_json("get", "\"path\": \"a\"").at("value"), "1");
+        assert_eq!(in_json("paths", "\"path\": \"\"").at("entries[1].path"), "b");
+        let change = |step: String| {
+            let steps = format!("\"steps\": [{step}, {}]", set_text("b[+]", "x"));
+            let more = format!("{steps}, \"create\": false, \"yaml\": false, \"replace\": false");
+            in_json("change", &more).at("text")
+        };
+        let expected = text.replace("1,", "2,").replace("[]", "[\"x\"]");
+        assert_eq!(change(set("a", "2")), expected);
+        assert_eq!(change(delete("a")), "{\n  \"b\": [\"x\"],\n}\n");
+    }
+    // in a .yml file, the comment is a part of the key below it
+    let message =
+        "a.yml: this is JSON with comments, and that is only possible in a file with a name such as .json (line 2)";
     get(text, "a").fails(message, "2", false);
     paths(text, "").fails(message, "2", false);
     change(text, &[set("a", "2")], "").fails(message, "2", false);
@@ -1207,7 +1227,6 @@ fn a_request_that_nobody_understands_is_refused() {
         "",
         "{",
         "[]",
-        "{}",
         "null",
         "\"x\"",
         "do: get\n",

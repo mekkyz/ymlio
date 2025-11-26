@@ -1,10 +1,12 @@
 //! Selects a document of a stream.
 
+use crate::address::Address;
 use crate::entries::Places;
 use crate::path::{Path, Step};
 use crate::problem::{Problem, Result};
 use crate::split::filled_documents;
 use crate::tree::{Kind, Tree};
+use std::cmp::Reverse;
 
 /// What identifies a document. A template action is shown as written.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -57,11 +59,11 @@ impl Tree<'_> {
 
     /// All documents that have the path. A single document is returned in any case.
     pub fn documents_with(&self, path: &Path) -> Result<Vec<usize>> {
-        self.documents_where(|number| self.find(number, path).map(drop))
+        self.documents_where(&Address::from(path.clone()), |number| self.find(number, path).map(drop))
     }
 
-    /// Fails with the first problem if no document matches.
-    pub(crate) fn documents_where(&self, find: impl Fn(usize) -> Result<()>) -> Result<Vec<usize>> {
+    /// Fails with the problem of the document that has the most of the address if no document matches.
+    pub(crate) fn documents_where(&self, address: &Address, find: impl Fn(usize) -> Result<()>) -> Result<Vec<usize>> {
         let filled = filled_documents(&Places::new(self));
         if self.documents().len() <= 1 || filled.len() == 1 {
             return Ok(vec![filled.first().copied().unwrap_or(0)]);
@@ -71,17 +73,23 @@ impl Tree<'_> {
         } else {
             filled
         };
-        let mut first_problem = None;
+        let mut problems = Vec::new();
         let mut found = Vec::new();
         for number in &candidates {
             match find(*number) {
                 Ok(()) => found.push(*number),
                 // the path exists, even if only the running template decides which value counts
                 Err(problem) if !problem.is_missing() => found.push(*number),
-                Err(problem) => first_problem = first_problem.or(Some((*number, problem))),
+                Err(problem) => problems.push((*number, problem)),
             }
         }
-        match first_problem.filter(|_| found.is_empty()) {
+        if !found.is_empty() {
+            return Ok(found);
+        }
+        let closest = problems
+            .into_iter()
+            .min_by_key(|(number, _)| Reverse(self.depth_of(*number, address)));
+        match closest {
             Some((number, problem)) => {
                 let message = format!(
                     "none of the {} documents has this path, document {}: {}",
@@ -93,6 +101,33 @@ impl Tree<'_> {
             }
             None => Ok(found),
         }
+    }
+
+    /// How many keys of the address the document has, from the left.
+    fn depth_of(&self, number: usize, address: &Address) -> usize {
+        let has = |count: &usize| {
+            let start = Address(address.0.iter().take(*count).cloned().collect());
+            let path = self.locate(number, &start);
+            path.is_ok_and(|path| self.find(number, &path).is_ok())
+        };
+        (1..=address.0.len()).take_while(has).count()
+    }
+
+    /// The first of the documents that have the most of the address.
+    pub fn closest_document(&self, address: &Address) -> usize {
+        let numbers = 0..self.documents().len();
+        numbers
+            .min_by_key(|number| Reverse(self.depth_of(*number, address)))
+            .unwrap_or_default()
+    }
+
+    /// The documents that have everything of the address but its last key.
+    pub fn documents_without_last(&self, address: &Address) -> Vec<usize> {
+        let before_last = address.0.len().saturating_sub(1);
+        let numbers = 0..self.documents().len();
+        numbers
+            .filter(|number| self.depth_of(*number, address) == before_last)
+            .collect()
     }
 
     /// Finds a document by its number, counted from 1, or by kind and name such as `Deployment/web`.

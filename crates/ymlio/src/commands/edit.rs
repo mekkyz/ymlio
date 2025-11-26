@@ -177,12 +177,16 @@ fn changed(part: &Part, edited: &[u8]) -> Result<ymlio_core::Changed> {
     let edited = crate::input::decode("the edited text", edited)?;
     let mut editor = Editor::new(part.tree)?;
     editor.replace(part.document, &part.path, edited).map_err(|problem| {
-        let tree = ymlio_core::parse(edited);
+        let tree = if part.tree.is_json() {
+            part.tree.read_part(edited)
+        } else {
+            part.tree.read_again(edited)
+        };
         let is_syntax = tree.problems().first().is_some_and(|first| first.code == problem.code);
         let Some(mut broken) = broken::explain("", &tree).filter(|_| is_syntax) else {
             return Failure::from(problem).in_file(shown_name(&part.source.name));
         };
-        broken.message = format!("this is not valid YAML: {}", broken.message);
+        broken.message = format!("{}: {}", broken::not_valid(&tree), broken.message);
         Failure::from(broken)
     })?;
     Ok(editor.finish()?)
@@ -206,7 +210,7 @@ fn save(part: &Part, edited: &[u8], changed: &ymlio_core::Changed) -> Result<Ans
     if let Err(failure) = write_named(name, &changed.text, Some(source.text.as_bytes()), &options) {
         return Err(keep_text(part, edited, failure));
     }
-    let tree = ymlio_core::parse(&changed.text);
+    let tree = part.tree.read_again(&changed.text);
     say_notes(name, &super::changes::plain_notes(&tree, changed.notes.clone()));
     say_saved(name, &source.text, &changed.text);
     Ok(Answer::Fine)
@@ -235,7 +239,7 @@ fn command_now(part: &Part, now: &str) -> Option<String> {
     if now == part.source.text {
         return Some(part.call.corrected("", ""));
     }
-    let tree = ymlio_core::parse(now);
+    let tree = part.tree.read_again(now);
     let (document, path) = place_in_new(part.tree, &tree, part.document, &part.path)?;
     if tree.edit_text(document, &path).ok()? != part.text {
         return None;

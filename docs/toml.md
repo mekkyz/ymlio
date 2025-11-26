@@ -144,7 +144,8 @@ The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a
 - ymlio reads TOML 1.1. A program that only knows 1.0 can refuse a file that ymlio accepts.
 - `log` and `diff` write a key such as `"cfg(unix)"` with its quotes. All commands take a path with or without them.
 - In `log`, an item such as `"attrs==24.1"` is known by its number, and not by the name in front of the `=` as in YAML.
-- With `--format json`, `get` and `paths` give the data in JSON. A date is a text there, and so are `inf` and `nan`.
+- `set --tag` and `paths --depth` work as for YAML, and so does `--format json`. `get` and `paths` give the data in JSON then. A date is a
+  text there, and so are `inf` and `nan`.
 - `lint` finds mistakes, versions that lose their last zero, such as `rust-version = 1.80`, very long numbers and invisible characters.
 
 Before a file is written, the new text is read twice, by ymlio and by

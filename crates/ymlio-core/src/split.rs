@@ -4,7 +4,9 @@ use crate::anchors::Unreadable;
 use crate::cut::{Cut, Cutter};
 use crate::entries::{Entry, Places};
 use crate::expected::Checked;
-use crate::names::{Subject, are_routes, clean, file_name, folder_of, route_name};
+use crate::layout::shown_comment;
+use crate::names::{PartFormat, Subject, clean, folder_of};
+use crate::parser::parse;
 use crate::path::{Path, Step};
 use crate::plan::{Mark, Origin, Origins, Part, Plan};
 use crate::problem::{Note, Problem, Result};
@@ -13,7 +15,7 @@ use crate::second_opinion;
 use crate::second_opinion::SecondOpinion;
 use crate::template;
 use crate::text::{MOST_SHOWN, Place, excerpt, listed};
-use crate::tree::{Kind, NodeId, Tree};
+use crate::tree::{Comment, Kind, NodeId, Tree};
 use crate::write::parse_plain;
 use std::collections::{BTreeSet, HashMap};
 
@@ -35,6 +37,8 @@ pub type Import<'i> = &'i dyn Fn(&str) -> std::result::Result<String, String>;
 /// How to split a text.
 #[derive(Clone, Copy, Default)]
 pub struct SplitOptions<'o> {
+    /// What the files hold.
+    pub format: PartFormat,
     /// What becomes a file.
     pub by: SplitBy,
     /// The map or list to split, `None` for the whole document.
@@ -51,6 +55,7 @@ impl std::fmt::Debug for SplitOptions<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("SplitOptions")
+            .field("format", &self.format)
             .field("by", &self.by)
             .field("at", &self.at)
             .field("name_pattern", &self.name_pattern)
@@ -75,6 +80,9 @@ pub(crate) struct Planned<'t> {
 pub(crate) fn plan<'t>(places: &Places<'t>, options: &SplitOptions) -> Result<Planned<'t>> {
     template::check_whole(places)?;
     places.tree.check()?;
+    if options.format == PartFormat::Json {
+        check_json(places, options)?;
+    }
     let filled = filled_documents(places);
     let at = options.at.filter(|at| !at.is_empty());
     let is_by_document =
@@ -91,6 +99,7 @@ pub(crate) fn plan<'t>(places: &Places<'t>, options: &SplitOptions) -> Result<Pl
         original,
         unreadable: Unreadable::of(&[places.tree]),
         origins: Origins {
+            format: options.format,
             is_by_document,
             pattern: options.name_pattern.map(str::to_string),
             ..Origins::default()
@@ -116,6 +125,42 @@ pub(crate) fn plan<'t>(places: &Places<'t>, options: &SplitOptions) -> Result<Pl
         }
     }
     planner.finish()
+}
+
+fn check_json(places: &Places, options: &SplitOptions) -> Result<()> {
+    if !places.tree.is_json() {
+        let message = "this text was not read as JSON, so its parts cannot be JSON files";
+        return Err(Problem::new("not-json", message, "split it into YAML files"));
+    }
+    if options.by == SplitBy::Document {
+        let message = "a JSON file is only one document, so it cannot be split by document";
+        return Err(Problem::new("wrong-options", message, "split it by key"));
+    }
+    Ok(())
+}
+
+impl<'text> Tree<'text> {
+    /// The same text for parts that are YAML files, which cannot hold comments with `//`. `None` if this tree can be used.
+    pub fn for_yaml_parts(&self) -> Result<Option<Tree<'text>>> {
+        if !self.is_json() {
+            return Ok(None);
+        }
+        self.check_single_value()?;
+        if self.comments().next().is_some() {
+            let message = "this is JSON with comments, and its parts would be YAML files that cannot hold them";
+            return Err(Problem::new("json-comments", message, ""));
+        }
+        Ok(Some(parse(self.text())))
+    }
+
+    /// JSON with a value on each line cannot be taken apart.
+    pub fn check_single_value(&self) -> Result<()> {
+        if self.is_json_lines() && self.documents().len() > 1 {
+            let message = "this file has a JSON value on each line, and only a single value can be taken apart";
+            return Err(Problem::new("several-documents", message, ""));
+        }
+        Ok(())
+    }
 }
 
 fn nothing_to_split(reason: &str) -> Problem {
@@ -184,7 +229,7 @@ impl<'t> Planner<'_, 't> {
                 place,
                 &name,
                 &name,
-                Content::Yaml(Box::new(cut)),
+                Content::Cut(Box::new(cut)),
             )?;
         }
         Ok(())
@@ -210,6 +255,11 @@ impl<'t> Planner<'_, 't> {
             let place = tree.place_of(collection);
             return Err(nothing_to_take_apart(place, tree.describe(collection)));
         }
+        let format = self.options.format;
+        let is_yaml = format == PartFormat::Yaml;
+        if !is_yaml {
+            self.note_outside(collection, at);
+        }
         let entries = self.places.entries(collection);
         self.cutter.check_size(&entries)?;
         let steps = entries
@@ -224,7 +274,7 @@ impl<'t> Planner<'_, 't> {
             document,
             path: at.clone(),
             is_list: tree.node(collection).kind == Kind::List,
-            has_routes: self.options.name_pattern.is_none() && are_routes(&keys),
+            has_routes: self.options.name_pattern.is_none() && format.are_routes(&keys),
             keys,
         };
         let has_routes = origin.has_routes;
@@ -234,13 +284,17 @@ impl<'t> Planner<'_, 't> {
         for (entry, step) in entries.iter().zip(steps) {
             let path = at.join(step.clone());
             let key = step.as_key();
-            if let Some(key) =
-                key.filter(|key| key.ends_with('/') && self.options.name_pattern.is_none() && !has_routes)
-            {
+            let is_folder =
+                |key: &&str| is_yaml && key.ends_with('/') && self.options.name_pattern.is_none() && !has_routes;
+            if let Some(key) = key.filter(is_folder) {
                 self.add_folder(document, &entries, entry, &path, &format!("{folder}{key}"))?;
                 continue;
             }
-            let mark = read_mark(self.places, entry.value).map_err(|problem| problem.during(&path))?;
+            let mark = if is_yaml {
+                read_mark(self.places, entry.value).map_err(|problem| problem.during(&path))?
+            } else {
+                None
+            };
             let subject = Subject {
                 places: self.places,
                 value: Some(entry.value),
@@ -249,12 +303,26 @@ impl<'t> Planner<'_, 't> {
             };
             let name = match (self.options.name_pattern, key) {
                 (Some(pattern), _) => subject.file_name(pattern),
-                (None, Some(key)) if has_routes => Ok(route_name(key)),
-                (None, Some(key)) => Ok(file_name(key, mark.is_some())),
-                (None, None) if subject.is_kubernetes_object() => subject.file_name("{kind}-{name}.yml"),
-                (None, None) => subject.file_name("item-{index}.yml"),
+                (None, Some(key)) if has_routes => Ok(format.route_name(key)),
+                (None, Some(key)) => {
+                    let Some(name) = format.file_name(key, mark.is_some()) else {
+                        let message = format!("the key {} gives no usable file name", excerpt(key));
+                        let place = tree.place_of(entry.key.unwrap_or(entry.value));
+                        return Err(Problem::new("wrong-name", message, format.hint()).at(place));
+                    };
+                    Ok(name)
+                }
+                (None, None) if subject.is_kubernetes_object() => {
+                    subject.file_name(&format!("{{kind}}-{{name}}{}", format.ending()))
+                }
+                (None, None) => subject.file_name(&format!("item-{{index}}{}", format.ending())),
             };
             let name = name.map_err(|problem| problem.during(&path))?;
+            if !is_yaml && !format.is_name(&name) {
+                let message = format!("the file name {} has no ending such as .json", excerpt(&name));
+                let hint = "write it at the end of the name pattern, as in {index}.json";
+                return Err(Problem::new("wrong-name", message, hint));
+            }
             let key = key.unwrap_or(&name);
             let (name, key) = (format!("{folder}{name}"), format!("{folder}{key}"));
             self.add_entry(document, &entries, entry, path, &name, &key, mark)?;
@@ -294,7 +362,8 @@ impl<'t> Planner<'_, 't> {
             if self.is_wanted(&name, folder) {
                 // the target folder itself is there anyway
                 if name != "." {
-                    check_inside(&name, tree.place_of(entry.key.unwrap_or(entry.value)))?;
+                    let place = tree.place_of(entry.key.unwrap_or(entry.value));
+                    check_inside(&name, place, self.options.format)?;
                 }
                 self.note_comments(range.start as usize, range.end as usize, folder);
             }
@@ -338,11 +407,13 @@ impl<'t> Planner<'_, 't> {
         let is_wanted = self.is_wanted(name, key);
         let content = match mark {
             _ if !is_wanted => Content::LeftOut,
-            None => Content::Yaml(Box::new(
-                self.cutter
-                    .entry(entries, entry.index)
-                    .map_err(|problem| problem.during(&path))?,
-            )),
+            None => {
+                let cut = match self.options.format {
+                    PartFormat::Yaml => self.cutter.entry(entries, entry.index),
+                    PartFormat::Json => self.cutter.json_entry(entries, entry.index),
+                };
+                Content::Cut(Box::new(cut.map_err(|problem| problem.during(&path))?))
+            }
             Some((Mark::Raw, text)) => Content::Text(tree.value(text).into_owned(), Mark::Raw),
             Some((Mark::Import, text)) => {
                 let file = tree.value(text).into_owned();
@@ -370,10 +441,28 @@ impl<'t> Planner<'_, 't> {
         self.add(document, path, place, name, key, content)
     }
 
+    /// Comments around the brackets of a JSON text are about all of its entries.
+    fn note_outside(&mut self, collection: NodeId, at: &Path) {
+        let inside = self.places.node(collection).span;
+        let is_outside = |comment: &&Comment| !inside.contains(comment.span);
+        let mut outside = self.places.comments.iter().filter(is_outside);
+        let Some(first) = outside.next().filter(|_| at.is_empty() && self.options.only.is_empty()) else {
+            return;
+        };
+        let more = match outside.count() {
+            0 => String::new(),
+            count => format!(" and {count} more"),
+        };
+        let text = shown_comment(self.places.comment_text(first));
+        let message = format!("no part has the comment {text}{more}, because it is outside of the brackets");
+        let place = self.places.tree.place(first.span.start);
+        self.planned.plan.add_note(Note::new(message).at(place));
+    }
+
     fn note_comments(&mut self, start: usize, end: usize, name: &str) {
         for comment in self.places.comments_between(start, end) {
             let place = self.places.tree.place(comment.span.start);
-            let text = excerpt(self.places.comment_text(comment));
+            let text = shown_comment(self.places.comment_text(comment));
             self.planned
                 .plan
                 .add_note(Note::new(format!("{name} has no place for the comment {text}")).at(place));
@@ -394,7 +483,7 @@ impl<'t> Planner<'_, 't> {
         let (text, mark, notes, checked, cut) = match content {
             Content::LeftOut => return Ok(()),
             Content::Text(text, mark) => (text, Some(mark), Vec::new(), Checked { nodes: 1, comments: 0 }, None),
-            Content::Yaml(cut) => (cut.text.clone(), None, cut.notes.clone(), cut.checked, Some(*cut)),
+            Content::Cut(cut) => (cut.text.clone(), None, cut.notes.clone(), cut.checked, Some(*cut)),
         };
         if !self.is_wanted(&name, key) {
             return Ok(());
@@ -402,7 +491,13 @@ impl<'t> Planner<'_, 't> {
         self.check_name(&name, place)?;
         let proof = match mark {
             Some(_) => Proof::known(checked, self.original.clone()),
-            None => Proof::known(checked, self.original.clone()).written(&self.unreadable, &parse_plain(&text))?,
+            None => {
+                let tree = match self.options.format {
+                    PartFormat::Yaml => parse_plain(&text),
+                    PartFormat::Json => self.places.tree.read_part(&text),
+                };
+                Proof::known(checked, self.original.clone()).written(&self.unreadable, &tree)?
+            }
         };
         let part = Part {
             document,
@@ -419,19 +514,25 @@ impl<'t> Planner<'_, 't> {
 
     /// Refuses names that leave the target folder or clash with another file.
     fn check_name(&mut self, name: &str, place: Place) -> Result<()> {
-        check_inside(name, place)?;
+        let format = self.options.format;
+        check_inside(name, place, format)?;
         if name.contains(char::is_control) {
             let message = format!(
                 "the file name {} contains a control character such as a line break",
                 excerpt(name)
             );
-            let hint = "change the key or use a name pattern such as {index}.yml";
+            let hint = format!("change the key or {}", format.hint());
             return Err(Problem::new("wrong-name", message, hint).at(place));
         }
         if let Some((line, _)) = self.lines.get(&name.to_lowercase()) {
             let message = format!("line {line} and line {} give the same file {}", place.line, named(name));
-            let hint =
-                "change one of the keys or use a name pattern with more parts, such as {namespace}/{kind}-{name}.yml";
+            let hint = match format {
+                PartFormat::Yaml => {
+                    "change one of the keys or use a name pattern with more parts, such as {namespace}/{kind}-{name}.yml"
+                        .to_string()
+                }
+                PartFormat::Json => format!("change one of the keys or {}", format.hint()),
+            };
             return Err(Problem::new("same-file", message, hint).at(place));
         }
         self.lines.insert(name.to_lowercase(), (place.line, name.to_string()));
@@ -484,14 +585,17 @@ impl<'t> Planner<'_, 't> {
 enum Content<'t> {
     /// Not selected by `only`.
     LeftOut,
-    Yaml(Box<Cut<'t>>),
+    Cut(Box<Cut<'t>>),
     Text(String, Mark),
 }
 
-fn check_inside(name: &str, place: Place) -> Result<()> {
+fn check_inside(name: &str, place: Place, format: PartFormat) -> Result<()> {
     if name == "." || name == ".." || name.starts_with('/') || name.starts_with("../") {
         let message = format!("the name {} leads out of the target folder", excerpt(name));
-        let hint = "change the key or use a name pattern such as {key}.yml";
+        let hint = match format {
+            PartFormat::Yaml => "change the key or use a name pattern such as {key}.yml".to_string(),
+            PartFormat::Json => format!("change the key or {}", format.hint()),
+        };
         return Err(Problem::new("outside", message, hint).at(place));
     }
     Ok(())
@@ -759,7 +863,7 @@ mod tests {
             import: Some(&import),
             ..SplitOptions::default()
         };
-        let text = "./.env:\n  __RAW: |\n    A=1\n    B=2\n./raw: {__RAW: 'x'}\n./md:\n  # lost\n  __IMPORT: m1.md\na.yml:\n  b: 1\n";
+        let text = "./.env:\n  __RAW: |\n    A=1\n    B=2\n./raw: {__RAW: 'x'}\n./md:\n  # lost: 1\n  __IMPORT: m1.md\na.yml:\n  b: 1\n";
         let found = plan(text, &options).unwrap();
         let files: Vec<_> = found
             .files()
@@ -776,7 +880,7 @@ mod tests {
             ]
         );
         let notes: Vec<_> = found.notes().map(|note| note.message.as_str()).collect();
-        assert_eq!(notes, ["md has no place for the comment \"# lost\""]);
+        assert_eq!(notes, ["md has no place for the comment \"# lost: ...\""]);
         let only = SplitOptions {
             only: &["b".into()],
             ..SplitOptions::default()

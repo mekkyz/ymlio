@@ -35,8 +35,13 @@ pub(super) fn explain(error: &clap::Error, entry: &Entry, arguments: &[String]) 
             Failure::wrong_use(sentence.strip_prefix("error: ").unwrap_or(sentence))
         }
     };
-    if entry.name == "set" && error.kind() == ErrorKind::UnknownArgument && word.starts_with('-') {
-        return failure.tip(format!("if {word} is the value, put -- in front of it"));
+    let what = match entry.name {
+        "set" => "value",
+        "rename" => "new key",
+        _ => return failure,
+    };
+    if error.kind() == ErrorKind::UnknownArgument && word.starts_with('-') {
+        return failure.tip(format!("if {word} is the {what}, put -- in front of it"));
     }
     failure
 }
@@ -63,9 +68,17 @@ fn unknown_flag(word: &str, entry: &Entry, arguments: &[String]) -> Failure {
         .find(|argument| argument.split('=').next() == Some(word));
     // --with is the start of --without, and only looks like --path
     let is_start = |flag: &&str| word.len() > "--no".len() && flag.starts_with(word);
+    // other linters call it so
+    let is_other_word = |flag: &&str| word == "--fix" && *flag == "--repair";
     let known = || flags.iter().map(String::as_str);
-    match (known().find(is_start).or_else(|| closest(word, known())), typed) {
-        (Some(flag), Some(typed)) => {
+    match (
+        known()
+            .find(|flag| is_start(flag) || is_other_word(flag))
+            .or_else(|| closest(word, known())),
+        typed,
+    ) {
+        // behind a -- it is no flag
+        (Some(flag), Some(typed)) if flag != word => {
             let right = typed.replacen(word, flag, 1);
             failure.tip(format!("did you mean {}", corrected(arguments, typed, &right)))
         }

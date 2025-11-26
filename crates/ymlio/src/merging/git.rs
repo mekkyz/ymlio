@@ -1,6 +1,6 @@
 //! Questions to git, and its settings.
 
-use crate::history::find_program;
+use crate::history::{find_program, git_stopped};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use ymlio_core::{Problem, Result};
@@ -14,8 +14,8 @@ pub(super) fn output_of(mut command: Command) -> Result<Output> {
     output.map_err(|error| Problem::new("no-git", format!("git cannot be started: {error}"), ""))
 }
 
-pub(super) fn explain(message: &[u8]) -> Problem {
-    let message = String::from_utf8_lossy(message);
+pub(super) fn explain(output: &Output) -> Problem {
+    let message = String::from_utf8_lossy(&output.stderr);
     if message.contains("not a git repository") {
         return Problem::new(
             "no-repository",
@@ -25,7 +25,7 @@ pub(super) fn explain(message: &[u8]) -> Problem {
     }
     let first = message.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
     let first = first.trim_start_matches("fatal: ").trim_start_matches("error: ");
-    Problem::new("git-failed", format!("git stopped: {first}"), "")
+    git_stopped(first, output.status)
 }
 
 /// A path as git prints it.
@@ -67,7 +67,7 @@ impl Git {
         match output.status.code() {
             Some(0) => Ok(Some(output.stdout)),
             Some(1) => Ok(None),
-            _ => Err(explain(&output.stderr)),
+            _ => Err(explain(&output)),
         }
     }
 

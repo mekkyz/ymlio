@@ -157,6 +157,27 @@ fn set_keeps_texts_and_all_other_lines() {
 }
 
 #[test]
+fn an_alias_as_a_key_is_no_reason_for_a_second_one() {
+    let text = "name: &x foo\nm:\n  *x : 1\n  b: 2\nl:\n  - foo: 3\n  - *x : 4\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    place
+        .run(&["paths", "a.yml"])
+        .expect(0, "name\tfoo\nm.foo\t1\nm.b\t2\nl[0].foo\t3\nl[1].foo\t4\n", &[]);
+    place.run(&["get", "a.yml", "[**].foo"]).expect(0, "1\n3\n4\n", &[]);
+    place.run(&["get", "a.yml:3"]).expect(0, "1\n", &[]);
+    let ran = place.run(&["set", "a.yml", "m.foo", "5"]);
+    ran.expect(0, "", &["1 line changed"]);
+    assert!(!ran.messages.contains("new key"), "{}", ran.messages);
+    assert_eq!(place.read("a.yml"), text.replace("*x : 1", "*x : 5"));
+    place.run(&["set", "a.yml", "l[*].foo", "6"]).expect(0, "", &[]);
+    place.run(&["delete", "a.yml", "m.foo"]).expect(0, "", &[]);
+    assert_eq!(
+        place.read("a.yml"),
+        "name: &x foo\nm:\n  b: 2\nl:\n  - foo: 6\n  - *x : 6\n"
+    );
+}
+
+#[test]
 fn set_refuses_what_is_probably_a_mistake() {
     let place = Workplace::new(&[("compose.yml", COMPOSE)]);
     let before = place.all();
@@ -407,9 +428,11 @@ fn delete_means_the_paths_of_the_file_as_it_is() {
         &["line 2 uses the anchor &x", "tip: change that line first"],
     );
     place.run(&["delete", "anchor.yml"]).expect(2, "", &["PATH is missing"]);
-    place
-        .run(&["delete", "anchor.yml", ""])
-        .expect(2, "", &["a whole document cannot be deleted"]);
+    place.run(&["delete", "anchor.yml", ""]).expect(
+        2,
+        "",
+        &["this is the whole document", "tip: name a key or an item in it"],
+    );
 }
 
 #[test]
@@ -761,11 +784,13 @@ fn a_repair_says_what_is_left() {
     place.run(&["get", "a.yml", "b"]).expect(
         2,
         "",
-        &["After this change one thing is left: line 2, the alias \"*foo\" has no anchor before it. Nothing was written."],
+        &["After this change one thing is left: line 2, the alias \"*foo\" has no anchor before it. Nothing was written, "],
     );
-    place
-        .run(&["get", "b.yml", "b"])
-        .expect(2, "", &["With this change the file can be read. Nothing was written."]);
+    place.run(&["get", "b.yml", "b"]).expect(
+        2,
+        "",
+        &["With this change the file can be read. Nothing was written, ymlio lint b.yml --repair writes it."],
+    );
 }
 
 /// Such as `command[-c=]` for `-c=/etc/app.conf`.
@@ -816,7 +841,7 @@ fn broken_files_name_their_line() {
             "error: broken.yml:2: ",
             "\n\n  possible repair: ",
             "\n  + 2 | b: \"c: d\"\n",
-            "Nothing was written.\n",
+            "Nothing was written, ymlio lint broken.yml --repair writes it.\n",
         ],
     );
     place.run(&["get", "chart.yaml", "a"]).expect(
@@ -1487,6 +1512,63 @@ fn patch_names_add_only_where_it_works() {
 }
 
 #[test]
+fn delete_with_a_line_takes_one_of_two_equal_keys() {
+    let text = "web:\n  image: a\n  ports: [1]\n  image: b\nx: 1\n";
+    let note = "note: a.yml: line 4: until now this value counted for most programs, now the one on line 2 does";
+    for (line, more, left, messages) in [
+        (
+            "a.yml:2",
+            "",
+            "web:\n  ports: [1]\n  image: b\nx: 1\n",
+            "a.yml:2  web.image  removed\n",
+        ),
+        ("a.yml:4", "", "web:\n  image: a\n  ports: [1]\nx: 1\n", note),
+        (
+            "a.yml:4",
+            "x",
+            "web:\n  image: a\n  ports: [1]\n",
+            "a.yml:4  web.image  removed\n",
+        ),
+        ("a.yml:4", "[*].ports", "web:\n  image: a\nx: 1\n", note),
+    ] {
+        let place = Workplace::new(&[("a.yml", text)]);
+        let words = ["delete", line, more];
+        let ran = place.run(words.split_at(if more.is_empty() { 2 } else { 3 }).0);
+        ran.says(0, &[messages]);
+        assert_eq!(place.read("a.yml"), left);
+    }
+}
+
+#[test]
+fn the_tip_for_two_equal_keys_removes_the_one_that_most_programs_do_not_read() {
+    let place = Workplace::new(&[
+        ("a.yml", "web:\n  image: a\n  image: b\n"),
+        ("one.yml", "{a: 1, b: 2, a: 3}\n"),
+        ("t.yml", "{{ if .x }}\na: 1\n{{ else }}\na: 2\n{{ end }}\n"),
+    ]);
+    for (command, tip) in [
+        (
+            ["set", "a.yml", "web.image", "c"],
+            "tip: ymlio delete a.yml:2 removes the first one",
+        ),
+        (
+            ["get", "a.yml", "web.image", ""],
+            "tip: ymlio delete a.yml:2 removes the first one",
+        ),
+        (
+            ["delete", "one.yml", "a", ""],
+            "tip: ymlio delete one.yml:1:2 removes the first one",
+        ),
+        (["delete", "t.yml:2", "", ""], "tip: change it in the template yourself"),
+    ] {
+        let words: Vec<_> = command.into_iter().filter(|word| !word.is_empty()).collect();
+        place.run(&words).says(2, &[tip]);
+    }
+    let ran = place.run(&["delete", "one.yml:1:2"]);
+    assert_eq!((ran.code, place.read("one.yml").as_str()), (0, "{b: 2, a: 3}\n"));
+}
+
+#[test]
 fn a_line_with_an_action_shows_no_text_of_it() {
     let place = Workplace::new(&[(
         "a.yml",
@@ -1591,4 +1673,159 @@ fn a_map_that_contains_itself_is_named_once_and_on_its_line() {
             ran.messages
         );
     }
+}
+
+#[test]
+fn a_new_key_for_one_of_several_documents_gets_a_command() {
+    const PIPELINE: &str = "spec:\n  inputs: {}\n---\nlint:\n  image: go\ntests:\n  image: go\n";
+    let place = Workplace::new(&[("ci.yml", PIPELINE)]);
+    let set = ["set", "ci.yml", "lint.timeout", "15 minutes"];
+    let message =
+        "none of the 2 documents has this path, document 2: there is nothing at lint.timeout: the keys are image";
+    let command = "tip: ymlio set ci.yml lint.timeout '15 minutes' --document 2 adds it";
+    place.run(&set).expect(2, "", &[message, command]);
+    assert_eq!(place.read("ci.yml"), PIPELINE);
+    place
+        .run(&[&set[..], &["--document", "2"]].concat())
+        .says(0, &["1 line added"]);
+    for (arguments, tip) in [
+        (
+            ["set", "ci.yml", "deploy", "1"].to_vec(),
+            "a new key could go into 2 documents, choose one with --document",
+        ),
+        (
+            ["set", "ci.yml", "lint.iamge", "rust"].to_vec(),
+            "did you mean ymlio set ci.yml lint.image rust\n",
+        ),
+        (
+            ["get", "ci.yml", "tsets.image"].to_vec(),
+            "did you mean ymlio get ci.yml tests.image\n",
+        ),
+    ] {
+        place.run(&arguments).expect(2, "", &[tip]);
+    }
+    let missing = place.run(&["get", "ci.yml", "lint.needs"]);
+    missing.expect(2, "", &["document 2: there is nothing at lint.needs"]);
+    assert!(!missing.messages.contains("tip"), "{}", missing.messages);
+}
+
+#[test]
+fn an_alias_of_the_same_value_stays_and_a_note_names_the_ones_that_are_left() {
+    const SHOP: &str = "init: &image shop:1\nread: *image\nwrite: *image\n";
+    let place = Workplace::new(&[("shop.yml", SHOP)]);
+    for (init, read, lines, expected) in [
+        (
+            "shop:2",
+            "shop:2",
+            "lines 2, 3",
+            "init: &image shop:2\nread: *image\nwrite: *image\n",
+        ),
+        (
+            "shop:2",
+            "shop:3",
+            "line 3",
+            "init: &image shop:2\nread: shop:3\nwrite: *image\n",
+        ),
+    ] {
+        place.write("shop.yml", SHOP);
+        let ran = place.run(&["set", "shop.yml", "init", init, "read", read]);
+        let note = format!("note: shop.yml: {lines}: the alias *image gets the new value too\n");
+        ran.says(0, &[&note]);
+        assert_eq!(place.read("shop.yml"), expected);
+    }
+    place.write("shop.yml", SHOP);
+    let json = place.run(&["set", "shop.yml", "[*]", "shop:2", "--format", "json"]);
+    assert_eq!(json.output.matches("\"change\"").count(), 3, "{}", json.output);
+    assert_eq!(place.read("shop.yml"), SHOP.replace("shop:1", "shop:2"));
+    // a pair before it moves the lines
+    place.write("moved.yml", "m:\n  z: 1\na: &x one\nc: *x\nd: *x\n");
+    let ran = place.run(&["set", "moved.yml", "m.new", "1", "a", "two", "d", "three"]);
+    ran.says(0, &["note: moved.yml: line 4: the alias *x gets the new value too\n"]);
+    // the item with the alias only moves up
+    place.write("list.yml", "a: &x one\nl:\n  - 1\n  - *x\n");
+    let patch = "[{op: replace, path: /a, value: two}, {op: remove, path: /l/0}]";
+    let ran = place.run_with(patch, &["patch", "list.yml", "-"]);
+    ran.says(0, &["note: list.yml: line 4: the alias *x gets the new value too\n"]);
+}
+
+#[test]
+fn an_alias_stays_as_it_was_or_the_value_is_written() {
+    let near = "a: &x one\nb: 1\nc: *x\n";
+    let place = Workplace::new(&[("f.yml", near)]);
+    for (text, words, expected) in [
+        (
+            near,
+            ["c", "two", "b", "&x 2", "a", "two"].to_vec(),
+            "a: &x two\nb: &x 2\nc: two\n",
+        ),
+        (
+            "a: &x one\nm:\n  k: 1\nc: *x\n",
+            ["a", "two", "c", "two", "m.new", "&x 2"].to_vec(),
+            "a: &x two\nm:\n  k: 1\n  new: &x 2\nc: two\n",
+        ),
+        (
+            "d: &x uno\n{{- if .x }}\na: &x one\n{{- end }}\nb: *x\n",
+            ["a", "two", "b", "two"].to_vec(),
+            "d: &x uno\n{{- if .x }}\na: &x two\n{{- end }}\nb: two\n",
+        ),
+        (
+            "a: &x one\nc:\n\n  *x # 1\n",
+            ["a", "two", "c", "two"].to_vec(),
+            "a: &x two\nc:\n\n  *x # 1\n",
+        ),
+        (
+            "a: &x one\nl:\n- 1\n-\n  *x\n- &x 2\n- *x\n",
+            ["l[*]", "two", "a", "two"].to_vec(),
+            "a: &x two\nl:\n- two\n-\n  *x\n- &x two\n- *x\n",
+        ),
+    ] {
+        for format in ["text", "json"] {
+            place.write("f.yml", text);
+            let ran = place.run(&[&["set", "f.yml", "--format", format], words.as_slice()].concat());
+            ran.says(0, &[]);
+            assert_eq!(place.read("f.yml"), expected, "{words:?} {format}");
+        }
+    }
+}
+
+#[test]
+fn the_last_item_is_shown_and_a_whole_document_goes() {
+    let place = Workplace::new(&[(
+        "k8s.yml",
+        "kind: Pod\nmetadata: {name: web}\n---\nkind: Service\nmetadata: {name: web}\nports: [80, 443]\n",
+    )]);
+    let delete = ["delete", "k8s.yml", "--document", "Service/web"];
+    let last = place.run(&["get", "k8s.yml", "ports[-1]"]);
+    last.expect(2, "", &["ymlio get --path k8s.yml 'ports[*]' lists them"]);
+    let note = "note: k8s.yml: document 2, Service/web, is deleted\n";
+    let trial = place.run(&[&delete[..], &["-n"]].concat());
+    trial.says(0, &[note, "dry run, nothing was written (4 lines removed"]);
+    place.run(&delete).says(0, &[note, "changed k8s.yml (4 lines removed"]);
+    assert_eq!(place.read("k8s.yml"), "kind: Pod\nmetadata: {name: web}\n");
+    let only = place.run(&["delete", "k8s.yml", "--document", "1"]);
+    only.expect(2, "", &["this is the only document", "delete the file instead"]);
+    place
+        .run(&["delete", ".", "--document", "1"])
+        .expect(2, "", &["--document is for one file"]);
+}
+
+#[test]
+fn only_one_document_is_deleted_at_a_time() {
+    const TEXT: &str = "a: 1\n---\na: 1\n---\na: 1\nc: 1\n";
+    let place = Workplace::new(&[("f.yml", TEXT)]);
+    let both = ["--document", "1", "--document", "3"];
+    let ran = place.run(&[&["delete", "f.yml"], &both[..]].concat());
+    ran.expect(
+        2,
+        "",
+        &["--document is there more than once, delete one document at a time"],
+    );
+    assert_eq!(place.read("f.yml"), TEXT);
+    // with a path the last one counts
+    let ran = place.run(&[&["delete", "f.yml", "a"], &both[..]].concat());
+    ran.says(0, &["changed f.yml (1 line removed"]);
+    assert_eq!(place.read("f.yml"), "a: 1\n---\na: 1\n---\nc: 1\n");
+    // without a kind and a name
+    let ran = place.run(&["delete", "f.yml", "--document", "1"]);
+    ran.says(0, &["note: f.yml: document 1 is deleted\n"]);
 }

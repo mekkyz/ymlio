@@ -3,15 +3,17 @@
 use crate::change::{Action, Change, Edit};
 use crate::editor::{Done, alias_notes, comma_after, read_again};
 use crate::entries::{Entry, Places};
-use crate::expected::{Checked, Expected};
+use crate::expected::{Checked, Expected, Source};
 use crate::find::plural;
+use crate::layout::without_value;
 use crate::lines::{
-    blanks_before, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, next_line,
-    skip_blanks, slice, text_start,
+    blanks_before, count_breaks, is_blank_line, is_first_on_line, is_line_start, line_end, line_start_of_text, lines,
+    next_line, skip_blanks, slice, text_start, without_break,
 };
 use crate::path::{Path, Position};
 use crate::problem::{Note, Problem, Result};
 use crate::put::{edit, no_way};
+use crate::suggest::path_of;
 use crate::template;
 use crate::text::{Span, break_length, line_start};
 use crate::tree::{Comment, Kind, NodeId, Style};
@@ -41,19 +43,64 @@ fn place(path: &Path) -> Vec<(Option<usize>, String)> {
 
 pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Done> {
     if path.is_empty() {
-        let message = "a whole document cannot be deleted";
+        let message = "this is the whole document";
         return Err(Problem::new("wrong-path", message, "name a key or an item in it"));
     }
     let found = template::target(places, document, path)?;
-    let Some(entry) = places.entry_of(found.value) else {
+    delete_value(places, found.value, path)
+}
+
+/// Deletes the entry on a line, also if its map has the same key twice.
+pub(crate) fn delete_on_line(places: &Places, line: usize, column: Option<usize>) -> Result<Done> {
+    let tree = places.tree;
+    let value = tree.value_on_line(line, column)?;
+    let path = path_of(tree, value);
+    let document = tree.node(value).document as usize;
+    match tree.find(document, &path) {
+        // both can be right in a template
+        Err(problem) if problem.code == "double-key" && !tree.is_template() => {}
+        Err(problem) => return Err(problem),
+        Ok(_) => return delete(places, document, &path),
+    }
+    template::check(places, value, &path)?;
+    let mut done = delete_value(places, value, &path)?;
+    done.notes.extend(note_about_twin(places, value));
+    Ok(done)
+}
+
+/// Says so if the last one of several equal keys goes, because many programs read only that one.
+fn note_about_twin(places: &Places, value: NodeId) -> Option<Note> {
+    let (tree, entry) = (places.tree, places.entry_of(value)?);
+    let key = entry.key?;
+    let last = *tree.twins(entry.owner, key).last()?;
+    let (_, other) = tree.entries(entry.owner).find(|(key, _)| *key == last)?;
+    if tree.node(last).span.start > tree.node(key).span.start
+        || (Source { tree, node: value }).has_same_data(tree, other)
+    {
+        return None;
+    }
+    let [place, other] = [key, last].map(|key| tree.place_of(key));
+    let other = if other.line == place.line {
+        "the other one".to_string()
+    } else {
+        format!("the one on line {}", other.line)
+    };
+    let message = format!("until now this value counted for most programs, now {other} does");
+    Some(Note::new(message).at(place))
+}
+
+fn delete_value(places: &Places, value: NodeId, path: &Path) -> Result<Done> {
+    let document = places.tree.node(value).document as usize;
+    let Some(entry) = places.entry_of(value) else {
         return Err(Problem::new("wrong-path", "this is not in a map or a list", ""));
     };
     let is_only = places.tree.children(entry.owner).count() <= 1 + usize::from(entry.key.is_some());
     if is_only && let Some((around, _)) = path.split_last() {
         template::check(places, entry.owner, &around)?;
     }
+    let own = comments_of(places, &places.entries(entry.owner), entry.index, false);
     let (text, checked) =
-        remove(places, &entry, false).map_err(|problem| problem.during(format!("{path} cannot be deleted")))?;
+        remove(places, &entry, own).map_err(|problem| problem.during(format!("{path} cannot be deleted")))?;
     let changes = vec![Change {
         document,
         path: path.clone(),
@@ -62,9 +109,7 @@ pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Do
     let key = entry.key.map(|key| places.tree.value(key));
     let mut notes = alias_notes(places, entry.owner, key.as_deref());
     if end_of_top_comment(places, &entry).is_some() {
-        notes.push(Note::new(
-            "the comment at the top stays, because it can be about the whole file",
-        ));
+        notes.push(note_top());
     }
     notes.extend(note_below(places, &entry, path));
     Ok(Done {
@@ -75,9 +120,18 @@ pub(crate) fn delete(places: &Places, document: usize, path: &Path) -> Result<Do
     })
 }
 
+pub(crate) fn note_top() -> Note {
+    Note::new("the comment at the top stays, because it can be about the whole file")
+}
+
 /// Such a comment can also be a switched-off entry, or be about the next one.
 pub(crate) fn note_below(places: &Places, entry: &Entry, path: &Path) -> Option<Note> {
     let comments = comments_of(places, &places.entries(entry.owner), entry.index, false);
+    note_below_with(places, entry, comments, path)
+}
+
+/// The same for an entry that goes with these comments.
+pub(crate) fn note_below_with(places: &Places, entry: &Entry, comments: &[Comment], path: &Path) -> Option<Note> {
     let value = places.node(entry.value);
     let is_below = |comment: &&Comment| {
         let start = comment.span.start as usize;
@@ -102,13 +156,15 @@ pub(crate) fn note_between(places: &Places, entry: &Entry, name: &str) -> Option
     note_about(places, all.filter(|comment| !own.contains(comment)), &was_in(name))
 }
 
-/// The same for a document that is removed up to `end`. A comment at the top can be about the whole file.
-pub(crate) fn note_around(places: &Places, number: usize, end: usize, name: &str) -> Option<Note> {
-    let comments = places.comments_between(places.region(number).span.start as usize, end);
+/// The same for the comments that go with a document. The first one of the file can be about the whole file.
+pub(crate) fn note_around(places: &Places, number: usize, comments: &[Comment], name: &str) -> Option<Note> {
     let root = places.root(number).filter(|root| !places.is_absent(*root));
-    let (value_start, value_end) = root.map_or((end, end), |root| (places.start(root), places.end(root)));
+    let end = places.text.len();
+    // a comment can also stand between a tag and its value
+    let value = |root| (places.node(root).span.start as usize, places.end(root));
+    let (value_start, value_end) = root.map_or((end, end), value);
     let start = |comment: &Comment| comment.span.start as usize;
-    let is_top = |comment: &Comment| number == 0 && comments.first() == Some(comment);
+    let is_top = |comment: &Comment| number == 0 && places.comments.first() == Some(comment);
     let mut own = value_start;
     for comment in comments.iter().rev().filter(|comment| start(comment) < value_start) {
         if is_top(comment) || root.is_none() || places.has_blank_line(comment.span.end as usize, own) {
@@ -130,7 +186,7 @@ pub(crate) fn note_replaced(places: &Places, old: NodeId, text: &str) -> Option<
     if inside.is_empty() {
         return None;
     }
-    let after = read_again(text, places.tree.is_template());
+    let after = read_again(text, places.tree.syntax);
     let mut lost: HashMap<&str, usize> = HashMap::new();
     places
         .tree
@@ -147,14 +203,17 @@ pub(crate) fn note_replaced(places: &Places, old: NodeId, text: &str) -> Option<
     note_about(places, lost.into_iter(), "this comment goes with the old value")
 }
 
-/// Shows the first comment and counts the others.
+/// Shows the first line and counts the others.
 fn note_about<'c>(places: &Places, mut comments: impl Iterator<Item = &'c Comment>, message: &str) -> Option<Note> {
     let first = comments.next()?;
-    let more = match comments.count() {
+    let mut shown = lines(places.comment_text(first));
+    let text = shown.next().map(without_break).unwrap_or_default();
+    let others = comments.map(|comment| lines(places.comment_text(comment)).count());
+    let more = match shown.count() + others.sum::<usize>() {
         0 => String::new(),
         count => format!(" and {}", plural(count, "more line")),
     };
-    let note = Note::new(format!("{message}: {}{more}", places.comment_text(first)));
+    let note = Note::new(format!("{message}: {}{more}", without_value(text)));
     Some(note.at(places.tree.place(first.span.start)))
 }
 
@@ -165,11 +224,10 @@ enum EmptyLines {
     AllGo,
 }
 
-/// `takes_all` also removes the comments that only a split would count as part of the entry.
-pub(crate) fn remove(places: &Places, entry: &Entry, takes_all: bool) -> Result<(String, Checked)> {
+/// Takes out an entry with these comments.
+pub(crate) fn remove(places: &Places, entry: &Entry, comments: &[Comment]) -> Result<(String, Checked)> {
     check_anchors(places, entry)?;
     let entries = places.entries(entry.owner);
-    let comments = comments_of(places, &entries, entry.index, takes_all);
     let mut expected = Expected::like(places);
     expected.delete(entry.key, entry.value);
     expected.drop_comments(places, comments.iter().map(|comment| comment.span));
@@ -180,6 +238,12 @@ pub(crate) fn remove(places: &Places, entry: &Entry, takes_all: bool) -> Result<
             places.end(previous.value).max(previous.mark.unwrap_or(0)),
             entry.start,
         )
+    {
+        expected.areas.push(Span::new(comma, comma + 1));
+    }
+    let end = places.end(entry.value).max(entry.mark.unwrap_or(0));
+    if places.is_flow(entry.owner)
+        && let Some(comma) = comma_after(places, end, places.end(entry.owner))
     {
         expected.areas.push(Span::new(comma, comma + 1));
     }
@@ -206,6 +270,25 @@ pub(crate) fn remove(places: &Places, entry: &Entry, takes_all: bool) -> Result<
         }
     }
     Err(first_problem.unwrap_or_else(no_way))
+}
+
+/// The ways to take out an entry with these comments, the best one first. The lines around it stay.
+pub(crate) fn ways_to_remove(places: &Places, entry: &Entry, comments: &[Comment]) -> Vec<Vec<Edit>> {
+    let entries = places.entries(entry.owner);
+    let removal = Removal {
+        places,
+        entries: &entries,
+        entry,
+        comments,
+    };
+    if places.is_flow(entry.owner) {
+        return vec![removal.in_brackets()];
+    }
+    if entries.len() == 1 {
+        return vec![removal.only_one()];
+    }
+    let ways = [EmptyLines::OneGapStays, EmptyLines::AllStay, EmptyLines::AllGo];
+    ways.map(|way| vec![removal.lines(way)]).to_vec()
 }
 
 fn check_anchors(places: &Places, entry: &Entry) -> Result<()> {
@@ -416,42 +499,72 @@ impl Removal<'_, '_> {
         if places.node(entry.owner).is_bare {
             return vec![edit(places.start(entry.owner), owner_end, "{}")];
         }
+        if self.leaves_empty_brackets() {
+            return vec![edit(
+                places.node(entry.owner).span.start as usize + 1,
+                owner_end - 1,
+                "",
+            )];
+        }
+        let start = self.start_on_its_line();
         let end = places.end(entry.value).max(entry.mark.unwrap_or(0));
         let is_last = entry.index + 1 == self.entries.len();
         let comma = comma_after(places, end, owner_end);
-        let mut after = comma.map_or(end, |comma| comma + 1);
         let mut edits = Vec::new();
-        for comment in self.comments {
-            let start = comment.span.start as usize;
-            if start >= after && start < line_end(text, after).min(owner_end) {
-                after = comment.span.end as usize;
-            } else if start < entry.start || start >= after {
-                edits.push(places.removal(comment.span, 0));
+        if let Some(comma) = comma
+            && let between = places.comments_between(end, comma)
+            && between.iter().any(|comment| !self.comments.contains(comment))
+        {
+            // the comma stands below a comment of the next entry
+            let mut last = end;
+            for comment in self.comments {
+                let at = comment.span.start as usize;
+                if at >= last && at < line_end(text, last) {
+                    last = comment.span.end as usize;
+                } else if at < start || at >= last {
+                    edits.push(places.removal(comment.span, 0));
+                }
+            }
+            edits.push(places.removal(Span::new(start, last), 0));
+            edits.push(places.removal(Span::new(comma, comma + 1), 0));
+            return edits;
+        }
+        let mut after = comma.map_or(end, |comma| comma + 1);
+        for comment in self.joined_comments() {
+            let at = comment.start as usize;
+            if at >= after && at < line_end(text, after).min(owner_end) {
+                after = comment.end as usize;
+            } else if at < start || at >= after {
+                edits.push(places.removal(comment, 0));
             }
         }
         if comma.is_some() {
             let next = skip_blanks(text, after);
             let length = break_length(text.as_bytes(), next);
-            edits.push(if length > 0 && is_first_on_line(text, entry.start) {
-                edit(line_start_of_text(text, entry.start), next + length, "")
+            edits.push(if length > 0 && is_first_on_line(text, start) {
+                edit(line_start_of_text(text, start), next + length, "")
             } else if is_last {
-                edit(blanks_before(text, entry.start), after, "")
+                edit(blanks_before(text, start), after, "")
             } else {
                 // two braces would start a template action
-                let would_join = slice(text, 0, entry.start).ends_with('{') && text.as_bytes().get(next) == Some(&b'{');
-                edit(entry.start, next, if would_join { " " } else { "" })
+                let would_join = slice(text, 0, start).ends_with('{') && text.as_bytes().get(next) == Some(&b'{');
+                edit(start, next, if would_join { " " } else { "" })
             });
             return edits;
         }
         let previous = entry.index.checked_sub(1).and_then(|index| self.entries.get(index));
         let previous_end = previous.map(|previous| places.end(previous.value).max(previous.mark.unwrap_or(0)));
-        let Some((previous_end, comma)) =
-            previous_end.and_then(|end| Some((end, comma_after(places, end, entry.start)?)))
+        let Some((previous_end, comma)) = previous_end.and_then(|end| Some((end, comma_after(places, end, start)?)))
         else {
-            edits.push(edit(entry.start, after, ""));
+            let is_alone = is_first_on_line(text, start) && is_blank_line(text, after);
+            edits.push(if is_alone && places.tree.is_json() {
+                places.removal(Span::new(start, after), 0)
+            } else {
+                edit(start, after, "")
+            });
             return edits;
         };
-        if places.comments_between(previous_end, entry.start).is_empty() {
+        if places.comments_between(previous_end, start).is_empty() {
             let is_before_bracket = matches!(text.as_bytes().get(end), Some(b'}' | b']'));
             let previous = slice(text, 0, previous_end);
             let kept = if is_before_bracket && places.ends_with_tag(previous_end) {
@@ -461,11 +574,66 @@ impl Removal<'_, '_> {
             };
             edits.push(edit(comma, after, kept));
         } else {
-            edits.push(edit(comma, comma + 1, ""));
-            edits.push(places.removal(Span::new(entry.start, after), 0));
+            let is_alone = is_first_on_line(text, comma) && is_blank_line(text, comma + 1);
+            edits.push(if is_alone && places.tree.is_json() {
+                places.removal(Span::new(comma, comma + 1), 0)
+            } else {
+                edit(comma, comma + 1, "")
+            });
+            edits.push(places.removal(Span::new(start, after), 0));
         }
         edits
     }
+
+    /// The only entry of a map or a list over several lines in JSON, with no comment that stays.
+    fn leaves_empty_brackets(&self) -> bool {
+        let places = self.places;
+        let inside = places.node(self.entry.owner).span;
+        places.tree.is_json()
+            && self.entries.len() == 1
+            && count_breaks(places.tree.raw(inside)) > 0
+            && places
+                .comments_between(inside.start as usize, inside.end as usize)
+                .iter()
+                .all(|comment| self.comments.contains(comment))
+    }
+
+    /// Comments with only blanks between them on one line count as one, because each removal takes its whole line.
+    fn joined_comments(&self) -> Vec<Span> {
+        let mut joined: Vec<Span> = Vec::new();
+        for comment in self.comments {
+            match joined.last_mut() {
+                Some(last) if is_only_blanks_between(self.places.text, *last, comment.span) => {
+                    last.end = comment.span.end
+                }
+                _ => joined.push(comment.span),
+            }
+        }
+        joined
+    }
+
+    /// The start of the entry, or of its comments in front of it on the same line.
+    fn start_on_its_line(&self) -> usize {
+        let text = self.places.text;
+        let mut start = self.entry.start;
+        for comment in self.comments.iter().rev() {
+            let end = comment.span.end as usize;
+            if end > start {
+                continue;
+            }
+            if count_breaks(slice(text, end, start)) > 0 || comma_after(self.places, end, start).is_some() {
+                break;
+            }
+            start = comment.span.start as usize;
+        }
+        start
+    }
+}
+
+fn is_only_blanks_between(text: &str, one: Span, two: Span) -> bool {
+    slice(text, one.end as usize, two.start as usize)
+        .bytes()
+        .all(|byte| matches!(byte, b' ' | b'\t'))
 }
 
 fn break_before(text: &str, at: usize) -> usize {
@@ -490,6 +658,68 @@ mod tests {
     }
 
     #[test]
+    fn one_of_two_equal_keys_goes_by_its_line() {
+        let on_line = |text: &str, line, column| {
+            let tree = parse(text);
+            let mut editor = Editor::new(&tree)?;
+            editor.delete_on_line(line, column)?;
+            let changed = editor.finish()?;
+            let notes = changed.notes.iter().map(|note| format!("{note}\n"));
+            Ok::<_, Problem>(changed.text + &notes.collect::<String>())
+        };
+        let web = "web:\n  a: 1\n  # new\n  b: 2\nweb:\n  c: 3\n";
+        for (text, line, column, expected) in [
+            ("a: 1\nb: 2\na: 3\n", 1, None, "b: 2\na: 3\n"),
+            ("a: 1\nb: 2\na: 1\n", 3, None, "a: 1\nb: 2\n"),
+            (web, 1, None, "web:\n  c: 3\n"),
+            (web, 4, None, "web:\n  a: 1\nweb:\n  c: 3\n"),
+            (web, 6, None, "web:\n  a: 1\n  # new\n  b: 2\nweb: {}\n"),
+            ("{a: 1, b: 2, a: 3}\n", 1, Some(2), "{b: 2, a: 3}\n"),
+            ("a: 1\na: 2\na: 3\n", 2, None, "a: 1\na: 3\n"),
+            (
+                "x: &x {}\ny: {<<: *x, <<: {z: 1}}\n",
+                2,
+                Some(5),
+                "x: &x {}\ny: {<<: {z: 1}}\n",
+            ),
+            // everything else as with a path
+            ("a: 1\nb: [2, 3]\n", 2, Some(8), "a: 1\nb: [2]\n"),
+        ] {
+            assert_eq!(on_line(text, line, column).unwrap(), expected, "{text} {line}");
+        }
+        for (text, line, column, expected) in [
+            (
+                "a: 1\nb: 2\na: 3\n",
+                3,
+                None,
+                "for most programs, now the one on line 1 does",
+            ),
+            (
+                "a: 1\na: 2\na: 3\n",
+                3,
+                None,
+                "for most programs, now the one on line 2 does",
+            ),
+            (
+                "{a: 1, a: 3}\n",
+                1,
+                Some(8),
+                "for most programs, now the other one does",
+            ),
+        ] {
+            let found = on_line(text, line, column).unwrap();
+            assert!(found.contains(expected), "{text} {line}: {found}");
+        }
+        let template = "{{- if .x }}\na: 1\n{{- else }}\na: 2\n{{- end }}\n";
+        for (text, line, code) in [
+            ("a: &x 1\na: 2\nb: *x\n", 1, "lost-anchor"),
+            (template, 2, "double-key"),
+        ] {
+            assert_eq!(on_line(text, line, None).unwrap_err().code, code, "{text}");
+        }
+    }
+
+    #[test]
     fn a_comment_below_in_the_column_of_the_entry_is_named() {
         for (text, path, expected) in [
             (
@@ -503,12 +733,12 @@ mod tests {
             (
                 "- a\n# - b\n\n- c\n",
                 "[0]",
-                Some((2, "the comment below [0] goes with it: # - b")),
+                Some((2, "the comment below [0] goes with it: # - ...")),
             ),
             (
                 "a: 1\nb: 2\n# c: 3\n",
                 "b",
-                Some((3, "the comment below b goes with it: # c: 3")),
+                Some((3, "the comment below b goes with it: # c: ...")),
             ),
             (
                 "a: 1\n# above\nb: 2 # beside\n  # below\nc: 3\n",
@@ -518,7 +748,7 @@ mod tests {
             (
                 "a:\n- 1\n  # inside\n# - 2\n\nb: 1\n",
                 "a",
-                Some((4, "the comment below a goes with it: # - 2")),
+                Some((4, "the comment below a goes with it: # - ...")),
             ),
             (
                 "a:\n  b: 1\n    # further right\n # between\n# d\n\nc: 3\n",
@@ -856,7 +1086,7 @@ mod tests {
                 "c.b",
                 "c.b comes from the alias on line 2, change it at the anchor &x on line 1",
             ),
-            ("a: 1\n", "", "a whole document cannot be deleted"),
+            ("a: 1\n", "", "this is the whole document"),
             ("a: 1\n", "b", "there is nothing at b"),
             ("{{ if x }}\na: 1\n{{ end }}\n", "a", "belongs to this value"),
             (

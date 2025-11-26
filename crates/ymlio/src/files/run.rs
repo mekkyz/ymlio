@@ -440,12 +440,19 @@ impl Run<'_> {
         let Some(before) = &entry.before else { return Ok(()) };
         let copy = old_copy(&entry.name, &run, number);
         // not every disk knows hard links
-        if self.folder.link(&entry.name, &copy).is_err() {
+        if self.is_stuck(entry, number, before.found) || self.folder.link(&entry.name, &copy).is_err() {
             let file = self.replacement(&copy, &before.content, before.found)?;
             self.folder.copy_attributes(&entry.name, &file);
             written.push(file);
         }
         Ok(())
+    }
+
+    /// In a folder such as `/tmp`, nobody can remove a hard link to a file of another user again.
+    fn is_stuck(&self, entry: &Entry, number: usize, old: Found) -> bool {
+        let new = self.folder.look(&new_copy(&entry.name, &self.journal.run, number));
+        let is_of_another_user = new.is_ok_and(|new| new.is_some_and(|new| new.owner.user != old.owner.user));
+        is_of_another_user && self.folder.protects_files(halves(&entry.name).0)
     }
 
     fn replacement(&self, name: &str, content: &[u8], old: Found) -> IoResult<File> {

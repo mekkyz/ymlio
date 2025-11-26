@@ -3,7 +3,7 @@
 use super::language::Language;
 use crate::failure::{Failure, Result};
 use ymlio_core::reader::Meaning;
-use ymlio_core::{Kind, NodeId, Options, Style, Templates, TokenKind, Tree, parse_with};
+use ymlio_core::{Kind, NodeId, Style, TokenKind, Tree, parse_only_json};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -55,11 +55,7 @@ pub(super) enum Value {
 }
 
 pub(super) fn parse_json(text: &str) -> Tree<'_> {
-    let options = Options {
-        templates: Templates::Never,
-        ..Options::default()
-    };
-    parse_with(text, options)
+    parse_only_json(text)
 }
 
 /// Python and JavaScript can have half of a character in a text, and JSON writes it as `\ud800`.
@@ -76,7 +72,7 @@ fn lacks(what: &str) -> Failure {
 impl Request {
     pub(super) fn read(tree: &Tree) -> Result<Request> {
         let root = tree.documents().first().and_then(|document| document.root);
-        let Some(map) = root.filter(|root| tree.is_json() && tree.node(*root).kind == Kind::Map) else {
+        let Some(map) = root.filter(|root| tree.problems().is_empty() && tree.node(*root).kind == Kind::Map) else {
             return Err(Failure::new("the request is not a map in JSON"));
         };
         let fields = Fields { tree, map };

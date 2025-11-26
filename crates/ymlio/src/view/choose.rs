@@ -17,7 +17,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use ymlio_core::{is_yaml_name, parse};
+use ymlio_core::{is_yaml_name, parse_named};
 
 const LEFT_OUT: [&str; 8] = [
     ".git",
@@ -225,7 +225,8 @@ impl<'f> Chooser<'f> {
             if let Some(Ok(file)) = file {
                 let _ = file.take(START).read_to_end(&mut bytes);
             }
-            Outline::new(&parse(&String::from_utf8_lossy(&bytes)))
+            let name = all.get(number).map(|file| file.to_string_lossy()).unwrap_or_default();
+            Outline::new(&parse_named(&name, &String::from_utf8_lossy(&bytes)))
         });
     }
 

@@ -274,7 +274,7 @@ here too, and `yaml=True` reads a `str` as TOML. [The page about TOML](toml.md) 
 - `yaml=True` reads a `str` as YAML. This is the way to write a date without quotes, or a value with a comment:
   `doc.set("since", "2026-01-02 # new", yaml=True)`.
 - Each call starts the program `ymlio`. That takes a few milliseconds, and in a large file longer. `[*]` changes many values in one call.
-- A JSON file stays JSON. JSON with comments, such as a `tsconfig.json`, is not possible yet.
+- A JSON file stays JSON, also with comments such as in a `tsconfig.json`. A comment goes only with the entry that is deleted.
 - To delete several items of a list, go backwards, because the items behind a deleted one move up:
   `for entry in reversed(doc.paths("env")): ... doc.delete(entry.path)`.
 - No message shows a value from the file, because it could be a password in a log.

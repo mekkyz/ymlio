@@ -2,9 +2,10 @@
 
 use super::scalar::{type_of, unescaped, value};
 use super::{Layout, Origin, Statement};
+use crate::parser::Json;
 use crate::problem::Problem;
 use crate::text::{BYTE_ORDER_MARK, Lines, Span, excerpt, offset};
-use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Token, TokenKind, Tree};
+use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, Token, TokenKind, Tree};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -45,12 +46,14 @@ pub fn parse_toml(text: &str) -> Tree<'_> {
         }],
         problems,
         remarks: Vec::new(),
-        is_template: false,
+        syntax: Syntax::Toml,
+        json: Json::Never,
         toml: Some(reader.layout),
         lines: OnceLock::new(),
         anchors: OnceLock::new(),
         comments: OnceLock::new(),
         large_maps: OnceLock::new(),
+        large_lists: OnceLock::new(),
     }
 }
 

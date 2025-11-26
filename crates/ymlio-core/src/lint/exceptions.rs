@@ -2,7 +2,7 @@
 
 use super::{Finding, Rule};
 use crate::problem::{Problem, Result};
-use crate::tree::{Comment, Tree};
+use crate::tree::{Comment, TokenKind, Tree};
 use std::collections::HashMap;
 
 #[derive(Debug, Default)]
@@ -12,9 +12,10 @@ pub(super) struct Exceptions {
 }
 
 impl Exceptions {
-    pub(super) fn allows(&self, finding: &Finding) -> bool {
+    pub(super) fn allows(&self, tree: &Tree, finding: &Finding) -> bool {
         let is_allowed_there = |rules: &Vec<Rule>| rules.contains(&finding.rule);
-        is_allowed_there(&self.file) || self.lines.get(&finding.place.line).is_some_and(is_allowed_there)
+        let is_allowed_on = |line| self.lines.get(&line).is_some_and(is_allowed_there);
+        is_allowed_there(&self.file) || (first_line(tree, finding)..=finding.place.line).any(is_allowed_on)
     }
 
     /// A wrong rule name is ignored if the text has a mistake, which is reported first.
@@ -23,11 +24,24 @@ impl Exceptions {
         if !tree.text().contains("ymlio:") {
             return Ok(exceptions);
         }
-        let line = |comment: &Comment| tree.place(comment.span.start).line;
-        let comments: Vec<_> = tree.comments().map(|comment| (line(&comment), comment)).collect();
+        let marks: &[char] = if tree.is_json() {
+            &['/', '*', '#', '\n', '\r']
+        } else {
+            &['#']
+        };
+        let mut beside = entries_behind(tree);
+        let comments: Vec<_> = tree
+            .comments()
+            .map(|comment| Lines {
+                first: tree.line(comment.span.start),
+                last: tree.line(comment.span.end),
+                is_beside: beside.pop().unwrap_or(false),
+                comment,
+            })
+            .collect();
         let lines_below = lines_below(&comments);
-        for ((_, comment), line_below) in comments.iter().zip(lines_below) {
-            for mut names in tree.raw(comment.span).split('#').filter_map(names_after_mark) {
+        for (Lines { comment, .. }, line_below) in comments.iter().zip(lines_below) {
+            for mut names in tree.raw(comment.span).split(marks).filter_map(names_after_mark) {
                 let is_for_file = names.first() == Some(&"file");
                 if is_for_file {
                     names.remove(0);
@@ -46,6 +60,42 @@ impl Exceptions {
         }
         Ok(exceptions)
     }
+}
+
+/// A comment and the lines it goes over.
+struct Lines {
+    first: usize,
+    last: usize,
+    /// An entry follows on its last line.
+    is_beside: bool,
+    comment: Comment,
+}
+
+/// For each comment, the last one first: does an entry follow on its line? Only JSON has such comments.
+fn entries_behind(tree: &Tree) -> Vec<bool> {
+    let mut has_entry = false;
+    let mut found = Vec::new();
+    for token in tree.tokens().iter().rev().filter(|_| tree.is_json()) {
+        match token.kind {
+            TokenKind::Comment => found.push(has_entry),
+            TokenKind::Space => {}
+            kind => has_entry = kind != TokenKind::Break,
+        }
+    }
+    found
+}
+
+/// No comment can be in the text of an item, so for this rule it counts from the dash of the item on.
+fn first_line(tree: &Tree, finding: &Finding) -> usize {
+    let line = finding.place.line;
+    if finding.rule != Rule::ListInText {
+        return line;
+    }
+    let tokens = tree.tokens();
+    let behind = tokens.partition_point(|token| token.span.start as usize <= finding.place.offset);
+    let mut before = tokens.get(..behind).unwrap_or_default().iter().rev();
+    let dash = before.find(|token| token.kind == TokenKind::Dash);
+    dash.map_or(line, |dash| tree.line(dash.span.start))
 }
 
 /// `None` for any other comment.
@@ -67,17 +117,18 @@ fn read_rules(names: &[&str]) -> Result<Vec<Rule>> {
 }
 
 /// The line that each comment is about: its own, or the one below a block of comments.
-fn lines_below(comments: &[(usize, Comment)]) -> Vec<usize> {
+fn lines_below(comments: &[Lines]) -> Vec<usize> {
     let mut lines = Vec::with_capacity(comments.len());
     // line and result of the comment after this one
     let mut next = None;
-    for (line, comment) in comments.iter().rev() {
+    for comment in comments.iter().rev() {
         let below = match next {
-            _ if !comment.has_own_line => *line,
-            Some((next_line, below)) if next_line == line + 1 => below,
-            _ => line + 1,
+            _ if !comment.comment.has_own_line => comment.first,
+            _ if comment.is_beside => comment.last,
+            Some((next_line, below)) if next_line == comment.last + 1 => below,
+            _ => comment.last + 1,
         };
-        next = comment.has_own_line.then_some((*line, below));
+        next = (comment.comment.has_own_line && !comment.is_beside).then_some((comment.first, below));
         lines.push(below);
     }
     lines.reverse();

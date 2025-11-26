@@ -8,6 +8,7 @@ use super::engine::{Answer, Change, Draft, Engine, Question, Reading};
 use super::outline::{EntryId, Outline};
 use super::search;
 use crate::files;
+use crate::input::json_of;
 use saving::stamp_of;
 use std::collections::HashSet;
 use std::path::{Path as FilePath, PathBuf};
@@ -147,6 +148,7 @@ pub(super) struct Session {
 
 impl Session {
     pub(super) fn new(file: Option<PathBuf>, name: String, text: String) -> Result<Session> {
+        let json = json_of(&name);
         let mut session = Session {
             stamp: file.as_deref().and_then(stamp_of),
             file,
@@ -155,7 +157,7 @@ impl Session {
             gone: None,
             outline: Outline::default(),
             difference: Difference::default(),
-            engine: Engine::start(text),
+            engine: Engine::start(text, json),
             here: None,
             open: HashSet::new(),
             rows: Vec::new(),

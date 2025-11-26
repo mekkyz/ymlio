@@ -764,7 +764,7 @@ fn lint_says_each_cause_once() {
     let tab = place.run(&["lint", "tab.yml"]);
     let finding = "tab.yml:2:1: This is not valid YAML: a tab is used for the indentation. Use spaces, YAML does not allow tabs here. (syntax)\n";
     let repair = "tab.yml:2: possible repair: write spaces and no tab\n  - 2 | \tb: 1\n  - 3 | \tc: 2\n  + 2 |   b: 1\n  + 3 |   c: 2\n\n  \
-                  With this change the file can be read. Nothing was written.\n\n1 finding in 1 file\n";
+                  With this change the file can be read. Nothing was written, ymlio lint tab.yml --repair writes it.\n\n1 finding in 1 file\n";
     tab.expect(1, finding, &[]);
     assert_eq!(tab.messages, repair);
     let log = place.run(&["lint", "server.log.yml"]);
@@ -784,6 +784,61 @@ fn lint_says_each_cause_once() {
         let ran = place.run(&["lint", "server.log.yml", "--format", format]);
         assert_eq!(ran.output.matches("it looks like a log").count(), 1, "{}", ran.output);
     }
+}
+
+#[test]
+fn lint_writes_a_repair_only_if_somebody_asks() {
+    const BROKEN: &str = "# routes\nto:mail\nnote: \"staff\nport: 010 # old\n";
+    const CONFLICT: &str = "a:\n<<<<<<< HEAD\n  b: 1\n=======\n  b: 2\n>>>>>>> main\n";
+    let place = Workplace::new(&[
+        ("a.yml", BROKEN),
+        ("b.json", "{\n  \"a\": 1 // one\n  \"b\": 2\n}\n"),
+        ("conflict.yml", CONFLICT),
+        ("no.yml", "a: [{]}\n  b: ?x\n c\n- d: ]\n"),
+    ]);
+    let before = place.all();
+    let command = "Nothing was written, ymlio lint a.yml --repair writes it.\n";
+    place.run(&["lint", "a.yml"]).says(1, &[command]);
+    place.run(&["get", "a.yml", "port"]).expect(2, "", &[command]);
+    place.run(&["lint", "a.yml", "--repair", "-n"]).says(1, &[command]);
+    let fix = place.run(&["lint", "a.yml", "--fix"]);
+    fix.expect(2, "", &["tip: did you mean ymlio lint a.yml --repair"]);
+    for files in [vec!["."], vec!["*.yml"], vec!["-"], vec!["a.yml", "b.json"]] {
+        let ran = place.run(&[&["lint", "--repair"], files.as_slice()].concat());
+        ran.expect(2, "", &["--repair is for one file"]);
+    }
+    for (name, reason) in [
+        ("conflict.yml", "one side of a merge conflict"),
+        ("no.yml", "no repair is known"),
+    ] {
+        place
+            .run(&["lint", name, "--repair"])
+            .says(1, &[reason, "nothing was written"]);
+    }
+    assert_eq!(place.all(), before);
+    let ran = place.run(&["lint", "a.yml", "--repair"]);
+    ran.says(
+        1,
+        &[
+            "  - 2 | to:mail\n",
+            "  + 2 | to: mail\n",
+            "A repair is a guess",
+            "changed a.yml (2 lines changed",
+        ],
+    );
+    // the zero is a finding of the repaired file
+    assert!(
+        ran.output.starts_with("a.yml:4:7:") && ran.output.lines().count() == 1,
+        "{}",
+        ran.output
+    );
+    let repaired = "# routes\nto: mail\nnote: \"staff\"\nport: 010 # old\n";
+    assert_eq!(place.read("a.yml"), repaired);
+    let json = place.run(&["lint", "b.json", "--repair", "--format", "json"]);
+    json.expect(0, "[]\n", &["changed b.json (1 line changed"]);
+    assert_eq!(place.read("b.json"), "{\n  \"a\": 1, // one\n  \"b\": 2\n}\n");
+    let again = place.run(&["lint", "b.json", "--repair"]);
+    again.expect(0, "", &["b.json can be read, so there is nothing to repair"]);
 }
 
 #[test]

@@ -11,6 +11,9 @@ const MOST_COPIED: usize = 20_000_000;
 
 /// The fields that can name an item of a list.
 pub(super) const NAMING_FIELDS: [&str; 7] = ["name", "id", "key", "path", "alias", "title", "host"];
+/// These tell items with the same name apart: mounts and devices of Kubernetes, parameters of OpenAPI, tolerations and
+/// selectors of Kubernetes.
+pub(super) const SECOND_NAMES: [&str; 5] = ["mountPath", "devicePath", "in", "effect", "operator"];
 
 /// So many single values can name an item, such as in `- from: {app: web}`.
 const LONGEST_NAME: usize = 4;

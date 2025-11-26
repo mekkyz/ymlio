@@ -16,7 +16,7 @@ use crate::put::{Site, Way, first_possible, starts_at_first_column, with_value};
 use crate::split::{RAW_MARK, filled_documents, mark_of};
 use crate::template;
 use crate::text::BYTE_ORDER_MARK;
-use crate::tree::{Comment, Kind, NodeId, TokenKind, Tree};
+use crate::tree::{Comment, Kind, NodeId, Syntax, TokenKind, Tree};
 use crate::write::{double_quoted_lines, literal, parse_plain};
 use std::collections::{HashMap, HashSet};
 
@@ -286,7 +286,7 @@ impl Combiner<'_> {
                 key_comment: String::new(),
                 newline: self.newline,
             };
-            let written = with_value(value, way, false, |value| {
+            let written = with_value((value, Syntax::Yaml), way, false, |value| {
                 Ok(entry_text(Some(key), value, site) + self.newline)
             })?;
             self.check_entry(&written, key, value)?;
@@ -481,7 +481,7 @@ fn stream(files: &[File], is_split: bool) -> Result<Changed> {
 
 /// The stream must end with a line break.
 pub(crate) fn push_document(stream: &mut String, value: &str, newline: &str) -> Result<()> {
-    with_value(value, Way::AsItIs, false, |value| {
+    with_value((value, Syntax::Yaml), Way::AsItIs, false, |value| {
         let places = value.places;
         if places.has_directives(0) {
             if !stream.is_empty() {

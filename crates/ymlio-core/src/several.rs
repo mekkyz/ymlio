@@ -102,6 +102,23 @@ impl Address {
         (Address(start.to_vec()), Address(rest.to_vec()))
     }
 
+    /// `[key=value]` is an item of a list. This is the path with `[*]` and the condition that ask the same in a map.
+    pub fn for_entries_of_map(&self) -> Option<(Address, String)> {
+        let is_item = |typed: &Typed| matches!(typed, Typed::Item { .. });
+        let place = self.0.iter().position(is_item)?;
+        let (before, rest) = self.0.split_at(place);
+        let Some((Typed::Item { key, value }, rest)) = rest.split_first() else {
+            return None;
+        };
+        if value.is_empty() || rest.iter().any(is_item) {
+            return None;
+        }
+        let entries = || before.iter().cloned().chain([Typed::Every]);
+        let path = entries().chain(rest.iter().cloned()).collect();
+        let asked = entries().chain([Typed::Step(Step::Key(key.clone()))]).collect();
+        Some((Address(path), format!("{}={value}", Address(asked))))
+    }
+
     /// The steps in front of the first star, and the ones from there on.
     pub fn split_before_stars(&self) -> (Address, Address) {
         let end = self.0.iter().position(is_star).unwrap_or(self.0.len());
@@ -278,8 +295,8 @@ impl Tree<'_> {
         for (key, value) in self.entries(map) {
             if self.is_merge_key(key) {
                 has_merge_key = true;
-            } else if self.node(key).kind == Kind::Scalar {
-                let name = self.value(key).into_owned();
+            } else if let Some(name) = self.key_name(key).filter(|name| self.counts(map, key, name)) {
+                let name = name.into_owned();
                 if let Some(first) = known.insert(name.clone(), key) {
                     return Err(self.double_key_problem(&format!("the key {name}"), first, key));
                 }
@@ -311,10 +328,9 @@ impl Tree<'_> {
             let mut tasks = Vec::new();
             let mut first = None;
             for (key, value) in self.entries(id) {
-                if self.node(key).kind != Kind::Scalar {
+                let Some(name) = self.key_name(key).filter(|name| self.counts(id, key, name)) else {
                     continue;
-                }
-                let name = self.value(key);
+                };
                 if name == wanted
                     && let Some(first) = first.replace(key)
                 {

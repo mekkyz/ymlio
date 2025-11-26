@@ -13,6 +13,9 @@ const COMMANDS: &[&str] = &[
     "get",
     "set",
     "delete",
+    "rename",
+    "move",
+    "sort",
     "edit",
     "patch",
     "paths",
@@ -47,6 +50,26 @@ fn every_command_has_a_help_with_examples() {
     place
         .run(&["help", "gte"])
         .expect(2, "", &["there is no command gte", "did you mean ymlio help get"]);
+}
+
+#[test]
+fn the_first_page_says_enough_for_the_usual_changes() {
+    let place = Workplace::new(&[("compose.yml", "a: 1\n")]);
+    let page = place.run(&["--help"]);
+    for word in [
+        "--document",
+        "--where",
+        "--without",
+        "--create",
+        "[+]",
+        "-n shows",
+        "ymlio delete",
+    ] {
+        assert!(page.output.contains(word), "{word} is missing in {}", page.output);
+    }
+    for arguments in [["compose.yml", "--help"], ["compose.yml", "-h"]] {
+        place.run(&arguments).expect(0, &page.output, &[]);
+    }
 }
 
 #[test]
@@ -105,6 +128,17 @@ fn mistakes_come_with_the_whole_corrected_command() {
             vec!["unknown command \"xyz\", and there is no file with this name"],
         ),
         (vec!["nothing.yml"], vec!["there is no file nothing.yml"]),
+        (
+            vec!["blame", "compose.yml", "services.db.image"],
+            vec!["did you mean ymlio log compose.yml services.db.image"],
+        ),
+        (
+            vec!["insert", "compose.yml", "patch.yml"],
+            vec![
+                "there is no command insert",
+                "did you mean ymlio patch compose.yml patch.yml",
+            ],
+        ),
         (
             vec!["join", "a.yml", "b.yml", "-o", "c.yml"],
             vec![
@@ -200,7 +234,14 @@ fn mistakes_come_with_the_whole_corrected_command() {
             vec!["split", "compose.yml", "--at"],
             vec!["flag needs an argument: --at", "See 'ymlio split --help'"],
         ),
-        (vec!["get", "compose.yml"], vec!["PATH is missing", "compose.yml:14"]),
+        (
+            vec!["get", "compose.yml"],
+            vec![
+                "PATH is missing",
+                "ymlio paths compose.yml lists them",
+                "compose.yml:14",
+            ],
+        ),
         (
             vec!["split", "compose.yml", "--by", "documnt"],
             vec!["did you mean ymlio split compose.yml --by document"],
@@ -635,8 +676,8 @@ fn every_example_of_the_help_works() {
         ("other.yml", SHOP),
         (
             "k8s.yml",
-            "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, namespace: shop}\nspec: {replicas: 1, paused: no}\n\
-             ---\napiVersion: v1\nkind: Service\nmetadata: {name: web}\n",
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, namespace: shop}\nspec: {replicas: 1, paused: no, containers: [{image: ghcr.io/shop/web:2.0}]}\n\
+             ---\napiVersion: v1\nkind: Service\nmetadata: {name: web, labels: {app: web}}\n",
         ),
         (
             "config.yml",

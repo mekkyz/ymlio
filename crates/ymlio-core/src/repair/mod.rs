@@ -3,6 +3,7 @@
 mod attempt;
 mod foreign;
 mod indentation;
+mod json;
 mod marks;
 mod no_yaml;
 mod oddness;
@@ -35,7 +36,7 @@ impl Tree<'_> {
     /// The kind of a broken text that was probably never YAML, such as "program code".
     pub fn looks_like(&self) -> Option<&'static str> {
         // the code between <% and %> says nothing about the rest
-        if self.problems().is_empty() || first_ruby_action(self.text()).is_some() {
+        if self.problems().is_empty() || self.is_json() || first_ruby_action(self.text()).is_some() {
             return None;
         }
         foreign::looks_like(&Page::new(self))
@@ -45,6 +46,7 @@ impl Tree<'_> {
     pub fn needs_to_run(&self) -> bool {
         let text = self.text();
         !self.problems().is_empty()
+            && !self.is_json_lines()
             && (self.is_template() || has_lines_with_actions(text) || first_ruby_action(text).is_some())
     }
 
@@ -53,6 +55,12 @@ impl Tree<'_> {
         let is_small = self.text().len() <= LARGEST_FOR_REPAIRS;
         if self.problems().is_empty() || !is_small || self.needs_to_run() || self.looks_like().is_some() {
             return Vec::new();
+        }
+        if self.problems().iter().any(|problem| problem.code == "merge-conflict") && self.is_json() {
+            return json::without_conflicts(self);
+        }
+        if self.is_json() {
+            return json::repair(self).into_iter().collect();
         }
         Search::new(self.text()).run()
     }

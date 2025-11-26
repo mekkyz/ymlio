@@ -285,7 +285,7 @@ string here too, and `{ yaml: true }` reads a string as TOML. [The page about TO
 - JavaScript puts keys such as `80` in front of all other keys of an object, so a whole map can get another order if you read and write it.
 - Each call starts the program `ymlio` and waits for it. That takes a few milliseconds, and in a large file longer. `[*]` changes many values
   in one call. A browser cannot do this.
-- A JSON file stays JSON. JSON with comments, such as a `tsconfig.json`, is not possible yet.
+- A JSON file stays JSON, also with comments such as in a `tsconfig.json`. A comment goes only with the entry that is deleted.
 - To delete several items of a list, go backwards, because the items behind a deleted one move up:
   `for (const entry of doc.paths("env").reverse()) { ... doc.delete(entry.path); }`.
 - No message shows a value from the file, because it could be a password in a log.

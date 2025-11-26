@@ -22,7 +22,7 @@ use value::{is_same_number, single_as_json, value_as_json, word_as_json};
 use words::{code, error, error_text, is_key_with_dot, note, note_text, without_values};
 use ymlio_core::reader::Meaning;
 use ymlio_core::{
-    Action, Changed, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, is_toml_value, json, parse, reads_as_toml,
+    Action, Changed, Json, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, is_toml_value, json, parse_only_json,
 };
 
 /// Prints the answer as one line of JSON. Only a request that cannot be understood is a failure.
@@ -56,8 +56,7 @@ pub(crate) fn answer(words: &[String]) -> Result<Answer> {
 
 impl Request {
     fn answer(&self) -> Result<String> {
-        let name = self.file.as_deref().unwrap_or_default();
-        if !matches!(self.task, Task::Save(_)) && !reads_as_toml(name, &self.text) {
+        if !matches!(self.task, Task::Save(_)) {
             self.check_comments()?;
         }
         // these functions need a call for their tips, which are not in the answer
@@ -76,12 +75,20 @@ impl Request {
         }
     }
 
-    /// YAML takes a comment in JSON for a part of the key below it, so no path would be right.
+    /// In a file with a name of YAML, a comment of JSON is a part of the key below it, and a message would show it.
     fn check_comments(&self) -> Result<()> {
-        let Some(place) = parse(&self.text).json_comment() else {
+        let is_yaml = Json::of_name(self.file.as_deref().unwrap_or_default()) == Json::Never;
+        let text = self.text.trim_start_matches('\u{FEFF}').trim_start();
+        if !is_yaml || !text.starts_with(['{', '[', '/']) {
+            return Ok(());
+        }
+        let tree = parse_only_json(&self.text);
+        let comment = tree.comments().next().filter(|_| tree.problems().is_empty());
+        let Some(comment) = comment.filter(|comment| tree.raw(comment.span).starts_with('/')) else {
             return Ok(());
         };
-        let message = "this is JSON with comments, which is not possible yet, so take them out";
+        let message = "this is JSON with comments, and that is only possible in a file with a name such as .json";
+        let place = tree.place(comment.span.start);
         Err(Problem::new("json-comment", message, "").at(place).into())
     }
 
@@ -213,6 +220,7 @@ impl Request {
             },
             // the program shows a list of changes otherwise
             is_trial: true,
+            has_json: false,
         };
         let mut changed = change_text(call, source, &tree, &request)?;
         if let Some(new) = new.filter(|_| !way.replaces) {

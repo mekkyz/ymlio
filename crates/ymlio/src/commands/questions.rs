@@ -69,8 +69,7 @@ impl<'call> Question<'call> {
             return Ok(None);
         }
         if is_folder && choice.has_document() {
-            let message = "--document is for one file, use --where for several";
-            return Err(Failure::wrong_use(message));
+            return Err(choice.no_document_of_several(call));
         }
         choice.conditions().check(&[address])?;
         Ok(Some(Question {
@@ -187,7 +186,7 @@ impl<'call> Question<'call> {
         let words: Vec<_> = spellings.iter().map(|spelling| spelling.word()).collect();
         let mut mistakes = spellings
             .iter()
-            .filter_map(|spelling| spelling.mistake(self.call, &words));
+            .filter_map(|spelling| spelling.mistake(self.call, &words, &[&self.address]));
         if let Some(mistake) = mistakes.next() {
             rest.failures.push(mistake.in_file(shown_name(&self.word)));
             return Err(rest.into_failure());

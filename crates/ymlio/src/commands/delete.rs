@@ -1,12 +1,17 @@
 //! `ymlio delete`: remove entries.
 
-use super::changes::{Request, Work, change};
-use super::{Entry, Group, dry_run, yaml_file};
-use crate::command_line::{Call, completion};
+use super::changes::{ChangedValue, Request, Work, change, finish, finish_with};
+use super::json_changes::{Report, wants_json_of_changes};
+use super::many::is_several;
+use super::one_file::FileChange;
+use super::{Entry, Group, dry_run, json_format, yaml_file};
+use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
-use clap::{Arg, Command};
-use ymlio_core::SetOptions;
+use crate::input::{Source, settle};
+use crate::output::say_note;
+use crate::places::{Choice, Named, Wanted, document_name, kind_and_name, refuse_files_as_paths};
+use clap::{Arg, ArgAction, Command};
+use ymlio_core::{Editor, Problem, SetOptions};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "delete",
@@ -15,7 +20,7 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Remove keys or items, every other line stays the same",
     text: "
 All entries are removed or none. If nothing is left in a map or a list, it
-becomes {} or [].
+becomes {} or []. A .toml file is read and written as TOML.
 
 Comments above, beside and directly below an entry go with it, and a note names
 the ones below. If the next entry follows them without a blank line, the ones in
@@ -33,16 +38,16 @@ then the entries are removed in all files that have them, or in none.
 they choose entries: with the path 'services[*].ports', --without
 'services[*].restart' is about the services that have no restart.
 
-With - as FILE, the changed text is printed. FILE:LINE is the value on this
-line.
-
-A .toml file is read and written as TOML, with the same paths.",
-    usage: "FILE PATH... [OPTIONS]\nFILE:LINE [OPTIONS]",
+Without PATH, --document removes a whole document with its comments. One at the
+top of the file stays, or a note says that it goes. FILE:LINE is the value on
+this line, also one of two equal keys. With - as FILE, the text is printed.",
+    usage: "FILE PATH... [OPTIONS]\nFILE:LINE [OPTIONS]\nFILE --document NUMBER|NAME [OPTIONS]",
     examples: "
   ymlio delete compose.yml services.db --dry-run
   ymlio delete compose.yml services.db
   ymlio delete compose.yml 'services.web.ports[0]' services.web.environment
   ymlio delete compose.yml 'services[*].privileged'   # in every service
+  ymlio delete k8s.yml --document Service/web   # the whole object
   ymlio delete k8s spec.replicas --where kind=Deployment   # all files in k8s
   kubectl get service web -o yaml | ymlio delete - status metadata.uid",
     define,
@@ -51,7 +56,7 @@ A .toml file is read and written as TOML, with the same paths.",
 
 fn define(command: Command) -> Command {
     let command = command
-        .arg(yaml_file().help("The YAML file, a folder or a pattern in quotes,\n- is standard input"))
+        .arg(yaml_file().help("The YAML file, a folder, a pattern in quotes, or -"))
         .arg(
             Arg::new("words")
                 .value_name("PATH")
@@ -60,7 +65,11 @@ fn define(command: Command) -> Command {
                 .help("The entries to remove"),
         )
         .arg(dry_run("Show the changed lines, write nothing"));
-    Choice::flags_for_changes(command)
+    let command = Choice::flags_for_changes(command.arg(json_format("How to show what changed")));
+    command.mut_args(|flag| match flag.get_id().as_str() {
+        "document" => flag.action(ArgAction::Append),
+        _ => flag,
+    })
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -73,6 +82,9 @@ fn run(call: &Call) -> Result<Answer> {
         wanted.push(Wanted::path(call, path)?);
     }
     if wanted.is_empty() {
+        if call.is_given("document") {
+            return delete_document(call, &named.file);
+        }
         return Err(Failure::wrong_use("PATH is missing"));
     }
     let request = Request {
@@ -80,6 +92,74 @@ fn run(call: &Call) -> Result<Answer> {
         choice: Choice::of_changes(call)?,
         options: SetOptions::default(),
         is_trial: call.has("dry-run"),
+        has_json: wants_json_of_changes(call, &named.file)?,
     };
     change(call, &named.file, &request)
+}
+
+/// Deletes one of several documents with the comments in it.
+fn delete_document(call: &Call, name: &str) -> Result<Answer> {
+    let (is_trial, has_json) = (call.has("dry-run"), wants_json_of_changes(call, name)?);
+    if call.values("document").len() > 1 {
+        // the numbers of the others can change with each one that goes
+        let message = "--document is there more than once, delete one document at a time";
+        return Err(Failure::wrong_use(message));
+    }
+    if is_several(name) {
+        let document = call.value("document").unwrap_or_default();
+        let tip = kind_and_name(&document).map(|[kind, object]| {
+            let (name, kind, object) = (shell_word(name), shell_word(&kind), shell_word(&object));
+            format!("ymlio paths {name} --where {kind} --where {object} names the file")
+        });
+        return Err(Failure::wrong_use("--document is for one file").tip(tip.unwrap_or_default()));
+    }
+    if !is_trial {
+        settle(name)?;
+    }
+    let source = Source::read(call, name)?;
+    let tree = source.any_tree()?;
+    if tree.is_toml() {
+        let message = "a TOML file has only one document, and that is the whole file";
+        return Err(Failure::new(message).in_file(source.shown_name()));
+    }
+    let (number, path) = Choice::of_changes(call)?.one(call, &source, &tree, &Wanted::path(call, "")?)?;
+    let name = document_name(&tree.document_title(number), number);
+    let title = if name == (number + 1).to_string() {
+        String::new()
+    } else {
+        format!(", {name},")
+    };
+    let old = tree.get(number, &path).map(|shown| shown.text).unwrap_or_default();
+    let in_file = |problem: Problem| Failure::from(problem).in_file(source.shown_name());
+    let mut editor = Editor::new(&tree).map_err(in_file)?;
+    editor.delete_document(number).map_err(in_file)?;
+    let after = editor.finish().map_err(in_file)?;
+    // an empty variable in a script can take the place of the path
+    say_note(format!(
+        "{}: document {}{title} is deleted",
+        source.shown_name(),
+        number + 1
+    ));
+    if !has_json {
+        return finish(&source, &tree, after, is_trial);
+    }
+    let change = FileChange {
+        place: source.shown_name().to_string(),
+        before: source.text.clone(),
+        after,
+        values: vec![ChangedValue {
+            document: number,
+            line: String::new(),
+            line_after: None,
+            place: path.clone(),
+            path,
+            old: Some(old),
+            new: None,
+            name: None,
+            to: None,
+        }],
+    };
+    let mut report = Report::default();
+    report.add(&change, is_trial);
+    finish_with(&source, &tree, change.after, &report, is_trial)
 }

@@ -3,7 +3,7 @@ use super::{is_toml_value, with_double_quotes};
 use crate::compare::{Data, compare};
 use crate::lint::{Rule, lint_toml};
 use crate::reader::Meaning;
-use crate::{Editor, Path, ReadAs, SetOptions, Tree, parse};
+use crate::{Editor, Path, Problem, ReadAs, SetOptions, SortOptions, Tree, parse};
 
 const CARGO: &str = "\
 # The license of this file
@@ -723,4 +723,27 @@ fn the_same_data_in_yaml_and_toml_is_no_difference() {
     let yaml = "a: 1\nb: [web, 1.50, true, \"1.10\"]\n1: x\nd: 2026-01-02\n";
     let toml = "a = 0x1\nb = [\"web\", 1.5, true, \"1.10\"]\nd = 2026-01-02\n";
     assert_eq!(compared(&parse(yaml), &parse_toml(toml)), ["- 1: x"]);
+}
+
+#[test]
+fn no_change_for_yaml_gets_a_toml_text() {
+    let tree = parse_toml(CARGO);
+    let path = |path: &str| path.parse::<Path>().unwrap();
+    let (name, new) = (path("package.name"), path("dependencies.name"));
+    let places = [(0, name.clone())];
+    let refused = |problem: Option<Problem>| assert_eq!(problem.map(|problem| problem.code), Some("only-yaml"));
+    let editor = || Editor::new(&tree).unwrap();
+    let in_document = |(_, problem): (usize, Problem)| problem;
+    refused(editor().rename_on_line(3, None, "title").err());
+    refused(editor().move_entry(0, &name, &new).err());
+    let moves = [
+        (0, name.clone(), new.clone()),
+        (0, path("package.version"), path("dependencies.version")),
+    ];
+    refused(editor().move_in_documents(&moves).err().map(in_document));
+    refused(editor().sort(&places, &SortOptions::default()).err().map(in_document));
+    refused(editor().delete_document(0).err());
+    refused(editor().delete_on_line(3, None).err());
+    refused(editor().replace(0, &name, "x").err());
+    refused(editor().patch(0, "[{op: remove, path: /package}]").err());
 }
