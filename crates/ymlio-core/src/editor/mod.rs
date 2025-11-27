@@ -176,7 +176,7 @@ impl<'t> Editor<'t> {
             .map_err(|(_, problem)| problem)
     }
 
-    pub(super) fn is_toml(&self) -> bool {
+    pub(crate) fn is_toml(&self) -> bool {
         self.syntax == Syntax::Toml
     }
 
@@ -236,7 +236,7 @@ impl<'t> Editor<'t> {
     }
 
     /// One place after the other. After a problem, nothing is changed.
-    pub(super) fn step_in_toml(
+    pub(crate) fn step_in_toml(
         &mut self,
         places: &[(usize, Path)],
         change: impl Fn(&str, usize, &Path) -> Result<Done>,

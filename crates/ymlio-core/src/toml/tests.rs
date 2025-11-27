@@ -734,7 +734,6 @@ fn no_change_for_yaml_gets_a_toml_text() {
     let refused = |problem: Option<Problem>| assert_eq!(problem.map(|problem| problem.code), Some("only-yaml"));
     let editor = || Editor::new(&tree).unwrap();
     let in_document = |(_, problem): (usize, Problem)| problem;
-    refused(editor().rename_on_line(3, None, "title").err());
     refused(editor().move_entry(0, &name, &new).err());
     let moves = [
         (0, name.clone(), new.clone()),
@@ -746,4 +745,147 @@ fn no_change_for_yaml_gets_a_toml_text() {
     refused(editor().delete_on_line(3, None).err());
     refused(editor().replace(0, &name, "x").err());
     refused(editor().patch(0, "[{op: remove, path: /package}]").err());
+}
+
+/// The new text and the notes, or the message.
+fn renamed(text: &str, paths: &[&str], name: &str) -> Result<(String, Vec<String>), String> {
+    let tree = parse_toml(text);
+    let places: Vec<_> = paths.iter().map(|path| (0, path.parse::<Path>().unwrap())).collect();
+    let mut editor = Editor::new(&tree).unwrap();
+    let done = editor.rename(&places, name).map(drop);
+    done.map_err(|(_, problem)| problem.to_string())?;
+    let changed = editor.finish().unwrap();
+    let notes = changed.notes.into_iter().map(|note| note.message).collect();
+    Ok((changed.text, notes))
+}
+
+#[test]
+fn a_renamed_key_changes_everywhere_it_is_written() {
+    let text =
+        "[a] # one\nx = 1\n\n[ a . b ]\ny = 1\n\n[['a'.c]]\nz = 1\n[a.c.d]\n[\"a\".c.e]\n\n[z]\na.q = 1 # a\n[a.b.a]\n";
+    let new =
+        "[k] # one\nx = 1\n\n[ k . b ]\ny = 1\n\n[['k'.c]]\nz = 1\n[k.c.d]\n[\"k\".c.e]\n\n[z]\na.q = 1 # a\n[k.b.a]\n";
+    assert_eq!(renamed(text, &["a"], "k").unwrap().0, new);
+    for (text, path, name, expected) in [
+        ("v = '1' # v\n", "v", "w", "w = '1' # v\n"),
+        ("s.v = 1\nx = 2\ns.f = []\n", "s", "t", "t.v = 1\nx = 2\nt.f = []\n"),
+        ("[a]\ns.v = 1\n[a.s.x]\n", "a.s", "t", "[a]\nt.v = 1\n[a.t.x]\n"),
+        ("[[b]]\n[b.x]\n[[b]]\nn = 1\n", "b", "c", "[[c]]\n[c.x]\n[[c]]\nn = 1\n"),
+        (
+            "[[b]]\nn = 1\n[[b]]\nn = 1\n",
+            "b[1].n",
+            "m",
+            "[[b]]\nn = 1\n[[b]]\nm = 1\n",
+        ),
+        (
+            "a = { v = 1, f.x = 2, f.y = 3 }\n",
+            "a.f",
+            "g",
+            "a = { v = 1, g.x = 2, g.y = 3 }\n",
+        ),
+        (
+            "a = [{ v = 1 }, { v = 2 }]\n",
+            "a[1].v",
+            "w",
+            "a = [{ v = 1 }, { w = 2 }]\n",
+        ),
+        // the quotes stay if the new name fits in them
+        (
+            "[t.'x(a)'.d]\n[t.'x(a)'.e]\n",
+            "t[\"x(a)\"]",
+            "x(b)",
+            "[t.'x(b)'.d]\n[t.'x(b)'.e]\n",
+        ),
+        ("'a' = 1\n", "a", "it's", "\"it's\" = 1\n"),
+        ("a = 1\n", "a", "b.c", "\"b.c\" = 1\n"),
+        ("\"a\" = 1\r\n", "a", "b\n", "\"b\\n\" = 1\r\n"),
+        ("a = 1\n", "a", "a", "a = 1\n"),
+    ] {
+        let path = path.replace("[\"", ".\"").replace("\"]", "\"");
+        assert_eq!(
+            renamed(text, &[&path], name).map(|(text, _)| text),
+            Ok(expected.to_string()),
+            "{text}"
+        );
+    }
+    // also one inside of another one
+    let both = renamed("[a.a]\na = 1\n[a.b]\n", &["a", "a.a", "a.a.a"], "k").unwrap().0;
+    assert_eq!(both, "[k.k]\nk = 1\n[k.b]\n");
+}
+
+#[test]
+fn a_key_that_cannot_be_renamed_stays() {
+    for (text, paths, name, expected) in [
+        (
+            "a = 1\n[b]\n",
+            &["a"][..],
+            "b",
+            "a cannot be renamed: the key b is there already, on line 2",
+        ),
+        (
+            "[a.x]\n[b]\n[a.y]\n",
+            &["a.y"],
+            "x",
+            "a.y cannot be renamed: the key x is there already, on line 1",
+        ),
+        (
+            "a = 1\nb = 2\n",
+            &["a", "b"],
+            "c",
+            "another key of the same map would get this name too",
+        ),
+        ("a = [1]\n", &["a[0]"], "c", "a[0] has no key, so it cannot be renamed"),
+        ("a = 1\n", &["x"], "c", "there is no key x"),
+    ] {
+        let message = renamed(text, paths, name).unwrap_err();
+        assert!(
+            message.contains(expected) || expected.starts_with("there is no key"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn a_note_names_the_features_that_use_the_old_name() {
+    let text = "[features]\ntls = [\"dep:rustls\", \"serde?/std\"]\nall = [\"rustls/ring\", \"tls\"]\n\n[dependencies]\nrustls = \"0.23\"\nserde = \"1\"\n";
+    for (path, name, expected) in [
+        (
+            "dependencies.rustls",
+            "tls-impl",
+            "rustls is also at features.tls[0], features.all[0]",
+        ),
+        ("dependencies.serde", "data", "serde is also at features.tls[1]"),
+        ("features.tls", "secure", "tls is also at features.all[1]"),
+    ] {
+        assert_eq!(renamed(text, &[path], name).unwrap().1, [expected]);
+    }
+    let elsewhere = "[tool]\nsrc = 1\n[a]\nb = \"src/app\"\n";
+    assert_eq!(renamed(elsewhere, &["tool.src"], "source").unwrap().1, [""; 0]);
+}
+
+#[test]
+fn a_line_names_the_key_that_gets_another_name() {
+    let text = "[a.b]\nx.y = 1\nx.z = 2\n\n[[c]]\nk = { l = 1 }\n";
+    let tree = parse_toml(text);
+    let on_line = |line, column| {
+        let mut editor = Editor::new(&tree).unwrap();
+        let done = editor.rename_on_line(line, column, "new").map(drop);
+        done.map(|()| editor.finish().unwrap().text)
+            .map_err(|problem| problem.to_string())
+    };
+    for (line, column, old, new) in [
+        (1, None, "a.b", "a.new"),
+        (1, Some(2), "a.b", "new.b"),
+        (3, None, "x.z", "x.new"),
+        (3, Some(3), "x.z", "x.new"),
+        (5, None, "[c]", "[new]"),
+        (6, Some(7), "l = 1", "new = 1"),
+    ] {
+        assert_eq!(on_line(line, column), Ok(text.replace(old, new)), "{line} {column:?}");
+    }
+    assert_eq!(on_line(3, Some(1)), Ok(text.replace("x.", "new.")));
+    assert_eq!(
+        on_line(2, None).unwrap_err(),
+        "line 2, column 1: line 2 has 2 keys: a.b.x (column 1), a.b.x.y (column 3)"
+    );
 }

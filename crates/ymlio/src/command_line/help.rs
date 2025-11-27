@@ -65,7 +65,7 @@ pub(crate) fn front_page(ink: Ink) -> String {
     page.push_str(&format!(
         "\n{}\n  A path such as services.web.ports[0] leads to a value, and so does a line: compose.yml:14\n  \
          [*] is every entry and [**] any depth, in a file or a folder.\n  \
-         get, paths, set, delete, lint, diff and log also read TOML in a .toml file.\n  \
+         get, paths, set, delete, rename, lint, diff and log also read TOML in a .toml file.\n  \
          The file name - is standard input. Data and messages never mix.\n  \
          JSON files such as package.json and tsconfig.json work too, and keep their comments.\n  \
          ymlio FILE takes --theme dark|light|terminal and --no-mouse too.\n  \

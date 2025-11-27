@@ -17,11 +17,11 @@ use crate::text::Span;
 use crate::tree::{Comment, Kind, NodeId, Tree};
 
 /// A text with the edits that lead to it.
-struct Plan {
-    edits: Vec<Edit>,
-    notes: Vec<Note>,
-    change: Change,
-    expected: Data,
+pub(super) struct Plan {
+    pub(super) edits: Vec<Edit>,
+    pub(super) notes: Vec<Note>,
+    pub(super) changes: Vec<Change>,
+    pub(super) expected: Data,
 }
 
 pub(crate) fn set(text: &str, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
@@ -75,13 +75,13 @@ pub(crate) fn finish(
 }
 
 /// Reads the new text again. Its data and its comments have to be the expected ones.
-fn prove(tree: &Tree, plan: Plan) -> Result<Done> {
+pub(super) fn prove(tree: &Tree, plan: Plan) -> Result<Done> {
     let text = apply(tree.text(), &plan.edits)?;
     let checked = compare(tree, &plan, &text)?;
     Ok(Done {
         text,
         checked,
-        changes: vec![plan.change],
+        changes: plan.changes,
         notes: plan.notes,
     })
 }
@@ -130,7 +130,7 @@ fn places_after(edits: &[Edit]) -> Vec<Span> {
     sorted.into_iter().map(place).collect()
 }
 
-fn root(tree: &Tree) -> Result<NodeId> {
+pub(super) fn root(tree: &Tree) -> Result<NodeId> {
     tree.first_root()
         .ok_or_else(|| Problem::new("no-such-document", "the text is empty", ""))
 }
@@ -305,12 +305,12 @@ fn replace(tree: &Tree, path: &Path, found: &Found, value: &str, read_as: ReadAs
     Ok(Plan {
         edits,
         notes,
-        change: change(path, Action::Replace(new.text)),
+        changes: vec![change(path, Action::Replace(new.text))],
         expected,
     })
 }
 
-fn change(path: &Path, action: Action) -> Change {
+pub(super) fn change(path: &Path, action: Action) -> Change {
     Change {
         document: 0,
         path: path.clone(),
@@ -463,7 +463,7 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
     Ok(Plan {
         edits: adding.edits()?,
         notes,
-        change,
+        changes: vec![change],
         expected,
     })
 }
@@ -740,7 +740,7 @@ fn space_of<'text>(tree: &Tree<'text>, line: &Statement) -> &'text str {
 }
 
 /// The key of a value.
-fn key_of(tree: &Tree, value: NodeId) -> Option<NodeId> {
+pub(super) fn key_of(tree: &Tree, value: NodeId) -> Option<NodeId> {
     let map = tree.parent(value)?;
     tree.entries(map).find(|(_, other)| *other == value).map(|(key, _)| key)
 }
@@ -822,7 +822,7 @@ fn remove(tree: &Tree, path: &Path) -> Result<Plan> {
     Ok(Plan {
         edits,
         notes,
-        change: change(path, Action::Delete),
+        changes: vec![change(path, Action::Delete)],
         expected,
     })
 }

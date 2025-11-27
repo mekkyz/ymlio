@@ -332,7 +332,8 @@ impl<'text> Reader<'text> {
                 _ => return self.twice(*last),
             },
         };
-        self.state(true, span, &keys, table);
+        let statement = self.state(true, span, &keys, table);
+        self.layout.statements.push(statement);
         Ok(table)
     }
 
@@ -367,13 +368,13 @@ impl<'text> Reader<'text> {
         )
     }
 
-    fn state(&mut self, is_header: bool, span: Span, keys: &[NodeId], node: NodeId) {
-        self.layout.statements.push(Statement {
+    fn state(&self, is_header: bool, span: Span, keys: &[NodeId], node: NodeId) -> Statement {
+        Statement {
             is_header,
             span,
             keys: keys.iter().map(|key| self.nodes[*key].span).collect(),
             node,
-        });
+        }
     }
 
     /// Reads `key = value`.
@@ -405,8 +406,11 @@ impl<'text> Reader<'text> {
         self.append(table, *last);
         let value = self.value(table)?;
         self.keys.insert(name, value);
+        let statement = self.state(false, Span::new(start, self.at), &keys, value);
         if is_statement {
-            self.state(false, Span::new(start, self.at), &keys, value);
+            self.layout.statements.push(statement);
+        } else {
+            self.layout.in_brackets.push(statement);
         }
         Ok(())
     }

@@ -49,7 +49,7 @@ services.db	{1 key}
 ```
 
 The same commands work in [JSON files](json.md) such as `tsconfig.json`, also with comments, and what they write there is always JSON.
-In [TOML files](toml.md) such as `Cargo.toml`, `get`, `paths`, `set`, `delete`, `lint`, `diff` and `log` work.
+In [TOML files](toml.md) such as `Cargo.toml`, `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` work.
 
 ## Try it first
 

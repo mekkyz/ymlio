@@ -75,23 +75,38 @@ impl Data {
         true
     }
 
+    /// The value at a path, to change what is in it.
+    fn inside(&mut self, path: &Path) -> Option<&mut Data> {
+        let mut here = self;
+        for step in path.steps() {
+            here = match here {
+                Data::Map(entries) => step.as_key().and_then(|key| entries.get_mut(key))?,
+                Data::List(items) => match step.as_position() {
+                    Some(Position::At(index)) => items.get_mut(index)?,
+                    _ => return None,
+                },
+                Data::Single(..) => return None,
+            };
+        }
+        Some(here)
+    }
+
+    pub(super) fn rename(&mut self, path: &Path, name: &str) -> bool {
+        let found = path
+            .split_last()
+            .and_then(|(around, last)| Some((self.inside(&around)?, last)));
+        let Some((Data::Map(entries), last)) = found else {
+            return false;
+        };
+        let value = last.as_key().and_then(|key| entries.remove(key));
+        value.is_some_and(|value| entries.insert(name.to_string(), value).is_none())
+    }
+
     pub(super) fn delete(&mut self, path: &Path) -> bool {
         let Some((around, last)) = path.split_last() else {
             return false;
         };
-        let mut here = self;
-        for step in around.steps() {
-            let next = match here {
-                Data::Map(entries) => step.as_key().and_then(|key| entries.get_mut(key)),
-                Data::List(items) => match step.as_position() {
-                    Some(Position::At(index)) => items.get_mut(index),
-                    _ => None,
-                },
-                Data::Single(..) => None,
-            };
-            let Some(next) = next else { return false };
-            here = next;
-        }
+        let Some(here) = self.inside(&around) else { return false };
         match (here, last.as_position()) {
             (Data::Map(entries), _) => last.as_key().is_some_and(|key| entries.remove(key).is_some()),
             (Data::List(items), Some(Position::At(index))) if index < items.len() => {

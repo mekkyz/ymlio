@@ -290,6 +290,13 @@ impl Tree<'_> {
 
     /// The value of the key on a line. An item without a key is returned too.
     pub(crate) fn value_of_key(&self, line: usize, column: Option<usize>) -> Result<NodeId> {
+        if self.is_toml() {
+            let range = self.range_of_line(line)?;
+            let at = column.map(|column| self.offset_in(&range, column));
+            if let Some(value) = self.value_of_key_in_toml(&range, at) {
+                return Ok(value);
+            }
+        }
         if column.is_none() {
             let range = self.range_of_line(line)?;
             let on_line = self.entries_in(&range);
@@ -314,6 +321,14 @@ impl Tree<'_> {
         Ok(value)
     }
 
+    fn offset_in(&self, line: &Range<usize>, column: usize) -> usize {
+        let content = self.text().get(line.clone()).unwrap_or_default();
+        // it is no column, see Lines::place
+        let content = content.strip_prefix(BYTE_ORDER_MARK).unwrap_or(content);
+        let before: usize = content.chars().take(column.saturating_sub(1)).map(char::len_utf8).sum();
+        line.end - content.len() + before
+    }
+
     fn range_of_line(&self, line: usize) -> Result<Range<usize>> {
         range_of_line(self.text(), line).ok_or_else(|| {
             let count = self.place(u32::try_from(self.text().len()).unwrap_or(u32::MAX)).line;
@@ -332,13 +347,7 @@ impl Tree<'_> {
         }
         let on_line = self.entries_in(&range);
         let entry = match column {
-            Some(column) => {
-                let content = self.text().get(range.clone()).unwrap_or_default();
-                // it is no column, see Lines::place
-                let content = content.strip_prefix(BYTE_ORDER_MARK).unwrap_or(content);
-                let before: usize = content.chars().take(column.saturating_sub(1)).map(char::len_utf8).sum();
-                at_place(&on_line, range.end - content.len() + before)
-            }
+            Some(column) => at_place(&on_line, self.offset_in(&range, column)),
             None => {
                 let mut values = on_line.iter().filter(|entry| entry.is_single);
                 match (values.next(), values.count()) {

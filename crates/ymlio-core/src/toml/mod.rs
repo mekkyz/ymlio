@@ -4,6 +4,7 @@ mod data;
 mod edit;
 mod json;
 mod reader;
+mod rename;
 mod scalar;
 #[cfg(feature = "second-opinion")]
 pub(crate) mod second_opinion;
@@ -15,6 +16,7 @@ pub(crate) use edit::{delete, finish, set};
 pub(crate) use json::from_json;
 pub use json::is_toml_value;
 pub use reader::parse_toml;
+pub(crate) use rename::rename;
 pub(crate) use scalar::{is_bare_key, value};
 pub(crate) use show::get;
 
@@ -116,6 +118,8 @@ pub(crate) struct Statement {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Layout {
     pub(crate) statements: Vec<Statement>,
+    /// The keys with their values inside of `{ }`.
+    pub(crate) in_brackets: Vec<Statement>,
     pub(crate) origins: HashMap<NodeId, Origin>,
 }
 
@@ -127,6 +131,10 @@ impl Tree<'_> {
 
     pub(crate) fn statements(&self) -> &[Statement] {
         self.toml.as_ref().map_or(&[], |layout| &layout.statements)
+    }
+
+    pub(crate) fn pairs_in_brackets(&self) -> &[Statement] {
+        self.toml.as_ref().map_or(&[], |layout| &layout.in_brackets)
     }
 
     pub(crate) fn origin(&self, id: NodeId) -> Option<Origin> {

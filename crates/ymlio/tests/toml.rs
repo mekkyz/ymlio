@@ -121,8 +121,6 @@ fn other_commands_do_not_touch_toml() {
         vec!["patch", "one/Cargo.toml", "two/a.yml"],
         vec!["why", "one/Cargo.toml", "package.name"],
         vec!["merge", "one/Cargo.toml", "one/Cargo.toml", "two/Cargo.toml"],
-        vec!["rename", "one/Cargo.toml", "package.name", "title"],
-        vec!["rename", "*/Cargo.toml", "package.name", "title"],
         vec!["move", "one/Cargo.toml", "package.name", "dependencies.name"],
         vec!["move", "*/Cargo.toml", "package.name", "dependencies.name"],
         vec!["sort", "one/Cargo.toml", "package"],
@@ -130,7 +128,8 @@ fn other_commands_do_not_touch_toml() {
         vec!["split", "one/Cargo.toml", "--json"],
         vec!["combine", "--into", "one/Cargo.toml", "one"],
     ] {
-        let message = "Cargo.toml: this is TOML, and only get, paths, set, delete, lint, diff and log can read it";
+        let message =
+            "Cargo.toml: this is TOML, and only get, paths, set, delete, rename, lint, diff and log can read it";
         place.run(&command).says(2, &[message]);
     }
     assert_eq!(place.read("one/Cargo.toml"), ONE);
@@ -319,4 +318,35 @@ fn changes_and_errors_can_be_json() {
         "null"
     );
     assert_eq!(command(&["set", "*/Cargo.toml", "package.license", "MIT"]), "null");
+}
+
+#[test]
+fn a_table_gets_another_name_in_all_its_headers() {
+    let text = "[dependencies.log] # why\nversion = \"1\"\n\n[features]\nall = [\"dep:log\"]\n\n[dependencies]\nserde = \"1\"\n";
+    let place = Workplace::new(&[("a/Cargo.toml", text), ("b/Cargo.toml", ONE)]);
+    let note = "note: a/Cargo.toml: line 5: log is also at features.all[0], nothing changes there";
+    let rename = ["rename", "a/Cargo.toml", "dependencies.log", "logging"];
+    place
+        .run(&rename)
+        .says(0, &[note, "changed a/Cargo.toml (1 line changed"]);
+    assert_eq!(place.read("a/Cargo.toml"), text.replace("s.log]", "s.logging]"));
+    place.run(&rename).says(0, &[]);
+    let many = ["rename", "*/Cargo.toml", "dependencies", "dev-dependencies"];
+    let listed = "a/Cargo.toml:1  dependencies  renamed to dev-dependencies\nb/Cargo.toml:5  dependencies  renamed to dev-dependencies\n";
+    place.run(&many).expect(0, "", &[listed]);
+    let new = text.replace("s.log]", "s.logging]").replace("[dep", "[dev-dep");
+    assert_eq!(place.read("a/Cargo.toml"), new);
+    let json = ["rename", "b/Cargo.toml:1", "project", "--format", "json"];
+    let change = "\"path\": \"package\", \"change\": \"removed\", \"old_line\": 1},\n    \
+                  {\"file\": \"b/Cargo.toml\", \"document\": null, \"path\": \"project\", \"change\": \"added\", \"new_line\": 1}";
+    let ran = place.run(&json);
+    assert!(ran.code == 0 && ran.output.contains(change), "{}", ran.output);
+    let quoted = ["rename", "b/Cargo.toml", "project.name", "'the name'"];
+    let message = "did you mean ymlio rename b/Cargo.toml project.name 'the name'";
+    place
+        .run(&quoted)
+        .says(2, &["the quotes in 'the name' would be a part of the new key", message]);
+    let there = ["rename", "b/Cargo.toml", "project.name", "version"];
+    let message = "b/Cargo.toml: project.name cannot be renamed: the key version is there already, on line 3";
+    place.run(&there).says(2, &[message]);
 }

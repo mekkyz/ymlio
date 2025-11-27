@@ -13,6 +13,7 @@ use crate::problem::{Advice, Note, Problem, Result};
 use crate::reader::{Meaning, read};
 use crate::suggest::path_of;
 use crate::template;
+use crate::toml;
 use crate::tree::{Kind, NodeId, Style, Tree};
 use crate::write::{Spot, double_quoted, is_json, is_unsafe, parse_value, quoted_if_needed, single_quoted};
 use std::collections::{HashMap, HashSet};
@@ -20,6 +21,9 @@ use std::collections::{HashMap, HashSet};
 impl Editor<'_> {
     /// Gives the keys at these paths another name, all of them or none.
     pub fn rename(&mut self, places: &[(usize, Path)], name: &str) -> InDocument<&mut Self> {
+        if self.is_toml() {
+            return self.step_in_toml(&[(0, Path::default())], |text, _, _| toml::rename(text, places, name));
+        }
         self.step_in_documents(|text| {
             let key = |(document, path): &(usize, Path)| {
                 let found = template::own_value(text, *document, path);
@@ -33,6 +37,10 @@ impl Editor<'_> {
 
     /// Gives the key on a line another name, also if its map has the same key twice. Lines and columns count from 1.
     pub fn rename_on_line(&mut self, line: usize, column: Option<usize>, name: &str) -> Result<&mut Self> {
+        if self.is_toml() {
+            let place = toml::parse_toml(self.text()).locate_key(line, column)?;
+            return self.rename(&[place], name).map_err(|(_, problem)| problem);
+        }
         self.step(|text| {
             let value = text.tree.value_of_key(line, column)?;
             let key = named_key(text, value, path_of(text.tree, value))?;
@@ -329,10 +337,14 @@ fn note_elsewhere((tree, after): (&Tree, &Tree), keys: &[Key]) -> Option<Note> {
     let twice = |key: &Key| tree.entries(key.map).map(|(key, _)| key).collect::<Vec<_>>();
     let left_out: HashSet<NodeId> = keys.iter().flat_map(twice).collect();
     let name = tree.value(keys.first()?.id);
-    let is_name =
-        |id: &NodeId| tree.node(*id).kind == Kind::Scalar && tree.value(*id) == name && !left_out.contains(id);
+    let is_name = |id: NodeId| tree.node(id).kind == Kind::Scalar && tree.value(id) == name && !left_out.contains(&id);
+    note_about((tree, after), &name, is_name)
+}
+
+/// The places that `is_name` finds.
+pub(crate) fn note_about((tree, after): (&Tree, &Tree), name: &str, is_name: impl Fn(NodeId) -> bool) -> Option<Note> {
     const MOST_SHOWN: usize = 5;
-    let mut found = tree.roots().flat_map(|root| tree.below(root)).filter(is_name);
+    let mut found = tree.roots().flat_map(|root| tree.below(root)).filter(|id| is_name(*id));
     let places: Vec<NodeId> = found.by_ref().take(MOST_SHOWN).collect();
     let first = *places.first()?;
     let names: Vec<String> = places.iter().map(|id| path_of(after, *id).to_string()).collect();
@@ -340,7 +352,7 @@ fn note_elsewhere((tree, after): (&Tree, &Tree), keys: &[Key]) -> Option<Note> {
         0 => String::new(),
         count => format!(" and in {}", plural(count, "more place")),
     };
-    let note = Note::new(format!("{} is also at {}{more}", shown(&name), names.join(", ")));
+    let note = Note::new(format!("{} is also at {}{more}", shown(name), names.join(", ")));
     Some(note.at(tree.place_of(first)).advise(Advice::ChangeOthers))
 }
 

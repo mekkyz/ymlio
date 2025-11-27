@@ -63,6 +63,29 @@ $ ymlio set Cargo.toml 'bin[+]' '{ name = "backup" }' --dry-run
 dry run, nothing was written (3 lines added, 13 stay exactly as they are)
 ```
 
+`rename` gives a table its new name in every header, also in one such as `[bin.part]`:
+
+```console
+$ ymlio rename Cargo.toml bin example --dry-run
+--- Cargo.toml
++++ Cargo.toml (changed)
+@@ -6,8 +6,8 @@
+ [dependencies]
+ serde = { version = "1.0", features = ["derive"] }
+ 
+-[[bin]]
++[[example]]
+ name = "server"
+ 
+-[[bin]]
++[[example]]
+ name = "worker"
+dry run, nothing was written (2 lines added, 2 removed, 11 stay exactly as they are)
+```
+
+If the name of a dependency or a feature is also in `[features]`, such as in `"dep:serde"` or `"serde/derive"`, a note says where. It stays
+as it is.
+
 A pattern in quotes changes many files, all of them or none:
 
 <!-- not run: needs a workspace with several packages -->
@@ -153,7 +176,7 @@ Before a file is written, the new text is read twice, by ymlio and by
 
 ## What does not work yet
 
-- Only `get`, `paths`, `set`, `delete`, `lint`, `diff` and `log` know TOML. All other commands and the interactive view say so and change nothing.
+- Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know TOML. All other commands and the interactive view say so and change nothing.
 - Standard input (`-`) is read as YAML, because it has no name. Only `diff` reads it like the other file.
 - `Cargo.lock`, `poetry.lock` and `uv.lock` are TOML too, but ymlio reads only a file that ends with `.toml` as TOML.
 - If the parts of a table stand apart in the file, `log --patch` shows only the first part when the whole table comes or goes.
