@@ -22,11 +22,14 @@ const withBreaks = (rendered) => ({
 
 const siteOf = ({ site, base }) => new URL(base.replace(/\/?$/, "/"), site).href;
 
-/** A table with many columns scrolls on phones, also with the keys, and its numbers stay on one line. */
+/** Code beside code, as in a comparison of two libraries. */
+const isOnlyCode = (table) => /<td><code[^<>]*>[^<]*<\/code><\/td>\s*<td><code[^<>]*>[^<]*<\/code><\/td>/.test(table.replaceAll("<wbr>", ""));
+
+/** A table with many columns or only code scrolls on phones, also with the keys, and its numbers stay on one line. */
 const withWideTables = (rendered) => ({
   ...rendered,
   html: rendered.html.replace(/<table>.*?<\/table>/gs, (table) =>
-    table.split("<th>").length > 4
+    table.split("<th>").length > 4 || isOnlyCode(table)
       ? table.replace("<table>", '<table tabindex="0">').replace(/\d[\d.]* (?:of \d+|ms|s|MB)\b/g, '<span class="whole">$&</span>')
       : table,
   ),

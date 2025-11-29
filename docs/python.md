@@ -157,7 +157,7 @@ before `save`, and the file stays as it was. If you catch it, open the file agai
 | a text in place of a date | `yaml=True` writes a date, and `replace=True` a text |
 | a single value in place of a whole list or map | `replace=True` |
 | a new key that is most likely a typo, such as `iamge` | `create=True` |
-| a new key below one that is missing too, such as `services.cache.image` | `create=True` adds all of them |
+| a new key below one that is missing too, such as `cache.image` | `create=True` adds all of them |
 
 Any other new key is added without a question. `doc.notes` is a list of what you may want to know about the changes, such as a new key, each
 with a `message` and a `line`. Nothing is printed.
@@ -188,7 +188,7 @@ Each problem has a `code`, one word that stays also when a message changes:
 | `other-type` | the new value has another type than the old one, see the table above |
 | `wrong-value` | the new value cannot be written, such as `None` in TOML |
 | `alias` | the value comes from an alias such as `*base`, so change it at the anchor |
-| `template` | only a template action such as `{{ .Values.image }}` knows the value |
+| `template` | only a template action such as `{{ .Values.tag }}` knows the value |
 | `file-changed` | somebody else has changed or removed the file since `open` |
 | `not-written` | the file cannot be written, for example because it is read-only |
 | `no-file` | `save` without a file |
