@@ -6,7 +6,7 @@ use super::{Entry, Group, json_format, path_word, switch, wants_json, yaml_files
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
-use crate::output::{plural, print_text, say_note};
+use crate::output::{plural, print_text, say_note, say_notes};
 use crate::places::{Choice, Named, Wanted, document_name, document_names, line_of};
 use clap::Command;
 use ymlio_core::{Kind, NodeId, Path, Tree};
@@ -18,8 +18,8 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Print values",
     text: "
 A single value is printed without its quotes, a map or a list as it is in the
-file. Values that come from aliases and merge keys (<<) are found too. If an
-alias in a map leads out of it, its value is written out in full.
+file, but with the values of its aliases. '' is the whole file without the
+comments around it. Values from aliases and merge keys (<<) are found too.
 
 Keys are separated by dots, and items of a list are counted from [0]: ports[0]
 or ports.0, or containers[name=web] for the item with this name. Keys with dots
@@ -107,8 +107,9 @@ fn run(call: &Call) -> Result<Answer> {
         add_as_json(&mut entries, source.shown_name(), &tree, &found).map_err(wrong)?;
         return entries.print();
     }
-    let text = text_of(&tree, document, &path).map_err(wrong)?;
-    print_text(&with_line_break(text))?;
+    let shown = tree.get(document, &path).map_err(wrong)?;
+    say_notes(source.shown_name(), &shown.notes);
+    print_text(&with_line_break(shown.single.unwrap_or(shown.text)))?;
     Ok(Answer::Fine)
 }
 
@@ -145,9 +146,10 @@ fn print_several(call: &Call, question: &Question) -> Result<Answer> {
             && !question.is_folder
             && question.address.count_stars() == 0
         {
-            let value = text_of(file.tree, found.document, &found.path);
-            let value = value.map_err(|problem| Failure::from(problem).in_file(file.name))?;
-            text += &with_line_break(value);
+            let shown = file.tree.get(found.document, &found.path);
+            let shown = shown.map_err(|problem| Failure::from(problem).in_file(file.name))?;
+            say_notes(file.name, &shown.notes);
+            text += &with_line_break(shown.single.unwrap_or(shown.text));
             return Ok(());
         }
         for found in &file.found {

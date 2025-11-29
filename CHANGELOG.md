@@ -54,6 +54,8 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
   or `operator` tells them apart.
 - If `set` looks for the old value and the new one is there already, as in `ymlio set k8s spec.replicas 3 --where spec.replicas=1` the second
   time, the error says so. The exit code is still 2.
+- A note of `ymlio get` says if the printed text is not quite the one in the file: `get FILE ''` leaves out the comments at the top and at the
+  end, and the value of an alias is written out.
 - `ymlio --help` says how to change a folder, one of several documents, or a new item, and `ymlio FILE --help` shows this page too.
 - If only the key of a line is different, the messages and the preview count it as one changed line, and not as one removed and one added.
 - If `delete` or `combine` takes away a line that is switched off, such as `# password: x`, the note shows only `# password: ...`.
