@@ -60,7 +60,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         (files, left_out) = find_yaml(call, word)?;
     }
     if files.is_empty() {
-        return Err(no_yaml_in(word));
+        return Err(no_yaml_in(call, word));
     }
     let (mut changes, mut failures, mut count) = (Vec::new(), Vec::new(), Count::new(request));
     let (mut links, mut report) = (0, Report::default());

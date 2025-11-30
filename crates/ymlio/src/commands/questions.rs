@@ -7,7 +7,7 @@ use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, no_yaml_in, shown_name};
 use crate::output::{plural, say_note};
 use crate::places::{Choice, Named, Places, Wanted};
-use crate::search::find_most_yaml;
+use crate::search::find_yaml_to_show;
 use crate::spelling::{Spelling, no_language};
 use ymlio_core::suggest::needs_language;
 use ymlio_core::{Address, Found, Match, Path, Problem, Tree};
@@ -98,13 +98,13 @@ impl<'call> Question<'call> {
             failures: Vec::new(),
         };
         let files: Vec<String> = if self.is_folder {
-            let found = find_most_yaml(self.call, &self.word, &[], &mut rest.failures);
+            let found = find_yaml_to_show(self.call, &self.word, &mut rest.failures);
             found.into_iter().map(|file| file.place).collect()
         } else {
             vec![self.word.clone()]
         };
         if files.is_empty() && rest.failures.is_empty() {
-            return Err(no_yaml_in(&self.word));
+            return Err(no_yaml_in(self.call, &self.word));
         }
         let typed = match &self.wanted {
             Wanted::Path { typed, .. } | Wanted::Line { typed, .. } => typed,

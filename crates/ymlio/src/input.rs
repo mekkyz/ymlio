@@ -5,6 +5,7 @@ use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
 use crate::output::say_messages;
+use crate::search::json_left_out;
 use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
@@ -88,9 +89,10 @@ pub(crate) fn is_known_name(name: &str) -> bool {
     is_yaml_name(name) || Json::of_name(name).is_named()
 }
 
-pub(crate) fn no_yaml_in(place: &str) -> Failure {
-    Failure::new(format!("there are no .yml or .yaml files in {place}"))
-        .tip("JSON files are only found with a pattern that ends with .json, such as '**/*.json'")
+pub(crate) fn no_yaml_in(call: &Call, place: &str) -> Failure {
+    let tip = json_left_out(call, place, &[])
+        .unwrap_or_else(|| "JSON files are only found with a pattern that ends with .json, such as '**/*.json'".into());
+    Failure::new(format!("there are no .yml or .yaml files in {place}")).tip(tip)
 }
 
 pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
