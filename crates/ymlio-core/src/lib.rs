@@ -33,6 +33,7 @@ mod entries;
 mod expected;
 mod find;
 mod fold;
+pub mod gitlab;
 mod invisible;
 pub mod json;
 mod json_comments;

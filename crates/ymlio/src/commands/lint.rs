@@ -48,6 +48,7 @@ only checked for a merge conflict.",
   ymlio lint --ignore boolean-word,lost-zero compose.yml
   ymlio lint --exclude vendor,node_modules .
   ymlio lint --format github .   # notes at the lines of a pull request
+  ymlio lint --format gitlab . > gl-code-quality-report.json
   ymlio lint --format sarif . > lint.sarif || true
   helm template . | ymlio lint -",
     define,
@@ -66,7 +67,7 @@ fn define(command: Command) -> Command {
         .arg(option(
             "format",
             "FORMAT",
-            "How to show it: text, json, github or sarif",
+            "How to show it: text, json, github, gitlab or sarif",
         ))
         .arg(
             option("ignore", "RULE,...", "Leave out the findings of these rules")
@@ -222,7 +223,7 @@ fn format(call: &Call) -> Result<Format> {
     };
     let mut formats = Format::ALL.into_iter();
     formats.find(|format| format.name() == name).ok_or_else(|| {
-        let message = format!("--format is text, json, github or sarif, not \"{name}\"");
+        let message = format!("--format is text, json, github, gitlab or sarif, not \"{name}\"");
         call.unknown_word(message, &name, &Format::ALL.map(Format::name))
     })
 }

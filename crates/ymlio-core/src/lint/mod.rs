@@ -12,6 +12,7 @@ pub(crate) use plain::{check as trap_in_word, show_float};
 
 use crate::anchors::MergeKey;
 use crate::double_keys::DoubleKey;
+use crate::gitlab::line_key;
 use crate::lines::{lines, slice};
 use crate::parser::template::has_marks;
 use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, parse_json, parse_with};
@@ -227,6 +228,8 @@ pub struct Finding {
     pub fix: String,
     /// The line hash of GitHub code scanning, set by [`lint`] but not by [`check`].
     pub line_hash: String,
+    /// The [`line_key`] of the line, set by [`lint`] but not by [`check`].
+    pub line_key: u64,
 }
 
 /// The result for one file.
@@ -348,9 +351,17 @@ fn add_line_hashes(text: &str, findings: &mut [Finding]) {
         return;
     }
     let hashes = line_hash::line_hashes(text);
+    let texts: Vec<&str> = lines(text).collect();
+    // many findings can be in one long line
+    let mut last = (0, 0);
     for finding in findings {
-        let hash = hashes.get(finding.place.line - 1);
+        let line = finding.place.line;
+        let hash = hashes.get(line - 1);
         finding.line_hash = hash.cloned().unwrap_or_default();
+        if last.0 != line {
+            last = (line, line_key(texts.get(line - 1).copied().unwrap_or_default()));
+        }
+        finding.line_key = last.1;
     }
 }
 
@@ -405,6 +416,7 @@ fn about_the_file(place: Place, message: impl Into<String>, fix: &str) -> Findin
         message: message.into(),
         fix: fix.into(),
         line_hash: String::new(),
+        line_key: 0,
     }
 }
 
@@ -796,6 +808,7 @@ impl<'tree> Linter<'tree, '_> {
                     message: trap.message,
                     fix: trap.fix,
                     line_hash: String::new(),
+                    line_key: 0,
                 }
             })
             .collect()

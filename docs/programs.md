@@ -319,7 +319,8 @@ $ ymlio lint compose.yml --format json 2> /dev/null
 ]
 ```
 
-If a file cannot be opened, the list has the findings of the others, and the exit code is 2. GitHub code scanning wants `--format sarif`.
+If a file cannot be opened, the list has the findings of the others, and the exit code is 2. GitHub code scanning wants `--format sarif`,
+and GitLab `--format gitlab`.
 
 <!-- run
 git init -q && git add compose.yml
