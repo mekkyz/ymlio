@@ -1,4 +1,10 @@
-# The program needs nothing else, so the image holds only the program.
+# For jobs that run inside of the image, as in GitLab. They need a shell, and "apk add git" adds git.
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS alpine
+ARG TARGETPLATFORM
+COPY $TARGETPLATFORM/ymlio /usr/local/bin/ymlio
+WORKDIR /work
+
+# The program needs nothing else, so the image holds only the program. It is the last one, so it needs no --target.
 FROM scratch
 ARG TARGETPLATFORM
 COPY $TARGETPLATFORM/ymlio /ymlio
