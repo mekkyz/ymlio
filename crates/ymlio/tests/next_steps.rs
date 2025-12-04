@@ -75,3 +75,64 @@ fn an_entry_that_stays_where_it_is_has_a_way_on() {
         ],
     );
 }
+
+#[test]
+fn a_wrong_file_or_document_has_a_way_on() {
+    let mut place = Workplace::new(&[
+        ("a.yml", "a: 1\nb: 2\n"),
+        ("parts/a.yml", "1\n"),
+        ("none/empty/.keep", ""),
+        ("two.yml", "a: 1\n---\nb: 1\n"),
+        ("brackets.yml", "{a: 1}\n"),
+        ("l.jsonl", "{\"a\": 1}\n{\"a\": 2}\n"),
+    ]);
+    std::fs::remove_file(place.path("none/empty/.keep")).unwrap();
+    // the folder of the tests is in the repository of ymlio
+    let around = place.path("").parent().unwrap().display().to_string();
+    place.set("GIT_CEILING_DIRECTORIES", &around);
+    check(
+        &place,
+        &[
+            (
+                &["combine", "none", "-o", "x.yml"],
+                "there are no files to combine",
+                "name the files or a folder that has some",
+            ),
+            (
+                &["check", "a.yml", "parts/a.yml"],
+                "parts/a.yml is a file and not the folder with the parts",
+                "did you mean ymlio check a.yml parts",
+            ),
+            (
+                &["combine", "two.yml", "--into", "a.yml"],
+                "two.yml is a file and not the folder with the parts",
+                "name the folder that ymlio split has made",
+            ),
+            (
+                &["combine", "a.yml", "-o", "brackets.yml", "--extend"],
+                "files can only be added to a map with one key on each line",
+                "write the map without the brackets first",
+            ),
+            (
+                &["split", "l.jsonl", "--json"],
+                "only a single value can be taken apart",
+                "write one of them to its own file with ymlio get FILE '' --document 1",
+            ),
+            (
+                &["get", "two.yml:3", "--document", "1"],
+                "two.yml:3 is not in document 1",
+                "it is in document 2, check the line or leave out --document",
+            ),
+            (
+                &["set", "two.yml:3", "2", "--where", "a=1"],
+                "two.yml:3 is in a document without a=1",
+                "check the line and the condition",
+            ),
+            (
+                &["log", "a.yml", "a"],
+                "the file is not in a git repository",
+                "a history starts with 'git init' and a first commit",
+            ),
+        ],
+    );
+}
