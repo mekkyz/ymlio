@@ -462,9 +462,9 @@ no findings in 1 file
 
 In a path, `**` means any number of folders, or none, such as `'k8s/**/test/*.yml'`. What is left out is never opened.
 
-`--format github` shows the findings [in a pull request on GitHub](github-actions.md), and `--format gitlab` writes the report for a merge
-request on GitLab. In both, and with `--format sarif`, `syntax` and `unknown-alias` are errors and all other rules are warnings. The exit
-code is 1 for both kinds. If a file cannot be opened, `lint` names it, checks the others and ends with exit code 2.
+`--format github` shows the findings [in a pull request on GitHub](github-actions.md), and `--format gitlab` writes the report for [a merge
+request on GitLab](gitlab.md). In both, and with `--format sarif`, `syntax` and `unknown-alias` are errors and all other rules are warnings.
+The exit code is 1 for both kinds. If a file cannot be opened, `lint` names it, checks the others and ends with exit code 2.
 
 ## Templates
 

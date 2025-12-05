@@ -27,6 +27,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
 - [ymlio for scripts and AI agents](scripts-and-agents.md): a program changes your files, and you want small changes that it can check
 - [Check files in GitHub Actions and before a commit](github-actions.md): mistakes should not reach the server
+- [Check and change files in GitLab](gitlab.md): the same in a merge request
 
 ## When something goes wrong
 

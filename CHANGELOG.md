@@ -7,7 +7,8 @@ What changed for users of ymlio, the newest version first.
 ### Added
 
 - `ymlio lint --format gitlab` writes the Code Quality report of GitLab, so a merge request shows what is new. A finding stays the same one
-  if lines above it are added.
+  if lines above it are added. [A new page](docs/gitlab.md) has jobs that check, change an image version and merge.
+- A second container image, `ghcr.io/mekkyz/ymlio:alpine`, has a shell, because a job of GitLab runs inside of its image.
 
 ## 1.3, not released yet
 

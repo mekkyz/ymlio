@@ -25,7 +25,8 @@ jobs:
 - `ignore: boolean-word` turns a [rule](lint.md) off, and `version` chooses another version of ymlio.
 - Without `files`, the action only installs ymlio for the next steps, for example to [update an image version](image-versions.md).
 
-On another build server, install ymlio and run the same check. It ends with exit code 1 if it finds something:
+For GitLab, there is [a page of its own](gitlab.md). On another build server, install ymlio and run the same check. It ends with exit code 1
+if it finds something:
 
 <!-- file: compose.yml -->
 ```yaml
