@@ -23,6 +23,51 @@ fn check(place: &Workplace, rows: &[(&[&str], &str, &str)]) {
 }
 
 #[test]
+fn a_wrong_patch_shows_how_it_is_written() {
+    let place = Workplace::new(&[("a.yml", "s: secret\nl: [1]\n")]);
+    let names = "the names are add, remove, replace, move, copy and test";
+    for (operation, message, tip) in [
+        (
+            "secret",
+            "an operation is a map and not a single value",
+            "write it as {op: replace, path: /a/b, value: 1}",
+        ),
+        ("{path: /s}", "the operation has no op", names),
+        ("{op: put, path: /s}", "there is no operation put", names),
+        ("{op: 1}", "op has to be a text", "put it in quotes"),
+        (
+            "{op: add}",
+            "the operation add has no path",
+            "add one such as path: /a/b",
+        ),
+        (
+            "{op: add, path: /s}",
+            "the operation add has no value",
+            "add one such as value: 1",
+        ),
+        (
+            "{op: move, path: /s}",
+            "the operation move has no from",
+            "add the old place, such as from: /a/b",
+        ),
+        (
+            "{op: add, path: /s/a, value: 1}",
+            "there is nothing at /s/a: this is a single value",
+            "replace this one with a map or a list first",
+        ),
+        (
+            "{op: add, path: /l/a, value: 1}",
+            "there is nothing at /l/a: an item of a list needs a number or -",
+            "the first item is 0, and - adds one at the end",
+        ),
+    ] {
+        let ran = place.run_with(&format!("- {operation}\n"), &["patch", "a.yml", "-"]);
+        ran.expect(2, "", &[message, &format!("\n\n  tip: {tip}\n")]);
+        assert!(!ran.messages.contains("secret"), "{}", ran.messages);
+    }
+}
+
+#[test]
 fn an_entry_that_stays_where_it_is_has_a_way_on() {
     let place = Workplace::new(&[
         (

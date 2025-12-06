@@ -59,6 +59,8 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
 - If a folder also has JSON files, a note of `get` and `paths` counts them and shows the pattern that finds them. It says nothing about
   `package.json`, `package-lock.json` and files in folders such as `node_modules` and `.vscode`.
 - If a pattern such as `'*.yaml'` finds no file, the tip has the pattern that also looks into the folders below.
+- More errors say what to do next, such as a wrong operation in a patch, a key that is there already, `sort --by` with a key that some items
+  do not have, and a line that is not in the document of `--document`.
 - `ymlio --help` says how to change a folder, one of several documents, or a new item, and `ymlio FILE --help` shows this page too.
 - If only the key of a line is different, the messages and the preview count it as one changed line, and not as one removed and one added.
 - If `delete` or `combine` takes away a line that is switched off, such as `# password: x`, the note shows only `# password: ...`.
