@@ -33,6 +33,8 @@ fn pages() -> BTreeMap<String, String> {
         .map(String::from)
         .to_vec();
     names.extend(["packaging/README.md", "playground/README.md", "website/README.md"].map(String::from));
+    // it names the version too
+    names.push("pyproject.toml".into());
     for folder in ["docs", "docs/commands"] {
         for entry in fs::read_dir(project().join(folder)).unwrap() {
             let name = entry.unwrap().file_name().into_string().unwrap();
@@ -182,6 +184,7 @@ fn with_version(mut page: String) -> String {
         "ymlio-",
         "ymlio_",
         "ymlio:",
+        "mekkyz/ymlio\n    rev: v",
         "YMLIO_VERSION=",
     ] {
         let mut pieces = page.split(start);

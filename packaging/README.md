@@ -6,7 +6,8 @@ same files and the programs have started on Linux, macOS and Windows.
 ## Every time
 
 1. Write the version into `Cargo.toml`, in two places, and run `cargo check` to update `Cargo.lock`.
-   `YMLIO_RENEW=1 cargo test --test documentation -- --test-threads=1` writes it into the pages. A test fails without it.
+   `YMLIO_RENEW=1 cargo test --test documentation -- --test-threads=1` writes it into the pages and into
+   `pyproject.toml`, from which pre-commit takes it. A test fails without it.
 2. Write the date into `CHANGELOG.md`. The part of this version becomes the text of the release.
 3. When the tests of this commit on `main` are green, press "Run workflow" at
    [release a version](https://github.com/mekkyz/ymlio/actions/workflows/new-version.yml). It sets the tag and starts the release. Pushing a

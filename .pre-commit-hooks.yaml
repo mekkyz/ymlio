@@ -3,5 +3,12 @@
   description: Finds values in YAML files that programs read differently than people
   entry: ymlio lint
   args: [--]
-  language: system
+  language: python
   types: [yaml]
+- id: ymlio-check
+  name: ymlio check
+  description: Checks that a file and its parts still match, with args such as [compose.yml, services, --at, services]
+  entry: ymlio check
+  language: python
+  pass_filenames: false
+  always_run: true

@@ -9,6 +9,11 @@ What changed for users of ymlio, the newest version first.
 - `ymlio lint --format gitlab` writes the Code Quality report of GitLab, so a merge request shows what is new. A finding stays the same one
   if lines above it are added. [A new page](docs/gitlab.md) has jobs that check, change an image version and merge.
 - A second container image, `ghcr.io/mekkyz/ymlio:alpine`, has a shell, because a job of GitLab runs inside of its image.
+- For [pre-commit](docs/github-actions.md#before-a-commit), there is the hook `ymlio-check` too.
+
+### Changed
+
+- The hook `ymlio-lint` for pre-commit installs ymlio itself. Before, it took the one on the computer, and `language: system` still does that.
 
 ## 1.3, not released yet
 
