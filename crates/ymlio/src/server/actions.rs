@@ -1,6 +1,7 @@
 //! What an editor can offer at a finding: possible repairs, and another form of a value.
 
 use super::findings::Shown;
+use crate::broken::{as_lint_reads, is_safe};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use ymlio_core::compare::{Data, compare};
@@ -10,8 +11,7 @@ use ymlio_core::preview::Preview;
 use ymlio_core::reader::Meaning;
 use ymlio_core::text::{excerpt, line_start};
 use ymlio_core::{
-    Comment, Document, Editor, Json, Kind, NodeId, Path, Place, ReadAs, Repair, SetOptions, Style, Tree, parse_as,
-    parse_only_json, same_value,
+    Document, Editor, Json, Kind, NodeId, Path, Place, ReadAs, Repair, SetOptions, Style, Tree, parse_as, same_value,
 };
 
 /// A whole file can be on one line.
@@ -147,14 +147,10 @@ fn comments(tree: &Tree, findings: &[&Finding]) -> Vec<Offer> {
 }
 
 fn possible_repairs(text: &str, json: Json) -> Vec<Offer> {
-    let mut tree = parse_as(text, json);
-    if json.is_named() && !tree.is_json() {
-        // lint also wants JSON there if the text is valid YAML
-        tree = parse_only_json(text);
-    }
+    let tree = as_lint_reads(text, json);
     let mut offers: Vec<Offer> = Vec::new();
     for repair in tree.repairs() {
-        if tree.is_json() && !is_safe_in_json(&tree, &repair, json) {
+        if !is_safe(&tree, &repair, json) {
             continue;
         }
         let title = title(&repair, text);
@@ -165,26 +161,6 @@ fn possible_repairs(text: &str, json: Json) -> Vec<Offer> {
         }
     }
     offers
-}
-
-/// True if the file can be read then, and no text becomes a comment or a comment a text.
-fn is_safe_in_json(tree: &Tree, repair: &Repair, json: Json) -> bool {
-    let report = lint_all(repair.text.as_bytes(), json, &[]);
-    let is_broken = report.findings.iter().any(|finding| finding.rule == Rule::Syntax);
-    let after = tree.read_again(&repair.text);
-    // a broken text is only read up to the mistake
-    let mut comments = after.comments().map(|comment| after.raw(comment.span));
-    let is_same = |comment: Comment| comments.next() == Some(tree.raw(comment.span));
-    let quotes = |text: &str| text.matches('"').count();
-    let is_conflict = repair.causes.iter().any(|cause| cause.code == "merge-conflict");
-    let mut lines = tree.text().lines().zip(repair.text.lines());
-    // nobody can say if the missing quote belongs before or behind the //
-    let is_unclear =
-        |(old, new): (&str, &str)| quotes(old) != quotes(new) && (new.contains("//") || new.contains("/*"));
-    !is_broken
-        && report.template.is_none()
-        && tree.comments().all(is_same)
-        && (is_conflict || after.comments().next().is_none() || !lines.any(is_unclear))
 }
 
 /// Such as `Possible repair, line 4: write " at the end of the value`. The line can be another one than the one of the finding.

@@ -25,6 +25,8 @@ What changed for users of ymlio, the newest version first.
 - `lint` writes a file name with a line break in it on one line in its messages. Before, such a name could start a command in GitHub Actions.
 - A name such as `{{ block_size }}` or `{{ end_date }}` is no longer taken for the start or the end of a block in a template.
 - In a template, the message about too many spaces names the right line of the value above if it is in an `else`.
+- `lint --repair` writes nothing in a JSON file that would still have a mistake then, or in which a `//` could be a comment or a part of a
+  text. A note says so.
 
 ## 1.3, not released yet
 
