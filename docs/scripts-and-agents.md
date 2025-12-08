@@ -127,7 +127,9 @@ postgres:17
 
 ## Tell an agent about it
 
-Two lines in its instruction file are enough, because the first page of the help has the rest:
+[SKILL.md](../skills/ymlio/SKILL.md) has the usual commands in the open form that many AI agents find by themselves. To use it, copy the
+folder `skills/ymlio` to the place where your agent looks for skills. Without it, two lines in AGENTS.md are enough, because the first page
+of the help has the rest:
 
 ```text
 Change YAML and JSON files with ymlio, not with sed or by writing the file again. Comments and all other lines stay.
