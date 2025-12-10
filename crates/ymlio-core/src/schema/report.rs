@@ -534,7 +534,7 @@ fn capital(message: String) -> String {
 }
 
 impl Type {
-    fn words(self) -> &'static str {
+    pub(super) fn words(self) -> &'static str {
         match self {
             Type::Map => "a map",
             Type::List => "a list",
