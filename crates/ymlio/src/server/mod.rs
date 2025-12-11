@@ -1,6 +1,7 @@
 //! A language server: it gets the text of an editor and answers with the findings of `ymlio lint` and `ymlio validate`.
 
 mod actions;
+mod completion;
 mod findings;
 mod hover;
 mod message;
@@ -197,8 +198,9 @@ impl Server {
                     Abilities { asks_first: true, .. } => r#","renameProvider":{"prepareProvider":true}"#,
                     _ => r#","renameProvider":true"#,
                 };
+                let completion = r#""completionProvider":{"triggerCharacters":[" "]}"#;
                 let sync = r#""textDocumentSync":{"openClose":true,"change":1}"#;
-                let abilities = format!(r#"{{{sync},"hoverProvider":true{actions}{rename}}}"#);
+                let abilities = format!(r#"{{{sync},"hoverProvider":true,{completion}{actions}{rename}}}"#);
                 let server = format!(r#"{{"name":"ymlio","version":{version}}}"#);
                 success(id, &format!(r#"{{"capabilities":{abilities},"serverInfo":{server}}}"#))
             }
@@ -211,6 +213,14 @@ impl Server {
             (State::Running, "textDocument/codeAction") => {
                 let actions = self.actions(message).unwrap_or_default();
                 success(id, &format!("[{}]", actions.join(",")))
+            }
+            (State::Running, "textDocument/completion") => {
+                let typed = message.get("params.context.triggerCharacter").and_then(Field::text);
+                let is_after_blank = typed.is_some_and(|typed| typed == " ");
+                let offers = self.with_place(message, |shown, _, at| {
+                    completion::offers(shown, at, is_after_blank, &self.schemas)
+                });
+                success(id, &format!("[{}]", offers.unwrap_or_default().join(",")))
             }
             (State::Running, "textDocument/hover") => success(id, &self.hover(message).unwrap_or("null".into())),
             (State::Running, "textDocument/prepareRename") => {

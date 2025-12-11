@@ -28,6 +28,16 @@ impl BuiltIn {
         }
     }
 
+    /// What people should know about its keys: each place in the schema on a line, and its keys below.
+    pub(crate) fn texts(self) -> &'static str {
+        match self {
+            BuiltIn::Kubernetes => include_str!("../../schemas/kubernetes-words.txt"),
+            BuiltIn::Compose => include_str!("../../schemas/compose-words.txt"),
+            BuiltIn::Workflow => include_str!("../../schemas/github-workflow-words.txt"),
+            BuiltIn::Action => include_str!("../../schemas/github-action-words.txt"),
+        }
+    }
+
     /// For the last line of the answer.
     pub(crate) fn name(self) -> &'static str {
         match self {

@@ -38,6 +38,7 @@ mod split;
 mod targets;
 mod validate;
 mod version;
+pub(crate) mod wanted;
 mod why;
 
 use crate::command_line::Call;

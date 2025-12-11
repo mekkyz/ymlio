@@ -2,6 +2,14 @@
 
 What changed for users of ymlio, the newest version first.
 
+## 1.5, not released yet
+
+### Added
+
+- In an editor, `ymlio lsp` offers the keys and values that fit at the cursor, in objects of Kubernetes, Compose files, and workflows and
+  actions of GitHub, also while the file has a mistake
+  ([more](docs/editors.md#keys-and-values-while-you-type)).
+
 ## 1.4, not released yet
 
 ### Added

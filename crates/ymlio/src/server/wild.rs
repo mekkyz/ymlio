@@ -16,7 +16,7 @@ use ymlio_core::text::break_length;
 use ymlio_core::{Json, parse_as};
 
 const FILES: [(&str, Json); 5] = [
-    ("file:///t.yml", Json::Never),
+    ("file:///compose.yml", Json::Never),
     ("file:///t.json", Json::Expected),
     ("file:///tsconfig.json", Json::WithComments),
     ("file:///package.json", Json::Plain),
@@ -72,6 +72,19 @@ fn play(server: &mut Server, (uri, json): (&str, Json), version: i64, text: &str
                 let answer = parse(&answer).expect("an answer can be read");
                 let (start, end) = range(text, Field::of(&answer).unwrap().get("range").unwrap());
                 assert!(start < end, "{text:?}");
+            }
+            let answer = server.answer("1", "textDocument/completion", Field::of(&question).unwrap());
+            let answer = parse(&answer).expect("an answer can be read");
+            for offer in Field::of(&answer)
+                .unwrap()
+                .get("result")
+                .unwrap()
+                .items()
+                .into_iter()
+                .take(3)
+            {
+                let (start, end) = range(text, offer.get("textEdit.range").unwrap());
+                assert!(start <= end, "{text:?}");
             }
         }
     }
