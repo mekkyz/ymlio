@@ -19,10 +19,10 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, channel};
-use ymlio_core::Json;
 use ymlio_core::json::string;
 use ymlio_core::lint::{Finding, Report, Rule, lint_all};
 use ymlio_core::schema;
+use ymlio_core::{Json, Tree};
 
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
@@ -334,19 +334,9 @@ impl Server {
     }
 
     fn hover(&self, message: Field) -> Option<String> {
-        let uri = message.get("params.textDocument.uri")?.text()?;
-        let get = |name| usize::try_from(message.get(name)?.number()?).ok();
-        let (line, character) = (get("params.position.line")?, get("params.position.character")?);
-        let open = self.texts.get(&uri)?.as_ref()?;
-        let is_known = !has_lone_return(&open.text);
-        is_known.then(|| {
-            hover::hover(
-                (&open.text, self.json_of(&uri)),
-                &Places::new(&open.text),
-                line,
-                character,
-                self.abilities.hover,
-            )
+        self.with_place(message, |shown, _, at| {
+            let about = |tree: &Tree, value| self.schemas.about(shown.uri, tree, value);
+            hover::hover((shown.text, shown.json), shown.places, at, self.abilities.hover, about)
         })?
     }
 

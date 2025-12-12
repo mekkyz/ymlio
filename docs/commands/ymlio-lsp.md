@@ -12,7 +12,7 @@ The findings are the ones of `ymlio lint` and `ymlio validate`, and a comment su
 
 At a mistake the editor offers the possible repairs, and at a word such as no the quotes, true or false, or a comment that allows it. Nothing changes before you choose one, and only the editor writes the file. If you ask your editor about a value, it shows what `ymlio why` says. It can also rename a key, as `ymlio rename` does.
 
-In a file that `ymlio validate` knows by itself, the editor also offers the keys and values that fit at the cursor.
+In a file that `ymlio validate` knows by itself, the editor also offers the keys and values that fit at the cursor, and says what a key is for.
 
 The exit code is 0 after the editor has said goodbye, and 1 if it just stops.
 

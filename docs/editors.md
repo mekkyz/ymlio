@@ -172,7 +172,8 @@ are. `ymlio lint` and `ymlio validate` list all of them.
 
 Rest the cursor on a value and ask for its explanation, with `K` in Neovim, `space` and then `k` in Helix, or `C-h .` in
 Emacs. In Sublime Text, Kate and Zed, rest the mouse on it. You see what
-[`ymlio why`](commands/ymlio-why.md) says: how programs read the value, and which anchor or merge key brings it there.
+[`ymlio why`](commands/ymlio-why.md) says: how programs read the value, and which anchor or merge key brings it there. If ymlio knows the
+key from [a schema that is in it](#keys-and-values-while-you-type), you see first what the key is for.
 
 ## Schemas
 

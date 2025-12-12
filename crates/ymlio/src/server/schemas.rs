@@ -5,6 +5,7 @@ use crate::commands::built_in::BuiltIn;
 use crate::commands::judges::{File, Judges, Remarks};
 use crate::commands::kustomize::{Patches, plain};
 use crate::commands::schema_files::{Unread, named_in};
+use crate::commands::wanted::{Texts, kinds};
 use crate::files::read_content;
 use crate::input::{Source, decode};
 use std::cell::OnceCell;
@@ -92,6 +93,22 @@ impl Schemas {
         let judges = self.known.get_or_init(|| Judges::built_in(built_in(), &[]).ok());
         let place = place_of(uri).unwrap_or_default();
         judges.as_ref()?.wanted(&place.to_string_lossy(), tree, value)
+    }
+
+    /// The kind of a value and what the schema says about its key. `None` if that is nothing.
+    pub(super) fn about(&self, uri: &str, tree: &Tree, value: NodeId) -> Option<String> {
+        let (schema, wanted) = self.wanted(uri, tree, value)?;
+        let key = wanted.key?;
+        let kinds = kinds(&key);
+        let text = Texts::of(schema).about(&key).shown(&wanted.words);
+        let name = Some(kinds)
+            .filter(|kinds| !kinds.is_empty())
+            .map(|kinds| format!("{}: {kinds}", key.name));
+        let parts: Vec<String> = name
+            .into_iter()
+            .chain(Some(text).filter(|text| !text.is_empty()))
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n"))
     }
 
     /// A text comes from anywhere, so the schema that it names has to be in a folder that is open.

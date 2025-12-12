@@ -91,6 +91,11 @@ impl Desk {
         self.offers(name, text).into_iter().map(|offer| offer.label).collect()
     }
 
+    fn hover(&mut self, name: &str, text: &str) -> String {
+        let (answer, _) = self.ask("textDocument/hover", name, text);
+        answer.get("result.contents.value").plain()
+    }
+
     fn bye(mut self) {
         self.editor.shutdown();
         assert_eq!(self.editor.exit(), (Some(0), String::new()));
@@ -289,6 +294,13 @@ fn a_template_of_helm_gets_only_what_is_certain() {
     assert!(!desk.labels("d.yaml", &include(4)).is_empty());
     let open_kind = with_branch.replace("Deployment", "{{ .Values.kind }}");
     assert!(desk.labels("d.yaml", &open_kind).is_empty());
+    assert!(
+        desk.hover(
+            "d.yaml",
+            &with_branch.replace("replicas", "rep¦licas").replacen("¦\n", "\n", 1)
+        )
+        .starts_with("replicas: a whole")
+    );
     desk.bye();
 }
 
@@ -371,5 +383,20 @@ fn a_large_text_has_its_answer_quickly() {
     let start = Instant::now();
     assert!(desk.labels("compose.yml", &text).contains(&"image".into()));
     assert!(start.elapsed() < Duration::from_secs(8), "{:?}", start.elapsed());
+    desk.bye();
+}
+
+#[test]
+fn hover_says_what_the_schema_says() {
+    let mut desk = Desk::new();
+    let policy = desk.hover("d.yml", &format!("{DEPLOYMENT}          imagePull¦Policy: Always\n"));
+    let start = "imagePullPolicy: a text\nimagePullPolicy is the image pull policy. One of Always, Never, IfNotPresent.\n\
+                 Possible values: Always, IfNotPresent, Never\n\nspec.template.spec.containers[0].imagePullPolicy: Always\n";
+    assert!(policy.starts_with(start), "{policy}");
+    let jobs = desk.hover(WORKFLOW, "on: push\njo¦bs: {}\n");
+    assert!(jobs.starts_with("jobs: a map, required\n"), "{jobs}");
+    let runner = desk.hover(WORKFLOW, "on: push\njobs:\n  a:\n    runs-on: ubu¦ntu-latest\n");
+    assert!(runner.contains(" and ") && runner.contains(" more\n"), "{runner}");
+    assert!(desk.hover("d.yml", "jo¦bs: {}\n").starts_with("jobs\n"));
     desk.bye();
 }
