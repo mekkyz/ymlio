@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
 use ymlio_core::json::string;
 use ymlio_core::lint::{Finding, Report, Rule, lint_all};
 use ymlio_core::schema;
@@ -30,6 +31,9 @@ const UNKNOWN_METHOD: i32 = -32601;
 const NO_ANSWER: i32 = -32603;
 const NOT_STARTED: i32 = -32002;
 const REFUSED: i32 = -32803;
+
+/// After a change, many editors ask for completion at once, and that should not have to wait for a check.
+const PAUSE: Duration = Duration::from_millis(20);
 
 /// Answers until the editor says goodbye or closes the pipe.
 pub(crate) fn serve(ignored: Vec<Rule>, ignored_of_validate: Vec<schema::Rule>) -> Answer {
@@ -100,6 +104,8 @@ struct Server {
     unchecked: Vec<String>,
     /// What a person should know after an answer.
     notes: Vec<String>,
+    /// How long a check waits for a question after a message.
+    pause: Duration,
 }
 
 impl Server {
@@ -114,19 +120,22 @@ impl Server {
             json: BTreeMap::new(),
             unchecked: Vec::new(),
             notes: Vec::new(),
+            pause: PAUSE,
         }
     }
 
     fn run(mut self, messages: &Receiver<Incoming>, mut send: impl FnMut(&str) -> bool) -> Answer {
+        let mut pause = Duration::ZERO;
         loop {
             // a text is only checked when no newer one can be waiting
-            let incoming = match messages.try_recv() {
+            let incoming = match messages.recv_timeout(pause) {
                 Ok(incoming) => incoming,
                 Err(_) if self.unchecked.is_empty() => match messages.recv() {
                     Ok(incoming) => incoming,
                     Err(_) => return Answer::Different,
                 },
                 Err(_) => {
+                    pause = Duration::ZERO;
                     let uri = self.unchecked.remove(0);
                     let findings = catch_unwind(AssertUnwindSafe(|| self.findings(&uri)));
                     // the old findings would be at wrong places
@@ -137,6 +146,7 @@ impl Server {
                     continue;
                 }
             };
+            pause = self.pause;
             let content = match incoming {
                 Incoming::Message(content) => content,
                 Incoming::Unusable => continue,
@@ -503,6 +513,38 @@ mod tests {
         let question = r#"{"id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"a"},"range":{"start":{"line":0}}}}"#;
         let (_, sent) = answers(check, &[question, question]);
         assert_eq!((sent.len(), COUNT.load(Ordering::Relaxed)), (4, 1), "{sent:?}");
+    }
+
+    #[test]
+    fn a_question_after_a_change_comes_before_the_check() {
+        let (sender, receiver) = channel();
+        let send = |sender: &std::sync::mpsc::Sender<Incoming>, message: &str| {
+            sender.send(Incoming::Message(message.as_bytes().to_vec())).unwrap();
+        };
+        send(&sender, r#"{"id":1,"method":"initialize","params":{}}"#);
+        send(
+            &sender,
+            r#"{"method":"textDocument/didOpen","params":{"textDocument":{"uri":"a","version":1,"text":"a: no"}}}"#,
+        );
+        let asks = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            send(
+                &sender,
+                r#"{"id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":"a"},"position":{"line":0,"character":0}}}"#,
+            );
+        });
+        let mut sent = Vec::new();
+        let server = Server {
+            pause: Duration::from_secs(60),
+            ..Server::new(Vec::new())
+        };
+        server.run(&receiver, |message| {
+            sent.push(message.to_string());
+            true
+        });
+        asks.join().unwrap();
+        assert_eq!(sent.len(), 3, "{sent:?}");
+        assert!(sent[1].contains(r#""id":2,"result":[]"#), "{sent:?}");
     }
 
     #[test]
