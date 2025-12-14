@@ -19,6 +19,7 @@ ymlio delete compose.yml services.cache
 ymlio rename compose.yml services.db data            # a note names other places with the old name, use set for them
 ymlio log compose.yml services.web.image             # who changed it, when and why, from git
 ymlio lint compose.yml                               # why a file does not load, --repair writes the repair it shows
+ymlio validate compose.yml                           # keys and values that Compose, Kubernetes or GitHub does not know
 
 # all .yml and .yaml files in a folder, for JSON files a pattern such as 'packages/**/package.json'
 ymlio set k8s spec.replicas 3 --where kind=Deployment

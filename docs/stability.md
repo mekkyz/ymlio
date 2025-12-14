@@ -32,6 +32,13 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - `lint` no longer reports `1e5`. YAML that JSON does not know, such as `a: 1` without quotes, is a finding of the rule `syntax` in a
   `.json` file.
 
+**Version 1.4 makes one exception**, because the result was wrong
+- In a template with lines such as `{% if %}` or `{{- if }}`, `paths` shows a value such as `{{ block_size }}` or `{{ end_date }}` as it is.
+  Before, it was empty and of the type `null`, because the name starts like the word for a block.
+
+Compared with 1.3, there is one more: `lint --repair` changes nothing in a JSON file if it would still have a mistake, or if a `//` could be a
+comment or a part of a text. The exit code is 1 then.
+
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
 - the meaning of the exit codes 0, 1 and 2
@@ -43,7 +50,7 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - what a command writes to standard output, and that messages go to standard error
 
 **A minor version (1.1, 1.2) may add**
-- commands, flags and fields in JSON
+- commands, flags and fields in JSON. If a file has the name of a new command, such as `validate`, write `ymlio ./validate` for the file
 - lint rules and newer schemas for `validate`, so an update can bring new findings. Name a fixed version on a build server, as in the example
   for [GitHub Actions](github-actions.md)
 - support for files that ymlio refused before
