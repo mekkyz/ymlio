@@ -123,13 +123,11 @@ fn other_commands_do_not_touch_toml() {
         vec!["merge", "one/Cargo.toml", "one/Cargo.toml", "two/Cargo.toml"],
         vec!["move", "one/Cargo.toml", "package.name", "dependencies.name"],
         vec!["move", "*/Cargo.toml", "package.name", "dependencies.name"],
-        vec!["sort", "one/Cargo.toml", "package"],
-        vec!["sort", "*/Cargo.toml", "bin", "--by", "name"],
         vec!["split", "one/Cargo.toml", "--json"],
         vec!["combine", "--into", "one/Cargo.toml", "one"],
     ] {
         let message =
-            "Cargo.toml: this is TOML, and only get, paths, set, delete, rename, lint, diff and log can read it";
+            "Cargo.toml: this is TOML, and only get, paths, set, delete, rename, sort, lint, diff and log can read it";
         place.run(&command).says(2, &[message]);
     }
     assert_eq!(place.read("one/Cargo.toml"), ONE);
@@ -318,6 +316,45 @@ fn changes_and_errors_can_be_json() {
         "null"
     );
     assert_eq!(command(&["set", "*/Cargo.toml", "package.license", "MIT"]), "null");
+}
+
+#[test]
+fn the_keys_of_a_table_are_sorted() {
+    let text = "[dependencies]\nserde = \"1\" # data\nlog.version = \"0.4\"\n# errors\nanyhow = \"1\"\n\n[features]\nall = [\"b\", \"a\"]\n";
+    let place = Workplace::new(&[("a/Cargo.toml", text), ("b/Cargo.toml", ONE)]);
+    let sort = ["sort", "a/Cargo.toml", "dependencies"];
+    let trial = place.run(&["sort", "a/Cargo.toml", "dependencies", "-n"]);
+    assert!(
+        trial.code == 0 && trial.output.contains(" anyhow = \"1\"\n+log.version = \"0.4\"\n+serde"),
+        "{}",
+        trial.output
+    );
+    assert_eq!(place.read("a/Cargo.toml"), text);
+    place
+        .run(&sort)
+        .says(0, &["changed a/Cargo.toml (2 lines added, 2 removed"]);
+    let sorted = "[dependencies]\n# errors\nanyhow = \"1\"\nlog.version = \"0.4\"\nserde = \"1\" # data\n\n[features]\nall = [\"b\", \"a\"]\n";
+    assert_eq!(place.read("a/Cargo.toml"), sorted);
+    place.run(&sort).expect(0, "", &["nothing is different"]);
+    let list = ["sort", "a/Cargo.toml", "features.all"];
+    let tip = "tip: ymlio sort a/Cargo.toml features.all --values sorts it";
+    place
+        .run(&list)
+        .says(2, &["features.all is a list of single values", tip]);
+    let many = ["sort", "*/Cargo.toml", "[**].all", "--values", "--format", "json"];
+    let ran = place.run(&many);
+    assert!(
+        ran.code == 0
+            && ran
+                .output
+                .contains("\"path\": \"features.all\", \"change\": \"changed\""),
+        "{}",
+        ran.output
+    );
+    assert_eq!(
+        place.read("a/Cargo.toml"),
+        sorted.replace("\"b\", \"a\"", "\"a\", \"b\"")
+    );
 }
 
 #[test]

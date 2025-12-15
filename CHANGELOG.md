@@ -15,6 +15,8 @@ What changed for users of ymlio, the newest version first.
 - In both, an error has the line and a `code` such as `missing` or `other-type`, which stays also when a message changes.
 - `diff` compares [TOML files](docs/toml.md#compare-two-versions) by meaning, also in `git diff`, and `log` shows
   [who changed a value](docs/toml.md#who-changed-a-version) in one, also if the file was YAML before.
+- `sort` puts the keys of a table in a TOML file in order, as in `ymlio sort Cargo.toml dependencies`, with their comments. A blank line ends
+  a part, and each part is sorted on its own.
 - `rename` changes a key in TOML files, and a table in all its headers. `set --tag`, `paths --depth` and `--format json` work there too.
 - For TOML, `get` and `paths` print JSON too, `set` writes a version for Cargo or Python as a text, and a path can have the quotes of the
   file, as in `target.'cfg(unix)'.dependencies.libc`.

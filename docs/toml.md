@@ -86,6 +86,48 @@ dry run, nothing was written (2 lines added, 2 removed, 11 stay exactly as they 
 If the name of a dependency or a feature is also in `[features]`, such as in `"dep:serde"` or `"serde/derive"`, a note says where. It stays
 as it is.
 
+`sort` puts the keys of a table in order, or with `--values` the items of a list:
+
+<!-- file: api/Cargo.toml -->
+```toml
+[dependencies]
+tokio = { version = "1", features = ["net", "macros"] }
+serde.workspace = true
+# only for the errors
+anyhow = "1"
+
+# from this workspace
+shop-types = { path = "../types" }
+shop-data = { path = "../data" }
+```
+
+```console
+$ ymlio sort api/Cargo.toml dependencies --dry-run
+note: api/Cargo.toml: line 1: dependencies has 2 parts with a blank line or other lines between them, and each part is sorted on its own
+note: api/Cargo.toml: line 7: "# from this workspace" stays as a heading, it was above "shop-types" and is now above "shop-data"
+--- api/Cargo.toml
++++ api/Cargo.toml (changed)
+@@ -1,9 +1,9 @@
+ [dependencies]
+-tokio = { version = "1", features = ["net", "macros"] }
+-serde.workspace = true
+ # only for the errors
+ anyhow = "1"
++serde.workspace = true
++tokio = { version = "1", features = ["net", "macros"] }
+ 
+ # from this workspace
+-shop-types = { path = "../types" }
+ shop-data = { path = "../data" }
++shop-types = { path = "../types" }
+dry run, nothing was written (3 lines added, 3 removed, 6 stay exactly as they are)
+$ ymlio sort api/Cargo.toml dependencies.tokio.features --values
+changed api/Cargo.toml (1 line changed, 8 stay exactly as they are)
+```
+
+A key goes with the comments directly above it, but not past a blank line. So each part is sorted on its own, and a comment above a whole
+part stays there. `[tables]` with a header stay where they are too.
+
 A pattern in quotes changes many files, all of them or none:
 
 <!-- not run: needs a workspace with several packages -->
@@ -176,11 +218,12 @@ Before a file is written, the new text is read twice, by ymlio and by
 
 ## What does not work yet
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know TOML. All other commands and the interactive view say so and change nothing.
+- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know TOML. All other commands and the interactive view say so and change nothing.
 - Standard input (`-`) is read as YAML, because it has no name. Only `diff` reads it like the other file.
 - `Cargo.lock`, `poetry.lock` and `uv.lock` are TOML too, but ymlio reads only a file that ends with `.toml` as TOML.
 - If the parts of a table stand apart in the file, `log --patch` shows only the first part when the whole table comes or goes.
 - Many places of one file in one call are slow, because each change is checked on its own: twice the places take four times as long.
+- `sort` does not move whole tables such as `[dependencies.serde]` or `[[bin]]`.
 - A whole table such as `[dependencies]` cannot be replaced, only the values in it.
 - In `{ a.b = 1, x = 2, a.c = 3 }`, where the parts of `a` stand apart, nothing in `a` can be deleted.
 - A broken file is explained with its line, but no repair is shown.

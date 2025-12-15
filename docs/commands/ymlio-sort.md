@@ -13,7 +13,7 @@ The order is the one of the characters, as yamllint checks it: capital letters c
 
 A list of maps needs `--by`, the key that decides, such as name. A list of single values is only sorted with `--values`, because its order can have a meaning, as in `command: [serve, --port, "80"]`. `[**].labels` leaves out lists without a flag.
 
-Some lines stay where they are, and a note says so: a comment that stands alone, a comment above several entries, which is their heading, the comment at the top or at the end, and a merge key (`<<`). Nothing goes past them. An entry with an anchor stays above the ones that use it.
+Some lines stay where they are, and a note says so: a comment that stands alone, a comment above several entries, which is their heading, the comment at the top or at the end, and a merge key (`<<`). Nothing goes past them. An entry with an anchor stays above the ones that use it. In TOML, a blank line is a border too.
 
 `--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries. `FILE:LINE` is the map or the list that starts on this line.
 
@@ -122,6 +122,30 @@ printf 'kind: Pod\nspec:\n  containers: [{name: app}, {name: log}]\n' > k8s/app.
 $ ymlio sort k8s '[**].containers' --by name
 k8s/web.yml:3  spec.containers  sorted
 1 value in 1 file changed
+```
+
+In TOML files, a blank line ends a part, and each part is sorted on its own:
+
+<!-- file: Cargo.toml -->
+```toml
+[dependencies]
+serde = "1.0"
+# only for the errors
+anyhow = "1.0"
+
+shop-types = { path = "types" }
+```
+
+```console
+$ ymlio sort Cargo.toml dependencies
+changed Cargo.toml (1 line added, 1 removed, 5 stay exactly as they are)
+$ cat Cargo.toml
+[dependencies]
+# only for the errors
+anyhow = "1.0"
+serde = "1.0"
+
+shop-types = { path = "types" }
 ```
 
 ## Flags

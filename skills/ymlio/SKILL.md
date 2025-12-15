@@ -30,7 +30,7 @@ ymlio delete k8s/shop.yml --document Service/web                                
 
 - `[*]` is every entry, `[**]` any depth, `containers[name=web]` the item with this name. Such paths need single quotes in a shell. A key
   with a dot, a star or a slash is in double quotes: `'paths."@app/*"'`. The value of a new key can be `'[a, b]'` or `'{a: 1}'`.
-- In a `.toml` file, only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` work.
+- In a `.toml` file, only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` work.
 - `--dry-run` shows the change and writes nothing.
 - Exit code 0: done, or right already. 1: a finding or a difference. 2: an error, nothing was written. The tip in the message often has the
   corrected command.

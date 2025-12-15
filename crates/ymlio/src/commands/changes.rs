@@ -163,7 +163,7 @@ impl Request {
 
     /// Stops at TOML if a step only knows YAML and JSON.
     pub(super) fn check_language(&self, source: &Source) -> Result<()> {
-        let is_for_yaml = |work: &Work| matches!(work, Work::Move { .. } | Work::Sort { .. });
+        let is_for_yaml = |work: &Work| matches!(work, Work::Move { .. });
         if self.steps.iter().any(is_for_yaml) {
             refuse_toml(&source.name, &source.text)?;
         }
