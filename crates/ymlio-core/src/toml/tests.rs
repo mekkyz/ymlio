@@ -730,7 +730,6 @@ fn no_change_for_yaml_gets_a_toml_text() {
     let tree = parse_toml(CARGO);
     let path = |path: &str| path.parse::<Path>().unwrap();
     let (name, new) = (path("package.name"), path("dependencies.name"));
-    let places = [(0, name.clone())];
     let refused = |problem: Option<Problem>| assert_eq!(problem.map(|problem| problem.code), Some("only-yaml"));
     let editor = || Editor::new(&tree).unwrap();
     let in_document = |(_, problem): (usize, Problem)| problem;
@@ -740,7 +739,6 @@ fn no_change_for_yaml_gets_a_toml_text() {
         (0, path("package.version"), path("dependencies.version")),
     ];
     refused(editor().move_in_documents(&moves).err().map(in_document));
-    refused(editor().sort(&places, &SortOptions::default()).err().map(in_document));
     refused(editor().delete_document(0).err());
     refused(editor().delete_on_line(3, None).err());
     refused(editor().replace(0, &name, "x").err());
@@ -887,5 +885,160 @@ fn a_line_names_the_key_that_gets_another_name() {
     assert_eq!(
         on_line(2, None).unwrap_err(),
         "line 2, column 1: line 2 has 2 keys: a.b.x (column 1), a.b.x.y (column 3)"
+    );
+}
+
+/// The new text with the notes below it, or the message. A second run has to leave it as it is.
+fn sorted(text: &str, path: &str, options: &SortOptions) -> String {
+    let run = |text: &str| {
+        let tree = parse_toml(text);
+        let mut editor = Editor::new(&tree).unwrap();
+        let done = editor.sort(&[(0, path.parse().unwrap())], options).map(drop);
+        done.map(|()| editor.finish().unwrap())
+            .map_err(|(_, problem)| problem.to_string())
+    };
+    let changed = match run(text) {
+        Ok(changed) => changed,
+        Err(message) => return message,
+    };
+    let again = run(&changed.text).unwrap();
+    assert!(again.text == changed.text && again.changes.is_empty(), "{}", again.text);
+    let notes = changed.notes.iter().map(|note| format!("# {}\n", note.message));
+    changed.text + &notes.collect::<String>()
+}
+
+fn sorted_keys(text: &str) -> String {
+    sorted(text, "d", &SortOptions::default())
+}
+
+fn sorted_values(text: &str) -> String {
+    let values = true;
+    sorted(text, "d", &SortOptions { by: None, values })
+}
+
+#[test]
+fn the_keys_of_a_table_are_sorted_with_their_lines() {
+    for (text, expected) in [
+        (
+            "[d] # x\nb = 1 # b\n# a\n# aa\na = [\n  2, # two\n  1\n]\nB = 0\n[c]\nz = 1\na = 1\n",
+            "[d] # x\nB = 0\n# a\n# aa\na = [\n  2, # two\n  1\n]\nb = 1 # b\n[c]\nz = 1\na = 1\n",
+        ),
+        ("[d]\r\nb = 1\r\na = 2", "[d]\r\na = 2\r\nb = 1"),
+        // the lines of one key stay together, and whole tables stay where they are
+        (
+            "[d.x]\nv = 1\n[d]\nc.v = 1\nb = 1\nc.f = []\n'a b' = 1\n[d.a]\nv = 1\n",
+            "[d.x]\nv = 1\n[d]\n'a b' = 1\nb = 1\nc.v = 1\nc.f = []\n[d.a]\nv = 1\n",
+        ),
+        (
+            "d.b = 1\nd.a = 2\nc = 1\nd.0 = 1\n",
+            "d.a = 2\nd.b = 1\nc = 1\nd.0 = 1\n# d has 2 parts with a blank line or other lines between them, and each part is sorted on its own\n",
+        ),
+        (
+            "d = { b = 1, a.y = 2, a.x = 3 } # d\n",
+            "d = { a.y = 2, a.x = 3, b = 1 } # d\n",
+        ),
+        ("d = {\n  b = 1, # b\n  a = 2\n}\n", "d = {\n  a = 2,\n  b = 1 # b\n}\n"),
+        ("[d]\n", "[d]\n"),
+    ] {
+        assert_eq!(sorted_keys(text), expected);
+    }
+    let root = sorted("# top\nb = 1\na = 1\n[t]\n", "", &SortOptions::default());
+    let top = "# the comment at the top stays, because it can be about the whole file\n";
+    assert_eq!(root, format!("# top\na = 1\nb = 1\n[t]\n{top}"));
+    let tables = sorted("[b]\n[a]\n", "", &SortOptions::default());
+    assert_eq!(tables, "[b]\n[a]\n# whole tables such as [b] stay where they are\n");
+}
+
+#[test]
+fn a_blank_line_or_a_comment_alone_is_a_border() {
+    for (text, expected) in [
+        (
+            "[d]\nd = 1\nc = 1\n\nb = 1\na = 1\n",
+            "[d]\nc = 1\nd = 1\n\na = 1\nb = 1\n# d has 2 parts with a blank line or other lines between them, and each part is sorted on its own\n",
+        ),
+        (
+            "[d]\nb = 1\na = 1\n\n# alone\n\nd = 1\nc = 1\n",
+            "[d]\na = 1\nb = 1\n\n# alone\n\nc = 1\nd = 1\n",
+        ),
+        // one comment above a part is its heading, but not if another entry has one too
+        ("[d]\n# c\nc = 1\na = 1\n", "[d]\na = 1\n# c\nc = 1\n"),
+        (
+            "[d]\na = 1\n\n# web\nd = 1\nc = 1\n",
+            "[d]\na = 1\n\n# web\nc = 1\nd = 1\n# \"# web\" stays as a heading, it was above \"d\" and is now above \"c\"\n",
+        ),
+        (
+            "[d]\n# one\nb = 1\na = 1\n\n# two\nd = 1\ne = 1\n",
+            "[d]\n# one\na = 1\nb = 1\n\n# two\nd = 1\ne = 1\n# \"# one\" stays as a heading, it was above \"b\" and is now above \"a\"\n",
+        ),
+        (
+            "[d]\na = 1\n\n# d\nd = 1\n# c\nc = 1\n",
+            "[d]\na = 1\n\n# c\nc = 1\n# d\nd = 1\n",
+        ),
+        (
+            "[d]\nb = 1\na = 1\n# z = 1\n",
+            "[d]\na = 1\nb = 1\n# z = 1\n# \"# z = ...\" stays at the end, it was below \"a\" and is now below \"b\"\n",
+        ),
+        ("[d]\nb = 1\na = 1\n# next\n[e]\n", "[d]\na = 1\nb = 1\n# next\n[e]\n"),
+    ] {
+        assert_eq!(sorted_keys(text), expected);
+    }
+    let message = sorted("# top\nb = 1\n# a\na = 1\n", "", &SortOptions::default());
+    assert!(
+        message.contains("the comment above \"a\" would touch the one at the top of the file"),
+        "{message}"
+    );
+}
+
+#[test]
+fn the_items_of_a_list_are_sorted_with_values() {
+    for (text, expected) in [
+        ("d = [\"b\", 'a', \"c\"] # d\n", "d = ['a', \"b\", \"c\"] # d\n"),
+        ("d = [1_0, 9, \"0\", 0x8]\n", "d = [0x8, 9, 1_0, \"0\"]\n"),
+        (
+            "d = [\n  \"b\", # b\n  # c\n  \"c\"  , # cc\n  \"a\" # last\n]\n",
+            "d = [\n  \"a\", # last\n  \"b\", # b\n  # c\n  \"c\" # cc\n]\n",
+        ),
+        (
+            "d = [\n  \"b\", \"a\",\n  \"c\", \"0\",\n]\n",
+            "d = [\n  \"0\", \"a\",\n  \"b\", \"c\",\n]\n",
+        ),
+        (
+            "d = [\n  \"c\",\n  \"b\",\n\n  \"a\",\n  \"0\",\n]\n",
+            "d = [\n  \"b\",\n  \"c\",\n\n  \"0\",\n  \"a\",\n]\n# d has 2 parts with a blank line or other lines between them, and each part is sorted on its own\n",
+        ),
+        ("d = []\n", "d = []\n"),
+    ] {
+        assert_eq!(sorted_values(text), expected);
+    }
+    let by = Some("n".parse().unwrap());
+    let maps = "d = [{ n = \"b\", x = 1 }, { n = \"a\" }]\n";
+    let expected = "d = [{ n = \"a\" }, { n = \"b\", x = 1 }]\n";
+    assert_eq!(sorted(maps, "d", &SortOptions { by, values: false }), expected);
+}
+
+#[test]
+fn what_cannot_be_sorted_stays() {
+    for (text, expected) in [
+        (
+            "d = [2, 1]\n",
+            "d is a list of single values, and their order can have a meaning",
+        ),
+        (
+            "d = [{ n = 2 }, { n = 1 }]\n",
+            "d is a list of maps, and a key has to decide: all of them have n",
+        ),
+        (
+            "[[d]]\nn = 2\n[[d]]\nn = 1\n",
+            "d is a list of tables with a header, and whole tables stay where they are",
+        ),
+        ("d = 1\n", "d is a single value, and only a map or a list can be sorted"),
+    ] {
+        let message = sorted_keys(text);
+        assert!(message.contains(expected), "{message}");
+    }
+    let message = sorted_values("d = [\n  2, 1, # one\n]\n");
+    assert!(
+        message.contains("d cannot be sorted: it has a comment, and some items share a line"),
+        "{message}"
     );
 }

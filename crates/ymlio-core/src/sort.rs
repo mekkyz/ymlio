@@ -9,9 +9,10 @@ use crate::lines::slice;
 use crate::parser::template::find_actions;
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
-use crate::reader::Meaning;
+use crate::reader::{Meaning, read};
 use crate::template;
 use crate::text::{Place, Span, excerpt, listed};
+use crate::toml;
 use crate::tree::{Comment, Kind, NodeId, Token, TokenKind, Tree};
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -37,6 +38,11 @@ impl Editor<'_> {
             rounds.entry(Reverse(place.1.steps().len())).or_default().push(place);
         }
         for places in rounds.into_values() {
+            if self.is_toml() {
+                let places: Vec<_> = places.into_iter().cloned().collect();
+                self.step_in_toml(&places, |text, _, path| toml::sort(text, path, options))?;
+                continue;
+            }
             self.step_in_documents(|text| sort(text, &places, options))?;
         }
         Ok(self)
@@ -48,15 +54,27 @@ impl Editor<'_> {
 struct Number(f64, Option<i128>);
 
 /// What an entry is sorted by.
-struct Rank {
+pub(crate) struct Rank {
     /// Only for the value of a list, and only if it is a number.
     number: Option<Number>,
-    text: String,
+    pub(crate) text: String,
 }
 
 impl Rank {
+    pub(crate) fn of_key(key: impl Into<String>) -> Rank {
+        Rank {
+            number: None,
+            text: key.into(),
+        }
+    }
+
     fn of_value(tree: &Tree, id: NodeId) -> Rank {
-        let number = match tree.reading(id).yaml12 {
+        let meaning = if tree.is_toml() {
+            read(&tree.raw(tree.node(id).span).replace('_', "")).yaml12
+        } else {
+            tree.reading(id).yaml12
+        };
+        let number = match meaning {
             Meaning::Integer(Some(number)) => Some(Number(number as f64, Some(number))),
             Meaning::Float(number) => Some(Number(number, None)),
             _ => None,
@@ -68,7 +86,7 @@ impl Rank {
     }
 
     /// Texts have the order of their characters, as yamllint wants it for keys. Numbers come before texts.
-    fn compare(&self, other: &Rank) -> Ordering {
+    pub(crate) fn compare(&self, other: &Rank) -> Ordering {
         let by_text = || self.text.cmp(&other.text);
         match (self.number, other.number) {
             (Some(one), Some(two)) => one.0.total_cmp(&two.0).then(one.1.cmp(&two.1)),
@@ -186,14 +204,8 @@ impl Sorted {
     fn of(places: &Places, document: usize, path: &Path, options: &SortOptions) -> Result<Sorted> {
         let tree = places.tree;
         let owner = template::own_value(places, document, path)?.value;
+        check_kind(places, owner, path, options)?;
         let ranks = match tree.node(owner).kind {
-            Kind::Map if options.by.is_some() => {
-                let message = format!(
-                    "{} is a map, and only a list is sorted by a key of its items",
-                    path.name()
-                );
-                return Err(Problem::new("wrong-sort", message, "").at(place_of_key(places, owner)));
-            }
             Kind::Map => ranks_of_keys(places, owner, path)?,
             Kind::List if is_merged(places, owner) => {
                 let message = format!(
@@ -202,15 +214,7 @@ impl Sorted {
                 );
                 return Err(Problem::new("wrong-sort", message, "").at(place_of_key(places, owner)));
             }
-            Kind::List => ranks_of_items(places, owner, path, options)?,
-            _ => {
-                let message = format!(
-                    "{} is {}, and only a map or a list can be sorted",
-                    path.name(),
-                    tree.describe(owner)
-                );
-                return Err(Problem::new("wrong-sort", message, "").at(place_of_key(places, owner)));
-            }
+            _ => ranks_of_items(places, owner, path, options)?,
         };
         let layout = Layout::of(places, owner)?;
         check_actions(places, &layout)
@@ -597,7 +601,7 @@ fn ranks_of_keys(places: &Places, map: NodeId, path: &Path) -> Result<Vec<Rank>>
             );
             return Err(Problem::new("wrong-sort", message, "write one of them in quotes").at(tree.place_of(key)));
         }
-        ranks.push(Rank { number: None, text });
+        ranks.push(Rank::of_key(text));
     }
     Ok(ranks)
 }
@@ -611,7 +615,23 @@ fn value_in_yaml11(tree: &Tree, key: NodeId) -> Option<i128> {
     }
 }
 
-fn ranks_of_items(places: &Places, list: NodeId, path: &Path, options: &SortOptions) -> Result<Vec<Rank>> {
+/// Only maps and lists have an order, and only a list has items with a key that can decide.
+pub(crate) fn check_kind(places: &Places, id: NodeId, path: &Path, options: &SortOptions) -> Result<()> {
+    let name = path.name();
+    let message = match places.tree.node(id).kind {
+        Kind::Map if options.by.is_some() => {
+            format!("{name} is a map, and only a list is sorted by a key of its items")
+        }
+        Kind::Map | Kind::List => return Ok(()),
+        _ => {
+            let what = places.tree.describe(id);
+            format!("{name} is {what}, and only a map or a list can be sorted")
+        }
+    };
+    Err(Problem::new("wrong-sort", message, "").at(place_of_key(places, id)))
+}
+
+pub(crate) fn ranks_of_items(places: &Places, list: NodeId, path: &Path, options: &SortOptions) -> Result<Vec<Rank>> {
     let tree = places.tree;
     let items: Vec<NodeId> = tree
         .children(list)

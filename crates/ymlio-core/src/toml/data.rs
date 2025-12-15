@@ -102,6 +102,13 @@ impl Data {
         value.is_some_and(|value| entries.insert(name.to_string(), value).is_none())
     }
 
+    /// Puts the items of a list in a new order, given by their old indexes. A map stays as it is.
+    pub(super) fn reorder(&mut self, path: &Path, order: &[usize]) {
+        if let Some(Data::List(items)) = self.inside(path) {
+            *items = order.iter().filter_map(|index| items.get(*index).cloned()).collect();
+        }
+    }
+
     pub(super) fn delete(&mut self, path: &Path) -> bool {
         let Some((around, last)) = path.split_last() else {
             return false;

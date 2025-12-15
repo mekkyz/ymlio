@@ -9,6 +9,7 @@ mod scalar;
 #[cfg(feature = "second-opinion")]
 pub(crate) mod second_opinion;
 mod show;
+mod sort;
 #[cfg(test)]
 mod tests;
 
@@ -19,6 +20,7 @@ pub use reader::parse_toml;
 pub(crate) use rename::rename;
 pub(crate) use scalar::{is_bare_key, value};
 pub(crate) use show::get;
+pub(crate) use sort::sort;
 
 use crate::text::Span;
 use crate::tree::{NodeId, Syntax, Tree};

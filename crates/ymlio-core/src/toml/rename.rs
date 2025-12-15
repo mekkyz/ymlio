@@ -93,7 +93,7 @@ fn spans(tree: &Tree, keys: &[(NodeId, NodeId)]) -> Vec<Span> {
 }
 
 /// The keys of a line with their values, the last one first.
-fn keys_of<'a>(tree: &'a Tree, line: &'a Statement) -> impl Iterator<Item = (Span, NodeId)> + 'a {
+pub(super) fn keys_of<'a>(tree: &'a Tree, line: &'a Statement) -> impl Iterator<Item = (Span, NodeId)> + 'a {
     let around = std::iter::successors(Some(line.node), |id| tree.parent(*id));
     let has_key = |id: &NodeId| tree.parent(*id).is_some_and(|map| tree.node(map).kind == Kind::Map);
     line.keys.iter().rev().copied().zip(around.filter(has_key))
