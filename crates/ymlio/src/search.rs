@@ -1,6 +1,6 @@
 //! Finds files by name, by folder and by a pattern such as `k8s/**/*.yml`.
 
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::is_own;
 use crate::input::{explain, explain_folder};
@@ -25,6 +25,20 @@ pub(crate) struct FoundFile {
 const INSTALLED: &str = "node_modules";
 
 const BETWEEN_FOLDERS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+
+/// What to do if a pattern finds nothing. Most often the files are deeper.
+fn other_pattern(word: &str) -> String {
+    let (folder, name) = word.rsplit_once(BETWEEN_FOLDERS).unwrap_or((".", word));
+    // a line break in the command could start a command in GitHub Actions
+    let has_break = on_one_line(word) != word;
+    if word.contains("**") || is_pattern(folder) || has_break || !Path::new(folder).is_dir() {
+        return "check the pattern and the folder you are in".into();
+    }
+    format!(
+        "{} also looks into the folders below",
+        shell_word(&everywhere_below(folder, name))
+    )
+}
 
 fn is_json_name(name: &str) -> bool {
     Json::of_name(name).is_named()
@@ -68,6 +82,51 @@ pub(crate) fn find_most_yaml(
         }
     }
     search.found
+}
+
+/// The same for a command that shows what is in the files. A note says if a folder also has JSON files.
+pub(crate) fn find_yaml_to_show(call: &Call, word: &str, failures: &mut Vec<Failure>) -> Vec<FoundFile> {
+    // nearly every project with JavaScript has them beside its YAML files
+    const USUAL: [&str; 2] = ["package.json", "package-lock.json"];
+    let found = find_most_yaml(call, word, &[], failures);
+    if !found.is_empty()
+        && let Some(note) = json_left_out(call, word, &USUAL)
+    {
+        say_note(note);
+    }
+    found
+}
+
+/// How to find the JSON files in a folder, `None` if there are only expected ones or some of a tool.
+pub(crate) fn json_left_out(call: &Call, folder: &str, expected: &[&str]) -> Option<String> {
+    if !Path::new(folder).is_dir() {
+        return None;
+    }
+    let installed = [INSTALLED.to_string()];
+    let mut search = Search::new(call, &installed);
+    search.has_only_yaml = true;
+    search.is_for_json = true;
+    search.add_place(folder, true);
+    let is_missed = |file: &&FoundFile| {
+        let (folders, name) = file.name.rsplit_once('/').unwrap_or(("", &file.name));
+        let is_of_a_tool = folders.split('/').any(|part| part.starts_with('.'));
+        name.to_ascii_lowercase().ends_with(".json") && !expected.contains(&name) && !is_of_a_tool
+    };
+    let missed: Vec<&FoundFile> = search.found.iter().filter(is_missed).collect();
+    let pattern = shell_word(&everywhere_below(folder, "*.json"));
+    match missed.as_slice() {
+        [] => None,
+        [file] => Some(format!("{} is left out, {pattern} finds JSON files", file.place)),
+        files => Some(format!("{} JSON files are left out, {pattern} finds them", files.len())),
+    }
+}
+
+/// The pattern for a name in a folder and in all folders below it.
+fn everywhere_below(folder: &str, name: &str) -> String {
+    match folder.trim_end_matches(BETWEEN_FOLDERS) {
+        "." => format!("**/{name}"),
+        folder => format!("{folder}/**/{name}"),
+    }
 }
 
 /// The files in a folder as far as it can be read, without any notes.
@@ -168,7 +227,7 @@ impl<'call> Search<'call> {
         let places = self.matches(word);
         if places.is_empty() && self.failures.len() == failures && !self.has_excluded {
             let failure = Failure::new(format!("no file matches the pattern {}", on_one_line(word)));
-            self.failures.push(failure);
+            self.failures.push(failure.tip(other_pattern(word)));
         }
         for place in places {
             self.add_place(&place, false);

@@ -19,7 +19,7 @@ use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
 use crate::put::{Put, WAYS, Way, edit};
 use crate::template;
-use crate::text::{Span, break_length};
+use crate::text::{Span, break_length, listed};
 use crate::tree::{Comment, Kind, NodeId, Style, TokenKind, Tree};
 use crate::write::parse_value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -511,6 +511,8 @@ pub struct Shown {
     pub text: String,
     /// The scalar as programs read it, `None` for a map or a list.
     pub single: Option<String>,
+    /// How the text differs from the one in the file.
+    pub notes: Vec<Note>,
 }
 
 impl Tree<'_> {
@@ -523,19 +525,65 @@ impl Tree<'_> {
         let single = (self.node(target).kind == Kind::Scalar).then(|| self.value(target).into_owned());
         // nothing, or only an anchor
         let is_empty = self.node(target).style == Style::Empty && self.node(target).tag.is_none();
+        let around = path.is_empty().then(|| note_around(&places, document, target));
+        let mut notes: Vec<Note> = around.flatten().into_iter().collect();
         if self.is_template() || is_empty {
             let text = Cutter::new(&places).without(target, false);
             return Ok(Shown {
                 text: one_line(text, &places, target),
                 single,
+                notes,
             });
         }
         let (text, _) = Cutter::new(&places).shown(target)?;
+        notes.extend(note_about_aliases(self, target));
         Ok(Shown {
             text: one_line(text, &places, target),
             single,
+            notes,
         })
     }
+}
+
+/// The aliases look as if they were gone, but only the shown text has their values.
+fn note_about_aliases(tree: &Tree, value: NodeId) -> Option<Note> {
+    const MOST_SHOWN: usize = 3;
+    let first = tree.aliases_below(value).next()?;
+    let mut names: Vec<String> = Vec::new();
+    for alias in tree.aliases_below(value) {
+        let name = format!("*{}", tree.alias(alias));
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let (word, verb) = if names.len() == 1 {
+        ("alias", "is")
+    } else {
+        ("aliases", "are")
+    };
+    let names = listed(&names, MOST_SHOWN);
+    let message = format!("the {word} {names} {verb} written out in full here, but not in the file");
+    Some(Note::new(message).at(tree.place_of(first)))
+}
+
+/// The comments of a document that stand above or below its value.
+fn note_around(places: &Places, document: usize, value: NodeId) -> Option<Note> {
+    let region = places.region(document).span;
+    let count = |start: usize, end: usize| places.comments_between(start, end).len();
+    let above = count(region.start as usize, places.start(value));
+    let below = count(places.end(value), region.end as usize);
+    let (word, verb) = if above + below == 1 {
+        ("comment", "is")
+    } else {
+        ("comments", "are")
+    };
+    let place = match (above, below) {
+        (0, 0) => return None,
+        (_, 0) => "at the top",
+        (0, _) => "at the end",
+        _ => "at the top and at the end",
+    };
+    Some(Note::new(format!("the {word} {place} {verb} left out here")))
 }
 
 fn one_line(text: String, places: &Places, id: NodeId) -> String {

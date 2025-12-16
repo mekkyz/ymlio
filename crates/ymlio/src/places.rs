@@ -464,7 +464,11 @@ impl Choice {
         if let Some(document) = document
             && tree.choose_document(&Path::default(), Some(document)).map_err(wrong)? != found.0
         {
-            return Err(Failure::new(format!("{typed} is not in document {document}")));
+            let failure = Failure::new(format!("{typed} is not in document {document}"));
+            let number = found.0 + 1;
+            return Err(failure.tip(format!(
+                "it is in document {number}, check the line or leave out --document"
+            )));
         }
         Ok(found)
     }
@@ -492,7 +496,7 @@ impl Choice {
                     Fit::No => {
                         let conditions = self.conditions.wanted();
                         let message = format!("{typed} is in a document without {conditions}");
-                        Err(Failure::new(message))
+                        Err(Failure::new(message).tip("check the line and the condition"))
                     }
                 };
             }

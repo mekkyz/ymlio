@@ -126,7 +126,8 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let is_also_input = found.len() < count;
     if found.is_empty() && !is_also_input {
-        return Err(Failure::new("there are no files to combine"));
+        let tip = "name the files or a folder that has some";
+        return Err(Failure::new("there are no files to combine").tip(tip));
     }
     let output = Path::new(&target.output);
     let before = (has_output && output.is_file())

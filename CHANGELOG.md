@@ -21,6 +21,13 @@ What changed for users of ymlio, the newest version first.
 ### Changed
 
 - A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
+- A note of `ymlio get` says if the printed text is not quite the one in the file: `get FILE ''` leaves out the comments at the top and at the
+  end, and the value of an alias is written out.
+- If a folder also has JSON files, a note of `get` and `paths` counts them and shows the pattern that finds them. It says nothing about
+  `package.json`, `package-lock.json` and files in folders such as `node_modules` and `.vscode`.
+- If a pattern such as `'*.yaml'` finds no file, the tip has the pattern that also looks into the folders below.
+- More errors say what to do next, such as a wrong operation in a patch, a key that is there already, `sort --by` with a key that some items
+  do not have, and a line that is not in the document of `--document`.
 
 A script for 1.3 works with 1.4 too, apart from [two exceptions](docs/stability.md): what `paths` shows for some names in a template, and
 when `lint --repair` changes a JSON file.
