@@ -17,10 +17,15 @@ What changed for users of ymlio, the newest version first.
   exit code stays 0, and no note shows a value. In doubt there is none, see [the page about lint](docs/lint.md#templates).
 - With `--format github`, these notes are shown at the lines of a pull request. JSON and SARIF have the same output as before. In
   an editor, `ymlio lsp` shows them at their lines too.
+- `lint` and `validate` write the Code Quality report of GitLab with `--format gitlab`, so a merge request shows what is new. A finding
+  stays the same one if lines above it are added. [A new page](docs/gitlab.md) has jobs that check, change an image version and merge.
+- A second container image, `ghcr.io/mekkyz/ymlio:alpine`, has a shell, because a job of GitLab runs inside of its image.
+- For [pre-commit](docs/github-actions.md#before-a-commit), there is the hook `ymlio-check` too.
 
 ### Changed
 
 - A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
+- The hook `ymlio-lint` for pre-commit installs ymlio itself. Before, it took the one on the computer, and `language: system` still does that.
 - A note of `ymlio get` says if the printed text is not quite the one in the file: `get FILE ''` leaves out the comments at the top and at the
   end, and the value of an alias is written out.
 - If a folder also has JSON files, a note of `get` and `paths` counts them and shows the pattern that finds them. It says nothing about

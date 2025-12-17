@@ -78,4 +78,5 @@ under "Deprecated". It keeps working until the next major version.
 | `ymlio validate --schema` | [JSON Schema](https://json-schema.org), the drafts 4 to 2020-12 |
 | `ymlio patch` | JSON Patch, [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902) |
 | Paths that start with `/` | JSON Pointer, [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) |
+| `--format gitlab` of `lint` and `validate` | the [Code Quality report](https://docs.gitlab.com/ci/testing/code_quality/) of GitLab. A finding keeps its fingerprint with every 1.x |
 | `--format sarif` of `lint` and `validate` | [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) |

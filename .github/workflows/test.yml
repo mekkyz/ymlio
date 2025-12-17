@@ -120,5 +120,13 @@ jobs:
       - run: shellcheck install.sh packaging/*.sh packaging/apt/*.sh playground/*.sh
       - name: install.sh with good, wrong and broken downloads
         run: packaging/test-install.sh
+      - name: Both container images, and a job in the one with a shell
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-unknown-linux-musl --no-self-update
+          cargo build --locked --package ymlio --target x86_64-unknown-linux-musl
+          mkdir -p target/image/linux/amd64/schemas
+          cp target/x86_64-unknown-linux-musl/debug/ymlio LICENSE target/image/linux/amd64
+          cp crates/ymlio/schemas/LICENSE crates/ymlio/schemas/NOTICE target/image/linux/amd64/schemas
+          packaging/test-image.sh target/image
       - name: The counting of the comparison with other tools
         run: python3 comparison/test_compare.py

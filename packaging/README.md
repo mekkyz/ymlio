@@ -6,7 +6,8 @@ same files and the programs have started on Linux, macOS and Windows.
 ## Every time
 
 1. Write the version into `Cargo.toml`, in two places, and run `cargo check` to update `Cargo.lock`.
-   `YMLIO_RENEW=1 cargo test --test documentation -- --test-threads=1` writes it into the pages. A test fails without it.
+   `YMLIO_RENEW=1 cargo test --test documentation -- --test-threads=1` writes it into the pages and into
+   `pyproject.toml`, from which pre-commit takes it. A test fails without it.
 2. Write the date into `CHANGELOG.md`. The part of this version becomes the text of the release.
 3. When the tests of this commit on `main` are green, press "Run workflow" at
    [release a version](https://github.com/mekkyz/ymlio/actions/workflows/new-version.yml). It sets the tag and starts the release. Pushing a
@@ -33,7 +34,7 @@ A release always appears on GitHub. The repository variable `PUBLISH_TO` names t
 | `pypi` | PyPI | a "pending publisher" with `mekkyz/ymlio`, `release.yml` and the environment `release`, done |
 | `homebrew` | Homebrew and Scoop, both in [homebrew-tap](https://github.com/mekkyz/homebrew-tap) | the secret `TAP_DEPLOY_KEY` in the environment `release`, done |
 | `apt` | `mekkyz/apt` with the files of [apt](apt), needs `homebrew` too | the secret `APT_DEPLOY_KEY`, and a signing key |
-| `image` | the container image on GitHub | make it public once, under "Packages". This cannot be undone |
+| `image` | the [container images](#container-images) on GitHub | make it public once, under "Packages". This cannot be undone |
 
 Make the signing key for apt on your own computer and keep a copy offline. If it is lost, every user has to download the source again. It is
 the secret `APT_SIGNING_KEY` in the environment `github-pages` of `mekkyz/apt`. Set the pages of that repository to "GitHub Actions".
@@ -71,6 +72,15 @@ python3 packaging/schemas.py
 
 The schemas have the Apache License 2.0. Its text and the names of the projects are in
 [crates/ymlio/schemas](../crates/ymlio/schemas), and every package with the program brings both files.
+
+## Container images
+
+[Dockerfile](../Dockerfile) makes two images. `latest` and `1.2.3` hold only the program. `alpine` and `1.2.3-alpine` also have a shell, because
+a job of GitLab runs inside of its image. Compressed, the first one has about 3 MB and the second one 7 MB. git would double that, so a job
+that needs it runs `apk add git`.
+
+The tests build both and start them with [test-image.sh](test-image.sh), as GitLab does it. [test.yml](../.github/workflows/test.yml) shows how
+to do that on your own computer.
 
 ## Record the view again
 

@@ -95,11 +95,12 @@ no findings in 1 file
 
 It writes nothing in a file with a merge conflict, or if a `//` in JSON could be a comment or a part of a text. A note says so then.
 
-For a build server there are two other forms, and `-` checks what another program prints:
+For a build server there are other forms, and `-` checks what another program prints:
 
 <!-- not run: made for GitHub, and the last one needs helm -->
 ```sh
 ymlio lint --format github .   # notes at the lines of a pull request
+ymlio lint --format gitlab . > gl-code-quality-report.json
 ymlio lint --format sarif . > lint.sarif || true
 helm template . | ymlio lint -
 ```
@@ -113,7 +114,7 @@ helm template . | ymlio lint -
 
 `--format <FORMAT>`
 
-How to show it: text, json, github or sarif.
+How to show it: text, json, github, gitlab or sarif.
 
 ### `--ignore`
 

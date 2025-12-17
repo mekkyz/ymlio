@@ -28,6 +28,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [ymlio for scripts and AI agents](scripts-and-agents.md): a program changes your files, and you want small changes that it can check
 - [Check files in GitHub Actions and before a commit](github-actions.md): mistakes should not reach the server
 - [See mistakes in your editor while you type](editors.md): in Neovim, Helix and others that start a program for it
+- [Check and change files in GitLab](gitlab.md): the same in a merge request
 
 ## When something goes wrong
 

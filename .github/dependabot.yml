@@ -12,6 +12,10 @@ updates:
     cooldown: { default-days: 7 }
     groups:
       website: { patterns: ["*"] }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
   - package-ecosystem: github-actions
     directories: [/, /packaging/apt]
     schedule: { interval: monthly }

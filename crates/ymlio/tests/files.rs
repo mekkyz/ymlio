@@ -670,7 +670,7 @@ fn lint_names_each_file_once_and_goes_on_after_a_missing_one() {
     place.run(&["lint", "conf", "--format", "xml"]).expect(
         2,
         "",
-        &["--format is text, json, github or sarif, not \"xml\""],
+        &["--format is text, json, github, gitlab or sarif, not \"xml\""],
     );
     let sarif = place.run(&["lint", "conf", "--format", "sarif"]).output;
     let schema = "\"$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\"";

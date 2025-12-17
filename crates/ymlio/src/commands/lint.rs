@@ -51,6 +51,7 @@ What is wrong without the template too, such as a merge conflict, is a finding."
   ymlio lint --ignore boolean-word,lost-zero compose.yml
   ymlio lint --exclude vendor,node_modules .
   ymlio lint --format github .   # notes at the lines of a pull request
+  ymlio lint --format gitlab . > gl-code-quality-report.json
   ymlio lint --format sarif . > lint.sarif || true
   helm template . | ymlio lint -",
     define,
