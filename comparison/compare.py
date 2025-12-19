@@ -568,7 +568,7 @@ def selector(path):
 
 
 def in_rt(case, value):
-    """yaml-rt takes the value as YAML. A block text starts with two spaces there, whatever the depth in the file."""
+    """yaml-rt takes the value as YAML, and so does fig with --raw. A block text starts with two spaces there, whatever the depth in the file."""
     if case.sort == LONG_TEXT:
         return json.dumps(value, ensure_ascii=False)
     if case.sort == SHORT:
@@ -576,6 +576,15 @@ def in_rt(case, value):
     head, *text = case.rewritten(value).split("\n")
     depth = min(len(line) - len(line.lstrip(" ")) for line in text if line.strip())
     return "\n".join([head, *("  " + line[depth:] if len(line) > depth else "" for line in text)])
+
+
+def in_fig(path):
+    return "".join(f"[{json.dumps(step, ensure_ascii=False)}]" for step in path)
+
+
+def in_stury(case):
+    """stury chooses a document by its content."""
+    return " and ".join(f"{dots(path)}? == {json.dumps(text, ensure_ascii=False)}" for path, text in case.told_by)
 
 
 def in_yq(case):
@@ -636,6 +645,9 @@ def change_commands(case, value):
     in_quotes = case.quote + case.rewritten(value) + case.quote
     for_yerba = [] if case.is_text and case.sort == SHORT else ["--plain"]
     in_yerba = value if case.sort == SHORT else in_quotes.rstrip()
+    for_fig = [(["--string"] if case.is_text else [], value)]
+    if case.sort == BLOCK:
+        for_fig.insert(0, (["--raw"], in_rt(case, value).rstrip("\n")))
     one_yq, patch = shlex.quote(with_yq), f"patch -s --no-backup-if-mismatch {FILE}"
     python_yq = ["python-yq", "-i", "-Y", "-w", "0", "--yml-out-ver", "1.2"]
     in_jq = [f"{place} = {literal}"] if alone else ["-s", f"(.[{case.number}]{place[1:]} = {literal}) | .[]"]
@@ -654,6 +666,10 @@ def change_commands(case, value):
         ),
         "yqr": [["yqr", "-i", f"{place} = {literal}", FILE]] if alone else None,
         "edikt": [["edikt", "-i", f"{'' if alone else f'^d{case.number}'}{place} = {literal}", FILE]],
+        "fig": [["fig", "set", *flags, "--", FILE, in_fig(case.path), text] for flags, text in for_fig] if alone else None,
+        "stury": [["stury", "edit", "-i", *([] if alone else ["--doc-where", in_stury(case)]), f"{place} = {literal}", FILE]]
+        if alone or case.told_by
+        else None,
         "yaml-rt": [["yaml-rt", "replace", "-i", *rt_document, f"--value={in_rt(case, value)}", "--", pointer(case.path), FILE]],
         "yerba": [["yerba", "set", *for_yerba, "--", FILE, selector(case.path), in_yerba]] if alone else None,
         "yq (Python)": [[*python_yq, *flags, *in_jq, FILE] for flags in ([], ["--indentless"])],
@@ -672,6 +688,8 @@ def read_commands(case):
         "yq": ["yq", in_yq(case), FILE],
         "yqr": ["yqr", "-r", place, FILE] if alone else None,
         "edikt": ["edikt", "-r", ("" if alone else f"^d{case.number}") + place, FILE],
+        "fig": ["fig", "get", "--", FILE, in_fig(case.path)] if alone else None,
+        "stury": ["stury", "-r", place if alone else f"select({in_stury(case)}) | {place}", FILE] if alone or case.told_by else None,
         "yaml-rt": ["yaml-rt", "get", *([] if alone else ["--doc", str(case.number)]), "--", pointer(case.path), FILE],
         "yerba": ["yerba", "get", "--raw", "--", FILE, selector(case.path)] if alone else None,
         "yq (Python)": ["python-yq", "-r", *([place] if alone else ["-s", f".[{case.number}]{place[1:]}"]), FILE],
@@ -704,6 +722,7 @@ WITHOUT_RESTART = {
     "ymlio": [f"ymlio get --path {FILE} 'services[*]' --without 'services[*].restart' | sed 's/^services\\.//'"],
     "yq": [f"yq '.services[] | select(has(\"restart\") | not) | key' {FILE}"],
     "yq (Python)": [f"python-yq -r '.services | to_entries | .[] | select(.value.restart == null) | .key' {FILE}"],
+    "stury": [f"""stury -r '.services | to_entries | .[] | select(.value | has("restart") | not) | .key' {FILE}"""],
     "edikt": [f"""edikt '.services | to_entries | .[] | select(.value | has("restart") | not) | .key' {FILE}"""],
     "yaml-rt": [f"""yaml-rt query '$.services[?!@.restart]' {FILE} | grep -oP '^"/services/\\K[^"]*'"""],
     "yerba": [
@@ -731,6 +750,7 @@ ALL_RESTART = {
         f'python-yq -i -Y -w 0 {flag}\'(.services[] | select(type == "object")).restart = "unless-stopped"\' {FILE}'
         for flag in ("", "--indentless ")
     ],
+    "stury": [f"stury edit -i '.services[].restart = \"unless-stopped\"' {FILE}"],
     "edikt": [f"edikt -i '(.services | .[]).restart = \"unless-stopped\"' {FILE}"],
     "yaml-rt": [
         f"""yaml-rt query '$.services[*]' {FILE} | sed -n 's|^"\\(/services/[^"]*\\)": .*|- {{op: add, path: "\\1/restart", value: unless-stopped}}|p' """

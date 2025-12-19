@@ -196,6 +196,18 @@ class Commands(unittest.TestCase):
         text = case("a: 'one\n\n  two'\n", sort=compare.LONG_TEXT)
         self.assertEqual(compare.change_commands(text, text.new)["yerba"], [["yerba", "set", "--plain", "--", "f.yml", "a", "'one\n\n  two-new'"]])
 
+    def test_fig_gets_a_block_text_in_two_ways(self):
+        text = case("a:\n    b: |\n        one\n", sort=compare.BLOCK)
+        ways = compare.change_commands(text, text.new)["fig"]
+        self.assertEqual([(way[2], way[-1]) for way in ways], [("--raw", "|\n  one-new"), ("--string", "one-new\n")])
+        self.assertEqual(compare.in_fig(("a.b", 1, "c")), '["a.b"][1]["c"]')
+
+    def test_stury_chooses_a_document_by_its_content(self):
+        text = case("kind: A\nx: 1\n---\nkind: B\nx: 2\n")
+        commands = compare.change_commands(text, text.new)
+        self.assertEqual(commands["stury"][0][3:5], ["--doc-where", f'.["kind"]? == "{"AB"[text.number]}"'])
+        self.assertIsNone(commands["fig"])
+
     def with_sed(self, text, line, column=1, sort=compare.SHORT):
         """The file after the command, with a yq that only gives the place."""
         found = case(text, sort=sort)
@@ -701,6 +713,11 @@ class Lists(unittest.TestCase):
             self.assertRegex(source["commit"], "^[0-9a-f]{40}$")
             for checksum in source["files"].values():
                 self.assertRegex(checksum, "^[0-9a-f]{40}$")
+
+    def test_every_tool_has_a_version_and_a_checksum(self):
+        for name, tool in compare.TOOLS.items():
+            self.assertRegex(tool["sha256"], "^[0-9a-f]{64}$")
+            self.assertTrue(tool["version"] in tool["address"] or name == "yq-keep", name)
 
 
 if __name__ == "__main__":

@@ -4,10 +4,11 @@ Use [yq](https://github.com/mikefarah/yq) if you want to ask questions about a f
 has a whole language for that, and ymlio has none. Use ymlio if you change files that people read, or take them apart and put them back.
 
 When yq writes a file, most blank lines are gone and the indentation can change. ymlio leaves every other line as it is. It is not the
-only one: [edikt](https://github.com/jhheider/edikt), [yaml-rt](https://github.com/hdevalke/yaml-rt),
+only one: [edikt](https://github.com/jhheider/edikt), [fig](https://github.com/diaryx-org/fig),
+[stury](https://github.com/filip-41/stury), [yaml-rt](https://github.com/hdevalke/yaml-rt),
 [yerba](https://github.com/marcoroth/yerba) and [yqr](https://github.com/zoosky/yqr) also change only the value,
 [yq-keep](https://github.com/Jwrede/yq-keep) does that for every expression of yq, and yq itself can do it together with sed. For large
-files, yaml-rt is three to four times as fast as ymlio, and yq with sed about twice as fast.
+files, stury and yaml-rt are several times as fast as ymlio, and yq with sed about twice as fast.
 
 ## Change one value
 
@@ -94,12 +95,17 @@ any. Each gets `-new` at its end, so only its last line has to change.
 80 files with a block text and 40 with a long text, each with one document. 5 of the long texts stand on several lines.
 <!-- end of numbers -->
 
-yaml-rt and yerba get a block text the way it stands in the file, with `|` or `>`, and yerba gets a long text so too. The other tools only
-get the text and choose the way of writing themselves. ymlio keeps the way that is there.
+yaml-rt, yerba and fig get a block text the way it stands in the file, with `|` or `>`, and yerba gets a long text so too. The other tools
+only get the text and choose the way of writing themselves. ymlio keeps the way that is there.
 
 yqr refuses a block text if one of its lines starts with a space. edikt cannot change a long text over several lines in its place.
 
 ## Where the other tools are better
+
+ymlio only knows YAML and JSON, and no XML, TOML, INI or CSV. It converts nothing, except that `get --format json` prints a value of a YAML
+file as JSON. It has no language for expressions: `--where` can ask if a value is there or if it is a certain one, but ymlio cannot
+calculate, compare numbers or put maps together. It has no command for comments either, so you change them in an editor. For all of that,
+take one of these:
 
 - **yq**: conditions, regular expressions, calculating, sorting, merging, and converting between YAML, JSON, XML, TOML, CSV and more. It is
   also older and much more widely used. Once yq has written a file, the next change hardly touches other lines. So if everybody in a project
@@ -107,6 +113,13 @@ yqr refuses a block text if one of its lines starts with a space. edikt cannot c
 - **yq-keep**: every expression of yq, and it leaves the other lines as they are.
 - **edikt**: changes a value like ymlio, and also does it in TOML, INI, KDL and `.env` files. It converts between them,
   has conditions, calculates, and changes and adds comments. It needs less memory than ymlio for small files.
+- **fig**: changes a value like ymlio, also in JSON5, TOML, INI, `.env` and plist files. It adds and changes comments, and converts between
+  these kinds with the comments. For files with thousands of lines it is faster than ymlio, and it needs less memory. It refuses YAML files
+  with several documents, and here it also refused the two very large ones with one document.
+- **stury**: changes one value or many like ymlio. It asks with the language of jq, SQL, JSONPath and others, also in TOML, XML, HTML, CSV,
+  Parquet and Excel files, and converts between them. It changes comments, merges three versions of a file like `ymlio merge`, and chooses
+  one of several documents by its content. For files with thousands of lines it is several times as fast as ymlio. It needs more memory
+  than ymlio for small files and much less for very large ones.
 - **yaml-rt**: changes one value or many like ymlio, and finds them with JSONPath. For files with thousands of lines it is about three
   times as fast as ymlio, and for very large ones even more. It also needs less memory.
 - **yerba**: changes one value or many like ymlio. It has conditions, sorts lists and keys, and can enforce one kind of quotes. With
@@ -114,8 +127,8 @@ yqr refuses a block text if one of its lines starts with a space. edikt cannot c
 - **yqr**: changes a value like ymlio, calculates, and changes and adds comments. It needs less memory than ymlio for small files. It
   changes the value in every document that has the path and cannot choose one, and it refuses files with more than 250,000 keys, values,
   maps and lists.
-- **yqr, yerba and yaml-rt** also check a file against a JSON Schema. yaml-rt takes only draft 2020-12 and refuses older ones, such as the
-  schema for GitHub workflows. yerba checks only the first document.
+- **yqr, yerba, yaml-rt and stury** also check a file against a JSON Schema. yaml-rt takes only draft 2020-12 and refuses older ones, such
+  as the schema for GitHub workflows. yerba checks only the first document.
 - **ruamel.yaml**: every change that you can write in Python.
 - **yq (Python)**: the language of jq, also for XML and TOML.
 - **dasel**: one way of asking for YAML, JSON, TOML, XML, CSV and more, and it converts between them. It chooses one of several
@@ -390,9 +403,10 @@ kubectl-slice -f f.yml -o parts
   count.
 - **ymlio** prints `services.web`, and sed makes `web` of it.
 - **yq writes for sed**: this is wrong for a service with an anchor or in `{ }`, and a comment behind the old value is lost.
-- **yqr** is not in the last task. It adds a key in one place at a time, so it needs one start for each service.
+- **yqr and fig** are not in the last task. They add a key in one place at a time, so they need one start for each service. fig is not in
+  the question before it either, because it has no conditions.
 - **The first three tasks** only have tools that write several files by themselves. The others were not tried there.
-- **-**: not measured.
+- **-**: not measured, or nothing to count.
 
 ## How it was measured
 
