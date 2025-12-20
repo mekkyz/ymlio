@@ -144,6 +144,46 @@ class Data(unittest.TestCase):
         self.assertEqual(judged("a: 1\n", "a: [1\n"), "unreadable")
 
 
+class JsonWithComments(unittest.TestCase):
+    text = '{\n  // top\n  "a": "x", // a\n\n  /* b\n     c */\n  "b": [1, true, -0.5, null,],\n}\n'
+
+    def case(self, text, seed="a"):
+        return compare.make_case("tsconfig", "somebody/something", "app/tsconfig.json", text.encode(), seed)
+
+    def judged(self, before, after):
+        return compare.compared(compare.expected(before.encode(), compare.nothing, [compare.JSON]), after.encode())
+
+    def test_the_same_data_with_other_blanks_and_comments_is_right(self):
+        self.assertEqual(self.judged(self.text, '{"b":[1,true,-0.5,null],"a":"\\u0078"}'), "right")
+        for wrong in ('{"a":"x","b":[1,true,-0.5]}', '{"a":"x","b":[1,1,-0.5,null]}', '{"a":"x","b":["1",true,-0.5,null]}'):
+            self.assertEqual(self.judged(self.text, wrong), "wrong")
+
+    def test_what_is_no_json(self):
+        for text in ("", "{a: 1}", "{'a': 1}", '{"a" 1}', '{"a": 1 "b": 2}', '{"a": 01}', '{"a": yes}', "[1] [2]", "[1", '["a\nb"]', "[1 / 2]", "[,]"):
+            with self.subTest(text):
+                self.assertEqual(self.judged("[1]", text), "unreadable")
+
+    def test_only_values_with_one_clear_place(self):
+        found = {(case.path, case.own, case.written) for case in (self.case(self.text, str(seed)) for seed in range(50))}
+        self.assertEqual(found, {(("a",), (2,), "x"), (("b", 0), (6,), "1")})
+        self.assertEqual(self.case(self.text).file, "tsconfig.json")
+        self.assertIsNone(self.case('{"a": true}'))
+
+    def test_comments_and_blank_lines(self):
+        count = lambda after: compare.count(self.text.encode(), after.encode(), look=compare.json_surroundings)
+        same = count(self.text)
+        self.assertEqual((same["comments"], same["blank lines"], same["other lines"]), (3, 1, 0))
+        self.assertEqual(count(self.text.replace("     c", "  c"))["comments lost"], 0)
+        self.assertEqual(count(self.text.replace(" // a", ""))["comments lost"], 1)
+        self.assertEqual(count(self.text.replace('"x", // a', '"x", ').replace("true,", "true, // a\n"))["comments moved"], 1)
+        self.assertEqual(count(self.text.replace("\n\n", "\n"))["blank lines lost"], 1)
+
+    def test_a_comment_in_a_text_is_none(self):
+        self.assertEqual(compare.json_surroundings(b'{"a": "http://x /* y */"}'), ([], 0))
+        self.assertFalse(compare.is_json_kind(b'{"a": "http://x"}'))
+        self.assertTrue(compare.is_json_kind(b"[] // x"))
+
+
 class Choice(unittest.TestCase):
     text = "a: one\nb: 2\nc: [x, y, z]\nd: &d {e: five}\nf: *d\ng: |\n  text\nh: 1\nh: 2\ni: true\n"
 
@@ -408,6 +448,30 @@ class Tools(StandIns):
                 self.assertEqual({row["tool"]: row["result"] for row in compare.read_task(self.case)}["ymlio"], result)
 
 
+class JsonTools(StandIns):
+    case = compare.make_case("settings", "a/b", ".vscode/settings.json", b'{\n  // x\n  "a": "one"\n}\n', "a")
+
+    def judge(self, script, tool="ymlio"):
+        self.write_program(tool, script)
+        return next(row for row in compare.examine(self.case) if row["tool"] == tool)
+
+    def test_every_tool_is_judged_in_the_same_way(self):
+        for tool in compare.json_commands(self.case, "x"):
+            to_file = "" if tool in ("jq", "dasel") else " -i"
+            place = "" if tool in ("jq", "dasel") else " settings.json"
+            with self.subTest(tool):
+                careful = self.judge(f"sed{to_file} 's/one/one-new/'{place}", tool)
+                self.assertEqual((careful["result"], careful["other lines"], careful["comments lost"]), ("right", 0, 0))
+                careless = self.judge(f"sed{to_file} 's/one/one-new/; /x$/d'{place}", tool)
+                self.assertEqual((careless["result"], careless["other lines"], careless["comments lost"]), ("right", 1, 1))
+                self.assertEqual(self.judge("exit 1", tool)["result"], "refused")
+
+    def test_fig_may_read_it_as_json5(self):
+        row = self.judge("[[ $3 == json5 ]] && sed -i 's/one/one-new/' settings.json", "fig")
+        self.assertEqual((row["result"], row["other lines"]), ("right", 0))
+        self.assertIn("--lang json5", row["command"])
+
+
 class Tasks(StandIns):
     compose = case("# top\nservices:\n  web:\n    image: a # x\n\n  db:\n    image: b\n    restart: always\n")
     objects = case("# top\nkind: A\nmetadata:\n  name: a\n---\nkind: B\nmetadata:\n  name: b # c\n", kind="kubernetes")
@@ -606,8 +670,8 @@ class Tables(unittest.TestCase):
     def test_the_best_tool_comes_first(self):
         rows = [self.row("ymlio", **{"other lines": 7, "comments lost": 1}), self.row("other"), self.row("ymlio", result="refused")]
         other, ymlio = self.cells(compare.change_table(rows))
-        self.assertEqual(other, ["other", "1 of 1", "1 of 1", "0 of 0", "0 of 1"])
-        self.assertEqual(ymlio, ["ymlio", "1 of 2", "0 of 2", "0 of 0", "1 of 2"])
+        self.assertEqual(other, ["other", "1 of 1", "1 of 1", "-", "0 of 1"])
+        self.assertEqual(ymlio, ["ymlio", "1 of 2", "0 of 2", "-", "1 of 2"])
 
     def test_files_without_comments_and_blank_lines_do_not_count(self):
         rows = [self.row("x", comments=0), self.row("x", **{"comments moved": 1, "blank lines": 3, "blank lines lost": 1})]
@@ -701,6 +765,16 @@ class Tables(unittest.TestCase):
             self.assertIn("1 of the 2 files are left out", once)
             self.assertIn("0 files with a block text and 2 with a long text, each with one document. 1 of the long texts", once)
             self.assertNotIn("20 ms", once)
+            # a page with a table for JSON keeps it if the numbers come from a run without one
+            page.write_text(f"{once}{compare.start_mark('json')}soon\n{compare.END_MARK}\n")
+            compare.write_page(results, page)
+            self.assertIn("\nsoon\n", page.read_text())
+            results["rows"].append(self.row("fig", task="json", kind="settings", command="fig set"))
+            compare.write_page(results, page)
+            self.assertIn("| fig | 1 of 1 | 1 of 1 | - | 0 of 1 |", page.read_text())
+            self.assertIn("1 files with comments: 0 `tsconfig.json` and 1 `.vscode/settings.json`.", page.read_text())
+            self.assertNotIn("soon", page.read_text())
+            page.write_text(once)
             results["run"]["processors used by others"] = [0.1, 0.2]
             self.assertIn("20 ms", compare.blocks(results)["more"])
             self.assertTrue(once.startswith("first\n") and once.endswith("last\n"))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compares ymlio with other tools on real YAML files. Needs Python 3.12 on Linux (x86_64), bash, patch and /usr/bin/time.
+"""Compares ymlio with other tools on real YAML files and on JSON files with comments. Needs Python 3.12 on Linux (x86_64), bash, patch and /usr/bin/time.
 
 compare.py                      a part of the files, a few minutes
 compare.py --complete           all files, a quarter of an hour or more
@@ -8,6 +8,7 @@ compare.py --choose             picks the files of the repositories in files.jso
 """
 
 import argparse
+import bisect
 import collections
 import concurrent.futures
 import contextlib
@@ -43,6 +44,7 @@ PAGE = HERE.parent / "docs/comparison.md"
 OUTPUT = HERE.parent / "target/comparison"
 TOOLS = json.loads((HERE / "tools.json").read_text())
 FILE = "f.yml"
+JSON, JSON_KINDS = "JSON with comments", ("tsconfig", "settings")
 QUICK_FILES, QUICK_TEXTS = 5, 2  # of each kind
 
 
@@ -191,15 +193,89 @@ READERS = {"1.1": Reader11, "1.2": Reader12}
 BUILDER = yaml.constructor.SafeConstructor()
 
 
+class NotJson(yaml.YAMLError):
+    pass
+
+
+JSON_PART = re.compile(
+    r"""(?P<space>\s+)|(?P<comment>//[^\r\n]*|/\*.*?\*/)|(?P<text>"(?:[^"\\\r\n]|\\.)*")|(?P<mark>[][{}:,])|(?P<word>[^][{}:,"/\s]+)""", re.DOTALL
+)
+JSON_WORDS = (("bool", r"true|false"), ("null", r"null"), ("int", r"-?(0|[1-9][0-9]*)"), ("float", r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?"))
+
+
+def json_parts(text):
+    """The kind of each part, its text and its place."""
+    position = 0
+    while position < len(text):
+        part = JSON_PART.match(text, position)
+        if not part:
+            raise NotJson(f"no JSON at character {position}")
+        yield part.lastgroup, part.group(), position
+        position = part.end()
+
+
+def compose_json(text):
+    """The same nodes as those of PyYAML. Comments and a comma behind the last entry are allowed, as in VS Code."""
+    starts = [0, *(match.end() for match in re.finditer(r"\r\n|\r|\n", text))]
+    parts = [part for part in json_parts(text) if part[0] not in ("space", "comment")] + [("end", "", len(text))]
+    parts.reverse()
+
+    def mark(index):
+        line = bisect.bisect_right(starts, index) - 1
+        return yaml.Mark("json", index, line, index - starts[line], None, None)
+
+    def take(*wanted):
+        kind, content, start = parts.pop()
+        if content not in wanted:
+            raise NotJson(f"{content!r} at character {start}")
+        return content, mark(start + len(content))
+
+    def scalar():
+        kind, content, start = parts.pop()
+        if kind == "text":
+            tag, value = TEXT, json.loads(content, strict=False)
+        else:
+            tag = next((STANDARD + name for name, pattern in JSON_WORDS if kind == "word" and re.fullmatch(pattern, content)), None)
+            value = content
+            if not tag:
+                raise NotJson(f"{content!r} at character {start}")
+        return yaml.ScalarNode(tag, value, mark(start), mark(start + len(content)), style='"' if kind == "text" else None)
+
+    def node():
+        _, content, start = parts[-1]
+        if content not in ("{", "["):
+            return scalar()
+        parts.pop()
+        close, entries = {"{": "}", "[": "]"}[content], []
+        while parts[-1][1] != close:
+            if content == "{":
+                key = scalar()
+                take(":")
+                entries.append((key, node()))
+            else:
+                entries.append(node())
+            if parts[-1][1] != close:
+                take(",")
+        _, end = take(close)
+        kind, tag = (yaml.MappingNode, "map") if content == "{" else (yaml.SequenceNode, "seq")
+        return kind(STANDARD + tag, entries, mark(start), end, flow_style=True)
+
+    root = node()
+    if parts[-1][0] != "end":
+        raise NotJson("more than one value")
+    return [root]
+
+
 def compose(data, version):
-    return list(yaml.compose_all(data.decode("utf-8-sig"), Loader=READERS[version]))
+    text = data.decode("utf-8-sig")
+    return compose_json(text) if version == JSON else list(yaml.compose_all(text, Loader=READERS[version]))
 
 
 def scalar_meaning(node, version):
     kind, text = node.tag.removeprefix(STANDARD), node.value
-    if version == "1.2" and kind == "int":
+    if version != "1.1" and kind == "int":
         return kind, int(text, 0) if text[:2] in ("0o", "0x") else int(text)
-    if version == "1.2" and kind == "bool":
+    if version != "1.1" and kind == "bool":
         return kind, text.lower() == "true"
     if kind in ("int", "float", "bool", "null", "timestamp"):
         try:
@@ -243,10 +319,10 @@ def find(documents, number, path):
     return node
 
 
-def expected(data, change):
-    """What both kinds of readers should see after a change of the nodes."""
+def expected(data, change, versions=tuple(READERS)):
+    """What each kind of reader should see after a change of the nodes."""
     result = {}
-    for version in READERS:
+    for version in versions:
         documents = compose(data, version)
         change(documents)
         result[version] = meanings(documents, version)
@@ -274,7 +350,7 @@ def compared(wanted, data):
                 fits.append(version)
     except (yaml.YAMLError, UnicodeDecodeError, RecursionError):
         return "unreadable"
-    return "right" if len(fits) == 2 else f"right for YAML {fits[0]}" if fits else "wrong"
+    return "right" if len(fits) == len(wanted) else f"right for YAML {fits[0]}" if fits else "wrong"
 
 
 # ---- counting ----
@@ -343,12 +419,28 @@ def surroundings(data):
     return comments, blank + blank_lines(text, position, len(text))
 
 
+def json_surroundings(data):
+    """The same for JSON with comments. A comment over several lines may move with its lines."""
+    text = data.decode("utf-8-sig").replace("\r\n", "\n")
+    comments, blank, before, waiting = [], 0, None, []
+    for kind, content, start in [*json_parts(text), ("text", "null", len(text))]:
+        if kind == "space":
+            blank += blank_lines(text, start, start + len(content))
+        elif kind == "comment":
+            waiting.append("\n".join(line.strip() for line in content.split("\n")))
+        elif kind in ("text", "word"):
+            value = json.loads(content, strict=False) if kind == "text" else content
+            comments += [(comment, before, value) for comment in waiting]
+            waiting, before = [], value
+    return comments, blank
+
+
 def blank_lines(text, start, end):
     full = text[start:end] if start == 0 or text[start - 1] == "\n" else text[start:end].partition("\n")[2]
     return sum(not line.strip() for line in full.split("\n")[:-1])
 
 
-def count(before, after, own=(), more=0, renamed=None):
+def count(before, after, own=(), more=0, renamed=None, look=surroundings):
     """Lines, comments and blank lines that changed without need.
 
     own: the lines on which the change was asked for. more: how many new lines were asked for. renamed: the new value and the old one.
@@ -357,8 +449,8 @@ def count(before, after, own=(), more=0, renamed=None):
     rest = [line for index, line in enumerate(old) if index not in own]
     kept = common(rest, new)
     removed, added = len(rest) - kept, max(0, len(new) - kept - (len(old) - len(rest)) - more)
-    old_comments, old_blank = surroundings(before)
-    new_comments, new_blank = surroundings(after)
+    old_comments, old_blank = look(before)
+    new_comments, new_blank = look(after)
     texts = collections.Counter(text for text, *_ in old_comments)
     lost = (texts - collections.Counter(text for text, *_ in new_comments)).total()
     renamed = renamed or {}
@@ -411,6 +503,11 @@ class Case:
     @property
     def lines(self):
         return self.data.count(b"\n")
+
+    @property
+    def file(self):
+        """Some programs know JSON with comments by the name of the file."""
+        return self.name.rsplit("/", 1)[1] if self.kind in JSON_KINDS else FILE
 
     def rewritten(self, value):
         """The text of the file for another value, in the same quotes."""
@@ -515,7 +612,7 @@ def lines_of(node, data):
 
 def make_case(kind, repository, path, data, seed, sort=SHORT):
     """The value with the smallest checksum is chosen, so everybody gets the same one."""
-    documents = compose(data, "1.1")
+    documents = compose(data, JSON if kind in JSON_KINDS else "1.1")
     if any(is_template(document) for document in documents):
         return None
     visits = collections.Counter()
@@ -699,6 +796,21 @@ def read_commands(case):
     }
 
 
+def json_commands(case, value):
+    """Change a value in JSON with comments. fig reads a comma behind the last entry only as JSON5."""
+    place, literal = dots(case.path), json.dumps(value, ensure_ascii=False) if case.is_text else value
+    is_text = ["--string"] if case.is_text else []
+    return {
+        "ymlio": [["ymlio", "set", *(["--text"] if case.is_text else []), "--", case.file, pointer(case.path), value]],
+        "edikt": [["edikt", "-i", f"{place} = {literal}", case.file]],
+        "fig": [["fig", "set", "--lang", kind, *is_text, "--", case.file, in_fig(case.path), value] for kind in ("jsonc", "json5")],
+        "stury": [["stury", "edit", "-i", "--from", "jsonc", f"{place} = {literal}", case.file]],
+        "yq": [["yq", "-i", f"{place} = " + (f"strenv({CHOSEN})" if case.is_text else value), case.file]],
+        "jq": [Piped(("jq", f"{place} = {literal}"), new_file=True)],
+        "dasel": [Piped(("dasel", "-i", "json", "--root", f"$this{place[1:]} = {literal}"), new_file=True)],
+    }
+
+
 SERVICES_TO_PARTS = {
     "ymlio": [f"ymlio split {FILE} --at services -o parts && ymlio combine parts --into {FILE} --at services"],
     "yq": with_layouts(
@@ -787,19 +899,19 @@ def words(command):
     return ["bash", "-c", command] if isinstance(command, str) else command.words if isinstance(command, Piped) else command
 
 
-def shown(command, new=""):
+def shown(command, new="", file=FILE):
     """The command as a person would type it."""
     text = command if isinstance(command, str) else shlex.join(words(command))
     if isinstance(command, Piped):
-        text += f" < {FILE}" + (f" > new.yml && mv new.yml {FILE}" if command.new_file else "")
+        text += f" < {file}" + (f" > new.yml && mv new.yml {file}" if command.new_file else "")
     return f"{CHOSEN}={shlex.quote(new)} {text}" if f"strenv({CHOSEN})" in text else text
 
 
-def run(command, folder, new="", limit=60, watcher=(), counted=False):
+def run(command, folder, new="", limit=60, watcher=(), counted=False, file=FILE):
     programs, started = OUTPUT / ("counters" if counted else "programs"), pathlib.Path(folder, "started")
     environment = {"PATH": f"{programs}:{USUAL_PLACES}", "HOME": str(folder), "TMPDIR": str(folder), "LC_ALL": "C.UTF-8"}
     environment |= {CHOSEN: new, "STARTED": str(started)}
-    file, written = pathlib.Path(folder, FILE), pathlib.Path(folder, "new.yml")
+    file, written = pathlib.Path(folder, file), pathlib.Path(folder, "new.yml")
     piped = isinstance(command, Piped)
     with contextlib.ExitStack() as files:
         given = files.enter_context(file.open("rb")) if piped else subprocess.DEVNULL
@@ -841,7 +953,8 @@ def judge(before, after, outcome, wanted, own=(), more=0, renamed=None):
     result = compared(wanted, after)
     if before == after and result != "right":
         return {"result": "nothing done"}
-    return {"result": result} if result == "unreadable" else {"result": result, **count(before, after, own, more, renamed)}
+    look = json_surroundings if JSON in wanted else surroundings
+    return {"result": result} if result == "unreadable" else {"result": result, **count(before, after, own, more, renamed, look)}
 
 
 def rank(row):
@@ -849,13 +962,13 @@ def rank(row):
     return order.index(row["result"]) if row["result"] in order else 9, row.get("other lines", 0), row.get("comments lost", 0)
 
 
-def attempt(command, data, new, wanted, own=(), more=0, renamed=None, counted=False):
+def attempt(command, data, new, wanted, own=(), more=0, renamed=None, counted=False, name=FILE):
     with fresh_folder() as folder:
-        file = pathlib.Path(folder, FILE)
+        file = pathlib.Path(folder, name)
         file.write_bytes(data)
-        outcome = run(command, folder, new, counted=counted)
+        outcome = run(command, folder, new, counted=counted, file=name)
         after = file.read_bytes() if file.exists() else b""
-        row = {"command": shown(command, new), **({"programs": outcome.programs} if counted else {})}
+        row = {"command": shown(command, new, name), **({"programs": outcome.programs} if counted else {})}
         return {**row, **judge(data, after, outcome, wanted, own, more, renamed)}, after
 
 
@@ -910,6 +1023,14 @@ def hard_task(case):
             continue
         _, row, _ = best([changed(command) for command in commands])
         yield {"task": case.sort, "tool": tool, **row}
+
+
+def json_task(case):
+    """Change a value in JSON with comments, counted in the same way as in YAML."""
+    wanted = expected(case.data, one_new_value(case.number, case.path, case.new, case.is_text), [JSON])
+    for tool, commands in json_commands(case, case.new).items():
+        attempts = [attempt(command, case.data, case.new, wanted, case.own, renamed={case.new: case.old}, name=case.file) for command in commands]
+        yield {"task": "json", "tool": tool, **best(attempts)[1]}
 
 
 def read_task(case):
@@ -1016,6 +1137,8 @@ def examine(case):
     if case.sort != SHORT:
         about = {"file": case.name, "kind": case.kind, "documents": case.documents, "lines of the text": len(case.own)}
         return [{**about, **row} for row in hard_task(case)]
+    if case.kind in JSON_KINDS:
+        return [{"file": case.name, "kind": case.kind, "documents": 1, **row} for row in json_task(case)]
     rows = [*change_task(case), *read_task(case)]
     if case.kind == "compose":
         rows += [*back_task(case, "services", SERVICES_TO_PARTS), *list_tasks(case)]
@@ -1107,6 +1230,7 @@ def check(case, data):
 # ---- the choice of the files ----
 
 WANTED, MOST, FEWEST, SHORTEST = 40, 20, 10, 20
+JSON_MOST, JSON_SHORTEST = 2, 10  # these files are short, and one project often has many that are nearly the same
 LEFT_OUT = {"testdata", "vendor", "node_modules", "third_party"}
 
 
@@ -1129,17 +1253,27 @@ def is_kind(kind, path, documents):
     return kind == "home-assistant" and not path.startswith(".github/")
 
 
+def is_json_kind(data):
+    """Without a comment it is plain JSON, which every tool can read."""
+    return any(kind == "comment" for kind, *_ in json_parts(data.decode("utf-8-sig")))
+
+
 def raw_address(repository, commit, path):
     return f"https://raw.githubusercontent.com/{repository}/{commit}/{urllib.parse.quote(path)}"
 
 
 def choose_files(source, seed, room):
     """The rule: in the order of their checksums, files of the kind that can be read and have at least 20 lines."""
-    repository, commit = source["repository"], source["commit"]
+    repository, commit, is_json = source["repository"], source["commit"], source["kind"] in JSON_KINDS
     tree = json.loads(ask(f"https://api.github.com/repos/{repository}/git/trees/{commit}?recursive=1"))
     if tree["truncated"]:
         sys.exit(f"{repository}: GitHub cuts the list of files")
-    pattern = {"helm": r"(.*/)?values\.ya?ml", "actions": r"\.github/workflows/.*\.ya?ml"}.get(source["kind"], r".*\.ya?ml")
+    pattern = {
+        "helm": r"(.*/)?values\.ya?ml",
+        "actions": r"\.github/workflows/.*\.ya?ml",
+        "tsconfig": r"(.*/)?tsconfig[^/]*\.json",
+        "settings": r"(.*/)?\.vscode/settings\.json",
+    }.get(source["kind"], r".*\.ya?ml")
     files = {}
     for entry in tree["tree"]:
         is_file = entry["type"] == "blob" and entry["mode"] != "120000"
@@ -1151,13 +1285,13 @@ def choose_files(source, seed, room):
             break
         data = download(raw_address(repository, commit, path), checksum, git_checksum)
         try:
-            documents = compose(data, "1.1")
+            documents = compose(data, JSON if is_json else "1.1")
         except (yaml.YAMLError, UnicodeDecodeError):
             passed_over["not readable"] += 1
             continue
-        if data.count(b"\n") < SHORTEST:
+        if data.count(b"\n") < (JSON_SHORTEST if is_json else SHORTEST):
             passed_over["too short"] += 1
-        elif documents and is_kind(source["kind"], path, documents):
+        elif is_json_kind(data) and make_case(source["kind"], repository, path, data, seed) if is_json else documents and is_kind(source["kind"], path, documents):
             taken[path] = checksum
         else:
             passed_over["another kind"] += 1
@@ -1174,7 +1308,8 @@ def choose(seed):
         if source["kind"] == "large":
             continue
         kind, missing = source["kind"], WANTED - chosen[source["kind"]]
-        taken = choose_files(source, seed, max(FEWEST, min(MOST, missing)))
+        room = JSON_MOST if kind in JSON_KINDS else max(FEWEST, min(MOST, missing))
+        taken = choose_files(source, seed, room)
         source["files"] = dict(itertools.islice(taken.items(), missing))
         chosen[kind] += len(source["files"])
         print(f"{kind}: {len(source['files'])} files of {source['repository']}", flush=True)
@@ -1220,22 +1355,22 @@ def middle_and_most(rows):
     return (found[(len(found) - 1) // 2], found[math.ceil(len(found) * 0.9) - 1]) if found else ("-", "-")
 
 
-def in_order_of_result(rows):
+def in_order_of_result(rows, task="change"):
     """The changes of each tool in files with one document. The best tool comes first."""
-    found = by_tool([row for row in rows if row["documents"] == 1], task="change")
+    found = by_tool([row for row in rows if row["documents"] == 1], task=task)
     return dict(sorted(found.items(), key=lambda item: (-sum(map(is_exact, item[1])), -sum(map(is_right, item[1])), item[0].lower())))
 
 
-def change_table(rows):
+def change_table(rows, task="change"):
     result = []
-    for tool, found in in_order_of_result(rows).items():
+    for tool, found in in_order_of_result(rows, task).items():
         with_blank = [row for row in found if row.get("blank lines")]
         with_comments = [row for row in found if row.get("comments")]
         cells = [
             right_cell(found),
             share(found, is_exact),
-            share(with_blank, lambda row: row["blank lines lost"]),
-            share(with_comments, lambda row: row["comments lost"] or row["comments moved"]),
+            share(with_blank, lambda row: row["blank lines lost"]) if with_blank else "-",
+            share(with_comments, lambda row: row["comments lost"] or row["comments moved"]) if with_comments else "-",
         ]
         result.append([tool, *cells])
     head = ["Tool", "Data right", "Only this line changed", "Files that lost blank lines", "Files with comments lost or moved"]
@@ -1372,6 +1507,17 @@ def examples(rows):
     return f"<details><summary>One example of every command</summary>\n\n{about}\n{commands}\n</details>\n"
 
 
+def json_block(rows):
+    """The table for JSON with comments, and each command once."""
+    found = [row for row in rows if row["task"] == "json"]
+    kinds = {kind: len({row["file"] for row in found if row["kind"] == kind}) for kind in JSON_KINDS}
+    about = f"{sum(kinds.values())} files with comments: {kinds['tsconfig']} `tsconfig.json` and {kinds['settings']} `.vscode/settings.json`.\n"
+    first = found[0]["file"]
+    commands = "\n\n".join(f"# {row['tool']}\n{row['command']}" for row in found if row["file"] == first)
+    example = f"<details><summary>One example of every command</summary>\n\nThe file is {linked(first)}.\n\n```text\n{commands}\n```\n\n</details>\n"
+    return "\n".join([change_table(found, "json"), about, example])
+
+
 def linked(name):
     """The file at the commit that was used."""
     for source in json.loads((HERE / "files.json").read_text())["repositories"]:
@@ -1399,7 +1545,10 @@ def blocks(results):
     quiet = max(about["processors used by others"]) <= QUIET
     times = speed_tables(speed, quiet, is_complete) if speed else ()
     more = [lines_table(rows), more_table(rows), task_table(rows), *times, examples(rows)]
-    return {"change": f"{change_table(rows)}\n{about_files}\n", "texts": f"{text_table(rows)}\n{about_texts}", "more": "\n".join(more)}
+    found = {"change": f"{change_table(rows)}\n{about_files}\n", "texts": f"{text_table(rows)}\n{about_texts}"}
+    if any(row["task"] == "json" for row in rows):
+        found["json"] = json_block(rows)
+    return {**found, "more": "\n".join(more)}
 
 
 END_MARK = "<!-- end of numbers -->"
@@ -1485,19 +1634,21 @@ def main():
 
     with concurrent.futures.ProcessPoolExecutor(options.processes, multiprocessing.get_context("fork")) as pool:
         found = dict(zip([f"{source['repository']}/{path}" for source, path, *_ in wanted], pool.map(load, *zip(*wanted))))
-        left_out = [name for name, case in found.items() if not case]
+        left_out = [f"{source['repository']}/{path}" for source, path, *_ in wanted if not found[f"{source['repository']}/{path}"]]
         print(f"left out, because they are templates or have no value that fits: {', '.join(left_out) or 'none'}")
         large = [case for case in found.values() if case and case.kind == "large"]
-        cases = [case for case in found.values() if case and case.kind != "large"]
+        json_cases = [case for case in found.values() if case and case.kind in JSON_KINDS]
+        cases = [case for case in found.values() if case and case.kind not in ("large", *JSON_KINDS)]
         in_order = sorted((case for case in cases if case.documents == 1), key=lambda case: (case.lines, case.name))
         texts = []
         for sort in (BLOCK, LONG_TEXT):
-            jobs = [(*file, sort) for file in wanted if file[0]["kind"] != "large"]
+            jobs = [(*file, sort) for file in wanted if file[0]["kind"] not in ("large", *JSON_KINDS)]
             of_sort = [case for case in pool.map(load, *zip(*jobs)) if case and case.documents == 1]
             texts += of_sort if options.complete else pick(of_sort, seed, QUICK_TEXTS)
         chosen = cases if options.complete else pick(cases, seed, QUICK_FILES)
-        rows = [row for found in pool.map(examine, [*chosen, *texts]) for row in found]
-        print(f"{len(chosen)} files are compared after {time.monotonic() - started:.0f} s", flush=True)
+        with_comments = json_cases if options.complete else pick(json_cases, seed, QUICK_FILES)
+        rows = [row for found in pool.map(examine, [*chosen, *texts, *with_comments]) for row in found]
+        print(f"{len(chosen) + len(with_comments)} files are compared after {time.monotonic() - started:.0f} s", flush=True)
 
         speed, results_of, others = [], {}, [used_by_others()]
         small, middle, very_large = (50, 10, 3) if options.complete else (10, 5, 0)

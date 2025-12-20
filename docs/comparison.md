@@ -100,6 +100,19 @@ only get the text and choose the way of writing themselves. ymlio keeps the way 
 
 yqr refuses a block text if one of its lines starts with a space. edikt cannot change a long text over several lines in its place.
 
+## JSON with comments
+
+Real `tsconfig.json` files and settings of VS Code, all of them with comments, one value in each, and counted as above:
+
+<!-- numbers: json, written by comparison/compare.py -->
+The table comes with the first run after the release of ymlio 1.3. Older versions of ymlio do not know comments in JSON.
+<!-- end of numbers -->
+
+- **yq, jq and dasel** refuse a JSON file with a comment.
+- **edikt, fig and stury** change only the value too. If you use one of them already, you do not need ymlio for this.
+- **fig and stury** read a `.json` file as JSON without comments, so they need `--lang jsonc` and `--from jsonc`. If there is a comma
+  behind the last entry, fig needs `--lang json5`. edikt and ymlio see it themselves.
+
 ## Where the other tools are better
 
 ymlio only knows YAML and JSON, and no XML, TOML, INI or CSV. It converts nothing, except that `get --format json` prints a value of a YAML
@@ -417,17 +430,21 @@ This comparison is made by the project of ymlio. If a tool is not used well here
   ansible and home-assistant-config, in the order of their stars on 2026-12-22. Left out are archived ones, those without an MIT,
   Apache, BSD or similar licence, those with fewer than 10 files of the kind, one that is too large for the list of files on GitHub,
   and those that ymlio was tested with before. This was done once and is not a part of the script, and there is no list of those left out.
-- **Files**: 40 of each kind and at most 20 from one repository. So they come from only 17 repositories, two or three for each kind, and
+- **YAML files**: 40 of each kind and at most 20 from one repository. So they come from only 17 repositories, two or three for each kind, and
   all 40 OpenAPI files are test files of two projects. They have at least 20 lines, PyYAML can read them, and they are in no folder such as
   `testdata` or `vendor`. A checksum picks them, not a person. [The list](../comparison/files.json) has every file with its commit. Only
   the three very large ones, which are there for the times of the complete run, are chosen by hand.
+- **JSON files**: the repositories of the most popular packages on npm with the keyword `typescript` on 2026-12-25, 553 on GitHub, with a
+  licence as above. This list was made once too. The checksum picks at most two files of a kind from each, with at least 10 lines and at
+  least one comment. After 55 repositories there were 40 `tsconfig.json`, also with names such as `tsconfig.base.json`. All 553 together
+  have only 28 `.vscode/settings.json` that fit.
 - **Values**: the checksum also picks the value. In the first table it is a whole number or a text of at most 100 characters without
   a line break. Block texts and long texts have their own table. Left out are values that an alias repeats in another place, values
   below a key that is no text, such as `200` or `on`, and templates with `{{ }}` outside of quotes.
 - **The change**: a text gets `-new` at its end, a number gets 1 more. So no new value needs quotes that the old one did not need. Other
   new values are not measured.
 - **Data right**: PyYAML reads the file before and after, once by the rules of YAML 1.1 and once by those of YAML 1.2. The order of
-  keys does not count, and an alias counts as the value that it stands for.
+  keys does not count, and an alias counts as the value that it stands for. JSON with comments is read by a small reader in the script.
 - **Other lines**: the lines that are gone and the lines that are new, without those of the value. The larger of the two numbers
   counts.
 - **Times**: from the start of the program to its end, with the file already in memory. For ruamel.yaml and yq (Python) this includes
@@ -439,7 +456,8 @@ This comparison is made by the project of ymlio. If a tool is not used well here
 - **Memory**: that of the largest single program. Programs that run at the same time need more together, such as yq with diff and
   patch, or yq (Python) with the jq that it starts.
 - **Not measured**: Windows, macOS, files with Windows line ends, deleting and renaming keys, adding keys other than `restart`, and other
-  tools, such as [yamlpath](https://pypi.org/project/yamlpath/) and the Rust library [yamlpatch](https://crates.io/crates/yamlpatch).
+  tools, such as [yamlpath](https://pypi.org/project/yamlpath/), the Rust library [yamlpatch](https://crates.io/crates/yamlpatch) and, for
+  JSON with comments, the JavaScript library [jsonc-parser](https://www.npmjs.com/package/jsonc-parser).
 
 [All versions and checksums](../comparison/tools.json)
 
