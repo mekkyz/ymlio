@@ -609,6 +609,18 @@ class Start(unittest.TestCase):
             self.assertEqual(stop.exception.code, f"needs programs that are not installed: {folder}/time, csplit, patch")
         self.assertEqual(compare.missing_programs(), [])
 
+    def test_another_program_in_place_of_a_tool(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(compare, "OUTPUT", pathlib.Path(folder)):
+            with mock.patch.object(compare, "TOOLS", {"ymlio": {"program": "ymlio"}}), mock.patch.object(compare, "PYTHON_PROGRAMS", {}):
+                compare.install({"ymlio": pathlib.Path("/bin/true")})
+            self.assertEqual(pathlib.Path(folder, "programs/ymlio").readlink(), pathlib.Path("/bin/true"))
+        with mock.patch.object(sys, "argv", ["compare.py", "--with", "nobody=/bin/true"]), self.assertRaises(SystemExit) as stop:
+            compare.main()
+        self.assertEqual(stop.exception.code, "there is no tool with the name nobody")
+        with self.assertRaises(SystemExit) as stop:
+            compare.write_page({"run": {"versions": {"ymlio": "another program", "yq": "4"}}})
+        self.assertIn("not for the page, because ymlio is not", stop.exception.code)
+
     def test_another_python(self):
         script = str(compare.HERE / "compare.py")
         start = "import runpy, sys; sys.version_info = (3, 11, 0); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"

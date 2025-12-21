@@ -474,6 +474,7 @@ python3.12 comparison/compare.py --write-page target/comparison/results.json
 ```
 
 The last line writes the numbers into `docs/comparison.md`. `target/comparison/results.json` has the command and the result for every
-file. `--choose --seed TEXT` picks other files and values from the same repositories, and the next run measures them.
+file. `--choose --seed TEXT` picks other files and values from the same repositories, and the next run measures them. With
+`--with ymlio=target/release/ymlio` you measure a program of your own, but its numbers never go into the page.
 
 Without `python3.12`, [uv](https://docs.astral.sh/uv/) can get it: `uv run --no-project --python 3.12 comparison/compare.py`.

@@ -5,6 +5,7 @@ compare.py                      a part of the files, a few minutes
 compare.py --complete           all files, a quarter of an hour or more
 compare.py --write-page FILE    puts the numbers of a results.json into docs/comparison.md
 compare.py --choose             picks the files of the repositories in files.json again by the rule
+compare.py --with ymlio=PATH    measures another program under this name, such as one before its release, never for the page
 """
 
 import argparse
@@ -136,14 +137,14 @@ def missing_programs():
     return [name for name in ("bash", TIME, *USUAL_PROGRAMS) if not shutil.which(name, path=USUAL_PLACES)]
 
 
-def install():
-    """A folder with all programs under the names that the commands use."""
+def install(own=()):
+    """A folder with all programs under the names that the commands use. own: other programs for some of the names."""
     programs = OUTPUT / "programs"
     shutil.rmtree(programs, ignore_errors=True)
     programs.mkdir(parents=True)
     for name, tool in TOOLS.items():
         if "program" in tool:
-            (programs / name).symlink_to(unpack(name) / tool["program"])
+            (programs / name).symlink_to(own[name] if name in own else unpack(name) / tool["program"])
     for name, (packages, start) in PYTHON_PROGRAMS.items():
         folders = [str(unpack(package) / TOOLS[package].get("folder", "")) for package in packages]
         code = f"import sys; sys.path[:0] = {folders}; {start}"
@@ -1560,6 +1561,8 @@ def start_mark(name):
 
 def write_page(results, page=PAGE):
     """Puts the numbers between the marks. Everything else on the page stays."""
+    if own := [name for name, version in results["run"].get("versions", {}).items() if version == "another program"]:
+        sys.exit(f"these numbers are not for the page, because {', '.join(own)} is not the program of tools.json")
     text = page.read_text(encoding="utf-8")
     for name, block in blocks(results).items():
         before, start, rest = text.partition(start_mark(name))
@@ -1601,8 +1604,12 @@ def main():
     options.add_argument("--write-page", metavar="FILE", type=pathlib.Path)
     options.add_argument("--choose", action="store_true")
     options.add_argument("--seed", help="with --choose: another text gives other files")
+    options.add_argument("--with", action="append", default=[], metavar="NAME=PATH", dest="own")
     options.add_argument("--processes", type=int, default=min(4, os.cpu_count() or 1))
     options = options.parse_args()
+    own = {name: pathlib.Path(path).resolve() for name, _, path in (word.partition("=") for word in options.own)}
+    if unknown := own.keys() - TOOLS.keys():
+        sys.exit(f"there is no tool with the name {', '.join(unknown)}")
     if options.write_page:
         return write_page(json.loads(options.write_page.read_text()))
     if options.choose:
@@ -1613,7 +1620,7 @@ def main():
     if used_by_others() > QUIET:
         print("This computer is busy with other work, so this run will probably give no times.", flush=True)
     started, about = time.monotonic(), {"date": datetime.date.today().isoformat(), "machine": machine(), "processor": processor()}
-    install()
+    install(own)
     shutil.rmtree(OUTPUT / "work", ignore_errors=True)
     (OUTPUT / "work").mkdir()
     listed = json.loads((HERE / "files.json").read_text())
@@ -1664,7 +1671,7 @@ def main():
             if row["task"] == "change" and data is not None:
                 row["check"] = checks[row["file"], data].result()
 
-    versions = {name: tool["version"] for name, tool in TOOLS.items()}
+    versions = {name: tool["version"] for name, tool in TOOLS.items()} | {name: "another program" for name in own}
     about |= {
         "mode": "complete" if options.complete else "quick",
         "seed": seed,
