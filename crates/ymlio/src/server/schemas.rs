@@ -103,6 +103,7 @@ impl Schemas {
         Ok(Source {
             name: place.to_string(),
             text,
+            ..Source::default()
         })
     }
 }

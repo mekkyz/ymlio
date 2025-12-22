@@ -67,16 +67,17 @@ fn run(call: &Call) -> Result<Answer> {
     let has_json = wants_json(call)?;
     let depth = depth_of(call)?;
     if let Some(question) = Question::of(call, &named, false)? {
-        return if has_json {
-            answer_as_json(&question, depth.is_some(), |entries, file| {
-                entries.add(file.name, file.tree, &single_values(file.tree, &file.found, depth))
-            })
-        } else {
-            print_several(&question, depth)
-        };
+        return question.answer(|question| {
+            if has_json {
+                answer_as_json(question, depth.is_some(), |entries, file| {
+                    entries.add(file.name, file.tree, &single_values(file.tree, &file.found, depth))
+                })
+            } else {
+                print_several(question, depth)
+            }
+        });
     }
     let choice = Choice::of(call)?;
-    let source = Source::read(call, &named.file)?;
     let has_place = named.line.is_some() || call.value("path").is_some() || choice.has_document();
     let wanted = if !has_place {
         None
@@ -85,23 +86,26 @@ fn run(call: &Call) -> Result<Answer> {
     } else {
         Some(Wanted::of(call, &word, &named)?)
     };
-    let tree = source.tree()?;
-    let found = match wanted {
-        None => whole_documents(&tree),
-        Some(wanted) => {
-            let (document, path) = choice.one(call, &source, &tree, &wanted)?;
-            let found = tree.find(document, &path);
-            let found = found.map_err(|problem| choice.explain(call, &source, &tree, &wanted, problem))?;
-            vec![Answered { document, path, found }]
+    let (_, text) = Source::work_on(call, &named.file, |source| {
+        let tree = source.tree()?;
+        let found = match &wanted {
+            None => whole_documents(&tree),
+            Some(wanted) => {
+                let (document, path) = choice.one(call, source, &tree, wanted)?;
+                let found = tree.find(document, &path);
+                let found = found.map_err(|problem| choice.explain(call, source, &tree, wanted, problem))?;
+                vec![Answered { document, path, found }]
+            }
+        };
+        if has_json {
+            let mut entries = Entries::new(depth.is_some());
+            let added = entries.add(source.shown_name(), &tree, &single_values(&tree, &found, depth));
+            added.map_err(|problem| Failure::from(problem).in_file(source.shown_name()))?;
+            return Ok(entries.into_text());
         }
-    };
-    if has_json {
-        let mut entries = Entries::new(depth.is_some());
-        let added = entries.add(source.shown_name(), &tree, &single_values(&tree, &found, depth));
-        added.map_err(|problem| Failure::from(problem).in_file(source.shown_name()))?;
-        return entries.print();
-    }
-    print(&tree, &found, depth)?;
+        Ok(as_text(&tree, &found, depth))
+    })?;
+    print_bytes(text.as_bytes())?;
     Ok(Answer::Fine)
 }
 
@@ -121,7 +125,7 @@ fn print_several(question: &Question, depth: Option<usize>) -> Result<Answer> {
         parts.append(&mut parts_of(file, question.is_folder, depth));
         Ok(())
     })?;
-    print_parts(&parts)?;
+    print_bytes(text_of(&parts).as_bytes())?;
     rest.finish()
 }
 
@@ -158,11 +162,16 @@ fn parts_of(file: &Answers, is_folder: bool, depth: Option<usize>) -> Vec<Part> 
     parts
 }
 
-pub(crate) fn print_all(source: &Source) -> Result<()> {
-    let tree = source.tree()?;
-    print(&tree, &whole_documents(&tree), None)
+/// The values of all documents, as `ymlio paths FILE` shows them.
+pub(super) fn print_all(call: &Call, name: &str) -> Result<()> {
+    let (_, text) = Source::work_on(call, name, |source| {
+        let tree = source.tree()?;
+        Ok(as_text(&tree, &whole_documents(&tree), None))
+    })?;
+    print_bytes(text.as_bytes())
 }
 
+/// All documents that are not empty.
 fn whole_documents(tree: &Tree) -> Vec<Answered> {
     let documents = tree.documents().iter().enumerate();
     let whole = documents.filter_map(|(document, about)| {
@@ -310,7 +319,7 @@ fn shown_value(tree: &Tree, id: NodeId) -> String {
     visible(&text.replace('\n', "\\n").replace('\t', "\\t")).into_owned()
 }
 
-fn print(tree: &Tree, found: &[Answered], depth: Option<usize>) -> Result<()> {
+fn as_text(tree: &Tree, found: &[Answered], depth: Option<usize>) -> String {
     let has_several = found.len() > 1;
     let names = if has_several { document_names(tree) } else { Vec::new() };
     let part = |found: &Answered| {
@@ -322,10 +331,10 @@ fn print(tree: &Tree, found: &[Answered], depth: Option<usize>) -> Result<()> {
             lines: lines(tree, found.found.value, &found.path, depth),
         }
     };
-    print_parts(&found.iter().map(part).collect::<Vec<_>>())
+    text_of(&found.iter().map(part).collect::<Vec<_>>())
 }
 
-fn print_parts(parts: &[Part]) -> Result<()> {
+fn text_of(parts: &[Part]) -> String {
     let mut text = String::new();
     if is_person_reading() {
         let ink = Ink::for_data();
@@ -335,7 +344,7 @@ fn print_parts(parts: &[Part]) -> Result<()> {
             }
             text.push_str(&for_person(&part.lines, ink));
         }
-        return print_bytes(text.as_bytes());
+        return text;
     }
     for part in parts {
         let end = part.name.as_ref().map(|name| format!("\t{name}")).unwrap_or_default();
@@ -345,7 +354,7 @@ fn print_parts(parts: &[Part]) -> Result<()> {
             text.push_str(&format!("{start}{}\t{}{end}\n", line.path, line.value));
         }
     }
-    print_bytes(text.as_bytes())
+    text
 }
 
 fn for_person(lines: &[Line], ink: Ink) -> String {

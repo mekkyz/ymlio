@@ -45,6 +45,7 @@ mistake in ymlio", the proof has stopped something. Nothing was written then, bu
 | Traps, and repairs for broken files | `lint`, `repair` |
 | JSON with comments: they become blanks for both parsers, and which files are JSON | `parser/json.rs` |
 | Templates of Helm and Jinja | `template.rs`, `parser/template.rs`, `parser/ways.rs`, and `likely.rs` and `values.rs` in `lint` |
+| Where the YAML at the top of a Markdown file ends | `markdown.rs`. `work_on` in `ymlio/src/input.rs` says when only this part is read |
 | The interactive view | `ymlio/src/view` |
 | The server for editors | `ymlio/src/server` |
 | The history of a value | `ymlio/src/history` |

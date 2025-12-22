@@ -458,6 +458,23 @@ fn note_about_rule(problem: Problem) -> Note {
     problem.place.map_or(note.clone(), |place| note.at(place))
 }
 
+/// The first mark of a merge conflict in the page below the YAML of a Markdown file, which starts at `from`.
+pub fn conflict_in_page(text: &str, from: usize) -> Option<Finding> {
+    let mut at = from;
+    let mark = lines(slice(text, from, text.len())).find_map(|line| {
+        let start = at;
+        at += line.len();
+        // ======= also stands below a heading
+        let is_mark = ["<<<<<<< ", ">>>>>>> "].iter().any(|mark| line.starts_with(mark));
+        is_mark.then_some(start)
+    })?;
+    let message = "This line is a mark of a merge conflict in git.";
+    let fix = "Keep one of the two versions and remove the lines with <<<<<<<, ======= and >>>>>>>.";
+    let mut finding = [about_the_file(Lines::new(text).place(text, mark), message, fix)];
+    add_line_hashes(text, &mut finding);
+    finding.into_iter().next()
+}
+
 pub(crate) fn add_line_hashes<Rule>(text: &str, findings: &mut [Finding<Rule>]) {
     if findings.is_empty() {
         return;

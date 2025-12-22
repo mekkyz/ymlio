@@ -776,3 +776,18 @@ fn log_names_the_keys_and_no_star() {
         assert!(!messages.contains("[*"), "{messages}");
     }
 }
+
+#[test]
+fn a_markdown_page_is_no_broken_version() {
+    let repository = Repository::new("markdown");
+    let page = "---\ntitle: a\n---\n\n# Hello\n\npassword: hunter2: x\n";
+    repository.commit("Alice", "first", &[("a.md", page)]);
+    let file = repository.path("a.md");
+    for arguments in [vec![file.as_str()], vec![&file, "title"]] {
+        let output = log_program().args(&arguments).output().unwrap();
+        let messages = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{messages}");
+        assert!(messages.contains("ymlio log cannot read only the YAML at the top of a Markdown file"));
+        assert!(!messages.contains("hunter2"), "{messages}");
+    }
+}

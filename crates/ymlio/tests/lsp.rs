@@ -518,6 +518,34 @@ fn a_change_that_cannot_be_read_leaves_no_old_findings() {
     bye(editor);
 }
 
+/// All settings on the page about editors are for YAML, but an editor can send every file.
+#[test]
+fn a_markdown_page_has_no_findings() {
+    let page = "---\ntitle: no\n---\n\n# Hello: a: b\n";
+    let mut editor = start(&[]);
+    for (uri, language) in [
+        ("file:///a.md", "markdown"),
+        ("file:///B.MDX", "yaml"),
+        ("untitled:1", "markdown"),
+    ] {
+        editor.open(uri, language, page);
+        editor.change(uri, "a: no\n");
+        let position = json!({"line": 0, "character": 0});
+        let hover = json!({"textDocument": {"uri": uri}, "position": position});
+        assert!(editor.request("textDocument/hover", hover).get("result").is_null());
+        let document = format!(r#""uri":"{uri}","languageId":"{language}","version":1,"text":"\ud83c""#);
+        let content = format!(r#"{{"method":"textDocument/didOpen","params":{{"textDocument":{{{document}}}}}}}"#);
+        editor.send_bytes(format!("Content-Length: {}\r\n\r\n{content}", content.len()).as_bytes());
+        assert_eq!(editor.answer(&Json::Null).get("error.code").number(), -32700);
+        editor.change(uri, "a: no\n");
+        editor.open(URI, "yaml", "a: no\n");
+        assert_eq!(editor.findings(URI).len(), 1);
+        editor.close(URI);
+        assert_eq!(editor.published(uri), 0, "{uri}");
+    }
+    bye(editor);
+}
+
 #[test]
 fn a_long_header_does_not_take_the_memory() {
     let mut editor = start(&[]);

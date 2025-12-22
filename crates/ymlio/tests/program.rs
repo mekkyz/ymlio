@@ -812,6 +812,8 @@ fn every_example_of_the_help_works() {
         ("notes.txt", "x\n"),
         ("cache.yml", "port: 6379\n"),
         ("service.yml", "metadata: {name: web}\n"),
+        ("post.md", "---\ntitle: Our first post\n---\n\n# Hello\n"),
+        ("content/post.md", "---\ntitle: Our first post\n---\n"),
         ("new.yml", "n: 1\n"),
         ("base.yml", "a: 1\nb: 1\n"),
         ("ours.yml", "a: 2\nb: 1\n"),

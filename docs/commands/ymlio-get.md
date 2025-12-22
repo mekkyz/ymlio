@@ -143,6 +143,25 @@ $ ymlio get compose.yml 'services[*].image' --format json
 ]
 ```
 
+In a Markdown file, the YAML between the two lines `---` at the top is read:
+
+<!-- file: post.md -->
+```markdown
+---
+title: Our first post
+draft: true   # until Monday
+---
+
+# Hello
+
+**Welcome!** You can read our news here: twice a week.
+```
+
+```console
+$ ymlio get post.md title
+Our first post
+```
+
 `-` reads what another program prints:
 
 <!-- not run: needs a cluster -->

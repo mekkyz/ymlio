@@ -32,12 +32,21 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - `lint` no longer reports `1e5`. YAML that JSON does not know, such as `a: 1` without quotes, is a finding of the rule `syntax` in a
   `.json` file.
 
-**Version 1.4 makes one exception**, because the result was wrong
+**Version 1.4 makes two exceptions**, because the result was wrong
 - In a template with lines such as `{% if %}` or `{{- if }}`, `paths` shows a value such as `{{ block_size }}` or `{{ end_date }}` as it is.
   Before, it was empty and of the type `null`, because the name starts like the word for a block.
+- If `lint` finds a mistake in a file with the name `.md`, `.markdown` or `.mdx`, because the text of the page is no YAML, it checks only the
+  YAML at the top instead. So the exit code can be 0 and not 1. A page without YAML at the top is left out with a note. A page that 1.0
+  could read as a whole is checked as in 1.0.
 
-Compared with 1.3, there is one more: `lint --repair` changes nothing in a JSON file if it would still have a mistake, or if a `//` could be a
-comment or a part of a text. The exit code is 1 then.
+There are two more for the flag `--repair` of `lint`, which is new in 1.3
+- It changes nothing in a JSON file if it would still have a mistake, or if a `//` could be a comment or a part of a text. The exit code is 1
+  then.
+- It never changes the text of a Markdown file, only the YAML at the top.
+
+Most other calls with a Markdown file ended with an error in 1.0 and work now, for example `ymlio get post.md title` and
+`ymlio get 'docs/*.md' title`. A call that worked gives the same output and writes the same file.
+[Markdown files](markdown.md) has the details.
 
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments

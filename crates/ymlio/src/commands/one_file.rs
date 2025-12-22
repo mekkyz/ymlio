@@ -1,8 +1,8 @@
 //! The changes of one file, alone or as one of several.
 
 use super::changes::{
-    ChangedValue, Changing, Deleted, Request, Work, already_there, check_value, close_key, leave_out, say_typed_break,
-    there_is,
+    After, ChangedValue, Changing, Deleted, Request, Work, already_there, check_value, close_key, leave_out,
+    say_typed_break, there_is,
 };
 use super::image_tag::{self, NewTag};
 use super::questions::entries;
@@ -16,15 +16,30 @@ use crate::places::{Choice, Named, Wanted, has_value, line_in_list};
 use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
 use ymlio_core::{
-    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Position, Problem, ReadAs, SetOptions,
-    SortOptions, Step, Tree,
+    Action, Address, Change, Editor, Kind, NodeId, Note, Path, Position, Problem, ReadAs, SetOptions, SortOptions,
+    Step, Tree,
 };
 
 pub(super) struct FileChange {
     pub(super) place: String,
+    /// The whole file.
     pub(super) before: String,
-    pub(super) after: Changed,
+    /// See [`Source::yaml_end`](crate::input::Source).
+    pub(super) yaml_end: Option<usize>,
+    pub(super) after: After,
     pub(super) values: Vec<ChangedValue>,
+}
+
+impl FileChange {
+    /// The old and the new text, for a Markdown file without the page below.
+    pub(super) fn yaml(&self) -> (&str, &str) {
+        let below = self.yaml_end.map_or(0, |end| self.before.len() - end);
+        let [before, after] = [&self.before, &self.after.text].map(|text| {
+            let end = text.len().saturating_sub(below);
+            text.get(..end).unwrap_or(text)
+        });
+        (before, after)
+    }
 }
 
 /// A document or an entry that is meant and does not have the value.
@@ -47,6 +62,8 @@ pub(super) struct Count {
     pub(super) same: usize,
     pub(super) lacking: Vec<Lacking>,
     pub(super) templates: Vec<String>,
+    /// Markdown files that are left out.
+    pub(super) without_yaml: Vec<String>,
     /// The command with a value for `--where` that one of the files has.
     pub(super) similar: Option<String>,
     /// True if a file has the keys of all `--where`, which counts if nothing fits.
@@ -447,7 +464,8 @@ impl Changing<'_> {
         Ok(Some(FileChange {
             place: self.source.shown_name().to_string(),
             before: self.source.text.clone(),
-            after,
+            yaml_end: self.source.yaml_end,
+            after: After::new(self.source, self.tree, after)?,
             values,
         }))
     }

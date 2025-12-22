@@ -3,7 +3,7 @@
 use super::{Call, command, shell_word, shells};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::read_content;
-use crate::input::{decode, is_known_name};
+use crate::input::{decode, is_known_name, yaml_of};
 use crate::output::{one_line, plural, print_bytes};
 use crate::places::{Named, document_name};
 use clap::{Arg, ArgAction};
@@ -153,7 +153,7 @@ fn on_named_file<Found>(with_file: impl FnOnce(&Tree) -> Found) -> Option<Found>
         .find(is_small)?;
     let file = Named::read(name).file;
     let content = read_content(std::path::Path::new(&file)).ok()?;
-    let tree = parse_named(&file, decode(name, &content).ok()?);
+    let tree = parse_named(&file, yaml_of(&file, decode(name, &content).ok()?));
     Some(with_file(&tree))
 }
 

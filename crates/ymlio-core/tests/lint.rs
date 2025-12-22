@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "a test may panic")]
 
 use std::collections::BTreeMap;
-use ymlio_core::lint::{Checked, Finding, Format, Rule, check, lint, lint_as};
+use ymlio_core::lint::{Checked, Finding, Format, Rule, check, conflict_in_page, lint, lint_as};
 use ymlio_core::{Json, Kind, parse};
 
 fn findings(text: &str) -> Vec<Finding> {
@@ -1375,4 +1375,23 @@ fn a_comment_at_the_start_of_an_item_allows_a_list_in_its_text() {
     }
     let text = "# ymlio: ignore invisible-character, list-in-text\n- a\n  - \u{200b}b\n";
     assert_eq!(places(&findings(text)), ["3:5 invisible-character"], "{text:?}");
+}
+
+#[test]
+fn a_merge_conflict_is_found_in_a_page() {
+    let conflict = "<<<<<<< HEAD\nPrice: 5\n=======\nPrice: 6\n>>>>>>> main\n";
+    for (page, line) in [
+        (conflict.to_string(), Some(4)),
+        (format!("# Title\r\n\r\nWords: a: b\r\n{conflict}"), Some(7)),
+        ("Price: 6\n>>>>>>> main\n".into(), Some(5)),
+        ("Title\n=======\n".into(), None),
+        (" <<<<<<< HEAD\n<<<<<<<<< x\n<<<<<<<x\n>>> a\n".into(), None),
+        (String::new(), None),
+    ] {
+        let yaml = "---\n<<<<<<< HEAD\n---\n";
+        let found = conflict_in_page(&format!("{yaml}{page}"), yaml.len());
+        let place = found.as_ref().map(|finding| (finding.place.line, finding.place.column));
+        assert_eq!(place, line.map(|line| (line, 1)), "{page:?}");
+        assert!(found.is_none_or(|finding| finding.rule == Rule::Syntax && !finding.line_hash.is_empty()));
+    }
 }

@@ -213,7 +213,7 @@ $ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always
 | `change` | `changed`, `added` or `removed` |
 | `old_line`, `new_line` | the line in the old and in the new file, if the value is there |
 | `old`, `new` | the text that `get` prints, without its last line break. Only with `--dry-run`, because a value could be a password in a public log |
-| `skipped` | files in a folder that were left out: `reason` is `template` or `link` |
+| `skipped` | files in a folder that were left out: `reason` is `template`, `link` or, for a Markdown file, `no-yaml` |
 
 Notes stay on standard error, and the exit codes are the same as without JSON. If `get` refuses a value, such as `{{ name }}` in a
 template, `old` and `new` have it as it is in the file. With `-` as the file, `--format json` needs `--dry-run`.
