@@ -13,6 +13,7 @@ What changed for users of ymlio, the newest version first.
 - Both also read and change [TOML files](docs/toml.md) such as `pyproject.toml`, and JSON with comments such as `tsconfig.json`, with the
   same calls.
 - In both, an error has the line and a `code` such as `missing` or `other-type`, which stays also when a message changes.
+- `get`, `paths`, `set`, `delete` and `lint` also read [TOML files](docs/toml.md) such as `Cargo.toml`, with the same paths.
 - `diff` compares [TOML files](docs/toml.md#compare-two-versions) by meaning, also in `git diff`, and `log` shows
   [who changed a value](docs/toml.md#who-changed-a-version) in one, also if the file was YAML before.
 - `sort` puts the keys of a table in a TOML file in order, as in `ymlio sort Cargo.toml dependencies`, with their comments. A blank line ends
@@ -25,8 +26,35 @@ What changed for users of ymlio, the newest version first.
 
 ### Added
 
-- `get`, `paths`, `set`, `delete` and `lint` also read [TOML files](docs/toml.md) such as `Cargo.toml`, with the same paths. The other commands
-  say that they cannot.
+- `ymlio lsp` shows the findings of `ymlio lint` in your editor while you type, and offers the possible repairs there. If you ask
+  about a value, it shows what `ymlio why` says. The settings for six editors are on [a page of their own](docs/editors.md).
+  With the cursor on a key, the editor can also rename it.
+- `ymlio validate` finds keys and values that a program does not know, such as `replcias` in a Deployment. It has the schemas of Kubernetes,
+  Compose and GitHub inside and never goes online. `--schema` takes a JSON Schema or a CustomResourceDefinition for other files
+  ([more](docs/commands/ymlio-validate.md)). In an editor, `ymlio lsp` shows its findings too.
+- `lint` has notes about templates of Helm and Jinja. They name the first line that is probably a mistake, such as a missing colon, a tab or
+  one space too few, values that programs read differently, such as `no` or `1.10` without quotes, and a key that is twice in one map. The
+  exit code stays 0, and no note shows a value. In doubt there is none, see [the page about lint](docs/lint.md#templates).
+- With `--format github`, these notes are shown at the lines of a pull request. JSON and SARIF have the same output as before. In
+  an editor, `ymlio lsp` shows them at their lines too.
+
+### Changed
+
+- A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
+
+A script for 1.3 works with 1.4 too, apart from [two exceptions](docs/stability.md): what `paths` shows for some names in a template, and
+when `lint --repair` changes a JSON file.
+
+### Fixed
+
+- The possible repair for a text such as `msg: Error: not found` only changes the lines that are wrong. It also put quotes around correct maps
+  such as `{cpu: 1}`, and so turned them into texts, and it changed lines in a script below a `|`.
+- `lint` writes a file name with a line break in it on one line in its messages. Before, such a name could start a command in GitHub Actions.
+- A name such as `{{ block_size }}` or `{{ end_date }}` is no longer taken for the start or the end of a block in a template. `paths` shows it
+  as the value now, and no longer an empty one.
+- In a template, the message about too many spaces names the right line of the value above if it is in an `else`.
+- `lint --repair` writes nothing in a JSON file that would still have a mistake then, or in which a `//` could be a comment or a part of a
+  text. A note says so.
 
 ## 1.3, not released yet
 

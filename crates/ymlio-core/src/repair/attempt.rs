@@ -1,11 +1,13 @@
 //! A small change that may repair a text.
 
-use super::page::{Line, Page};
+use super::page::{Inside, Line, Page};
 use crate::change::Edit;
 use crate::find::plural;
 use crate::lines::spaces;
 use crate::problem::Problem;
 use crate::text::Span;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// Stands in a hint for the number of a line, see [`Attempt::name_line`].
@@ -120,6 +122,8 @@ impl Attempt {
 pub(super) struct Attempts<'page, 'text> {
     pub page: &'page Page<'text>,
     pub list: Vec<Attempt>,
+    /// If a value in brackets can be read by itself. The same lines are looked at again and again.
+    pub correct: Rc<RefCell<HashMap<String, bool>>>,
 }
 
 impl<'text> Attempts<'_, 'text> {
@@ -149,7 +153,10 @@ fn same_mistakes<'page>(
     repair: &'page Repair,
     code: &'static str,
 ) -> impl Iterator<Item = Attempt> + 'page {
-    let lines = page.lines.iter().filter(|line| !line.is_block_text);
+    let lines = page
+        .lines
+        .iter()
+        .filter(|line| !line.is_block_text && line.inside != Some(Inside::Text));
     lines
         .filter_map(|line| repair(line))
         .filter(move |same| same.code == code)

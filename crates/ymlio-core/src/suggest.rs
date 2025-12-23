@@ -98,7 +98,13 @@ fn is_one_slip(new: &[char], known: &[char]) -> bool {
 
 /// The number of letters to add, remove, replace or swap. `None` if there are more than `most`.
 fn distance(one: &[char], two: &[char], most: usize) -> Option<usize> {
-    if one.len().abs_diff(two.len()) > most {
+    // one step changes at most two letters
+    let letters = |word: &[char]| {
+        word.iter()
+            .fold(0_u64, |all, letter| all | 1 << (u32::from(*letter) % 64))
+    };
+    let different = (letters(one) ^ letters(two)).count_ones() as usize;
+    if one.len().abs_diff(two.len()) > most || different > 2 * most {
         return None;
     }
     // the last two rows of the table

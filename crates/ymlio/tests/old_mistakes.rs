@@ -366,6 +366,22 @@ fn both_crates_bring_their_licence() {
 }
 
 #[test]
+fn the_schemas_bring_their_licence() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schemas");
+    let licence = fs::read_to_string(folder.join("LICENSE")).unwrap();
+    assert!(licence.contains("Apache License"));
+    let notice = fs::read_to_string(folder.join("NOTICE")).unwrap();
+    for file in fs::read_dir(&folder).unwrap() {
+        let name = file.unwrap().file_name().into_string().unwrap();
+        assert!(
+            !name.ends_with(".json") || notice.contains(&name),
+            "{name} is not in NOTICE"
+        );
+    }
+    assert_eq!(env!("CARGO_PKG_LICENSE"), "MIT AND Apache-2.0");
+}
+
+#[test]
 fn help_is_a_command_and_standard_input_is_read_from_a_file() {
     let place = Workplace::new(&[("file.yml", "a: 1\n")]);
     let help = place.run(&["help"]);

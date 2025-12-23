@@ -302,7 +302,7 @@ fn every_command_of_the_skill_works() {
         shell.run("git checkout -q .");
         let said = shell.run(&format!("{line}\necho \"exit $?\""));
         assert!(said.ends_with("exit 0\n"), "{line}\n{said}");
-        let only_shows = ["paths", "get", "log", "lint"]
+        let only_shows = ["paths", "get", "log", "lint", "validate"]
             .iter()
             .any(|name| line.starts_with(&format!("ymlio {name} ")));
         let is_changed = !shell.run("git status --short").is_empty();

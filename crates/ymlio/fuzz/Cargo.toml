@@ -1,6 +1,6 @@
 [package]
 name = "ymlio-fuzz"
-description = "Random keys and texts for the interactive view"
+description = "Random keys and texts for the interactive view and the server for editors"
 version = "0.0.0"
 edition = "2024"
 license = "MIT"
@@ -18,6 +18,13 @@ ymlio = { path = ".." }
 [[bin]]
 name = "view"
 path = "fuzz_targets/view.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "server"
+path = "fuzz_targets/server.rs"
 test = false
 doc = false
 bench = false

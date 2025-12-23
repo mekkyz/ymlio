@@ -23,6 +23,8 @@ has the new value already. A key that is most likely a typo, such as `iamge`, gi
 `ymlio merge` always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
 wrote, and a line on standard error says which. Use the result only if the code is 0.
 
+`ymlio lsp` ends with 0 after your editor has said goodbye, and with 1 if the editor just stops.
+
 Data goes to standard output and messages to standard error. In a pipe there are no colours. Without a terminal, only `ymlio edit` can ask
 something: whether you want to edit again, if the text is not valid YAML. With `< /dev/null` it does not wait for an answer.
 
@@ -135,7 +137,8 @@ With `--format json`, `changes` is `[]` then.
 
 ## JSON
 
-`--format json` works for `get`, `paths`, `set`, `delete`, `rename`, `move`, `sort`, `patch`, `split --dry-run`, `check`, `diff`, `lint` and `log`.
+`--format json` works for `get`, `paths`, `set`, `delete`, `rename`, `move`, `sort`, `patch`, `split --dry-run`, `check`, `diff`, `lint`,
+`validate` and `log`.
 
 ```console
 $ ymlio get compose.yml 'services[*].image' --format json
@@ -319,7 +322,7 @@ $ ymlio lint compose.yml --format json 2> /dev/null
 ]
 ```
 
-If a file cannot be opened, the list has the findings of the others, and the exit code is 2. GitHub code scanning wants `--format sarif`.
+`validate` has the same fields. If a file cannot be opened, the list has the findings of the others, and the exit code is 2. GitHub code scanning wants `--format sarif`.
 
 <!-- run
 git init -q && git add compose.yml

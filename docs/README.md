@@ -30,12 +30,14 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
 - [ymlio for scripts and AI agents](scripts-and-agents.md): a program changes your files, and you want small changes that it can check
 - [Check files in GitHub Actions and before a commit](github-actions.md): mistakes should not reach the server
+- [See mistakes in your editor while you type](editors.md): in Neovim, Helix and others that start a program for it
 
 ## When something goes wrong
 
 - [Error messages and what to do](problems.md): a program refuses your file
 - [Solve a git conflict in a YAML file](merge.md): the file has lines with `<<<<<<<` in it
 - [Why no is false and 3.10 is 3.1](surprising-values.md): a value arrives as something else, and when a text needs quotes
+- [Compare files with a schema](commands/ymlio-validate.md): Kubernetes, Compose or GitHub refuses a key, or ignores it without a word
 - [ymlio, yamllint and ryl](yamllint-and-ryl.md): you want to know which program finds what
 - [Get lost comments back](lost-comments.md): a script or an editor wrote the file again
 

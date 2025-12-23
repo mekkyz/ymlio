@@ -11,6 +11,7 @@ use std::path::{Component, Path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use ymlio_core::lint::lint_as;
 use ymlio_core::suggest::closest;
+use ymlio_core::text::on_one_line;
 use ymlio_core::{
     Json, PartFormat, Problem, Tree, is_toml_name, is_yaml_name, parse_named, parse_only_json, parse_toml,
     reads_as_toml, text,
@@ -92,27 +93,29 @@ pub(crate) fn is_known_name(name: &str) -> bool {
 }
 
 pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
+    let shown = on_one_line(name);
     if Path::new(name).is_dir() {
         let paths = format!(
             "name a file in it, or list the values of all files with {}",
             format_args!("ymlio paths {}", shell_word(name))
         );
-        return Failure::new(format!("{name} is a folder")).tip(paths);
+        return Failure::new(format!("{shown} is a folder")).tip(paths);
     }
     match error.kind() {
         ErrorKind::NotFound => {
-            let failure = Failure::new(format!("there is no file {name}"));
+            let failure = Failure::new(format!("there is no file {shown}"));
             match similar_name(name, |entry| entry.to_str().is_some_and(is_known_name)) {
                 Some(similar) => failure.tip(call.did_you_mean(name, &similar)),
                 None => failure.tip("check the name and the folder you are in"),
             }
         }
-        ErrorKind::PermissionDenied => Failure::new(format!("no permission to read {name}")),
-        _ => Failure::new(format!("{name} cannot be read: {error}")),
+        ErrorKind::PermissionDenied => Failure::new(format!("no permission to read {shown}")),
+        _ => Failure::new(format!("{shown} cannot be read: {error}")),
     }
 }
 
 pub(crate) fn explain_folder(name: &str, error: &Error) -> Failure {
+    let name = on_one_line(name);
     Failure::new(match error.kind() {
         ErrorKind::PermissionDenied => format!("no permission to read the folder {name}"),
         _ => format!("the folder {name} cannot be read: {error}"),
@@ -128,6 +131,7 @@ pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Opt
     let names: Vec<String> = entries
         .filter_map(|entry| Some(entry.ok()?.path()).filter(|path| is_wanted(path)))
         .filter_map(|path| Some(path.file_name()?.to_str()?.to_string()))
+        .filter(|name| !name.contains(['\n', '\r']))
         .collect();
     let same_start =
         |name: &&str| name.rsplit_once('.').map(|(start, _)| start) == wrong.rsplit_once('.').map(|(start, _)| start);
@@ -208,13 +212,16 @@ impl Source {
         explained(self.shown_name(), parse_only_json(&self.text)).map_err(|failure| failure.tip(TIP))
     }
 
+    /// True for a template that can only be read after it has run.
+    pub(crate) fn is_for_later(&self) -> bool {
+        lint_as(self.text.as_bytes(), json_of(&self.name), &[]).is_ok_and(|report| report.template.is_some())
+    }
+
     /// For one of many files. `None` for a template, also if it can only be read after it has run.
     pub(crate) fn tree_unless_template(&self) -> Result<Option<Tree<'_>>> {
-        let is_for_later =
-            || lint_as(self.text.as_bytes(), json_of(&self.name), &[]).is_ok_and(|report| report.template.is_some());
         match self.any_tree() {
             Ok(tree) => Ok(Some(tree).filter(|tree| !tree.is_template())),
-            Err(_) if !reads_as_toml(&self.name, &self.text) && is_for_later() => Ok(None),
+            Err(_) if !reads_as_toml(&self.name, &self.text) && self.is_for_later() => Ok(None),
             Err(failure) => Err(failure),
         }
     }

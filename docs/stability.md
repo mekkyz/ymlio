@@ -13,11 +13,6 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
   them. In 1.0, it wrote the value without quotes there. `--yaml` still does. Nothing is different for a value of Helm, such as
   `{{ .Values.image }}`, and in a file that has one.
 
-**TOML makes one more exception**
-- A file with a name that ends with `.toml` is read as TOML. If it is no TOML, but YAML with a map or a list, it is read as YAML as before.
-  A few texts are both, such as `[a]` alone, an empty file or one with only comments, and they are TOML now. So is a file with a single
-  text such as `hello`, or with a `=` in a key at the top. Before, they were read as YAML.
-
 **Version 1.3 makes these exceptions**, all but the first three for JSON files, because the result was wrong or was not JSON any more
 - If one `set` gives an anchor (`&name`) and its alias (`*name`) the same new value, the alias stays, because it has this value then. In
   1.0, the value was written there too, and in a template with lines such as `{{- if }}` it still is.
@@ -37,19 +32,31 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - `lint` no longer reports `1e5`. YAML that JSON does not know, such as `a: 1` without quotes, is a finding of the rule `syntax` in a
   `.json` file.
 
+**Version 1.4 makes one exception**, because the result was wrong
+- In a template with lines such as `{% if %}` or `{{- if }}`, `paths` shows a value such as `{{ block_size }}` or `{{ end_date }}` as it is.
+  Before, it was empty and of the type `null`, because the name starts like the word for a block.
+
+Compared with 1.3, there is one more: `lint --repair` changes nothing in a JSON file if it would still have a mistake, or if a `//` could be a
+comment or a part of a text. The exit code is 1 then.
+
+**Version 1.5 makes one exception**, for TOML
+- A file with a name that ends with `.toml` is read as TOML. If it is no TOML, but YAML with a map or a list, it is read as YAML as before.
+  A few texts are both, such as `[a]` alone, an empty file or one with only comments, and they are TOML now. So is a file with a single
+  text such as `hello`, or with a `=` in a key at the top. Before, they were read as YAML.
+
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
 - the meaning of the exit codes 0, 1 and 2
 - the form of paths, such as `services.web.ports[0]`, `containers[name=web]`, `services[*].image`, `[**].image` and `compose.yml:14`
 - what `split` calls the files, and how `combine` finds the keys again
 - `__RAW` and `__IMPORT`, and the comment `# ymlio: ignore`
-- the names of the lint rules
+- the names of the rules of `lint` and `validate`, also as the codes that `ymlio lsp` sends to an editor
 - the fields in the output of `--format json`: new ones can come, but none is removed or gets another meaning
 - what a command writes to standard output, and that messages go to standard error
 
 **A minor version (1.1, 1.2) may add**
-- commands, flags and fields in JSON
-- lint rules, so an update can bring new findings. Name a fixed version on a build server, as in the example
+- commands, flags and fields in JSON. If a file has the name of a new command, such as `validate`, write `ymlio ./validate` for the file
+- lint rules and newer schemas for `validate`, so an update can bring new findings. Name a fixed version on a build server, as in the example
   for [GitHub Actions](github-actions.md)
 - support for files that ymlio refused before
 - conflicts that `ymlio merge` can join, and checks that make it stop with exit code 1
@@ -59,7 +66,7 @@ It may also write a changed value in another form, such as `|`, `>` or quotes. W
 **This may change at any time**
 - the wording of messages and of the help, and the order of notes
 - the interactive view, its keys and colours
-- which repair is shown for a broken file
+- which repair is shown for a broken file, and what `ymlio lsp` offers at a finding or says about a value
 - the library `ymlio-core`
 - the modules for [Python](python.md) and [JavaScript](javascript.md), because they are new. Only the codes of their errors stay
 - the oldest Rust version that can compile it
@@ -74,6 +81,7 @@ under "Deprecated". It keeps working until the next major version.
 | What | Standard |
 |---|---|
 | YAML | [1.2.2](https://yaml.org/spec/1.2.2/). `lint` and `why` also know what programs with 1.1 read |
+| `ymlio validate --schema` | [JSON Schema](https://json-schema.org), the drafts 4 to 2020-12 |
 | `ymlio patch` | JSON Patch, [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902) |
 | Paths that start with `/` | JSON Pointer, [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) |
-| `ymlio lint --format sarif` | [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) |
+| `--format sarif` of `lint` and `validate` | [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) |

@@ -656,7 +656,10 @@ fn lint_names_each_file_once_and_goes_on_after_a_missing_one() {
     place.run(&["lint", "chart.yaml"]).expect(
         0,
         "",
-        &["chart.yaml: template, not checked (line 2", "no findings in 0 files"],
+        &[
+            "chart.yaml: template, not everything is checked (line 2",
+            "no findings in 0 files",
+        ],
     );
     place
         .run(&["lint", "conf", "--ignore", "lost-zero,boolean-word"])
@@ -792,6 +795,8 @@ fn lint_writes_a_repair_only_if_somebody_asks() {
     const CONFLICT: &str = "a:\n<<<<<<< HEAD\n  b: 1\n=======\n  b: 2\n>>>>>>> main\n";
     let place = Workplace::new(&[
         ("a.yml", BROKEN),
+        ("comma.json", "{\n  b\": \"{{ x }}\",\n  \"c\" \"d\"\n}\n"),
+        ("comment.json", "{\n  \"a\": \"x, // two\n  \"b\": 1 // three\n}\n"),
         ("b.json", "{\n  \"a\": 1 // one\n  \"b\": 2\n}\n"),
         ("conflict.yml", CONFLICT),
         ("no.yml", "a: [{]}\n  b: ?x\n c\n- d: ]\n"),
@@ -810,11 +815,18 @@ fn lint_writes_a_repair_only_if_somebody_asks() {
     for (name, reason) in [
         ("conflict.yml", "one side of a merge conflict"),
         ("no.yml", "no repair is known"),
+        // with the comma, only YAML could read it
+        ("comma.json", "could change a comment or leave a mistake"),
+        ("comment.json", "could change a comment or leave a mistake"),
     ] {
         place
             .run(&["lint", name, "--repair"])
             .says(1, &[reason, "nothing was written"]);
+        let ran = place.run(&["lint", name]);
+        assert!(!ran.messages.contains("--repair writes it"), "{}", ran.messages);
     }
+    let still = "After this change the file still has a mistake. Nothing was written.\n";
+    place.run(&["lint", "comma.json"]).says(1, &[still]);
     assert_eq!(place.all(), before);
     let ran = place.run(&["lint", "a.yml", "--repair"]);
     ran.says(

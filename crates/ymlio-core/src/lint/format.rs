@@ -1,6 +1,6 @@
 //! Output formats for findings.
 
-use super::{Finding, Rule};
+use super::{AnyRule, Finding, Rule};
 use crate::json;
 use crate::problem::{Problem, Result};
 use crate::text::{excerpt, on_one_line, visible};
@@ -9,11 +9,15 @@ use std::str::FromStr;
 
 /// The findings of one file.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Checked {
+pub struct Checked<AnyRule = Rule> {
     /// The file name, with `/` between folders.
     pub name: String,
     /// What was found in it.
-    pub findings: Vec<Finding>,
+    pub findings: Vec<Finding<AnyRule>>,
+    /// What is probably a mistake in a template, for a note.
+    pub likely: Option<Finding>,
+    /// Values in a template that programs read differently, for notes.
+    pub values: Vec<Finding>,
 }
 
 /// An output format.
@@ -45,7 +49,7 @@ impl Format {
     }
 
     /// Formats the findings of all files.
-    pub fn write(self, files: &[Checked]) -> String {
+    pub fn write<Rule: AnyRule>(self, files: &[Checked<Rule>]) -> String {
         match self {
             Format::Text => for_each_finding(files, "", text_line),
             Format::GitHub => for_each_finding(files, "", github_line),
@@ -70,15 +74,15 @@ impl FromStr for Format {
     }
 }
 
-fn for_each_finding(files: &[Checked], between: &str, write: fn(&str, &Finding) -> String) -> String {
-    let in_file = |file: &Checked| {
+fn for_each_finding<Rule>(files: &[Checked<Rule>], between: &str, write: fn(&str, &Finding<Rule>) -> String) -> String {
+    let in_file = |file: &Checked<Rule>| {
         let lines = file.findings.iter().map(|finding| write(&file.name, finding));
         lines.collect::<Vec<_>>()
     };
     files.iter().flat_map(in_file).collect::<Vec<_>>().join(between)
 }
 
-fn text_line(name: &str, finding: &Finding) -> String {
+fn text_line<Rule: AnyRule>(name: &str, finding: &Finding<Rule>) -> String {
     let (line, column) = (finding.place.line, finding.place.column);
     let text = format!(
         "{name}:{line}:{column}: {} {} ({})",
@@ -87,7 +91,12 @@ fn text_line(name: &str, finding: &Finding) -> String {
     on_one_line(&visible(&text)).into_owned() + "\n"
 }
 
-fn github_line(name: &str, finding: &Finding) -> String {
+fn github_line<Rule: AnyRule>(name: &str, finding: &Finding<Rule>) -> String {
+    let level = if finding.rule.is_error() { "error" } else { "warning" };
+    github_command(level, name, finding, &format!("{} {}", finding.message, finding.fix)) + "\n"
+}
+
+fn github_command<Rule: AnyRule>(level: &str, name: &str, finding: &Finding<Rule>, message: &str) -> String {
     let in_text = |text: &str| {
         on_one_line(&visible(
             &text.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A"),
@@ -95,18 +104,45 @@ fn github_line(name: &str, finding: &Finding) -> String {
         .into_owned()
     };
     let in_property = |text: &str| in_text(text).replace(':', "%3A").replace(',', "%2C");
-    let level = if finding.rule.is_error() { "error" } else { "warning" };
     format!(
-        "::{level} file={},line={},col={},title={}::{}\n",
+        "::{level} file={},line={},col={},title={}::{}",
         in_property(name),
         finding.place.line,
         finding.place.column,
         finding.rule,
-        in_text(&format!("{} {}", finding.message, finding.fix))
+        in_text(message)
     )
 }
 
-fn json_object(name: &str, finding: &Finding) -> String {
+/// The first notes about a template for standard error, where GitHub reads such lines too.
+pub fn github_notices(file: &Checked, most: usize) -> Vec<String> {
+    let notes = notes_about(file);
+    notes
+        .take(most)
+        .map(|(note, text)| github_command("notice", &file.name, note, &text))
+        .collect()
+}
+
+/// All notes about a template with their texts.
+pub fn notes_about(file: &Checked) -> impl Iterator<Item = (&Finding, String)> {
+    let likely = file.likely.iter().map(|likely| (likely, likely_text(likely)));
+    likely.chain(file.values.iter().map(|value| (value, value_text(value))))
+}
+
+/// The message about what is probably a mistake in a template.
+pub fn likely_text(likely: &Finding) -> String {
+    format!(
+        "probably a mistake: {}. {} This is a template, so only its result can tell for sure.",
+        likely.message, likely.fix
+    )
+}
+
+/// The message about a value in a template.
+pub fn value_text(value: &Finding) -> String {
+    format!("{}. {} ({})", value.message, value.fix, value.rule)
+}
+
+fn json_object<Rule: AnyRule>(name: &str, finding: &Finding<Rule>) -> String {
     format!(
         "  {{\n    \"file\": {},\n    \"line\": {},\n    \"column\": {},\n    \"rule\": \"{}\",\n    \"message\": {},\n    \
          \"fix\": {}\n  }}",
@@ -119,14 +155,17 @@ fn json_object(name: &str, finding: &Finding) -> String {
     )
 }
 
-fn sarif(files: &[Checked]) -> String {
-    let rules = Rule::ALL.map(sarif_rule).join(",\n");
+fn sarif<Rule: AnyRule>(files: &[Checked<Rule>]) -> String {
+    let rules = Rule::RULES.iter().copied().map(sarif_rule);
+    let rules = rules.collect::<Vec<_>>().join(",\n");
     let results = for_each_finding(files, ",\n", sarif_result);
     let results = if results.is_empty() {
         "[]".to_string()
     } else {
         format!("[\n{results}\n      ]")
     };
+    let category = Rule::CATEGORY.map(|id| format!("\"automationDetails\": {{\"id\": \"{id}\"}},\n      "));
+    let category = category.unwrap_or_default();
     format!(
         r#"{{
   "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
@@ -143,7 +182,7 @@ fn sarif(files: &[Checked]) -> String {
           ]
         }}
       }},
-      "columnKind": "unicodeCodePoints",
+      {category}"columnKind": "unicodeCodePoints",
       "results": {results}
     }}
   ]
@@ -153,11 +192,11 @@ fn sarif(files: &[Checked]) -> String {
     )
 }
 
-fn sarif_level(rule: Rule) -> &'static str {
+fn sarif_level<Rule: AnyRule>(rule: Rule) -> &'static str {
     if rule.is_error() { "error" } else { "warning" }
 }
 
-fn sarif_rule(rule: Rule) -> String {
+fn sarif_rule<Rule: AnyRule>(rule: Rule) -> String {
     format!(
         "            {{\"id\": \"{rule}\", \"shortDescription\": {{\"text\": {}}}, \"fullDescription\": {{\"text\": {}}}, \
          \"help\": {{\"text\": {}}}, \"defaultConfiguration\": {{\"level\": \"{}\"}}}}",
@@ -168,9 +207,9 @@ fn sarif_rule(rule: Rule) -> String {
     )
 }
 
-fn sarif_result(name: &str, finding: &Finding) -> String {
+fn sarif_result<Rule: AnyRule>(name: &str, finding: &Finding<Rule>) -> String {
     let rule = finding.rule;
-    let index = Rule::ALL.iter().position(|one| *one == rule).unwrap_or_default();
+    let index = Rule::RULES.iter().position(|one| *one == rule).unwrap_or_default();
     // brackets followed by parentheses would become a link
     let message = format!("{} {}", finding.message, finding.fix).replace("](", "] (");
     let (start, end) = (finding.place, finding.end);

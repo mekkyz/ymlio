@@ -23,6 +23,7 @@ const COMMANDS: &[&str] = &[
     "log",
     "diff",
     "lint",
+    "lsp",
     "completion",
     "version",
 ];
@@ -598,7 +599,7 @@ fn many_templates_are_named_in_one_line() {
         .collect();
     let files: Vec<(&str, &str)> = files.iter().map(|(name, text)| (name.as_str(), *text)).collect();
     let place = Workplace::new(&files);
-    let note = "20 templates are not checked, because they are not YAML before they have run: \
+    let note = "not everything is checked in 20 templates, because they are not YAML before they have run: \
                 t/00.yaml, t/01.yaml, t/02.yaml and 17 more";
     let ran = place.run(&["lint", "t"]);
     ran.expect(0, "", &[note, "no findings in 0 files"]);
@@ -606,8 +607,147 @@ fn many_templates_are_named_in_one_line() {
     place.run(&["lint", "t", "--exclude", "0*.yaml,1[0-8].yaml"]).expect(
         0,
         "",
-        &["note: t/19.yaml: template, not checked (line 2"],
+        &["note: t/19.yaml: template, not everything is checked (line 2"],
     );
+}
+
+#[test]
+fn a_likely_mistake_in_a_template_changes_no_answer() {
+    let right = "{{- if .Values.on }}\nkind: Pod\nmetadata:\n  name: {{ .Values.name }}\n  labels: {}\n{{- end }}\n";
+    let wrong = right.replace("name:", "name");
+    let place = Workplace::new(&[("c/a.yaml", right), ("c/b.yaml", &wrong)]);
+    let words = "probably a mistake: a colon is missing. Write a colon and a space after the key. This is a template";
+    for format in ["text", "json", "github"] {
+        let ran = place.run(&["lint", "c", "--format", format]);
+        let output = if format == "json" { "[]\n" } else { "" };
+        let note = match format {
+            "github" => format!("\n::notice file=c/b.yaml,line=4,col=3,title=syntax::{words}"),
+            _ => format!("note: c/b.yaml:4:3: {words}"),
+        };
+        ran.expect(0, output, &[&note, "no findings in 0 files"]);
+        assert_eq!(ran.messages.matches("probably").count(), 1, "{}", ran.messages);
+    }
+    // like JSON, it has the findings alone, so an old call gets the same output
+    let sarif = |name: &str| place.run(&["lint", name, "--format", "sarif"]);
+    sarif("c/b.yaml").says(0, &["note: c/b.yaml:4:3: "]);
+    assert!(sarif("c/b.yaml").output == sarif("c/a.yaml").output);
+    place
+        .run(&["lint", "c/b.yaml", "--ignore", "syntax"])
+        .says(0, &["not everything is checked"]);
+    // with whole values alone, it is read as a normal file, as in version 1.0
+    let values = Workplace::new(&[("a.yaml", "name: {{ .Values.name }}\nimage x\n")]);
+    let ran = values.run(&["lint", "a.yaml"]);
+    assert!(
+        ran.output
+            .contains("a.yaml:2:8: This is not valid YAML: a colon is missing")
+    );
+    ran.says(1, &["2 findings in 1 file"]);
+}
+
+#[test]
+fn a_note_says_where_a_template_cannot_be_read() {
+    let text = "a: {{ .Values.x }}-y\nb: no\n{{ .Values.k }} c\nd: 1\n";
+    let place = Workplace::new(&[("c/a.yaml", text), ("b.yaml", &text.replace(" c\n", ": c\n"))]);
+    let words = "note: c/a.yaml: ymlio cannot read this template from line 3 on, so its values are not checked";
+    let ran = place.run(&["lint", "c/a.yaml"]);
+    ran.expect(0, "", &[words]);
+    assert!(!ran.messages.contains("without quotes"), "{}", ran.messages);
+    let ran = place.run(&["lint", "b.yaml"]);
+    ran.expect(0, "", &["note: b.yaml: line 2: yes, no, on or off without quotes"]);
+    assert!(!ran.messages.contains("cannot read"), "{}", ran.messages);
+    // the line of the likely mistake says enough
+    let likely = Workplace::new(&[("a.yaml", &text.replace("{{ .Values.k }}", "k"))]);
+    let ran = likely.run(&["lint", "a.yaml"]);
+    ran.expect(0, "", &["note: a.yaml:3:"]);
+    assert!(!ran.messages.contains("cannot read"), "{}", ran.messages);
+}
+
+#[test]
+fn values_in_a_template_change_no_answer() {
+    let text = "{{- if .Values.on }}\nkind: Pod\ndebug: no\nother: off\nzip: 01234\n{{- end }}\n";
+    let place = Workplace::new(&[("a.yaml", text)]);
+    for format in ["text", "json"] {
+        let ran = place.run(&["lint", "a.yaml", "--format", format]);
+        let output = if format == "json" { "[]\n" } else { "" };
+        let words = "note: a.yaml: lines 3, 4: yes, no, on or off without quotes. Programs with YAML 1.1";
+        ran.expect(
+            0,
+            output,
+            &[words, "note: a.yaml: line 5: A number with a zero in front. "],
+        );
+        assert!(!ran.messages.contains("01234"), "{}", ran.messages);
+    }
+    place.run(&["lint", "a.yaml", "--format", "github"]).expect(
+        0,
+        "",
+        &["\n::notice file=a.yaml,line=5,col=6,title=leading-zero::A number with"],
+    );
+    let sarif = place.run(&["lint", "a.yaml", "--format", "sarif"]);
+    sarif.says(0, &["note: a.yaml: line 5: A number with a zero in front. "]);
+    assert!(sarif.output.contains("\"results\": []"), "{}", sarif.output);
+    assert!(!sarif.output.contains("startLine"), "{}", sarif.output);
+    let many = "- a: 1\n  a: 2\n".repeat(30) + "- b: no\n- b: {{ .Values.x }}\n";
+    let many = Workplace::new(&[("a.yaml", &many)]);
+    for (format, start, hidden) in [("text", "note: a.yaml: line ", 11), ("github", "::notice ", 11)] {
+        let ran = many.run(&["lint", "a.yaml", "--format", format]);
+        ran.says(
+            0,
+            &[&format!(
+                "note: a.yaml: {hidden} more notes, shown when the ones above are corrected"
+            )],
+        );
+        assert_eq!(ran.messages.matches(start).count(), 20, "{}", ran.messages);
+    }
+    let twice = Workplace::new(&[("a.yaml", "a: {{ .Values.x }}\npassword: hunter2\npassword: hunter3\n")]);
+    let ran = twice.run(&["lint", "a.yaml"]);
+    ran.expect(
+        0,
+        "",
+        &["note: a.yaml: line 3: The same key is already on line 2 in this map. Many programs take the last"],
+    );
+    assert!(!ran.messages.contains("hunter"), "{}", ran.messages);
+    place
+        .run(&["lint", "a.yaml", "--ignore", "boolean-word,leading-zero"])
+        .says(0, &["not everything is checked"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_name_starts_no_line_of_its_own() {
+    let template = "{{- if .x }}\na: 1\nb 2\nc: 3\n{{- end }}\n";
+    for (count, text, code) in [
+        (1, template, 0),
+        (4, template, 0),
+        (1, "x:\n  -\"a\"\n", 0),
+        (1, "a: 1\nb\nc: 2\n", 1),
+        (1, "{{ if x }}\n<<<<<<< HEAD\na: 1\n", 1),
+        (1, "# ymlio: ignore nothing\na: 1\n", 2),
+    ] {
+        let names: Vec<String> = (0..count)
+            .map(|number| format!("c/{number}\n::error::b.yaml"))
+            .collect();
+        let files: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), text)).collect();
+        let place = Workplace::new(&files);
+        for format in ["text", "json", "github", "sarif"] {
+            let ran = place.run(&["lint", "c", "--format", format]);
+            ran.says(code, &["::error::b.yaml"]);
+            assert!(!ran.messages.contains("\n::error"), "{}", ran.messages);
+        }
+    }
+    let place = Workplace::new(&[("a.yml", "a: 1\n")]);
+    std::os::unix::fs::symlink(place.path("a.yml"), place.path("b\n::error::c.yml")).unwrap();
+    for arguments in [
+        ["lint", "."],
+        ["lint", "d\n::error::e.yml"],
+        ["lint", "d\n::error::*.yml"],
+    ] {
+        let ran = place.run(&arguments);
+        assert!(
+            ran.messages.contains("::error::") && !ran.messages.contains("\n::error"),
+            "{}",
+            ran.messages
+        );
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -740,9 +880,11 @@ fn every_example_of_the_help_works() {
                 .env_remove("GIT_CONFIG_GLOBAL")
                 .output()
                 .unwrap();
-            let is_finding = example.contains("ymlio lint") && ran.status.code() == Some(1);
+            // a finding, or no editor that says goodbye
+            let can_be_one = ["ymlio lint", "ymlio lsp"].iter().any(|name| example.contains(name));
+            let is_expected = can_be_one && ran.status.code() == Some(1);
             assert!(
-                ran.status.success() || is_finding,
+                ran.status.success() || is_expected,
                 "{example}\n{}",
                 String::from_utf8_lossy(&ran.stderr)
             );

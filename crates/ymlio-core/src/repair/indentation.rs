@@ -220,13 +220,20 @@ fn keys_of_each_item(attempts: &mut Attempts, number: usize, line: &Line) {
     let message = format!("the keys below this item have {count} too {way} at the start, here and in {others}");
     let hint = "start each key of an item below the first letter after its dash";
     let attempt = Attempt::new(first.at(), "wrong-indentation", COST + 5, message, hint);
-    let moves = places.iter().map(|place| Move {
-        first: *place,
-        last: page.end_of_group(*place),
-        from: line.column,
-        to: wanted,
-    });
-    attempts.add(moves.fold(attempt, Attempt::move_lines));
+    let mut moves: Vec<Move> = Vec::new();
+    for place in places {
+        // a line cannot move twice
+        if moves.last().is_some_and(|above| place <= above.last) {
+            return;
+        }
+        moves.push(Move {
+            first: place,
+            last: page.end_of_group(place),
+            from: line.column,
+            to: wanted,
+        });
+    }
+    attempts.add(moves.into_iter().fold(attempt, Attempt::move_lines));
 }
 
 /// The second line of a long value is not indented.

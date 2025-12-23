@@ -3,11 +3,14 @@
 mod exceptions;
 mod format;
 mod hidden;
+mod layout;
+mod likely;
 mod line_hash;
 mod notes;
 mod plain;
+mod values;
 
-pub use format::{Checked, Format};
+pub use format::{Checked, Format, github_notices, likely_text, notes_about, value_text};
 pub(crate) use plain::{check as trap_in_word, show_float};
 
 use crate::anchors::MergeKey;
@@ -27,6 +30,49 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
+
+/// What the output [`Format`]s need to know about a rule.
+pub trait AnyRule: Copy + PartialEq + fmt::Display + 'static {
+    /// All rules of this kind.
+    const RULES: &'static [Self];
+
+    /// Keeps the findings on GitHub apart from the ones with other rules.
+    const CATEGORY: Option<&'static str> = None;
+
+    /// What the rule finds, in a few words.
+    fn summary(self) -> &'static str;
+
+    /// What happens and what helps.
+    fn explanation(self) -> &'static str;
+
+    /// True if programs cannot read the file because of it.
+    fn is_error(self) -> bool;
+
+    /// True for a finding in the text of an item, where no comment can be.
+    fn is_in_a_text(self) -> bool {
+        false
+    }
+}
+
+impl AnyRule for Rule {
+    const RULES: &'static [Rule] = &Rule::ALL;
+
+    fn summary(self) -> &'static str {
+        self.summary()
+    }
+
+    fn explanation(self) -> &'static str {
+        self.explanation()
+    }
+
+    fn is_error(self) -> bool {
+        self.is_error()
+    }
+
+    fn is_in_a_text(self) -> bool {
+        self == Rule::ListInText
+    }
+}
 
 /// A lint rule.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -193,6 +239,28 @@ impl Rule {
     }
 }
 
+/// Without the findings that a comment such as `# ymlio: ignore boolean-word` allows. Also returns a problem for each comment with
+/// a wrong rule name.
+pub fn without_exceptions<Rule: AnyRule>(
+    tree: &Tree,
+    mut findings: Vec<Finding<Rule>>,
+) -> (Vec<Finding<Rule>>, Vec<Problem>) {
+    let exceptions = Exceptions::read(tree);
+    findings.retain(|finding| !exceptions.allows(tree, finding));
+    (findings, exceptions.wrong_names)
+}
+
+/// The rule with this name, otherwise an error with all names.
+pub(crate) fn rule_named<Rule: AnyRule>(text: &str) -> Result<Rule> {
+    let mut rules = Rule::RULES.iter().copied();
+    rules.find(|rule| rule.to_string() == text).ok_or_else(|| {
+        let names: Vec<String> = Rule::RULES.iter().map(ToString::to_string).collect();
+        let message = format!("there is no rule {}, the rules are {}", excerpt(text), names.join(", "));
+        let hint = closest(text, names.iter().map(String::as_str)).map(|name| format!("did you mean {name}"));
+        Problem::new("no-such-rule", message, hint.unwrap_or_default())
+    })
+}
+
 impl fmt::Display for Rule {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.name())
@@ -203,21 +271,15 @@ impl FromStr for Rule {
     type Err = Problem;
 
     fn from_str(text: &str) -> Result<Rule> {
-        let names = || Rule::ALL.into_iter().map(Rule::name);
-        Rule::ALL.into_iter().find(|rule| rule.name() == text).ok_or_else(|| {
-            let known = names().collect::<Vec<_>>().join(", ");
-            let message = format!("there is no rule {}, the rules are {known}", excerpt(text));
-            let hint = closest(text, names()).map(|name| format!("did you mean {name}"));
-            Problem::new("no-such-rule", message, hint.unwrap_or_default())
-        })
+        rule_named(text)
     }
 }
 
 /// One finding.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Finding {
+pub struct Finding<AnyRule = Rule> {
     /// The rule.
-    pub rule: Rule,
+    pub rule: AnyRule,
     /// The start.
     pub place: Place,
     /// The end.
@@ -235,10 +297,18 @@ pub struct Finding {
 pub struct Report {
     /// In source order.
     pub findings: Vec<Finding>,
-    /// Set if the file is a template that only becomes YAML when it runs. Then nothing is checked.
+    /// Set if the file is a template that only becomes YAML when it runs. Then there are no findings.
     pub template: Option<Place>,
+    /// The first line of a template that is probably a mistake. Only the running template can tell.
+    pub likely: Option<Finding>,
+    /// Where a template cannot be read any more, so its values are not checked. Not set beside `likely`.
+    pub unread: Option<Place>,
+    /// Values in a template that programs read differently. The texts are the ones of the rule and show no value.
+    pub values: Vec<Finding>,
     /// What is allowed, but probably a mistake or a problem for other programs. No rule belongs to it.
     pub notes: Vec<Note>,
+    /// Comments such as `# ymlio: ignore nonsense`, only set by [`lint_all`]. In a template, they are notes.
+    pub wrong_comments: Vec<Problem>,
 }
 
 /// Checks a YAML file, without `ignored` rules and those disabled by comments. Only a wrong rule name is an error.
@@ -248,16 +318,28 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
 
 /// Like [`lint`], for a file that can be JSON.
 pub fn lint_as(content: &[u8], json: Json, ignored: &[Rule]) -> Result<Report> {
+    without_wrong_comments(lint_all(content, json, ignored))
+}
+
+fn without_wrong_comments(mut report: Report) -> Result<Report> {
+    if report.wrong_comments.is_empty() {
+        return Ok(report);
+    }
+    Err(report.wrong_comments.swap_remove(0))
+}
+
+/// The same with the findings of a file in which a comment has a wrong rule name.
+pub fn lint_all(content: &[u8], json: Json, ignored: &[Rule]) -> Report {
     let is_ignored = |finding: &Finding| ignored.contains(&finding.rule);
     let text = match decode(content) {
         Ok(text) => text,
         Err(problem) => {
             let mut findings = vec![unreadable(&problem)];
             findings.retain(|finding| !is_ignored(finding));
-            return Ok(Report {
+            return Report {
                 findings,
                 ..Report::default()
-            });
+            };
         }
     };
     // a template of JSON is a template and no broken JSON
@@ -317,31 +399,36 @@ pub fn lint_as(content: &[u8], json: Json, ignored: &[Rule]) -> Result<Report> {
             let mut findings = if place.is_some() { check(&template) } else { Vec::new() };
             findings.retain(|finding| Some(finding.place) == place && !is_ignored(finding));
             add_line_hashes(text, &mut findings);
-            return Ok(Report {
-                template: problem.place.filter(|_| findings.is_empty()),
+            if findings.is_empty() {
+                return only_notes(&template, problem.place, ignored);
+            }
+            return Report {
                 findings,
                 ..Report::default()
-            });
+            };
         }
     }
     if let Some(place) = only_for_a_template(&tree) {
-        return Ok(Report {
-            template: Some(place),
-            ..Report::default()
-        });
+        return only_notes(&read(Templates::Always), Some(place), ignored);
     }
-    let exceptions = Exceptions::read(&tree)?;
+    let exceptions = Exceptions::read(&tree);
     let (mut findings, notes) = match tree.looks_like() {
         Some(words) => (vec![foreign(words)], Vec::new()),
         None => (check(&tree), notes::notes(&tree)),
     };
     findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(&tree, finding));
     add_line_hashes(text, &mut findings);
-    Ok(Report {
+    Report {
         findings,
-        template: None,
         notes,
-    })
+        // the mistake comes first
+        wrong_comments: exceptions
+            .wrong_names
+            .into_iter()
+            .filter(|_| tree.problems().is_empty())
+            .collect(),
+        ..Report::default()
+    }
 }
 
 /// The language in a message.
@@ -357,25 +444,62 @@ fn language(tree: &Tree) -> &'static str {
 
 /// Like [`lint`] for TOML. Only a few traps of YAML are left there.
 pub fn lint_toml(content: &[u8], ignored: &[Rule]) -> Result<Report> {
-    let (mut findings, text) = match decode(content) {
-        Ok(text) => {
-            let tree = parse_toml(text);
-            let exceptions = Exceptions::read(&tree)?;
-            let mut findings = check(&tree);
-            findings.retain(|finding| !exceptions.allows(&tree, finding));
-            (findings, text)
-        }
-        Err(problem) => (vec![unreadable(&problem)], ""),
-    };
-    findings.retain(|finding| !ignored.contains(&finding.rule));
-    add_line_hashes(text, &mut findings);
-    Ok(Report {
-        findings,
-        ..Report::default()
-    })
+    without_wrong_comments(lint_all_toml(content, ignored))
 }
 
-fn add_line_hashes(text: &str, findings: &mut [Finding]) {
+/// Like [`lint_all`] for TOML.
+pub fn lint_all_toml(content: &[u8], ignored: &[Rule]) -> Report {
+    let mut report = Report::default();
+    let text = match decode(content) {
+        Ok(text) => {
+            let tree = parse_toml(text);
+            let exceptions = Exceptions::read(&tree);
+            report.findings = check(&tree);
+            report.findings.retain(|finding| !exceptions.allows(&tree, finding));
+            if tree.problems().is_empty() {
+                report.wrong_comments = exceptions.wrong_names;
+            }
+            text
+        }
+        Err(problem) => {
+            report.findings.push(unreadable(&problem));
+            ""
+        }
+    };
+    report.findings.retain(|finding| !ignored.contains(&finding.rule));
+    add_line_hashes(text, &mut report.findings);
+    report
+}
+
+/// For a template. A wrong rule name in a comment only gets a note, because in version 1.0 nobody read it.
+fn only_notes(template: &Tree, place: Option<Place>, ignored: &[Rule]) -> Report {
+    let exceptions = Exceptions::read(template);
+    let is_wanted = |finding: &Finding| !ignored.contains(&finding.rule) && !exceptions.allows(template, finding);
+    let mut values = values::values(template);
+    values.retain(is_wanted);
+    let likely = likely::mistake(template).filter(is_wanted);
+    let problem = template.problems().first().filter(|_| likely.is_none());
+    Report {
+        template: place,
+        likely,
+        unread: problem.and_then(|problem| problem.place),
+        values,
+        notes: exceptions.wrong_names.into_iter().map(note_about_rule).collect(),
+        ..Report::default()
+    }
+}
+
+fn note_about_rule(problem: Problem) -> Note {
+    let hint = if problem.hint.is_empty() {
+        String::new()
+    } else {
+        format!(", {}", problem.hint)
+    };
+    let note = Note::new(format!("{}{hint}", problem.message));
+    problem.place.map_or(note.clone(), |place| note.at(place))
+}
+
+pub(crate) fn add_line_hashes<Rule>(text: &str, findings: &mut [Finding<Rule>]) {
     if findings.is_empty() {
         return;
     }

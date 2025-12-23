@@ -59,6 +59,19 @@ done
 
 After the first release that used it, the permission stays.
 
+## Make the built-in schemas again
+
+`ymlio validate` has the schemas of Kubernetes, Compose and GitHub inside. The versions stand at the top of the script. For a new version
+of Kubernetes, change them there and in the name in `built_in.rs`:
+
+<!-- not run: needs the internet -->
+```sh
+python3 packaging/schemas.py
+```
+
+The schemas have the Apache License 2.0. Its text and the names of the projects are in
+[crates/ymlio/schemas](../crates/ymlio/schemas), and every package with the program brings both files.
+
 ## Record the view again
 
 The recording of the interactive view is a real session. [agg](https://github.com/asciinema/agg) makes the picture from it:

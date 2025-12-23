@@ -277,6 +277,8 @@ fn run_lint(options: &[&str]) -> Result<bool> {
         files.push(Checked {
             name: shown_name(name).to_string(),
             findings: report.findings,
+            likely: None,
+            values: Vec::new(),
         });
     }
     print!("{}", format.write(&files));

@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::fs::{self, DirEntry, FileType};
 use std::io::{Error, ErrorKind};
 use std::path::{Component, Path};
+use ymlio_core::text::on_one_line;
 use ymlio_core::{Json, is_toml_name, is_yaml_name};
 
 /// A file to read, and the name it gets in a combined file.
@@ -133,11 +134,12 @@ impl<'call> Search<'call> {
         match links.as_slice() {
             [] => {}
             [link] => say_note(format!(
-                "{link} is a symbolic link and is left out, name it directly to add it"
+                "{} is a symbolic link and is left out, name it directly to add it",
+                on_one_line(link)
             )),
             _ => say_note(format!(
                 "{} are symbolic links and are left out, name them directly to add them",
-                some_of(&links, 3)
+                on_one_line(&some_of(&links, 3))
             )),
         }
         if self.has_installed {
@@ -146,7 +148,7 @@ impl<'call> Search<'call> {
             ));
         }
         for place in self.wanted(&self.others) {
-            say_note(format!("{place} is not a regular file and is left out"));
+            say_note(format!("{} is not a regular file and is left out", on_one_line(&place)));
         }
     }
 
@@ -168,7 +170,7 @@ impl<'call> Search<'call> {
         let failures = self.failures.len();
         let places = self.matches(word);
         if places.is_empty() && self.failures.len() == failures && !self.has_excluded {
-            let failure = Failure::new(format!("no file matches the pattern {word}"));
+            let failure = Failure::new(format!("no file matches the pattern {}", on_one_line(word)));
             self.failures.push(failure);
         }
         self.has_toml = is_toml_name(word);
@@ -272,7 +274,7 @@ impl<'call> Search<'call> {
     fn has_readable_name(&mut self, place: &str, entry: &DirEntry) -> bool {
         let is_readable = entry.file_name().to_str().is_some();
         if !is_readable && (self.is_wanted(place) || entry.path().is_dir()) {
-            let message = format!("{place} cannot be read: its name is not UTF-8 text");
+            let message = format!("{} cannot be read: its name is not UTF-8 text", on_one_line(place));
             self.failures.push(Failure::new(message));
         }
         is_readable
@@ -427,7 +429,7 @@ fn is_rubbish(name: &str) -> bool {
 /// The failure for a folder without YAML, with a pattern if there is TOML in it.
 pub(crate) fn no_yaml_in(word: &str) -> Failure {
     const DEEPEST: usize = 3;
-    let failure = Failure::new(format!("there are no .yml or .yaml files in {word}"));
+    let failure = Failure::new(format!("there are no .yml or .yaml files in {}", on_one_line(word)));
     let failure = failure.tip("JSON files are only found with a pattern that ends with .json, such as '**/*.json'");
     let Some(name) = name_of_toml(Path::new(word), DEEPEST) else {
         return failure;

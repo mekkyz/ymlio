@@ -14,6 +14,16 @@ pub(super) struct Line<'text> {
     pub column: usize,
     /// Part of block text after `|` or `>`.
     pub is_block_text: bool,
+    /// Goes on with a value that started on a line above. Also known where the parser did not come.
+    pub inside: Option<Inside>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Inside {
+    /// Of block text or of quotes.
+    Text,
+    /// Of a list or a map in brackets.
+    Brackets,
 }
 
 /// `key: value` on one line.
@@ -114,16 +124,13 @@ impl<'text> Line<'text> {
 
     /// The offset and text of the value after a key or a dash, without tag and anchor.
     pub(super) fn value(&self) -> Option<(usize, &'text str)> {
-        let (mut at, mut value) = self.whole_value()?;
-        while value.starts_with(['!', '&'])
-            && let Some((before, behind)) = value.split_once(' ')
-            && before.len() > 1
-            && !behind.trim_start().is_empty()
-        {
-            at += value.len() - behind.trim_start().len();
-            value = behind.trim_start();
-        }
-        Some((at, value))
+        self.whole_value().map(without_properties)
+    }
+
+    /// What can go on below: the value of any key, or a value on its own line.
+    fn last_value(&self) -> &'text str {
+        let value = self.pair().map_or(self.body().1, |pair| pair.value);
+        without_properties((0, value)).1
     }
 
     /// Like [`Line::value`], but with tag and anchor.
@@ -143,6 +150,18 @@ impl<'text> Line<'text> {
     pub(super) fn is_like_key(&self) -> bool {
         self.pair().is_some_and(|pair| is_word(pair.key) || is_quoted(pair.key))
     }
+}
+
+fn without_properties((mut at, mut value): (usize, &str)) -> (usize, &str) {
+    while value.starts_with(['!', '&'])
+        && let Some((before, behind)) = value.split_once(' ')
+        && before.len() > 1
+        && !behind.trim_start().is_empty()
+    {
+        at += value.len() - behind.trim_start().len();
+        value = behind.trim_start();
+    }
+    (at, value)
 }
 
 /// Needs a colon followed by a space or the end of the line.
@@ -191,6 +210,56 @@ pub(super) fn is_quoted(text: &str) -> bool {
     text.len() > 1 && closing_quote(text) == Some(text.len() - 1)
 }
 
+/// `|`, `>-` or `|2`, also with a comment.
+fn is_block_header(value: &str) -> bool {
+    let marks = before_comment(value).strip_prefix(['|', '>']);
+    marks.is_some_and(|marks| marks.chars().all(|mark| matches!(mark, '+' | '-' | '1'..='9')))
+}
+
+/// True for a block text and for brackets or quotes that are still open.
+pub(super) fn goes_on_below(value: &str) -> bool {
+    let is_open = value.starts_with(['"', '\'', '[', '{']) && Open::default().end_in(value).is_none();
+    is_open || is_block_header(value)
+}
+
+/// The brackets and the quote that are open at the end of a line.
+#[derive(Default)]
+pub(super) struct Open {
+    brackets: usize,
+    quote: Option<char>,
+}
+
+impl Open {
+    /// The offset behind the letter that closes all of them.
+    pub(super) fn end_in(&mut self, line: &str) -> Option<usize> {
+        let mut letters = line.char_indices().peekable();
+        // a quote inside of a word is a letter
+        let mut can_open = true;
+        while let Some((at, letter)) = letters.next() {
+            match self.quote {
+                Some('"') if letter == '\\' => {
+                    letters.next();
+                }
+                Some('\'') if letter == '\'' && letters.next_if(|(_, next)| *next == '\'').is_some() => {}
+                Some(quote) if letter == quote => self.quote = None,
+                Some(_) => {}
+                None => match letter {
+                    '#' if can_open => return None,
+                    '"' | '\'' if can_open => self.quote = Some(letter),
+                    '[' | '{' => self.brackets += 1,
+                    ']' | '}' => self.brackets = self.brackets.saturating_sub(1),
+                    _ => {}
+                },
+            }
+            if self.brackets == 0 && self.quote.is_none() {
+                return Some(at + letter.len_utf8());
+            }
+            can_open = matches!(letter, ' ' | '[' | '{' | ',' | ':');
+        }
+        None
+    }
+}
+
 /// Cuts off a comment. Ignores quotes, because they may be wrong.
 pub(super) fn before_comment(value: &str) -> &str {
     value.split(" #").next().unwrap_or(value).trim_end_matches([' ', '\t'])
@@ -217,6 +286,7 @@ impl<'text> Page<'text> {
                 text: line,
                 column: count_spaces(line, 0),
                 is_block_text: false,
+                inside: None,
             });
             at = next_line(text, at);
         }
@@ -242,7 +312,73 @@ impl<'text> Page<'text> {
             .filter(|number| page.line(*number).is_some_and(|line| is_solid(&line)))
             .collect();
         page.step = page.usual_step();
+        page.mark_inside();
         page
+    }
+
+    fn mark_inside(&mut self) {
+        // each value that is never closed is looked for down to the end
+        let mut budget = 4 * self.text.len();
+        let mut number = 0;
+        while let Some(line) = self.line(number) {
+            number += 1;
+            if line.is_comment() {
+                continue;
+            }
+            let value = line.last_value();
+            let end = self.end_of_value(number, &line, value, &mut budget).unwrap_or(number);
+            let is_in_brackets = value.starts_with(['[', '{']);
+            let inside = if is_in_brackets { Inside::Brackets } else { Inside::Text };
+            for line in self.lines.get_mut(number..end).unwrap_or_default() {
+                line.inside = Some(inside);
+            }
+            number = end;
+        }
+    }
+
+    /// The first line behind a value that goes on from the line `next`. `None` if it ends on its own line or never.
+    fn end_of_value(&self, next: usize, line: &Line, value: &str, budget: &mut usize) -> Option<usize> {
+        let below = self.lines.get(next..).unwrap_or_default();
+        if is_block_header(value) {
+            // the text has to be deeper than its key or its dash
+            let (column, _) = line.body();
+            let before = line
+                .text
+                .get(..line.margin() + column - line.column)
+                .unwrap_or_default();
+            let column = if line.pair().is_some() {
+                column
+            } else {
+                before.rfind('-').unwrap_or(0)
+            };
+            let count = below
+                .iter()
+                .take_while(|below| below.is_blank() || below.column > column);
+            return Some(next + count.count());
+        }
+        let quote = value.chars().next().filter(|first| matches!(first, '"' | '\''));
+        let mut open = Open::default();
+        if !value.starts_with(['"', '\'', '[', '{']) || open.end_in(value).is_some() {
+            return None;
+        }
+        let mut is_deeper = true;
+        for (count, below) in below.iter().enumerate() {
+            *budget = budget.checked_sub(below.text.len() + 1)?;
+            let content = below.content();
+            if !below.is_blank() && below.column <= line.column {
+                is_deeper = false;
+            }
+            if !is_deeper && quote.is_none() && !content.starts_with([']', '}']) {
+                return None;
+            }
+            if open.end_in(content).is_some() {
+                // in the column of the key, it can also be the first quote of another value
+                let is_last = |quote| content.ends_with(quote) || before_comment(content).ends_with(quote);
+                let is_end = |quote| is_last(quote) && content.matches(quote).count() % 2 == 1;
+                return (is_deeper || quote.is_none_or(is_end)).then_some(next + count + 1);
+            }
+        }
+        None
     }
 
     pub(super) fn line(&self, number: usize) -> Option<Line<'text>> {
@@ -385,6 +521,48 @@ mod tests {
         assert_eq!((page.end_of_deeper(1), page.end_of_group(1)), (2, 7));
         assert_eq!((page.end_of_deeper(2), page.end_of_group(2)), (2, 2));
         assert_eq!(page.step, 2);
+    }
+
+    #[test]
+    fn lines_inside_of_a_value_are_known() {
+        for (text, expected) in [
+            ("@\na: |\n  x\n\n  y\nb: 1\n", "..###."),
+            ("@\n- - a: >-\n    b: 1\n", "..."),
+            ("@\n- |\n x\n- 1\n", "..#."),
+            ("@\n- - |\n    x\n  - 1\n", "..#."),
+            ("@\na(1): &b |2-\n  x\nb:\n  {c: 1,\n   d: 2}\n", "..#..#"),
+            ("@\n- - a: |\n     x\n    b: 1\n", "..#."),
+            ("@\na: {b: 1,\n  c: \"}\", # }\n  d: 1\n}\ne: 1\n", "..###."),
+            ("@\na: \"x\n  \\\" y\n  z\"\nb: 1\n", "..##."),
+            ("@\na: [it's,\n  x]\nb: 'it''s\n  x'\nc: 1\n", "..#.#."),
+            ("@\na:\n  b: \"x\n  c: d\" # e\n  f: 1\n", "...#."),
+            ("@\na:\n  b: \"x\n  c: #d\"\n  f: 1\n", "...#."),
+            // never closed
+            ("@\na: [b,\nc: d]\n", "..."),
+            ("@\na: \"x\n  b: 1\n", "..."),
+            ("@\na: \"x\nb: 1\nc: \"y\"\nd: 2\"x\n", "....."),
+            ("@\na: |x\n  b: 1\n", "..."),
+        ] {
+            let tree = parse(text);
+            let page = Page::new(&tree);
+            let inside = page
+                .lines
+                .iter()
+                .map(|line| if line.inside.is_some() { '#' } else { '.' });
+            assert_eq!(inside.collect::<String>(), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn values_that_are_never_closed_are_found_quickly() {
+        let start = std::time::Instant::now();
+        let lines = |count: usize, line: &dyn Fn(usize) -> String| (0..count).map(line).collect::<String>();
+        let braces = lines(50_000, &|number| format!(" }}, k{number}: {{a: 1\n"));
+        let deeper = lines(2_000, &|number| format!("{}k: [\n", " ".repeat(number)));
+        for text in [braces, deeper] {
+            Page::new(&parse(&format!("x: @a\nr:\n k0: {{a: 1\n{text}")));
+        }
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
     #[test]

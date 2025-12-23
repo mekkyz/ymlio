@@ -45,8 +45,9 @@ mistake in ymlio", the proof has stopped something. Nothing was written then, bu
 | Traps, and repairs for broken files | `lint`, `repair` |
 | TOML: a reader and an editor of its own, for the same tree and paths | `toml` |
 | JSON with comments: they become blanks for both parsers, and which files are JSON | `parser/json.rs` |
-| Templates of Helm and Jinja | `template.rs`, `parser/template.rs` |
+| Templates of Helm and Jinja | `template.rs`, `parser/template.rs`, `parser/ways.rs`, and `likely.rs` and `values.rs` in `lint` |
 | The interactive view | `ymlio/src/view` |
+| The server for editors | `ymlio/src/server` |
 | The history of a value | `ymlio/src/history` |
 | Merge two versions of a file, and prove it with other code | `three_way`, `witness`, `ymlio/src/merging` |
 | The modules for Python and JavaScript | `packaging/python` and `packaging/npm`, and `ymlio/src/commands/library.rs` for their questions to the program |
@@ -55,7 +56,8 @@ mistake in ymlio", the proof has stopped something. Nothing was written then, bu
 
 - **A command:** a file in `ymlio/src/commands` and its line in `commands/mod.rs`. Its page in `docs/commands` is made from the help.
 - **A lint rule:** `Rule` in `lint/mod.rs`, a case in `ymlio-core/tests/lint.rs`, and its part in [the page about lint](lint.md).
-- **A message:** all messages about broken files are in `ymlio-core/tests/mistakes.txt`, so a changed word shows up there.
+- **A message:** all messages about broken files are in `ymlio-core/tests/mistakes.txt`, so a changed word shows up there. The ones of
+  `lint` about templates are in `ymlio-core/tests/lint.rs`.
 - **A page:** a Markdown file in `docs` and a line in [the overview](README.md).
 
 ## How the promise is tested
