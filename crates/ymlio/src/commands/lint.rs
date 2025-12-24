@@ -12,9 +12,7 @@ use crate::search::is_markdown_pattern;
 use crate::writing::save;
 use clap::Command;
 use std::collections::HashSet;
-use ymlio_core::lint::{
-    Checked, Format, Report, Rule, conflict_in_page, github_notices, likely_text, lint_as, notes_about, value_text,
-};
+use ymlio_core::lint::{Checked, Format, Report, Rule, github_notices, likely_text, lint_as, notes_about, value_text};
 use ymlio_core::markdown::{Top, top};
 use ymlio_core::text::{self, on_one_line};
 use ymlio_core::{Json, Note, is_markdown_name, parse_named, parse_only_json};
@@ -119,35 +117,31 @@ fn run(call: &Call) -> Result<Answer> {
             }
         };
         let json = json_of(name);
-        let (mut yaml, mut conflict) = (content.as_slice(), None);
+        let mut yaml = content.as_slice();
         // a named file that 1.0 could read is checked as a whole, as in 1.0
         if is_markdown_name(name)
             && (has_markdown || !is_yaml(&content, json, &ignored))
             && let Ok(text) = text::decode(&content)
         {
             match top(text) {
+                Top::Yaml(end) => yaml = yaml.get(..end).unwrap_or(yaml),
                 Top::NoEnd => say_note(format!("{}: {NO_END}", on_one_line(name))),
-                found => {
-                    let end = if let Top::Yaml(end) = found { end } else { 0 };
-                    conflict = conflict_in_page(text, end).filter(|_| !ignored.contains(&Rule::Syntax));
-                    if found == Top::Nothing && conflict.is_none() {
-                        without_yaml.push(name.clone());
-                        continue;
-                    }
-                    yaml = yaml.get(..end).unwrap_or(yaml);
+                Top::Nothing => {
+                    without_yaml.push(name.clone());
+                    continue;
                 }
             }
         }
         let name = shown_name(name);
         let shown = on_one_line(name);
-        let mut report = match lint_as(yaml, json, &ignored) {
+        let report = match lint_as(yaml, json, &ignored) {
             Ok(report) => report,
             Err(problem) => {
                 failures.push(wrong_comment(&shown, problem));
                 continue;
             }
         };
-        if let Some(place) = report.template.filter(|_| conflict.is_none()) {
+        if let Some(place) = report.template {
             // what looks like a mistake in YAML is right in a page
             let is_page = is_markdown_name(name) && yaml.len() == content.len();
             let unread = report.unread.filter(|_| !is_page);
@@ -174,7 +168,6 @@ fn run(call: &Call) -> Result<Answer> {
             });
             broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));
         }
-        report.findings.extend(conflict);
         if format == Format::Text && is_person_reading() {
             excerpts.push(with_excerpts(
                 &shown,

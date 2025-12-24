@@ -73,7 +73,8 @@ Either all files change or none.
 
 `paths`, `delete`, `rename`, `move` and `sort` take a pattern too. A pattern with `**` leaves out `node_modules`, unless it has this name.
 
-`lint` also finds a merge conflict that git left in the text below. `ymlio lint FILE --repair` repairs only the YAML at the top.
+`lint` says nothing about the text below, so it does not find a merge conflict there. `ymlio lint FILE --repair` repairs only the YAML at
+the top.
 
 ## Where the YAML ends
 

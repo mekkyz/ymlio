@@ -559,37 +559,32 @@ fn lint_checks_only_the_yaml_at_the_top() {
     assert_eq!(places("wrong.md"), ["wrong.md:2:15"]);
 }
 
+/// A page about git can show one as an example.
 #[test]
-fn lint_finds_a_merge_conflict_in_the_page() {
+fn lint_finds_a_merge_conflict_only_at_the_top() {
     let conflict = "<<<<<<< HEAD\nhunter2: a: b\n=======\nWords\n>>>>>>> main\n";
     let template = "---\n{% if new %}\ntitle: a\n{% endif %}\n---\n";
     let place = Workplace::new(&[
-        ("post.md", &format!("{TOP}{PAGE}{conflict}")),
+        ("post.md", &format!("{TOP}---\n\n```\n{conflict}```\n")),
         ("README.md", &format!("# Title\n\n{conflict}")),
         ("template.md", &format!("{template}{conflict}")),
         (
             "top.md",
-            "---\n<<<<<<< HEAD\na: 1\n=======\na: 2\n>>>>>>> main\n---\n**A**: b\n",
+            &format!("---\n{}---\n**A**: b\n", conflict.replace("a: b", "a")),
         ),
     ]);
-    for (name, start) in [
-        (
-            "post.md",
-            "post.md:13:1: This line is a mark of a merge conflict in git.",
-        ),
-        ("README.md", "README.md:3:1: This line is a mark"),
-        ("template.md", "template.md:6:1: This line is a mark"),
-        ("top.md", "top.md:2:1: This is not valid YAML: this line is a mark"),
-    ] {
+    for name in ["post.md", "README.md", "template.md"] {
         let ran = place.run(&["lint", name]);
-        ran.says(1, &["1 finding in 1 file"]);
+        ran.expect(0, "", &[]);
+        assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
+    }
+    for word in ["top.md", "*.md"] {
+        let ran = place.run(&["lint", word]);
+        ran.says(1, &["1 finding in 1 "]);
+        let start = "top.md:2:1: This is not valid YAML: this line is a mark of a merge conflict";
         assert!(ran.output.starts_with(start), "{}", ran.output);
         assert_eq!(ran.output.lines().count(), 1, "{}", ran.output);
-        assert!(!(ran.output + &ran.messages).contains("hunter2"));
-        place.run(&["lint", "--ignore", "syntax", name]).expect(0, "", &[]);
     }
-    place.run(&["lint", "*.md"]).says(1, &["4 findings in 4 files"]);
-    place.run(&["lint", "--ignore", "syntax", "*.md"]).expect(0, "", &[]);
 }
 
 /// A new finding would be a new stop for a script.
