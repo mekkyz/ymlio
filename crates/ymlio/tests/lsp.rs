@@ -247,6 +247,98 @@ fn a_schema_is_only_read_from_an_open_folder() {
     }
 }
 
+/// What an editor sees in a file that names a schema, with this folder open.
+fn with_folder(folder: &str, uri: &str, schema: &str) -> Vec<(i64, String)> {
+    let mut editor = Editor::start(env!("CARGO_BIN_EXE_ymlio"), &["lsp"]);
+    editor.hello_in(&[folder], usual_capabilities());
+    editor.open(
+        uri,
+        "yaml",
+        &format!("# yaml-language-server: $schema={schema}\nport: x\n"),
+    );
+    let found = editor.findings(uri).into_iter();
+    let found = found.map(|finding| (finding.severity, finding.message)).collect();
+    bye(editor);
+    found
+}
+
+#[test]
+fn another_computer_is_never_asked() {
+    let place = Workplace::new(&[("a.yml", "")]);
+    let (folder, file) = (address(&place, ""), address(&place, "a.yml"));
+    let outside = "which is not in a folder that is open here, so it is not read";
+    for schema in [
+        "//server.invalid/share/s.json",
+        r"\\server.invalid\share\s.json",
+        r"\\?\UNC\server.invalid\share\s.json",
+    ] {
+        let start = std::time::Instant::now();
+        let found = with_folder(&folder, &file, schema);
+        assert_eq!((found.len(), found[0].0), (1, 3), "{schema}: {found:?}");
+        // elsewhere, a backslash is a letter of a name in this folder
+        let reason = if cfg!(windows) || schema.starts_with('/') {
+            outside
+        } else {
+            "which is not there"
+        };
+        assert!(
+            found[0].1.contains(schema) && found[0].1.ends_with(reason),
+            "{schema}: {found:?}"
+        );
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    }
+}
+
+#[test]
+fn a_file_on_a_network_drive_is_compared_by_its_name() {
+    let mut editor = start(&[]);
+    let uri = "file://server.invalid/share/compose.yml";
+    editor.open(uri, "yaml", "servics: {}\n");
+    let found = editor.findings(uri);
+    assert_eq!(found.len(), 1, "{found:?}");
+    bye(editor);
+}
+
+#[test]
+fn only_the_text_of_the_editor_counts_and_not_the_file() {
+    let lines = ["a: no", "services:", "  web: 1", "  db: \"x", "b: on", ""];
+    let place = Workplace::new(&[]);
+    for (on_disk, in_editor) in [("\n", "\r\n"), ("\r\n", "\n")] {
+        place.write("a.yml", &lines.join(on_disk));
+        let uri = address(&place, "a.yml");
+        let mut editor = start_in(&place, "", &[]);
+        let text = lines.join(in_editor);
+        editor.open(&uri, "yaml", &text);
+        let found = editor.findings(&uri);
+        let mistake = found.iter().find(|finding| finding.code == "syntax").unwrap();
+        assert_eq!((mistake.line, mistake.start), (3, 6), "{in_editor:?}: {found:?}");
+        let offers = editor.actions(&uri, (3, 6), (3, 6), None);
+        let repaired = editor.applied(&offers[0]);
+        assert_eq!(repaired, text.replace("\"x", "\"x\""), "{in_editor:?}");
+        editor.change(&uri, &repaired);
+        assert_eq!(editor.findings(&uri).len(), 2);
+        for offer in editor.actions(&uri, (0, 3), (0, 3), None) {
+            let changed = editor.applied(&offer);
+            assert!(
+                changed.ends_with(repaired.split_once("services").unwrap().1),
+                "{changed:?}"
+            );
+            let breaks = changed.matches('\n').count();
+            let expected = if in_editor == "\n" { 0 } else { breaks };
+            assert_eq!(
+                (changed.matches("\r\n").count(), changed.matches('\r').count()),
+                (expected, expected)
+            );
+        }
+        let place_of_key =
+            json!({"textDocument": {"uri": (uri.as_str())}, "position": {"line": 2, "character": 3}, "newName": "api"});
+        let answer = editor.request("textDocument/rename", place_of_key);
+        assert_eq!(editor.renamed(&answer), repaired.replace("web", "api"), "{in_editor:?}");
+        bye(editor);
+        assert_eq!(place.read("a.yml"), lines.join(on_disk));
+    }
+}
+
 #[test]
 fn the_notes_of_validate_stand_at_their_lines() {
     let place = Workplace::new(&[]);

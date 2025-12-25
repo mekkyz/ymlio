@@ -37,11 +37,12 @@ impl Schemas {
         let folders = message.get("params.workspaceFolders").map(Field::items);
         let folders = folders.unwrap_or_default().into_iter();
         let mut folders: Vec<PathBuf> = folders
-            .filter_map(|folder| place_of(&folder.get("uri")?.text()?))
+            .filter_map(|folder| place_of(&folder.get("uri")?.text()?, cfg!(windows)))
+            .map(PathBuf::from)
             .collect();
         if folders.is_empty() {
-            let root = get("params.rootUri").and_then(|uri| place_of(&uri));
-            folders.extend(root.or_else(|| get("params.rootPath").map(PathBuf::from)));
+            let root = get("params.rootUri").and_then(|uri| place_of(&uri, cfg!(windows)));
+            folders.extend(root.or_else(|| get("params.rootPath")).map(PathBuf::from));
         }
         let real: Vec<_> = folders.iter().filter_map(|folder| folder.canonicalize().ok()).collect();
         self.folders = folders.into_iter().map(|folder| plain(&folder)).chain(real).collect();
@@ -58,8 +59,7 @@ impl Schemas {
         let Ok(judges) = Judges::built_in(built_in, &[]) else {
             return Fit::default();
         };
-        let place = place_of(uri).unwrap_or_default();
-        let place = &place.to_string_lossy();
+        let place = &place_of(uri, cfg!(windows)).unwrap_or_default();
         let file = File {
             place,
             shown: "This file",
@@ -87,6 +87,7 @@ impl Schemas {
     fn read(&self, place: &str) -> Result<Source, Unread> {
         const OUTSIDE: Unread = Unread::Refused("is not in a folder that is open here, so it is not read");
         let is_open = |place: &Path| self.folders.iter().any(|folder| place.starts_with(folder));
+        // only the name is looked at, because a path such as //server/share would ask another computer
         if !is_open(&plain(Path::new(place))) {
             return Err(OUTSIDE);
         }
@@ -107,21 +108,78 @@ impl Schemas {
     }
 }
 
-/// The path behind an address such as `file:///home/a%20b/web.yml`. `None` for a text without a file, and for one on another computer.
-fn place_of(uri: &str) -> Option<PathBuf> {
-    let place = uri.strip_prefix("file://")?;
-    let place = place.strip_prefix("localhost").unwrap_or(place).strip_prefix('/')?;
-    let mut parts = place.split('%');
-    let mut path = parts.next()?.as_bytes().to_vec();
+/// The path behind an address such as `file:///home/a%20b/web.yml` or `file:///c%3A/web.yml`. `None` for a text without a file. A
+/// file on another computer gets a path such as `//server/share/web.yml`, which only Windows can open.
+fn place_of(uri: &str, is_windows: bool) -> Option<String> {
+    let place = without_escapes(uri.strip_prefix("file://")?)?;
+    let has_drive = |place: &str| matches!(place.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic());
+    let (host, path) = place.split_at(place.find(['/', '\\']).unwrap_or(place.len()));
+    let behind = path.trim_start_matches(['/', '\\']);
+    Some(match host {
+        // some programs write only two strokes
+        _ if is_windows && has_drive(host) => place,
+        "" | "localhost" if is_windows && has_drive(behind) => behind.to_string(),
+        "" => path.to_string(),
+        "localhost" if !is_windows => path.to_string(),
+        _ => format!("//{host}{path}"),
+    })
+}
+
+/// With the signs behind escapes such as `%20`.
+fn without_escapes(text: &str) -> Option<String> {
+    let mut parts = text.split('%');
+    let mut found = parts.next()?.as_bytes().to_vec();
     for part in parts {
         let (code, rest) = part.split_at_checked(2)?;
-        path.push(u8::from_str_radix(code, 16).ok()?);
-        path.extend_from_slice(rest.as_bytes());
+        found.push(u8::from_str_radix(code, 16).ok()?);
+        found.extend_from_slice(rest.as_bytes());
     }
-    let path = String::from_utf8(path).ok()?;
-    if cfg!(windows) {
-        let is_far = path.starts_with(['/', '\\']);
-        return (!is_far).then(|| PathBuf::from(path));
+    String::from_utf8(found).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_leads_to_a_path() {
+        for (uri, elsewhere, on_windows) in [
+            (
+                "file:///c%3A/My%20files/a.yml",
+                Some("/c:/My files/a.yml"),
+                Some("c:/My files/a.yml"),
+            ),
+            ("file:///C:/a.yml", Some("/C:/a.yml"), Some("C:/a.yml")),
+            ("file://localhost/C:/a.yml", Some("/C:/a.yml"), Some("C:/a.yml")),
+            ("file:///C%3A%5Cx%5Ca.yml", Some("/C:\\x\\a.yml"), Some("C:\\x\\a.yml")),
+            ("file://C:/a.yml", Some("//C:/a.yml"), Some("C:/a.yml")),
+            (
+                "file:///home/%C3%A4%23.yml",
+                Some("/home/\u{e4}#.yml"),
+                Some("/home/\u{e4}#.yml"),
+            ),
+            (
+                "file://server/share/a.yml",
+                Some("//server/share/a.yml"),
+                Some("//server/share/a.yml"),
+            ),
+            (
+                "file:////server/share/a.yml",
+                Some("//server/share/a.yml"),
+                Some("//server/share/a.yml"),
+            ),
+            (
+                "file://localhost/c%24/a.yml",
+                Some("/c$/a.yml"),
+                Some("//localhost/c$/a.yml"),
+            ),
+            ("untitled:Untitled-1", None, None),
+            ("https://x.com/a.yml", None, None),
+            ("file:///%", None, None),
+            ("file:///%FF", None, None),
+        ] {
+            assert_eq!(place_of(uri, false).as_deref(), elsewhere, "{uri}");
+            assert_eq!(place_of(uri, true).as_deref(), on_windows, "{uri}");
+        }
     }
-    Some(PathBuf::from(format!("/{path}")))
 }
