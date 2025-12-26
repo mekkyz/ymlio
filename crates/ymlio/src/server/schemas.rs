@@ -25,8 +25,10 @@ pub(super) struct Fit {
 #[derive(Default)]
 pub(super) struct Schemas {
     pub ignored: Vec<Rule>,
-    /// The folders that the editor has open, as it names them and as they are without links.
+    /// The folders that the editor has open, as they are without links.
     folders: Vec<PathBuf>,
+    /// The same ones and the names that the editor has for them, in small letters.
+    names: Vec<PathBuf>,
     built_in: OnceCell<[(BuiltIn, Tree<'static>); 4]>,
 }
 
@@ -44,8 +46,11 @@ impl Schemas {
             let root = get("params.rootUri").and_then(|uri| place_of(&uri, cfg!(windows)));
             folders.extend(root.or_else(|| get("params.rootPath")).map(PathBuf::from));
         }
-        let real: Vec<_> = folders.iter().filter_map(|folder| folder.canonicalize().ok()).collect();
-        self.folders = folders.into_iter().map(|folder| plain(&folder)).chain(real).collect();
+        // every path is in an empty one
+        folders.retain(|folder| folder.is_absolute());
+        self.folders = folders.iter().filter_map(|folder| folder.canonicalize().ok()).collect();
+        let names = folders.iter().map(|folder| plain(folder)).chain(self.folders.clone());
+        self.names = names.map(|name| in_small_letters(&name)).collect();
     }
 
     pub(super) fn check(&self, uri: &str, text: &str, json: Json) -> Fit {
@@ -86,13 +91,13 @@ impl Schemas {
     /// A text comes from anywhere, so the schema that it names has to be in a folder that is open.
     fn read(&self, place: &str) -> Result<Source, Unread> {
         const OUTSIDE: Unread = Unread::Refused("is not in a folder that is open here, so it is not read");
-        let is_open = |place: &Path| self.folders.iter().any(|folder| place.starts_with(folder));
+        let is_in = |place: &Path, folders: &[PathBuf]| folders.iter().any(|folder| place.starts_with(folder));
         // only the name is looked at, because a path such as //server/share would ask another computer
-        if !is_open(&plain(Path::new(place))) {
+        if !is_in(&in_small_letters(&plain(Path::new(place))), &self.names) {
             return Err(OUTSIDE);
         }
         let real = Path::new(place).canonicalize().map_err(|_| Unread::Missing)?;
-        if !is_open(&real) {
+        if !is_in(&real, &self.folders) {
             return Err(OUTSIDE);
         }
         let found = std::fs::metadata(&real).ok().filter(|found| found.is_file());
@@ -137,9 +142,27 @@ fn without_escapes(text: &str) -> Option<String> {
     String::from_utf8(found).ok()
 }
 
+/// Windows and macOS find a folder with other capital letters too.
+fn in_small_letters(place: &Path) -> PathBuf {
+    PathBuf::from(place.to_string_lossy().to_lowercase())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_without_a_start_opens_no_folder() {
+        for path in ["", ".", "x"] {
+            let message = format!(r#"{{"params":{{"rootUri":null,"rootPath":"{path}"}}}}"#);
+            let tree = super::super::message::parse(&message).unwrap();
+            let mut schemas = Schemas::default();
+            schemas.open_folders(Field::of(&tree).unwrap());
+            assert!(schemas.folders.is_empty() && schemas.names.is_empty(), "{path}");
+            let here = std::env::current_dir().unwrap().join("Cargo.toml");
+            assert!(schemas.read(here.to_str().unwrap()).is_err(), "{path}");
+        }
+    }
 
     #[test]
     fn an_address_leads_to_a_path() {

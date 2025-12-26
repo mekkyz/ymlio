@@ -263,6 +263,39 @@ fn with_folder(folder: &str, uri: &str, schema: &str) -> Vec<(i64, String)> {
 }
 
 #[test]
+fn an_open_folder_is_found_under_each_name_that_an_editor_has_for_it() {
+    let schema = "{\"properties\": {\"port\": {\"type\": \"integer\"}}}";
+    let place = Workplace::new(&[("Open Folder/s.json", schema)]);
+    let (folder, file) = (address(&place, "Open Folder"), address(&place, "Open Folder/a.yml"));
+    let is_read = |folder: &str, file: &str| {
+        let found = with_folder(folder, file, "s.json");
+        found.len() == 1 && found[0].0 == 1
+    };
+    assert!(is_read(&folder, &file));
+    assert!(is_read(&format!("{folder}/"), &file));
+    assert!(is_read(&folder.replace("%3A", ":"), &file));
+    assert!(is_read(&folder.replace("file:///", "file://localhost/"), &file));
+    assert!(!is_read("file://", &file));
+    // the disk says if this is the same folder
+    let is_same = place.path("open folder").is_dir();
+    assert_eq!(is_read(&folder.replace("Open", "open"), &file), is_same);
+    assert_eq!(is_read(&folder, &file.replace("Open", "open")), is_same);
+    if cfg!(windows) {
+        let drive = |address: &str| {
+            let (_, path) = address.split_once("file:///").unwrap();
+            let mut letters = path.chars();
+            let drive = letters.next().unwrap().to_ascii_lowercase();
+            format!("file:///{drive}{}", letters.as_str())
+        };
+        assert!(is_read(&drive(&folder), &file) && is_read(&folder, &drive(&file)));
+        assert!(is_read(
+            &folder.replace('/', "%5C").replacen("%5C%5C%5C", "///", 1),
+            &file
+        ));
+    }
+}
+
+#[test]
 fn another_computer_is_never_asked() {
     let place = Workplace::new(&[("a.yml", "")]);
     let (folder, file) = (address(&place, ""), address(&place, "a.yml"));
