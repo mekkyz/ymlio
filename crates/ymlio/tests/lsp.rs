@@ -373,6 +373,18 @@ fn only_the_text_of_the_editor_counts_and_not_the_file() {
 }
 
 #[test]
+fn a_schema_of_another_program_can_have_a_mark_and_other_line_ends() {
+    let schema = "\u{feff}{\r\n  // ours\r\n  \"properties\": {\"port\": {\"$ref\": \"parts/n.json\"}}\r\n}\r\n";
+    let place = Workplace::new(&[
+        ("C#/s.json", schema),
+        ("C#/parts/n.json", "\u{feff}{\"type\": \"integer\"}\r\n"),
+    ]);
+    let file = address(&place, "C#/a.yml").replace('#', "%23");
+    let found = with_folder(&address(&place, ""), &file, "s.json");
+    assert_eq!((found.len(), found[0].0), (1, 1), "{found:?}");
+}
+
+#[test]
 fn the_notes_of_validate_stand_at_their_lines() {
     let place = Workplace::new(&[]);
     let mut editor = start_in(&place, "", &[]);
