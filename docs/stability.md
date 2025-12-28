@@ -36,9 +36,6 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - In a template with lines such as `{% if %}` or `{{- if }}`, `paths` shows a value such as `{{ block_size }}` or `{{ end_date }}` as it is.
   Before, it was empty and of the type `null`, because the name starts like the word for a block.
 
-Compared with 1.3, there is one more: `lint --repair` changes nothing in a JSON file if it would still have a mistake, or if a `//` could be a
-comment or a part of a text. The exit code is 1 then.
-
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
 - the meaning of the exit codes 0, 1 and 2
