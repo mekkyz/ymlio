@@ -16,7 +16,7 @@ pub(crate) struct Patches(HashMap<PathBuf, HashSet<PathBuf>>);
 impl Patches {
     /// Leaves out what is only missing because Kustomize adds it.
     pub(crate) fn complete(&mut self, file: &str, findings: &mut Vec<Finding<Rule>>) {
-        let is_missing = |finding: &Finding<Rule>| finding.rule == Rule::MissingKey;
+        let is_missing = |finding: &Finding<Rule>| matches!(finding.rule, Rule::MissingKey | Rule::UnknownName);
         if findings.iter().any(is_missing) && self.has(file) {
             findings.retain(|finding| !is_missing(finding));
         }

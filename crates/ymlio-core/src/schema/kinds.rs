@@ -2,6 +2,7 @@
 
 use super::Book;
 use super::checker::{Checker, Outcome};
+use super::names::unknown_in_object;
 use super::report::{Rule, findings, wrong_kind};
 use super::sources::{At, Draft, Sources};
 use crate::lint::{Finding, add_line_hashes};
@@ -218,6 +219,13 @@ impl<'t> Kinds<'t> {
         let all = found.len();
         if is_part(tree, object, &name) {
             found.retain(|finding| finding.rule != Rule::MissingKey);
+        } else {
+            found.extend(unknown_in_object(
+                tree,
+                object,
+                name.split(' ').next_back().unwrap_or_default(),
+            ));
+            found.sort_by_key(|finding| finding.place.offset);
         }
         if found.len() < all {
             compared.parts.push(name);

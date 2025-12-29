@@ -9,6 +9,8 @@ What changed for users of ymlio, the newest version first.
 - In an editor, `ymlio lsp` offers the keys and values that fit at the cursor, in objects of Kubernetes, Compose files, and workflows and
   actions of GitHub, also while the file has a mistake. If you ask about a key, it says what the key is for
   ([more](docs/editors.md#keys-and-values-while-you-type)).
+- `ymlio validate` finds a name that is nowhere in the file, where the program refuses it (`unknown-name`): a job in `needs`, a service,
+  network, volume or secret of Compose, a volume of a pod, and a selector that does not fit the labels.
 
 ## 1.4, not released yet
 

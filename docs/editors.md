@@ -249,7 +249,7 @@ refused. If the old name is also in other places, such as in `depends_on`, a mes
 ## Leave out rules
 
 Write `--ignore` behind `lsp`, with [the names of the rules](lint.md). The ones for schemas are `unknown-key`, `missing-key`, `wrong-type`,
-`wrong-value`, `wrong-number`, `wrong-length`, `wrong-form`, `same-item` and `forbidden`.
+`wrong-value`, `wrong-number`, `wrong-length`, `wrong-form`, `same-item`, `forbidden` and `unknown-name`.
 
 ```lua
 cmd = { 'ymlio', 'lsp', '--ignore', 'boolean-word,lost-zero' },

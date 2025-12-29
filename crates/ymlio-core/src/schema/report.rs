@@ -38,11 +38,13 @@ pub enum Rule {
     SameItem,
     /// Something is there that must not be there.
     Forbidden,
+    /// A name that nothing in the file has, such as a job in `needs`.
+    UnknownName,
 }
 
 impl Rule {
     /// All rules.
-    pub const ALL: [Rule; 9] = [
+    pub const ALL: [Rule; 10] = [
         Rule::UnknownKey,
         Rule::MissingKey,
         Rule::WrongType,
@@ -52,6 +54,7 @@ impl Rule {
         Rule::WrongForm,
         Rule::SameItem,
         Rule::Forbidden,
+        Rule::UnknownName,
     ];
 
     /// The stable name.
@@ -66,6 +69,7 @@ impl Rule {
             Rule::WrongForm => "wrong-form",
             Rule::SameItem => "same-item",
             Rule::Forbidden => "forbidden",
+            Rule::UnknownName => "unknown-name",
         }
     }
 }
@@ -99,6 +103,7 @@ impl AnyRule for Rule {
             Rule::WrongForm => "A text with another form than the schema wants",
             Rule::SameItem => "The same item twice in one list",
             Rule::Forbidden => "Something that must not be there",
+            Rule::UnknownName => "A name that nothing in the file has",
         }
     }
 
@@ -121,6 +126,10 @@ impl AnyRule for Rule {
             Rule::WrongForm => "The schema describes the form of the text with a pattern.",
             Rule::SameItem => "Every item of this list may be there only once.",
             Rule::Forbidden => "The schema does not allow this here, or not together with what stands next to it.",
+            Rule::UnknownName => {
+                "The program looks for this name in another place of the same file, such as a job in needs or a volume, \
+                 and refuses the file if it is not there."
+            }
         }
     }
 
@@ -154,7 +163,7 @@ pub(super) fn wrong_kind(tree: &Tree, kind: NodeId, version: &str, meant: &str) 
     finding_at(tree, Rule::WrongValue, kind, message, format!("Did you mean {meant}?"))
 }
 
-fn finding_at(tree: &Tree, rule: Rule, node: NodeId, message: String, fix: String) -> Finding<Rule> {
+pub(super) fn finding_at(tree: &Tree, rule: Rule, node: NodeId, message: String, fix: String) -> Finding<Rule> {
     let span = tree.node(node).span;
     let is_single = !tree.node(node).is_collection();
     let place = tree.place(span.start);

@@ -23,6 +23,7 @@ mod lsp;
 mod many;
 mod merge;
 mod move_entry;
+mod names;
 mod one_file;
 mod parts;
 mod patch;
