@@ -3,8 +3,8 @@
 
 use std::time::{Duration, Instant};
 use ymlio_core::lint::Finding;
-use ymlio_core::parse;
-use ymlio_core::schema::{Kinds, Program, Rule, unknown_names};
+use ymlio_core::schema::{Kinds, Program, Rule, names_at, unknown_names};
+use ymlio_core::{NodeId, Tree, parse};
 
 fn shown(findings: &[Finding<Rule>]) -> String {
     let lines = findings.iter().map(|finding| {
@@ -18,6 +18,17 @@ fn found(text: &str, program: Program) -> String {
     let tree = parse(text);
     assert!(tree.problems().is_empty(), "{text}");
     shown(&unknown_names(&tree, program, true))
+}
+
+/// The key or the value with the text `HERE`.
+fn here(tree: &Tree) -> NodeId {
+    let root = tree.documents().last().unwrap().root.unwrap();
+    tree.below(root).find(|id| tree.value(*id) == "HERE").unwrap()
+}
+
+fn offered(text: &str, program: Program) -> String {
+    let tree = parse(text);
+    names_at(&tree, here(&tree), program).join(" ")
 }
 
 #[test]
@@ -45,6 +56,12 @@ fn a_job_can_only_need_another_one() {
         assert_eq!(found(&format!("{jobs}{needs}"), Program::Workflow), expected, "{needs}");
     }
     assert_eq!(found("jobs: {a: {needs: b}}\nx: {{ y }} z\n", Program::Workflow), "");
+    assert_eq!(offered(&format!("{jobs}HERE"), Program::Workflow), "build Lint");
+    assert_eq!(
+        offered(&format!("{jobs}[build, HERE]"), Program::Workflow),
+        "build Lint"
+    );
+    assert_eq!(offered(&format!("{jobs}{{HERE: 1}}"), Program::Workflow), "");
 }
 
 const SHOP: &str = "\
@@ -103,6 +120,24 @@ fn a_service_can_only_use_what_the_file_has() {
     ] {
         assert_eq!(found(&SHOP.replace("USE", used), Program::Compose), expected, "{used}");
     }
+    for (used, expected) in [
+        ("depends_on: [HERE]", "db"),
+        ("depends_on: {HERE: }", "db"),
+        ("networks: [HERE]", "back default"),
+        ("volumes: [HERE]", "data"),
+        ("volumes: [{type: volume, source: HERE}]", "data"),
+        ("secrets: [HERE]", "key"),
+        ("command: [HERE, x]", ""),
+    ] {
+        assert_eq!(
+            offered(&SHOP.replace("USE", used), Program::Compose),
+            expected,
+            "{used}"
+        );
+    }
+    // a volume can have the name of its service
+    let same = SHOP.replace("USE", "volumes: [HERE]").replace("{data: }", "{web: }");
+    assert_eq!(offered(&same, Program::Compose), "web");
 }
 
 #[test]
@@ -214,6 +249,27 @@ fn a_selector_needs_the_labels_of_its_template() {
     // Kustomize can add them
     let without = POD.replace("labels: {app: web, tier: front}", "name: x");
     assert_eq!(in_object(&deployment("{app: web}", &without)), "");
+}
+
+#[test]
+fn volumes_and_labels_of_the_file_are_offered() {
+    let kinds = parse(KINDS);
+    let kinds = Kinds::new(&[&kinds]).unwrap();
+    let offered = |text: &str| {
+        let tree = parse(text);
+        kinds.names_at(&tree, here(&tree)).join(" ")
+    };
+    let mount = POD.replace("- name: data\n      vol", "- name: HERE\n      vol");
+    assert_eq!(offered(&deployment("{app: web}", &mount)), "data");
+    assert_eq!(offered(&deployment("{HERE: }", POD)), "app tier");
+    assert_eq!(offered(&deployment("{tier: HERE}", POD)), "front");
+    let service = |selector: &str| {
+        let before = deployment("{app: web}", POD);
+        format!("{before}---\napiVersion: v1\nkind: Service\nspec:\n  selector: {selector}\n  x: 1\n")
+    };
+    assert_eq!(offered(&service("{HERE: }")), "app tier");
+    assert_eq!(offered(&service("{app: HERE}")), "web");
+    assert_eq!(offered(&service("{app: web}").replace("x: 1", "x: {app: HERE}")), "");
 }
 
 #[test]

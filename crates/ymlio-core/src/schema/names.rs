@@ -1,12 +1,13 @@
 //! Names that a file gives in one place and uses in another one, such as the jobs of a workflow and `needs`.
 
+use super::kinds::Kinds;
 use super::report::{Rule, finding_at};
 use crate::lint::{Finding, add_line_hashes};
 use crate::suggest::{closest, path_of};
 use crate::text::listed;
 use crate::tree::{Kind, NodeId, Tree};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 /// A program that refuses a name that the file does not have. Objects of Kubernetes are compared by [`super::Kinds`].
@@ -74,6 +75,31 @@ pub fn unknown_names(tree: &Tree, program: Program, whole: bool) -> Vec<Finding<
     found
 }
 
+/// The names of the file that fit at a key or a value.
+pub fn names_at(tree: &Tree, node: NodeId, program: Program) -> Vec<String> {
+    names_of(&uses(tree, program), node)
+}
+
+impl Kinds<'_> {
+    /// The names of the file that fit at a key or a value: volumes, and labels in a selector.
+    pub fn names_at(&self, tree: &Tree, node: NodeId) -> Vec<String> {
+        let mut objects = objects(tree).into_iter();
+        let way: Vec<NodeId> = std::iter::successors(Some(node), |node| tree.parent(*node)).collect();
+        let Some((object, kind)) = objects.find(|(object, _)| way.contains(object)) else {
+            return Vec::new();
+        };
+        if self.schema_of(tree, object).is_none() {
+            return Vec::new();
+        }
+        let labels = labels_at(tree, object, &kind, node);
+        if labels.is_empty() {
+            names_of(&volumes(tree, object, &kind), node)
+        } else {
+            labels
+        }
+    }
+}
+
 /// What the API server refuses in an object that is complete.
 pub(super) fn unknown_in_object(tree: &Tree, object: NodeId, kind: &str) -> Vec<Finding<Rule>> {
     if tree.is_template() {
@@ -128,6 +154,16 @@ fn finding(tree: &Tree, used: &Use) -> Finding<Rule> {
         None => format!("{place} has {}.", listed(names, MOST_SHOWN)),
     };
     finding_at(tree, Rule::UnknownName, used.node, message, fix)
+}
+
+fn names_of(uses: &[Use], node: NodeId) -> Vec<String> {
+    let Some(used) = uses.iter().find(|used| used.node == node) else {
+        return Vec::new();
+    };
+    let Known { names, place, set, .. } = &*used.known;
+    let has_default = *place == "networks" && !set.contains("default");
+    let names = names.iter().filter(|name| Some(*name) != used.own.as_ref()).cloned();
+    names.chain(has_default.then(|| "default".to_string())).collect()
 }
 
 fn uses<'t>(tree: &'t Tree, program: Program) -> Vec<Use<'t>> {
@@ -356,6 +392,46 @@ fn other_labels(tree: &Tree, object: NodeId, kind: &str) -> Vec<Finding<Rule>> {
     find().unwrap_or_default()
 }
 
+/// The labels of pods for a selector, or the values of one of them.
+fn labels_at(tree: &Tree, object: NodeId, kind: &str, node: NodeId) -> Vec<String> {
+    let find = || {
+        let map = tree.parent(node)?;
+        let (key, _) = tree.entries(map).find(|(key, value)| *key == node || *value == node)?;
+        let name_of = |map: NodeId| {
+            let mut entries = tree.entries(tree.parent(map)?);
+            entries.find(|(_, value)| *value == map).map(|(key, _)| tree.value(key))
+        };
+        let around = tree.parent(map)?;
+        let is_selector = match name_of(map)?.as_ref() {
+            "matchLabels" => matches!(name_of(around)?.as_ref(), "selector" | "podSelector" | "labelSelector"),
+            "selector" => matches!(kind, "Service" | "ReplicationController"),
+            _ => false,
+        };
+        if !is_selector {
+            return None;
+        }
+        let own = pod_of(tree, object, kind)
+            .map(|pod| labels_of(tree, pod))
+            .unwrap_or_default();
+        let labels = if own.is_empty() {
+            let pods = objects(tree)
+                .into_iter()
+                .filter_map(|(object, kind)| pod_of(tree, object, &kind));
+            pods.flat_map(|pod| labels_of(tree, pod)).collect()
+        } else {
+            own
+        };
+        let wanted = tree.value(key);
+        let words = labels.into_iter().filter_map(|label| match label.value {
+            _ if key == node => Some(label.name.into_owned()),
+            Some(value) if label.name == wanted && !is_open(tree, value) => Some(tree.value(value).into_owned()),
+            _ => None,
+        });
+        Some(words.collect::<BTreeSet<_>>())
+    };
+    find().unwrap_or_default().into_iter().collect()
+}
+
 fn labels_of<'t>(tree: &'t Tree, pod: NodeId) -> Vec<Entry<'t>> {
     let labels = get(tree, pod, "metadata").and_then(|metadata| get(tree, metadata, "labels"));
     labels.map(|labels| entries(tree, labels)).unwrap_or_default()
@@ -373,6 +449,26 @@ fn pod_of(tree: &Tree, object: NodeId, kind: &str) -> Option<NodeId> {
         _ => return None,
     };
     steps.iter().try_fold(object, |map, key| get(tree, map, key))
+}
+
+/// Each object of the file with its kind, also the ones in a `List`.
+fn objects(tree: &Tree) -> Vec<(NodeId, String)> {
+    let mut open: Vec<NodeId> = tree.roots().collect();
+    let mut found = Vec::new();
+    while let Some(object) = open.pop() {
+        let Some(kind) = get(tree, object, "kind") else {
+            continue;
+        };
+        if tree.value(kind) == "List" {
+            let items = get(tree, object, "items")
+                .into_iter()
+                .flat_map(|items| tree.children(items));
+            open.extend(items);
+        } else {
+            found.push((object, tree.value(kind).into_owned()));
+        }
+    }
+    found
 }
 
 struct Entry<'t> {

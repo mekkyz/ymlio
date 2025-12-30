@@ -62,22 +62,23 @@ pub(super) fn offers(shown: &Shown, at: usize, is_after_blank: bool, schemas: &S
         _ => Vec::new(),
     };
     let is_new = spot.form == Form::Start;
-    if !keys.is_empty() || spot.form == Form::Key {
-        let keys = keys.iter().enumerate();
-        return keys
-            .map(|(rank, (key, about))| key_offer(rank, key, about, is_new, &range))
-            .collect();
-    }
-    let text = match spot.form {
-        Form::Item(is_closed) => with(&format!("\"{MARK}\""), if is_closed { "" } else { "]" }),
-        _ => with(MARK, ""),
+    let words = match spot.form {
+        Form::Key => Vec::new(),
+        Form::Item(true) => words(&with(&format!("\"{MARK}\""), ""), place, shown.uri, schemas),
+        Form::Item(false) => words(&with(&format!("\"{MARK}\""), "]"), place, shown.uri, schemas),
+        Form::Start | Form::Value => words(&with(MARK, ""), place, shown.uri, schemas),
     };
+    // where a map fits, only the names of the file fit as well, such as a volume of Compose
+    let words = words
+        .into_iter()
+        .filter(|(_, is_of_file)| keys.is_empty() || *is_of_file);
+    let words: Vec<String> = words.map(|(word, _)| word).collect();
     let is_quoted = spot.quoted != spot.word;
-    let words = words(&text, place, shown.uri, schemas);
-    let words = words.iter().enumerate();
-    words
-        .map(|(rank, word)| word_offer(rank, word, is_quoted, &range))
-        .collect()
+    let of_words = words.iter().enumerate();
+    let of_words = of_words.map(|(rank, word)| word_offer(rank, word, is_quoted, &range));
+    let of_keys = keys.iter().zip(words.len()..);
+    let of_keys = of_keys.map(|((key, about), rank)| key_offer(rank, key, about, is_new, &range));
+    of_words.chain(of_keys).collect()
 }
 
 fn key_offer(rank: usize, key: &WantedKey, about: &About, is_new: bool, range: &str) -> String {
@@ -126,32 +127,44 @@ fn keys(text: &str, place: usize, uri: &str, schemas: &Schemas) -> Vec<(WantedKe
         let keys = keys
             .map(|key| (texts.about(&key), key))
             .map(|(about, key)| (key, about));
-        Some(keys.filter(|(_, about)| !about.is_unusual).collect())
+        let of_file = schemas.names_at(uri, &tree, own).into_iter();
+        let of_file = of_file.filter(|name| !names.contains(name.as_str())).map(|name| {
+            let key = WantedKey {
+                name,
+                ..WantedKey::default()
+            };
+            (key, About::default())
+        });
+        Some(keys.filter(|(_, about)| !about.is_unusual).chain(of_file).collect())
     };
     find().unwrap_or_default()
 }
 
-/// What the value at the cursor can be. In a list, without what is there.
-fn words(text: &str, place: usize, uri: &str, schemas: &Schemas) -> Vec<String> {
+/// What the value at the cursor can be, and whether it is a name of the file. In a list, without what is there.
+fn words(text: &str, place: usize, uri: &str, schemas: &Schemas) -> Vec<(String, bool)> {
     let tree = parse(text);
-    let find = || {
-        let own = marked(&tree, place)?;
-        let (schema, wanted) = schemas.wanted(uri, &tree, own)?;
-        let mut words = wanted.words;
-        if words.is_empty() {
-            let about = wanted.key.map(|key| Texts::of(schema).about(&key)).unwrap_or_default();
-            words.extend(about.words.into_iter().map(String::from));
-        }
-        let list = tree.parent(own).filter(|around| tree.node(*around).kind == Kind::List);
-        let others: HashSet<_> = list
-            .into_iter()
-            .flat_map(|list| tree.children(list))
-            .map(|item| tree.value(item))
-            .collect();
-        words.retain(|word| !others.contains(word.as_str()));
-        Some(words)
+    let Some(own) = marked(&tree, place) else {
+        return Vec::new();
     };
-    find().unwrap_or_default()
+    let of_file = schemas.names_at(uri, &tree, own).into_iter();
+    let mut words: Vec<(String, bool)> = of_file.map(|name| (name, true)).collect();
+    if let Some((schema, wanted)) = schemas.wanted(uri, &tree, own) {
+        let of_schema = if wanted.words.is_empty() {
+            let about = wanted.key.map(|key| Texts::of(schema).about(&key)).unwrap_or_default();
+            about.words.into_iter().map(String::from).collect()
+        } else {
+            wanted.words
+        };
+        words.extend(of_schema.into_iter().map(|word| (word, false)));
+    }
+    let list = tree.parent(own).filter(|around| tree.node(*around).kind == Kind::List);
+    let others: HashSet<_> = list
+        .into_iter()
+        .flat_map(|list| tree.children(list))
+        .map(|item| tree.value(item))
+        .collect();
+    words.retain(|(word, _)| !others.contains(word.as_str()));
+    words
 }
 
 /// The marked word. `None` if a mistake in the text makes its place unsure.

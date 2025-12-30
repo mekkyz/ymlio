@@ -7,7 +7,7 @@ use ymlio_core::schema::{Program, Rule, unknown_names};
 use ymlio_core::{Tree, is_yaml_name};
 
 /// Objects of Kubernetes are compared by their kinds.
-fn program_of(schema: BuiltIn) -> Option<Program> {
+pub(super) fn program_of(schema: BuiltIn) -> Option<Program> {
     match schema {
         BuiltIn::Workflow => Some(Program::Workflow),
         BuiltIn::Compose => Some(Program::Compose),
