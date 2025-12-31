@@ -69,8 +69,13 @@ fn a_value_has_its_words_and_its_key() {
     assert_eq!(wanted("open: x\n", "x").unwrap().words, ["true", "false"]);
     let price = wanted("items: [{price: 1}]\n", "1").unwrap();
     assert_eq!((price.key.unwrap().kinds, price.words), (vec!["a number"], Vec::new()));
-    assert_eq!(names(&wanted("x-a:\n  b: 1\n", "b").unwrap().keys), ["note"]);
     assert_eq!(wanted("other:\n  b: 1\n", "b"), None);
+}
+
+#[test]
+#[cfg(feature = "patterns")]
+fn a_pattern_can_know_a_key() {
+    assert_eq!(names(&wanted("x-a:\n  b: 1\n", "b").unwrap().keys), ["note"]);
 }
 
 #[test]
