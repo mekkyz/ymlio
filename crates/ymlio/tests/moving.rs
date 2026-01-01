@@ -30,7 +30,11 @@ fn an_entry_goes_to_another_map() {
     let moved = "services:\n  web:\n    image: nginx # new\n  db:\n    image: postgres\n    # ports: [5432]\n\n    # secrets\n    \
                  environment:\n      TOKEN: hunter2\nname: shop\n";
     assert_eq!(place.read("compose.yml"), moved);
-    place.run(&call).says(2, &["there is nothing at services.web.env"]);
+    place.run(&call).says(
+        0,
+        &["services.db.environment is there already and services.web.env is not"],
+    );
+    assert_eq!(place.read("compose.yml"), moved);
     let printed = place.run_with("a: {b: 1}\nc:\n  d: 1\n", &["move", "-", "a.b", "c.e"]);
     printed.expect(0, "a: {}\nc:\n  d: 1\n  e: 1\n", &[""]);
 }
@@ -96,12 +100,20 @@ fn a_move_that_is_not_clear_changes_nothing_and_shows_no_value() {
             vec!["move needs two paths and no line"],
         ),
         (
-            vec!["folder", "a", "b"],
-            vec!["move changes one file, not a folder or a pattern"],
+            vec!["compose.yml", "services[*].env", "env"],
+            vec!["PATH and NEW-PATH need the same number of [*]"],
         ),
         (
-            vec!["compose.yml", "services[*].env", "env"],
-            vec!["move takes one entry, and services[*].env can be several"],
+            vec!["compose.yml", "services.web.env", "services[*].env"],
+            vec!["PATH and NEW-PATH need the same number of [*]"],
+        ),
+        (
+            vec!["compose.yml", "[**].env", "[**].variables"],
+            vec!["move takes no [**]", "[*] is every entry of a map or a list"],
+        ),
+        (
+            vec!["compose.yml", "services[*].image", "services[*].env.image"],
+            vec!["services.db.image cannot be moved to services.db.env.image: there is no map at services.db.env"],
         ),
         (
             vec!["compose.yml", "services.wbe.env", "services.db.env"],
@@ -127,6 +139,83 @@ fn a_move_that_is_not_clear_changes_nothing_and_shows_no_value() {
     assert_eq!(place.all(), before);
 }
 
+const SWARM: &str = "services:\n  web:\n    # for the list of teams\n    labels: {team: shop}\n    deploy:\n      replicas: 2\n  db:\n    \
+                     labels: {team: data}\n    deploy:\n      replicas: 1\n  cache:\n    deploy: {}\n";
+
+#[test]
+fn a_star_moves_the_entry_of_each_map() {
+    let place = Workplace::new(&[("swarm.yml", SWARM)]);
+    let call = ["move", "swarm.yml", "services[*].labels", "services[*].deploy.labels"];
+    place.run(&call).expect(
+        0,
+        "",
+        &[
+            "swarm.yml:6   services.web.labels  moved to services.web.deploy.labels\n",
+            "swarm.yml:10  services.db.labels   moved to services.db.deploy.labels\n",
+        ],
+    );
+    let after = "services:\n  web:\n    deploy:\n      replicas: 2\n      # for the list of teams\n      labels: {team: shop}\n  db:\n    \
+                 deploy:\n      replicas: 1\n      labels: {team: data}\n  cache:\n    deploy: {}\n";
+    assert_eq!(place.read("swarm.yml"), after);
+    place
+        .run(&call)
+        .expect(0, "", &["swarm.yml stays as it is, nothing is different"]);
+    // in the same map, it is a new name for all of them
+    place.write("swarm.yml", SWARM);
+    let ran = place.run(&["move", "swarm.yml", "services[*].labels", "services[*].marks"]);
+    ran.expect(0, "", &["services.db.labels   moved to services.db.marks\n"]);
+    assert!(!ran.messages.contains("nothing changes there"), "{}", ran.messages);
+    assert_eq!(place.read("swarm.yml"), SWARM.replace("labels:", "marks:"));
+    place.write("swarm.yml", SWARM);
+    let one = [&call[..], &["--where", "services[*].deploy.replicas=1"]].concat();
+    place.run(&one).says(0, &["services.db.labels  moved to"]);
+    assert!(
+        place
+            .read("swarm.yml")
+            .contains("    labels: {team: shop}\n    deploy:")
+    );
+}
+
+#[test]
+fn a_folder_moves_the_entry_in_all_files_or_in_none() {
+    let place = Workplace::new(&[
+        ("k/a.yml", "app: web # a\nmetadata:\n  labels: {}\n"),
+        ("k/b.yml", "app: db\nmetadata:\n  labels:\n    x: 1\n"),
+        ("k/c.yml", "other: 1\n"),
+    ]);
+    let before = place.all();
+    let call = ["move", "k", "app", "metadata.labels.app"];
+    place.run(&[&call[..], &["-n"]].concat()).expect(
+        0,
+        "k/a.yml:1  app  moved to metadata.labels.app\nk/b.yml:1  app  moved to metadata.labels.app\n",
+        &["2 values in 2 files would change, 1 file has no such value. Nothing was written."],
+    );
+    assert_eq!(place.all(), before);
+    place
+        .run(&call)
+        .says(0, &["2 values in 2 files changed, 1 file has no such value"]);
+    assert_eq!(place.read("k/a.yml"), "metadata:\n  labels:\n    app: web # a\n");
+    assert_eq!(place.read("k/b.yml"), "metadata:\n  labels:\n    x: 1\n    app: db\n");
+    place.run(&call).says(
+        0,
+        &[
+            "metadata.labels.app is there already and app is not",
+            "nothing to change in 3 files",
+        ],
+    );
+    place.write("k/a.yml", "app: web\n");
+    place.write("k/b.yml", "app: db\nmetadata:\n  labels:\n    x: 1\n");
+    let before = place.all();
+    place.run(&call).says(
+        2,
+        &[
+            "k/a.yml: app cannot be moved to metadata.labels.app",
+            "nothing was written",
+        ],
+    );
+    assert_eq!(place.all(), before);
+}
+
 #[test]
 fn rename_with_the_path_of_another_map_names_move() {
     let place = place();
@@ -140,4 +229,13 @@ fn rename_with_the_path_of_another_map_names_move() {
     place
         .run(&["rename", "compose.yml:5", "services.db.env"])
         .says(0, &["changed compose.yml (1 line changed"]);
+}
+
+#[test]
+fn no_note_says_that_an_entry_of_the_next_document_stays() {
+    let place = Workplace::new(&[("k.yml", "a:\n  b: 1\n---\na:\n  b: 2\n---\nc: {b: 3}\n")]);
+    let moved = place.run(&["move", "k.yml", "a.b", "a.d", "--all-documents"]);
+    moved.says(0, &["b is also at c.b, nothing changes there"]);
+    assert!(!moved.messages.contains("also at a.b"), "{}", moved.messages);
+    assert_eq!(place.read("k.yml"), "a:\n  d: 1\n---\na:\n  d: 2\n---\nc: {b: 3}\n");
 }

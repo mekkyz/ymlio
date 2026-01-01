@@ -146,13 +146,15 @@ fn is_file(name: &str) -> bool {
 }
 
 /// Names that other programs have for a command.
-const OTHER_NAMES: [(&str, &[&str]); 8] = [
+const OTHER_NAMES: [(&str, &[&str]); 10] = [
     ("delete", &["rm", "remove", "del", "unset"]),
     ("rename", &["mv"]),
     ("set", &["add", "put", "change", "update", "replace"]),
     ("get", &["read", "query", "eval"]),
     ("paths", &["list", "ls", "keys", "search", "find", "grep"]),
-    ("lint", &["verify", "test"]),
+    ("patch", &["insert"]),
+    ("log", &["blame", "history"]),
+    ("lint", &["verify", "test", "fix", "repair"]),
     ("combine", &["join", "concat", "cat"]),
     ("", &["view", "open", "show", "look"]),
 ];

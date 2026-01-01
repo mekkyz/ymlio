@@ -1312,6 +1312,39 @@ fn a_repair_names_its_line_and_changes_nothing_else() {
 }
 
 #[test]
+fn the_first_repair_is_the_one_of_lint() {
+    let place = Workplace::new(&[]);
+    for (name, text) in [
+        ("a.yml", "a: \"x\nb: 1\n"),
+        ("a.yml", "a: b: c\nd:\n\te: 1\n"),
+        ("a.yml", "a: [{]}\n  b: ?x\n c\n- d: ]\n"),
+        ("a.yml", "{{- if x }}\nname {{ .b }}\n{{- end }}\n"),
+        ("a.json", "{\n  \"a\": 1 // one\n  \"b\": 2\n}\n"),
+        ("a.json", "{\n  b\": \"{{ x }}\",\n  \"c\" \"d\"\n}\n"),
+        ("a.json", "{\n  \"a\": \"x, // two\n  \"b\": 1 // three\n}\n"),
+        ("a.json", "a: 1\n"),
+        ("tsconfig.json", "{\"a\": 1 \"b\": 2,}\n"),
+    ] {
+        place.write(name, text);
+        let _ = place.run(&["lint", name, "--repair"]);
+        let uri = format!("file:///{name}");
+        let mut editor = start(&[]);
+        editor.open(&uri, "yaml", text);
+        let found = editor.findings(&uri).into_iter();
+        let mut found = found.filter(|finding| finding.code == "syntax");
+        let offers = found.next().map(|finding| {
+            let at = (finding.line, finding.start);
+            editor.actions(&uri, at, at, None)
+        });
+        let offers = offers.unwrap_or_default();
+        let first = offers.iter().find(|offer| offer.title.starts_with("Possible repair"));
+        let offered = first.map_or(text.to_string(), |offer| editor.applied(offer));
+        assert_eq!(place.read(name), offered, "{text}");
+        bye(editor);
+    }
+}
+
+#[test]
 fn there_is_no_offer_that_could_do_harm() {
     let titles = |text: &str, line| offers_with("Write", text, line);
     // some editors do not see the end of a line there

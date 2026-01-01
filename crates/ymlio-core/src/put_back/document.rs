@@ -85,14 +85,7 @@ fn is_below_open_text(places: &Places, number: usize) -> bool {
     let start = places.region(number).span.start as usize;
     let above = number.checked_sub(1).and_then(|above| places.root(above));
     let last = above.and_then(|root| places.tree.below(root).filter(|id| places.is_block_text(*id)).last());
-    last.is_some_and(|text| {
-        let header = slice(
-            places.text,
-            places.node(text).span.start as usize,
-            places.header_end(text),
-        );
-        header.contains('+') && places.end(text) >= start
-    })
+    last.is_some_and(|text| places.keeps_empty_lines(text) && places.end(text) >= start)
 }
 
 pub(crate) fn remove_document(places: &Places, number: usize) -> Result<(String, Checked)> {

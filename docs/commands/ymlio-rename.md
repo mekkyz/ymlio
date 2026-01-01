@@ -11,7 +11,7 @@ Only the characters of the key change. Its value, its comments, its anchor and i
 
 `NEW-KEY` is only the new name and not a path. A dot in it is part of the name. It gets quotes if other programs would read a number or something else, and a key in quotes keeps them. If the map has a key with this name already, ymlio stops.
 
-A note counts the other places of the file with the old name, such as in `depends_on`. They stay as they are.
+A note names the other places of the file with the old name, such as in `depends_on`. They stay as they are.
 
 `services[*].old` is the key old in every service. `FILE` can be a folder or a pattern in quotes, then the key is renamed in all files that have it, or in none.
 

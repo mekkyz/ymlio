@@ -101,9 +101,9 @@ yqr refuses a block text if one of its lines starts with a space. edikt cannot c
 
 ## Where the other tools are better
 
-- **yq**: conditions, regular expressions, calculating, sorting, merging, and JSON, XML, TOML, CSV and more. It is also older and much
-  more widely used. Once yq has written a file, the next change hardly touches other lines. So if everybody in a project uses yq,
-  its layout is no problem. With sed for the change, it is about twice as fast as ymlio for the three largest files.
+- **yq**: conditions, regular expressions, calculating, sorting, merging, and converting between YAML, JSON, XML, TOML, CSV and more. It is
+  also older and much more widely used. Once yq has written a file, the next change hardly touches other lines. So if everybody in a project
+  uses yq, its layout is no problem. With sed for the change, it is about twice as fast as ymlio for the three largest files.
 - **yq-keep**: every expression of yq, and it leaves the other lines as they are.
 - **edikt**: changes a value like ymlio, and also does it in TOML, INI, KDL and `.env` files. It converts between them,
   has conditions, calculates, and changes and adds comments. It needs less memory than ymlio for small files.

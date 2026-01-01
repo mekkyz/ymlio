@@ -98,7 +98,13 @@ fn is_one_slip(new: &[char], known: &[char]) -> bool {
 
 /// The number of letters to add, remove, replace or swap. `None` if there are more than `most`.
 fn distance(one: &[char], two: &[char], most: usize) -> Option<usize> {
-    if one.len().abs_diff(two.len()) > most {
+    // one step changes at most two letters
+    let letters = |word: &[char]| {
+        word.iter()
+            .fold(0_u64, |all, letter| all | 1 << (u32::from(*letter) % 64))
+    };
+    let different = (letters(one) ^ letters(two)).count_ones() as usize;
+    if one.len().abs_diff(two.len()) > most || different > 2 * most {
         return None;
     }
     // the last two rows of the table
@@ -273,7 +279,9 @@ fn corrected(
     let mut steps: Vec<Typed> = Vec::new();
     let mut here: Vec<NodeId> = tree.roots().collect();
     for typed in &wrong.0 {
-        if *typed == Typed::Anywhere {
+        let is_list = |id: &NodeId| tree.resolve(*id).is_ok_and(|id| tree.node(id).kind == Kind::List);
+        let is_new_item = *typed == Typed::Step(Step::NewItem) && here.iter().any(is_list);
+        if *typed == Typed::Anywhere || is_new_item {
             steps.push(typed.clone());
             continue;
         }
@@ -445,7 +453,7 @@ pub(crate) fn path_of(tree: &Tree, mut id: NodeId) -> Path {
     let mut steps = Vec::new();
     while let Some(around) = tree.parent(id) {
         let step = match tree.entries(around).find(|(key, value)| *value == id || *key == id) {
-            Some((key, _)) => Step::Key(tree.value(key).into_owned()),
+            Some((key, _)) => Step::Key(tree.key_name(key).unwrap_or_default().into_owned()),
             None => Step::Index(tree.children(around).position(|item| item == id).unwrap_or_default()),
         };
         steps.push(step);
@@ -459,6 +467,10 @@ fn repair(tree: &Tree, mut here: NodeId, wrong: &[Step]) -> Option<Vec<Step>> {
     let mut steps = Vec::new();
     for (depth, step) in wrong.iter().enumerate() {
         here = tree.resolve(here).ok()?;
+        if *step == Step::NewItem && tree.node(here).kind == Kind::List {
+            steps.push(step.clone());
+            break;
+        }
         if let Ok(found) = tree.child(here, step) {
             steps.push(step.clone());
             here = found.value;
@@ -498,8 +510,8 @@ pub(crate) fn keys(tree: &Tree, map: NodeId) -> Vec<String> {
         for (key, value) in tree.entries(map) {
             if tree.is_merge_key(key) {
                 open.extend(tree.merged_maps(value));
-            } else if tree.node(key).kind == Kind::Scalar {
-                keys.push(tree.value(key).into_owned());
+            } else if let Some(name) = tree.key_name(key) {
+                keys.push(name.into_owned());
             }
         }
     }

@@ -6,6 +6,7 @@ use super::json_changes::wants_json_of_changes;
 use super::{Entry, Group, dry_run, json_format, switch, yaml_file};
 use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
+use crate::output::say_note;
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
 use ymlio_core::suggest::from_other_tools;
@@ -29,8 +30,8 @@ new key that looks like a typo needs --create. [+] adds an item at the end of a
 list, [name=web] is the item with this name, [*] every entry of all documents.
 
 FILE can be a folder or a pattern in quotes. Then all values at PATH are changed
-in all files, or none, and a list shows them. --create then needs --where or a
-[*]. Templates with lines such as '{{- if }}' are left out and named.
+in all files, or none, and a list shows them. A new key needs --create then,
+with --where or a [*]. Templates such as '{{- if }}' are left out and named.
 
 --where and --without choose documents. If they start with the same [*] as PATH,
 they choose entries, such as single services. =80 finds 80 and \"80\", not 8080.
@@ -38,7 +39,7 @@ With - as FILE, the changed text is printed. FILE:LINE is the value there.",
     usage: "FILE PATH VALUE [PATH VALUE]... [OPTIONS]\nFILE:LINE VALUE [OPTIONS]",
     examples: "
   ymlio set compose.yml services.web.image nginx:1.29
-  ymlio set compose.yml:7 postgres:18   # the value on line 7
+  ymlio set k8s.yml spec.replicas 3 --where spec.replicas=1   # if it is still 1
   ymlio set compose.yml 'services.web.ports[+]' 8443:443 --dry-run
   ymlio set compose.yml services.web.deploy.replicas 2 --create
   ymlio set k8s spec.replicas 3 --where kind=Deployment   # all files in k8s
@@ -125,6 +126,9 @@ fn run(call: &Call) -> Result<Answer> {
 
 fn with_new_tag(call: &Call, steps: Vec<Work>) -> Result<Vec<Work>> {
     if !call.has("tag") {
+        steps.iter().filter(|work| is_pattern_for_images(work)).for_each(|_| {
+            say_note("a * in the name of an image is written as it is, only --tag reads it as any letters");
+        });
         return Ok(steps);
     }
     for other in ["text", "yaml", "create"] {
@@ -137,6 +141,16 @@ fn with_new_tag(call: &Call, steps: Vec<Work>) -> Result<Vec<Work>> {
     };
     let (wanted, tag) = (wanted.clone(), NewTag::read(value)?);
     Ok(vec![Work::Tag { wanted, tag }])
+}
+
+/// Such as `ghcr.io/shop/*:2.1` for `[**].image`, where the flag was probably forgotten.
+fn is_pattern_for_images(work: &Work) -> bool {
+    let Work::Set { wanted, value } = work else {
+        return false;
+    };
+    let path = wanted.address().map(ToString::to_string).unwrap_or_default();
+    let is_image = path == "image" || path.ends_with(".image");
+    is_image && NewTag::read(value).is_ok_and(|tag| tag.name().contains('*'))
 }
 
 /// Helps somebody who writes `PATH=VALUE` as for other programs.

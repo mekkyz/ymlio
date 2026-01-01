@@ -1,6 +1,7 @@
 //! Which schema belongs to a file, and what has none.
 
 use super::built_in::BuiltIn;
+use super::kustomize::Patches;
 use super::names::add_unknown_names;
 use super::schema_files::{Reader, Unread, named_in, schema_of, with_neighbours};
 use crate::command_line::shell_word;
@@ -68,6 +69,7 @@ impl<'t> Judges<'t> {
         read: &Reader,
         file: File,
         tree: &Tree,
+        patches: &mut Patches,
         remarks: &mut Remarks,
     ) -> Option<Vec<Finding<Rule>>> {
         let (kinds, others) = match self {
@@ -80,16 +82,15 @@ impl<'t> Judges<'t> {
         let named = named_in(tree).map(|(_, named)| named);
         let address = named.as_deref().filter(|named| named.contains("://"));
         let wanted = address.and_then(BuiltIn::of_address);
-        let values = schema_for_values(file.place).filter(|_| named.is_none());
-        let is_for_values = values.is_some();
         let place = match (&named, address, wanted) {
             (Some(_), Some(address), None) => {
                 remarks.add_address(file.shown, address);
                 None
             }
             (Some(named), None, _) => Some(beside(file.place, named)),
-            _ => values,
+            _ => schema_for_values(file.place),
         };
+        let is_for_values = named.is_none();
         let schema = place.and_then(|place| {
             match read(&place) {
                 Ok(schema) => return Some((place, schema)),
@@ -98,9 +99,8 @@ impl<'t> Judges<'t> {
             }
             None
         });
-        if let Some(mut found) = schema.and_then(|schema| compare_with_file(read, file, tree, schema, remarks)) {
-            // another file or --set can bring it
-            found.retain(|finding| !is_for_values || finding.rule != Rule::MissingKey);
+        let compare = |schema| compare_with_file(read, file, tree, schema, is_for_values, remarks);
+        if let Some(found) = schema.and_then(compare) {
             return Some(found);
         }
         let has_key = |wanted: &str| {
@@ -116,7 +116,8 @@ impl<'t> Judges<'t> {
             return Some(found);
         }
         let documents = 0..tree.documents().len();
-        let all: Vec<Compared> = documents.map(|document| kinds.check(tree, document)).collect();
+        let role = patches.role(file.place);
+        let all: Vec<Compared> = documents.map(|document| kinds.check(tree, document, role)).collect();
         remarks.add_objects(file.shown, &all);
         if all.iter().all(|compared| compared.objects == 0) {
             return None;
@@ -183,12 +184,14 @@ fn compare_with_file(
     file: File,
     tree: &Tree,
     (place, first): (String, Source),
+    is_for_values: bool,
     remarks: &mut Remarks,
 ) -> Option<Vec<Finding<Rule>>> {
     let place = place.as_str();
     let found = with_neighbours(read, place, first).and_then(|files| {
         let trees: Vec<Tree> = files.iter().map(|file| file.tree()).collect::<Result<_>>()?;
         let schema = schema_of(place, &files, &trees)?;
+        let schema = if is_for_values { schema.for_values() } else { schema };
         let found = all_documents(&schema, tree);
         let notes = schema
             .notes()
@@ -285,7 +288,7 @@ impl Remarks {
             (&kinds.collect(), "without a schema, not compared"),
             (
                 &self.parts,
-                "without a selector and labels, taken for a part, so nothing is called missing",
+                "that something else seems to complete, so nothing is called missing",
             ),
         ] {
             if kinds.is_empty() {

@@ -90,11 +90,15 @@ fn add(all: &mut Vec<Patched>, mut one: Patched) {
 impl Patched {
     /// True if a changed value is the same one again. For an item, the whole list has to be as before.
     pub(super) fn is_as_before(&self, document: usize, before: &Tree, after: &Tree) -> bool {
-        let (Some(old), Some(new)) = (&self.old, &self.new) else {
-            return false;
-        };
-        is_same((before, old), (after, new), document)
-            && (!self.is_item || is_same((before, &around(old)), (after, &around(new)), document))
+        let is_same_list = |old: &Path, new: &Path| is_same((before, &around(old)), (after, &around(new)), document);
+        match (&self.old, &self.new) {
+            (Some(old), Some(new)) => {
+                is_same((before, old), (after, new), document) && (!self.is_item || is_same_list(old, new))
+            }
+            // one of several equal items that only changed their places
+            (Some(place), None) | (None, Some(place)) => self.is_item && is_same_list(place, place),
+            (None, None) => false,
+        }
     }
 }
 

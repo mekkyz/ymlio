@@ -8,7 +8,7 @@ mod tests;
 
 use crate::change::{Action, Change, Changed};
 use crate::combine::{File, raw_value};
-use crate::delete;
+use crate::delete::{self, comments_of};
 use crate::editor::{NewEntry, adapted_breaks, insert};
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item, without_margins};
@@ -328,7 +328,11 @@ impl<'w> Work<'w> {
                 found.and_then(|found| {
                     let entry = places.entry_of(found.value).ok_or_else(no_way)?;
                     self.check_comments_of(&places, &entry, &change.name)?;
-                    delete::remove(&places, &entry, true)
+                    delete::remove(
+                        &places,
+                        &entry,
+                        comments_of(&places, &places.entries(entry.owner), entry.index, true),
+                    )
                 })
             };
             let (text, checked) =

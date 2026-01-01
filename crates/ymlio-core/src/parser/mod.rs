@@ -17,11 +17,12 @@ use crate::text::{Lines, Span, break_length, offset};
 use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, TagPrefix, Token, TokenKind, Tree};
 pub use json::Json;
 pub(crate) use json::{
-    UNCLEAR, end_before, first_bracket, has_action, has_comments, is_commented, is_other_number, parse_json,
-    parse_json_value, parse_part, without_comments,
+    UNCLEAR, closed_comments, end_before, first_bracket, has_action, has_comments, is_commented, is_other_number,
+    masked, parse_json, parse_json_value, parse_part, without_comments,
 };
 use std::collections::HashMap;
 use std::sync::OnceLock;
+pub(crate) use template::without_actions;
 
 /// When `{{ }}`, `{% %}` and `{# #}` are read as template actions.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -451,6 +452,7 @@ impl<'text> Parser<'text> {
             anchors: OnceLock::new(),
             comments: OnceLock::new(),
             large_maps: OnceLock::new(),
+            large_lists: OnceLock::new(),
         }
     }
 

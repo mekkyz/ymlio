@@ -477,6 +477,30 @@ another one, the key gets this name.
 The map around the new place has to be there, and nothing may be at the new place yet. An entry with an anchor cannot go below an alias that
 uses it. If another map takes in one of the two with `<<` or an alias, a note names what it loses or gets.
 
+With a `[*]` in both paths, the entry of every service moves, each one in its own service. A folder works as with `set`:
+
+<!-- file: swarm.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.27
+    labels: {team: shop} # for the bill
+    deploy:
+      replicas: 2
+  db:
+    image: postgres:17
+    labels: {team: data}
+    deploy:
+      replicas: 1
+```
+
+```console
+$ ymlio move swarm.yml 'services[*].labels' 'services[*].deploy.labels'
+swarm.yml:6   services.web.labels  moved to services.web.deploy.labels
+swarm.yml:11  services.db.labels   moved to services.db.deploy.labels
+changed swarm.yml (2 lines added, 2 removed, 9 stay exactly as they are)
+```
+
 ## Put keys or items in order
 
 `ymlio sort` sorts the keys of one map or the items of one list. Each entry moves with its lines and its comments, and no character in them
@@ -530,14 +554,16 @@ services:
   line below this entry, or above the comment at the end.
 - **Switched-off lines:** a line such as `#    restart: always` below a service goes with this service, although its `#` stands further
   left.
-- **Anchors:** an entry with an anchor stays above the ones that use it.
+- **Anchors:** an entry with an anchor stays above the ones that use it. If a list with an anchor gets a new order, a note names each alias
+  of it. A list of maps behind `<<` is not sorted, because the first one wins.
 
-If it is not clear where a comment belongs, `sort` stops and says what would help. Lines with `{{ }}` in a template are not sorted.
+If it is not clear where a comment belongs, `sort` stops and says what would help. Lines with `{{ }}` in a template are not sorted. In
+other files, half of a condition or a loop such as `# {% if debug %}` does not move either.
 
 ## If another tool fits better
 
 [yq](https://github.com/mikefarah/yq) is the better choice for a value that has to be computed, for questions with "or" or "larger than",
-and for JSON, XML or TOML. It writes the whole file again, so [blank lines and spaces can change](yq-blank-lines.md). In a Python script,
+and for XML or TOML. It writes the whole file again, so [blank lines and spaces can change](yq-blank-lines.md). In a Python script,
 [ruamel.yaml](https://pypi.org/project/ruamel.yaml/) keeps the comments and PyYAML drops them. `sed` changes only what you tell it to, but
 it does not know which `image:` belongs to which service.
 

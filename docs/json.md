@@ -1,6 +1,7 @@
 # Change JSON files and keep their comments
 
-`ymlio get`, `set`, `delete`, `rename`, `move`, `sort`, `edit`, `patch` and `lint` work in JSON files too, also with `//`, `/* */` and a comma behind the last entry.
+`ymlio get`, `set`, `delete`, `rename`, `move`, `sort`, `edit`, `patch` and `lint` work in JSON files too, also with `//`, `/* */` and a comma
+behind the last entry.
 
 <!-- file: tsconfig.json -->
 ```json
@@ -40,8 +41,9 @@ A comment above an entry or behind it goes with this entry, as [in YAML](changin
 If the last entry of a map or a list goes, `{}` or `[]` is left. `set` always writes a new value as JSON, so `[a, 0x1F]` becomes
 `["a", 31]`, also in an empty file. It takes no value with comments, but `ymlio edit` does.
 
-`move` and `sort` take these comments along. If two entries are on one line and have comments, `sort` stops, because it is not clear which
-one a comment belongs to.
+`move` and `sort` take these comments along. A comment at the top, a heading above several entries such as `/* Basic Options */` and a
+comment below the last entry stay, by [the rules for YAML](changing-values.md#put-keys-or-items-in-order), and a note names them. If two
+entries are on one line and have comments, `sort` stops, because it is not clear which one a comment belongs to.
 
 ## Which files are JSON
 
@@ -102,8 +104,8 @@ $ cat events.jsonl
 {"text": "end"}
 ```
 
-`ymlio delete events.jsonl --document 2` removes a whole line. A new value always stays on its line. Such lines are also read in a `.json` file, in standard input and in a file with a name that ymlio
-does not know, such as `app.log`, if each line is a whole map or list. Comments are refused.
+`ymlio delete events.jsonl --document 2` removes a whole line. A new value always stays on its line. Such lines are also read in a `.json`
+file, in standard input and in a file with a name that ymlio does not know, such as `app.log`, if each line is a whole map or list. Comments are refused.
 
 ## One file for each key
 
@@ -205,7 +207,7 @@ package.json:3: possible repair: write a comma behind the entry above
   - 2 |   "name": "shop"
   + 2 |   "name": "shop",
 
-  With this change the file can be read. Nothing was written.
+  With this change the file can be read. Nothing was written, ymlio lint package.json --repair writes it.
 
 1 finding in 1 file
 ```
@@ -219,6 +221,7 @@ package.json:3: possible repair: write a comma behind the entry above
 - `split` cannot take a file with JSON Lines apart.
 - `move` cannot put an entry into empty brackets with a comment in them.
 - `patch` does not move the comments around a value along with it. A note says how many are gone.
-- A template such as `a.json.j2` with `{{ }}` outside of quotes is still read as YAML, and there comments with `//` are part of a text.
+- A template such as `a.json.j2` with `{{ }}` outside of quotes is still read as YAML, and there comments with `//` are part of a text. A change
+  that would hit such a comment stops.
 - `ymlio merge` does not look into JSON with comments. It gives the result of git and says so.
 - Half of a character, such as `"\ud83d"` without its second part, is refused.

@@ -7,6 +7,7 @@ use crate::lines::{is_blank_line, is_first_on_line, is_line_start, lines, next_l
 use crate::problem::{Problem, Result};
 use crate::text::{Span, excerpt, line_start};
 use crate::tree::{Comment, NodeId};
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// Comments that touch each other.
@@ -78,13 +79,18 @@ impl Layout {
     fn with(places: &Places, owner: NodeId, stays: impl Fn(Why, usize) -> bool) -> Result<Layout> {
         let entries = places.entries(owner).to_vec();
         if places.is_flow(owner) {
-            Layout::in_brackets(places, owner, entries)
+            Layout::in_brackets(places, owner, entries, stays)
         } else {
             Ok(Layout::of_lines(places, entries, stays))
         }
     }
 
-    fn in_brackets(places: &Places, owner: NodeId, entries: Vec<Entry>) -> Result<Layout> {
+    fn in_brackets(
+        places: &Places,
+        owner: NodeId,
+        entries: Vec<Entry>,
+        stays: impl Fn(Why, usize) -> bool,
+    ) -> Result<Layout> {
         let node = places.node(owner);
         let mut comments = places
             .comments_between(node.span.start as usize, places.end(owner))
@@ -97,7 +103,7 @@ impl Layout {
         };
         if let Some(comment) = comments.find(|comment| !is_json || !is_inside(comment)) {
             if let Some(layout) = Layout::of_json_lines(places, owner, &entries).filter(|_| is_json) {
-                return Ok(layout);
+                return Ok(layout.with_headings(places, owner, stays));
             }
             let message = "it is not clear which entry a comment in brackets belongs to";
             let hint = if is_json {
@@ -154,6 +160,70 @@ impl Layout {
             entries: entries.to_vec(),
             parts,
         })
+    }
+
+    /// The same rules for JSON. A line such as `// "lib": [],` is no comment about the entry below it.
+    fn with_headings(mut self, places: &Places, owner: NodeId, stays: impl Fn(Why, usize) -> bool) -> Layout {
+        let text = places.text;
+        let (open, close) = (places.node(owner).span.start as usize + 1, places.end(owner) - 1);
+        let mut is_named = false;
+        for index in (0..self.entries.len()).rev() {
+            let part = self.parts.get(index).copied().unwrap_or_default();
+            let start = self
+                .entries
+                .get(index)
+                .map_or(0, |entry| places.line_start(entry.start));
+            let above = places.comments_between(part.start as usize, start);
+            let end = index.checked_sub(1).and_then(|index| self.parts.get(index));
+            let end = end.map_or(next_line(text, open), |above| above.end as usize);
+            let has_others = !places.comments_between(end, part.start as usize).is_empty();
+            if let [first, .., last] | [first @ last] = above {
+                let comment = Span::new(first.span.start as usize, last.span.end as usize);
+                let next = places.comments_between(part.end as usize, close).first();
+                let next = next.map(|comment| comment.span.start as usize);
+                let next = next
+                    .into_iter()
+                    .chain(self.entries.get(index + 1).map(|entry| entry.start))
+                    .min();
+                let follows = next.is_some_and(|next| !has_blank_line(text, part.end as usize, next));
+                let is_root = places.tree.parent(owner).is_none() && places.true_path.is_document();
+                let is_top = is_root && places.comments.first() == Some(first);
+                let why = if is_top && index == 0 && stays(Why::Top, 0) {
+                    Some(Why::Top)
+                } else if (index == 0 && !self.fixed.is_empty() || has_blank_line(text, end, part.start as usize))
+                    && follows
+                    && !is_named
+                    && stays(Why::Heading, index)
+                {
+                    Some(Why::Heading)
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    self.fixed.push(Fixed { comment, index, why });
+                    if let Some(own) = self.parts.get_mut(index) {
+                        *own = Span::new(start, part.end as usize);
+                    }
+                }
+                let is_off = places
+                    .comment_text(first)
+                    .trim_start_matches(['/', '*', ' '])
+                    .starts_with('"');
+                is_named = why.is_none() && (is_named || !is_off);
+            }
+            is_named &= !has_others;
+        }
+        self.fixed.reverse();
+        let starts = self.groups.iter().map(|group| group.start);
+        let borders: HashSet<usize> = starts.chain(self.fixed.iter().map(|fixed| fixed.index)).collect();
+        self.groups = groups(places, &self.entries, |index| borders.contains(&index));
+        let end = self.parts.last().map_or(close, |last| last.end as usize);
+        let below = places.comments_between(end, close).first().map(|comment| comment.span);
+        if let Some(comment) = below.filter(|below| !has_blank_line(text, end, below.start as usize)) {
+            let (index, why) = (self.entries.len() - 1, Why::End);
+            self.fixed.push(Fixed { comment, index, why });
+        }
+        self
     }
 
     fn of_lines(places: &Places, entries: Vec<Entry>, stays: impl Fn(Why, usize) -> bool) -> Layout {
@@ -553,7 +623,10 @@ fn column_inside(places: &Places, entry: &Entry) -> usize {
 /// The first line of a comment up to a colon or an equals sign. What is behind it could be a password.
 pub(crate) fn without_value(comment: &str) -> String {
     let line = comment.lines().next().unwrap_or_default().trim_end();
-    let code = line.trim_start_matches(['#', ' ', '\t']);
+    let code = line.trim_start_matches(['#', '/', '*', ' ', '\t']);
+    if code.starts_with(['"', '\'']) && !has_key_in_quotes(code) {
+        return format!("{}...", slice(line, 0, line.len() - code.len()));
+    }
     let (from, rest) = match (line.find([':', '=']), code.strip_prefix("- ")) {
         (Some(at), _) => (at + 1, slice(line, at + 1, line.len())),
         (None, Some(item)) => (line.len() - item.len(), item),
@@ -564,6 +637,19 @@ pub(crate) fn without_value(comment: &str) -> String {
     }
     let blank = if rest.starts_with([' ', '\t']) { " " } else { "" };
     format!("{}{blank}...", slice(line, 0, from))
+}
+
+/// True for `"name": web`, and false for an item such as `"web",`.
+fn has_key_in_quotes(code: &str) -> bool {
+    let quote = code.chars().next();
+    let mut is_escaped = false;
+    let end = code.char_indices().skip(1).find(|(_, letter)| {
+        let is_end = Some(*letter) == quote && !is_escaped;
+        is_escaped = *letter == '\\' && !is_escaped;
+        is_end
+    });
+    let behind = end.map_or("", |(at, _)| slice(code, at + 1, code.len()));
+    behind.trim_start().starts_with([':', '='])
 }
 
 /// The same for a message, in quotes and not longer than a few words.
@@ -785,6 +871,11 @@ mod tests {
             ("# - hunter2", "# - ..."),
             ("# web:", "# web:"),
             ("# --- the data ---", "# --- the data ---"),
+            ("/* \"hunter2\", */", "/* ..."),
+            ("// 'hunter2',", "// ..."),
+            ("# \"hunter:2\",", "# ..."),
+            ("// \"password\": \"hunter2\"", "// \"password\": ..."),
+            ("// see \"a\"", "// see \"a\""),
         ] {
             assert_eq!(without_value(comment), shown);
         }

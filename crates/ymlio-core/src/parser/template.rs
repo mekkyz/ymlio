@@ -80,6 +80,24 @@ pub(super) fn read(text: &str) -> (Vec<Span>, Vec<Link>) {
     (actions, links)
 }
 
+/// Each block that asks the cluster for its version, from the `if` to the `end`.
+pub(crate) fn version_checks(text: &str) -> Vec<Span> {
+    let asks = |part: &str| part.contains(".Capabilities.") || part.contains("semverCompare");
+    if !asks(text) {
+        return Vec::new();
+    }
+    let (actions, links) = read(text);
+    let of = |(action, link): (&Span, &Link)| {
+        let first = actions.get(link.first.filter(|_| link.role == Role::Ends)?)?;
+        let is_check = text.get(first.range()).is_some_and(asks);
+        is_check.then_some(Span {
+            start: first.start,
+            ..*action
+        })
+    };
+    actions.iter().zip(&links).filter_map(of).collect()
+}
+
 /// Like [`read`], but everything from a `define` to its `end` is one action.
 pub(super) fn read_without_definitions(text: &str) -> (Vec<Span>, Vec<Link>) {
     let (actions, links) = read(text);
@@ -316,6 +334,17 @@ fn long_text_end(bytes: &[u8], start: usize, limit: usize, quote: u8, marks: [[u
         }
     }
     None
+}
+
+/// The text with a number in place of each action that prints something, and blanks in place of the others.
+pub(crate) fn without_actions(text: &str) -> String {
+    let (actions, links) = read(text);
+    let mut plain = text.to_string();
+    for (action, link) in actions.iter().zip(&links) {
+        let filler = if link.role == Role::Alone { "1" } else { " " };
+        plain.replace_range(action.range(), &filler.repeat(action.range().len()));
+    }
+    plain
 }
 
 impl Parser<'_> {

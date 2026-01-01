@@ -62,6 +62,11 @@ pub(crate) fn named_key(places: &Places, value: NodeId, path: Path) -> Result<Ke
         format!("only the template decides the name of {}", path.name())
     } else if node.style == Style::Empty {
         "this key has no text that could be replaced".to_string()
+    } else if node.kind == Kind::Alias {
+        format!(
+            "this key is the alias *{0}, so its name is the text at &{0}",
+            tree.alias(id)
+        )
     } else if matches!(node.style, Style::Literal | Style::Folded) || node.kind != Kind::Scalar {
         "this key is not written on one line".to_string()
     } else {
@@ -326,13 +331,16 @@ fn note_elsewhere((tree, after): (&Tree, &Tree), keys: &[Key]) -> Option<Note> {
     let name = tree.value(keys.first()?.id);
     let is_name =
         |id: &NodeId| tree.node(*id).kind == Kind::Scalar && tree.value(*id) == name && !left_out.contains(id);
+    const MOST_SHOWN: usize = 5;
     let mut found = tree.roots().flat_map(|root| tree.below(root)).filter(is_name);
-    let first = found.next()?;
+    let places: Vec<NodeId> = found.by_ref().take(MOST_SHOWN).collect();
+    let first = *places.first()?;
+    let names: Vec<String> = places.iter().map(|id| path_of(after, *id).to_string()).collect();
     let more = match found.count() {
         0 => String::new(),
         count => format!(" and in {}", plural(count, "more place")),
     };
-    let note = Note::new(format!("{} is also at {}{more}", shown(&name), path_of(after, first)));
+    let note = Note::new(format!("{} is also at {}{more}", shown(&name), names.join(", ")));
     Some(note.at(tree.place_of(first)).advise(Advice::ChangeOthers))
 }
 
@@ -384,6 +392,22 @@ mod tests {
         ] {
             assert_eq!(rename(text, &[path], name), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn many_keys_on_one_line_change_quickly() {
+        let start = std::time::Instant::now();
+        let entry = |number: usize| format!("k{number}: {{old: {number}, text: \"{}\"}}", "x".repeat(300));
+        let text = format!("{{{}}}\n", (0..6_000).map(entry).collect::<Vec<_>>().join(", "));
+        let tree = parse(&text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        let places: Vec<_> = (0..6_000)
+            .map(|number| (0, format!("k{number}.old").parse().unwrap()))
+            .collect();
+        editor.rename(&places, "new").unwrap();
+        assert_eq!(editor.finish().unwrap().text, text.replace("{old:", "{new:"));
+        // more than a minute if each key looks for the end of the line
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
     #[test]
@@ -482,6 +506,11 @@ mod tests {
                 "a cannot be renamed: line 2 uses the anchor &k of this key",
             ),
             ("? |\n  a\n: 1\n", "/a\n", "this key is not written on one line"),
+            (
+                "a: &x b\nc: {*x : 1}\n",
+                "/c/b",
+                "this key is the alias *x, so its name is the text at &x",
+            ),
             (": 1\n", "\"\"", "this key has no text that could be replaced"),
             ("a: 1\n", "b", "there is nothing at b"),
         ] {
@@ -573,8 +602,13 @@ mod tests {
     #[test]
     fn notes_name_the_other_places_with_the_old_name() {
         let text = "s:\n  web: {}\n  db:\n    needs: [web]\nnets: {web: 1}\nx: a web\n";
-        let expected = "# line 4, column 13: web is also at s.db.needs[0] and in 1 more place\n";
+        let expected = "# line 4, column 13: web is also at s.db.needs[0], nets.web\n";
         assert!(rename(text, &["s.web"], "front").ends_with(expected));
+        let many = rename("a: 1\nb: [a, a, a, a, a, a, a]\n", &["a"], "z");
+        assert!(
+            many.ends_with("a is also at b[0], b[1], b[2], b[3], b[4] and in 2 more places\n"),
+            "{many}"
+        );
         // the path after the change
         let found = rename("web:\n  name: web\n", &["web"], "front");
         assert!(

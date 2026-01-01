@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 use ymlio_core::lint::Finding;
-use ymlio_core::schema::{Kinds, Program, Rule, names_at, unknown_names};
+use ymlio_core::schema::{Kinds, Program, Role, Rule, names_at, unknown_names};
 use ymlio_core::{NodeId, Tree, parse};
 
 fn shown(findings: &[Finding<Rule>]) -> String {
@@ -189,7 +189,7 @@ fn deployment(selector: &str, pod: &str) -> String {
 fn in_object(text: &str) -> String {
     let (kinds, tree) = (parse(KINDS), parse(text));
     assert!(tree.problems().is_empty(), "{text}");
-    shown(&Kinds::new(&[&kinds]).unwrap().check(&tree, 0).findings)
+    shown(&Kinds::new(&[&kinds]).unwrap().check(&tree, 0, Role::Whole).findings)
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn a_container_can_only_mount_what_the_pod_has() {
     ] {
         let text = deployment(app, &text);
         let (kinds, tree) = (parse(KINDS), parse(&text));
-        let findings = Kinds::new(&[&kinds]).unwrap().check(&tree, 0).findings;
+        let findings = Kinds::new(&[&kinds]).unwrap().check(&tree, 0, Role::Whole).findings;
         assert_eq!(shown(&findings), "", "{text}");
     }
 }

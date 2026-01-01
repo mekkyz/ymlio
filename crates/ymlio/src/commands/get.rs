@@ -73,7 +73,7 @@ fn run(call: &Call) -> Result<Answer> {
     }
     if let Some(question) = Question::of(call, &named, true)? {
         return if has_json {
-            answer_as_json(&question, |entries, file| {
+            answer_as_json(&question, false, |entries, file| {
                 add_as_json(entries, file.name, file.tree, &file.found)
             })
         } else {

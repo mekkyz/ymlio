@@ -1,6 +1,7 @@
 //! Puts what does not fit into words. No message shows a value of the file, because it could be a password.
 
 use super::checker::{Checker, Counted, Found, Mistake};
+use super::kinds::Role;
 use super::rules::{Count, Type};
 use super::sources::At;
 use super::values::Single;
@@ -8,7 +9,7 @@ use crate::lint::{AnyRule, Finding, rule_named};
 use crate::path::{Path, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::read;
-use crate::suggest::{closest, path_of, slip};
+use crate::suggest::{closest, slip};
 use crate::text::{excerpt, listed};
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::cell::RefCell;
@@ -140,12 +141,19 @@ impl AnyRule for Rule {
 
 pub(super) fn findings(checker: &Checker, found: Vec<Found>) -> Vec<Finding<Rule>> {
     let tree = checker.tree;
+    let mut unknown: HashMap<NodeId, HashSet<&str>> = HashMap::new();
+    for one in &found {
+        if let (Mistake::UnknownKey(key, _), Some(map)) = (&one.mistake, tree.parent(one.node)) {
+            unknown.entry(map).or_default().insert(key);
+        }
+    }
     let mut words = Words {
         checker,
         tree,
         found: &found,
         new_keys: HashSet::new(),
         has_new_key: HashSet::new(),
+        unknown,
         there: RefCell::default(),
     };
     let new_keys = words.new_keys();
@@ -161,6 +169,11 @@ pub(super) fn findings(checker: &Checker, found: Vec<Found>) -> Vec<Finding<Rule
 pub(super) fn wrong_kind(tree: &Tree, kind: NodeId, version: &str, meant: &str) -> Finding<Rule> {
     let message = format!("There is no such kind in {version}.");
     finding_at(tree, Rule::WrongValue, kind, message, format!("Did you mean {meant}?"))
+}
+
+pub(super) fn misspelled(tree: &Tree, key: NodeId, meant: &str) -> Finding<Rule> {
+    let message = format!("{} is no key of an object of Kubernetes.", shown(&tree.value(key)));
+    finding_at(tree, Rule::UnknownKey, key, message, format!("Did you mean {meant}?"))
 }
 
 pub(super) fn finding_at(tree: &Tree, rule: Rule, node: NodeId, message: String, fix: String) -> Finding<Rule> {
@@ -185,6 +198,8 @@ struct Words<'c, 's, 't> {
     new_keys: HashSet<NodeId>,
     /// The maps with such keys.
     has_new_key: HashSet<NodeId>,
+    /// The unknown keys that were found in each map.
+    unknown: HashMap<NodeId, HashSet<&'c str>>,
     /// The keys of a map, for each one that was looked at.
     there: RefCell<HashMap<NodeId, Rc<HashSet<String>>>>,
 }
@@ -200,6 +215,11 @@ impl Words<'_, '_, '_> {
                 if self.new_keys.contains(&node) {
                     let start = self.tree.node(node).span.start;
                     self.checker.book.new_keys.borrow_mut().insert((key.clone(), start));
+                    return None;
+                }
+                let is_wrong =
+                    || self.meant(around, key, schemas).is_some() || self.checker.belongs_around(around, key).is_some();
+                if self.checker.role == Role::Patch && !is_wrong() {
                     return None;
                 }
                 let message = format!("{} is no key of {}.", shown(key), self.place_name(around));
@@ -324,7 +344,7 @@ impl Words<'_, '_, '_> {
         if let Some((_, kind)) = self.checker.object.as_ref().filter(|(object, _)| *object == node) {
             return format!("this {}", shown(kind));
         }
-        let path = path_of(self.tree, node);
+        let path = self.checker.places.path(node);
         match (path.is_empty(), self.tree.documents().len()) {
             (true, 0 | 1) => "this file".into(),
             (true, _) => "this document".into(),
@@ -334,9 +354,7 @@ impl Words<'_, '_, '_> {
 
     /// The key of a map or a list, because that is where people look for it.
     fn start(&self, node: NodeId) -> NodeId {
-        let around = self.tree.parent(node);
-        let mut entries = around.into_iter().flat_map(|around| self.tree.entries(around));
-        entries.find(|(_, value)| *value == node).map_or(node, |(key, _)| key)
+        self.checker.places.start(node)
     }
 
     /// Keys of the map that no schema of it knows.
@@ -361,15 +379,10 @@ impl Words<'_, '_, '_> {
     /// Every other unknown key says which one was meant, so only the rest is named.
     fn missing(&self, map: NodeId, missing: &[String]) -> Option<Finding<Rule>> {
         // a new key can stand for the missing one
-        if self.has_new_key.contains(&map) {
+        if self.has_new_key.contains(&map) || self.checker.role != Role::Whole {
             return None;
         }
-        let is_unknown = |key: &String| {
-            self.found.iter().any(|found| {
-                matches!(&found.mistake, Mistake::UnknownKey(name, _) if name == key)
-                    && self.tree.parent(found.node) == Some(map)
-            })
-        };
+        let is_unknown = |key: &String| self.unknown.get(&map).is_some_and(|keys| keys.contains(key.as_str()));
         let unknown = self.unknown_keys(map);
         let similar = |wanted: &String| {
             unknown
@@ -449,13 +462,6 @@ impl Words<'_, '_, '_> {
         }
     }
 
-    /// True if another entry stands behind this one.
-    fn has_next(&self, value: NodeId) -> bool {
-        let around = self.tree.parent(value);
-        let last = around.and_then(|around| self.tree.children(around).last());
-        last != Some(value)
-    }
-
     fn fix_of_type(&self, node: NodeId, mistake: &Mistake) -> String {
         let Mistake::WrongType(wanted) = mistake else {
             return String::new();
@@ -466,7 +472,10 @@ impl Words<'_, '_, '_> {
         let is_quoted = matches!(own.style, Style::Single | Style::Double);
         let without_quotes = || Single::of(self.tree, node, read(&text).yaml12);
         match own.kind {
-            _ if own.style == Style::Empty && self.has_next(node) && (wants(Type::Map) || wants(Type::List)) => {
+            _ if own.style == Style::Empty
+                && !self.checker.places.is_last(node)
+                && (wants(Type::Map) || wants(Type::List)) =>
+            {
                 "If the next line belongs to it, indent that line more. Otherwise add the value, or remove the key."
             }
             _ if self.tree.is_tagged(node, "null") => "Add the value, or remove the key.",

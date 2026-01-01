@@ -1,9 +1,9 @@
 //! Objects of Kubernetes. Their `apiVersion` and `kind` say which schema belongs to them.
 
 use super::Book;
-use super::checker::{Checker, Outcome};
+use super::checker::{Checker, Found, Mistake, Outcome};
 use super::names::unknown_in_object;
-use super::report::{Rule, findings, wrong_kind};
+use super::report::{Rule, findings, misspelled, wrong_kind};
 use super::sources::{At, Draft, Sources};
 use crate::lint::{Finding, add_line_hashes};
 use crate::problem::{Note, Problem, Result};
@@ -39,6 +39,18 @@ pub struct Compared {
     pub open: usize,
     /// The number of documents that are no object of Kubernetes.
     pub others: usize,
+}
+
+/// What an object is for.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub enum Role {
+    /// It has everything that it needs.
+    #[default]
+    Whole,
+    /// Another program adds keys to it, so nothing is missing.
+    Completed,
+    /// It changes another object, so nothing is missing, and a key that looks like no known one can be for another program.
+    Patch,
 }
 
 /// The `apiVersion` or the `kind` of an object.
@@ -151,7 +163,7 @@ impl<'t> Kinds<'t> {
     }
 
     /// What does not fit in a document. No message shows a value of the file.
-    pub fn check(&self, tree: &Tree, document: usize) -> Compared {
+    pub fn check(&self, tree: &Tree, document: usize, role: Role) -> Compared {
         let mut compared = Compared::default();
         let root = tree.documents().get(document).and_then(|document| document.root);
         let root = root.filter(|root| tree.node(*root).style != Style::Empty);
@@ -159,7 +171,7 @@ impl<'t> Kinds<'t> {
         while let Some(object) = open.pop() {
             let object = tree.resolve(object).unwrap_or(object);
             if visited.insert(object) {
-                self.add(tree, object, &mut open, &mut compared);
+                self.add(tree, object, role, &mut open, &mut compared);
             }
         }
         add_line_hashes(tree.text(), &mut compared.findings);
@@ -167,8 +179,10 @@ impl<'t> Kinds<'t> {
     }
 
     /// The objects in a `List` go to the `open` ones.
-    fn add(&self, tree: &Tree, object: NodeId, open: &mut Vec<NodeId>, compared: &mut Compared) {
+    fn add(&self, tree: &Tree, object: NodeId, role: Role, open: &mut Vec<NodeId>, compared: &mut Compared) {
         let (version, kind) = match (word(tree, object, "apiVersion"), word(tree, object, "kind")) {
+            (Word::Missing, Word::Is(_)) if self.add_misspelled(tree, object, "apiVersion", compared) => return,
+            (Word::Is(_), Word::Missing) if self.add_misspelled(tree, object, "kind", compared) => return,
             (Word::Missing, _) | (_, Word::Missing) => {
                 compared.others += 1;
                 return;
@@ -210,27 +224,36 @@ impl<'t> Kinds<'t> {
         };
         let mut checker = self.book.checker(tree);
         checker.object = Some((object, kind));
+        let likely = role_of(tree, object, &name);
+        checker.role = role.max(likely);
         let mut outcome = checker.check(*schema, object);
         if self.book.sources.is_structural(*schema) {
             self.add_metadata(&mut checker, object, &mut outcome);
         }
         compared.objects += 1;
-        let mut found = findings(&checker, outcome.found);
-        let all = found.len();
-        if is_part(tree, object, &name) {
-            found.retain(|finding| finding.rule != Rule::MissingKey);
-        } else {
-            found.extend(unknown_in_object(
-                tree,
-                object,
-                name.split(' ').next_back().unwrap_or_default(),
-            ));
-            found.sort_by_key(|finding| finding.place.offset);
-        }
-        if found.len() < all {
+        let lacks_key = |found: &Found| matches!(found.mistake, Mistake::MissingKeys(_));
+        if role < likely && outcome.found.iter().any(lacks_key) {
             compared.parts.push(name);
         }
+        let mut found = findings(&checker, outcome.found);
+        // a patch uses names that another file has
+        if let Some((_, kind)) = checker.object.as_ref().filter(|_| checker.role == Role::Whole) {
+            found.extend(unknown_in_object(tree, object, kind));
+            found.sort_by_key(|finding| finding.place.offset);
+        }
         compared.findings.extend(found);
+    }
+
+    /// Such as `apiVesion`. Without the right key, nobody would compare the object. True if there is one.
+    fn add_misspelled(&self, tree: &Tree, object: NodeId, wanted: &str, compared: &mut Compared) -> bool {
+        let has_metadata = tree.entries(object).any(|(key, _)| tree.value(key) == "metadata");
+        let mut keys = tree.entries(object).map(|(key, _)| key).filter(|_| has_metadata);
+        let Some(key) = keys.find(|key| typing_mistake(&tree.value(*key), [wanted]).is_some()) else {
+            return false;
+        };
+        compared.objects += 1;
+        compared.findings.push(misspelled(tree, key, wanted));
+        true
     }
 
     /// A CustomResourceDefinition says nothing about it.
@@ -257,21 +280,30 @@ fn version_of(kind: &str) -> Option<&'static str> {
     }
 }
 
-/// True without a selector and without the labels that it would look for. Somebody who only forgets the selector has the labels.
-fn is_part(tree: &Tree, object: NodeId, name: &str) -> bool {
+/// A CustomResourceDefinition that defines nothing is a patch, such as the ones of kubebuilder. Something completes a Deployment
+/// without a selector and without the labels that it would look for. Somebody who only forgets the selector has the labels.
+fn role_of(tree: &Tree, object: NodeId, name: &str) -> Role {
     let get = |map: NodeId, wanted: &str| {
         let mut entries = tree.entries(map);
         let (_, value) = entries.find(|(key, _)| tree.value(*key) == wanted)?;
         tree.resolve(value).ok()
     };
+    if name.ends_with(" CustomResourceDefinition") {
+        let has = |key: &&str| get(object, "spec").is_some_and(|spec| get(spec, key).is_some());
+        let defines = ["group", "names", "versions"].iter().any(has);
+        return if defines { Role::Whole } else { Role::Patch };
+    }
     let has_selector = name
         .strip_prefix("apps/")
         .is_some_and(|name| !name.ends_with(" ControllerRevision"));
     let Some(spec) = get(object, "spec").filter(|_| has_selector) else {
-        return false;
+        return Role::Whole;
     };
     let labels = || get(get(get(spec, "template")?, "metadata")?, "labels");
-    get(spec, "selector").is_none() && labels().is_none()
+    match get(spec, "selector").or_else(labels) {
+        Some(_) => Role::Whole,
+        None => Role::Completed,
+    }
 }
 
 fn word(tree: &Tree, map: NodeId, wanted: &str) -> Word {

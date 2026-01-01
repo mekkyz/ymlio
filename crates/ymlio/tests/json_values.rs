@@ -182,6 +182,43 @@ fn get_refuses_the_same_values_of_a_template_as_without_json() {
 }
 
 #[test]
+fn an_outline_has_the_number_of_entries() {
+    let text = "a: {}\nb: &x\n  - 1\n  - {c: 2, d: {e: 3}}\nf: *x\ng: {h: {i: 1}}\n";
+    let place = Workplace::new(&[("f.yml", text), ("k/f.yml", text)]);
+    for (arguments, expected) in [
+        (
+            vec!["f.yml", "--depth", "1"],
+            "a\t{}\nb\t[2 items]\nf\t*x\ng\t{1 key}\n",
+        ),
+        (vec!["f.yml", "b", "--depth", "1"], "b[0]\t1\nb[1]\t{2 keys}\n"),
+        (vec!["f.yml", "g[*]", "--depth=1"], "g.h.i\t1\n"),
+        (
+            vec!["k", "[*]", "--depth", "1"],
+            "k/f.yml:1\ta\t{}\nk/f.yml:3\tb[0]\t1\nk/f.yml:4\tb[1]\t{2 keys}\nk/f.yml:5\tf\t*x\nk/f.yml:6\tg.h\t{1 key}\n",
+        ),
+    ] {
+        place
+            .run(&[&["paths"], &arguments[..]].concat())
+            .expect(0, expected, &[]);
+    }
+    let all = place.run(&["paths", "f.yml"]).output;
+    assert_eq!(place.run(&["paths", "f.yml", "--depth", "9"]).output, all);
+    let json = place
+        .run(&["paths", "f.yml", "--depth", "1", "--format", "json"])
+        .output;
+    let ends = ["\"data\": {}}", "\"entries\": 2}", "\"entries\": 2}", "\"entries\": 1}"];
+    let lines = json.lines().filter(|line| line.contains("path")).zip(ends);
+    for (line, end) in lines {
+        assert!(line.trim_end_matches(',').ends_with(end), "{line}");
+    }
+    assert_eq!(read_json(&json).list().len(), 4);
+    for wrong in ["0", "-1", "two"] {
+        let ran = place.run(&["paths", "f.yml", "--depth", wrong]);
+        ran.expect(2, "", &["--depth is a number from 1"]);
+    }
+}
+
+#[test]
 fn every_form_of_paths_can_print_json() {
     let place = place();
     let web = [

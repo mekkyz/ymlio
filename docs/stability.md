@@ -13,18 +13,31 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
   them. In 1.0, it wrote the value without quotes there. `--yaml` still does. Nothing is different for a value of Helm, such as
   `{{ .Values.image }}`, and in a file that has one.
 
-**Version 1.3 makes these exceptions**, all but the first one for JSON files, because the result was wrong or was not JSON any more
+**Version 1.3 makes these exceptions**, all but the first three for JSON files, because the result was wrong or was not JSON any more
 - If one `set` gives an anchor (`&name`) and its alias (`*name`) the same new value, the alias stays, because it has this value then. In
-  1.0, the value was written there too, and in a template it still is.
+  1.0, the value was written there too, and in a template with lines such as `{{- if }}` it still is.
+- `paths` shows an entry with an alias as its key, such as `*x : 1`, with the name behind it. In 1.0, it was the name of the alias.
+- `delete FILE --document 2` without a path deletes the whole document, and a note says so. In 1.0, this was an error. So put a path that
+  comes from a variable in quotes, as in `"$KEY"`: an empty one is an error then, also with `--document`.
 - `//` and `/* */` are comments and no part of a key or a value, also in a file such as `.babelrc`, in standard input and in a patch. JSON with
-  comments that has a mistake, and JSON5 that ymlio cannot read for certain, are refused. Nothing is different in `.yml` files.
+  comments that has a mistake, and JSON5 that ymlio cannot read for certain, are refused. In `.yml` files and in templates such as
+  `a.json.j2`, they are still a part of a text, but a change that would damage them stops.
 - `split`, `check` and `combine --into` stop at JSON with comments, unless they get `--json`. `combine --into` also stops if a part has YAML
   that JSON does not know, such as `x: hello`.
 - What `set` and `patch` write is JSON: `{"a": 1}` for the first entry of an empty file or `{}`, and 31 for `0x1F`. In 1.0, it was `a: 1` and
-  `0x1F`. A value that JSON does not have is refused, such as `&x 1`, `.inf` or `{{ .Values.x }}`.
+  `0x1F`. A template of JSON gets a new entry as JSON too. A value that JSON does not have is refused, such as `&x 1`, `.inf` or
+  `{{ .Values.x }}`.
 - `delete` and `patch` leave `{}` or `[]` if they take the last entry. In 1.0, a line with only spaces could stay between the brackets.
 - In a `.jsonl` or `.ndjson` file, each line is a document. In 1.0, `1` and `2` on two lines were the text `1 2`.
-- `lint` no longer reports `1e5`.
+- `lint` no longer reports `1e5`. YAML that JSON does not know, such as `a: 1` without quotes, is a finding of the rule `syntax` in a
+  `.json` file.
+
+**Version 1.4 makes one exception**, because the result was wrong
+- In a template with lines such as `{% if %}` or `{{- if }}`, `paths` shows a value such as `{{ block_size }}` or `{{ end_date }}` as it is.
+  Before, it was empty and of the type `null`, because the name starts like the word for a block.
+
+Compared with 1.3, there is one more: `lint --repair` changes nothing in a JSON file if it would still have a mistake, or if a `//` could be a
+comment or a part of a text. The exit code is 1 then.
 
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
@@ -37,7 +50,7 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - what a command writes to standard output, and that messages go to standard error
 
 **A minor version (1.1, 1.2) may add**
-- commands, flags and fields in JSON
+- commands, flags and fields in JSON. If a file has the name of a new command, such as `validate`, write `ymlio ./validate` for the file
 - lint rules and newer schemas for `validate`, so an update can bring new findings. Name a fixed version on a build server, as in the example
   for [GitHub Actions](github-actions.md)
 - support for files that ymlio refused before

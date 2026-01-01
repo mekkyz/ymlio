@@ -3,7 +3,7 @@
 
 use ymlio_core::lint::Finding;
 use ymlio_core::parse;
-use ymlio_core::schema::{Compared, Draft, Kinds, Rule, Schema, defines_kinds};
+use ymlio_core::schema::{Compared, Draft, Kinds, Role, Rule, Schema, defines_kinds};
 
 /// `LINE:COLUMN MESSAGE FIX (RULE)`
 fn line(finding: &Finding<Rule>) -> String {
@@ -38,6 +38,7 @@ properties:
       - {type: object, properties: {context: {type: string}, target: {type: string}}, additionalProperties: false}
 ";
 
+#[cfg(feature = "patterns")]
 #[test]
 fn each_finding_says_what_is_wrong_and_what_helps() {
     for (text, expected) in [
@@ -204,6 +205,7 @@ fn a_schema_can_leave_room_for_keys_that_come_later() {
     assert_eq!(notes[1].message, expected);
 }
 
+#[cfg(feature = "patterns")]
 #[test]
 fn no_message_shows_a_value() {
     let text = "image: {hunter2: hunter3}\nports: hunter2\nreplicas: hunter2\nrestart: hunter2\nname: HUNTER2 hunter2\n\
@@ -213,6 +215,7 @@ fn no_message_shows_a_value() {
     assert!(!found.concat().to_lowercase().contains("hunter"), "{found:#?}");
 }
 
+#[cfg(feature = "patterns")]
 #[test]
 fn the_nearest_form_is_meant() {
     let schema = "properties:
@@ -353,6 +356,26 @@ size:
 }
 
 #[test]
+fn what_is_for_another_version_of_kubernetes_is_left_out() {
+    let schema = "properties: {backend: {properties: {service: {}}, additionalProperties: false}}\n";
+    let with = |check: &str| {
+        format!(
+            "backend:\n  {{{{- if {check} }}}}\n  service: a\n  {{{{- else }}}}\n  serviceName: a\n  {{{{- end }}}}\n"
+        )
+    };
+    for check in [
+        ".Capabilities.APIVersions.Has \"networking.k8s.io/v1\"",
+        "semverCompare \">=1.19\" $version",
+    ] {
+        assert_eq!(findings(schema, &with(check)), [""; 0], "{check}");
+    }
+    assert_eq!(findings(schema, &with(".Values.new")).len(), 1);
+    // the whole map is in the block
+    let whole = "{{- if .Capabilities.KubeVersion }}\nbackend:\n  services: a\n{{- end }}\n";
+    assert_eq!(findings(schema, whole).len(), 1);
+}
+
+#[test]
 fn a_template_can_leave_the_form_open() {
     let form = |kind: &str, key: &str| {
         format!("{{properties: {{kind: {{enum: [{kind}]}}, {key}: {{type: array}}}}, additionalProperties: false}}")
@@ -422,6 +445,7 @@ fn one_form_that_fits_is_enough() {
     assert_eq!(findings(schema, "a: 1\n"), [""; 0]);
 }
 
+#[cfg(feature = "patterns")]
 #[test]
 fn a_variable_can_be_any_value() {
     let schema =
@@ -433,6 +457,29 @@ fn a_variable_can_be_any_value() {
     assert_eq!(findings(schema, "a: $5\nb: $x-y\nc: $\n").len(), 3);
     let closed = "additionalProperties: false\nproperties: {$ref: {type: string}}\n";
     assert_eq!(findings(closed, "$ref: 1\n$re: 1\n${key}: 1\n").len(), 2);
+}
+
+#[test]
+fn a_placeholder_can_be_any_value() {
+    let schema = "additionalProperties: false
+properties: {a: {type: integer}, b: {type: string}, c: {type: array, items: {type: object}}, d: {type: boolean}}
+";
+    for text in [
+        "a: YOUR_NUMBER\nd: X_1\n",
+        "b: [YOUR_BASE64_KEY]\n",
+        "b: {$IMAGE}\nc: {SUBST_ITEMS: \"\"}\n",
+        "c: [SUBST_RULE]\nSUBST_MORE: \"\"\n",
+    ] {
+        assert_eq!(findings(schema, text), [""; 0], "{text}");
+    }
+    for text in [
+        "a: NUMBER\n",
+        "b: [YOUR_KEY, a]\n",
+        "b: {YOUR_KEY: 1}\n",
+        "NODE_ENV: x\n",
+    ] {
+        assert_eq!(findings(schema, text).len(), 1, "{text}");
+    }
 }
 
 #[test]
@@ -480,6 +527,14 @@ fn no_file_takes_long() {
                  uniqueItems: false, items: {$ref: '#/definitions/l'}}]}}\n";
     assert_eq!(findings(lists, &bomb), [""; 0]);
     assert!(!findings("additionalProperties: {uniqueItems: true}\n", &bomb).is_empty());
+    // a mistake at every place of a long map and a long list
+    let item = "properties: {image: {}}, required: [image], additionalProperties: false";
+    let long = format!("properties: {{a: {{additionalProperties: {{{item}}}}}, b: {{items: {{{item}}}}}}}\n");
+    let entries: String = (0..20_000)
+        .map(|number| format!("  k{number}: {{imag: x}}\n"))
+        .collect();
+    let items = "  - {imag: x}\n".repeat(20_000);
+    assert_eq!(findings(&long, &format!("a:\n{entries}b:\n{items}")).len(), 40_000);
     // very deep, and a list that contains itself
     let deep = format!("a: {}{}\n", "[".repeat(5000), "]".repeat(5000));
     assert_eq!(findings(lists, &deep), [""; 0]);
@@ -600,7 +655,7 @@ fn compared(files: &[&str], text: &str) -> Compared {
     let tree = parse(text);
     let mut all = Compared::default();
     for document in 0..tree.documents().len() {
-        let one = kinds.check(&tree, document);
+        let one = kinds.check(&tree, document, Role::Whole);
         all.findings.extend(one.findings);
         all.without_schema.extend(one.without_schema);
         (all.objects, all.open, all.others) = (all.objects + one.objects, all.open + one.open, all.others + one.others);
@@ -735,8 +790,48 @@ definitions:
     ] {
         let tree = parse(kinds);
         let text = format!("{start}{spec}\n");
-        let found = Kinds::new(&[&tree]).unwrap().check(&parse(&text), 0);
+        let found = Kinds::new(&[&tree]).unwrap().check(&parse(&text), 0, Role::Whole);
         assert_eq!((found.findings.len(), found.parts.len()), (findings, parts), "{spec}");
+    }
+}
+
+#[test]
+fn a_definition_that_defines_nothing_is_a_patch() {
+    let kinds = "kinds: {apiextensions.k8s.io/v1 CustomResourceDefinition: C}
+definitions:
+  C: {type: object, required: [spec], properties: {metadata: {}, spec: {type: object, required: [group, names], properties: {group: {},
+    names: {}, conversion: {}}, additionalProperties: false}}}
+";
+    let start = "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n";
+    for (rest, expected) in [
+        ("metadata: {annotations: {a: b}}\n", 0),
+        ("spec: {conversion: {strategy: Webhook}, forOthers: 1}\n", 0),
+        ("spec: {convresion: {strategy: Webhook}}\n", 1),
+        ("spec: {group: a.com}\n", 1),
+    ] {
+        let found = compared(&[kinds], &format!("{start}{rest}"));
+        assert_eq!(found.findings.len(), expected, "{rest}: {:?}", found.findings);
+    }
+}
+
+#[test]
+fn a_misspelled_version_or_kind_is_found() {
+    for (text, expected) in [
+        (
+            "apiVesion: v1\nkind: Pod\nmetadata: {name: a}\n",
+            "1:1 apiVesion is no key of an object of Kubernetes. Did you mean apiVersion? (unknown-key)",
+        ),
+        (
+            "apiVersion: v1\nknid: Pod\nmetadata: {name: a}\n",
+            "2:1 knid is no key of an object of Kubernetes. Did you mean kind? (unknown-key)",
+        ),
+        // of another program
+        ("version: v7\nkind: role\nmetadata: {name: a}\n", ""),
+        ("apiVesion: v1\nkind: Pod\n", ""),
+    ] {
+        let found = compared(&[KINDS], text);
+        let lines: Vec<_> = found.findings.iter().map(line).collect();
+        assert_eq!(lines.join("\n"), expected, "{text}");
     }
 }
 

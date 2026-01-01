@@ -157,6 +157,27 @@ fn set_keeps_texts_and_all_other_lines() {
 }
 
 #[test]
+fn an_alias_as_a_key_is_no_reason_for_a_second_one() {
+    let text = "name: &x foo\nm:\n  *x : 1\n  b: 2\nl:\n  - foo: 3\n  - *x : 4\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    place
+        .run(&["paths", "a.yml"])
+        .expect(0, "name\tfoo\nm.foo\t1\nm.b\t2\nl[0].foo\t3\nl[1].foo\t4\n", &[]);
+    place.run(&["get", "a.yml", "[**].foo"]).expect(0, "1\n3\n4\n", &[]);
+    place.run(&["get", "a.yml:3"]).expect(0, "1\n", &[]);
+    let ran = place.run(&["set", "a.yml", "m.foo", "5"]);
+    ran.expect(0, "", &["1 line changed"]);
+    assert!(!ran.messages.contains("new key"), "{}", ran.messages);
+    assert_eq!(place.read("a.yml"), text.replace("*x : 1", "*x : 5"));
+    place.run(&["set", "a.yml", "l[*].foo", "6"]).expect(0, "", &[]);
+    place.run(&["delete", "a.yml", "m.foo"]).expect(0, "", &[]);
+    assert_eq!(
+        place.read("a.yml"),
+        "name: &x foo\nm:\n  b: 2\nl:\n  - foo: 6\n  - *x : 6\n"
+    );
+}
+
+#[test]
 fn set_refuses_what_is_probably_a_mistake() {
     let place = Workplace::new(&[("compose.yml", COMPOSE)]);
     let before = place.all();
@@ -407,9 +428,11 @@ fn delete_means_the_paths_of_the_file_as_it_is() {
         &["line 2 uses the anchor &x", "tip: change that line first"],
     );
     place.run(&["delete", "anchor.yml"]).expect(2, "", &["PATH is missing"]);
-    place
-        .run(&["delete", "anchor.yml", ""])
-        .expect(2, "", &["a whole document cannot be deleted"]);
+    place.run(&["delete", "anchor.yml", ""]).expect(
+        2,
+        "",
+        &["this is the whole document", "tip: name a key or an item in it"],
+    );
 }
 
 #[test]
@@ -761,11 +784,13 @@ fn a_repair_says_what_is_left() {
     place.run(&["get", "a.yml", "b"]).expect(
         2,
         "",
-        &["After this change one thing is left: line 2, the alias \"*foo\" has no anchor before it. Nothing was written."],
+        &["After this change one thing is left: line 2, the alias \"*foo\" has no anchor before it. Nothing was written, "],
     );
-    place
-        .run(&["get", "b.yml", "b"])
-        .expect(2, "", &["With this change the file can be read. Nothing was written."]);
+    place.run(&["get", "b.yml", "b"]).expect(
+        2,
+        "",
+        &["With this change the file can be read. Nothing was written, ymlio lint b.yml --repair writes it."],
+    );
 }
 
 /// Such as `command[-c=]` for `-c=/etc/app.conf`.
@@ -816,7 +841,7 @@ fn broken_files_name_their_line() {
             "error: broken.yml:2: ",
             "\n\n  possible repair: ",
             "\n  + 2 | b: \"c: d\"\n",
-            "Nothing was written.\n",
+            "Nothing was written, ymlio lint broken.yml --repair writes it.\n",
         ],
     );
     place.run(&["get", "chart.yaml", "a"]).expect(

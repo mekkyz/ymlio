@@ -1,56 +1,52 @@
 //! Files that Kustomize completes, such as patches. Nothing is missing in them.
 
 use crate::input::joined;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use ymlio_core::lint::Finding;
-use ymlio_core::schema::Rule;
+use ymlio_core::schema::Role;
 use ymlio_core::{Address, Tree, parse};
 
 const NAMES: [&str; 3] = ["kustomization.yaml", "kustomization.yml", "Kustomization"];
 
-/// The patches of each folder that was looked at.
+/// What the file of Kustomize in each folder says about other files.
 #[derive(Default)]
-pub(crate) struct Patches(HashMap<PathBuf, HashSet<PathBuf>>);
+pub(crate) struct Patches(HashMap<PathBuf, HashMap<PathBuf, Role>>);
 
 impl Patches {
-    /// Leaves out what is only missing because Kustomize adds it.
-    pub(crate) fn complete(&mut self, file: &str, findings: &mut Vec<Finding<Rule>>) {
-        let is_missing = |finding: &Finding<Rule>| matches!(finding.rule, Rule::MissingKey | Rule::UnknownName);
-        if findings.iter().any(is_missing) && self.has(file) {
-            findings.retain(|finding| !is_missing(finding));
-        }
-    }
-
-    /// True if a file of Kustomize in its folder, or in one of the two folders around it, uses this file as a patch or adds a selector
-    /// to it.
-    fn has(&mut self, file: &str) -> bool {
+    /// Looks for a file of Kustomize in the folder of this file, and in the two folders around it.
+    pub(crate) fn role(&mut self, file: &str) -> Role {
         let file = Path::new(file);
         let folders = file.ancestors().skip(1).take(3);
         let folders: Vec<PathBuf> = folders.map(Path::to_path_buf).collect();
-        folders.into_iter().any(|folder| {
-            let patches = self.0.entry(folder).or_insert_with_key(|folder| patches_in(folder));
-            patches.contains(&plain(file))
-        })
+        let roles = folders.into_iter().filter_map(|folder| {
+            let roles = self.0.entry(folder).or_insert_with_key(|folder| roles_in(folder));
+            roles.get(&plain(file)).copied()
+        });
+        roles.max().unwrap_or_default()
     }
 }
 
-fn patches_in(folder: &Path) -> HashSet<PathBuf> {
+fn roles_in(folder: &Path) -> HashMap<PathBuf, Role> {
     let read = |name: &&str| std::fs::read_to_string(folder.join(name)).ok();
     let Some(text) = NAMES.iter().find_map(read) else {
-        return HashSet::new();
+        return HashMap::new();
     };
     let tree = parse(&text);
-    let named = ["patches[*].path", "patches[*]", "patchesStrategicMerge[*]"];
     // both add the selector to the resources
     let has_labels = !values(&tree, "commonLabels").is_empty()
         || values(&tree, "labels[*].includeSelectors")
             .iter()
             .any(|word| word == "true");
-    let resources = has_labels.then(|| values(&tree, "resources[*]")).into_iter().flatten();
-    let names = named.iter().flat_map(|path| values(&tree, path)).chain(resources);
+    let resources = has_labels.then_some(("resources[*]", Role::Completed));
+    let patches = ["patches[*].path", "patches[*]", "patchesStrategicMerge[*]"].map(|path| (path, Role::Patch));
     let folder = folder.to_string_lossy();
-    names.map(|name| plain(Path::new(&joined(&folder, &name)))).collect()
+    let names = resources.into_iter().chain(patches).flat_map(|(path, role)| {
+        let names = values(&tree, path).into_iter();
+        names.map(move |name| (name, role))
+    });
+    names
+        .map(|(name, role)| (plain(Path::new(&joined(&folder, &name))), role))
+        .collect()
 }
 
 fn values(tree: &Tree, path: &str) -> Vec<String> {

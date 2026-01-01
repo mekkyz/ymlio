@@ -10,6 +10,8 @@ The entry goes with its lines and its comments, and becomes the last one of the 
 
 `PATH` and `NEW-PATH` are both complete. The map around `NEW-PATH` has to be there, and nothing may be at `NEW-PATH` yet. If both paths have the same map around them, only the key changes, as with rename. Items of a list cannot be moved.
 
+`services[*].old` is the entry old in every service, and a `[*]` in `NEW-PATH` is the same service: `services[*].deploy.old`. `FILE` can be a folder or a pattern in quotes. Then the entries move in all files, or in none, and a list shows them.
+
 A comment at the top, a heading above several entries and a comment below the last entry stay where they are, and a note says so. An alias has to stay below its anchor, otherwise ymlio stops and names both lines. If another map takes in the old or the new one with an alias or a merge key (`<<`), a note says what it loses or gets.
 
 In a file with several documents, `--document`, `--where` and `--without` choose the ones that change. The entry stays in its document.

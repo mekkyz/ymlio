@@ -127,7 +127,9 @@ impl Wanted {
                     Some((_, "0")) => Failure::wrong_use(format!("{word} is not a line, the first one is 1")),
                     Some((file, end)) => Failure::wrong_use(format!("{end} is not a line of {file}"))
                         .tip(format!("a line is a number, such as {file}:14")),
-                    None => Failure::wrong_use("PATH is missing").tip(format!("a line works too, such as {word}:14")),
+                    None => Failure::wrong_use("PATH is missing")
+                        .tip(format!("ymlio paths {} lists them", shell_word(word)))
+                        .tip(format!("a line works too, such as {word}:14")),
                 },
             ),
         }
@@ -152,7 +154,7 @@ pub(crate) fn lists_them(file: &str, address: &Address) -> String {
 
 /// True for a command such as `why`, which refuses a path with `[*]`.
 pub(crate) fn takes_one_value(call: &Call) -> bool {
-    const WITH_STAR: [&str; 6] = ["get", "paths", "set", "delete", "rename", "sort"];
+    const WITH_STAR: [&str; 7] = ["get", "paths", "set", "delete", "rename", "move", "sort"];
     let command = call.command();
     !WITH_STAR.contains(&command.strip_prefix("ymlio ").unwrap_or(&command))
 }
@@ -202,6 +204,12 @@ pub(crate) fn misses_star(tree: &Tree, document: usize, address: &Address) -> bo
         }
     }
     false
+}
+
+/// The conditions that mean the same as `--document Service/web`.
+pub(crate) fn kind_and_name(document: &str) -> Option<[String; 2]> {
+    let (kind, name) = document.split_once('/')?;
+    Some([format!("kind={kind}"), format!("metadata.name={name}")])
 }
 
 /// The name that `--document` takes: `kind/name`, or the number if a document has none.
@@ -408,6 +416,22 @@ impl Choice {
         words.collect::<Vec<_>>().join(" ")
     }
 
+    /// `--document Service/web` for a folder, with the conditions that mean the same.
+    pub(crate) fn no_document_of_several(&self, call: &Call) -> Failure {
+        let failure = Failure::wrong_use("--document is for one file, use --where for several");
+        let typed = self.document.as_deref().unwrap_or_default();
+        match kind_and_name(typed) {
+            Some([kind, name]) => {
+                failure.tip(call.did_you_mean_flag(("--document", typed), &["--where", &kind, "--where", &name]))
+            }
+            None => failure,
+        }
+    }
+
+    pub(crate) fn document(&self) -> Option<&str> {
+        self.document.as_deref()
+    }
+
     pub(crate) fn has_document(&self) -> bool {
         self.document.is_some()
     }
@@ -487,10 +511,12 @@ impl Choice {
                 if !left_out.is_empty() {
                     return Ok(Vec::new());
                 }
-                let message = format!("no document has {wanted_values}");
+                let other = self.conditions.other_value_in_words(tree);
+                let message = other.unwrap_or_else(|| format!("no document has {wanted_values}"));
                 let tip = self.close_condition(call, tree, (typed, address));
                 let tip = tip.or_else(|| self.conditions.other_value(call, tree));
                 let failure = Failure::new(message).in_file(source.shown_name());
+                let failure = failure.has_other_value(self.conditions.has_other_value(tree));
                 return Err(failure.tip(tip.unwrap_or_default()));
             };
             let mut found = Vec::new();

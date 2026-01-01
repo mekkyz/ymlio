@@ -1,11 +1,17 @@
-//! Explains a broken file: the cause in plain words and a possible repair, which is never written.
+//! Explains a broken file: the cause in plain words and a possible repair, which only `ymlio lint --repair` writes.
 
 use crate::command_line::shell_word;
+use crate::input::json_of;
 use std::fmt;
+use std::path::Path;
 use ymlio_core::compare::{Data, compare};
+use ymlio_core::lint::{Rule, lint_all};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::text::visible;
-use ymlio_core::{Json, LARGEST_FOR_REPAIRS, Problem, Repair, Tree, first_ruby_action, is_yaml_name};
+use ymlio_core::{
+    Comment, Json, LARGEST_FOR_REPAIRS, Problem, Repair, Tree, first_ruby_action, is_yaml_name, parse_as,
+    parse_only_json,
+};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Broken {
@@ -35,6 +41,63 @@ const MOST_LINES: usize = 2;
 
 /// `None` if the text is valid.
 pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
+    explain_as(name, tree, false)
+}
+
+/// The same after the best repair was written.
+pub(crate) fn explain_written(name: &str, tree: &Tree) -> Option<Broken> {
+    explain_as(name, tree, true)
+}
+
+/// A merge conflict has two sides, and a repair loses one of them.
+pub(crate) fn is_conflict(tree: &Tree) -> bool {
+    tree.problems().iter().any(|problem| problem.code == "merge-conflict")
+}
+
+/// The tree with the mistake that `lint` names. A `.json` file has to be JSON, also if YAML could read it.
+pub(crate) fn as_lint_reads(text: &str, json: Json) -> Tree<'_> {
+    let tree = parse_as(text, json);
+    if tree.problems().is_empty() && json != Json::Lines && is_broken(text, json) {
+        return parse_only_json(text);
+    }
+    tree
+}
+
+/// The same question as the rule `syntax`.
+fn is_broken(text: &str, json: Json) -> bool {
+    let findings = lint_all(text.as_bytes(), json, &[]).findings;
+    findings.iter().any(|finding| finding.rule == Rule::Syntax)
+}
+
+/// True if the file can be read after this repair, and a `.json` file as JSON.
+fn is_enough(tree: &Tree, repair: &Repair, json: Json) -> bool {
+    let after = tree.read_again(&repair.text);
+    let is_json = tree.is_json() || json.is_named();
+    after.problems().is_empty() && !(is_json && (after.is_template() || is_broken(&repair.text, json)))
+}
+
+/// True if the file can be read then, and in JSON no text becomes a comment or a comment a text.
+pub(crate) fn is_safe(tree: &Tree, repair: &Repair, json: Json) -> bool {
+    if !is_enough(tree, repair, json) {
+        return false;
+    }
+    if !tree.is_json() {
+        return true;
+    }
+    let after = tree.read_again(&repair.text);
+    // a broken text is only read up to the mistake
+    let mut comments = after.comments().map(|comment| after.raw(comment.span));
+    let is_same = |comment: Comment| comments.next() == Some(tree.raw(comment.span));
+    let quotes = |text: &str| text.matches('"').count();
+    let is_conflict = repair.causes.iter().any(|cause| cause.code == "merge-conflict");
+    let mut lines = tree.text().lines().zip(repair.text.lines());
+    // nobody can say if the missing quote belongs before or behind the //
+    let is_unclear =
+        |(old, new): (&str, &str)| quotes(old) != quotes(new) && (new.contains("//") || new.contains("/*"));
+    tree.comments().all(is_same) && (is_conflict || after.comments().next().is_none() || !lines.any(is_unclear))
+}
+
+fn explain_as(name: &str, tree: &Tree, is_written: bool) -> Option<Broken> {
     let problem = tree.problems().first()?;
     if let Some(words) = tree.looks_like() {
         let what = format!("this is not YAML, it looks like {words}");
@@ -47,12 +110,15 @@ pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
     let Some((best, others)) = repairs.split_first() else {
         return Some(without_repair(name, tree, problem));
     };
+    let named = json_of(name);
+    let json = if named.is_named() { named } else { tree.json() };
     let first = best.causes.first().unwrap_or(problem);
     let mut rows = Vec::new();
+    let word = if is_written { "repair" } else { "possible repair" };
     if best.causes.len() == 1 {
-        rows.push(text(format!("possible repair: {}", first.hint)));
+        rows.push(text(format!("{word}: {}", first.hint)));
     } else {
-        rows.push(text(format!("possible repair of {} mistakes:", best.causes.len())));
+        rows.push(text(format!("{word} of {} mistakes:", best.causes.len())));
         rows.extend(
             best.causes
                 .iter()
@@ -61,12 +127,15 @@ pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
     }
     show_changes(&mut rows, tree.text(), best);
     rows.push(text(""));
+    let end = if is_written {
+        "A repair is a guess, so look at it.".into()
+    } else {
+        nothing_written(name, tree, best, json)
+    };
     rows.push(text(match tree.read_again(&best.text).unknown_aliases().first() {
-        None => "With this change the file can be read. Nothing was written.".into(),
-        Some(next) => format!(
-            "After this change one thing is left: {}. Nothing was written.",
-            sentence(next)
-        ),
+        _ if !is_enough(tree, best, json) => format!("After this change the file still has a mistake. {end}"),
+        None => format!("With this change the file can be read. {end}"),
+        Some(next) => format!("After this change one thing is left: {}. {end}", sentence(next)),
     }));
     let line = |problem: &Problem| problem.place.map_or(1, |place| place.line);
     if best.causes.iter().all(|cause| line(cause) != line(problem)) {
@@ -102,6 +171,18 @@ pub(crate) fn explain(name: &str, tree: &Tree) -> Option<Broken> {
         )));
     }
     Some(broken(name, first, &first.message, rows))
+}
+
+/// With the command that writes the repair, if the text is a file.
+fn nothing_written(name: &str, tree: &Tree, best: &Repair, json: Json) -> String {
+    let is_file = !name.starts_with('-') && Path::new(name).is_file();
+    if !is_file || is_conflict(tree) || !is_safe(tree, best, json) {
+        return "Nothing was written.".into();
+    }
+    format!(
+        "Nothing was written, ymlio lint {} --repair writes it.",
+        shell_word(name)
+    )
 }
 
 fn says_the_same(tree: &Tree, one: &str, two: &str) -> bool {

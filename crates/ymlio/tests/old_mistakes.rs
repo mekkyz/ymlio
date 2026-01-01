@@ -430,6 +430,13 @@ fn a_json_file_with_comments_is_not_damaged() {
             .says(2, &[stops, "the ending .json"]);
         assert_eq!(place.read(name), text);
     }
+    // the value ends in the comment, and what is behind it there would count
+    let off = "{\"a\": 1 // x, \"b\": 2\n}\n";
+    place.write("b.yml", off);
+    place.run(&["delete", "b.yml", "a"]).says(2, &[stops]);
+    assert_eq!(place.read("b.yml"), off);
+    place.write("b.yml", "{\"b\": 2,\n\"a\": 1 // x\n}\n");
+    place.run(&["delete", "b.yml", "a"]).says(0, &["changed b.yml"]);
     // a text with // in YAML
     for (text, path, after) in [
         ("{\"url\": \"http://a//b\"}\n", "url", "{\"url\": \"x\"}\n"),

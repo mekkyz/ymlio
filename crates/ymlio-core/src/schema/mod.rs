@@ -6,6 +6,7 @@ mod kinds;
 mod names;
 mod number;
 mod pattern;
+mod places;
 mod report;
 mod rules;
 mod sources;
@@ -13,7 +14,7 @@ mod uri;
 mod values;
 mod wanted;
 
-pub use kinds::{Compared, Kinds, defines_kinds};
+pub use kinds::{Compared, Kinds, Role, defines_kinds};
 pub use names::{Program, names_at, unknown_names};
 pub use report::Rule;
 pub use sources::Draft;
@@ -46,6 +47,8 @@ struct Book<'t> {
     sources: Sources<'t>,
     /// Null counts as a key that is not there.
     is_kubernetes: bool,
+    /// For a `values.yaml` of Helm. More values can come from somewhere else.
+    is_for_values: bool,
     /// All keys of a schema that gets new ones at any time. A key that nobody knows is no mistake there.
     all_keys: Option<HashSet<String>>,
     /// With the offset of each.
@@ -59,6 +62,7 @@ impl<'t> Book<'t> {
         Book {
             sources,
             is_kubernetes,
+            is_for_values: false,
             all_keys: None,
             new_keys: RefCell::default(),
             rules: RefCell::default(),
@@ -140,6 +144,12 @@ impl<'t> Schema<'t> {
             book.all_keys = Some(files.iter().flat_map(|(_, tree)| keys_in(tree)).collect());
         }
         Ok(Schema { book, root })
+    }
+
+    /// The schema for a `values.yaml` of Helm. Nothing is missing there, and null is no value.
+    pub fn for_values(mut self) -> Schema<'t> {
+        self.book.is_for_values = true;
+        self
     }
 
     /// The addresses of the files that a `$ref` needs and that are not there. What they say is not checked.

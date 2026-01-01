@@ -56,8 +56,8 @@ The exit code is 1 if something does not fit, so a build server can stop there.
 
 In a template (Helm, Jinja), only the keys and values that stand there are
 compared. What an action writes is not known, so nothing is called missing. A
-variable such as ${PORT} can be any value. ymlio does not look at 'format' in a
-schema, and not at the rules in the language CEL.",
+variable such as ${PORT} and a placeholder such as YOUR_KEY can be any value. ymlio
+does not look at 'format' in a schema, and not at the rules in the language CEL.",
     usage: "FILE... [--schema FILE] [OPTIONS]",
     examples: "
   ymlio validate k8s
@@ -133,7 +133,7 @@ fn run(call: &Call) -> Result<Answer> {
             place: &source.name,
             shown: name,
         };
-        let Some(findings) = judges.compare(&from_disk(call), file, &tree, &mut remarks) else {
+        let Some(findings) = judges.compare(&from_disk(call), file, &tree, &mut patches, &mut remarks) else {
             continue;
         };
         let (mut findings, wrong_comments) = without_exceptions(&tree, findings);
@@ -145,9 +145,6 @@ fn run(call: &Call) -> Result<Answer> {
             templates.push(name.to_string());
         }
         findings.retain(|finding| !ignored.contains(&finding.rule));
-        if matches!(judges, Judges::BuiltIn { .. }) {
-            patches.complete(&source.name, &mut findings);
-        }
         if format == Format::Text && is_person_reading() {
             excerpts.push(with_excerpts(name, &findings, &source.text));
         }

@@ -19,6 +19,7 @@ use crate::lines::{lines, slice};
 use crate::parser::template::has_marks;
 use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, parse_json, parse_with};
 use crate::problem::{Note, Problem, Result};
+use crate::reader::Meaning;
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
@@ -715,8 +716,12 @@ impl<'tree> Linter<'tree, '_> {
         } else if node.is_plain() {
             let reading = tree.reading(id);
             // only programs with YAML read these words in two ways
-            let is_only_for_yaml =
-                |rule: Rule| tree.is_json() && matches!(rule, Rule::BooleanWord | Rule::NumberOrText | Rule::Base60);
+            let is_infinite = matches!(reading.yaml12, Meaning::Float(number) if number.is_infinite());
+            let is_only_for_yaml = |rule: Rule| match rule {
+                Rule::BooleanWord | Rule::Base60 => tree.is_json(),
+                Rule::NumberOrText => tree.is_json() && !is_infinite,
+                _ => false,
+            };
             if reading.needs_quotes()
                 && let Some((rule, message, fix)) = plain::check(&tree.value(id), &reading, above, is_key)
                 && !is_only_for_yaml(rule)

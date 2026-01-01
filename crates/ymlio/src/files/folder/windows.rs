@@ -135,6 +135,11 @@ impl Folder {
         Ok(())
     }
 
+    /// Windows has no such folders.
+    pub(crate) fn protects_files(&self, _name: &str) -> bool {
+        false
+    }
+
     /// A new file has the rights of its folder here.
     pub(crate) fn copy_attributes(&self, _name: &str, _file: &File) -> Vec<String> {
         Vec::new()

@@ -70,11 +70,11 @@ impl Schemas {
             shown: "This file",
         };
         let mut remarks = Remarks::default();
-        let found = judges.compare(&|place| self.read(place), file, &tree, &mut remarks);
+        let mut patches = Patches::default();
+        let found = judges.compare(&|place| self.read(place), file, &tree, &mut patches, &mut remarks);
         // lint names the comments that are wrong
         let (mut findings, _) = without_exceptions(&tree, found.unwrap_or_default());
         findings.retain(|finding| !self.ignored.contains(&finding.rule));
-        Patches::default().complete(place, &mut findings);
         let comment = named_in(&tree).map(|(comment, _)| tree.place(comment.start));
         let about_schemas = remarks.about_schemas().into_iter().map(|note| {
             let note = Note::new(note.as_str());

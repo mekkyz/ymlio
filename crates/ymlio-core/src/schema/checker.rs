@@ -1,18 +1,22 @@
 //! Compares a value with the rules of a schema.
 
 use super::branches::nearest;
+use super::kinds::Role;
+use super::places::Places;
 use super::rules::{Allowed, Count, Limit, Rules, Type};
 use super::sources::At;
 use super::values::Single;
 use super::{Book, DEEPEST, INSTANCE};
-use crate::parser::template::{branch_around, branches, definitions};
+use crate::parser::template::{branch_around, branches, definitions, version_checks};
 use crate::reader::Meaning;
 use crate::suggest::{closest, slip, typing_mistake};
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Tree};
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 /// What does not fit.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -156,16 +160,22 @@ struct Entry<'t> {
 pub(super) struct Checker<'s, 't> {
     pub(super) book: &'s Book<'s>,
     pub(super) tree: &'t Tree<'t>,
+    pub(super) places: Places<'t>,
     /// The object of Kubernetes that is compared, and its kind.
     pub(super) object: Option<(NodeId, String)>,
     /// For each map the schemas that it was compared with.
     maps: HashMap<NodeId, HashSet<At>>,
+    /// The keys that some schemas know together.
+    known_names: RefCell<HashMap<Vec<At>, Rc<BTreeSet<String>>>>,
     /// Values that a `$ref` or an alias leads to are looked at only once. `None` while this is going on.
     done: HashMap<(At, NodeId, Option<Reading>), Option<Outcome>>,
     reading: Option<Reading>,
     /// What a template writes in another place.
     definitions: Vec<Span>,
     branches: Vec<(usize, Option<Span>)>,
+    /// What is only for some versions of Kubernetes.
+    version_checks: Vec<Span>,
+    pub(super) role: Role,
     depth: usize,
     pub(super) is_too_deep: bool,
 }
@@ -176,12 +186,16 @@ impl<'s, 't> Checker<'s, 't> {
         Checker {
             book,
             tree,
+            places: Places::new(tree),
             object: None,
             maps: HashMap::new(),
+            known_names: RefCell::default(),
             done: HashMap::new(),
             reading: None,
             definitions: definitions(template),
             branches: branches(template),
+            version_checks: version_checks(template),
+            role: Role::Whole,
             depth: 0,
             is_too_deep: false,
         }
@@ -282,7 +296,7 @@ impl<'s, 't> Checker<'s, 't> {
             return outcome;
         }
         if !rules.types.is_empty() && !rules.types.iter().any(|one| self.is_a(node, *one)) {
-            if self.is_behind_action(node) {
+            if self.is_behind_action(node) || self.is_placeholder(node) {
                 outcome.add(Outcome::unknown());
                 return outcome;
             }
@@ -334,9 +348,36 @@ impl<'s, 't> Checker<'s, 't> {
             || has_variable()
     }
 
+    /// True for `YOUR_KEY`, `[YOUR_KEY]` and `{YOUR_KEY: ""}`, which a script or a person replaces.
+    fn is_placeholder(&self, node: NodeId) -> bool {
+        let is_word = |node: NodeId| {
+            let own = self.tree.node(node);
+            own.kind == Kind::Scalar && (is_placeholder(&self.tree.value(node)) || self.stands_for_something(node))
+        };
+        match self.tree.node(node).kind {
+            Kind::Scalar => is_word(node),
+            Kind::List => {
+                let mut items = self.tree.children(node);
+                items.next().is_some_and(is_word) && items.next().is_none()
+            }
+            Kind::Map => {
+                let mut entries = self.tree.entries(node);
+                let first = entries.next();
+                first.is_some_and(|(key, value)| is_word(key) && self.is_nothing(value)) && entries.next().is_none()
+            }
+            Kind::Alias => false,
+        }
+    }
+
+    /// True for an empty text and for null.
+    fn is_nothing(&self, value: NodeId) -> bool {
+        self.tree.node(value).kind == Kind::Scalar && (self.tree.value(value).is_empty() || self.is_null(value))
+    }
+
     /// Unlike a value, a key such as `$ref` can really have this name.
-    fn is_open_key(&self, key: NodeId) -> bool {
-        self.stands_for_something(key) && !self.tree.value(key).strip_prefix('$').is_some_and(is_name)
+    fn is_open_key(&self, entry: &Entry) -> bool {
+        let is_name = entry.name.strip_prefix('$').is_some_and(is_name);
+        self.stands_for_something(entry.key) && !is_name || is_placeholder(&entry.name) && self.is_nothing(entry.value)
     }
 
     fn is_null(&self, value: NodeId) -> bool {
@@ -362,6 +403,15 @@ impl<'s, 't> Checker<'s, 't> {
         let span = self.tree.node(part).outer();
         self.definitions.iter().any(|definition| definition.contains(span))
             || self.branch_end(collection).is_some_and(|end| span.start >= end)
+            || self.version_checks.iter().any(|check| {
+                let is_in = |place| check.start <= place && place < check.end;
+                is_in(span.start) && !is_in(self.start(collection))
+            })
+    }
+
+    /// The start of a map or a list, or of the key in front of it.
+    fn start(&self, collection: NodeId) -> u32 {
+        self.tree.node(self.places.start(collection)).outer_start
     }
 
     /// Where the branch ends in which the key of a map or a list stands. What follows at the same indentation, such as in the
@@ -370,10 +420,9 @@ impl<'s, 't> Checker<'s, 't> {
         if self.branches.len() < 2 {
             return None;
         }
-        let around = self.tree.parent(collection)?;
-        let key = self.tree.entries(around).find(|(_, value)| *value == collection);
-        let start = self.tree.node(key.map_or(collection, |(key, _)| key)).outer_start;
-        branch_around(&self.branches, start as usize).map(|branch| branch.end)
+        self.tree.parent(collection)?;
+        let start = self.start(collection) as usize;
+        branch_around(&self.branches, start).map(|branch| branch.end)
     }
 
     fn is_a(&self, node: NodeId, wanted: Type) -> bool {
@@ -473,13 +522,21 @@ impl<'s, 't> Checker<'s, 't> {
     }
 
     /// All keys that the schemas of a map know, whatever form is meant.
-    pub(super) fn all_names(&self, map: NodeId) -> BTreeSet<String> {
+    pub(super) fn all_names(&self, map: NodeId) -> Rc<BTreeSet<String>> {
         self.names(self.maps.get(&map).into_iter().flatten())
     }
 
-    pub(super) fn names<'a>(&self, schemas: impl IntoIterator<Item = &'a At>) -> BTreeSet<String> {
-        let names = schemas.into_iter().flat_map(|at| self.book.rules(*at).names());
-        names.collect()
+    pub(super) fn names<'a>(&self, schemas: impl IntoIterator<Item = &'a At>) -> Rc<BTreeSet<String>> {
+        let mut schemas: Vec<At> = schemas.into_iter().copied().collect();
+        schemas.sort();
+        let mut known = self.known_names.borrow_mut();
+        if let Some(names) = known.get(&schemas) {
+            return Rc::clone(names);
+        }
+        let names = schemas.iter().flat_map(|at| self.book.rules(*at).names());
+        let names: Rc<BTreeSet<String>> = Rc::new(names.collect());
+        known.insert(schemas, Rc::clone(&names));
+        names
     }
 
     fn compare_map(&mut self, rules: &Rules, at: At, map: NodeId, outcome: &mut Outcome) {
@@ -489,8 +546,9 @@ impl<'s, 't> Checker<'s, 't> {
         }
         let mut entries = self.entries(map);
         let all = entries.len();
-        entries.retain(|entry| !self.is_open_key(entry.key) && !self.is_for_tools(map, entry, rules));
-        let is_complete = !self.tree.is_template() && entries.len() == all;
+        entries.retain(|entry| !self.is_open_key(entry) && !self.is_for_tools(map, entry, rules));
+        // --set or another file can bring more values
+        let is_complete = !self.tree.is_template() && !self.book.is_for_values && entries.len() == all;
         let found = |mistake| Found { node: map, mistake };
         if !rules.keys.allows(entries.len()) {
             let mistake = Mistake::WrongCount(Counted::Keys, rules.keys);
@@ -499,11 +557,9 @@ impl<'s, 't> Checker<'s, 't> {
         let misplaced = self.misplaced(rules, map, &entries);
         for entry in &entries {
             let mut is_known = false;
-            // the API server takes null for a key that is not there
-            if self.book.is_kubernetes
-                && self.is_null(entry.value)
-                && !rules.required.iter().any(|key| *key == entry.name)
-            {
+            // the API server and Helm take null for a key that is not there
+            let is_optional = || self.book.is_kubernetes && !rules.required.iter().any(|key| *key == entry.name);
+            if (self.book.is_for_values || is_optional()) && self.is_null(entry.value) {
                 let is_unknown = rules
                     .other_properties
                     .is_some_and(|at| self.book.rules(at).always == Some(false));
@@ -751,6 +807,12 @@ impl<'s, 't> Checker<'s, 't> {
 /// Such as `${PORT:-80}` and `$PORT`, which Compose, Flux or envsubst fill in.
 fn has_variable(text: &str) -> bool {
     text.contains("${") || text.strip_prefix('$').is_some_and(is_name)
+}
+
+/// Capital letters with `_` between them, such as `YOUR_KEY`.
+fn is_placeholder(text: &str) -> bool {
+    let is_right = |sign: char| sign.is_ascii_uppercase() || sign.is_ascii_digit() || sign == '_';
+    text.contains('_') && text.starts_with(|first: char| first.is_ascii_uppercase()) && text.chars().all(is_right)
 }
 
 fn is_name(text: &str) -> bool {
