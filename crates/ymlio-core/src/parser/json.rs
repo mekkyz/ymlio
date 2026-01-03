@@ -566,6 +566,7 @@ pub(crate) fn end_before(text: &str, at: usize) -> usize {
 }
 
 /// The text with blanks in place of the comments, so every other character keeps its place.
+#[cfg(feature = "second-opinion")]
 pub(crate) fn without_comments<'text>(tree: &Tree<'text>) -> std::borrow::Cow<'text, str> {
     let spans: Vec<Span> = tree.comments().map(|comment| comment.span).collect();
     masked(tree.text, &spans)
