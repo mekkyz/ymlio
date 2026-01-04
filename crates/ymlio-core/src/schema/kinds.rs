@@ -14,7 +14,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// The schemas of many kinds.
 #[derive(Debug)]
 pub struct Kinds<'t> {
-    book: Book<'t>,
+    pub(super) book: Book<'t>,
     /// By words such as `apps/v1 Deployment`.
     known: HashMap<String, At>,
     /// Stable versions of Kubernetes itself, such as `apps/v1`. Nobody else can add a kind there.
@@ -99,6 +99,39 @@ impl<'t> Kinds<'t> {
             closed,
             metadata,
         })
+    }
+
+    /// The schema of an object if its kind is known for certain.
+    pub(super) fn schema_of(&self, tree: &Tree, object: NodeId) -> Option<At> {
+        let Word::Is(kind) = word(tree, object, "kind") else {
+            return None;
+        };
+        let version = match word(tree, object, "apiVersion") {
+            Word::Is(version) => version,
+            Word::Open => version_of(&kind)?.to_string(),
+            Word::Missing => return None,
+        };
+        self.known.get(&format!("{version} {kind}")).copied()
+    }
+
+    /// The kinds that go with the `apiVersion` of an object, or the other way round.
+    pub(super) fn words_for(&self, tree: &Tree, object: NodeId, key: &str) -> Vec<String> {
+        let other = match key {
+            "kind" => word(tree, object, "apiVersion"),
+            "apiVersion" => word(tree, object, "kind"),
+            _ => return Vec::new(),
+        };
+        let Word::Is(other) = other else {
+            return Vec::new();
+        };
+        let known = self.known.keys().filter_map(|name| name.split_once(' '));
+        let fitting = known.filter_map(|(version, kind)| match key {
+            // nobody writes a DeploymentList
+            "kind" => (version == other && !kind.ends_with("List")).then_some(kind),
+            _ => (kind == other).then_some(version),
+        });
+        let fitting: BTreeSet<&str> = fitting.collect();
+        fitting.into_iter().map(String::from).collect()
     }
 
     /// The kind that was surely meant by one that cannot exist. A kind that is only unknown, such as one of a newer version, has no

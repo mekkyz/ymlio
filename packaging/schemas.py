@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Writes the schemas that are built into ymlio into crates/ymlio/schemas. Needs the internet.
+"""Writes the schemas that are built into ymlio into crates/ymlio/schemas, and beside each what an editor says about its keys. Needs
+the internet.
 
 schemas.py            all of them
 schemas.py --check    fails if one of the files would change
 """
 
+import functools
 import json
 import pathlib
+import re
 import sys
 import urllib.request
 
@@ -20,7 +23,10 @@ RUNNER = "https://raw.githubusercontent.com/actions/runner/55f52e57985ab40b2bce0
 EDITORS = "https://raw.githubusercontent.com/actions/languageservices/8e5973b4c9a14ebd526a44799823ac168dbcd291/workflow-parser/src/"
 WORKFLOW = [RUNNER + "Sdk/WorkflowParser/workflow-v1.0.json", EDITORS + "workflow-v1.0.json"]
 ACTION = [RUNNER + "Runner.Worker/action_yaml.json", EDITORS + "action-v1.0.json"]
+RUNNERS = EDITORS.replace("workflow-parser/src/", "languageservice/src/value-providers/default.ts")
 SWAGGER = "https://raw.githubusercontent.com/kubernetes/kubernetes/{}/api/openapi-spec/swagger.json"
+# only the code has the words that a value can be
+CODE = "https://raw.githubusercontent.com/kubernetes/kubernetes/{}/pkg/generated/openapi/zz_generated.openapi.go"
 
 # what the text of swagger.json says, but not its type
 SPECIAL = {
@@ -30,9 +36,14 @@ SPECIAL = {
 KEPT = ("type", "required", "properties", "additionalProperties", "items", "$ref")
 
 
-def download(address):
+@functools.cache
+def read(address):
     with urllib.request.urlopen(address, timeout=60) as answer:
-        return json.loads(answer.read().decode("utf-8-sig"))
+        return answer.read().decode("utf-8-sig")
+
+
+def download(address):
+    return json.loads(read(address))
 
 
 def short(name):
@@ -164,10 +175,12 @@ def workflow():
         if name in ("schedule", "workflow_call", "workflow_dispatch"):
             continue
         types = [word for part in names_in(definitions, event) for word in part]
-        events[name] = {"$ref": "#/definitions/event"}
+        own = {key: {} for key in sorted(set(keys_in(definitions, event)))}
         if types:
-            own = {"properties": {"types": one_or_many({"x-words": sorted(set(types))})}}
-            events[name] = {"allOf": [events[name], own]}
+            own["types"] = one_or_many({"x-words": sorted(set(types))})
+        events[name] = {"$ref": "#/definitions/event"}
+        if own:
+            events[name] = {"allOf": [events[name], {"properties": own}]}
     definitions["event"] = {
         "type": ["object", "null"],
         "properties": {key: one_or_many({}) for key in filters},
@@ -194,6 +207,15 @@ def names_in(definitions, schema):
     elif isinstance(schema, list):
         for value in schema:
             yield from names_in(definitions, value)
+
+
+def keys_in(definitions, schema):
+    """The keys of a map in one of its forms."""
+    yield from schema.get("properties", {})
+    if "$ref" in schema:
+        yield from keys_in(definitions, definitions[schema["$ref"].removeprefix("#/definitions/")])
+    for form in schema.get("anyOf", []):
+        yield from keys_in(definitions, form)
 
 
 def with_needed(schema):
@@ -329,16 +351,138 @@ def lines(schema):
     return "{\n" + ",\n".join(parts) + "\n}\n"
 
 
+# Compose names the words of these keys only in quotes in its texts
+WITH_WORDS = ("condition", "endpoint_mode", "failure_action", "mode", "network", "network_mode", "propagation", "pull_policy", "restart")
+LONGEST = 300
+
+
+def shortened(text):
+    """The first two sentences, without lists and links."""
+    text = re.split(r"\n\s*[*-] |\n\s*\n", text.strip())[0]
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", " ".join(text.split()))
+    sentences = re.split(r"(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)\s+(?=[A-Z`\"'])", text)
+    sentences = [one for one in sentences if "http" not in one or one == sentences[0]][:2]
+    text = " ".join(sentences)
+    if len(text) > LONGEST:
+        text = sentences[0]
+    return text if len(text) <= LONGEST else text[:LONGEST].rsplit(" ", 1)[0] + " ..."
+
+
+def words_of_kubernetes(schema):
+    """The newest version that knows a key describes it. A key that is gone since then is not offered."""
+    found = {}
+    for version in KUBERNETES:
+        for name, definition in download(SWAGGER.format(version))["definitions"].items():
+            if short(name) in schema["definitions"]:
+                keys = found.setdefault("/definitions/" + short(name), {})
+                keys.update({key: (*about[:2], False) for key, about in keys.items()})
+                for key, value in definition.get("properties", {}).items():
+                    # they mean the same in every object
+                    if key not in ("apiVersion", "kind") and value.get("description"):
+                        keys[key] = (shortened(value["description"]), [], True)
+    place = key = None
+    for line in read(CODE.format(KUBERNETES[-1])).splitlines():
+        if start := re.match(r"func schema_(?:k8sio_api|pkg_apis|k8sio_apimachinery_pkg_apis)_(\w+)\(", line):
+            place = "/definitions/" + start[1].replace("_", ".")
+        elif start := re.match(r'\t{5}"([^"]+)": \{$', line):
+            key = start[1]
+        elif words := re.match(r"\t+Enum: +\[\]interface\{\}\{(.*)\},$", line):
+            words = [word for word in re.findall(r'"([^"]*)"', words[1]) if word]
+            if key in found.get(place, {}):
+                found[place][key] = (found[place][key][0], words, found[place][key][2])
+    return found
+
+
+def words_of_compose(_):
+    source, found = download(COMPOSE), {}
+
+    def look(schema, place):
+        if isinstance(schema, list):
+            for index, entry in enumerate(schema):
+                look(entry, f"{place}/{index}")
+        elif isinstance(schema, dict):
+            if isinstance(schema.get("properties"), dict):
+                found[place] = {key: described(key, value) for key, value in schema["properties"].items()}
+            for key, value in schema.items():
+                look(value, f"{place}/{key}")
+
+    def described(key, value):
+        target = source["$defs"].get(value.get("$ref", "").removeprefix("#/$defs/"), {})
+        text = value.get("description") or target.get("description", "")
+        words = re.findall(r"'([a-z_-]+)'", text) if key in WITH_WORDS and "enum" not in value else []
+        return shortened(text), words, True
+
+    look(source, "")
+    return found
+
+
+def words_of_github(addresses, schema):
+    """A key is only offered if both programs of GitHub know it, because one of them also has what is only an experiment."""
+    sources = [download(address)["definitions"] for address in reversed(addresses)]
+    labels = re.findall(r'^  "([\w.-]+)",?$', read(RUNNERS), re.MULTILINE)
+    labels = sorted((label for label in labels if label != "codespaces-prebuild"), key=lambda label: not label.endswith("-latest"))
+    found = {}
+
+    def texts(source, name):
+        """The text for each key in a definition and in its forms."""
+        definition, known = source.get(name, {}), {}
+        for key, value in definition.get("mapping", {}).get("properties", {}).items():
+            value = value if isinstance(value, dict) else {"type": value}
+            known[key] = value.get("description") or source.get(value["type"], {}).get("description", "")
+        inner = definition.get("sequence", {}).get("item-type")
+        for other in definition.get("one-of", []) + ([inner] if inner else []):
+            known = texts(source, other) | known
+        return known
+
+    def look(part, place, name):
+        if isinstance(part, list):
+            for index, entry in enumerate(part):
+                look(entry, f"{place}/{index}", name)
+        elif isinstance(part, dict):
+            known = [texts(source, name) for source in sources]
+            for key in part["properties"] if isinstance(part.get("properties"), dict) else []:
+                text = next((one[key] for one in known if one.get(key)), "")
+                is_runner = key == "runs-on" or name == "runs-on-mapping" and key == "labels"
+                is_offered = all(key in one for one in known)
+                found.setdefault(place, {})[key] = (shortened(text), labels if is_runner else [], is_offered)
+            for key, value in part.items():
+                look(value, f"{place}/{key}", name)
+
+    for name, definition in schema["definitions"].items():
+        look(definition, f"/definitions/{name}", name)
+    # the keys of an event are only the ones that are for it
+    events = sources[0].get("on-mapping-strict", {}).get("mapping", {}).get("properties", {})
+    for name, event in events.items():
+        place = f"/definitions/on-mapping-strict/properties/{name}"
+        look(schema["definitions"]["on-mapping-strict"]["properties"][name], place, event if isinstance(event, str) else event["type"])
+    return found
+
+
+def words(found):
+    """Each place in the schema on a line. Below it are its keys, each with a text and the words that the value can be. A minus is
+    before a key that an editor does not offer."""
+    rows = []
+    for place, keys in found.items():
+        known = [(key, *about) for key, about in sorted(keys.items()) if any(about[:2]) or not about[2]]
+        if known:
+            rows.append(place)
+            for key, text, words, is_offered in known:
+                rows.append("\t".join([f"{' ' if is_offered else '-'}{key}", text] + ([" ".join(words)] if words else [])))
+    return "\n".join(rows) + "\n"
+
+
 def main():
     is_check = sys.argv[1:] == ["--check"]
-    files = {
-        "kubernetes.json": kubernetes(),
-        "compose.json": compose(),
-        "github-workflow.json": workflow(),
-        "github-action.json": github(ACTION, "action-root"),
+    schemas = {
+        "kubernetes": (kubernetes(), words_of_kubernetes),
+        "compose": (compose(), words_of_compose),
+        "github-workflow": (workflow(), functools.partial(words_of_github, WORKFLOW)),
+        "github-action": (github(ACTION, "action-root"), functools.partial(words_of_github, ACTION)),
     }
-    for name, schema in files.items():
-        place, text = FOLDER / name, lines(schema)
+    files = {f"{name}.json": lines(schema) for name, (schema, _) in schemas.items()}
+    files |= {f"{name}-words.txt": words(find(schema)) for name, (schema, find) in schemas.items()}
+    for name, text in files.items():
+        place = FOLDER / name
         if is_check and place.read_text() != text:
             sys.exit(f"{place} is not what this script writes")
         if not is_check:

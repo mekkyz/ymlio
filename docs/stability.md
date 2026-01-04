@@ -66,7 +66,7 @@ It may also write a changed value in another form, such as `|`, `>` or quotes. W
 **This may change at any time**
 - the wording of messages and of the help, and the order of notes
 - the interactive view, its keys and colours
-- which repair is shown for a broken file, and what `ymlio lsp` offers at a finding or says about a value
+- which repair is shown for a broken file, and what `ymlio lsp` offers at a finding or while you type, and what it says about a value
 - the library `ymlio-core`
 - the modules for [Python](python.md) and [JavaScript](javascript.md), because they are new. Only the codes of their errors stay
 - the oldest Rust version that can compile it

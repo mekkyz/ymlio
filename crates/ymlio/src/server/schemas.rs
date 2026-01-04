@@ -5,13 +5,15 @@ use crate::commands::built_in::BuiltIn;
 use crate::commands::judges::{File, Judges, Remarks};
 use crate::commands::kustomize::{Patches, plain};
 use crate::commands::schema_files::{Unread, named_in};
+use crate::commands::wanted::{Texts, kinds};
 use crate::files::read_content;
 use crate::input::{Source, decode};
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use ymlio_core::lint::{Finding, without_exceptions};
-use ymlio_core::schema::Rule;
-use ymlio_core::{Json, Note, Tree, parse, parse_as};
+use ymlio_core::schema::{Rule, Wanted};
+use ymlio_core::{Json, NodeId, Note, Tree, parse, parse_as};
 
 /// A schema is read again after each change, and with this size it takes a quarter of a second.
 const LARGEST: u64 = 5 << 20;
@@ -27,7 +29,13 @@ pub(super) struct Schemas {
     pub ignored: Vec<Rule>,
     /// The folders that the editor has open, as it names them and as they are without links.
     folders: Vec<PathBuf>,
-    built_in: OnceCell<[(BuiltIn, Tree<'static>); 4]>,
+    /// For questions about one place. A check needs new ones, because they remember what they have seen.
+    known: OnceCell<Option<Judges<'static>>>,
+}
+
+fn built_in() -> &'static [(BuiltIn, Tree<'static>)] {
+    static TREES: OnceLock<[(BuiltIn, Tree<'static>); 4]> = OnceLock::new();
+    TREES.get_or_init(|| BuiltIn::ALL.map(|schema| (schema, parse(schema.text()))))
 }
 
 impl Schemas {
@@ -52,10 +60,7 @@ impl Schemas {
         if !tree.problems().is_empty() {
             return Fit::default();
         }
-        let built_in = self
-            .built_in
-            .get_or_init(|| BuiltIn::ALL.map(|schema| (schema, parse(schema.text()))));
-        let Ok(judges) = Judges::built_in(built_in, &[]) else {
+        let Ok(judges) = Judges::built_in(built_in(), &[]) else {
             return Fit::default();
         };
         let place = place_of(uri).unwrap_or_default();
@@ -81,6 +86,29 @@ impl Schemas {
             .flat_map(|(note, places)| places.iter().map(|place| Note::new(note.as_str()).at(*place)));
         let notes = about_schemas.chain(about_kinds).chain(judges.new_keys(&tree)).collect();
         Fit { findings, notes }
+    }
+
+    /// What the schemas inside of ymlio say about a value of a text.
+    pub(super) fn wanted(&self, uri: &str, tree: &Tree, value: NodeId) -> Option<(BuiltIn, Wanted)> {
+        let judges = self.known.get_or_init(|| Judges::built_in(built_in(), &[]).ok());
+        let place = place_of(uri).unwrap_or_default();
+        judges.as_ref()?.wanted(&place.to_string_lossy(), tree, value)
+    }
+
+    /// The kind of a value and what the schema says about its key. `None` if that is nothing.
+    pub(super) fn about(&self, uri: &str, tree: &Tree, value: NodeId) -> Option<String> {
+        let (schema, wanted) = self.wanted(uri, tree, value)?;
+        let key = wanted.key?;
+        let kinds = kinds(&key);
+        let text = Texts::of(schema).about(&key).shown(&wanted.words);
+        let name = Some(kinds)
+            .filter(|kinds| !kinds.is_empty())
+            .map(|kinds| format!("{}: {kinds}", key.name));
+        let parts: Vec<String> = name
+            .into_iter()
+            .chain(Some(text).filter(|text| !text.is_empty()))
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n"))
     }
 
     /// A text comes from anywhere, so the schema that it names has to be in a folder that is open.

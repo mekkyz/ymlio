@@ -135,7 +135,7 @@ explanations, but [no offers](#what-you-can-choose).
 ## Zed
 
 Zed starts a program that it does not know only with an extension, and there is none for `ymlio lsp` yet. Without one, ymlio can run in
-place of the server for YAML that Zed has. You lose what that one does, such as completion and the schemas from the internet. Write this
+place of the server for YAML that Zed has. You lose what that one does, such as the schemas from the internet. Write this
 into `~/.config/zed/settings.json`:
 
 ```json
@@ -172,7 +172,8 @@ are. `ymlio lint` and `ymlio validate` list all of them.
 
 Rest the cursor on a value and ask for its explanation, with `K` in Neovim, `space` and then `k` in Helix, or `C-h .` in
 Emacs. In Sublime Text, Kate and Zed, rest the mouse on it. You see what
-[`ymlio why`](commands/ymlio-why.md) says: how programs read the value, and which anchor or merge key brings it there.
+[`ymlio why`](commands/ymlio-why.md) says: how programs read the value, and which anchor or merge key brings it there. If ymlio knows the
+key from [a schema that is in it](#keys-and-values-while-you-type), you see first what the key is for.
 
 ## Schemas
 
@@ -193,6 +194,28 @@ in the open folder too.
 
 There is no note for a file or an object without a schema. `ymlio validate` names them. If `yaml-language-server` runs too, you can see the
 same mistake twice, and [you can leave out](#leave-out-rules) `unknown-key` and the other rules here.
+
+## Keys and values while you type
+
+In an object of Kubernetes, a file such as `compose.yml`, and a workflow or an action of GitHub, your editor offers the keys that fit at the
+cursor. The ones that have to be there come first, and the ones that are there already are left out. Behind a key such as
+`imagePullPolicy`, `restart` or `runs-on`, it offers the values that are allowed or usual. Beside each key you see its type and what it is
+for, in the words of the project that made it.
+
+This also works while a line is only half written, and with a mistake in another line. If a mistake or a template makes it unsure what
+belongs at the cursor, you get no offers. There are none for a file that names a schema of its own either.
+
+Helix shows the offers by itself. In Neovim, `Ctrl-x` and then `Ctrl-o` show them, and in Emacs `C-M-i`. With this in `init.lua`, Neovim shows
+the values as soon as you have written the blank behind a key:
+
+```lua
+vim.api.nvim_create_autocmd('LspAttach', {
+  callback = function(event)
+    vim.lsp.completion.enable(true, event.data.client_id, event.buf, { autotrigger = true })
+  end,
+})
+vim.o.completeopt = 'menuone,noselect,popup'
+```
 
 ## What you can choose
 

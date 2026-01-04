@@ -69,6 +69,8 @@ of Kubernetes, change them there and in the name in `built_in.rs`:
 python3 packaging/schemas.py
 ```
 
+It also writes what an editor says about the keys, into the files with `-words.txt` at the end.
+
 The schemas have the Apache License 2.0. Its text and the names of the projects are in
 [crates/ymlio/schemas](../crates/ymlio/schemas), and every package with the program brings both files.
 

@@ -11,10 +11,12 @@ mod rules;
 mod sources;
 mod uri;
 mod values;
+mod wanted;
 
 pub use kinds::{Compared, Kinds, Role, defines_kinds};
 pub use report::Rule;
 pub use sources::Draft;
+pub use wanted::{Wanted, WantedKey, can_have_more};
 
 use crate::lint::{Finding, add_line_hashes};
 use crate::path::{Path, Step};
