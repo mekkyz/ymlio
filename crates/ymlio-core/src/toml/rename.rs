@@ -10,7 +10,7 @@ use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::rename::{note_about, shown};
 use crate::suggest::path_of;
-use crate::text::Span;
+use crate::text::{Span, offset};
 use crate::tree::{Kind, NodeId, Tree};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -129,6 +129,14 @@ fn means(tree: &Tree, id: NodeId, name: &str) -> bool {
 }
 
 impl Tree<'_> {
+    /// The key at an offset of a TOML text or right before it, also in a header, and the place where it is written.
+    pub fn toml_key_at(&self, at: usize) -> Option<(NodeId, Range<usize>)> {
+        let lines = self.statements().iter().chain(self.pairs_in_brackets());
+        let mut keys = lines.flat_map(|line| keys_of(self, line));
+        let (span, value) = keys.find(|(span, _)| (span.start..=span.end).contains(&offset(at)))?;
+        Some((key_of(self, value)?, span.range()))
+    }
+
     /// The value of the key at an offset of a line, or of the last key in a header. `None` if this line says nothing about it.
     pub(crate) fn value_of_key_in_toml(&self, line: &Range<usize>, at: Option<usize>) -> Option<NodeId> {
         let is_there = |statement: &&Statement| line.contains(&(statement.span.start as usize));

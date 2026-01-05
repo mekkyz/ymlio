@@ -1452,3 +1452,72 @@ fn an_offer_is_for_the_newest_text() {
     assert_eq!(editor.applied(&actions[0]), "x: 1\na: \"no\"\n");
     bye(editor);
 }
+
+#[test]
+fn toml_has_its_findings_and_new_names_but_no_offers() {
+    let place = Workplace::new(&[]);
+    let mut editor = start(&[]);
+    let cargo = "[package]\nname = \"a\"\nrust-version = 1.80\n\n[dependencies.log]\nversion = \"1\"\n\n[features]\nall = [\"dep:log\"]\n";
+    let texts = [
+        cargo,
+        "",
+        "a = 1\na = 2\n",
+        "a = \"x\nb = 1\n",
+        "[a\nb = 010\n",
+        "a = \"\u{200b}x\"\n",
+        "a = 1.10 # ymlio: ignore lost-zero\n",
+        "apiVersion: v1\nkind: Pod\nspec:\n  hostNetwork: no\n",
+    ];
+    for (number, text) in texts.iter().enumerate() {
+        place.write("Cargo.toml", text);
+        let expected = Json::read(&place.run(&["lint", "--format", "json", "Cargo.toml"]).output);
+        let expected = expected.list().iter();
+        let expected: Vec<_> = expected
+            .map(|finding| (finding.get("rule").plain(), finding.get("line").number()))
+            .collect();
+        let uri = format!("file:///{number}/Cargo.toml");
+        editor.open(&uri, "toml", text);
+        let found = editor.findings(&uri).into_iter();
+        let found: Vec<_> = found
+            .map(|finding| (finding.code, i64::try_from(finding.line).unwrap() + 1))
+            .collect();
+        assert_eq!(found, expected, "{text:?}");
+        for (line, content) in text.lines().enumerate() {
+            assert!(editor.actions(&uri, (line, 0), (line, 0), None).is_empty(), "{text:?}");
+            for character in 0..=content.encode_utf16().count() {
+                let position = json!({"line": line, "character": character});
+                let params = json!({"textDocument": {"uri": (uri.as_str())}, "position": position});
+                let offers = editor.request("textDocument/completion", params.clone());
+                assert!(offers.get("result").list().is_empty(), "{text:?}");
+                let about = editor.request("textDocument/hover", params);
+                assert!(about.get("result").is_null(), "{text:?}");
+            }
+        }
+    }
+    // the language counts for a file with another name
+    editor.open("file:///Cargo.lock", "toml", "[[package]]\nname = \"a\"\n");
+    assert!(editor.findings("file:///Cargo.lock").is_empty());
+    let mut rename = |place: (usize, usize), name: &str| {
+        let position = json!({"line": (place.0), "character": (place.1)});
+        let params = json!({"textDocument": {"uri": "file:///0/Cargo.toml"}, "position": (position.clone())});
+        let key = editor.request("textDocument/prepareRename", params);
+        let params = json!({"textDocument": {"uri": "file:///0/Cargo.toml"}, "position": position, "newName": name});
+        let answer = editor.request("textDocument/rename", params);
+        (key.get("result.placeholder").plain(), editor.renamed(&answer))
+    };
+    let renamed = cargo.replace("s.log]", "s.\"the log\"]");
+    assert_eq!(rename((4, 15), "the log"), ("log".to_string(), renamed));
+    let renamed = cargo.replace("[dependencies", "[dev-dependencies");
+    assert_eq!(
+        rename((4, 13), "dev-dependencies"),
+        ("dependencies".to_string(), renamed)
+    );
+    let renamed = cargo.replace("version = \"1\"", "path = \"1\"");
+    assert_eq!(rename((5, 7), "path"), ("version".to_string(), renamed));
+    assert!(
+        editor.told()[0].contains("log is also at features.all[0]"),
+        "{:?}",
+        editor.told()
+    );
+    bye(editor);
+}

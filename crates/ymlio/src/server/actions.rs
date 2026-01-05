@@ -87,7 +87,7 @@ impl Kept {
         closest: &[&Finding],
         shown: &Shown,
     ) -> Vec<String> {
-        let (text, json) = (shown.text, shown.json);
+        let (text, json) = (shown.text, shown.language.json);
         let action = |offer: &Offer| offer.action(version, findings, shown);
         if self.line != line {
             self.line = line;

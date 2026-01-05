@@ -211,6 +211,7 @@ The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a
 - In `log`, an item such as `"attrs==24.1"` is known by its number, and not by the name in front of the `=` as in YAML.
 - `set --tag` and `paths --depth` work as for YAML, and so does `--format json`. `get` and `paths` give the data in JSON then. A date is a
   text there, and so are `inf` and `nan`.
+- [In your editor](editors.md#what-you-see), `ymlio lsp` shows the findings of `lint` and renames keys, if you turn it on for TOML.
 - `lint` finds mistakes, versions that lose their last zero, such as `rust-version = 1.80`, very long numbers and invisible characters.
 
 Before a file is written, the new text is read twice, by ymlio and by

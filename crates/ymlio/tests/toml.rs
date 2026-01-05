@@ -114,6 +114,10 @@ fn a_typo_gets_the_right_key() {
 #[test]
 fn other_commands_do_not_touch_toml() {
     let place = place();
+    place.write(
+        "later/Cargo.toml",
+        "[package]\n{% if x %}\nname = \"{{ x }}\"\n{% endif %}\n",
+    );
     for command in [
         vec!["split", "one/Cargo.toml"],
         vec!["check", "one/Cargo.toml", "one"],
@@ -124,6 +128,9 @@ fn other_commands_do_not_touch_toml() {
         vec!["move", "one/Cargo.toml", "package.name", "dependencies.name"],
         vec!["move", "*/Cargo.toml", "package.name", "dependencies.name"],
         vec!["split", "one/Cargo.toml", "--json"],
+        vec!["validate", "one/Cargo.toml"],
+        vec!["validate", "later/Cargo.toml"],
+        vec!["validate", "--schema", "one/Cargo.toml", "two/a.yml"],
         vec!["combine", "--into", "one/Cargo.toml", "one"],
     ] {
         let message =

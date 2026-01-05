@@ -21,6 +21,7 @@ What changed for users of ymlio, the newest version first.
 - `rename` changes a key in TOML files, and a table in all its headers. `set --tag`, `paths --depth` and `--format json` work there too.
 - For TOML, `get` and `paths` print JSON too, `set` writes a version for Cargo or Python as a text, and a path can have the quotes of the
   file, as in `target.'cfg(unix)'.dependencies.libc`.
+- In an editor, `ymlio lsp` also shows the findings of `lint` in TOML files and renames keys there.
 - In an editor, `ymlio lsp` offers the keys and values that fit at the cursor, in objects of Kubernetes, Compose files, and workflows and
   actions of GitHub, also while the file has a mistake. If you ask about a key, it says what the key is for
   ([more](docs/editors.md#keys-and-values-while-you-type)).

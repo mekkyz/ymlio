@@ -214,14 +214,15 @@ impl Source {
 
     /// True for a template that can only be read after it has run.
     pub(crate) fn is_for_later(&self) -> bool {
-        lint_as(self.text.as_bytes(), json_of(&self.name), &[]).is_ok_and(|report| report.template.is_some())
+        !reads_as_toml(&self.name, &self.text)
+            && lint_as(self.text.as_bytes(), json_of(&self.name), &[]).is_ok_and(|report| report.template.is_some())
     }
 
     /// For one of many files. `None` for a template, also if it can only be read after it has run.
     pub(crate) fn tree_unless_template(&self) -> Result<Option<Tree<'_>>> {
         match self.any_tree() {
             Ok(tree) => Ok(Some(tree).filter(|tree| !tree.is_template())),
-            Err(_) if !reads_as_toml(&self.name, &self.text) && self.is_for_later() => Ok(None),
+            Err(_) if self.is_for_later() => Ok(None),
             Err(failure) => Err(failure),
         }
     }

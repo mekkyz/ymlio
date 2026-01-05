@@ -3,10 +3,11 @@
 use super::hover::Form;
 use super::message::{Field, Places};
 use super::schemas::Fit;
+use super::{Language, TOML};
 use std::collections::{HashMap, HashSet};
 use ymlio_core::json::string;
 use ymlio_core::lint::{AnyRule, Finding, Report, Rule, likely_text};
-use ymlio_core::{DoubleKey, Json, Place, Problem, Span, lint, parse_as};
+use ymlio_core::{DoubleKey, Place, Problem, Span, Tree, lint, parse_as, parse_named};
 
 /// An editor gets all of them again after each change, and 100,000 are 28 MB.
 const MOST_FINDINGS: usize = 1000;
@@ -70,7 +71,7 @@ const START: Place = Place {
 pub(super) struct Shown<'t> {
     pub uri: &'t str,
     pub text: &'t str,
-    pub json: Json,
+    pub language: Language,
     pub places: &'t Places<'t>,
     abilities: Abilities,
     /// For each key that is there again, the range of the first one.
@@ -80,17 +81,25 @@ pub(super) struct Shown<'t> {
 impl<'t> Shown<'t> {
     pub(super) fn new(
         uri: &'t str,
-        (text, json): (&'t str, Json),
+        (text, language): (&'t str, Language),
         places: &'t Places<'t>,
         abilities: Abilities,
     ) -> Shown<'t> {
         Shown {
             uri,
             text,
-            json,
+            language,
             places,
             abilities,
             first_keys: HashMap::new(),
+        }
+    }
+
+    pub(super) fn tree(&self) -> Tree<'t> {
+        if self.language.is_toml {
+            parse_named(TOML, self.text)
+        } else {
+            parse_as(self.text, self.language.json)
         }
     }
 
@@ -100,7 +109,7 @@ impl<'t> Shown<'t> {
         if !self.abilities.jumps || twice.is_empty() {
             return self;
         }
-        let tree = parse_as(self.text, self.json);
+        let tree = self.tree();
         let keys = tree.double_keys().into_iter();
         let spans =
             keys.map(|DoubleKey { first, second }| (tree.node(first).span, tree.node(second).span.start as usize));

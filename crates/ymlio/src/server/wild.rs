@@ -15,12 +15,13 @@ use ymlio_core::lint::{Finding, Rule, lint_all};
 use ymlio_core::text::break_length;
 use ymlio_core::{Json, parse_as};
 
-const FILES: [(&str, Json); 5] = [
+const FILES: [(&str, Json); 6] = [
     ("file:///compose.yml", Json::Never),
     ("file:///t.json", Json::Expected),
     ("file:///tsconfig.json", Json::WithComments),
     ("file:///package.json", Json::Plain),
     ("file:///t.jsonl", Json::Lines),
+    ("file:///t.toml", Json::Never),
 ];
 /// Lines with a finding that are asked for offers.
 const MOST_LINES: usize = 6;
@@ -278,6 +279,7 @@ mod tests {
             "{\n  \"a\": 1\n  \"b\": \"http://x\" // no\n}\n",
             "{\"a\": \"x // y, \"b\": 12345678901234567890, \"a\": \"\u{200b}\"}\n",
             "{\"a\": 1 /* x, \"b\": 2}\n",
+            "[a]\nb = 1.10\nb = \"\u{200b}\u{1f389}\" # x\r\n[a.\"\u{e4}\"]\nc = [no\n",
             "{\"a\": 1}\n{\"a\": 1,}\n{\"a\": 'x'}\n",
         ] {
             play_input(text.as_bytes());
