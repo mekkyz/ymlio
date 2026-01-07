@@ -93,6 +93,8 @@ changed broken.yml (1 line changed)
 no findings in 1 file
 ```
 
+It writes nothing in a file with a merge conflict, or if a `//` in JSON could be a comment or a part of a text. A note says so then.
+
 For a build server there are two other forms, and `-` checks what another program prints:
 
 <!-- not run: made for GitHub, and the last one needs helm -->

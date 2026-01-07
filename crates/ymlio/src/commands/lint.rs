@@ -2,7 +2,7 @@
 
 use super::many::is_several;
 use super::{Entry, Group, dry_run, option, switch};
-use crate::broken::{Broken, Row, explain, explain_written, is_conflict};
+use crate::broken::{Broken, Row, as_lint_reads, explain, explain_written, is_conflict, is_safe};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, json_of, read, settle, shown_name};
@@ -184,22 +184,19 @@ fn repair(call: &Call, name: &str) -> Result<()> {
     settle(name)?;
     let source = Source::read(call, name)?;
     let json = json_of(name);
-    let named = parse_named(name, &source.text);
-    let is_read_as_json = named.problems().is_empty() && json != Json::Lines && is_broken(&source.text, json);
-    let tree = if is_read_as_json {
-        parse_only_json(&source.text)
-    } else {
-        named
-    };
+    let tree = as_lint_reads(&source.text, json);
     if tree.problems().is_empty() {
         say_note(format!("{name} can be read, so there is nothing to repair"));
         return Ok(());
     }
     let best = tree.repairs().into_iter().next();
-    let best = best.filter(|best| !is_conflict(&tree) && tree.read_again(&best.text).problems().is_empty());
+    let is_known = best.is_some();
+    let best = best.filter(|best| !is_conflict(&tree) && is_safe(&tree, best, json));
     let (Some(best), Some(written)) = (best, explain_written(name, &tree)) else {
         let reason = if is_conflict(&tree) {
             "one side of a merge conflict would be lost, so choose one yourself"
+        } else if is_known {
+            "the possible repair could change a comment or leave a mistake"
         } else {
             "no repair is known"
         };
@@ -208,12 +205,6 @@ fn repair(call: &Call, name: &str) -> Result<()> {
     };
     say_explanations(vec![Some(written)]);
     save(name, &source.text, &best.text)
-}
-
-/// The same question as the rule `syntax`.
-fn is_broken(text: &str, json: Json) -> bool {
-    lint_as(text.as_bytes(), json, &[])
-        .is_ok_and(|report| report.findings.iter().any(|finding| finding.rule == Rule::Syntax))
 }
 
 fn format(call: &Call) -> Result<Format> {
