@@ -1,7 +1,7 @@
 # Change JSON files and keep their comments
 
 `ymlio get`, `set`, `delete`, `rename`, `move`, `sort`, `edit`, `patch` and `lint` work in JSON files too, also with `//`, `/* */` and a comma
-behind the last entry.
+behind the last entry. [The comparison](comparison.md#json-with-comments) shows what other tools do with such files.
 
 <!-- file: tsconfig.json -->
 ```json
