@@ -209,6 +209,27 @@ k8s/web.yml:5:3: replcias is no key of spec in a Deployment. Did you mean replic
 }
 
 #[test]
+fn a_folder_can_have_signs_that_end_an_address() {
+    // Windows allows no question mark in a name
+    let more: &[&str] = if cfg!(windows) { &[] } else { &["what?"] };
+    for folder in ["C#", "100%", "a%20b", "a%23b"].iter().chain(more) {
+        let place = Workplace::new(&[]);
+        place.write(&format!("{folder}/schema.json"), SCHEMA);
+        place.write(&format!("{folder}/parts/ports.json"), PORTS);
+        place.write(&format!("{folder}/a.yml"), "ports: [x]\n");
+        let (file, schema) = (format!("{folder}/a.yml"), format!("{folder}/schema.json"));
+        let ran = place.run(&["validate", &file, "--schema", &schema]);
+        let message = "ports[0] is a text, but it has to be a whole number.";
+        assert!(
+            ran.code == 1 && ran.output.contains(message),
+            "{folder}: {}{}",
+            ran.output,
+            ran.messages
+        );
+    }
+}
+
+#[test]
 fn nothing_is_missing_in_a_patch_for_kustomize() {
     let patch = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nspec: {replicas: 3, template: {metadata: \
                  {labels: {app: web}}}}\n";

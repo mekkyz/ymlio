@@ -39,10 +39,7 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
   YAML at the top instead. So the exit code can be 0 and not 1. A page without YAML at the top is left out with a note. A page that 1.0
   could read as a whole is checked as in 1.0.
 
-There are two more for the flag `--repair` of `lint`, which is new in 1.3
-- It changes nothing in a JSON file if it would still have a mistake, or if a `//` could be a comment or a part of a text. The exit code is 1
-  then.
-- It never changes the text of a Markdown file, only the YAML at the top.
+`lint --repair` is new in 1.3, and with 1.4 it never changes the text of a Markdown file, only the YAML at the top.
 
 Most other calls with a Markdown file ended with an error in 1.0 and work now, for example `ymlio get post.md title` and
 `ymlio get 'docs/*.md' title`. A call that worked gives the same output and writes the same file.

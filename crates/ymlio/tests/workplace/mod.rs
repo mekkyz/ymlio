@@ -6,7 +6,7 @@ pub(crate) mod json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{PathBuf, absolute};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -31,7 +31,7 @@ impl Workplace {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("commands-{}-{number}", std::process::id());
         let place = Workplace {
-            root: Path::new(env!("CARGO_TARGET_TMPDIR")).join(name),
+            root: absolute(env!("CARGO_TARGET_TMPDIR")).unwrap().join(name),
             environment: Vec::new(),
         };
         for folder in ["files", "temporary", "home"] {
