@@ -76,8 +76,8 @@ The schemas have the Apache License 2.0. Its text and the names of the projects 
 ## Container images
 
 [Dockerfile](../Dockerfile) makes two images. `latest` and `1.2.3` hold only the program. `alpine` and `1.2.3-alpine` also have a shell, because
-a job of GitLab runs inside of its image. Compressed, the first one has about 3 MB and the second one 7 MB. git would double that, so a job
-that needs it runs `apk add git`.
+a job of GitLab runs inside of its image. Compressed, the first one has about 5 MB and the second one 9 MB. git would nearly double that,
+so a job that needs it runs `apk add git`.
 
 The tests build both and start them with [test-image.sh](test-image.sh), as GitLab does it. [test.yml](../.github/workflows/test.yml) shows how
 to do that on your own computer.
