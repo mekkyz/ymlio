@@ -25,7 +25,7 @@ ymlio set k8s spec.replicas 3 --where kind=Deployment
 ymlio set k8s '[**].containers[*].tty' true --without '[**].containers[*].tty' --create   # only where it is missing
 ymlio set k8s '[**].image' ghcr.io/shop/web:2.0 --where '[**].image=ghcr.io/shop/web:1.9' # only this old value
 ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.1' --tag                                     # a new tag for many images
-ymlio delete k8s/shop.yml --document Service/web                                          # one of several objects
+ymlio delete k8s/shop.yml --document Service/web --whole                                  # one of several objects
 ```
 
 - `[*]` is every entry, `[**]` any depth, `containers[name=web]` the item with this name. Such paths need single quotes in a shell. A key

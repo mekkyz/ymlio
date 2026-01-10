@@ -22,9 +22,8 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
 
 - [SKILL.md](skills/ymlio/SKILL.md) has the usual commands for AI agents, in the open form that many of them read.
   [How to use it](docs/scripts-and-agents.md#tell-an-agent-about-it)
-- `delete` with `--document` and without a path removes [a whole document](docs/documents.md#delete-an-object) and the comments in it, as in
-  `ymlio delete k8s.yml --document Service/web`. Before, this was an error, so put the path in quotes if it comes from a variable. Then an
-  empty one still is.
+- `delete` with `--document` and `--whole` removes [a whole document](docs/documents.md#delete-an-object) and the comments in it, as in
+  `ymlio delete k8s.yml --document Service/web --whole`.
 - `ymlio delete FILE:LINE` also takes one of two equal keys, which every command refused before. A note says so if it is the last one, which
   most programs read. The message about two equal keys names the command.
 - `rename`, `move` and `sort` take a folder, `[*]`, `--where` and `--without` as `set` does. For `move`, a `[*]` in the new path is the same

@@ -58,7 +58,7 @@ pub(crate) fn front_page(ink: Ink) -> String {
          'ports[+]' is a new item at the end, patch puts one in the middle.\n  \
          A text stays a text. For a new key, VALUE can be '{{a: 1, b: [2]}}'.\n  \
          set --tag gives images a new tag and keeps their names, such as 'shop/*:2.1'.\n  \
-         delete takes the comments of an entry along. With --document and no path, all of it goes.\n  \
+         delete takes the comments of an entry along. With --document and --whole, all of it goes.\n  \
          -n shows the changed lines and writes nothing.\n",
         ink.paint(Colour::Grey, "Good to know for set and delete")
     ));

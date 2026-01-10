@@ -104,7 +104,7 @@ $ cat events.jsonl
 {"text": "end"}
 ```
 
-`ymlio delete events.jsonl --document 2` removes a whole line. A new value always stays on its line. Such lines are also read in a `.json`
+`ymlio delete events.jsonl --document 2 --whole` removes a whole line. A new value always stays on its line. Such lines are also read in a `.json`
 file, in standard input and in a file with a name that ymlio does not know, such as `app.log`, if each line is a whole map or list. Comments are refused.
 
 ## One file for each key

@@ -31,7 +31,7 @@ services:
 | To | Command |
 |---|---|
 | change one kind of object | `ymlio set k8s spec.replicas 3 --where kind=Deployment` |
-| change one object of a file, or remove it | `ymlio delete k8s/shop.yml --document Service/web` |
+| remove one object of a file | `ymlio delete k8s/shop.yml --document Service/web --whole` |
 | change a value only where it is still the old one | `ymlio set ci.yml '[**].uses' actions/checkout@v5 --where '[**].uses=actions/checkout@v4'` |
 | add a key where it is missing | `ymlio set k8s '[**].containers[*].tty' true --without '[**].containers[*].tty' --create` |
 | give images a new tag | `ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.0' --tag` |

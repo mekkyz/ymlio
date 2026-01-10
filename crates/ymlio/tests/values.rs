@@ -1794,7 +1794,7 @@ fn the_last_item_is_shown_and_a_whole_document_goes() {
         "k8s.yml",
         "kind: Pod\nmetadata: {name: web}\n---\nkind: Service\nmetadata: {name: web}\nports: [80, 443]\n",
     )]);
-    let delete = ["delete", "k8s.yml", "--document", "Service/web"];
+    let delete = ["delete", "k8s.yml", "--document", "Service/web", "--whole"];
     let last = place.run(&["get", "k8s.yml", "ports[-1]"]);
     last.expect(2, "", &["ymlio get --path k8s.yml 'ports[*]' lists them"]);
     let note = "note: k8s.yml: document 2, Service/web, is deleted\n";
@@ -1802,11 +1802,34 @@ fn the_last_item_is_shown_and_a_whole_document_goes() {
     trial.says(0, &[note, "dry run, nothing was written (4 lines removed"]);
     place.run(&delete).says(0, &[note, "changed k8s.yml (4 lines removed"]);
     assert_eq!(place.read("k8s.yml"), "kind: Pod\nmetadata: {name: web}\n");
-    let only = place.run(&["delete", "k8s.yml", "--document", "1"]);
+    let only = place.run(&["delete", "k8s.yml", "--document", "1", "--whole"]);
     only.expect(2, "", &["this is the only document", "delete the file instead"]);
     place
-        .run(&["delete", ".", "--document", "1"])
+        .run(&["delete", ".", "--document", "1", "--whole"])
         .expect(2, "", &["--document is for one file"]);
+}
+
+/// A variable of a script can be empty by mistake.
+#[test]
+fn no_document_goes_without_the_flag_for_it() {
+    const TEXT: &str = "a: 1\n---\nb: 2\n";
+    let place = Workplace::new(&[("f.yml", TEXT)]);
+    let missing = ["PATH is missing", "tip: --whole removes the whole document"];
+    for (more, messages) in [
+        (&["--document", "2"][..], &missing[..]),
+        (&["--document", "2", "-n"], &missing),
+        (&[], &["PATH is missing"]),
+        (&["--whole"], &["--whole needs --document"]),
+        (&["b", "--document", "2", "--whole"], &["so it takes no path"]),
+        (&["", "--document", "2"], &["this is the whole document"]),
+    ] {
+        let ran = place.run(&[&["delete", "f.yml"], more].concat());
+        ran.expect(2, "", messages);
+        assert_eq!(place.read("f.yml"), TEXT, "{more:?}");
+    }
+    let json = place.run(&["delete", "f.yml", "--document", "2", "--format", "json"]);
+    assert_eq!(json.code, 2);
+    assert!(json.output.contains("\"command\": null"), "{}", json.output);
 }
 
 #[test]
@@ -1814,7 +1837,7 @@ fn only_one_document_is_deleted_at_a_time() {
     const TEXT: &str = "a: 1\n---\na: 1\n---\na: 1\nc: 1\n";
     let place = Workplace::new(&[("f.yml", TEXT)]);
     let both = ["--document", "1", "--document", "3"];
-    let ran = place.run(&[&["delete", "f.yml"], &both[..]].concat());
+    let ran = place.run(&[&["delete", "f.yml", "--whole"], &both[..]].concat());
     ran.expect(
         2,
         "",
@@ -1826,6 +1849,6 @@ fn only_one_document_is_deleted_at_a_time() {
     ran.says(0, &["changed f.yml (1 line removed"]);
     assert_eq!(place.read("f.yml"), "a: 1\n---\na: 1\n---\nc: 1\n");
     // without a kind and a name
-    let ran = place.run(&["delete", "f.yml", "--document", "1"]);
+    let ran = place.run(&["delete", "f.yml", "--document", "1", "--whole"]);
     ran.says(0, &["note: f.yml: document 1 is deleted\n"]);
 }
