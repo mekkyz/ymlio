@@ -25,7 +25,11 @@ pub(super) fn hidden_notes(before: &Tree, after: &Tree) -> Vec<Note> {
     if before.text() == after.text() || !after.text().contains("<<") {
         return Vec::new();
     }
-    let (old_takers, takers) = (takers(before), takers(after));
+    let new_takers = takers(after);
+    if !can_have_new_key(before, after, &new_takers) {
+        return Vec::new();
+    }
+    let (old_takers, takers) = (takers(before), new_takers);
     let same = same_maps(before, after);
     let same_after: HashMap<NodeId, NodeId> = same.iter().map(|(new, old)| (*old, *new)).collect();
     let mut losses: BTreeMap<(u32, NodeId), Loss> = BTreeMap::new();
@@ -99,6 +103,28 @@ fn takers(tree: &Tree) -> Vec<Taker> {
         }
     }
     found
+}
+
+/// False if the maps that others take in have only their old keys. Then nothing has to be compared.
+fn can_have_new_key(before: &Tree, after: &Tree, takers: &[Taker]) -> bool {
+    let mut old_maps: HashMap<&str, Vec<NodeId>> = HashMap::new();
+    for id in before.roots().flat_map(|root| before.below(root)) {
+        if let Some(name) = before.anchor(id) {
+            old_maps.entry(name).or_default().push(id);
+        }
+    }
+    let sources: HashSet<NodeId> = takers.iter().flat_map(|(_, sources)| sources).copied().collect();
+    sources.into_iter().any(|source| {
+        let Some(name) = after.anchor(source) else { return true };
+        match old_maps.get(name).map(Vec::as_slice) {
+            None => false,
+            Some([old]) => {
+                let known: HashSet<_> = named(before, *old).map(|(name, _)| name).collect();
+                named(after, source).any(|(name, _)| !known.contains(&name))
+            }
+            Some(_) => true,
+        }
+    })
 }
 
 /// The maps that are at the same place in both texts, the new one first.
