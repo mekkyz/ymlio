@@ -5,6 +5,7 @@ use super::changes::{
     there_is,
 };
 use super::image_tag::{self, NewTag};
+use super::json_values::without_pointer;
 use super::questions::entries;
 use super::targets::{Seen, Targets, several_documents};
 use crate::command_line::{Call, example, shell_word};
@@ -533,7 +534,12 @@ impl Changing<'_> {
         editor: &mut Editor,
     ) -> Result<Vec<ChangedValue>> {
         let new = self.move_entries(wanted, found, to, editor)?;
-        let changed = found.iter().zip(new).filter(|((_, path), new)| path != new);
+        // a and /a are the same place
+        let is_moved = |((document, path), new): &(&(usize, Path), Path)| {
+            let [old, new] = [path, new].map(|path| without_pointer(self.tree, *document, path));
+            old != new
+        };
+        let changed = found.iter().zip(new).filter(is_moved);
         let value = |((document, path), new): (&(usize, Path), Path)| ChangedValue {
             document: *document,
             line: old_value(self.tree, *document, path).unzip().0.unwrap_or_default(),
