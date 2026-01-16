@@ -299,3 +299,18 @@ fn many_files_get_only_a_few_notes() {
     ran.says(0, &["note: 3 more files with the old name in other places\n"]);
     assert_eq!(ran.messages.matches("a is also at b").count(), 5, "{}", ran.messages);
 }
+
+#[test]
+fn a_key_that_is_there_twice_is_not_renamed_already() {
+    let text = "c: {q: 1, q: 2, z: 3}\n";
+    let place = Workplace::new(&[("k/a.yml", text)]);
+    for call in [["rename", "c.q", "z"], ["move", "c.q", "c.z"]] {
+        let [command, old, new] = call;
+        for file in ["k", "k/a.yml"] {
+            let ran = place.run(&[command, file, old, new]);
+            ran.says(2, &["the key c.q appears twice"]);
+            assert!(!ran.messages.contains("already"), "{}", ran.messages);
+        }
+    }
+    assert_eq!(place.read("k/a.yml"), text);
+}
