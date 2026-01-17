@@ -13,6 +13,13 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
   them. In 1.0, it wrote the value without quotes there. `--yaml` still does. Nothing is different for a value of Helm, such as
   `{{ .Values.image }}`, and in a file that has one.
 
+**Version 1.2 makes three small ones more**
+- `why` does not say "every program" any more for a value that comes through a merge key `<<`, because js-yaml 5 and the npm package `yaml`
+  only know it with an option.
+- `paths` with a folder lists both values of a key that is there twice in one map. In 1.1, it was only the first one.
+- With a pattern such as `f/**/*.yml`, `get`, `paths`, `set -n` and `delete -n` list a file in a folder with a name such as `x.yml` once. In
+  1.1, it was there twice.
+
 **Version 1.3 makes these exceptions**, all but the first three for JSON files, because the result was wrong or was not JSON any more
 - If one `set` gives an anchor (`&name`) and its alias (`*name`) the same new value, the alias stays, because it has this value then. In
   1.0, the value was written there too, and in a template with lines such as `{{- if }}` it still is.

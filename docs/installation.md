@@ -18,7 +18,7 @@ and delete the program to remove it. You can also choose the version and the fol
 
 <!-- not run: loads from the internet, packaging/test-install.sh tries it with a small server -->
 ```sh
-curl -fsSL https://ymlio.com/install.sh | YMLIO_VERSION=1.1.2 YMLIO_FOLDER=~/bin sh
+curl -fsSL https://ymlio.com/install.sh | YMLIO_VERSION=1.2.0 YMLIO_FOLDER=~/bin sh
 ```
 
 This works on macOS 11 or newer. If you download a file with a browser instead, macOS probably blocks it, because ymlio is not notarised by
@@ -99,10 +99,10 @@ with the newer file in the same way.
 
 <!-- not run: changes the system -->
 ```sh
-sudo apt install ./ymlio_1.1.2_amd64.deb
-sudo dnf install ./ymlio-1.1.2-1.x86_64.rpm
-sudo zypper install --allow-unsigned-rpm ./ymlio-1.1.2-1.x86_64.rpm
-sudo apk add --allow-untrusted ./ymlio_1.1.2_x86_64.apk
+sudo apt install ./ymlio_1.2.0_amd64.deb
+sudo dnf install ./ymlio-1.2.0-1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./ymlio-1.2.0-1.x86_64.rpm
+sudo apk add --allow-untrusted ./ymlio_1.2.0_x86_64.apk
 ```
 
 ## mise
@@ -112,7 +112,7 @@ sudo apk add --allow-untrusted ./ymlio_1.1.2_x86_64.apk
 mise use --global github:mekkyz/ymlio
 ```
 
-mise takes a new version only a day after its release. If you name the version, as in `github:mekkyz/ymlio@1.1.2`, you get it at once.
+mise takes a new version only a day after its release. If you name the version, as in `github:mekkyz/ymlio@1.2.0`, you get it at once.
 `mise upgrade` updates it, and `mise unuse` with the same name removes it.
 
 ## Tab completion
@@ -169,7 +169,7 @@ Each file is signed on GitHub while it is built. [gh](https://cli.github.com) te
 
 <!-- not run: needs a release -->
 ```sh
-gh attestation verify ymlio-1.1.2-linux-x86_64.tar.gz --repo mekkyz/ymlio
+gh attestation verify ymlio-1.2.0-linux-x86_64.tar.gz --repo mekkyz/ymlio
 ```
 
 You can also [build the same file yourself or look for known vulnerabilities](../SECURITY.md#check-what-is-in-a-release).
