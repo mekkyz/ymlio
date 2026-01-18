@@ -94,7 +94,9 @@ fn run(call: &Call) -> Result<Answer> {
     }
     if wanted.is_empty() {
         // the path can be a variable of a script that is empty by mistake
-        let tip = call.is_given("document").then_some("--whole removes the whole document");
+        let tip = call
+            .is_given("document")
+            .then_some("--whole removes the whole document");
         return Err(Failure::wrong_use("PATH is missing").tip(tip.unwrap_or_default()));
     }
     let request = Request {
