@@ -18,7 +18,7 @@ All paths refer to the file as it is now, so `a[0]` `a[1]` are the first two ite
 
 `--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries: with the path `services[*].ports`, `--without` `services[*].restart` is about the services that have no restart.
 
-`--whole` removes the document of `--document` with its comments. One at the top of the file stays, or a note says that it goes. `FILE:LINE` is the value on this line, also one of two equal keys. With `-` as `FILE`, the text is printed.
+`--whole` removes the document of `--document` with its comments. `FILE:LINE` is the value on this line, also one of two equal keys. `-` as `FILE` prints the text.
 
 ## Examples
 

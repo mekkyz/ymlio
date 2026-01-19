@@ -38,9 +38,8 @@ then the entries are removed in all files that have them, or in none.
 they choose entries: with the path 'services[*].ports', --without
 'services[*].restart' is about the services that have no restart.
 
---whole removes the document of --document with its comments. One at the top of
-the file stays, or a note says that it goes. FILE:LINE is the value on this
-line, also one of two equal keys. With - as FILE, the text is printed.",
+--whole removes the document of --document with its comments. FILE:LINE is the
+value on this line, also one of two equal keys. - as FILE prints the text.",
     usage: "FILE PATH... [OPTIONS]\nFILE:LINE [OPTIONS]\nFILE --document NUMBER|NAME --whole [OPTIONS]",
     examples: "
   ymlio delete compose.yml services.db --dry-run
