@@ -2,6 +2,7 @@
 
 use super::Book;
 use super::checker::{Checker, Found, Mistake, Outcome};
+use super::names::unknown_in_object;
 use super::report::{Rule, findings, misspelled, wrong_kind};
 use super::sources::{At, Draft, Sources};
 use crate::lint::{Finding, add_line_hashes};
@@ -234,7 +235,13 @@ impl<'t> Kinds<'t> {
         if role < likely && outcome.found.iter().any(lacks_key) {
             compared.parts.push(name);
         }
-        compared.findings.extend(findings(&checker, outcome.found));
+        let mut found = findings(&checker, outcome.found);
+        // a patch uses names that another file has
+        if let Some((_, kind)) = checker.object.as_ref().filter(|_| checker.role == Role::Whole) {
+            found.extend(unknown_in_object(tree, object, kind));
+            found.sort_by_key(|finding| finding.place.offset);
+        }
+        compared.findings.extend(found);
     }
 
     /// Such as `apiVesion`. Without the right key, nobody would compare the object. True if there is one.

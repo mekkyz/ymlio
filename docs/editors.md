@@ -205,6 +205,9 @@ cursor. The ones that have to be there come first, and the ones that are there a
 `imagePullPolicy`, `restart` or `runs-on`, it offers the values that are allowed or usual. Beside each key you see its type and what it is
 for, in the words of the project that made it.
 
+Names from the file itself are offered too: the other jobs behind `needs`, what is below `services`, `networks`, `volumes` and `secrets` in a
+Compose file, the volumes of a pod in `volumeMounts`, and its labels in a `selector`.
+
 This also works while a line is only half written, and with a mistake in another line. If a mistake or a template makes it unsure what
 belongs at the cursor, you get no offers. There are none for a file that names a schema of its own either.
 
@@ -253,7 +256,7 @@ refused. If the old name is also in other places, such as in `depends_on`, a mes
 ## Leave out rules
 
 Write `--ignore` behind `lsp`, with [the names of the rules](lint.md). The ones for schemas are `unknown-key`, `missing-key`, `wrong-type`,
-`wrong-value`, `wrong-number`, `wrong-length`, `wrong-form`, `same-item` and `forbidden`.
+`wrong-value`, `wrong-number`, `wrong-length`, `wrong-form`, `same-item`, `forbidden` and `unknown-name`.
 
 ```lua
 cmd = { 'ymlio', 'lsp', '--ignore', 'boolean-word,lost-zero' },

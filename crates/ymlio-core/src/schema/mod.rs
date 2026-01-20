@@ -3,6 +3,7 @@
 mod branches;
 mod checker;
 mod kinds;
+mod names;
 mod number;
 mod pattern;
 mod places;
@@ -14,6 +15,7 @@ mod values;
 mod wanted;
 
 pub use kinds::{Compared, Kinds, Role, defines_kinds};
+pub use names::{Program, names_at, unknown_names};
 pub use report::Rule;
 pub use sources::Draft;
 pub use wanted::{Wanted, WantedKey, can_have_more};

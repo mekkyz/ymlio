@@ -38,8 +38,8 @@ properties:
       - {type: object, properties: {context: {type: string}, target: {type: string}}, additionalProperties: false}
 ";
 
-#[test]
 #[cfg(feature = "patterns")]
+#[test]
 fn each_finding_says_what_is_wrong_and_what_helps() {
     for (text, expected) in [
         ("image: x\nports: [80, 80:80]\nreplicas: 2\nrestart: no\nbuild: .\n", ""),
@@ -205,8 +205,8 @@ fn a_schema_can_leave_room_for_keys_that_come_later() {
     assert_eq!(notes[1].message, expected);
 }
 
-#[test]
 #[cfg(feature = "patterns")]
+#[test]
 fn no_message_shows_a_value() {
     let text = "image: {hunter2: hunter3}\nports: hunter2\nreplicas: hunter2\nrestart: hunter2\nname: HUNTER2 hunter2\n\
                 labels: {a: [hunter2]}\nbuild: {context: [hunter2]}\n";
@@ -215,8 +215,8 @@ fn no_message_shows_a_value() {
     assert!(!found.concat().to_lowercase().contains("hunter"), "{found:#?}");
 }
 
-#[test]
 #[cfg(feature = "patterns")]
+#[test]
 fn the_nearest_form_is_meant() {
     let schema = "properties:
   step:
@@ -445,8 +445,8 @@ fn one_form_that_fits_is_enough() {
     assert_eq!(findings(schema, "a: 1\n"), [""; 0]);
 }
 
-#[test]
 #[cfg(feature = "patterns")]
+#[test]
 fn a_variable_can_be_any_value() {
     let schema =
         "properties: {a: {type: integer}, b: {enum: [x]}, c: {type: string, pattern: '^x$'}, d: {type: integer}}\n";

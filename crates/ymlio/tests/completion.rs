@@ -400,3 +400,44 @@ fn hover_says_what_the_schema_says() {
     assert!(desk.hover("d.yml", "jo¦bs: {}\n").starts_with("jobs\n"));
     desk.bye();
 }
+
+#[test]
+fn names_of_the_file_are_offered() {
+    let mut desk = Desk::new();
+    let jobs = "on: push\njobs:\n  build:\n    runs-on: x\n  lint:\n    runs-on: x\n  test:\n    needs:";
+    let shop = |used: &str| {
+        format!(
+            "services:\n  web:\n    {used}\n  db:\n    image: x\nnetworks:\n  back:\nvolumes:\n  data:\nsecrets:\n  key:\n    file: x\n"
+        )
+    };
+    let pod = |used: &str| {
+        format!("{DEPLOYMENT}          {used}\n      volumes:\n        - name: data\n          emptyDir: {{}}\n")
+    };
+    for (name, text, expected) in [
+        (WORKFLOW, format!("{jobs} ¦\n"), "build lint"),
+        (WORKFLOW, format!("{jobs} [build, l¦\n"), "lint"),
+        (WORKFLOW, format!("{jobs}\n      - build\n      - ¦\n"), "lint"),
+        ("compose.yml", shop("depends_on: [¦]"), "db"),
+        ("compose.yml", shop("depends_on:\n      ¦"), "db"),
+        ("compose.yml", shop("networks:\n      - b¦"), "back default"),
+        ("compose.yml", shop("secrets: [k¦]"), "key"),
+        ("d.yml", pod("volumeMounts:\n            - name: ¦"), "data"),
+    ] {
+        assert_eq!(desk.labels(name, &text).join(" "), expected, "{text}");
+    }
+    // an item can be the name of a volume, or a map with these keys
+    let volumes = desk.labels("compose.yml", &shop("volumes:\n      - d¦"));
+    assert_eq!(volumes.get(..2).unwrap(), ["data", "type"]);
+    let service = "---\napiVersion: v1\nkind: Service\nspec:\n  selector:\n    ¦\n";
+    let labels = DEPLOYMENT.replace(
+        "    spec:\n",
+        "    metadata:\n      labels:\n        app: web\n    spec:\n",
+    );
+    let label = desk.offers("d.yml", &format!("{labels}{service}"));
+    assert_eq!(label.first().map(|label| label.label.as_str()), Some("app"));
+    assert_eq!(
+        desk.labels("d.yml", &format!("{labels}{}", service.replace('¦', "app: ¦"))),
+        ["web"]
+    );
+    desk.bye();
+}

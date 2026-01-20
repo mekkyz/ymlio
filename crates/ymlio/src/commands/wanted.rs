@@ -2,9 +2,10 @@
 
 use super::built_in::BuiltIn;
 use super::judges::Judges;
+use super::names::program_of;
 use super::schema_files::named_in;
 use std::collections::HashMap;
-use ymlio_core::schema::{Wanted, WantedKey};
+use ymlio_core::schema::{Wanted, WantedKey, names_at};
 use ymlio_core::{NodeId, Tree};
 
 const MOST_SHOWN: usize = 10;
@@ -15,19 +16,38 @@ impl Judges<'_> {
         let Judges::BuiltIn { kinds, others } = self else {
             return None;
         };
-        let has_key = |wanted: &str| {
-            let roots = tree.documents().iter().filter_map(|document| document.root);
-            let mut keys = roots.flat_map(|root| tree.entries(root));
-            keys.any(|(key, _)| tree.value(key) == wanted)
+        let wanted = schema_for(file, tree)?;
+        let schema = others.iter().find(|(other, _)| *other == wanted);
+        let found = match schema {
+            Some((_, schema)) => schema.wanted(tree, value),
+            None => kinds.wanted(tree, value),
         };
-        let schema = match named_in(tree) {
-            Some((_, named)) => Some(BuiltIn::of_address(&named)?),
-            None => BuiltIn::of_file(file, has_key),
+        Some((wanted, found?))
+    }
+
+    /// The names of the file that fit at a key or a value, such as the other jobs of a workflow.
+    pub(crate) fn names_at(&self, file: &str, tree: &Tree, node: NodeId) -> Vec<String> {
+        let Judges::BuiltIn { kinds, .. } = self else {
+            return Vec::new();
         };
-        match others.iter().find(|(other, _)| Some(*other) == schema) {
-            Some((name, schema)) => Some((*name, schema.wanted(tree, value)?)),
-            None => Some((BuiltIn::Kubernetes, kinds.wanted(tree, value)?)),
+        match schema_for(file, tree) {
+            Some(BuiltIn::Kubernetes) => kinds.names_at(tree, node),
+            Some(schema) => program_of(schema).map_or(Vec::new(), |program| names_at(tree, node, program)),
+            None => Vec::new(),
         }
+    }
+}
+
+/// The schema for a file, Kubernetes if nothing else is said. `None` if the file names one that is not in ymlio.
+fn schema_for(file: &str, tree: &Tree) -> Option<BuiltIn> {
+    let has_key = |wanted: &str| {
+        let roots = tree.documents().iter().filter_map(|document| document.root);
+        let mut keys = roots.flat_map(|root| tree.entries(root));
+        keys.any(|(key, _)| tree.value(key) == wanted)
+    };
+    match named_in(tree) {
+        Some((_, named)) => BuiltIn::of_address(&named),
+        None => Some(BuiltIn::of_file(file, has_key).unwrap_or(BuiltIn::Kubernetes)),
     }
 }
 

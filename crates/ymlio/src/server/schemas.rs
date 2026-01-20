@@ -90,9 +90,22 @@ impl Schemas {
 
     /// What the schemas inside of ymlio say about a value of a text.
     pub(super) fn wanted(&self, uri: &str, tree: &Tree, value: NodeId) -> Option<(BuiltIn, Wanted)> {
-        let judges = self.known.get_or_init(|| Judges::built_in(built_in(), &[]).ok());
         let place = place_of(uri).unwrap_or_default();
-        judges.as_ref()?.wanted(&place.to_string_lossy(), tree, value)
+        self.judges()?.wanted(&place.to_string_lossy(), tree, value)
+    }
+
+    /// The names of a text that fit at one of its keys or values.
+    pub(super) fn names_at(&self, uri: &str, tree: &Tree, node: NodeId) -> Vec<String> {
+        let place = place_of(uri).unwrap_or_default();
+        let judges = self.judges().into_iter();
+        judges
+            .flat_map(|judges| judges.names_at(&place.to_string_lossy(), tree, node))
+            .collect()
+    }
+
+    fn judges(&self) -> Option<&Judges<'static>> {
+        let judges = self.known.get_or_init(|| Judges::built_in(built_in(), &[]).ok());
+        judges.as_ref()
     }
 
     /// The kind of a value and what the schema says about its key. `None` if that is nothing.
