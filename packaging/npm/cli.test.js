@@ -20,7 +20,7 @@ const WORK = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ymlio-")));
 const MODULES = path.join(WORK, "site/node_modules");
 const VERSION = /^version = "(.*)"$/m.exec(fs.readFileSync(path.join(ROOT, "Cargo.toml"), "utf8"))[1];
 
-const packed = spawnSync("python3", ["-", ROOT, VERSION, PROGRAM, path.join(MODULES, "@ymlio")], {
+const packed = spawnSync(IS_WINDOWS ? "python" : "python3", ["-", ROOT, VERSION, PROGRAM, path.join(MODULES, "@ymlio")], {
   input: `
 import pathlib, sys
 root, version, program, output = sys.argv[1:]

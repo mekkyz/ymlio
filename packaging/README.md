@@ -59,6 +59,15 @@ done
 
 After the first release that used it, the permission stays.
 
+## The modules for Python and JavaScript
+
+They have no packages of their own: `import ymlio` is in the package on PyPI, and `require("@ymlio/cli")` in the one on npm. So they need no
+other name and no other permission. [registries.py](registries.py) puts them into the packages with the version of the program, and
+[start-test.sh](start-test.sh) changes a file with both on every system before anything is public.
+
+The job `modules` of [test.yml](../.github/workflows/test.yml) runs all their tests on Linux, macOS and Windows, with the oldest versions of
+Python and Node that the pages name and with newer ones. If the pages name other versions one day, change them there too.
+
 ## Make the built-in schemas again
 
 `ymlio validate` has the schemas of Kubernetes, Compose and GitHub inside. The versions stand at the top of the script. For a new version

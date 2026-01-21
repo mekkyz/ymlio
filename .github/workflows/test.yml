@@ -41,8 +41,32 @@ jobs:
       - run: cargo test --locked --workspace --no-fail-fast
         env:
           YAML_TEST_SUITE: ${{ github.workspace }}/target/yaml-test-suite/src
-      - run: python3 packaging/python/test_ymlio.py
-      - run: node --test packaging/npm/cli.test.js
+
+  # The modules for Python and JavaScript, with the oldest version that they promise and with a newer one.
+  modules:
+    name: modules (${{ matrix.os }}, Python ${{ matrix.versions.python }}, Node ${{ matrix.versions.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        versions: [{ python: "3.8", node: 18 }, { python: "3.13", node: 22 }]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "${{ matrix.versions.python }}" }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "${{ matrix.versions.node }}", package-manager-cache: false }
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      - run: cargo build --locked --package ymlio
+      - run: python packaging/python/test_ymlio.py
+      - name: The module for JavaScript
+        if: ${{ !cancelled() }}
+        run: node --test packaging/npm/cli.test.js
 
   rules:
     runs-on: ubuntu-24.04
