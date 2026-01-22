@@ -1,15 +1,17 @@
-The schemas in this folder are made from the files of other projects by packaging/schemas.py, without their descriptions. The files with
--words.txt at the end have short parts of these descriptions, and the words that a value can be. They have the same licenses.
+The files in this folder are made from the files of other projects by packaging/schemas.py. They are changed: the schemas have no
+descriptions, and the files with -words.txt at the end have short parts of the descriptions and the words that a value can be.
 
-kubernetes.json and compose.json have the Apache License 2.0, which is in the file LICENSE in this folder.
+These files have the Apache License 2.0, which is in the file LICENSE in this folder:
 
-kubernetes.json: Kubernetes, Copyright The Kubernetes Authors
+kubernetes.json and kubernetes-words.txt: Kubernetes, Copyright The Kubernetes Authors
 https://github.com/kubernetes/kubernetes
 
-compose.json: The Compose Specification, Copyright 2020 The Compose Specification Authors
+compose.json and compose-words.txt: The Compose Specification, Copyright 2020 The Compose Specification Authors
+Copyright 2013-2018 Docker, Inc.
 https://github.com/compose-spec/compose-spec
 
-github-workflow.json and github-action.json have the MIT License. They come from two projects:
+github-workflow.json, github-workflow-words.txt, github-action.json and github-action-words.txt have the MIT License. They come from
+two projects:
 
 GitHub Actions Runner, Copyright (c) 2019 GitHub
 https://github.com/actions/runner
