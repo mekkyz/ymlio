@@ -42,7 +42,9 @@ check() { # TEXT PROGRAM...
 
 licences() { # TEXT FOLDER
   grep -q "Apache License" "$2/schemas/LICENSE" || { echo "$1: the licence of the schemas is missing"; exit 1; }
-  grep -q "Kubernetes" "$2/schemas/NOTICE" || { echo "$1: the NOTICE of the schemas is missing"; exit 1; }
+  for project in Kubernetes Compose GitHub; do
+    grep -q "$project" "$2/schemas/NOTICE" || { echo "$1: $project is not in the NOTICE of the schemas"; exit 1; }
+  done
 }
 
 # Windows has no unzip.
