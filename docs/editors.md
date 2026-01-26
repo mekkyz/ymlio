@@ -230,7 +230,7 @@ vim.o.completeopt = 'menuone,noselect,popup'
 | a colour such as `#fff`, or a star as in `*.example.com` | the same in quotes |
 | an invisible character | to delete it, or a normal space in its place |
 | a key, a value or a name with a typing mistake, such as `replcias` | the right one, if the finding asks "Did you mean ...?" |
-| a warning | a comment such as `# ymlio: ignore boolean-word`, which allows it on this line |
+| a warning, or a finding of a schema | a comment such as `# ymlio: ignore boolean-word`, which allows it on this line |
 
 A repair is a guess, so nothing changes before you ask for it. If it changes more than one line, it says how many. Only your editor writes
 the file, and its key for undo works as always. The first repair is the one that `ymlio lint FILE --repair` writes. In a merge conflict, that

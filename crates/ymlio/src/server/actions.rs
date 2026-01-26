@@ -172,7 +172,7 @@ impl Kept {
         let comments = self.comments.get_or_insert_with(|| {
             let tree = tree.get_or_insert_with(|| parse_as(text, json));
             let found = if json == Json::Never {
-                comments(tree, findings)
+                comments(tree, findings, (shown.uri, schemas))
             } else {
                 Vec::new()
             };
@@ -184,15 +184,22 @@ impl Kept {
 }
 
 /// A comment for each rule that has a finding on the line.
-fn comments(tree: &Tree, findings: &[Found]) -> Vec<Offer> {
+fn comments(tree: &Tree, findings: &[Found], (uri, schemas): (&str, &Schemas)) -> Vec<Offer> {
     let most = MOST_WORK.checked_div(2 * tree.text().len()).unwrap_or(0);
-    let of_lint = findings.iter().filter_map(|finding| match finding {
-        Found::Lint(finding) => Some(*finding).filter(|finding| !finding.rule.is_error()),
-        Found::Schema(_) => None,
-    });
-    let of_lint = of_lint.collect();
+    let (mut of_lint, mut of_validate) = (Vec::new(), Vec::new());
+    for finding in findings {
+        match finding {
+            Found::Lint(finding) => of_lint.push(*finding),
+            Found::Schema(finding) => of_validate.push(*finding),
+        }
+    }
+    of_lint.retain(|finding| !finding.rule.is_error());
     let lint = |text: &str| lint_all(text.as_bytes(), tree.json(), &[]).findings;
-    allowed_rules(tree, of_lint, &lint, most)
+    let compare = |text: &str| schemas.check(uri, text, tree.json()).findings;
+    let mut offers = allowed_rules(tree, of_lint, &lint, most);
+    let rest = most.saturating_sub(offers.len());
+    offers.extend(allowed_rules(tree, of_validate, &compare, rest));
+    offers
 }
 
 /// `check` gives the findings of another text.

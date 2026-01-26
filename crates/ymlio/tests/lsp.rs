@@ -1620,6 +1620,51 @@ fn a_wrong_name_is_not_offered_if_more_would_change() {
 }
 
 #[test]
+fn a_comment_can_allow_a_finding_of_validate() {
+    let place = Workplace::new(&[]);
+    let line = "    zebra: 1";
+    for (comment, title, expected) in [
+        (
+            "",
+            "Allow it on this line with # ymlio: ignore unknown-key",
+            " # ymlio: ignore unknown-key",
+        ),
+        (
+            " # why",
+            "Allow it on this line with # ymlio: ignore unknown-key",
+            " # why # ymlio: ignore unknown-key",
+        ),
+        (
+            " # ymlio: ignore boolean-word",
+            "Allow it on this line with # ymlio: ignore boolean-word, unknown-key",
+            " # ymlio: ignore boolean-word, unknown-key",
+        ),
+        (
+            " # ymlio: ignore missing-key",
+            "Allow it on this line with # ymlio: ignore missing-key, unknown-key",
+            " # ymlio: ignore missing-key, unknown-key",
+        ),
+    ] {
+        let text = |comment: &str| format!("services:\n  web:\n{line}{comment}\n    image: x\n");
+        let offers = offers_in(COMPOSE, &text(comment), 2);
+        assert_eq!(offers, [(title.to_string(), text(expected))]);
+        place.write("compose.yml", &text(expected));
+        place.run(&["validate", "compose.yml"]).expect(0, "", &["no findings"]);
+        place.run(&["lint", "compose.yml"]).expect(0, "", &["no findings"]);
+    }
+    // a finding of each kind on one line
+    let text = "services:\n  web: {zebra: no, tiger: 1}\n";
+    let titles: Vec<_> = offers_in(COMPOSE, text, 1).into_iter().map(|offer| offer.0).collect();
+    let expected = [
+        "Allow it on this line with # ymlio: ignore boolean-word",
+        "Allow all 2 on this line with # ymlio: ignore unknown-key",
+    ];
+    assert_eq!(titles.get(titles.len() - 2..).unwrap(), expected);
+    let json = "{\"apiVersion\": \"v1\", \"kind\": \"Pod\", \"zebra\": 1}";
+    assert_eq!(offers_in("file:///a.json", json, 0), []);
+}
+
+#[test]
 fn there_is_no_offer_that_could_do_harm() {
     let titles = |text: &str, line| offers_with("Write", text, line);
     // some editors do not see the end of a line there
