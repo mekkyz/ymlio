@@ -2,7 +2,7 @@
 
 use super::kinds::Kinds;
 use super::report::{Rule, finding_at};
-use crate::lint::{Finding, add_line_hashes};
+use crate::lint::{Finding, Meant, add_line_hashes};
 use crate::suggest::{closest, path_of};
 use crate::text::listed;
 use crate::tree::{Kind, NodeId, Tree};
@@ -148,12 +148,20 @@ fn finding(tree: &Tree, used: &Use) -> Finding<Rule> {
     } else {
         names.as_slice()
     };
-    let fix = match closest(&used.name, compared.iter().map(String::as_str)) {
+    let similar = closest(&used.name, compared.iter().map(String::as_str));
+    let fix = match similar {
         Some(name) => format!("Did you mean {name}?"),
         None if names.is_empty() => format!("Add it to {place}."),
         None => format!("{place} has {}.", listed(names, MOST_SHOWN)),
     };
-    finding_at(tree, Rule::UnknownName, used.node, message, fix)
+    let mut finding = finding_at(tree, Rule::UnknownName, used.node, message, fix);
+    let value = tree.value(used.node);
+    finding.meant = similar.map(|name| Meant {
+        name: name.into(),
+        // behind the name of a volume stands its place
+        text: format!("{name}{}", value.strip_prefix(&*used.name).unwrap_or_default()),
+    });
+    finding
 }
 
 fn names_of(uses: &[Use], node: NodeId) -> Vec<String> {
@@ -378,14 +386,20 @@ fn other_labels(tree: &Tree, object: NodeId, kind: &str) -> Vec<Finding<Rule>> {
             .filter(|wanted| !is_open(wanted) && !has(wanted));
         let found = wrong.map(|wanted| {
             let message = format!("{} is no label of the template.", path_of(tree, wanted.key));
-            let fix = match labels.iter().find(|label| label.name == wanted.name) {
-                Some(_) => "It has another value there.".to_string(),
-                None => match closest(&wanted.name, labels.iter().map(|label| &*label.name)) {
-                    Some(name) => format!("Did you mean {name}?"),
-                    None => "Both need the same labels.".to_string(),
-                },
+            let is_there = labels.iter().any(|label| label.name == wanted.name);
+            let names = labels.iter().map(|label| &*label.name);
+            let similar = closest(&wanted.name, names).filter(|_| !is_there);
+            let fix = match similar {
+                _ if is_there => "It has another value there.".to_string(),
+                Some(name) => format!("Did you mean {name}?"),
+                None => "Both need the same labels.".to_string(),
             };
-            finding_at(tree, Rule::UnknownName, wanted.key, message, fix)
+            let mut finding = finding_at(tree, Rule::UnknownName, wanted.key, message, fix);
+            finding.meant = similar.map(|name| Meant {
+                name: name.into(),
+                text: name.into(),
+            });
+            finding
         });
         Some(found.collect())
     };

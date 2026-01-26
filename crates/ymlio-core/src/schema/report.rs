@@ -5,7 +5,7 @@ use super::kinds::Role;
 use super::rules::{Count, Type};
 use super::sources::At;
 use super::values::Single;
-use crate::lint::{AnyRule, Finding, rule_named};
+use crate::lint::{AnyRule, Finding, Meant, rule_named};
 use crate::path::{Path, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::read;
@@ -93,6 +93,10 @@ impl AnyRule for Rule {
     const RULES: &'static [Rule] = &Rule::ALL;
     const CATEGORY: Option<&'static str> = Some("validate/");
 
+    fn name(self) -> &'static str {
+        self.name()
+    }
+
     fn summary(self) -> &'static str {
         match self {
             Rule::UnknownKey => "A key that the schema does not know",
@@ -168,12 +172,20 @@ pub(super) fn findings(checker: &Checker, found: Vec<Found>) -> Vec<Finding<Rule
 
 pub(super) fn wrong_kind(tree: &Tree, kind: NodeId, version: &str, meant: &str) -> Finding<Rule> {
     let message = format!("There is no such kind in {version}.");
-    finding_at(tree, Rule::WrongValue, kind, message, format!("Did you mean {meant}?"))
+    let finding = finding_at(tree, Rule::WrongValue, kind, message, format!("Did you mean {meant}?"));
+    with_name(finding, meant)
 }
 
 pub(super) fn misspelled(tree: &Tree, key: NodeId, meant: &str) -> Finding<Rule> {
     let message = format!("{} is no key of an object of Kubernetes.", shown(&tree.value(key)));
-    finding_at(tree, Rule::UnknownKey, key, message, format!("Did you mean {meant}?"))
+    let finding = finding_at(tree, Rule::UnknownKey, key, message, format!("Did you mean {meant}?"));
+    with_name(finding, meant)
+}
+
+fn with_name(mut finding: Finding<Rule>, name: &str) -> Finding<Rule> {
+    let (name, text) = (name.to_string(), name.to_string());
+    finding.meant = Some(Meant { name, text });
+    finding
 }
 
 pub(super) fn finding_at(tree: &Tree, rule: Rule, node: NodeId, message: String, fix: String) -> Finding<Rule> {
@@ -186,6 +198,7 @@ pub(super) fn finding_at(tree: &Tree, rule: Rule, node: NodeId, message: String,
         end: if is_single { tree.place(span.end) } else { place },
         message: capital(message),
         fix,
+        meant: None,
         line_hash: String::new(),
     }
 }
@@ -209,6 +222,7 @@ impl Words<'_, '_, '_> {
     fn finding(&mut self, found: &Found) -> Option<Finding<Rule>> {
         let node = found.node;
         let name = || self.name(node);
+        let mut meant = None;
         let (rule, place, message, fix) = match &found.mistake {
             Mistake::UnknownKey(key, schemas) => {
                 let around = self.tree.parent(node)?;
@@ -222,13 +236,13 @@ impl Words<'_, '_, '_> {
                 if self.checker.role == Role::Patch && !is_wrong() {
                     return None;
                 }
+                meant = self.meant(around, key, schemas);
                 let message = format!("{} is no key of {}.", shown(key), self.place_name(around));
-                (
-                    Rule::UnknownKey,
-                    node,
-                    message,
-                    self.fix_of_unknown(around, key, schemas),
-                )
+                let fix = match &meant {
+                    Some(name) => format!("Did you mean {}?", shown(name)),
+                    None => self.fix_of_unknown(around, key, schemas),
+                };
+                (Rule::UnknownKey, node, message, fix)
             }
             Mistake::WrongName(key) => {
                 let around = self.tree.parent(node)?;
@@ -256,7 +270,12 @@ impl Words<'_, '_, '_> {
             }
             Mistake::WrongValue(allowed) => {
                 let message = format!("{} has a value that is not allowed.", name());
-                (Rule::WrongValue, node, message, self.fix_of_value(node, allowed))
+                meant = self.meant_value(node, allowed);
+                let fix = match &meant {
+                    Some(value) => format!("Did you mean {}?", in_words(value)),
+                    None => fix_of_value(allowed),
+                };
+                (Rule::WrongValue, node, message, fix)
             }
             Mistake::TooSmall(limit, is_exclusive) => {
                 let least = if *is_exclusive { "more than" } else { "at least" };
@@ -327,7 +346,11 @@ impl Words<'_, '_, '_> {
                 )
             }
         };
-        Some(finding_at(self.tree, rule, place, message, fix))
+        let finding = finding_at(self.tree, rule, place, message, fix);
+        Some(match meant {
+            Some(name) => with_name(finding, &name),
+            None => finding,
+        })
     }
 
     /// Such as `spec in a Deployment`.
@@ -426,11 +449,9 @@ impl Words<'_, '_, '_> {
         meant.map(String::from)
     }
 
+    /// For a key that is no typing mistake.
     fn fix_of_unknown(&self, map: NodeId, key: &str, schemas: &[At]) -> String {
         const MOST_SHOWN: usize = 8;
-        if let Some(name) = self.meant(map, key, schemas) {
-            return format!("Did you mean {}?", shown(&name));
-        }
         if self.checker.all_names(map).contains(key) {
             return "It belongs to another form of this map.".into();
         }
@@ -489,20 +510,23 @@ impl Words<'_, '_, '_> {
         .into()
     }
 
-    fn fix_of_value(&self, node: NodeId, allowed: &[Option<String>]) -> String {
-        const MOST_SHOWN: usize = 10;
-        let names: Vec<&str> = allowed.iter().flatten().map(String::as_str).collect();
-        let text = self.tree.value(node);
-        let similar = closest(&text, names.iter().copied()).filter(|_| self.tree.node(node).kind == Kind::Scalar);
-        if let Some(name) = similar {
-            return format!("Did you mean {}?", in_words(name));
-        }
-        let names: Vec<String> = names.into_iter().map(in_words).collect();
-        match names.len() {
-            0 => "The schema has a list of the allowed values.".into(),
-            1 => format!("The only allowed value is {}.", names.concat()),
-            _ => format!("Allowed: {}.", listed(&names, MOST_SHOWN)),
-        }
+    /// The allowed value that is closest to this one.
+    fn meant_value(&self, node: NodeId, allowed: &[Option<String>]) -> Option<String> {
+        let is_single = self.tree.node(node).kind == Kind::Scalar;
+        let names = allowed.iter().flatten().map(String::as_str);
+        let meant = is_single.then(|| closest(&self.tree.value(node), names))?;
+        meant.map(String::from)
+    }
+}
+
+/// For a value that is no typing mistake.
+fn fix_of_value(allowed: &[Option<String>]) -> String {
+    const MOST_SHOWN: usize = 10;
+    let names: Vec<String> = allowed.iter().flatten().map(|name| in_words(name)).collect();
+    match names.len() {
+        0 => "The schema has a list of the allowed values.".into(),
+        1 => format!("The only allowed value is {}.", names.concat()),
+        _ => format!("Allowed: {}.", listed(&names, MOST_SHOWN)),
     }
 }
 

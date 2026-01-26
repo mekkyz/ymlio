@@ -698,6 +698,17 @@ name: no object
 }
 
 #[test]
+fn a_typing_mistake_comes_with_the_right_name() {
+    let text = "apiVersion: apps/v1\nkind: Deployment\nspec: {replcias: 2, zebra: 1}\n";
+    let found = compared(&[KINDS], text);
+    let meant = found
+        .findings
+        .iter()
+        .map(|finding| finding.meant.as_ref().map(|meant| meant.name.as_str()));
+    assert_eq!(meant.collect::<Vec<_>>(), [Some("replicas"), None]);
+}
+
+#[test]
 fn nobody_can_add_a_kind_to_a_stable_version_of_kubernetes() {
     let lines = |files: &[&str], text: &str| -> (Vec<String>, usize) {
         let found = compared(files, text);

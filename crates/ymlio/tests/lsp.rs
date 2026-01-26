@@ -1481,6 +1481,144 @@ fn the_first_repair_is_the_one_of_lint() {
     }
 }
 
+/// The offers for a line of a file, each with the text after it.
+fn offers_in(uri: &str, text: &str, line: usize) -> Vec<(String, String)> {
+    let mut editor = start(&[]);
+    editor.open(uri, "yaml", text);
+    let found = editor.actions(uri, (line, 0), (line, 0), None);
+    let found = found.iter().map(|offer| (offer.title.clone(), editor.applied(offer)));
+    let found = found.collect();
+    bye(editor);
+    found
+}
+
+const COMPOSE: &str = "file:///compose.yml";
+const WORKFLOW: &str = "file:///x/.github/workflows/a.yml";
+
+#[test]
+fn the_name_that_was_probably_meant_is_offered() {
+    for (uri, text, line, title, old, new) in [
+        (
+            URI,
+            DEPLOYMENT,
+            4,
+            "Write replicas instead of replcias",
+            "replcias",
+            "replicas",
+        ),
+        (
+            URI,
+            "apiVersion: apps/v1\nkind: Deploymnt # why\nmetadata: {name: x}\n",
+            1,
+            "Write Deployment here",
+            "Deploymnt",
+            "Deployment",
+        ),
+        (
+            URI,
+            "apiVesion: v1\r\nkind: Pod\r\nmetadata: {}\r\n",
+            0,
+            "Write apiVersion instead of apiVesion",
+            "apiVesion",
+            "apiVersion",
+        ),
+        (
+            "file:///a.json",
+            "{\"apiVersion\": \"v1\", \"kind\": \"Pod\", \"spce\": {}}",
+            0,
+            "Write spec instead of spce",
+            "spce",
+            "spec",
+        ),
+        (
+            COMPOSE,
+            "services:\n  web:\n    depends_on:\n      db: {condition: 'service_healty'}\n  db: {}\n",
+            3,
+            "Write service_healthy here",
+            "service_healty",
+            "service_healthy",
+        ),
+        (
+            COMPOSE,
+            "services:\n  web:\n    depends_on: [dbb]\n  db1: {image: x}\n",
+            2,
+            "Write db1 here",
+            "dbb",
+            "db1",
+        ),
+        (
+            COMPOSE,
+            "services:\n  web:\n    depends_on:\n      dbb: {condition: service_started}\n  db1: {image: x}\n",
+            3,
+            "Write db1 instead of dbb",
+            "dbb",
+            "db1",
+        ),
+        (
+            COMPOSE,
+            "services:\n  web:\n    volumes:\n      - \"daat:/hunter2\"\nvolumes: {data: }\n",
+            3,
+            "Write data here",
+            "daat",
+            "data",
+        ),
+        (
+            WORKFLOW,
+            "on: push\njobs:\n  build: {runs-on: x, steps: [{run: x}]}\n  test:\n    runs-on: x\n    needs: biuld\n    steps: [{run: x}]\n",
+            5,
+            "Write build here",
+            "biuld",
+            "build",
+        ),
+        (
+            URI,
+            "apiVersion: v1\nkind: Serviec\nmetadata:\n  name: {{ .x }}\n{{- if .y }}\n  labels: {}\n{{- end }}\n",
+            1,
+            "Write Service here",
+            "Serviec",
+            "Service",
+        ),
+    ] {
+        let offers = offers_in(uri, text, line);
+        let expected = (title.to_string(), text.replace(old, new));
+        assert_eq!(offers.first(), Some(&expected), "{text}");
+        assert!(offers.iter().all(|(title, _)| !title.contains("hunter2")), "{offers:?}");
+    }
+    let text = "services:\n  web: {imgae: x, prots: [80]}\n";
+    let offers: Vec<_> = offers_in(COMPOSE, text, 1).into_iter().map(|offer| offer.0).collect();
+    let expected = [
+        "Write image instead of imgae (column 9)",
+        "Write ports instead of prots (column 19)",
+    ];
+    assert_eq!(offers.get(..2).unwrap(), expected);
+}
+
+#[test]
+fn a_wrong_name_is_not_offered_if_more_would_change() {
+    for (uri, text, line) in [
+        // nobody can say what was meant
+        (COMPOSE, "services:\n  web:\n    zebra: 1\n", 2),
+        // the other service would get the new value too
+        (
+            COMPOSE,
+            "services:\n  web: {restart: &x alwyas}\n  db: {restart: *x}\n",
+            1,
+        ),
+        // the template writes a part of it
+        (
+            URI,
+            "{{- if .x }}\napiVersion: v1\nkind: Pod\nsp{{ .y }}ce: 1\n{{- end }}\n",
+            3,
+        ),
+    ] {
+        let offers = offers_in(uri, text, line);
+        assert!(
+            offers.iter().all(|(title, _)| title.starts_with("Allow ")),
+            "{offers:?}"
+        );
+    }
+}
+
 #[test]
 fn there_is_no_offer_that_could_do_harm() {
     let titles = |text: &str, line| offers_with("Write", text, line);

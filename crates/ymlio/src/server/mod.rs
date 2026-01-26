@@ -11,10 +11,10 @@ mod schemas;
 mod wild;
 
 use crate::failure::Answer;
-use actions::{Kept, closest};
+use actions::{Found, Kept, closest};
 use findings::{Abilities, Shown};
 use message::{Field, Incoming, Places, parse, read, repaired};
-use schemas::Schemas;
+use schemas::{Fit, Schemas};
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -81,6 +81,7 @@ struct OpenText {
     text: String,
     /// What an editor asks for again at every move of the cursor.
     report: Option<Report>,
+    fit: Option<Fit>,
     offers: Kept,
 }
 
@@ -314,6 +315,7 @@ impl Server {
                 version,
                 text,
                 report: None,
+                fit: None,
                 offers: Kept::default(),
             };
             self.texts.insert(uri.clone(), Some(open));
@@ -338,9 +340,11 @@ impl Server {
         let report = open
             .report
             .get_or_insert_with(|| (self.check)(open.text.as_bytes(), json, &self.ignored));
-        let fit = self.schemas.check(uri, &open.text, json);
+        let fit = open
+            .fit
+            .get_or_insert_with(|| self.schemas.check(uri, &open.text, json));
         let shown = Shown::new(uri, (&open.text, json), &places, self.abilities);
-        Some(published(uri, Some(open.version), &shown.all(report, &fit)))
+        Some(published(uri, Some(open.version), &shown.all(report, fit)))
     }
 
     fn hover(&self, message: Field) -> Option<String> {
@@ -387,16 +391,17 @@ impl Server {
         let report = open
             .report
             .get_or_insert_with(|| (self.check)(text.as_bytes(), json, &self.ignored));
-        let here: Vec<&Finding> = report
-            .findings
-            .iter()
-            .filter(|finding| finding.place.line - 1 == line)
-            .collect();
+        let fit = open.fit.get_or_insert_with(|| self.schemas.check(&uri, text, json));
+        let of_lint = report.findings.iter().filter(|finding| finding.place.line - 1 == line);
+        let of_lint: Vec<&Finding> = of_lint.collect();
+        let of_validate = fit.findings.iter().filter(|finding| finding.place.line - 1 == line);
+        let here = of_lint.iter().copied().map(Found::Lint);
+        let here: Vec<Found> = here.chain(of_validate.map(Found::Schema)).collect();
         let places = Places::new(text);
         let closest = closest(text, &here, places.offset(line, character).unwrap_or_default());
-        let shown = Shown::new(&uri, (text, json), &places, self.abilities).with_first_keys(&here);
+        let shown = Shown::new(&uri, (text, json), &places, self.abilities).with_first_keys(&of_lint);
         let place = (line, open.version);
-        Some(open.offers.offers(place, &here, &closest, &shown))
+        Some(open.offers.offers(place, &here, &closest, (&shown, &self.schemas)))
     }
 }
 

@@ -229,6 +229,7 @@ vim.o.completeopt = 'menuone,noselect,popup'
 | `yes`, `no`, `on` or `off` | `true` or `false` too, for a switch |
 | a colour such as `#fff`, or a star as in `*.example.com` | the same in quotes |
 | an invisible character | to delete it, or a normal space in its place |
+| a key, a value or a name with a typing mistake, such as `replcias` | the right one, if the finding asks "Did you mean ...?" |
 | a warning | a comment such as `# ymlio: ignore boolean-word`, which allows it on this line |
 
 A repair is a guess, so nothing changes before you ask for it. If it changes more than one line, it says how many. Only your editor writes
@@ -241,7 +242,7 @@ several findings, the offers for the one at the cursor come first, and only the 
 There are no quotes for a key such as `on`, for a value over several lines and for one that an alias uses in another place. A JSON file
 gets no comments, and no repair if a `//` could be a comment or a part of a text. A file over 2 MB gets only repairs, and so does one with a
 character such as U+2028, which ends a line for some programs.
-A finding of a schema has no offers, and neither has a note about a template. A value in a template has no explanation. A file with the old
+A note about a template has no offers. A value in a template has no explanation. A file with the old
 line ends of Mac OS 9 gets no offers at all, and neither does an editor that does not say that it can apply such changes, such as Kate.
 
 ## Rename a key

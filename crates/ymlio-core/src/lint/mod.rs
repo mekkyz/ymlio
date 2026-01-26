@@ -38,6 +38,9 @@ pub trait AnyRule: Copy + PartialEq + fmt::Display + 'static {
     /// Keeps the findings on GitHub apart from the ones with other rules.
     const CATEGORY: Option<&'static str> = None;
 
+    /// The stable name.
+    fn name(self) -> &'static str;
+
     /// What the rule finds, in a few words.
     fn summary(self) -> &'static str;
 
@@ -55,6 +58,10 @@ pub trait AnyRule: Copy + PartialEq + fmt::Display + 'static {
 
 impl AnyRule for Rule {
     const RULES: &'static [Rule] = &Rule::ALL;
+
+    fn name(self) -> &'static str {
+        self.name()
+    }
 
     fn summary(self) -> &'static str {
         self.summary()
@@ -274,6 +281,15 @@ impl FromStr for Rule {
     }
 }
 
+/// What was meant by a key or a value with a typing mistake.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Meant {
+    /// The right name.
+    pub name: String,
+    /// The whole key or value with it, such as `data:/var/lib` for the volume `data`.
+    pub text: String,
+}
+
 /// One finding.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Finding<AnyRule = Rule> {
@@ -287,6 +303,8 @@ pub struct Finding<AnyRule = Rule> {
     pub message: String,
     /// One sentence on what to do.
     pub fix: String,
+    /// Set if this is probably a typing mistake.
+    pub meant: Option<Meant>,
     /// The line hash of GitHub code scanning, set by [`lint`] but not by [`check`].
     pub line_hash: String,
 }
@@ -516,6 +534,7 @@ fn about_the_file(place: Place, message: impl Into<String>, fix: &str) -> Findin
         end: place,
         message: message.into(),
         fix: fix.into(),
+        meant: None,
         line_hash: String::new(),
     }
 }
@@ -907,6 +926,7 @@ impl<'tree> Linter<'tree, '_> {
                     end: self.lines.place_behind(text, place, trap.span.end as usize),
                     message: trap.message,
                     fix: trap.fix,
+                    meant: None,
                     line_hash: String::new(),
                 }
             })
