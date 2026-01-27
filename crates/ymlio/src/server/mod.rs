@@ -209,9 +209,14 @@ impl Server {
                     Abilities { asks_first: true, .. } => r#","renameProvider":{"prepareProvider":true}"#,
                     _ => r#","renameProvider":true"#,
                 };
+                let folders = if self.abilities.has_folders {
+                    r#","workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}}"#
+                } else {
+                    ""
+                };
                 let completion = r#""completionProvider":{"triggerCharacters":[" "]}"#;
                 let sync = r#""textDocumentSync":{"openClose":true,"change":1}"#;
-                let abilities = format!(r#"{{{sync},"hoverProvider":true,{completion}{actions}{rename}}}"#);
+                let abilities = format!(r#"{{{sync},"hoverProvider":true,{completion}{actions}{rename}{folders}}}"#);
                 let server = format!(r#"{{"name":"ymlio","version":{version}}}"#);
                 success(id, &format!(r#"{{"capabilities":{abilities},"serverInfo":{server}}}"#))
             }
@@ -291,6 +296,11 @@ impl Server {
             self.unchecked.clear();
             return Vec::new();
         }
+        if method == "workspace/didChangeWorkspaceFolders" && self.state == State::Running {
+            self.schemas.change_folders(message);
+            self.check_again();
+            return Vec::new();
+        }
         let document = message.get("params.textDocument");
         let get = |name| document.and_then(|document| document.get(name));
         let Some(uri) = get("uri").and_then(Field::text) else {
@@ -331,6 +341,18 @@ impl Server {
             self.texts.insert(uri, None);
         }
         vec![findings]
+    }
+
+    /// Compares all open texts again, because other schemas can be read now.
+    fn check_again(&mut self) {
+        for (uri, open) in &mut self.texts {
+            let Some(open) = open else { continue };
+            open.fit = None;
+            open.offers = Kept::default();
+            if !self.unchecked.contains(uri) {
+                self.unchecked.push(uri.clone());
+            }
+        }
     }
 
     fn findings(&mut self, uri: &str) -> Option<String> {

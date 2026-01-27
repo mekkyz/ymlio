@@ -24,6 +24,8 @@ pub(super) struct Abilities {
     pub opens_links: bool,
     /// Jumps to a second place of a finding.
     pub jumps: bool,
+    /// Can have several folders open, and says so if one is added.
+    pub has_folders: bool,
     pub hover: Form,
 }
 
@@ -43,6 +45,7 @@ impl Abilities {
             asks_first: can("textDocument.rename.prepareSupport"),
             opens_links: can("textDocument.publishDiagnostics.codeDescriptionSupport"),
             jumps: can("textDocument.publishDiagnostics.relatedInformation"),
+            has_folders: can("workspace.workspaceFolders"),
             hover: if forms.is_empty() || forms.iter().any(is_plain) {
                 Form::Plain
             } else {

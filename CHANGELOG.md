@@ -14,6 +14,7 @@ What changed for users of ymlio, the newest version first.
   network, volume or secret of Compose, a volume of a pod, and a selector that does not fit the labels.
 - If a finding of `validate` asks "Did you mean replicas?", your editor offers to write it, also for names such as the ones in `needs` and
   `depends_on`. It also offers a comment that allows the finding, as for the ones of `lint`.
+- If you add a folder to a window of your editor, a schema in it is read at once, and no longer after the next start.
 
 ## 1.4, not released yet
 

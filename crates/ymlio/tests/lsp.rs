@@ -296,6 +296,30 @@ fn an_open_folder_is_found_under_each_name_that_an_editor_has_for_it() {
 }
 
 #[test]
+fn a_folder_that_is_added_counts_at_once() {
+    let schema = "{\"properties\": {\"port\": {\"type\": \"integer\"}}}";
+    let place = Workplace::new(&[("one/s.json", schema), ("two/s.json", schema)]);
+    let mut editor = Editor::start(env!("CARGO_BIN_EXE_ymlio"), &["lsp"]);
+    let capabilities = json!({"workspace": {"workspaceFolders": true}});
+    let answer = editor.hello_in(&[&address(&place, "one")], capabilities);
+    let supported = answer.get("capabilities.workspace.workspaceFolders");
+    assert_eq!(*supported, json!({"supported": true, "changeNotifications": true}));
+    let files = [address(&place, "one/a.yml"), address(&place, "two/a.yml")];
+    let open = |editor: &mut Editor, uri: &str| {
+        editor.open(uri, "yaml", "# yaml-language-server: $schema=s.json\nport: x\n");
+        editor.findings(uri)[0].severity
+    };
+    assert_eq!((open(&mut editor, &files[0]), open(&mut editor, &files[1])), (1, 3));
+    let folder = |name: &str| json!({"uri": (address(&place, name)), "name": "x"});
+    let seen = files.each_ref().map(|uri| editor.published(uri));
+    let event = json!({"added": [(folder("two"))], "removed": [(folder("one"))]});
+    editor.notify("workspace/didChangeWorkspaceFolders", json!({"event": (event)}));
+    let kinds = [0, 1].map(|at| editor.last_findings(&files[at], seen[at])[0].severity);
+    assert_eq!(kinds, [3, 1]);
+    bye(editor);
+}
+
+#[test]
 fn another_computer_is_never_asked() {
     let place = Workplace::new(&[("a.yml", "")]);
     let (folder, file) = (address(&place, ""), address(&place, "a.yml"));
