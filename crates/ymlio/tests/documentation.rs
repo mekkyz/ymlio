@@ -41,6 +41,8 @@ fn pages() -> BTreeMap<String, String> {
             "playground/README.md",
             "website/README.md",
             SKILL,
+            // it names the version too
+            "pyproject.toml",
         ]
         .map(String::from),
     );
@@ -186,7 +188,16 @@ fn played(name: &str, page: &str) -> String {
 
 /// Names of files and calls get the version of today.
 fn with_version(mut page: String) -> String {
-    for start in ["ymlio@v", "ymlio@", "ymlio==", "ymlio-", "ymlio_", "YMLIO_VERSION="] {
+    for start in [
+        "ymlio@v",
+        "ymlio@",
+        "ymlio==",
+        "ymlio-",
+        "ymlio_",
+        "ymlio:",
+        "mekkyz/ymlio\n    rev: v",
+        "YMLIO_VERSION=",
+    ] {
         let mut pieces = page.split(start);
         let mut renewed = pieces.next().unwrap().to_owned();
         for piece in pieces {

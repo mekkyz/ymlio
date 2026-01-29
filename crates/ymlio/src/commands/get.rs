@@ -6,7 +6,7 @@ use super::{Entry, Group, json_format, path_word, switch, wants_json, yaml_files
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
-use crate::output::{plural, print_text, say_note};
+use crate::output::{plural, print_text, say_note, say_notes};
 use crate::places::{Choice, Named, Wanted, document_name, document_names, line_of};
 use clap::Command;
 use ymlio_core::{Kind, NodeId, Path, Tree};
@@ -18,8 +18,8 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Print values",
     text: "
 A single value is printed without its quotes, a map or a list as it is in the
-file. Values from aliases and merge keys (<<) are found too. If an alias in a
-map leads out of it, its value is written out in full. A .toml file is TOML.
+file, but with the values of its aliases. '' is the whole file without the
+comments around it. Values from aliases and merge keys (<<) are found too.
 
 Keys are separated by dots, and items of a list are counted from [0]: ports[0]
 or ports.0, or containers[name=web] for the item with this name. Keys with dots
@@ -44,11 +44,11 @@ template (Helm, Jinja), only values without a template action can be printed.",
     examples: "
   ymlio get compose.yml services.web.image
   ymlio get --path compose.yml:7   # the path of the value on line 7
-  ymlio get k8s.yml metadata.name --document 2
   ymlio get config.yml '\"database.yml\".port'
   ymlio get k8s '[**].image'   # all images in the folder k8s
   ymlio get --path compose.yml 'services[*]' --without 'services[*].restart'
   ymlio get compose.yml 'services[*].image' --format json   # for a script
+  ymlio get post.md title   # from the YAML at the top of a Markdown file
   kubectl get service web -o yaml | ymlio get - spec.clusterIP",
     define,
     run,
@@ -72,21 +72,34 @@ fn run(call: &Call) -> Result<Answer> {
         return Err(Failure::wrong_use(message));
     }
     if let Some(question) = Question::of(call, &named, true)? {
-        return if has_json {
-            answer_as_json(&question, false, |entries, file| {
-                add_as_json(entries, file.name, file.tree, &file.found)
-            })
-        } else {
-            print_several(call, &question)
-        };
+        return question.answer(|question| {
+            if has_json {
+                answer_as_json(question, false, |entries, file| {
+                    add_as_json(entries, file.name, file.tree, &file.found)
+                })
+            } else {
+                print_several(call, question)
+            }
+        });
     }
     let choice = Choice::of(call)?;
     let wanted = Wanted::of(call, &word, &named)?;
-    let source = Source::read(call, &named.file)?;
-    let tree = source.any_tree()?;
-    let (document, path) = choice.one(call, &source, &tree, &wanted)?;
-    let wrong = |problem| choice.explain(call, &source, &tree, &wanted, problem);
-    if call.has("path-only") {
+    let (_, answer) = Source::work_on(call, &named.file, |source| {
+        let tree = source.any_tree()?;
+        let (document, path) = choice.one(call, source, &tree, &wanted)?;
+        let wrong = |problem| choice.explain(call, source, &tree, &wanted, problem);
+        if has_json {
+            let found = tree.find(document, &path).map_err(wrong)?;
+            let found = [Answered { document, path, found }];
+            let mut entries = Entries::default();
+            add_as_json(&mut entries, source.shown_name(), &tree, &found).map_err(wrong)?;
+            return Ok(entries.into_text());
+        }
+        if !call.has("path-only") {
+            let shown = tree.get(document, &path).map_err(wrong)?;
+            say_notes(source.shown_name(), &shown.notes);
+            return Ok(with_line_break(shown.single.unwrap_or(shown.text)));
+        }
         tree.find(document, &path).map_err(wrong)?;
         let others = tree.documents_with(&path).map_err(wrong)?;
         if others.len() > 1 {
@@ -97,18 +110,9 @@ fn run(call: &Call) -> Result<Answer> {
                 shell_word(&name)
             ));
         }
-        print_text(&format!("{path}\n"))?;
-        return Ok(Answer::Fine);
-    }
-    if has_json {
-        let found = tree.find(document, &path).map_err(wrong)?;
-        let found = [Answered { document, path, found }];
-        let mut entries = Entries::default();
-        add_as_json(&mut entries, source.shown_name(), &tree, &found).map_err(wrong)?;
-        return entries.print();
-    }
-    let text = text_of(&tree, document, &path).map_err(wrong)?;
-    print_text(&with_line_break(text))?;
+        Ok(format!("{path}\n"))
+    })?;
+    print_text(&answer)?;
     Ok(Answer::Fine)
 }
 
@@ -145,9 +149,10 @@ fn print_several(call: &Call, question: &Question) -> Result<Answer> {
             && !question.is_folder
             && question.address.count_stars() == 0
         {
-            let value = text_of(file.tree, found.document, &found.path);
-            let value = value.map_err(|problem| Failure::from(problem).in_file(file.name))?;
-            text += &with_line_break(value);
+            let shown = file.tree.get(found.document, &found.path);
+            let shown = shown.map_err(|problem| Failure::from(problem).in_file(file.name))?;
+            say_notes(file.name, &shown.notes);
+            text += &with_line_break(shown.single.unwrap_or(shown.text));
             return Ok(());
         }
         for found in &file.found {

@@ -26,7 +26,8 @@ jobs:
 - In a template of Helm or Jinja, most things are only [notes](lint.md#templates). They are shown at the lines too, but do not stop the run.
 - Without `files`, the action only installs ymlio for the next steps, for example to [update an image version](image-versions.md).
 
-On another build server, install ymlio and run the same check. It ends with exit code 1 if it finds something:
+For GitLab, there is [a page of its own](gitlab.md). On another build server, install ymlio and run the same check. It ends with exit code 1
+if it finds something:
 
 <!-- file: compose.yml -->
 ```yaml
@@ -77,32 +78,23 @@ The shortest way is a small hook of git, as [at the end of the first split](firs
 on their own computer.
 
 If your repository uses [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`. pre-commit gets ymlio from
-[PyPI](https://pypi.org/project/ymlio/) then, so nobody has to install it first:
+[PyPI](https://pypi.org/project/ymlio/) then, so nobody has to install it first, and `pre-commit autoupdate` finds a new version:
 
 <!-- file: .pre-commit-config.yaml -->
 ```yaml
 repos:
-  - repo: local
+  - repo: https://github.com/mekkyz/ymlio
+    rev: v1.1.2
     hooks:
       - id: ymlio-lint
-        name: ymlio lint
-        entry: ymlio lint --
-        language: python
-        additional_dependencies: [ymlio==1.1.2]
-        types: [yaml]
       - id: ymlio-check
-        name: ymlio check
-        entry: ymlio check compose.yml services --at services
-        language: python
-        additional_dependencies: [ymlio==1.1.2]
-        pass_filenames: false
-        always_run: true
+        args: [compose.yml, services, --at, services]
 ```
 
-Flags such as `--ignore boolean-word` go before the `--`. pre-commit only looks at what you added, so `ymlio check` also stops a commit in
-which you forgot `compose.yml`. `always_run` is for a commit that only deletes a part.
-
-With `language: system` and without `additional_dependencies`, the hooks run the ymlio that is installed on the computer.
+- `args: [--ignore, boolean-word, --]` below `ymlio-lint` turns a rule off. The `--` at the end is for files whose names start with a dash.
+- pre-commit only looks at what you added, so `ymlio-check` also stops a commit in which you forgot `compose.yml`. Leave it out if you have
+  no parts.
+- With `language: system` below a hook, pre-commit takes the ymlio that is installed on the computer.
 
 ---
 

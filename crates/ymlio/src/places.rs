@@ -183,6 +183,16 @@ impl Wanted {
     }
 }
 
+/// For a line in the text of a Markdown file.
+fn below_yaml(name: &str, tree: &Tree, line: usize, end: usize) -> Failure {
+    let end = tree.place(u32::try_from(end).unwrap_or(u32::MAX)).line;
+    let message = format!(
+        "line {line} is below the YAML at the top, which ends on line {}",
+        end - 1
+    );
+    Failure::new(message).in_file(name)
+}
+
 fn needs_one_value(call: &Call, file: &str, address: &Address) -> Failure {
     let command = call.command().replace("ymlio ", "");
     let message = format!("{address} means several values, and {command} needs one");
@@ -512,11 +522,20 @@ impl Choice {
                 typed, line, column, ..
             } => (typed, tree.locate_line(*line, *column)),
         };
-        let found = found.map_err(wrong)?;
+        let found = found.map_err(|problem| match (wanted, source.yaml_end) {
+            (Wanted::Line { line, .. }, Some(end)) if problem.code == "no-such-line" => {
+                below_yaml(source.shown_name(), tree, *line, end)
+            }
+            _ => wrong(problem),
+        })?;
         if let Some(document) = document
             && tree.choose_document(&Path::default(), Some(document)).map_err(wrong)? != found.0
         {
-            return Err(Failure::new(format!("{typed} is not in document {document}")));
+            let failure = Failure::new(format!("{typed} is not in document {document}"));
+            let number = found.0 + 1;
+            return Err(failure.tip(format!(
+                "it is in document {number}, check the line or leave out --document"
+            )));
         }
         Ok(found)
     }
@@ -544,7 +563,7 @@ impl Choice {
                     Fit::No => {
                         let conditions = self.conditions.wanted();
                         let message = format!("{typed} is in a document without {conditions}");
-                        Err(Failure::new(message))
+                        Err(Failure::new(message).tip("check the line and the condition"))
                     }
                 };
             }

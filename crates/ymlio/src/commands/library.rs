@@ -5,7 +5,7 @@ mod request;
 mod value;
 mod words;
 
-use super::changes::{Request as Changes, Work, change_text, plain_notes};
+use super::changes::{After, Request as Changes, Work, change_text};
 use super::questions::Answered;
 use super::{paths, set};
 use crate::command_line::{Call, empty_call};
@@ -22,7 +22,7 @@ use value::{is_same_number, single_as_json, value_as_json, word_as_json};
 use words::{code, error, error_text, is_key_with_dot, note, note_text, without_values};
 use ymlio_core::reader::Meaning;
 use ymlio_core::{
-    Action, Changed, Json, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, is_toml_value, json, parse_only_json,
+    Action, Json, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, is_toml_value, json, parse_only_json,
 };
 
 /// Prints the answer as one line of JSON. Only a request that cannot be understood is a failure.
@@ -96,6 +96,7 @@ impl Request {
         Source {
             name: self.file.clone().unwrap_or_default(),
             text: self.text.clone(),
+            ..Source::default()
         }
     }
 
@@ -173,7 +174,7 @@ impl Request {
     }
 
     /// `None` if nothing changes.
-    fn make(&self, call: &Call, source: &Source, step: &Step, way: Way) -> Result<Option<Changed>> {
+    fn make(&self, call: &Call, source: &Source, step: &Step, way: Way) -> Result<Option<After>> {
         let tree = source.any_tree()?;
         let wanted = self.wanted(call, &step.path)?;
         let new = step.value.as_ref().filter(|_| !way.is_yaml);
@@ -222,11 +223,10 @@ impl Request {
             is_trial: true,
             has_json: false,
         };
-        let mut changed = change_text(call, source, &tree, &request)?;
+        let changed = change_text(call, source, &tree, &request)?;
         if let Some(new) = new.filter(|_| !way.replaces) {
             check_kinds(&tree, &changed, new, self.language)?;
         }
-        changed.notes = plain_notes(&tree, changed.notes);
         Ok(Some(changed))
     }
 
@@ -345,7 +345,7 @@ fn is_date(tree: &Tree, value: NodeId) -> bool {
 }
 
 /// Stops at what nobody would see in a script: a text in place of a number, or a single value in place of many.
-fn check_kinds(tree: &Tree, changed: &Changed, new: &Value, language: Language) -> Result<()> {
+fn check_kinds(tree: &Tree, changed: &After, new: &Value, language: Language) -> Result<()> {
     let replace = language.switch("replace");
     let (is_text, is_single) = (matches!(new, Value::Text(_)), !matches!(new, Value::Several(_)));
     for change in &changed.changes {

@@ -17,12 +17,14 @@ pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
         return Ok(Shown {
             text: tree.raw(node.span).to_string(),
             single: (!node.is_collection()).then(|| tree.value(value).into_owned()),
+            notes: Vec::new(),
         });
     }
     if path.is_empty() {
         return Ok(Shown {
             text: tree.text().to_string(),
             single: None,
+            notes: Vec::new(),
         });
     }
     let text = lines(tree, value);
@@ -36,7 +38,11 @@ pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
         let message = format!("{path} cannot be shown as a text of its own");
         return Err(Problem::new("other-data", message, MISTAKE));
     }
-    Ok(Shown { text, single: None })
+    Ok(Shown {
+        text,
+        single: None,
+        notes: Vec::new(),
+    })
 }
 
 /// The lines of a table without the part of the names that leads to it. Its own keys come before the tables in it.

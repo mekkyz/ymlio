@@ -1,16 +1,16 @@
 //! Questions with several answers, for `get` and `paths`: from one file, or from all files of a folder or a pattern.
 
-use super::many::{is_several, say_templates};
+use super::many::{is_several, say_templates, say_without_yaml};
 use crate::command_line::{Call, shell_word};
 use crate::conditions::EmptyKeys;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, shown_name};
 use crate::output::{plural, say_note};
 use crate::places::{Choice, Named, Places, Wanted};
-use crate::search::{find_most_yaml, no_yaml_in};
+use crate::search::{find_yaml_to_show, no_yaml_in};
 use crate::spelling::{Spelling, no_language};
 use ymlio_core::suggest::needs_language;
-use ymlio_core::{Address, Found, Match, Path, Problem, Tree};
+use ymlio_core::{Address, Found, Match, Path, Problem, Tree, is_markdown_name};
 
 pub(super) struct Question<'call> {
     call: &'call Call,
@@ -20,6 +20,8 @@ pub(super) struct Question<'call> {
     pub(super) address: Address,
     choice: Choice,
     pub(super) is_folder: bool,
+    /// Only the YAML at the top of a Markdown file is read.
+    has_only_top: bool,
 }
 
 /// A value that was found.
@@ -39,6 +41,7 @@ pub(super) struct Answers<'file> {
 /// What is left to say after the answers are printed.
 pub(super) struct Rest {
     templates: Vec<String>,
+    without_yaml: Vec<String>,
     notes: Vec<String>,
     failures: Vec<Failure>,
 }
@@ -79,7 +82,20 @@ impl<'call> Question<'call> {
             wanted,
             choice,
             is_folder,
+            has_only_top: false,
         }))
+    }
+
+    /// Like [`Source::work_on`]. `print` must not write to standard output before an error.
+    pub(super) fn answer(mut self, print: impl Fn(&Question) -> Result<Answer>) -> Result<Answer> {
+        match print(&self) {
+            Err(failure) if !self.is_folder && is_markdown_name(&self.word) => {
+                Source::read(self.call, &self.word)?.only_top_after(failure)?;
+                self.has_only_top = true;
+                print(&self)
+            }
+            answer => answer,
+        }
     }
 
     /// The same question for another command.
@@ -94,17 +110,18 @@ impl<'call> Question<'call> {
     pub(super) fn ask(&self, mut show: impl FnMut(&Answers) -> Result<()>) -> Result<Rest> {
         let mut rest = Rest {
             templates: Vec::new(),
+            without_yaml: Vec::new(),
             notes: Vec::new(),
             failures: Vec::new(),
         };
         let files: Vec<String> = if self.is_folder {
-            let found = find_most_yaml(self.call, &self.word, &[], &mut rest.failures);
+            let found = find_yaml_to_show(self.call, &self.word, &mut rest.failures);
             found.into_iter().map(|file| file.place).collect()
         } else {
             vec![self.word.clone()]
         };
         if files.is_empty() && rest.failures.is_empty() {
-            return Err(no_yaml_in(&self.word));
+            return Err(no_yaml_in(self.call, &self.word));
         }
         let typed = match &self.wanted {
             Wanted::Path { typed, .. } | Wanted::Line { typed, .. } => typed,
@@ -118,9 +135,19 @@ impl<'call> Question<'call> {
         let (mut empty, mut lacking) = (EmptyKeys::default(), 0);
         let (mut has_start, mut has_answer) = (false, false);
         for name in &files {
-            let read = Source::read(self.call, name);
+            let read = if self.is_folder {
+                Source::read_one_of_many(self.call, name)
+            } else if self.has_only_top {
+                Source::read(self.call, name).and_then(Source::only_top).map(Some)
+            } else {
+                Source::read(self.call, name).map(Some)
+            };
             let source = match read {
-                Ok(source) => source,
+                Ok(Some(source)) => source,
+                Ok(None) => {
+                    rest.without_yaml.push(name.clone());
+                    continue;
+                }
                 Err(failure) => {
                     rest.failures.push(failure);
                     continue;
@@ -321,6 +348,7 @@ pub(super) fn entries(count: usize) -> String {
 impl Rest {
     fn into_failure(self) -> Failure {
         say_templates(&self.templates);
+        say_without_yaml(&self.without_yaml);
         Failure::all(self.failures).err().unwrap_or_default()
     }
 
@@ -334,6 +362,7 @@ impl Rest {
 
     pub(super) fn finish(self) -> Result<Answer> {
         say_templates(&self.templates);
+        say_without_yaml(&self.without_yaml);
         self.notes.iter().for_each(say_note);
         Failure::all(self.failures)?;
         Ok(Answer::Fine)

@@ -618,17 +618,18 @@ fn value_in_yaml11(tree: &Tree, key: NodeId) -> Option<i128> {
 /// Only maps and lists have an order, and only a list has items with a key that can decide.
 pub(crate) fn check_kind(places: &Places, id: NodeId, path: &Path, options: &SortOptions) -> Result<()> {
     let name = path.name();
-    let message = match places.tree.node(id).kind {
-        Kind::Map if options.by.is_some() => {
-            format!("{name} is a map, and only a list is sorted by a key of its items")
-        }
+    let (message, hint) = match places.tree.node(id).kind {
+        Kind::Map if options.by.is_some() => (
+            format!("{name} is a map, and only a list is sorted by a key of its items"),
+            "leave out --by, then its own keys are sorted",
+        ),
         Kind::Map | Kind::List => return Ok(()),
         _ => {
             let what = places.tree.describe(id);
-            format!("{name} is {what}, and only a map or a list can be sorted")
+            (format!("{name} is {what}, and only a map or a list can be sorted"), "")
         }
     };
-    Err(Problem::new("wrong-sort", message, "").at(place_of_key(places, id)))
+    Err(Problem::new("wrong-sort", message, hint).at(place_of_key(places, id)))
 }
 
 pub(crate) fn ranks_of_items(places: &Places, list: NodeId, path: &Path, options: &SortOptions) -> Result<Vec<Rank>> {
@@ -647,14 +648,18 @@ pub(crate) fn ranks_of_items(places: &Places, list: NodeId, path: &Path, options
     }
     if let Some(by) = &options.by {
         let mut ranks = Vec::new();
-        for item in items {
+        for item in items.iter().copied() {
             let mut here = item;
             for step in by.steps() {
                 let found = tree.child(here, step).and_then(|found| tree.resolve(found.value));
                 here = match found {
                     Ok(value) => value,
                     Err(problem) if problem.code == "double-key" => return Err(problem),
-                    Err(_) => return wrong("wrong-sort", format!("cannot be sorted: an item has no {by}"), item),
+                    Err(_) => {
+                        let message = format!("{} cannot be sorted: an item has no {by}", path.name());
+                        let hint = in_all(&keys_of_all(tree, &items));
+                        return Err(Problem::new("wrong-sort", message, hint).at(place_of_key(places, item)));
+                    }
                 };
             }
             if tree.node(here).kind != Kind::Scalar || tree.node(here).has_action {
@@ -676,12 +681,7 @@ pub(crate) fn ranks_of_items(places: &Places, list: NodeId, path: &Path, options
         return Ok(items.into_iter().map(|item| Rank::of_value(tree, item)).collect());
     }
     if is(Kind::Map) {
-        let keys = keys_of_all(tree, &items);
-        let have = if keys.is_empty() {
-            "no key is a single value in all of them".to_string()
-        } else {
-            format!("all of them have {}", listed(&keys, MOST_KEYS))
-        };
+        let have = in_all(&keys_of_all(tree, &items));
         return wrong(
             "list-of-maps",
             format!("is a list of maps, and a key has to decide: {have}"),
@@ -693,6 +693,13 @@ pub(crate) fn ranks_of_items(places: &Places, list: NodeId, path: &Path, options
         "cannot be sorted: its items are not all maps or all single values".into(),
         list,
     )
+}
+
+fn in_all(keys: &[String]) -> String {
+    if keys.is_empty() {
+        return "no key is a single value in all of them".into();
+    }
+    format!("all of them have {}", listed(keys, MOST_KEYS))
 }
 
 /// The keys with a single value in every item.
@@ -744,7 +751,7 @@ pub(crate) fn check_actions(places: &Places, layout: &Layout) -> Result<()> {
         return Ok(());
     };
     let message = "in a template, lines with {{ }} can depend on their place";
-    Err(Problem::new("template-action", message, "").at(tree.place(start)))
+    Err(Problem::new("template-action", message, "move the lines in an editor").at(tree.place(start)))
 }
 
 /// A file that is also valid YAML can have actions in comments and texts. Half of a condition or a loop must not move, and

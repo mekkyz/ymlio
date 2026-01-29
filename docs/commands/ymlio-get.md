@@ -7,7 +7,7 @@ ymlio get FILE PATH [OPTIONS]
 ymlio get FILE:LINE[:COLUMN] [OPTIONS]
 ```
 
-A single value is printed without its quotes, a map or a list as it is in the file. Values from aliases and merge keys (`<<`) are found too. If an alias in a map leads out of it, its value is written out in full. A `.toml` file is TOML.
+A single value is printed without its quotes, a map or a list as it is in the file, but with the values of its aliases. `''` is the whole file without the comments around it. Values from aliases and merge keys (`<<`) are found too.
 
 Keys are separated by dots, and items of a list are counted from `[0]`: `ports[0]` or `ports.0`, or `containers[name=web]` for the item with this name. Keys with dots need double quotes. A path that starts with `/` is a JSON Pointer.
 
@@ -141,6 +141,25 @@ $ ymlio get compose.yml 'services[*].image' --format json
   {"file": "compose.yml", "document": null, "path": "services.web.image", "line": 3, "type": "str", "value": "nginx:1.27", "data": "nginx:1.27"},
   {"file": "compose.yml", "document": null, "path": "services.db.image", "line": 7, "type": "str", "value": "postgres:17", "data": "postgres:17"}
 ]
+```
+
+In a Markdown file, the YAML between the two lines `---` at the top is read:
+
+<!-- file: post.md -->
+```markdown
+---
+title: Our first post
+draft: true   # until Monday
+---
+
+# Hello
+
+**Welcome!** You can read our news here: twice a week.
+```
+
+```console
+$ ymlio get post.md title
+Our first post
 ```
 
 `-` reads what another program prints:

@@ -43,6 +43,11 @@ pub fn is_yaml_name(name: &str) -> bool {
     matches!(ending(name).to_lowercase().as_str(), ".yml" | ".yaml")
 }
 
+/// True for names ending in `.md`, `.markdown` or `.mdx`.
+pub fn is_markdown_name(name: &str) -> bool {
+    matches!(ending(name).to_lowercase().as_str(), ".md" | ".markdown" | ".mdx")
+}
+
 /// The file name for a key: `.yml` is added unless the key has that ending, holds text or starts with `./`.
 pub fn file_name(key: &str, is_text: bool) -> String {
     let name = clean(key);
@@ -323,6 +328,16 @@ mod tests {
         assert_eq!(short_key(".base.yml", false), ".base");
         for name in ["notes.txt", "Dockerfile", "1.10", ".env"] {
             assert_eq!((file_name(name, true), key_for(name, true)), (name.into(), name.into()));
+        }
+    }
+
+    #[test]
+    fn markdown_files_are_known_by_their_ending() {
+        for name in ["a.md", "README.MD", "a/b.markdown", "a.b.mdx", "post.en.md", ".md"] {
+            assert!(is_markdown_name(name), "{name}");
+        }
+        for name in ["md", "a.yml", "a.md/b", "a.mdown", "a.md.yml", "a.md ", "-", ""] {
+            assert!(!is_markdown_name(name), "{name}");
         }
     }
 

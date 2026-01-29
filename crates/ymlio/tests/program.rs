@@ -530,8 +530,13 @@ fn the_action_and_the_hook_check_files_with_odd_names() {
     // pre-commit puts the arguments and then the names after the entry
     let hook = std::fs::read_to_string(project.join(".pre-commit-hooks.yaml")).unwrap();
     assert!(hook.contains("\n  entry: ymlio lint\n  args: [--]\n"), "{hook}");
-    // a hook that installs a package could bring the program of a stranger
-    assert!(hook.contains("\n  language: system\n"), "{hook}");
+    // pre-commit installs the folder of this project, and nothing but the program of this version may come with it
+    let package = std::fs::read_to_string(project.join("pyproject.toml")).unwrap();
+    let wanted = format!("\ndependencies = [\"ymlio=={}\"]\n", env!("CARGO_PKG_VERSION"));
+    assert!(
+        package.contains(&wanted) && hook.contains("\n  language: python\n"),
+        "{package}"
+    );
     assert!(!project.join("setup.py").exists());
     place.run(&["lint", "--", "-h.yml", "a.yml"]).expect(1, "a.yml:1:10: Programs with YAML 1.1 read no as false, others read it as text. Write \"no\" in quotes if it is a text, or false if it is a switch. (boolean-word)\n", &[]);
 }
@@ -807,6 +812,8 @@ fn every_example_of_the_help_works() {
         ("notes.txt", "x\n"),
         ("cache.yml", "port: 6379\n"),
         ("service.yml", "metadata: {name: web}\n"),
+        ("post.md", "---\ntitle: Our first post\n---\n\n# Hello\n"),
+        ("content/post.md", "---\ntitle: Our first post\n---\n"),
         ("new.yml", "n: 1\n"),
         ("base.yml", "a: 1\nb: 1\n"),
         ("ours.yml", "a: 2\nb: 1\n"),

@@ -1205,8 +1205,33 @@ fn findings_are_written_for_people_and_for_programs() {
     let problem = "xml".parse::<Format>().unwrap_err();
     assert_eq!(
         problem.message,
-        "the format is text, json, github or sarif, not \"xml\""
+        "the format is text, json, github, gitlab or sarif, not \"xml\""
     );
+}
+
+#[test]
+fn gitlab_shows_a_finding_as_old_if_only_lines_above_or_below_it_change() {
+    let fingerprints = |text: &str| -> Vec<String> {
+        let report = Format::GitLab.write(&files(text, "a.yml"));
+        let found = report.split("\"fingerprint\": \"").skip(1);
+        found.map(|rest| rest.split('"').next().unwrap().to_string()).collect()
+    };
+    let old = fingerprints("a: no\nl: [yes, on]\nb: 1.10\n");
+    assert_eq!(old.len(), 4);
+    assert_eq!(fingerprints("# x\nc: 1\n\na: no\nl: [yes, on]\nb: 1.10\nd: 2\n"), old);
+    // only the changed line has a new finding
+    let changed = fingerprints("a: off\nl: [yes, on]\nb: 1.10\n");
+    assert!(changed[0] != old[0] && changed[1..] == old[1..]);
+    let report = Format::GitLab.write(&files("a: 1.10\nb: *x\n", "./k/a.yml"));
+    for part in [
+        "\"description\": \"This is read as a number, so 1.10 becomes 1.1. Write \\\"1.10\\\" in quotes if it is a version or a \
+         name. (lost-zero)\",\n    \"check_name\": \"lost-zero\"",
+        "\"severity\": \"minor\",\n    \"location\": {\"path\": \"k/a.yml\", \"lines\": {\"begin\": 1}}",
+        "\"severity\": \"major\",\n    \"location\": {\"path\": \"k/a.yml\", \"lines\": {\"begin\": 2}}",
+    ] {
+        assert!(report.contains(part), "{part} is missing in {report}");
+    }
+    assert_eq!(Format::GitLab.write(&files("a: 1\n", "a.yml")), "[]\n");
 }
 
 #[test]

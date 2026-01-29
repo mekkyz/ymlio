@@ -151,7 +151,7 @@ A JSON Schema, or CustomResourceDefinitions.
 
 `--format <FORMAT>`
 
-How to show it: text, json, github or sarif.
+How to show it: text, json, github, gitlab or sarif.
 
 ### `--ignore`
 

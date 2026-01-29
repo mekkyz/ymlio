@@ -22,6 +22,7 @@ fn findings(schema: &str, text: &str) -> Vec<String> {
     found.map(|finding| line(&finding)).collect()
 }
 
+#[cfg(feature = "patterns")]
 const SERVICE: &str = "type: object
 additionalProperties: false
 required: [image]

@@ -72,6 +72,48 @@ fn files_are_compared_with_a_schema() {
     );
 }
 
+/// GitLab takes a finding with another fingerprint for a new one.
+#[test]
+fn gitlab_shows_a_finding_as_old_if_only_lines_above_it_change() {
+    let place = place();
+    let words = [
+        "validate",
+        "conf/b.yml",
+        "--schema",
+        "schema.json",
+        "--format",
+        "gitlab",
+    ];
+    let report = |line: usize| {
+        format!(
+            r#"[
+  {{
+    "description": "images is no key of this document. Did you mean image? (unknown-key)",
+    "check_name": "unknown-key",
+    "fingerprint": "4347d2d69a188def",
+    "severity": "major",
+    "location": {{"path": "conf/b.yml", "lines": {{"begin": {line}}}}}
+  }},
+  {{
+    "description": "ports[0] is a text, but it has to be a whole number. Look for a wrong indentation or a typing mistake. (wrong-type)",
+    "check_name": "wrong-type",
+    "fingerprint": "95981ec2c0f42af8",
+    "severity": "major",
+    "location": {{"path": "conf/b.yml", "lines": {{"begin": {}}}}}
+  }}
+]
+"#,
+            line + 1
+        )
+    };
+    place.run(&words).expect(1, &report(4), &["2 findings in 1 file"]);
+    let text = place.read("conf/b.yml");
+    place.write("conf/b.yml", &text.replace("---\nimages", "---\n# more\n\nimages"));
+    place.run(&words).expect(1, &report(6), &[]);
+    let ran = place.run(&["validate", "a.yml", "--schema", "schema.json", "--format", "gitlab"]);
+    ran.expect(0, "[]\n", &[]);
+}
+
 #[test]
 fn a_schema_finds_the_files_next_to_it() {
     let own = |id: &str| SCHEMA.replacen('{', &format!("{{\n  \"$id\": \"{id}\","), 1);
@@ -164,6 +206,27 @@ k8s/web.yml:5:3: replcias is no key of spec in a Deployment. Did you mean replic
             "--schema FILE names one",
         ],
     );
+}
+
+#[test]
+fn a_folder_can_have_signs_that_end_an_address() {
+    // Windows allows no question mark in a name
+    let more: &[&str] = if cfg!(windows) { &[] } else { &["what?"] };
+    for folder in ["C#", "100%", "a%20b", "a%23b"].iter().chain(more) {
+        let place = Workplace::new(&[]);
+        place.write(&format!("{folder}/schema.json"), SCHEMA);
+        place.write(&format!("{folder}/parts/ports.json"), PORTS);
+        place.write(&format!("{folder}/a.yml"), "ports: [x]\n");
+        let (file, schema) = (format!("{folder}/a.yml"), format!("{folder}/schema.json"));
+        let ran = place.run(&["validate", &file, "--schema", &schema]);
+        let message = "ports[0] is a text, but it has to be a whole number.";
+        assert!(
+            ran.code == 1 && ran.output.contains(message),
+            "{folder}: {}{}",
+            ran.output,
+            ran.messages
+        );
+    }
 }
 
 #[test]

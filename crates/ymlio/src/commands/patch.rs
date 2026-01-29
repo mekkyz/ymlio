@@ -1,6 +1,6 @@
 //! `ymlio patch`: apply a JSON Patch.
 
-use super::changes::{finish, finish_with, still_there};
+use super::changes::{After, finish, still_there};
 use super::json_changes::{Report, wants_json_of_changes};
 use super::{Entry, Group, dry_run, file_word, json_format, yaml_file};
 use crate::command_line::{Call, shell_word, suggested};
@@ -52,15 +52,19 @@ fn run(call: &Call) -> Result<Answer> {
     if !call.has("dry-run") {
         settle(&name)?;
     }
-    let source = Source::read(call, &name)?;
     if patch.trim_start().starts_with(['[', '{']) && !std::path::Path::new(&patch).exists() {
         return Err(patch_as_word(call, &patch));
     }
     let patch = Source::read(call, &patch)?;
-    let tree = source.tree()?;
     // a broken patch is explained like any other file
     drop(patch.tree()?);
-    let (document, _) = choice.one(call, &source, &tree, &Wanted::path(call, "")?)?;
+    let (source, after) = Source::work_on(call, &name, |source| patched(call, source, &patch, &choice, has_json))?;
+    finish(&source, &after, call.has("dry-run"))
+}
+
+fn patched(call: &Call, source: &Source, patch: &Source, choice: &Choice, has_json: bool) -> Result<After> {
+    let tree = source.tree()?;
+    let (document, _) = choice.one(call, source, &tree, &Wanted::path(call, "")?)?;
     let mut editor = Editor::new(&tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()))?;
     let changed = editor
         .patch(document, &patch.text)
@@ -74,7 +78,7 @@ fn run(call: &Call) -> Result<Answer> {
         } else {
             source.shown_name()
         };
-        let tip = show_value(&source, &tree, document, &problem).filter(|_| is_difference);
+        let tip = show_value(source, &tree, document, &problem).filter(|_| is_difference);
         let failure = Failure::from(problem).in_file(name).has_other_value(is_difference);
         Failure {
             is_difference,
@@ -82,12 +86,15 @@ fn run(call: &Call) -> Result<Answer> {
         }
     })?;
     changed.notes.extend(still_there_after(&tree, &changed));
-    if has_json {
+    let report = has_json.then(|| {
         let mut report = Report::default();
         report.add_patch(source.shown_name(), &tree, &changed, document);
-        return finish_with(&source, &tree, changed, &report, call.has("dry-run"));
-    }
-    finish(&source, &tree, changed, call.has("dry-run"))
+        report
+    });
+    Ok(After {
+        report,
+        ..After::new(source, &tree, changed)?
+    })
 }
 
 /// Names the removed keys that `<<` still brings, unless a path can lead to another place now.

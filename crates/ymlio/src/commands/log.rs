@@ -4,14 +4,14 @@ use super::{Entry, Group, json_format, option, path_word, switch, wants_json, ya
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::history::{Layout, Report, Request, has_key_number, history, to_json, to_text};
-use crate::input::{STANDARD_INPUT, Source, explain};
+use crate::input::{STANDARD_INPUT, Source, explain, needs_whole};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_note, some_of};
 use crate::places::{Choice, Named, Wanted, document_names, has_value, with_quotes_for};
 use clap::Command;
 use std::io::{Error, ErrorKind};
 use std::time::{SystemTime, UNIX_EPOCH};
 use ymlio_core::text::excerpt;
-use ymlio_core::{Problem, Tree};
+use ymlio_core::{Problem, Tree, is_markdown_name};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "log",
@@ -86,7 +86,8 @@ fn run(call: &Call) -> Result<Answer> {
     // looked up in the file of today, so that they mean the same as in every other command
     if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
         let source = Source::read(call, &named.file)?;
-        let tree = source.any_tree()?;
+        let tree = source.any_tree();
+        let tree = tree.map_err(|failure| source.or_needs_whole(failure, &call.command()))?;
         let (document, path) = choice.one(call, &source, &tree, wanted)?;
         if named.line.is_some() && tree.find(document, &path).is_err() {
             // the key appears twice, so only the line is exact
@@ -195,6 +196,9 @@ fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, p
     let similar = problem.hint.strip_prefix("did you mean ");
     match problem.code {
         "wrong-path" | "wrong-time" | "wrong-number" => return Failure::wrong_use(problem.message).tip(problem.hint),
+        "unreadable" if is_markdown_name(&named.file) => {
+            return needs_whole(&call.command(), &named.file).in_file(&named.file);
+        }
         "merge-key" => {
             let tip = call.did_you_mean(&typed, similar.unwrap_or_default());
             return Failure::new(problem.message).tip(tip);

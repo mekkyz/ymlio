@@ -31,37 +31,63 @@ What changed for users of ymlio, the newest version first.
 
 ## 1.4, not released yet
 
-### Added
+The most important changes:
 
-- `ymlio lsp` shows the findings of `ymlio lint` in your editor while you type, and offers the possible repairs there. If you ask
-  about a value, it shows what `ymlio why` says. The settings for six editors are on [a page of their own](docs/editors.md).
-  With the cursor on a key, the editor can also rename it.
 - `ymlio validate` finds keys and values that a program does not know, such as `replcias` in a Deployment. It has the schemas of Kubernetes,
   Compose and GitHub inside and never goes online. `--schema` takes a JSON Schema or a CustomResourceDefinition for other files
-  ([more](docs/commands/ymlio-validate.md)). In an editor, `ymlio lsp` shows its findings too.
-- `lint` has notes about templates of Helm and Jinja. They name the first line that is probably a mistake, such as a missing colon, a tab or
-  one space too few, values that programs read differently, such as `no` or `1.10` without quotes, and a key that is twice in one map. The
-  exit code stays 0, and no note shows a value. In doubt there is none, see [the page about lint](docs/lint.md#templates).
-- With `--format github`, these notes are shown at the lines of a pull request. JSON and SARIF have the same output as before. In
-  an editor, `ymlio lsp` shows them at their lines too.
+  ([more](docs/commands/ymlio-validate.md)).
+- `ymlio lsp` shows the findings of `lint` and `validate` [in your editor](docs/editors.md) while you type, and offers the possible repairs
+  there.
+- `get`, `paths`, `why`, `set`, `delete`, `rename`, `move`, `sort`, `patch`, `edit`, `lint` and `diff` work with
+  [the YAML at the top of a Markdown file](docs/markdown.md), such as a page of Hugo or a `SKILL.md`. A change there leaves every byte below
+  it as it is.
+- `lint` has notes about [templates of Helm and Jinja](docs/lint.md#templates). They name the first line that is probably a mistake, such as a
+  missing colon, a tab or one space too few, values that programs read differently, such as `no` or `1.10` without quotes, and a key that is
+  twice in one map. The exit code stays 0, and no note shows a value.
+- `lint` and `validate` write the Code Quality report of GitLab with `--format gitlab`, so a merge request shows what is new.
+  [A new page](docs/gitlab.md) has jobs that check, change an image version and merge.
+
+A script for 1.0 works with 1.4 too, with the exceptions of 1.1 and 1.3 and [two more](docs/stability.md): what `paths` shows for some names
+in a template, and the exit code of `lint` for most Markdown files.
+
+### Added
+
+- If you ask your editor about a value, `ymlio lsp` shows what `ymlio why` says. With the cursor on a key, the editor can rename it. The page
+  has the settings for six editors.
+- A pattern such as `'content/**/*.md'` finds Markdown files for all commands that take a folder, but not for `validate`. A file without YAML
+  at the top is left out, and a note names it. With `--format json` it is in `skipped`, with `no-yaml` as the reason.
+- If all of a Markdown file can be read as YAML, a call that worked before does the same as before. A note says if it changes the text of the
+  page.
+- With `--format github`, the notes about templates are shown at the lines of a pull request. JSON and SARIF have the same output as before.
+- A second container image, `ghcr.io/mekkyz/ymlio:alpine`, has a shell, because a job of GitLab runs inside of its image.
+- For [pre-commit](docs/github-actions.md#before-a-commit), there is the hook `ymlio-check` too.
 
 ### Changed
 
+- `lint` checks only the YAML at the top of a Markdown file, and `--repair` never changes the text below. Before, it ended with 1 for most
+  pages, because their text is no YAML. A page that can be read as a whole is checked as before.
+- For a Markdown file, `split`, `check`, `combine --into`, `log` and the interactive view say that they cannot read only the YAML at the
+  top. Before, they showed a mistake in the text of the page.
 - A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
-
-A script for 1.3 works with 1.4 too, apart from [two exceptions](docs/stability.md): what `paths` shows for some names in a template, and
-when `lint --repair` changes a JSON file.
+- The hook `ymlio-lint` for pre-commit installs ymlio itself. Before, it took the one on the computer, and `language: system` still does that.
+- A note of `ymlio get` says if the printed text is not quite the one in the file: `get FILE ''` leaves out the comments at the top and at the
+  end, and the value of an alias is written out.
+- If a folder also has JSON files, a note of `get` and `paths` counts them and shows the pattern that finds them. It says nothing about
+  `package.json`, `package-lock.json` and files in folders such as `node_modules` and `.vscode`.
+- If a pattern such as `'*.yaml'` finds no file, the tip has the pattern that also looks into the folders below.
+- More errors say what to do next, such as a wrong operation in a patch, a key that is there already, `sort --by` with a key that some items
+  do not have, and a line that is not in the document of `--document`.
 
 ### Fixed
 
+- `set` says so if it leaves out the `---` in front of a value such as `'--- x'`. YAML reads it as the start of a document, and `--text`
+  keeps it.
 - The possible repair for a text such as `msg: Error: not found` only changes the lines that are wrong. It also put quotes around correct maps
   such as `{cpu: 1}`, and so turned them into texts, and it changed lines in a script below a `|`.
 - `lint` writes a file name with a line break in it on one line in its messages. Before, such a name could start a command in GitHub Actions.
 - A name such as `{{ block_size }}` or `{{ end_date }}` is no longer taken for the start or the end of a block in a template. `paths` shows it
   as the value now, and no longer an empty one.
 - In a template, the message about too many spaces names the right line of the value above if it is in an `else`.
-- `lint --repair` writes nothing in a JSON file that would still have a mistake then, or in which a `//` could be a comment or a part of a
-  text. A note says so.
 
 ## 1.3, not released yet
 

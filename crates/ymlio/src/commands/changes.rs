@@ -4,7 +4,7 @@ use super::again::Again;
 use super::image_tag::NewTag;
 use super::json_changes::Report;
 use super::many::{self, is_several};
-use super::one_file::{Count, FileChange};
+use super::one_file::Count;
 use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Cause, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, refuse_toml, settle};
@@ -211,13 +211,6 @@ impl ChangedValue {
     }
 }
 
-/// What a call would change in one file.
-enum Looked {
-    Text(Changed),
-    List(Box<FileChange>),
-    Nothing,
-}
-
 /// Changes one file, or all files of a folder or a pattern.
 pub(super) fn change(call: &Call, word: &str, request: &Request) -> Result<Answer> {
     request.check_conditions()?;
@@ -232,26 +225,49 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     if !request.is_trial {
         settle(name)?;
     }
-    let source = Source::read(call, name)?;
-    request.check_language(&source)?;
-    let tree = source.any_tree()?;
-    let changing = Changing {
-        call,
-        source: &source,
-        tree: &tree,
-        request,
-        is_one_of_several: false,
-    };
-    changing.change().or_else(|failure| {
-        let mut again = Again::new(request);
-        again.look(&tree);
-        again.explain(source.shown_name(), failure)?;
-        changing.leave()
-    })
+    let (source, after) = Source::work_on(call, name, |source| {
+        request.check_language(source)?;
+        let tree = source.any_tree()?;
+        let changing = Changing {
+            call,
+            source,
+            tree: &tree,
+            request,
+            is_one_of_several: false,
+        };
+        changing.change().or_else(|failure| {
+            let mut again = Again::new(request);
+            again.look(&tree);
+            again.explain(source.shown_name(), failure)?;
+            changing.leave()
+        })
+    })?;
+    finish(&source, &after, request.is_trial)
+}
+
+/// The whole new text of a file, before it is saved.
+pub(super) struct After {
+    pub(super) text: String,
+    pub(super) notes: Vec<Note>,
+    /// For the modules.
+    pub(super) changes: Vec<Change>,
+    /// For `--format json`.
+    pub(super) report: Option<Report>,
+}
+
+impl After {
+    pub(super) fn new(source: &Source, tree: &Tree, changed: Changed) -> Result<After> {
+        Ok(After {
+            text: source.with_yaml(&changed.text)?,
+            notes: plain_notes(tree, changed.notes),
+            changes: changed.changes,
+            report: None,
+        })
+    }
 }
 
 /// The new text of one file for the modules. Nothing is written yet.
-pub(super) fn change_text(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result<Changed> {
+pub(super) fn change_text(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result<After> {
     let changing = Changing {
         call,
         source,
@@ -259,43 +275,31 @@ pub(super) fn change_text(call: &Call, source: &Source, tree: &Tree, request: &R
         request,
         is_one_of_several: false,
     };
-    match changing.look()? {
-        Looked::Text(changed) => Ok(changed),
-        Looked::List(change) => Ok(change.after),
-        Looked::Nothing => changing.same(),
-    }
+    changing.change()
 }
 
 /// Saves the new text, prints it for standard input, or only shows what would change.
-pub(super) fn finish(source: &Source, tree: &Tree, changed: Changed, is_trial: bool) -> Result<Answer> {
-    say_notes(source.shown_name(), &plain_notes(tree, changed.notes));
+pub(super) fn finish(source: &Source, after: &After, is_trial: bool) -> Result<Answer> {
+    say_notes(source.shown_name(), &after.notes);
+    source.note_change_below(&after.text);
+    if let Some(report) = &after.report {
+        if !is_trial {
+            save(&source.name, &source.text, &after.text)?;
+        }
+        return report.print(!is_trial && after.text != source.text);
+    }
     if is_trial {
-        Changes::new(&source.text, &changed.text).print(source.shown_name())?;
+        Changes::new(&source.text, &after.text).print(source.shown_name())?;
     } else if source.name == STANDARD_INPUT {
-        print_text(&changed.text)?;
+        print_text(&after.text)?;
     } else {
-        save(&source.name, &source.text, &changed.text)?;
+        save(&source.name, &source.text, &after.text)?;
     }
     Ok(Answer::Fine)
 }
 
-/// The same, but with the list of changes as JSON.
-pub(super) fn finish_with(
-    source: &Source,
-    tree: &Tree,
-    changed: Changed,
-    report: &Report,
-    is_trial: bool,
-) -> Result<Answer> {
-    say_notes(source.shown_name(), &plain_notes(tree, changed.notes));
-    if !is_trial {
-        save(&source.name, &source.text, &changed.text)?;
-    }
-    report.print(!is_trial && changed.text != source.text)
-}
-
 /// The second parser reads no templates, so its own reason would only confuse.
-pub(super) fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
+fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
     for note in notes
         .iter_mut()
         .filter(|note| tree.is_template() && note.message.starts_with("the second parser "))
@@ -307,28 +311,7 @@ pub(super) fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
 
 impl Changing<'_> {
     /// Changes the only file of this call.
-    fn change(&self) -> Result<Answer> {
-        let Changing {
-            source, tree, request, ..
-        } = *self;
-        let change = match self.look()? {
-            Looked::Text(changed) => return finish(source, tree, changed, request.is_trial),
-            Looked::Nothing => return self.leave(),
-            Looked::List(change) => *change,
-        };
-        if request.has_json {
-            let mut report = Report::default();
-            report.add(&change, request.is_trial);
-            return finish_with(source, tree, change.after, &report, request.is_trial);
-        }
-        if !request.is_trial {
-            many::say_changes(std::slice::from_ref(&change));
-        }
-        finish(source, tree, change.after, request.is_trial)
-    }
-
-    /// The new text, and the list of its changes if one is shown.
-    fn look(&self) -> Result<Looked> {
+    fn change(&self) -> Result<After> {
         let Changing {
             call,
             source,
@@ -346,29 +329,34 @@ impl Changing<'_> {
             self.look_at_conditions(&mut count)?;
             let changed = self.apply()?;
             count.say_idle(request, source.shown_name());
-            return Ok(Looked::Text(changed));
+            return After::new(source, tree, changed);
         }
         let change = self.prepare(&mut count)?;
         Failure::all(count.failures(call, request, (&source.name, None)))?;
         count.check_images(call, request, &source.name)?;
         count.say_idle(request, source.shown_name());
         count.say_lacking_in_file(request, source.shown_name());
-        if change.is_none() {
+        let Some(mut change) = change else {
             count.say_left_out(request, source.shown_name());
+            return self.leave();
+        };
+        if request.has_json {
+            let mut report = Report::default();
+            report.add(&change, request.is_trial);
+            change.after.report = Some(report);
+        } else if !request.is_trial {
+            many::say_changes(std::slice::from_ref(&change));
         }
-        Ok(change.map_or(Looked::Nothing, |change| Looked::List(Box::new(change))))
+        Ok(change.after)
     }
 
     /// Nothing changes. Standard input is still printed.
-    fn leave(&self) -> Result<Answer> {
-        if self.request.has_json {
-            return Report::default().print(false);
-        }
-        finish(self.source, self.tree, self.same()?, self.request.is_trial)
-    }
-
-    fn same(&self) -> Result<Changed> {
-        Editor::new(self.tree).and_then(Editor::finish).map_err(Failure::from)
+    fn leave(&self) -> Result<After> {
+        let same = Editor::new(self.tree).and_then(Editor::finish).map_err(Failure::from)?;
+        Ok(After {
+            report: self.request.has_json.then(Report::default),
+            ..After::new(self.source, self.tree, same)?
+        })
     }
 
     fn apply(&self) -> Result<Changed> {

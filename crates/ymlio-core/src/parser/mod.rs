@@ -17,9 +17,11 @@ use crate::text::{Lines, Span, break_length, offset};
 use crate::toml::{parse_toml, reads_as_toml};
 use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, TagPrefix, Token, TokenKind, Tree};
 pub use json::Json;
+#[cfg(feature = "second-opinion")]
+pub(crate) use json::without_comments;
 pub(crate) use json::{
     UNCLEAR, closed_comments, end_before, first_bracket, has_action, has_comments, is_commented, is_other_number,
-    masked, parse_json, parse_json_value, parse_part, without_comments,
+    masked, parse_json, parse_json_value, parse_part,
 };
 use std::collections::HashMap;
 use std::sync::OnceLock;

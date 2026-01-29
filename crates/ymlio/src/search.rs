@@ -3,14 +3,14 @@
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::is_own;
-use crate::input::{explain, explain_folder};
+use crate::input::{ONLY_BY_PATTERN, explain, explain_folder};
 use crate::output::{say_note, some_of};
 use std::collections::HashSet;
 use std::fs::{self, DirEntry, FileType};
 use std::io::{Error, ErrorKind};
 use std::path::{Component, Path};
 use ymlio_core::text::on_one_line;
-use ymlio_core::{Json, is_toml_name, is_yaml_name};
+use ymlio_core::{Json, is_markdown_name, is_toml_name, is_yaml_name};
 
 /// A file to read, and the name it gets in a combined file.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -26,12 +26,31 @@ const INSTALLED: &str = "node_modules";
 
 const BETWEEN_FOLDERS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
 
+/// What to do if a pattern finds nothing. Most often the files are deeper.
+fn other_pattern(word: &str) -> String {
+    let (folder, name) = word.rsplit_once(BETWEEN_FOLDERS).unwrap_or((".", word));
+    // a line break in the command could start a command in GitHub Actions
+    let has_break = on_one_line(word) != word;
+    if word.contains("**") || is_pattern(folder) || has_break || !Path::new(folder).is_dir() {
+        return "check the pattern and the folder you are in".into();
+    }
+    format!(
+        "{} also looks into the folders below",
+        shell_word(&everywhere_below(folder, name))
+    )
+}
+
 fn is_json_name(name: &str) -> bool {
     Json::of_name(name).is_named()
 }
 
 pub(crate) fn is_pattern(text: &str) -> bool {
     text.contains(['*', '?', '['])
+}
+
+/// Not for a file or a folder with such a name.
+pub(crate) fn is_markdown_pattern(word: &str) -> bool {
+    is_pattern(word) && is_markdown_name(word) && fs::metadata(word).is_err()
 }
 
 /// The files of all words in their order. Those of a folder or a pattern are sorted by name.
@@ -46,6 +65,7 @@ pub(crate) fn find_files(call: &Call, words: &[String]) -> Result<Vec<FoundFile>
 pub(crate) fn find_yaml(call: &Call, word: &str) -> Result<(Vec<FoundFile>, Vec<String>)> {
     let mut search = Search::new(call, &[]);
     search.has_only_yaml = true;
+    search.has_markdown = is_markdown_name(word);
     search.add_word(word);
     let links = search.wanted(&search.links);
     Ok((search.finish()?, links))
@@ -56,10 +76,12 @@ pub(crate) fn find_most_yaml(
     call: &Call,
     word: &str,
     excluded: &[String],
+    with_markdown: bool,
     failures: &mut Vec<Failure>,
 ) -> Vec<FoundFile> {
     let mut search = Search::new(call, excluded);
     search.has_only_yaml = true;
+    search.has_markdown = with_markdown && is_markdown_name(word);
     search.add_word(word);
     search.say_left_out();
     for failure in search.failures {
@@ -68,6 +90,51 @@ pub(crate) fn find_most_yaml(
         }
     }
     search.found
+}
+
+/// The same for a command that shows what is in the files. A note says if a folder also has JSON files.
+pub(crate) fn find_yaml_to_show(call: &Call, word: &str, failures: &mut Vec<Failure>) -> Vec<FoundFile> {
+    // nearly every project with JavaScript has them beside its YAML files
+    const USUAL: [&str; 2] = ["package.json", "package-lock.json"];
+    let found = find_most_yaml(call, word, &[], true, failures);
+    if !found.is_empty()
+        && let Some(note) = json_left_out(call, word, &USUAL)
+    {
+        say_note(note);
+    }
+    found
+}
+
+/// How to find the JSON files in a folder, `None` if there are only expected ones or some of a tool.
+pub(crate) fn json_left_out(call: &Call, folder: &str, expected: &[&str]) -> Option<String> {
+    if !Path::new(folder).is_dir() {
+        return None;
+    }
+    let installed = [INSTALLED.to_string()];
+    let mut search = Search::new(call, &installed);
+    search.has_only_yaml = true;
+    search.is_for_json = true;
+    search.add_place(folder, true);
+    let is_missed = |file: &&FoundFile| {
+        let (folders, name) = file.name.rsplit_once('/').unwrap_or(("", &file.name));
+        let is_of_a_tool = folders.split('/').any(|part| part.starts_with('.'));
+        name.to_ascii_lowercase().ends_with(".json") && !expected.contains(&name) && !is_of_a_tool
+    };
+    let missed: Vec<&FoundFile> = search.found.iter().filter(is_missed).collect();
+    let pattern = shell_word(&everywhere_below(folder, "*.json"));
+    match missed.as_slice() {
+        [] => None,
+        [file] => Some(format!("{} is left out, {pattern} finds JSON files", file.place)),
+        files => Some(format!("{} JSON files are left out, {pattern} finds them", files.len())),
+    }
+}
+
+/// The pattern for a name in a folder and in all folders below it.
+fn everywhere_below(folder: &str, name: &str) -> String {
+    match folder.trim_end_matches(BETWEEN_FOLDERS) {
+        "." => format!("**/{name}"),
+        folder => format!("{folder}/**/{name}"),
+    }
 }
 
 /// The files in a folder as far as it can be read, without any notes.
@@ -82,8 +149,10 @@ struct Search<'call> {
     excluded: &'call [String],
     has_excluded: bool,
     has_only_yaml: bool,
-    /// A pattern such as `*.toml` asks for TOML, a folder does not.
+    /// The word ends with `.toml`.
     has_toml: bool,
+    /// The word ends with `.md` or a similar name.
+    has_markdown: bool,
     /// The pattern ends with `.json` or another ending of JSON.
     is_for_json: bool,
     /// The pattern does not name the folder of installed packages, so `**` leaves it out.
@@ -105,6 +174,7 @@ impl<'call> Search<'call> {
             has_excluded: false,
             has_only_yaml: false,
             has_toml: false,
+            has_markdown: false,
             is_for_json: false,
             skips_installed: false,
             has_installed: false,
@@ -147,8 +217,8 @@ impl<'call> Search<'call> {
                 "{INSTALLED} is left out, a pattern with its name finds the files in it"
             ));
         }
-        for place in self.wanted(&self.others) {
-            say_note(format!("{} is not a regular file and is left out", on_one_line(&place)));
+        for place in self.others.iter().filter(|place| self.is_wanted_by_pattern(place)) {
+            say_note(format!("{} is not a regular file and is left out", on_one_line(place)));
         }
     }
 
@@ -166,18 +236,18 @@ impl<'call> Search<'call> {
             return;
         }
         self.is_for_json = self.has_only_yaml && is_json_name(word);
-        self.skips_installed = self.is_for_json && !word.split(BETWEEN_FOLDERS).any(|part| part == INSTALLED);
+        self.skips_installed =
+            (self.is_for_json || self.has_markdown) && !word.split(BETWEEN_FOLDERS).any(|part| part == INSTALLED);
         let failures = self.failures.len();
         let places = self.matches(word);
         if places.is_empty() && self.failures.len() == failures && !self.has_excluded {
             let failure = Failure::new(format!("no file matches the pattern {}", on_one_line(word)));
-            self.failures.push(failure);
+            self.failures.push(failure.tip(other_pattern(word)));
         }
         self.has_toml = is_toml_name(word);
         for place in places {
             self.add_place(&place, false);
         }
-        self.has_toml = false;
         if self.has_only_yaml {
             // a folder such as x.yml can fit, and what is in it too
             let mut known = HashSet::new();
@@ -197,7 +267,7 @@ impl<'call> Search<'call> {
             self.walk(place, "");
         } else if !is_named && !metadata.is_file() {
             self.others.push(place.to_string());
-        } else if is_named || self.is_wanted(place) {
+        } else if is_named || self.is_wanted_by_pattern(place) {
             self.found.push(FoundFile {
                 place: place.to_string(),
                 name: stored_name(place),
@@ -207,10 +277,12 @@ impl<'call> Search<'call> {
     }
 
     fn is_wanted(&self, name: &str) -> bool {
-        !self.has_only_yaml
-            || is_yaml_name(name)
-            || self.is_for_json && is_json_name(name)
-            || self.has_toml && is_toml_name(name)
+        !self.has_only_yaml || is_yaml_name(name) || self.is_for_json && is_json_name(name)
+    }
+
+    /// A folder means only its YAML files, but a pattern can name TOML and Markdown files too.
+    fn is_wanted_by_pattern(&self, name: &str) -> bool {
+        self.is_wanted(name) || self.has_toml && is_toml_name(name) || self.has_markdown && is_markdown_name(name)
     }
 
     /// Adds everything below a folder in the order of the names, but nothing below a link.
@@ -234,12 +306,12 @@ impl<'call> Search<'call> {
             if kind.is_symlink() {
                 self.links.push(place);
             } else if kind.is_dir() {
-                if short != ".git" && self.has_readable_name(&place, &entry) {
+                if short != ".git" && self.has_readable_name(&place, &entry, false) {
                     self.walk(start, &format!("{name}/"));
                 }
             } else if kind.is_file()
                 && !is_rubbish(&short)
-                && self.has_readable_name(&place, &entry)
+                && self.has_readable_name(&place, &entry, self.is_wanted(&short))
                 && self.is_wanted(&short)
             {
                 self.found.push(FoundFile {
@@ -271,9 +343,9 @@ impl<'call> Search<'call> {
             .ok()
     }
 
-    fn has_readable_name(&mut self, place: &str, entry: &DirEntry) -> bool {
+    fn has_readable_name(&mut self, place: &str, entry: &DirEntry, is_wanted: bool) -> bool {
         let is_readable = entry.file_name().to_str().is_some();
-        if !is_readable && (self.is_wanted(place) || entry.path().is_dir()) {
+        if !is_readable && (is_wanted || entry.path().is_dir()) {
             let message = format!("{} cannot be read: its name is not UTF-8 text", on_one_line(place));
             self.failures.push(Failure::new(message));
         }
@@ -361,7 +433,8 @@ impl<'call> Search<'call> {
             if is_deep && !self.kind(&place, &entry).is_some_and(|kind| kind.is_dir()) {
                 continue;
             }
-            if self.is_excluded(&place) || !self.has_readable_name(&place, &entry) {
+            let is_wanted = self.is_wanted_by_pattern(&place);
+            if self.is_excluded(&place) || !self.has_readable_name(&place, &entry, is_wanted) {
                 continue;
             }
             if is_deep && self.skips_installed && name == INSTALLED {
@@ -427,18 +500,14 @@ fn is_rubbish(name: &str) -> bool {
 }
 
 /// The failure for a folder without YAML, with a pattern if there is TOML in it.
-pub(crate) fn no_yaml_in(word: &str) -> Failure {
+pub(crate) fn no_yaml_in(call: &Call, word: &str) -> Failure {
     const DEEPEST: usize = 3;
     let failure = Failure::new(format!("there are no .yml or .yaml files in {}", on_one_line(word)));
-    let failure = failure.tip("JSON files are only found with a pattern that ends with .json, such as '**/*.json'");
+    let failure = failure.tip(json_left_out(call, word, &[]).unwrap_or_else(|| ONLY_BY_PATTERN.into()));
     let Some(name) = name_of_toml(Path::new(word), DEEPEST) else {
         return failure;
     };
-    let start = match word.trim_end_matches('/') {
-        "." => String::new(),
-        folder => format!("{folder}/"),
-    };
-    let pattern = shell_word(&format!("{start}**/{name}"));
+    let pattern = shell_word(&everywhere_below(word, &name));
     failure.tip(format!(
         "a folder means its YAML files, so name TOML with a pattern: {pattern}"
     ))

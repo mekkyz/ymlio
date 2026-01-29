@@ -173,7 +173,7 @@ fn explain(message: &str, status: ExitStatus) -> Problem {
         return Problem::new(
             "no-repository",
             "the file is not in a git repository",
-            "the history of a value comes from git",
+            "a history starts with 'git init' and a first commit",
         );
     }
     if message.contains("dubious ownership") || message.contains("unsafe repository") {

@@ -9,7 +9,7 @@ use super::targets::needs_create;
 use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
-use crate::input::{STANDARD_INPUT, Source, settle, settle_folder, shown_name};
+use crate::input::{STANDARD_INPUT, Source, settle, settle_folder, shown_name, yaml_of};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, no_yaml_in, stored_name};
@@ -17,7 +17,7 @@ use crate::spelling::{as_condition, instead_of, no_language};
 use crate::writing::write_all;
 use std::path::Path as Folder;
 use ymlio_core::suggest::{from_other_tools, needs_language};
-use ymlio_core::text::visible;
+use ymlio_core::text::{on_one_line, visible};
 use ymlio_core::{Advice, Note, Path, Step, Tree, is_toml_name, json, parse_named};
 
 /// How many notes of the same kind there are at most.
@@ -62,7 +62,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         (files, left_out) = find_yaml(call, word)?;
     }
     if files.is_empty() {
-        return Err(no_yaml_in(word));
+        return Err(no_yaml_in(call, word));
     }
     let (mut changes, mut failures, mut count) = (Vec::new(), Vec::new(), Count::new(request));
     let (mut links, mut report) = (0, Report::default());
@@ -83,7 +83,10 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         }
     }
     say_templates(&count.templates);
-    let looked_at = files.len() - links - count.templates.len();
+    say_without_yaml(&count.without_yaml);
+    count.templates.iter().for_each(|file| report.skip(file, "template"));
+    count.without_yaml.iter().for_each(|file| report.skip(file, "no-yaml"));
+    let looked_at = files.len() - links - count.templates.len() - count.without_yaml.len();
     if !failures.is_empty() {
         say(format!(
             "nothing was written, because of {}",
@@ -94,7 +97,10 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     if let Err(failure) = check(call, request, &count, (word, looked_at)) {
         let mut again = Again::new(request);
         for file in files.iter().filter(|file| !is_link(file)) {
-            if let Some(tree) = Source::read(call, &file.place)?.tree_unless_template()? {
+            let Some(source) = Source::read_one_of_many(call, &file.place)? else {
+                continue;
+            };
+            if let Some(tree) = source.tree_unless_template()? {
                 again.look(&tree);
             }
         }
@@ -127,7 +133,6 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     }
     if request.has_json {
         changes.iter().for_each(|change| report.add(change, request.is_trial));
-        count.templates.iter().for_each(|file| report.skip(file, "template"));
         report.print(!request.is_trial && !changes.is_empty())?;
     } else if request.is_trial {
         print_bytes(as_list(&changes, |value| value.line.clone(), with_values).as_bytes())?;
@@ -164,6 +169,17 @@ pub(super) fn say_templates(templates: &[String]) {
     }
 }
 
+pub(super) fn say_without_yaml(files: &[String]) {
+    match files {
+        [] => {}
+        [file] => say_note(format!("{} has no YAML at the top and is left out", on_one_line(file))),
+        _ => say_note(format!(
+            "{} have no YAML at the top and are left out",
+            on_one_line(&some_of(files, 3))
+        )),
+    }
+}
+
 /// Names the documents and entries that are meant and do not have the value.
 pub(super) fn say_lacking(documents: &[Lacking], request: &Request) {
     let adds = request.steps.iter().any(Work::is_set);
@@ -188,7 +204,10 @@ pub(super) fn say_lacking(documents: &[Lacking], request: &Request) {
 
 /// Prepares the changes of one file. `None` if nothing in it changes.
 fn prepare(call: &Call, file: &FoundFile, request: &Request, count: &mut Count) -> Result<Option<FileChange>> {
-    let source = Source::read(call, &file.place)?;
+    let Some(source) = Source::read_one_of_many(call, &file.place)? else {
+        count.without_yaml.push(file.place.clone());
+        return Ok(None);
+    };
     request.check_language(&source)?;
     let Some(tree) = source.tree_unless_template()? else {
         count.templates.push(file.place.clone());
@@ -265,7 +284,7 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
     let failure = Failure::new(conditions.no_document_has(&wanted));
     let adds = request.steps.iter().any(Work::is_set);
     let text = std::fs::read_to_string(&lacking.file).unwrap_or_default();
-    let tree = parse_named(&lacking.file, &text);
+    let tree = parse_named(&lacking.file, yaml_of(&lacking.file, &text));
     let is_star = || {
         first
             .parse()

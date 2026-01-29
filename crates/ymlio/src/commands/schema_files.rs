@@ -68,7 +68,7 @@ pub(super) fn with_neighbours(read: &Reader, place: &str, first: Source) -> Resu
     let address = if place == STANDARD_INPUT {
         String::new()
     } else {
-        place.replace('\\', "/")
+        address_of(place)
     };
     let first = SchemaFile {
         source: first,
@@ -107,6 +107,16 @@ pub(super) fn with_neighbours(read: &Reader, place: &str, first: Source) -> Resu
     }
 }
 
+/// Signs that end the name of a file in an address, and `%`, which starts an escape.
+const ESCAPES: [(&str, &str); 3] = [("%", "%25"), ("#", "%23"), ("?", "%3F")];
+
+fn address_of(place: &str) -> String {
+    let place = place.replace('\\', "/");
+    ESCAPES
+        .iter()
+        .fold(place, |place, (sign, escape)| place.replace(sign, escape))
+}
+
 /// The schema of files that belong together.
 pub(super) fn schema_of<'t>(place: &str, files: &'t [SchemaFile], trees: &'t [Tree<'t>]) -> Result<Schema<'t>> {
     let files = files.iter().zip(trees);
@@ -117,7 +127,7 @@ pub(super) fn schema_of<'t>(place: &str, files: &'t [SchemaFile], trees: &'t [Tr
 /// All files of a folder that define kinds of Kubernetes with CustomResourceDefinitions.
 pub(super) fn read_definitions(call: &Call, folder: &str) -> Result<Vec<SchemaFile>> {
     let (mut files, mut failures) = (Vec::new(), Vec::new());
-    let found = find_most_yaml(call, folder, &[], &mut failures);
+    let found = find_most_yaml(call, folder, &[], false, &mut failures);
     Failure::all(failures)?;
     for found in found {
         let source = Source::read(call, &found.place)?;
@@ -162,18 +172,22 @@ fn id_of(tree: &Tree) -> Option<String> {
 
 /// Where the file with this address would be. A schema with an address of its own has its neighbours next to it.
 fn place_of(wanted: &str, schema: &str, own: Option<&str>) -> Option<String> {
+    let place_at = |address: String| {
+        let escapes = ESCAPES.iter().rev();
+        escapes.fold(address, |place, (sign, escape)| place.replace(escape, sign))
+    };
     if !wanted.contains("://") {
-        return Some(wanted.to_string());
+        return Some(place_at(wanted.to_string()));
     }
     let (own_folder, _) = own?.rsplit_once('/')?;
     let name = wanted.strip_prefix(own_folder)?.strip_prefix('/')?;
     let is_below = !name.split('/').any(|part| part == "..");
     let folder = schema.rsplit_once('/').map_or("", |(folder, _)| folder);
     is_below.then(|| {
-        if folder.is_empty() {
+        place_at(if folder.is_empty() {
             name.to_string()
         } else {
             joined(folder, name)
-        }
+        })
     })
 }

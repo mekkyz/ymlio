@@ -10,6 +10,7 @@ use crate::places::Named;
 use crate::view::{Colours, Options, choose, open};
 use clap::ArgMatches;
 use std::path::Path;
+use ymlio_core::is_markdown_name;
 use ymlio_core::suggest::closest;
 
 /// The flags of `ymlio FILE`.
@@ -74,6 +75,9 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
         } else if let Err(error) = std::fs::metadata(&named.file) {
             return Err(explain(&call, &named.file, &error));
         }
+        if is_markdown_name(&named.file) {
+            Source::read(&call, &named.file)?.whole_tree("the interactive view")?;
+        }
         (options.line, options.column) = named.line.map_or((None, None), |(line, column)| (Some(line), column));
         open(Path::new(&named.file), &options)?;
         return Ok(Answer::Fine);
@@ -81,7 +85,7 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
     if named.line.is_some() {
         return run_entry(&super::paths::ENTRY, vec!["paths".to_string(), name.clone()]);
     }
-    print_all(&Source::read(&call, name)?)?;
+    print_all(&call, name)?;
     Ok(Answer::Fine)
 }
 

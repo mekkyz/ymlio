@@ -8,14 +8,15 @@ use super::schema_files::{SchemaFile, from_disk, read_definitions, read_schema, 
 use super::{Entry, Group, option};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, shown_name};
+use crate::input::{STANDARD_INPUT, Source, needs_whole, shown_name};
 use crate::output::{is_person_reading, plural, print_bytes, say, say_note, say_notes, some_of};
+use crate::search::is_markdown_pattern;
 use clap::{Command, ValueHint};
 use std::path::Path;
 use ymlio_core::lint::{Checked, Format, without_exceptions};
 use ymlio_core::schema::{Rule, defines_kinds};
 use ymlio_core::text::on_one_line;
-use ymlio_core::{Tree, parse};
+use ymlio_core::{Tree, is_markdown_name, parse};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "validate",
@@ -100,7 +101,10 @@ fn run(call: &Call) -> Result<Answer> {
         _ => Judges::built_in(&built_in, &trees)?,
     };
     let mut failures = Vec::new();
-    let names = names(call, &words, &mut failures);
+    if let Some(word) = words.iter().find(|word| is_markdown_pattern(word)) {
+        return Err(needs_whole(&call.command(), word));
+    }
+    let names = names(call, &words, false, &mut failures);
     if names.is_empty() {
         Failure::all(failures)?;
         return Err(Failure::new("there are no .yml or .yaml files to look at")
@@ -117,6 +121,10 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
+        if is_markdown_name(name) {
+            failures.push(source.needs_whole(&call.command()));
+            continue;
+        }
         let name = &on_one_line(source.shown_name());
         let tree = match source.tree() {
             Ok(tree) => tree,
