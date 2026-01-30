@@ -374,9 +374,19 @@ fn the_schemas_bring_their_licence() {
     for file in fs::read_dir(&folder).unwrap() {
         let name = file.unwrap().file_name().into_string().unwrap();
         assert!(
-            !name.ends_with(".json") || notice.contains(&name),
+            name == "LICENSE" || name == "NOTICE" || notice.contains(&name),
             "{name} is not in NOTICE"
         );
+    }
+    for owner in [
+        "Copyright The Kubernetes Authors",
+        "Copyright 2020 The Compose Specification Authors",
+        "Copyright 2013-2018 Docker, Inc.",
+        "Copyright (c) 2019 GitHub",
+        "Copyright GitHub",
+        "Permission is hereby granted, free of charge",
+    ] {
+        assert!(notice.contains(owner), "{owner} is not in NOTICE");
     }
     assert_eq!(env!("CARGO_PKG_LICENSE"), "MIT AND Apache-2.0");
 }
