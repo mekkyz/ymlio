@@ -208,7 +208,7 @@ Compose file, the volumes of a pod in `volumeMounts`, and its labels in a `selec
 This also works while a line is only half written, and with a mistake in another line. If a mistake or a template makes it unsure what
 belongs at the cursor, you get no offers. There are none for a file that names a schema of its own either.
 
-Helix shows the offers by itself. In Neovim, `Ctrl-x` and then `Ctrl-o` show them, and in Emacs `C-M-i`. With this in `init.lua`, Neovim shows
+Helix shows the offers by itself. In Neovim, `Ctrl-x` and then `Ctrl-o` show them, and in Emacs `M-x completion-at-point`. With this in `init.lua`, Neovim shows
 the values as soon as you have written the blank behind a key:
 
 ```lua
