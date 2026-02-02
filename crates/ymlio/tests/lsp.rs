@@ -1520,6 +1520,29 @@ const COMPOSE: &str = "file:///compose.yml";
 const WORKFLOW: &str = "file:///x/.github/workflows/a.yml";
 
 #[test]
+fn the_first_example_for_editors_shows_what_the_page_says() {
+    let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/editors.md");
+    let page = std::fs::read_to_string(page).unwrap().replace("\r\n", "\n");
+    let (_, example) = page.split_once("   ```yaml\n").unwrap();
+    let (example, after) = example.split_once("   ```\n").unwrap();
+    let lines = example.lines().map(|line| line.strip_prefix("   ").unwrap());
+    let example: String = lines.map(|line| format!("{line}\n")).collect();
+    let mut editor = start(&[]);
+    editor.open(COMPOSE, "yaml", &example);
+    let found = editor.findings(COMPOSE);
+    bye(editor);
+    let mut marked: Vec<_> = found.iter().map(|finding| finding.line).collect();
+    marked.sort_unstable();
+    let marked: Vec<_> = marked
+        .iter()
+        .map(|line| example.lines().nth(*line).unwrap().trim())
+        .collect();
+    assert_eq!(marked, ["prots: [\"80:80\"]", "restart: no"], "{found:?}");
+    let first = &offers_in(COMPOSE, &example, 3)[0].0;
+    assert!(after.contains(&format!("\"{first}\" is the first offer")), "{first}");
+}
+
+#[test]
 fn the_name_that_was_probably_meant_is_offered() {
     for (uri, text, line, title, old, new) in [
         (
