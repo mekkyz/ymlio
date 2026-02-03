@@ -16,12 +16,14 @@ DESCRIPTION = "Takes big YAML files apart and puts them together again without c
 HOMEPAGE = "https://ymlio.com"
 REPOSITORY = "https://github.com/mekkyz/ymlio"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-# The schemas inside the program have their own licence.
+# The schemas and the crates inside the program have their own licences.
 LICENSE = "MIT AND Apache-2.0"
 LICENSE_FILES = {
     "LICENSE": ROOT / "LICENSE",
     "schemas/LICENSE": ROOT / "crates" / NAME / "schemas" / "LICENSE",
     "schemas/NOTICE": ROOT / "crates" / NAME / "schemas" / "NOTICE",
+    # written by licences.py before the programs are built
+    "THIRD-PARTY-LICENSES": ROOT / "out" / "THIRD-PARTY-LICENSES",
 }
 
 # System and processor for npm, tags for PyPI. The Linux programs are static, so one wheel fits glibc and musl.
@@ -72,7 +74,7 @@ def npm(version, programs, output):
         system, processor, _ = TARGETS[target]
         folder = output / f"{system}-{processor}"
         about = f"The program {NAME} for {system} {processor}"
-        npm_package(folder, version, about, [binary, "schemas"], license=LICENSE, os=[system], cpu=[processor])
+        npm_package(folder, version, about, [binary, "schemas", "THIRD-PARTY-LICENSES"], license=LICENSE, os=[system], cpu=[processor])
         write(folder / binary, data, 0o755)
         for path, source in LICENSE_FILES.items():
             write(folder / path, source.read_bytes())

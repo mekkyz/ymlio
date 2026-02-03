@@ -73,6 +73,23 @@ python3 packaging/schemas.py
 The schemas have the Apache License 2.0. Its text and the names of the projects are in
 [crates/ymlio/schemas](../crates/ymlio/schemas), and every package with the program brings both files.
 
+## The licences of the crates
+
+The program has other people's crates inside, and parts of Rust and Zig. Most of their licences ask that the text goes along, so every package
+has the file `THIRD-PARTY-LICENSES`. [licences.py](licences.py) writes it for each release from `Cargo.lock` and the sources of the crates,
+so nobody has to keep it up to date:
+
+<!-- not run: needs the crates for all systems -->
+```sh
+python3 packaging/licences.py out/THIRD-PARTY-LICENSES
+```
+
+It stops at a crate without a text and at a licence that it does not know. With `--check`, it looks into a program and names each crate that is
+not in the file. The tests do both, and [start-test.sh](start-test.sh) checks the packages of a release.
+
+What Rust and Zig put into the program is in [compiler-licences.txt](compiler-licences.txt), made by hand. If the check names a crate that
+is not in `Cargo.lock`, the standard library of Rust has a new one, and it belongs in there.
+
 ## Container images
 
 [Dockerfile](../Dockerfile) makes two images. `latest` and `1.2.3` hold only the program. `alpine` and `1.2.3-alpine` also have a shell, because

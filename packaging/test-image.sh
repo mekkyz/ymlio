@@ -28,7 +28,7 @@ licences() { # IMAGE
   container=$(docker create "$1" sh)
   docker cp "$container:/licenses" "$work/licenses" > /dev/null
   docker rm "$container" > /dev/null
-  for file in LICENSE schemas/LICENSE schemas/NOTICE; do
+  for file in LICENSE THIRD-PARTY-LICENSES schemas/LICENSE schemas/NOTICE; do
     [ -s "$work/licenses/$file" ] || { echo "$1: $file is missing"; exit 1; }
     rm "$work/licenses/$file"
   done

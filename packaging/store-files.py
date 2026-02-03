@@ -44,7 +44,7 @@ class Ymlio < Formula
     bash_completion.install "completion/ymlio.bash" => "ymlio"
     zsh_completion.install "completion/_ymlio"
     fish_completion.install "completion/ymlio.fish"
-    doc.install "schemas"
+    doc.install "schemas", "THIRD-PARTY-LICENSES"
   end
 
   test do
