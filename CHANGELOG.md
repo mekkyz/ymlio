@@ -34,6 +34,7 @@ in a template, and the exit code of `lint` for most Markdown files.
 - With `--format github`, the notes about templates are shown at the lines of a pull request. JSON and SARIF have the same output as before.
 - A second container image, `ghcr.io/mekkyz/ymlio:alpine`, has a shell, because a job of GitLab runs inside of its image.
 - For [pre-commit](docs/github-actions.md#before-a-commit), there is the hook `ymlio-check` too.
+- Every package and both container images have the file `THIRD-PARTY-LICENSES`, with the owners and licences of the crates inside the program.
 
 ### Changed
 
