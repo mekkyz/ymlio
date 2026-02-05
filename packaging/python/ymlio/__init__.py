@@ -10,7 +10,7 @@ import io
 import math
 import os
 import threading
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple, Union
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from ._program import Missing, Problem, ask
 
@@ -18,6 +18,7 @@ __all__ = ["Entry", "Missing", "Note", "Problem", "Yaml", "open"]
 
 Value = Union[str, bool, int, float, None, List[Any], Tuple[Any, ...], Dict[str, Any]]
 Document = Union[int, str, None]
+Path = Union[str, Sequence[Union[str, int]]]
 
 
 class Entry(NamedTuple):
@@ -51,7 +52,10 @@ def open(file: Union[str, "os.PathLike[str]"]) -> "Yaml":
 
 
 class Yaml:
-    """A YAML text, with or without a file. A path looks like `services.web.ports[0]`."""
+    """A YAML text, with or without a file.
+
+    A path is a text such as `services.web.ports[0]`, or a list of keys such as `["services", name, "ports", 0]`.
+    """
 
     def __init__(self, text: Union[str, bytes], _file: Optional[str] = None) -> None:
         if not isinstance(text, (str, bytes)):
@@ -88,7 +92,7 @@ class Yaml:
         """The whole text with all changes."""
         return self._text
 
-    def get(self, path: str, default: Any = ..., *, document: Document = None) -> Any:
+    def get(self, path: Path, default: Any = ..., *, document: Document = None) -> Any:
         """The value at the path, a list and a dict as a copy. With `default`, a path that is not there is no error."""
         try:
             return self._ask("get", document, path=_checked(path))["value"]
@@ -97,17 +101,17 @@ class Yaml:
                 raise
             return default
 
-    def source(self, path: str, *, document: Document = None) -> str:
+    def source(self, path: Path, *, document: Document = None) -> str:
         """The value as it is written in the file, such as 1.10 for the number 1.1, and a text with its quotes."""
         return str(self._ask("source", document, path=_checked(path))["source"])
 
-    def paths(self, path: str = "", *, document: Document = None) -> List[Entry]:
+    def paths(self, path: Path = "", *, document: Document = None) -> List[Entry]:
         """All single values at the path and below it."""
         return [Entry(**entry) for entry in self._ask("paths", document, path=_checked(path))["entries"]]
 
     def set(
         self,
-        path: str,
+        path: Path,
         value: Value,
         *,
         document: Document = None,
@@ -125,7 +129,7 @@ class Yaml:
             raise TypeError("yaml=True reads a str as YAML, such as '[a, 1]'")
         self._change([{"set": _checked(path), "value": value}], document, bool(create), bool(replace), bool(yaml))
 
-    def delete(self, path: str, *, document: Document = None) -> None:
+    def delete(self, path: Path, *, document: Document = None) -> None:
         """Removes a key or an item, with its comments."""
         self._change([{"delete": _checked(path)}], document)
 
@@ -160,10 +164,12 @@ class Yaml:
         self.notes += [Note(**note) for note in answer["notes"]]
 
 
-def _checked(path: str) -> str:
-    if not isinstance(path, str):
-        raise TypeError("a path is a str, such as 'services.web.ports[0]'")
-    return path
+def _checked(path: Path) -> Union[str, List[Union[str, int]]]:
+    if isinstance(path, str):
+        return path
+    if isinstance(path, (list, tuple)) and all(isinstance(key, (str, int)) and not isinstance(key, bool) for key in path):
+        return list(path)
+    raise TypeError("a path is a str, such as 'services.web.ports[0]', or a list of keys, each a str or an int")
 
 
 def _check(value: object) -> None:

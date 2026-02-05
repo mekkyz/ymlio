@@ -272,6 +272,34 @@ fn the_type_of_a_value_decides_how_it_is_written() {
 }
 
 #[test]
+fn a_path_can_be_a_list_of_keys() {
+    let text = "a.b:\n  \"x\\\"y\": [1, {80: p, '*': s, \"\": e, \"it's\": q}]\n";
+    for (path, expected) in [
+        (r#"["a.b", "x\"y", 0]"#, "1"),
+        (r#"["a.b", "x\"y", 1, 80]"#, "p"),
+        (r#"["a.b", "x\"y", "1", "80"]"#, "p"),
+        (r#"["a.b", "x\"y", 1, "*"]"#, "s"),
+        (r#"["a.b", "x\"y", 1, ""]"#, "e"),
+        (r#"["a.b", "x\"y", 1, "it's"]"#, "q"),
+    ] {
+        let answer = question("get", text, "null", &format!("\"path\": {path}"));
+        assert_eq!(answer.at("value"), expected, "{path}");
+    }
+    let whole = question("paths", text, "null", "\"path\": []");
+    assert_eq!(whole.at("entries[1].path"), "\"a.b\".\"x\\\"y\"[1].80");
+    let steps = [
+        r#"{"set": ["a.b", "new.key"], "value": "[*]"}"#.to_string(),
+        r#"{"delete": ["a.b", "x\"y"]}"#.to_string(),
+    ];
+    assert_eq!(change(text, &steps, "").at("text"), "a.b:\n  new.key: \"[*]\"\n");
+    let toml = "[target.'cfg(unix)']\nlibc = \"1\"\n";
+    let answer = in_toml("get", toml, r#""path": ["target", "cfg(unix)", "libc"]"#);
+    assert_eq!(answer.at("value"), "1");
+    let missing = question("get", text, "null", r#""path": ["a.b", 7]"#);
+    assert!(missing.at("error.message").contains("there is nothing at \"a.b\".7"));
+}
+
+#[test]
 fn a_change_of_the_type_or_of_a_whole_map_needs_replace() {
     let text = "n: 3\nd: 2026-01-02\nw: true\nr: no\ne:\nm: {a: 1, b: 2}\nl:\n  - 1\nf: {}\nx: &x 4\ny: *x\nt: '5'\n";
     let is_a_text = |what: &str| {

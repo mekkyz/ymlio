@@ -10,6 +10,9 @@
 /** A string is always a text in the file, also "3.10" or "no". An object with an interface fits as `{ ...it }`. */
 export type Value = string | number | bigint | boolean | null | readonly Value[] | { readonly [key: string]: Value };
 
+/** A string such as `services.web.ports[0]`, or an array of keys such as `["services", name, "ports", 0]`. */
+export type Path = string | readonly (string | number)[];
+
 /** One of several documents in a text: its number, counted from 1, or `kind/name`. */
 export interface InDocument {
   document?: number | string | null;
@@ -73,7 +76,7 @@ export class Missing extends Problem {}
 /** Reads a YAML file, or a TOML file such as Cargo.toml, by its name or a `file:` URL. It stays as it is until `save`. */
 export function open(file: string | { readonly href: string }): Yaml;
 
-/** A YAML text, with or without a file. A path looks like `services.web.ports[0]`. */
+/** A YAML text, with or without a file. */
 export class Yaml {
   constructor(text: string | Uint8Array);
 
@@ -86,19 +89,19 @@ export class Yaml {
   toString(): string;
 
   /** The value at the path, a list and a map as a copy. A whole number above 2^53 is a `bigint`. */
-  get(path: string, options?: GetOptions): any;
+  get(path: Path, options?: GetOptions): any;
 
   /** The value as it is written in the file, such as 1.10 for the number 1.1, and a text with its quotes. */
-  source(path: string, options?: InDocument): string;
+  source(path: Path, options?: InDocument): string;
 
   /** All single values at the path and below it. */
-  paths(path?: string, options?: InDocument): Entry[];
+  paths(path?: Path, options?: InDocument): Entry[];
 
   /** Changes a value or adds a key. */
-  set(path: string, value: Value, options?: SetOptions): void;
+  set(path: Path, value: Value, options?: SetOptions): void;
 
   /** Removes a key or an item, with its comments. */
-  delete(path: string, options?: InDocument): void;
+  delete(path: Path, options?: InDocument): void;
 
   /** Writes the file. It is a `Problem` if somebody else has written another text there since `open`. */
   save(): void;

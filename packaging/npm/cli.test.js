@@ -153,6 +153,17 @@ test("values of JavaScript and their text", () => {
   }
 });
 
+test("a path can be a list of keys", () => {
+  const doc = new ymlio.Yaml("a.b:\n  x y: [1, 2]\n");
+  assert.deepEqual([doc.get(["a.b", "x y", 1]), doc.source(["a.b", "x y"])], [2, "[1, 2]"]);
+  assert.deepEqual([doc.get([]), doc.paths(["a.b"]).length], [{ "a.b": { "x y": [1, 2] } }, 2]);
+  assert.equal(doc.get(["a.b", "[*]"], { default: "none" }), "none");
+  doc.set(["a.b", "x y", 0], 3);
+  doc.set(["a.b", "c.d"], "e");
+  doc.delete(["a.b", "x y", 1]);
+  assert.equal(doc.text, "a.b:\n  x y: [3]\n  c.d: e\n");
+});
+
 test("a key with the name of something in JavaScript", () => {
   const doc = new ymlio.Yaml('__proto__: {x: .nan}\nconstructor: 1\n"\\0": 2\n');
   const value = doc.get("");
@@ -199,8 +210,10 @@ test("wrong arguments, which JavaScript would ignore", () => {
     () => doc.get(5),
     () => doc.source(),
     () => doc.paths(null),
-    () => doc.delete(["a"]),
+    () => doc.delete(["a", 1.5]),
+    () => doc.delete(["a", ["b"]]),
     () => doc.set(undefined, 1),
+    () => doc.set(["a", undefined], 1),
   ]) {
     assert.match(stops(TypeError, wrong).message, /a path is a string/);
   }

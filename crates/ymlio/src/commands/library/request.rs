@@ -3,7 +3,7 @@
 use super::language::Language;
 use crate::failure::{Failure, Result};
 use ymlio_core::reader::Meaning;
-use ymlio_core::{Kind, NodeId, Style, TokenKind, Tree, parse_only_json};
+use ymlio_core::{Kind, NodeId, Path, Step as Key, Style, TokenKind, Tree, parse_only_json};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -92,10 +92,10 @@ impl Request {
                 },
             },
             word @ ("get" | "source") => Task::Get {
-                path: fields.text("path")?,
+                path: fields.path("path")?,
                 is_source: word == "source",
             },
-            "paths" => Task::Paths(fields.text("path")?),
+            "paths" => Task::Paths(fields.path("path")?),
             "save" => Task::Save(fields.text("before")?),
             other => {
                 let message =
@@ -148,6 +148,22 @@ impl Fields<'_> {
         }
     }
 
+    /// A path as a text, or as a list of keys in which nothing has a meaning of its own.
+    fn path(&self, name: &str) -> Result<String> {
+        let value = self.find(name)?;
+        if self.tree.node(value).kind != Kind::List {
+            return self.text(name);
+        }
+        let keys = self.tree.children(value);
+        let keys = keys.map(|key| Key::Key(self.tree.value(key).into_owned()));
+        // a path of TOML can have ' as quotes
+        let written = keys.map(|key| match Path::from_iter([key]).to_string() {
+            key if key.starts_with('\'') => format!("\"{key}\""),
+            key => key,
+        });
+        Ok(written.collect::<Vec<_>>().join("."))
+    }
+
     fn switch(&self, name: &str) -> Result<bool> {
         match self.tree.reading(self.find(name)?).yaml12 {
             Meaning::Boolean(is_on) => Ok(is_on),
@@ -176,10 +192,10 @@ impl Fields<'_> {
     fn step(&self) -> Result<Step> {
         if self.find("delete").is_ok() {
             self.has_only(1)?;
-            let path = self.text("delete")?;
+            let path = self.path("delete")?;
             return Ok(Step { path, value: None });
         }
-        let (path, id) = (self.text("set")?, self.find("value")?);
+        let (path, id) = (self.path("set")?, self.find("value")?);
         self.has_only(2)?;
         let value = match (self.tree.node(id).kind, self.tree.node(id).style) {
             (Kind::Map | Kind::List, _) => Value::Several(self.json(id)),

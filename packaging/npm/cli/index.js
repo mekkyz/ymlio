@@ -177,8 +177,12 @@ function decode(bytes, name) {
 }
 
 function checkPath(path) {
-  if (typeof path === "string") return path;
-  throw new TypeError('a path is a string, such as "services.web.ports[0]"');
+  const isKey = (key) => typeof key === "string" || Number.isSafeInteger(key);
+  // every would jump over a hole in the array
+  if (typeof path === "string" || (Array.isArray(path) && Array.from(path).every(isKey))) return path;
+  throw new TypeError(
+    'a path is a string, such as "services.web.ports[0]", or an array of keys, each a string or a whole number',
+  );
 }
 
 /** JavaScript would say nothing about a typo in an option. */

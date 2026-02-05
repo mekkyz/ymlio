@@ -165,10 +165,18 @@ class Document(Case):
         other.save()
         self.assertEqual(self.read("a.yml"), "a: 1\nb: 2\n")
 
-    def test_a_path_is_a_text(self):
-        doc = ymlio.Yaml("a: 1\n")
+    def test_a_path_is_a_text_or_a_list_of_keys(self):
+        doc = ymlio.Yaml("a.b:\n  x y: [1, 2]\n")
+        self.assertEqual((doc.get(["a.b", "x y", 1]), doc.source(("a.b", "x y"))), (2, "[1, 2]"))
+        self.assertEqual((doc.get([]), len(doc.paths(["a.b"]))), ({"a.b": {"x y": [1, 2]}}, 2))
+        self.assertEqual(doc.get(["a.b", "[*]"], "none"), "none")
+        doc.set(["a.b", "x y", 0], 3)
+        doc.set(["a.b", "c.d"], "e")
+        doc.delete(["a.b", "x y", 1])
+        self.assertEqual(doc.text, "a.b:\n  x y: [3]\n  c.d: e\n")
         for action in [doc.get, doc.source, doc.paths, doc.delete, lambda path: doc.set(path, 1)]:
-            self.assertIn("a path is a str", str(self.stops(TypeError, action, 5)))
+            for wrong in [5, None, ["a.b", True], ["a.b", ["x y"]], {"a.b"}, pathlib.Path("a.b")]:
+                self.assertIn("a path is a str", str(self.stops(TypeError, action, wrong)))
 
     def test_one_of_several_documents(self):
         for document, value in [(1, 1), ("Deployment/web", 1), (2, 2)]:
