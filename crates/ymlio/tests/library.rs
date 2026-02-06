@@ -300,6 +300,19 @@ fn a_path_can_be_a_list_of_keys() {
 }
 
 #[test]
+fn a_note_says_that_a_tag_stays() {
+    let text = "pass: !ENV PASS # why\nn: !!str 5\nl: !own [1]\n";
+    let answer = change(text, &[set_text("pass", "hunter2"), set_text("n", "6")], "");
+    assert_eq!(answer.at("text"), "pass: !ENV hunter2 # why\nn: !!str 6\nl: !own [1]\n");
+    let note = "a.yml: the tag in front of the old value stays, yaml=True writes the new value without it";
+    assert_eq!(answer.messages(), [note]);
+    assert_eq!(answer.at("notes[0].line"), "1");
+    let answer = change(text, &[set_text("pass", "x")], "yaml=True");
+    assert_eq!(answer.at("text"), text.replace("!ENV PASS", "x"));
+    assert!(!answer.messages().contains(&note.to_string()));
+}
+
+#[test]
 fn a_change_of_the_type_or_of_a_whole_map_needs_replace() {
     let text = "n: 3\nd: 2026-01-02\nw: true\nr: no\ne:\nm: {a: 1, b: 2}\nl:\n  - 1\nf: {}\nx: &x 4\ny: *x\nt: '5'\n";
     let is_a_text = |what: &str| {

@@ -223,9 +223,12 @@ impl Request {
             is_trial: true,
             has_json: false,
         };
-        let changed = change_text(call, source, &tree, &request)?;
+        let mut changed = change_text(call, source, &tree, &request)?;
         if let Some(new) = new.filter(|_| !way.replaces) {
             check_kinds(&tree, &changed, new, self.language)?;
+        }
+        if matches!(step.value, Some(Value::Text(_))) && !way.is_yaml {
+            changed.notes.extend(note_about_tag(&tree, &changed, self.language));
         }
         Ok(Some(changed))
     }
@@ -320,6 +323,22 @@ impl Request {
 
 fn because(message: String, code: &'static str) -> Failure {
     Failure::new(message).because(Cause::of(code))
+}
+
+/// A text such as a password would get another meaning behind `!ENV`.
+fn note_about_tag(tree: &Tree, changed: &After, language: Language) -> Option<Note> {
+    let replaced = changed
+        .changes
+        .iter()
+        .filter(|change| matches!(change.action, Action::Replace(_)));
+    let mut old = replaced.filter_map(|change| tree.find(change.document, &change.path).ok());
+    let old = old.find(|old| {
+        let node = tree.node(old.value);
+        node.kind == Kind::Scalar && node.tag.is_some() && !tree.tag(old.value).starts_with("tag:yaml.org,2002:")
+    })?;
+    let yaml = language.switch("yaml");
+    let message = format!("the tag in front of the old value stays, {yaml} writes the new value without it");
+    Some(Note::new(message).at(tree.place(tree.node(old.value).span.start)))
 }
 
 /// What a value is in YAML 1.2.
