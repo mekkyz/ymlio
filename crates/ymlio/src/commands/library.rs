@@ -22,7 +22,8 @@ use value::{is_same_number, single_as_json, value_as_json, word_as_json};
 use words::{code, error, error_text, is_key_with_dot, note, note_text, without_values};
 use ymlio_core::reader::Meaning;
 use ymlio_core::{
-    Action, Json, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, is_toml_value, json, parse_only_json,
+    Action, Json, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, is_markdown_name, is_toml_value, json,
+    parse_only_json,
 };
 
 /// Prints the answer as one line of JSON. Only a request that cannot be understood is a failure.
@@ -92,12 +93,16 @@ impl Request {
         Err(Problem::new("json-comment", message, "").at(place).into())
     }
 
-    fn source(&self) -> Source {
-        Source {
-            name: self.file.clone().unwrap_or_default(),
-            text: self.text.clone(),
+    /// The text as this file. Only the YAML at the top of a Markdown file is read.
+    fn source(&self, text: String) -> Result<Source> {
+        let name = self.file.clone().unwrap_or_default();
+        let is_page = is_markdown_name(&name);
+        let source = Source {
+            name,
+            text,
             ..Source::default()
-        }
+        };
+        if is_page { source.only_top() } else { Ok(source) }
     }
 
     fn wanted(&self, call: &Call, path: &str) -> Result<Wanted> {
@@ -111,7 +116,7 @@ impl Request {
 
     /// Each step sees the text after the one before it, like one call of the program after the other.
     fn change(&self, call: &Call, steps: &[Step], way: Way) -> Result<String> {
-        let mut source = self.source();
+        let mut source = self.source(self.text.clone())?;
         if steps.is_empty() {
             source.any_tree().map_err(|failure| without_values(failure, ""))?;
         }
@@ -129,7 +134,7 @@ impl Request {
                     notes.push(new);
                 }
             }
-            source.text = changed.text;
+            source = self.source(changed.text)?;
         }
         let (text, notes) = (json::string(&source.text), notes.join(", "));
         Ok(format!("{{\"text\": {text}, \"notes\": [{notes}]}}"))
@@ -235,7 +240,7 @@ impl Request {
 
     /// The value for the script, or the text of it.
     fn get(&self, call: &Call, path: &str, is_source: bool) -> Result<String> {
-        let (source, choice) = (self.source(), self.choice());
+        let (source, choice) = (self.source(self.text.clone())?, self.choice());
         let tree = source.any_tree()?;
         let wanted = self.wanted(call, path)?;
         if wanted.address().is_some_and(|address| address.count_stars() > 0) {
@@ -257,7 +262,7 @@ impl Request {
     }
 
     fn paths(&self, call: &Call, path: &str) -> Result<String> {
-        let source = self.source();
+        let source = self.source(self.text.clone())?;
         let tree = source.any_tree()?;
         let found = paths::listed(call, &self.choice(), &source, &tree, &self.wanted(call, path)?)?;
         let names = document_names(&tree);

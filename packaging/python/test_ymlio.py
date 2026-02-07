@@ -178,6 +178,13 @@ class Document(Case):
             for wrong in [5, None, ["a.b", True], ["a.b", ["x y"]], {"a.b"}, pathlib.Path("a.b")]:
                 self.assertIn("a path is a str", str(self.stops(TypeError, action, wrong)))
 
+    def test_the_top_of_a_markdown_page(self):
+        self.write("page.md", "---\ntitle: Hello\n---\n# Hello\n\na: {\n")
+        doc = ymlio.open("page.md")
+        doc.set("title", doc.get("title") + " you")
+        doc.save()
+        self.assertEqual(self.read("page.md"), "---\ntitle: Hello you\n---\n# Hello\n\na: {\n")
+
     def test_one_of_several_documents(self):
         for document, value in [(1, 1), ("Deployment/web", 1), (2, 2)]:
             doc = ymlio.Yaml(STREAM)

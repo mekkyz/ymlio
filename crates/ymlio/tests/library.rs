@@ -313,6 +313,27 @@ fn a_note_says_that_a_tag_stays() {
 }
 
 #[test]
+fn a_markdown_page_has_its_yaml_at_the_top() {
+    let page = "---\ntitle: Hello # one\ntags: [a]\n---\n# Hello\n\nport: {\n";
+    let on_page = |task: &str, text: &str, more: &str| {
+        let text = string(text);
+        ask(
+            &Workplace::new(&[]),
+            &format!("\"do\": \"{task}\", \"file\": \"page.md\", \"text\": {text}, \"document\": null, {more}"),
+        )
+    };
+    let title = on_page("get", page, r#""path": "title""#);
+    assert_eq!(title.at("value"), "Hello");
+    let steps = [set_text("title", "New"), set_text("tags[+]", "b"), set("draft", "true")].join(", ");
+    let steps = format!("\"steps\": [{steps}], \"create\": false, \"yaml\": false, \"replace\": false");
+    let changed = on_page("change", page, &steps);
+    let expected = "---\ntitle: New # one\ntags: [a, b]\ndraft: true\n---\n# Hello\n\nport: {\n";
+    assert_eq!(changed.at("text"), expected);
+    let without = on_page("get", "# Hello\n", r#""path": "title""#);
+    without.fails("page.md: this Markdown file has no YAML at the top", "null", false);
+}
+
+#[test]
 fn a_change_of_the_type_or_of_a_whole_map_needs_replace() {
     let text = "n: 3\nd: 2026-01-02\nw: true\nr: no\ne:\nm: {a: 1, b: 2}\nl:\n  - 1\nf: {}\nx: &x 4\ny: *x\nt: '5'\n";
     let is_a_text = |what: &str| {

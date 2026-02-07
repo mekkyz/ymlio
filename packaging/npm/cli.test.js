@@ -164,6 +164,14 @@ test("a path can be a list of keys", () => {
   assert.equal(doc.text, "a.b:\n  x y: [3]\n  c.d: e\n");
 });
 
+test("the top of a Markdown page", () => {
+  write("page.md", "---\ntitle: Hello\n---\n# Hello\n\na: {\n");
+  const doc = ymlio.open("page.md");
+  doc.set("title", `${doc.get("title")} you`);
+  doc.save();
+  assert.equal(read("page.md"), "---\ntitle: Hello you\n---\n# Hello\n\na: {\n");
+});
+
 test("a key with the name of something in JavaScript", () => {
   const doc = new ymlio.Yaml('__proto__: {x: .nan}\nconstructor: 1\n"\\0": 2\n');
   const value = doc.get("");
