@@ -2,7 +2,7 @@
 [project]
 name = "ymlio-pre-commit"
 version = "0"
-dependencies = ["ymlio==1.1.2"]
+dependencies = ["ymlio==1.2.0"]
 
 [tool.setuptools]
 py-modules = []

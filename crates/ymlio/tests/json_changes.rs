@@ -683,7 +683,7 @@ fn the_corrected_command_is_complete() {
         corrected(&place, &["set", "k8s", "kind", "x", "--document", "2"]),
         Json::Null
     );
-    let ran = place.run(&["delete", "k8s", "--document", "Service/web"]);
+    let ran = place.run(&["delete", "k8s", "--document", "Service/web", "--whole"]);
     let tip = "tip: ymlio paths k8s --where kind=Service --where metadata.name=web names the file";
     ran.expect(2, "", &["--document is for one file", tip]);
 }

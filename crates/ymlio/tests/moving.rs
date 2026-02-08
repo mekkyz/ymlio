@@ -239,3 +239,21 @@ fn no_note_says_that_an_entry_of_the_next_document_stays() {
     assert!(!moved.messages.contains("also at a.b"), "{}", moved.messages);
     assert_eq!(place.read("k.yml"), "a:\n  d: 1\n---\na:\n  d: 2\n---\nc: {b: 3}\n");
 }
+
+#[test]
+fn a_move_to_the_same_place_in_another_spelling_is_no_change() {
+    let text = "a: 1\nb: {c: 2}\n";
+    let place = Workplace::new(&[("k/a.yml", text)]);
+    let nothing = "{\n  \"written\": false,\n  \"changes\": [],\n  \"skipped\": []\n}\n";
+    for (from, to) in [("a", "/a"), ("/a", "a"), ("b.c", "/b/c")] {
+        for file in ["k", "k/a.yml"] {
+            place
+                .run(&["move", file, from, to, "--format", "json"])
+                .expect(0, nothing, &[""]);
+        }
+        place
+            .run(&["move", "k", from, to])
+            .expect(0, "", &["nothing to change in 1 file\n"]);
+    }
+    assert_eq!(place.read("k/a.yml"), text);
+}

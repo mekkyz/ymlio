@@ -22,6 +22,11 @@ impl<'t> Editor<'t> {
     /// Leaves an alias as it was if its anchor got the same new value, and names these places. In a template and after
     /// another step than [`Editor::set`], nothing changes.
     pub fn keep_aliases(&mut self) -> Vec<(usize, Path)> {
+        // both the anchor and its alias need a new value
+        let is_replaced = |change: &&Change| matches!(change.action, Action::Replace(_));
+        if self.changes.iter().filter(is_replaced).nth(1).is_none() {
+            return Vec::new();
+        }
         let before = read_again(self.original, self.syntax);
         // the anchor could be in an {{- if }}
         if self.syntax == Syntax::Template || before.anchors().are_unused() {

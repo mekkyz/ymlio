@@ -307,7 +307,7 @@ fn a_second_run_changes_nothing() {
         assert_eq!(place.read("a.md"), renamed);
         place.write("a.md", &post());
     }
-    let ran = place.run(&["delete", "a.md", "--document", "1"]);
+    let ran = place.run(&["delete", "a.md", "--document", "1", "--whole"]);
     ran.expect(
         2,
         "",

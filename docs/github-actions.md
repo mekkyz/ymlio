@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: mekkyz/ymlio@v1.1.2
+      - uses: mekkyz/ymlio@v1.2.0
         with:
           files: .
           exclude: vendor,node_modules
@@ -54,7 +54,7 @@ service needs a key such as `restart`, [a script of three lines](programs.md#sto
 If `compose.yml` and its [parts](way-back.md) are both in git, somebody will change only one of them. This step finds it:
 
 ```yaml
-      - uses: mekkyz/ymlio@v1.1.2
+      - uses: mekkyz/ymlio@v1.2.0
       - run: ymlio check compose.yml services --at services
 ```
 
@@ -84,7 +84,7 @@ If your repository uses [pre-commit](https://pre-commit.com), add this to `.pre-
 ```yaml
 repos:
   - repo: https://github.com/mekkyz/ymlio
-    rev: v1.1.2
+    rev: v1.2.0
     hooks:
       - id: ymlio-lint
       - id: ymlio-check

@@ -20,8 +20,8 @@ The most important changes:
 - `lint` and `validate` write the Code Quality report of GitLab with `--format gitlab`, so a merge request shows what is new.
   [A new page](docs/gitlab.md) has jobs that check, change an image version and merge.
 
-A script for 1.0 works with 1.4 too, with the exceptions of 1.1 and 1.3 and [two more](docs/stability.md): what `paths` shows for some names
-in a template, and the exit code of `lint` for most Markdown files.
+A script for 1.0 works with 1.4 too, with the exceptions of 1.1, 1.2 and 1.3 and [two more](docs/stability.md): what `paths` shows for some
+names in a template, and the exit code of `lint` for most Markdown files.
 
 ### Added
 
@@ -77,20 +77,19 @@ The most important changes:
 - `set --tag` gives [many images the same new tag](docs/image-versions.md#a-release-with-many-images), and each keeps its name:
   `ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.1' --tag`.
 
-A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some more](docs/stability.md), nearly all of them for JSON files.
+A script for 1.0 works with 1.3 too, with the exceptions of 1.1 and 1.2 and [some more](docs/stability.md), nearly all of them for JSON files.
 
 ### Added
 
 - [SKILL.md](skills/ymlio/SKILL.md) has the usual commands for AI agents, in the open form that many of them read.
   [How to use it](docs/scripts-and-agents.md#tell-an-agent-about-it)
-- `delete` with `--document` and without a path removes [a whole document](docs/documents.md#delete-an-object) and the comments in it, as in
-  `ymlio delete k8s.yml --document Service/web`. Before, this was an error, so put the path in quotes if it comes from a variable. Then an
-  empty one still is.
+- `delete` with `--document` and `--whole` removes [a whole document](docs/documents.md#delete-an-object) and the comments in it, as in
+  `ymlio delete k8s.yml --document Service/web --whole`.
 - `ymlio delete FILE:LINE` also takes one of two equal keys, which every command refused before. A note says so if it is the last one, which
   most programs read. The message about two equal keys names the command.
 - `rename`, `move` and `sort` take a folder, `[*]`, `--where` and `--without` as `set` does. For `move`, a `[*]` in the new path is the same
-  entry as in the old one: `ymlio move compose.yml 'services[*].labels' 'services[*].deploy.labels'`. `rename` counts the other places with the old name in a
-  note, such as in `depends_on`. `sort --by KEY` sorts a list of maps, and `--values` a list of single values.
+  entry as in the old one: `ymlio move compose.yml 'services[*].labels' 'services[*].deploy.labels'`. `rename` names other places with the
+  old name in a note, such as in `depends_on`. `sort --by KEY` sorts a list of maps, and `--values` a list of single values.
 - `split`, `check` and `combine --into` have the flag `--json`. The parts of a JSON file are `.json` files then, with the comments of their
   entries. [One file for each key](docs/json.md#one-file-for-each-key) shows the way there and back.
 - `lint` has the new rule [list-in-text](docs/lint.md#list-in-text). It finds an item with a dash that is too far to the right, because
@@ -147,7 +146,7 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
 - The corrected command in a tip has the correction in all paths of a `set` or `delete`, and there is one for a new item such as `prots[+]`.
 - For `--document` with a folder, and for a patch that is written in place of its file, there is a tip with the whole command.
 
-## 1.2, not released yet
+## 1.2.0, 2026-12-25
 
 The most important changes:
 
@@ -158,7 +157,7 @@ The most important changes:
 - `lint` finds two merge keys (`<<`) in one map, with the rule `duplicate-key`, and shows how to write them as one. Docker Compose refuses
   such a file, and PyYAML 6.0.5 loses the keys of the first one without a word.
 
-A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stability.md) as in 1.1.
+A script for 1.0 works with 1.2 too, with the [exceptions](docs/stability.md) of 1.1 and three small new ones.
 
 ### Added
 

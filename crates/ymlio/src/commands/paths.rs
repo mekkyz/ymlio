@@ -190,7 +190,8 @@ fn single_values(tree: &Tree, found: &[Answered], depth: Option<usize>) -> Vec<A
     let mut values = Vec::new();
     for Answered { document, path, found } in found {
         let path = without_pointer(tree, *document, path);
-        for (path, value) in places(tree, found.value, &path, depth, |id| tree.bare_action(id).is_some()) {
+        let is_action = |id| tree.bare_action(id).is_some();
+        each_place(tree, found.value, &path, depth, is_action, |path, value| {
             if known.insert((*document, path.clone(), value)) {
                 values.push(Answered {
                     document: *document,
@@ -198,7 +199,7 @@ fn single_values(tree: &Tree, found: &[Answered], depth: Option<usize>) -> Vec<A
                     found: found_at(value),
                 });
             }
-        }
+        });
     }
     values
 }
@@ -229,28 +230,29 @@ enum Task {
 }
 
 fn lines(tree: &Tree, start: NodeId, path: &Path, depth: Option<usize>) -> Vec<Line> {
-    let line = |(path, value): (Path, NodeId)| Line {
-        node: value,
-        number: tree.line_number(&found_at(value)),
-        path: visible(&path.to_string()).into_owned(),
-        value: shown_value(tree, value),
+    let mut found = Vec::new();
+    let line = |path: Path, value| {
+        found.push(Line {
+            node: value,
+            number: tree.line_number(&found_at(value)),
+            path: visible(&path.to_string()).into_owned(),
+            value: shown_value(tree, value),
+        });
     };
-    places(tree, start, path, depth, |_| false)
-        .into_iter()
-        .map(line)
-        .collect()
+    each_place(tree, start, path, depth, |_| false, line);
+    found
 }
 
-/// All single values below one, and maps and lists that are empty or so many steps deep.
-fn places(
+/// Goes to all single values below one, and to maps and lists that are empty or so many steps deep. A large file has millions.
+fn each_place(
     tree: &Tree,
     start: NodeId,
     path: &Path,
     depth: Option<usize>,
     is_single: impl Fn(NodeId) -> bool,
-) -> Vec<(Path, NodeId)> {
+    mut take: impl FnMut(Path, NodeId),
+) {
     let deepest = depth.map(|depth| path.steps().len() + depth);
-    let mut found = Vec::new();
     let mut steps = path.steps().to_vec();
     let mut tasks = vec![Task::Value(start)];
     while let Some(task) = tasks.pop() {
@@ -280,13 +282,12 @@ fn places(
             Kind::Scalar | Kind::Alias => Vec::new(),
         };
         if below.is_empty() {
-            found.push((steps.iter().cloned().collect(), id));
+            take(steps.iter().cloned().collect(), id);
         }
         for (step, value) in below.into_iter().rev() {
             tasks.extend([Task::Up, Task::Value(value), Task::Down(step)]);
         }
     }
-    found
 }
 
 fn found_at(value: NodeId) -> Found {

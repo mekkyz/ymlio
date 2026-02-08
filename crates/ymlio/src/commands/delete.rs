@@ -4,7 +4,7 @@ use super::changes::{After, ChangedValue, Request, Work, change, finish};
 use super::json_changes::{Report, wants_json_of_changes};
 use super::many::is_several;
 use super::one_file::FileChange;
-use super::{Entry, Group, dry_run, json_format, yaml_file};
+use super::{Entry, Group, dry_run, json_format, switch, yaml_file};
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, settle};
@@ -37,16 +37,15 @@ then the entries are removed in all files that have them, or in none.
 they choose entries: with the path 'services[*].ports', --without
 'services[*].restart' is about the services that have no restart.
 
-Without PATH, --document removes a whole document with its comments. One at the
-top of the file stays, or a note says that it goes. FILE:LINE is the value on
-this line, also one of two equal keys. With - as FILE, the text is printed.",
-    usage: "FILE PATH... [OPTIONS]\nFILE:LINE [OPTIONS]\nFILE --document NUMBER|NAME [OPTIONS]",
+--whole removes the document of --document with its comments. FILE:LINE is the
+value on this line, also one of two equal keys. - as FILE prints the text.",
+    usage: "FILE PATH... [OPTIONS]\nFILE:LINE [OPTIONS]\nFILE --document NUMBER|NAME --whole [OPTIONS]",
     examples: "
   ymlio delete compose.yml services.db --dry-run
   ymlio delete compose.yml services.db
   ymlio delete compose.yml 'services.web.ports[0]' services.web.environment
   ymlio delete compose.yml 'services[*].privileged'   # in every service
-  ymlio delete k8s.yml --document Service/web   # the whole object
+  ymlio delete k8s.yml --document Service/web --whole   # the whole object
   ymlio delete k8s spec.replicas --where kind=Deployment   # all files in k8s
   kubectl get service web -o yaml | ymlio delete - status metadata.uid",
     define,
@@ -63,6 +62,7 @@ fn define(command: Command) -> Command {
                 .add(completion::path_completer())
                 .help("The entries to remove"),
         )
+        .arg(switch("whole", "Remove the whole document of --document"))
         .arg(dry_run("Show the changed lines, write nothing"));
     let command = Choice::flags_for_changes(command.arg(json_format("How to show what changed")));
     command.mut_args(|flag| match flag.get_id().as_str() {
@@ -80,11 +80,22 @@ fn run(call: &Call) -> Result<Answer> {
     for path in &words {
         wanted.push(Wanted::path(call, path)?);
     }
-    if wanted.is_empty() {
-        if call.is_given("document") {
-            return delete_document(call, &named.file);
+    if call.has("whole") {
+        if !wanted.is_empty() {
+            return Err(Failure::wrong_use("--whole removes a document, so it takes no path"));
         }
-        return Err(Failure::wrong_use("PATH is missing"));
+        if !call.is_given("document") {
+            let failure = Failure::wrong_use("--whole needs --document, so that it is clear which one goes");
+            return Err(failure.tip("such as --document 2 or --document Service/web"));
+        }
+        return delete_document(call, &named.file);
+    }
+    if wanted.is_empty() {
+        // the path can be a variable of a script that is empty by mistake
+        let tip = call
+            .is_given("document")
+            .then_some("--whole removes the whole document");
+        return Err(Failure::wrong_use("PATH is missing").tip(tip.unwrap_or_default()));
     }
     let request = Request {
         steps: wanted.into_iter().map(|wanted| Work::Delete { wanted }).collect(),
@@ -133,7 +144,6 @@ fn without_document(call: &Call, source: &Source, is_trial: bool, has_json: bool
     let mut editor = Editor::new(&tree).map_err(in_file)?;
     editor.delete_document(number).map_err(in_file)?;
     let mut after = After::new(source, &tree, editor.finish().map_err(in_file)?)?;
-    // an empty variable in a script can take the place of the path
     let message = format!("document {}{title} is deleted", number + 1);
     after.notes.insert(0, Note::new(message));
     if !has_json {

@@ -3,10 +3,6 @@ name: release a version
 
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: The version, as it is in Cargo.toml
-        required: true
 
 permissions: {}
 
@@ -24,19 +20,24 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      VERSION: ${{ inputs.version }}
     steps:
       - name: Only from the branch main
         run: test "$GITHUB_REF" = refs/heads/main
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: Cargo.toml and the changelog must have this version
+      - name: The version of Cargo.toml must be new and in the changelog
+        id: version
         run: |
-          grep -qxF "version = \"$VERSION\"" Cargo.toml
-          grep -qF "## $VERSION, 20" CHANGELOG.md
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          stop() { echo "::error::$1"; exit 1; }
+          grep -qF "## $version, 20" CHANGELOG.md || stop "the changelog has no part \"## $version\" with a date"
+          if gh api "repos/$GH_REPO/git/ref/tags/v$version" --silent; then stop "$version is out already"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: The tests of this commit must be green
         run: test "$(gh run list --workflow test.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)" -gt 0
       - name: Set the tag and start the release
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           tag=$(gh api "repos/$GH_REPO/git/tags" --jq .sha \
             -f tag="v$VERSION" -f message="ymlio $VERSION" -f object="$GITHUB_SHA" -f type=commit \
