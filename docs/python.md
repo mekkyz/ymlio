@@ -26,14 +26,39 @@ services:
 import ymlio
 
 doc = ymlio.open("compose.yml")
-doc.set("services.web.image", "nginx:1.29")
+image = doc.get("services.web.image")
+doc.set("services.web.image", image.replace("1.27", "1.29"))
+doc.save()
+```
+
+Only `save` writes the file, and only this line has changed:
+
+<!-- now: compose.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.29 # the page
+    replicas: 3
+    ports:
+      - 8080:80
+  db:
+    image: postgres:17
+```
+
+## More changes
+
+`paths` finds values, and `entry.path` is the place to change:
+
+```python
+for entry in doc.paths("services[*].image"):
+    if entry.value.startswith("postgres:"):
+        doc.set(entry.path, "postgres:18")
+
 doc.set("services.web.replicas", 4)
 doc.set("services.web.ports[+]", "8443:443")  # a new item at the end of the list
 doc.set("services[*].restart", "no")  # at every service, also where it is missing
 doc.save()
 ```
-
-Only `save` writes the file. Now it is:
 
 <!-- now: compose.yml -->
 ```yaml
@@ -46,12 +71,23 @@ services:
       - 8443:443
     restart: "no"
   db:
-    image: postgres:17
+    image: postgres:18
     restart: "no"
 ```
 
-`doc.delete("services.db")` would remove a service, with everything below it. `set`, `delete` and `save` return nothing. To write another
-file, write `doc.text` there.
+If a key is in a variable or has a dot, write the path as a list of keys. Nothing in it has a special meaning, and a number is the place in
+a list:
+
+```python
+name = "web"
+print(doc.get(["services", name, "ports", 0]))
+```
+
+```text
+8080:80
+```
+
+`doc.delete("services.db")` would remove a service, with everything below it. `set`, `delete` and `save` return nothing.
 
 ## If you know ruamel.yaml
 
@@ -61,11 +97,21 @@ ruamel.yaml keeps the comments too, but it writes the whole file again. In the f
 | ruamel.yaml | ymlio |
 |---|---|
 | `data = yaml.load(file)` | `doc = ymlio.open("compose.yml")` |
+| `data = yaml.load(text)` | `doc = ymlio.Yaml(text)` |
 | `data["services"]["web"]["image"]` | `doc.get("services.web.image")` |
+| `data["services"][name]` | `doc.get(["services", name])` |
+| `data.get("volumes", {})` | `doc.get("volumes", {})` |
+| `if "db" in data["services"]:` | `if "db" in doc.get("services"):` |
+| `for name, service in data["services"].items():` | `for name, service in doc.get("services").items():` |
 | `data["services"]["web"]["image"] = "nginx:1.29"` | `doc.set("services.web.image", "nginx:1.29")` |
 | `data["services"]["web"]["ports"].append("8443:443")` | `doc.set("services.web.ports[+]", "8443:443")` |
 | `del data["services"]["db"]` | `doc.delete("services.db")` |
 | `yaml.dump(data, file)` | `doc.save()` |
+| `yaml.dump(data, other_file)` | `pathlib.Path("other.yml").write_bytes(doc.text.encode())` |
+| `yaml.load_all(file)` | `doc = ymlio.open("k8s.yml")`, and [`document=` names one](#several-documents) |
+
+What `get` gives is a copy. `doc.get("")` is the whole file as a dict, but a change in it does not change `doc`, so call `set` for each
+value. A new key comes at the end of its map. [`ymlio sort`](commands/ymlio-sort.md) puts the keys of a map in order.
 
 ## What a value becomes
 
@@ -81,7 +127,7 @@ print(doc.source("services.db"))
 ```
 
 ```text
-image: postgres:17
+image: postgres:18
 restart: "no"
 version: "3.10"
 size: 1.5
@@ -92,8 +138,11 @@ environment:
   PORT: "5432"
 ```
 
-A list or a dict replaces everything that was at the path. A comment inside can go with the old entries, and `doc.notes` names its line. So
-do not read a whole map, change it and write it back. Name the one entry: `services.db.environment.PORT`.
+A list or a dict replaces everything that was at the path. A comment inside can go with the old entries, and `doc.notes` names its line. A
+`1.10` comes back as `1.1`. So do not read a whole map, change it and write it back. Name the one entry: `services.db.environment.PORT`.
+
+A tag of your own programs, such as `!ENV` in `password: !ENV PASSWORD`, stays in front of the new value, and a note says so. With
+`yaml=True`, the new value comes without it.
 
 ## Read values
 
@@ -114,7 +163,7 @@ for entry in doc.paths("services[*].image"):
 ['8080:80', '8443:443']
 []
 3 services.web.image nginx:1.29
-10 services.db.image postgres:17
+10 services.db.image postgres:18
 ```
 
 A number loses its form: `1.10` in a file is the number `1.1`. `doc.source(path)` gives the value as it is written there, and
@@ -195,7 +244,7 @@ Each problem has a `code`, one word that stays also when a message changes:
 | `no-program` | the program `ymlio` is missing, does not start or has another version |
 | `not-possible` | the change would damage something else in the file, or ymlio cannot do it yet |
 
-## Several documents, and a key with a dot
+## Several documents
 
 If only one document has a path, it is the one. If several have it, `get`, `set` and `delete` stop and list them. Choose one with
 `document=`. It is a number, counted from 1, or `kind` and `metadata.name`:
@@ -222,8 +271,7 @@ doc.set("spec.replicas", 2, document="Deployment/web")
 doc.set("spec.replicas", 3, document=2)
 for entry in doc.paths("[**].replicas"):  # however deep, in all documents
     print(entry.document, entry.value)
-label = "app.kubernetes.io/version"
-print(doc.get(f'metadata.labels."{label}"'))  # a key with dots needs quotes
+print(doc.get(["metadata", "labels", "app.kubernetes.io/version"]))  # a key with dots
 ```
 
 ```text
@@ -232,7 +280,8 @@ Deployment/worker 3
 1.9
 ```
 
-[How to write a path](path-syntax.md) has more, such as `containers[name=web]`.
+[How to write a path](path-syntax.md) has more, such as `containers[name=web]`. In a path that is one text, a key with dots needs quotes:
+`metadata.labels."app.kubernetes.io/version"`.
 
 ## A TOML file
 
@@ -274,6 +323,7 @@ here too, and `yaml=True` reads a `str` as TOML. [The page about TOML](toml.md) 
 - `yaml=True` reads a `str` as YAML. This is the way to write a date without quotes, or a value with a comment:
   `doc.set("since", "2026-01-02 # new", yaml=True)`.
 - Each call starts the program `ymlio`. That takes a few milliseconds, and in a large file longer. `[*]` changes many values in one call.
+- In a Markdown file with the ending `.md`, only [the YAML at the top](markdown.md) is read and changed. `doc.text` is the whole page.
 - A JSON file stays JSON, also with comments such as in a `tsconfig.json`. A comment goes only with the entry that is deleted.
 - To delete several items of a list, go backwards, because the items behind a deleted one move up:
   `for entry in reversed(doc.paths("env")): ... doc.delete(entry.path)`.
