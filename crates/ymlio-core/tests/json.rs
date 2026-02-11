@@ -99,11 +99,40 @@ fn comments_go_with_the_entry_they_are_about() {
 }
 
 #[test]
+fn the_comment_at_the_top_stays_as_in_yaml() {
+    const NOTE: &str = "the comment at the top stays, because it can be about the whole file";
+    let rest = "  \"b\": 2\n}\n";
+    for (above, left) in [
+        ("{\n  // see the page\n  // of the tool\n", None),
+        ("{ // see the page\n", None),
+        // only the comment that touches the entry can be about it
+        ("{\n  // see the page\n\n  // on a\n", Some("{\n  // see the page\n\n")),
+        // and only the first one of the file can be about all of it
+        ("// see the page\n{\n  // on a\n", Some("// see the page\n{\n")),
+        ("{\n  /* on a */ ", Some("{\n")),
+    ] {
+        let text = format!("{above}  \"a\": 1,\n{rest}");
+        let tree = parse_named("launch.json", &text);
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.delete(0, &"a".parse().unwrap()).unwrap();
+        let done = editor.finish().unwrap();
+        assert_eq!(done.text, format!("{}{rest}", left.unwrap_or(above)), "{text}");
+        let has_note = done.notes.iter().any(|note| note.message == NOTE);
+        assert_eq!(has_note, left.is_none() && above.lines().count() > 1, "{text}");
+    }
+}
+
+#[test]
 fn the_last_entry_leaves_empty_brackets() {
     for (text, path, expected) in [
         ("{\n  \"a\": [\n    1\n  ]\n}\n", "a[0]", "{\n  \"a\": []\n}\n"),
         ("{\r\n  \"a\": 1,\r\n}", "a", "{}"),
-        ("{\n  // on a\n  \"a\": [ // in a\n  ], // beside a\n}\n", "a", "{}\n"),
+        (
+            "{\n  // on a\n  \"a\": [ // in a\n  ], // beside a\n}\n",
+            "a",
+            "{\n  // on a\n}\n",
+        ),
+        ("{\n  \"a\": [ // in a\n  ], // beside a\n}\n", "a", "{}\n"),
         ("[\n  // first\n\n  1\n]\n", "[0]", "[\n  // first\n\n]\n"),
         // the spaces on one line stay as they are
         ("{ \"a\": 1 }", "a", "{  }"),
