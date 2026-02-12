@@ -123,6 +123,37 @@ fn the_comment_at_the_top_stays_as_in_yaml() {
 }
 
 #[test]
+fn entries_without_their_brackets_are_not_read_as_yaml() {
+    let edit = |edited: &str| {
+        let tree = parse_named("a.json", "{\"m\": {\"a\": 1}}\n");
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.replace(0, &"m".parse().unwrap(), edited)?;
+        editor.finish().map(|done| done.text)
+    };
+    // as YAML, each of them has a text such as "1,"
+    for edited in [
+        "\"a\": 1,\n\"b\": 2\n",
+        "\"a\": 1,\n",
+        "\"a\": true ,\n",
+        "\"n\": 2,{}\n",
+        "1,\n2\n",
+    ] {
+        let problem = edit(edited).unwrap_err();
+        assert!(!problem.hint.is_empty(), "{edited:?}: {problem}");
+    }
+    for (edited, expected) in [
+        ("{\"a\": 1,\n\"b\": 2,}\n", "{\"m\": {\"a\": 1,\n\"b\": 2,}}\n"),
+        (
+            "a: 1\nb: Hello, you,\n",
+            "{\"m\": {\"a\": 1, \"b\": \"Hello, you,\"}}\n",
+        ),
+        ("a: 1,5\n", "{\"m\": {\"a\": \"1,5\"}}\n"),
+    ] {
+        assert_eq!(edit(edited).unwrap(), expected);
+    }
+}
+
+#[test]
 fn the_last_entry_leaves_empty_brackets() {
     for (text, path, expected) in [
         ("{\n  \"a\": [\n    1\n  ]\n}\n", "a[0]", "{\n  \"a\": []\n}\n"),
