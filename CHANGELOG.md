@@ -67,6 +67,8 @@ A script for 1.0 works with 1.3 too, with the exceptions of 1.1 and 1.2 and [som
 - An alias as a key, such as `*x : 1`, has the name behind it. Before, `set` did not find this key and added a second one.
 - `edit` in a JSON file took entries that were pasted without their brackets, such as `"a": 1,` and `"b": 2` on two lines, as YAML and wrote
   the text `"1,"`. Now it says what is missing. If only a comment is left of the first of several documents, it says that too.
+- The interactive view could show a command that deletes other items, such as `ymlio delete l.yml 'l[0]' 'l[0]'` for the first two of a
+  list. Now there is one command for each if a single one would not write the same file.
 - `delete` left a line with only spaces between the brackets if it took the last entry of a map or a list in a JSON file.
 - `set` and `patch` refused to add an entry in `{ }` with a comment behind it if the closing bracket was on the line of the last value.
   `delete` refused an entry whose comma stood below a comment. Both work now, in YAML too.
