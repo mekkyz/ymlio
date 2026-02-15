@@ -70,6 +70,7 @@ A script for 1.0 works with 1.3 too, with the exceptions of 1.1 and 1.2 and [som
 - The interactive view could show a command that deletes other items, such as `ymlio delete l.yml 'l[0]' 'l[0]'` for the first two of a
   list. Now there is one command for each if a single one would not write the same file.
 - In the view, a wide letter such as a Chinese one at the edge hid the `…` of a line that does not fit.
+- In a file with several documents, the command that the view shows for an entry names the document. Before, `ymlio get` refused it.
 - `delete` left a line with only spaces between the brackets if it took the last entry of a map or a list in a JSON file.
 - `set` and `patch` refused to add an entry in `{ }` with a comment behind it if the closing bracket was on the line of the last value.
   `delete` refused an entry whose comma stood below a comment. Both work now, in YAML too.

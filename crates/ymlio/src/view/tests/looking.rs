@@ -282,3 +282,12 @@ fn a_trap_in_a_file_without_entries_chooses_none() {
     player.press("w").has("trap 1 of 1");
     assert_eq!(player.view.session.here, None);
 }
+
+#[test]
+fn the_command_names_the_document() {
+    let mut player = Player::with("a: 1\n---\na: 2\n", (140, 34), Options::default());
+    player.press("+gj").has("ymlio get shop.yml a --document 1");
+    player.press("G").has("ymlio get shop.yml a --document 2");
+    let mut player = Player::with("a: 1\n", (140, 34), Options::default());
+    player.has("ymlio get shop.yml a").has_not("--document");
+}
