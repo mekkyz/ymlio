@@ -129,6 +129,7 @@ pub(super) struct Outline {
     pub(super) problem: Option<Problem>,
     pub(super) is_template: bool,
     pub(super) json: Json,
+    pub(super) is_json: bool,
     anchored: HashMap<NodeId, EntryId>,
     /// Takes the place of an entry that is not there.
     nothing: Entry,
@@ -143,6 +144,7 @@ impl Outline {
             problem: tree.problems().first().cloned(),
             is_template: tree.is_template(),
             json: tree.json(),
+            is_json: tree.is_json(),
             ..Outline::default()
         };
         for (number, root) in tree.documents().iter().map(|document| document.root).enumerate() {

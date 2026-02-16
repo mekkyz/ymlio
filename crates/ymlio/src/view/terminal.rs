@@ -31,7 +31,8 @@ pub(super) type Edited = Result<(String, Option<Problem>)>;
 pub(super) trait Surface {
     fn draw(&mut self, draw: &mut dyn FnMut(&mut Frame)) -> io::Result<()>;
     /// The saved text also comes back if the program ended with an error.
-    fn edit(&mut self, text: &str, line: usize) -> Edited;
+    /// Editors show the name, and it tells them the colours.
+    fn edit(&mut self, name: &str, text: &str, line: usize) -> Edited;
     /// Nobody can know if the terminal allows it.
     fn copy(&mut self, text: &str) -> io::Result<()>;
     /// Moves the hidden cursor.
@@ -66,9 +67,9 @@ impl Surface for Screen {
         self.terminal.draw(draw).map(|_| ())
     }
 
-    fn edit(&mut self, text: &str, line: usize) -> Edited {
+    fn edit(&mut self, name: &str, text: &str, line: usize) -> Edited {
         give_back();
-        let edited = edit(text, line);
+        let edited = edit(name, text, line);
         let is_back = enter(self.has_mouse).and_then(|()| self.terminal.clear());
         is_back.map_err(|error| Problem::new("terminal", format!("the terminal does not come back: {error}"), ""))?;
         edited
@@ -97,10 +98,10 @@ impl Drop for Screen {
     }
 }
 
-fn edit(text: &str, line: usize) -> Edited {
+fn edit(name: &str, text: &str, line: usize) -> Edited {
     let problem = |message: String| Problem::new("editor", message, "the variable EDITOR names your editor");
     let editor = editor::find().ok_or_else(|| problem("no editor was found".into()))?;
-    let file = PrivateFile::new("part.yml", text)
+    let file = PrivateFile::new(name, text)
         .map_err(|error| problem(format!("there is no place for a file to edit: {error}")))?;
     let edited = lend(file.folder(), || file.edit(&editor, line));
     let text = String::from_utf8(edited.text).map_err(|_| problem("the edited text is not UTF-8".into()))?;

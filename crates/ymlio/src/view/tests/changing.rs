@@ -234,14 +234,17 @@ fn the_editor_gets_a_part_or_the_whole_broken_file() {
     player.press("ee").has("services.web.ports is changed").has("ports  1");
     player.view.surface.editor = |_| Err(Problem::new("editor", "vi ended with an error", ""));
     player.press("e").has("vi ended with an error");
-    let parts = player.view.surface.edited.iter().map(|(text, _)| text.as_str());
+    let parts = player.view.surface.edited.iter().map(|(_, text, _)| text.as_str());
     let ports = "- \"8080:80\"\n- \"8444:443\"\n";
     assert_eq!(parts.skip(1).collect::<Vec<_>>(), [ports, ports, "[\n", "[1]\n"]);
 
     let mut player = Player::new("a: 1\nb: \"x\n");
     player.view.surface.editor = |text| Ok((text.replace("\"x", "\"x\""), None));
     player.press("e").has("the file can be read");
-    assert_eq!(player.view.surface.edited, [("a: 1\nb: \"x\n".to_string(), 2)]);
+    assert_eq!(
+        player.view.surface.edited,
+        [("document.yml".to_string(), "a: 1\nb: \"x\n".to_string(), 2)]
+    );
 }
 
 #[test]
