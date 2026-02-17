@@ -583,3 +583,53 @@ fn a_json_file_keeps_its_comments_and_stays_json() {
     player.has("a comma is missing").press("r");
     player.has("80, // web");
 }
+
+#[test]
+fn a_new_entry_in_json_can_have_its_comma() {
+    let new = |text: &str, keys: &str| {
+        let mut player = Player::with_file("a.json", text, (80, 24), Options::default());
+        player.press(keys);
+        player.view.session.outline.text.clone()
+    };
+    assert_eq!(new("{\"a\": 1}\n", "a\"b\": 80,<enter>"), "{\"a\": 1, \"b\": 80}\n");
+    assert_eq!(new("{\"a\": 1}\n", "ab: \"x\",<enter>"), "{\"a\": 1, \"b\": \"x\"}\n");
+    assert_eq!(new("[1]\n", "a\"x\",<enter>"), "[1, \"x\"]\n");
+    // here the comma is a part of the text
+    assert_eq!(new("{\"a\": 1}\n", "ab: x,<enter>"), "{\"a\": 1, \"b\": \"x,\"}\n");
+    let mut player = Player::new("a: 1\n");
+    player.press("ab: 80,<enter>");
+    assert_eq!(player.view.session.outline.text, "a: 1\nb: 80,\n");
+}
+
+#[test]
+fn a_number_that_json_does_not_have_is_named() {
+    let mut player = Player::with_file("a.json", "{\"a\": 1}\n", (120, 24), Options::default());
+    player.press("<enter><ctrl-u>007<enter>").has("because JSON has no 007");
+}
+
+#[test]
+fn the_message_shows_the_value_that_was_changed() {
+    let mut player = Player::with_file("a.json", "\"x\"\n", (120, 24), Options::default());
+    player.press("<enter><ctrl-u><tab>{\"a\": 5<enter>");
+    player
+        .press("<esc><enter><ctrl-u><tab>{\"a\": 5}<enter>")
+        .has("is now {\"a\": 5}");
+}
+
+#[test]
+fn quotes_are_offered_only_where_they_help() {
+    let open = |text: &str| Player::with(text, (140, 34), Options::default());
+    // the item with the dash is a part of the text above it, and quotes would not change that
+    let text = "l:\n  - a\n    - b\n";
+    let mut player = open(text);
+    player.press("w").has("This is no new item").has_not("put quotes");
+    player.press("t").has("this is a text already");
+    assert_eq!(player.text(), text);
+    // the trap is the key
+    let mut player = open("on: x\n");
+    player.press("w").has("read on as true").has_not("put quotes");
+    player.press("t").has("this is a text already");
+    let mut player = open("on: no\n");
+    player.press("w").has("put quotes").press("t");
+    assert_eq!(player.text(), "on: \"no\"\n");
+}

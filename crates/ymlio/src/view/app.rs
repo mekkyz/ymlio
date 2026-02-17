@@ -552,7 +552,7 @@ impl<S: Surface> View<S> {
     }
 
     fn is_text(&self, entry: EntryId) -> bool {
-        self.session.outline.entry(entry).holds == Holds::Text && self.session.trap(entry).is_none()
+        self.session.outline.entry(entry).holds == Holds::Text && !self.session.needs_quotes(entry)
     }
 
     // ---- new entries

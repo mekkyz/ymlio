@@ -19,7 +19,7 @@ impl Page<'_, '_> {
                 Key::new("esc", "back to where you were", escape),
             ],
             Mode::Value { entry, read_as, .. } => {
-                let is_text = session.outline.entry(*entry).holds == Holds::Text && session.trap(*entry).is_none();
+                let is_text = session.outline.entry(*entry).holds == Holds::Text && !session.needs_quotes(*entry);
                 let other = match read_as {
                     ReadAs::LikeBefore if is_text => "number or true/false",
                     ReadAs::LikeBefore => "make it a text",
@@ -102,7 +102,7 @@ impl Page<'_, '_> {
                 _ => can_change.then_some("change"),
             };
             keys.extend(text.map(|text| Key::new("enter", text, KeyCode::Enter)));
-            if can_change && session.trap(here).is_some() && !entry.is_collection() {
+            if can_change && session.needs_quotes(here) && !entry.is_collection() {
                 keys.push(Key::letter("t", "put quotes"));
             }
             if can_change {
@@ -113,7 +113,7 @@ impl Page<'_, '_> {
             if !entry.has_action {
                 keys.push(Key::letter("d", "delete").rank(4));
             }
-            if is_in_tree && entry.count > 1 && !session.outline.is_template {
+            if is_in_tree && entry.count > 1 && session.outline.has_parts {
                 keys.push(Key::letter("p", "take apart"));
             }
         } else {

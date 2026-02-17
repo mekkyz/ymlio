@@ -284,6 +284,31 @@ fn a_trap_in_a_file_without_entries_chooses_none() {
 }
 
 #[test]
+fn json_is_described_as_json_programs_read_it() {
+    let size = (140, 34);
+    let open = |name: &str, text: &str| Player::with_file(name, text, size, Options::default());
+    // the parts would be YAML files, and those cannot hold the comments
+    let commented = "{\n  // c\n  \"a\": {\"b\": 1, \"c\": 2}\n}\n";
+    let mut player = open("launch.json", commented);
+    player.has_not("take apart");
+    player
+        .press("p")
+        .has("ymlio split launch.json --json makes .json files");
+    open("a.json", &commented.replace("// c", "")).has("take apart");
+    // lint says the same
+    let mut player = open("a.json", "{\n  \"a\": 1,\n  'b': 2\n}\n");
+    player.has("1 trap").press("w").has("only JSON5 allows single quotes");
+    player.has_not("put quotes");
+    let mut player = open("a.json", "{\n  \"a\": 1,\n  \"b\": True\n}\n");
+    player.press("w").has("needs double quotes in JSON").has("put quotes");
+    // below the mistake, the keys of two maps look like those of one
+    let two = "{\n  \"v\": 1\n  \"l\": [\n    {\n      \"a\": 1\n    },\n    {\n      \"a\": 2\n    }\n  ]\n}\n";
+    open("a.json", two).has("mistake on line 3").has_not("trap");
+    // above it, two equal keys are still sure
+    Player::with("a: 1\na: 2\nb: \"\n", size, Options::default()).has("2 traps");
+}
+
+#[test]
 fn the_command_names_the_document() {
     let mut player = Player::with("a: 1\n---\na: 2\n", (140, 34), Options::default());
     player.press("+gj").has("ymlio get shop.yml a --document 1");

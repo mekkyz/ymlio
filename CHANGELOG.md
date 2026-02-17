@@ -53,6 +53,10 @@ A script for 1.0 works with 1.3 too, with the exceptions of 1.1 and 1.2 and [som
   or `operator` tells them apart.
 - If `set` looks for the old value and the new one is there already, as in `ymlio set k8s spec.replicas 3 --where spec.replicas=1` the second
   time, the error says so. The exit code is still 2.
+- The interactive view marks YAML in a `.json` file as `lint` does, and names a number that JSON does not have, such as `007`. A comma behind
+  a new entry is no part of its value there.
+- In a file with a mistake, the view no longer reports equal keys below it, because they can be in two maps. It offers quotes only where
+  they help.
 - `ymlio --help` says how to change a folder, one of several documents, or a new item, and `ymlio FILE --help` shows this page too.
 - If only the key of a line is different, the messages and the preview count it as one changed line, and not as one removed and one added.
 - If `delete` or `combine` takes away a line that is switched off, such as `# password: x`, the note shows only `# password: ...`.
