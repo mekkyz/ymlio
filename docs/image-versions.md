@@ -236,7 +236,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: mekkyz/ymlio@v1.2.0
+      - uses: mekkyz/ymlio@v1.3.0
       - env:
           VERSION: ${{ inputs.version }}
         run: |
