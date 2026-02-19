@@ -33,6 +33,7 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - What `set` and `patch` write is JSON: `{"a": 1}` for the first entry of an empty file or `{}`, and 31 for `0x1F`. In 1.0, it was `a: 1` and
   `0x1F`. A template of JSON gets a new entry as JSON too. A value that JSON does not have is refused, such as `&x 1`, `.inf` or
   `{{ .Values.x }}`.
+- `edit` refuses entries without their brackets, such as `"a": 1,` and `"b": 2` on two lines. In 1.0, the first one got the text `"1,"`.
 - `delete` and `patch` leave `{}` or `[]` if they take the last entry. In 1.0, a line with only spaces could stay between the brackets.
 - In a `.jsonl` or `.ndjson` file, each line is a document. In 1.0, `1` and `2` on two lines were the text `1 2`.
 - `lint` no longer reports `1e5`. YAML that JSON does not know, such as `a: 1` without quotes, is a finding of the rule `syntax` in a

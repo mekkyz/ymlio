@@ -41,6 +41,17 @@ pub(crate) fn find() -> Option<String> {
     usual.iter().find(is_there).map(|editor| (*editor).to_string())
 }
 
+/// Editors show this name, so it says which part is open. The ending gives them the right colours.
+pub(crate) fn file_name(path: &ymlio_core::Path, is_json: bool) -> String {
+    const LONGEST: usize = 60;
+    let path = path.to_string();
+    let words = path.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_');
+    let name = words.filter(|word| !word.is_empty()).collect::<Vec<_>>().join("-");
+    let name: String = name.chars().take(LONGEST).collect();
+    let name = if name.is_empty() { "document" } else { &name };
+    format!("{name}.{}", if is_json { "json" } else { "yml" })
+}
+
 /// A text in a private folder of its own, so that backups of the editor are private too and go with it.
 pub(crate) struct PrivateFile {
     folder: PathBuf,
@@ -241,6 +252,20 @@ fn words_of(command: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_file_shows_the_path() {
+        for (path, expected) in [
+            ("services.web", "services-web.yml"),
+            ("a[0].b", "a-0-b.yml"),
+            ("", "document.yml"),
+            ("\"../x y\"", "x-y.yml"),
+        ] {
+            assert_eq!(file_name(&path.parse().unwrap(), false), expected);
+        }
+        assert_eq!(file_name(&"x".repeat(99).parse().unwrap(), false).len(), 64);
+        assert_eq!(file_name(&"services.web".parse().unwrap(), true), "services-web.json");
+    }
 
     #[test]
     fn a_command_is_split_into_words() {

@@ -396,3 +396,30 @@ fn a_file_that_is_the_same_again_is_not_called_changed() {
         .has("is written");
     assert_eq!(player.file(), SHOP.replace("name: shop", "name: shop2"));
 }
+
+#[test]
+fn the_command_for_several_deleted_entries_does_the_same() {
+    // the second item is the first one after that, and the comment at the top stays only for the first key
+    for (text, keys, expected) in [
+        (
+            "l:\n  - a\n  - b\n  - c\n",
+            "jdd",
+            vec!["ymlio delete shop.yml 'l[0]'", "ymlio delete shop.yml 'l[0]'"],
+        ),
+        (
+            "a: 1\n# b\nb: 2\nc: 3\n",
+            "dd",
+            vec!["ymlio delete shop.yml a", "ymlio delete shop.yml b"],
+        ),
+        ("a: 1\nb: 2\nc: 3\n", "dd", vec!["ymlio delete shop.yml a b"]),
+        (
+            "l:\n  - a\n  - b\n  - c\n",
+            "GdGd",
+            vec!["ymlio delete shop.yml 'l[2]' 'l[1]'"],
+        ),
+    ] {
+        let mut player = Player::new(text);
+        let commands = player.press(keys).view.session.commands();
+        assert_eq!(commands.unwrap(), expected, "{text}");
+    }
+}

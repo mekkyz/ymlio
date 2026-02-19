@@ -16,6 +16,7 @@ use crate::parser::{Json, is_other_number};
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
 use crate::put::Put;
+use crate::reader::{Meaning, read};
 use crate::template;
 use crate::template::shown_action;
 use crate::text::{BYTE_ORDER_MARK, Span};
@@ -109,7 +110,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         ));
     }
     let tree = parse_value(&edited, places.tree.syntax);
-    if places.tree.is_json() && !tree.problems().is_empty() {
+    if places.tree.is_json() && (!tree.problems().is_empty() || has_commas_of_json(&tree)) {
         check_value(&read_again(&edited, places.tree.syntax), "")?;
     }
     check_value(&tree, "")?;
@@ -136,6 +137,16 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
     let edited = json.unwrap_or_else(|| edited.clone());
     let tree = parse_value(&edited, places.tree.syntax);
     let root = check_value(&tree, "")?;
+    let documents = places.tree.documents();
+    let needs_value = path.is_empty() && documents.len() > 1 && document == 0;
+    if needs_value && tree.documents().is_empty() && documents.first().is_some_and(|first| !first.has_start_mark) {
+        let message = "only a comment is left, and that is not a document";
+        return Err(Problem::new(
+            "no-value",
+            message,
+            "write null below it, or delete the whole document",
+        ));
+    }
     template::check_new_value(places, old, path, &edited)?;
     let value_places = Places::new(&tree);
     let mut expected = Expected::like(places);
@@ -234,6 +245,20 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         changes,
         notes,
     })
+}
+
+/// Entries that were typed or pasted without their brackets. As YAML, `1,` would be a text.
+fn has_commas_of_json(tree: &Tree) -> bool {
+    let is_value = |line: &str| {
+        let (value, behind) = line.split_once(',').unwrap_or((line, "x"));
+        let has_value = !matches!(
+            read(value.trim()).yaml12,
+            Meaning::Text | Meaning::Date | Meaning::Merge
+        );
+        has_value && (behind.trim().is_empty() || behind.trim_start().starts_with(['{', '[', '"']))
+    };
+    let mut below = tree.first_root().into_iter().flat_map(|root| tree.below(root));
+    below.any(|id| tree.node(id).is_plain() && tree.raw(tree.node(id).span).lines().any(is_value))
 }
 
 /// Stops at a map, a list or a number that is not read for certain. A single word gets quotes later.
@@ -647,6 +672,19 @@ mod tests {
     fn a_lone_end_mark_is_not_left() {
         let problem = replace("a: 1\n...\n", "", "# c\n").unwrap_err();
         assert_eq!(problem.code, "no-document", "{problem}");
+    }
+
+    #[test]
+    fn the_first_of_several_documents_keeps_a_value() {
+        let message = "only a comment is left, and that is not a document";
+        let problem = replace("a: 1\n---\nb: 1\n", "", "# x\n").unwrap_err();
+        assert_eq!(problem.to_string(), message);
+        assert_eq!(
+            replace("a: 1\n---\nb: 1\n", "", "# x\nnull\n").unwrap(),
+            "# x\nnull\n---\nb: 1\n"
+        );
+        let with_mark = replace("---\na: 1\n---\nb: 1\n", "", "# x\n").unwrap();
+        assert_eq!(with_mark, "---\n# x\n---\nb: 1\n");
     }
 
     #[test]

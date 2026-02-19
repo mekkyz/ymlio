@@ -15,7 +15,12 @@ struct Call {
 }
 
 /// Without a file the text came from standard input.
-pub(super) fn for_changes(file: Option<&str>, changes: &[Change], has_documents: bool) -> Vec<String> {
+pub(super) fn for_changes(
+    file: Option<&str>,
+    changes: &[Change],
+    has_documents: bool,
+    joins_deletes: bool,
+) -> Vec<String> {
     let mut calls: Vec<Call> = Vec::new();
     for change in changes {
         let path = shell_word(&change.path.to_string());
@@ -44,9 +49,14 @@ pub(super) fn for_changes(file: Option<&str>, changes: &[Change], has_documents:
             String::new()
         };
         let command = format!("ymlio {name}{document}");
+        // one call changes several values, but edits only one part
+        let is_joined = match change.action {
+            Action::Set { .. } => true,
+            Action::Delete => joins_deletes,
+            Action::Edit { .. } => false,
+        };
         match calls.last_mut() {
-            // one call changes several values, but edits only one part
-            Some(last) if last.command == command && name != "edit" => {
+            Some(last) if last.command == command && is_joined => {
                 last.arguments.push(argument);
                 last.has_dash |= has_dash;
             }
@@ -101,7 +111,7 @@ mod tests {
             delete,
         ];
         assert_eq!(
-            for_changes(Some("my file.yml"), &changes, false),
+            for_changes(Some("my file.yml"), &changes, false, true),
             [
                 "ymlio set 'my file.yml' a 1 'list[+]' \"it's\"",
                 "ymlio set --text 'my file.yml' c no",
@@ -109,7 +119,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            for_changes(Some("f.yml"), changes.get(..1).unwrap(), true),
+            for_changes(Some("f.yml"), changes.get(..1).unwrap(), true, true),
             ["ymlio set --document 1 f.yml a 1"]
         );
     }
@@ -118,7 +128,7 @@ mod tests {
     fn a_value_that_looks_like_a_flag_is_none() {
         let changes = [set("a", "-5", ReadAs::LikeBefore), set("b", "--x", ReadAs::LikeBefore)];
         assert_eq!(
-            for_changes(Some("f.yml"), &changes, false),
+            for_changes(Some("f.yml"), &changes, false, true),
             ["ymlio set -- f.yml a -5 b --x"]
         );
     }
@@ -131,7 +141,7 @@ mod tests {
             set("b", "2", ReadAs::LikeBefore),
         ];
         assert_eq!(
-            for_changes(Some("f.yml"), &changes, false),
+            for_changes(Some("f.yml"), &changes, false, true),
             [format!("ymlio set f.yml \\\n  services.web.image {value} \\\n  b 2")]
         );
     }

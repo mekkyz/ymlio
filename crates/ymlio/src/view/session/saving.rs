@@ -8,7 +8,7 @@ use crate::view::terminal::undisturbed;
 use crate::view::{again, plural_is};
 use std::path::Path as FilePath;
 use std::time::Duration;
-use ymlio_core::{Path, Problem, Result, Step, Tree};
+use ymlio_core::{Path, Problem, Result, Step, Tree, delete_order};
 
 const NOTHING_LOST: &str = "nothing is written, your changes are still here";
 
@@ -20,23 +20,28 @@ impl Session {
         }
         let steps = self.done.get(self.written?..)?;
         let mut changes: Vec<Change> = steps.iter().map(|step| step.change.clone()).collect::<Option<_>>()?;
-        if let Some(short) = without_repeats(&changes) {
-            self.engine.ask(Question::Repeat(self.saved.clone(), short.clone()));
-            let is_same = self.wait_for(|answer| match answer {
-                Answer::Repeat(is_same) => Ok(is_same),
-                other => Err(other),
-            });
-            if is_same == Ok(true) {
-                changes = short;
-            }
+        if let Some(short) = without_repeats(&changes).filter(|short| self.leads_here(short)) {
+            changes = short;
         }
+        let joined = in_order_of_delete(&changes);
+        let joins_deletes = joined == changes || self.leads_here(&joined);
         let has_documents = self.outline.has_several_documents();
         let name = self.can_save().then_some(self.name.as_str());
-        let commands = crate::view::commands::for_changes(name, &changes, has_documents);
+        let commands = crate::view::commands::for_changes(name, &changes, has_documents, joins_deletes);
         // standard input can only be read once, and no editor can open it
         let is_possible =
             self.can_save() || commands.len() == 1 && !commands.iter().any(|one| one.starts_with("ymlio edit"));
         is_possible.then_some(commands)
+    }
+
+    /// True if these changes make the text of today out of the saved one.
+    fn leads_here(&mut self, changes: &[Change]) -> bool {
+        self.engine.ask(Question::Repeat(self.saved.clone(), changes.to_vec()));
+        let is_same = self.wait_for(|answer| match answer {
+            Answer::Repeat(is_same) => Ok(is_same),
+            other => Err(other),
+        });
+        is_same == Ok(true)
     }
 
     /// A file that programs can read stays one.
@@ -300,6 +305,22 @@ pub(super) fn stamp_of(file: &FilePath) -> Option<Stamp> {
 
 fn read_text(file: &FilePath) -> Option<String> {
     String::from_utf8(std::fs::read(file).ok()?).ok()
+}
+
+/// One call of `delete` finds all its paths first and begins with the last one. So it can count other items than several
+/// calls, and leave another comment.
+fn in_order_of_delete(changes: &[Change]) -> Vec<Change> {
+    let is_delete = |change: &Change| change.action == Action::Delete;
+    let calls = changes.chunk_by(|one, two| is_delete(one) && is_delete(two) && one.document == two.document);
+    let in_order = calls.map(|call| match call {
+        [first, ..] if is_delete(first) => {
+            let paths: Vec<Path> = call.iter().map(|change| change.path.clone()).collect();
+            let paths = delete_order(&paths).into_iter();
+            paths.map(|path| Change { path, ..first.clone() }).collect()
+        }
+        other => other.to_vec(),
+    });
+    in_order.collect::<Vec<_>>().concat()
 }
 
 /// Leaves values out that were set again later. `None` if there are none.
