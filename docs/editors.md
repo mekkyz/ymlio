@@ -50,20 +50,20 @@ args = ["lsp"]
 
 [[language]]
 name = "yaml"
-language-servers = ["yaml-language-server", "ansible-language-server", "ymlio"]
+language-servers = ["ymlio", "yaml-language-server", "ansible-language-server"]
 
 [[language]]
 name = "docker-compose"
-language-servers = ["docker-compose-langserver", "yaml-language-server", "ymlio"]
+language-servers = ["ymlio", "docker-compose-langserver", "yaml-language-server"]
 
 [[language]]
 name = "helm"
-language-servers = ["helm_ls", "ymlio"]
+language-servers = ["ymlio", "helm_ls"]
 ```
 
 Helix has a name of its own for files such as `compose.yml`, so there are three parts. If a file shows no findings, look for its name in the
 [list of Helix](https://docs.helix-editor.com/lang-support.html) and add a part for it. The other servers are the ones that Helix uses
-anyway, and a server that you do not have is left out.
+anyway, and a server that you do not have is left out. ymlio stands first because Helix asks only the first server for a new name of a key.
 
 Helix puts a dot beside the line of a finding. `space` and then `d` list all of them with their text, and `space` and then `a` show what you
 can choose. With this in `~/.config/helix/config.toml`, you see the text below the line with the cursor:
