@@ -619,6 +619,10 @@ impl<'s, 't> Checker<'s, 't> {
                 }
             }
         }
+        // null takes a key out of the values of Helm
+        if self.book.is_for_values {
+            entries.retain(|entry| !self.is_null(entry.value));
+        }
         let has = |name: &String| entries.iter().any(|entry| entry.name == *name);
         let missing = |names: &[String]| names.iter().filter(|name| !has(name)).cloned().collect::<Vec<_>>();
         let lacking = missing(&rules.required);
@@ -715,6 +719,19 @@ impl<'s, 't> Checker<'s, 't> {
         }
     }
 
+    /// True if these schemas ask for a key that is not there and that the API server adds.
+    fn depends_on_added(&self, rules: &Rules, map: NodeId, schemas: &[At]) -> bool {
+        let is_asked = |name: &String| {
+            let mut schemas = schemas.iter().map(|at| self.book.rules(*at));
+            schemas.any(|rules| rules.properties.contains_key(name) || rules.required.contains(name))
+        };
+        let mut added = rules.added.iter().filter(|name| is_asked(name)).peekable();
+        added.peek().is_some() && {
+            let entries = self.entries(map);
+            added.any(|name| entries.iter().all(|entry| entry.name != *name))
+        }
+    }
+
     /// The keywords that put other schemas together.
     fn compare_parts(&mut self, rules: &Rules, node: NodeId, outcome: &mut Outcome) {
         let found = |mistake| Found { node, mistake };
@@ -724,6 +741,10 @@ impl<'s, 't> Checker<'s, 't> {
         }
         for (schemas, is_only_one) in [(&rules.any, false), (&rules.one, true)] {
             if schemas.is_empty() {
+                continue;
+            }
+            if self.depends_on_added(rules, node, schemas) {
+                outcome.is_guess = true;
                 continue;
             }
             let parts: Vec<_> = schemas.iter().map(|schema| self.check(*schema, node)).collect();
@@ -744,7 +765,9 @@ impl<'s, 't> Checker<'s, 't> {
         }
         if let Some(schema) = rules.not {
             let part = self.check(schema, node);
-            if part.surely_fits() {
+            if self.depends_on_added(rules, node, &[schema]) {
+                outcome.is_guess = true;
+            } else if part.surely_fits() {
                 outcome.found.push(found(Mistake::Forbidden));
             } else {
                 outcome.is_guess |= part.fits();
@@ -809,8 +832,11 @@ fn has_variable(text: &str) -> bool {
     text.contains("${") || text.strip_prefix('$').is_some_and(is_name)
 }
 
-/// Capital letters with `_` between them, such as `YOUR_KEY`.
+/// Capital letters with `_` between them, such as `YOUR_KEY`, and words such as `<your key>`.
 fn is_placeholder(text: &str) -> bool {
+    if text.len() > 2 && text.starts_with('<') && text.ends_with('>') {
+        return true;
+    }
     let is_right = |sign: char| sign.is_ascii_uppercase() || sign.is_ascii_digit() || sign == '_';
     text.contains('_') && text.starts_with(|first: char| first.is_ascii_uppercase()) && text.chars().all(is_right)
 }

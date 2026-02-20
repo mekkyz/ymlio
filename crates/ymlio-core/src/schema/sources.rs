@@ -164,6 +164,18 @@ impl<'t> Sources<'t> {
         false
     }
 
+    /// True for the `metadata` of an object, where a CustomResourceDefinition can only limit the name.
+    pub(super) fn is_metadata(&self, at: At) -> bool {
+        let tree = self.tree(at);
+        let below = |node: NodeId, wanted: &str| {
+            let around = tree.parent(node)?;
+            let (key, _) = tree.entries(around).find(|(_, value)| *value == node)?;
+            (tree.value(key) == wanted).then_some(around)
+        };
+        let object = below(at.node, "metadata").and_then(|properties| below(properties, "properties"));
+        object.is_some_and(|node| self.is_start(At { node, ..at }))
+    }
+
     #[expect(
         clippy::indexing_slicing,
         reason = "only Sources::add makes an At, after it has added the file"

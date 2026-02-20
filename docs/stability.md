@@ -39,12 +39,14 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - `lint` no longer reports `1e5`. YAML that JSON does not know, such as `a: 1` without quotes, is a finding of the rule `syntax` in a
   `.json` file.
 
-**Version 1.4 makes two exceptions**, because the result was wrong
+**Version 1.4 makes three exceptions**, because the result was wrong
 - In a template with lines such as `{% if %}` or `{{- if }}`, `paths` shows a value such as `{{ block_size }}` or `{{ end_date }}` as it is.
-  Before, it was empty and of the type `null`, because the name starts like the word for a block.
+  Before, it was empty and of the type `null`, because the name starts like the word for a block. `lint`, `get` and all other commands read
+  such a line in the same way now, so `lint` can end with 1 if a mistake is next to it.
 - If `lint` finds a mistake in a file with the name `.md`, `.markdown` or `.mdx`, because the text of the page is no YAML, it checks only the
   YAML at the top instead. So the exit code can be 0 and not 1. A page without YAML at the top is left out with a note. A page that 1.0
   could read as a whole is checked as in 1.0.
+- A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint` with exit code 2.
 
 `lint --repair` is new in 1.3, and with 1.4 it never changes the text of a Markdown file, only the YAML at the top.
 

@@ -368,6 +368,22 @@ items:
 }
 
 #[test]
+fn null_takes_a_key_out_of_the_values_of_helm() {
+    let place = Workplace::new(&[
+        ("chart/values.yaml", "min: 1\nmax: null\n"),
+        ("chart/values.schema.json", ""),
+    ]);
+    for schema in [
+        r#"{"not": {"properties": {"max": {"type": "integer"}}, "required": ["min", "max"]}}"#,
+        r#"{"oneOf": [{"required": ["min"]}, {"required": ["max"]}]}"#,
+        r#"{"if": {"required": ["max"]}, "then": {"properties": {"min": {"type": "string"}}}}"#,
+    ] {
+        place.write("chart/values.schema.json", schema);
+        place.run(&["validate", "chart"]).expect(0, "", &["no findings"]);
+    }
+}
+
+#[test]
 fn a_comment_allows_a_finding() {
     let place = Workplace::new(&[(
         "compose.yml",

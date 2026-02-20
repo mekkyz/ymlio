@@ -20,7 +20,7 @@ use crate::lint::{Finding, add_line_hashes};
 use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::text::listed;
-use crate::tree::{NodeId, Style, Tree};
+use crate::tree::{Kind, NodeId, Style, Tree};
 use checker::{Checker, Outcome};
 use rules::Rules;
 use sources::{At, Sources};
@@ -132,9 +132,13 @@ impl<'t> Schema<'t> {
         for (address, tree) in files {
             tree.check()?;
             let start = sources.add(address, tree, draft);
-            root = root.or(start);
+            root = root.or(start.map(|start| (start, *tree)));
         }
-        let root = root.ok_or_else(|| Problem::new("no-schema", "there is no schema", "name its file"))?;
+        let (root, tree) = root.ok_or_else(|| Problem::new("no-schema", "there is no schema", "name its file"))?;
+        if tree.node(root.node).kind != Kind::Map && !tree.is_tagged(root.node, "bool") {
+            let hint = "a JSON Schema is a map with keys such as properties";
+            return Err(Problem::new("no-schema", "this is no schema", hint));
+        }
         let mut book = Book::new(sources, false);
         if book.sources.get(root, "x-grows").is_some() {
             book.all_keys = Some(files.iter().flat_map(|(_, tree)| keys_in(tree)).collect());
