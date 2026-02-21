@@ -32,7 +32,7 @@ A comment such as `# ymlio: ignore unknown-key` allows a finding, as for lint.
 
 If you name a folder, all `.yml` and `.yaml` files in it and below it are compared. The exit code is 1 if something does not fit, so a build server can stop there.
 
-In a template (Helm, Jinja), only the keys and values that stand there are compared. What an action writes is not known, so nothing is called missing. A variable such as `${PORT}` and a placeholder such as `YOUR_KEY` can be any value. ymlio does not look at `format` in a schema, and not at the rules in the language CEL.
+In a template (Helm, Jinja), only the keys and values that stand there are compared. What an action writes is not known, so nothing is called missing. A variable such as `${PORT}` and a placeholder such as `YOUR_KEY` or `<key>` can be any value. ymlio does not look at `format` in a schema, and not at the rules in the language CEL.
 
 ## Examples
 
@@ -151,7 +151,7 @@ A JSON Schema, or CustomResourceDefinitions.
 
 `--format <FORMAT>`
 
-How to show it: text, json, github or sarif.
+How to show it: text, json, github, gitlab or sarif.
 
 ### `--ignore`
 

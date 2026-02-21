@@ -10,7 +10,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Install ymlio](installation.md): on Linux, macOS or Windows
 - [Your first split in ten minutes](first-steps.md): a small Compose file, from the first command to a commit hook
 - [How ymlio keeps your file as it is](how-it-works.md): how it changes a file, and what it checks before it writes
-- [Why not yq? A comparison with numbers](comparison.md): what ymlio and other tools do with the same 278 real files
+- [Why not yq? A comparison with numbers](comparison.md): what ymlio and other tools do with the same real files
 
 ## Guides
 
@@ -23,11 +23,13 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [kustomize edit set image in another folder](kustomize-edit.md): you do not want to change the folder for each overlay
 - [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
 - [Change JSON files and keep their comments](json.md): `tsconfig.json` has comments, and many tools refuse them or throw them away
+- [Change the YAML at the top of Markdown files](markdown.md): the pages of your site have a title and a date there
 - [Find out who changed a value](log.md): `git blame` only shows who formatted the file
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
 - [ymlio for scripts and AI agents](scripts-and-agents.md): a program changes your files, and you want small changes that it can check
 - [Check files in GitHub Actions and before a commit](github-actions.md): mistakes should not reach the server
 - [See mistakes in your editor while you type](editors.md): in Neovim, Helix and others that start a program for it
+- [Check and change files in GitLab](gitlab.md): the same in a merge request
 
 ## When something goes wrong
 

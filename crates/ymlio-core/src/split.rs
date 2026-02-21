@@ -157,7 +157,8 @@ impl<'text> Tree<'text> {
     pub fn check_single_value(&self) -> Result<()> {
         if self.is_json_lines() && self.documents().len() > 1 {
             let message = "this file has a JSON value on each line, and only a single value can be taken apart";
-            return Err(Problem::new("several-documents", message, ""));
+            let hint = "write one of them to its own file with ymlio get FILE '' --document 1";
+            return Err(Problem::new("several-documents", message, hint));
         }
         Ok(())
     }

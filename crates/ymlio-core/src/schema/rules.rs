@@ -81,6 +81,8 @@ pub(super) struct Rules {
     pub(super) closed: Option<Vec<String>>,
     pub(super) names: Option<At>,
     pub(super) required: Vec<String>,
+    /// Keys that the API server adds with a value of their own before it compares the object.
+    pub(super) added: Vec<String>,
     /// If the first key is there, the other ones have to be there too.
     pub(super) required_with: Vec<(String, Vec<String>)>,
     pub(super) schemas_with: Vec<(String, At)>,
@@ -251,7 +253,11 @@ impl Rules {
         let is_open = self.properties.is_empty()
             || self.other_properties.is_some()
             || is_true("x-kubernetes-preserve-unknown-fields");
-        if !is_open && !sources.is_condition(at) {
+        let has_default = |(_, schema): &(&String, &At)| sources.get(**schema, "default").is_some();
+        let added = self.properties.iter().filter(has_default);
+        self.added = added.map(|(name, _)| name.clone()).collect();
+        self.required.retain(|name| !self.added.contains(name));
+        if !is_open && !sources.is_condition(at) && !sources.is_metadata(at) {
             let names: &[&str] = if is_object {
                 &["apiVersion", "kind", "metadata"]
             } else {

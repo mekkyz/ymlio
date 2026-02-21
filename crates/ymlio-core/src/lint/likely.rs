@@ -36,6 +36,7 @@ pub(super) fn mistake(template: &Tree) -> Option<Finding> {
         fix: sentence(fix),
         meant: None,
         line_hash: String::new(),
+        line_key: 0,
     })
 }
 

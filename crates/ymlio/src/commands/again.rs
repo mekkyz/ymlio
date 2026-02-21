@@ -46,10 +46,15 @@ impl<'r> Again<'r> {
             let places = tree.matches(number, address).unwrap_or_default().into_iter();
             places.filter_map(|place| Some(place.found?.value)).collect::<Vec<_>>()
         };
+        // a key that is there twice is there too
+        let is_there = |number: usize, address: &Address| match tree.matches(number, address) {
+            Ok(places) => places.iter().any(|place| place.found.is_some()),
+            Err(problem) => !problem.is_missing(),
+        };
         if let Some((old, new)) = &self.paths {
             let fitting = choice.conditions().documents(tree, old, Fit::Yes).unwrap_or_default();
             for number in documents.iter().filter(|number| fitting.contains(number)) {
-                self.has_old |= !values(*number, old).is_empty();
+                self.has_old |= is_there(*number, old);
                 self.has_new |= !values(*number, new).is_empty();
             }
         }

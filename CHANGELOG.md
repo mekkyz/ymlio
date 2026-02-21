@@ -18,36 +18,67 @@ What changed for users of ymlio, the newest version first.
 
 ## 1.4, not released yet
 
-### Added
+The most important changes:
 
-- `ymlio lsp` shows the findings of `ymlio lint` in your editor while you type, and offers the possible repairs there. If you ask
-  about a value, it shows what `ymlio why` says. The settings for six editors are on [a page of their own](docs/editors.md).
-  With the cursor on a key, the editor can also rename it.
 - `ymlio validate` finds keys and values that a program does not know, such as `replcias` in a Deployment. It has the schemas of Kubernetes,
   Compose and GitHub inside and never goes online. `--schema` takes a JSON Schema or a CustomResourceDefinition for other files
-  ([more](docs/commands/ymlio-validate.md)). In an editor, `ymlio lsp` shows its findings too.
-- `lint` has notes about templates of Helm and Jinja. They name the first line that is probably a mistake, such as a missing colon, a tab or
-  one space too few, values that programs read differently, such as `no` or `1.10` without quotes, and a key that is twice in one map. The
-  exit code stays 0, and no note shows a value. In doubt there is none, see [the page about lint](docs/lint.md#templates).
-- With `--format github`, these notes are shown at the lines of a pull request. JSON and SARIF have the same output as before. In
-  an editor, `ymlio lsp` shows them at their lines too.
+  ([more](docs/commands/ymlio-validate.md)).
+- `ymlio lsp` shows the findings of `lint` and `validate` [in your editor](docs/editors.md) while you type, and offers the possible repairs
+  there.
+- `get`, `paths`, `why`, `set`, `delete`, `rename`, `move`, `sort`, `patch`, `edit`, `lint` and `diff` work with
+  [the YAML at the top of a Markdown file](docs/markdown.md), such as a page of Hugo or a `SKILL.md`. A change there leaves every byte below
+  it as it is.
+- `lint` has notes about [templates of Helm and Jinja](docs/lint.md#templates). They name the first line that is probably a mistake, such as a
+  missing colon, a tab or one space too few, values that programs read differently, such as `no` or `1.10` without quotes, and a key that is
+  twice in one map. The exit code stays 0, and no note shows a value.
+- `lint` and `validate` write the Code Quality report of GitLab with `--format gitlab`, so a merge request shows what is new.
+  [A new page](docs/gitlab.md) has jobs that check, change an image version and merge.
+
+A script for 1.0 works with 1.4 too, with the exceptions of 1.1, 1.2 and 1.3 and [two more](docs/stability.md): what `paths` shows for some
+names in a template, and the exit code of `lint` for most Markdown files.
+
+### Added
+
+- If you ask your editor about a value, `ymlio lsp` shows what `ymlio why` says. With the cursor on a key, the editor can rename it. The page
+  has the settings for six editors.
+- A pattern such as `'content/**/*.md'` finds Markdown files for all commands that take a folder, but not for `validate`. A file without YAML
+  at the top is left out, and a note names it. With `--format json` it is in `skipped`, with `no-yaml` as the reason.
+- If all of a Markdown file can be read as YAML, a call that worked before does the same as before. A note says if it changes the text of the
+  page.
+- With `--format github`, the notes about templates are shown at the lines of a pull request. JSON and SARIF have the same output as before.
+- A second container image, `ghcr.io/mekkyz/ymlio:alpine`, has a shell, because a job of GitLab runs inside of its image.
+- For [pre-commit](docs/github-actions.md#before-a-commit), there is the hook `ymlio-check` too.
+- Every package and both container images have the file `THIRD-PARTY-LICENSES`, with the owners and licences of the crates inside the program.
 
 ### Changed
 
+- `lint` checks only the YAML at the top of a Markdown file, and `--repair` never changes the text below. Before, it ended with 1 for most
+  pages, because their text is no YAML. A page that can be read as a whole is checked as before.
+- For a Markdown file, `split`, `check`, `combine --into`, `log` and the interactive view say that they cannot read only the YAML at the
+  top. Before, they showed a mistake in the text of the page.
 - A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
-
-A script for 1.3 works with 1.4 too, apart from [one exception](docs/stability.md): what `paths` shows for some names in a template.
+- The hook `ymlio-lint` for pre-commit installs ymlio itself. Before, it took the one on the computer, and `language: system` still does that.
+- A note of `ymlio get` says if the printed text is not quite the one in the file: `get FILE ''` leaves out the comments at the top and at the
+  end, and the value of an alias is written out.
+- If a folder also has JSON files, a note of `get` and `paths` counts them and shows the pattern that finds them. It says nothing about
+  `package.json`, `package-lock.json` and files in folders such as `node_modules` and `.vscode`.
+- If a pattern such as `'*.yaml'` finds no file, the tip has the pattern that also looks into the folders below.
+- More errors say what to do next, such as a wrong operation in a patch, a key that is there already, `sort --by` with a key that some items
+  do not have, and a line that is not in the document of `--document`.
 
 ### Fixed
 
+- `set` says so if it leaves out the `---` in front of a value such as `'--- x'`. YAML reads it as the start of a document, and `--text`
+  keeps it.
 - The possible repair for a text such as `msg: Error: not found` only changes the lines that are wrong. It also put quotes around correct maps
   such as `{cpu: 1}`, and so turned them into texts, and it changed lines in a script below a `|`.
+- If the colon is missing in the first line of a file, as in `apiVersion v2`, the first possible repair writes it. Before, it removed the line.
 - `lint` writes a file name with a line break in it on one line in its messages. Before, such a name could start a command in GitHub Actions.
 - A name such as `{{ block_size }}` or `{{ end_date }}` is no longer taken for the start or the end of a block in a template. `paths` shows it
   as the value now, and no longer an empty one.
 - In a template, the message about too many spaces names the right line of the value above if it is in an `else`.
 
-## 1.3, not released yet
+## 1.3.0, 2026-12-25
 
 The most important changes:
 
@@ -61,20 +92,19 @@ The most important changes:
 - `set --tag` gives [many images the same new tag](docs/image-versions.md#a-release-with-many-images), and each keeps its name:
   `ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.1' --tag`.
 
-A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some more](docs/stability.md), nearly all of them for JSON files.
+A script for 1.0 works with 1.3 too, with the exceptions of 1.1 and 1.2 and [some more](docs/stability.md), nearly all of them for JSON files.
 
 ### Added
 
 - [SKILL.md](skills/ymlio/SKILL.md) has the usual commands for AI agents, in the open form that many of them read.
   [How to use it](docs/scripts-and-agents.md#tell-an-agent-about-it)
-- `delete` with `--document` and without a path removes [a whole document](docs/documents.md#delete-an-object) and the comments in it, as in
-  `ymlio delete k8s.yml --document Service/web`. Before, this was an error, so put the path in quotes if it comes from a variable. Then an
-  empty one still is.
+- `delete` with `--document` and `--whole` removes [a whole document](docs/documents.md#delete-an-object) and the comments in it, as in
+  `ymlio delete k8s.yml --document Service/web --whole`.
 - `ymlio delete FILE:LINE` also takes one of two equal keys, which every command refused before. A note says so if it is the last one, which
   most programs read. The message about two equal keys names the command.
 - `rename`, `move` and `sort` take a folder, `[*]`, `--where` and `--without` as `set` does. For `move`, a `[*]` in the new path is the same
-  entry as in the old one: `ymlio move compose.yml 'services[*].labels' 'services[*].deploy.labels'`. `rename` counts the other places with the old name in a
-  note, such as in `depends_on`. `sort --by KEY` sorts a list of maps, and `--values` a list of single values.
+  entry as in the old one: `ymlio move compose.yml 'services[*].labels' 'services[*].deploy.labels'`. `rename` names other places with the
+  old name in a note, such as in `depends_on`. `sort --by KEY` sorts a list of maps, and `--values` a list of single values.
 - `split`, `check` and `combine --into` have the flag `--json`. The parts of a JSON file are `.json` files then, with the comments of their
   entries. [One file for each key](docs/json.md#one-file-for-each-key) shows the way there and back.
 - `lint` has the new rule [list-in-text](docs/lint.md#list-in-text). It finds an item with a dash that is too far to the right, because
@@ -99,6 +129,10 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
   or `operator` tells them apart.
 - If `set` looks for the old value and the new one is there already, as in `ymlio set k8s spec.replicas 3 --where spec.replicas=1` the second
   time, the error says so. The exit code is still 2.
+- The interactive view marks YAML in a `.json` file as `lint` does, and names a number that JSON does not have, such as `007`. A comma behind
+  a new entry is no part of its value there.
+- In a file with a mistake, the view no longer reports equal keys below it, because they can be in two maps. It offers quotes only where
+  they help.
 - `ymlio --help` says how to change a folder, one of several documents, or a new item, and `ymlio FILE --help` shows this page too.
 - If only the key of a line is different, the messages and the preview count it as one changed line, and not as one removed and one added.
 - If `delete` or `combine` takes away a line that is switched off, such as `# password: x`, the note shows only `# password: ...`.
@@ -111,6 +145,12 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
   with `//` there stops.
 - `delete` in JSON with comments that has a name such as `x.yml` could switch on an entry that was in a comment. Now it stops.
 - An alias as a key, such as `*x : 1`, has the name behind it. Before, `set` did not find this key and added a second one.
+- `edit` in a JSON file took entries that were pasted without their brackets, such as `"a": 1,` and `"b": 2` on two lines, as YAML and wrote
+  the text `"1,"`. Now it says what is missing. If only a comment is left of the first of several documents, it says that too.
+- The interactive view could show a command that deletes other items, such as `ymlio delete l.yml 'l[0]' 'l[0]'` for the first two of a
+  list. Now there is one command for each if a single one would not write the same file.
+- In the view, a wide letter such as a Chinese one at the edge hid the `…` of a line that does not fit.
+- In a file with several documents, the command that the view shows for an entry names the document. Before, `ymlio get` refused it.
 - `delete` left a line with only spaces between the brackets if it took the last entry of a map or a list in a JSON file.
 - `set` and `patch` refused to add an entry in `{ }` with a comment behind it if the closing bracket was on the line of the last value.
   `delete` refused an entry whose comma stood below a comment. Both work now, in YAML too.
@@ -131,7 +171,7 @@ A script for 1.0 works with 1.3 too, with the five exceptions of 1.1 and [some m
 - The corrected command in a tip has the correction in all paths of a `set` or `delete`, and there is one for a new item such as `prots[+]`.
 - For `--document` with a folder, and for a patch that is written in place of its file, there is a tip with the whole command.
 
-## 1.2, not released yet
+## 1.2.0, 2026-12-25
 
 The most important changes:
 
@@ -142,7 +182,7 @@ The most important changes:
 - `lint` finds two merge keys (`<<`) in one map, with the rule `duplicate-key`, and shows how to write them as one. Docker Compose refuses
   such a file, and PyYAML 6.0.5 loses the keys of the first one without a word.
 
-A script for 1.0 works with 1.2 too, with the [same five exceptions](docs/stability.md) as in 1.1.
+A script for 1.0 works with 1.2 too, with the [exceptions](docs/stability.md) of 1.1 and three small new ones.
 
 ### Added
 

@@ -154,7 +154,8 @@ fn check_base(base: &Places) -> Result<usize> {
     };
     if base.node(root).kind != Kind::Map || !base.is_block_collection(root) {
         let message = "files can only be added to a map with one key on each line";
-        return Err(Problem::new("not-a-map", message, "").at(base.tree.place_of(root)));
+        let hint = "write the map without the brackets first";
+        return Err(Problem::new("not-a-map", message, hint).at(base.tree.place_of(root)));
     }
     Ok(base.node(root).indent as usize)
 }

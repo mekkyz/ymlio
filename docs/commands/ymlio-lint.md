@@ -10,7 +10,7 @@ If a file cannot be read, the line, the reason and a possible repair are shown. 
 
 In all other files it finds values that programs read differently than people: words such as no and on without quotes, versions such as `1.10` that become `1.1`, numbers with a zero at the start, times that become numbers, keys that appear twice, aliases without an anchor and invisible characters. Each finding says what happens and how to fix it.
 
-If you name a folder, all `.yml` and `.yaml` files in it and below it are checked. A pattern such as `**/*.json` finds JSON files. The exit code is 1 if something is found, so a build server can stop there.
+If you name a folder, all `.yml` and `.yaml` files in it and below it are checked. A pattern such as `**/*.json` finds JSON files. The exit code is 1 if something is found, so a build server can stop there. In a Markdown file, the YAML at the top is checked.
 
 A comment allows a value that is right as it is:
 
@@ -57,6 +57,26 @@ compose.yml:5:26: Programs with YAML 1.1 read no as false, others read it as tex
 1 finding in 1 file
 ```
 
+A pattern in quotes finds Markdown files too, if it ends with `.md`. Only the YAML at the top of them is checked:
+
+<!-- file: content/post.md -->
+```markdown
+---
+title: Our first post
+draft: no
+---
+
+# Hello
+
+**Welcome!** You can read our news here: twice a week.
+```
+
+```console
+$ ymlio lint 'content/**/*.md'
+content/post.md:3:8: Programs with YAML 1.1 read no as false, others read it as text. Write "no" in quotes if it is a text, or false if it is a switch. (boolean-word)
+1 finding in 1 file
+```
+
 If a file cannot be read, you see what is wrong and a possible repair:
 
 <!-- file: broken.yml -->
@@ -95,11 +115,12 @@ no findings in 1 file
 
 It writes nothing in a file with a merge conflict, or if a `//` in JSON could be a comment or a part of a text. A note says so then.
 
-For a build server there are two other forms, and `-` checks what another program prints:
+For a build server there are other forms, and `-` checks what another program prints:
 
 <!-- not run: made for GitHub, and the last one needs helm -->
 ```sh
 ymlio lint --format github .   # notes at the lines of a pull request
+ymlio lint --format gitlab . > gl-code-quality-report.json
 ymlio lint --format sarif . > lint.sarif || true
 helm template . | ymlio lint -
 ```
@@ -113,7 +134,7 @@ helm template . | ymlio lint -
 
 `--format <FORMAT>`
 
-How to show it: text, json, github or sarif.
+How to show it: text, json, github, gitlab or sarif.
 
 ### `--ignore`
 

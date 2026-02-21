@@ -213,7 +213,7 @@ $ ymlio set compose.yml services.web.image nginx:1.29 services.db.restart always
 | `change` | `changed`, `added` or `removed` |
 | `old_line`, `new_line` | the line in the old and in the new file, if the value is there |
 | `old`, `new` | the text that `get` prints, without its last line break. Only with `--dry-run`, because a value could be a password in a public log |
-| `skipped` | files in a folder that were left out: `reason` is `template` or `link` |
+| `skipped` | files in a folder that were left out: `reason` is `template`, `link` or, for a Markdown file, `no-yaml` |
 
 Notes stay on standard error, and the exit codes are the same as without JSON. If `get` refuses a value, such as `{{ name }}` in a
 template, `old` and `new` have it as it is in the file. With `-` as the file, `--format json` needs `--dry-run`.
@@ -322,7 +322,8 @@ $ ymlio lint compose.yml --format json 2> /dev/null
 ]
 ```
 
-`validate` has the same fields. If a file cannot be opened, the list has the findings of the others, and the exit code is 2. GitHub code scanning wants `--format sarif`.
+`validate` has the same fields. If a file cannot be opened, the list has the findings of the others, and the exit code is 2. GitHub code
+scanning wants `--format sarif`, and GitLab `--format gitlab`.
 
 <!-- run
 git init -q && git add compose.yml

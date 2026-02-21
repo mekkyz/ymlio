@@ -99,6 +99,8 @@ fn delete_value(places: &Places, value: NodeId, path: &Path) -> Result<Done> {
         template::check(places, entry.owner, &around)?;
     }
     let own = comments_of(places, &places.entries(entry.owner), entry.index, false);
+    let top = comments_at_top_of_json(places, &entry, own);
+    let own = own.get(top..).unwrap_or_default();
     let (text, checked) =
         remove(places, &entry, own).map_err(|problem| problem.during(format!("{path} cannot be deleted")))?;
     let changes = vec![Change {
@@ -108,7 +110,7 @@ fn delete_value(places: &Places, value: NodeId, path: &Path) -> Result<Done> {
     }];
     let key = entry.key.map(|key| places.tree.value(key));
     let mut notes = alias_notes(places, entry.owner, key.as_deref());
-    if end_of_top_comment(places, &entry).is_some() {
+    if top > 0 || end_of_top_comment(places, &entry).is_some() {
         notes.push(note_top());
     }
     notes.extend(note_below(places, &entry, path));
@@ -332,6 +334,24 @@ pub(crate) fn end_of_top_comment(places: &Places, entry: &Entry) -> Option<usize
     let mut pairs = above.iter().map(|comment| comment.span.end as usize).zip(starts);
     let is_whole = pairs.all(|(end, next)| !places.has_blank_line(end, next));
     above.last().filter(|_| is_whole).map(|last| last.span.end as usize)
+}
+
+/// How many of the comments above the first entry of a JSON file are the ones at its top. They are behind the bracket,
+/// as in the `launch.json` that an editor makes.
+fn comments_at_top_of_json(places: &Places, entry: &Entry, own: &[Comment]) -> usize {
+    let is_first = entry.index == 0 && entry.key.is_some() && places.tree.parent(entry.owner).is_none();
+    let is_at_top = is_first && places.true_path.is_document() && own.first() == places.comments.first();
+    if !places.tree.is_json() || !is_at_top {
+        return 0;
+    }
+    let is_above = |comment: &Comment| (comment.span.end as usize) < places.line_start(entry.start);
+    if own
+        .iter()
+        .any(|comment| (comment.span.start as usize) < entry.start && !is_above(comment))
+    {
+        return 0;
+    }
+    own.partition_point(is_above)
 }
 
 /// The comments that go with an entry, or all up to the next one.

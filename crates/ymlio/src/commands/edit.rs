@@ -1,12 +1,13 @@
 //! `ymlio edit`: one part in an editor.
 
+use super::changes::After;
 use super::{Entry, Group, path_word, yaml_file};
 use crate::broken;
 use crate::command_line::{Call, shell_word};
 use crate::editor::{self, Edited, PrivateFile};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{self, Options};
-use crate::input::{STANDARD_INPUT, Source, explain, settle, shown_name};
+use crate::input::{STANDARD_INPUT, Source, explain, settle, shown_name, yaml_of};
 use crate::output::{Ink, say, say_line, say_notes};
 use crate::places::{Choice, Named, Wanted};
 use crate::view::again::place_in_new;
@@ -71,12 +72,14 @@ fn run(call: &Call) -> Result<Answer> {
     let choice = Choice::of(call)?;
     let wanted = Wanted::of(call, &word, &named)?;
     settle(&named.file)?;
-    let source = Source::read(call, &named.file)?;
+    let (source, (document, path, text)) = Source::work_on(call, &named.file, |source| {
+        let tree = source.tree()?;
+        let (document, path) = choice.one(call, source, &tree, &wanted)?;
+        let text = tree.edit_text(document, &path);
+        let text = text.map_err(|problem| choice.explain(call, source, &tree, &wanted, problem))?;
+        Ok((document, path, text))
+    })?;
     let tree = source.tree()?;
-    let (document, path) = choice.one(call, &source, &tree, &wanted)?;
-    let text = tree
-        .edit_text(document, &path)
-        .map_err(|problem| choice.explain(call, &source, &tree, &wanted, problem))?;
     // finds out before the editor starts that the file cannot be written
     let trial = Options {
         force: true,
@@ -92,7 +95,7 @@ fn run(call: &Call) -> Result<Answer> {
             "no editor was found, set one, for example: export EDITOR=nano",
         ));
     };
-    let file = PrivateFile::new(&file_name(&path), &text)
+    let file = PrivateFile::new(&editor::file_name(&path, tree.is_json()), &text)
         .map_err(|error| Failure::new(format!("no temporary file for the editor: {error}")))?;
     let part = Part {
         call,
@@ -154,7 +157,7 @@ fn edit(
                 .tip("'ymlio set' with null empties a value, and 'ymlio delete' removes it"));
         }
         let failure = match changed(part, &edited) {
-            Ok(changed) => return save(part, &edited, &changed),
+            Ok(after) => return save(part, &edited, &after),
             Err(failure) => failure,
         };
         for message in &failure.messages {
@@ -173,7 +176,7 @@ fn edit(
     }
 }
 
-fn changed(part: &Part, edited: &[u8]) -> Result<ymlio_core::Changed> {
+fn changed(part: &Part, edited: &[u8]) -> Result<After> {
     let edited = crate::input::decode("the edited text", edited)?;
     let mut editor = Editor::new(part.tree)?;
     editor.replace(part.document, &part.path, edited).map_err(|problem| {
@@ -189,10 +192,10 @@ fn changed(part: &Part, edited: &[u8]) -> Result<ymlio_core::Changed> {
         broken.message = format!("{}: {}", broken::not_valid(&tree), broken.message);
         Failure::from(broken)
     })?;
-    Ok(editor.finish()?)
+    After::new(part.source, part.tree, editor.finish()?)
 }
 
-fn save(part: &Part, edited: &[u8], changed: &ymlio_core::Changed) -> Result<Answer> {
+fn save(part: &Part, edited: &[u8], after: &After) -> Result<Answer> {
     let source = part.source;
     let name = &source.name;
     let now = match fs::read(name) {
@@ -207,12 +210,12 @@ fn save(part: &Part, edited: &[u8], changed: &ymlio_core::Changed) -> Result<Ans
         force: true,
         ..Options::default()
     };
-    if let Err(failure) = write_named(name, &changed.text, Some(source.text.as_bytes()), &options) {
+    if let Err(failure) = write_named(name, &after.text, Some(source.text.as_bytes()), &options) {
         return Err(keep_text(part, edited, failure));
     }
-    let tree = part.tree.read_again(&changed.text);
-    say_notes(name, &super::changes::plain_notes(&tree, changed.notes.clone()));
-    say_saved(name, &source.text, &changed.text);
+    say_notes(name, &after.notes);
+    source.note_change_below(&after.text);
+    say_saved(name, &source.text, &after.text);
     Ok(Answer::Fine)
 }
 
@@ -239,6 +242,12 @@ fn command_now(part: &Part, now: &str) -> Option<String> {
     if now == part.source.text {
         return Some(part.call.corrected("", ""));
     }
+    let has_only_top = part.source.yaml_end.is_some();
+    let now = if has_only_top {
+        yaml_of(&part.source.name, now)
+    } else {
+        now
+    };
     let tree = part.tree.read_again(now);
     let (document, path) = place_in_new(part.tree, &tree, part.document, &part.path)?;
     if tree.edit_text(document, &path).ok()? != part.text {
@@ -285,16 +294,6 @@ fn keep_text(part: &Part, edited: &[u8], mut reason: Failure) -> Failure {
         }
     }
     reason
-}
-
-/// Editors show this name, so it says which part is open.
-fn file_name(path: &Path) -> String {
-    const LONGEST: usize = 60;
-    let path = path.to_string();
-    let words = path.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_');
-    let name = words.filter(|word| !word.is_empty()).collect::<Vec<_>>().join("-");
-    let name: String = name.chars().take(LONGEST).collect();
-    format!("{}.yml", if name.is_empty() { "document" } else { &name })
 }
 
 enum Reply {
@@ -365,22 +364,4 @@ fn unbuffered_input() -> std::io::Result<fs::File> {
 fn unbuffered_input() -> std::io::Result<fs::File> {
     use std::os::windows::io::AsHandle;
     Ok(fs::File::from(std::io::stdin().as_handle().try_clone_to_owned()?))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_file_shows_the_path() {
-        for (path, expected) in [
-            ("services.web", "services-web.yml"),
-            ("a[0].b", "a-0-b.yml"),
-            ("", "document.yml"),
-            ("\"../x y\"", "x-y.yml"),
-        ] {
-            assert_eq!(file_name(&path.parse().unwrap()), expected);
-        }
-        assert_eq!(file_name(&"x".repeat(99).parse().unwrap()).len(), 64);
-    }
 }

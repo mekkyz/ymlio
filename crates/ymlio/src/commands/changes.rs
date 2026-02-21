@@ -216,53 +216,65 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     if !request.is_trial {
         settle(name)?;
     }
-    let source = Source::read(call, name)?;
-    let tree = source.tree()?;
-    let changing = Changing {
-        call,
-        source: &source,
-        tree: &tree,
-        request,
-        is_one_of_several: false,
-    };
-    changing.change(name).or_else(|failure| {
-        let mut again = Again::new(request);
-        again.look(&tree);
-        again.explain(source.shown_name(), failure)?;
-        changing.leave()
-    })
+    let (source, after) = Source::work_on(call, name, |source| {
+        let tree = source.tree()?;
+        let changing = Changing {
+            call,
+            source,
+            tree: &tree,
+            request,
+            is_one_of_several: false,
+        };
+        changing.change().or_else(|failure| {
+            let mut again = Again::new(request);
+            again.look(&tree);
+            again.explain(source.shown_name(), failure)?;
+            changing.leave()
+        })
+    })?;
+    finish(&source, &after, request.is_trial)
+}
+
+/// The whole new text of a file, before it is saved.
+pub(super) struct After {
+    pub(super) text: String,
+    pub(super) notes: Vec<Note>,
+    /// For `--format json`.
+    pub(super) report: Option<Report>,
+}
+
+impl After {
+    pub(super) fn new(source: &Source, tree: &Tree, changed: Changed) -> Result<After> {
+        Ok(After {
+            text: source.with_yaml(&changed.text)?,
+            notes: plain_notes(tree, changed.notes),
+            report: None,
+        })
+    }
 }
 
 /// Saves the new text, prints it for standard input, or only shows what would change.
-pub(super) fn finish(source: &Source, tree: &Tree, changed: Changed, is_trial: bool) -> Result<Answer> {
-    say_notes(source.shown_name(), &plain_notes(tree, changed.notes));
+pub(super) fn finish(source: &Source, after: &After, is_trial: bool) -> Result<Answer> {
+    say_notes(source.shown_name(), &after.notes);
+    source.note_change_below(&after.text);
+    if let Some(report) = &after.report {
+        if !is_trial {
+            save(&source.name, &source.text, &after.text)?;
+        }
+        return report.print(!is_trial && after.text != source.text);
+    }
     if is_trial {
-        Changes::new(&source.text, &changed.text).print(source.shown_name())?;
+        Changes::new(&source.text, &after.text).print(source.shown_name())?;
     } else if source.name == STANDARD_INPUT {
-        print_text(&changed.text)?;
+        print_text(&after.text)?;
     } else {
-        save(&source.name, &source.text, &changed.text)?;
+        save(&source.name, &source.text, &after.text)?;
     }
     Ok(Answer::Fine)
 }
 
-/// The same, but with the list of changes as JSON.
-pub(super) fn finish_with(
-    source: &Source,
-    tree: &Tree,
-    changed: Changed,
-    report: &Report,
-    is_trial: bool,
-) -> Result<Answer> {
-    say_notes(source.shown_name(), &plain_notes(tree, changed.notes));
-    if !is_trial {
-        save(&source.name, &source.text, &changed.text)?;
-    }
-    report.print(!is_trial && changed.text != source.text)
-}
-
 /// The second parser reads no templates, so its own reason would only confuse.
-pub(super) fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
+fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
     for note in notes
         .iter_mut()
         .filter(|note| tree.is_template() && note.message.starts_with("the second parser "))
@@ -274,7 +286,7 @@ pub(super) fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
 
 impl Changing<'_> {
     /// Changes the only file of this call.
-    fn change(&self, name: &str) -> Result<Answer> {
+    fn change(&self) -> Result<After> {
         let Changing {
             call,
             source,
@@ -292,35 +304,34 @@ impl Changing<'_> {
             self.look_at_conditions(&mut count)?;
             let changed = self.apply()?;
             count.say_idle(request, source.shown_name());
-            return finish(source, tree, changed, request.is_trial);
+            return After::new(source, tree, changed);
         }
         let change = self.prepare(&mut count)?;
-        Failure::all(count.failures(call, request, (name, None)))?;
-        count.check_images(call, request, name)?;
+        Failure::all(count.failures(call, request, (&source.name, None)))?;
+        count.check_images(call, request, &source.name)?;
         count.say_idle(request, source.shown_name());
         count.say_lacking_in_file(request, source.shown_name());
-        let Some(change) = change else {
+        let Some(mut change) = change else {
             count.say_left_out(request, source.shown_name());
             return self.leave();
         };
         if request.has_json {
             let mut report = Report::default();
             report.add(&change, request.is_trial);
-            return finish_with(source, tree, change.after, &report, request.is_trial);
-        }
-        if !request.is_trial {
+            change.after.report = Some(report);
+        } else if !request.is_trial {
             many::say_changes(std::slice::from_ref(&change));
         }
-        finish(source, tree, change.after, request.is_trial)
+        Ok(change.after)
     }
 
     /// Nothing changes. Standard input is still printed.
-    fn leave(&self) -> Result<Answer> {
-        if self.request.has_json {
-            return Report::default().print(false);
-        }
+    fn leave(&self) -> Result<After> {
         let same = Editor::new(self.tree).and_then(Editor::finish).map_err(Failure::from)?;
-        finish(self.source, self.tree, same, self.request.is_trial)
+        Ok(After {
+            report: self.request.has_json.then(Report::default),
+            ..After::new(self.source, self.tree, same)?
+        })
     }
 
     fn apply(&self) -> Result<Changed> {
@@ -549,16 +560,8 @@ fn own_value_tip(
 }
 
 /// Names the deleted keys that still have a value, because `<<` brings it from another map.
-pub(super) fn still_there<'path>(
-    before: &Tree,
-    after: &str,
-    deleted: impl ExactSizeIterator<Item = &'path (usize, Path)>,
-) -> Option<Note> {
+pub(super) fn still_there<'path>(tree: &Tree, deleted: impl Iterator<Item = &'path (usize, Path)>) -> Option<Note> {
     const MOST_SHOWN: usize = 3;
-    if deleted.len() == 0 || !after.contains("<<") {
-        return None;
-    }
-    let tree = before.read_again(after);
     let has_documents = tree.documents().len() > 1;
     let still = |(document, path): &(usize, Path)| {
         let alias = tree.find(*document, path).ok()?.alias?;
@@ -619,10 +622,10 @@ impl Deleted {
     }
 
     pub(super) fn still_there(&self, before: &Tree, after: &str) -> Option<Note> {
-        if self.has_items {
+        if self.has_items || self.places.is_empty() || !after.contains("<<") {
             return None;
         }
-        still_there(before, after, self.places.values().rev())
+        still_there(&before.read_again(after), self.places.values().rev())
     }
 
     /// The order can decide which comments stay, so calls that 1.0 knows try its order first.

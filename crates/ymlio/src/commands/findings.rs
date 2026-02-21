@@ -24,7 +24,7 @@ pub(super) fn findings_arguments(command: Command) -> Command {
         .arg(option(
             "format",
             "FORMAT",
-            "How to show it: text, json, github or sarif",
+            "How to show it: text, json, github, gitlab or sarif",
         ))
         .arg(ignore())
         .arg(
@@ -50,7 +50,7 @@ pub(super) fn format(call: &Call) -> Result<Format> {
     };
     let mut formats = Format::ALL.into_iter();
     formats.find(|format| format.name() == name).ok_or_else(|| {
-        let message = format!("--format is text, json, github or sarif, not \"{name}\"");
+        let message = format!("--format is text, json, github, gitlab or sarif, not \"{name}\"");
         call.unknown_word(message, &name, &Format::ALL.map(Format::name))
     })
 }
@@ -63,7 +63,7 @@ pub(super) fn ignored<Rule: FromStr<Err = Problem>>(call: &Call) -> Result<Vec<R
 }
 
 /// Every file once, sorted by name. What cannot be read is a failure, but the other files are still checked.
-pub(super) fn names(call: &Call, words: &[String], failures: &mut Vec<Failure>) -> Vec<String> {
+pub(super) fn names(call: &Call, words: &[String], has_markdown: bool, failures: &mut Vec<Failure>) -> Vec<String> {
     let mut names = Vec::new();
     let excluded: Vec<String> = call.values("exclude").iter().map(|name| name.trim().into()).collect();
     for word in words {
@@ -71,7 +71,7 @@ pub(super) fn names(call: &Call, words: &[String], failures: &mut Vec<Failure>) 
             names.push(word.clone());
             continue;
         }
-        let found = find_most_yaml(call, word, &excluded, failures);
+        let found = find_most_yaml(call, word, &excluded, has_markdown, failures);
         names.extend(found.into_iter().map(|file| file.place));
     }
     names.sort();

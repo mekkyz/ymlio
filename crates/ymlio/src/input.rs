@@ -4,17 +4,25 @@ use crate::broken;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
-use crate::output::say_messages;
+use crate::output::{say_messages, say_note};
+use crate::search::json_left_out;
 use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use ymlio_core::lint::lint_as;
+use ymlio_core::markdown::{Top, top};
 use ymlio_core::suggest::closest;
 use ymlio_core::text::on_one_line;
-use ymlio_core::{Json, PartFormat, Problem, Tree, is_yaml_name, parse_named, parse_only_json, text};
+use ymlio_core::{
+    Json, Kind, PartFormat, Problem, Tree, is_markdown_name, is_yaml_name, parse_named, parse_only_json, text,
+};
 
 pub(crate) const STANDARD_INPUT: &str = "-";
+pub(crate) const ONLY_BY_PATTERN: &str =
+    "JSON and Markdown files are only found with a pattern, such as '**/*.json' or '**/*.md'";
+/// About a Markdown file.
+pub(crate) const NO_END: &str = "the YAML at the top has no end, a second line with --- is missing";
 
 pub(crate) fn shown_name(name: &str) -> &str {
     if name == STANDARD_INPUT { "standard input" } else { name }
@@ -89,9 +97,9 @@ pub(crate) fn is_known_name(name: &str) -> bool {
     is_yaml_name(name) || Json::of_name(name).is_named()
 }
 
-pub(crate) fn no_yaml_in(place: &str) -> Failure {
-    Failure::new(format!("there are no .yml or .yaml files in {place}"))
-        .tip("JSON files are only found with a pattern that ends with .json, such as '**/*.json'")
+pub(crate) fn no_yaml_in(call: &Call, place: &str) -> Failure {
+    let tip = json_left_out(call, place, &[]).unwrap_or_else(|| ONLY_BY_PATTERN.into());
+    Failure::new(format!("there are no .yml or .yaml files in {place}")).tip(tip)
 }
 
 pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
@@ -106,7 +114,8 @@ pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
     match error.kind() {
         ErrorKind::NotFound => {
             let failure = Failure::new(format!("there is no file {shown}"));
-            match similar_name(name, |entry| entry.to_str().is_some_and(is_known_name)) {
+            let is_wanted = |entry: &str| is_known_name(entry) || is_markdown_name(name) && is_markdown_name(entry);
+            match similar_name(name, |entry| entry.to_str().is_some_and(is_wanted)) {
                 Some(similar) => failure.tip(call.did_you_mean(name, &similar)),
                 None => failure.tip("check the name and the folder you are in"),
             }
@@ -145,9 +154,34 @@ pub(crate) fn similar_name(name: &str, is_wanted: impl Fn(&Path) -> bool) -> Opt
     })
 }
 
+#[derive(Default)]
 pub(crate) struct Source {
     pub(crate) name: String,
+    /// The whole file.
     pub(crate) text: String,
+    /// Where the YAML at the top of a Markdown file ends. `None` if all of the text is read.
+    pub(crate) yaml_end: Option<usize>,
+}
+
+/// The YAML at the top of a Markdown file, or all of the text.
+pub(crate) fn yaml_of<'text>(name: &str, text: &'text str) -> &'text str {
+    parts_of(name, text).0
+}
+
+/// The YAML at the top of a Markdown file and the page below it, or all of the text and nothing.
+fn parts_of<'text>(name: &str, text: &'text str) -> (&'text str, &'text str) {
+    let end = match top(text) {
+        Top::Yaml(end) if is_markdown_name(name) => end,
+        _ => text.len(),
+    };
+    text.split_at_checked(end).unwrap_or((text, ""))
+}
+
+/// Says nothing about the page of a Markdown file, because it is no broken YAML.
+pub(crate) fn needs_whole(what: &str, word: &str) -> Failure {
+    let message = format!("{what} cannot read only the YAML at the top of a Markdown file");
+    let tip = format!("ymlio paths {} lists it, and set changes it", shell_word(word));
+    Failure::new(message).tip(tip)
 }
 
 impl Source {
@@ -156,7 +190,104 @@ impl Source {
         Ok(Source {
             name: name.to_string(),
             text: decode(name, &content)?.to_string(),
+            ..Source::default()
         })
+    }
+
+    /// Does the work with the whole file, as 1.0 did. If that fails, with the YAML at the top of a Markdown file.
+    pub(crate) fn work_on<Done>(
+        call: &Call,
+        name: &str,
+        work: impl Fn(&Source) -> Result<Done>,
+    ) -> Result<(Source, Done)> {
+        let source = Source::read(call, name)?;
+        let source = match work(&source) {
+            // a test of a patch that failed is an answer
+            Err(failure) if is_markdown_name(name) && !failure.is_difference => source.only_top_after(failure)?,
+            done => return Ok((source, done?)),
+        };
+        let done = work(&source)?;
+        Ok((source, done))
+    }
+
+    /// For the second try. If there is no YAML at the top, but the whole file has keys, the first failure was right.
+    pub(crate) fn only_top_after(self, first: Failure) -> Result<Source> {
+        if !matches!(top(&self.text), Top::Yaml(_)) && self.has_keys() {
+            return Err(first);
+        }
+        self.only_top()
+    }
+
+    fn has_keys(&self) -> bool {
+        self.tree().is_ok_and(|tree| {
+            let root = tree.documents().first().and_then(|document| document.root);
+            root.is_some_and(|root| tree.node(root).kind == Kind::Map)
+        })
+    }
+
+    /// One of many files. `None` for a Markdown file without YAML at the top.
+    pub(crate) fn read_one_of_many(call: &Call, name: &str) -> Result<Option<Source>> {
+        let source = Source::read(call, name)?;
+        if !is_markdown_name(name) {
+            return Ok(Some(source));
+        }
+        if top(&source.text) == Top::Nothing {
+            return Ok(None);
+        }
+        source.only_top().map(Some)
+    }
+
+    /// An error if a Markdown file has no YAML at the top.
+    pub(crate) fn only_top(mut self) -> Result<Source> {
+        let failure = match top(&self.text) {
+            Top::Yaml(end) => {
+                self.yaml_end = Some(end);
+                return Ok(self);
+            }
+            Top::NoEnd => Failure::new(NO_END),
+            Top::Nothing => Failure::new("this Markdown file has no YAML at the top")
+                .tip("it has to start with a line ---, and a second one ends the YAML"),
+        };
+        Err(failure.in_file(self.shown_name()))
+    }
+
+    /// The whole file with this YAML. An error if the YAML would end at another line then.
+    pub(crate) fn with_yaml(&self, yaml: &str) -> Result<String> {
+        let whole = format!("{yaml}{}", self.below());
+        if self.yaml_end.is_none() || top(&whole) == Top::Yaml(yaml.len()) {
+            return Ok(whole);
+        }
+        let message = "after this change, the YAML at the top would end at another line";
+        Err(Failure::new(message).in_file(self.shown_name()))
+    }
+
+    /// Says if a change is in the text of a Markdown file, as in 1.0.
+    pub(crate) fn note_change_below(&self, after: &str) {
+        if !is_markdown_name(&self.name) || self.text == after {
+            return;
+        }
+        let ((yaml, page), (new_yaml, new_page)) = (parts_of(&self.name, &self.text), parts_of(&self.name, after));
+        let has_no_top = top(&self.text) == Top::Nothing;
+        if has_no_top || page != new_page {
+            let message = if has_no_top || yaml == new_yaml {
+                "this changes the text of the page, not the YAML at the top"
+            } else if after.ends_with(page) {
+                "after this change, the YAML at the top starts or ends at another line"
+            } else {
+                "this changes the YAML at the top and the text of the page"
+            };
+            say_note(format!("{}: {message}", self.name));
+        }
+    }
+
+    /// What is not read. Empty if all of the text is.
+    pub(crate) fn below(&self) -> &str {
+        self.text.get(self.yaml().len()..).unwrap_or_default()
+    }
+
+    /// What is read, for a Markdown file without the page below.
+    pub(crate) fn yaml(&self) -> &str {
+        self.yaml_end.and_then(|end| self.text.get(..end)).unwrap_or(&self.text)
     }
 
     pub(crate) fn shown_name(&self) -> &str {
@@ -164,12 +295,28 @@ impl Source {
     }
 
     pub(crate) fn tree(&self) -> Result<Tree<'_>> {
-        valid(self.shown_name(), &self.text)
+        valid(self.shown_name(), self.yaml())
+    }
+
+    /// For what cannot work with only the YAML at the top of a Markdown file.
+    pub(crate) fn whole_tree(&self, what: &str) -> Result<Tree<'_>> {
+        self.tree().map_err(|failure| {
+            if is_markdown_name(&self.name) {
+                self.needs_whole(what)
+            } else {
+                failure
+            }
+        })
+    }
+
+    /// See [`needs_whole`].
+    pub(crate) fn needs_whole(&self, what: &str) -> Failure {
+        needs_whole(what, &self.name).in_file(self.shown_name())
     }
 
     /// To take the file apart. YAML files cannot hold comments with `//`.
     pub(crate) fn tree_for_parts(&self, call: &Call, format: PartFormat) -> Result<Tree<'_>> {
-        let tree = self.tree()?;
+        let tree = self.whole_tree(&call.command())?;
         let in_file = |problem: Problem| Failure::from(problem).in_file(self.shown_name());
         tree.check_single_value().map_err(in_file)?;
         if format == PartFormat::Json {
@@ -195,7 +342,7 @@ impl Source {
 
     /// True for a template that can only be read after it has run.
     pub(crate) fn is_for_later(&self) -> bool {
-        lint_as(self.text.as_bytes(), json_of(&self.name), &[]).is_ok_and(|report| report.template.is_some())
+        lint_as(self.yaml().as_bytes(), json_of(&self.name), &[]).is_ok_and(|report| report.template.is_some())
     }
 
     /// For one of many files. `None` for a template, also if it can only be read after it has run.
@@ -339,6 +486,32 @@ mod tests {
         }
         for text in [format!("{header} Really.\na: 1\n"), "a: 1\n".into(), String::new()] {
             assert_eq!(without_old_header(&text), text);
+        }
+    }
+
+    #[test]
+    fn the_yaml_at_the_top_has_to_end_where_it_did() {
+        let source = Source {
+            name: "post.md".into(),
+            text: "---\na: 1\n---\n# Title\n".into(),
+            ..Source::default()
+        };
+        let source = source.only_top().unwrap();
+        assert_eq!(source.yaml(), "---\na: 1\n");
+        for yaml in ["---\na: 2\n", "---\n", "---\na: |\n  ---\n"] {
+            assert_eq!(source.with_yaml(yaml), Ok(format!("{yaml}---\n# Title\n")));
+        }
+        for yaml in [
+            "",
+            "a: 2\n",
+            "--- a\n",
+            "---\na: 2",
+            "---\na: 2\n...\n",
+            "---\na: 2\n---\nb: 3\n",
+        ] {
+            let failure = source.with_yaml(yaml).unwrap_err();
+            let message = "post.md: after this change, the YAML at the top would end at another line";
+            assert_eq!(failure.messages[0].text, message, "{yaml:?}");
         }
     }
 

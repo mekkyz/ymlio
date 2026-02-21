@@ -4,7 +4,7 @@ use crate::command_line::{Call, example, shell_word};
 use crate::conditions::{AtEntries, Condition, Conditions, Fit, OtherValue};
 use crate::failure::{Failure, Result};
 use crate::files::read_content;
-use crate::input::STANDARD_INPUT;
+use crate::input::{STANDARD_INPUT, yaml_of};
 use crate::places::{Named, document_names, lists_them, takes_one_value};
 use ymlio_core::suggest::{
     address_without_slips, address_without_typing_mistakes, closest_address, corrected_alike, from_other_tools,
@@ -144,7 +144,7 @@ fn document_flag(call: &Call, file: &str) -> Option<String> {
         return Some(String::new());
     }
     let content = read_content(std::path::Path::new(file)).ok()?;
-    let tree = parse_named(file, std::str::from_utf8(&content).ok()?);
+    let tree = parse_named(file, yaml_of(file, std::str::from_utf8(&content).ok()?));
     let fitting = conditions.documents(&tree, &Address::default(), Fit::Yes).ok()?;
     let [number] = fitting.as_slice() else { return None };
     let names = document_names(&tree);
@@ -253,7 +253,7 @@ fn with_quoted_dot(typed: &str) -> Option<Address> {
 fn is_in_named_file(call: &Call, address: &Address) -> Option<bool> {
     let name = Named::read(&call.file()?).file;
     let content = read_content(std::path::Path::new(&name)).ok()?;
-    let tree = ymlio_core::parse_named(&name, std::str::from_utf8(&content).ok()?);
+    let tree = parse_named(&name, yaml_of(&name, std::str::from_utf8(&content).ok()?));
     Some((0..tree.documents().len()).any(|number| has_entries(&tree, number, address)))
 }
 

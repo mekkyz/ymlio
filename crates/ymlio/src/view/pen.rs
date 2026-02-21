@@ -109,6 +109,7 @@ impl Pen<'_> {
         if columns == 0 {
             return self.add_mark(x, y, character);
         }
+        self.clear_halves(x..x.saturating_add(columns), y);
         if let Some(cell) = self.buffer.cell_mut((x, y)) {
             cell.set_char(visible(character)).set_style(style);
         }
@@ -119,6 +120,22 @@ impl Pen<'_> {
                 cell.set_style(style);
                 cell.set_symbol("");
             }
+        }
+    }
+
+    /// Half of a wide letter must not stay beside these cells, or the terminal draws nothing there.
+    fn clear_halves(&mut self, x: Range<u16>, y: u16) {
+        if self
+            .buffer
+            .cell((x.start, y))
+            .is_some_and(|cell| cell.symbol().is_empty())
+            && let Some(before) = x.start.checked_sub(1)
+            && let Some(cell) = self.buffer.cell_mut((before, y))
+        {
+            cell.set_char(' ');
+        }
+        if let Some(cell) = self.buffer.cell_mut((x.end, y)).filter(|cell| cell.symbol().is_empty()) {
+            cell.set_char(' ');
         }
     }
 
@@ -237,6 +254,18 @@ mod tests {
             draw(3, |pen| assert_eq!(pen.put(0, 0, 3, "日本", Style::new()), 3)),
             "日…"
         );
+        // the end of a line that is cut in the middle of a wide letter
+        let shown = draw(4, |pen| {
+            pen.put(0, 0, 4, "日本", Style::new());
+            pen.set(3, 0, '…', Style::new());
+        });
+        assert_eq!(shown, "日 …");
+        let shown = draw(5, |pen| {
+            pen.put(0, 0, 5, "日本x", Style::new());
+            pen.set(0, 0, 'a', Style::new());
+            pen.set(1, 0, '日', Style::new());
+        });
+        assert_eq!(shown, "a日 x");
         let cleared = draw(4, |pen| {
             pen.put(0, 0, 4, "日本", Style::new());
             pen.clear(1..4, 0..1);

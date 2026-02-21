@@ -23,7 +23,7 @@ use std::time::Duration;
 use ymlio_core::json::string;
 use ymlio_core::lint::{Finding, Report, Rule, lint_all};
 use ymlio_core::schema;
-use ymlio_core::{Json, Tree};
+use ymlio_core::{Json, Tree, is_markdown_name};
 
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
@@ -279,6 +279,9 @@ impl Server {
         if message.get("id").is_some() || self.state != State::Running || !is_new && !self.texts.contains_key(&uri) {
             return None;
         }
+        if is_page(&uri, message.get("params.textDocument.languageId")) {
+            return None;
+        }
         if is_new {
             self.remember_language(&uri, message.get("params.textDocument.languageId"));
         }
@@ -317,6 +320,9 @@ impl Server {
             _ => return Vec::new(),
         };
         if method == "textDocument/didOpen" {
+            if is_page(&uri, get("languageId")) {
+                return Vec::new();
+            }
             self.remember_language(&uri, get("languageId"));
         }
         self.unchecked.retain(|other| *other != uri);
@@ -425,6 +431,12 @@ impl Server {
         let place = (line, open.version);
         Some(open.offers.offers(place, &here, &closest, (&shown, &self.schemas)))
     }
+}
+
+/// The text of a Markdown file would be broken YAML.
+fn is_page(uri: &str, language: Option<Field>) -> bool {
+    let language = language.and_then(Field::text).unwrap_or_default();
+    is_markdown_name(uri) || matches!(language.as_str(), "markdown" | "mdx")
 }
 
 /// The name of a file says more than its language, because a `tsconfig.json` can have comments.

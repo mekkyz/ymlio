@@ -1,6 +1,6 @@
 ---
 name: ymlio
-description: Reads and changes YAML and JSON files with the command line program ymlio, so that comments and all other lines stay as they are. Use it to look up, set, add, delete or rename values in compose.yml, Kubernetes files, Helm values, workflows, package.json or tsconfig.json, in one file or in a whole folder, to find out who changed a value, and to repair a file that does not load.
+description: Reads and changes YAML and JSON files with the command line program ymlio, so that comments and all other lines stay as they are. Use it to look up, set, add, delete or rename values in compose.yml, Kubernetes files, Helm values, workflows, package.json, tsconfig.json or the YAML at the top of Markdown files, in one file or in a whole folder, to find out who changed a value, and to repair a file that does not load.
 ---
 
 # ymlio
@@ -21,12 +21,12 @@ ymlio log compose.yml services.web.image             # who changed it, when and 
 ymlio lint compose.yml                               # why a file does not load, --repair writes the repair it shows
 ymlio validate compose.yml                           # keys and values that Compose, Kubernetes or GitHub does not know
 
-# all .yml and .yaml files in a folder, for JSON files a pattern such as 'packages/**/package.json'
+# all .yml and .yaml files in a folder, for others a pattern such as 'packages/**/package.json' or 'docs/**/*.md'
 ymlio set k8s spec.replicas 3 --where kind=Deployment
 ymlio set k8s '[**].containers[*].tty' true --without '[**].containers[*].tty' --create   # only where it is missing
 ymlio set k8s '[**].image' ghcr.io/shop/web:2.0 --where '[**].image=ghcr.io/shop/web:1.9' # only this old value
 ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.1' --tag                                     # a new tag for many images
-ymlio delete k8s/shop.yml --document Service/web                                          # one of several objects
+ymlio delete k8s/shop.yml --document Service/web --whole                                  # one of several objects
 ```
 
 - `[*]` is every entry, `[**]` any depth, `containers[name=web]` the item with this name. Such paths need single quotes in a shell. A key

@@ -195,10 +195,10 @@ documents that have this key, `--without spec.replicas` those that do not, and `
 
 ## Delete an object
 
-`ymlio delete` with `--document` and without a path removes the whole object and the comments in it:
+`ymlio delete` with `--document` and `--whole` removes the whole object and the comments in it:
 
 ```console
-$ ymlio delete k8s.yml --document Service/web
+$ ymlio delete k8s.yml --document Service/web --whole
 note: k8s.yml: document 3, Service/web, is deleted
 changed k8s.yml (7 lines removed, 13 stay exactly as they are)
 ```

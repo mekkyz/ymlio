@@ -140,7 +140,10 @@ fn check(places: &Places, key: &Key, name: &str, is_first: bool, used: &HashMap<
     if let Some((same, _)) = same {
         let line = tree.place_of(same).line;
         let reason = format!("the key {} is there already, on line {line}", shown(name));
-        return Err(cannot(tree, key, &reason));
+        return Err(Problem {
+            hint: "delete that one first, or choose another name".into(),
+            ..cannot(tree, key, &reason)
+        });
     }
     if !is_first {
         return Err(cannot(tree, key, "another key of the same map would get this name too"));

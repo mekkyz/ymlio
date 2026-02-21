@@ -23,6 +23,18 @@
     "sha256": "703fe11f2afc267340d091a9b085759fcbd94147f5f0a2416c164f662eff2d6b",
     "program": "edikt"
   },
+  "fig": {
+    "version": "7.0.1",
+    "address": "https://github.com/diaryx-org/fig/releases/download/v7.0.1/fig-linux-x86_64.tar.gz",
+    "sha256": "26616472fe111d595314f6c87d03ab75293d5a7949fdfc007225b9b951fb8886",
+    "program": "fig"
+  },
+  "stury": {
+    "version": "0.5.1",
+    "address": "https://files.pythonhosted.org/packages/4d/7c/de80ea65440cfcd762dfd4d078cf14d7b136c936779b6d5b5037ec332cfb/stury-0.5.1-py3-none-musllinux_1_2_x86_64.whl",
+    "sha256": "158707353ab4fbc738c5906754e4f7d48b4a1a7aecf5b571b8f2f034980d6304",
+    "program": "stury-0.5.1.data/scripts/stury"
+  },
   "yaml-rt": {
     "version": "0.3.5",
     "address": "https://github.com/hdevalke/yaml-rt/releases/download/yaml-rt-cli/v0.3.5/yaml-rt-v0.3.5-x86_64-unknown-linux-musl.tar.gz",

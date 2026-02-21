@@ -670,7 +670,7 @@ fn lint_names_each_file_once_and_goes_on_after_a_missing_one() {
     place.run(&["lint", "conf", "--format", "xml"]).expect(
         2,
         "",
-        &["--format is text, json, github or sarif, not \"xml\""],
+        &["--format is text, json, github, gitlab or sarif, not \"xml\""],
     );
     let sarif = place.run(&["lint", "conf", "--format", "sarif"]).output;
     let schema = "\"$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\"";
@@ -787,6 +787,32 @@ fn lint_says_each_cause_once() {
         let ran = place.run(&["lint", "server.log.yml", "--format", format]);
         assert_eq!(ran.output.matches("it looks like a log").count(), 1, "{}", ran.output);
     }
+}
+
+#[test]
+fn a_repair_leaves_json_and_loses_nothing() {
+    let files = [
+        // only YAML has a # for the line
+        (
+            "action.json",
+            "{\n  \"a\": {{ x }},\n  \"b\": {\n    'c\": 1,\n    \"d\": 2\n  }\n}\n",
+        ),
+        // everything but the comment would go
+        ("start.json", "\n  // one\n  /* two */\n  \"a: 1,\n}\n"),
+        ("only.json", "{\n  \"a\": \"http://a.example, // one\n}\n"),
+    ];
+    let place = Workplace::new(&files);
+    for (name, text) in files {
+        let ran = place.run(&["lint", name, "--repair"]);
+        ran.says(1, &["could change a comment or leave a mistake", "nothing was written"]);
+        assert_eq!(place.read(name), text);
+        let ran = place.run(&["lint", name]);
+        assert!(!ran.messages.contains("--repair writes it"), "{}", ran.messages);
+    }
+    // the // of an address is no comment
+    let place = Workplace::new(&[("a.json", "{\n  \"a\": \"http://a.example\n}\n")]);
+    place.run(&["lint", "a.json", "--repair"]).says(0, &["changed a.json"]);
+    assert_eq!(place.read("a.json"), "{\n  \"a\": \"http://a.example\"\n}\n");
 }
 
 #[test]

@@ -1381,3 +1381,29 @@ m2: "[INFO] result: {x2"
 m3: "[INFO] result: {x3"
 m4: "[INFO] result: {x4"
 m5: "[INFO] result: {x5"
+=== the colon is missing in the first line, and the value is on it
+apiVersion v2
+name: web
+-> 1) 1:11 missing-colon: a colon is missing after "apiVersion"
+   write a colon after the key
+-> 2) 1:1 text-around: "apiVersion v2" is not YAML, it does not belong to the file
+   remove this line
+-> text
+apiVersion: v2
+name: web
+=== the colon is missing in the first line, above a comment
+rules
+  # the first ones
+  setup: done
+  polling: done
+-> 1) 1:6 missing-colon: a colon is missing after "rules"
+   write a colon at the end of this line
+-> 2) 1:1 text-around: "rules" is not YAML, it does not belong to the file
+   remove the lines 1 to 2
+-> 3) 3:3 second-value: a second text starts here, but the first one is already complete
+   write a line with --- before it
+-> text
+rules:
+  # the first ones
+  setup: done
+  polling: done

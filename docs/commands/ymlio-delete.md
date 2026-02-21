@@ -5,7 +5,7 @@ Remove keys or items, every other line stays the same.
 ```text
 ymlio delete FILE PATH... [OPTIONS]
 ymlio delete FILE:LINE [OPTIONS]
-ymlio delete FILE --document NUMBER|NAME [OPTIONS]
+ymlio delete FILE --document NUMBER|NAME --whole [OPTIONS]
 ```
 
 All entries are removed or none. If nothing is left in a map or a list, it becomes `{}` or `[]`.
@@ -18,7 +18,7 @@ All paths refer to the file as it is now, so `a[0]` `a[1]` are the first two ite
 
 `--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries: with the path `services[*].ports`, `--without` `services[*].restart` is about the services that have no restart.
 
-Without `PATH`, `--document` removes a whole document with its comments. One at the top of the file stays, or a note says that it goes. `FILE:LINE` is the value on this line, also one of two equal keys. With `-` as `FILE`, the text is printed.
+`--whole` removes the document of `--document` with its comments. `FILE:LINE` is the value on this line, also one of two equal keys. `-` as `FILE` prints the text.
 
 ## Examples
 
@@ -82,7 +82,7 @@ the file stays:
 printf '# The shop\n\nkind: Service\nmetadata: {name: web}\n---\nkind: Deployment\nmetadata: {name: web}\n' > k8s.yml
 -->
 ```console
-$ ymlio delete k8s.yml --document Service/web
+$ ymlio delete k8s.yml --document Service/web --whole
 note: k8s.yml: document 1, Service/web, is deleted
 changed k8s.yml (2 lines removed, 5 stay exactly as they are)
 $ cat k8s.yml
@@ -103,6 +103,10 @@ kubectl get service web -o yaml | ymlio delete - status metadata.uid
 The guide shows this together with `set`: [Change a YAML value and keep comments and blank lines](../changing-values.md).
 
 ## Flags
+
+### `--whole`
+
+Remove the whole document of `--document`.
 
 ### `--dry-run`
 

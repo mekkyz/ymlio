@@ -1,19 +1,21 @@
 //! `ymlio lint`: values that programs read differently than people.
 
 use super::findings::{findings_arguments, format, ignored, names, say_summary, with_excerpts, wrong_comment};
-use super::many::is_several;
+use super::many::{is_several, say_without_yaml};
 use super::{Entry, Group, dry_run, switch};
 use crate::broken::{Broken, Row, as_lint_reads, explain, explain_written, is_conflict, is_safe};
-use crate::command_line::Call;
+use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, json_of, read, settle, shown_name};
+use crate::input::{NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, json_of, read, settle, shown_name};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
+use crate::search::is_markdown_pattern;
 use crate::writing::save;
 use clap::Command;
 use std::collections::HashSet;
-use ymlio_core::lint::{Checked, Format, Rule, github_notices, likely_text, lint_as, notes_about, value_text};
+use ymlio_core::lint::{Checked, Format, Report, Rule, github_notices, likely_text, lint_as, notes_about, value_text};
+use ymlio_core::markdown::{Top, top};
 use ymlio_core::text::{self, on_one_line};
-use ymlio_core::{Json, Note, parse_named, parse_only_json};
+use ymlio_core::{Json, Note, is_markdown_name, parse_named, parse_only_json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -34,6 +36,7 @@ what happens and how to fix it.
 If you name a folder, all .yml and .yaml files in it and below it are checked.
 A pattern such as '**/*.json' finds JSON files.
 The exit code is 1 if something is found, so a build server can stop there.
+In a Markdown file, the YAML at the top is checked.
 
 A comment allows a value that is right as it is:
 
@@ -50,7 +53,9 @@ What is wrong without the template too, such as a merge conflict, is a finding."
   ymlio lint .   # all files in this folder and below it
   ymlio lint --ignore boolean-word,lost-zero compose.yml
   ymlio lint --exclude vendor,node_modules .
+  ymlio lint 'content/**/*.md'   # the YAML at the top of Markdown files
   ymlio lint --format github .   # notes at the lines of a pull request
+  ymlio lint --format gitlab . > gl-code-quality-report.json
   ymlio lint --format sarif . > lint.sarif || true
   helm template . | ymlio lint -",
     define,
@@ -86,15 +91,23 @@ fn run(call: &Call) -> Result<Answer> {
         }
     }
     let mut failures = Vec::new();
-    let names = names(call, &words, &mut failures);
+    // 1.0 found none, so a finding in one would be a new stop for a call that names other files too
+    let has_markdown = words.iter().all(|word| is_markdown_pattern(word));
+    for word in words.iter().filter(|word| !has_markdown && is_markdown_pattern(word)) {
+        let word = shell_word(word);
+        say_note(format!(
+            "{word} only finds Markdown files in a call without other files"
+        ));
+    }
+    let names = names(call, &words, has_markdown, &mut failures);
     if names.is_empty() {
         Failure::all(failures)?;
-        return Err(Failure::new("there are no .yml or .yaml files to look at")
-            .tip("JSON files are only found with a pattern that ends with .json, such as '**/*.json'"));
+        return Err(Failure::new("there are no .yml or .yaml files to look at").tip(ONLY_BY_PATTERN));
     }
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
     let mut about_templates = Vec::new();
     let (mut excerpts, mut broken, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    let mut without_yaml = Vec::new();
     for name in &names {
         let content = match read(call, name) {
             Ok(content) => content,
@@ -104,9 +117,24 @@ fn run(call: &Call) -> Result<Answer> {
             }
         };
         let json = json_of(name);
+        let mut yaml = content.as_slice();
+        // a named file that 1.0 could read is checked as a whole, as in 1.0
+        if is_markdown_name(name)
+            && (has_markdown || !is_yaml(&content, json, &ignored))
+            && let Ok(text) = text::decode(&content)
+        {
+            match top(text) {
+                Top::Yaml(end) => yaml = yaml.get(..end).unwrap_or(yaml),
+                Top::NoEnd => say_note(format!("{}: {NO_END}", on_one_line(name))),
+                Top::Nothing => {
+                    without_yaml.push(name.clone());
+                    continue;
+                }
+            }
+        }
         let name = shown_name(name);
         let shown = on_one_line(name);
-        let report = match lint_as(&content, json, &ignored) {
+        let report = match lint_as(yaml, json, &ignored) {
             Ok(report) => report,
             Err(problem) => {
                 failures.push(wrong_comment(&shown, problem));
@@ -114,14 +142,17 @@ fn run(call: &Call) -> Result<Answer> {
             }
         };
         if let Some(place) = report.template {
-            templates.push((shown.to_string(), place.line, report.unread.map(|place| place.line)));
+            // what looks like a mistake in YAML is right in a page
+            let is_page = is_markdown_name(name) && yaml.len() == content.len();
+            let unread = report.unread.filter(|_| !is_page);
+            templates.push((shown.to_string(), place.line, unread.map(|place| place.line)));
             about_templates.push((shown.to_string(), checked.len()));
             notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
             checked.push(Checked {
                 name: name.replace('\\', "/"),
                 findings: Vec::new(),
-                likely: report.likely,
-                values: report.values,
+                likely: report.likely.filter(|_| !is_page),
+                values: if is_page { Vec::new() } else { report.values },
             });
             continue;
         }
@@ -130,7 +161,7 @@ fn run(call: &Call) -> Result<Answer> {
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
         if !lines.is_empty() {
             let is_wanted = broken.len() < MOST_EXPLAINED;
-            let text = text::decode(&content).ok().filter(|_| is_wanted);
+            let text = text::decode(yaml).ok().filter(|_| is_wanted);
             let explained = text.and_then(|text| {
                 let as_json = || (json != Json::Lines).then(|| explain(&shown, &parse_only_json(text)))?;
                 explain(&shown, &parse_named(name, text)).or_else(as_json)
@@ -152,6 +183,7 @@ fn run(call: &Call) -> Result<Answer> {
         });
     }
     say_templates(&templates);
+    say_without_yaml(&without_yaml);
     for (name, index) in &about_templates {
         if let Some(file) = checked.get(*index) {
             say_about_template(name, file, format);
@@ -165,15 +197,30 @@ fn run(call: &Call) -> Result<Answer> {
     }
     say_explanations(broken);
     Failure::all(failures)?;
-    Ok(say_summary(&checked, names.len() - templates.len(), ""))
+    let left_out = templates.len() + without_yaml.len();
+    Ok(say_summary(&checked, names.len() - left_out, ""))
+}
+
+fn is_yaml(content: &[u8], json: Json, ignored: &[Rule]) -> bool {
+    let is_right = |report: Report| !report.findings.iter().any(|finding| finding.rule.is_error());
+    lint_as(content, json, ignored).is_ok_and(is_right)
 }
 
 /// Writes the best repair and shows it. The rest of the command looks at the file after that.
 fn repair(call: &Call, name: &str) -> Result<()> {
     settle(name)?;
-    let source = Source::read(call, name)?;
+    let mut source = Source::read(call, name)?;
     let json = json_of(name);
-    let tree = as_lint_reads(&source.text, json);
+    if is_markdown_name(name) && !is_yaml(source.text.as_bytes(), json, &[]) {
+        let Ok(only_top) = source.only_top() else {
+            say_note(format!(
+                "{name}: only the YAML at the top of a Markdown file can be repaired, nothing was written"
+            ));
+            return Ok(());
+        };
+        source = only_top;
+    }
+    let tree = as_lint_reads(source.yaml(), json);
     if tree.problems().is_empty() {
         say_note(format!("{name} can be read, so there is nothing to repair"));
         return Ok(());
@@ -192,8 +239,9 @@ fn repair(call: &Call, name: &str) -> Result<()> {
         say_note(format!("{name}: {reason}, nothing was written"));
         return Ok(());
     };
+    let repaired = source.with_yaml(&best.text)?;
     say_explanations(vec![Some(written)]);
-    save(name, &source.text, &best.text)
+    save(name, &source.text, &repaired)
 }
 
 /// Each template with its first line that is no YAML yet, and the line from which on it cannot be read.

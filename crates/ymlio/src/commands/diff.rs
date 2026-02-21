@@ -8,8 +8,8 @@ use crate::output::{Colour, Ink, print_bytes, say, say_note};
 use crate::preview::Changes;
 use clap::{Arg, Command};
 use ymlio_core::compare::{Data, Difference, MOST_DIFFERENCES, Report, Shown, What, compare};
-use ymlio_core::json;
 use ymlio_core::text::visible;
+use ymlio_core::{is_markdown_name, json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "diff",
@@ -60,7 +60,7 @@ fn run(call: &Call) -> Result<Answer> {
     if old == STANDARD_INPUT && new == STANDARD_INPUT {
         return Err(Failure::wrong_use("only one of the two files can be standard input"));
     }
-    let report = compare_files(&Source::read(call, &old)?, &Source::read(call, &new)?)?;
+    let report = compare_any(Source::read(call, &old)?, Source::read(call, &new)?)?;
     if has_json {
         print_bytes(
             format!(
@@ -95,6 +95,7 @@ fn run_for_git(call: &Call, name: &str, old: &str, new: &str) -> Result<Answer> 
         Ok(Source {
             name: name.to_string(),
             text: decode(name, &read(call, place)?)?.to_string(),
+            ..Source::default()
         })
     };
     let (old, new) = match read(old).and_then(|old| Ok((old, read(new)?))) {
@@ -114,6 +115,24 @@ fn run_for_git(call: &Call, name: &str, old: &str, new: &str) -> Result<Answer> 
         }
     }
     Ok(Answer::Fine)
+}
+
+/// Compares the whole files, as 1.0 did. If that fails, only the YAML at the top of a Markdown file is read.
+fn compare_any(old: Source, new: Source) -> Result<Report> {
+    // standard input is the same kind of file as the other one
+    let is_markdown = |name: &str, other: &str| is_markdown_name(if name == STANDARD_INPUT { other } else { name });
+    let (old_is, new_is) = (is_markdown(&old.name, &new.name), is_markdown(&new.name, &old.name));
+    let compared = compare_files(&old, &new);
+    if compared.is_ok() || !old_is && !new_is {
+        return compared;
+    }
+    let old = if old_is { old.only_top()? } else { old };
+    let new = if new_is { new.only_top()? } else { new };
+    let report = compare_files(&old, &new)?;
+    if old.below() != new.below() {
+        say_note("only the YAML at the top is compared, the text below it is different too");
+    }
+    Ok(report)
 }
 
 fn compare_files(old: &Source, new: &Source) -> Result<Report> {

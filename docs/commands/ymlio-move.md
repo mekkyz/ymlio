@@ -106,8 +106,12 @@ shared: {}
 ```console
 $ ymlio move anchor.yml web.image db.image
 error: anchor.yml: web.image cannot be moved to db.image: db.image is there already, on line 6
+
+  tip: delete that one first, or choose another name
 $ ymlio move anchor.yml web.labels shared.labels
 error: anchor.yml: web.labels cannot be moved to shared.labels: line 5 uses the anchor &labels of line 2, which would come after it
+
+  tip: write the value in place of the alias first
 ```
 
 The guide shows this too: [Change a YAML value and keep comments and blank lines](../changing-values.md#move-an-entry-to-another-map).

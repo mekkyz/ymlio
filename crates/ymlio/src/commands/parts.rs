@@ -401,8 +401,14 @@ pub(super) fn read_part(folder: &str, name: &str) -> Result<Option<String>> {
 pub(super) fn open_folder(call: &Call, folder: &str, only_reads: bool) -> Result<()> {
     let place = Folder::new(folder);
     if place.is_file() {
-        return Err(Failure::new(format!(
-            "{folder} is a file and not the folder with the parts"
+        let failure = Failure::new(format!("{folder} is a file and not the folder with the parts"));
+        let around = place
+            .parent()
+            .and_then(Folder::to_str)
+            .filter(|around| !around.is_empty());
+        return Err(failure.tip(around.map_or_else(
+            || "name the folder that ymlio split has made".into(),
+            |around| call.did_you_mean(folder, around),
         )));
     }
     if let Err(error) = fs::read_dir(place) {

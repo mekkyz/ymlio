@@ -1,6 +1,7 @@
 //! Output formats for findings.
 
 use super::{AnyRule, Finding, Rule};
+use crate::gitlab::{self, Violation};
 use crate::json;
 use crate::problem::{Problem, Result};
 use crate::text::{excerpt, on_one_line, visible};
@@ -32,11 +33,19 @@ pub enum Format {
     GitHub,
     /// SARIF 2.1.0, for GitHub code scanning and editors.
     Sarif,
+    /// The Code Quality report of GitLab.
+    GitLab,
 }
 
 impl Format {
     /// All formats.
-    pub const ALL: [Format; 4] = [Format::Text, Format::Json, Format::GitHub, Format::Sarif];
+    pub const ALL: [Format; 5] = [
+        Format::Text,
+        Format::Json,
+        Format::GitHub,
+        Format::GitLab,
+        Format::Sarif,
+    ];
 
     /// The name on the command line.
     pub fn name(self) -> &'static str {
@@ -44,6 +53,7 @@ impl Format {
             Format::Text => "text",
             Format::Json => "json",
             Format::GitHub => "github",
+            Format::GitLab => "gitlab",
             Format::Sarif => "sarif",
         }
     }
@@ -55,6 +65,7 @@ impl Format {
             Format::GitHub => for_each_finding(files, "", github_line),
             Format::Json if files.iter().all(|file| file.findings.is_empty()) => "[]\n".into(),
             Format::Json => format!("[\n{}\n]\n", for_each_finding(files, ",\n", json_object)),
+            Format::GitLab => gitlab::report(&violations(files)),
             Format::Sarif => sarif(files),
         }
     }
@@ -68,7 +79,10 @@ impl FromStr for Format {
             .into_iter()
             .find(|format| format.name() == text)
             .ok_or_else(|| {
-                let message = format!("the format is text, json, github or sarif, not {}", excerpt(text));
+                let message = format!(
+                    "the format is text, json, github, gitlab or sarif, not {}",
+                    excerpt(text)
+                );
                 Problem::new("no-such-format", message, "")
             })
     }
@@ -84,11 +98,27 @@ fn for_each_finding<Rule>(files: &[Checked<Rule>], between: &str, write: fn(&str
 
 fn text_line<Rule: AnyRule>(name: &str, finding: &Finding<Rule>) -> String {
     let (line, column) = (finding.place.line, finding.place.column);
-    let text = format!(
-        "{name}:{line}:{column}: {} {} ({})",
-        finding.message, finding.fix, finding.rule
-    );
-    on_one_line(&visible(&text)).into_owned() + "\n"
+    on_one_line(&visible(&format!("{name}:{line}:{column}: {}", sentences(finding)))).into_owned() + "\n"
+}
+
+/// What happens, what to do, and the rule.
+fn sentences<Rule: AnyRule>(finding: &Finding<Rule>) -> String {
+    format!("{} {} ({})", finding.message, finding.fix, finding.rule)
+}
+
+fn violations<Rule: AnyRule>(files: &[Checked<Rule>]) -> Vec<Violation> {
+    let in_file = |file: &Checked<Rule>| {
+        let violation = |finding: &Finding<Rule>| Violation {
+            file: file.name.clone(),
+            line: finding.place.line,
+            line_key: finding.line_key,
+            check: finding.rule.to_string(),
+            is_error: finding.rule.is_error(),
+            message: on_one_line(&visible(&sentences(finding))).into_owned(),
+        };
+        file.findings.iter().map(violation).collect::<Vec<_>>()
+    };
+    files.iter().flat_map(in_file).collect()
 }
 
 fn github_line<Rule: AnyRule>(name: &str, finding: &Finding<Rule>) -> String {

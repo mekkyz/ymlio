@@ -127,7 +127,7 @@ pub(super) fn schema_of<'t>(place: &str, files: &'t [SchemaFile], trees: &'t [Tr
 /// All files of a folder that define kinds of Kubernetes with CustomResourceDefinitions.
 pub(super) fn read_definitions(call: &Call, folder: &str) -> Result<Vec<SchemaFile>> {
     let (mut files, mut failures) = (Vec::new(), Vec::new());
-    let found = find_most_yaml(call, folder, &[], &mut failures);
+    let found = find_most_yaml(call, folder, &[], false, &mut failures);
     Failure::all(failures)?;
     for found in found {
         let source = Source::read(call, &found.place)?;

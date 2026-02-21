@@ -60,13 +60,16 @@ pub(crate) fn move_entry(places: &Places, document: usize, path: &Path, to: &Pat
     let tree = places.tree;
     let value = template::own_value(places, document, path)?.value;
     let Some(entry) = places.entry_of(value).filter(|entry| entry.key.is_some()) else {
-        let what = if path.is_empty() {
-            "the whole document"
+        let (what, hint) = if path.is_empty() {
+            ("the whole document", "")
         } else {
-            "an item of a list"
+            (
+                "an item of a list",
+                "ymlio patch can move it, with {op: move, from: /a/0, path: /b/0}",
+            )
         };
         let message = format!("{} is {what}, and only a key of a map can be moved", path.name());
-        return Err(Problem::new("wrong-move", message, "").at(tree.place_of(value)));
+        return Err(Problem::new("wrong-move", message, hint).at(tree.place_of(value)));
     };
     let key = named_key(places, value, path.clone()).map_err(|problem| problem.during(cannot(path, to)))?;
     let (map, name) = new_place(places, document, path, to, value)?;
@@ -92,7 +95,7 @@ pub(crate) fn move_entry(places: &Places, document: usize, path: &Path, to: &Pat
                 ""
             };
             let message = format!("{to} is there already, on line {}{from}", start(place));
-            return Err(Problem::new("wrong-move", message, "")
+            return Err(wrong(message, "delete that one first, or choose another name")
                 .at(tree.place_of(key.id))
                 .during(cannot(path, to)));
         }
@@ -713,7 +716,8 @@ impl<'a, 't> Move<'a, 't> {
                 let (alias, anchor) = (line(alias), line(target));
                 let message =
                     format!("line {alias} uses the anchor &{name} of line {anchor}, which would come after it");
-                return Err(Problem::new("lost-anchor", message, "").at(place));
+                let hint = "write the value in place of the alias first";
+                return Err(Problem::new("lost-anchor", message, hint).at(place));
             }
             let same = anchors.get(name).map(Vec::as_slice).unwrap_or_default().iter();
             let nearest = same.filter(|id| rank(**id) < rank(alias)).max_by_key(|id| rank(**id));

@@ -2,7 +2,7 @@
 
 use super::questions::{Answered, Answers, Question};
 use crate::failure::{Answer, Failure, Result};
-use crate::output::{plural, print_bytes, say_note};
+use crate::output::{plural, print_text, say_note};
 use crate::places::document_names;
 use std::borrow::Cow;
 use ymlio_core::{JsonWriter, Kind, NodeId, Path, Position, Step, Tree, json};
@@ -57,12 +57,8 @@ impl Entries {
         Ok(())
     }
 
-    pub(super) fn print(self) -> Result<Answer> {
-        let list = match self.lines.as_slice() {
-            [] => "[]\n".into(),
-            lines => format!("[\n{}\n]\n", lines.join(",\n")),
-        };
-        print_bytes(list.as_bytes())?;
+    /// A note says what is left out.
+    pub(super) fn into_text(self) -> String {
         if self.lost_tags > 0 {
             let (tags, verb) = (
                 plural(self.lost_tags, "tag"),
@@ -72,7 +68,10 @@ impl Entries {
                 "{tags} such as !Ref {verb} left out in data, because JSON has none"
             ));
         }
-        Ok(Answer::Fine)
+        match self.lines.as_slice() {
+            [] => "[]\n".into(),
+            lines => format!("[\n{}\n]\n", lines.join(",\n")),
+        }
     }
 }
 
@@ -126,7 +125,7 @@ pub(super) fn answer_as_json(
     })?;
     failures.into_iter().for_each(|failure| rest.add(failure));
     if question.is_folder || !rest.has_failures() {
-        entries.print()?;
+        print_text(&entries.into_text())?;
     }
     rest.finish()
 }

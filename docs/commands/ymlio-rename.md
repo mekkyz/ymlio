@@ -85,6 +85,8 @@ If the map has this name already, nothing is written:
 ```console
 $ ymlio rename compose.yml services.db frontend
 error: compose.yml: services.db cannot be renamed: the key frontend is there already, on line 2
+
+  tip: delete that one first, or choose another name
 ```
 
 The guide shows this too: [Change a YAML value and keep comments and blank lines](../changing-values.md#rename-a-key).

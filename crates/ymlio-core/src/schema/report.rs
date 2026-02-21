@@ -200,6 +200,7 @@ pub(super) fn finding_at(tree: &Tree, rule: Rule, node: NodeId, message: String,
         fix,
         meant: None,
         line_hash: String::new(),
+        line_key: 0,
     }
 }
 

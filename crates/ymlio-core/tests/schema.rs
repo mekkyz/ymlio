@@ -22,6 +22,7 @@ fn findings(schema: &str, text: &str) -> Vec<String> {
     found.map(|finding| line(&finding)).collect()
 }
 
+#[cfg(feature = "patterns")]
 const SERVICE: &str = "type: object
 additionalProperties: false
 required: [image]
@@ -460,6 +461,20 @@ fn a_variable_can_be_any_value() {
 }
 
 #[test]
+fn a_text_or_a_list_is_no_schema() {
+    for (text, is_schema) in [
+        ("a text\n", false),
+        ("- type: object\n", false),
+        ("5\n", false),
+        ("true\n", true),
+        ("{}\n", true),
+    ] {
+        let tree = parse(text);
+        assert_eq!(Schema::new(&[("", &tree)], Draft::Of2020).is_ok(), is_schema, "{text}");
+    }
+}
+
+#[test]
 fn a_placeholder_can_be_any_value() {
     let schema = "additionalProperties: false
 properties: {a: {type: integer}, b: {type: string}, c: {type: array, items: {type: object}}, d: {type: boolean}}
@@ -469,11 +484,14 @@ properties: {a: {type: integer}, b: {type: string}, c: {type: array, items: {typ
         "b: [YOUR_BASE64_KEY]\n",
         "b: {$IMAGE}\nc: {SUBST_ITEMS: \"\"}\n",
         "c: [SUBST_RULE]\nSUBST_MORE: \"\"\n",
+        "a: <your number>\nd: <YOUR-SWITCH>\n",
     ] {
         assert_eq!(findings(schema, text), [""; 0], "{text}");
     }
     for text in [
         "a: NUMBER\n",
+        "a: <>\n",
+        "a: <b> c\n",
         "b: [YOUR_KEY, a]\n",
         "b: {YOUR_KEY: 1}\n",
         "NODE_ENV: x\n",
@@ -740,6 +758,49 @@ spec: {group: example.com, names: {kind: Shop}, versions: [{name: v1, schema: {o
         lines(&[KINDS, own], "apiVersion: example.com/v1\nkind: Shp\n"),
         (vec![], 1)
     );
+}
+
+#[test]
+fn the_api_server_adds_values_of_a_definition_before_it_compares() {
+    let definition = "kind: CustomResourceDefinition
+spec:
+  group: a.com
+  names: {kind: Shop}
+  versions:
+    - name: v1
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            metadata: {type: object, properties: {name: {type: string, maxLength: 5}}}
+            spec:
+              type: object
+              required: [size, port]
+              properties:
+                size: {type: integer, default: 1}
+                port: {type: integer}
+                type: {type: string, default: ip}
+              oneOf:
+                - properties: {type: {enum: [ip]}}
+                - properties: {type: {enum: [name]}}
+              not: {properties: {type: {enum: [host]}}}
+";
+    let lines = |rest: &str| -> Vec<String> {
+        let found = compared(
+            &[KINDS, definition],
+            &format!("apiVersion: a.com/v1\nkind: Shop\n{rest}\n"),
+        );
+        found.findings.iter().map(line).collect()
+    };
+    assert_eq!(lines("spec: {port: 1}"), [""; 0]);
+    assert_eq!(lines("spec: {port: 1, type: name}"), [""; 0]);
+    assert_eq!(lines("spec: {port: 1, type: host}").len(), 2);
+    assert_eq!(
+        lines("spec: {}"),
+        ["3:1 spec needs the key port. Add it. (missing-key)"]
+    );
+    assert_eq!(lines("metadata: {name: a, labels: {}}"), [""; 0]);
+    assert_eq!(lines("metadata: {name: abcdef, lables: {}}").len(), 2);
 }
 
 #[test]

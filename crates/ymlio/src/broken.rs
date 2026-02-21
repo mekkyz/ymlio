@@ -73,12 +73,19 @@ fn is_broken(text: &str, json: Json) -> bool {
 fn is_enough(tree: &Tree, repair: &Repair, json: Json) -> bool {
     let after = tree.read_again(&repair.text);
     let is_json = tree.is_json() || json.is_named();
-    after.problems().is_empty() && !(is_json && (after.is_template() || is_broken(&repair.text, json)))
+    // lint lets {{ x }} pass in a .json file, also with YAML around it
+    after.problems().is_empty() && !(is_json && (!after.is_json() || is_broken(&repair.text, json)))
 }
 
-/// True if the file can be read then, and in JSON no text becomes a comment or a comment a text.
+/// True if the file can be read then, and in JSON no text goes, no text becomes a comment and no comment a text.
 pub(crate) fn is_safe(tree: &Tree, repair: &Repair, json: Json) -> bool {
     if !is_enough(tree, repair, json) {
+        return false;
+    }
+    let quotes = |text: &str| text.matches('"').count();
+    let has_cause = |code: &str| repair.causes.iter().any(|cause| cause.code == code);
+    // the rest of a .json file is more than the end of a command
+    if json.is_named() && has_cause("text-around") && quotes(&repair.text) < quotes(tree.text()) {
         return false;
     }
     if !tree.is_json() {
@@ -88,13 +95,13 @@ pub(crate) fn is_safe(tree: &Tree, repair: &Repair, json: Json) -> bool {
     // a broken text is only read up to the mistake
     let mut comments = after.comments().map(|comment| after.raw(comment.span));
     let is_same = |comment: Comment| comments.next() == Some(tree.raw(comment.span));
-    let quotes = |text: &str| text.matches('"').count();
-    let is_conflict = repair.causes.iter().any(|cause| cause.code == "merge-conflict");
     let mut lines = tree.text().lines().zip(repair.text.lines());
     // nobody can say if the missing quote belongs before or behind the //
-    let is_unclear =
-        |(old, new): (&str, &str)| quotes(old) != quotes(new) && (new.contains("//") || new.contains("/*"));
-    tree.comments().all(is_same) && (is_conflict || after.comments().next().is_none() || !lines.any(is_unclear))
+    let has_comments = after.comments().next().is_some();
+    let is_address = |line: &str| !has_comments && line.matches("//").count() == line.matches("://").count();
+    let has_mark = |line: &str| line.contains("/*") || line.contains("//") && !is_address(line);
+    let is_unclear = |(old, new): (&str, &str)| quotes(old) != quotes(new) && has_mark(new);
+    tree.comments().all(is_same) && (has_cause("merge-conflict") || !lines.any(is_unclear))
 }
 
 fn explain_as(name: &str, tree: &Tree, is_written: bool) -> Option<Broken> {

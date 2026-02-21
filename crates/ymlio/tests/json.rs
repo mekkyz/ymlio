@@ -516,3 +516,59 @@ fn a_heading_in_json_stays_and_a_note_names_it() {
                   \"alwaysStrict\": true,\n    \"strict\": true\n    // \"x\": 1\n  }\n}\n";
     assert_eq!(place.read("tsconfig.json"), sorted);
 }
+
+#[test]
+fn a_note_counts_the_json_files_that_a_folder_leaves_out() {
+    let json = "{\"a\": 2}\n";
+    let mut files = vec![
+        ("k/a.yml", "a: 1\n"),
+        ("k/package.json", json),
+        ("k/deep/package-lock.json", json),
+        ("k/.settings/x.json", json),
+        ("k/node_modules/x/x.json", json),
+    ];
+    let quiet = Workplace::new(&files);
+    files.extend([("k/tsconfig.json", json), ("only/x.json", json)]);
+    let one = Workplace::new(&files);
+    files.push(("k/deep/x.json", json));
+    let two = Workplace::new(&files);
+    for arguments in [["paths", "k", ""], ["get", "k", "a"]] {
+        let arguments: Vec<&str> = arguments.into_iter().filter(|word| !word.is_empty()).collect();
+        let ran = quiet.run(&arguments);
+        assert_eq!((ran.code, ran.messages.as_str()), (0, ""), "{arguments:?}");
+        let expected = ran.output;
+        let note = "note: k/tsconfig.json is left out, 'k/**/*.json' finds JSON files\n";
+        one.run(&arguments).expect(0, &expected, &[note]);
+        let note = "note: 2 JSON files are left out, 'k/**/*.json' finds them\n";
+        two.run(&arguments).expect(0, &expected, &[note]);
+    }
+    // on a build server, this line would come each time
+    let lint = two.run(&["lint", "k"]);
+    assert_eq!(
+        (lint.code, lint.messages.contains("JSON")),
+        (0, false),
+        "{}",
+        lint.messages
+    );
+    let tip = "tip: only/x.json is left out, 'only/**/*.json' finds JSON files";
+    two.run(&["paths", "only"]).expect(2, "", &[tip]);
+    two.run(&["set", "only", "a", "1"]).expect(2, "", &[tip]);
+}
+
+#[test]
+fn a_pattern_without_a_file_says_where_to_look() {
+    let place = Workplace::new(&[("k/deep/a.yaml", "a: 1\n")]);
+    for (pattern, tip) in [
+        ("*.yaml", "tip: '**/*.yaml' also looks into the folders below"),
+        ("k/*.yaml", "tip: 'k/**/*.yaml' also looks into the folders below"),
+        ("k/**/*.yml", "tip: check the pattern and the folder you are in"),
+        ("none/*.yml", "tip: check the pattern and the folder you are in"),
+    ] {
+        let ran = place.run(&["paths", pattern]);
+        ran.expect(
+            2,
+            "",
+            &[&format!("error: no file matches the pattern {pattern}\n"), tip],
+        );
+    }
+}

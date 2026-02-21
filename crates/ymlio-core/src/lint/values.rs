@@ -191,6 +191,7 @@ fn double_keys(template: &Tree, around: &mut Around) -> Vec<Finding> {
             fix: Rule::DuplicateKey.explanation().into(),
             meant: None,
             line_hash: String::new(),
+            line_key: 0,
         });
     }
     found
