@@ -6,7 +6,7 @@ use crate::entries::Places;
 use crate::expected::{Expected, Item, Source};
 use crate::path::Path;
 use crate::proof::difference;
-use crate::tree::{Kind, NodeId, Syntax, Tree};
+use crate::tree::{Kind, NodeId, Tree};
 use crate::write::parse_plain;
 use std::collections::{HashMap, HashSet};
 
@@ -27,13 +27,13 @@ impl<'t> Editor<'t> {
         if self.changes.iter().filter(is_replaced).nth(1).is_none() {
             return Vec::new();
         }
-        let before = read_again(self.original, self.syntax);
+        let before = self.original;
         // the anchor could be in an {{- if }}
-        if self.syntax == Syntax::Template || before.anchors().are_unused() {
+        if self.original.is_template() || before.anchors().are_unused() {
             return Vec::new();
         }
-        let after = read_again(&self.text, self.syntax);
-        let needless = self.needless_values(&before, &after);
+        let after = read_again(&self.text, self.syntax());
+        let needless = self.needless_values(before, &after);
         if needless.is_empty() {
             return Vec::new();
         }
@@ -83,11 +83,11 @@ impl<'t> Editor<'t> {
     /// The same steps again without these values. `None` if anything else than the aliases would be different.
     fn without(&self, needless: &[Needless], after: &Tree) -> Option<Editor<'t>> {
         let left_out: HashSet<_> = needless.iter().map(|one| &one.place).collect();
-        let mut editor = Editor::of(self.original, self.syntax, self.json);
+        let mut editor = Editor::of(self.original);
         for step in self.sets.as_ref()? {
             editor.set_step(step.without(&left_out)).ok()?;
         }
-        let tree = read_again(&editor.text, self.syntax);
+        let tree = read_again(&editor.text, self.syntax());
         let mut expected = Expected::like(&Places::new(after));
         for one in needless {
             let (document, path) = &one.place;
