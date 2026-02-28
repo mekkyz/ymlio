@@ -570,6 +570,30 @@ mod tests {
     use super::*;
     use crate::parse;
 
+    #[test]
+    fn a_file_with_one_long_line_is_searched_only_once() {
+        let text = format!("[{}]", "12345678, ".repeat(300_000));
+        let tree = parse(&text).valid().unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..5_000 {
+            assert_eq!(Places::new(&tree).newline, "\n");
+        }
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn the_first_line_break_of_a_text_is_used_for_new_lines() {
+        for (text, expected) in [
+            ("a: 1", "\n"),
+            ("a: 1\n", "\n"),
+            ("a: 1\r\nb: 2\n", "\r\n"),
+            ("a: 1\rb: 2\r\n", "\r"),
+            ("", "\n"),
+        ] {
+            assert_eq!(Places::new(&parse(text)).newline, expected, "{text:?}");
+        }
+    }
+
     fn describe(text: &str, path: &str) -> Vec<String> {
         let tree = parse(text).valid().unwrap();
         let places = Places::new(&tree);

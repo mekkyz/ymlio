@@ -284,6 +284,7 @@ fn read<'text>(text: &'text str, comments: &Comments, reading: Reading, options:
         comments: OnceLock::new(),
         large_maps: OnceLock::new(),
         large_lists: OnceLock::new(),
+        first_line_end: OnceLock::new(),
     };
     let lines = Lines::new(text);
     // the columns were counted without the comments

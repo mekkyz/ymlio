@@ -2,6 +2,7 @@
 
 use crate::anchors::Anchors;
 use crate::find::{LargeLists, LargeMaps};
+use crate::lines::{first_break, line_end, slice};
 use crate::parser::{Json, parse_as, parse_part};
 use crate::problem::Problem;
 use crate::text::{Lines, Place, Span};
@@ -287,6 +288,7 @@ pub struct Tree<'text> {
     pub(crate) comments: OnceLock<Vec<Comment>>,
     pub(crate) large_maps: OnceLock<LargeMaps>,
     pub(crate) large_lists: OnceLock<LargeLists>,
+    pub(crate) first_line_end: OnceLock<usize>,
 }
 
 impl<'text> Tree<'text> {
@@ -380,9 +382,10 @@ impl<'text> Tree<'text> {
         self.lines.get_or_init(|| Lines::new(self.text)).line(at as usize)
     }
 
+    /// The first line break, or `\n` without one. A whole file can be one long line, so it is searched only once.
     pub(crate) fn first_break(&self) -> &'text str {
-        let lines = self.lines.get_or_init(|| Lines::new(self.text));
-        lines.first_break(self.text)
+        let end = *self.first_line_end.get_or_init(|| line_end(self.text, 0));
+        first_break(slice(self.text, end, self.text.len()))
     }
 
     /// The comment behind an offset on the same line.

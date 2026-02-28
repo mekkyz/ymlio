@@ -455,6 +455,7 @@ impl<'text> Parser<'text> {
             comments: OnceLock::new(),
             large_maps: OnceLock::new(),
             large_lists: OnceLock::new(),
+            first_line_end: OnceLock::new(),
         }
     }
 
