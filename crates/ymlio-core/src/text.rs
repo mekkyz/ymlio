@@ -159,6 +159,10 @@ pub fn decode(bytes: &[u8]) -> Result<&str> {
 
 /// Escapes control, bidirectional and invisible characters. Use it for all output that comes from a file.
 pub fn visible(text: &str) -> Cow<'_, str> {
+    // most texts have only letters that everybody sees
+    if text.bytes().all(|byte| matches!(byte, b' '..=b'~' | b'\n' | b'\t')) {
+        return Cow::Borrowed(text);
+    }
     let before = std::iter::once(None).chain(text.chars().map(Some));
     let is_kept = |(before, character): (Option<char>, char)| {
         matches!(character, '\n' | '\t') || !is_dangerous(character) && !is_lonely_joiner(before, character)

@@ -195,7 +195,7 @@ fn single_values(tree: &Tree, found: &[Answered], depth: Option<usize>) -> Vec<A
             if known.insert((*document, path.clone(), value)) {
                 values.push(Answered {
                     document: *document,
-                    path,
+                    path: path.clone(),
                     found: found_at(value),
                 });
             }
@@ -231,7 +231,7 @@ enum Task {
 
 fn lines(tree: &Tree, start: NodeId, path: &Path, depth: Option<usize>) -> Vec<Line> {
     let mut found = Vec::new();
-    let line = |path: Path, value| {
+    let line = |path: &Path, value| {
         found.push(Line {
             node: value,
             number: tree.line_number(&found_at(value)),
@@ -250,26 +250,26 @@ fn each_place(
     path: &Path,
     depth: Option<usize>,
     is_single: impl Fn(NodeId) -> bool,
-    mut take: impl FnMut(Path, NodeId),
+    mut take: impl FnMut(&Path, NodeId),
 ) {
     let deepest = depth.map(|depth| path.steps().len() + depth);
-    let mut steps = path.steps().to_vec();
+    let mut path = path.clone();
     let mut tasks = vec![Task::Value(start)];
     while let Some(task) = tasks.pop() {
         let id = match task {
             Task::Value(id) => id,
             Task::Down(step) => {
-                steps.push(step);
+                path.push(step);
                 continue;
             }
             Task::Up => {
-                steps.pop();
+                path.pop();
                 continue;
             }
         };
         let node = tree.node(id);
         let below: Vec<(Step, NodeId)> = match node.kind {
-            _ if is_single(id) || deepest == Some(steps.len()) => Vec::new(),
+            _ if is_single(id) || deepest == Some(path.steps().len()) => Vec::new(),
             Kind::Map => tree
                 .entries(id)
                 .map(|(key, value)| (Step::Key(key_name(tree, key)), value))
@@ -282,7 +282,7 @@ fn each_place(
             Kind::Scalar | Kind::Alias => Vec::new(),
         };
         if below.is_empty() {
-            take(steps.iter().cloned().collect(), id);
+            take(&path, id);
         }
         for (step, value) in below.into_iter().rev() {
             tasks.extend([Task::Up, Task::Value(value), Task::Down(step)]);
