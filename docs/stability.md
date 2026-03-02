@@ -76,7 +76,8 @@ It may also write a changed value in another form, such as `|`, `>` or quotes. W
 **This may change at any time**
 - the wording of messages and of the help, and the order of notes
 - the interactive view, its keys and colours
-- which repair is shown for a broken file, and what `ymlio lsp` offers at a finding or while you type, and what it says about a value
+- which repair is shown for a broken file, and which findings have a `command` in JSON
+- what `ymlio lsp` offers at a finding or while you type, and what it says about a value
 - the library `ymlio-core`
 - the oldest Rust version that can compile it
 

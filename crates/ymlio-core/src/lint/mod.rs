@@ -306,6 +306,8 @@ pub struct Finding<AnyRule = Rule> {
     pub fix: String,
     /// Set if this is probably a typing mistake.
     pub meant: Option<Meant>,
+    /// True if quotes around the value are the only repair.
+    pub needs_quotes: bool,
     /// The line hash of GitHub code scanning, set by [`lint`] but not by [`check`].
     pub line_hash: String,
     /// The [`line_key`] of the line, set by [`lint`] but not by [`check`].
@@ -546,6 +548,7 @@ fn about_the_file(place: Place, message: impl Into<String>, fix: &str) -> Findin
         message: message.into(),
         fix: fix.into(),
         meant: None,
+        needs_quotes: false,
         line_hash: String::new(),
         line_key: 0,
     }
@@ -579,6 +582,7 @@ struct Trap {
     span: Span,
     message: String,
     fix: String,
+    needs_quotes: bool,
 }
 
 struct Open<'tree> {
@@ -615,7 +619,15 @@ impl<'tree> Linter<'tree, '_> {
             span,
             message: message.into(),
             fix: fix.into(),
+            needs_quotes: false,
         });
+    }
+
+    /// For the last finding.
+    fn mark_quotes(&mut self, needs_quotes: bool) {
+        if let Some(trap) = self.traps.last_mut() {
+            trap.needs_quotes = needs_quotes;
+        }
     }
 
     fn check_syntax(&mut self) {
@@ -705,6 +717,7 @@ impl<'tree> Linter<'tree, '_> {
                     message,
                     format!("Write {quote}{shown}{quote} in quotes."),
                 );
+                self.mark_quotes(!is_key);
                 walk.leave_out(id);
                 continue;
             }
@@ -759,6 +772,7 @@ impl<'tree> Linter<'tree, '_> {
                 && !(rule == Rule::LostZero && list.is_some_and(|(list, key)| self.has_amounts(list, key)))
             {
                 self.add(rule, node.span, message, fix);
+                self.mark_quotes(!is_key && plain::has_only_quotes(rule, &tree.value(id), &reading));
             }
         }
     }
@@ -939,6 +953,7 @@ impl<'tree> Linter<'tree, '_> {
                     message: trap.message,
                     fix: trap.fix,
                     meant: None,
+                    needs_quotes: trap.needs_quotes,
                     line_hash: String::new(),
                     line_key: 0,
                 }

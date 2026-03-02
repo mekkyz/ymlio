@@ -33,6 +33,7 @@ mod paths;
 mod put_back;
 mod questions;
 mod rename;
+mod repairs;
 pub(crate) mod schema_files;
 mod set;
 mod sort;

@@ -69,6 +69,12 @@ fn is_broken(text: &str, json: Json) -> bool {
     findings.iter().any(|finding| finding.rule == Rule::Syntax)
 }
 
+/// The best repair, if it takes no side of a merge conflict and changes nothing else.
+pub(crate) fn safe_repair(tree: &Tree, json: Json) -> Option<Repair> {
+    let best = tree.repairs().into_iter().next()?;
+    (!is_conflict(tree) && is_safe(tree, &best, json)).then_some(best)
+}
+
 /// True if the file can be read after this repair, and a `.json` file as JSON.
 fn is_enough(tree: &Tree, repair: &Repair, json: Json) -> bool {
     let after = tree.read_again(&repair.text);

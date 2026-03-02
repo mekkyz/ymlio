@@ -5,7 +5,7 @@ use super::findings::{findings_arguments, format, ignored, names, say_summary, w
 use super::judges::{File, Judges, Remarks};
 use super::kustomize::Patches;
 use super::schema_files::{SchemaFile, from_disk, read_definitions, read_schema, schema_of};
-use super::{Entry, Group, option};
+use super::{Entry, Group, option, repairs};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, needs_whole, shown_name};
@@ -157,11 +157,17 @@ fn run(call: &Call) -> Result<Answer> {
         if format == Format::Text && is_person_reading() {
             excerpts.push(with_excerpts(name, &findings, &source.text));
         }
+        let details = if format == Format::Json {
+            repairs::details(&source.name, &tree, &findings)
+        } else {
+            Vec::new()
+        };
         checked.push(Checked {
             name: source.shown_name().replace('\\', "/"),
             findings,
             likely: None,
             values: Vec::new(),
+            details,
         });
     }
     say_templates(&templates, "only the keys and values that stand there are compared");

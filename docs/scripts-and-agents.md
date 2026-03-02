@@ -107,6 +107,37 @@ $ ymlio set compose.yml services.wbe.image nginx:1.29 --format json 2> /dev/null
 }
 ```
 
+The findings of `validate` and `lint` have this field too, if there is only one good repair. `meant` is the right name:
+
+<!-- file: new/compose.yml -->
+```yaml
+services:
+  web:
+    imgae: nginx:1.29
+```
+
+```console
+$ ymlio validate new/compose.yml --format json 2> /dev/null
+[
+  {
+    "file": "new/compose.yml",
+    "line": 3,
+    "column": 5,
+    "rule": "unknown-key",
+    "message": "imgae is no key of services.web.",
+    "fix": "Did you mean image?",
+    "document": null,
+    "path": "services.web.imgae",
+    "meant": "image",
+    "changes": [
+      {"path": "services.web.imgae", "change": "removed", "old_line": 3},
+      {"path": "services.web.image", "change": "added", "new_line": 3}
+    ],
+    "command": "ymlio rename new/compose.yml services.web.imgae image"
+  }
+]
+```
+
 Values are on standard output and messages on standard error. Without a terminal, only `ymlio edit` can ask something. The fields and the
 exit codes [stay the same](stability.md) in every version 1.x. [Every field](programs.md#json)
 

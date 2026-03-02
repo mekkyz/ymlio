@@ -1175,6 +1175,7 @@ fn files(text: &str, name: &str) -> Vec<Checked> {
         findings: findings(text),
         likely: None,
         values: Vec::new(),
+        details: Vec::new(),
     }]
 }
 

@@ -173,6 +173,7 @@ fn every_text_can_be_checked_and_explained() {
                 findings: report.findings,
                 likely: report.likely,
                 values: report.values,
+                details: Vec::new(),
             }];
             assert_eq!(Format::Text.write(&checked).lines().count(), count, "{text:?}");
             assert_eq!(Format::GitHub.write(&checked).lines().count(), count, "{text:?}");
