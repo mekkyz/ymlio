@@ -2,7 +2,7 @@
 
 use super::built_in::BuiltIn;
 use super::kustomize::Patches;
-use super::schema_files::{Reader, Unread, named_in, schema_of, with_neighbours};
+use super::schema_files::{Reader, Unread, named_in, schema_of, with_neighbours, without_scheme};
 use crate::command_line::shell_word;
 use crate::failure::Result;
 use crate::input::{Source, joined, shown_name};
@@ -78,7 +78,7 @@ impl<'t> Judges<'t> {
             }
             Judges::BuiltIn { kinds, others } => (kinds, others),
         };
-        let named = named_in(tree).map(|(_, named)| named);
+        let named = named_in(tree).map(|(_, named)| without_scheme(&named).unwrap_or(named));
         let address = named.as_deref().filter(|named| named.contains("://"));
         let wanted = address.and_then(BuiltIn::of_address);
         let place = match (&named, address, wanted) {

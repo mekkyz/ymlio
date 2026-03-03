@@ -14,6 +14,7 @@ use actions::{Kept, closest};
 use findings::{Abilities, Shown};
 use message::{Field, Incoming, Places, parse, read, repaired};
 use schemas::Schemas;
+pub(crate) use schemas::place_of;
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
