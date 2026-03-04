@@ -59,6 +59,8 @@ names in a template, and the exit code of `lint` for most Markdown files.
 - The possible repair for a text such as `msg: Error: not found` only changes the lines that are wrong. It also put quotes around correct maps
   such as `{cpu: 1}`, and so turned them into texts, and it changed lines in a script below a `|`.
 - If the colon is missing in the first line of a file, as in `apiVersion v2`, the first possible repair writes it. Before, it removed the line.
+- If a file is broken, the message shows no line that could be a password: one with a word such as `password`, `token` or `secret` in it, in the
+  line above or in a key around it. Before, the possible repair showed the whole line.
 - `lint` writes a file name with a line break in it on one line in its messages. Before, such a name could start a command in GitHub Actions.
 - A name such as `{{ block_size }}` or `{{ end_date }}` is no longer taken for the start or the end of a block in a template. `paths` shows it
   as the value now, and no longer an empty one.

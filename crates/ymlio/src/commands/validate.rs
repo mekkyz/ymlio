@@ -25,7 +25,9 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Compare files with the schemas of the programs that read them",
     text: "
 Names the line of each key or value that does not fit, and says what was probably
-meant. No message shows a value of your files, because it could be a password.
+meant. No finding shows a value of your files, because it could be a password. If a
+file is broken, you see the line and a possible repair, as with lint, but not if a
+word such as password or token is in it.
 
 ymlio has these schemas inside and never goes online:
 
