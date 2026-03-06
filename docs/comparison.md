@@ -176,8 +176,8 @@ take one of these:
   Parquet and Excel files, and converts between them. It changes comments, merges three versions of a file like `ymlio merge`, and chooses
   one of several documents by its content. For files with thousands of lines it is several times as fast as ymlio. It needs more memory
   than ymlio for small files and much less for very large ones.
-- **yaml-rt**: changes one value or many like ymlio, and finds them with JSONPath. For files with thousands of lines it is about three
-  times as fast as ymlio, and for very large ones even more. It also needs less memory.
+- **yaml-rt**: changes one value or many like ymlio, and finds them with JSONPath. For files with thousands of lines it is about four
+  times as fast as ymlio. It also needs less memory.
 - **yerba**: changes one value or many like ymlio. It has conditions, sorts lists and keys, and can enforce one kind of quotes. With
   several documents, it only finds values in the first one.
 - **yqr**: changes a value like ymlio, calculates, and changes and adds comments. It needs less memory than ymlio for small files. It
