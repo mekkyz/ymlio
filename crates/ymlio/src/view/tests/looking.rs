@@ -232,7 +232,7 @@ fn several_documents_have_names() {
         .has("ymlio set --document 2 shop.yml port 12");
     player
         .press("<enter>")
-        .press("<tab>gd")
+        .press("<tab>g")
         .press("<tab>p")
         .has("one file for each document")
         .has("document-2.yml");

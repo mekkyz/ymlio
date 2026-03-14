@@ -21,6 +21,8 @@ pub(super) enum Action {
         is_odd_key: bool,
     },
     Delete,
+    /// One of several documents with its comments.
+    DeleteDocument,
     Edit {
         before: String,
         after: String,
@@ -46,6 +48,7 @@ impl Change {
                 editor.set(*document, path, value, options)?
             }
             Action::Delete => editor.delete(*document, path)?,
+            Action::DeleteDocument => editor.delete_document(*document)?,
             Action::Edit { after, .. } => editor.replace(*document, path, after)?,
         };
         Ok(())

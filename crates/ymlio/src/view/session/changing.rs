@@ -288,13 +288,23 @@ impl Session {
             self.without_double(entry)?
         } else {
             let (document, path) = self.check_can_change(entry)?;
-            let action = Action::Delete;
+            let action = if path.is_empty() && self.outline.has_several_documents() {
+                Action::DeleteDocument
+            } else {
+                Action::Delete
+            };
             Change { document, path, action }
         };
+        let gone = (change.action == Action::DeleteDocument).then_some(change.document);
         self.commit(change)?;
         let lines = before.saturating_sub(self.outline.line_count());
         let is_next_item = is_item && next.is_some();
         match (stay, parent) {
+            _ if let Some(gone) = gone => {
+                let next = gone.min(self.outline.documents.saturating_sub(1));
+                let next = self.outline.find(next, &Path::default()).unwrap_or(0);
+                self.choose(self.outline.shown(next));
+            }
             // the next item has the number of the old one now
             (_, Some(parent)) if is_next_item => {
                 let item = self.outline.children(parent).nth(index);
@@ -528,6 +538,7 @@ fn is_worth_saying(note: &Note) -> bool {
 pub(super) fn name_of(step: &Done) -> String {
     match &step.change {
         Some(change) if !change.path.is_empty() => change.path.to_string(),
+        Some(change) if change.action == Action::DeleteDocument => format!("document {}", change.document + 1),
         _ => "the text".into(),
     }
 }

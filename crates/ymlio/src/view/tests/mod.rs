@@ -234,6 +234,7 @@ fn run_commands(text: &str, commands: &[String]) -> Result<String> {
         while let Some(path) = words.next() {
             match name {
                 "set" => editor.set(document, &path.parse()?, words.next().unwrap(), options)?,
+                "delete" if path == "--whole" => editor.delete_document(document)?,
                 "delete" => editor.delete(document, &path.parse()?)?,
                 other => panic!("{other}"),
             };

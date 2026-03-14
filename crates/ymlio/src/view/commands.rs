@@ -41,6 +41,7 @@ pub(super) fn for_changes(
                 (name, format!("{path} {}", shell_word(value)))
             }
             Action::Delete => ("delete", path),
+            Action::DeleteDocument => ("delete", "--whole".into()),
             Action::Edit { .. } => ("edit", path),
         };
         let document = if has_documents {
@@ -53,7 +54,7 @@ pub(super) fn for_changes(
         let is_joined = match change.action {
             Action::Set { .. } => true,
             Action::Delete => joins_deletes,
-            Action::Edit { .. } => false,
+            Action::DeleteDocument | Action::Edit { .. } => false,
         };
         match calls.last_mut() {
             Some(last) if last.command == command && is_joined => {
