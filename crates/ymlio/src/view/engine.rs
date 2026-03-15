@@ -8,8 +8,8 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use ymlio_core::lint::{Finding, Rule, check, lint_as};
 use ymlio_core::why::{Why, why};
 use ymlio_core::{
-    Editor, Json, Note, Path, Plan, Problem, ReadAs, Repair, Result, SetOptions, SplitBy, SplitOptions, Step, Tree,
-    parse_as,
+    Editor, Json, Note, PartFormat, Path, Plan, Problem, ReadAs, Repair, Result, SetOptions, SplitBy, SplitOptions,
+    Step, Tree, parse_as,
 };
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -74,6 +74,8 @@ pub(super) struct Draft {
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(super) struct SplitWish {
+    /// The parts of a JSON file are .json files, which can hold its comments.
+    pub(super) is_json: bool,
     pub(super) by_document: bool,
     pub(super) at: Option<Path>,
     pub(super) names: Option<String>,
@@ -315,8 +317,13 @@ fn repeat(tree: &Tree, changes: &[Change]) -> Result<String> {
 }
 
 fn split(tree: &Tree, wish: &SplitWish) -> Result<Plan> {
-    let other = tree.for_yaml_parts()?;
-    other.as_ref().unwrap_or(tree).plan_split(&SplitOptions {
+    tree.check_single_value()?;
+    tree.plan_split(&SplitOptions {
+        format: if wish.is_json {
+            PartFormat::Json
+        } else {
+            PartFormat::Yaml
+        },
         by: if wish.by_document {
             SplitBy::Document
         } else {

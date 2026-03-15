@@ -78,14 +78,15 @@ fn parts_that_cannot_be_made_say_why() {
     let mut player = Player::new("");
     player.press("p").has("the file is empty");
     let json = |name: &str, text: &str| Player::with_file(name, text, (80, 24), Options::default());
-    json("a.jsonc", "{\n  \"a\": 1, // one\n  \"b\": 2\n}\n")
-        .press("p")
-        .has("this is JSON with comments")
-        .has_not("a.yml");
+    let text = "{\n  \"a\": 1, // one\n  \"b\": 2\n}\n";
+    for name in ["a.jsonc", "a.json"] {
+        let mut player = json(name, text);
+        player.press("p").has("a.json").has("b.json").has("1 // one");
+        player.has(&format!("ymlio split {name} --json -o"));
+    }
     json("a.jsonl", "{\"a\": 1}\n{\"a\": 2}\n")
         .press("p")
         .has("this file has a JSON value on each line");
-    json("a.json", "{\"a\": 1, \"b\": 2}\n").press("p").has("b.yml");
 }
 
 #[cfg(unix)]
