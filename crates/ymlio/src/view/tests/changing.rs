@@ -655,3 +655,14 @@ fn a_whole_document_can_go() {
     assert_eq!(player.text(), "[]\n");
     player.press("d").has("this is the whole document");
 }
+
+#[test]
+fn a_part_of_json_that_does_not_fit_is_not_said_to_fit() {
+    let mut player = Player::with_file("a.json", "{\"m\": {}}\n", (120, 24), Options::default());
+    player.press("i").has("this fits");
+    player.press("<ctrl-k>\"a\": 1,<enter>\"b\": 2");
+    player.has("line 1: a map needs braces in JSON").has_not("this fits");
+    player
+        .press("<ctrl-k><ctrl-k>{\"a\": 1,<enter>\"b\": 2}")
+        .has("this fits");
+}

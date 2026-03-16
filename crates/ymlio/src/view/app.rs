@@ -632,7 +632,7 @@ impl<S: Surface> View<S> {
             Ok(area) => {
                 self.layout.text_left = 0;
                 self.session.checked = None;
-                self.session.ask_for_check(area.text());
+                self.session.ask_for_check(&area);
                 self.mode = Mode::Area(Box::new(area));
             }
             Err(problem) => self.session.say_problem(&problem),
@@ -658,7 +658,7 @@ impl<S: Surface> View<S> {
             }
             _ => {
                 if area.press(&key) {
-                    self.session.ask_for_check(area.text());
+                    self.session.ask_for_check(&area);
                 }
             }
         }
@@ -844,8 +844,7 @@ impl<S: Surface> View<S> {
             }
             Mode::Area(area) => {
                 area.insert(text);
-                let text = area.text();
-                self.session.ask_for_check(text);
+                self.session.ask_for_check(area);
             }
             Mode::Parts(parts) => parts.paste(text),
             _ => self

@@ -7,7 +7,7 @@ use super::many::{self, is_several};
 use super::one_file::Count;
 use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, settle};
+use crate::input::{STANDARD_INPUT, Source, json_of, settle};
 use crate::output::{one_line, plural, print_text, say_note, say_notes, some_of};
 use crate::places::{Choice, Wanted, adds_keys, in_document, misses_star};
 use crate::preview::Changes;
@@ -710,7 +710,9 @@ pub(super) fn broken_value(
     if !problem.message.ends_with(first.message.as_str()) {
         return None;
     }
-    let message = format!("the new value: this is not valid YAML: {first}");
+    let is_json = json_of(&source.name) == ymlio_core::Json::Expected;
+    let reason = if is_json { "" } else { "this is not valid YAML: " };
+    let message = format!("the new value: {reason}{first}");
     let failure = Failure::new(message).in_file(source.shown_name());
     if value.contains(['\n', '\r']) {
         return Some(failure.tip(&first.hint));

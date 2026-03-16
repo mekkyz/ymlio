@@ -4,6 +4,7 @@ mod changing;
 mod moving;
 mod saving;
 
+use super::area::Area;
 use super::engine::{Answer, Change, Draft, Engine, Question, Reading};
 use super::outline::{EntryId, Outline};
 use super::search;
@@ -320,10 +321,14 @@ impl Session {
         self.waits_for_draft = None;
     }
 
-    pub(super) fn ask_for_check(&mut self, text: String) {
+    pub(super) fn ask_for_check(&mut self, area: &Area) {
         let number = self.next_number();
         self.waits_for_check = Some(number);
-        self.engine.ask(Question::Check(number, text));
+        let place = area
+            .target
+            .as_ref()
+            .map(|change| (change.document, change.path.clone()));
+        self.engine.ask(Question::Check(number, area.text(), place));
         self.wait_until(|session| session.waits_for_check.is_none());
     }
 

@@ -87,7 +87,8 @@ pub(super) enum Question {
     Change(Change),
     /// The number comes back with the answer, so that an old answer is not taken for a new one.
     Draft(u64, Change),
-    Check(u64, String),
+    /// The new text of the part at a place, `None` for the whole text.
+    Check(u64, String, Option<(usize, Path)>),
     EditText(usize, Path),
     /// The text of a map without the entry that has its key at this place. The answer is an `EditText`.
     WithoutDouble(usize, Path, Range<usize>),
@@ -227,9 +228,18 @@ fn serve(tree: &Tree, open: &mut VecDeque<Question>, questions: &Receiver<Questi
             Question::Check(..) if open.iter().any(|other| matches!(other, Question::Check(..))) => continue,
             Question::Why(..) if open.iter().any(|other| matches!(other, Question::Why(..))) => continue,
             Question::Draft(number, change) => Answer::Draft(number, careful(|| draft(tree, &change))),
-            Question::Check(number, text) => {
+            Question::Check(number, text, place) => {
                 let outline = careful(|| Ok(Outline::new(&tree.read_again(&text))));
-                Answer::Check(number, Box::new(outline.unwrap_or_default()))
+                let mut outline = outline.unwrap_or_default();
+                // YAML is read there too, but not everything that looks like it
+                if let Some((document, path)) = place.filter(|_| tree.is_json() && outline.problem.is_none()) {
+                    outline.problem = careful(|| {
+                        let mut editor = Editor::new(tree)?;
+                        editor.replace(document, &path, &text).map(drop)
+                    })
+                    .err();
+                }
+                Answer::Check(number, Box::new(outline))
             }
             Question::EditText(document, path) => Answer::EditText(careful(|| valid(tree)?.edit_text(document, &path))),
             Question::WithoutDouble(document, around, key) => {
