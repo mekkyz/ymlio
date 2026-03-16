@@ -3,11 +3,13 @@
 use super::changing::{exchange, name_of};
 use super::{Difference, Done, Misfit, Saved, Session, Stamp, Tone, difference, one_problem};
 use crate::files::{self, Options as WriteOptions};
+use crate::input::parts_of;
 use crate::view::engine::{Action, Answer, Change, Question};
 use crate::view::terminal::undisturbed;
 use crate::view::{again, plural_is};
 use std::path::Path as FilePath;
 use std::time::Duration;
+use ymlio_core::markdown::{Top, top};
 use ymlio_core::{Path, Problem, Result, Step, Tree, delete_order};
 
 const NOTHING_LOST: &str = "nothing is written, your changes are still here";
@@ -54,7 +56,30 @@ impl Session {
         checked.map_err(|problem| Problem {
             message: format!("this cannot be written, no program can read it: {}", problem.message),
             ..problem
-        })
+        })?;
+        if self.is_top_of_page && top(&self.whole()) != Top::Yaml(self.outline.text.len()) {
+            let message = "this cannot be written, the YAML at the top would end at another line then";
+            return Err(Problem::new(
+                "other-end",
+                message,
+                "look for a line with only --- or ...",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The text of today with the page of a Markdown file below it.
+    fn whole(&self) -> String {
+        format!("{}{}", self.outline.text, self.page)
+    }
+
+    /// Takes the page of a Markdown file away.
+    fn without_page(&self, text: String) -> (String, String) {
+        if !self.is_top_of_page {
+            return (text, String::new());
+        }
+        let (yaml, page) = parts_of(&self.name, &text);
+        (yaml.to_string(), page.to_string())
     }
 
     /// Never writes over a file that another program has changed.
@@ -68,7 +93,7 @@ impl Session {
             ));
         };
         let made_from = match files::read_file(&file) {
-            Ok(content) if content != self.saved.as_bytes() => {
+            Ok(content) if content != format!("{}{}", self.saved, self.page).as_bytes() => {
                 self.is_changed_outside = true;
                 return Ok(Saved::ChangedOutside);
             }
@@ -82,7 +107,7 @@ impl Session {
             wait: Duration::from_secs(5),
             ..WriteOptions::default()
         };
-        let content = self.outline.text.clone().into_bytes();
+        let content = self.whole().into_bytes();
         let outcome = undisturbed(|| files::write_file(&file, content, made_from, &options)).map_err(one_problem)?;
         let summary = std::mem::take(&mut self.difference.summary);
         self.gone = None;
@@ -116,12 +141,14 @@ impl Session {
             return true;
         }
         let Some(text) = read_text(&file) else { return false };
+        let (text, page) = self.without_page(text);
         let was_gone = self.gone.is_some();
         if let Some(saved) = self.gone.take() {
             self.saved = saved;
             self.difference = difference(&self.saved, &self.outline.text);
         }
         if text == self.saved {
+            self.page = page;
             let was_different = std::mem::take(&mut self.is_changed_outside);
             if was_gone {
                 self.say(Tone::Information, "the file is there again, and it is the same");
@@ -137,6 +164,7 @@ impl Session {
         }
         let here = self.here.map(|here| self.outline.entry(here).identity);
         self.saved.clone_from(&text);
+        self.page = page;
         if let Err(problem) = self.take_text(text) {
             self.say_problem(&problem);
             return true;
@@ -166,6 +194,7 @@ impl Session {
         };
         let text = String::from_utf8(files::read_file(&file)?)
             .map_err(|_| Problem::new("unreadable", "the new file is not UTF-8 text", ""))?;
+        let (text, page) = self.without_page(text);
         let steps = self.written.and_then(|written| self.done.get(written..));
         let Some(steps) = steps.map(<[Done]>::to_vec) else {
             let message = "a saved change that was undone cannot be repeated there";
@@ -187,6 +216,7 @@ impl Session {
             Ok(again) if again.misfits == left_out => {
                 self.is_changed_outside = false;
                 self.stamp = stamp_of(&file);
+                self.page = page;
                 self.say_again(&again);
                 Ok(Vec::new())
             }

@@ -423,3 +423,33 @@ fn the_command_for_several_deleted_entries_does_the_same() {
         assert_eq!(commands.unwrap(), expected, "{text}");
     }
 }
+
+#[test]
+fn the_page_of_a_markdown_file_is_written_back_as_it_is_now() {
+    let (page, other) = ("---\n\na: b: c\n", "---\n\nanother page: b: c\n");
+    let open = || {
+        let text = format!("---\na: 1\nb: 2\n{page}");
+        let mut player = Player::with_file("page.md", &text, (120, 24), Options::default());
+        player.has_not("another page").press("<enter>1<enter>");
+        player
+    };
+    let written = |player: &Player| std::fs::read_to_string(player.folder.join("page.md")).unwrap();
+    let mut player = open();
+    player.press("s<enter>").has("is written");
+    assert_eq!(written(&player), format!("---\na: 11\nb: 2\n{page}"));
+    // another program changes only the page, or the YAML too
+    let mut player = open();
+    std::fs::write(player.folder.join("page.md"), format!("---\na: 1\nb: 2\n{other}")).unwrap();
+    player.view.session.look_outside(true);
+    player.press("s<enter>").has("is written");
+    assert_eq!(written(&player), format!("---\na: 11\nb: 2\n{other}"));
+    let mut player = open();
+    std::fs::write(player.folder.join("page.md"), format!("---\na: 1\nb: 3\n{other}")).unwrap();
+    player.press("s<enter>").has("changed by another program");
+    player.press("r<enter>").has("is written");
+    assert_eq!(written(&player), format!("---\na: 11\nb: 3\n{other}"));
+    // a second line with three dashes would end the YAML there
+    let mut player = open();
+    player.press("-ggi<end><enter>---<ctrl-s>s<enter>");
+    assert_eq!(written(&player), format!("---\na: 1\nb: 2\n{page}"));
+}

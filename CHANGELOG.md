@@ -35,6 +35,8 @@ names in a template, and the exit code of `lint` for most Markdown files.
 - A second container image, `ghcr.io/mekkyz/ymlio:alpine`, has a shell, because a job of GitLab runs inside of its image.
 - For [pre-commit](docs/github-actions.md#before-a-commit), there is the hook `ymlio-check` too.
 - Every package and both container images have the file `THIRD-PARTY-LICENSES`, with the owners and licences of the crates inside the program.
+- The interactive view opens the YAML at the top of a Markdown file. In other files, `d` deletes a whole document too, and `p` takes a JSON
+  file apart into `.json` files, with its comments.
 
 ### Changed
 

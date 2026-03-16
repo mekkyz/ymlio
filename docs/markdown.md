@@ -130,8 +130,9 @@ If a change lands in the text of such a page, a note says so. `lint` leaves a pa
 
 ## What does not work
 
-- `split`, `check`, `combine --into`, `log` and the [interactive view](view.md) do not know the YAML at the top and stop, unless all of the
-  page can be read as YAML. `validate` compares no Markdown files, and in an [editor](editors.md), `ymlio lsp` says nothing about them.
+- `split`, `check`, `combine --into`, `log` and the key `h` of the [interactive view](view.md) do not know the YAML at the top and stop,
+  unless all of the page can be read as YAML. `validate` compares no Markdown files, and in an [editor](editors.md), `ymlio lsp` says
+  nothing about them.
 - `lint` finds no Markdown files with a pattern if the call names other files too, because version 1.0 did not check them there. A note says
   so. Make two calls.
 - `git diff` [with ymlio](commands/ymlio-diff.md) shows the lines of a page, unless all of it can be read as YAML. So you see a change in

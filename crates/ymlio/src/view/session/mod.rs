@@ -9,7 +9,7 @@ use super::engine::{Answer, Change, Draft, Engine, Question, Reading};
 use super::outline::{EntryId, Outline};
 use super::search;
 use crate::files;
-use crate::input::json_of;
+use crate::input::{json_of, parts_of};
 use saving::stamp_of;
 use std::collections::HashSet;
 use std::path::{Path as FilePath, PathBuf};
@@ -17,7 +17,7 @@ use std::time::SystemTime;
 use ymlio_core::lint::{Finding, Rule};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::why::Why;
-use ymlio_core::{Problem, Repair, Result};
+use ymlio_core::{Problem, Repair, Result, is_markdown_name, parse};
 
 /// From this size on nobody waits for an answer that can come later.
 const LONG: usize = if cfg!(test) { 20_000 } else { 300_000 };
@@ -98,6 +98,9 @@ pub(super) struct Session {
     stamp: Option<Stamp>,
     /// The text as it is in the file, empty if the file is gone.
     pub(super) saved: String,
+    /// What is below the YAML at the top of a Markdown file. It is only written back.
+    page: String,
+    pub(super) is_top_of_page: bool,
     /// What the file held before it was removed.
     gone: Option<String>,
     pub(super) outline: Outline,
@@ -152,11 +155,21 @@ pub(super) struct Session {
 impl Session {
     pub(super) fn new(file: Option<PathBuf>, name: String, text: String) -> Result<Session> {
         let json = json_of(&name);
+        // a file that is YAML as a whole was opened before too
+        let is_top_of_page = is_markdown_name(&name) && !parse(&text).problems().is_empty();
+        let (text, page) = if is_top_of_page {
+            let (yaml, page) = parts_of(&name, &text);
+            (yaml.to_string(), page.to_string())
+        } else {
+            (text, String::new())
+        };
         let mut session = Session {
             stamp: file.as_deref().and_then(stamp_of),
             file,
             name,
             saved: text.clone(),
+            page,
+            is_top_of_page,
             gone: None,
             outline: Outline::default(),
             difference: Difference::default(),

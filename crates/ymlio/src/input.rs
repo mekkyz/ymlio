@@ -169,7 +169,7 @@ pub(crate) fn yaml_of<'text>(name: &str, text: &'text str) -> &'text str {
 }
 
 /// The YAML at the top of a Markdown file and the page below it, or all of the text and nothing.
-fn parts_of<'text>(name: &str, text: &'text str) -> (&'text str, &'text str) {
+pub(crate) fn parts_of<'text>(name: &str, text: &'text str) -> (&'text str, &'text str) {
     let end = match top(text) {
         Top::Yaml(end) if is_markdown_name(name) => end,
         _ => text.len(),
@@ -235,6 +235,14 @@ impl Source {
             return Ok(None);
         }
         source.only_top().map(Some)
+    }
+
+    /// An error if there is nothing for the interactive view to show, as in a Markdown file without YAML at the top.
+    pub(crate) fn check_for_view(self) -> Result<()> {
+        match self.tree().err().filter(|_| is_markdown_name(&self.name)) {
+            Some(failure) => self.only_top_after(failure).map(drop),
+            None => Ok(()),
+        }
     }
 
     /// An error if a Markdown file has no YAML at the top.

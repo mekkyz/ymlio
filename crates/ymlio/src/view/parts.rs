@@ -380,6 +380,10 @@ fn wish_for(session: &Session) -> Result<(SplitWish, String, String)> {
             "take apart what the template produces",
         ));
     }
+    if session.is_top_of_page {
+        let message = "the YAML at the top of a Markdown file stays in one piece";
+        return Err(Problem::new("markdown", message, ""));
+    }
     let file = Folder::new(&session.name);
     let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     if outline.has_several_documents() {

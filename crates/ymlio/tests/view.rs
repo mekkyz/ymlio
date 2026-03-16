@@ -556,17 +556,45 @@ fn a_change_by_another_program_is_noticed() {
     assert_eq!(terminal.file(), SHOP.replace("name: shop", "name: store2"));
 }
 
-/// The key for a repair would change the page.
+/// The page below the YAML is not YAML, so nothing of it may be repaired or changed.
 #[test]
-fn a_markdown_page_is_not_opened_as_broken_yaml() {
-    let command = format!("mv shop.yml shop.md; exec {} shop.md", env!("CARGO_BIN_EXE_ymlio"));
+fn the_top_of_a_markdown_page_is_changed_and_the_rest_stays() {
+    const PAGE: &str = "---\n\n# Hello\n\npassword: hunter2: x\n";
+    let command = format!(
+        "mv shop.yml shop.md; {} shop.md; mv shop.md shop.yml",
+        env!("CARGO_BIN_EXE_ymlio")
+    );
+    let text = format!("---\ntitle: a\ntags: [x]\n{PAGE}");
     let wish = Wish {
-        text: "---\ntitle: a\n---\n\n# Hello\n\npassword: hunter2: x\n",
+        text: &text,
         shell: Some(&command),
         ..Wish::default()
     };
     let mut terminal = Terminal::with(&wish);
-    terminal.wait_for("the interactive view cannot read only the YAML at the top");
+    terminal
+        .wait_for("this is the YAML at the top")
+        .type_keys("\rb\r")
+        .wait_for("title: a is now ab")
+        .type_keys("s")
+        .wait_for("ymlio set shop.md title ab")
+        .type_keys("\r")
+        .wait_for("is written")
+        .type_keys("q");
+    assert_eq!(terminal.wait_for_end().code(), Some(0));
+    assert!(!terminal.text().contains("hunter2"));
+    assert_eq!(terminal.file(), format!("---\ntitle: ab\ntags: [x]\n{PAGE}"));
+}
+
+#[test]
+fn a_markdown_page_without_yaml_is_not_opened() {
+    let command = format!("mv shop.yml shop.md; exec {} shop.md", env!("CARGO_BIN_EXE_ymlio"));
+    let wish = Wish {
+        text: "# Hello\n\npassword: hunter2: x\n",
+        shell: Some(&command),
+        ..Wish::default()
+    };
+    let mut terminal = Terminal::with(&wish);
+    terminal.wait_for("this Markdown file has no YAML at the top");
     assert!(!terminal.text().contains("hunter2"));
     assert_eq!(terminal.wait_for_end().code(), Some(2));
 }
