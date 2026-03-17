@@ -31,18 +31,19 @@ pub(super) fn for_changes(
                 read_as,
                 is_odd_key,
             } => {
-                let name = match read_as {
-                    ReadAs::LikeBefore if *is_odd_key => "set --create",
-                    ReadAs::LikeBefore => "set",
-                    ReadAs::Text => "set --text",
-                    ReadAs::Yaml => "set --yaml",
+                let create = if *is_odd_key { " --create" } else { "" };
+                let kind = match read_as {
+                    ReadAs::LikeBefore => "",
+                    ReadAs::Text => " --text",
+                    ReadAs::Yaml => " --yaml",
                 };
                 has_dash |= value.starts_with('-');
-                (name, format!("{path} {}", shell_word(value)))
+                let argument = format!(" {path} {}", shell_word(value));
+                (format!("set{create}{kind}"), argument)
             }
-            Action::Delete => ("delete", path),
-            Action::DeleteDocument => ("delete", "--whole".into()),
-            Action::Edit { .. } => ("edit", path),
+            Action::Delete => ("delete".into(), format!(" {path}")),
+            Action::DeleteDocument => ("delete --whole".into(), String::new()),
+            Action::Edit { .. } => ("edit".into(), format!(" {path}")),
         };
         let document = if has_documents {
             format!(" --document {}", change.document + 1)
@@ -75,11 +76,11 @@ fn show(call: &Call, file: Option<&str>) -> String {
     let end = if call.has_dash { " --" } else { "" };
     let start = format!("{}{end} {}", call.command, shell_word(file.unwrap_or("-")));
     let input = if file.is_none() { " < FILE" } else { "" };
-    let short = format!("{start} {}{input}", call.arguments.join(" "));
+    let short = format!("{start}{}{input}", call.arguments.concat());
     if width(&short) <= LONGEST {
         return short;
     }
-    format!("{start} \\\n  {}{input}", call.arguments.join(" \\\n  "))
+    format!("{start} \\\n {}{input}", call.arguments.join(" \\\n "))
 }
 
 #[cfg(test)]

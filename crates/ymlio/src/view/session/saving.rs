@@ -27,7 +27,9 @@ impl Session {
         }
         let joined = in_order_of_delete(&changes);
         let joins_deletes = joined == changes || self.leads_here(&joined);
-        let has_documents = self.outline.has_several_documents();
+        // the last document that is left had others beside it before
+        let had_more = changes.iter().any(|change| change.action == Action::DeleteDocument);
+        let has_documents = had_more || self.outline.has_several_documents();
         let name = self.can_save().then_some(self.name.as_str());
         let commands = crate::view::commands::for_changes(name, &changes, has_documents, joins_deletes);
         // standard input can only be read once, and no editor can open it
@@ -356,20 +358,25 @@ fn in_order_of_delete(changes: &[Change]) -> Vec<Change> {
 /// Leaves values out that were set again later. `None` if there are none.
 fn without_repeats(changes: &[Change]) -> Option<Vec<Change>> {
     let is_set = |change: &Change| matches!(change.action, Action::Set { .. });
+    let is_same = |one: &Change, two: &Change| (one.document, &one.path) == (two.document, &two.path);
     let is_set_again = |(number, change): (usize, &Change)| {
         let later = changes.get(number + 1..).unwrap_or_default();
         let is_named = change.path.steps().last() != Some(&Step::NewItem);
-        is_named
-            && is_set(change)
-            && later
-                .iter()
-                .any(|other| is_set(other) && (other.document, &other.path) == (change.document, &change.path))
+        is_named && is_set(change) && later.iter().any(|other| is_set(other) && is_same(other, change))
     };
-    let kept: Vec<Change> = changes
+    let mut kept: Vec<Change> = changes
         .iter()
         .enumerate()
         .filter(|(number, change)| !is_set_again((*number, change)))
         .map(|(_, change)| change.clone())
         .collect();
+    let is_odd = |change: &Change| matches!(change.action, Action::Set { is_odd_key: true, .. });
+    for change in &mut kept {
+        // the one that is left has to make the key
+        let was_odd = changes.iter().any(|other| is_odd(other) && is_same(other, change));
+        if let Action::Set { is_odd_key, .. } = &mut change.action {
+            *is_odd_key |= was_odd;
+        }
+    }
     (kept.len() < changes.len()).then_some(kept)
 }

@@ -642,7 +642,7 @@ fn a_whole_document_can_go() {
     assert_eq!(player.text(), "# top\n\na: 1\n---\nd: 4\n");
     assert_eq!(player.here(), "d: 4");
     let commands = player.view.session.commands().unwrap();
-    assert_eq!(commands, ["ymlio delete --document 2 shop.yml --whole"]);
+    assert_eq!(commands, ["ymlio delete --whole --document 2 shop.yml"]);
     assert_eq!(run_commands(text, &commands).unwrap(), player.text());
     player.press("u").has("document 2 is as it was before");
     assert_eq!(player.text(), text);
