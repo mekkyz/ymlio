@@ -435,8 +435,8 @@ playbook.yml:6:12: Programs with YAML 1.1 read no as false, others read it as te
 1 finding in 1 file
 ```
 
-`# ymlio: ignore file boolean-word` anywhere in the file turns the rule off for the whole file. You need this form for a block of text (`|`
-or `>`), because there are no comments in it. You can add a reason after a second `#`, as in
+`# ymlio: ignore file boolean-word` anywhere in the file turns the rule off for the whole file. In a text over several lines there are no
+comments, so one beside its `|` or `>`, or above its first line, counts for the whole text. You can add a reason after a second `#`, as in
 `# ymlio: ignore boolean-word # Ansible wants it`. For a duplicate key, the comment belongs to the second one, and for `list-in-text` above
 the item. The rules of [validate](commands/ymlio-validate.md) can stand in the same comment.
 

@@ -16,6 +16,7 @@ What changed for users of ymlio, the newest version first.
   `depends_on`. It also offers a comment that allows the finding, as for the ones of `lint`.
 - With `--format json`, each finding of `lint` and `validate` has its path, the name that was probably meant, and the command that repairs
   it with what it changes: `document`, `path`, `meant`, `changes` and `command` ([more](docs/programs.md#json)).
+- A comment such as `# ymlio: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text.
 - If you add a folder to a window of your editor, a schema in it is read at once, and no longer after the next start.
 
 ## 1.4, not released yet

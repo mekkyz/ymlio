@@ -1374,6 +1374,33 @@ fn a_comment_at_the_start_of_an_item_allows_a_list_in_its_text() {
         let text = text.replace("NAME", NAME);
         assert_eq!(places(&findings(&text))[0], expected, "{text:?}");
     }
-    let text = "# ymlio: ignore invisible-character, list-in-text\n- a\n  - \u{200b}b\n";
-    assert_eq!(places(&findings(text)), ["3:5 invisible-character"], "{text:?}");
+}
+
+#[test]
+fn a_comment_at_the_first_line_of_a_text_allows_what_is_in_it() {
+    const NAME: &str = "# ymlio: ignore invisible-character";
+    for allowed in [
+        "a: | NAME\n  x\n\n  y\u{200b}\n",
+        "NAME\na: >-\n  x\n  y\u{200b}\n",
+        "NAME\n- 'x\n\n  y\u{200b}'\n",
+        "a:\r\n  NAME\r\n  x\r\n  y\u{200b}\r\n",
+        "# ymlio: ignore invisible-character, list-in-text\n- a\n  - \u{200b}b\n",
+    ] {
+        let text = allowed.replace("NAME", NAME);
+        assert_eq!(places(&findings(&text)), [""; 0], "{text:?}");
+    }
+    for (text, expected) in [
+        // it is only about the first of the two texts
+        ("a: | NAME\n  x\nb: |\n  y\u{200b}\n", "4:4 invisible-character"),
+        ("a: NAME\n  x\n  y\u{200b}\n", "3:4 invisible-character"),
+        // a list has lines of its own
+        ("NAME\na: [x,\n  y\u{200b}]\n", "3:4 invisible-character"),
+        (
+            "a: | # ymlio: ignore lost-zero\n  y\u{200b}\n",
+            "2:4 invisible-character",
+        ),
+    ] {
+        let text = text.replace("NAME", NAME);
+        assert_eq!(places(&findings(&text)), [expected], "{text:?}");
+    }
 }
