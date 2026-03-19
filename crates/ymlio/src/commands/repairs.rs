@@ -6,7 +6,7 @@ use crate::input::STANDARD_INPUT;
 use crate::places::document_names;
 use std::collections::HashMap;
 use std::rc::Rc;
-use ymlio_core::lint::{AnyRule, Finding, Rule};
+use ymlio_core::lint::{AnyRule, Cure, Finding, Rule};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::reader::{Meaning, read};
 use ymlio_core::{Json, Kind, NodeId, Path, Problem, Step, Tree, json};
@@ -38,7 +38,7 @@ pub(super) fn details<R: AnyRule>(name: &str, tree: &Tree, findings: &[Finding<R
             .as_ref()
             .filter(|place| is_known && place.is_clear)
             .and_then(|place| repair(name, tree, finding, place, document));
-        let meant = finding.meant.as_ref().map(|meant| meant.name.as_str());
+        let meant = finding.meant().map(|meant| meant.name.as_str());
         let path = place.map(|place| place.path.to_string());
         fields((document, path.as_deref()), meant, &repair.unwrap_or_default())
     });
@@ -105,7 +105,7 @@ fn repair<R: AnyRule>(
             r#"{{"path": {path}, "change": "changed", "old_line": {line}, {more}, "new_line": {new_line}}}"#
         )]
     };
-    if let Some(meant) = finding.meant.as_ref().filter(|meant| meant.text == meant.name) {
+    if let Some(meant) = finding.meant().filter(|meant| meant.text == meant.name) {
         let new = meant.name.as_str();
         if place.is_key {
             let (around, _) = place.path.split_last()?;
@@ -131,7 +131,7 @@ fn repair<R: AnyRule>(
     }
     let value = tree.raw(tree.node(place.node).span);
     let is_shown = finding.message.contains(value) || finding.fix.contains(value);
-    let is_wanted = finding.needs_quotes && !place.is_key && is_shown;
+    let is_wanted = finding.cure == Some(Cure::Quotes) && !place.is_key && is_shown;
     is_wanted.then(|| Repair {
         changes: changed(r#""type": "str""#.into()),
         command: command(&["set", name, &path, value, "--text"]),

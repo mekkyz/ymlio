@@ -18,6 +18,8 @@ pub(super) struct Abilities {
     pub takes_edits: bool,
     /// Shows such edits as offers.
     pub takes_offers: bool,
+    /// Lets a person fill in the empty places of an edit.
+    pub fills_in: bool,
     /// Asks if there is a key before it asks for the new name.
     pub asks_first: bool,
     /// Opens the page of a rule.
@@ -42,6 +44,7 @@ impl Abilities {
         Abilities {
             takes_edits,
             takes_offers: takes_edits && get("textDocument.codeAction.codeActionLiteralSupport").is_some(),
+            fills_in: can("workspace.workspaceEdit.snippetEditSupport"),
             asks_first: can("textDocument.rename.prepareSupport"),
             opens_links: can("textDocument.publishDiagnostics.codeDescriptionSupport"),
             jumps: can("textDocument.publishDiagnostics.relatedInformation"),
@@ -75,7 +78,7 @@ pub(super) struct Shown<'t> {
     pub text: &'t str,
     pub json: Json,
     pub places: &'t Places<'t>,
-    abilities: Abilities,
+    pub abilities: Abilities,
     /// For each key that is there again, the range of the first one.
     first_keys: HashMap<usize, String>,
 }

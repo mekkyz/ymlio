@@ -54,6 +54,8 @@ pub(super) struct Allowed {
     pub(super) numbers: Vec<Number>,
     /// As in the schema, `None` for a map or a list.
     pub(super) shown: Vec<Option<String>>,
+    /// The value if there is only one, and whether it is a text.
+    pub(super) only: Option<(String, bool)>,
 }
 
 #[derive(Debug, Default)]
@@ -311,7 +313,12 @@ fn number(tree: &Tree, at: At) -> Option<Decimal> {
 
 fn allowed(tree: &Tree, items: &[At], values: &mut Values) -> Allowed {
     let show = |item: &At| (tree.node(item.node).kind == Kind::Scalar).then(|| tree.value(item.node).into_owned());
+    let only = match items {
+        [item] => show(item).map(|value| (value, tree.is_tagged(item.node, "str"))),
+        _ => None,
+    };
     Allowed {
+        only,
         numbers: items
             .iter()
             .map(|item| values.number(tree, item.file, item.node))

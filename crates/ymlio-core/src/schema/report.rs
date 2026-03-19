@@ -5,7 +5,7 @@ use super::kinds::Role;
 use super::rules::{Count, Type};
 use super::sources::At;
 use super::values::Single;
-use crate::lint::{AnyRule, Finding, Meant, rule_named};
+use crate::lint::{AnyRule, Cure, Finding, Meant, MissingKey, rule_named};
 use crate::path::{Path, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::read;
@@ -172,20 +172,23 @@ pub(super) fn findings(checker: &Checker, found: Vec<Found>) -> Vec<Finding<Rule
 
 pub(super) fn wrong_kind(tree: &Tree, kind: NodeId, version: &str, meant: &str) -> Finding<Rule> {
     let message = format!("There is no such kind in {version}.");
-    let finding = finding_at(tree, Rule::WrongValue, kind, message, format!("Did you mean {meant}?"));
-    with_name(finding, meant)
+    Finding {
+        cure: Some(name_cure(meant)),
+        ..finding_at(tree, Rule::WrongValue, kind, message, format!("Did you mean {meant}?"))
+    }
 }
 
 pub(super) fn misspelled(tree: &Tree, key: NodeId, meant: &str) -> Finding<Rule> {
     let message = format!("{} is no key of an object of Kubernetes.", shown(&tree.value(key)));
-    let finding = finding_at(tree, Rule::UnknownKey, key, message, format!("Did you mean {meant}?"));
-    with_name(finding, meant)
+    Finding {
+        cure: Some(name_cure(meant)),
+        ..finding_at(tree, Rule::UnknownKey, key, message, format!("Did you mean {meant}?"))
+    }
 }
 
-fn with_name(mut finding: Finding<Rule>, name: &str) -> Finding<Rule> {
+pub(super) fn name_cure(name: &str) -> Cure {
     let (name, text) = (name.to_string(), name.to_string());
-    finding.meant = Some(Meant { name, text });
-    finding
+    Cure::Name(Meant { name, text })
 }
 
 pub(super) fn finding_at(tree: &Tree, rule: Rule, node: NodeId, message: String, fix: String) -> Finding<Rule> {
@@ -198,8 +201,7 @@ pub(super) fn finding_at(tree: &Tree, rule: Rule, node: NodeId, message: String,
         end: if is_single { tree.place(span.end) } else { place },
         message: capital(message),
         fix,
-        meant: None,
-        needs_quotes: false,
+        cure: None,
         line_hash: String::new(),
         line_key: 0,
     }
@@ -224,7 +226,7 @@ impl Words<'_, '_, '_> {
     fn finding(&mut self, found: &Found) -> Option<Finding<Rule>> {
         let node = found.node;
         let name = || self.name(node);
-        let mut meant = None;
+        let mut cure = None;
         let (rule, place, message, fix) = match &found.mistake {
             Mistake::UnknownKey(key, schemas) => {
                 let around = self.tree.parent(node)?;
@@ -238,7 +240,11 @@ impl Words<'_, '_, '_> {
                 if self.checker.role == Role::Patch && !is_wrong() {
                     return None;
                 }
-                meant = self.meant(around, key, schemas);
+                let meant = self.meant(around, key, schemas);
+                cure = match &meant {
+                    Some(name) => Some(name_cure(name)),
+                    None => self.right_place(around, key).map(Cure::Around),
+                };
                 let message = format!("{} is no key of {}.", shown(key), self.place_name(around));
                 let fix = match &meant {
                     Some(name) => format!("Did you mean {}?", shown(name)),
@@ -263,16 +269,19 @@ impl Words<'_, '_, '_> {
                     shown(key),
                     keys(others)
                 );
+                cure = Some(self.missing_keys(node, others));
                 (Rule::MissingKey, self.start(node), message, "Add it.".into())
             }
             Mistake::WrongType(wanted) => {
-                let wanted = one_of(wanted.iter().map(|one| one.words()));
-                let message = format!("{} is {}, but it has to be {wanted}.", name(), self.type_of(node));
-                (Rule::WrongType, node, message, self.fix_of_type(node, &found.mistake))
+                let words = one_of(wanted.iter().map(|one| one.words()));
+                let message = format!("{} is {}, but it has to be {words}.", name(), self.type_of(node));
+                cure = self.is_above_its_entries(node, wanted).then_some(Cure::Inside);
+                (Rule::WrongType, node, message, self.fix_of_type(node, wanted))
             }
             Mistake::WrongValue(allowed) => {
                 let message = format!("{} has a value that is not allowed.", name());
-                meant = self.meant_value(node, allowed);
+                let meant = self.meant_value(node, allowed);
+                cure = meant.as_deref().map(name_cure);
                 let fix = match &meant {
                     Some(value) => format!("Did you mean {}?", in_words(value)),
                     None => fix_of_value(allowed),
@@ -348,11 +357,39 @@ impl Words<'_, '_, '_> {
                 )
             }
         };
-        let finding = finding_at(self.tree, rule, place, message, fix);
-        Some(match meant {
-            Some(name) => with_name(finding, &name),
-            None => finding,
+        Some(Finding {
+            cure,
+            ..finding_at(self.tree, rule, place, message, fix)
         })
+    }
+
+    fn missing_keys(&self, map: NodeId, names: &[String]) -> Cure {
+        let key = |name: &String| {
+            let (value, is_text) = self.checker.only_value(map, name).unzip();
+            MissingKey {
+                name: name.clone(),
+                value,
+                is_text: is_text.unwrap_or(false),
+            }
+        };
+        Cure::Keys(names.iter().map(key).collect())
+    }
+
+    /// The path of a key in the map around, if only that one has such a key.
+    fn right_place(&self, map: NodeId, key: &str) -> Option<Path> {
+        if self.checker.all_names(map).contains(key) {
+            return None;
+        }
+        let around = self.checker.belongs_around(map, key)?;
+        Some(self.checker.places.path(around).join(Step::Key(key.into())))
+    }
+
+    /// True for an empty value that is probably empty because the lines below it have too few spaces.
+    fn is_above_its_entries(&self, node: NodeId, wanted: &[Type]) -> bool {
+        let is_collection = |one: &Type| matches!(one, Type::Map | Type::List);
+        self.tree.node(node).style == Style::Empty
+            && !self.checker.places.is_last(node)
+            && wanted.iter().any(is_collection)
     }
 
     /// Such as `spec in a Deployment`.
@@ -428,7 +465,11 @@ impl Words<'_, '_, '_> {
             None if rest.len() == 1 => "Add it.".into(),
             None => "Add them.".into(),
         };
-        Some(finding_at(self.tree, Rule::MissingKey, self.start(map), message, fix))
+        let is_typing_mistake = rest.iter().find_map(similar).is_some();
+        Some(Finding {
+            cure: (!is_typing_mistake).then(|| self.missing_keys(map, &rest)),
+            ..finding_at(self.tree, Rule::MissingKey, self.start(map), message, fix)
+        })
     }
 
     /// The free key of the map that is closest to this one.
@@ -485,20 +526,14 @@ impl Words<'_, '_, '_> {
         }
     }
 
-    fn fix_of_type(&self, node: NodeId, mistake: &Mistake) -> String {
-        let Mistake::WrongType(wanted) = mistake else {
-            return String::new();
-        };
+    fn fix_of_type(&self, node: NodeId, wanted: &[Type]) -> String {
         let wants = |one: Type| wanted.contains(&one);
         let own = self.tree.node(node);
         let text = self.tree.value(node);
         let is_quoted = matches!(own.style, Style::Single | Style::Double);
         let without_quotes = || Single::of(self.tree, node, read(&text).yaml12);
         match own.kind {
-            _ if own.style == Style::Empty
-                && !self.checker.places.is_last(node)
-                && (wants(Type::Map) || wants(Type::List)) =>
-            {
+            _ if self.is_above_its_entries(node, wanted) => {
                 "If the next line belongs to it, indent that line more. Otherwise add the value, or remove the key."
             }
             _ if self.tree.is_tagged(node, "null") => "Add the value, or remove the key.",

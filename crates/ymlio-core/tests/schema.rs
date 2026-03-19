@@ -722,7 +722,7 @@ fn a_typing_mistake_comes_with_the_right_name() {
     let meant = found
         .findings
         .iter()
-        .map(|finding| finding.meant.as_ref().map(|meant| meant.name.as_str()));
+        .map(|finding| finding.meant().map(|meant| meant.name.as_str()));
     assert_eq!(meant.collect::<Vec<_>>(), [Some("replicas"), None]);
 }
 

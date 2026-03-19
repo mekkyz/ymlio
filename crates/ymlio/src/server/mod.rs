@@ -4,6 +4,7 @@ mod actions;
 mod completion;
 mod findings;
 mod hover;
+mod keys;
 mod message;
 mod rename;
 mod schemas;

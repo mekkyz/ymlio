@@ -268,7 +268,9 @@ belongs at the cursor, you get no offers. There are none for a file that names a
 | a colour such as `#fff`, or a star as in `*.example.com` | the same in quotes |
 | an invisible character | to delete it, or a normal space in its place |
 | a key, a value or a name with a typing mistake, such as `replcias` | the right one, if the finding asks "Did you mean ...?" |
-| a warning, or a finding of a schema | a comment such as `# ymlio: ignore boolean-word`, which allows it on this line |
+| a map that needs a key, such as `runs-on` | to add it. If the schema allows only one value, that is there too, otherwise the place stays empty for you |
+| a key with too many or too few spaces in front | the right number, together with the lines that belong to it |
+| a warning, or a finding of a schema | a comment such as `# ymlio: ignore boolean-word`, which allows it on this line or in this text |
 
 A repair is a guess, so nothing changes before you ask for it. If it changes more than one line, it says how many. Only your editor writes
 the file, and its key for undo works as always. The first repair is the one that `ymlio lint FILE --repair` writes. In a merge conflict, that
@@ -278,8 +280,9 @@ In a file with a `syntax` mistake, only the mistake has offers, and an invisible
 several findings, the offers for the one at the cursor come first, and only the ten closest ones have offers.
 
 There are no quotes for a key such as `on`, for a value over several lines and for one that an alias uses in another place. A JSON file
-gets no comments, and no repair if a `//` could be a comment or a part of a text. A file over 2 MB gets only repairs, and so does one with a
-character such as U+2028, which ends a line for some programs.
+only gets a comment if comments are usual there, as in `tsconfig.json`, and no repair if a `//` could be a comment or a part of a text. A
+file over 2 MB gets only repairs, and so does one with a character such as U+2028, which ends a line for some programs.
+
 A note about a template has no offers, and a value in a template has no explanation. A file with the old line ends of Mac OS 9 gets no
 offers at all, and neither does an editor that does not say that it can apply such changes, such as Kate.
 

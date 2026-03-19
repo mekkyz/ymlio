@@ -521,6 +521,29 @@ impl<'s, 't> Checker<'s, 't> {
             .filter(|around| self.all_names(*around).contains(name))
     }
 
+    /// The only value that a key of a map can have, and whether it is a text.
+    pub(super) fn only_value(&self, map: NodeId, key: &str) -> Option<(String, bool)> {
+        let schemas = self.maps.get(&map)?.iter();
+        let rules = schemas.map(|at| self.book.rules(*at));
+        let mut open: Vec<At> = rules.filter_map(|rules| rules.properties.get(key).copied()).collect();
+        let (mut seen, mut found) = (HashSet::new(), None);
+        while let Some(at) = open.pop().filter(|_| seen.len() < super::DEEPEST) {
+            if !seen.insert(at) {
+                continue;
+            }
+            let rules = self.book.rules(at);
+            open.extend(rules.reference.iter().filter_map(|target| target.as_ref().ok()));
+            open.extend(&rules.all);
+            for only in rules.allowed.iter().filter_map(|allowed| allowed.only.as_ref()) {
+                if found.as_ref().is_some_and(|known| known != only) {
+                    return None;
+                }
+                found = Some(only.clone());
+            }
+        }
+        found
+    }
+
     /// All keys that the schemas of a map know, whatever form is meant.
     pub(super) fn all_names(&self, map: NodeId) -> Rc<BTreeSet<String>> {
         self.names(self.maps.get(&map).into_iter().flatten())

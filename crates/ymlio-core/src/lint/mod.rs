@@ -19,6 +19,7 @@ use crate::gitlab::line_key;
 use crate::lines::{lines, slice};
 use crate::parser::template::has_marks;
 use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, parse_json, parse_with};
+use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
 use crate::reader::Meaning;
 use crate::suggest::closest;
@@ -291,6 +292,32 @@ pub struct Meant {
     pub text: String,
 }
 
+/// A key that a map has to have.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MissingKey {
+    /// Its name.
+    pub name: String,
+    /// The only value that the schema allows.
+    pub value: Option<String>,
+    /// True if this value is a text, and not a number or a switch.
+    pub is_text: bool,
+}
+
+/// What repairs a finding.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Cure {
+    /// Another name, because this one is probably a typing mistake.
+    Name(Meant),
+    /// Quotes around the value.
+    Quotes,
+    /// These keys are missing in the map.
+    Keys(Vec<MissingKey>),
+    /// The key belongs to a map around this one, where it has this path.
+    Around(Path),
+    /// The entries below an empty value belong into it.
+    Inside,
+}
+
 /// One finding.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Finding<AnyRule = Rule> {
@@ -304,14 +331,22 @@ pub struct Finding<AnyRule = Rule> {
     pub message: String,
     /// One sentence on what to do.
     pub fix: String,
-    /// Set if this is probably a typing mistake.
-    pub meant: Option<Meant>,
-    /// True if quotes around the value are the only repair.
-    pub needs_quotes: bool,
+    /// What repairs it, if only one thing does.
+    pub cure: Option<Cure>,
     /// The line hash of GitHub code scanning, set by [`lint`] but not by [`check`].
     pub line_hash: String,
     /// The [`line_key`] of the line, set by [`lint`] but not by [`check`].
     pub line_key: u64,
+}
+
+impl<AnyRule> Finding<AnyRule> {
+    /// The right name for a typing mistake.
+    pub fn meant(&self) -> Option<&Meant> {
+        match &self.cure {
+            Some(Cure::Name(meant)) => Some(meant),
+            _ => None,
+        }
+    }
 }
 
 /// The result for one file.
@@ -547,8 +582,7 @@ fn about_the_file(place: Place, message: impl Into<String>, fix: &str) -> Findin
         end: place,
         message: message.into(),
         fix: fix.into(),
-        meant: None,
-        needs_quotes: false,
+        cure: None,
         line_hash: String::new(),
         line_key: 0,
     }
@@ -952,8 +986,7 @@ impl<'tree> Linter<'tree, '_> {
                     end: self.lines.place_behind(text, place, trap.span.end as usize),
                     message: trap.message,
                     fix: trap.fix,
-                    meant: None,
-                    needs_quotes: trap.needs_quotes,
+                    cure: trap.needs_quotes.then_some(Cure::Quotes),
                     line_hash: String::new(),
                     line_key: 0,
                 }

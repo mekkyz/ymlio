@@ -1,8 +1,8 @@
 //! Names that a file gives in one place and uses in another one, such as the jobs of a workflow and `needs`.
 
 use super::kinds::Kinds;
-use super::report::{Rule, finding_at};
-use crate::lint::{Finding, Meant, add_line_hashes};
+use super::report::{Rule, finding_at, name_cure};
+use crate::lint::{Cure, Finding, Meant, add_line_hashes};
 use crate::suggest::{closest, path_of};
 use crate::text::listed;
 use crate::tree::{Kind, NodeId, Tree};
@@ -156,10 +156,12 @@ fn finding(tree: &Tree, used: &Use) -> Finding<Rule> {
     };
     let mut finding = finding_at(tree, Rule::UnknownName, used.node, message, fix);
     let value = tree.value(used.node);
-    finding.meant = similar.map(|name| Meant {
-        name: name.into(),
-        // behind the name of a volume stands its place
-        text: format!("{name}{}", value.strip_prefix(&*used.name).unwrap_or_default()),
+    finding.cure = similar.map(|name| {
+        Cure::Name(Meant {
+            name: name.into(),
+            // behind the name of a volume stands its place
+            text: format!("{name}{}", value.strip_prefix(&*used.name).unwrap_or_default()),
+        })
     });
     finding
 }
@@ -395,10 +397,7 @@ fn other_labels(tree: &Tree, object: NodeId, kind: &str) -> Vec<Finding<Rule>> {
                 None => "Both need the same labels.".to_string(),
             };
             let mut finding = finding_at(tree, Rule::UnknownName, wanted.key, message, fix);
-            finding.meant = similar.map(|name| Meant {
-                name: name.into(),
-                text: name.into(),
-            });
+            finding.cure = similar.map(name_cure);
             finding
         });
         Some(found.collect())

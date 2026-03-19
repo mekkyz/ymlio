@@ -1255,12 +1255,7 @@ fn a_comment_can_allow_a_value() {
         assert!(offers_with("Allow", text, line).is_empty(), "{text:?}");
     }
     // no comment can be there, and an error stays one
-    for (text, line) in [
-        ("a: |\n  x\u{200b}\n", 1),
-        ("a: *x\n", 0),
-        ("a: \"\n", 0),
-        ("a: {{ \"x\n  y\" }}\n", 0),
-    ] {
+    for (text, line) in [("a: *x\n", 0), ("a: \"\n", 0), ("a: {{ \"x\n  y\" }}\n", 0)] {
         assert!(offers_with("Allow", text, line).is_empty(), "{text:?}");
     }
     let mut editor = start(&[]);
@@ -1268,7 +1263,7 @@ fn a_comment_can_allow_a_value() {
         ("file:///t.json", "yaml"),
         ("file:///T.JSON", "yaml"),
         ("untitled:1", "json"),
-        ("untitled:2", "jsonc"),
+        ("untitled:2", "jsonl"),
     ] {
         editor.open(uri, language, "{\"a\": 1, \"a\": 2}\n");
         assert_eq!(editor.findings(uri).len(), 1);
@@ -1689,6 +1684,236 @@ fn a_wrong_name_is_not_offered_if_more_would_change() {
         let offers = offers_in(uri, text, line);
         assert!(
             offers.iter().all(|(title, _)| title.starts_with("Allow ")),
+            "{offers:?}"
+        );
+    }
+}
+
+#[test]
+fn a_missing_key_is_added_and_its_value_only_if_there_is_one() {
+    let place = Workplace::new(&[(
+        "schema.json",
+        "{\"required\": [\"type\", \"port\"], \"properties\": {\"type\": {\"const\": \"3\"}, \"port\": {\"enum\": [80]},
+        \"sub\": {\"required\": [\"on\", \"x\", \"y\"], \"properties\": {\"on\": {\"$ref\": \"#/$defs/on\"}}}},
+        \"$defs\": {\"on\": {\"const\": true}}}",
+    )]);
+    let own = "# yaml-language-server: $schema=schema.json\n";
+    for (name, text, line, title, expected) in [
+        (
+            ".github/workflows/a.yml",
+            "on: push\njobs:\n  a: # why\n    steps:\n      - run: x\n  # the end\n".to_string(),
+            2,
+            "Add runs-on, its value is still missing",
+            "on: push\njobs:\n  a: # why\n    steps:\n      - run: x\n    runs-on:\n  # the end\n".to_string(),
+        ),
+        (
+            "pod.yml",
+            "apiVersion: v1\r\nkind: Pod\r\nspec: {containers: [{image: x}]}\r\n".into(),
+            2,
+            "Add name, its value is still missing",
+            "apiVersion: v1\r\nkind: Pod\r\nspec: {containers: [{image: x, name: }]}\r\n".into(),
+        ),
+        (
+            "own.yml",
+            format!("{own}a: 1\n"),
+            1,
+            "Add type: 3 and port: 80",
+            format!("{own}a: 1\ntype: \"3\"\nport: 80\n"),
+        ),
+        (
+            "own.yml",
+            format!("{own}type: \"3\"\nport: 80\nsub:\n  a: 1\n"),
+            3,
+            "Add on: true, x and y, the values of x and y are still missing",
+            format!("{own}type: \"3\"\nport: 80\nsub:\n  a: 1\n  \"on\": true\n  x:\n  \"y\":\n"),
+        ),
+    ] {
+        let mut editor = start_in(&place, "", &[]);
+        let uri = address(&place, name);
+        editor.open(&uri, "yaml", &text);
+        let offers = editor.actions(&uri, (line, 0), (line, 0), None);
+        assert_eq!(offers[0].title, title);
+        assert_eq!(editor.applied(&offers[0]), expected, "{title}");
+        // there is nothing more to add now
+        editor.change(&uri, &expected);
+        let offers = editor.actions(&uri, (line, 0), (line, 0), None);
+        assert!(
+            !offers.iter().any(|offer| offer.title.starts_with("Add ")),
+            "{offers:?}"
+        );
+        bye(editor);
+    }
+}
+
+#[test]
+fn an_editor_can_jump_to_the_empty_place() {
+    let kinds = json!({"codeActionKind": {"valueSet": ["quickfix"]}});
+    let literals = json!({"codeAction": {"codeActionLiteralSupport": kinds}});
+    let edits = json!({"workspaceEdit": {"documentChanges": true, "snippetEditSupport": true}});
+    let mut editor = Editor::start(env!("CARGO_BIN_EXE_ymlio"), &["lsp"]);
+    editor.hello(json!({"workspace": edits, "textDocument": literals}));
+    let pod = "apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - image: x\n      env: [{value: \"$1}\"}]\n";
+    editor.open("file:///pod.yml", "yaml", pod);
+    let snippet = |editor: &mut Editor, line: usize| {
+        let place = json!({"line": line, "character": 0});
+        let answer = editor.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": {"uri": "file:///pod.yml"}, "range": {"start": (&place), "end": (&place)},
+                "context": {"diagnostics": []}
+            }),
+        );
+        let edit = answer.get("result").list()[0].get("edit.documentChanges").list()[0]
+            .get("edits")
+            .list()[0]
+            .clone();
+        assert!(!edit.has("newText"), "{edit}");
+        assert_eq!(edit.get("snippet.kind").text(), "snippet");
+        edit.get("snippet.value").text().to_string()
+    };
+    assert_eq!(snippet(&mut editor, 4), "      name: $1\n");
+    assert_eq!(snippet(&mut editor, 5), ", name: $1");
+    bye(editor);
+}
+
+#[test]
+fn a_key_moves_to_the_map_that_it_belongs_to() {
+    for (uri, text, line, title, expected) in [
+        (
+            COMPOSE,
+            "services:\n  web:\n    build:\n      context: .\n      # why\n      restart: always\n\n      labels:\n        a: |\n          x\n  db: {image: y}\n",
+            5,
+            "Write 4 spaces before restart and tty instead of 6, so they belong to services.web (3 lines change)",
+            "services:\n  web:\n    build:\n      context: .\n    # why\n    restart: always\n\n    tty: true\n  db: {image: y}\n",
+        ),
+        (
+            COMPOSE,
+            "services:\r\n  web:\r\n    build:\r\n      tty: true # why\r\n      context: .\r\n  db: {image: y}\r\n",
+            3,
+            "Move tty to services.web (2 lines change)",
+            "services:\r\n  web:\r\n    build:\r\n      context: .\r\n    tty: true # why\r\n  db: {image: y}\r\n",
+        ),
+        (
+            WORKFLOW,
+            "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n    - run: |\n        a\n\n        b\n      needs: b\n  b: {runs-on: x, steps: [{run: y}]}\n",
+            9,
+            "Write 4 spaces before needs instead of 6, so it belongs to jobs.a",
+            "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n    - run: |\n        a\n\n        b\n    needs: b\n  b: {runs-on: x, steps: [{run: y}]}\n",
+        ),
+        (
+            COMPOSE,
+            "services:\n  web:\n  image: nginx # why\n  command: |\n    a\n\n      b\n  db:\n    image: y\n",
+            1,
+            "Write 4 spaces before image and command instead of 2, so they belong to services.web (4 lines change)",
+            "services:\n  web:\n    image: nginx # why\n    command: |\n      a\n\n        b\n  db:\n    image: y\n",
+        ),
+        (
+            COMPOSE,
+            "services:\nweb:\n    image: nginx\nvolumes: {}\n",
+            0,
+            "Write 2 spaces before web instead of 0, so it belongs to services (2 lines change)",
+            "services:\n  web:\n      image: nginx\nvolumes: {}\n",
+        ),
+    ] {
+        let text = text.replace("labels:\n        a: |\n          x\n", "tty: true\n");
+        let offers = offers_in(uri, &text, line);
+        let offers: Vec<_> = offers
+            .iter()
+            .filter(|(title, _)| !title.starts_with("Allow "))
+            .collect();
+        assert_eq!(offers, [&(title.to_string(), expected.to_string())]);
+    }
+}
+
+#[test]
+fn a_key_stays_if_something_else_would_be_wrong_then() {
+    for (uri, text, line) in [
+        // the key is there already
+        (
+            COMPOSE,
+            "services:\n  web:\n    build:\n      context: .\n      tty: true\n    tty: true\n",
+            4,
+        ),
+        // a template writes its own spaces
+        (
+            COMPOSE,
+            "services:\n  web:\n    build:\n      context: .\n      labels:\n        {{- x | nindent 8 }}\n      tty: true\n",
+            6,
+        ),
+        // the map has brackets
+        (COMPOSE, "services:\n  web:\n  image: {a: 1}\n", 1),
+        // JSON has no empty value
+        (
+            "file:///pod.yml",
+            "{\"apiVersion\": \"v1\", \"kind\": \"Pod\", \"spec\": {\"containers\": [{\"image\": \"x\"}]}}\n",
+            0,
+        ),
+        (
+            "file:///pod.json",
+            "{\"apiVersion\": \"v1\", \"kind\": \"Pod\", \"spec\": {\"containers\": [{\"image\": \"x\"}]}}\n",
+            0,
+        ),
+    ] {
+        let offers = offers_in(uri, text, line);
+        assert!(
+            offers.iter().all(|(title, _)| title.starts_with("Allow ")),
+            "{offers:?}"
+        );
+    }
+}
+
+#[test]
+fn a_comment_can_allow_what_is_in_a_text_over_several_lines() {
+    let place = Workplace::new(&[]);
+    for (name, text, line, title, expected) in [
+        (
+            "a.yml",
+            "a: |\n  x\u{200b}\n  y\u{202e}\nb: no\n",
+            2,
+            "Allow all 2 in this text with # ymlio: ignore invisible-character",
+            "a: | # ymlio: ignore invisible-character\n  x\u{200b}\n  y\u{202e}\nb: no\n",
+        ),
+        (
+            "a.yml",
+            "a:\r\n  - b: x\r\n      y\u{200b}\r\n    c: no\r\n",
+            2,
+            "Allow it in this text with # ymlio: ignore invisible-character above it",
+            "a:\r\n  # ymlio: ignore invisible-character\r\n  - b: x\r\n      y\u{200b}\r\n    c: no\r\n",
+        ),
+        (
+            "a.yml",
+            "- a\n  - b\n",
+            1,
+            "Allow it in this text with # ymlio: ignore list-in-text above it",
+            "# ymlio: ignore list-in-text\n- a\n  - b\n",
+        ),
+        (
+            "tsconfig.json",
+            "{\n  \"a\": 1.10,\n  \"b\": 1\n}\n",
+            1,
+            "Allow it on this line with // ymlio: ignore lost-zero",
+            "{\n  \"a\": 1.10, // ymlio: ignore lost-zero\n  \"b\": 1\n}\n",
+        ),
+        (
+            "a.json",
+            "{\n  // why\n  \"a\": 1.10 // ymlio: ignore rounded-number\n}\n",
+            2,
+            "Allow it on this line with // ymlio: ignore rounded-number, lost-zero",
+            "{\n  // why\n  \"a\": 1.10 // ymlio: ignore rounded-number, lost-zero\n}\n",
+        ),
+    ] {
+        let offers = offers_in(&format!("file:///{name}"), text, line);
+        let offers: Vec<_> = offers.iter().filter(|(title, _)| title.starts_with("Allow ")).collect();
+        assert_eq!(offers, [&(title.to_string(), expected.to_string())]);
+        place.write(name, expected);
+        let rule = title.rsplit([' ', ',']).find(|word| word.contains('-')).unwrap();
+        let left = place.run(&["lint", name]).output;
+        assert!(!left.contains(rule), "{left}");
+    }
+    for name in ["a.json", "package.json"] {
+        let offers = offers_in(&format!("file:///{name}"), "{\n  \"a\": 1.10\n}\n", 1);
+        assert!(
+            !offers.iter().any(|(title, _)| title.starts_with("Allow ")),
             "{offers:?}"
         );
     }

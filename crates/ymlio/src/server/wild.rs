@@ -179,6 +179,17 @@ fn check(
     if !is_of_lint {
         after.extend(compare(&changed));
     }
+    let lint = |findings: &[Found]| findings.iter().filter(|finding| finding.is_of_lint).count();
+    let is_about_keys = ["Add ", "Move "].iter().any(|start| title.starts_with(start)) || title.contains(", so ");
+    if is_about_keys && !is_of_lint {
+        // an empty value has a finding of its own
+        let is_read = parse_as(&changed, json).problems().is_empty();
+        assert!(
+            is_read && lint(&after) <= lint(findings),
+            "{title}: {text:?} {changed:?}"
+        );
+        return;
+    }
     if title.starts_with("Write ") && !is_of_lint {
         // the right name can lead to more findings, because its value is compared now
         let (at, _) = range(text, solved[0].get("range").unwrap());
@@ -187,7 +198,6 @@ fn check(
             findings.iter().any(is_same) && !after.iter().any(is_same),
             "{title}: {text:?} {changed:?}"
         );
-        let lint = |findings: &[Found]| findings.iter().filter(|finding| finding.is_of_lint).count();
         assert!(lint(&after) <= lint(findings), "{title}: {text:?} {changed:?}");
         return;
     }
@@ -202,8 +212,9 @@ fn check(
     let on_line = |findings: &[&Found]| findings.iter().filter(|finding| finding.line == line).count();
     if title.starts_with("Allow ") {
         let gone = findings.len() - after.len();
+        let is_in_a_text = title.contains(" in this text ");
         assert!(
-            gone > 0 && on_line(&after) + gone == on_line(&findings),
+            gone > 0 && (is_in_a_text || on_line(&after) + gone == on_line(&findings)),
             "{title}: {text:?}"
         );
         assert!(
@@ -290,6 +301,17 @@ mod tests {
     use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    /// Each text has a server of its own, so they need not wait for each other.
+    fn play_all<Text: Sync>(texts: &[Text], play: impl Fn(&Text) + Sync) {
+        let next = AtomicUsize::new(0);
+        let work = || {
+            while let Some(text) = texts.get(next.fetch_add(1, Ordering::Relaxed)) {
+                play(text);
+            }
+        };
+        std::thread::scope(|scope| (0..4).for_each(|_| drop(scope.spawn(work))));
+    }
+
     /// The texts that once broke the library or the server.
     #[test]
     fn offers_help_in_every_difficult_text() {
@@ -309,22 +331,17 @@ mod tests {
                 }
             }
         }
-        // each text has a server of its own
-        let next = AtomicUsize::new(0);
-        let work = || {
-            while let Some((path, content)) = texts.get(next.fetch_add(1, Ordering::Relaxed)) {
-                println!("{}", path.display());
-                play_input(content);
-            }
-        };
-        std::thread::scope(|scope| (0..4).for_each(|_| drop(scope.spawn(work))));
+        play_all(&texts, |(path, content)| {
+            println!("{}", path.display());
+            play_input(content);
+        });
         let count = texts.len();
         assert!(count > 50, "{count}");
     }
 
     #[test]
     fn offers_help_in_small_texts() {
-        for text in [
+        let texts = [
             "a: no\n",
             "a: \u{202e}*\u{200b}x\nb:\n  no\n",
             "a: \u{200b}# x\nb: [x, \u{200b}]\nc: \u{200b}|\n",
@@ -363,9 +380,14 @@ mod tests {
             "apiVersion: v1\nkind: Pdo\nmetadata: {nmae: x} # ymlio: ignore lost-zero\n---\napiVesion: v1\nkind: Pod\nmetadata: {}\n",
             "apiVersion: apps/v1\nkind: Deployment\nspec:\n  ? replcias\n  : 1\n  \"tempalte\": &x {spce: 1}\n  z: *x\n",
             "{\"apiVersion\": \"v1\", \"kind\": \"Pod\", \"spce\": {\"containres\": []}, \"x\": 1}\n",
+            "services:\n  web:\n    build:\n      context: .\n      restart: x\n      # why\n      tty: true\n  db:\n  image: |\n   y\n  ports: [\n80]\n",
+            "services:\r\n  web:\r\n    build: {context: ., restart: no}\r\n    healthcheck:\r\n      restart: no\r\n\r\n      test: x\r\n",
+            "on: push\njobs:\n  a:\n    steps:\n    - run: x\n      needs: b\n  b: {}\n",
+            "apiVersion: v1\nkind: Pod\nmetadata: {name: x}\nspec: {containers: [{image: x}, {}]}\n",
+            "a: \"x\n  \u{200b}\"\nb: >-\n  \u{200b}\n\n  \u{202e}\n- c\n",
+            "- a\n  - b\u{200b}\n- c: x\n    y\u{200b}\n  d: 'z\n\n  \u{200b}'\n",
             "{{- if .Values.a }}\napiVersion: v1\nkind: Pod\nspce: {{ .Values.b }}\nspec: {restartPolicy: Alway}\n{{- end }}\n",
-        ] {
-            play_input(text.as_bytes());
-        }
+        ];
+        play_all(&texts, |text| play_input(text.as_bytes()));
     }
 }
