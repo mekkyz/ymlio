@@ -321,6 +321,7 @@ $ ymlio lint compose.yml --format json 2> /dev/null
     "document": null,
     "path": "services.web.environment.DEBUG",
     "meant": null,
+    "missing": [],
     "changes": [],
     "command": null
   }
@@ -333,8 +334,9 @@ $ ymlio lint compose.yml --format json 2> /dev/null
 |---|---|
 | `document`, `path` | the key or the value, as for `get`. `path` is null if the finding is about the text of the file, such as a missing quote |
 | `meant` | the name that was probably meant, or null |
+| `missing` | the keys that the map at `path` needs, otherwise `[]` |
 | `command` | the command that repairs it, for you to check. Null if ymlio knows none, if two are possible as in the example, or if it would show a value that the message does not show |
-| `changes` | what `command` changes, as for `set`, but without `old`. `new` is there if the text becomes another one, and `type` if only the type does. For a file that cannot be read, these are its lines, and `path` is null |
+| `changes` | what `command` changes, as for `set`, but without `old`. `new` is there if the text becomes another one, and `type` if only the type does. Without `new_line`, the command decides where the entry goes. For a file that cannot be read, these are its lines, and `path` is null |
 
 If more than 10 files cannot be read, only the first 10 have a `command`.
 

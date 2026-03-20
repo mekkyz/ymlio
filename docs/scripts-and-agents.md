@@ -129,6 +129,7 @@ $ ymlio validate new/compose.yml --format json 2> /dev/null
     "document": null,
     "path": "services.web.imgae",
     "meant": "image",
+    "missing": [],
     "changes": [
       {"path": "services.web.imgae", "change": "removed", "old_line": 3},
       {"path": "services.web.image", "change": "added", "new_line": 3}

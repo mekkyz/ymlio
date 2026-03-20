@@ -6,7 +6,7 @@ use crate::input::STANDARD_INPUT;
 use crate::places::document_names;
 use std::collections::HashMap;
 use std::rc::Rc;
-use ymlio_core::lint::{AnyRule, Cure, Finding, Rule};
+use ymlio_core::lint::{AnyRule, Cure, Finding, MissingKey, Rule};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::reader::{Meaning, read};
 use ymlio_core::{Json, Kind, NodeId, Path, Problem, Step, Tree, json};
@@ -38,9 +38,12 @@ pub(super) fn details<R: AnyRule>(name: &str, tree: &Tree, findings: &[Finding<R
             .as_ref()
             .filter(|place| is_known && place.is_clear)
             .and_then(|place| repair(name, tree, finding, place, document));
-        let meant = finding.meant().map(|meant| meant.name.as_str());
         let path = place.map(|place| place.path.to_string());
-        fields((document, path.as_deref()), meant, &repair.unwrap_or_default())
+        fields(
+            (document, path.as_deref()),
+            finding.cure.as_ref(),
+            &repair.unwrap_or_default(),
+        )
     });
     details.collect()
 }
@@ -63,7 +66,15 @@ pub(super) fn details_of_lint(name: &str, tree: &Tree, json: Json, findings: &[F
     details
 }
 
-fn fields((document, path): (Option<&String>, Option<&str>), meant: Option<&str>, repair: &Repair) -> Vec<String> {
+fn fields((document, path): (Option<&String>, Option<&str>), cure: Option<&Cure>, repair: &Repair) -> Vec<String> {
+    let meant = match cure {
+        Some(Cure::Name(meant)) => Some(meant.name.as_str()),
+        _ => None,
+    };
+    let missing: Vec<String> = match cure {
+        Some(Cure::Keys(keys)) => keys.iter().map(|key| json::string(&key.name)).collect(),
+        _ => Vec::new(),
+    };
     let text = |text: Option<&str>| text.map_or("null".into(), json::string);
     let changes = match repair.changes.as_slice() {
         [] => "[]".into(),
@@ -73,6 +84,7 @@ fn fields((document, path): (Option<&String>, Option<&str>), meant: Option<&str>
         format!("\"document\": {}", text(document.map(String::as_str))),
         format!("\"path\": {}", text(path)),
         format!("\"meant\": {}", text(meant)),
+        format!("\"missing\": [{}]", missing.join(", ")),
         format!("\"changes\": {changes}"),
         format!("\"command\": {}", text(repair.command.as_deref())),
     ]
@@ -105,37 +117,76 @@ fn repair<R: AnyRule>(
             r#"{{"path": {path}, "change": "changed", "old_line": {line}, {more}, "new_line": {new_line}}}"#
         )]
     };
-    if let Some(meant) = finding.meant().filter(|meant| meant.text == meant.name) {
-        let new = meant.name.as_str();
-        if place.is_key {
+    let removed = || {
+        let path = json::string(&path);
+        format!(r#"{{"path": {path}, "change": "removed", "old_line": {line}}}"#)
+    };
+    let added = |path: &Path, more: String| {
+        let path = json::string(&path.to_string());
+        format!(r#"{{"path": {path}, "change": "added"{more}}}"#)
+    };
+    match finding.cure.as_ref()? {
+        // the rest of it is a value of the file
+        Cure::Name(meant) if meant.text != meant.name => None,
+        Cure::Name(meant) if place.is_key => {
+            let new = meant.name.as_str();
             let (around, _) = place.path.split_last()?;
             if is_like_a_path(new, &path) || place.around.as_ref()?.count.contains_key(new) {
                 return None;
             }
-            let right = around.join(Step::Key(new.into())).to_string();
-            let [old, new_path] = [path.as_str(), right.as_str()].map(json::string);
-            return Some(Repair {
-                changes: vec![
-                    format!(r#"{{"path": {old}, "change": "removed", "old_line": {line}}}"#),
-                    format!(r#"{{"path": {new_path}, "change": "added", "new_line": {line}}}"#),
-                ],
+            let right = around.join(Step::Key(new.into()));
+            Some(Repair {
+                changes: vec![removed(), added(&right, format!(r#", "new_line": {line}"#))],
                 command: command(&["rename", name, &path, new]),
-            });
+            })
         }
-        // set would write a text in place of true
-        let is_text = matches!(read(new).yaml12, Meaning::Text);
-        return is_text.then(|| Repair {
-            changes: changed(format!(r#""new": {}"#, json::string(new))),
-            command: command(&["set", name, &path, new]),
-        });
+        Cure::Name(meant) => {
+            let new = meant.name.as_str();
+            // set would write a text in place of true
+            is_text(new).then(|| Repair {
+                changes: changed(format!(r#""new": {}"#, json::string(new))),
+                command: command(&["set", name, &path, new]),
+            })
+        }
+        Cure::Quotes => {
+            let value = tree.raw(tree.node(place.node).span);
+            let is_shown = finding.message.contains(value) || finding.fix.contains(value);
+            is_shown.then(|| Repair {
+                changes: changed(r#""type": "str""#.into()),
+                command: command(&["set", name, &path, value, "--text"]),
+            })
+        }
+        Cure::Keys(keys) => {
+            // without --text, set would read such a text as a number
+            let value = |key: &MissingKey| key.value.clone().filter(|value| key.is_text == is_text(value));
+            let new = |key: &MissingKey| Some((place.path.join(Step::Key(key.name.clone())), value(key)?));
+            let new = keys.iter().map(new).collect::<Option<Vec<_>>>()?;
+            let pairs: Vec<String> = new
+                .iter()
+                .flat_map(|(path, value)| [path.to_string(), value.clone()])
+                .collect();
+            let words: Vec<&str> = ["set", name]
+                .into_iter()
+                .chain(pairs.iter().map(String::as_str))
+                .collect();
+            let more = |value: &str| format!(r#", "new": {}"#, json::string(value));
+            Some(Repair {
+                changes: new.iter().map(|(path, value)| added(path, more(value))).collect(),
+                command: command(&words),
+            })
+        }
+        // move refuses a map with an action
+        Cure::Around(target) if !tree.is_template() && tree.find(place.document, target).is_err() => Some(Repair {
+            changes: vec![removed(), added(target, String::new())],
+            command: command(&["move", name, &path, &target.to_string()]),
+        }),
+        Cure::Around(_) | Cure::Inside => None,
     }
-    let value = tree.raw(tree.node(place.node).span);
-    let is_shown = finding.message.contains(value) || finding.fix.contains(value);
-    let is_wanted = finding.cure == Some(Cure::Quotes) && !place.is_key && is_shown;
-    is_wanted.then(|| Repair {
-        changes: changed(r#""type": "str""#.into()),
-        command: command(&["set", name, &path, value, "--text"]),
-    })
+}
+
+/// True if a program with YAML 1.2 reads the word as a text.
+fn is_text(word: &str) -> bool {
+    read(word).yaml12 == Meaning::Text
 }
 
 /// True if rename would ask whether the whole path is meant and not only the new name.

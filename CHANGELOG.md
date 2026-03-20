@@ -16,8 +16,9 @@ What changed for users of ymlio, the newest version first.
   `depends_on`. It also offers a comment that allows the finding, as for the ones of `lint`.
 - Your editor offers to add a key that is missing, such as `runs-on`, and to move a key with too many or too few spaces to the map that it
   belongs to.
-- With `--format json`, each finding of `lint` and `validate` has its path, the name that was probably meant, and the command that repairs
-  it with what it changes: `document`, `path`, `meant`, `changes` and `command` ([more](docs/programs.md#json)).
+- With `--format json`, each finding of `lint` and `validate` has its path, the name that was probably meant, the keys that are missing, and
+  the command that repairs it with what it changes: `document`, `path`, `meant`, `missing`, `changes` and `command`
+  ([more](docs/programs.md#json)).
 - A comment such as `# ymlio: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text. Your editor
   offers it there, and `// ymlio: ignore lost-zero` in JSON with comments.
 - If you add a folder to a window of your editor, a schema in it is read at once, and no longer after the next start.
