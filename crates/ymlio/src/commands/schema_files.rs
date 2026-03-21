@@ -55,6 +55,8 @@ impl SchemaFile {
 
 /// The schema, and the files next to it that it needs.
 pub(super) fn read_schema(call: &Call, place: &str) -> Result<Vec<SchemaFile>> {
+    let file = without_scheme(place);
+    let place = file.as_deref().unwrap_or(place);
     if place.contains("://") {
         let failure = Failure::new(format!("{place} is an address, and ymlio never goes online"));
         let words = shell_word(place);
@@ -161,6 +163,11 @@ pub(crate) fn named_in(tree: &Tree) -> Option<(Span, String)> {
         Some((comment.span, name.to_string()))
     });
     names.next()
+}
+
+/// The path behind `file:///home/a/schema.json`. `None` for a path, and for an address on another computer.
+pub(super) fn without_scheme(address: &str) -> Option<String> {
+    crate::server::place_of(address, cfg!(windows)).filter(|place| !place.starts_with("//"))
 }
 
 /// The address that the schema gives itself.

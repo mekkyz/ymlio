@@ -175,7 +175,7 @@ fn folders_in(list: Option<Field>) -> Vec<PathBuf> {
 
 /// The path behind an address such as `file:///home/a%20b/web.yml` or `file:///c%3A/web.yml`. `None` for a text without a file. A
 /// file on another computer gets a path such as `//server/share/web.yml`, which only Windows can open.
-fn place_of(uri: &str, is_windows: bool) -> Option<String> {
+pub(crate) fn place_of(uri: &str, is_windows: bool) -> Option<String> {
     let place = without_escapes(uri.strip_prefix("file://")?)?;
     let has_drive = |place: &str| matches!(place.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic());
     let (host, path) = place.split_at(place.find(['/', '\\']).unwrap_or(place.len()));

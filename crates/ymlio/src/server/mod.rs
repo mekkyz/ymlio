@@ -15,6 +15,7 @@ use crate::failure::Answer;
 use actions::{Found, Kept, closest};
 use findings::{Abilities, Shown};
 use message::{Field, Incoming, Places, parse, read, repaired};
+pub(crate) use schemas::place_of;
 use schemas::{Fit, Schemas};
 use std::collections::BTreeMap;
 use std::io::Write as _;

@@ -2,6 +2,7 @@
 
 use crate::command_line::shell_word;
 use crate::input::json_of;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 use ymlio_core::compare::{Data, compare};
@@ -111,6 +112,89 @@ pub(crate) fn is_safe(tree: &Tree, repair: &Repair, json: Json) -> bool {
 }
 
 fn explain_as(name: &str, tree: &Tree, is_written: bool) -> Option<Broken> {
+    let mut broken = with_values(name, tree, is_written)?;
+    let repairs = tree.repairs();
+    let causes = repairs.iter().flat_map(|repair| &repair.causes);
+    let causes = tree.problems().first().into_iter().chain(causes);
+    let mut places: BTreeSet<(&str, usize)> = causes
+        .filter_map(|cause| Some((tree.text(), cause.place?.line)))
+        .collect();
+    // what is left after the best repair is named too, with its line there
+    if let Some(best) = repairs.first() {
+        let left = tree.read_again(&best.text).unknown_aliases();
+        places.extend(
+            left.iter()
+                .filter_map(|left| Some((best.text.as_str(), left.place?.line))),
+        );
+    }
+    for (text, line) in places.into_iter().filter(|(text, line)| is_secret(text, *line)) {
+        let secret = value_of(text, line);
+        broken.message = without(&broken.message, secret);
+        for row in &mut broken.rows {
+            if let Row::Text(text) | Row::Stop(text) | Row::Tip(text) = row {
+                *text = without(text, secret);
+            }
+        }
+    }
+    Some(broken)
+}
+
+/// True if this line, the one above it or a key around it is called like a password, as in `- name: DB_PASSWORD` above `value: x`.
+fn is_secret(text: &str, line: usize) -> bool {
+    const WORDS: [&str; 9] = [
+        "password",
+        "passwd",
+        "passphrase",
+        "secret",
+        "token",
+        "credential",
+        "apikey",
+        "api_key",
+        "private",
+    ];
+    let has_word = |line: &str| {
+        let line = line.to_lowercase().replace('-', "_");
+        WORDS.iter().any(|word| line.contains(word))
+    };
+    let column = |line: &str| line.len() - line.trim_start().len();
+    let mut above = text.lines().take(line).collect::<Vec<_>>().into_iter().rev();
+    let Some(own) = above.next() else { return false };
+    let mut above = above.filter(|line| !line.trim().is_empty()).peekable();
+    if has_word(own) || above.peek().is_some_and(|line| has_word(line)) {
+        return true;
+    }
+    let mut start = column(own);
+    above.any(|line| {
+        let is_around = column(line) < start;
+        start = start.min(column(line));
+        is_around && has_word(line)
+    })
+}
+
+/// What stands behind the key of a line.
+fn value_of(text: &str, line: usize) -> &str {
+    let line = text.lines().nth(line.saturating_sub(1)).unwrap_or_default();
+    let value = line.split_once([':', '=']).or_else(|| line.trim().split_once(' '));
+    value
+        .map_or(line, |(_, value)| value)
+        .trim_matches([' ', '\t', '"', '\''])
+}
+
+/// A message without a value, also if it shows only the start of it.
+fn without(message: &str, secret: &str) -> String {
+    const SHORTEST: usize = 4;
+    let ends = secret.char_indices().map(|(at, sign)| at + sign.len_utf8());
+    let starts = ends.filter_map(|end| secret.get(..end));
+    let mut long = starts.filter(|start| *start == secret || start.chars().count() >= SHORTEST);
+    // a longer start is only there if the shorter one is
+    let mut shown = long.next().filter(|start| message.contains(*start));
+    if shown.is_some() {
+        shown = long.take_while(|start| message.contains(*start)).last().or(shown);
+    }
+    shown.map_or(message.to_string(), |shown| message.replace(shown, "..."))
+}
+
+fn with_values(name: &str, tree: &Tree, is_written: bool) -> Option<Broken> {
     let problem = tree.problems().first()?;
     if let Some(words) = tree.looks_like() {
         let what = format!("this is not YAML, it looks like {words}");
@@ -284,6 +368,13 @@ fn show_changes(rows: &mut Vec<Row>, old: &str, repair: &Repair) {
     let preview = Preview::new(old, &repair.text, 0);
     let width = old.lines().count().to_string().len();
     for hunk in preview.hunks.iter().take(MOST_CHANGES) {
+        let mut lines = hunk.old.start + 1..=hunk.old.end.max(hunk.old.start + 1);
+        if let Some(line) = lines.find(|line| is_secret(old, *line)) {
+            rows.push(text(format!(
+                "line {line} is not shown, because it could be a password"
+            )));
+            continue;
+        }
         for side in [Side::Old, Side::New] {
             for row in hunk.rows.iter().filter(|row| row.side == side).take(MOST_LINES) {
                 let number = row.old_line.or(row.new_line).unwrap_or_default();
@@ -398,6 +489,28 @@ mod tests {
     fn a_line_that_goes_is_not_shown_as_a_new_one() {
         let said = said("web:\n  image: nginx\n  ...\n  port: 80\n");
         assert!(said.contains("  - 3 |   ...\n\n"), "{said}");
+    }
+
+    #[test]
+    fn a_line_that_could_be_a_password_is_not_shown() {
+        for text in [
+            "a: 1\npassword: \"hunter2\nb: 1\n",
+            "a: 1\npassword hunter2\nb: 1\n",
+            "a: 1\npassword: @hunter2\nb: 1\n",
+            "a: 1\npassword: x: hunter2\nb: 1\n",
+            "- name: API_KEY\n  value: %hunter2\n",
+            "a: - 1\nb: 1\npassword: *hunter2\ntoken: @hunter2\n",
+            "a_token: - x\nb: 1\nc: 1\nd: 1\npassword: *hunter2\n",
+            "tokens:\n  a: 1\n  b: @hunter2\n",
+            "stringData:\n  db-password: 'hunter2\nb: 1\n",
+            "password hunter2 hunter2 hunter2 hunter2 hunter2\nb: 1\n",
+        ] {
+            let said = said(text);
+            assert!(!said.contains("hunt"), "{said}");
+            assert!(said.contains("is not shown, because it could be a password"), "{said}");
+        }
+        let other = said("password: x\na: 1\nb: @hunter2\n");
+        assert!(other.contains("+ 3 | b: \"@hunter2\""), "{other}");
     }
 
     #[test]

@@ -242,6 +242,12 @@ fn nothing_is_missing_in_a_patch_for_kustomize() {
             "prod/kustomization.yaml",
             "patches:\n  - path: ./more/replicas.yml\n  - wrong.yml\n  - other.yml\n",
         ),
+        ("beside/manager/web.yml", patch),
+        ("beside/manager/kustomization.yaml", "resources: [web.yml]\n"),
+        (
+            "beside/default/kustomization.yaml",
+            "commonLabels: {app: web}\nbases: [../manager]\n",
+        ),
         ("labels/web.yml", &patch.replace("replicas", "anything")),
         (
             "labels/kustomization.yaml",
@@ -257,7 +263,7 @@ fn nothing_is_missing_in_a_patch_for_kustomize() {
     ran.expect(
         1,
         &format!("{missing}{unknown}{wrong}"),
-        &["3 findings in 3 of 5 files"],
+        &["3 findings in 3 of 6 files"],
     );
     place
         .run(&["validate", "prod/more/replicas.yml"])
@@ -365,6 +371,16 @@ items:
     place
         .run(&["validate", "."])
         .expect(1, line, &["1 finding in 1 of 2 files"]);
+}
+
+#[test]
+fn an_address_of_a_file_is_a_path() {
+    let place = Workplace::new(&[("schema.json", r#"{"properties": {"a": {"type": "string"}}}"#)]);
+    let folder = std::fs::canonicalize(place.path("schema.json")).unwrap();
+    let path = folder.to_string_lossy().replace('\\', "/");
+    let address = format!("file:///{}", path.trim_start_matches("//?/").trim_start_matches('/'));
+    place.write("a.yml", &format!("# yaml-language-server: $schema={address}\na: 1\n"));
+    place.run(&["validate", "a.yml"]).says(1, &["1 finding in 1 file"]);
 }
 
 #[test]
