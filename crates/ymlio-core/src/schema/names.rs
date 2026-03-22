@@ -71,7 +71,7 @@ pub fn unknown_names(tree: &Tree, program: Program, whole: bool) -> Vec<Finding<
     let has_others = |used: &Use| used.known.names.iter().any(|name| Some(name) != used.own.as_ref());
     uses.retain(|used| whole || has_others(used));
     let mut found = findings(tree, &uses);
-    add_line_hashes(tree.text(), &mut found);
+    add_line_hashes(tree, &mut found);
     found
 }
 

@@ -757,6 +757,17 @@ fn a_list_of_objects_that_contains_itself_comes_to_an_end() {
 }
 
 #[test]
+fn a_mistake_in_each_of_many_objects_is_found_quickly() {
+    let start = std::time::Instant::now();
+    let documents = "apiVersion: apps/v1\nkind: Deployment\nspec: {replcias: 1}\n---\n".repeat(3_000);
+    assert_eq!(compared(&[KINDS], &documents).findings.len(), 3_000);
+    let items = "- {apiVersion: apps/v1, kind: Deployment, spec: {replcias: 1}}\n".repeat(20_000);
+    let list = format!("apiVersion: v1\nkind: List\nitems:\n{items}");
+    assert_eq!(compared(&[KINDS], &list).findings.len(), 20_000);
+    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+}
+
+#[test]
 fn a_file_of_definitions_that_contains_itself_comes_to_an_end() {
     let shop = "{kind: CustomResourceDefinition, spec: {group: a.com, names: {kind: Shop}, versions: [{name: v1, schema: \
                 {openAPIV3Schema: {type: object, properties: {size: {type: integer}}}}}]}}";

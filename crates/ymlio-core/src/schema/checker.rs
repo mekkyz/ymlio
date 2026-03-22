@@ -160,7 +160,7 @@ struct Entry<'t> {
 pub(super) struct Checker<'s, 't> {
     pub(super) book: &'s Book<'s>,
     pub(super) tree: &'t Tree<'t>,
-    pub(super) places: Places<'t>,
+    pub(super) places: Rc<Places<'t>>,
     /// The object of Kubernetes that is compared, and its kind.
     pub(super) object: Option<(NodeId, String)>,
     /// For each map the schemas that it was compared with.
@@ -186,7 +186,7 @@ impl<'s, 't> Checker<'s, 't> {
         Checker {
             book,
             tree,
-            places: Places::new(tree),
+            places: Rc::new(Places::new(tree)),
             object: None,
             maps: HashMap::new(),
             known_names: RefCell::default(),

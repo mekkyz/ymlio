@@ -285,6 +285,7 @@ pub struct Tree<'text> {
     pub(crate) lines: OnceLock<Lines>,
     pub(crate) anchors: OnceLock<Anchors>,
     pub(crate) comments: OnceLock<Vec<Comment>>,
+    pub(crate) line_hashes: OnceLock<Vec<String>>,
     pub(crate) large_maps: OnceLock<LargeMaps>,
     pub(crate) large_lists: OnceLock<LargeLists>,
 }
