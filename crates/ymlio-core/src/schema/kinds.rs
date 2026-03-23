@@ -1,7 +1,7 @@
 //! Objects of Kubernetes. Their `apiVersion` and `kind` say which schema belongs to them.
 
 use super::Book;
-use super::checker::{Checker, Found, Mistake, Outcome};
+use super::checker::{Checker, Found, Mistake, Outcome, has_code};
 use super::names::unknown_in_object;
 use super::places::Places;
 use super::report::{Rule, findings, misspelled, wrong_kind};
@@ -58,6 +58,8 @@ pub enum Role {
 /// What counts for all objects of a document.
 struct Around<'t> {
     role: Role,
+    /// Another program writes more into the document.
+    is_open: bool,
     places: Rc<Places<'t>>,
 }
 
@@ -175,6 +177,7 @@ impl<'t> Kinds<'t> {
         let mut compared = Compared::default();
         let around = Around {
             role,
+            is_open: has_code(tree, document),
             places: Rc::new(Places::new(tree)),
         };
         let root = tree.documents().get(document).and_then(|document| document.root);
@@ -242,6 +245,7 @@ impl<'t> Kinds<'t> {
             return;
         };
         let mut checker = self.book.checker(tree);
+        checker.is_open |= around.is_open;
         checker.places = Rc::clone(&around.places);
         checker.object = Some((object, kind));
         let likely = role_of(tree, object, &name);

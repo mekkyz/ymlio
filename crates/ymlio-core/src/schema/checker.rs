@@ -170,6 +170,8 @@ pub(super) struct Checker<'s, 't> {
     /// Values that a `$ref` or an alias leads to are looked at only once. `None` while this is going on.
     done: HashMap<(At, NodeId, Option<Reading>), Option<Outcome>>,
     reading: Option<Reading>,
+    /// Another program writes more into the file, so nobody knows what is missing.
+    pub(super) is_open: bool,
     /// What a template writes in another place.
     definitions: Vec<Span>,
     branches: Vec<(usize, Option<Span>)>,
@@ -192,6 +194,7 @@ impl<'s, 't> Checker<'s, 't> {
             known_names: RefCell::default(),
             done: HashMap::new(),
             reading: None,
+            is_open: tree.is_template(),
             definitions: definitions(template),
             branches: branches(template),
             version_checks: version_checks(template),
@@ -336,9 +339,14 @@ impl<'s, 't> Checker<'s, 't> {
         outcome
     }
 
-    /// True for a tag such as `!include`, a template action and a variable, because only another program knows the value.
+    /// True for a tag such as `!include`, a template action, a variable and the code of ytt. Only another program knows the value.
     fn stands_for_something(&self, node: NodeId) -> bool {
         let own = self.tree.node(node);
+        let is_replaced = || {
+            let rest = self.tree.text().get(own.span.end as usize..).unwrap_or_default();
+            let line = rest.lines().next().unwrap_or_default();
+            self.is_open && own.kind == Kind::Scalar && line.contains(" #@")
+        };
         let has_marks = || own.kind == Kind::Scalar && self.tree.raw(own.span).contains("{{");
         let has_variable = || own.kind == Kind::Scalar && has_variable(&self.tree.value(node));
         self.tree.has_own_tag(node)
@@ -346,6 +354,7 @@ impl<'s, 't> Checker<'s, 't> {
             || self.tree.bare_action(node).is_some()
             || has_marks()
             || has_variable()
+            || is_replaced()
     }
 
     /// True for `YOUR_KEY`, `[YOUR_KEY]` and `{YOUR_KEY: ""}`, which a script or a person replaces.
@@ -483,11 +492,12 @@ impl<'s, 't> Checker<'s, 't> {
         }
     }
 
-    /// True for `$patch` and the like in a patch for Kustomize, and for what SOPS adds to an encrypted object.
+    /// True for `$patch` and the like in a patch for Kustomize, for what SOPS adds to an encrypted object, and for an expression of
+    /// Chainsaw such as `(length(spec.containers))`.
     fn is_for_tools(&self, map: NodeId, entry: &Entry, rules: &Rules) -> bool {
         let is_object = || self.object.as_ref().is_some_and(|(object, _)| *object == map);
         let is_other = self.book.is_kubernetes && !rules.properties.contains_key(&*entry.name);
-        is_other && (entry.name.starts_with('$') || entry.name == "sops" && is_object())
+        is_other && (entry.name.starts_with(['$', '(', '~']) || entry.name == "sops" && is_object())
     }
 
     /// In a map that takes every key, a key is only wrong if it is a typing mistake or belongs one level further out.
@@ -548,7 +558,7 @@ impl<'s, 't> Checker<'s, 't> {
         let all = entries.len();
         entries.retain(|entry| !self.is_open_key(entry) && !self.is_for_tools(map, entry, rules));
         // --set or another file can bring more values
-        let is_complete = !self.tree.is_template() && !self.book.is_for_values && entries.len() == all;
+        let is_complete = !self.is_open && !self.book.is_for_values && entries.len() == all;
         let found = |mistake| Found { node: map, mistake };
         if !rules.keys.allows(entries.len()) {
             let mistake = Mistake::WrongCount(Counted::Keys, rules.keys);
@@ -652,7 +662,7 @@ impl<'s, 't> Checker<'s, 't> {
 
     fn compare_list(&mut self, rules: &Rules, list: NodeId, outcome: &mut Outcome) {
         let items = self.items(list);
-        let is_complete = !self.tree.is_template();
+        let is_complete = !self.is_open;
         let found = |mistake| Found { node: list, mistake };
         if !rules.items.allows(items.len()) {
             let mistake = Mistake::WrongCount(Counted::Items, rules.items);
@@ -709,7 +719,7 @@ impl<'s, 't> Checker<'s, 't> {
                 least: Some(least),
                 most,
             });
-            outcome.add_if_complete(!self.tree.is_template(), Found { node: list, mistake });
+            outcome.add_if_complete(!self.is_open, Found { node: list, mistake });
         } else {
             outcome.is_guess |= sure < least || most.is_some_and(|most| possible > most);
         }
@@ -802,6 +812,18 @@ impl<'s, 't> Checker<'s, 't> {
         }
         found
     }
+}
+
+/// True if ytt completes a document. It has its code in comments in it and above it, such as `name: #@ data.values.name`.
+pub(super) fn has_code(tree: &Tree, document: usize) -> bool {
+    let documents = tree.documents();
+    let text = tree.text();
+    let before = document.checked_sub(1).and_then(|before| documents.get(before));
+    let start = before.map_or(0, |before| before.span.end as usize);
+    let next = documents.get(document + 1);
+    let end = next.map_or(text.len(), |next| next.span.start as usize);
+    let mut lines = text.get(start..end).unwrap_or_default().lines();
+    lines.any(|line| line.trim_start().starts_with("#@") || line.contains(" #@"))
 }
 
 /// Such as `${PORT:-80}` and `$PORT`, which Compose, Flux or envsubst fill in.

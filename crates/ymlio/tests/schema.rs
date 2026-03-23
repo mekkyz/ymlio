@@ -228,6 +228,45 @@ fn nothing_is_missing_in_a_patch_for_kustomize() {
     place.run(&["validate", "part.yml"]).expect(0, "", &[note]);
 }
 
+#[test]
+fn what_a_test_or_ytt_leaves_open_is_no_mistake() {
+    let pod = "apiVersion: v1\nkind: Pod\nmetadata: {name: a}\n";
+    let expression = format!("{pod}spec:\n  (length(containers)): 1\n  ~.(containers): {{name: a}}\n");
+    let place = Workplace::new(&[
+        ("kuttl/01-assert.yaml", &format!("{pod}spec: {{}}\n")),
+        ("kuttl/02-errors.yaml", &format!("{pod}spec: {{}}\n")),
+        ("chainsaw/chainsaw-test.yaml", "a: b\n"),
+        ("chainsaw/expected.yaml", &expression),
+        (
+            "ytt.yml",
+            "#@ load(\"@ytt:data\", \"data\")
+apiVersion: v1
+kind: Service
+metadata: {name: a}
+spec:
+  ports:
+    - port: #@ data.values.port
+    #@ if data.values.metrics:
+    - name: metrics
+    #@ end
+",
+        ),
+    ]);
+    place
+        .run(&["validate", "."])
+        .expect(0, "", &["no findings in 4 files, compared with Kubernetes"]);
+    place.write("kuttl/01-pod.yaml", &format!("{pod}spec: {{}}\n"));
+    // the other documents of the file are complete
+    place.write(
+        "ytt.yml",
+        "apiVersion: v1\nkind: Service\nmetadata: {name: a}\nspec: {ports: [{name: a}]}\n---\n#@ b\n",
+    );
+    let missing = "kuttl/01-pod.yaml:4:1: spec needs the key containers. Add it. (missing-key)
+ytt.yml:4:16: spec.ports[0] needs the key port. Add it. (missing-key)
+";
+    place.run(&["validate", "."]).expect(1, missing, &[]);
+}
+
 /// Every line runs in a real project.
 const WORKFLOW: &str = "description: x
 cache-mode: read

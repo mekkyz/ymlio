@@ -1,4 +1,4 @@
-//! Files that Kustomize completes, such as patches. Nothing is missing in them.
+//! Files that are only a part, such as patches for Kustomize. Nothing is missing in them.
 
 use crate::input::joined;
 use std::collections::HashMap;
@@ -16,6 +16,9 @@ impl Patches {
     /// Looks for a file of Kustomize in the folder of this file, and in the two folders around it.
     pub(crate) fn role(&mut self, file: &str) -> Role {
         let file = Path::new(file);
+        if is_expectation(file) {
+            return Role::Patch;
+        }
         let folders = file.ancestors().skip(1).take(3);
         let folders: Vec<PathBuf> = folders.map(Path::to_path_buf).collect();
         let roles = folders.into_iter().filter_map(|folder| {
@@ -24,6 +27,19 @@ impl Patches {
         });
         roles.max().unwrap_or_default()
     }
+}
+
+/// The test tools kuttl and Chainsaw compare such files with the cluster, and a file has only the keys that count for the test.
+fn is_expectation(file: &Path) -> bool {
+    let Some(name) = file.file_stem().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let mut words = name.split(|sign: char| !sign.is_ascii_alphabetic());
+    let is_step = |name: &str| name.trim_start_matches(|sign: char| sign.is_ascii_digit() || sign == '-') == "errors";
+    let is_file = |name: &&str| file.with_file_name(name).is_file();
+    words.any(|word| word.starts_with("assert"))
+        || is_step(name)
+        || ["chainsaw-test.yaml", "chainsaw-test.yml"].iter().any(is_file)
 }
 
 fn roles_in(folder: &Path) -> HashMap<PathBuf, Role> {

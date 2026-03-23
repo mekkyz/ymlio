@@ -16,6 +16,12 @@ What changed for users of ymlio, the newest version first.
   `depends_on`. It also offers a comment that allows the finding, as for the ones of `lint`.
 - If you add a folder to a window of your editor, a schema in it is read at once, and no longer after the next start.
 
+### Fixed
+
+- `ymlio validate` no longer calls a value empty that ytt fills in, as in `name: #@ data.values.name`, and nothing missing in such a file.
+- In the tests of kuttl and Chainsaw, such as `01-assert.yaml`, `ymlio validate` calls nothing missing, and an expression such as
+  `(length(spec.containers))` is no unknown key.
+
 ## 1.4, not released yet
 
 ### Added
