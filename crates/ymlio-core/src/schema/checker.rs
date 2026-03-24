@@ -779,6 +779,32 @@ impl<'s, 't> Checker<'s, 't> {
         }
     }
 
+    /// An object that is stored needs a name, or the start of one in `generateName`. The schemas of Kubernetes do not say so.
+    pub(super) fn lacks_name(&self, object: NodeId) -> Option<Found> {
+        // $patch makes a patch out of it
+        let is_open_entry = |entry: &Entry| self.is_open_key(entry) || entry.name.starts_with('$');
+        let is_open = |entries: &[Entry]| entries.iter().any(is_open_entry);
+        let lacks = |node, key: &str| Found {
+            node,
+            mistake: Mistake::MissingKeys(vec![key.into()]),
+        };
+        let entries = self.entries(object);
+        if self.role != Role::Whole || self.is_open || is_open(&entries) {
+            return None;
+        }
+        let Some(metadata) = entries.iter().find(|entry| entry.name == "metadata") else {
+            return Some(lacks(object, "metadata"));
+        };
+        let metadata = self.tree.resolve(metadata.value).ok()?;
+        let is_known = self.tree.node(metadata).kind == Kind::Map || self.is_null(metadata);
+        if !is_known || self.stands_for_something(metadata) || self.is_placeholder(metadata) {
+            return None;
+        }
+        let entries = self.entries(metadata);
+        let is_name = |entry: &Entry| matches!(&*entry.name, "name" | "generateName") && !self.is_nothing(entry.value);
+        (!is_open(&entries) && !entries.iter().any(is_name)).then(|| lacks(metadata, "name"))
+    }
+
     fn items(&self, list: NodeId) -> Vec<NodeId> {
         let is_list = self.tree.node(list).kind == Kind::List;
         let items = self.tree.children(list).filter(|_| is_list);

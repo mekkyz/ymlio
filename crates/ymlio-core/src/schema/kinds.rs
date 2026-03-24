@@ -247,12 +247,15 @@ impl<'t> Kinds<'t> {
         let mut checker = self.book.checker(tree);
         checker.is_open |= around.is_open;
         checker.places = Rc::clone(&around.places);
-        checker.object = Some((object, kind));
+        checker.object = Some((object, kind.clone()));
         let likely = role_of(tree, object, &name);
         checker.role = around.role.max(likely);
         let mut outcome = checker.check(*schema, object);
         if self.book.sources.is_structural(*schema) {
             self.add_metadata(&mut checker, object, &mut outcome);
+        }
+        if self.needs_name(tree, object, &kind, *schema) {
+            outcome.found.extend(checker.lacks_name(object));
         }
         compared.objects += 1;
         let lacks_key = |found: &Found| matches!(found.mistake, Mistake::MissingKeys(_));
@@ -278,6 +281,23 @@ impl<'t> Kinds<'t> {
         compared.objects += 1;
         compared.findings.push(misspelled(tree, key, wanted));
         true
+    }
+
+    /// True for an object that the API server stores under a name. A list and a question such as `SubjectAccessReview` have none.
+    /// Other programs often start a Pod or a Job from a file and give it a name themselves. Tools use kinds of their own for their
+    /// settings, without a name.
+    fn needs_name(&self, tree: &Tree, object: NodeId, kind: &str, schema: At) -> bool {
+        let target = |at| self.book.rules(at).reference.as_ref()?.as_ref().ok().copied();
+        let metadata = self.book.rules(schema).properties.get("metadata").copied();
+        let is_stored = metadata
+            .and_then(target)
+            .is_some_and(|target| Some(target) == self.metadata);
+        let is_alone = || {
+            let roots = tree.roots().filter(|root| tree.node(*root).style != Style::Empty);
+            roots.eq([object])
+        };
+        let is_for_others = matches!(kind, "Pod" | "Job") && is_alone();
+        is_stored && !kind.ends_with("Review") && kind != "TokenRequest" && !is_for_others
     }
 
     /// A CustomResourceDefinition says nothing about it.

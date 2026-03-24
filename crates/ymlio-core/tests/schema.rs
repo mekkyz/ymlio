@@ -673,7 +673,7 @@ spec: {replcias: 2}
 apiVersion: v1
 kind: List
 items:
-  - {apiVersion: apps/v1, kind: Deployment, specs: {}}
+  - {apiVersion: apps/v1, kind: Deployment, specs: {}, metadata: {name: b}}
   - {apiVersion: shop.com/v1, kind: Shop}
 ---
 # nothing
@@ -785,11 +785,12 @@ fn null_is_no_value_for_kubernetes() {
         let found = compared(&[KINDS], &format!("{start}{rest}"));
         found.findings.iter().map(line).collect()
     };
-    assert_eq!(lines("spec: {replicas: null}\nmetadata:\n"), [""; 0]);
-    let expected = "3:6 spec is empty, but it has to be a map. Add the value, or remove the key. (wrong-type)";
-    assert_eq!(lines("spec:\n"), [expected]);
-    assert_eq!(lines("spec: {replica: null}\n").len(), 1);
-    let encrypted = "spec: {replicas: ENC[x]}\nsops: {version: 3}\nmetadata: {sops: 1}\n";
+    let name = "metadata: {name: a, labels: null}\n";
+    assert_eq!(lines(&format!("spec: {{replicas: null}}\n{name}")), [""; 0]);
+    let expected = "4:6 spec is empty, but it has to be a map. Add the value, or remove the key. (wrong-type)";
+    assert_eq!(lines(&format!("{name}spec:\n")), [expected]);
+    assert_eq!(lines(&format!("spec: {{replica: null}}\n{name}")).len(), 1);
+    let encrypted = "spec: {replicas: ENC[x]}\nsops: {version: 3}\nmetadata: {name: a, sops: 1}\n";
     assert_eq!(lines(encrypted).len(), 2, "{:?}", lines(encrypted));
     // a patch for Kustomize names only what changes
     assert_eq!(lines("$patch: delete\n"), [""; 0]);
@@ -866,7 +867,10 @@ fn a_template_that_writes_the_kind_leaves_the_object_out() {
         let found = compared(&[KINDS], &format!("{start}specs: 1\n"));
         assert_eq!((found.findings.len(), found.objects, found.open), (0, 0, 1), "{start}");
     }
-    let found = compared(&[KINDS], "apiVersion: {{ .v }}\nkind: Deployment\nspecs: 1\n");
+    let found = compared(
+        &[KINDS],
+        "apiVersion: {{ .v }}\nkind: Deployment\nmetadata: {name: a}\nspecs: 1\n",
+    );
     assert_eq!((found.findings.len(), found.objects, found.open), (1, 1, 0));
 }
 

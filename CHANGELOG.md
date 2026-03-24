@@ -15,6 +15,8 @@ What changed for users of ymlio, the newest version first.
 - If a finding of `validate` asks "Did you mean replicas?", your editor offers to write it, also for names such as the ones in `needs` and
   `depends_on`. It also offers a comment that allows the finding, as for the ones of `lint`.
 - If you add a folder to a window of your editor, a schema in it is read at once, and no longer after the next start.
+- `ymlio validate` finds an object of Kubernetes without a name, which the schemas of Kubernetes do not say. A Pod or a Job that is alone in
+  its file can have none, because programs such as Jenkins start one from a file.
 
 ### Fixed
 
