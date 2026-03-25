@@ -180,7 +180,7 @@ impl<'t> Schema<'t> {
     pub fn check(&self, tree: &Tree, document: usize) -> Vec<Finding<Rule>> {
         let (checker, outcome) = self.compare(tree, document);
         let mut findings = report::findings(&checker, outcome.found);
-        add_line_hashes(tree.text(), &mut findings);
+        add_line_hashes(tree, &mut findings);
         findings
     }
 

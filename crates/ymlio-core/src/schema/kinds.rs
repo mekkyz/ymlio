@@ -2,6 +2,7 @@
 
 use super::Book;
 use super::checker::{Checker, Found, Mistake, Outcome};
+use super::places::Places;
 use super::report::{Rule, findings, misspelled, wrong_kind};
 use super::sources::{At, Draft, Sources};
 use crate::lint::{Finding, add_line_hashes};
@@ -10,6 +11,7 @@ use crate::suggest::{slip, typing_mistake};
 use crate::text::Place;
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 /// The schemas of many kinds.
 #[derive(Debug)]
@@ -50,6 +52,12 @@ pub enum Role {
     Completed,
     /// It changes another object, so nothing is missing, and a key that looks like no known one can be for another program.
     Patch,
+}
+
+/// What counts for all objects of a document.
+struct Around<'t> {
+    role: Role,
+    places: Rc<Places<'t>>,
 }
 
 /// The `apiVersion` or the `kind` of an object.
@@ -131,21 +139,32 @@ impl<'t> Kinds<'t> {
     /// What does not fit in a document. No message shows a value of the file.
     pub fn check(&self, tree: &Tree, document: usize, role: Role) -> Compared {
         let mut compared = Compared::default();
+        let around = Around {
+            role,
+            places: Rc::new(Places::new(tree)),
+        };
         let root = tree.documents().get(document).and_then(|document| document.root);
         let root = root.filter(|root| tree.node(*root).style != Style::Empty);
         let (mut open, mut visited) = (Vec::from_iter(root), HashSet::new());
         while let Some(object) = open.pop() {
             let object = tree.resolve(object).unwrap_or(object);
             if visited.insert(object) {
-                self.add(tree, object, role, &mut open, &mut compared);
+                self.add(tree, object, &around, &mut open, &mut compared);
             }
         }
-        add_line_hashes(tree.text(), &mut compared.findings);
+        add_line_hashes(tree, &mut compared.findings);
         compared
     }
 
     /// The objects in a `List` go to the `open` ones.
-    fn add(&self, tree: &Tree, object: NodeId, role: Role, open: &mut Vec<NodeId>, compared: &mut Compared) {
+    fn add<'c>(
+        &'c self,
+        tree: &'c Tree<'c>,
+        object: NodeId,
+        around: &Around<'c>,
+        open: &mut Vec<NodeId>,
+        compared: &mut Compared,
+    ) {
         let (version, kind) = match (word(tree, object, "apiVersion"), word(tree, object, "kind")) {
             (Word::Missing, Word::Is(_)) if self.add_misspelled(tree, object, "apiVersion", compared) => return,
             (Word::Is(_), Word::Missing) if self.add_misspelled(tree, object, "kind", compared) => return,
@@ -189,16 +208,17 @@ impl<'t> Kinds<'t> {
             return;
         };
         let mut checker = self.book.checker(tree);
+        checker.places = Rc::clone(&around.places);
         checker.object = Some((object, kind));
         let likely = role_of(tree, object, &name);
-        checker.role = role.max(likely);
+        checker.role = around.role.max(likely);
         let mut outcome = checker.check(*schema, object);
         if self.book.sources.is_structural(*schema) {
             self.add_metadata(&mut checker, object, &mut outcome);
         }
         compared.objects += 1;
         let lacks_key = |found: &Found| matches!(found.mistake, Mistake::MissingKeys(_));
-        if role < likely && outcome.found.iter().any(lacks_key) {
+        if around.role < likely && outcome.found.iter().any(lacks_key) {
             compared.parts.push(name);
         }
         compared.findings.extend(findings(&checker, outcome.found));
