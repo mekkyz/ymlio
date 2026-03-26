@@ -17,7 +17,8 @@ mod merging;
 
 use merges::Answer;
 use merging::{Known, known_changes};
-use ymlio_core::three_way::{Finding, Side, judge, merge, prove};
+use ymlio_core::Json;
+use ymlio_core::three_way::{Finding, Side, judge, judge_as, merge, merge_as, prove};
 
 /// Why a result is not proved, empty if it is.
 fn doubt(base: &str, ours: &str, theirs: &str, result: &str) -> String {
@@ -568,6 +569,207 @@ fn a_joined_text_that_neither_side_wrote_is_found() {
         )
         .is_err()
     );
+}
+
+const PACKAGE: &str = r#"{
+  "name": "shop",
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "react": "18.0.0",
+    "zod": "3.1.0"
+  }
+}
+"#;
+
+/// The text with each of these changes.
+fn with(text: &str, changes: &[(&str, &str)]) -> String {
+    changes.iter().fold(text.to_string(), |text, (old, new)| {
+        assert_eq!(text.matches(old).count(), 1, "{old}");
+        text.replace(old, new)
+    })
+}
+
+#[test]
+fn json_gets_the_changes_of_both_sides_and_its_commas() {
+    let settings = "// for all\n{\n  \"a\": 1, // one\n  \"b\": [\n    \"x\" /* last */\n  ]\n}\n";
+    let with_commas = "[\n  {\n    \"name\": \"a\",\n    \"v\": 1,\n  },\n]\n";
+    for (base, ours, theirs, result) in [
+        (
+            PACKAGE,
+            &[("\"3.1.0\"", "\"3.1.0\",\n    \"zoo\": \"1.0.0\"")][..],
+            &[("\"3.1.0\"", "\"3.2.0\"")][..],
+            &[("\"3.1.0\"", "\"3.2.0\",\n    \"zoo\": \"1.0.0\"")][..],
+        ),
+        (
+            PACKAGE,
+            &[(",\n    \"zod\": \"3.1.0\"", "")],
+            &[("18.0.0", "19.0.0")],
+            &[(",\n    \"zod\": \"3.1.0\"", ""), ("18.0.0", "19.0.0")],
+        ),
+        (
+            PACKAGE,
+            &[
+                ("\"tsc\"", "\"tsc\",\n    \"test\": \"jest\""),
+                ("\"3.1.0\"\n  }", "\"3.1.0\"\n  },\n  \"files\": [\n    \"a\"\n  ]"),
+            ],
+            &[("\"tsc\"\n  }", "\"tsc -b\"\n  },\n  \"type\": \"module\"")],
+            &[
+                (
+                    "\"tsc\"\n  }",
+                    "\"tsc -b\",\n    \"test\": \"jest\"\n  },\n  \"type\": \"module\"",
+                ),
+                ("\"3.1.0\"\n  }", "\"3.1.0\"\n  },\n  \"files\": [\n    \"a\"\n  ]"),
+            ],
+        ),
+        (
+            settings,
+            &[("1, // one", "2, // two")],
+            &[(
+                "\"x\" /* last */\n  ]",
+                "\"x\" /* last */\n  ],\n  /* new */\n  \"c\": {} // none",
+            )],
+            &[
+                ("1, // one", "2, // two"),
+                (
+                    "\"x\" /* last */\n  ]",
+                    "\"x\" /* last */\n  ],\n  /* new */\n  \"c\": {} // none",
+                ),
+            ],
+        ),
+        (
+            with_commas,
+            &[("\"v\": 1,", "\"v\": 2,")],
+            &[(
+                "\"v\": 1,\n  },",
+                "\"v\": 1,\n    \"w\": 1,\n  },\n  {\n    \"name\": \"b\",\n  },",
+            )],
+            &[(
+                "\"v\": 1,\n  },",
+                "\"v\": 2,\n    \"w\": 1,\n  },\n  {\n    \"name\": \"b\",\n  },",
+            )],
+        ),
+    ] {
+        for (old, new) in [("\n", "\n"), ("\n", "\r\n"), ("  ", "\t"), ("  ", "    ")] {
+            let text = |changes| with(base, changes).replace(old, new);
+            let (ours, theirs, result) = (text(ours), text(theirs), text(result));
+            for (one, other) in [(&ours, &theirs), (&theirs, &ours)] {
+                let merged = merge_as(&text(&[]), one, other, Json::WithComments).unwrap();
+                assert_eq!(merged.text, result);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_new_key_in_json_can_have_another_neighbour() {
+    let ours = with(PACKAGE, &[("\"3.1.0\"", "\"3.1.0\",\n    \"zoo\": \"1\"")]);
+    let theirs = with(PACKAGE, &[("\"zod\": \"3.1.0\"", "\"yup\": \"1\"")]);
+    let result = with(
+        PACKAGE,
+        &[("\"zod\": \"3.1.0\"", "\"yup\": \"1\",\n    \"zoo\": \"1\"")],
+    );
+    assert_eq!(merge_as(PACKAGE, &ours, &theirs, Json::Plain).unwrap().text, result);
+    // a comment can belong to several entries
+    let line = ("    \"react\"", "    // for the page\n    \"react\"");
+    let [base, ours, theirs] = [PACKAGE, &ours, &theirs].map(|text| with(text, &[line]));
+    let problem = merge_as(&base, &ours, &theirs, Json::WithComments).unwrap_err();
+    assert_eq!(problem.message, "the entry beside dependencies.zoo is replaced");
+}
+
+#[test]
+fn json_that_does_not_fit_is_refused_with_its_lines() {
+    let one = "{\n  \"a\": 1\n}\n";
+    for (base, ours, theirs, reason) in [
+        (
+            PACKAGE,
+            with(PACKAGE, &[("18.0.0", "s3cret")]),
+            with(PACKAGE, &[("18.0.0", "18.2.0")]),
+            "both sides changed dependencies.react (line 7 of the base)",
+        ),
+        (
+            one,
+            "{\"a\": 1, \"s3cret\": 1}\n".into(),
+            one.replace('1', "2"),
+            "ours does not have a line of its own for each entry",
+        ),
+        (
+            one,
+            one.replace("  ", "    "),
+            one.replace('1', "2"),
+            "one side changed the indentation, or if there are commas behind the last entries",
+        ),
+        (
+            one,
+            one.replace("1\n", "1,\n"),
+            one.replace('1', "2"),
+            "one side changed the indentation, or if there are commas behind the last entries",
+        ),
+        (
+            one,
+            "{\n  \"a\": 1\n  \"b\": \"s3cret\"\n}\n".into(),
+            one.replace('1', "2"),
+            "ours has a mistake in line 3",
+        ),
+        (
+            one,
+            "{\n  \"a\": 1,\n  \"b\": 1\n}\n".into(),
+            "{\n  \"b\": 2,\n  \"a\": 1\n}\n".into(),
+            "both sides added the key b, so it would be there twice",
+        ),
+    ] {
+        let problem = merge_as(base, &ours, &theirs, Json::Expected).unwrap_err();
+        assert_eq!(problem.message, reason);
+    }
+}
+
+#[test]
+fn json_that_git_joined_is_looked_at() {
+    // with a comment, nothing of it can be read as YAML
+    let package = with(PACKAGE, &[("\"tsc\"", "\"tsc\" // for the page")]);
+    let found =
+        |ours: &str, theirs: &str, joined: &str| match judge_as(&package, ours, theirs, joined, Json::WithComments) {
+            Ok(None) => "fine".to_string(),
+            Ok(Some(Finding::Mistake(mistake))) => mistake,
+            other => panic!("{other:?}"),
+        };
+    let ours = with(&package, &[("  \"name\"", "  \"type\": \"module\",\n  \"name\"")]);
+    let theirs = with(
+        &package,
+        &[("\"3.1.0\"\n  }", "\"3.1.0\"\n  },\n  \"type\": \"commonjs\"")],
+    );
+    let joined = with(
+        &ours,
+        &[("\"3.1.0\"\n  }", "\"3.1.0\"\n  },\n  \"type\": \"commonjs\"")],
+    );
+    assert_eq!(
+        found(&ours, &theirs, &joined),
+        "the key type is there twice (lines 2 and 11)"
+    );
+    let theirs = with(&package, &[("tsc", "tsc -b")]);
+    let joined = with(&ours, &[("tsc", "tsc -b")]);
+    assert_eq!(found(&ours, &theirs, &joined), "fine");
+    for (old, new, mistake) in [
+        (
+            "18.0.0\",",
+            "18.0.0\"",
+            "the result cannot be used: line 9 cannot be read",
+        ),
+        (
+            "3.1.0\"",
+            "3.1.0\",",
+            "in line 9 there is a comma behind the last entry",
+        ),
+    ] {
+        assert_eq!(found(&ours, &theirs, &with(&joined, &[(old, new)])), mistake);
+    }
+}
+
+#[test]
+fn a_json_file_with_yaml_in_it_is_merged_as_yaml() {
+    let merged = merge_as("a: 1\nb: 1\n", "a: 2\nb: 1\n", "a: 1\nb: 2\n", Json::Expected);
+    assert_eq!(merged.unwrap().text, "a: 2\nb: 2\n");
 }
 
 #[test]

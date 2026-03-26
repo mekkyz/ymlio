@@ -146,6 +146,58 @@ If a conflict is left, only git says so, and the file has the usual marks.
   file again, but without the lines of the base.
 - With a git before 2.44, the marks say `ours` and `theirs` and not the names of the branches, and they can stand at other lines.
 
+## JSON files
+
+In a `package.json` or `tsconfig.json`, git has a conflict even more often: a new last entry also changes the line above it, because that one
+gets a comma. ymlio joins the entries, puts the commas where they belong and keeps `//` and `/* */`:
+
+<!-- file: base.json -->
+```json
+{
+  "scripts": {
+    "build": "tsc" // for the page
+  }
+}
+```
+
+<!-- file: ours.json -->
+```json
+{
+  "scripts": {
+    "build": "tsc", // for the page
+    "test": "jest"
+  }
+}
+```
+
+<!-- file: theirs.json -->
+```json
+{
+  "scripts": {
+    "build": "tsc -b" // for the page
+  },
+  "private": true
+}
+```
+
+```console
+$ ymlio merge base.json ours.json theirs.json
+ours.json: solved a conflict of git, all changes are in the file: scripts.build (theirs), scripts.test (ours), private (theirs)
+{
+  "scripts": {
+    "build": "tsc -b", // for the page
+    "test": "jest"
+  },
+  "private": true
+}
+```
+
+- Each entry has to be on a line of its own, as npm and most editors write it. Both sides need the same indentation, and a comma behind the
+  last entry everywhere or nowhere. Otherwise the marks stay.
+- In JSON, the order of the keys means nothing. So a new key can also stand beside another entry than before, but not below a comment.
+- ymlio leaves `package-lock.json`, `npm-shrinkwrap.json` and `packages.lock.json` to git, because npm and NuGet write them. If one of
+  them has a conflict, finish `package.json` first. Then `npm install` writes the other file again.
+
 ## Files that git joined
 
 Sometimes git has no conflict, but the result is something that nobody wrote. Here both sides added the same key at different places:
@@ -208,8 +260,8 @@ Sometimes ymlio stops although the result can be right:
 
 ## When the marks stay
 
-- Both sides changed the same entry, or the same list whose items do not all have their own `name`, such as `ports`. Everything in brackets
-  counts as one value.
+- Both sides changed the same entry, or the same list whose items do not all have their own `name`, such as `ports`. In YAML,
+  everything in brackets counts as one value.
 - One side moved, renamed or sorted entries, and the other one changed something there.
 - One side replaced the entry beside a new one, or changed the comment above this part of the block.
 - Both sides wrote the same comment above different new entries.

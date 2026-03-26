@@ -7,7 +7,9 @@ use super::{Change, Doubt, Side, allowed, count_each, each, rule};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Proves that the result has exactly the changes of both sides, each one at its place. Returns these changes.
-pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Result<Vec<Change>, Doubt> {
+///
+/// `is_json` says that the order of the keys in a map means nothing. In YAML, people put them into groups.
+pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str, is_json: bool) -> Result<Vec<Change>, Doubt> {
     let texts = each([base, ours, theirs, result].map(Text::with_data))?;
     let texts = texts.each_ref();
     let [sides @ .., last] = texts;
@@ -45,7 +47,7 @@ pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str) -> Resul
     }
     for (side, other) in [(o, t), (t, o)] {
         check_comments(b, side, other, r, &names)?;
-        check_parts(b, side, r, &names)?;
+        check_parts([b, side, r], &names, is_json)?;
         check_new_places(b, side, other, &names)?;
     }
     check_moves([b, o, t], &names)?;
@@ -204,7 +206,7 @@ fn neighbours(tables: &Tables, names: &Names) -> HashMap<Place, Beside> {
 }
 
 /// A comment or an empty line starts a new part of a block. A new entry stays in its part, and its neighbours are not replaced.
-fn check_parts(b: &Tables, side: &Tables, r: &Tables, names: &Names) -> Result<(), Doubt> {
+fn check_parts([b, side, r]: [&Tables; 3], names: &Names, is_json: bool) -> Result<(), Doubt> {
     let (here, there) = (neighbours(side, names), neighbours(r, names));
     let has_old_block = |place: Place| names.parent(place).is_none_or(|around| b.values.contains_key(&around));
     let is_new = |place: &Place| !b.lines.contains_key(place) && has_old_block(*place);
@@ -228,7 +230,9 @@ fn check_parts(b: &Tables, side: &Tables, r: &Tables, names: &Names) -> Result<(
             old.is_some_and(|old| !r.lines.contains_key(&old)) && new.is_some_and(|new| !side.lines.contains_key(&new))
         };
         let has_heading = here.heading == Some(place);
-        if !has_heading && (is_replaced(here.above, there.above) || is_replaced(here.below, there.below)) {
+        let is_only_data = is_json && here.heading.is_none();
+        let is_beside_other = is_replaced(here.above, there.above) || is_replaced(here.below, there.below);
+        if !has_heading && !is_only_data && is_beside_other {
             return Err(Doubt::new(format!(
                 "the entry beside {} is replaced",
                 names.show(place)
