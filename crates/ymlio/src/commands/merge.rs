@@ -42,12 +42,13 @@ if there is such a place.
 In JSON, each entry has to be on a line of its own. The comments stay.
 
 --install lets git merge *.yml and *.yaml with ymlio in this repository, with
---global in all of yours. Your own rules in .gitattributes still count. Every
-line that changes is shown, and --uninstall takes the settings back.
+--json also *.json and *.jsonc, with --global in all of yours. Your own rules in
+.gitattributes still count. Every line that changes is shown, and --uninstall
+takes the settings back.
 
 If a merge has stopped already, 'git checkout -m FILE' merges the file once more.
 What you have repaired in it by hand is gone then.",
-    usage: "BASE OURS THEIRS [-o FILE]\n--install | --uninstall [--global] [--dry-run]",
+    usage: "BASE OURS THEIRS [-o FILE]\n--install [--json] | --uninstall [--global] [--dry-run]",
     examples: "
   ymlio merge base.yml ours.yml theirs.yml
   ymlio merge old.yml my.yml new.yml -o my.yml
@@ -77,6 +78,7 @@ fn define(command: Command) -> Command {
         )
         .arg(switch("install", "Let git merge YAML files with ymlio"))
         .arg(switch("uninstall", "Let git merge them alone again"))
+        .arg(switch("json", "With --install, JSON files too"))
         .arg(switch("global", "In all repositories of yours"))
         .arg(dry_run("Show the lines that --install or --uninstall would change"))
         // base, ours, theirs, the length of the marks, the name of the file and the labels
@@ -94,6 +96,9 @@ fn run(call: &Call) -> Result<Answer> {
         return run_for_git(call);
     }
     call.only_one("install", "uninstall")?;
+    if call.has("json") && !call.has("install") {
+        return Err(Failure::wrong_use("--json needs --install"));
+    }
     if call.has("install") || call.has("uninstall") {
         return set_up(call);
     }
@@ -334,21 +339,21 @@ fn set_up(call: &Call) -> Result<Answer> {
         say(match (reports.is_empty(), is_trial) {
             (true, _) => format!("ymlio is not set up {place}, nothing was changed"),
             (_, true) => "nothing was changed, this only shows it".into(),
-            _ => format!("git merges YAML files {place} alone again"),
+            _ => format!("git merges without ymlio {place} again"),
         });
         if scope == Scope::Repository && !is_trial {
             if is_installed()? {
                 say_note("git still uses ymlio here, because it is set up for all of your repositories");
             } else if let Some(file) = file_with_lines()? {
                 say_note(format!(
-                    "the two lines in {} stay for your other repositories, 'ymlio merge --uninstall --global' takes them out",
+                    "the lines of ymlio in {} stay for your other repositories, 'ymlio merge --uninstall --global' takes them out",
                     visible(&file.to_string_lossy())
                 ));
             }
         }
         return Ok(Answer::Fine);
     }
-    let installed = install(scope, is_trial)?;
+    let installed = install(scope, call.has("json"), is_trial)?;
     show(&installed.reports)?;
     if is_trial && !installed.reports.is_empty() {
         say("nothing was changed, this only shows it");
@@ -359,8 +364,12 @@ fn set_up(call: &Call) -> Result<Answer> {
     } else {
         "git now merges"
     };
+    let patterns = installed.patterns.join(", ");
+    let patterns = patterns
+        .rsplit_once(", ")
+        .map_or(patterns.clone(), |(others, last)| format!("{others} and {last}"));
     say(format!(
-        "{start} *.yml and *.yaml with ymlio {place}, 'ymlio merge --uninstall{flag}' takes it back"
+        "{start} {patterns} with ymlio {place}, 'ymlio merge --uninstall{flag}' takes it back"
     ));
     for pattern in installed.not_used {
         say_note(format!(

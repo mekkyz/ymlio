@@ -218,7 +218,8 @@ package.json:3: possible repair: write a comma behind the entry above
 
 ## After a merge of two branches
 
-`ymlio merge` [solves conflicts in JSON files](merge.md#json-files), with the commas and comments.
+`ymlio merge` [solves conflicts in JSON files](merge.md#json-files), with the commas and comments. After `ymlio merge --install --json`, git
+does it by itself.
 
 ## What does not work
 

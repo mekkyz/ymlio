@@ -138,7 +138,7 @@ If a conflict is left, only git says so, and the file has the usual marks.
 - `--uninstall` takes the settings out of this repository. The lines `*.yml merge=ymlio` and `*.yaml merge=ymlio` stay in your own
   attributes file, mostly `~/.config/git/attributes`, because other repositories can need them. Without the settings they do nothing,
   except in a repository with its own `merge.default`. `--uninstall --global` takes them out too.
-- A rule about `merge` in the `.gitattributes` of a project counts more than these two lines.
+- A rule about `merge` in the `.gitattributes` of a project counts more than these lines.
 - If ymlio is missing later, git merges these files alone and a line says so. A git before 2.44 then has a conflict in each file that both
   sides changed, without marks in it. Some graphical programs have another `PATH` than your terminal.
 - Options about the content, such as `-X ours`, `-X patience` or `git rebase --ignore-whitespace`, do nothing for these files, because git
@@ -192,11 +192,19 @@ ours.json: solved a conflict of git, all changes are in the file: scripts.build 
 }
 ```
 
+git does this in every merge only if you ask for it with a flag of its own:
+
+<!-- not run: changes the settings of git -->
+```sh
+ymlio merge --install --json
+```
+
+- It is for `*.json` and `*.jsonc`, and for YAML as before. Another repository that has only `--install` still leaves its JSON to git.
 - Each entry has to be on a line of its own, as npm and most editors write it. Both sides need the same indentation, and a comma behind the
   last entry everywhere or nowhere. Otherwise the marks stay.
 - In JSON, the order of the keys means nothing. So a new key can also stand beside another entry than before, but not below a comment.
-- ymlio leaves `package-lock.json`, `npm-shrinkwrap.json` and `packages.lock.json` to git, because npm and NuGet write them. If one of
-  them has a conflict, finish `package.json` first. Then `npm install` writes the other file again.
+- git still merges `package-lock.json`, `npm-shrinkwrap.json` and `packages.lock.json` alone, because npm and NuGet write them. If one of them
+  has a conflict, finish `package.json` first. Then `npm install` writes the other file again.
 
 ## Files that git joined
 
