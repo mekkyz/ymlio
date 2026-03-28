@@ -275,7 +275,6 @@ Sometimes ymlio stops although the result can be right:
 - Both sides wrote the same comment above different new entries.
 - Both sides added or took out items of one list, and git has a conflict anywhere in the file.
 - A file has several documents and gets one more, or ends with a `---` that has nothing below it.
-- One side changed all line ends, or took the last line break out.
 - The file is one of those that ymlio does not check.
 
 ## What ymlio does not check

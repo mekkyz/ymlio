@@ -351,7 +351,7 @@ fn each_law_lets_a_right_result_pass_and_stops_a_wrong_one() {
             "? [a]\n: 2\nb: 2\n",
             "is no plain word",
         ),
-        ("a: 1\n", "a: 1\r\n", "a: 2\n", "a: 2\n", "all line breaks"),
+        ("a: 1\n", "a: 1\r\n", "a: 2\n", "a: 2\n", "the line breaks"),
         ("a: [\n", "a: 1\n", "a: 2\n", "a: 1\n", "cannot be read"),
     ] {
         let found = doubt(base, ours, theirs, result);
@@ -676,6 +676,20 @@ fn a_new_key_in_json_can_have_another_neighbour() {
     let [base, ours, theirs] = [PACKAGE, &ours, &theirs].map(|text| with(text, &[line]));
     let problem = merge_as(&base, &ours, &theirs, Json::WithComments).unwrap_err();
     assert_eq!(problem.message, "the entry beside dependencies.zoo is replaced");
+}
+
+#[test]
+fn line_breaks_and_the_byte_order_mark_come_from_the_side_that_changed_them() {
+    let base = "a: 1\nb: 1\n";
+    let theirs = "a: 1\nb: 2\n";
+    for (ours, result) in [
+        ("a: 2\r\nb: 1\r\n", "a: 2\r\nb: 2\r\n"),
+        ("a: 2\nb: 1", "a: 2\nb: 2"),
+        ("\u{FEFF}a: 2\nb: 1\n", "\u{FEFF}a: 2\nb: 2\n"),
+    ] {
+        assert_eq!(merged(base, ours, theirs), result);
+        assert_eq!(merged(base, theirs, ours), result);
+    }
 }
 
 #[test]

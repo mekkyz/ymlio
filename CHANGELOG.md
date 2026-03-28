@@ -14,6 +14,7 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before.
 
 ### Added
 
+- `ymlio merge` also takes both changes if one side changed all line breaks, the last one or the byte order mark.
 - If a JSON file still has the marks of a conflict, the message names the command that can take both changes.
 
 ### Changed

@@ -23,10 +23,33 @@ struct Entry<'side> {
     value: NodeId,
 }
 
+/// What stands around the lines of a text.
+#[derive(Clone, Copy, Debug)]
+struct Ends {
+    has_carriage_returns: bool,
+    has_last_break: bool,
+    has_byte_order_mark: bool,
+}
+
+impl Ends {
+    fn around(self, lines: &[&str]) -> String {
+        let line_break = if self.has_carriage_returns { "\r\n" } else { "\n" };
+        let mut text = lines.join(line_break);
+        if self.has_last_break && !lines.is_empty() {
+            text.push_str(line_break);
+        }
+        if self.has_byte_order_mark {
+            text.insert_str(0, BYTE_ORDER_MARK);
+        }
+        text
+    }
+}
+
 #[derive(Debug)]
 struct Version<'text> {
     /// How messages call it.
     name: &'static str,
+    text: &'text str,
     lines: Vec<&'text str>,
     tree: Tree<'text>,
 }
@@ -71,17 +94,25 @@ fn is_free(line: &&str) -> bool {
 
 /// Puts the changes of both sides into the base, once with ours first and once with theirs, if both add something at one place.
 pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<[String; 2]> {
-    let texts = [base, ours, theirs];
     let b = Version::read(base, "the base")?;
     let o = Version::read(ours, "ours")?;
     let t = Version::read(theirs, "theirs")?;
     let (ours, theirs) = (b.edits_of(&o)?, b.edits_of(&t)?);
-    let has_last_break = texts.iter().any(|text| text.ends_with('\n'));
-    let put_in = |first, second| put_in(base, &b, [first, second], has_last_break);
+    let ends = [&b, &o, &t].map(Version::ends);
+    let changed = |part: fn(&Ends) -> bool| {
+        let [base, ours, theirs] = ends.each_ref().map(part);
+        if ours == base { theirs } else { ours }
+    };
+    let ends = Ends {
+        has_carriage_returns: changed(|ends| ends.has_carriage_returns),
+        has_last_break: changed(|ends| ends.has_last_break),
+        has_byte_order_mark: changed(|ends| ends.has_byte_order_mark),
+    };
+    let put_in = |first, second| put_in(&b, [first, second], ends);
     Ok([put_in(&ours, &theirs)?, put_in(&theirs, &ours)?])
 }
 
-fn put_in(base: &str, b: &Version, [first, second]: [&[Edit]; 2], has_last_break: bool) -> Result<String> {
+fn put_in(b: &Version, [first, second]: [&[Edit]; 2], ends: Ends) -> Result<String> {
     let same: HashSet<_> = first.iter().map(|edit| (edit.first, edit.last, &edit.new)).collect();
     let is_other = |edit: &&Edit| !same.contains(&(edit.first, edit.last, &edit.new));
     let second: Vec<&Edit> = second.iter().filter(is_other).collect();
@@ -105,15 +136,7 @@ fn put_in(base: &str, b: &Version, [first, second]: [&[Edit]; 2], has_last_break
         at = at.max(edit.last);
     }
     lines.extend(b.between(at, b.lines.len())?);
-    let line_break = if base.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut text = lines.join(line_break);
-    if has_last_break && !lines.is_empty() {
-        text.push_str(line_break);
-    }
-    if base.starts_with(BYTE_ORDER_MARK) {
-        text.insert_str(0, BYTE_ORDER_MARK);
-    }
-    Ok(text)
+    Ok(ends.around(&lines))
 }
 
 fn check_apart(base: &Version, ours: &[Edit], theirs: &[&Edit]) -> Result<()> {
@@ -147,8 +170,8 @@ fn check_apart(base: &Version, ours: &[Edit], theirs: &[&Edit]) -> Result<()> {
 }
 
 impl<'text> Version<'text> {
-    fn read(text: &'text str, name: &'static str) -> Result<Version<'text>> {
-        let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
+    fn read(whole: &'text str, name: &'static str) -> Result<Version<'text>> {
+        let text = whole.strip_prefix(BYTE_ORDER_MARK).unwrap_or(whole);
         let tree = parse(text);
         if tree.is_template() {
             return Err(refuse(format!("{name} is a template")));
@@ -160,9 +183,18 @@ impl<'text> Version<'text> {
         })?;
         Ok(Version {
             name,
+            text: whole,
             lines: text.lines().collect(),
             tree,
         })
+    }
+
+    fn ends(&self) -> Ends {
+        Ends {
+            has_carriage_returns: self.text.contains("\r\n"),
+            has_last_break: self.text.ends_with('\n'),
+            has_byte_order_mark: self.text.starts_with(BYTE_ORDER_MARK),
+        }
     }
 
     fn between(&self, first: usize, last: usize) -> Result<Vec<&'text str>> {

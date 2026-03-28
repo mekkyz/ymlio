@@ -13,9 +13,9 @@ pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str, is_json:
     let texts = each([base, ours, theirs, result].map(Text::with_data))?;
     let texts = texts.each_ref();
     let [sides @ .., last] = texts;
-    if Shape::merged(sides.map(|text| text.source.shape)) != Some(last.source.shape) {
+    if Shape::merged(sides.map(|text| text.source.shape)) != last.source.shape {
         return Err(Doubt::new(
-            "one side changed all line breaks, the last one or the byte order mark",
+            "the line breaks or the byte order mark would not be as either side wrote them",
         ));
     }
     if sides
