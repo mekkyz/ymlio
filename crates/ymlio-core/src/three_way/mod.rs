@@ -83,7 +83,7 @@ pub fn merge_as(base: &str, ours: &str, theirs: &str, json: Json) -> Result<Merg
     let [base, ours, theirs] = blocks(texts, json)?;
     let merged = merge_blocks([&base.text, &ours.text, &theirs.text], true);
     let merged = merged.map_err(|problem| refuse(with_lines(&problem.message, [&base, &ours, &theirs, &base])))?;
-    let text = json::write(&merged.text, &base.layout).map(|(text, _)| text);
+    let text = json::write(&merged.text, &base.indentation).map(|(text, _)| text);
     let text = text.filter(|text| is_same_as_block(text, &merged.text, json));
     Ok(Merged {
         text: text.ok_or_else(|| refuse("the changes of both sides do not fit together"))?,
@@ -167,10 +167,8 @@ fn blocks(texts: [&str; 3], json: Json) -> Result<[Block; 3]> {
     };
     let blocks = [block(texts[0], base)?, block(texts[1], ours)?, block(texts[2], theirs)?];
     let [base, sides @ ..] = &blocks;
-    if sides.iter().any(|side| side.layout != base.layout) {
-        return Err(refuse(
-            "one side changed the indentation, or if there are commas behind the last entries",
-        ));
+    if sides.iter().any(|side| side.indentation != base.indentation) {
+        return Err(refuse("one side changed the indentation"));
     }
     Ok(blocks)
 }

@@ -9,14 +9,8 @@ use crate::text::BYTE_ORDER_MARK;
 const LEVEL: &str = "  ";
 /// In front of a comment that is further left than its entries.
 const FURTHER_LEFT: char = '~';
-
-/// What no line says, so it has to be the same on both sides.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) struct Layout {
-    indentation: String,
-    /// True for a comma behind the last entry of each map and list.
-    has_last_commas: bool,
-}
+/// Behind the start of a map or a list that has a comma behind its last entry.
+const LAST_COMMA: &str = " #,";
 
 /// A text of JSON as a block.
 #[derive(Debug)]
@@ -24,22 +18,20 @@ pub(super) struct Block {
     pub(super) text: String,
     /// The line in the JSON for each line of the block. Both are counted from 0.
     pub(super) lines: Vec<usize>,
-    pub(super) layout: Layout,
+    /// No line of the block says it, so it has to be the same on both sides.
+    pub(super) indentation: String,
 }
 
 /// `None` if an entry does not have a line of its own, or if something is written in an unusual way.
 pub(super) fn read(json: &str) -> Option<Block> {
-    let layout = Layout {
-        indentation: indentation(json)?.to_string(),
-        has_last_commas: false,
-    };
-    let (text, has_last_commas) = Reader::new(&layout.indentation).read(json)?;
-    let layout = Layout {
-        has_last_commas,
-        ..layout
-    };
-    let (again, lines) = write(&text, &layout)?;
-    (again == json).then_some(Block { text, lines, layout })
+    let indentation = indentation(json)?.to_string();
+    let text = Reader::new(&indentation).read(json)?;
+    let (again, lines) = write(&text, &indentation)?;
+    (again == json).then_some(Block {
+        text,
+        lines,
+        indentation,
+    })
 }
 
 /// The blanks in front of the first entry.
@@ -62,6 +54,8 @@ struct Open {
     is_list: bool,
     /// If there is a comma behind the last entry, `None` without an entry.
     has_comma: Option<bool>,
+    /// The place in the block behind its start.
+    at: usize,
 }
 
 struct Reader<'a> {
@@ -69,7 +63,6 @@ struct Reader<'a> {
     open: Vec<Open>,
     is_closed: bool,
     is_in_comment: bool,
-    has_last_commas: Option<bool>,
     text: String,
 }
 
@@ -80,13 +73,11 @@ impl<'a> Reader<'a> {
             open: Vec::new(),
             is_closed: false,
             is_in_comment: false,
-            has_last_commas: None,
             text: String::new(),
         }
     }
 
-    /// The block, and if the last entries have commas.
-    fn read(mut self, json: &str) -> Option<(String, bool)> {
+    fn read(mut self, json: &str) -> Option<String> {
         let without_mark = json.strip_prefix(BYTE_ORDER_MARK);
         if without_mark.is_some() {
             self.text.push_str(BYTE_ORDER_MARK);
@@ -104,7 +95,7 @@ impl<'a> Reader<'a> {
             let end = self.text.trim_end_matches(['\r', '\n']).len();
             self.text.truncate(end);
         }
-        (self.is_closed && !self.is_in_comment).then_some((self.text, self.has_last_commas?))
+        (self.is_closed && !self.is_in_comment).then_some(self.text)
     }
 
     /// The line of the block. `Some(None)` if there is none for it.
@@ -128,7 +119,7 @@ impl<'a> Reader<'a> {
             return Some(Some(line.to_string()));
         }
         if self.open.is_empty() {
-            self.open(rest)?;
+            self.open(rest, "---".len())?;
             return Some(Some(format!("---{}", hidden(rest.get(1..)?)?)));
         }
         if rest.starts_with(['}', ']']) {
@@ -151,7 +142,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn open(&mut self, rest: &str) -> Option<()> {
+    fn open(&mut self, rest: &str, length: usize) -> Option<()> {
         let is_list = match rest.chars().next()? {
             '{' => false,
             '[' => true,
@@ -160,15 +151,15 @@ impl<'a> Reader<'a> {
         self.open.push(Open {
             is_list,
             has_comma: None,
+            at: self.text.len() + length,
         });
         Some(())
     }
 
     fn close(&mut self, rest: &str) -> Option<()> {
         let open = self.open.pop()?;
-        let has_comma = open.has_comma?;
-        if *self.has_last_commas.get_or_insert(has_comma) != has_comma {
-            return None;
+        if open.has_comma? {
+            self.text.insert_str(open.at, LAST_COMMA);
         }
         let behind = rest.strip_prefix(if open.is_list { ']' } else { '}' })?;
         match self.open.last_mut() {
@@ -197,7 +188,7 @@ impl<'a> Reader<'a> {
         };
         let behind = value.get(1..).filter(|_| value.starts_with(['{', '[']));
         if let Some(behind) = behind.and_then(hidden) {
-            self.open(value)?;
+            self.open(value, blanks.len() + start.len())?;
             return Some(format!("{blanks}{start}{behind}"));
         }
         let (value, behind) = value.split_at_checked(value_end(value)?)?;
@@ -279,11 +270,11 @@ fn value_end(text: &str) -> Option<usize> {
 }
 
 /// Makes JSON out of a block, with the line in it for each line of the block. `None` if it cannot come from [`read`].
-pub(super) fn write(block: &str, layout: &Layout) -> Option<(String, Vec<usize>)> {
+pub(super) fn write(block: &str, indentation: &str) -> Option<(String, Vec<usize>)> {
     let mark = block.strip_prefix(BYTE_ORDER_MARK);
     let text = mark.unwrap_or(block);
     let mut writer = Writer {
-        layout,
+        indentation,
         open: Vec::new(),
         lines: Vec::new(),
         blank: Vec::new(),
@@ -311,12 +302,13 @@ pub(super) fn write(block: &str, layout: &Layout) -> Option<(String, Vec<usize>)
 /// A map or a list that is written.
 struct Unfinished {
     is_list: bool,
+    has_last_comma: bool,
     /// The line of its last entry, and the place for a comma in it.
     last: Option<(usize, usize)>,
 }
 
 struct Writer<'a> {
-    layout: &'a Layout,
+    indentation: &'a str,
     open: Vec<Unfinished>,
     lines: Vec<String>,
     /// Empty lines that come behind the next brackets.
@@ -371,7 +363,7 @@ impl<'a> Writer<'a> {
     }
 
     fn blanks(&self) -> String {
-        self.layout.indentation.repeat(self.open.len())
+        self.indentation.repeat(self.open.len())
     }
 
     /// Opens a map or a list. Its first entry says which one it is.
@@ -383,8 +375,14 @@ impl<'a> Writer<'a> {
         let first = below.iter().find(is_entry)?.trim_start_matches([' ', '\t']);
         let is_list = first.starts_with('-');
         let bracket = if is_list { "[" } else { "{" };
-        self.lines.push(written + bracket + &shown(behind)?);
-        self.open.push(Unfinished { is_list, last: None });
+        let without_comma = behind.strip_prefix(LAST_COMMA);
+        self.lines
+            .push(written + bracket + &shown(without_comma.unwrap_or(behind))?);
+        self.open.push(Unfinished {
+            is_list,
+            has_last_comma: without_comma.is_some(),
+            last: None,
+        });
         Some(())
     }
 
@@ -399,7 +397,7 @@ impl<'a> Writer<'a> {
     /// Closes maps and lists until so many are open.
     fn close(&mut self, depth: usize) -> Option<()> {
         while self.open.len() > depth {
-            if self.layout.has_last_commas {
+            if self.open.last()?.has_last_comma {
                 self.add_comma()?;
             }
             let closed = self.open.pop()?;
@@ -560,14 +558,14 @@ mod tests {
         for (old, new) in [("\n", "\r\n"), ("  ", "\t"), ("  ", "    ")] {
             let json = JSON.replace("\n left", "\nleft").replace(old, new);
             let found = read(&json).unwrap();
-            assert_eq!(write(&found.text, &found.layout).unwrap().0, json);
+            assert_eq!(write(&found.text, &found.indentation).unwrap().0, json);
         }
         let with_mark = format!("\u{FEFF}{}", JSON.trim_end());
         assert_eq!(read(&with_mark).unwrap().text, format!("\u{FEFF}{}", BLOCK.trim_end()));
-        let with_commas = "[\n  {\n    \"a\": 1, // c\n    \"b\": [\n      1,\n    ],\n  },\n]\n";
-        let block = read(with_commas).unwrap();
-        assert!(block.layout.has_last_commas);
-        assert_eq!(block.text, "---\n-\n  \"a\": 1 #// c\n  \"b\":\n    - 1\n");
+        let with_commas =
+            "[ // l\n  {\n    \"a\": 1, // c\n    \"b\": [\n      1,\n    ],\n    \"c\": [\n      1\n    ],\n  },\n]\n";
+        let block = "--- #, #// l\n- #,\n  \"a\": 1 #// c\n  \"b\": #,\n    - 1\n  \"c\":\n    - 1\n";
+        assert_eq!(read(with_commas).unwrap().text, block);
     }
 
     #[test]
@@ -594,7 +592,6 @@ mod tests {
             "{\n  \"a\": {\n    \"b\": 1\n  } // c\n}\n",
             "{\n  \"a\": {\n    \"b\": 1\n\n  }\n}\n",
             "{\n   \"a\": {\n    \"b\": 1\n  }\n}\n",
-            "{\n  \"a\": {\n    \"b\": 1,\n  }\n}\n",
             "{\n  \"a\": /* c */ 1\n}\n",
             "{\n  /* c */ \"a\": 1\n}\n",
             "{\n  \"a\": 1// c\n}\n",

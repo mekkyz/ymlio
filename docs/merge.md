@@ -200,8 +200,8 @@ ymlio merge --install --json
 ```
 
 - It is for `*.json` and `*.jsonc`, and for YAML as before. Another repository that has only `--install` still leaves its JSON to git.
-- Each entry has to be on a line of its own, as npm and most editors write it. Both sides need the same indentation, and a comma behind the
-  last entry everywhere or nowhere. Otherwise the marks stay.
+- Each entry has to be on a line of its own, as npm and most editors write it, and both sides need the same indentation. Otherwise the marks
+  stay.
 - In JSON, the order of the keys means nothing. So a new key can also stand beside another entry than before, but not below a comment.
 - git still merges `package-lock.json`, `npm-shrinkwrap.json` and `packages.lock.json` alone, because npm and NuGet write them. If one of them
   has a conflict, finish `package.json` first. Then `npm install` writes the other file again.

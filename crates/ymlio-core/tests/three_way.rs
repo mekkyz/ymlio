@@ -594,6 +594,7 @@ fn with(text: &str, changes: &[(&str, &str)]) -> String {
 #[test]
 fn json_gets_the_changes_of_both_sides_and_its_commas() {
     let settings = "// for all\n{\n  \"a\": 1, // one\n  \"b\": [\n    \"x\" /* last */\n  ]\n}\n";
+    let mixed = "{\n  \"paths\": {\n    \"a\": 1,\n  },\n  \"types\": [\n    \"x\"\n  ]\n}\n";
     let with_commas = "[\n  {\n    \"name\": \"a\",\n    \"v\": 1,\n  },\n]\n";
     for (base, ours, theirs, result) in [
         (
@@ -636,6 +637,16 @@ fn json_gets_the_changes_of_both_sides_and_its_commas() {
                     "\"x\" /* last */\n  ]",
                     "\"x\" /* last */\n  ],\n  /* new */\n  \"c\": {} // none",
                 ),
+            ],
+        ),
+        // a comma behind the last entry in only one of the maps, and a side that adds more of them
+        (
+            mixed,
+            &[("\"a\": 1,", "\"a\": 1,\n    \"b\": 1,"), ("  ]\n}", "  ],\n}")],
+            &[("\"a\": 1,", "\"a\": 2,"), ("\"x\"", "\"x\",\n    \"y\"")],
+            &[
+                ("\"a\": 1,", "\"a\": 2,\n    \"b\": 1,"),
+                ("\"x\"\n  ]", "\"x\",\n    \"y\"\n  ],"),
             ],
         ),
         (
@@ -712,13 +723,7 @@ fn json_that_does_not_fit_is_refused_with_its_lines() {
             one,
             one.replace("  ", "    "),
             one.replace('1', "2"),
-            "one side changed the indentation, or if there are commas behind the last entries",
-        ),
-        (
-            one,
-            one.replace("1\n", "1,\n"),
-            one.replace('1', "2"),
-            "one side changed the indentation, or if there are commas behind the last entries",
+            "one side changed the indentation",
         ),
         (
             one,
