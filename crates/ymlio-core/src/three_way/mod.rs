@@ -11,6 +11,7 @@
 
 mod edits;
 mod json;
+mod order;
 
 use crate::compare::{Data, compare};
 use crate::parser::{Json, parse, parse_as, template::has_marks};

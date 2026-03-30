@@ -146,6 +146,43 @@ If a conflict is left, only git says so, and the file has the usual marks.
   file again, but without the lines of the base.
 - With a git before 2.44, the marks say `ours` and `theirs` and not the names of the branches, and they can stand at other lines.
 
+## If one side sorted the keys
+
+Hardly any program looks at the order of the keys in a map. If one side sorted or moved them, the result has the order of this side, with
+the changes of the other one. The line says so:
+
+<!-- file: before.yml -->
+```yaml
+web:
+  replicas: 1
+  image: nginx:1.27
+```
+
+<!-- file: sorted.yml -->
+```yaml
+web:
+  image: nginx:1.27
+  replicas: 1
+```
+
+<!-- file: scaled.yml -->
+```yaml
+web:
+  replicas: 3
+  image: nginx:1.27
+```
+
+```console
+$ ymlio merge before.yml sorted.yml scaled.yml
+sorted.yml: solved a conflict of git, all changes are in the file: the order in web (ours), web.replicas (theirs)
+web:
+  image: nginx:1.27
+  replicas: 3
+```
+
+A new key of the other side stays below the one that it was written under. If both sides chose another order, the marks stay. The same goes
+for the items of a list, because their order means something.
+
 ## JSON files
 
 In a `package.json` or `tsconfig.json`, git has a conflict even more often: a new last entry also changes the line above it, because that one
@@ -270,7 +307,7 @@ Sometimes ymlio stops although the result can be right:
 
 - Both sides changed the same entry, or the same list whose items do not all have their own `name`, such as `ports`. In YAML,
   everything in brackets counts as one value.
-- One side moved, renamed or sorted entries, and the other one changed something there.
+- One side renamed an entry or moved it to another map, or sorted a list, and the other one changed something there.
 - One side replaced the entry beside a new one, or changed the comment above this part of the block.
 - Both sides wrote the same comment above different new entries.
 - Both sides added or took out items of one list, and git has a conflict anywhere in the file.

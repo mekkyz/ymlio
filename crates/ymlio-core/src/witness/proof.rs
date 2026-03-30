@@ -42,9 +42,7 @@ pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str, is_json:
     one_rule([b, o, t, r].map(|tables| &tables.values), &names)?;
     one_rule([b, o, t, r].map(|tables| &tables.lines), &names)?;
     one_rule([b, o, t, r].map(|tables| &tables.above), &names)?;
-    for side in [o, t] {
-        check_order(side, r)?;
-    }
+    check_order([b, o, t, r], &names)?;
     for (side, other) in [(o, t), (t, o)] {
         check_comments(b, side, other, r, &names)?;
         check_parts([b, side, r], &names, is_json)?;
@@ -93,17 +91,53 @@ fn check_kinds(tables: [&Tables; 3], names: &Names) -> Result<(), Doubt> {
     Ok(())
 }
 
-/// The second law: what the result shares with a side has the order of that side.
-fn check_order(side: &Tables, result: &Tables) -> Result<(), Doubt> {
-    let shared = |one: &Tables, other: &Tables| -> Vec<Place> {
-        let places = one.order.iter().copied();
-        places.filter(|place| other.lines.contains_key(place)).collect()
-    };
-    if shared(side, result) == shared(result, side) {
-        Ok(())
-    } else {
-        Err(Doubt::new("one side has another order"))
+/// The entries of each block in their order.
+type Orders = BTreeMap<Option<Place>, Vec<Place>>;
+
+fn orders(tables: &Tables, names: &Names) -> Orders {
+    let mut found = Orders::new();
+    for place in &tables.order {
+        found.entry(names.parent(*place)).or_default().push(*place);
     }
+    found
+}
+
+/// True if the entries of this block that all of these texts have stand in the same order in the first two.
+fn is_same_order<const N: usize>(around: Option<Place>, texts: [&Orders; N]) -> bool {
+    let entries = texts.map(|orders| orders.get(&around).map(Vec::as_slice).unwrap_or_default());
+    let known = entries.map(|entries| entries.iter().collect::<HashSet<_>>());
+    let in_all = |place: &&Place| known.iter().all(|known| known.contains(place));
+    let mut orders = entries.iter().map(|entries| entries.iter().filter(in_all));
+    let (Some(one), Some(two)) = (orders.next(), orders.next()) else {
+        return true;
+    };
+    one.eq(two)
+}
+
+/// The second law: what the result shares with a side has the order of that side. In a map, the order follows the first law:
+/// if only one side changed it, the result has the order of this side.
+fn check_order(tables: [&Tables; 4], names: &Names) -> Result<(), Doubt> {
+    let [b, o, t, r] = tables.map(|tables| orders(tables, names));
+    for around in r.keys().copied() {
+        let is_same = |one, two| is_same_order(around, [one, two]);
+        let is_map = around.is_some_and(|around| {
+            let mut values = tables.iter().filter_map(|tables| tables.values.get(&around));
+            values.all(|value| matches!(value, Value::Map))
+        });
+        // a new place of an entry that the other side took out or renamed
+        let is_lost = |side| !is_same(side, &b) && is_same_order(around, [side, &b, &r]);
+        let fits = |side, other| is_same(side, &r) && (is_same(other, &r) || is_map && is_same(other, &b));
+        let is_changed = !is_same(&o, &b) || !is_same(&t, &b);
+        let is_right = if is_changed {
+            !is_lost(&o) && !is_lost(&t) && (fits(&o, &t) || fits(&t, &o))
+        } else {
+            is_same(&o, &r) && is_same(&t, &r)
+        };
+        if !is_right {
+            return Err(Doubt::new("one side has another order"));
+        }
+    }
+    Ok(())
 }
 
 /// The third law: a comment that belongs to no entry alone stays beside both neighbours, and nothing new comes above it.
@@ -426,7 +460,7 @@ fn in_one_piece<'a>(tables: &Tables<'a>, place: Place) -> Option<&'a Data> {
     }
 }
 
-/// The changes of both sides in the order of the result, the removed entries at the end.
+/// Another order, then the changes of both sides in the order of the result, the removed entries at the end.
 fn changes(b: &Tables, o: &Tables, t: &Tables, r: &Tables, names: &Names) -> Vec<Change> {
     let outermost = |mut place: Place, tables: &Tables| {
         while let Some(around) = names.parent(place).filter(|around| !tables.values.contains_key(around)) {
@@ -475,5 +509,21 @@ fn changes(b: &Tables, o: &Tables, t: &Tables, r: &Tables, names: &Names) -> Vec
         })
     });
     let beside: Vec<_> = beside.collect();
-    found.into_iter().map(change).chain(beside).collect()
+    let [old, ours, theirs, new] = [b, o, t, r].map(|tables| orders(tables, names));
+    let sorted = new.keys().filter_map(|around| {
+        let by = match [&ours, &theirs].map(|side| is_same_order(*around, [side, &old])) {
+            [false, false] => Side::Both,
+            [false, true] => Side::Ours,
+            [true, false] => Side::Theirs,
+            [true, true] => return None,
+        };
+        let place = format!("the order in {}", names.show((*around)?));
+        Some(Change { place, by })
+    });
+    let sorted: Vec<_> = sorted.collect();
+    sorted
+        .into_iter()
+        .chain(found.into_iter().map(change))
+        .chain(beside)
+        .collect()
 }

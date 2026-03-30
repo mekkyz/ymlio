@@ -178,6 +178,13 @@ fn each_law_lets_a_right_result_pass_and_stops_a_wrong_one() {
             "a: 1\nn: 1\nb: 2\n",
             "another order",
         ),
+        (
+            "- name: a\n  v: 1\n- name: b\n",
+            "- name: b\n- name: a\n  v: 1\n",
+            "- name: a\n  v: 2\n- name: b\n",
+            "- name: b\n- name: a\n  v: 2\n",
+            "another order",
+        ),
         // a comment that belongs to both neighbours
         (
             "a: 1\nb: 1\nc: 1\n",
@@ -687,6 +694,164 @@ fn a_new_key_in_json_can_have_another_neighbour() {
     let [base, ours, theirs] = [PACKAGE, &ours, &theirs].map(|text| with(text, &[line]));
     let problem = merge_as(&base, &ours, &theirs, Json::WithComments).unwrap_err();
     assert_eq!(problem.message, "the entry beside dependencies.zoo is replaced");
+}
+
+/// The sorted text, or the reason, and what is said about the order.
+fn sorted(base: &str, ours: &str, theirs: &str) -> (String, Vec<String>) {
+    let merged = match merge(base, ours, theirs) {
+        Ok(merged) => merged,
+        Err(problem) => return (problem.message, Vec::new()),
+    };
+    let orders = merged.changes.iter().filter(|change| change.place.contains("order"));
+    let orders = orders.map(|change| format!("{} {:?}", change.place, change.by));
+    (merged.text, orders.collect())
+}
+
+#[test]
+fn another_order_of_keys_is_taken_from_the_side_that_changed_it() {
+    let base = "c: 1\na: 1\nb: 1\n";
+    for (base, ours, theirs, result, note) in [
+        (
+            base,
+            "a: 1\nb: 1\nc: 1\n",
+            "c: 2\na: 1\nb: 1\n",
+            "a: 1\nb: 1\nc: 2\n",
+            "the order in the file Ours",
+        ),
+        (
+            base,
+            "a: 1\nb: 1\nc: 1\n",
+            "a: 1\nb: 2\nc: 1\n",
+            "a: 1\nb: 2\nc: 1\n",
+            "the order in the file Both",
+        ),
+        // a new entry stays below its neighbour, and an old one goes
+        (
+            base,
+            "a: 1\nb: 1\nc: 1\n",
+            "c: 1\nn: 1\nb: 1\n",
+            "b: 1\nc: 1\nn: 1\n",
+            "the order in the file Ours",
+        ),
+        (
+            "p:\n  b: 1\n  a: 1\nq:\n  d: 1 # d\n  c: 1\n",
+            "p:\n  a: 1\n  b: 1\nq:\n  d: 1 # d\n  c: 1\n",
+            "p:\n  b: 2\n  a: 1\nq:\n  c: 1\n  d: 1 # d\n",
+            "p:\n  a: 1\n  b: 2\nq:\n  c: 1\n  d: 1 # d\n",
+            "the order in p Ours, the order in q Theirs",
+        ),
+        (
+            "- name: x\n  b: 1\n  a: 1\n- name: y\n  b: 1\n",
+            "- name: x\n  a: 1\n  b: 1\n- name: y\n  b: 1\n",
+            "- name: x\n  b: 2\n  a: 1\n- name: y\n  b: 2\n",
+            "- name: x\n  a: 1\n  b: 2\n- name: y\n  b: 2\n",
+            "the order in [name=x] Ours",
+        ),
+        (
+            "a: 1\nb: 1\n---\nc: 1\nd: 1\n",
+            "b: 1\na: 1\n---\nc: 1\nd: 1\n",
+            "a: 2\nb: 1\n---\nc: 1\nd: 1\n",
+            "it has several documents without a kind and a name of their own",
+            "",
+        ),
+        // both sides chose another order
+        (
+            base,
+            "a: 1\nb: 1\nc: 1\n",
+            "b: 1\na: 1\nc: 2\n",
+            "one side has another order",
+            "",
+        ),
+        // the message has the line of the file
+        (
+            base,
+            "a: 1\nb: 3\nc: 1\n",
+            "c: 1\na: 1\nb: 2\n",
+            "both sides changed b (line 3 of the base)",
+            "",
+        ),
+        // the entry with the new place has a new name on the other side
+        (
+            "a: 1\nb: 1\nc: 1\n",
+            "x: 1\nb: 1\nc: 1\n",
+            "b: 1\nc: 1\na: 1\n",
+            "one side has another order",
+            "",
+        ),
+        // in a list, the order means something
+        (
+            "- name: a\n  v: 1\n- name: b\n  v: 1\n",
+            "- name: b\n  v: 1\n- name: a\n  v: 1\n",
+            "- name: a\n  v: 2\n- name: b\n  v: 1\n",
+            "one side has another order",
+            "",
+        ),
+        // the first key stands behind the dash
+        (
+            "- name: x\n  b: 1\n",
+            "- b: 1\n  name: x\n",
+            "- name: x\n  b: 2\n",
+            "one side has another order",
+            "",
+        ),
+        // the comment is about both entries below it
+        (
+            "# pair\nb: 1\na: 1\n\nz: 1\n",
+            "# pair\na: 1\nb: 1\n\nz: 1\n",
+            "# pair\nb: 1\nn: 1\na: 1\n\nz: 1\n",
+            "n would be in another part of its block",
+            "",
+        ),
+        // an alias has to stay below its anchor
+        (
+            "a: &x 1\nb: 1\nc: 1\n",
+            "b: 1\nc: 1\na: &x 1\n",
+            "a: &x 1\nb: *x\nc: 1\n",
+            "the changes of both sides do not fit together",
+            "",
+        ),
+    ] {
+        for (one, other) in [(ours, theirs), (theirs, ours)] {
+            let (text, orders) = sorted(base, one, other);
+            assert_eq!(text, result);
+            let note = if one == ours {
+                note.to_string()
+            } else {
+                note.replace("Ours", "_")
+                    .replace("Theirs", "Ours")
+                    .replace('_', "Theirs")
+            };
+            assert_eq!(orders.join(", "), note);
+        }
+    }
+}
+
+#[test]
+fn sorted_json_gets_the_other_change_and_its_commas() {
+    let sorted = with(
+        PACKAGE,
+        &[(
+            "    \"react\": \"18.0.0\",\n    \"zod\": \"3.1.0\"\n",
+            "    \"zod\": \"3.1.0\",\n    \"react\": \"18.0.0\"\n",
+        )],
+    );
+    let theirs = with(
+        PACKAGE,
+        &[("18.0.0", "19.0.0"), ("\"3.1.0\"", "\"3.1.0\",\n    \"zoo\": \"1\"")],
+    );
+    let result = with(
+        &sorted,
+        &[("18.0.0", "19.0.0"), ("\"3.1.0\",", "\"3.1.0\",\n    \"zoo\": \"1\",")],
+    );
+    // one side also lost the last line break
+    for (sorted, result) in [
+        (sorted.as_str(), result.as_str()),
+        (sorted.trim_end(), result.trim_end()),
+    ] {
+        let merged = merge_as(PACKAGE, sorted, &theirs, Json::Plain).unwrap();
+        assert_eq!(merged.text, result);
+        assert_eq!(merged.changes[0].place, "the order in dependencies");
+    }
 }
 
 #[test]

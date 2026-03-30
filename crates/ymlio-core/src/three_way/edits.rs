@@ -15,12 +15,12 @@ pub(super) fn refuse(reason: impl Into<String>) -> Problem {
 
 /// A key of a map, or an item of a list with its name.
 #[derive(Clone, Debug)]
-struct Entry<'side> {
-    name: Cow<'side, str>,
+pub(super) struct Entry<'side> {
+    pub(super) name: Cow<'side, str>,
     /// From this line of its text up to `last`, which is not a part of it.
-    first: usize,
-    last: usize,
-    value: NodeId,
+    pub(super) first: usize,
+    pub(super) last: usize,
+    pub(super) value: NodeId,
 }
 
 /// What stands around the lines of a text.
@@ -46,12 +46,14 @@ impl Ends {
 }
 
 #[derive(Debug)]
-struct Version<'text> {
+pub(super) struct Version<'text> {
     /// How messages call it.
     name: &'static str,
     text: &'text str,
-    lines: Vec<&'text str>,
-    tree: Tree<'text>,
+    pub(super) lines: Vec<&'text str>,
+    /// The line in the file for each of them, for messages.
+    numbers: Vec<usize>,
+    pub(super) tree: Tree<'text>,
 }
 
 /// The lines `first..last` of the base become `new`.
@@ -97,8 +99,22 @@ pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<[String; 2]> 
     let b = Version::read(base, "the base")?;
     let o = Version::read(ours, "ours")?;
     let t = Version::read(theirs, "theirs")?;
-    let (ours, theirs) = (b.edits_of(&o)?, b.edits_of(&t)?);
-    let ends = [&b, &o, &t].map(Version::ends);
+    let Some((base, numbers)) = b.in_order_of(&[&o, &t]) else {
+        return join_in_order([&b, &o, &t]);
+    };
+    let sorted = Version::read(&base, "the base")?;
+    let b = Version { numbers, ..sorted };
+    let sorted = [&o, &t].map(|side| side.in_order_of(&[&b]).map(|(text, _)| text));
+    let [ours, theirs] = sorted.each_ref().map(Option::as_deref);
+    let o = Version::read(ours.unwrap_or(o.text), "ours")?;
+    let t = Version::read(theirs.unwrap_or(t.text), "theirs")?;
+    join_in_order([&b, &o, &t])
+}
+
+fn join_in_order(versions: [&Version; 3]) -> Result<[String; 2]> {
+    let [b, o, t] = versions;
+    let (ours, theirs) = (b.edits_of(o)?, b.edits_of(t)?);
+    let ends = versions.map(Version::ends);
     let changed = |part: fn(&Ends) -> bool| {
         let [base, ours, theirs] = ends.each_ref().map(part);
         if ours == base { theirs } else { ours }
@@ -108,7 +124,7 @@ pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<[String; 2]> 
         has_last_break: changed(|ends| ends.has_last_break),
         has_byte_order_mark: changed(|ends| ends.has_byte_order_mark),
     };
-    let put_in = |first, second| put_in(&b, [first, second], ends);
+    let put_in = |first, second| put_in(b, [first, second], ends);
     Ok([put_in(&ours, &theirs)?, put_in(&theirs, &ours)?])
 }
 
@@ -181,10 +197,12 @@ impl<'text> Version<'text> {
             let line = problem.place.map(|place| format!(" in line {}", place.line));
             refuse(format!("{name} has a mistake{}", line.unwrap_or_default()))
         })?;
+        let lines: Vec<_> = text.lines().collect();
         Ok(Version {
             name,
             text: whole,
-            lines: text.lines().collect(),
+            numbers: (0..lines.len()).collect(),
+            lines,
             tree,
         })
     }
@@ -195,6 +213,14 @@ impl<'text> Version<'text> {
             has_last_break: self.text.ends_with('\n'),
             has_byte_order_mark: self.text.starts_with(BYTE_ORDER_MARK),
         }
+    }
+
+    /// This text with each map in the order of the first model that has another one, and where its lines were. `None` if there is
+    /// no other order.
+    fn in_order_of(&self, models: &[&Version]) -> Option<(String, Vec<usize>)> {
+        let numbers = self.lines_in_order_of(models).filter(|numbers| !numbers.is_sorted())?;
+        let lines: Option<Vec<_>> = numbers.iter().map(|number| self.lines.get(*number).copied()).collect();
+        Some((self.ends().around(&lines?), numbers))
     }
 
     fn between(&self, first: usize, last: usize) -> Result<Vec<&'text str>> {
@@ -235,10 +261,13 @@ impl<'text> Version<'text> {
                 entry.value
             });
         }
+        let mut lines = [first, last].map(|line| self.numbers.get(line).unwrap_or(&line) + 1);
+        lines.sort_unstable();
+        let [first, last] = lines;
         let lines = if first == last {
-            format!("line {}", first + 1)
+            format!("line {first}")
         } else {
-            format!("lines {} and {}", first + 1, last + 1)
+            format!("lines {first} and {last}")
         };
         refuse(if steps.is_empty() {
             format!("both sides changed {lines} of the base")
@@ -248,7 +277,7 @@ impl<'text> Version<'text> {
         })
     }
 
-    fn line_of(&self, at: u32) -> usize {
+    pub(super) fn line_of(&self, at: u32) -> usize {
         self.tree.place(at).line.saturating_sub(1)
     }
 
@@ -273,7 +302,7 @@ impl<'text> Version<'text> {
     }
 
     /// The entries of a block. `None` if it is one piece.
-    fn entries(&self, value: NodeId) -> Option<Vec<Entry<'_>>> {
+    pub(super) fn entries(&self, value: NodeId) -> Option<Vec<Entry<'_>>> {
         let node = self.tree.node(value);
         if node.style != Style::Block {
             return None;
