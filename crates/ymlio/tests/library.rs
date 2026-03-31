@@ -52,10 +52,13 @@ impl Json {
     }
 }
 
-fn send(place: &Workplace, language: &str, fields: &str) -> Ran {
+fn request(language: &str, fields: &str) -> String {
     let version = env!("CARGO_PKG_VERSION");
-    let request = format!("{{\"version\": \"{version}\", \"language\": \"{language}\", {fields}}}");
-    place.run_with(&request, &["--library"])
+    format!("{{\"version\": \"{version}\", \"language\": \"{language}\", {fields}}}")
+}
+
+fn send(place: &Workplace, language: &str, fields: &str) -> Ran {
+    place.run_with(&request(language, fields), &["--library"])
 }
 
 /// The answer is one line of JSON and all that the program says.
@@ -527,6 +530,33 @@ fn a_map_has_the_keys_from_its_merge_keys() {
     let answer = get(&deep, "a").at("error.message");
     assert!(answer.contains("too deep"), "{answer}");
     assert!(start.elapsed().as_secs() < 20);
+}
+
+#[test]
+fn a_very_deep_value_is_refused_also_with_a_small_stack() {
+    let place = Workplace::new(&[]);
+    for levels in [1000, 10_000] {
+        let around = |start: &str, end: &str| format!("a: {}1{}\n", start.repeat(levels), end.repeat(levels));
+        let chain = |link: &str| {
+            let lines =
+                (1..=300).map(|line| format!("x{line}: &x{line} {}\n", link.replace('0', &(line - 1).to_string())));
+            format!("x0: &x0 {{b: 1}}\n{}a: *x300\n", lines.collect::<String>())
+        };
+        for text in [
+            around("[", "]"),
+            around("{a: ", "}"),
+            chain("[*x0]"),
+            chain("{<<: *x0}"),
+        ] {
+            let fields = format!(
+                "\"do\": \"get\", \"file\": null, \"document\": null, \"path\": \"a\", \"text\": {}",
+                string(&text)
+            );
+            let ran = place.run_with_small_stack(&request("python", &fields), &["--library"]);
+            ran.says(0, &[]);
+            assert!(ran.output.contains("too deep to read"), "{}", ran.output);
+        }
+    }
 }
 
 #[test]

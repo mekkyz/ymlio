@@ -10,8 +10,8 @@ use ymlio_core::{Kind, NodeId, Problem, Result, Tree};
 const MARK: &str = "\\u0000";
 /// The largest whole number that JavaScript has exactly, 2 to the power of 53 without 1.
 const LARGEST_EXACT: u64 = (1 << 53) - 1;
-/// Python reads JSON only a little deeper.
-const DEEPEST: usize = 400;
+/// Each level takes a part of the stack, and Windows gives only 1 MB.
+const DEEPEST: usize = 100;
 /// Aliases and merge keys can make a small file endless.
 const MOST_VALUES: usize = 1_000_000;
 
