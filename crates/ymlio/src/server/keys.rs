@@ -342,6 +342,12 @@ fn further_right(tree: &Tree, finding: &Finding<Rule>, before: &Before) -> Optio
     let is_empty = |(_, value): &Entry| tree.node(*value).style == Style::Empty;
     let empty = all.get(..=number)?.iter().rposition(is_empty)?;
     let (above, below) = all.split_at_checked(empty + 1)?;
+    // nobody looks at what is in a key that the schema does not know
+    let start = tree.node(above.last()?.0).span.start as usize;
+    let is_unknown = |other: &Finding<Rule>| other.rule == Rule::UnknownKey && other.place.offset == start;
+    if before.findings.iter().any(is_unknown) {
+        return None;
+    }
     let least = (number - empty).max(1);
     let old = tree.node(map).indent as usize;
     let around = std::iter::successors(tree.parent(map), |node| tree.parent(*node));

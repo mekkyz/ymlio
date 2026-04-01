@@ -1834,6 +1834,8 @@ fn a_key_stays_if_something_else_would_be_wrong_then() {
             "services:\n  web:\n    build:\n      context: .\n      tty: true\n    tty: true\n",
             4,
         ),
+        // nobody knows the key above either
+        (COMPOSE, "services: {}\nshop:\nweb: 1\n", 2),
         // a template writes its own spaces
         (
             COMPOSE,

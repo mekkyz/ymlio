@@ -42,6 +42,8 @@ pub(super) struct Offer {
 enum Solves {
     Rule(&'static str),
     Place(Place),
+    /// Only the finding of this rule at the place.
+    One(Place, &'static str),
 }
 
 /// A finding of lint or of validate.
@@ -163,7 +165,8 @@ impl Kept {
                             let compare = |text: &str| schemas.check(shown.uri, text, json).findings;
                             let offer = with_name(tree, finding, &compare);
                             let offer = offer.or_else(|| keys::offer(tree, finding, &compare));
-                            offer.into_iter().collect()
+                            let solves = Solves::One(finding.place, finding.rule.name());
+                            offer.map(|offer| Offer { solves, ..offer }).into_iter().collect()
                         }
                     };
                     if findings.len() > 1 {
@@ -775,6 +778,7 @@ impl Offer {
         let is_solved = |finding: &&Found| match self.solves {
             Solves::Rule(rule) => finding.rule() == rule,
             Solves::Place(place) => finding.place() == place,
+            Solves::One(place, rule) => finding.place() == place && finding.rule() == rule,
         };
         let solved = findings.iter().filter(is_solved).take(MOST_VALUES);
         let solved: Vec<_> = solved.map(|finding| finding.shown(shown)).collect();
