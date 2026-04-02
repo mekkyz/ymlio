@@ -453,7 +453,7 @@ impl<'text> Parser<'text> {
             lines,
             anchors: OnceLock::new(),
             comments: OnceLock::new(),
-            line_hashes: OnceLock::new(),
+            line_marks: OnceLock::new(),
             large_maps: OnceLock::new(),
             large_lists: OnceLock::new(),
         }

@@ -517,19 +517,15 @@ pub(crate) fn add_line_hashes<Rule>(tree: &Tree, findings: &mut [Finding<Rule>])
     if findings.is_empty() {
         return;
     }
+    let text = tree.text();
     // each document of a file asks for them
-    let hashes = tree.line_hashes.get_or_init(|| line_hash::line_hashes(tree.text()));
-    let texts: Vec<&str> = lines(tree.text()).collect();
-    // many findings can be in one long line
-    let mut last = (0, 0);
+    let marks = tree.line_marks.get_or_init(|| {
+        let keys = lines(text).map(line_key).chain(std::iter::repeat(line_key("")));
+        line_hash::line_hashes(text).into_iter().zip(keys).collect()
+    });
     for finding in findings {
-        let line = finding.place.line;
-        let hash = hashes.get(line - 1);
-        finding.line_hash = hash.cloned().unwrap_or_default();
-        if last.0 != line {
-            last = (line, line_key(texts.get(line - 1).copied().unwrap_or_default()));
-        }
-        finding.line_key = last.1;
+        let mark = marks.get(finding.place.line - 1).cloned();
+        (finding.line_hash, finding.line_key) = mark.unwrap_or_else(|| (String::new(), line_key("")));
     }
 }
 
