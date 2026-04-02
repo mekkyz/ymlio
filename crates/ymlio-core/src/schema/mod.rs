@@ -25,7 +25,7 @@ use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::text::listed;
 use crate::tree::{Kind, NodeId, Style, Tree};
-use checker::{Checker, Outcome};
+use checker::{Checker, Outcome, has_code};
 use rules::Rules;
 use sources::{At, Sources};
 use std::cell::RefCell;
@@ -184,12 +184,13 @@ impl<'t> Schema<'t> {
     pub fn check(&self, tree: &Tree, document: usize) -> Vec<Finding<Rule>> {
         let (checker, outcome) = self.compare(tree, document);
         let mut findings = report::findings(&checker, outcome.found);
-        add_line_hashes(tree.text(), &mut findings);
+        add_line_hashes(tree, &mut findings);
         findings
     }
 
     fn compare<'c>(&'c self, tree: &'c Tree<'c>, document: usize) -> (Checker<'c, 'c>, Outcome) {
         let mut checker = self.book.checker(tree);
+        checker.is_open |= has_code(tree, document);
         let root = tree.documents().get(document).and_then(|document| document.root);
         // nothing between two --- is no mistake
         let root = root.filter(|root| tree.node(*root).style != Style::Empty);

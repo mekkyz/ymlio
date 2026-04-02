@@ -28,6 +28,8 @@ Next to a `values.yaml`, `values.schema.json` is the schema, as in Helm. Nothing
 
 It also finds a name that is nowhere in the file, where the program refuses that: a job in needs, a volume of a pod, or a network of Compose. A Compose file that can belong to other files is left out.
 
+An object of Kubernetes without a name is found too. Only a Pod or a Job that is alone in its file can have none, because many programs start one from a file. Nothing is missing in patches of Kustomize, in tests of kuttl and Chainsaw, and where ytt adds something.
+
 A comment such as `# ymlio: ignore unknown-key` allows a finding, as for lint.
 
 If you name a folder, all `.yml` and `.yaml` files in it and below it are compared. The exit code is 1 if something does not fit, so a build server can stop there.

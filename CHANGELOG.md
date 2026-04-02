@@ -22,6 +22,14 @@ What changed for users of ymlio, the newest version first.
 - A comment such as `# ymlio: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text. Your editor
   offers it there, and `// ymlio: ignore lost-zero` in JSON with comments.
 - If you add a folder to a window of your editor, a schema in it is read at once, and no longer after the next start.
+- `ymlio validate` finds an object of Kubernetes without a name, which the schemas of Kubernetes do not say. A Pod or a Job that is alone in
+  its file can have none, because programs such as Jenkins start one from a file.
+
+### Fixed
+
+- `ymlio validate` no longer calls a value empty that ytt fills in, as in `name: #@ data.values.name`, and nothing missing in such a file.
+- In the tests of kuttl and Chainsaw, such as `01-assert.yaml`, `ymlio validate` calls nothing missing, and an expression such as
+  `(length(spec.containers))` is no unknown key.
 
 ## 1.4, not released yet
 

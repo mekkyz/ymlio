@@ -452,7 +452,7 @@ pub fn lint_all(content: &[u8], json: Json, ignored: &[Rule]) -> Report {
             let place = mark.and_then(|mark| mark.place);
             let mut findings = if place.is_some() { check(&template) } else { Vec::new() };
             findings.retain(|finding| Some(finding.place) == place && !is_ignored(finding));
-            add_line_hashes(text, &mut findings);
+            add_line_hashes(&template, &mut findings);
             if findings.is_empty() {
                 return only_notes(&template, problem.place, ignored);
             }
@@ -471,7 +471,7 @@ pub fn lint_all(content: &[u8], json: Json, ignored: &[Rule]) -> Report {
         None => (check(&tree), notes::notes(&tree)),
     };
     findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(&tree, finding));
-    add_line_hashes(text, &mut findings);
+    add_line_hashes(&tree, &mut findings);
     Report {
         findings,
         notes,
@@ -513,12 +513,13 @@ fn note_about_rule(problem: Problem) -> Note {
     problem.place.map_or(note.clone(), |place| note.at(place))
 }
 
-pub(crate) fn add_line_hashes<Rule>(text: &str, findings: &mut [Finding<Rule>]) {
+pub(crate) fn add_line_hashes<Rule>(tree: &Tree, findings: &mut [Finding<Rule>]) {
     if findings.is_empty() {
         return;
     }
-    let hashes = line_hash::line_hashes(text);
-    let texts: Vec<&str> = lines(text).collect();
+    // each document of a file asks for them
+    let hashes = tree.line_hashes.get_or_init(|| line_hash::line_hashes(tree.text()));
+    let texts: Vec<&str> = lines(tree.text()).collect();
     // many findings can be in one long line
     let mut last = (0, 0);
     for finding in findings {

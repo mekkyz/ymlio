@@ -282,6 +282,7 @@ fn read<'text>(text: &'text str, comments: &Comments, reading: Reading, options:
         lines: OnceLock::new(),
         anchors: OnceLock::new(),
         comments: OnceLock::new(),
+        line_hashes: OnceLock::new(),
         large_maps: OnceLock::new(),
         large_lists: OnceLock::new(),
     };

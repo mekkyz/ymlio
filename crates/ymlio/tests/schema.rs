@@ -276,6 +276,145 @@ fn nothing_is_missing_in_a_patch_for_kustomize() {
     place.run(&["validate", "part.yml"]).expect(0, "", &[note]);
 }
 
+#[test]
+fn what_a_test_or_ytt_leaves_open_is_no_mistake() {
+    let pod = "apiVersion: v1\nkind: Pod\nmetadata: {name: a}\n";
+    let expression = format!("{pod}spec:\n  (length(containers)): 1\n  ~.(containers): {{name: a}}\n");
+    let place = Workplace::new(&[
+        ("kuttl/01-assert.yaml", &format!("{pod}spec: {{}}\n")),
+        ("kuttl/02-errors.yaml", &format!("{pod}spec: {{}}\n")),
+        ("chainsaw/chainsaw-test.yaml", "a: b\n"),
+        ("chainsaw/expected.yaml", &expression),
+        (
+            "ytt.yml",
+            "#@ load(\"@ytt:data\", \"data\")
+apiVersion: v1
+kind: Service
+metadata: {name: a}
+spec:
+  ports:
+    - port: #@ data.values.port
+    #@ if data.values.metrics:
+    - name: metrics
+    #@ end
+",
+        ),
+    ]);
+    place
+        .run(&["validate", "."])
+        .expect(0, "", &["no findings in 4 files, compared with Kubernetes"]);
+    place.write("kuttl/01-pod.yaml", &format!("{pod}spec: {{}}\n"));
+    // the other documents of the file are complete
+    place.write(
+        "ytt.yml",
+        "apiVersion: v1\nkind: Service\nmetadata: {name: a}\nspec: {ports: [{name: a}]}\n---\n#@ b\n",
+    );
+    let missing = "kuttl/01-pod.yaml:4:1: spec needs the key containers. Add it. (missing-key)
+ytt.yml:4:16: spec.ports[0] needs the key port. Add it. (missing-key)
+";
+    place.run(&["validate", "."]).expect(1, missing, &[]);
+}
+
+#[test]
+fn an_object_needs_a_name() {
+    let text = "apiVersion: v1
+kind: ConfigMap
+data: {a: b}
+---
+apiVersion: v1
+kind: List
+items:
+  - apiVersion: v1
+    kind: Secret
+    metadata: {labels: {a: b}}
+  - apiVersion: v1
+    kind: Pod
+    metadata: {name: ''}
+    spec: {containers: [{name: a}]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+name: web
+";
+    let place = Workplace::new(&[("a.yml", text)]);
+    let expected = "a.yml:1:1: This ConfigMap needs the key metadata. Add it. (missing-key)
+a.yml:10:5: items[0].metadata needs the key name. Add it. (missing-key)
+a.yml:13:5: items[1].metadata needs the key name. Add it. (missing-key)
+a.yml:18:1: metadata needs the key name. Add it. (missing-key)
+a.yml:19:1: name is no key of a Service. The keys there are apiVersion, kind, metadata, spec, status. (unknown-key)
+";
+    place.run(&["validate", "a.yml"]).expect(1, expected, &[]);
+    // the wrong key is enough
+    place.write("a.yml", "apiVersion: v1\nkind: Secret\nmetadata: {nmae: a}\n");
+    let expected = "a.yml:3:12: nmae is no key of metadata in a Secret. Did you mean name? (unknown-key)\n";
+    place.run(&["validate", "a.yml"]).expect(1, expected, &[]);
+}
+
+#[test]
+fn a_name_that_comes_from_somewhere_else_is_not_missing() {
+    let secret = "apiVersion: v1\nkind: Secret\n";
+    let with = |metadata: &str| format!("{secret}metadata: {metadata}\n");
+    let pod = "apiVersion: v1\nkind: Pod\nmetadata: {labels: {a: b}}\nspec: {containers: [{name: a}]}\n";
+    let place = Workplace::new(&[
+        ("generated.yml", &with("{generateName: a-}")),
+        ("merged.yml", &format!("{secret}metadata:\n  <<: {{name: a}}\n")),
+        ("variable.yml", &with("${META}")),
+        ("template.yml", &format!("{{{{ $x }}}}\n{}", with("{labels: {}}"))),
+        (
+            "list.yml",
+            "apiVersion: v1\nkind: SecretList\nmetadata: {}\nitems: []\n",
+        ),
+        (
+            "question.yml",
+            "apiVersion: authorization.k8s.io/v1\nkind: SelfSubjectAccessReview\nspec: {}\n",
+        ),
+        // Jenkins and others start such a pod
+        ("pod.yml", &format!("---\n{pod}---\n")),
+        // only what the test looks at
+        ("kuttl/01-assert.yaml", &with("{labels: {}}")),
+        ("kuttl/02-errors.yaml", &with("{labels: {}}")),
+        ("chainsaw/chainsaw-test.yaml", "a: b\n"),
+        (
+            "chainsaw/expected.yaml",
+            &format!("{}(length(data)): 2\n", with("{labels: {}}")),
+        ),
+        ("part.yml", &with("{labels: {}}")),
+        (
+            "kustomization.yaml",
+            "patches: [{path: part.yml, target: {kind: Secret}}]\n",
+        ),
+        // ytt
+        (
+            "ytt.yml",
+            "#@ load(\"@ytt:data\", \"data\")
+apiVersion: v1
+kind: Service
+metadata:
+  name: #@ data.values.name
+spec:
+  ports:
+    - port: #@ data.values.port
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: #@ meta()
+#@overlay/match by=\"kind\"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+",
+        ),
+    ]);
+    place
+        .run(&["validate", "."])
+        .expect(0, "", &["no findings in 12 files, compared with Kubernetes"]);
+    // two objects are for the cluster
+    place.write("pod.yml", &format!("{pod}---\n{secret}metadata: {{name: a}}\n"));
+    let expected = "pod.yml:3:1: metadata needs the key name. Add it. (missing-key)\n";
+    place.run(&["validate", "pod.yml"]).expect(1, expected, &[]);
+}
+
 /// Every line runs in a real project.
 const WORKFLOW: &str = "description: x
 cache-mode: read
