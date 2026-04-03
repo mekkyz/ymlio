@@ -1,0 +1,706 @@
+//! Files with a `key = value` on each line, such as `.env` and `app.ini`.
+//!
+//! Programs read them in different ways. A line is changed only if the usual programs agree on the new one.
+
+use crate::change::{Edit, apply};
+use crate::lines::{blanks_before, first_break, line_end, next_line, skip_blanks, slice, text_start};
+use crate::path::Path;
+use crate::problem::{Note, Problem, Result};
+use crate::proof::MISTAKE;
+use crate::suggest::closest;
+use crate::text::{Lines, Span};
+use crate::tree::{Kind, Style};
+
+/// What kind of lines a file has.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Settings {
+    /// `PORT=80`, without sections.
+    Env,
+    /// `port = 80` below `[server]`.
+    Ini,
+}
+
+const PASSWORDS: &str = "the message does not show the line, because it could be a password";
+const BY_HAND: &str = "change it by hand";
+const COMMENT: &str = "Python takes the comment behind the value as a part of it, most others do not";
+
+#[derive(Clone, Debug)]
+struct Entry<'text> {
+    section: Option<&'text str>,
+    key: &'text str,
+    /// Without the quotes. `None` for a key alone.
+    value: Option<Span>,
+    quote: Option<char>,
+    /// From the start of the line to its end, or to the end of the last line of the value.
+    span: Span,
+    /// Why programs do not agree on the value.
+    doubt: Option<&'static str>,
+}
+
+struct Section<'text> {
+    name: &'text str,
+    /// Behind the line of its header.
+    end: usize,
+}
+
+struct Reading<'text> {
+    text: &'text str,
+    entries: Vec<Entry<'text>>,
+    sections: Vec<Section<'text>>,
+}
+
+impl Settings {
+    /// By the name of the file. A text that is a map or a list in YAML stays YAML, as in 1.0.
+    pub fn of(name: &str, text: &str) -> Option<Settings> {
+        let file = name.rsplit(['/', '\\']).next().unwrap_or(name).to_ascii_lowercase();
+        let settings = if file == ".env" || file.starts_with(".env.") || file.ends_with(".env") {
+            Settings::Env
+        } else if file.ends_with(".ini") {
+            Settings::Ini
+        } else {
+            return None;
+        };
+        let tree = crate::parse(text);
+        // MESSAGE=hello: world is no map, and [server] alone is no list
+        let is_line = |(key, _)| tree.value(key).contains('=');
+        let is_yaml = tree.problems().is_empty()
+            && tree.first_root().is_some_and(|root| {
+                let node = tree.node(root);
+                node.is_collection()
+                    && !tree.entries(root).any(is_line)
+                    && (node.kind == Kind::Map || node.style == Style::Block)
+            });
+        (!is_yaml).then_some(settings)
+    }
+
+    /// The value as it is written, without the quotes around it.
+    pub fn get(self, text: &str, path: &Path) -> Result<(String, Vec<Note>)> {
+        let reading = self.read(text)?;
+        let name = name_of(path)?;
+        let entry = reading.find(&name)?.ok_or_else(|| reading.missing(&name))?;
+        let value = entry.value.map_or("", |span| slice_of(text, span));
+        let doubt = entry.doubt.or_else(|| self.doubt_of(text, entry, value));
+        let note = doubt.map(|doubt| Note::new(format!("{name}: {doubt}")).at(reading.place(entry.span)));
+        let lines: Vec<&str> = value.lines().map(str::trim).collect();
+        let shown = if entry.quote.is_some() {
+            value.to_string()
+        } else {
+            lines.join("\n")
+        };
+        Ok((shown, note.into_iter().collect()))
+    }
+
+    fn doubt_of(self, text: &str, entry: &Entry, value: &str) -> Option<&'static str> {
+        match (self, entry.quote) {
+            (Settings::Env, None | Some('"')) if value.contains(['$', '\\']) => {
+                Some("programs read $ and \\ here in different ways, this is the text in the file")
+            }
+            (Settings::Env, None) if value.contains('#') => Some("some programs start a comment at this #"),
+            (Settings::Ini, None) if value.contains([';', '#']) => Some("some programs start a comment at this ; or #"),
+            (Settings::Ini, _) if has_comment(text, entry) => Some(COMMENT),
+            _ => None,
+        }
+    }
+
+    /// Sets one value and leaves every other byte as it is. No problem and no note has a value in it.
+    pub fn set(self, text: &str, path: &Path, value: &str, creates: bool) -> Result<(String, Vec<Note>)> {
+        let reading = self.read(text)?;
+        let name = name_of(path)?;
+        let (edit, mut notes, at) = match reading.find(&name)? {
+            Some(entry) => {
+                let at = reading.entries.iter().position(|other| other.span == entry.span);
+                let (edit, notes) = self.replace(&reading, entry, &name, value)?;
+                (edit, notes, at)
+            }
+            None => {
+                let (edit, notes) = self.add(&reading, path, &name, value, creates)?;
+                (edit, notes, None)
+            }
+        };
+        let after = apply(text, std::slice::from_ref(&edit))?;
+        self.prove(&reading, &after, (&name, value), at)?;
+        if after == text {
+            notes.clear();
+        }
+        Ok((after, notes))
+    }
+
+    fn replace(self, reading: &Reading, entry: &Entry, name: &str, value: &str) -> Result<(Edit, Vec<Note>)> {
+        let stop = |doubt: &str| {
+            let message = format!("{name} cannot be changed safely: {doubt}");
+            Problem::new("unsure-value", message, BY_HAND).at(reading.place(entry.span))
+        };
+        if let Some(doubt) = entry.doubt {
+            return Err(stop(doubt));
+        }
+        let Some(span) = entry.value else {
+            return Err(stop("the line has no ="));
+        };
+        let comment = (self == Settings::Ini && has_comment(reading.text, entry)).then(|| Note::new(COMMENT));
+        let comment = comment.map(|note| note.at(reading.place(entry.span)));
+        if let Some(quote) = entry.quote
+            && self.fits(value, Some(quote))
+        {
+            return Ok((edit(span, value.to_string()), comment.into_iter().collect()));
+        }
+        let (written, mut notes) = self.written(name, value)?;
+        if entry.quote.is_some() {
+            notes.clear();
+        }
+        notes.extend(comment);
+        let around = usize::from(entry.quote.is_some());
+        let whole = Span::new(span.start as usize - around, span.end as usize + around);
+        // A= and then a comment
+        let gap = if span.is_empty() && slice(reading.text, span.end as usize, whole.end as usize + 1) == "#" {
+            " "
+        } else {
+            ""
+        };
+        Ok((edit(whole, written + gap), notes))
+    }
+
+    fn add(self, reading: &Reading, path: &Path, name: &str, value: &str, creates: bool) -> Result<(Edit, Vec<Note>)> {
+        let (written, mut notes) = self.written(name, value)?;
+        notes.push(Note::new(format!("{name} is a new key")));
+        let text = reading.text;
+        let newline = first_break(text);
+        let (section, key) = reading.home(self, path, name, creates)?;
+        let is_word = |key: &str| {
+            key.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_-.".contains(&byte))
+        };
+        let is_plain = match self {
+            Settings::Env => {
+                is_word(key) && !key.contains(['-', '.']) && !key.starts_with(|first: char| first.is_ascii_digit())
+            }
+            Settings::Ini => is_word(key),
+        };
+        if !is_plain || key.is_empty() {
+            let message = format!("{name} is no name that every program can read");
+            return Err(Problem::new("wrong-key", message, "a name has letters, digits and _"));
+        }
+        let beside: Vec<&Entry> = reading
+            .entries
+            .iter()
+            .filter(|entry| entry.section == section)
+            .collect();
+        if beside
+            .last()
+            .is_some_and(|entry| slice_of(text, entry.span).trim_end().ends_with('\\'))
+        {
+            let message = format!("{name} has no safe place, the line before ends with \\");
+            return Err(Problem::new("unsure-value", message, BY_HAND));
+        }
+        let is_inside = |line: &str| {
+            let rest = line.trim_start().strip_prefix(key).map(str::trim_start);
+            rest.is_some_and(|rest| rest.starts_with(['=', ':']))
+        };
+        if beside
+            .iter()
+            .any(|entry| slice_of(text, entry.span).lines().skip(1).any(is_inside))
+        {
+            let message = format!("some programs find {name} in a value with more than one line");
+            return Err(Problem::new("unsure-value", message, BY_HAND));
+        }
+        let near = beside.iter().map(|entry| entry.key);
+        if !creates && let Some(similar) = closest(key, near) {
+            let message = format!("there is no {name}, but there is {similar} beside it");
+            return Err(Problem::new("new-key", message, "--create adds the new key"));
+        }
+        let header = section.and_then(|name| reading.sections.iter().rfind(|section| section.name == name));
+        let at = match (self, beside.last(), header) {
+            (Settings::Env, ..) => text.len(),
+            (_, Some(last), _) => last.span.end as usize,
+            (_, None, Some(header)) => header.end,
+            (_, None, None) => text.len(),
+        };
+        let line = match beside.iter().rev().find(|entry| entry.value.is_some()) {
+            Some(like) => {
+                let [before, between] = around_key(text, like);
+                let between = if self == Settings::Env { "=" } else { between };
+                format!("{before}{key}{between}{written}")
+            }
+            None if self == Settings::Env => format!("{key}={written}"),
+            None => format!("{key} = {written}"),
+        };
+        let mut added = String::new();
+        if at > text_start(text) && !slice(text, 0, at).ends_with(['\n', '\r']) {
+            added.push_str(newline);
+        }
+        if self == Settings::Ini
+            && header.is_none()
+            && let Some(section) = section
+        {
+            let gap = if text.trim().is_empty() { "" } else { newline };
+            added.push_str(&format!("{gap}[{section}]{newline}"));
+        }
+        added.push_str(&line);
+        added.push_str(newline);
+        Ok((edit(Span::new(at, at), added), notes))
+    }
+
+    /// True if all usual programs read the same value.
+    fn fits(self, value: &str, quote: Option<char>) -> bool {
+        let is_quiet = !value.chars().any(char::is_control);
+        is_quiet
+            && match (self, quote) {
+                (Settings::Env, None) => value
+                    .chars()
+                    .all(|letter| letter.is_alphanumeric() || "_-./:@%+,=".contains(letter)),
+                (Settings::Env, Some('\'')) => !value.contains(['\'', '\\']),
+                (Settings::Env, Some('"')) => !value.contains(['"', '\\', '$', '`']),
+                (Settings::Env, Some(_)) => false,
+                (Settings::Ini, None) => {
+                    value.trim() == value
+                        && !value.contains([';', '#', '"'])
+                        && !value.starts_with(['\'', '`'])
+                        && !value.ends_with('\\')
+                }
+                (Settings::Ini, Some(quote)) => !value.contains([quote, '\\']),
+            }
+    }
+
+    fn written(self, name: &str, value: &str) -> Result<(String, Vec<Note>)> {
+        if self.fits(value, None) {
+            return Ok((value.to_string(), Vec::new()));
+        }
+        if self == Settings::Ini {
+            let message = format!("programs do not agree how the new value of {name} is written");
+            let hint = "write it in quotes by hand if your program knows them, then set keeps the quotes";
+            return Err(Problem::new("no-form", message, hint));
+        }
+        let quote = ['\'', '"'].into_iter().find(|quote| self.fits(value, Some(*quote)));
+        let Some(quote) = quote else {
+            let message = format!("programs do not agree how the new value of {name} is written");
+            return Err(Problem::new(
+                "no-form",
+                message,
+                "write it by hand as your program needs it",
+            ));
+        };
+        let note = format!("{name} is in quotes now, and docker run --env-file takes quotes as a part of the value");
+        Ok((format!("{quote}{value}{quote}"), vec![Note::new(note)]))
+    }
+
+    /// Reads the new text again. Only the wanted value may be different.
+    fn prove(self, before: &Reading, text: &str, (name, value): (&str, &str), changed: Option<usize>) -> Result<()> {
+        let failed = || {
+            Problem::new(
+                "other-data",
+                "something outside of the change would be different",
+                MISTAKE,
+            )
+        };
+        let after = self.read(text).map_err(|_| failed())?;
+        let is_new =
+            |entry: &Entry| entry.is_named(name) && entry.value.map(|span| slice_of(text, span)) == Some(value);
+        let place = after.entries.iter().position(is_new).ok_or_else(failed)?;
+        let line = |reading: &Reading, entry: &Entry| {
+            let line = slice_of(reading.text, entry.span).trim_end().to_string();
+            (entry.section.map(str::to_string), entry.key.to_string(), line)
+        };
+        let others = |reading: &Reading, left_out: Option<usize>| {
+            let others = reading
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(number, _)| Some(*number) != left_out);
+            others.map(|(_, entry)| line(reading, entry)).collect::<Vec<_>>()
+        };
+        let is_same =
+            changed.is_none_or(|changed| changed == place) && others(before, changed) == others(&after, Some(place));
+        if is_same { Ok(()) } else { Err(failed()) }
+    }
+
+    fn read(self, text: &str) -> Result<Reading<'_>> {
+        let mut reading = Reading {
+            text,
+            entries: Vec::new(),
+            sections: Vec::new(),
+        };
+        let mut at = text_start(text);
+        while at < text.len() {
+            at = match self {
+                Settings::Env => reading.env_line(at)?,
+                Settings::Ini => reading.ini_line(at)?,
+            };
+        }
+        Ok(reading)
+    }
+}
+
+impl Entry<'_> {
+    fn name(&self) -> String {
+        self.section
+            .map_or_else(|| self.key.to_string(), |section| format!("{section}.{}", self.key))
+    }
+
+    /// `[remote "origin"]` is `remote.origin` too.
+    fn is_named(&self, name: &str) -> bool {
+        self.name() == name
+            || self.section.is_some_and(|section| {
+                let parts = section.strip_suffix('"').and_then(|section| section.split_once(" \""));
+                parts.is_some_and(|(section, part)| format!("{section}.{part}.{}", self.key) == name)
+            })
+    }
+}
+
+impl<'text> Reading<'text> {
+    fn place(&self, span: Span) -> crate::text::Place {
+        Lines::new(self.text).place(self.text, span.start as usize)
+    }
+
+    fn broken<T>(&self, at: usize, message: &str) -> Result<T> {
+        let place = Lines::new(self.text).place(self.text, at);
+        Err(Problem::new("broken-line", message, PASSWORDS).at(place))
+    }
+
+    fn find(&self, name: &str) -> Result<Option<&Entry<'text>>> {
+        let mut found = self.entries.iter().filter(|entry| entry.is_named(name));
+        let first = found.next();
+        if let (Some(first), Some(second)) = (first, found.next()) {
+            let (first, second) = (self.place(first.span).line, self.place(second.span).line);
+            let message = format!("{name} is there twice, on line {first} and on line {second}");
+            return Err(Problem::new("double-key", message, "delete one of the two lines"));
+        }
+        Ok(first)
+    }
+
+    fn similar(&self, name: &str) -> Option<String> {
+        let names: Vec<String> = self.entries.iter().map(Entry::name).collect();
+        closest(name, names.iter().map(String::as_str)).map(str::to_string)
+    }
+
+    fn missing(&self, name: &str) -> Problem {
+        let hint = self
+            .similar(name)
+            .map_or_else(String::new, |similar| format!("did you mean {similar}?"));
+        Problem::new("no-such-key", format!("there is no {name}"), hint)
+    }
+
+    /// The section and the name of a new key. A dot can be in both.
+    fn home<'name>(
+        &self,
+        settings: Settings,
+        path: &Path,
+        name: &'name str,
+        creates: bool,
+    ) -> Result<(Option<&'name str>, &'name str)>
+    where
+        'text: 'name,
+    {
+        if settings == Settings::Env {
+            return Ok((None, name));
+        }
+        let fitting = self.sections.iter().filter_map(|section| {
+            let key = name.strip_prefix(section.name)?.strip_prefix('.')?;
+            Some((Some(section.name), key))
+        });
+        if let Some(home) = fitting.max_by_key(|(section, _)| section.map(str::len)) {
+            return Ok(home);
+        }
+        if path.steps().len() == 1 {
+            if self.sections.is_empty() || self.entries.iter().any(|entry| entry.section.is_none()) {
+                return Ok((None, name));
+            }
+            let message = format!("{name} has no section, and all keys of this file have one");
+            return Err(Problem::new("no-section", message, "write the path as section.key"));
+        }
+        match name.rsplit_once('.') {
+            Some((section, key)) if creates => Ok((Some(section), key)),
+            _ => {
+                let message = format!("there is no section for {name}");
+                Err(Problem::new("no-section", message, "--create adds the section too"))
+            }
+        }
+    }
+
+    fn env_line(&mut self, start: usize) -> Result<usize> {
+        let (end, next) = (line_end(self.text, start), next_line(self.text, start));
+        let line = slice(self.text, start, end);
+        let content = line.trim_start();
+        if content.is_empty() || content.starts_with('#') {
+            return Ok(next);
+        }
+        let named = match content.strip_prefix("export") {
+            Some(rest) if rest.starts_with([' ', '\t']) => rest.trim_start(),
+            _ => content,
+        };
+        let is_key = |letter: char| letter.is_alphanumeric() || matches!(letter, '_' | '-' | '.');
+        let length = named.find(|letter| !is_key(letter)).unwrap_or(named.len());
+        let (key, rest) = named.split_at(length);
+        let key_end = end - rest.len();
+        let has_value = rest.trim_start().starts_with('=');
+        if !has_value {
+            // some programs take KEY: value, and all others leave the line out
+            let is_colon = rest.trim_start().starts_with(':') && !key.is_empty();
+            let doubt = is_colon.then_some("only some programs know a : in place of =");
+            self.push(key, None, None, Span::new(start, next), doubt);
+            return Ok(next);
+        }
+        let from = skip_blanks(self.text, skip_blanks(self.text, key_end) + 1);
+        let quote = self.text.get(from..end).and_then(|value| value.chars().next());
+        if let Some(quote @ ('"' | '\'' | '`')) = quote {
+            return self.quoted(key, start, from, quote);
+        }
+        let value = slice(self.text, from, end);
+        let comment = value.char_indices().find(|(at, letter)| {
+            *letter == '#' && (*at == 0 && from > key_end + 1 || slice(value, 0, *at).ends_with([' ', '\t']))
+        });
+        let stop = comment.map_or(end, |(at, _)| from + at);
+        let stop = blanks_before(self.text, stop).max(from);
+        let written = slice(self.text, from, stop);
+        let doubt = if written.ends_with('\\') {
+            Some("only some programs go on with the next line after \\")
+        } else {
+            None
+        };
+        self.push(key, Some(Span::new(from, stop)), None, Span::new(start, next), doubt);
+        Ok(next)
+    }
+
+    fn quoted(&mut self, key: &'text str, start: usize, from: usize, quote: char) -> Result<usize> {
+        let inside = from + 1;
+        let rest = slice(self.text, inside, self.text.len());
+        let mut letters = rest.char_indices();
+        let mut has_escape = false;
+        let stop = loop {
+            match letters.next() {
+                None => return self.broken(from, "a quote at the start of a value is never closed"),
+                Some((_, '\\')) => has_escape |= letters.next().is_some_and(|(_, letter)| letter == quote),
+                Some((at, letter)) if letter == quote => break inside + at,
+                Some(_) => {}
+            }
+        };
+        let (end, next) = (line_end(self.text, stop + 1), next_line(self.text, stop + 1));
+        let behind = slice(self.text, stop + 1, end).trim_start();
+        let doubt = if !behind.is_empty() && !behind.starts_with('#') {
+            Some("programs do not agree on text behind the closing quote")
+        } else if has_escape {
+            Some("programs do not agree on \\ before a quote")
+        } else {
+            None
+        };
+        self.push(
+            key,
+            Some(Span::new(inside, stop)),
+            Some(quote),
+            Span::new(start, next),
+            doubt,
+        );
+        Ok(next)
+    }
+
+    fn ini_line(&mut self, start: usize) -> Result<usize> {
+        let (end, next) = (line_end(self.text, start), next_line(self.text, start));
+        let from = skip_blanks(self.text, start);
+        let content = slice(self.text, from, end).trim_end();
+        if content.is_empty() || content.starts_with(['#', ';']) {
+            return Ok(next);
+        }
+        let section = self.sections.last().map(|section| (section.name, section.end));
+        let is_beside = |entry: &&mut Entry| section.is_none_or(|(_, end)| entry.span.start as usize >= end);
+        if let Some(last) = self.entries.last_mut().filter(is_beside) {
+            let last_from = skip_blanks(self.text, last.span.start as usize);
+            // configparser goes on with the value before, others start a new key
+            if from - start > last_from - last.span.start as usize {
+                last.span = Span::new(last.span.start as usize, next);
+                last.value = last
+                    .value
+                    .map(|value| Span::new(value.start as usize, from + content.len()));
+                last.quote = None;
+                last.doubt = Some("it has more than one line");
+                return Ok(next);
+            }
+        }
+        if let Some(header) = content.strip_prefix('[') {
+            let Some((name, behind)) = header.split_once(']') else {
+                return self.broken(from, "this section has no ]");
+            };
+            let behind = behind.trim_start();
+            if !behind.is_empty() && !behind.starts_with(['#', ';']) {
+                return self.broken(from, "something follows behind the ] of this section");
+            }
+            self.sections.push(Section { name, end: next });
+            return Ok(next);
+        }
+        let is_after_backslash =
+            |last: &Entry| last.span.end as usize == start && slice_of(self.text, last.span).trim_end().ends_with('\\');
+        let goes_on = self.entries.last().is_some_and(is_after_backslash);
+        let goes_on = goes_on.then_some("only some programs go on with the next line after \\");
+        let Some(length) = content.find(['=', ':']) else {
+            self.push(content, None, None, Span::new(start, next), goes_on);
+            return Ok(next);
+        };
+        let key = slice(content, 0, length).trim_end();
+        let value_from = skip_blanks(self.text, from + length + 1).min(end);
+        let value = slice(self.text, value_from, from + content.len());
+        let (value, quote, doubt) = ini_value(value, value_from);
+        let doubt = goes_on.or(doubt);
+        self.push(key, Some(value), quote, Span::new(start, next), doubt);
+        Ok(next)
+    }
+
+    fn push(
+        &mut self,
+        key: &'text str,
+        value: Option<Span>,
+        quote: Option<char>,
+        span: Span,
+        doubt: Option<&'static str>,
+    ) {
+        self.entries.push(Entry {
+            section: self.sections.last().map(|section| section.name),
+            key,
+            value,
+            quote,
+            span,
+            doubt,
+        });
+    }
+}
+
+/// The value without quotes and without a comment behind it.
+fn ini_value(value: &str, from: usize) -> (Span, Option<char>, Option<&'static str>) {
+    let whole = Span::new(from, from + value.len());
+    if let Some(quote) = value.chars().next().filter(|first| matches!(first, '"' | '\''))
+        && let Some(length) = slice(value, 1, value.len()).find(quote)
+    {
+        let behind = slice(value, length + 2, value.len()).trim_start();
+        if behind.is_empty() || behind.starts_with([';', '#']) {
+            let inside = Span::new(from + 1, from + 1 + length);
+            return (inside, Some(quote), None);
+        }
+        return (
+            whole,
+            None,
+            Some("programs do not agree on text behind the closing quote"),
+        );
+    }
+    if value.ends_with('\\') {
+        return (
+            whole,
+            None,
+            Some("only some programs go on with the next line after \\"),
+        );
+    }
+    let is_start = |at: &usize| slice(value, 0, *at).ends_with([' ', '\t']);
+    let comment = value.match_indices([';', '#']).map(|(at, _)| at).find(is_start);
+    if let Some(at) = comment {
+        return (Span::new(from, from + slice(value, 0, at).trim_end().len()), None, None);
+    }
+    (whole, None, None)
+}
+
+/// True for `a = b ; c`.
+fn has_comment(text: &str, entry: &Entry) -> bool {
+    let end = entry.value.map_or(0, |value| value.end as usize) + usize::from(entry.quote.is_some());
+    let behind = slice(text, end, entry.span.end as usize).trim_start();
+    entry.value.is_some() && behind.starts_with([';', '#'])
+}
+
+/// What stands before the key and between the key and its value.
+fn around_key<'text>(text: &'text str, entry: &Entry) -> [&'text str; 2] {
+    let start = entry.span.start as usize;
+    let line = slice_of(text, entry.span);
+    let key = line.find(entry.key).map_or(start, |at| start + at);
+    let value = entry.value.map_or(key, |value| value.start as usize);
+    let between = slice(text, key + entry.key.len(), value).trim_end_matches(['"', '\'', '`']);
+    [slice(text, start, key), between]
+}
+
+fn name_of(path: &Path) -> Result<String> {
+    let keys: Option<Vec<&str>> = path.steps().iter().map(|step| step.as_key()).collect();
+    let name = keys.map(|keys| keys.join(".")).filter(|name| !name.is_empty());
+    name.ok_or_else(|| {
+        Problem::new(
+            "wrong-path",
+            "this file has only names, no lists",
+            "write the path as section.key",
+        )
+    })
+}
+
+fn edit(span: Span, text: String) -> Edit {
+    Edit { span, text }
+}
+
+fn slice_of(text: &str, span: Span) -> &str {
+    slice(text, span.start as usize, span.end as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(settings: Settings, text: &str, path: &str, value: &str) -> std::result::Result<String, &'static str> {
+        let done = settings.set(text, &path.parse().unwrap(), value, false);
+        done.map(|(text, _)| text).map_err(|problem| problem.code)
+    }
+
+    #[test]
+    fn a_value_keeps_its_quotes_and_its_comment() {
+        for (before, value, after) in [
+            ("A=1", "2", "A=2"),
+            ("A = 1 # c\r\n", "2", "A = 2 # c\r\n"),
+            ("A='1' # c", "b c", "A='b c' # c"),
+            ("A='1'", "it's", "A=\"it's\""),
+            ("A=\"1\nB=2\"\nC=3", "2", "A=\"2\"\nC=3"),
+            ("A=# c", "2", "A=2"),
+            ("A= # c", "2", "A= 2 # c"),
+        ] {
+            assert_eq!(
+                set(Settings::Env, before, "A", value).as_deref(),
+                Ok(after),
+                "{before:?}"
+            );
+        }
+        for (before, value, after) in [
+            ("[s]\na: 1 ; c", "2", "[s]\na: 2 ; c"),
+            ("[s]\na = \"1\"", "b ; c", "[s]\na = \"b ; c\""),
+            ("[s]\na =\nb = 1\n", "2", "[s]\na =2\nb = 1\n"),
+            (
+                "[t]\na = 1\n[s]\nb = 1\n\n[u]\n",
+                "2",
+                "[t]\na = 1\n[s]\nb = 1\na = 2\n\n[u]\n",
+            ),
+        ] {
+            assert_eq!(
+                set(Settings::Ini, before, "s.a", value).as_deref(),
+                Ok(after),
+                "{before:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_that_programs_read_differently_is_refused() {
+        for (settings, before, path, value, code) in [
+            (Settings::Env, "A=\"b\\\"c\"", "A", "2", "unsure-value"),
+            (Settings::Env, "A=b\\\nc", "A", "2", "unsure-value"),
+            (Settings::Env, "A=1", "A", "'\"", "no-form"),
+            (Settings::Env, "A=1", "A", "1\nB=2", "no-form"),
+            (Settings::Env, "A='1\nB=2", "B", "2", "broken-line"),
+            (Settings::Ini, "[s]\na = 1", "s.a", "b ; c", "no-form"),
+            (Settings::Ini, "[s]\na = 1", "s.a", "b \"c\"", "no-form"),
+            (Settings::Ini, "[s]\nb = 1\n  a = 2", "s.a", "3", "unsure-value"),
+            (Settings::Ini, "[s]\na.b = 1\n[s.a]\nb = 2", "s.a.b", "3", "double-key"),
+        ] {
+            assert_eq!(set(settings, before, path, value), Err(code), "{before:?}");
+        }
+    }
+
+    #[test]
+    fn a_map_in_yaml_stays_yaml() {
+        for (name, text, expected) in [
+            (".env", "A=1\n", Some(Settings::Env)),
+            ("a/.env.local", "A=b: c\n", Some(Settings::Env)),
+            (".env", "A: 1\n", None),
+            ("app.INI", "[s]\n", Some(Settings::Ini)),
+            ("app.ini", "s:\n  a: 1\n", None),
+            ("app.yml", "A=1\n", None),
+        ] {
+            assert_eq!(Settings::of(name, text), expected, "{name} {text:?}");
+        }
+    }
+}
