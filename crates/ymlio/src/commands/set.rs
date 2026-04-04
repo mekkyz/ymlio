@@ -3,7 +3,7 @@
 use super::changes::{Request, Work, change};
 use super::image_tag::NewTag;
 use super::json_changes::wants_json_of_changes;
-use super::{Entry, Group, dry_run, json_format, switch, yaml_file};
+use super::{Entry, Group, dry_run, json_format, settings, switch, yaml_file};
 use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
 use crate::output::say_note;
@@ -123,7 +123,10 @@ fn run(call: &Call) -> Result<Answer> {
         is_trial: call.has("dry-run"),
         has_json: wants_json_of_changes(call, &named.file)?,
     };
-    change(call, &named.file, &request)
+    match settings::set(call, &named.file, &request)? {
+        Some(answer) => Ok(answer),
+        None => change(call, &named.file, &request),
+    }
 }
 
 fn with_new_tag(call: &Call, steps: Vec<Work>) -> Result<Vec<Work>> {

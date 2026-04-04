@@ -2,7 +2,7 @@
 
 use super::json_values::{Entries, answer_as_json};
 use super::questions::{Answered, Answers, Question};
-use super::{Entry, Group, json_format, path_word, switch, wants_json, yaml_files};
+use super::{Entry, Group, json_format, path_word, settings, switch, wants_json, yaml_files};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
@@ -82,6 +82,9 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let choice = Choice::of(call)?;
     let wanted = Wanted::of(call, &word, &named)?;
+    if let Some((source, settings)) = settings::read(call, &named.file)? {
+        return settings::get(call, (&source, settings), &wanted);
+    }
     let source = Source::read(call, &named.file)?;
     let tree = source.any_tree()?;
     let (document, path) = choice.one(call, &source, &tree, &wanted)?;

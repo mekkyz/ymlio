@@ -36,6 +36,7 @@ mod questions;
 mod rename;
 pub(crate) mod schema_files;
 mod set;
+mod settings;
 mod sort;
 mod split;
 mod targets;

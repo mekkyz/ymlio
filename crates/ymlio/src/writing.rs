@@ -91,6 +91,21 @@ pub(crate) fn save(name: &str, before: &str, after: &str) -> Result<()> {
     Ok(())
 }
 
+/// The same without the changed lines, because they can be passwords.
+pub(crate) fn save_unseen(name: &str, before: &str, after: &str) -> Result<()> {
+    if before == after {
+        say_saved(name, before, after);
+        return Ok(());
+    }
+    let options = Options {
+        force: true,
+        ..Options::default()
+    };
+    write_named(name, after, Some(before.as_bytes()), &options)?;
+    say(format!("changed {name} ({})", Changes::new(before, after).summary()));
+    Ok(())
+}
+
 pub(crate) fn say_saved(name: &str, before: &str, after: &str) {
     if before == after {
         say(format!("{name} stays as it is, nothing is different"));
