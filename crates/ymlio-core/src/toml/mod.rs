@@ -2,6 +2,11 @@
 
 mod data;
 mod edit;
+mod hcl;
+#[cfg(feature = "second-opinion")]
+pub(crate) mod hcl_second;
+#[cfg(test)]
+mod hcl_tests;
 mod reader;
 mod scalar;
 #[cfg(feature = "second-opinion")]
@@ -11,12 +16,13 @@ mod show;
 mod tests;
 
 pub(crate) use edit::{delete, finish, set};
+pub use hcl::{is_hcl_name, parse_hcl};
 pub use reader::parse_toml;
-pub(crate) use scalar::value;
 pub(crate) use show::get;
 
 use crate::text::Span;
-use crate::tree::{NodeId, Tree};
+use crate::tree::{Node, NodeId, Tree};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// True for a name that ends with `.toml`.
@@ -25,19 +31,71 @@ pub fn is_toml_name(name: &str) -> bool {
     end.is_some_and(|end| end.eq_ignore_ascii_case(".toml"))
 }
 
-/// True for a file that is read as TOML. A text named `.toml` that only YAML can read stays YAML, as in 1.0.
+/// True for a file that is read as TOML.
 pub fn reads_as_toml(name: &str, text: &str) -> bool {
-    is_toml_name(name) && (parse_toml(text).problems().is_empty() || !is_yaml_collection(text))
+    Language::of(name, text) == Some(Language::Toml)
 }
 
 fn is_yaml_collection(text: &str) -> bool {
     let tree = crate::parse(text);
-    // each line of a broken TOML file can look like a key, as in: a = "b: c"
-    let is_line = |(key, _): (NodeId, NodeId)| tree.raw(tree.node(key).span).contains('=');
+    // each line of a broken file can look like a key, as in: a = "b: c"
+    let is_line = |(key, _): (NodeId, NodeId)| tree.raw(tree.node(key).span).contains(['=', '{']);
     tree.problems().is_empty()
         && tree
             .first_root()
             .is_some_and(|root| tree.node(root).is_collection() && !tree.entries(root).any(is_line))
+}
+
+/// A language that is read into the same tree as YAML.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Language {
+    /// `.toml`
+    #[default]
+    Toml,
+    /// Terraform, OpenTofu and others.
+    Hcl,
+}
+
+impl Language {
+    /// The language of a file by its name, `None` for YAML. A text that only YAML can read stays YAML, as in 1.0.
+    pub fn of(name: &str, text: &str) -> Option<Language> {
+        let language = match () {
+            () if is_hcl_name(name) => Language::Hcl,
+            () if is_toml_name(name) => Language::Toml,
+            () => return None,
+        };
+        let is_other = language.parse(text).problems().is_empty() || !is_yaml_collection(text);
+        is_other.then_some(language)
+    }
+
+    /// Reads a text in this language.
+    pub fn parse(self, text: &str) -> Tree<'_> {
+        reader::parse_as(text, self)
+    }
+
+    /// Its name, for messages.
+    pub fn name(self) -> &'static str {
+        match self {
+            Language::Toml => "TOML",
+            Language::Hcl => "HCL",
+        }
+    }
+}
+
+/// The text of a scalar.
+pub(crate) fn value<'text>(language: Language, node: &Node, raw: &'text str) -> Cow<'text, str> {
+    match language {
+        Language::Toml => scalar::value(node, raw),
+        Language::Hcl => hcl::value(node, raw),
+    }
+}
+
+/// What a scalar is, for people and for the proof. Empty for something unknown.
+fn kind_of(language: Language, raw: &str) -> &'static str {
+    match language {
+        Language::Toml => scalar::type_of(raw).map_or("", scalar::Type::name),
+        Language::Hcl => hcl::kind_of(raw),
+    }
 }
 
 /// How a map or a list came into the file.
@@ -70,6 +128,7 @@ pub(crate) struct Statement {
 /// Where the parts of the tables are, in the order of the text.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Layout {
+    pub(crate) language: Language,
     pub(crate) statements: Vec<Statement>,
     pub(crate) origins: HashMap<NodeId, Origin>,
 }
@@ -78,6 +137,17 @@ impl Tree<'_> {
     /// True if the text was read as TOML.
     pub fn is_toml(&self) -> bool {
         self.toml.is_some()
+    }
+
+    /// `None` for YAML.
+    pub fn language(&self) -> Option<Language> {
+        self.toml.as_ref().map(|layout| layout.language)
+    }
+
+    /// True for `name { }` in HCL.
+    pub(crate) fn is_block(&self, id: NodeId) -> bool {
+        let is_hcl = self.language() == Some(Language::Hcl);
+        is_hcl && self.origin(id) == Some(Origin::Header) && self.parent(id).is_some()
     }
 
     pub(crate) fn statements(&self) -> &[Statement] {

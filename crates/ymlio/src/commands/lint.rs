@@ -8,9 +8,9 @@ use crate::input::{STANDARD_INPUT, read, shown_name};
 use crate::output::{Colour, Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::find_most_yaml;
 use clap::{Arg, ArgAction, Command, ValueHint};
-use ymlio_core::lint::{Checked, Finding, Format, Rule, lint, lint_toml};
+use ymlio_core::lint::{Checked, Finding, Format, Rule, lint, lint_other};
 use ymlio_core::text::{self, visible};
-use ymlio_core::{Problem, is_toml_name, parse, reads_as_toml};
+use ymlio_core::{Language, Problem, parse};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -108,9 +108,11 @@ fn run(call: &Call) -> Result<Answer> {
         };
         let name = shown_name(name);
         let text = text::decode(&content).ok();
-        let is_toml = text.map_or_else(|| is_toml_name(name), |text| reads_as_toml(name, text));
-        let check = if is_toml { lint_toml } else { lint };
-        let report = match check(&content, &ignored) {
+        let language = Language::of(name, text.unwrap_or_default());
+        let report = match language.map_or_else(
+            || lint(&content, &ignored),
+            |language| lint_other(language, &content, &ignored),
+        ) {
             Ok(report) => report,
             Err(problem) => {
                 let place = problem
@@ -129,7 +131,7 @@ fn run(call: &Call) -> Result<Answer> {
         notes.extend(report.notes.into_iter().map(|note| (name.to_string(), note)));
         let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
-        if !lines.is_empty() && !is_toml {
+        if !lines.is_empty() && language.is_none() {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let explained = text.filter(|_| is_wanted).and_then(|text| explain(name, &parse(text)));
             broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));

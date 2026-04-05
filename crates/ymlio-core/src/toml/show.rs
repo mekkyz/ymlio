@@ -1,13 +1,14 @@
 //! Shows a value as TOML of its own.
 
 use super::data::Data;
-use super::{Origin, parse_toml};
+use super::hcl::shown_block;
+use super::{Language, Origin, parse_toml};
 use crate::cut::Shown;
 use crate::lines::{line_start_of_text, next_line, slice};
 use crate::path::Path;
 use crate::problem::{Problem, Result};
 use crate::proof::MISTAKE;
-use crate::tree::{Kind, NodeId, Tree};
+use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::BTreeMap;
 
 pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
@@ -18,6 +19,19 @@ pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
             text: tree.raw(node.span).to_string(),
             single: (!node.is_collection()).then(|| tree.value(value).into_owned()),
         });
+    }
+    if tree.language() == Some(Language::Hcl) && !path.is_empty() {
+        let is_block = node.kind == Kind::Map && node.style == Style::Block;
+        if is_block && tree.origin(value) == Some(Origin::Header) {
+            let text = shown_block(tree.raw(node.span));
+            return Ok(Shown { text, single: None });
+        }
+        let message = format!("{path} is more than one block");
+        return Err(Problem::new(
+            "only-blocks",
+            message,
+            "name one of them, ymlio paths FILE --depth 3 lists them",
+        ));
     }
     if path.is_empty() {
         return Ok(Shown {

@@ -1,7 +1,7 @@
 //! Reads TOML 1.1 into a tree. It stops at the first mistake.
 
 use super::scalar::{type_of, unescaped, value};
-use super::{Layout, Origin, Statement};
+use super::{Language, Layout, Origin, Statement, hcl};
 use crate::problem::Problem;
 use crate::text::{BYTE_ORDER_MARK, Lines, Span, excerpt, offset};
 use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Token, TokenKind, Tree};
@@ -13,18 +13,25 @@ const DEEPEST: u32 = 200;
 
 /// Reads a text as TOML. Always returns a tree, a mistake is in [`Tree::problems`].
 pub fn parse_toml(text: &str) -> Tree<'_> {
+    parse_as(text, Language::Toml)
+}
+
+pub(super) fn parse_as(text: &str, language: Language) -> Tree<'_> {
     let mut reader = Reader {
         text,
         at: 0,
         tokens: Vec::new(),
         nodes: Nodes::with_capacity(text.len() / 16),
-        layout: Layout::default(),
+        layout: Layout {
+            language,
+            ..Layout::default()
+        },
         keys: HashMap::new(),
         depths: HashMap::new(),
     };
     let root = reader.add(Kind::Map, Style::Block, Span::new(0, text.len()));
     reader.layout.origins.insert(root, Origin::Header);
-    let problems = match reader.read(root) {
+    let problems = match reader.start(root) {
         Ok(()) => Vec::new(),
         Err(mistake) => {
             reader.token(TokenKind::Unread, text.len());
@@ -54,16 +61,16 @@ pub fn parse_toml(text: &str) -> Tree<'_> {
     }
 }
 
-struct Mistake {
+pub(super) struct Mistake {
     at: usize,
     code: &'static str,
     message: String,
     hint: &'static str,
 }
 
-type Read<T = ()> = Result<T, Mistake>;
+pub(super) type Read<T = ()> = Result<T, Mistake>;
 
-fn wrong<T>(at: usize, code: &'static str, message: impl Into<String>, hint: &'static str) -> Read<T> {
+pub(super) fn wrong<T>(at: usize, code: &'static str, message: impl Into<String>, hint: &'static str) -> Read<T> {
     let message = message.into();
     Err(Mistake {
         at,
@@ -73,26 +80,33 @@ fn wrong<T>(at: usize, code: &'static str, message: impl Into<String>, hint: &'s
     })
 }
 
-struct Reader<'text> {
-    text: &'text str,
+pub(super) struct Reader<'text> {
+    pub(super) text: &'text str,
     /// The end of the last token.
-    at: usize,
+    pub(super) at: usize,
     tokens: Vec<Token>,
-    nodes: Nodes,
-    layout: Layout,
+    pub(super) nodes: Nodes,
+    pub(super) layout: Layout,
     /// The value of each key, to find it again in a large table.
-    keys: HashMap<(NodeId, String), NodeId>,
+    pub(super) keys: HashMap<(NodeId, String), NodeId>,
     depths: HashMap<NodeId, u32>,
 }
 
 impl<'text> Reader<'text> {
-    fn read(&mut self, root: NodeId) -> Read {
+    fn start(&mut self, root: NodeId) -> Read {
         if self.text.len() >= u32::MAX as usize {
             return wrong(0, "too-large", "the file is too large", "4 GB are the most");
         }
         if self.text.starts_with(BYTE_ORDER_MARK) {
             self.token(TokenKind::ByteOrderMark, BYTE_ORDER_MARK.len());
         }
+        match self.layout.language {
+            Language::Toml => self.read(root),
+            Language::Hcl => self.read_hcl(root),
+        }
+    }
+
+    fn read(&mut self, root: NodeId) -> Read {
         let mut table = root;
         loop {
             self.skip_lines()?;
@@ -110,15 +124,15 @@ impl<'text> Reader<'text> {
         }
     }
 
-    fn rest(&self) -> &'text str {
+    pub(super) fn rest(&self) -> &'text str {
         self.text.get(self.at..).unwrap_or_default()
     }
 
-    fn peek(&self) -> Option<u8> {
+    pub(super) fn peek(&self) -> Option<u8> {
         self.text.as_bytes().get(self.at).copied()
     }
 
-    fn token(&mut self, kind: TokenKind, end: usize) {
+    pub(super) fn token(&mut self, kind: TokenKind, end: usize) {
         if end > self.at {
             let span = Span::new(self.at, end);
             self.tokens.push(Token { kind, span });
@@ -126,18 +140,18 @@ impl<'text> Reader<'text> {
         }
     }
 
-    fn mark(&mut self, kind: TokenKind) {
+    pub(super) fn mark(&mut self, kind: TokenKind) {
         self.token(kind, self.at + 1);
     }
 
-    fn blanks(&mut self) {
+    pub(super) fn blanks(&mut self) {
         let rest = self.rest();
         let length = rest.len() - rest.trim_start_matches([' ', '\t']).len();
         self.token(TokenKind::Space, self.at + length);
     }
 
     /// False if there is none.
-    fn line_break(&mut self) -> bool {
+    pub(super) fn line_break(&mut self) -> bool {
         let length = match self.rest().as_bytes() {
             [b'\n', ..] => 1,
             [b'\r', b'\n', ..] => 2,
@@ -187,7 +201,7 @@ impl<'text> Reader<'text> {
         }
     }
 
-    fn add(&mut self, kind: Kind, style: Style, span: Span) -> NodeId {
+    pub(super) fn add(&mut self, kind: Kind, style: Style, span: Span) -> NodeId {
         self.nodes.add(Node {
             kind,
             style,
@@ -207,7 +221,7 @@ impl<'text> Reader<'text> {
         })
     }
 
-    fn append(&mut self, parent: NodeId, child: NodeId) {
+    pub(super) fn append(&mut self, parent: NodeId, child: NodeId) {
         if let Some(last) = self.nodes[parent].last {
             self.nodes[last].next = Some(child);
         } else {
@@ -217,7 +231,7 @@ impl<'text> Reader<'text> {
         self.nodes[child].parent = Some(parent);
     }
 
-    fn deeper(&mut self, parent: NodeId, child: NodeId) -> Read {
+    pub(super) fn deeper(&mut self, parent: NodeId, child: NodeId) -> Read {
         let depth = self.depths.get(&parent).copied().unwrap_or_default() + 1;
         self.depths.insert(child, depth);
         if depth > DEEPEST {
@@ -227,7 +241,7 @@ impl<'text> Reader<'text> {
         Ok(())
     }
 
-    fn add_table(&mut self, parent: NodeId, span: Span, origin: Origin) -> Read<NodeId> {
+    pub(super) fn add_table(&mut self, parent: NodeId, span: Span, origin: Origin) -> Read<NodeId> {
         let kind = if origin == Origin::Tables {
             Kind::List
         } else {
@@ -240,9 +254,13 @@ impl<'text> Reader<'text> {
         Ok(table)
     }
 
-    fn name(&self, key: NodeId) -> String {
+    pub(super) fn name(&self, key: NodeId) -> String {
         let node = &self.nodes[key];
-        value(node, self.text.get(node.span.range()).unwrap_or_default()).into_owned()
+        let raw = self.text.get(node.span.range()).unwrap_or_default();
+        match self.layout.language {
+            Language::Toml => value(node, raw).into_owned(),
+            Language::Hcl => hcl::value(node, raw).into_owned(),
+        }
     }
 
     /// Reads the keys between dots, up to the blanks behind the last one.
@@ -334,7 +352,7 @@ impl<'text> Reader<'text> {
     }
 
     /// The table that a header goes through on its way.
-    fn table_around(&mut self, table: NodeId, key: NodeId) -> Read<NodeId> {
+    pub(super) fn table_around(&mut self, table: NodeId, key: NodeId) -> Read<NodeId> {
         let name = (table, self.name(key));
         let Some(known) = self.keys.get(&name).copied() else {
             return self.new_table(table, key, name, Origin::Implied);
@@ -353,7 +371,7 @@ impl<'text> Reader<'text> {
         Ok(node)
     }
 
-    fn twice<T>(&self, key: NodeId) -> Read<T> {
+    pub(super) fn twice<T>(&self, key: NodeId) -> Read<T> {
         let at = self.nodes[key].span.start as usize;
         let message = format!("{} is already there with another value", excerpt(&self.name(key)));
         wrong(
@@ -364,7 +382,7 @@ impl<'text> Reader<'text> {
         )
     }
 
-    fn state(&mut self, is_header: bool, span: Span, keys: &[NodeId], node: NodeId) {
+    pub(super) fn state(&mut self, is_header: bool, span: Span, keys: &[NodeId], node: NodeId) {
         self.layout.statements.push(Statement {
             is_header,
             span,

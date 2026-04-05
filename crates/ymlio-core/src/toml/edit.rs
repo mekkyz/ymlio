@@ -1,8 +1,8 @@
 //! Changes of a TOML text. Each one is proven by reading the new text again.
 
 use super::data::Data;
-use super::scalar::{Quotes, Type, type_of, written, written_key};
-use super::{Origin, Statement, parse_toml};
+use super::scalar::{Quotes, Type, written, written_key};
+use super::{Language, Origin, Statement, hcl, kind_of, parse_toml};
 use crate::change::{Action, Change, Changed, Edit, apply};
 use crate::editor::{Done, ReadAs, SetOptions};
 use crate::expected::Checked;
@@ -24,9 +24,13 @@ struct Plan {
     expected: Data,
 }
 
-pub(crate) fn set(text: &str, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
-    let tree = parse_toml(text).valid()?;
+pub(crate) fn set(language: Language, text: &str, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
+    let tree = language.parse(text).valid()?;
     let plan = match tree.find(0, path) {
+        Err(problem) if problem.is_missing() && language == Language::Hcl => {
+            let message = format!("{}, and a new one cannot be added to HCL yet", problem.message);
+            return Err(Problem { message, ..problem });
+        }
         Ok(found) => replace(&tree, path, &found, value, options.read_as)?,
         Err(problem) if problem.is_missing() => add(&tree, path, value, options, problem)?,
         Err(problem) => return Err(problem),
@@ -34,8 +38,8 @@ pub(crate) fn set(text: &str, path: &Path, value: &str, options: SetOptions) -> 
     prove(&tree, plan)
 }
 
-pub(crate) fn delete(text: &str, path: &Path) -> Result<Done> {
-    let tree = parse_toml(text).valid()?;
+pub(crate) fn delete(language: Language, text: &str, path: &Path) -> Result<Done> {
+    let tree = language.parse(text).valid()?;
     let plan = remove(&tree, path)?;
     let value = tree.find(0, path)?.value;
     prove(&tree, plan).map_err(|problem| {
@@ -52,14 +56,15 @@ pub(crate) fn delete(text: &str, path: &Path) -> Result<Done> {
 
 /// Asks the second parser about the last text. It has to read it if it could read the first one.
 pub(crate) fn finish(
+    language: Language,
     original: &str,
     text: String,
     checked: Checked,
     changes: Vec<Change>,
     mut notes: Vec<Note>,
 ) -> Result<Changed> {
-    let before = second_opinion::ask(&parse_toml(original).valid()?)?;
-    let after = second_opinion::ask(&parse_toml(&text).valid()?)?;
+    let before = second_opinion::ask(&language.parse(original).valid()?)?;
+    let after = second_opinion::ask(&language.parse(&text).valid()?)?;
     if let (SecondOpinion::Agrees, SecondOpinion::Refused(reason)) = (&before, &after) {
         let message = format!("a second parser cannot read the new text ({reason})");
         return Err(Problem::new("second-opinion", message, MISTAKE));
@@ -88,7 +93,7 @@ fn prove(tree: &Tree, plan: Plan) -> Result<Done> {
 
 fn compare(tree: &Tree, plan: &Plan, text: &str) -> Result<Checked> {
     let failed = |message: &str| Problem::new("other-data", message, MISTAKE);
-    let after = parse_toml(text);
+    let after = tree.language().unwrap_or_default().parse(text);
     if let Some(problem) = after.problems().first() {
         return Err(failed(&format!("the new text cannot be read: {}", problem.message)));
     }
@@ -139,7 +144,7 @@ fn root(tree: &Tree) -> Result<NodeId> {
 struct Value {
     text: String,
     data: Data,
-    kind: Type,
+    kind: &'static str,
     is_collection: bool,
     /// A map as `key = value` lines, for an item of `[[name]]`.
     lines: Option<Vec<String>>,
@@ -150,7 +155,7 @@ impl Value {
         Value {
             text: written(text, quotes, newline),
             data: Data::Single(Type::Text.name(), text.to_string()),
-            kind: Type::Text,
+            kind: Type::Text.name(),
             is_collection: false,
             lines: None,
         }
@@ -188,11 +193,49 @@ impl Value {
         Ok(Value {
             text: slice(&whole, 2, whole.len()).to_string(),
             data: Data::of(&tree, node),
-            kind: type_of(tree.raw(tree.node(node).span)).unwrap_or(Type::Text),
+            kind: kind_of(Language::Toml, tree.raw(tree.node(node).span)),
             is_collection: tree.node(node).is_collection(),
             lines: is_map.then(lines).flatten(),
         })
     }
+}
+
+/// The same for HCL. A text stays a text, and in place of anything else a word such as `web` gets quotes.
+fn new_expression(old: Option<&str>, value: &str, read_as: ReadAs, newline: &str) -> Result<Value> {
+    let is_text = old.is_some_and(|old| kind_of(Language::Hcl, old) == "a text");
+    let as_text = match read_as {
+        ReadAs::Text => true,
+        ReadAs::LikeBefore => is_text || !hcl::is_expression(value),
+        ReadAs::Yaml => false,
+    };
+    let text = if as_text {
+        let long = old.and_then(|old| hcl::in_heredoc(old, value, newline));
+        long.unwrap_or_else(|| hcl::written(value, read_as == ReadAs::Text))
+    } else {
+        value.trim_matches([' ', '\t', '\r', '\n']).to_string()
+    };
+    let whole = format!("v={text}\n");
+    let tree = Language::Hcl.parse(&whole).valid();
+    let tree = tree.map_err(|problem| problem.without_place().during("the new value"))?;
+    let mut entries = tree.entries(root(&tree)?);
+    let node = match (entries.next(), entries.next()) {
+        (Some((_, node)), None) if tree.raw(tree.node(node).span) == text => node,
+        _ => {
+            let message = "the new value is more than one value";
+            return Err(Problem::new(
+                "several-values",
+                message,
+                "leave its comment and other lines out",
+            ));
+        }
+    };
+    Ok(Value {
+        data: Data::of(&tree, node),
+        kind: kind_of(Language::Hcl, &text),
+        is_collection: tree.node(node).is_collection(),
+        lines: None,
+        text,
+    })
 }
 
 const NORMAL: Quotes = Quotes {
@@ -204,6 +247,9 @@ const NORMAL: Quotes = Quotes {
 fn new_value(tree: &Tree, old: Option<NodeId>, value: &str, read_as: ReadAs) -> Result<Value> {
     let newline = first_break(tree.text());
     let old = old.map(|old| tree.raw(tree.node(old).span));
+    if tree.language() == Some(Language::Hcl) {
+        return new_expression(old, value, read_as, newline);
+    }
     let quotes = old.filter(|old| old.starts_with(['"', '\''])).map(Quotes::of);
     let text = || Value::text(value, quotes.unwrap_or(NORMAL), newline);
     match read_as {
@@ -232,9 +278,9 @@ fn replace(tree: &Tree, path: &Path, found: &Found, value: &str, read_as: ReadAs
     }
     let mut expected = Data::of(tree, root(tree)?);
     let mut notes = Vec::new();
-    let was = type_of(tree.raw(old.span)).filter(|_| !old.is_collection());
-    if let Some(was) = was.filter(|was| *was != new.kind && !new.is_collection) {
-        let message = format!("{path} was {} and is {} now", was.name(), new.kind.name());
+    let was = kind_of(tree.language().unwrap_or_default(), tree.raw(old.span));
+    if was != new.kind && !old.is_collection() && !new.is_collection {
+        let message = format!("{path} was {was} and is {} now", new.kind);
         notes.push(Note::new(message));
     }
     let lost = tree
@@ -256,7 +302,7 @@ fn replace(tree: &Tree, path: &Path, found: &Found, value: &str, read_as: ReadAs
             text: new.text.clone(),
         }]
     };
-    expected.set(path, new.data);
+    expected.set(&path_of(tree, found.value), new.data);
     Ok(Plan {
         edits,
         notes,
@@ -392,8 +438,11 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
         return Err(problem);
     }
     let mut notes = Vec::new();
-    if options.read_as == ReadAs::LikeBefore && matches!(value.kind, Type::Float | Type::Time) && !value.is_collection {
-        let message = format!("{path} is {} now, --text writes a text", value.kind.name());
+    if options.read_as == ReadAs::LikeBefore
+        && matches!(value.kind, "a number with a fraction" | "a date or a time")
+        && !value.is_collection
+    {
+        let message = format!("{path} is {} now, --text writes a text", value.kind);
         notes.push(Note::new(message));
     }
     let count = tree.children(around).count();
@@ -727,6 +776,11 @@ fn remove(tree: &Tree, path: &Path) -> Result<Plan> {
     if !expected.delete(&gone) {
         return Err(Problem::new("no-such-key", format!("there is nothing at {path}"), ""));
     }
+    if tree.is_block(target)
+        && let Some((list, Step::Index(_))) = gone.split_last()
+    {
+        expected.one_block(&list);
+    }
     let mut notes = Vec::new();
     if gone != path_of(tree, asked) {
         let message = format!("{gone} has nothing left, so it is gone too, because TOML writes no empty table there");
@@ -748,6 +802,36 @@ fn remove(tree: &Tree, path: &Path) -> Result<Plan> {
 /// All headers and lines that make up a value, empty for a part of a line.
 fn lines_of(tree: &Tree, target: NodeId) -> Vec<Edit> {
     let text = tree.text();
+    if tree.language() == Some(Language::Hcl) {
+        let mut parts: Vec<Span> = Vec::new();
+        for statement in tree
+            .statements()
+            .iter()
+            .filter(|part| tree.is_within(part.node, target))
+        {
+            let is_inside = |outer: &Statement| {
+                outer.is_header
+                    && outer.node != statement.node
+                    && outer.span.contains(statement.span)
+                    && tree.is_within(outer.node, target)
+            };
+            let start = start_with_comments(tree, statement.span);
+            let (first, last) = (statement.span.start as usize, statement.span.end as usize);
+            let is_alone = is_first_on_line(text, first) && !slice(text, last, line_end(text, last)).contains('}');
+            if !tree.statements().iter().any(is_inside) {
+                parts.push(if is_alone {
+                    without_double_gap(text, Span::new(start, next_line(text, last)))
+                } else {
+                    statement.span
+                });
+            }
+        }
+        let edit = |span| Edit {
+            span,
+            text: String::new(),
+        };
+        return parts.into_iter().map(edit).collect();
+    }
     let is_part = |statement: &Statement| tree.is_within(statement.node, target);
     let mut spans: Vec<Span> = Vec::new();
     for table in Table::all(tree) {

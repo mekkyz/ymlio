@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::fs::{self, DirEntry, FileType};
 use std::io::{Error, ErrorKind};
 use std::path::{Component, Path};
-use ymlio_core::{is_toml_name, is_yaml_name};
+use ymlio_core::{is_hcl_name, is_toml_name, is_yaml_name};
 
 /// A file to read, and the name it gets in a combined file.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -142,7 +142,7 @@ impl<'call> Search<'call> {
             let failure = Failure::new(format!("no file matches the pattern {word}"));
             self.failures.push(failure);
         }
-        self.has_toml = is_toml_name(word);
+        self.has_toml = is_toml_name(word) || is_hcl_name(word);
         for place in places {
             self.add_place(&place, false);
         }
@@ -176,7 +176,7 @@ impl<'call> Search<'call> {
     }
 
     fn is_wanted(&self, name: &str) -> bool {
-        !self.has_only_yaml || is_yaml_name(name) || self.has_toml && is_toml_name(name)
+        !self.has_only_yaml || is_yaml_name(name) || self.has_toml && (is_toml_name(name) || is_hcl_name(name))
     }
 
     /// Adds everything below a folder in the order of the names, but nothing below a link.

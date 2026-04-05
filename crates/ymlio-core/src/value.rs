@@ -13,8 +13,8 @@ impl Tree<'_> {
     pub fn value(&self, id: NodeId) -> Cow<'_, str> {
         let node = self.node(id);
         let raw = self.raw(node.span);
-        if self.is_toml() {
-            return toml::value(node, raw);
+        if let Some(language) = self.language() {
+            return toml::value(language, node, raw);
         }
         match node.style {
             _ if node.kind == Kind::Alias => Cow::Borrowed(self.alias(id)),

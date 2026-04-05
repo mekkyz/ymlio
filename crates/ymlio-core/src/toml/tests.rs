@@ -1,5 +1,5 @@
 use super::parse_toml;
-use crate::lint::{Rule, lint_toml};
+use crate::lint::{Rule, lint_other};
 use crate::{Editor, Path, ReadAs, SetOptions};
 
 const CARGO: &str = "\
@@ -442,7 +442,7 @@ fn many_tables_in_each_other_are_refused_and_do_not_stop_the_program() {
 #[test]
 fn lint_knows_the_traps_that_are_left() {
     let rules = |text: &str| {
-        let report = lint_toml(text.as_bytes(), &[]).unwrap();
+        let report = lint_other(super::Language::Toml, text.as_bytes(), &[]).unwrap();
         report.findings.iter().map(|finding| finding.rule).collect::<Vec<_>>()
     };
     assert_eq!(rules(CARGO), []);

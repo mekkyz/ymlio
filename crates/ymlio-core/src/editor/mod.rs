@@ -67,7 +67,7 @@ pub struct SetOptions {
 pub struct Editor<'t> {
     original: &'t str,
     is_template: bool,
-    is_toml: bool,
+    language: Option<toml::Language>,
     text: String,
     moves: Moves<'t>,
     changes: Vec<Change>,
@@ -89,7 +89,7 @@ impl<'t> Editor<'t> {
         Ok(Editor {
             original: tree.text(),
             is_template: tree.is_template(),
-            is_toml: tree.is_toml(),
+            language: tree.language(),
             text: tree.text().to_string(),
             moves: Moves::of(tree.text()),
             changes: Vec::new(),
@@ -105,7 +105,7 @@ impl<'t> Editor<'t> {
 
     /// Sets a value. A missing last key is added to its map, and `[+]` appends to a list.
     pub fn set(&mut self, document: usize, path: &Path, value: &str, options: SetOptions) -> Result<&mut Self> {
-        if self.is_toml {
+        if self.language.is_some() {
             let done = self.set_in_documents(&[(document, path.clone())], value, options);
             return done.map_err(|(_, problem)| problem);
         }
@@ -120,7 +120,7 @@ impl<'t> Editor<'t> {
 
     /// Deletes an entry with its adjacent comments. An emptied collection becomes `{}` or `[]`.
     pub fn delete(&mut self, document: usize, path: &Path) -> Result<&mut Self> {
-        if self.is_toml {
+        if self.language.is_some() {
             let done = self.delete_in_documents(&[(document, path.clone())]);
             return done.map_err(|(_, problem)| problem);
         }
@@ -133,7 +133,7 @@ impl<'t> Editor<'t> {
     }
 
     pub(crate) fn step(&mut self, change: impl FnOnce(&Places) -> Result<Done>) -> Result<&mut Self> {
-        if self.is_toml {
+        if self.language.is_some() {
             return Err(Problem::new("only-yaml", "this change is only possible in YAML", ""));
         }
         let tree = read_again(&self.text, self.is_template);
@@ -199,8 +199,15 @@ impl<'t> Editor<'t> {
 
     /// Checks the result with the second parser.
     pub fn finish(self) -> Result<Changed> {
-        if self.is_toml {
-            return toml::finish(self.original, self.text, self.checked, self.changes, self.notes);
+        if let Some(language) = self.language {
+            return toml::finish(
+                language,
+                self.original,
+                self.text,
+                self.checked,
+                self.changes,
+                self.notes,
+            );
         }
         let (before, after) = (
             read_again(self.original, self.is_template),

@@ -1,0 +1,634 @@
+//! Reads HCL, the language of Terraform and OpenTofu, into the same tree. An expression such as `var.x` is one value as written.
+
+use super::reader::{Read, Reader, wrong};
+use super::scalar::unescaped;
+use super::{Language, Origin};
+use crate::lines::{line_end, line_start_of_text, lines, next_line, slice};
+use crate::text::{Span, offset};
+use crate::tree::{Kind, Node, NodeId, Style, TokenKind, Tree};
+use std::borrow::Cow;
+
+/// How deep quotes, brackets and `${ }` can be in each other in one expression.
+const DEEPEST: usize = 100;
+
+/// Reads a text as HCL. Always returns a tree, a mistake is in [`Tree::problems`].
+pub fn parse_hcl(text: &str) -> Tree<'_> {
+    super::reader::parse_as(text, Language::Hcl)
+}
+
+/// True for the names of Terraform, OpenTofu, Terragrunt, Packer and Nomad files.
+pub fn is_hcl_name(name: &str) -> bool {
+    let name = name.strip_suffix(".example").unwrap_or(name);
+    let end = name.rsplit_once('.').map_or("", |(_, end)| end);
+    ["tf", "tfvars", "tofu", "hcl"]
+        .iter()
+        .any(|known| end.eq_ignore_ascii_case(known))
+}
+
+/// The name at the start, as in `for_each`.
+fn name_length(text: &str) -> usize {
+    let is_name = |letter: char| letter.is_alphanumeric() || matches!(letter, '_' | '-');
+    let length = text.find(|letter| !is_name(letter)).unwrap_or(text.len());
+    let is_number = text.starts_with(|first: char| first.is_ascii_digit() || first == '-');
+    if is_number { 0 } else { length }
+}
+
+/// The end of the comment that starts here.
+fn comment_end(text: &str, at: usize) -> Option<usize> {
+    let rest = text.get(at..)?;
+    if rest.starts_with('#') || rest.starts_with("//") {
+        return Some(line_end(text, at));
+    }
+    let inside = rest.strip_prefix("/*")?;
+    Some(inside.find("*/").map_or(text.len(), |end| at + end + 4))
+}
+
+/// Such as the comments between a bracket and the `for` in it.
+fn without_comments_above(text: &str) -> &str {
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start_matches([' ', '\t', '\r', '\n']);
+        match comment_end(rest, 0).filter(|end| *end > 0) {
+            Some(end) => rest = slice(rest, end, rest.len()),
+            None => return rest,
+        }
+    }
+}
+
+/// The end of the text in quotes that starts here, with everything in its `${ }`.
+fn quote_end(text: &str, start: usize, depth: usize) -> Read<usize> {
+    let bytes = text.as_bytes();
+    let mut at = start + 1;
+    loop {
+        at = match (bytes.get(at), bytes.get(at + 1)) {
+            (None | Some(b'\n'), _) => {
+                return wrong(
+                    start,
+                    "unclosed-quote",
+                    "this text does not end",
+                    "add the closing quote",
+                );
+            }
+            (Some(b'"'), _) => return Ok(at + 1),
+            (Some(b'\\'), _) => at + 2,
+            _ => after_letter(text, at, depth)?,
+        };
+    }
+}
+
+/// Goes one letter further in a text, or over a whole `${ }`. `$${` is no start of one.
+fn after_letter(text: &str, at: usize, depth: usize) -> Read<usize> {
+    let rest = text.as_bytes().get(at..).unwrap_or_default();
+    match rest {
+        [b'$', b'$', b'{', ..] | [b'%', b'%', b'{', ..] => Ok(at + 3),
+        [b'$' | b'%', b'{', ..] => Ok(skip(text, at + 2, b"}", depth + 1)?.at + 1),
+        _ => Ok(at + 1),
+    }
+}
+
+/// `<<END`, its lines and the line with the end mark.
+struct Heredoc {
+    /// The start of the first line.
+    body: usize,
+    /// The start of the line with the end mark.
+    last_line: usize,
+    end: usize,
+    is_indented: bool,
+}
+
+fn heredoc(text: &str, at: usize) -> Option<Heredoc> {
+    let rest = text.get(at..)?.strip_prefix("<<")?;
+    let name = rest.strip_prefix('-');
+    let is_indented = name.is_some();
+    let name = name.unwrap_or(rest);
+    let name = name.get(..name_length(name)).filter(|name| !name.is_empty())?;
+    let body = next_line(text, at);
+    if slice(text, at, body).trim_end().len() != 2 + usize::from(is_indented) + name.len() {
+        return None;
+    }
+    let mut last_line = body;
+    for line in lines(slice(text, body, text.len())) {
+        let blanks = line.len() - line.trim_start_matches([' ', '\t']).len();
+        if line.trim_matches([' ', '\t', '\r', '\n']) == name {
+            return Some(Heredoc {
+                body,
+                last_line,
+                end: last_line + blanks + name.len(),
+                is_indented,
+            });
+        }
+        last_line += line.len();
+    }
+    None
+}
+
+struct Skipped {
+    /// The end of the last thing that is no blank and no comment.
+    end: usize,
+    /// Where it stopped.
+    at: usize,
+}
+
+/// Goes to the end of an expression: to one of these letters outside of all brackets, or to the end of the text.
+fn skip(text: &str, start: usize, ends: &[u8], depth: usize) -> Read<Skipped> {
+    if depth > DEEPEST {
+        return wrong(start, "too-deep", "this expression has too many levels", "");
+    }
+    let bytes = text.as_bytes();
+    let (mut at, mut end) = (start, start);
+    let mut open: Vec<(u8, usize)> = Vec::new();
+    while let Some(byte) = bytes.get(at) {
+        if open.is_empty() && ends.contains(byte) {
+            return Ok(Skipped { end, at });
+        }
+        if let Some(comment) = comment_end(text, at) {
+            at = comment;
+            continue;
+        }
+        at = match byte {
+            b' ' | b'\t' | b'\r' | b'\n' => {
+                at += 1;
+                continue;
+            }
+            b'"' => quote_end(text, at, depth)?,
+            b'<' if text.get(at..).is_some_and(|rest| rest.starts_with("<<")) => match heredoc(text, at) {
+                Some(found) => found.end,
+                None => {
+                    return wrong(
+                        at,
+                        "unclosed-heredoc",
+                        "this text does not end",
+                        "add its end mark on a line of its own",
+                    );
+                }
+            },
+            b'(' | b'[' | b'{' => {
+                let close = match byte {
+                    b'(' => b')',
+                    b'[' => b']',
+                    _ => b'}',
+                };
+                open.push((close, at));
+                at + 1
+            }
+            b')' | b']' | b'}' => {
+                if open.pop().is_none_or(|(close, _)| close != *byte) {
+                    return wrong(
+                        at,
+                        "wrong-bracket",
+                        "this bracket closes nothing",
+                        "remove it or open it first",
+                    );
+                }
+                at + 1
+            }
+            _ => at + 1,
+        };
+        end = at;
+    }
+    match open.last() {
+        Some((_, start)) => wrong(
+            *start,
+            "unclosed-bracket",
+            "this bracket is not closed",
+            "add the closing bracket",
+        ),
+        None if ends == b"}" => wrong(start, "unclosed-bracket", "this ${ is not closed", "add the closing }"),
+        None => Ok(Skipped { end, at }),
+    }
+}
+
+impl Reader<'_> {
+    pub(super) fn read_hcl(&mut self, root: NodeId) -> Read {
+        self.body(root, None)
+    }
+
+    fn hcl_comments(&mut self) -> Read {
+        self.blanks();
+        while let Some(end) = comment_end(self.text, self.at) {
+            if slice(self.text, self.at, self.at + 2) == "/*" && !slice(self.text, self.at, end).ends_with("*/") {
+                return wrong(self.at, "unclosed-comment", "this comment does not end", "add */");
+            }
+            self.token(TokenKind::Comment, end);
+            self.blanks();
+        }
+        Ok(())
+    }
+
+    fn hcl_lines(&mut self) -> Read {
+        self.hcl_comments()?;
+        while self.line_break() {
+            self.hcl_comments()?;
+        }
+        Ok(())
+    }
+
+    /// The lines of the file or of a block, up to its `}`.
+    fn body(&mut self, table: NodeId, open: Option<usize>) -> Read {
+        loop {
+            self.hcl_lines()?;
+            match (self.peek(), open) {
+                (None, None) => return Ok(()),
+                (None, Some(start)) => {
+                    return wrong(
+                        start,
+                        "unclosed-bracket",
+                        "this block is not closed",
+                        "add the closing }",
+                    );
+                }
+                (Some(b'}'), Some(_)) => return Ok(()),
+                _ => self.statement(table)?,
+            }
+            self.hcl_comments()?;
+            let is_end = self.peek() == Some(b'}') && open.is_some();
+            if self.peek().is_some() && !is_end && !self.line_break() {
+                let hint = "start a new line for the next name";
+                return wrong(self.at, "text-after-value", "something follows on the same line", hint);
+            }
+        }
+    }
+
+    /// `name = value`, or a block with its labels.
+    fn statement(&mut self, table: NodeId) -> Read {
+        let start = self.at;
+        let mut keys = Vec::new();
+        loop {
+            self.blanks();
+            let at = self.at;
+            let length = name_length(self.rest());
+            let style = match self.peek() {
+                Some(b'"') if !keys.is_empty() => {
+                    let end = quote_end(self.text, at, 0)?;
+                    self.token(TokenKind::Double, end);
+                    Style::Double
+                }
+                Some(b'{') if !keys.is_empty() => return self.block(table, start, &keys),
+                Some(b'=') if keys.len() == 1 => break,
+                _ if length > 0 => {
+                    self.token(TokenKind::Plain, at + length);
+                    Style::Plain
+                }
+                _ => {
+                    let hint = "write name = value, or a block such as resource \"a\" \"b\" { }";
+                    return wrong(at, "wrong-key", "a name, a = or a { is missing here", hint);
+                }
+            };
+            keys.push(self.add(Kind::Scalar, style, Span::new(at, self.at)));
+        }
+        self.mark(TokenKind::Equals);
+        let Some(key) = keys.first().copied() else {
+            return Ok(());
+        };
+        let name = (table, self.name(key));
+        if self.keys.contains_key(&name) {
+            return self.twice(key);
+        }
+        self.append(table, key);
+        let value = self.expression(table, b"\n}")?;
+        self.keys.insert(name, value);
+        self.state(false, Span::new(start, self.at), &keys, value);
+        Ok(())
+    }
+
+    fn block(&mut self, table: NodeId, start: usize, keys: &[NodeId]) -> Read {
+        let open = self.at;
+        self.mark(TokenKind::OpenMap);
+        let Some((last, around)) = keys.split_last() else {
+            return Ok(());
+        };
+        let mut table = table;
+        for key in around {
+            table = self.table_around(table, *key)?;
+        }
+        let name = (table, self.name(*last));
+        let span = Span::new(open, open);
+        let known = self.keys.get(&name).copied();
+        let node = match known.map(|known| (known, self.layout.origins.get(&known).copied())) {
+            None => {
+                self.append(table, *last);
+                let node = self.add_table(table, span, Origin::Header)?;
+                self.keys.insert(name, node);
+                node
+            }
+            Some((list, Some(Origin::Tables))) => self.add_table(list, span, Origin::Header)?,
+            Some((first, Some(Origin::Header))) => {
+                let list = self.make_list(first);
+                self.keys.insert(name, list);
+                self.add_table(list, span, Origin::Header)?
+            }
+            _ => return self.twice(*last),
+        };
+        self.body(node, Some(open))?;
+        self.mark(TokenKind::CloseMap);
+        self.nodes[node].span.end = offset(self.at);
+        self.state(true, Span::new(start, self.at), keys, node);
+        Ok(())
+    }
+
+    /// A second block of the same name makes a list of both.
+    fn make_list(&mut self, first: NodeId) -> NodeId {
+        let node = self.nodes[first];
+        let list = self.add(Kind::List, Style::Block, node.span);
+        self.layout.origins.insert(list, Origin::Tables);
+        self.nodes[list].parent = node.parent;
+        self.nodes[list].next = node.next;
+        (self.nodes[list].first, self.nodes[list].last) = (Some(first), Some(first));
+        (self.nodes[first].parent, self.nodes[first].next) = (Some(list), None);
+        if let Some(parent) = node.parent {
+            let mut before = self.nodes[parent].first;
+            while let Some(id) = before {
+                before = self.nodes[id].next;
+                if before == Some(first) {
+                    self.nodes[id].next = Some(list);
+                }
+            }
+            if self.nodes[parent].last == Some(first) {
+                self.nodes[parent].last = Some(list);
+            }
+        }
+        list
+    }
+
+    /// Reads a value up to one of these letters.
+    fn expression(&mut self, parent: NodeId, ends: &[u8]) -> Read<NodeId> {
+        self.hcl_comments()?;
+        let start = self.at;
+        let end = skip(self.text, start, ends, 0)?.end;
+        if end == start {
+            return wrong(
+                start,
+                "missing-value",
+                "a value is missing here",
+                "write \"\" for an empty text",
+            );
+        }
+        let raw = slice(self.text, start, end);
+        for (open, kind, close) in [('[', Kind::List, b"]"), ('{', Kind::Map, b"}")] {
+            if !raw.starts_with(open) {
+                continue;
+            }
+            let is_whole = skip(self.text, start + 1, close, 0)?.at + 1 == end;
+            let first = without_comments_above(raw.get(1..).unwrap_or_default());
+            if is_whole && first.get(..name_length(first)) != Some("for") {
+                return self.hcl_brackets(parent, kind);
+            }
+        }
+        let is_text = raw.starts_with('"') && quote_end(self.text, start, 0)? == end;
+        let is_heredoc = heredoc(self.text, start).is_some_and(|found| found.end == end);
+        let (style, token) = match () {
+            () if is_text => (Style::Double, TokenKind::Double),
+            () if is_heredoc => (Style::Literal, TokenKind::BlockText),
+            () => (Style::Plain, TokenKind::Plain),
+        };
+        self.token(token, end);
+        let node = self.add(Kind::Scalar, style, Span::new(start, end));
+        self.append(parent, node);
+        Ok(node)
+    }
+
+    fn hcl_brackets(&mut self, parent: NodeId, kind: Kind) -> Read<NodeId> {
+        let start = self.at;
+        let is_map = kind == Kind::Map;
+        let (open, close, end) = if is_map {
+            (TokenKind::OpenMap, TokenKind::CloseMap, b'}')
+        } else {
+            (TokenKind::OpenList, TokenKind::CloseList, b']')
+        };
+        self.mark(open);
+        let node = self.add(kind, Style::Flow, Span::new(start, start));
+        self.append(parent, node);
+        self.deeper(parent, node)?;
+        loop {
+            self.hcl_lines()?;
+            if self.peek() == Some(end) {
+                break;
+            }
+            if is_map {
+                let key = self.object_key()?;
+                self.append(node, key);
+                self.expression(node, b"\n,}")?;
+            } else {
+                self.expression(node, b",]")?;
+            }
+            let at = self.at;
+            self.hcl_lines()?;
+            let has_line = slice(self.text, at, self.at).contains('\n');
+            match self.peek() {
+                Some(b',') => self.mark(TokenKind::Comma),
+                Some(byte) if byte == end || is_map && has_line => {}
+                _ => {
+                    return wrong(
+                        self.at,
+                        "missing-comma",
+                        "a comma is missing here",
+                        "put one between two values",
+                    );
+                }
+            }
+        }
+        self.mark(close);
+        self.nodes[node].span.end = offset(self.at);
+        self.layout.origins.insert(node, Origin::Inline);
+        Ok(node)
+    }
+
+    /// `a =`, `"a" =`, `(var.a) =` or the same with a colon.
+    fn object_key(&mut self) -> Read<NodeId> {
+        let start = self.at;
+        let end = skip(self.text, start, b"=:\n,}", 0)?.end;
+        let is_text = self.peek() == Some(b'"') && quote_end(self.text, start, 0)? == end;
+        let (style, token) = if is_text {
+            (Style::Double, TokenKind::Double)
+        } else {
+            (Style::Plain, TokenKind::Plain)
+        };
+        self.token(token, end);
+        self.hcl_comments()?;
+        let mark = match self.peek() {
+            Some(b'=') if end > start => TokenKind::Equals,
+            Some(b':') if end > start => TokenKind::Colon,
+            _ => {
+                return wrong(
+                    self.at,
+                    "missing-equals",
+                    "a = is missing after the key",
+                    "write key = value",
+                );
+            }
+        };
+        self.mark(mark);
+        Ok(self.add(Kind::Scalar, style, Span::new(start, end)))
+    }
+}
+
+/// How the scalar is meant, for people and for the proof.
+pub(super) fn kind_of(raw: &str) -> &'static str {
+    let is_number = |raw: &str| {
+        let digits = raw.strip_prefix('-').unwrap_or(raw);
+        digits.starts_with(|first: char| first.is_ascii_digit()) && digits.parse::<f64>().is_ok()
+    };
+    match raw {
+        "true" | "false" => "true or false",
+        "null" => "null",
+        _ if raw.starts_with("<<") => "a text",
+        _ if raw.starts_with('"') && quote_end(raw, 0, 0).is_ok_and(|end| end == raw.len()) => "a text",
+        _ if is_number(raw) => "a number",
+        _ => "an expression",
+    }
+}
+
+/// The text of a scalar. `${ }` stays as it is written, also in a text.
+pub(super) fn value<'text>(node: &Node, raw: &'text str) -> Cow<'text, str> {
+    match node.style {
+        Style::Double => {
+            let inside = raw.get(1..raw.len().saturating_sub(1)).unwrap_or_default();
+            if inside.contains('\\') {
+                Cow::Owned(without_escapes(inside))
+            } else {
+                Cow::Borrowed(inside)
+            }
+        }
+        Style::Literal => heredoc(raw, 0).map_or(Cow::Borrowed(raw), |found| {
+            let body = slice(raw, found.body, found.last_line);
+            let margin = if found.is_indented { margin_of(body) } else { 0 };
+            let line = |line: &'text str| {
+                let start = if line.trim().is_empty() { 0 } else { margin };
+                slice(line, start, line.len()).replace("\r\n", "\n")
+            };
+            Cow::Owned(lines(body).map(line).collect())
+        }),
+        _ => Cow::Borrowed(raw),
+    }
+}
+
+fn margin_of(body: &str) -> usize {
+    let filled = lines(body).filter(|line| !line.trim().is_empty());
+    let blanks = filled.map(|line| line.len() - line.trim_start_matches([' ', '\t']).len());
+    blanks.min().unwrap_or(0)
+}
+
+/// Cuts a text into what is written and its `${ }`.
+fn pieces(text: &str) -> Vec<(bool, &str)> {
+    let mut found = Vec::new();
+    let (mut start, mut at) = (0, 0);
+    while at < text.len() {
+        let next = match text.as_bytes().get(at) {
+            Some(b'\\') => at + 2,
+            _ => after_letter(text, at, 0).unwrap_or(at + 1),
+        };
+        let is_template = slice(text, at, next).ends_with('}');
+        let is_template = is_template && slice(text, at, next).starts_with(['$', '%']) && next > at + 1;
+        if is_template {
+            found.extend([(false, slice(text, start, at)), (true, slice(text, at, next))]);
+            start = next;
+        }
+        at = next;
+    }
+    found.push((false, slice(text, start, text.len())));
+    found
+}
+
+fn without_escapes(inside: &str) -> String {
+    let piece = |(is_template, piece): (bool, &str)| match is_template {
+        true => piece.to_string(),
+        false => unescaped(piece).unwrap_or_else(|| piece.to_string()),
+    };
+    pieces(inside).into_iter().map(piece).collect()
+}
+
+/// A text in quotes. With `is_literal`, `${` means nothing and gets another `$`.
+pub(super) fn written(text: &str, is_literal: bool) -> String {
+    let escaped = |text: &str| {
+        let text = text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+        text.replace('\r', "\\r").replace('\t', "\\t")
+    };
+    if is_literal {
+        return format!("\"{}\"", escaped(text).replace("${", "$${").replace("%{", "%%{"));
+    }
+    // a \ in a new text is a letter, so only ${ } matters here
+    let mut result = String::from("\"");
+    let mut rest = text;
+    while let Some(at) = rest.find(['$', '%']) {
+        let end = after_letter(rest, at, 0).unwrap_or(at + 1);
+        result.push_str(&escaped(slice(rest, 0, at)));
+        result.push_str(slice(rest, at, end));
+        rest = slice(rest, end, rest.len());
+    }
+    result + &escaped(rest) + "\""
+}
+
+/// The new lines of a heredoc, with its margin and its end mark.
+pub(super) fn in_heredoc(old: &str, text: &str, newline: &str) -> Option<String> {
+    let found = heredoc(old, 0).filter(|_| text.ends_with('\n') && !text.contains('\r'))?;
+    let body = slice(old, found.body, found.last_line);
+    let margin = if found.is_indented {
+        lines(body)
+            .find(|line| !line.trim().is_empty())
+            .map_or("", |line| slice(line, 0, margin_of(body)))
+    } else {
+        ""
+    };
+    let line = |line: &str| {
+        let line = line.trim_end_matches('\n');
+        if line.is_empty() {
+            newline.to_string()
+        } else {
+            format!("{margin}{line}{newline}")
+        }
+    };
+    let new: String = lines(text).map(line).collect();
+    Some(format!(
+        "{}{new}{}",
+        slice(old, 0, found.body),
+        slice(old, found.last_line, old.len())
+    ))
+}
+
+/// True for a word that Terraform reads as an expression and not as a text without its quotes.
+pub(super) fn is_expression(text: &str) -> bool {
+    const ROOTS: [&str; 16] = [
+        "var",
+        "local",
+        "module",
+        "data",
+        "each",
+        "count",
+        "path",
+        "self",
+        "terraform",
+        "dependency",
+        "include",
+        "values",
+        "feature",
+        "source",
+        "build",
+        "inputs",
+    ];
+    let first = text.split(['.', '[']).next().unwrap_or_default();
+    let is_word = text
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"-_./:@".contains(&byte));
+    let is_path = first.len() < text.len() && (ROOTS.contains(&first) || first.contains('_'));
+    !is_word || matches!(kind_of(text), "a number" | "true or false" | "null") || is_path
+}
+
+/// The body of a block without its braces and its margin.
+pub(super) fn shown_block(raw: &str) -> String {
+    let inside = raw
+        .strip_prefix('{')
+        .and_then(|raw| raw.strip_suffix('}'))
+        .unwrap_or(raw);
+    if !inside.contains('\n') {
+        return format!("{}\n", inside.trim());
+    }
+    let start = next_line(inside, 0);
+    let inside = slice(inside, start, line_start_of_text(inside, inside.len()));
+    let margin = margin_of(inside);
+    lines(inside)
+        .map(|line| {
+            line.get(margin.min(line.trim_end_matches(['\r', '\n']).len())..)
+                .unwrap_or(line)
+        })
+        .collect()
+}

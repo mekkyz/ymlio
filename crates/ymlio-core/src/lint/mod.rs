@@ -19,7 +19,7 @@ use crate::reader::read;
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
-use crate::toml::parse_toml;
+use crate::toml::Language;
 use crate::tree::{Kind, NodeId, Style, Tree, Visit};
 use exceptions::Exceptions;
 use std::borrow::Cow;
@@ -278,10 +278,10 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
 }
 
 /// Like [`lint`] for TOML. Only a few traps of YAML are left there.
-pub fn lint_toml(content: &[u8], ignored: &[Rule]) -> Result<Report> {
+pub fn lint_other(language: Language, content: &[u8], ignored: &[Rule]) -> Result<Report> {
     let (mut findings, exceptions, text) = match decode(content) {
         Ok(text) => {
-            let tree = parse_toml(text);
+            let tree = language.parse(text);
             (check(&tree), Exceptions::read(&tree)?, text)
         }
         Err(problem) => (vec![unreadable(&problem)], Exceptions::default(), ""),
@@ -451,7 +451,7 @@ impl<'tree> Linter<'tree, '_> {
                     format!(
                         "The control character U+{:04X} is not allowed in {}, so the file cannot be read.",
                         u32::from(character),
-                        if tree.is_toml() { "TOML" } else { "YAML" }
+                        tree.language().map_or("YAML", Language::name)
                     ),
                     "Delete it.",
                 ),
@@ -461,7 +461,7 @@ impl<'tree> Linter<'tree, '_> {
                     } else {
                         &problem.hint
                     };
-                    let language = if tree.is_toml() { "TOML" } else { "YAML" };
+                    let language = tree.language().map_or("YAML", Language::name);
                     let is_double = tree.is_toml() && problem.code == "double-key";
                     let rule = if is_double { Rule::DuplicateKey } else { Rule::Syntax };
                     let message = format!("This is not valid {language}: {}.", problem.message);

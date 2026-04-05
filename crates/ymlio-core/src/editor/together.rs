@@ -63,8 +63,8 @@ impl Editor<'_> {
         value: &str,
         options: SetOptions,
     ) -> Result<&mut Self> {
-        if self.is_toml {
-            return self.step_in_toml(places, |text, path| toml::set(text, path, value, options));
+        if let Some(language) = self.language {
+            return self.step_in_toml(places, |text, path| toml::set(language, text, path, value, options));
         }
         let value = self.given(value);
         let change = |text: &Places, document, path: &Path| set(text, document, path, &value, options);
@@ -75,12 +75,12 @@ impl Editor<'_> {
 
     /// Like [`Editor::delete`] in several places, in all of them or in none. Items of a list need the order of [`crate::delete_order`].
     pub fn delete_in_documents(&mut self, places: &[(usize, Path)]) -> Result<&mut Self> {
-        if self.is_toml {
+        if let Some(language) = self.language {
             // what is in a table goes with it
             let is_in = |inner: &Path, outer: &Path| inner != outer && inner.steps().starts_with(outer.steps());
             let is_outer = |place: &&(usize, Path)| !places.iter().any(|(_, other)| is_in(&place.1, other));
             let places: Vec<_> = places.iter().filter(is_outer).cloned().collect();
-            return self.step_in_toml(&places, toml::delete);
+            return self.step_in_toml(&places, |text, path| toml::delete(language, text, path));
         }
         self.step_in_places(places, &delete::delete, FEW, &|_| Vec::new())
     }
@@ -541,7 +541,7 @@ impl Piece {
             original: &before,
             moves: Moves::of(&before),
             is_template: false,
-            is_toml: false,
+            language: None,
             text: before.clone(),
             changes: Vec::new(),
             notes: Vec::new(),
