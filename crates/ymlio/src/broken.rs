@@ -2,6 +2,7 @@
 
 use crate::command_line::shell_word;
 use crate::input::json_of;
+use crate::merging::install_command;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
@@ -10,8 +11,7 @@ use ymlio_core::lint::{Rule, lint_all};
 use ymlio_core::preview::{Preview, Side};
 use ymlio_core::text::visible;
 use ymlio_core::{
-    Comment, Json, LARGEST_FOR_REPAIRS, Problem, Repair, Tree, first_ruby_action, is_yaml_name, parse_as,
-    parse_only_json,
+    Comment, Json, LARGEST_FOR_REPAIRS, Problem, Repair, Tree, first_ruby_action, parse_as, parse_only_json,
 };
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -255,8 +255,8 @@ fn with_values(name: &str, tree: &Tree, is_written: bool) -> Option<Broken> {
         ));
         known.push(advice);
     }
-    if first.code == "merge-conflict" && is_yaml_name(name) {
-        let command = format!("ymlio merge --install && git checkout -m {}", shell_word(name));
+    if let Some(install) = install_command(name).filter(|_| first.code == "merge-conflict") {
+        let command = format!("{install} && git checkout -m {}", shell_word(name));
         rows.push(Row::Tip(format!(
             "if you have repaired nothing in it yet, this can take both changes: {command}"
         )));

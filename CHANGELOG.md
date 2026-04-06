@@ -2,6 +2,28 @@
 
 What changed for users of ymlio, the newest version first.
 
+## 1.5, not released yet
+
+The most important change:
+
+- `ymlio merge` solves git conflicts in JSON files such as `package.json`, `tsconfig.json` and the settings of VS Code. It joins the entries,
+  puts the commas where they belong and keeps the comments. `ymlio merge --install --json` lets git do it in every merge
+  ([more](docs/merge.md#json-files)).
+
+A script for 1.0 works with 1.5 too, with the exceptions of the versions before.
+
+### Added
+
+- `ymlio merge` also takes both changes if one side only [sorted or moved the keys of a map](docs/merge.md#if-one-side-sorted-the-keys), in
+  YAML and JSON. The result has the order of this side, and the line says so.
+- The same goes for a side that changed all line breaks, the last one or the byte order mark.
+- If a JSON file still has the marks of a conflict, the message names the command that can take both changes.
+
+### Changed
+
+- `ymlio merge` leaves `package-lock.json`, `npm-shrinkwrap.json` and `packages.lock.json` to git, because npm and NuGet write them.
+- `ymlio merge --uninstall` also takes back what `--json` has set.
+
 ## 1.4, not released yet
 
 The most important changes:

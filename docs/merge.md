@@ -138,13 +138,110 @@ If a conflict is left, only git says so, and the file has the usual marks.
 - `--uninstall` takes the settings out of this repository. The lines `*.yml merge=ymlio` and `*.yaml merge=ymlio` stay in your own
   attributes file, mostly `~/.config/git/attributes`, because other repositories can need them. Without the settings they do nothing,
   except in a repository with its own `merge.default`. `--uninstall --global` takes them out too.
-- A rule about `merge` in the `.gitattributes` of a project counts more than these two lines.
+- A rule about `merge` in the `.gitattributes` of a project counts more than these lines.
 - If ymlio is missing later, git merges these files alone and a line says so. A git before 2.44 then has a conflict in each file that both
   sides changed, without marks in it. Some graphical programs have another `PATH` than your terminal.
 - Options about the content, such as `-X ours`, `-X patience` or `git rebase --ignore-whitespace`, do nothing for these files, because git
   does not tell ymlio about them. The settings `merge.conflictStyle` and `diff.algorithm` count. `git checkout --conflict=diff3` merges the
   file again, but without the lines of the base.
 - With a git before 2.44, the marks say `ours` and `theirs` and not the names of the branches, and they can stand at other lines.
+
+## If one side sorted the keys
+
+Hardly any program looks at the order of the keys in a map. If one side sorted or moved them, the result has the order of this side, with
+the changes of the other one. The line says so:
+
+<!-- file: before.yml -->
+```yaml
+web:
+  replicas: 1
+  image: nginx:1.27
+```
+
+<!-- file: sorted.yml -->
+```yaml
+web:
+  image: nginx:1.27
+  replicas: 1
+```
+
+<!-- file: scaled.yml -->
+```yaml
+web:
+  replicas: 3
+  image: nginx:1.27
+```
+
+```console
+$ ymlio merge before.yml sorted.yml scaled.yml
+sorted.yml: solved a conflict of git, all changes are in the file: the order in web (ours), web.replicas (theirs)
+web:
+  image: nginx:1.27
+  replicas: 3
+```
+
+A new key of the other side stays below the one that it was written under. If both sides chose another order, the marks stay. The same goes
+for the items of a list, because their order means something.
+
+## JSON files
+
+In a `package.json` or `tsconfig.json`, git has a conflict even more often: a new last entry also changes the line above it, because that one
+gets a comma. ymlio joins the entries, puts the commas where they belong and keeps `//` and `/* */`:
+
+<!-- file: base.json -->
+```json
+{
+  "scripts": {
+    "build": "tsc" // for the page
+  }
+}
+```
+
+<!-- file: ours.json -->
+```json
+{
+  "scripts": {
+    "build": "tsc", // for the page
+    "test": "jest"
+  }
+}
+```
+
+<!-- file: theirs.json -->
+```json
+{
+  "scripts": {
+    "build": "tsc -b" // for the page
+  },
+  "private": true
+}
+```
+
+```console
+$ ymlio merge base.json ours.json theirs.json
+ours.json: solved a conflict of git, all changes are in the file: scripts.build (theirs), scripts.test (ours), private (theirs)
+{
+  "scripts": {
+    "build": "tsc -b", // for the page
+    "test": "jest"
+  },
+  "private": true
+}
+```
+
+git does this in every merge only if you ask for it with a flag of its own:
+
+<!-- not run: changes the settings of git -->
+```sh
+ymlio merge --install --json
+```
+
+- It is for `*.json` and `*.jsonc`, and for YAML as before. Another repository that has only `--install` still leaves its JSON to git.
+- Each entry has to be on a line of its own, as npm and most editors write it, and both sides need the same indentation. Otherwise the marks
+  stay.
+- In JSON, the order of the keys means nothing. So a new key can also stand beside another entry than before, but not below a comment.
+- git still merges `package-lock.json`, `npm-shrinkwrap.json` and `packages.lock.json` alone, because npm and NuGet write them. If one of them
+  has a conflict, finish `package.json` first. Then `npm install` writes the other file again.
 
 ## Files that git joined
 
@@ -208,14 +305,13 @@ Sometimes ymlio stops although the result can be right:
 
 ## When the marks stay
 
-- Both sides changed the same entry, or the same list whose items do not all have their own `name`, such as `ports`. Everything in brackets
-  counts as one value.
-- One side moved, renamed or sorted entries, and the other one changed something there.
+- Both sides changed the same entry, or the same list whose items do not all have their own `name`, such as `ports`. In YAML,
+  everything in brackets counts as one value.
+- One side renamed an entry or moved it to another map, or sorted a list, and the other one changed something there.
 - One side replaced the entry beside a new one, or changed the comment above this part of the block.
 - Both sides wrote the same comment above different new entries.
 - Both sides added or took out items of one list, and git has a conflict anywhere in the file.
 - A file has several documents and gets one more, or ends with a `---` that has nothing below it.
-- One side changed all line ends, or took the last line break out.
 - The file is one of those that ymlio does not check.
 
 ## What ymlio does not check

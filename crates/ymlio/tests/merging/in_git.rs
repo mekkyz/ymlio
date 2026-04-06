@@ -94,10 +94,25 @@ fn a_file_with_marks_can_be_merged_again() {
         2,
         &["git left a conflict in this file that nobody has solved yet", told],
     );
-    // git does not merge JSON with ymlio
-    place.0.write("f.json", &place.0.read("k8s/f.yml"));
-    let ran = place.0.run(&["get", "f.json", "a"]);
-    assert!(ran.code == 2 && !ran.messages.contains("--install"), "{}", ran.messages);
+    let marked = "{\n  \"a\": 1,\n<<<<<<< ours\n  \"b\": 2\n=======\n  \"b\": 3\n>>>>>>> theirs\n}\n";
+    for (name, command) in [
+        ("f.json", "ymlio merge --install --json && git checkout -m f.json"),
+        ("package-lock.json", ""),
+        (".babelrc", ""),
+    ] {
+        place.0.write(name, marked);
+        let ran = place.0.run(&["get", name, "a"]);
+        ran.says(
+            2,
+            &["git left a conflict in this file that nobody has solved yet", command],
+        );
+        assert_eq!(
+            ran.messages.contains("--install"),
+            !command.is_empty(),
+            "{}",
+            ran.messages
+        );
+    }
     place.0.run(&["merge", "--install"]).says(0, &[]);
     place
         .git(&["checkout", "-m", "k8s/f.yml"])
@@ -195,6 +210,47 @@ fn every_command_that_merges_uses_it() {
     place.git(&["checkout", "-q", "main"]).says(0, &[]);
     place.git(&["stash", "pop"]).says(0, &["solved a conflict of git"]);
     assert_eq!(place.0.read("f.yml"), MERGED);
+}
+
+const TSCONFIG: &str = "{\n  // for the browser\n  \"target\": \"es2020\",\n  \"strict\": false\n}\n";
+
+#[test]
+fn json_is_merged_with_its_commas_and_comments() {
+    let ours = TSCONFIG.replace("false\n", "false,\n  \"jsx\": \"react\" // old\n");
+    let theirs = TSCONFIG.replace("false", "true");
+    let merged = ours.replace("false", "true");
+    for name in ["tsconfig.json", ".vscode/settings.json", "a.jsonc"] {
+        let place = Place::with_branches(name, TSCONFIG, &ours, &theirs);
+        place.git(&["merge", "other"]).says(1, &[]);
+        assert_eq!(place.unmerged(), format!("{name}\n"));
+        place.git(&["merge", "--abort"]).says(0, &[]);
+        place.0.run(&["merge", "--install", "--json"]).says(0, &[]);
+        let told =
+            format!("{name}: solved a conflict of git, all changes are in the file: strict (theirs), jsx (ours)\n");
+        place.git(&["merge", "other"]).says(0, &[&told]);
+        assert_eq!(place.0.read(name), merged);
+    }
+}
+
+#[test]
+fn a_file_that_a_program_writes_is_left_to_git() {
+    let ours = TSCONFIG.replace("es2020", "es2021");
+    let theirs = TSCONFIG.replace("false", "true");
+    let place = Place::with_branches("package-lock.json", TSCONFIG, &ours, &theirs);
+    place.0.run(&["merge", "--install", "--json"]).says(0, &[]);
+    place.git(&["merge", "other"]).says(1, &[]);
+    assert_eq!(place.unmerged(), "package-lock.json\n");
+    // git asks ymlio about them if somebody has turned the rule around
+    place.git(&["merge", "--abort"]).says(0, &[]);
+    place
+        .0
+        .write(".git/info/attributes", "package-lock.json merge=ymlio-json\n");
+    place.git(&["merge", "other"]).says(1, &[]);
+    assert!(place.0.read("package-lock.json").contains("\n=======\n"));
+    // an option about the content counts, because ymlio is not asked
+    place.git(&["merge", "--abort"]).says(0, &[]);
+    place.0.write(".git/info/attributes", "");
+    place.git(&["merge", "-X", "theirs", "other"]).says(0, &[]);
 }
 
 #[test]

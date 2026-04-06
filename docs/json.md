@@ -216,6 +216,11 @@ package.json:3: possible repair: write a comma behind the entry above
 
 `// ymlio: ignore duplicate-key` allows a finding, as [in YAML](lint.md#exceptions).
 
+## After a merge of two branches
+
+`ymlio merge` [solves conflicts in JSON files](merge.md#json-files), with the commas and comments. After `ymlio merge --install --json`, git
+does it by itself.
+
 ## What does not work
 
 - `split`, `check` and `combine --into` refuse JSON with comments without `--json`, because the parts would be YAML files.
@@ -225,5 +230,5 @@ package.json:3: possible repair: write a comma behind the entry above
 - `patch` does not move the comments around a value along with it. A note says how many are gone.
 - A template such as `a.json.j2` with `{{ }}` outside of quotes is still read as YAML, and there comments with `//` are part of a text. A change
   that would hit such a comment stops.
-- `ymlio merge` does not look into JSON with comments. It gives the result of git and says so.
+- `ymlio merge` needs [each entry on a line of its own](merge.md#json-files). Otherwise the conflict of git stays.
 - Half of a character, such as `"\ud83d"` without its second part, is refused.

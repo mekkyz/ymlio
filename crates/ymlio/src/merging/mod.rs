@@ -4,16 +4,17 @@ mod git;
 mod old_git;
 mod setup;
 
-pub(crate) use setup::{Report, Scope, file_with_lines, install, is_installed, uninstall};
+pub(crate) use setup::{Report, Scope, file_with_lines, install, install_command, is_installed, uninstall};
 
 use crate::editor::PrivateFile;
+use crate::input::json_of;
 use crate::output::one_line;
 use git::Git;
 use old_git::{Joined, Marks};
 use std::path::PathBuf;
 use ymlio_core::text::decode;
-use ymlio_core::three_way::{Change, Finding, Side, judge, merge};
-use ymlio_core::{Problem, Result};
+use ymlio_core::three_way::{Change, Finding, Side, judge_as, merge_as};
+use ymlio_core::{Json, Problem, Result};
 
 /// One of the three versions.
 pub(crate) struct Version {
@@ -56,8 +57,29 @@ impl Outcome {
     }
 }
 
+/// How the content of a file is read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Reading {
+    As(Json),
+    /// Another program writes this file again, so the lines of git are enough.
+    NotAtAll,
+}
+
+impl Reading {
+    /// The files in which npm and NuGet write down what they have installed.
+    pub(crate) fn of(name: &str) -> Reading {
+        const WRITTEN: [&str; 3] = ["package-lock.json", "npm-shrinkwrap.json", "packages.lock.json"];
+        let last = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        if WRITTEN.contains(&last) {
+            Reading::NotAtAll
+        } else {
+            Reading::As(json_of(name))
+        }
+    }
+}
+
 /// Merges `[base, ours, theirs]`. `size` is the length of the marks around a conflict.
-pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>) -> Result<Merged> {
+pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>, reading: Reading) -> Result<Merged> {
     let [base, ours, theirs] = versions;
     let one_side = |version: &Version, side| {
         Ok(Merged {
@@ -90,9 +112,20 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>) -> Re
             outcome(reason)
         }
     };
+    let Reading::As(json) = reading else {
+        let outcome = if joined.has_conflict {
+            Outcome::Conflict(WRITTEN.into())
+        } else {
+            unchecked(Outcome::Unchecked, WRITTEN.into())
+        };
+        return Ok(Merged {
+            content: joined.content,
+            outcome,
+        });
+    };
     let texts = read_texts([&base.content, &ours.content, &theirs.content, &joined.content]);
     let outcome = match texts {
-        Ok([base, ours, theirs, _]) if joined.has_conflict => match merge(base, ours, theirs) {
+        Ok([base, ours, theirs, _]) if joined.has_conflict => match merge_as(base, ours, theirs, json) {
             Ok(merged) => {
                 return Ok(Merged {
                     content: merged.text.into_bytes(),
@@ -101,7 +134,7 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>) -> Re
             }
             Err(problem) => Outcome::Conflict(problem.message),
         },
-        Ok([base, ours, theirs, text]) => match judge(base, ours, theirs, text) {
+        Ok([base, ours, theirs, text]) => match judge_as(base, ours, theirs, text, json) {
             Ok(None) => Outcome::Lines,
             Ok(Some(Finding::Look(place))) => Outcome::Look(place),
             Ok(Some(Finding::Mistake(mistake))) => Outcome::Mistake(mistake),
@@ -118,6 +151,7 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>) -> Re
 }
 
 const NOT_UTF8: &str = "it is not UTF-8 text";
+const WRITTEN: &str = "a program writes this file, so let it do that again";
 
 fn read_texts(contents: [&Vec<u8>; 4]) -> Result<[&str; 4]> {
     let [base, ours, theirs, joined] = contents;

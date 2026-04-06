@@ -93,8 +93,8 @@ fn it_is_set_up_and_everything_goes_back() {
             let after = everything(&place);
             run(&["--install"]).expect(0, "", &["git already merges *.yml and *.yaml"]);
             assert_eq!(everything(&place), after);
-            run(&["--uninstall"]).says(0, &["git merges YAML files in", "alone again"]);
-            // the two lines do nothing alone, and another repository can need them
+            run(&["--uninstall"]).says(0, &["git merges without ymlio in", "again"]);
+            // the lines do nothing alone, and another repository can need them
             place.0.run(&["merge", "--uninstall", "--global"]).says(0, &[]);
             assert_eq!(everything(&place), before, "{flag} {rules:?}");
             run(&["--uninstall"]).expect(0, "", &["ymlio is not set up", "nothing was changed"]);
@@ -108,7 +108,7 @@ fn a_repository_can_go_back_and_the_others_keep_it() {
     place.0.run(&["merge", "--install"]).says(0, &[]);
     let attributes = place.0.home().join(".config/git/attributes");
     let told = format!(
-        "note: the two lines in {} stay for your other repositories, 'ymlio merge --uninstall --global' takes them out",
+        "note: the lines of ymlio in {} stay for your other repositories, 'ymlio merge --uninstall --global' takes them out",
         attributes.display()
     );
     for _ in 0..2 {
@@ -119,6 +119,70 @@ fn a_repository_can_go_back_and_the_others_keep_it() {
     place.0.run(&["merge", "--install"]).says(0, &[]);
     let told = "git still uses ymlio here, because it is set up for all of your repositories";
     place.0.run(&["merge", "--uninstall"]).says(0, &[told]);
+}
+
+#[test]
+fn json_is_only_set_up_with_its_own_flag() {
+    let place = repository(&[]);
+    let names = ["a.yml", "package.json", "tsconfig.json", "a.jsonc", "package-lock.json"];
+    let drivers = |place: &Place| names.map(|name| driver_of(place, name));
+    place
+        .0
+        .run(&["merge", "--install"])
+        .says(0, &["git now merges *.yml and *.yaml with"]);
+    let before = everything(&place);
+    let unset = "unspecified";
+    assert_eq!(drivers(&place), ["ymlio", unset, unset, unset, unset]);
+
+    let trial = place.0.run(&["merge", "--install", "--json", "--dry-run"]);
+    assert_eq!(everything(&place), before);
+    let ran = place.0.run(&["merge", "--install", "--json"]);
+    ran.says(
+        0,
+        &["git now merges *.yml, *.yaml, *.json and *.jsonc with ymlio in this repository"],
+    );
+    assert_eq!(ran.output, trial.output);
+    assert!(ran.output.contains("+ package-lock.json !merge\n") && ran.output.contains("+ [merge \"ymlio-json\"]\n"));
+    assert!(
+        !ran.output.contains("*.yml") && !ran.output.contains("[merge \"ymlio\"]"),
+        "{}",
+        ran.output
+    );
+    let own = "ymlio-json";
+    assert_eq!(drivers(&place), ["ymlio", own, own, own, unset]);
+    let after = everything(&place);
+    place
+        .0
+        .run(&["merge", "--install", "--json"])
+        .expect(0, "", &["git already merges *.yml, *.yaml, *.json"]);
+    place
+        .0
+        .run(&["merge", "--install"])
+        .expect(0, "", &["git already merges *.yml and *.yaml with"]);
+    assert_eq!(everything(&place), after);
+
+    place
+        .0
+        .run(&["merge", "--uninstall"])
+        .says(0, &["git merges without ymlio in this repository again"]);
+    let ran = place.0.run(&["merge", "--uninstall", "--global"]);
+    assert!(ran.output.contains("- *.json merge=ymlio-json\n"), "{}", ran.output);
+    assert_eq!(drivers(&place), [unset; 5]);
+    for wrong in [
+        &["merge", "--uninstall", "--json"][..],
+        &["merge", "--json", "a", "b", "c"],
+    ] {
+        place.0.run(wrong).expect(2, "", &["--json needs --install"]);
+    }
+}
+
+#[test]
+fn another_rule_for_json_wins() {
+    let place = repository(&[(".gitattributes", "*.json merge=union\n")]);
+    let told = "another rule for *.json wins here, so git does not use ymlio for these files";
+    let ran = place.0.run(&["merge", "--install", "--json"]);
+    ran.says(0, &[told]);
+    assert!(!ran.messages.contains("rule for *.jsonc") && !ran.messages.contains("rule for *.yml"));
 }
 
 #[test]

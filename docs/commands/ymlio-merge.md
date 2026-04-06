@@ -4,7 +4,7 @@ Merge two changed versions of a file.
 
 ```text
 ymlio merge BASE OURS THEIRS [-o FILE]
-ymlio merge --install | --uninstall [--global] [--dry-run]
+ymlio merge --install [--json] | --uninstall [--global] [--dry-run]
 ```
 
 `BASE` is the version that `OURS` and `THEIRS` come from. git merges the lines first. If two changes stand beside each other, git has a conflict. ymlio then looks at the entries, and takes both changes if it can prove that they do not touch each other. Otherwise the result is the one of git, with its marks (`<<<<<<<`).
@@ -13,7 +13,9 @@ It also looks at files that git merged without a conflict, and names a place tha
 
 The result goes to standard output. The exit code is 1 if a conflict is left, or if there is such a place.
 
-`--install` lets git merge `*.yml` and `*.yaml` with ymlio in this repository, with `--global` in all of yours. Your own rules in `.gitattributes` still count. Every line that changes is shown, and `--uninstall` takes the settings back.
+In JSON, each entry has to be on a line of its own. The comments stay.
+
+`--install` lets git merge `*.yml` and `*.yaml` with ymlio in this repository, with `--json` also `*.json` and `*.jsonc`, with `--global` in all of yours. Your own rules in `.gitattributes` still count. Every line that changes is shown, and `--uninstall` takes the settings back.
 
 If a merge has stopped already, `git checkout -m FILE` merges the file once more. What you have repaired in it by hand is gone then.
 
@@ -77,6 +79,10 @@ Let git merge YAML files with ymlio.
 ### `--uninstall`
 
 Let git merge them alone again.
+
+### `--json`
+
+With `--install`, JSON files too.
 
 ### `--global`
 
