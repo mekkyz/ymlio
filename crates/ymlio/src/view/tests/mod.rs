@@ -217,12 +217,13 @@ fn run_commands(text: &str, commands: &[String]) -> Result<String> {
         let mut words = words.iter().map(String::as_str).skip(1).peekable();
         let name = words.next().unwrap();
         let mut options = SetOptions::default();
-        let mut document = 0;
+        let (mut document, mut is_whole) = (0, false);
         while let Some(option) = words.next_if(|word| word.starts_with("--")) {
             match option {
                 "--text" => options.read_as = ReadAs::Text,
                 "--yaml" => options.read_as = ReadAs::Yaml,
                 "--create" => options.creates_path = true,
+                "--whole" => is_whole = true,
                 "--" => break,
                 "--document" => document = words.next().unwrap().parse::<usize>().unwrap() - 1,
                 other => panic!("{other}"),
@@ -231,6 +232,9 @@ fn run_commands(text: &str, commands: &[String]) -> Result<String> {
         words.next().unwrap();
         let tree = parse(&text);
         let mut editor = ymlio_core::Editor::new(&tree)?;
+        if is_whole {
+            editor.delete_document(document)?;
+        }
         while let Some(path) = words.next() {
             match name {
                 "set" => editor.set(document, &path.parse()?, words.next().unwrap(), options)?,

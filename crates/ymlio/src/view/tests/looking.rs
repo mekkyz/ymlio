@@ -232,7 +232,7 @@ fn several_documents_have_names() {
         .has("ymlio set --document 2 shop.yml port 12");
     player
         .press("<enter>")
-        .press("<tab>gd")
+        .press("<tab>g")
         .press("<tab>p")
         .has("one file for each document")
         .has("document-2.yml");
@@ -287,14 +287,7 @@ fn a_trap_in_a_file_without_entries_chooses_none() {
 fn json_is_described_as_json_programs_read_it() {
     let size = (140, 34);
     let open = |name: &str, text: &str| Player::with_file(name, text, size, Options::default());
-    // the parts would be YAML files, and those cannot hold the comments
-    let commented = "{\n  // c\n  \"a\": {\"b\": 1, \"c\": 2}\n}\n";
-    let mut player = open("launch.json", commented);
-    player.has_not("take apart");
-    player
-        .press("p")
-        .has("ymlio split launch.json --json makes .json files");
-    open("a.json", &commented.replace("// c", "")).has("take apart");
+    open("a.jsonl", "{\"a\": {\"b\": 1, \"c\": 2}}\n{}\n").has_not("take apart");
     // lint says the same
     let mut player = open("a.json", "{\n  \"a\": 1,\n  'b': 2\n}\n");
     player.has("1 trap").press("w").has("only JSON5 allows single quotes");

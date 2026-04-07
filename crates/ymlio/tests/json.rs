@@ -572,3 +572,12 @@ fn a_pattern_without_a_file_says_where_to_look() {
         );
     }
 }
+
+#[test]
+fn a_broken_value_for_json_is_not_called_broken_yaml() {
+    let place = Workplace::new(&[("a.json", "{\"a\": 1}\n"), ("a.yml", "a: 1\n")]);
+    let ran = place.run(&["set", "a.json", "a", "@x/y"]);
+    ran.says(2, &["the new value: line 1, column 1: a value cannot start with @"]);
+    let ran = place.run(&["set", "a.yml", "a", "@x/y"]);
+    ran.says(2, &["the new value: this is not valid YAML: line 1, column 1"]);
+}

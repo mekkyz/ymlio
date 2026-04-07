@@ -8,8 +8,8 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use ymlio_core::lint::{Finding, Rule, check, lint_as};
 use ymlio_core::why::{Why, why};
 use ymlio_core::{
-    Editor, Json, Note, Path, Plan, Problem, ReadAs, Repair, Result, SetOptions, SplitBy, SplitOptions, Step, Tree,
-    parse_as,
+    Editor, Json, Note, PartFormat, Path, Plan, Problem, ReadAs, Repair, Result, SetOptions, SplitBy, SplitOptions,
+    Step, Tree, parse_as,
 };
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -21,6 +21,8 @@ pub(super) enum Action {
         is_odd_key: bool,
     },
     Delete,
+    /// One of several documents with its comments.
+    DeleteDocument,
     Edit {
         before: String,
         after: String,
@@ -46,6 +48,7 @@ impl Change {
                 editor.set(*document, path, value, options)?
             }
             Action::Delete => editor.delete(*document, path)?,
+            Action::DeleteDocument => editor.delete_document(*document)?,
             Action::Edit { after, .. } => editor.replace(*document, path, after)?,
         };
         Ok(())
@@ -71,6 +74,8 @@ pub(super) struct Draft {
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(super) struct SplitWish {
+    /// The parts of a JSON file are .json files, which can hold its comments.
+    pub(super) is_json: bool,
     pub(super) by_document: bool,
     pub(super) at: Option<Path>,
     pub(super) names: Option<String>,
@@ -82,7 +87,8 @@ pub(super) enum Question {
     Change(Change),
     /// The number comes back with the answer, so that an old answer is not taken for a new one.
     Draft(u64, Change),
-    Check(u64, String),
+    /// The new text of the part at a place, `None` for the whole text.
+    Check(u64, String, Option<(usize, Path)>),
     EditText(usize, Path),
     /// The text of a map without the entry that has its key at this place. The answer is an `EditText`.
     WithoutDouble(usize, Path, Range<usize>),
@@ -222,9 +228,18 @@ fn serve(tree: &Tree, open: &mut VecDeque<Question>, questions: &Receiver<Questi
             Question::Check(..) if open.iter().any(|other| matches!(other, Question::Check(..))) => continue,
             Question::Why(..) if open.iter().any(|other| matches!(other, Question::Why(..))) => continue,
             Question::Draft(number, change) => Answer::Draft(number, careful(|| draft(tree, &change))),
-            Question::Check(number, text) => {
+            Question::Check(number, text, place) => {
                 let outline = careful(|| Ok(Outline::new(&tree.read_again(&text))));
-                Answer::Check(number, Box::new(outline.unwrap_or_default()))
+                let mut outline = outline.unwrap_or_default();
+                // YAML is read there too, but not everything that looks like it
+                if let Some((document, path)) = place.filter(|_| tree.is_json() && outline.problem.is_none()) {
+                    outline.problem = careful(|| {
+                        let mut editor = Editor::new(tree)?;
+                        editor.replace(document, &path, &text).map(drop)
+                    })
+                    .err();
+                }
+                Answer::Check(number, Box::new(outline))
             }
             Question::EditText(document, path) => Answer::EditText(careful(|| valid(tree)?.edit_text(document, &path))),
             Question::WithoutDouble(document, around, key) => {
@@ -312,8 +327,13 @@ fn repeat(tree: &Tree, changes: &[Change]) -> Result<String> {
 }
 
 fn split(tree: &Tree, wish: &SplitWish) -> Result<Plan> {
-    let other = tree.for_yaml_parts()?;
-    other.as_ref().unwrap_or(tree).plan_split(&SplitOptions {
+    tree.check_single_value()?;
+    tree.plan_split(&SplitOptions {
+        format: if wish.is_json {
+            PartFormat::Json
+        } else {
+            PartFormat::Yaml
+        },
         by: if wish.by_document {
             SplitBy::Document
         } else {

@@ -18,6 +18,8 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before.
   YAML and JSON. The result has the order of this side, and the line says so.
 - The same goes for a side that changed all line breaks, the last one or the byte order mark.
 - If a JSON file still has the marks of a conflict, the message names the command that can take both changes.
+- The interactive view opens the YAML at the top of a Markdown file. In other files, `d` deletes a whole document too, and `p` takes a JSON
+  file apart into `.json` files, with its comments.
 
 ### Changed
 

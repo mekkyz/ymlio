@@ -75,7 +75,7 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
             return Err(explain(&call, &named.file, &error));
         }
         if is_markdown_name(&named.file) {
-            Source::read(&call, &named.file)?.whole_tree("the interactive view")?;
+            Source::read(&call, &named.file)?.check_for_view()?;
         }
         (options.line, options.column) = named.line.map_or((None, None), |(line, column)| (Some(line), column));
         open(Path::new(&named.file), &options)?;

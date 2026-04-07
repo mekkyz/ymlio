@@ -102,6 +102,9 @@ impl<S: Surface> View<S> {
         if !self.session.can_save() {
             let text = "this came from standard input and cannot be saved, s shows the changes as a command";
             self.session.say(Tone::Warning, text);
+        } else if self.session.is_top_of_page && self.session.message.is_none() {
+            let text = "this is the YAML at the top, the page below it stays as it is";
+            self.session.say(Tone::Information, text);
         } else if self.session.outline.problem.is_none() && self.session.message.is_none() {
             let text = "changes are only here until s saves them, a closed terminal loses them";
             self.session.say(Tone::Information, text);
@@ -632,7 +635,7 @@ impl<S: Surface> View<S> {
             Ok(area) => {
                 self.layout.text_left = 0;
                 self.session.checked = None;
-                self.session.ask_for_check(area.text());
+                self.session.ask_for_check(&area);
                 self.mode = Mode::Area(Box::new(area));
             }
             Err(problem) => self.session.say_problem(&problem),
@@ -658,7 +661,7 @@ impl<S: Surface> View<S> {
             }
             _ => {
                 if area.press(&key) {
-                    self.session.ask_for_check(area.text());
+                    self.session.ask_for_check(&area);
                 }
             }
         }
@@ -844,8 +847,7 @@ impl<S: Surface> View<S> {
             }
             Mode::Area(area) => {
                 area.insert(text);
-                let text = area.text();
-                self.session.ask_for_check(text);
+                self.session.ask_for_check(area);
             }
             Mode::Parts(parts) => parts.paste(text),
             _ => self

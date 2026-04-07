@@ -633,3 +633,36 @@ fn quotes_are_offered_only_where_they_help() {
     player.press("w").has("put quotes").press("t");
     assert_eq!(player.text(), "on: \"no\"\n");
 }
+
+#[test]
+fn a_whole_document_can_go() {
+    let text = "# top\n\na: 1\n---\n# b\nb: 2\nc: 3\n---\nd: 4\n";
+    let mut player = Player::with(text, (120, 24), Options::default());
+    player.press("-gjd").has("b: 2 is gone, 4 lines");
+    assert_eq!(player.text(), "# top\n\na: 1\n---\nd: 4\n");
+    assert_eq!(player.here(), "d: 4");
+    let commands = player.view.session.commands().unwrap();
+    assert_eq!(commands, ["ymlio delete --whole --document 2 shop.yml"]);
+    assert_eq!(run_commands(text, &commands).unwrap(), player.text());
+    player.press("u").has("document 2 is as it was before");
+    assert_eq!(player.text(), text);
+    // the last one is chosen after the last one went
+    player.press("G<left>d");
+    assert_eq!(player.text(), "# top\n\na: 1\n---\n# b\nb: 2\nc: 3\n");
+    // a file with one document stays a file with one
+    let mut player = Player::new("- a\n");
+    player.press("d");
+    assert_eq!(player.text(), "[]\n");
+    player.press("d").has("this is the whole document");
+}
+
+#[test]
+fn a_part_of_json_that_does_not_fit_is_not_said_to_fit() {
+    let mut player = Player::with_file("a.json", "{\"m\": {}}\n", (120, 24), Options::default());
+    player.press("i").has("this fits");
+    player.press("<ctrl-k>\"a\": 1,<enter>\"b\": 2");
+    player.has("line 1: a map needs braces in JSON").has_not("this fits");
+    player
+        .press("<ctrl-k><ctrl-k>{\"a\": 1,<enter>\"b\": 2}")
+        .has("this fits");
+}
