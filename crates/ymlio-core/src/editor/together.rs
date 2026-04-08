@@ -8,13 +8,12 @@ use crate::entries::{Entry, Places};
 use crate::expected::{Expected, Item, Source};
 use crate::lines::{first_break, is_first_on_line, is_line_start, lines, next_line, skip_blanks, slice, spaces};
 use crate::move_entry::move_entry;
-use crate::parser::Json;
 use crate::path::{Path, Position, Step};
 use crate::problem::Problem;
 use crate::put::no_way;
 use crate::sequence;
 use crate::text::{Lines, Place, Span, line_start};
-use crate::tree::{Kind, NodeId, Syntax, Tree, Visit};
+use crate::tree::{Kind, NodeId, Tree, Visit};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -157,8 +156,8 @@ impl Editor<'_> {
         few: usize,
         order: &dyn Fn(&Tree) -> Vec<usize>,
     ) -> Result<&mut Self> {
-        let tree = (places.len() > 1).then(|| read_again(&self.text, self.syntax));
-        let text = tree.as_ref().map(Places::new);
+        let tree = (places.len() > 1).then(|| self.tree());
+        let text = tree.as_deref().map(Places::new);
         let target = |(number, (document, path)): (usize, &(usize, Path))| Target {
             number,
             document: *document,
@@ -166,7 +165,7 @@ impl Editor<'_> {
             true_path: TruePath::default(),
             indent_step: text.as_ref().map(|text| text.indent_step(*document)),
         };
-        let depths = tree.as_ref().map(order).unwrap_or_default();
+        let depths = tree.as_deref().map(order).unwrap_or_default();
         let mut groups: BTreeMap<Reverse<usize>, Vec<Target>> = BTreeMap::new();
         for target in places.iter().enumerate().map(target) {
             let depth = depths.get(target.number).copied().unwrap_or(0);
@@ -177,7 +176,7 @@ impl Editor<'_> {
         let mut stopped = None;
         let steps = || {
             for mut open in groups.into_values() {
-                while open.len() > few && self.syntax != Syntax::Template {
+                while open.len() > few && !self.original.is_template() {
                     let Some(rest) = self.pieces(&open, change, &mut remarks, &mut stopped)? else {
                         break;
                     };
@@ -198,7 +197,7 @@ impl Editor<'_> {
             *self = before;
             // the way through the alias has to be the one before this step
             let again = stopped.filter(|_| problem.code == "through-alias").and_then(|target| {
-                let tree = read_again(&self.text, self.syntax);
+                let tree = self.tree();
                 let places = Places::new(&tree).with_moves(&self.moves);
                 let problem = change(&places, &target).err()?;
                 Some(self.moves.true_problem(problem))
@@ -214,7 +213,7 @@ impl Editor<'_> {
 
     /// Changes one place in the whole text. Returns the changes and the notes with their true paths and lines.
     fn one(&mut self, target: &Target, change: Change) -> crate::Result<Done> {
-        let tree = read_again(&self.text, self.syntax);
+        let tree = self.tree();
         let mut places = Places::new(&tree).with_moves(&self.moves);
         places.true_path = target.true_path.clone();
         if let Some(step) = target.indent_step {
@@ -250,7 +249,7 @@ impl Editor<'_> {
         remarks: &mut Remarks,
         stopped: &mut Option<Target>,
     ) -> Result<Option<Vec<Target>>> {
-        let tree = read_again(&self.text, self.syntax);
+        let tree = self.tree();
         let places = Places::new(&tree).with_moves(&self.moves);
         let Some(Plan { pieces, mut rest }) = Plan::of(&places, open) else {
             return Ok(None);
@@ -297,8 +296,8 @@ impl Editor<'_> {
             .iter()
             .map(|(_, done)| {
                 (
-                    read_again(&done.before, self.syntax),
-                    read_again(&done.after, self.syntax),
+                    read_again(&done.before, self.syntax()),
+                    read_again(&done.after, self.syntax()),
                 )
             })
             .collect();
@@ -326,7 +325,7 @@ impl Editor<'_> {
                 None => return Ok(None),
             }
         }
-        let Ok(checked) = expected.check(&read_again(&text, self.syntax)) else {
+        let Ok(checked) = expected.check(&read_again(&text, self.syntax())) else {
             return Ok(None);
         };
         rest.sort_by_key(|(target, _)| target.number);
@@ -671,7 +670,8 @@ impl Piece {
         if !has_no_break && first_break(&before) != places.newline {
             return Ok(None);
         }
-        let mut editor = Editor::of(&before, places.tree.syntax, Json::Never);
+        let tree = read_again(&before, places.tree.syntax);
+        let mut editor = Editor::of(&tree);
         let in_text = |at: usize| at.saturating_sub(self.before.len()) + self.span.start as usize;
         let mut remarks = Remarks::new();
         for (target, sub) in &self.targets {
@@ -930,7 +930,7 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Address, Changed, parse, parse_as};
+    use crate::{Address, Changed, Json, parse, parse_as};
 
     const OPTIONS: SetOptions = SetOptions {
         read_as: crate::ReadAs::LikeBefore,

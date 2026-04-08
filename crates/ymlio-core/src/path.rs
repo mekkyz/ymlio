@@ -76,6 +76,16 @@ impl Path {
         self.0.iter().cloned().chain([step]).collect()
     }
 
+    /// Adds a step.
+    pub fn push(&mut self, step: Step) {
+        self.0.push(step);
+    }
+
+    /// Takes the last step away.
+    pub fn pop(&mut self) -> Option<Step> {
+        self.0.pop()
+    }
+
     /// The path of the parent and the last step. `None` for the whole document.
     pub fn split_last(&self) -> Option<(Path, &Step)> {
         self.0.split_last().map(|(last, before)| (Path(before.to_vec()), last))
@@ -375,8 +385,10 @@ impl fmt::Display for Path {
 }
 
 fn needs_quotes(key: &str) -> bool {
-    let is_special =
-        |character: char| ".[]\"\\".contains(character) || character.is_whitespace() || is_dangerous(character);
+    let is_special = |character: char| {
+        !character.is_ascii_alphanumeric()
+            && (".[]\"\\".contains(character) || character.is_whitespace() || is_dangerous(character))
+    };
     key.is_empty() || key.contains(is_special)
 }
 
@@ -544,6 +556,10 @@ mod tests {
         let (around, last) = path.split_last().unwrap();
         assert_eq!((around.to_string().as_str(), last), ("a", &Step::Index(0)));
         assert!(Path::default().split_last().is_none());
+        let mut grown = path.clone();
+        grown.push(key("b"));
+        assert_eq!(grown.to_string(), "a[0].b");
+        assert_eq!((grown.pop(), &grown), (Some(key("b")), &path));
         let mixed = Path::from_pointer("/a~1b").unwrap().join(Step::Index(0));
         assert_eq!(mixed.to_string(), "a/b[0]");
     }

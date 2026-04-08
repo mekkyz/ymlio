@@ -97,16 +97,6 @@ impl Lines {
         self.starts.partition_point(|start| *start as usize <= at).max(1)
     }
 
-    /// The first line break of the same text, or `\n` without one.
-    pub(crate) fn first_break<'text>(&self, text: &'text str) -> &'text str {
-        let Some(end) = self.starts.get(1).map(|start| *start as usize) else {
-            return "\n";
-        };
-        let line = text.get(..end).unwrap_or_default();
-        let length = if line.ends_with("\r\n") { 2 } else { 1 };
-        line.get(end - length..).unwrap_or("\n")
-    }
-
     /// The place of an offset in the same text.
     pub fn place(&self, text: &str, at: usize) -> Place {
         let at = at.min(text.len());
@@ -169,6 +159,10 @@ pub fn decode(bytes: &[u8]) -> Result<&str> {
 
 /// Escapes control, bidirectional and invisible characters. Use it for all output that comes from a file.
 pub fn visible(text: &str) -> Cow<'_, str> {
+    // most texts have only letters that everybody sees
+    if text.bytes().all(|byte| matches!(byte, b' '..=b'~' | b'\n' | b'\t')) {
+        return Cow::Borrowed(text);
+    }
     let before = std::iter::once(None).chain(text.chars().map(Some));
     let is_kept = |(before, character): (Option<char>, char)| {
         matches!(character, '\n' | '\t') || !is_dangerous(character) && !is_lonely_joiner(before, character)

@@ -7,6 +7,8 @@ use crate::second_opinion::{self, SecondOpinion};
 use crate::suggest::path_of;
 use crate::text::excerpt;
 use crate::tree::{Node, NodeId, Style, Tree, Visit};
+use std::panic::resume_unwind;
+use std::thread::Builder;
 
 /// Only a successful comparison creates one, so nothing can be written unchecked.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -39,9 +41,21 @@ impl Proof {
 
     /// `after` is the text that will be written.
     pub(crate) fn of(checked: Checked, before: &[&Tree], after: &Tree) -> Result<Proof> {
+        // for less text, it takes longer to start a thread
+        const LARGE: usize = 1 << 16;
         let proof = Proof::known(checked, SecondOpinion::Agrees);
-        let proof = before.iter().try_fold(proof, |proof, tree| proof.with(tree))?;
-        proof.written(&Unreadable::of(before), after)
+        let of_before = || before.iter().try_fold(proof.clone(), |proof, tree| proof.with(tree));
+        let of_after = || proof.clone().written(&Unreadable::of(before), after);
+        if after.text().len() < LARGE {
+            return Ok(of_before()?.and(of_after()?));
+        }
+        let (before, after) = both(of_before, of_after);
+        Ok(before?.and(after?))
+    }
+
+    fn and(self, other: Proof) -> Proof {
+        let second_opinion = self.second_opinion.and(other.second_opinion);
+        Proof { second_opinion, ..self }
     }
 
     pub(crate) fn known(checked: Checked, second_opinion: SecondOpinion) -> Proof {
@@ -90,6 +104,21 @@ impl Proof {
             SecondOpinion::Agrees | SecondOpinion::NotAsked => None,
         }
     }
+}
+
+/// Does two things at the same time, or one after the other where there are no threads, as in a browser.
+fn both<One: Send, Two>(one: impl Fn() -> One + Sync, two: impl FnOnce() -> Two) -> (One, Two) {
+    // as much as the first thread has on Linux
+    const STACK: usize = 8 << 20;
+    std::thread::scope(|scope| {
+        let thread = Builder::new().stack_size(STACK).spawn_scoped(scope, &one);
+        let second = two();
+        let first = match thread {
+            Ok(thread) => thread.join().unwrap_or_else(|panic| resume_unwind(panic)),
+            Err(_) => one(),
+        };
+        (first, second)
+    })
 }
 
 pub(crate) const MISTAKE: &str = "nothing was written, this is a mistake in ymlio, please report it";
@@ -294,6 +323,57 @@ mod tests {
         for (before, after) in [("a: *x\nb: *x\n", "c: *x\n"), ("", "a: &x 1\nb: *x\n")] {
             prove(before, after).unwrap();
         }
+    }
+
+    #[test]
+    fn two_things_are_done_at_the_same_time() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        let ((send_one, receive_one), (send_two, receive_two)) = (channel(), channel());
+        let receive_one = std::sync::Mutex::new(receive_one);
+        // each one waits for the other
+        let wait = Duration::from_secs(20);
+        let one = || {
+            send_two.send(1).unwrap();
+            receive_one.lock().unwrap().recv_timeout(wait)
+        };
+        let two = || {
+            send_one.send(2).unwrap();
+            receive_two.recv_timeout(wait)
+        };
+        assert_eq!(both(one, two), (Ok(2), Ok(1)));
+    }
+
+    #[test]
+    fn a_large_text_is_compared_like_a_small_one() {
+        let long = "x".repeat(70_000);
+        let deep = format!("a: {}{}\n", "[".repeat(5_000), "]".repeat(5_000));
+        for text in [format!("a: {long}\n"), format!("{deep}b: {long}\n")] {
+            let proof = compare(&text, &text).unwrap();
+            assert_eq!(proof.note(), None);
+            let problem = compare(&text, &text.replacen('a', "b", 1)).unwrap_err();
+            assert_eq!(problem.code, "other-data");
+        }
+        let template = format!("{{{{- if .x }}}}\na: {long}\n{{{{- end }}}}\n");
+        assert_eq!(
+            compare(&template, &template).unwrap().note().is_some(),
+            cfg!(feature = "second-opinion")
+        );
+        // the mistake of the old text comes first, as if one was asked after the other
+        let (plain, open) = (format!("a: {long}\n"), format!("a: [{long}\n"));
+        let [before, mut wrong] = [&template, &plain].map(|text| parse(text).valid().unwrap());
+        let root = wrong.first_root().unwrap();
+        wrong.nodes[root].style = Style::Flow;
+        let prove = |before: &Tree, after: &Tree| Proof::of(Checked::default(), &[before], after);
+        let after = parse(&open);
+        let code = |proof: Result<Proof>| proof.map_err(|problem| problem.code).err();
+        let asks = cfg!(feature = "second-opinion");
+        assert_eq!(
+            code(prove(&wrong, &after)),
+            Some(if asks { "second-opinion" } else { "unclosed-bracket" })
+        );
+        assert_eq!(code(prove(&wrong, &before)), asks.then_some("second-opinion"));
+        assert_eq!(code(prove(&before, &wrong)), asks.then_some("second-opinion"));
     }
 
     #[test]
