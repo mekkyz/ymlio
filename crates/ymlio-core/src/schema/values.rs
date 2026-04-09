@@ -4,7 +4,7 @@ use super::number::Decimal;
 use crate::reader::Meaning;
 use crate::tree::{Kind, NodeId, Tree};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 
 /// What a program gets for a single value.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -53,7 +53,7 @@ enum Shape {
     Single(Single<'static>),
     List(Vec<Number>),
     Map(Vec<(String, Number)>),
-    /// Contains itself, or is too deep.
+    /// Contains itself.
     Unknown,
 }
 
@@ -68,7 +68,25 @@ pub(super) struct Values {
 impl Values {
     pub(super) fn number(&mut self, tree: &Tree, file: usize, node: NodeId) -> Number {
         let mut known = self.known.remove(&file).unwrap_or_default();
-        let number = self.at_depth(tree, node, &mut known, 0);
+        let unknown = self.of_shape(Shape::Unknown);
+        let target = |node| tree.resolve(node).unwrap_or(node);
+        let mut open = vec![(target(node), false)];
+        while let Some((node, has_parts)) = open.pop() {
+            if has_parts {
+                let parts = parts(tree, node).map(|part| known.get(&target(part)).copied().unwrap_or(unknown));
+                let parts = parts.collect();
+                let number = self.of_node(tree, node, parts);
+                known.insert(node, number);
+            } else if let Entry::Vacant(entry) = known.entry(node) {
+                // so that a value which contains itself comes to an end
+                entry.insert(unknown);
+                open.push((node, true));
+                let first = open.len();
+                open.extend(parts(tree, node).map(|part| (target(part), false)));
+                open.get_mut(first..).unwrap_or_default().reverse();
+            }
+        }
+        let number = known.get(&target(node)).copied().unwrap_or(unknown);
         self.known.insert(file, known);
         number
     }
@@ -92,45 +110,30 @@ impl Values {
         *self.numbers.entry(shape).or_insert(next)
     }
 
-    fn at_depth(&mut self, tree: &Tree, node: NodeId, known: &mut HashMap<NodeId, Number>, depth: usize) -> Number {
-        let node = tree.resolve(node).unwrap_or(node);
-        if let Some(number) = known.get(&node) {
-            return *number;
-        }
-        let unknown = self.of_shape(Shape::Unknown);
-        if depth > super::DEEPEST {
-            return unknown;
-        }
-        // so that a value which contains itself comes to an end
-        known.insert(node, unknown);
+    /// The number of a value whose parts have theirs.
+    fn of_node(&mut self, tree: &Tree, node: NodeId, parts: Vec<Number>) -> Number {
         let number = match tree.node(node).kind {
-            Kind::Alias => unknown,
+            Kind::Alias => self.of_shape(Shape::Unknown),
             Kind::Scalar => self.of_single(Single::of(tree, node, tree.reading(node).yaml12)),
-            Kind::List => {
-                let items: Vec<_> = tree.children(node).collect();
-                let items = items
-                    .into_iter()
-                    .map(|item| self.at_depth(tree, item, known, depth + 1));
-                let items = items.collect();
-                self.of_shape(Shape::List(items))
-            }
+            Kind::List => self.of_shape(Shape::List(parts)),
             Kind::Map => {
-                let mut entries: Vec<(String, Number)> = Vec::new();
-                for (key, value) in tree.entries(node) {
-                    entries.push((
-                        tree.value(key).into_owned(),
-                        self.at_depth(tree, value, known, depth + 1),
-                    ));
-                }
+                let names = tree.entries(node).map(|(key, _)| tree.value(key).into_owned());
+                let mut entries: Vec<(String, Number)> = names.zip(parts).collect();
                 entries.sort();
                 self.of_shape(Shape::Map(entries))
             }
         };
-        let number = match tree.explicit_tag(node).filter(|_| tree.has_own_tag(node)) {
+        match tree.explicit_tag(node).filter(|_| tree.has_own_tag(node)) {
             Some(tag) => self.of_shape(Shape::Map(vec![(tag, number)])),
             None => number,
-        };
-        known.insert(node, number);
-        number
+        }
     }
+}
+
+/// The items of a list or the values of a map.
+fn parts<'t>(tree: &'t Tree, node: NodeId) -> impl Iterator<Item = NodeId> + 't {
+    let is_map = tree.node(node).kind == Kind::Map;
+    let values = tree.entries(node).filter(move |_| is_map).map(|(_, value)| value);
+    let is_list = tree.node(node).kind == Kind::List;
+    values.chain(tree.children(node).filter(move |_| is_list))
 }

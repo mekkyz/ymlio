@@ -960,3 +960,14 @@ status: {}
     }
     assert!(!defines_kinds(&parse(KINDS)) && !defines_kinds(&parse(text)));
 }
+
+#[test]
+fn deep_values_are_compared_to_the_end() {
+    let list = |end: &str| format!("- {}{end}{}\n", "[".repeat(1000), "]".repeat(1000));
+    assert_eq!(findings("uniqueItems: true\n", &(list("1") + &list("2"))), [""; 0]);
+    assert_eq!(findings("uniqueItems: true\n", &(list("1") + &list("1"))).len(), 1);
+    let map = |end: &str| format!("{}{end}{}\n", "{a: ".repeat(1000), "}".repeat(1000));
+    let schema = format!("enum: [{}]\n", map("1").trim_end());
+    assert_eq!(findings(&schema, &map("1")), [""; 0]);
+    assert_eq!(findings(&schema, &map("2")).len(), 1);
+}
