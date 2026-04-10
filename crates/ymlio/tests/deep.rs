@@ -63,3 +63,18 @@ fn the_language_server_reads_a_very_deep_file() {
     editor.shutdown();
     assert_eq!(editor.exit(), (Some(0), String::new()));
 }
+
+#[test]
+fn merge_leaves_a_very_deep_file_to_git() {
+    let around: String = (0..2000).map(|level| format!("{}a:\n", " ".repeat(level))).collect();
+    let version = |b: i32, c: i32| format!("{around}b: {b}\nc: {c}\n");
+    let place = Workplace::new(&[
+        ("base.yml", &version(1, 1)),
+        ("ours.yml", &version(2, 1)),
+        ("theirs.yml", &version(1, 2)),
+    ]);
+    let arguments = ["merge", "base.yml", "ours.yml", "theirs.yml", "-o", "new.yml"];
+    place
+        .run_with_small_stack("", &arguments)
+        .says(1, &["a conflict is left: the files have more than 100 levels"]);
+}
