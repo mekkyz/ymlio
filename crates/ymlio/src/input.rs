@@ -414,11 +414,15 @@ pub(crate) fn refuse_toml_file(name: &str) -> Result<()> {
 /// Reads a text as TOML, and explains a broken one.
 fn valid_toml<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
     parse_toml(text).valid().map_err(|problem| {
+        let (code, message) = match problem.code {
+            "too-deep" => ("deep-toml", problem.to_string()),
+            _ => ("broken-toml", format!("this is not valid TOML: {problem}")),
+        };
         let cause = Cause {
-            code: "broken-toml",
+            code,
             ..Cause::from(&problem)
         };
-        let failure = Failure::new(format!("this is not valid TOML: {problem}")).in_file(name);
+        let failure = Failure::new(message).in_file(name);
         failure.because(cause).tip(problem.hint)
     })
 }

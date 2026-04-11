@@ -497,8 +497,9 @@ fn a_json_value_is_written_as_toml() {
         assert_eq!(written.as_deref().ok(), expected, "{json}");
         assert!(written.is_err() || is_toml_value(&written.unwrap()), "{json}");
     }
-    let deep = format!("{}1{}", "[".repeat(201), "]".repeat(201));
-    assert_eq!(tree.write_json(&parse(&deep)).unwrap_err().code, "too-deep");
+    let deep = |levels| format!("{}1{}", "[".repeat(levels), "]".repeat(levels));
+    assert_eq!(tree.write_json(&parse(&deep(50))).unwrap(), deep(50));
+    assert_eq!(tree.write_json(&parse(&deep(51))).unwrap_err().code, "too-deep");
     for wrong in ["", "1 # a", "1\nb = 2", "a"] {
         assert!(!is_toml_value(wrong), "{wrong}");
     }

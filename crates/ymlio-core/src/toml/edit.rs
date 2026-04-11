@@ -1,6 +1,7 @@
 //! Changes of a TOML text. Each one is proven by reading the new text again.
 
 use super::data::Data;
+use super::reader::DEEPEST;
 use super::scalar::{NORMAL, Quotes, Type, type_of, written, written_key};
 use super::{Origin, Statement, parse_toml};
 use crate::change::{Action, Change, Changed, Edit, apply};
@@ -90,6 +91,9 @@ fn compare(tree: &Tree, plan: &Plan, text: &str) -> Result<Checked> {
     let failed = |message: &str| Problem::new("other-data", message, MISTAKE);
     let after = parse_toml(text);
     if let Some(problem) = after.problems().first() {
+        if problem.code == "too-deep" {
+            return Err(Problem::new("too-deep", problem.message.clone(), ""));
+        }
         return Err(failed(&format!("the new text cannot be read: {}", problem.message)));
     }
     let data = Data::of(&after, root(&after)?);
@@ -435,6 +439,11 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
     let mut value = new_value(tree, None, typed, options.read_as)?;
     if is_typed && !value.is_collection && is_version(path, value.kind) {
         value = new_value(tree, None, typed, ReadAs::Text)?;
+    }
+    // the last step is the value
+    if path.steps().len() > DEEPEST as usize + 1 {
+        let message = format!("more than {DEEPEST} tables are in each other");
+        return Err(Problem::new("too-deep", message, "use a shorter path"));
     }
     let mut expected = Data::of(tree, root(tree)?);
     if !expected.set(path, value.data.clone()) {

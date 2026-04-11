@@ -76,6 +76,10 @@ pub(super) fn without_values(mut failure: Failure, path: &str) -> Failure {
             "" => continue,
             "broken" => format!("this is not valid YAML (line {})", line.unwrap_or(1)),
             "broken-toml" => format!("this is not valid TOML (line {})", line.unwrap_or(1)),
+            "deep-toml" => {
+                let limit = message.text.rsplit(": ").next().unwrap_or_default();
+                format!("{limit} (line {})", line.unwrap_or(1))
+            }
             "broken-value" => format!("{start}the new value is not valid YAML"),
             "other-comment" => format!("{start}a comment would be lost"),
             "unknown-alias" => format!("{start}an alias has no anchor before it"),

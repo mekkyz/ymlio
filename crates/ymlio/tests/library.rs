@@ -535,6 +535,11 @@ fn a_map_has_the_keys_from_its_merge_keys() {
 #[test]
 fn a_very_deep_value_is_refused_also_with_a_small_stack() {
     let place = Workplace::new(&[]);
+    let list = |levels: usize| format!("{}1{}", "[".repeat(levels), "]".repeat(levels));
+    assert_eq!(get(&list(100), "").at("value"), list(100));
+    assert!(get(&list(101), "").at("error.message").contains("too deep to read"));
+    let toml = in_toml("get", &format!("a = {}\n", list(51)), "\"path\": \"a\"");
+    toml.fails("a.toml: more than 50 tables are in each other (line 1)", "1", false);
     for levels in [1000, 10_000] {
         let around = |start: &str, end: &str| format!("a: {}1{}\n", start.repeat(levels), end.repeat(levels));
         let chain = |link: &str| {
