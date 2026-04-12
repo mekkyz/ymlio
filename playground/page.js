@@ -667,7 +667,7 @@ const load = async (address) => {
 
 const start = async () => {
   showBusy(true);
-  const library = load("ymlio.wasm").then((answer) => answer.arrayBuffer());
+  const library = load("confq.wasm").then((answer) => answer.arrayBuffer());
   startWorker();
   const link = location.hash.slice(1);
   const [number, before] = kept() ?? [0];

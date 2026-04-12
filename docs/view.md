@@ -1,7 +1,7 @@
 # The keys of the interactive view
 
-`ymlio compose.yml` opens a file in the terminal, with the tree on the left and the text on the right. `ymlio compose.yml:14` starts at
-that line, and `ymlio` alone lets you choose a file first.
+`confq compose.yml` opens a file in the terminal, with the tree on the left and the text on the right. `confq compose.yml:14` starts at
+that line, and `confq` alone lets you choose a file first.
 
 ![The changed lines before they are saved, and below them the same change as a command](pictures/save.png)
 
@@ -43,13 +43,13 @@ copies nothing, your terminal does not allow it.
 If another program changed the file in the meantime, nothing is overwritten. `r` reads the new file and makes your changes there. If one of
 them has no certain place any more, it is left out and named.
 
-A text from standard input (`ymlio -`) cannot be saved, only copied as a command. If you close the terminal, unsaved changes are lost.
+A text from standard input (`confq -`) cannot be saved, only copied as a command. If you close the terminal, unsaved changes are lost.
 
 ## Without colours or a screen
 
 With `NO_COLOR=1` you see signs (`~` `+` `-` `!`) instead of colours. `--theme dark`, `light` or `terminal` chooses the colours.
 
-`ymlio compose.yml --plain` works line by line, for example with a screen reader, and `help` lists its commands. `YMLIO_PLAIN=1` turns
+`confq compose.yml --plain` works line by line, for example with a screen reader, and `help` lists its commands. `CONFQ_PLAIN=1` turns
 this on for every file.
 
-In a pipe or on a build server, `ymlio compose.yml | grep image` prints paths and values.
+In a pipe or on a build server, `confq compose.yml | grep image` prints paths and values.

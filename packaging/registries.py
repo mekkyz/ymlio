@@ -11,10 +11,10 @@ import sys
 import tarfile
 import zipfile
 
-NAME = "ymlio"
+NAME = "confq"
 DESCRIPTION = "Takes big YAML files apart and puts them together again without changing anything you did not touch"
-HOMEPAGE = "https://ymlio.com"
-REPOSITORY = "https://github.com/mekkyz/ymlio"
+HOMEPAGE = "https://confq.dev"
+REPOSITORY = "https://github.com/mekkyz/confq"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # The schemas and the crates inside the program have their own licences.
 LICENSE = "MIT AND Apache-2.0"
@@ -78,7 +78,7 @@ def npm(version, programs, output):
         write(folder / binary, data, 0o755)
         for path, source in LICENSE_FILES.items():
             write(folder / path, source.read_bytes())
-    # npm refuses the name "ymlio", it is too similar to another one
+    # npm refuses the name "confq", it is too similar to another one
     main = output / "cli"
     names = [f"@{NAME}/{system}-{processor}" for system, processor, _ in TARGETS.values()]
     npm_package(

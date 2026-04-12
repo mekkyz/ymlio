@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 
-COMPLETION = {"bash": "ymlio.bash", "zsh": "_ymlio", "fish": "ymlio.fish", "powershell": "ymlio.ps1"}
+COMPLETION = {"bash": "confq.bash", "zsh": "_confq", "fish": "confq.fish", "powershell": "confq.ps1"}
 
 
 def said(program, *arguments):
@@ -31,14 +31,14 @@ def manual_page(name, sentence, sections):
 
 
 def front_page(page, commands):
-    """Expects what "ymlio --help" prints."""
+    """Expects what "confq --help" prints."""
     examples = page.split("\nTry\n")[1].split("\n\n")[0]
-    text = manual_page("ymlio", page.splitlines()[0], {"DESCRIPTION": page.rstrip(), "EXAMPLES": without_indentation(examples)})
-    return text + ".SH SEE ALSO\n" + ", ".join(f"ymlio\\-{command}(1)" for command in commands) + "\n"
+    text = manual_page("confq", page.splitlines()[0], {"DESCRIPTION": page.rstrip(), "EXAMPLES": without_indentation(examples)})
+    return text + ".SH SEE ALSO\n" + ", ".join(f"confq\\-{command}(1)" for command in commands) + "\n"
 
 
 def command_page(command, page):
-    """Expects what "ymlio help COMMAND" prints: a sentence, a text, and the parts Usage, Arguments, Options and Examples."""
+    """Expects what "confq help COMMAND" prints: a sentence, a text, and the parts Usage, Arguments, Options and Examples."""
     start, rest = page.rstrip().split("\nUsage: ")
     sentence, description = start.rstrip().split("\n\n", 1)
     usage, rest = rest.split("\n\n", 1)
@@ -49,7 +49,7 @@ def command_page(command, page):
         "EXAMPLES": without_indentation(examples),
         "FLAGS": flags,
     }
-    return manual_page(f"ymlio-{command}", sentence, sections)
+    return manual_page(f"confq-{command}", sentence, sections)
 
 
 def main():
@@ -60,8 +60,8 @@ def main():
         (output / "completion" / file).write_bytes(said(program, "completion", shell).encode())
     front = said(program, "--help")
     commands = [name for name in re.findall(r"^  ([a-z]+)  ", front, re.MULTILINE) if name != "help"]
-    pages = {"ymlio": front_page(front, commands)}
-    pages.update({f"ymlio-{command}": command_page(command, said(program, "help", command)) for command in commands})
+    pages = {"confq": front_page(front, commands)}
+    pages.update({f"confq-{command}": command_page(command, said(program, "help", command)) for command in commands})
     for name, text in pages.items():
         # no time in it, so that two builds give the same bytes
         (output / "man" / f"{name}.1.gz").write_bytes(gzip.compress(text.encode(), 9, mtime=0))

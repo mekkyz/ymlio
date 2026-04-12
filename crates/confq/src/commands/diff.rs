@@ -1,0 +1,210 @@
+//! `confq diff`: what is different in meaning.
+
+use super::{Entry, Group, file_word, json_format, wants_json};
+use crate::command_line::Call;
+use crate::failure::{Answer, Failure, Result};
+use crate::input::{STANDARD_INPUT, Source, decode, read};
+use crate::output::{Colour, Ink, print_bytes, say, say_note};
+use crate::preview::Changes;
+use clap::{Arg, Command};
+use confq_core::compare::{Data, Difference, MOST_DIFFERENCES, Report, Shown, What, compare};
+use confq_core::program::PROGRAM;
+use confq_core::text::visible;
+use confq_core::{is_markdown_name, json};
+
+pub(super) const ENTRY: Entry = Entry {
+    name: "diff",
+    group: Some(Group::Find),
+    line: "what is different in meaning",
+    summary: "Show what is different in meaning between two files",
+    text: "
+Comments, quotes, the order of keys and other layout do not count.
+
+  ~ a changed value    + only in NEW    - only in OLD    > at another place
+
+The exit code is 1 if there is a difference.
+
+'git diff' can use it for YAML files. Put the line '*.yml diff=confq' into the
+file .gitattributes and run this once:
+
+  git config diff.confq.command 'confq diff --'",
+    usage: "OLD NEW [OPTIONS]",
+    examples: "
+  confq diff compose.yml compose.new.yml
+  git show main:compose.yml | confq diff - compose.yml
+  confq diff <(helm template old) <(helm template new)",
+    define,
+    run,
+};
+
+fn define(command: Command) -> Command {
+    command
+        .arg(file_word("old", "OLD", "The old file, - is standard input"))
+        .arg(file_word("new", "NEW", "The new file"))
+        .arg(Arg::new("from-git").num_args(0..).allow_hyphen_values(true).hide(true))
+        .arg(json_format("How to show the differences"))
+}
+
+fn run(call: &Call) -> Result<Answer> {
+    let has_json = wants_json(call)?;
+    let (old, new) = (call.needed("old", "OLD")?, call.needed("new", "NEW")?);
+    let more = call.values("from-git");
+    if let [old_number, _, new_file, new_number, _, ..] = more.as_slice()
+        && is_object(old_number)
+        && is_object(new_number)
+    {
+        return run_for_git(call, &old, &new, new_file);
+    }
+    if let Some(word) = more.first() {
+        return Err(Failure::wrong_use(format!("\"{word}\" is one argument too many")));
+    }
+    if old == STANDARD_INPUT && new == STANDARD_INPUT {
+        return Err(Failure::wrong_use("only one of the two files can be standard input"));
+    }
+    let report = compare_any(Source::read(call, &old)?, Source::read(call, &new)?)?;
+    if has_json {
+        print_bytes(
+            format!(
+                "{{\n  \"complete\": {},\n  \"differences\": {}\n}}\n",
+                report.is_complete,
+                json_list(&report.differences, "    ")
+            )
+            .as_bytes(),
+        )?;
+    } else {
+        print_report(&report)?;
+    }
+    if report.differences.is_empty() {
+        say("no difference in meaning");
+        return Ok(Answer::Fine);
+    }
+    Ok(Answer::Different)
+}
+
+/// The hash of a version, or a dot for a file that is not there.
+fn is_object(word: &str) -> bool {
+    word == "." || word.len() >= 40 && word.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Git calls with `NAME OLD OLD-HASH OLD-MODE NEW NEW-HASH NEW-MODE` and stops after any exit code but 0.
+fn run_for_git(call: &Call, name: &str, old: &str, new: &str) -> Result<Answer> {
+    let ink = Ink::for_data();
+    let heading = format!("{PROGRAM} diff {name}");
+    print_bytes(format!("{}\n", ink.paint(Colour::Heading, &visible(&heading))).as_bytes())?;
+    // the names from git are often those of temporary files
+    let read = |place: &str| -> Result<Source> {
+        Ok(Source {
+            name: name.to_string(),
+            text: decode(name, &read(call, place)?)?.to_string(),
+            ..Source::default()
+        })
+    };
+    let (old, new) = match read(old).and_then(|old| Ok((old, read(new)?))) {
+        Ok(sources) => sources,
+        // git has to go on with the next file
+        Err(failure) => {
+            failure.show(&call.command());
+            return Ok(Answer::Fine);
+        }
+    };
+    match compare_files(&old, &new) {
+        Ok(report) if report.differences.is_empty() => print_bytes(b"  only the layout or comments are different\n")?,
+        Ok(report) => print_report(&report)?,
+        Err(failure) => {
+            failure.messages.iter().for_each(|message| say_note(&message.text));
+            Changes::new(&old.text, &new.text).print_lines(name)?;
+        }
+    }
+    Ok(Answer::Fine)
+}
+
+/// Compares the whole files, as 1.0 did. If that fails, only the YAML at the top of a Markdown file is read.
+fn compare_any(old: Source, new: Source) -> Result<Report> {
+    // standard input is the same kind of file as the other one
+    let is_markdown = |name: &str, other: &str| is_markdown_name(if name == STANDARD_INPUT { other } else { name });
+    let (old_is, new_is) = (is_markdown(&old.name, &new.name), is_markdown(&new.name, &old.name));
+    let compared = compare_files(&old, &new);
+    if compared.is_ok() || !old_is && !new_is {
+        return compared;
+    }
+    let old = if old_is { old.only_top()? } else { old };
+    let new = if new_is { new.only_top()? } else { new };
+    let report = compare_files(&old, &new)?;
+    if old.below() != new.below() {
+        say_note("only the YAML at the top is compared, the text below it is different too");
+    }
+    Ok(report)
+}
+
+fn compare_files(old: &Source, new: &Source) -> Result<Report> {
+    let trees = (old.tree()?, new.tree()?);
+    let data =
+        |source: &Source, tree| Data::read(tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()));
+    let (old, new) = (data(old, &trees.0)?, data(new, &trees.1)?);
+    Ok(compare(&old, &new))
+}
+
+fn print_report(report: &Report) -> Result<()> {
+    let ink = Ink::for_data();
+    let line = |difference: &Difference| {
+        let colour = match difference.what {
+            What::Changed { .. } => Colour::Yellow,
+            What::Added(_) => Colour::Green,
+            What::Removed(_) => Colour::Red,
+            What::Moved { .. } => Colour::Cyan,
+        };
+        format!("{}\n", ink.paint(colour, &visible(&difference.to_string())))
+    };
+    print_bytes(report.differences.iter().map(line).collect::<String>().as_bytes())?;
+    if !report.is_complete {
+        say(format!(
+            "there are more differences, only the first {MOST_DIFFERENCES} are shown"
+        ));
+    }
+    Ok(())
+}
+
+/// A JSON list, all its lines but the first start with `space`.
+pub(super) fn json_list(differences: &[Difference], space: &str) -> String {
+    if differences.is_empty() {
+        return "[]".into();
+    }
+    let object = |difference: &Difference| {
+        let mut fields = Vec::new();
+        if let Some(document) = difference.document {
+            fields.push(format!("\"document\": {}", document + 1));
+        }
+        fields.push(format!("\"path\": {}", json::string(&difference.path.to_string())));
+        let mut add = |name: &str, shown: &Shown| {
+            fields.push(format!("\"{name}\": {}", json::string(&shown.text)));
+            if let Some(place) = shown.place {
+                fields.push(format!("\"{name}_line\": {}", place.line));
+            }
+        };
+        let what = match &difference.what {
+            What::Changed { old, new } => {
+                add("old", old);
+                add("new", new);
+                "changed"
+            }
+            What::Added(new) => {
+                add("new", new);
+                "added"
+            }
+            What::Removed(old) => {
+                add("old", old);
+                "removed"
+            }
+            What::Moved { to, value } => {
+                add("old", value);
+                fields.push(format!("\"to\": {to}"));
+                "moved"
+            }
+        };
+        fields.insert(0, format!("\"change\": \"{what}\""));
+        format!("{space}{{{}}}", fields.join(", "))
+    };
+    let objects: Vec<_> = differences.iter().map(object).collect();
+    let end = space.get(2..).unwrap_or_default();
+    format!("[\n{}\n{end}]", objects.join(",\n"))
+}

@@ -48,6 +48,6 @@ cat > index.html <<PAGE
 <h1>Packages for Debian and Ubuntu</h1>
 <pre>sudo curl -fsSLo /etc/apt/sources.list.d/mekkyz.sources $address/mekkyz.sources
 sudo apt update
-sudo apt install ymlio</pre>
+sudo apt install confq</pre>
 </html>
 PAGE

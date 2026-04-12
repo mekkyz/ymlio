@@ -52,10 +52,10 @@ jobs:
 `split` makes the parts, and `--at` says which key to take apart:
 
 ```console
-$ ymlio split config.yml --at jobs -o jobs
+$ confq split config.yml --at jobs -o jobs
 created jobs/backup.yml
 created jobs/report.yml
-the way back: ymlio combine jobs --into config.yml --at jobs
+the way back: confq combine jobs --into config.yml --at jobs
 $ cat jobs/backup.yml
 hour: 3   # the shop is closed
 command: ./backup.sh
@@ -65,7 +65,7 @@ From now on you change the files in `jobs`. `combine` writes them into `config.y
 
 ```console
 $ printf 'hour: 6\ncommand: ./mail.sh\n' > jobs/mail.yml
-$ ymlio combine jobs --into config.yml --at jobs
+$ confq combine jobs --into config.yml --at jobs
 new: jobs.mail from jobs/mail.yml
 changed config.yml (4 lines added, 11 stay exactly as they are)
 $ cat config.yml

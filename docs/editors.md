@@ -1,23 +1,23 @@
 # See mistakes in your editor while you type
 
-`ymlio lsp` shows the findings of [`ymlio lint`](lint.md) and [`ymlio validate`](commands/ymlio-validate.md) in your editor, at the place
+`confq lsp` shows the findings of [`confq lint`](lint.md) and [`confq validate`](commands/confq-validate.md) in your editor, at the place
 where they are. Your editor starts it by itself and stops it again, so you only write a few lines of settings once. You need
-[ymlio on your computer](installation.md).
+[confq on your computer](installation.md).
 
 It works in editors that speak the Language Server Protocol and let you name a program for it. The settings below are for
 [Neovim](#neovim), [Helix](#helix), [Emacs](#emacs), [Sublime Text](#sublime-text), [Kate](#kate) and [Zed](#zed).
-VS Code and the editors of JetBrains need an extension for that, and there is none for `ymlio lsp` yet.
+VS Code and the editors of JetBrains need an extension for that, and there is none for `confq lsp` yet.
 
 The folders are the ones of Linux and macOS. On Windows, they are `~/AppData/Local/nvim` for Neovim, `%AppData%\helix` for Helix,
 `%AppData%\.emacs.d` for Emacs and `%AppData%\Zed` for Zed.
 
 ## Neovim
 
-This needs Neovim 0.11 or newer. Write this into `~/.config/nvim/lsp/ymlio.lua`:
+This needs Neovim 0.11 or newer. Write this into `~/.config/nvim/lsp/confq.lua`:
 
 ```lua
 return {
-  cmd = { 'ymlio', 'lsp' },
+  cmd = { 'confq', 'lsp' },
   filetypes = { 'yaml', 'yaml.docker-compose', 'yaml.gitlab', 'yaml.helm-values', 'helm' },
   -- your project is the folder with .git, and a schema in it can be read
   root_markers = { '.git' },
@@ -29,7 +29,7 @@ return {
 And this line into `~/.config/nvim/init.lua`:
 
 ```lua
-vim.lsp.enable('ymlio')
+vim.lsp.enable('confq')
 ```
 
 Neovim underlines the place of a finding as soon as you leave the insert mode. `Ctrl-w` and then `d` show its text, and `gra` shows what you
@@ -44,26 +44,26 @@ vim.diagnostic.config({ virtual_text = true })
 Write this into `~/.config/helix/languages.toml`:
 
 ```toml
-[language-server.ymlio]
-command = "ymlio"
+[language-server.confq]
+command = "confq"
 args = ["lsp"]
 
 [[language]]
 name = "yaml"
-language-servers = ["ymlio", "yaml-language-server", "ansible-language-server"]
+language-servers = ["confq", "yaml-language-server", "ansible-language-server"]
 
 [[language]]
 name = "docker-compose"
-language-servers = ["ymlio", "docker-compose-langserver", "yaml-language-server"]
+language-servers = ["confq", "docker-compose-langserver", "yaml-language-server"]
 
 [[language]]
 name = "helm"
-language-servers = ["ymlio", "helm_ls"]
+language-servers = ["confq", "helm_ls"]
 ```
 
 Helix has a name of its own for files such as `compose.yml`, so there are three parts. If a file shows no findings, look for its name in the
 [list of Helix](https://docs.helix-editor.com/lang-support.html) and add a part for it. The other servers are the ones that Helix uses
-anyway, and a server that you do not have is left out. ymlio stands first because Helix asks only the first server for a new name of a key.
+anyway, and a server that you do not have is left out. confq stands first because Helix asks only the first server for a new name of a key.
 
 Helix puts a dot beside the line of a finding. `space` and then `d` list all of them with their text, and `space` and then `a` show what you
 can choose. With this in `~/.config/helix/config.toml`, you see the text below the line with the cursor:
@@ -81,13 +81,13 @@ This needs Emacs 29.1 or newer. Install the mode for YAML once with `M-x package
 ```elisp
 ;;; -*- lexical-binding: t -*-
 (with-eval-after-load 'eglot
-  (add-to-list 'eglot-server-programs '((yaml-mode yaml-ts-mode) . ("ymlio" "lsp"))))
+  (add-to-list 'eglot-server-programs '((yaml-mode yaml-ts-mode) . ("confq" "lsp"))))
 (add-hook 'yaml-mode-hook 'eglot-ensure)
 (add-hook 'yaml-ts-mode-hook 'eglot-ensure)
 ```
 
 With the cursor on a marked word, its text is at the bottom, and `C-h .` shows all of it. `M-x eglot-code-actions` shows what you can
-choose. If there is only one offer, newer versions such as Emacs 31.1 make the change at once, and `C-/` takes it back. ymlio runs in place
+choose. If there is only one offer, newer versions such as Emacs 31.1 make the change at once, and `C-/` takes it back. confq runs in place
 of `yaml-language-server` there.
 
 ## Sublime Text
@@ -97,9 +97,9 @@ Install the package `LSP` with Package Control. `Preferences: LSP Server Configu
 
 ```json
 {
-  "ymlio": {
+  "confq": {
     "enabled": true,
-    "command": ["ymlio", "lsp"],
+    "command": ["confq", "lsp"],
     "selector": "source.yaml"
   }
 }
@@ -116,11 +116,11 @@ versions such as 23.08, the second one for newer ones such as 26.12:
 {
   "servers": {
     "yaml": {
-      "command": ["ymlio", "lsp"],
+      "command": ["confq", "lsp"],
       "servers": {
         "yaml-language-server": { "disabled": true },
-        "ymlio": {
-          "command": ["ymlio", "lsp"]
+        "confq": {
+          "command": ["confq", "lsp"]
         }
       }
     }
@@ -128,13 +128,13 @@ versions such as 23.08, the second one for newer ones such as 26.12:
 }
 ```
 
-On Linux, this is the file `~/.config/kate/lspclient/settings.json`. ymlio runs in place of `yaml-language-server` there, and Kate asks once
+On Linux, this is the file `~/.config/kate/lspclient/settings.json`. confq runs in place of `yaml-language-server` there, and Kate asks once
 if it may start the program. Rest the mouse on a marked word to see its text, or open `Diagnostics` at the bottom. Kate shows findings and
 explanations, but [no offers](#what-you-can-choose).
 
 ## Zed
 
-Zed starts a program that it does not know only with an extension, and there is none for `ymlio lsp` yet. Without one, ymlio can run in
+Zed starts a program that it does not know only with an extension, and there is none for `confq lsp` yet. Without one, confq can run in
 place of the server for YAML that Zed has. You lose what that one does, such as completion and the schemas from the internet. Write this
 into `~/.config/zed/settings.json`:
 
@@ -142,7 +142,7 @@ into `~/.config/zed/settings.json`:
 {
   "lsp": {
     "yaml-language-server": {
-      "binary": { "path": "ymlio", "arguments": ["lsp"] }
+      "binary": { "path": "confq", "arguments": ["lsp"] }
     }
   }
 }
@@ -161,23 +161,23 @@ Zed starts it after you have trusted the folder. `F8` leads to the next finding,
 
 A finding of lint has the name of its rule, with a link to [its part of the page about lint](lint.md) in editors that show one.
 
-A comment such as `# ymlio: ignore boolean-word` [allows a value](lint.md#exceptions) here too.
-With a wrong name in it, `ymlio lint` stops, but your editor still shows all other findings.
+A comment such as `# confq: ignore boolean-word` [allows a value](lint.md#exceptions) here too.
+With a wrong name in it, `confq lint` stops, but your editor still shows all other findings.
 
-If your editor also sends JSON files to `ymlio lsp`, it reads them as [the page about JSON](json.md) says. Comments and a comma behind the
+If your editor also sends JSON files to `confq lsp`, it reads them as [the page about JSON](json.md) says. Comments and a comma behind the
 last entry are right in files such as `tsconfig.json`, and a finding in `package.json`.
 
 In a file with more than 1,000 findings, you get the errors of lint and the first of the others, and a note on line 1 says how many there
-are. `ymlio lint` and `ymlio validate` list all of them.
+are. `confq lint` and `confq validate` list all of them.
 
 Rest the cursor on a value and ask for its explanation, with `K` in Neovim, `space` and then `k` in Helix, or `C-h .` in
 Emacs. In Sublime Text, Kate and Zed, rest the mouse on it. You see what
-[`ymlio why`](commands/ymlio-why.md) says: how programs read the value, and which anchor or merge key brings it there.
+[`confq why`](commands/confq-why.md) says: how programs read the value, and which anchor or merge key brings it there.
 
 ## Schemas
 
-ymlio compares objects of Kubernetes, files such as `compose.yml`, and the workflows and actions of GitHub with
-[the schemas that are in it](commands/ymlio-validate.md). It finds a key such as `replcias`, a key that is missing, and a text in the
+confq compares objects of Kubernetes, files such as `compose.yml`, and the workflows and actions of GitHub with
+[the schemas that are in it](commands/confq-validate.md). It finds a key such as `replcias`, a key that is missing, and a text in the
 place of a number. It never goes online for that.
 
 A file can name another schema in a comment at its top:
@@ -187,11 +187,11 @@ A file can name another schema in a comment at its top:
 port: 80
 ```
 
-ymlio only reads it from the folder that your editor has open, because a file from somebody else could name any place on your computer.
+confq only reads it from the folder that your editor has open, because a file from somebody else could name any place on your computer.
 Otherwise a note at the comment says why it is not used. A `values.schema.json` next to a `values.yaml` needs no comment, but it has to be
 in the open folder too.
 
-There is no note for a file or an object without a schema. `ymlio validate` names them. If `yaml-language-server` runs too, you can see the
+There is no note for a file or an object without a schema. `confq validate` names them. If `yaml-language-server` runs too, you can see the
 same mistake twice, and [you can leave out](#leave-out-rules) `unknown-key` and the other rules here.
 
 ## What you can choose
@@ -203,10 +203,10 @@ same mistake twice, and [you can leave out](#leave-out-rules) `unknown-key` and 
 | `yes`, `no`, `on` or `off` | `true` or `false` too, for a switch |
 | a colour such as `#fff`, or a star as in `*.example.com` | the same in quotes |
 | an invisible character | to delete it, or a normal space in its place |
-| a warning | a comment such as `# ymlio: ignore boolean-word`, which allows it on this line |
+| a warning | a comment such as `# confq: ignore boolean-word`, which allows it on this line |
 
 A repair is a guess, so nothing changes before you ask for it. If it changes more than one line, it says how many. Only your editor writes
-the file, and its key for undo works as always. The first repair is the one that `ymlio lint FILE --repair` writes. In a merge conflict, that
+the file, and its key for undo works as always. The first repair is the one that `confq lint FILE --repair` writes. In a merge conflict, that
 command changes nothing, and here you choose which side stays.
 
 In a file with a `syntax` mistake, only the mistake has offers, and an invisible character. The others come after the repair. On a line with
@@ -221,7 +221,7 @@ line ends of Mac OS 9 gets no offers at all, and neither does an editor that doe
 ## Rename a key
 
 With the cursor on a key, your editor can give it another name: with `grn` in Neovim, `space` and then `r` in Helix, or `M-x eglot-rename` in
-Emacs. This does the same as [`ymlio rename`](commands/ymlio-rename.md). Only the key changes, and a name that the map has already is
+Emacs. This does the same as [`confq rename`](commands/confq-rename.md). Only the key changes, and a name that the map has already is
 refused. If the old name is also in other places, such as in `depends_on`, a message says where. Nothing changes there.
 
 ## Leave out rules
@@ -230,7 +230,7 @@ Write `--ignore` behind `lsp`, with [the names of the rules](lint.md). The ones 
 `wrong-value`, `wrong-number`, `wrong-length`, `wrong-form`, `same-item` and `forbidden`.
 
 ```lua
-cmd = { 'ymlio', 'lsp', '--ignore', 'boolean-word,lost-zero' },
+cmd = { 'confq', 'lsp', '--ignore', 'boolean-word,lost-zero' },
 ```
 
 ---

@@ -1,16 +1,16 @@
 # Documentation
 
-ymlio takes big YAML files apart and puts them back together, changes values and repairs mistakes.
+confq takes big YAML files apart and puts them back together, changes values and repairs mistakes.
 Everything you did not touch stays as it is.
 
-New here? Start with [your first split](first-steps.md), or try it in the [playground](https://ymlio.com/playground/).
+New here? Start with [your first split](first-steps.md), or try it in the [playground](https://confq.dev/playground/).
 
 ## Start
 
-- [Install ymlio](installation.md): on Linux, macOS or Windows
+- [Install confq](installation.md): on Linux, macOS or Windows
 - [Your first split in ten minutes](first-steps.md): a small Compose file, from the first command to a commit hook
-- [How ymlio keeps your file as it is](how-it-works.md): how it changes a file, and what it checks before it writes
-- [Why not yq? A comparison with numbers](comparison.md): what ymlio and other tools do with the same real files
+- [How confq keeps your file as it is](how-it-works.md): how it changes a file, and what it checks before it writes
+- [Why not yq? A comparison with numbers](comparison.md): what confq and other tools do with the same real files
 
 ## Guides
 
@@ -26,7 +26,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Change the YAML at the top of Markdown files](markdown.md): the pages of your site have a title and a date there
 - [Find out who changed a value](log.md): `git blame` only shows who formatted the file
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
-- [ymlio for scripts and AI agents](scripts-and-agents.md): a program changes your files, and you want small changes that it can check
+- [confq for scripts and AI agents](scripts-and-agents.md): a program changes your files, and you want small changes that it can check
 - [Check files in GitHub Actions and before a commit](github-actions.md): mistakes should not reach the server
 - [See mistakes in your editor while you type](editors.md): in Neovim, Helix and others that start a program for it
 - [Check and change files in GitLab](gitlab.md): the same in a merge request
@@ -36,27 +36,27 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Error messages and what to do](problems.md): a program refuses your file
 - [Solve a git conflict in a YAML file](merge.md): the file has lines with `<<<<<<<` in it
 - [Why no is false and 3.10 is 3.1](surprising-values.md): a value arrives as something else, and when a text needs quotes
-- [Compare files with a schema](commands/ymlio-validate.md): Kubernetes, Compose or GitHub refuses a key, or ignores it without a word
-- [ymlio, yamllint and ryl](yamllint-and-ryl.md): you want to know which program finds what
+- [Compare files with a schema](commands/confq-validate.md): Kubernetes, Compose or GitHub refuses a key, or ignores it without a word
+- [confq, yamllint and ryl](yamllint-and-ryl.md): you want to know which program finds what
 - [Get lost comments back](lost-comments.md): a script or an editor wrote the file again
 
 ## Commands
 
 Every command with its flags, the same text as in `--help`.
 
-- [All commands](commands/ymlio.md)
+- [All commands](commands/confq.md)
 
 ## Reference
 
 - [How to write a path](path-syntax.md): a key has a dot in it, or you want one item of a list or all of them
-- [Keys of the interactive view](view.md): you have opened a file with `ymlio FILE`
+- [Keys of the interactive view](view.md): you have opened a file with `confq FILE`
 - [The rules of lint](lint.md): you want to know why something is reported, or allow it
-- [Exit codes, JSON and JSON Patch](programs.md): a script or an AI agent works with the answers of ymlio
-- [Links, permissions and stopped runs](files.md): a file is a link or read-only, or ymlio was killed
+- [Exit codes, JSON and JSON Patch](programs.md): a script or an AI agent works with the answers of confq
+- [Links, permissions and stopped runs](files.md): a file is a link or read-only, or confq was killed
 - [What stays stable](stability.md): what an update can change, and what it cannot
 - [Coming from version 0.1](coming-from-0.1.md): your scripts use the old commands
 - [Changelog](../CHANGELOG.md): what is new in each version
 
 ## Take part
 
-- [How ymlio works inside](inside.md): you want to repair something or add a feature
+- [How confq works inside](inside.md): you want to repair something or add a feature

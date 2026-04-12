@@ -1,15 +1,15 @@
 # Changelog
 
-What changed for users of ymlio, the newest version first.
+What changed for users of confq, the newest version first.
 
 ## 1.4, not released yet
 
 The most important changes:
 
-- `ymlio validate` finds keys and values that a program does not know, such as `replcias` in a Deployment. It has the schemas of Kubernetes,
+- `confq validate` finds keys and values that a program does not know, such as `replcias` in a Deployment. It has the schemas of Kubernetes,
   Compose and GitHub inside and never goes online. `--schema` takes a JSON Schema or a CustomResourceDefinition for other files
-  ([more](docs/commands/ymlio-validate.md)).
-- `ymlio lsp` shows the findings of `lint` and `validate` [in your editor](docs/editors.md) while you type, and offers the possible repairs
+  ([more](docs/commands/confq-validate.md)).
+- `confq lsp` shows the findings of `lint` and `validate` [in your editor](docs/editors.md) while you type, and offers the possible repairs
   there.
 - `get`, `paths`, `why`, `set`, `delete`, `rename`, `move`, `sort`, `patch`, `edit`, `lint` and `diff` work with
   [the YAML at the top of a Markdown file](docs/markdown.md), such as a page of Hugo or a `SKILL.md`. A change there leaves every byte below
@@ -25,15 +25,15 @@ names in a template, and the exit code of `lint` for most Markdown files.
 
 ### Added
 
-- If you ask your editor about a value, `ymlio lsp` shows what `ymlio why` says. With the cursor on a key, the editor can rename it. The page
+- If you ask your editor about a value, `confq lsp` shows what `confq why` says. With the cursor on a key, the editor can rename it. The page
   has the settings for six editors.
 - A pattern such as `'content/**/*.md'` finds Markdown files for all commands that take a folder, but not for `validate`. A file without YAML
   at the top is left out, and a note names it. With `--format json` it is in `skipped`, with `no-yaml` as the reason.
 - If all of a Markdown file can be read as YAML, a call that worked before does the same as before. A note says if it changes the text of the
   page.
 - With `--format github`, the notes about templates are shown at the lines of a pull request. JSON and SARIF have the same output as before.
-- A second container image, `ghcr.io/mekkyz/ymlio:alpine`, has a shell, because a job of GitLab runs inside of its image.
-- For [pre-commit](docs/github-actions.md#before-a-commit), there is the hook `ymlio-check` too.
+- A second container image, `ghcr.io/mekkyz/confq:alpine`, has a shell, because a job of GitLab runs inside of its image.
+- For [pre-commit](docs/github-actions.md#before-a-commit), there is the hook `confq-check` too.
 - Every package and both container images have the file `THIRD-PARTY-LICENSES`, with the owners and licences of the crates inside the program.
 
 ### Changed
@@ -42,9 +42,9 @@ names in a template, and the exit code of `lint` for most Markdown files.
   pages, because their text is no YAML. A page that can be read as a whole is checked as before.
 - For a Markdown file, `split`, `check`, `combine --into`, `log` and the interactive view say that they cannot read only the YAML at the
   top. Before, they showed a mistake in the text of the page.
-- A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
-- The hook `ymlio-lint` for pre-commit installs ymlio itself. Before, it took the one on the computer, and `language: system` still does that.
-- A note of `ymlio get` says if the printed text is not quite the one in the file: `get FILE ''` leaves out the comments at the top and at the
+- A comment such as `# confq: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
+- The hook `confq-lint` for pre-commit installs confq itself. Before, it took the one on the computer, and `language: system` still does that.
+- A note of `confq get` says if the printed text is not quite the one in the file: `get FILE ''` leaves out the comments at the top and at the
   end, and the value of an alias is written out.
 - If a folder also has JSON files, a note of `get` and `paths` counts them and shows the pattern that finds them. It says nothing about
   `package.json`, `package-lock.json` and files in folders such as `node_modules` and `.vscode`.
@@ -84,7 +84,7 @@ A script for 1.0 works with 1.3 too, with the exceptions of 1.1 and 1.2 and [som
 
 ### Added
 
-- [SKILL.md](skills/ymlio/SKILL.md) has the usual commands for AI agents, in the open form that many of them read.
+- [SKILL.md](skills/confq/SKILL.md) has the usual commands for AI agents, in the open form that many of them read.
   [How to use it](docs/scripts-and-agents.md#tell-an-agent-about-it)
 - `delete` with `--document` and `--whole` removes [a whole document](docs/documents.md#delete-an-object) and the comments in it, as in
   `ymlio delete k8s.yml --document Service/web --whole`.
@@ -363,8 +363,8 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
 
 - ymlio is also on npm, PyPI and crates.io, and there are packages for Homebrew and Scoop, see
   [how to install it](docs/installation.md).
-- The documentation is a [website](https://ymlio.com/docs/) with a search, and the install script is at `https://ymlio.com/install.sh`.
-- The [page to try ymlio in the browser](https://ymlio.com/playground/) shows a file and one of its parts side by side. A copied link can
+- The documentation is a [website](https://confq.dev/docs/) with a search, and the install script is at `https://ymlio.com/install.sh`.
+- The [page to try ymlio in the browser](https://confq.dev/playground/) shows a file and one of its parts side by side. A copied link can
   carry the file.
 
 ### Changed
@@ -418,7 +418,7 @@ ymlio is rewritten in Rust. The calls of version 0.1 still work, see [coming fro
 - Tab completion for commands, flags, files and the keys of a file.
 - Programs for Linux, macOS and Windows on x86_64 and aarch64, an install script, and `.deb`, `.rpm` and `.apk` packages.
 - `lint` as a GitHub Action and as a hook for pre-commit, which uses the installed ymlio.
-- A [page to try ymlio in the browser](https://ymlio.com/playground/).
+- A [page to try ymlio in the browser](https://confq.dev/playground/).
 
 ### Removed
 

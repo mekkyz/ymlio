@@ -18,7 +18,7 @@ export default defineConfig({
   image: { service: passthroughImageService() },
   integrations: [
     starlight({
-      title: "ymlio",
+      title: "confq",
       disable404Route: true,
       pagination: false,
       favicon: "/playground/icon.svg",
@@ -41,7 +41,7 @@ export default defineConfig({
         { tag: "meta", attrs: { property: "og:image:height", content: "630" } },
         {
           tag: "meta",
-          attrs: { property: "og:image:alt", content: "ymlio in a terminal before it saves compose.yml: the old and the new line, 1 line changed, 16 stay exactly as they are" },
+          attrs: { property: "og:image:alt", content: "confq in a terminal before it saves compose.yml: the old and the new line, 1 line changed, 16 stay exactly as they are" },
         },
       ],
     }),

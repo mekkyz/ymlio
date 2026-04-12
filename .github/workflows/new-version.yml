@@ -40,7 +40,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           tag=$(gh api "repos/$GH_REPO/git/tags" --jq .sha \
-            -f tag="v$VERSION" -f message="ymlio $VERSION" -f object="$GITHUB_SHA" -f type=commit \
+            -f tag="v$VERSION" -f message="confq $VERSION" -f object="$GITHUB_SHA" -f type=commit \
             -f "tagger[name]=mekkyz" -f "tagger[email]=59936007+mekkyz@users.noreply.github.com" -f "tagger[date]=$(date -u +%FT%TZ)")
           gh api "repos/$GH_REPO/git/refs" --silent -f ref="refs/tags/v$VERSION" -f sha="$tag"
           gh workflow run release.yml --ref "v$VERSION"

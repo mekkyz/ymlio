@@ -11,7 +11,7 @@ const headerOf = (page) => {
 };
 
 const addPlayground = (from, folder, address, anotherPage) => {
-  if (!existsSync(join(from, "ymlio.wasm"))) throw new Error("the playground is missing, run playground/build.sh first");
+  if (!existsSync(join(from, "confq.wasm"))) throw new Error("the playground is missing, run playground/build.sh first");
   cpSync(from, folder, { recursive: true });
   const page = join(folder, "index.html");
   const text = readFileSync(page, "utf8");

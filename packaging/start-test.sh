@@ -9,9 +9,9 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 
 case $(uname -s) in
-  Linux) system=linux node=linux ending=tar.gz program=ymlio ;;
-  Darwin) system=darwin node=darwin ending=tar.gz program=ymlio ;;
-  *) system=windows node=win32 ending=zip program=ymlio.exe ;;
+  Linux) system=linux node=linux ending=tar.gz program=confq ;;
+  Darwin) system=darwin node=darwin ending=tar.gz program=confq ;;
+  *) system=windows node=win32 ending=zip program=confq.exe ;;
 esac
 # On Windows for ARM, uname in Git Bash says x86_64.
 case ${PROCESSOR_IDENTIFIER:-$(uname -m)} in
@@ -25,7 +25,7 @@ check() { # TEXT PROGRAM...
   printf 'text: no\n' > small.yml
   local found code=0
   found=$("$@" --version | tr -d '\r')
-  [ "$found" = "ymlio version $version" ] || { echo "$text: it says \"$found\""; exit 1; }
+  [ "$found" = "confq version $version" ] || { echo "$text: it says \"$found\""; exit 1; }
   "$@" lint small.yml > /dev/null || code=$?
   [ "$code" = 1 ] || { echo "$text: exit code $code instead of 1"; exit 1; }
   rm -rf parts
@@ -48,7 +48,7 @@ licences() { # TEXT FOLDER PROGRAM
 
 # Windows has no unzip.
 python=$(command -v python3 || command -v python)
-name=ymlio-$version-$system-$processor
+name=confq-$version-$system-$processor
 if [ "$ending" = zip ]; then "$python" -m zipfile -e "$files/$name.zip" .; else tar -xzf "$files/$name.tar.gz"; fi
 check archive "./$name/$program"
 licences archive "$name" "$name/$program"
@@ -60,19 +60,19 @@ cp -R "$files" site/latest/download
 "$python" -m http.server --bind 127.0.0.1 --directory site "$port" >/dev/null 2>&1 &
 trap 'kill "$!" || true; rm -rf "$work"' EXIT
 curl --silent --retry 20 --retry-connrefused --retry-delay 1 -o answer "http://127.0.0.1:$port/latest/download/checksums.txt"
-YMLIO_RELEASES=http://127.0.0.1:$port YMLIO_FOLDER=$work/installed sh "$root/install.sh"
+CONFQ_RELEASES=http://127.0.0.1:$port CONFQ_FOLDER=$work/installed sh "$root/install.sh"
 check install.sh "./installed/$program"
 
 tar -xf "$files/registries.tar"
-mkdir -p "node_modules/@ymlio"
-cp -R registries/npm/cli "registries/npm/$node-$chip" node_modules/@ymlio/
-check npm node node_modules/@ymlio/cli/bin/ymlio.js
-licences npm "node_modules/@ymlio/$node-$chip" "node_modules/@ymlio/$node-$chip/$program"
+mkdir -p "node_modules/@confq"
+cp -R registries/npm/cli "registries/npm/$node-$chip" node_modules/@confq/
+check npm node node_modules/@confq/cli/bin/confq.js
+licences npm "node_modules/@confq/$node-$chip" "node_modules/@confq/$node-$chip/$program"
 
 "$python" -m venv environment
 bin=environment/bin
 [ -d "$bin" ] || bin=environment/Scripts
-"$bin/python" -m pip install --quiet --no-index --find-links registries/pypi ymlio
+"$bin/python" -m pip install --quiet --no-index --find-links registries/pypi confq-cli
 check wheel "$bin/$program"
 folder=$("$bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))' | tr -d '\r')
-licences wheel "$folder/ymlio-$version.dist-info/licenses" "$bin/$program"
+licences wheel "$folder/confq_cli-$version.dist-info/licenses" "$bin/$program"

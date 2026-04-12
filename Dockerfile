@@ -1,7 +1,7 @@
 # For jobs that run inside of the image, as in GitLab. They need a shell, and "apk add git" adds git.
 FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS alpine
 ARG TARGETPLATFORM
-COPY $TARGETPLATFORM/ymlio /usr/local/bin/ymlio
+COPY $TARGETPLATFORM/confq /usr/local/bin/confq
 COPY $TARGETPLATFORM/LICENSE $TARGETPLATFORM/THIRD-PARTY-LICENSES /licenses/
 COPY $TARGETPLATFORM/schemas /licenses/schemas
 WORKDIR /work
@@ -9,8 +9,8 @@ WORKDIR /work
 # The program needs nothing else, so the image holds only the program and its licences. It is the last one, so it needs no --target.
 FROM scratch
 ARG TARGETPLATFORM
-COPY $TARGETPLATFORM/ymlio /ymlio
+COPY $TARGETPLATFORM/confq /confq
 COPY $TARGETPLATFORM/LICENSE $TARGETPLATFORM/THIRD-PARTY-LICENSES /licenses/
 COPY $TARGETPLATFORM/schemas /licenses/schemas
 WORKDIR /work
-ENTRYPOINT ["/ymlio"]
+ENTRYPOINT ["/confq"]
