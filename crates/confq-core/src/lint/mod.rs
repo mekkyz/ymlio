@@ -26,6 +26,7 @@ use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
 use crate::tree::{Kind, NodeId, Style, Syntax, Tree, Visit};
 use exceptions::Exceptions;
+pub use exceptions::behind_mark;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;

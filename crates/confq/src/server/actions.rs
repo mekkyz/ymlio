@@ -4,8 +4,9 @@ use super::findings::Shown;
 use crate::broken::{as_lint_reads, is_safe};
 use confq_core::compare::{Data, compare};
 use confq_core::json::string;
-use confq_core::lint::{Finding, Rule, check, lint_all};
+use confq_core::lint::{Finding, Rule, behind_mark, check, lint_all};
 use confq_core::preview::Preview;
+use confq_core::program::PROGRAM;
 use confq_core::reader::Meaning;
 use confq_core::text::{excerpt, line_start};
 use confq_core::{
@@ -502,7 +503,7 @@ fn allowed(tree: &Tree, old: &[Finding], findings: &[&Finding], rule: Rule) -> O
         Some((mark, last)) if is_for_a_line(last) => (start + mark..start + line.len(), format!("{last}, {rule}")),
         _ => (
             start + line.len()..start + line.len(),
-            format!("# confq: ignore {rule}"),
+            format!("# {PROGRAM}: ignore {rule}"),
         ),
     };
     let space = if span.is_empty() { " " } else { "" };
@@ -525,7 +526,7 @@ fn allowed(tree: &Tree, old: &[Finding], findings: &[&Finding], rule: Rule) -> O
 
 /// `# confq: ignore RULE`, where a comma and another rule can follow.
 fn is_for_a_line(comment: &str) -> bool {
-    let words = comment.trim_start_matches('#').trim_start().strip_prefix("confq:");
+    let words = behind_mark(comment.trim_start_matches('#'));
     let names = words.and_then(|words| words.trim_start().strip_prefix("ignore "));
     let first = names.and_then(|names| names.split([' ', ',']).find(|name| !name.is_empty()));
     first.is_some_and(|first| first.parse::<Rule>().is_ok())
