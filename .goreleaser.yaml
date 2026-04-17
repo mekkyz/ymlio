@@ -9,9 +9,15 @@ before:
     - cargo build --locked --package confq
     - python3 packaging/shell-files.py target/debug/confq out
     - python3 packaging/licences.py out/THIRD-PARTY-LICENSES
+    # The command before version 1.4 is the same program, which looks at its name.
+    - mkdir -p out/old
+    - ln -sfn confq out/old/ymlio
 
 builds:
-  - builder: rust
+  - &build
+    id: unix
+    binary: confq
+    builder: rust
     tool: ./packaging/cargo.sh
     flags: [--release, --locked, --package=confq]
     env:
@@ -24,21 +30,56 @@ builds:
       - aarch64-unknown-linux-musl
       - x86_64-apple-darwin
       - aarch64-apple-darwin
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  - &windows
+    <<: *build
+    id: windows
+    targets:
       - x86_64-pc-windows-gnu
       - aarch64-pc-windows-gnullvm
-    mod_timestamp: "{{ .CommitTimestamp }}"
+  # Windows has no links that everybody may make, so the old name is a program of its own there.
+  - <<: *windows
+    id: windows-old
+    binary: ymlio
 
 archives:
-  - formats: [tar.gz]
-    format_overrides:
-      - goos: windows
-        formats: [zip]
+  - &archive
+    id: unix
+    ids: [unix]
+    formats: [tar.gz]
     name_template: >-
       {{ .ProjectName }}-{{ .Version }}-{{ .Os }}-
       {{- if eq .Arch "amd64" }}x86_64{{ else }}aarch64{{ end }}
     wrap_in_directory: true
     builds_info:
       mtime: "{{ .CommitDate }}"
+    files:
+      - src: out/old/ymlio
+        dst: .
+        strip_parent: true
+        info: { mtime: "{{ .CommitDate }}" }
+      - src: LICENSE
+        info: { mtime: "{{ .CommitDate }}" }
+      - src: crates/confq/schemas/{LICENSE,NOTICE}
+        dst: schemas
+        info: { mtime: "{{ .CommitDate }}" }
+      - src: out/THIRD-PARTY-LICENSES
+        dst: THIRD-PARTY-LICENSES
+        info: { mtime: "{{ .CommitDate }}" }
+      - src: README.md
+        info: { mtime: "{{ .CommitDate }}" }
+      - src: CHANGELOG.md
+        info: { mtime: "{{ .CommitDate }}" }
+      - src: out/completion/*
+        dst: completion
+        info: { mtime: "{{ .CommitDate }}" }
+      - src: out/man/*
+        dst: man
+        info: { mtime: "{{ .CommitDate }}" }
+  - <<: *archive
+    id: windows
+    ids: [windows, windows-old]
+    formats: [zip]
     files:
       - src: LICENSE
         info: { mtime: "{{ .CommitDate }}" }
@@ -60,7 +101,8 @@ archives:
         info: { mtime: "{{ .CommitDate }}" }
 
 nfpms:
-  - formats: [deb, rpm, apk]
+  - ids: [unix]
+    formats: [deb, rpm, apk]
     file_name_template: "{{ .ConventionalFileName }}"
     maintainer: mekkyz <info@confq.dev>
     vendor: mekkyz
@@ -77,7 +119,20 @@ nfpms:
     rpm: { buildhost: confq }
     # for "confq log" and the older values in the view
     suggests: [git]
+    # An update takes the package from before the new name away, and its commands stay.
+    overrides:
+      deb:
+        replaces: [ymlio (<< 1.4.0)]
+        conflicts: [ymlio (<< 1.4.0)]
+      rpm:
+        replaces: [ymlio < 1.4.0]
+        provides: [ymlio]
+      apk:
+        replaces: [ymlio]
     contents:
+      - src: confq
+        dst: /usr/bin/ymlio
+        type: symlink
       - src: LICENSE
         dst: /usr/share/doc/confq/copyright
         file_info: { mode: 0644 }
@@ -93,19 +148,37 @@ nfpms:
       - src: out/completion/confq.bash
         dst: /usr/share/bash-completion/completions/confq
         file_info: { mode: 0644 }
+      - src: out/completion/ymlio.bash
+        dst: /usr/share/bash-completion/completions/ymlio
+        file_info: { mode: 0644 }
       - src: out/completion/confq.fish
         dst: /usr/share/fish/vendor_completions.d/confq.fish
         file_info: { mode: 0644 }
+      - src: out/completion/ymlio.fish
+        dst: /usr/share/fish/vendor_completions.d/ymlio.fish
+        file_info: { mode: 0644 }
       - src: out/completion/_confq
         dst: /usr/share/zsh/vendor-completions/_confq
+        file_info: { mode: 0644 }
+        packager: deb
+      - src: out/completion/_ymlio
+        dst: /usr/share/zsh/vendor-completions/_ymlio
         file_info: { mode: 0644 }
         packager: deb
       - src: out/completion/_confq
         dst: /usr/share/zsh/site-functions/_confq
         file_info: { mode: 0644 }
         packager: rpm
+      - src: out/completion/_ymlio
+        dst: /usr/share/zsh/site-functions/_ymlio
+        file_info: { mode: 0644 }
+        packager: rpm
       - src: out/completion/_confq
         dst: /usr/share/zsh/site-functions/_confq
+        file_info: { mode: 0644 }
+        packager: apk
+      - src: out/completion/_ymlio
+        dst: /usr/share/zsh/site-functions/_ymlio
         file_info: { mode: 0644 }
         packager: apk
       - src: out/man/*.gz
@@ -120,4 +193,4 @@ sboms:
 
 release:
   draft: true
-  use_existing_draft: true
+  replace_existing_draft: true

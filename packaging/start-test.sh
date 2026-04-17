@@ -40,6 +40,14 @@ check() { # TEXT PROGRAM...
   echo "$text: fine"
 }
 
+old_name() { # TEXT PROGRAM...
+  local text=$1 found
+  shift
+  found=$("$@" --version | tr -d '\r')
+  [ "$found" = "ymlio version $version" ] || { echo "$text: the old name says \"$found\""; exit 1; }
+  echo "$text: ymlio works too"
+}
+
 licences() { # TEXT FOLDER PROGRAM
   grep -q "Apache License" "$2/schemas/LICENSE" || { echo "$1: the licence of the schemas is missing"; exit 1; }
   grep -q "Kubernetes" "$2/schemas/NOTICE" || { echo "$1: the NOTICE of the schemas is missing"; exit 1; }
@@ -51,6 +59,7 @@ python=$(command -v python3 || command -v python)
 name=confq-$version-$system-$processor
 if [ "$ending" = zip ]; then "$python" -m zipfile -e "$files/$name.zip" .; else tar -xzf "$files/$name.tar.gz"; fi
 check archive "./$name/$program"
+old_name archive "./$name/${program/confq/ymlio}"
 licences archive "$name" "$name/$program"
 
 # a small server with the files of the release
@@ -62,11 +71,15 @@ trap 'kill "$!" || true; rm -rf "$work"' EXIT
 curl --silent --retry 20 --retry-connrefused --retry-delay 1 -o answer "http://127.0.0.1:$port/latest/download/checksums.txt"
 CONFQ_RELEASES=http://127.0.0.1:$port CONFQ_FOLDER=$work/installed sh "$root/install.sh"
 check install.sh "./installed/$program"
+old_name install.sh "./installed/${program/confq/ymlio}"
 
 tar -xf "$files/registries.tar"
 mkdir -p "node_modules/@confq"
 cp -R registries/npm/cli "registries/npm/$node-$chip" node_modules/@confq/
 check npm node node_modules/@confq/cli/bin/confq.js
+mkdir -p node_modules/@ymlio
+cp -R registries/npm/old-cli node_modules/@ymlio/cli
+old_name npm node node_modules/@ymlio/cli/bin/ymlio.js
 licences npm "node_modules/@confq/$node-$chip" "node_modules/@confq/$node-$chip/$program"
 
 "$python" -m venv environment
@@ -74,5 +87,10 @@ bin=environment/bin
 [ -d "$bin" ] || bin=environment/Scripts
 "$bin/python" -m pip install --quiet --no-index --find-links registries/pypi confq-cli
 check wheel "$bin/$program"
+old_name wheel "$bin/${program/confq/ymlio}"
+"$python" -m venv older
+"older/${bin#*/}/python" -m pip install --quiet --no-index --find-links registries/pypi ymlio
+old_name "wheel ymlio" "older/${bin#*/}/${program/confq/ymlio}"
+check "wheel ymlio" "older/${bin#*/}/$program"
 folder=$("$bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))' | tr -d '\r')
 licences wheel "$folder/confq_cli-$version.dist-info/licenses" "$bin/$program"
