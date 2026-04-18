@@ -1,6 +1,6 @@
 # What stays stable
 
-A script that works with confq 1.0 works with every 1.x, because confq follows [semantic versioning](https://semver.org) from 1.0.0 on.
+A script that works with version 1.0, which was called ymlio, works with every 1.x, because confq follows [semantic versioning](https://semver.org) from 1.0.0 on.
 
 **Version 1.1 makes five exceptions**
 - `FILE:LINE:COLUMN` with exactly the column of a dash means the whole list item, also in `set` and `delete`. In 1.0, it meant the first
@@ -46,7 +46,7 @@ A script that works with confq 1.0 works with every 1.x, because confq follows [
 - If `lint` finds a mistake in a file with the name `.md`, `.markdown` or `.mdx`, because the text of the page is no YAML, it checks only the
   YAML at the top instead. So the exit code can be 0 and not 1. A page without YAML at the top is left out with a note. A page that 1.0
   could read as a whole is checked as in 1.0.
-- A comment such as `# confq: ignore unknown-key`, with a rule of `validate`, no longer stops `lint` with exit code 2.
+- A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint` with exit code 2.
 
 `lint --repair` is new in 1.3, and with 1.4 it never changes the text of a Markdown file, only the YAML at the top.
 
@@ -59,7 +59,8 @@ Most other calls with a Markdown file ended with an error in 1.0 and work now, f
 - the meaning of the exit codes 0, 1 and 2
 - the form of paths, such as `services.web.ports[0]`, `containers[name=web]`, `services[*].image`, `[**].image` and `compose.yml:14`
 - what `split` calls the files, and how `combine` finds the keys again
-- `__RAW` and `__IMPORT`, and the comment `# confq: ignore`
+- `__RAW` and `__IMPORT`, and the comments `# confq: ignore` and `# ymlio: ignore`
+- the command `ymlio`, which was the name of confq until version 1.3 ([what else stays](coming-from-ymlio.md#what-stays))
 - the names of the rules of `lint` and `validate`, also as the codes that `confq lsp` sends to an editor
 - the fields in the output of `--format json`: new ones can come, but none is removed or gets another meaning
 - what a command writes to standard output, and that messages go to standard error

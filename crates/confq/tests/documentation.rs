@@ -548,3 +548,58 @@ fn the_page_about_lint_has_every_rule() {
         );
     }
 }
+
+/// The numbers belong to one version, and this one can still have the old name.
+#[test]
+fn the_comparison_names_the_version_that_was_measured() {
+    let read = |name: &str| fs::read_to_string(project().join(name)).unwrap();
+    let tools = read("comparison/tools.json");
+    let tool = tools.split("\"confq\": {").nth(1).unwrap().split('}').next().unwrap();
+    let version = tool.split("\"version\": \"").nth(1).unwrap().split('"').next().unwrap();
+    let old = if tool.contains("\"program\": \"ymlio") {
+        ", which was called ymlio then"
+    } else {
+        ""
+    };
+    let sentence = format!("Measured is version {version} of confq{old}.");
+    assert!(read("docs/comparison.md").contains(&sentence), "{sentence}");
+}
+
+/// PyPI does not allow the name confq, so that package can only be one of a stranger.
+#[test]
+fn every_page_has_the_name_for_pypi() {
+    let mut open = vec![project()];
+    let mut count = 0;
+    while let Some(folder) = open.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !["target", "node_modules", "dist", ".git", "out"].contains(&name.as_str()) {
+                    open.push(path);
+                }
+                continue;
+            }
+            let is_page = [".md", ".yml", ".yaml", ".toml", ".astro", ".sh"]
+                .iter()
+                .any(|end| name.ends_with(end));
+            let Some(text) = fs::read_to_string(&path).ok().filter(|_| is_page) else {
+                continue;
+            };
+            count += 1;
+            for start in [
+                "pip install ",
+                "pipx install ",
+                "uv tool install ",
+                "uvx ",
+                "pypi.org/project/",
+            ] {
+                for rest in text.split(start).skip(1).filter(|rest| rest.starts_with("confq")) {
+                    assert!(rest.starts_with("confq-cli"), "{}: {start}confq", path.display());
+                }
+            }
+            assert!(!text.contains("confq=="), "{}: confq==", path.display());
+        }
+    }
+    assert!(count > 60, "{count}");
+}

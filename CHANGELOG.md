@@ -4,6 +4,9 @@ What changed for users of confq, the newest version first.
 
 ## 1.4, not released yet
 
+**ymlio is now called confq.** The command `ymlio` stays in every 1.x and gives the same answers, and each package brings both commands.
+[Coming from ymlio](docs/coming-from-ymlio.md) says what stays, what is new and how to update.
+
 The most important changes:
 
 - `confq validate` finds keys and values that a program does not know, such as `replcias` in a Deployment. It has the schemas of Kubernetes,
@@ -20,8 +23,8 @@ The most important changes:
 - `lint` and `validate` write the Code Quality report of GitLab with `--format gitlab`, so a merge request shows what is new.
   [A new page](docs/gitlab.md) has jobs that check, change an image version and merge.
 
-A script for 1.0 works with 1.4 too, with the exceptions of 1.1, 1.2 and 1.3 and [two more](docs/stability.md): what `paths` shows for some
-names in a template, and the exit code of `lint` for most Markdown files.
+A script for 1.0 works with 1.4 too, with the exceptions of 1.1, 1.2 and 1.3 and [three more](docs/stability.md): what `paths` shows for some
+names in a template, the exit code of `lint` for most Markdown files, and the comment `# ymlio: ignore unknown-key`.
 
 ### Added
 
@@ -42,7 +45,7 @@ names in a template, and the exit code of `lint` for most Markdown files.
   pages, because their text is no YAML. A page that can be read as a whole is checked as before.
 - For a Markdown file, `split`, `check`, `combine --into`, `log` and the interactive view say that they cannot read only the YAML at the
   top. Before, they showed a mistake in the text of the page.
-- A comment such as `# confq: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
+- A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
 - The hook `confq-lint` for pre-commit installs confq itself. Before, it took the one on the computer, and `language: system` still does that.
 - A note of `confq get` says if the printed text is not quite the one in the file: `get FILE ''` leaves out the comments at the top and at the
   end, and the value of an alias is written out.

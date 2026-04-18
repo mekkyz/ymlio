@@ -1,7 +1,7 @@
 # Install confq
 
 Install confq on Linux, macOS or Windows with the script, Homebrew, Scoop, npm, pipx, uv or Cargo. Afterwards, `confq version` shows
-whether it worked.
+whether it worked. Each way also brings the command `ymlio`, the [name until version 1.3](coming-from-ymlio.md).
 
 ## Linux and macOS
 
@@ -61,7 +61,7 @@ On Linux, macOS and Windows, with Node.js 18 or newer:
 npm install --global @confq/cli
 ```
 
-The command is still called `confq`. The same line updates it, and `npm uninstall --global @confq/cli` removes it. `npx` starts it without
+The command is called `confq`. The same line updates it, and `npm uninstall --global @confq/cli` removes it. `npx` starts it without
 installing it:
 
 <!-- not run: loads from the internet -->
@@ -80,7 +80,7 @@ uv tool install confq-cli
 ```
 
 `pipx upgrade confq-cli` or `uv tool upgrade confq-cli` updates it, and `pipx uninstall confq-cli` or `uv tool uninstall confq-cli` removes it. In a
-virtual environment, `pip install confq-cli` works too.
+virtual environment, `pip install confq-cli` works too. The name is longer here because PyPI does not allow `confq`. The command is `confq`.
 
 ## Cargo
 

@@ -138,6 +138,7 @@ If a conflict is left, only git says so, and the file has the usual marks.
 - `--uninstall` takes the settings out of this repository. The lines `*.yml merge=confq` and `*.yaml merge=confq` stay in your own
   attributes file, mostly `~/.config/git/attributes`, because other repositories can need them. Without the settings they do nothing,
   except in a repository with its own `merge.default`. `--uninstall --global` takes them out too.
+- `merge=ymlio` and the settings `merge.ymlio` from [before version 1.4](coming-from-ymlio.md) keep working. `--uninstall` takes them out too.
 - A rule about `merge` in the `.gitattributes` of a project counts more than these two lines.
 - If confq is missing later, git merges these files alone and a line says so. A git before 2.44 then has a conflict in each file that both
   sides changed, without marks in it. Some graphical programs have another `PATH` than your terminal.
