@@ -7,10 +7,7 @@ CONFQ_VERSION=${CONFQ_VERSION:-${YMLIO_VERSION:-}}
 CONFQ_FOLDER=${CONFQ_FOLDER:-${YMLIO_FOLDER:-}}
 CONFQ_RELEASES=${CONFQ_RELEASES:-${YMLIO_RELEASES:-}}
 
-# versions before 1.4 are only there
-project=confq
-case ${CONFQ_VERSION#v} in 0.* | 1.[0-3] | 1.[0-3].*) project=ymlio ;; esac
-releases=${CONFQ_RELEASES:-https://github.com/mekkyz/$project/releases}
+releases=${CONFQ_RELEASES:-https://github.com/mekkyz/confq/releases}
 
 fail() {
   echo "install.sh: $*" >&2

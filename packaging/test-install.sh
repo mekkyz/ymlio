@@ -117,15 +117,6 @@ try 0 "confq 1.0.0 is now in" "the new version over the older one" good sh "CONF
 installed linux-x86_64 "$home/older/ymlio"
 try 1 "could not load" "a version that does not exist" good sh CONFQ_VERSION=9.9.9
 
-# the project where a version is, with a curl that loads nothing
-printf '#!/bin/sh\nexit 1\n' > "$work/fake/curl"
-chmod +x "$work/fake/curl"
-for pair in v1.3.0:ymlio 1.10.2:confq 1.4.0:confq 0.1.5:ymlio; do
-  try 1 "https://github.com/mekkyz/${pair#*:}/releases/download/v$(echo "${pair%:*}" | tr -d v)/" "the project of ${pair%:*}" good sh \
-    "CONFQ_VERSION=${pair%:*}" CONFQ_RELEASES=
-done
-rm "$work/fake/curl"
-
 rm -rf "$home"
 try 1 "the checksum of confq-1.0.0-linux-x86_64.tar.gz is wrong" "a changed file" changed sh
 nothing
