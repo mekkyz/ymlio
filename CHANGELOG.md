@@ -7,6 +7,9 @@ What changed for users of confq, the newest version first.
 **ymlio is now called confq.** The command `ymlio` stays in every 1.x and gives the same answers, and each package brings both commands.
 [Coming from ymlio](docs/coming-from-ymlio.md) says what stays, what is new and how to update.
 
+**Change one line in a workflow for GitHub**: `uses: mekkyz/ymlio@v1.3.0` does not work any more, because GitHub does not lead an action to a
+new name. Write `mekkyz/confq` in place of `mekkyz/ymlio`, and the older versions work there too.
+
 The most important changes:
 
 - `confq validate` finds keys and values that a program does not know, such as `replcias` in a Deployment. It has the schemas of Kubernetes,

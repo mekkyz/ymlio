@@ -1,7 +1,18 @@
 # Coming from ymlio
 
 confq was called ymlio until version 1.3. It is the same program, and your scripts do not have to change: the command `ymlio` works in every
-1.x, and each way to install confq brings both commands.
+1.x, and each way to install confq brings both commands. Only a workflow for GitHub needs another line.
+
+## One line to change in a workflow for GitHub
+
+GitHub leads links, clones and downloads from `mekkyz/ymlio` to `mekkyz/confq`, but not an action. A workflow with
+`uses: mekkyz/ymlio@v1.3.0` ends with the error `repository not found` now. Write the new name, and the old versions work there too:
+
+```yaml
+- uses: mekkyz/confq@v1.3.0
+```
+
+`git grep mekkyz/ymlio@` finds the places.
 
 ## What stays
 
@@ -43,7 +54,7 @@ Each of these brings both commands.
 | mise | `mise unuse --global github:mekkyz/ymlio`, then `mise use --global github:mekkyz/confq` |
 
 With Scoop, npm, pipx, uv and Cargo, the package with the old name goes on too. For the one with the new name, remove the old one first and
-then [install confq](installation.md), because both bring the same two commands. This also holds for `pip` in a virtual environment. On PyPI, the new name is `confq-cli`.
+then [install confq](installation.md), because both bring the same two commands. This also holds for `pip` in a virtual environment. On PyPI, the new name is
+`confq-cli`. On Windows, the command `ymlio` from `@confq/cli` calls itself confq in its messages, and the one from `@ymlio/cli` does not.
 
-In a workflow for GitHub, write `mekkyz/confq@` and a version from 1.4.0 on. Versions up to 1.3 are only at `mekkyz/ymlio@`. For pre-commit,
-the new versions are at `repo: https://github.com/mekkyz/confq`.
+For pre-commit, `repo: https://github.com/mekkyz/ymlio` keeps working, and `repo: https://github.com/mekkyz/confq` is the new address.

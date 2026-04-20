@@ -48,6 +48,9 @@ A script that works with version 1.0, which was called ymlio, works with every 1
   could read as a whole is checked as in 1.0.
 - A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint` with exit code 2.
 
+**The new name in 1.4 breaks one thing**: a workflow for GitHub with `uses: mekkyz/ymlio@v1.3.0`, also with an older version, does not find
+the action any more, because GitHub does not lead an action to a new name. [Write `mekkyz/confq@`](coming-from-ymlio.md).
+
 `lint --repair` is new in 1.3, and with 1.4 it never changes the text of a Markdown file, only the YAML at the top.
 
 Most other calls with a Markdown file ended with an error in 1.0 and work now, for example `confq get post.md title` and
