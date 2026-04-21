@@ -18,8 +18,8 @@ ryl checks nothing without a configuration. `ryl init` writes one. The table is 
 | `version: 3.10`, which becomes 3.1 | no | no | yes |
 | `22:22`, which can become 1342 | no | yes, with the rule `schema-dependent-values` | yes |
 | Templates of Helm and Jinja | cannot read them | cannot read them | skips them with a note, and changes values in them |
-| Keys and values by a JSON Schema | no | [yes](https://github.com/owenlamont/ryl/blob/main/docs/rules/schema.md) | no |
-| Shows findings in an editor | [through a plugin](https://yamllint.readthedocs.io/en/stable/text_editors.html) | [yes](https://github.com/owenlamont/ryl/blob/main/docs/editor-integration.md) | no |
+| Keys and values by a JSON Schema | no | [yes](https://github.com/owenlamont/ryl/blob/main/docs/rules/schema.md) | yes, with [`confq validate`](commands/confq-validate.md) |
+| Shows findings in an editor | [through a plugin](https://yamllint.readthedocs.io/en/stable/text_editors.html) | [yes](https://github.com/owenlamont/ryl/blob/main/docs/editor-integration.md) | yes, with [`confq lsp`](editors.md) |
 | Changes one value, splits a file | no | no | yes |
 
 ## The same file
