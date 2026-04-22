@@ -54,7 +54,8 @@ Each of these brings both commands.
 | mise | `mise unuse --global github:mekkyz/ymlio`, then `mise use --global github:mekkyz/confq` |
 
 With Scoop, npm, pipx, uv and Cargo, the package with the old name goes on too. For the one with the new name, remove the old one first and
-then [install confq](installation.md), because both bring the same two commands. This also holds for `pip` in a virtual environment. On PyPI, the new name is
-`confq-cli`. On Windows, the command `ymlio` from `@confq/cli` calls itself confq in its messages, and the one from `@ymlio/cli` does not.
+then [install confq](installation.md), because both bring the same two commands. This also holds for `pip` in a virtual environment. On
+PyPI, the new name is `confq-cli`. With pnpm, and with npm on Windows, `ymlio` from `@confq/cli` does the same as `confq` and also calls
+itself confq in its messages. The one from `@ymlio/cli` calls itself ymlio.
 
 For pre-commit, `repo: https://github.com/mekkyz/ymlio` keeps working, and `repo: https://github.com/mekkyz/confq` is the new address.

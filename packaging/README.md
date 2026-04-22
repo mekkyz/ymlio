@@ -39,7 +39,7 @@ A release always appears on GitHub. The repository variable `PUBLISH_TO` names t
 | `pypi` | PyPI | a publisher with `mekkyz/confq`, `release.yml` and the environment `release`, for `confq-cli` and `ymlio` |
 | `homebrew` | Homebrew and Scoop, both in [homebrew-tap](https://github.com/mekkyz/homebrew-tap) | the secret `TAP_DEPLOY_KEY` in the environment `release`, done |
 | `apt` | `mekkyz/apt` with the files of [apt](apt), needs `homebrew` too | the secret `APT_DEPLOY_KEY`, and a signing key |
-| `image` | the [container images](#container-images) on GitHub | make `confq` and `ymlio` public once, under "Packages". This cannot be undone |
+| `image` | the [container images](#container-images) on GitHub | the word has to be there before the first tag, because no release has built images so far. After it, make both `confq` and `ymlio` public once, under "Packages". This cannot be undone |
 
 Make the signing key for apt on your own computer and keep a copy offline. If it is lost, every user has to download the source again. It is
 the secret `APT_SIGNING_KEY` in the environment `github-pages` of `mekkyz/apt`. Set the pages of that repository to "GitHub Actions".
@@ -51,6 +51,8 @@ For winget, open a pull request for [winget-pkgs](https://github.com/microsoft/w
 
 The organisation `confq` on npm has seven packages: `@confq/cli` and one for each system. `@ymlio/cli` only needs `@confq/cli`, for people
 who installed it before version 1.4.
+
+The permission needs a package that exists, so a new one gets a small first version by hand.
 
 npm drops the permission for `release.yml` if nothing is published within two days. So give it right before a release. This needs
 npm 11.15 or newer and asks for the second factor:
