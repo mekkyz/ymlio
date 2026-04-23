@@ -3,6 +3,7 @@
 use crate::anchors::Unreadable;
 use crate::expected::Checked;
 use crate::problem::{Note, Problem, Result};
+use crate::program::PROGRAM;
 use crate::second_opinion::{self, SecondOpinion};
 use crate::suggest::path_of;
 use crate::text::excerpt;
@@ -25,7 +26,7 @@ impl Proof {
         let (old, new) = (before.documents(), after.documents());
         if old.len() != new.len() {
             let message = format!("the number of documents changes from {} to {}", old.len(), new.len());
-            return Err(Problem::new("other-data", message, MISTAKE));
+            return Err(Problem::new("other-data", message, mistake()));
         }
         let mut nodes = 0;
         for (old, new) in old.iter().zip(new) {
@@ -92,7 +93,9 @@ impl Proof {
     }
 }
 
-pub(crate) const MISTAKE: &str = "nothing was written, this is a mistake in confq, please report it";
+pub(crate) fn mistake() -> String {
+    format!("nothing was written, this is a mistake in {PROGRAM}, please report it")
+}
 
 /// Compares two values with all their data, anchors and aliases, but not their style. Returns the number of nodes.
 pub fn same_value(before: &Tree, old: NodeId, after: &Tree, new: NodeId) -> Result<usize> {
@@ -117,7 +120,7 @@ pub fn same_value(before: &Tree, old: NodeId, after: &Tree, new: NodeId) -> Resu
 }
 
 fn other_data(before: &Tree, id: NodeId, message: String) -> Problem {
-    Problem::new("other-data", message, MISTAKE).at(before.place_of(id))
+    Problem::new("other-data", message, mistake()).at(before.place_of(id))
 }
 
 /// Does not look at children. `is_copy` ignores anchors.
@@ -177,14 +180,14 @@ fn same_comments(before: &Tree, after: &Tree) -> Result<usize> {
         let text = before.raw(old.span);
         if new.next().is_none_or(|new| after.raw(new.span) != text) {
             let message = format!("the comment {} is lost or changed", excerpt(text));
-            return Err(Problem::new("other-comment", message, MISTAKE).at(before.place(old.span.start)));
+            return Err(Problem::new("other-comment", message, mistake()).at(before.place(old.span.start)));
         }
         count += 1;
     }
     match new.next() {
         Some(new) => {
             let message = format!("the comment {} is new", excerpt(after.raw(new.span)));
-            Err(Problem::new("other-comment", message, MISTAKE))
+            Err(Problem::new("other-comment", message, mistake()))
         }
         None => Ok(count),
     }

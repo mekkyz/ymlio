@@ -16,7 +16,8 @@ use crate::lines::{
 use crate::parser::template::find_actions;
 use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
-use crate::proof::MISTAKE;
+use crate::program::PROGRAM;
+use crate::proof::mistake;
 use crate::put::edit;
 use crate::put_back::json::add_entry;
 use crate::rename::{Key, check_name, is_same_type, key_text, named_key, rename, shown};
@@ -61,11 +62,11 @@ pub(crate) fn move_entry(places: &Places, document: usize, path: &Path, to: &Pat
     let value = template::own_value(places, document, path)?.value;
     let Some(entry) = places.entry_of(value).filter(|entry| entry.key.is_some()) else {
         let (what, hint) = if path.is_empty() {
-            ("the whole document", "")
+            ("the whole document", String::new())
         } else {
             (
                 "an item of a list",
-                "confq patch can move it, with {op: move, from: /a/0, path: /b/0}",
+                format!("{PROGRAM} patch can move it, with {{op: move, from: /a/0, path: /b/0}}"),
             )
         };
         let message = format!("{} is {what}, and only a key of a map can be moved", path.name());
@@ -143,7 +144,7 @@ fn move_in_json(
         }
     })?;
     if read_again(&text, places.tree.syntax).comments().count() != places.comments.len() {
-        return Err(wrong("a comment would be lost", MISTAKE));
+        return Err(wrong("a comment would be lost", &mistake()));
     }
     all += checked;
     Ok(Done {
@@ -1014,7 +1015,7 @@ impl<'a, 't> Move<'a, 't> {
                 ..problem
             };
         }
-        let hint = if problem.hint == MISTAKE {
+        let hint = if problem.hint == mistake() {
             String::new()
         } else {
             problem.hint.clone()
@@ -1336,7 +1337,7 @@ mod tests {
         let (path, to) = (path.parse().unwrap(), to.parse().unwrap());
         if let Err(problem) = editor.move_entry(0, &path, &to) {
             assert_eq!(editor.text(), text, "a refused step changes nothing");
-            assert_ne!(problem.hint, MISTAKE);
+            assert_ne!(problem.hint, mistake());
             return Err(problem.to_string());
         }
         let changed = editor.finish().map_err(|problem| problem.to_string())?;

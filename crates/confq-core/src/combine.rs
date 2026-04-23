@@ -11,7 +11,7 @@ use crate::parser::parse;
 use crate::path::{Path, Step};
 use crate::plan::{Plan, PlannedFile};
 use crate::problem::{Note, Problem, Result};
-use crate::proof::{MISTAKE, Proof, same_value};
+use crate::proof::{Proof, mistake, same_value};
 use crate::put::{Site, Way, first_possible, starts_at_first_column, with_value};
 use crate::split::{RAW_MARK, filled_documents, mark_of};
 use crate::template;
@@ -365,7 +365,7 @@ fn check_combined(base: &Places, old: Option<NodeId>, added: &[Added], after: &T
         Problem::new(
             "other-data",
             "the combined text would not have one key for each file",
-            MISTAKE,
+            mistake(),
         )
     };
     let old_entries = old.map(|old| base.entries(old)).unwrap_or_default();
@@ -389,7 +389,7 @@ fn check_combined(base: &Places, old: Option<NodeId>, added: &[Added], after: &T
             return Err(Problem::new(
                 "other-data",
                 format!("the name {} would change", new.key),
-                MISTAKE,
+                mistake(),
             ));
         }
         let value = parse_plain(&new.value);
@@ -400,7 +400,11 @@ fn check_combined(base: &Places, old: Option<NodeId>, added: &[Added], after: &T
     found.sort_unstable();
     comments.sort_unstable();
     if comments != found {
-        return Err(Problem::new("other-comment", "a comment would be lost or new", MISTAKE));
+        return Err(Problem::new(
+            "other-comment",
+            "a comment would be lost or new",
+            mistake(),
+        ));
     }
     checked.comments = found.len();
     Ok(checked)

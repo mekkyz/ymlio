@@ -12,6 +12,7 @@ const FILES: &[(&str, &str)] = &[
     ("twice.yml", "a: 1\na: 2\n"),
     ("parts/web.yml", "image: nginx\n"),
     ("confq.yml", "confq: {confq.dev: no}\n"),
+    ("block.yml", "b: >\n  one\nd: 1\nl: [1]\n\n  # c\n"),
     (
         "k8s.yml",
         "apiVersion: v1\nkind: Service\nmetadata: {name: web}\nspec: {prots: []}\n",
@@ -48,6 +49,8 @@ fn both_commands_do_the_same_and_say_their_own_name() {
         &["why", "compose.yml", "services[*]"],
         &["delete", "twice.yml", "a"],
         &["delete", "compose.yml", "services.db"],
+        &["delete", "block.yml", "d", "l"],
+        &["move", "block.yml", "l[0]", "x"],
         &["split", "compose.yml", "--at", "services", "-o", "services"],
         &["combine", "parts", "-o", "compose.yml"],
         &["check", "compose.yml", "parts", "--at", "services"],
