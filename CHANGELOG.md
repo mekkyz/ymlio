@@ -71,6 +71,8 @@ names in a template, the exit code of `lint` for most Markdown files, and the co
 - A name such as `{{ block_size }}` or `{{ end_date }}` is no longer taken for the start or the end of a block in a template. `paths` shows it
   as the value now, and no longer an empty one.
 - In a template, the message about too many spaces names the right line of the value above if it is in an `else`.
+- `sort` and `set` say their notes with `--format json` too if nothing changes, such as that a comment parts a map and each part is sorted on
+  its own.
 
 ## 1.3.0, 2026-12-25
 

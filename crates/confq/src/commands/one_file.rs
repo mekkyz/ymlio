@@ -72,6 +72,8 @@ pub(super) struct Count {
     pub(super) has_other_value: bool,
     /// One for each path.
     pub(super) seen: Vec<Seen>,
+    /// About the only file, if nothing changes in it.
+    pub(super) notes: Vec<Note>,
     pub(super) empty: EmptyKeys,
     /// For `set --tag`.
     images: Images,
@@ -426,6 +428,9 @@ impl Changing<'_> {
         count.other_files += usize::from(!is_meant);
         self.sort(&sorted, &mut editor)?;
         if values.is_empty() && editor.text() == self.tree.text() {
+            if !self.is_one_of_several {
+                count.notes = editor.finish().map_err(in_file)?.notes;
+            }
             return Ok(None);
         }
         let has_star = self.request.has_star();

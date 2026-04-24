@@ -314,7 +314,8 @@ impl Changing<'_> {
         count.say_lacking_in_file(request, source.shown_name());
         let Some(mut change) = change else {
             count.say_left_out(request, source.shown_name());
-            return self.leave();
+            let notes = plain_notes(tree, count.notes);
+            return Ok(After { notes, ..self.leave()? });
         };
         if request.has_json {
             let mut report = Report::default();
