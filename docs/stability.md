@@ -27,7 +27,8 @@ A script that works with version 1.0, which was called ymlio, works with every 1
 - After an error, `get` and `paths` with `--format json` print an object with `errors`. In 1.2, they printed nothing.
 - `//` and `/* */` are comments and no part of a key or a value, also in a file such as `.babelrc`, in standard input and in a patch. JSON with
   comments that has a mistake, and JSON5 that confq cannot read for certain, are refused. In `.yml` files and in templates such as
-  `a.json.j2`, they are still a part of a text, but a change that would damage them stops.
+  `a.json.j2`, they are still a part of a text, but a change that would damage them stops. So `log` counts fewer values in a file such as
+  `tsconfig.json`, because an entry that is switched off with `//` is no value.
 - `split`, `check` and `combine --into` stop at JSON with comments, unless they get `--json`. `combine --into` also stops if a part has YAML
   that JSON does not know, such as `x: hello`.
 - What `set` and `patch` write is JSON: `{"a": 1}` for the first entry of an empty file or `{}`, and 31 for `0x1F`. In 1.0, it was `a: 1` and
