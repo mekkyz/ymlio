@@ -367,7 +367,9 @@ fn the_old_command_writes_the_old_name() {
             "'ymlio merge --uninstall' takes it back",
         ],
     );
-    assert!(!ran.output.contains("confq"), "{}", ran.output);
+    // the project can be in a folder with the new name
+    let home = place.0.home().display().to_string();
+    assert!(!ran.output.replace(&home, "").contains("confq"), "{}", ran.output);
     assert_eq!(driver_of(&place, "a.yml"), "ymlio");
     assert!(setting(&place, "merge.ymlio.driver").contains("then ymlio merge -o %A.new --git"));
     assert_eq!(setting(&place, "merge.confq.driver"), "");
