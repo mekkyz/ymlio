@@ -11,15 +11,19 @@
 
 mod edits;
 mod json;
+mod open;
 mod order;
 
+use crate::address::Address;
 use crate::compare::{Data, compare};
 use crate::parser::{Json, parse, parse_as, template::has_marks};
 use crate::problem::{Problem, Result};
 use crate::witness::{self, Doubt};
 pub use crate::witness::{Change, Finding, Side};
-use edits::{join, refuse};
+use edits::{Version, join, refuse};
 use json::{Block, with_lines};
+use open::Open;
+pub use open::OpenPlace;
 
 /// How messages call the three versions.
 const NAMES: [&str; 3] = ["the base", "ours", "theirs"];
@@ -84,12 +88,95 @@ pub fn merge_as(base: &str, ours: &str, theirs: &str, json: Json) -> Result<Merg
     let [base, ours, theirs] = blocks(texts, json)?;
     let merged = merge_blocks([&base.text, &ours.text, &theirs.text], true);
     let merged = merged.map_err(|problem| refuse(with_lines(&problem.message, [&base, &ours, &theirs, &base])))?;
+    as_json(merged, &base, json)
+}
+
+/// Makes JSON out of a merged block.
+fn as_json(merged: Merged, base: &Block, json: Json) -> Result<Merged> {
     let text = json::write(&merged.text, &base.indentation).map(|(text, _)| text);
     let text = text.filter(|text| is_same_as_block(text, &merged.text, json));
     Ok(Merged {
         text: text.ok_or_else(|| refuse("the changes of both sides do not fit together"))?,
         changes: merged.changes,
     })
+}
+
+/// The places that both sides changed in different ways, in the order of the texts. An error says why nobody can choose a side
+/// for each of them.
+pub fn open_places(base: &str, ours: &str, theirs: &str, json: Json) -> Result<Vec<OpenPlace>> {
+    let texts = [base, ours, theirs];
+    check_length(texts)?;
+    let places = if are_json(texts, json) {
+        let blocks = blocks(texts, json)?;
+        find_open(blocks.each_ref().map(|block| block.text.as_str()))?
+    } else {
+        find_open(texts)?
+    };
+    let mut found: Vec<OpenPlace> = Vec::new();
+    for Open { place, is_comment, .. } in places {
+        match found.iter_mut().find(|known| known.place == place) {
+            Some(known) => known.is_comment &= is_comment,
+            None => found.push(OpenPlace { place, is_comment }),
+        }
+    }
+    Ok(found)
+}
+
+fn find_open(texts: [&str; 3]) -> Result<Vec<Open>> {
+    let versions = read(texts)?;
+    let refused = || refuse("a side can only be chosen in a file with one map, or with one list of named items");
+    open::find(versions.each_ref()).ok_or_else(refused)
+}
+
+fn read(texts: [&str; 3]) -> Result<[Version<'_>; 3]> {
+    let [base, ours, theirs] = texts;
+    let [base_name, ours_name, theirs_name] = NAMES;
+    Ok([
+        Version::read(base, base_name)?,
+        Version::read(ours, ours_name)?,
+        Version::read(theirs, theirs_name)?,
+    ])
+}
+
+/// Like [`merge_as`], with a side for each of the [`open_places`]. There, the merge is as if the other side had changed nothing.
+///
+/// ```
+/// use ymlio_core::{Json, three_way::{Side, merge_with, open_places}};
+///
+/// let (base, ours, theirs) = ("tag: 1\nport: 80\n", "tag: 2\nport: 80\n", "tag: 3\nport: 81\n");
+/// let places = open_places(base, ours, theirs, Json::Never)?;
+/// assert_eq!(places[0].place, "tag".parse()?);
+/// let merged = merge_with(base, ours, theirs, Json::Never, |_| Side::Ours)?;
+/// assert_eq!(merged.text, "tag: 2\nport: 81\n");
+/// # Ok::<(), ymlio_core::Problem>(())
+/// ```
+pub fn merge_with(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    json: Json,
+    side_of: impl Fn(&Address) -> Side,
+) -> Result<Merged> {
+    let texts = [base, ours, theirs];
+    check_length(texts)?;
+    let settled = |texts: [&str; 3]| {
+        let places = find_open(texts)?;
+        let sides: Vec<_> = places.iter().map(|open| side_of(&open.place)).collect();
+        let settled = open::settle(read(texts)?.each_ref(), &places, &sides);
+        settled.ok_or_else(|| refuse("the first key of an item cannot be taken from one side"))
+    };
+    let merged = if are_json(texts, json) {
+        let [base, ours, theirs] = blocks(texts, json)?;
+        let texts = settled([&base.text, &ours.text, &theirs.text])?;
+        let [base_text, ours_text, theirs_text] = texts.each_ref().map(String::as_str);
+        let merged = merge_blocks([base_text, ours_text, theirs_text], true);
+        merged.and_then(|merged| as_json(merged, &base, json))
+    } else {
+        let texts = settled(texts)?;
+        merge_blocks(texts.each_ref().map(String::as_str), false)
+    };
+    // the lines are the ones of texts that nobody has seen
+    merged.map_err(|problem| refuse(problem.message.split(" (line").next().unwrap_or_default()))
 }
 
 /// Proves that `result` is `base` with exactly the changes of both sides, each one at its place.

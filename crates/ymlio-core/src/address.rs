@@ -104,6 +104,11 @@ impl Address {
         self.0.is_empty()
     }
 
+    /// True for the same address, and for one below the other.
+    pub fn is_in(&self, around: &Address) -> bool {
+        self.0.starts_with(&around.0)
+    }
+
     /// The last key, if the steps in front of it are the ones of the other address: `front` in `services.front` for `services.web`.
     pub fn key_beside(&self, other: &Address) -> Option<&str> {
         let is_same = |(one, two): (&Typed, &Typed)| match (one, two) {

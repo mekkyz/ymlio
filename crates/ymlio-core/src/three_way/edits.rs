@@ -25,14 +25,14 @@ pub(super) struct Entry<'side> {
 
 /// What stands around the lines of a text.
 #[derive(Clone, Copy, Debug)]
-struct Ends {
+pub(super) struct Ends {
     has_carriage_returns: bool,
     has_last_break: bool,
     has_byte_order_mark: bool,
 }
 
 impl Ends {
-    fn around(self, lines: &[&str]) -> String {
+    pub(super) fn around(self, lines: &[&str]) -> String {
         let line_break = if self.has_carriage_returns { "\r\n" } else { "\n" };
         let mut text = lines.join(line_break);
         if self.has_last_break && !lines.is_empty() {
@@ -186,7 +186,7 @@ fn check_apart(base: &Version, ours: &[Edit], theirs: &[&Edit]) -> Result<()> {
 }
 
 impl<'text> Version<'text> {
-    fn read(whole: &'text str, name: &'static str) -> Result<Version<'text>> {
+    pub(super) fn read(whole: &'text str, name: &'static str) -> Result<Version<'text>> {
         let text = whole.strip_prefix(BYTE_ORDER_MARK).unwrap_or(whole);
         let tree = parse(text);
         if tree.is_template() {
@@ -207,7 +207,7 @@ impl<'text> Version<'text> {
         })
     }
 
-    fn ends(&self) -> Ends {
+    pub(super) fn ends(&self) -> Ends {
         Ends {
             has_carriage_returns: self.text.contains("\r\n"),
             has_last_break: self.text.ends_with('\n'),
@@ -506,6 +506,6 @@ impl Edits<'_, '_> {
 }
 
 /// False for the first entry of an item, which stands behind the dash.
-fn starts_below(entry: &Entry, below: &[Entry]) -> bool {
+pub(super) fn starts_below(entry: &Entry, below: &[Entry]) -> bool {
     below.first().is_some_and(|first| first.first > entry.first)
 }

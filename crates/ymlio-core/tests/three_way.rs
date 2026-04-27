@@ -18,7 +18,7 @@ mod merging;
 use merges::Answer;
 use merging::{Known, known_changes};
 use ymlio_core::Json;
-use ymlio_core::three_way::{Finding, Side, judge, judge_as, merge, merge_as, prove};
+use ymlio_core::three_way::{Finding, Side, judge, judge_as, merge, merge_as, merge_with, open_places, prove};
 
 /// Why a result is not proved, empty if it is.
 fn doubt(base: &str, ours: &str, theirs: &str, result: &str) -> String {
@@ -954,6 +954,158 @@ fn json_that_git_joined_is_looked_at() {
 fn a_json_file_with_yaml_in_it_is_merged_as_yaml() {
     let merged = merge_as("a: 1\nb: 1\n", "a: 2\nb: 1\n", "a: 1\nb: 2\n", Json::Expected);
     assert_eq!(merged.unwrap().text, "a: 2\nb: 2\n");
+}
+
+/// The open places, and the text with each side for all of them.
+fn chosen(base: &str, ours: &str, theirs: &str, json: Json) -> (Vec<String>, [String; 2]) {
+    let places = open_places(base, ours, theirs, json).unwrap();
+    let shown =
+        |open: &ymlio_core::three_way::OpenPlace| format!("{}{}", if open.is_comment { "# " } else { "" }, open.place);
+    let merged = [Side::Ours, Side::Theirs].map(|side| {
+        let merged = merge_with(base, ours, theirs, json, |_| side);
+        merged.map_or_else(|problem| problem.message, |merged| merged.text)
+    });
+    (places.iter().map(shown).collect(), merged)
+}
+
+#[test]
+fn a_side_for_each_open_place_keeps_all_other_changes() {
+    for (base, ours, theirs, places, with_ours, with_theirs) in [
+        (
+            "a: 1\nb: 1\nc: 1\n",
+            "a: 2\nb: 2\nc: 1\n",
+            "a: 3\nb: 1\nc: 3\nd: 1\n",
+            &["a"][..],
+            "a: 2\nb: 2\nc: 3\nd: 1\n",
+            "a: 3\nb: 2\nc: 3\nd: 1\n",
+        ),
+        // one side took it out
+        (
+            "a: 1\nb: 1\nc: 1\n",
+            "a: 1\nc: 1\n",
+            "a: 1\nb: 2\nc: 1\nd: 1\n",
+            &["b"],
+            "a: 1\nc: 1\nd: 1\n",
+            "a: 1\nb: 2\nc: 1\nd: 1\n",
+        ),
+        // both added it
+        (
+            "a: 1\nb: 1\n",
+            "n: 1\na: 1\nb: 1\n",
+            "a: 1\nb: 2\nn: 2\n",
+            &["n"],
+            "n: 1\na: 1\nb: 2\n",
+            "a: 1\nb: 2\nn: 2\n",
+        ),
+        (
+            "s:\n  - name: x\n    v: 1\n    w: 1\n  - name: y\n    v: 1\nl: [1]\n",
+            "s:\n  - name: x\n    v: 2\n    w: 2\n  - name: y\n    v: 1\nl: [1, 2]\n",
+            "s:\n  - name: x\n    v: 3\n    w: 1\n  - name: y\n    v: 3\nl: [1, 3]\n",
+            &["s[name=x].v", "l"],
+            "s:\n  - name: x\n    v: 2\n    w: 2\n  - name: y\n    v: 3\nl: [1, 2]\n",
+            "s:\n  - name: x\n    v: 3\n    w: 2\n  - name: y\n    v: 3\nl: [1, 3]\n",
+        ),
+        // only the comments are open, and the value of one side is taken in any case
+        (
+            "# one\na: 1\nb: # x\n  c: 1\n",
+            "# two\na: 1\nb: # y\n  c: 1\n",
+            "# three\na: 1\nb: # z\n  c: 2\n",
+            &["# a", "# b"],
+            "# two\na: 1\nb: # y\n  c: 2\n",
+            "# three\na: 1\nb: # z\n  c: 2\n",
+        ),
+        // with a comment and the value, the place is there once
+        (
+            "# one\na: 1\n",
+            "# two\na: 2\n",
+            "# three\na: 3\n",
+            &["a"],
+            "# two\na: 2\n",
+            "# three\na: 3\n",
+        ),
+        // the first key behind a dash stays together with its item
+        (
+            "- v: 1\n  name: x\n",
+            "- name: x\n",
+            "- v: 2\n  name: x\n",
+            &["[name=x].v"],
+            "- name: x\n",
+            "the first key of an item cannot be taken from one side",
+        ),
+    ] {
+        for (old, new) in [("\n", "\n"), ("\n", "\r\n")] {
+            let [base, ours, theirs, with_ours, with_theirs] =
+                [base, ours, theirs, with_ours, with_theirs].map(|text| text.replace(old, new));
+            let (found, merged) = chosen(&base, &ours, &theirs, Json::Never);
+            assert_eq!(
+                (found, merged),
+                (
+                    places.iter().map(ToString::to_string).collect(),
+                    [with_ours, with_theirs]
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn a_side_can_be_chosen_in_json_with_comments() {
+    let ours = with(
+        PACKAGE,
+        &[
+            ("\"tsc\"", "\"tsc -b\" // fast"),
+            ("18.0.0", "18.2.0"),
+            ("shop", "store"),
+        ],
+    );
+    let theirs = with(
+        PACKAGE,
+        &[
+            ("\"tsc\"", "\"vite\",\n    \"test\": \"jest\""),
+            (",\n    \"zod\": \"3.1.0\"", ""),
+            ("18.0.0", "19.0.0"),
+        ],
+    );
+    let (places, [with_ours, with_theirs]) = chosen(PACKAGE, &ours, &theirs, Json::WithComments);
+    assert_eq!(places, ["scripts.build", "dependencies.react"]);
+    let both = &[(",\n    \"zod\": \"3.1.0\"", ""), ("shop", "store")];
+    let base = with(PACKAGE, both);
+    let new = "\"tsc -b\", // fast\n    \"test\": \"jest\"";
+    assert_eq!(with_ours, with(&base, &[("\"tsc\"", new), ("18.0.0", "18.2.0")]));
+    assert_eq!(
+        with_theirs,
+        with(
+            &base,
+            &[("\"tsc\"", "\"vite\",\n    \"test\": \"jest\""), ("18.0.0", "19.0.0")]
+        )
+    );
+}
+
+#[test]
+fn a_place_that_is_not_clear_is_not_open() {
+    for (base, ours, theirs) in [
+        ("a: 1\n---\nb: 1\n", "a: 2\n---\nb: 1\n", "a: 3\n---\nb: 1\n"),
+        ("[1]\n", "[2]\n", "[3]\n"),
+        ("- 1\n", "- 2\n", "- 3\n"),
+        ("a: 1\n", "- name: a\n", "a: 3\n"),
+    ] {
+        let problem = open_places(base, ours, theirs, Json::Never).unwrap_err();
+        assert_eq!(
+            problem.message,
+            "a side can only be chosen in a file with one map, or with one list of named items"
+        );
+    }
+    // the reason has no line, because nobody has seen the texts that the choice makes
+    let texts = [
+        "a: 1\nb:\n  k: 1\nc: 1\n",
+        "a: 1\nx:\n  k: 1\nc: 2\n",
+        "a: 1\ny:\n  k: 1\nc: 3\n",
+    ];
+    let (places, merged) = chosen(texts[0], texts[1], texts[2], Json::Never);
+    assert_eq!(
+        (places, merged),
+        (vec!["c".into()], ["both sides changed b"; 2].map(String::from))
+    );
 }
 
 #[test]
