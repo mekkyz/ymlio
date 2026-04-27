@@ -23,6 +23,7 @@ pub(crate) mod look;
 mod lsp;
 mod many;
 mod merge;
+mod merge_open;
 mod move_entry;
 mod one_file;
 mod parts;

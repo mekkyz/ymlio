@@ -1,10 +1,14 @@
 //! Merges three versions of a file. git answers first, and ymlio solves and checks what it can prove.
 
+mod choices;
 mod git;
 mod old_git;
 mod setup;
+mod unmerged;
 
-pub(crate) use setup::{Report, Scope, file_with_lines, install, install_command, is_installed, uninstall};
+pub(crate) use choices::{Choices, Solved, merge_with_choices, shown_place};
+pub(crate) use setup::{Report, Scope, file_with_lines, install, is_installed, uninstall};
+pub(crate) use unmerged::{State, state_of, unmerged_versions};
 
 use crate::editor::PrivateFile;
 use crate::input::json_of;
@@ -36,6 +40,11 @@ pub(crate) enum Outcome {
     OneSide(Option<Side>),
     /// git has a conflict, and the entries fit together.
     Entries(Vec<Change>),
+    /// Somebody chose a side for each place that both sides changed.
+    Chosen {
+        chosen: Vec<Change>,
+        others: Vec<Change>,
+    },
     /// git joined the lines.
     Lines,
     /// git joined the lines, and both sides changed this place.
@@ -65,12 +74,15 @@ pub(crate) enum Reading {
     NotAtAll,
 }
 
+/// True for the files in which npm and NuGet write down what they have installed.
+pub(crate) fn is_written_again(name: &str) -> bool {
+    const WRITTEN: [&str; 3] = ["package-lock.json", "npm-shrinkwrap.json", "packages.lock.json"];
+    WRITTEN.contains(&name.rsplit(['/', '\\']).next().unwrap_or(name))
+}
+
 impl Reading {
-    /// The files in which npm and NuGet write down what they have installed.
     pub(crate) fn of(name: &str) -> Reading {
-        const WRITTEN: [&str; 3] = ["package-lock.json", "npm-shrinkwrap.json", "packages.lock.json"];
-        let last = name.rsplit(['/', '\\']).next().unwrap_or(name);
-        if WRITTEN.contains(&last) {
+        if is_written_again(name) {
             Reading::NotAtAll
         } else {
             Reading::As(json_of(name))

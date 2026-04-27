@@ -856,8 +856,19 @@ fn every_example_of_the_help_works() {
             ] {
                 place.run(&[vec!["split"], split].concat()).expect(0, "", &[]);
             }
+            let script = "git init -q && git add -A && git commit -q -m first";
+            let conflict =
+                "change() { sed \"s/nginx:1.27/nginx:$1/; s/postgres:17/postgres:$2/\" compose.new.yml > compose.yml; }
+                            git checkout -q -b update && change 1.28 18 && git commit -q -a -m update
+                            git checkout -q - && change 1.29 16 && git commit -q -a -m other
+                            ! git merge -q update > /dev/null";
+            let script = if example.starts_with("ymlio merge compose.yml") {
+                format!("{script}\n{conflict}")
+            } else {
+                script.into()
+            };
             let made = std::process::Command::new("sh")
-                .args(["-c", "git init -q && git add -A && git commit -q -m first"])
+                .args(["-c", &script])
                 .envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|name| (name, "test")))
                 .envs(["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"].map(|name| (name, "test@example.org")))
                 .current_dir(place.path(""))
@@ -882,8 +893,9 @@ fn every_example_of_the_help_works() {
                 .env_remove("GIT_CONFIG_GLOBAL")
                 .output()
                 .unwrap();
-            // a finding, or no editor that says goodbye
+            // a finding, no editor that says goodbye, or open places
             let can_be_one = ["ymlio lint", "ymlio lsp"].iter().any(|name| example.contains(name));
+            let can_be_one = can_be_one || example == "ymlio merge compose.yml";
             let is_expected = can_be_one && ran.status.code() == Some(1);
             assert!(
                 ran.status.success() || is_expected,

@@ -44,10 +44,14 @@ fn comments_in_json_are_no_keys() {
 fn the_tip_about_a_conflict_is_only_for_files_that_git_merges_with_ymlio() {
     let marks = "{\n<<<<<<< HEAD\n  \"a\": 1\n=======\n  \"a\": 2\n>>>>>>> other\n}\n";
     let place = Workplace::new(&[("a.yml", marks), ("package-lock.json", marks)]);
-    let tip = "ymlio merge --install";
+    let tip = "ymlio merge a.yml";
     place.run(&["get", "a.yml", "a"]).expect(2, "", &[tip]);
     let ran = place.run(&["get", "package-lock.json", "a"]);
-    assert!(ran.code == 2 && !ran.messages.contains(tip), "{}", ran.messages);
+    assert!(
+        ran.code == 2 && !ran.messages.contains("ymlio merge"),
+        "{}",
+        ran.messages
+    );
 }
 
 #[test]

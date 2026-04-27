@@ -1,11 +1,10 @@
 //! Lets git merge YAML and JSON files with ymlio, and takes it back.
 
-use super::Reading;
 use super::git::Git;
 use crate::files::{Options, Problems, read_file, write_file};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use ymlio_core::{Problem, Result, is_yaml_name};
+use ymlio_core::{Problem, Result};
 
 /// Whatever happens to ymlio, git gets a whole file, and an end with 0 or 1. Without ymlio, a git before 2.44 can join other
 /// lines than `git merge`, so its result is always a conflict.
@@ -180,19 +179,6 @@ pub(crate) fn install(scope: Scope, with_json: bool, is_trial: bool) -> Result<I
         patterns,
         not_used: not_used(&git, kinds)?,
     })
-}
-
-/// The command after which git merges a file with this name with ymlio.
-pub(crate) fn install_command(name: &str) -> Option<&'static str> {
-    let is_json = JSON
-        .patterns
-        .iter()
-        .any(|pattern| name.ends_with(pattern.trim_start_matches('*')));
-    if is_yaml_name(name) {
-        Some("ymlio merge --install")
-    } else {
-        (is_json && Reading::of(name) != Reading::NotAtAll).then_some("ymlio merge --install --json")
-    }
 }
 
 /// Takes the settings back. The lines go only for all repositories, because others may need them.

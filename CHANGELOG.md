@@ -17,7 +17,10 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before.
 - `ymlio merge` also takes both changes if one side only [sorted or moved the keys of a map](docs/merge.md#if-one-side-sorted-the-keys), in
   YAML and JSON. The result has the order of this side, and the line says so.
 - The same goes for a side that changed all line breaks, the last one or the byte order mark.
-- If a JSON file still has the marks of a conflict, the message names the command that can take both changes.
+- In the middle of a git conflict, `ymlio merge FILE` takes both changes, or names the places that both sides changed in different ways.
+  `--ours PATH` and `--theirs PATH` choose a side for each of them [in one call](docs/merge.md#in-the-middle-of-a-conflict), and all other
+  changes stay. `--format json` gives the places [to a script or an AI agent](docs/programs.md#open-places-of-a-merge).
+- If a YAML or JSON file still has the marks of a conflict, the message names this command.
 - The interactive view opens the YAML at the top of a Markdown file. In other files, `d` deletes a whole document too, and `p` takes a JSON
   file apart into `.json` files, with its comments.
 

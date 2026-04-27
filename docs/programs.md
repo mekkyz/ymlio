@@ -20,7 +20,7 @@ there, as in `ymlio set k8s spec.replicas 3 --where spec.replicas=1`. The second
 has the new value already. A key that is most likely a typo, such as `iamge`, gives 2. If only a letter at its end is missing or too many,
 `set` just has a note, and so does `delete` with a star. `get` and `paths` also give 0 if nothing fits `--where`.
 
-`ymlio merge` always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
+`ymlio merge` with three files always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
 wrote, and a line on standard error says which. Use the result only if the code is 0.
 
 `ymlio lsp` ends with 0 after your editor has said goodbye, and with 1 if the editor just stops.
@@ -137,8 +137,8 @@ With `--format json`, `changes` is `[]` then.
 
 ## JSON
 
-`--format json` works for `get`, `paths`, `set`, `delete`, `rename`, `move`, `sort`, `patch`, `split --dry-run`, `check`, `diff`, `lint`,
-`validate` and `log`.
+`--format json` works for `get`, `paths`, `set`, `delete`, `rename`, `move`, `sort`, `patch`, `split --dry-run`, `check`, `diff`, `merge`,
+`lint`, `validate` and `log`.
 
 ```console
 $ ymlio get compose.yml 'services[*].image' --format json
@@ -372,6 +372,52 @@ its new place in `to` if there is one. `old` and `new` are complete here. `skipp
 oldest commits of a shallow clone.
 
 Lines and columns start at 1. A minor version can add fields, so ignore the ones you do not know.
+
+## Open places of a merge
+
+In the middle of a git conflict, `ymlio merge FILE --format json` lists what both sides changed in different ways. The exit code is 1 while
+a side is missing. `--dry-run` adds the lines of each version, because a password could be in them:
+
+<!-- run
+git init -q && git config user.name Ada && git config user.email ada@example.org
+printf 'image: nginx:1.27\nreplicas: 1\n' > web.yml && git add web.yml && git commit -q -m "start"
+git switch -q -c update && printf 'image: nginx:1.29\n' > web.yml && git commit -q -a -m "update"
+git switch -q - && printf 'image: nginx:1.28\nreplicas: 3\n' > web.yml && git commit -q -a -m "three"
+git merge update > /dev/null || true
+-->
+```console
+$ ymlio merge web.yml --dry-run --format json 2> /dev/null || echo "exit code $?"
+{
+  "written": false,
+  "open": [
+    {"file": "web.yml", "path": "image", "what": "value", "base": {"line": 1, "type": "str", "text": "image: nginx:1.27"}, "ours": {"line": 1, "type": "str", "text": "image: nginx:1.28"}, "theirs": {"line": 1, "type": "str", "text": "image: nginx:1.29"}},
+    {"file": "web.yml", "path": "replicas", "what": "value", "base": {"line": 2, "type": "int", "text": "replicas: 1"}, "ours": {"line": 2, "type": "int", "text": "replicas: 3"}, "theirs": null}
+  ],
+  "reason": null,
+  "changes": []
+}
+exit code 1
+$ ymlio merge web.yml --theirs image --ours replicas --format json 2> /dev/null
+{
+  "written": true,
+  "open": [],
+  "reason": null,
+  "changes": [
+    {"place": "image", "by": "theirs"},
+    {"place": "replicas", "by": "ours"}
+  ]
+}
+```
+
+| Field | What it is |
+|---|---|
+| `written` | true if the file was written |
+| `open` | the places without a side. Give each `path` to `--ours` or `--theirs`, all in one call |
+| `what` | `value`, or `comment` if only the comment of this entry is open |
+| `base`, `ours`, `theirs` | the entry in this version, null if it is not there. `line` is the line of its key, `type` as for `get` |
+| `text` | the lines of the entry with the comment above it, only with `--dry-run` |
+| `reason` | null, or why a side for each place is not enough. Then somebody has to repair the marks in the file |
+| `changes` | after the merge, what comes from where: `by` is `ours`, `theirs` or `both` |
 
 ## JSON Patch
 

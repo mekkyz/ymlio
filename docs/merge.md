@@ -5,32 +5,51 @@ git merges lines. If two people change lines next to each other, it has a confli
 
 ## In the middle of a conflict
 
-git has stopped, and `compose.yml` has lines with `<<<<<<<` in it. Type this:
+git has stopped, and `compose.yml` has lines with `<<<<<<<` in it. Your branch has three replicas and `nginx:1.28`, and the other one has
+`nginx:1.29` and a cache. Name the file, and ymlio takes the three versions out of git:
 
-<!-- not run: changes the settings of git -->
-```sh
-ymlio merge --install
-git checkout -m compose.yml
+<!-- run
+git init -q && git config user.name Ada && git config user.email ada@example.org
+shop() { printf 'services:\n  web:\n    image: nginx:%s\n    replicas: %s\n' "$1" "$2" > compose.yml; }
+shop 1.27 1 && git add compose.yml && git commit -q -m "start the shop"
+git switch -q -c update && shop 1.29 1 && printf '  cache:\n    image: redis:7\n' >> compose.yml && git commit -q -a -m "a new nginx and a cache"
+git switch -q - && shop 1.28 3 && git commit -q -a -m "three for the sale"
+git merge update > /dev/null || true
+-->
+```console
+$ ymlio merge compose.yml --dry-run
+compose.yml: both sides changed 1 place in different ways, choose with --ours PATH and --theirs PATH in one call
+services.web.image: line 3 of ours, line 3 of theirs
+  ours      3 |     image: nginx:1.28
+  theirs    3 |     image: nginx:1.29
+$ ymlio merge compose.yml --theirs services.web.image
+compose.yml: solved with your choice: services.web.image (theirs), and all other changes are in the file: services.web.replicas (ours), services.cache (theirs)
+changed compose.yml
+  tip: look at it, then: git add compose.yml
+$ cat compose.yml
+services:
+  web:
+    image: nginx:1.29
+    replicas: 3
+  cache:
+    image: redis:7
+$ git add compose.yml && git commit -q -m "update nginx"
 ```
 
-The first line lets git use ymlio in this repository, now and later. The second one merges this file once more. If you have already
-repaired something in it by hand, that is gone then.
+Only what both sides changed in different ways needs a choice. Everything else is taken from both, which `git checkout --theirs` does not do. If
+nothing is open, `ymlio merge compose.yml` writes the file right away.
 
-- If you read `solved a conflict of git`, look at the file and go on as always: `git add compose.yml`, then `git commit`, or
-  `git rebase --continue` in a rebase. Until `git add`, git still calls the file a conflict.
-- If the marks are still there, both sides changed the same place, and you have to choose.
+- `--ours` is your branch. In a rebase it is the other way round: git calls the branch below ours, and your own commit theirs.
+- A choice counts for all open places below its path, and the nearest one wins. `--ours services --theirs services.web.image` is ours for
+  all services, except for this image. `--ours ''` is ours for the whole file.
+- Without a side for each place, nothing is written. So give all of them in one call.
+- If neither side is right, take one and change it then: `ymlio set compose.yml services.web.image nginx:1.30`.
+- If somebody has repaired something in the file already, ymlio does not write over it. `git checkout -m compose.yml` brings back what git
+  left, and `-o new.yml` writes the result into a new file.
+- Sometimes a side for each place is not enough, for example if both sides put another new entry in place of the same old one. Then the first
+  line says so, and you repair the marks in the file by hand.
 
-To see the reason, or to leave the settings of git alone, take the three versions out of git:
-
-<!-- not run: needs a repository with a conflict -->
-```sh
-git show :1:./compose.yml > base.yml
-git show :2:./compose.yml > ours.yml
-git show :3:./compose.yml > theirs.yml
-ymlio merge base.yml ours.yml theirs.yml > compose.yml
-```
-
-In a merge, ours is your branch. In a rebase it is the other way round: git calls the branch below ours, and your own commit theirs.
+A script or an AI agent gets the places [as JSON](programs.md#open-places-of-a-merge).
 
 ## Three versions of a file
 
@@ -93,6 +112,7 @@ services:
 ```console
 $ ymlio merge base.yml other.yml theirs.yml
 other.yml: a conflict is left: both sides changed services.web.image (line 3 of the base)
+  tip: take ours there: ymlio merge base.yml other.yml theirs.yml --ours services.web.image
 services:
   web:
 <<<<<<< other.yml
@@ -115,11 +135,11 @@ ymlio merge --install
 From then on, git calls ymlio for `*.yml` and `*.yaml` in this repository, also in a rebase, a cherry-pick or a stash:
 
 <!-- run
-git init -q && git config user.name Ada && git config user.email ada@example.org
+git switch -q -c shop
 ymlio merge --install > /dev/null 2>&1
 cp base.yml compose.yml && git add compose.yml && git commit -q -m "start the shop"
 git switch -q -c cache && cp theirs.yml compose.yml && git commit -q -a -m "add a cache"
-git switch -q main && cp ours.yml compose.yml && git commit -q -a -m "three for the sale"
+git switch -q shop && cp ours.yml compose.yml && git commit -q -a -m "three for the sale"
 -->
 ```console
 $ git merge cache
@@ -130,7 +150,8 @@ Merge made by the 'ort' strategy.
  1 file changed, 3 insertions(+), 1 deletion(-)
 ```
 
-If a conflict is left, only git says so, and the file has the usual marks.
+If a conflict is left, the file has the usual marks. If you can solve it with a side for each place, a line names
+[the command for it](#in-the-middle-of-a-conflict).
 
 - `--global` does it for all of your repositories, and `--dry-run` only shows the lines that would change.
 - It has to be set up on each computer. Nothing changes for others who work in the same repository, and the merge button on a website such

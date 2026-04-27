@@ -1,8 +1,8 @@
 //! Explains a broken file: the cause in plain words and a possible repair, which only `ymlio lint --repair` writes.
 
 use crate::command_line::shell_word;
-use crate::input::json_of;
-use crate::merging::install_command;
+use crate::input::{is_known_name, json_of};
+use crate::merging::is_written_again;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
@@ -255,10 +255,10 @@ fn with_values(name: &str, tree: &Tree, is_written: bool) -> Option<Broken> {
         ));
         known.push(advice);
     }
-    if let Some(install) = install_command(name).filter(|_| first.code == "merge-conflict") {
-        let command = format!("{install} && git checkout -m {}", shell_word(name));
+    if first.code == "merge-conflict" && is_known_name(name) && !is_written_again(name) {
         rows.push(Row::Tip(format!(
-            "if you have repaired nothing in it yet, this can take both changes: {command}"
+            "if you have repaired nothing in it yet, this takes both changes or names the open places: ymlio merge {}",
+            shell_word(name)
         )));
     }
     Some(broken(name, first, &first.message, rows))

@@ -86,9 +86,8 @@ fn a_file_with_marks_can_be_merged_again() {
     let place = Place::with_branches("k8s/f.yml", BASE, OURS, THEIRS);
     place.0.run(&["merge", "--uninstall"]).says(0, &[]);
     place.git(&["merge", "other"]).says(1, &[]);
-    // it takes back what somebody has repaired by hand
-    let told = "if you have repaired nothing in it yet, this can take both changes: \
-                ymlio merge --install && git checkout -m k8s/f.yml";
+    let told = "if you have repaired nothing in it yet, this takes both changes or names the open places: \
+                ymlio merge k8s/f.yml\n";
     let ran = place.0.run(&["get", "k8s/f.yml", "a"]);
     ran.says(
         2,
@@ -96,9 +95,9 @@ fn a_file_with_marks_can_be_merged_again() {
     );
     let marked = "{\n  \"a\": 1,\n<<<<<<< ours\n  \"b\": 2\n=======\n  \"b\": 3\n>>>>>>> theirs\n}\n";
     for (name, command) in [
-        ("f.json", "ymlio merge --install --json && git checkout -m f.json"),
+        ("f.json", "ymlio merge f.json\n"),
         ("package-lock.json", ""),
-        (".babelrc", ""),
+        ("notes.txt", ""),
     ] {
         place.0.write(name, marked);
         let ran = place.0.run(&["get", name, "a"]);
@@ -107,7 +106,7 @@ fn a_file_with_marks_can_be_merged_again() {
             &["git left a conflict in this file that nobody has solved yet", command],
         );
         assert_eq!(
-            ran.messages.contains("--install"),
+            ran.messages.contains("ymlio merge"),
             !command.is_empty(),
             "{}",
             ran.messages
@@ -126,7 +125,8 @@ fn a_conflict_looks_as_always() {
     let ran = place.git(&["merge", "other"]);
     ran.says(1, &[]);
     assert!(ran.output.contains("CONFLICT (content): Merge conflict in f.yml"));
-    assert!(!ran.messages.contains("f.yml"), "{}", ran.messages);
+    let told = "f.yml: both sides changed 1 place in different ways, this names them: ymlio merge f.yml\n";
+    assert_eq!(ran.messages, told);
     // a git before 2.44 does not tell the names of the branches
     let text = place
         .0
