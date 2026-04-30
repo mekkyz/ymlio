@@ -13,6 +13,7 @@ use crate::path::{Path, Position, Step};
 use crate::problem::Problem;
 use crate::put::no_way;
 use crate::sequence;
+use crate::settings;
 use crate::text::{Lines, Place, Span, line_start};
 use crate::toml;
 use crate::tree::{Kind, NodeId, Syntax, Tree, Visit};
@@ -102,9 +103,15 @@ impl Editor<'_> {
 
     pub(super) fn set_step(&mut self, step: SetStep) -> Result<&mut Self> {
         if self.is_toml() {
-            return self.step_in_toml(&step.places, |text, number, path| {
+            return self.step_in_lines(&step.places, |text, number, path| {
                 let value = step.values.get(number).or(step.values.first());
                 toml::set(text, path, value.ok_or_else(empty_value)?, step.options)
+            });
+        }
+        if self.is_env() {
+            return self.step_in_lines(&step.places, |text, number, path| {
+                let value = step.values.get(number).or(step.values.first());
+                settings::set(text, path, value.ok_or_else(empty_value)?)
             });
         }
         let values: Vec<_> = step.values.iter().map(|value| self.given(value)).collect();
@@ -128,7 +135,10 @@ impl Editor<'_> {
             let is_in = |inner: &Path, outer: &Path| inner != outer && inner.steps().starts_with(outer.steps());
             let is_outer = |place: &&(usize, Path)| !places.iter().any(|(_, other)| is_in(&place.1, other));
             let places: Vec<_> = places.iter().filter(is_outer).cloned().collect();
-            return self.step_in_toml(&places, |text, _, path| toml::delete(text, path));
+            return self.step_in_lines(&places, |text, _, path| toml::delete(text, path));
+        }
+        if self.is_env() {
+            return self.step_in_lines(places, |text, _, path| settings::delete(text, path));
         }
         self.step_in_places(places, &delete_target, FEW, &|_| Vec::new())?;
         self.sets = self.sets.take().filter(|_| places.is_empty());
@@ -171,7 +181,7 @@ impl Editor<'_> {
         few: usize,
         order: &dyn Fn(&Tree) -> Vec<usize>,
     ) -> Result<&mut Self> {
-        self.refuse_toml().map_err(|problem| (0, problem))?;
+        self.refuse_other_languages().map_err(|problem| (0, problem))?;
         let tree = (places.len() > 1).then(|| read_again(&self.text, self.syntax));
         let text = tree.as_ref().map(Places::new);
         let target = |(number, (document, path)): (usize, &(usize, Path))| Target {

@@ -2,6 +2,7 @@
 
 use crate::problem::{Problem, Result};
 use crate::reader::{Form, Meaning, read};
+use crate::settings;
 use crate::text::excerpt;
 use crate::tree::{Kind, NodeId, Tree, Visit};
 use std::borrow::Cow;
@@ -289,6 +290,8 @@ impl<'tree> Collector<'tree> {
             // a key is always a text in TOML
             _ if tree.is_toml() && is_key => Shape::Text(text.to_string()),
             _ if tree.is_toml() => in_toml(tree, id),
+            _ if tree.is_env() && is_key => Shape::Text(text.to_string()),
+            _ if tree.is_env() => Shape::Text(settings::meaning(tree, id)),
             Some(tag) => with_tag(tag, &text),
             None if is_plain => without_quotes(&text),
             None => Shape::Text(text.to_string()),

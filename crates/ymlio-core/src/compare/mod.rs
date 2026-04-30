@@ -20,7 +20,7 @@ pub const MOST_DIFFERENCES: usize = 1000;
 /// A value prepared for display.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Shown {
-    /// The value on one line, shortened if needed.
+    /// The value on one line, shortened if needed. Empty for a value that must not be shown.
     pub text: String,
     /// Where it is written, for an alias at its anchor. `None` for a file without a value.
     pub place: Option<Place>,
@@ -77,6 +77,9 @@ impl fmt::Display for Difference {
             (Some(number), path) => format!("{}, {path}", document(number)),
         };
         match &self.what {
+            What::Changed { old, new } if old.text.is_empty() && new.text.is_empty() => write!(formatter, "~ {place}"),
+            What::Added(value) if value.text.is_empty() => write!(formatter, "+ {place}"),
+            What::Removed(value) if value.text.is_empty() => write!(formatter, "- {place}"),
             What::Changed { old, new } => write!(formatter, "~ {place}: {} -> {}", old.text, new.text),
             What::Added(value) => write!(formatter, "+ {place}: {}", value.text),
             What::Removed(value) => write!(formatter, "- {place}: {}", value.text),
@@ -85,6 +88,20 @@ impl fmt::Display for Difference {
             }
             What::Moved { to, value } => write!(formatter, "> {place}: {} is now at [{to}]", value.text),
         }
+    }
+}
+
+impl Difference {
+    /// Takes the values out, for files with passwords.
+    pub fn without_values(mut self) -> Difference {
+        match &mut self.what {
+            What::Changed { old, new } => {
+                old.text.clear();
+                new.text.clear();
+            }
+            What::Added(value) | What::Removed(value) | What::Moved { value, .. } => value.text.clear(),
+        }
+        self
     }
 }
 

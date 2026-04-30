@@ -4,6 +4,7 @@ use crate::anchors::Anchors;
 use crate::find::{LargeLists, LargeMaps};
 use crate::parser::{Json, parse_as, parse_part};
 use crate::problem::Problem;
+use crate::settings::parse_env;
 use crate::text::{Lines, Place, Span};
 use crate::toml::{Layout, parse_toml};
 use std::num::NonZeroU32;
@@ -212,6 +213,8 @@ pub(crate) enum Syntax {
     /// A value on each line, without comments.
     JsonLines,
     Toml,
+    /// `NAME=value` on each line.
+    Env,
 }
 
 impl Syntax {
@@ -340,10 +343,11 @@ impl<'text> Tree<'text> {
 
     /// Reads another version of the same file.
     pub fn read_again<'other>(&self, text: &'other str) -> Tree<'other> {
-        if self.is_toml() {
-            return parse_toml(text);
+        match self.syntax {
+            Syntax::Toml => parse_toml(text),
+            Syntax::Env => parse_env(text),
+            _ => parse_as(text, self.json),
         }
-        parse_as(text, self.json)
     }
 
     /// Reads a `.json` file that was split off from this JSON text. It can also be a single word.

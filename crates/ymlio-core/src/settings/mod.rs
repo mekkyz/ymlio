@@ -2,6 +2,11 @@
 //!
 //! Programs read them in different ways. A line is changed only if the usual programs agree on the new one.
 
+mod env;
+
+pub(crate) use env::{delete, delete_on_line, meaning, rename, rename_on_line, set, show, value};
+pub use env::{is_env_example, is_env_name, parse_env, reads_as_env};
+
 use crate::change::{Edit, apply};
 use crate::lines::{blanks_before, first_break, line_end, next_line, skip_blanks, slice, text_start};
 use crate::path::Path;
@@ -28,6 +33,7 @@ const COMMENT: &str = "Python takes the comment behind the value as a part of it
 struct Entry<'text> {
     section: Option<&'text str>,
     key: &'text str,
+    key_span: Span,
     /// Without the quotes. `None` for a key alone.
     value: Option<Span>,
     quote: Option<char>,
@@ -47,15 +53,16 @@ struct Reading<'text> {
     text: &'text str,
     entries: Vec<Entry<'text>>,
     sections: Vec<Section<'text>>,
+    /// Lines in which no program finds a name.
+    useless: Vec<Span>,
 }
 
 impl Settings {
     /// By the name of the file. A text that is a map or a list in YAML stays YAML, as in 1.0.
     pub fn of(name: &str, text: &str) -> Option<Settings> {
-        let file = name.rsplit(['/', '\\']).next().unwrap_or(name).to_ascii_lowercase();
-        let settings = if file == ".env" || file.starts_with(".env.") || file.ends_with(".env") {
+        let settings = if is_env_name(name) {
             Settings::Env
-        } else if file.ends_with(".ini") {
+        } else if env::file_of(name).ends_with(".ini") {
             Settings::Ini
         } else {
             return None;
@@ -95,6 +102,7 @@ impl Settings {
             (Settings::Env, None | Some('"')) if value.contains(['$', '\\']) => {
                 Some("programs read $ and \\ here in different ways, this is the text in the file")
             }
+            (Settings::Env, None) if value.starts_with('`') => Some("only Node takes ` as quotes"),
             (Settings::Env, None) if value.contains('#') => Some("some programs start a comment at this #"),
             (Settings::Ini, None) if value.contains([';', '#']) => Some("some programs start a comment at this ; or #"),
             (Settings::Ini, _) if has_comment(text, entry) => Some(COMMENT),
@@ -278,7 +286,7 @@ impl Settings {
                 "write it by hand as your program needs it",
             ));
         };
-        let note = format!("{name} is in quotes now, and docker run --env-file takes quotes as a part of the value");
+        let note = "the new value needs quotes, and docker run --env-file takes them as a part of it";
         Ok((format!("{quote}{value}{quote}"), vec![Note::new(note)]))
     }
 
@@ -317,6 +325,7 @@ impl Settings {
             text,
             entries: Vec::new(),
             sections: Vec::new(),
+            useless: Vec::new(),
         };
         let mut at = text_start(text);
         while at < text.len() {
@@ -430,18 +439,24 @@ impl<'text> Reading<'text> {
         let length = named.find(|letter| !is_key(letter)).unwrap_or(named.len());
         let (key, rest) = named.split_at(length);
         let key_end = end - rest.len();
-        let has_value = rest.trim_start().starts_with('=');
-        if !has_value {
-            // some programs take KEY: value, and all others leave the line out
-            let is_colon = rest.trim_start().starts_with(':') && !key.is_empty();
-            let doubt = is_colon.then_some("only some programs know a : in place of =");
-            self.push(key, None, None, Span::new(start, next), doubt);
+        let key_span = Span::new(key_end - key.len(), key_end);
+        let sign = rest.trim_start().chars().next();
+        if sign != Some('=') || key.is_empty() {
+            let doubt = match sign {
+                Some(':') => Some("only some programs know a : in place of ="),
+                _ => None,
+            };
+            if !key.is_empty() && matches!(sign, None | Some(':')) {
+                self.push(key_span, None, None, Span::new(start, next), doubt);
+            } else if content.starts_with('=') || !content.contains(['=', ':']) {
+                self.useless.push(Span::new(start, end));
+            }
             return Ok(next);
         }
         let from = skip_blanks(self.text, skip_blanks(self.text, key_end) + 1);
         let quote = self.text.get(from..end).and_then(|value| value.chars().next());
-        if let Some(quote @ ('"' | '\'' | '`')) = quote {
-            return self.quoted(key, start, from, quote);
+        if let Some(quote @ ('"' | '\'')) = quote {
+            return self.quoted(key_span, start, from, quote);
         }
         let value = slice(self.text, from, end);
         let comment = value.char_indices().find(|(at, letter)| {
@@ -452,14 +467,22 @@ impl<'text> Reading<'text> {
         let written = slice(self.text, from, stop);
         let doubt = if written.ends_with('\\') {
             Some("only some programs go on with the next line after \\")
+        } else if written.starts_with('`') && written.matches('`').count() == 1 {
+            Some("only Node goes on to the next `")
         } else {
             None
         };
-        self.push(key, Some(Span::new(from, stop)), None, Span::new(start, next), doubt);
+        self.push(
+            key_span,
+            Some(Span::new(from, stop)),
+            None,
+            Span::new(start, next),
+            doubt,
+        );
         Ok(next)
     }
 
-    fn quoted(&mut self, key: &'text str, start: usize, from: usize, quote: char) -> Result<usize> {
+    fn quoted(&mut self, key: Span, start: usize, from: usize, quote: char) -> Result<usize> {
         let inside = from + 1;
         let rest = slice(self.text, inside, self.text.len());
         let mut letters = rest.char_indices();
@@ -529,10 +552,11 @@ impl<'text> Reading<'text> {
         let goes_on = self.entries.last().is_some_and(is_after_backslash);
         let goes_on = goes_on.then_some("only some programs go on with the next line after \\");
         let Some(length) = content.find(['=', ':']) else {
-            self.push(content, None, None, Span::new(start, next), goes_on);
+            let key = Span::new(from, from + content.len());
+            self.push(key, None, None, Span::new(start, next), goes_on);
             return Ok(next);
         };
-        let key = slice(content, 0, length).trim_end();
+        let key = Span::new(from, from + slice(content, 0, length).trim_end().len());
         let value_from = skip_blanks(self.text, from + length + 1).min(end);
         let value = slice(self.text, value_from, from + content.len());
         let (value, quote, doubt) = ini_value(value, value_from);
@@ -543,15 +567,17 @@ impl<'text> Reading<'text> {
 
     fn push(
         &mut self,
-        key: &'text str,
+        key_span: Span,
         value: Option<Span>,
         quote: Option<char>,
         span: Span,
         doubt: Option<&'static str>,
     ) {
+        let key = slice_of(self.text, key_span);
         self.entries.push(Entry {
             section: self.sections.last().map(|section| section.name),
             key,
+            key_span,
             value,
             quote,
             span,
@@ -601,12 +627,10 @@ fn has_comment(text: &str, entry: &Entry) -> bool {
 
 /// What stands before the key and between the key and its value.
 fn around_key<'text>(text: &'text str, entry: &Entry) -> [&'text str; 2] {
-    let start = entry.span.start as usize;
-    let line = slice_of(text, entry.span);
-    let key = line.find(entry.key).map_or(start, |at| start + at);
-    let value = entry.value.map_or(key, |value| value.start as usize);
-    let between = slice(text, key + entry.key.len(), value).trim_end_matches(['"', '\'', '`']);
-    [slice(text, start, key), between]
+    let key = entry.key_span;
+    let value = entry.value.map_or(key.end, |value| value.start) as usize;
+    let between = slice(text, key.end as usize, value).trim_end_matches(['"', '\'']);
+    [slice(text, entry.span.start as usize, key.start as usize), between]
 }
 
 fn name_of(path: &Path) -> Result<String> {

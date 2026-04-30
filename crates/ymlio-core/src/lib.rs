@@ -94,7 +94,7 @@ pub use problem::{Advice, Note, Problem, Result};
 pub use proof::{Proof, same_value};
 pub use put_back::{PartAction, PartChange, PutBack, PutBackOptions};
 pub use repair::{LARGEST_FOR_REPAIRS, Repair};
-pub use settings::Settings;
+pub use settings::{Settings, is_env_example, is_env_name, parse_env, reads_as_env};
 pub use several::Match;
 pub use sort::SortOptions;
 pub use split::{IMPORT_MARK, Import, RAW_MARK, SplitBy, SplitOptions};

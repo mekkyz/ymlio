@@ -18,6 +18,7 @@ use crate::lines::{
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
 use crate::put::{Put, WAYS, Way, edit};
+use crate::settings;
 use crate::template;
 use crate::text::{Span, break_length};
 use crate::toml;
@@ -519,6 +520,9 @@ impl Tree<'_> {
     pub fn get(&self, document: usize, path: &Path) -> Result<Shown> {
         if self.is_toml() {
             return toml::get(self, path);
+        }
+        if self.is_env() {
+            return settings::show(self, path);
         }
         let places = Places::new(self);
         let found = places.tree.find(document, path)?;
