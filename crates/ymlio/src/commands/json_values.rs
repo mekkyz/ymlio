@@ -14,12 +14,15 @@ pub(super) struct Entries {
     lost_tags: usize,
     /// A map or a list with something in it has the number of its entries in place of its data.
     is_outline: bool,
+    /// Only names are asked for, so the values of a `.env` file are left out.
+    is_for_names: bool,
 }
 
 impl Entries {
     pub(super) fn new(is_outline: bool) -> Entries {
         Entries {
             is_outline,
+            is_for_names: true,
             ..Entries::default()
         }
     }
@@ -38,7 +41,9 @@ impl Entries {
                 Kind::List if self.is_outline => tree.children(value).count(),
                 _ => 0,
             };
+            let is_hidden = self.is_for_names && tree.is_env();
             let last = match count {
+                _ if is_hidden => "\"data\": null".into(),
                 0 => format!("\"data\": {}", writer.write(value, path)?),
                 count => format!("\"entries\": {count}"),
             };
@@ -49,7 +54,7 @@ impl Entries {
                 json::string(&without_pointer(tree, *document, path).to_string()),
                 tree.line_number(found),
                 json::string(&tree.type_name(value)),
-                word(text_of(tree, value)),
+                word(text_of(tree, value).filter(|_| !is_hidden)),
             ));
         }
         self.lines.append(&mut lines);

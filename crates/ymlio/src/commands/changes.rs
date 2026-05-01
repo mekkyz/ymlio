@@ -7,19 +7,19 @@ use super::many::{self, is_several};
 use super::one_file::{Count, FileChange};
 use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Cause, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, refuse_toml, settle};
-use crate::output::{one_line, plural, print_text, say_note, say_notes, some_of};
+use crate::input::{STANDARD_INPUT, Source, refuse_other_languages, settle};
+use crate::output::{one_line, plural, print_text, say, say_note, say_notes, some_of};
 use crate::places::{Choice, Wanted, adds_keys, in_document, misses_star};
 use crate::preview::Changes;
 use crate::spelling::has_entries;
-use crate::writing::save;
+use crate::writing::{save, save_unseen};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::str::FromStr;
 use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
     Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, SortOptions, Step,
-    Style, Tree, delete_order, is_go_action, is_helm_action, json, parse, shown_action,
+    Style, Tree, delete_order, is_go_action, is_helm_action, json, parse, reads_as_env, shown_action,
 };
 
 /// The tip for the one of several entries that cannot change. An example has to leave it out.
@@ -163,9 +163,17 @@ impl Request {
 
     /// Stops at TOML if a step only knows YAML and JSON.
     pub(super) fn check_language(&self, source: &Source) -> Result<()> {
-        let is_for_yaml = |work: &Work| matches!(work, Work::Move { .. });
+        let is_env = reads_as_env(&source.name, &source.text);
+        let is_for_yaml =
+            |work: &Work| matches!(work, Work::Move { .. }) || is_env && matches!(work, Work::Sort { .. });
         if self.steps.iter().any(is_for_yaml) {
-            refuse_toml(&source.name, &source.text)?;
+            refuse_other_languages(&source.name, &source.text)?;
+        }
+        let has_yaml = self.options.read_as == ReadAs::Yaml;
+        if is_env && (has_yaml || self.has_tag()) {
+            let flag = if has_yaml { "--yaml" } else { "--tag" };
+            let message = format!("{flag} does not work here, because every value of a .env file is a text");
+            return Err(Failure::wrong_use(message).in_file(source.shown_name()));
         }
         Ok(())
     }
@@ -269,14 +277,22 @@ pub(super) fn change_text(call: &Call, source: &Source, tree: &Tree, request: &R
 /// Saves the new text, prints it for standard input, or only shows what would change.
 pub(super) fn finish(source: &Source, tree: &Tree, changed: Changed, is_trial: bool) -> Result<Answer> {
     say_notes(source.shown_name(), &plain_notes(tree, changed.notes));
-    if is_trial {
+    if is_trial && !tree.is_env() {
         Changes::new(&source.text, &changed.text).print(source.shown_name())?;
+    } else if is_trial {
+        say("dry run, nothing was written");
     } else if source.name == STANDARD_INPUT {
         print_text(&changed.text)?;
     } else {
-        save(&source.name, &source.text, &changed.text)?;
+        save_as(tree, source, &changed.text)?;
     }
     Ok(Answer::Fine)
+}
+
+/// The lines of a `.env` file are not shown.
+fn save_as(tree: &Tree, source: &Source, text: &str) -> Result<()> {
+    let save = if tree.is_env() { save_unseen } else { save };
+    save(&source.name, &source.text, text)
 }
 
 /// The same, but with the list of changes as JSON.
@@ -289,7 +305,7 @@ pub(super) fn finish_with(
 ) -> Result<Answer> {
     say_notes(source.shown_name(), &plain_notes(tree, changed.notes));
     if !is_trial {
-        save(&source.name, &source.text, &changed.text)?;
+        save_as(tree, source, &changed.text)?;
     }
     report.print(!is_trial && changed.text != source.text)
 }
@@ -323,6 +339,8 @@ impl Changing<'_> {
         }
         if !request.is_trial {
             many::say_changes(std::slice::from_ref(&change));
+        } else if tree.is_env() {
+            many::print_names(std::slice::from_ref(&change))?;
         }
         finish(source, tree, change.after, request.is_trial)
     }
@@ -342,7 +360,8 @@ impl Changing<'_> {
             || tree.documents().len() > 1 && (choice.has_conditions() || choice.has_all());
         // nobody has typed the path that belongs to a line
         let is_line = request.steps.iter().any(|work| work.wanted().address().is_none());
-        if !request.has_star() && !is_for_several && !is_line && !request.has_json && !request.has_tag() {
+        let has_list = request.has_json || tree.is_env();
+        if !request.has_star() && !is_for_several && !is_line && !has_list && !request.has_tag() {
             self.look_at_conditions(&mut count)?;
             let changed = self.apply()?;
             count.say_idle(request, source.shown_name());

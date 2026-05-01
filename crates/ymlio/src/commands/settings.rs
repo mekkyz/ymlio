@@ -5,19 +5,19 @@ use super::wants_json;
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, settle};
-use crate::output::{print_text, say, say_notes};
+use crate::output::{print_text, say_notes};
 use crate::places::Wanted;
 use crate::preview::Changes;
-use crate::writing::{save, save_unseen};
+use crate::writing::save;
 use ymlio_core::{Path, SetOptions, Settings};
 
 /// The file if its name and its text belong to one of these files.
 pub(super) fn read(call: &Call, name: &str) -> Result<Option<(Source, Settings)>> {
-    if Settings::of(name, "").is_none() || !std::path::Path::new(name).is_file() {
+    if Settings::of(name, "") != Some(Settings::Ini) || !std::path::Path::new(name).is_file() {
         return Ok(None);
     }
     let source = Source::read(call, name)?;
-    let settings = Settings::of(name, &source.text);
+    let settings = Settings::of(name, &source.text).filter(|settings| *settings == Settings::Ini);
     Ok(settings.map(|settings| (source, settings)))
 }
 
@@ -33,7 +33,7 @@ pub(super) fn get(call: &Call, (source, settings): (&Source, Settings), wanted: 
     Ok(Answer::Fine)
 }
 
-/// Makes all changes or none. The lines of `.env` are never shown, because most of them are passwords.
+/// Makes all changes or none.
 pub(super) fn set(call: &Call, name: &str, request: &Request) -> Result<Option<Answer>> {
     let Some((source, settings)) = read(call, name)? else {
         return Ok(None);
@@ -46,29 +46,20 @@ pub(super) fn set(call: &Call, name: &str, request: &Request) -> Result<Option<A
         settle(name)?;
     }
     let SetOptions { creates_path, .. } = request.options;
-    let (mut text, mut notes, mut changed) = (source.text.clone(), Vec::new(), Vec::new());
+    let (mut text, mut notes) = (source.text.clone(), Vec::new());
     for work in &request.steps {
         let Work::Set { wanted, value } = work else { continue };
         let path = path_of(wanted)?;
         let done = settings.set(&text, &path, value, creates_path);
         let (after, new_notes) = done.map_err(|problem| Failure::from(problem).in_file(name))?;
-        if after != text {
-            changed.push(path.to_string());
-        }
         notes.extend(new_notes);
         text = after;
     }
     say_notes(name, &notes);
-    match (settings, request.is_trial) {
-        (Settings::Env, true) if !changed.is_empty() => {
-            say(format!(
-                "dry run, nothing was written, {} would change",
-                changed.join(", ")
-            ));
-        }
-        (Settings::Env, false) => save_unseen(name, &source.text, &text)?,
-        (_, true) => Changes::new(&source.text, &text).print(name)?,
-        (_, false) => save(name, &source.text, &text)?,
+    if request.is_trial {
+        Changes::new(&source.text, &text).print(name)?;
+    } else {
+        save(name, &source.text, &text)?;
     }
     Ok(Some(Answer::Fine))
 }

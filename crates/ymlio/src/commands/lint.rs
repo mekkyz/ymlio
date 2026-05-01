@@ -12,10 +12,12 @@ use crate::writing::save;
 use clap::Command;
 use std::collections::HashSet;
 use ymlio_core::lint::{
-    Checked, Format, Rule, github_notices, likely_text, lint_as, lint_toml, notes_about, value_text,
+    Checked, Format, Rule, github_notices, likely_text, lint_as, lint_env, lint_toml, notes_about, value_text,
 };
 use ymlio_core::text::{self, on_one_line};
-use ymlio_core::{Json, Note, is_toml_name, parse_named, parse_only_json, parse_toml, reads_as_toml};
+use ymlio_core::{
+    Json, Note, is_env_name, is_toml_name, parse_named, parse_only_json, parse_toml, reads_as_env, reads_as_toml,
+};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -112,8 +114,11 @@ fn run(call: &Call) -> Result<Answer> {
         let shown = on_one_line(name);
         let text = text::decode(&content).ok();
         let is_toml = text.map_or_else(|| is_toml_name(name), |text| reads_as_toml(name, text));
+        let is_env = text.map_or_else(|| is_env_name(name), |text| reads_as_env(name, text));
         let linted = if is_toml {
             lint_toml(&content, &ignored)
+        } else if is_env {
+            lint_env(&content, &ignored)
         } else {
             lint_as(&content, json, &ignored)
         };
@@ -139,7 +144,7 @@ fn run(call: &Call) -> Result<Answer> {
         notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
         let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
-        if !lines.is_empty() && !is_toml {
+        if !lines.is_empty() && !is_toml && !is_env {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let explained = text.filter(|_| is_wanted).and_then(|text| {
                 let as_json = || (json != Json::Lines).then(|| explain(&shown, &parse_only_json(text)))?;
@@ -147,7 +152,8 @@ fn run(call: &Call) -> Result<Answer> {
             });
             broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));
         }
-        if format == Format::Text && is_person_reading() {
+        // a line of a .env file can have a password in it
+        if format == Format::Text && is_person_reading() && !is_env {
             excerpts.push(with_excerpts(
                 &shown,
                 &report.findings,
@@ -183,6 +189,12 @@ fn repair(call: &Call, name: &str) -> Result<()> {
     settle(name)?;
     let source = Source::read(call, name)?;
     let json = json_of(name);
+    if reads_as_env(name, &source.text) {
+        say_note(format!(
+            "{name}: no repair is known for a .env file, nothing was written"
+        ));
+        return Ok(());
+    }
     let tree = if reads_as_toml(name, &source.text) {
         parse_toml(&source.text)
     } else {

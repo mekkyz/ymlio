@@ -288,18 +288,27 @@ fn similar_path(tree: &Tree, document: usize, wanted: &str) -> Option<String> {
     similar.first().map(ToString::to_string)
 }
 
-/// Lists what was changed. The values are not shown, because one could be a password in the public log of a build server.
-pub(super) fn say_changes(changes: &[FileChange]) {
-    let word = |value: &ChangedValue| match (&value.old, &value.new) {
+/// What happened to a value, without the value.
+fn without_values(value: &ChangedValue) -> String {
+    match (&value.old, &value.new) {
         _ if value.name.is_some() || value.to.is_some() => with_values(value),
         (Some(_), Some(_)) => "changed".into(),
         (None, None) => "sorted".into(),
         (None, _) => "new".into(),
         (Some(_), None) => "removed".into(),
-    };
+    }
+}
+
+/// The list for `--dry-run` with a `.env` file.
+pub(super) fn print_names(changes: &[FileChange]) -> Result<()> {
+    print_bytes(as_list(changes, |value| value.line.clone(), without_values).as_bytes())
+}
+
+/// Lists what was changed. The values are not shown, because one could be a password in the public log of a build server.
+pub(super) fn say_changes(changes: &[FileChange]) {
     // the file is written, so whoever looks there finds the new lines
     let line = |value: &ChangedValue| value.line_after.as_ref().unwrap_or(&value.line).clone();
-    say_line(as_list(changes, line, word).trim_end_matches('\n'));
+    say_line(as_list(changes, line, without_values).trim_end_matches('\n'));
 }
 
 /// One line for each value, such as `k8s/shop.yml:12  spec.replicas  1 -> 3`.
@@ -315,7 +324,11 @@ fn as_list(
             (
                 format!("{place}:{}", line(value)),
                 value.path.to_string(),
-                what_changed(value),
+                if change.is_env {
+                    without_values(value)
+                } else {
+                    what_changed(value)
+                },
             )
         })
         .collect::<Vec<_>>()

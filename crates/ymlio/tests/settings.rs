@@ -74,7 +74,7 @@ fn what_programs_read_differently_stays_as_it_is() {
     let place = place();
     for (arguments, words) in [
         (["set", ".env", "SECRET", "a'\"b"], "do not agree"),
-        (["set", ".env", "PRT", "1"], "there is PORT beside it"),
+        (["set", ".env", "PRT", "1"], "typo of PORT"),
         (["set", "app.ini", "server.port", "a;b"], "do not agree"),
         (["set", "app.ini", "s.t.paths", "x"], "more than one line"),
         (["set", "app.ini", "other.key", "x"], "--create"),

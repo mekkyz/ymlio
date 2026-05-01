@@ -4,7 +4,7 @@ use super::changes::{Request, Work, change};
 use super::image_tag::NewTag;
 use super::json_changes::wants_json_of_changes;
 use super::{Entry, Group, dry_run, json_format, settings, switch, yaml_file};
-use crate::command_line::{Call, completion};
+use crate::command_line::{Call, HIDDEN_VALUE, completion};
 use crate::failure::{Answer, Failure, Result};
 use crate::output::say_note;
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
@@ -96,6 +96,11 @@ fn run(call: &Call) -> Result<Answer> {
     }
     for pair in rest.chunks(2) {
         let [path, value] = pair else {
+            if call.hides_values() {
+                // it can be the second half of a password
+                let failure = Failure::wrong_use("there is no VALUE for the last word");
+                return Err(failure.tip("a value with a blank in it needs quotes"));
+            }
             let path = pair.concat();
             return Err(Failure::wrong_use(format!("there is no VALUE for the path {path}"))
                 .tip("set takes pairs: ymlio set FILE PATH VALUE PATH VALUE"));
@@ -171,7 +176,9 @@ fn without_value(call: &Call, path: &str) -> Failure {
             let text = value.strip_prefix('"').and_then(|text| text.strip_suffix('"'));
             let left = left.trim();
             let right = from_other_tools(left).map_or(left.to_string(), |right| right.to_string());
-            let command = call.corrected_with(path, &right, text.unwrap_or(value));
+            let value = text.unwrap_or(value);
+            let value = if call.hides_values() { HIDDEN_VALUE } else { value };
+            let command = call.corrected_with(path, &right, value);
             failure.tip(format!("did you mean {command}"))
         }
         None => failure,

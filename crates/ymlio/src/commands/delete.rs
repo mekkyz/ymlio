@@ -118,8 +118,9 @@ fn delete_document(call: &Call, name: &str) -> Result<Answer> {
     }
     let source = Source::read(call, name)?;
     let tree = source.any_tree()?;
-    if tree.is_toml() {
-        let message = "a TOML file has only one document, and that is the whole file";
+    if tree.is_toml() || tree.is_env() {
+        let language = if tree.is_env() { ".env" } else { "TOML" };
+        let message = format!("a {language} file has only one document, and that is the whole file");
         return Err(Failure::new(message).in_file(source.shown_name()));
     }
     let (number, path) = Choice::of_changes(call)?.one(call, &source, &tree, &Wanted::path(call, "")?)?;
@@ -147,6 +148,7 @@ fn delete_document(call: &Call, name: &str) -> Result<Answer> {
         place: source.shown_name().to_string(),
         before: source.text.clone(),
         after,
+        is_env: false,
         values: vec![ChangedValue {
             document: number,
             line: String::new(),

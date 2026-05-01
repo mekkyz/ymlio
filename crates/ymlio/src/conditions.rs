@@ -1,6 +1,6 @@
 //! `--where` and `--without`: conditions for whole documents, or for the entries of a `[*]`.
 
-use crate::command_line::{Call, shell_word};
+use crate::command_line::{Call, HIDDEN_VALUE, shell_word};
 use crate::failure::{Failure, Result};
 use crate::input::STANDARD_INPUT;
 use crate::places::{Named, with_quotes_for};
@@ -130,7 +130,12 @@ impl Conditions {
         let file = call.file().unwrap_or_default();
         let read = |(typed, is_without): (String, bool)| {
             let typed = with_quotes_for(&file, &typed);
-            Condition::read(&typed, is_without, |path, end| read_path(call, path, end))
+            let mut condition = Condition::read(&typed, is_without, |path, end| read_path(call, path, end))?;
+            if let Some(value) = condition.value.as_ref().filter(|_| call.hides_values()) {
+                let path = typed.strip_suffix(value.as_str()).unwrap_or_default();
+                condition.typed = format!("{path}{HIDDEN_VALUE}");
+            }
+            Ok(condition)
         };
         with.chain(without).map(read).collect::<Result<_>>().map(Conditions)
     }
@@ -322,7 +327,8 @@ impl Conditions {
         let ([condition], [_]) = (self.0.as_slice(), tree.documents()) else {
             return None;
         };
-        let value = condition.value.as_ref().filter(|_| self.has_other_value(tree))?;
+        condition.value.as_ref().filter(|_| self.has_other_value(tree))?;
+        let value = condition.end().split_off(1);
         let address = &condition.address;
         (address.count_stars() == 0).then(|| format!("{address} has another value than {value}"))
     }
@@ -419,7 +425,7 @@ impl Condition {
         let ids = (0..tree.documents().len()).filter_map(|number| self.values_in(tree, number).ok());
         let values: BTreeSet<_> = ids.flatten().filter_map(|id| text_of(tree, id)).collect();
         if self.address.has_open_values() {
-            let value = similar_value(wanted, &values)?;
+            let value = similar_value(wanted, &values).filter(|_| !tree.is_env())?;
             return Some(OtherValue::Meant(format!(
                 "{}{value}",
                 self.typed.strip_suffix(wanted)?
@@ -454,7 +460,10 @@ impl Condition {
 
     /// `=VALUE` as it was typed.
     pub(crate) fn end(&self) -> String {
-        self.value.as_ref().map(|value| format!("={value}")).unwrap_or_default()
+        let is_hidden = self.typed.ends_with(HIDDEN_VALUE);
+        let shown = |value| if is_hidden { HIDDEN_VALUE } else { value };
+        let value = self.value.as_deref().map(shown);
+        value.map(|value| format!("={value}")).unwrap_or_default()
     }
 
     /// The same condition for the entries of a path.

@@ -10,7 +10,7 @@ use std::fs::{self, DirEntry, FileType};
 use std::io::{Error, ErrorKind};
 use std::path::{Component, Path};
 use ymlio_core::text::on_one_line;
-use ymlio_core::{Json, is_toml_name, is_yaml_name};
+use ymlio_core::{Json, is_env_example, is_env_name, is_toml_name, is_yaml_name};
 
 /// A file to read, and the name it gets in a combined file.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -25,6 +25,17 @@ pub(crate) struct FoundFile {
 const INSTALLED: &str = "node_modules";
 
 const BETWEEN_FOLDERS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+
+/// True for the name of a `.env` file, also with a line behind it, and for a pattern such as `**/.env*`.
+pub(crate) fn asks_for_env(word: &str) -> bool {
+    let last = word.rsplit(BETWEEN_FOLDERS).next().unwrap_or(word);
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let mut name = last;
+    while let Some((before, _)) = name.rsplit_once(':').filter(|(_, number)| is_number(number)) {
+        name = before;
+    }
+    is_env_name(name) || is_pattern(name) && name.to_ascii_lowercase().contains(".env")
+}
 
 fn is_json_name(name: &str) -> bool {
     Json::of_name(name).is_named()
@@ -84,6 +95,10 @@ struct Search<'call> {
     has_only_yaml: bool,
     /// A pattern such as `*.toml` asks for TOML, a folder does not.
     has_toml: bool,
+    /// A pattern such as `**/.env*` asks for these files too.
+    has_env: bool,
+    /// Files such as `.env.example`, which are only found if the pattern names them.
+    examples: Vec<String>,
     /// The pattern ends with `.json` or another ending of JSON.
     is_for_json: bool,
     /// The pattern does not name the folder of installed packages, so `**` leaves it out.
@@ -105,6 +120,8 @@ impl<'call> Search<'call> {
             has_excluded: false,
             has_only_yaml: false,
             has_toml: false,
+            has_env: false,
+            examples: Vec::new(),
             is_for_json: false,
             skips_installed: false,
             has_installed: false,
@@ -142,6 +159,17 @@ impl<'call> Search<'call> {
                 on_one_line(&some_of(&links, 3))
             )),
         }
+        if !self.examples.is_empty() {
+            let (verb, what) = if self.examples.len() == 1 {
+                ("is", "an example")
+            } else {
+                ("are", "examples")
+            };
+            say_note(format!(
+                "{} {verb} left out as {what}, name a file or '.env.example' in the pattern to add it",
+                on_one_line(&some_of(&self.examples, 3))
+            ));
+        }
         if self.has_installed {
             say_note(format!(
                 "{INSTALLED} is left out, a pattern with its name finds the files in it"
@@ -174,10 +202,17 @@ impl<'call> Search<'call> {
             self.failures.push(failure);
         }
         self.has_toml = is_toml_name(word);
+        self.has_env = asks_for_env(word);
+        let has_examples = self.has_env && is_env_example(&word.replace('*', ""));
         for place in places {
-            self.add_place(&place, false);
+            if self.has_env && !has_examples && is_env_example(&place) {
+                self.examples.push(place);
+            } else if !self.has_env || !Path::new(&place).is_dir() {
+                // a folder .env holds the packages of Python
+                self.add_place(&place, false);
+            }
         }
-        self.has_toml = false;
+        (self.has_toml, self.has_env) = (false, false);
         if self.has_only_yaml {
             // a folder such as x.yml can fit, and what is in it too
             let mut known = HashSet::new();
@@ -211,6 +246,7 @@ impl<'call> Search<'call> {
             || is_yaml_name(name)
             || self.is_for_json && is_json_name(name)
             || self.has_toml && is_toml_name(name)
+            || self.has_env && is_env_name(name)
     }
 
     /// Adds everything below a folder in the order of the names, but nothing below a link.
@@ -429,6 +465,9 @@ fn is_rubbish(name: &str) -> bool {
 /// The failure for a folder without YAML, with a pattern if there is TOML in it.
 pub(crate) fn no_yaml_in(word: &str) -> Failure {
     const DEEPEST: usize = 3;
+    if asks_for_env(word) {
+        return Failure::new(format!("there are no .env files for {}", on_one_line(word)));
+    }
     let failure = Failure::new(format!("there are no .yml or .yaml files in {}", on_one_line(word)));
     let failure = failure.tip("JSON files are only found with a pattern that ends with .json, such as '**/*.json'");
     let Some(name) = name_of_toml(Path::new(word), DEEPEST) else {

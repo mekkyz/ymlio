@@ -6,7 +6,7 @@ use super::{Entry, Group, json_format, option, path_word, wants_json, yaml_files
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
-use crate::output::{Colour, Ink, is_person_reading, one_line, plural, print_bytes};
+use crate::output::{Colour, Ink, is_person_reading, one_line, plural, print_bytes, say_note};
 use crate::places::{Choice, Named, Wanted, document_names};
 use crate::spelling::Spelling;
 use clap::Command;
@@ -97,12 +97,21 @@ fn run(call: &Call) -> Result<Answer> {
     };
     if has_json {
         let mut entries = Entries::new(depth.is_some());
+        say_hidden(tree.is_env());
         let added = entries.add(source.shown_name(), &tree, &single_values(&tree, &found, depth));
         added.map_err(|problem| Failure::from(problem).in_file(source.shown_name()))?;
         return entries.print();
     }
+    say_hidden(tree.is_env());
     print(&tree, &found, depth)?;
     Ok(Answer::Fine)
+}
+
+/// Says why there are only names.
+fn say_hidden(is_hidden: bool) {
+    if is_hidden {
+        say_note("only the names of a .env file are listed, 'ymlio get FILE NAME' shows a value");
+    }
 }
 
 fn one(call: &Call, choice: &Choice, source: &Source, tree: &Tree, wanted: &Wanted) -> Result<Answered> {
@@ -165,6 +174,12 @@ fn print_several(question: &Question, depth: Option<usize>) -> Result<Answer> {
         parts.append(&mut parts_of(file, question.is_folder, depth));
         Ok(())
     })?;
+    say_hidden(
+        parts
+            .iter()
+            .flat_map(|part| &part.lines)
+            .any(|line| line.value.is_none()),
+    );
     print_parts(&parts)?;
     rest.finish()
 }
@@ -242,7 +257,8 @@ struct Line {
     node: NodeId,
     number: usize,
     path: String,
-    value: String,
+    /// `None` for a value that is not shown.
+    value: Option<String>,
 }
 
 /// Lines that belong together.
@@ -268,7 +284,8 @@ fn lines(tree: &Tree, start: NodeId, path: &Path, depth: Option<usize>) -> Vec<L
         node: value,
         number: tree.line_number(&found_at(value)),
         path: visible(&path.to_string()).into_owned(),
-        value: shown_value(tree, value),
+        // the values of a .env file are often passwords
+        value: (!tree.is_env() || tree.node(value).is_collection()).then(|| shown_value(tree, value)),
     };
     places(tree, start, path, depth, |_| false)
         .into_iter()
@@ -386,7 +403,14 @@ fn print_parts(parts: &[Part]) -> Result<()> {
         for line in &part.lines {
             let start = part.file.as_ref().map(|file| format!("{file}:{}\t", line.number));
             let start = start.unwrap_or_default();
-            text.push_str(&format!("{start}{}\t{}{end}\n", line.path, line.value));
+            let value = line
+                .value
+                .as_ref()
+                .map(|value| format!("\t{value}"))
+                .unwrap_or_default();
+            let line = format!("{start}{}{value}{end}", line.path);
+            text.push_str(&line);
+            text.push('\n');
         }
     }
     print_bytes(text.as_bytes())
@@ -416,7 +440,7 @@ fn for_person(lines: &[Line], ink: Ink) -> String {
             "{} {}{space} {}\n",
             ink.paint(Colour::Grey, &number),
             ink.paint(Colour::Cyan, path),
-            one_line(&line.value, LONGEST)
+            one_line(line.value.as_deref().unwrap_or_default(), LONGEST)
         ));
     }
     text
@@ -434,7 +458,7 @@ mod tests {
         let root = tree.documents()[0].root.unwrap();
         let found: Vec<String> = lines(&tree, root, &Path::default(), None)
             .into_iter()
-            .map(|line| format!("{} {} = {}", line.number, line.path, line.value))
+            .map(|line| format!("{} {} = {}", line.number, line.path, line.value.unwrap()))
             .collect();
         assert_eq!(
             found,

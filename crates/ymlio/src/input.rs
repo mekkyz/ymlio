@@ -13,8 +13,8 @@ use ymlio_core::lint::lint_as;
 use ymlio_core::suggest::closest;
 use ymlio_core::text::on_one_line;
 use ymlio_core::{
-    Json, PartFormat, Problem, Tree, is_toml_name, is_yaml_name, parse_named, parse_only_json, parse_toml,
-    reads_as_toml, text,
+    Json, PartFormat, Problem, Tree, is_env_name, is_toml_name, is_yaml_name, parse_env, parse_named, parse_only_json,
+    parse_toml, reads_as_env, reads_as_toml, text,
 };
 
 pub(crate) const STANDARD_INPUT: &str = "-";
@@ -162,11 +162,11 @@ impl Source {
     }
 
     pub(crate) fn tree(&self) -> Result<Tree<'_>> {
-        refuse_toml(&self.name, &self.text)?;
+        refuse_other_languages(&self.name, &self.text)?;
         valid(self.shown_name(), &self.text)
     }
 
-    /// For commands that also know TOML.
+    /// For commands that also know TOML and `.env`.
     pub(crate) fn any_tree(&self) -> Result<Tree<'_>> {
         self.tree_named(&self.name)
     }
@@ -175,6 +175,8 @@ impl Source {
     fn tree_named(&self, name: &str) -> Result<Tree<'_>> {
         if reads_as_toml(name, &self.text) {
             valid_toml(self.shown_name(), &self.text)
+        } else if reads_as_env(name, &self.text) {
+            valid_env(self.shown_name(), &self.text)
         } else {
             valid(self.shown_name(), &self.text)
         }
@@ -215,6 +217,7 @@ impl Source {
     /// True for a template that can only be read after it has run.
     pub(crate) fn is_for_later(&self) -> bool {
         !reads_as_toml(&self.name, &self.text)
+            && !reads_as_env(&self.name, &self.text)
             && lint_as(self.text.as_bytes(), json_of(&self.name), &[]).is_ok_and(|report| report.template.is_some())
     }
 
@@ -239,21 +242,32 @@ pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'
 }
 
 /// For commands that only know YAML.
-pub(crate) fn refuse_toml(name: &str, text: &str) -> Result<()> {
-    if !reads_as_toml(name, text) {
+pub(crate) fn refuse_other_languages(name: &str, text: &str) -> Result<()> {
+    let message = if reads_as_toml(name, text) {
+        "this is TOML, and only get, paths, set, delete, rename, sort, lint, diff and log can read it"
+    } else if reads_as_env(name, text) {
+        "this is a .env file, and only get, paths, set, delete, rename, lint, diff and log can read it"
+    } else {
         return Ok(());
-    }
-    let message = "this is TOML, and only get, paths, set, delete, rename, sort, lint, diff and log can read it";
+    };
     Err(Failure::new(message).in_file(name))
 }
 
 /// The same before a file is opened by other parts. They explain a file that cannot be read.
-pub(crate) fn refuse_toml_file(name: &str) -> Result<()> {
-    let content = is_toml_name(name).then(|| read_content(Path::new(name)).ok()).flatten();
+pub(crate) fn refuse_other_file(name: &str) -> Result<()> {
+    let is_other = is_toml_name(name) || is_env_name(name);
+    let content = is_other.then(|| read_content(Path::new(name)).ok()).flatten();
     match content.as_deref().map(text::decode) {
-        Some(Ok(text)) => refuse_toml(name, text),
+        Some(Ok(text)) => refuse_other_languages(name, text),
         _ => Ok(()),
     }
+}
+
+/// True for a file that is there and is read as `.env`.
+pub(crate) fn is_env_file(name: &str) -> bool {
+    let content = is_env_name(name).then(|| read_content(Path::new(name)).ok()).flatten();
+    let text = content.as_deref().and_then(|content| text::decode(content).ok());
+    text.is_some_and(|text| reads_as_env(name, text))
 }
 
 /// Reads a text as TOML, and explains a broken one.
@@ -265,6 +279,20 @@ fn valid_toml<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
         };
         let failure = Failure::new(format!("this is not valid TOML: {problem}")).in_file(name);
         failure.because(cause).tip(problem.hint)
+    })
+}
+
+/// Reads a text as `.env`. The message never shows a line of it.
+fn valid_env<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
+    parse_env(text).valid().map_err(|problem| {
+        let cause = Cause {
+            code: "broken-env",
+            ..Cause::from(&problem)
+        };
+        Failure::new(problem.to_string())
+            .in_file(name)
+            .because(cause)
+            .tip(problem.hint)
     })
 }
 

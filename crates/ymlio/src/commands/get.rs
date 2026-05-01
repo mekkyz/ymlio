@@ -6,10 +6,10 @@ use super::{Entry, Group, json_format, path_word, settings, switch, wants_json, 
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
-use crate::output::{plural, print_text, say_note};
+use crate::output::{plural, print_text, say_note, say_notes};
 use crate::places::{Choice, Named, Wanted, document_name, document_names, line_of};
 use clap::Command;
-use ymlio_core::{Kind, NodeId, Path, Tree};
+use ymlio_core::{Kind, NodeId, Note, Path, Tree};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "get",
@@ -108,11 +108,41 @@ fn run(call: &Call) -> Result<Answer> {
         let found = [Answered { document, path, found }];
         let mut entries = Entries::default();
         add_as_json(&mut entries, source.shown_name(), &tree, &found).map_err(wrong)?;
+        let mut doubts = Doubts::default();
+        doubts.add(source.shown_name(), &tree, &found);
+        doubts.say();
         return entries.print();
     }
     let text = text_of(&tree, document, &path).map_err(wrong)?;
+    let mut doubts = Doubts::default();
+    if let Ok(found) = tree.find(document, &path) {
+        doubts.add(source.shown_name(), &tree, &[Answered { document, path, found }]);
+    }
+    doubts.say();
     print_text(&with_line_break(text))?;
     Ok(Answer::Fine)
+}
+
+/// Values of `.env` files that programs read in different ways. One note is enough for all of them.
+#[derive(Default)]
+struct Doubts(Vec<(String, Note)>);
+
+impl Doubts {
+    fn add(&mut self, file: &str, tree: &Tree, found: &[Answered]) {
+        let notes = found.iter().filter_map(|one| tree.doubt_in_env(one.found.value));
+        self.0.extend(notes.map(|note| (file.to_string(), note)));
+    }
+
+    fn say(&self) {
+        match self.0.as_slice() {
+            [] => {}
+            [(file, note)] => say_notes(file, [note]),
+            several => say_note(format!(
+                "programs read {} of these values in different ways, get for a single one says why",
+                several.len()
+            )),
+        }
+    }
 }
 
 /// A single value without its quotes, a map or a list as it is in the file.
@@ -137,8 +167,11 @@ fn with_line_break(mut text: String) -> String {
 }
 
 fn print_several(call: &Call, question: &Question) -> Result<Answer> {
-    let (mut text, mut left_out) = (String::new(), LeftOut::default());
+    let (mut text, mut left_out, mut doubts) = (String::new(), LeftOut::default(), Doubts::default());
     let mut rest = question.ask(|file| {
+        if !call.has("path-only") {
+            doubts.add(file.name, file.tree, &file.found);
+        }
         if call.has("path-only") {
             text += &paths(file, question.is_folder);
             return Ok(());
@@ -170,6 +203,7 @@ fn print_several(call: &Call, question: &Question) -> Result<Answer> {
         }
         Ok(())
     })?;
+    doubts.say();
     print_text(&text)?;
     match left_out.first.take() {
         Some(failure) if text.is_empty() => rest.add(failure),

@@ -25,6 +25,8 @@ pub(super) struct FileChange {
     pub(super) before: String,
     pub(super) after: Changed,
     pub(super) values: Vec<ChangedValue>,
+    /// The values of a `.env` file are never shown.
+    pub(super) is_env: bool,
 }
 
 /// A document or an entry that is meant and does not have the value.
@@ -449,6 +451,7 @@ impl Changing<'_> {
             before: self.source.text.clone(),
             after,
             values,
+            is_env: self.tree.is_env(),
         }))
     }
 
