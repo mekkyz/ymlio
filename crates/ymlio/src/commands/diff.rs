@@ -8,8 +8,8 @@ use crate::output::{Colour, Ink, print_bytes, say, say_note};
 use crate::preview::Changes;
 use clap::{Arg, Command};
 use ymlio_core::compare::{Data, Difference, MOST_DIFFERENCES, Report, Shown, What, compare};
-use ymlio_core::json;
 use ymlio_core::text::visible;
+use ymlio_core::{is_env_name, json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "diff",
@@ -115,7 +115,9 @@ fn run_for_git(call: &Call, (name, old): (&str, &str), (new_name, new): (&str, &
         Ok(report) => print_report(&report)?,
         Err(failure) => {
             failure.messages.iter().for_each(|message| say_note(&message.text));
-            Changes::new(&old.text, &new.text).print_lines(name)?;
+            if !is_env_name(name) && !is_env_name(new_name) {
+                Changes::new(&old.text, &new.text).print_lines(name)?;
+            }
         }
     }
     Ok(Answer::Fine)
@@ -125,8 +127,14 @@ fn compare_files(old: &Source, new: &Source) -> Result<Report> {
     let trees = (old.tree_beside(new)?, new.tree_beside(old)?);
     let data =
         |source: &Source, tree| Data::read(tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()));
+    let has_passwords = trees.0.is_env() || trees.1.is_env();
     let (old, new) = (data(old, &trees.0)?, data(new, &trees.1)?);
-    Ok(compare(&old, &new))
+    let mut report = compare(&old, &new);
+    if has_passwords {
+        let differences = report.differences.into_iter();
+        report.differences = differences.map(Difference::without_values).collect();
+    }
+    Ok(report)
 }
 
 fn print_report(report: &Report) -> Result<()> {
@@ -161,7 +169,9 @@ pub(super) fn json_list(differences: &[Difference], space: &str) -> String {
         }
         fields.push(format!("\"path\": {}", json::string(&difference.path.to_string())));
         let mut add = |name: &str, shown: &Shown| {
-            fields.push(format!("\"{name}\": {}", json::string(&shown.text)));
+            if !shown.text.is_empty() {
+                fields.push(format!("\"{name}\": {}", json::string(&shown.text)));
+            }
             if let Some(place) = shown.place {
                 fields.push(format!("\"{name}_line\": {}", place.line));
             }

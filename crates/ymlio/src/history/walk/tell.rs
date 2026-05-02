@@ -305,9 +305,17 @@ impl Walk<'_> {
         let entry = alias.unwrap_or(entry);
         let (line, lines) = snapshot.lines(entry);
         let is_single = matches!(entry.content.shape, Shape::Single | Shape::Comment);
+        // no value of a .env file is shown, because it is often a password
+        let is_hidden = snapshot.is_env() && entry.is_value;
+        let is_shown = !snapshot.is_env();
         Piece {
-            value: is_single.then(|| self.names.text(entry.written).to_string()),
-            raw: snapshot.raw_value(entry).to_string(),
+            is_hidden,
+            value: (is_single && is_shown).then(|| self.names.text(entry.written).to_string()),
+            raw: if is_shown {
+                snapshot.raw_value(entry).to_string()
+            } else {
+                String::new()
+            },
             type_name: type_name(snapshot, entry, self.names).to_string(),
             values: if entry.is_value {
                 1
@@ -315,7 +323,7 @@ impl Walk<'_> {
                 snapshot.values(entry.path, self.names).count()
             },
             line,
-            lines: if self.has_lines {
+            lines: if self.has_lines && is_shown {
                 lines.to_string()
             } else {
                 String::new()

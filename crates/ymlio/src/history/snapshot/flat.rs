@@ -304,6 +304,8 @@ impl<'run, 'text> Flat<'run, 'text> {
                 let value = self.tree.value(node);
                 let (form, other) = if let Some(meaning) = self.tree.meaning_in_toml(node) {
                     (form_in_toml(meaning), self.tree.one_spelling_in_toml(node))
+                } else if self.tree.is_env() {
+                    (Form::Text, self.tree.one_spelling_in_env(node))
                 } else if self.tree.node(node).is_plain() {
                     one_spelling(&value)
                 } else {

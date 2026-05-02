@@ -520,6 +520,9 @@ fn describe(change: &Change) -> What {
             What::one(format!("what {new} stands for"))
         }
         (None, ChangeKind::Changed | ChangeKind::Comment) if change.old.is_some() && change.new.is_some() => {
+            if old.is_empty() && new.is_empty() {
+                return What::one(String::new());
+            }
             What::pair(old, new)
         }
         (None, ChangeKind::Comment) if change.new.is_none() => What::one(format!("{old} (removed)")),
@@ -564,6 +567,9 @@ fn is_alias(piece: &Piece) -> bool {
 }
 
 fn show(piece: &Piece) -> String {
+    if piece.is_hidden {
+        return String::new();
+    }
     let count = |word: &str| format!("a {word} with {}", plural(piece.values, "value"));
     match (&piece.value, piece.type_name.as_str()) {
         (None, _) if piece.values == 1 && !piece.raw.contains(['\n', ':', '-']) => clean(&piece.raw),
@@ -770,7 +776,7 @@ impl Json {
         self.open('{');
         self.optional("value", piece.value.as_deref());
         self.text("type", &piece.type_name);
-        self.text("raw", &piece.raw);
+        self.optional("raw", (!piece.is_hidden).then_some(piece.raw.as_str()));
         self.number("values", piece.values);
         self.number("line", piece.line);
         if !piece.lines.is_empty() {

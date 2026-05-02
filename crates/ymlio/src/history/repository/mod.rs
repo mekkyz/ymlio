@@ -13,7 +13,7 @@ use folders::ChangedFile;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::rc::{Rc, Weak};
-use ymlio_core::{Problem, Result, is_toml_name};
+use ymlio_core::{Problem, Result, is_env_name, is_toml_name};
 
 const MOST_RECENT: usize = 64;
 
@@ -124,7 +124,7 @@ pub(super) struct Repository {
     files: HashMap<Rc<str>, FileId>,
     file_list: Vec<(Rc<str>, FileHistory)>,
     /// By the id of the content, and whether the name is one of TOML.
-    snapshots: HashMap<(String, bool), Weak<Snapshot>>,
+    snapshots: HashMap<(String, &'static str), Weak<Snapshot>>,
     /// The last ones stay, because the next commit often asks for them again.
     recent: VecDeque<Rc<Snapshot>>,
     disk: Option<Disk>,
@@ -136,6 +136,17 @@ pub(super) struct Repository {
     content_ids: HashMap<(FileId, CommitId), Option<String>>,
     /// The last commit and always the first parent before it.
     main_line: Option<HashSet<CommitId>>,
+}
+
+/// The same content can be read in another way with another name.
+pub(super) fn language_of(name: &str) -> &'static str {
+    if is_toml_name(name) {
+        "TOML"
+    } else if is_env_name(name) {
+        ".env"
+    } else {
+        "YAML"
+    }
 }
 
 impl Repository {
@@ -476,7 +487,7 @@ impl Repository {
         names: &mut Names,
         reading: Reading,
     ) -> Version {
-        let id = (id, is_toml_name(name));
+        let id = (id, language_of(name));
         if let Some(known) = self.snapshots.get(&id).and_then(Weak::upgrade) {
             return Version::Readable(known);
         }
@@ -502,7 +513,7 @@ impl Repository {
         names: &mut Names,
         reading: Reading,
     ) -> Result<Version> {
-        let known = self.snapshots.get(&(id.to_string(), is_toml_name(name)));
+        let known = self.snapshots.get(&(id.to_string(), language_of(name)));
         if let Some(known) = known.and_then(Weak::upgrade) {
             return Ok(Version::Readable(known));
         }

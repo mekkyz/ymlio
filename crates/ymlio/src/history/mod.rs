@@ -17,14 +17,14 @@ mod walk;
 use address::Address;
 use names::{Names, PathId, Step, Wanted};
 use past::{Past, Start};
-use repository::{CommitId, FileId, NOT_COMMITTED, Repository, Version, short_id};
+use repository::{CommitId, FileId, NOT_COMMITTED, Repository, Version, language_of, short_id};
 use snapshot::{Reading, Snapshot};
 use std::collections::{BTreeSet, HashMap};
 use std::hash::RandomState;
 use std::rc::Rc;
 use walk::{Aim, Before, End, Event, LeftOut, Walk};
 use ymlio_core::text::excerpt;
-use ymlio_core::{Json, Problem, Result, is_toml_name};
+use ymlio_core::{Json, Problem, Result, is_env_name};
 
 pub(crate) use git::{find_program, git_stopped};
 pub(crate) use names::has_key_number;
@@ -478,11 +478,12 @@ fn no_readable_version(walk: &Walk) -> Problem {
 }
 
 fn skipped_language(walk: &Walk) -> &'static str {
-    let is_toml = |(file, _): &(FileId, CommitId)| is_toml_name(walk.repository.name(*file));
-    let count = walk.skipped.keys().filter(|version| is_toml(version)).count();
-    match count {
-        0 => "YAML",
-        _ if count == walk.skipped.len() => "TOML",
+    let language = |(file, _): &(FileId, CommitId)| language_of(walk.repository.name(*file));
+    let languages: BTreeSet<_> = walk.skipped.keys().map(language).collect();
+    match (languages.first(), languages.len()) {
+        (Some(language), 1) => language,
+        (None, _) => "YAML",
+        _ if languages.contains(".env") => "YAML or .env",
         _ => "YAML or TOML",
     }
 }
@@ -547,8 +548,11 @@ impl Builder<'_, '_> {
         };
         let mut merges: Vec<(&LeftOut, BTreeSet<String>)> = Vec::new();
         for one in self.walk.left_out.iter().filter(is_late) {
+            let is_env = is_env_name(self.walk.repository.name(one.file));
             let value = excerpt(&one.value);
             let value = match one.path {
+                Some(path) if is_env => format!("another value of {}", self.walk.names.show(path).1),
+                None if is_env => "another value".into(),
                 Some(path) => format!("{} {value}", self.walk.names.show(path).1),
                 None => value,
             };

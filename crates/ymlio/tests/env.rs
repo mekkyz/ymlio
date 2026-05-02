@@ -142,6 +142,34 @@ fn lint_finds_double_names_and_lines_that_nobody_can_read() {
 }
 
 #[test]
+fn diff_and_log_name_what_changed() {
+    let place = place();
+    place.write(
+        "new.env",
+        &ENV.replace("hunter2 x", "other").replace("DEBUG=", "MORE='1'"),
+    );
+    let run = place.run(&["diff", ".env", "new.env"]);
+    assert_eq!((run.code, run.output.as_str()), (1, "~ SECRET\n- DEBUG\n+ MORE\n"));
+    place.write("same.env", "A=1\n");
+    place.write("quoted.env", "export A='1' # c\n");
+    place
+        .run(&["diff", "same.env", "quoted.env"])
+        .says(0, &["no difference"]);
+    git(&place, &["init", "-q"]);
+    git(&place, &["add", "-f", ".env"]);
+    git(&place, &["commit", "-qm", "first"]);
+    place.write(".env", &ENV.replace("hunter2 x", "hunter12"));
+    git(&place, &["commit", "-qam", "second"]);
+    let run = place.run(&["log", ".env", "SECRET"]);
+    run.says(0, &[]);
+    assert!(
+        run.output.contains("changed") && run.output.contains("second"),
+        "{}",
+        run.output
+    );
+}
+
+#[test]
 fn other_commands_say_that_they_cannot() {
     let place = place();
     for arguments in [
@@ -231,6 +259,16 @@ fn no_value_is_shown_unless_get_asks_for_it() {
         "lint odd.env open.env twice.env --repair",
         "lint odd.env --repair",
         "lint open.env --repair",
+        "diff .env new.env",
+        "diff new.env a.yml",
+        "diff open.env .env",
+        "log .env",
+        "log .env SECRET",
+        "log .env SECRET --patch",
+        "log .env '' --patch",
+        "log .env '' --comments",
+        "log .env:5",
+        "log twice.env",
         "validate .env",
         "check .env",
         "sort .env",
