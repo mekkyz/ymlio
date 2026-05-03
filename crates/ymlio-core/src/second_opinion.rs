@@ -1,6 +1,6 @@
 //! Checks our reading with an independent parser, because two parsers of our own could share a mistake.
 
-use crate::problem::Result;
+use crate::problem::{Problem, Result};
 use crate::tree::Tree;
 
 /// The answer of the second parser. Different data is an error, not an opinion.
@@ -32,10 +32,22 @@ pub fn ask(_tree: &Tree) -> Result<SecondOpinion> {
 pub fn ask(tree: &Tree) -> Result<SecondOpinion> {
     match tree.language() {
         Some(crate::toml::Language::Toml) => return crate::toml::second_opinion::compare(tree),
-        Some(crate::toml::Language::Hcl) => return crate::toml::hcl_second::compare(tree),
+        Some(_) => return crate::toml::hcl_second::compare(tree),
         None => {}
     }
     granit::compare(tree)
+}
+
+/// A mistake that only the second parser finds. For HCL, because our reader takes an expression as it is.
+#[cfg(feature = "second-opinion")]
+pub(crate) fn mistake(tree: &Tree) -> Option<Problem> {
+    let is_read = tree.is_hcl() && tree.problems().is_empty();
+    is_read.then(|| crate::toml::hcl_second::mistake(tree)).flatten()
+}
+
+#[cfg(not(feature = "second-opinion"))]
+pub(crate) fn mistake(_tree: &Tree) -> Option<Problem> {
+    None
 }
 
 #[cfg(feature = "second-opinion")]

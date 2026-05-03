@@ -27,7 +27,7 @@ struct Plan {
 pub(crate) fn set(language: Language, text: &str, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
     let tree = language.parse(text).valid()?;
     let plan = match tree.find(0, path) {
-        Err(problem) if problem.is_missing() && language == Language::Hcl => {
+        Err(problem) if problem.is_missing() && language.is_hcl() => {
             let message = format!("{}, and a new one cannot be added to HCL yet", problem.message);
             return Err(Problem { message, ..problem });
         }
@@ -247,7 +247,7 @@ const NORMAL: Quotes = Quotes {
 fn new_value(tree: &Tree, old: Option<NodeId>, value: &str, read_as: ReadAs) -> Result<Value> {
     let newline = first_break(tree.text());
     let old = old.map(|old| tree.raw(tree.node(old).span));
-    if tree.language() == Some(Language::Hcl) {
+    if tree.is_hcl() {
         return new_expression(old, value, read_as, newline);
     }
     let quotes = old.filter(|old| old.starts_with(['"', '\''])).map(Quotes::of);
@@ -802,7 +802,7 @@ fn remove(tree: &Tree, path: &Path) -> Result<Plan> {
 /// All headers and lines that make up a value, empty for a part of a line.
 fn lines_of(tree: &Tree, target: NodeId) -> Vec<Edit> {
     let text = tree.text();
-    if tree.language() == Some(Language::Hcl) {
+    if tree.is_hcl() {
         let mut parts: Vec<Span> = Vec::new();
         for statement in tree
             .statements()

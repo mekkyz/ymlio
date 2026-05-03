@@ -102,7 +102,7 @@ impl<'text> Reader<'text> {
         }
         match self.layout.language {
             Language::Toml => self.read(root),
-            Language::Hcl => self.read_hcl(root),
+            _ => self.read_hcl(root),
         }
     }
 
@@ -259,7 +259,7 @@ impl<'text> Reader<'text> {
         let raw = self.text.get(node.span.range()).unwrap_or_default();
         match self.layout.language {
             Language::Toml => value(node, raw).into_owned(),
-            Language::Hcl => hcl::value(node, raw).into_owned(),
+            _ => hcl::value(node, raw).into_owned(),
         }
     }
 

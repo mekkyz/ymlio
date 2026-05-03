@@ -163,17 +163,23 @@ fn a_new_value_changes_nothing_else() {
 
 #[test]
 fn only_a_text_that_is_no_hcl_can_be_yaml() {
-    for (text, expected) in [
-        ("a: 1\n", None),
-        ("- a\n- b\n", None),
-        ("a = 1\n", Some(Language::Hcl)),
-        ("a {\n}\n", Some(Language::Hcl)),
-        ("a { b: 1 }\n", Some(Language::Hcl)),
-        ("a = \"b: c\n", Some(Language::Hcl)),
-        ("", Some(Language::Hcl)),
+    for (text, is_hcl) in [
+        ("a: 1\n", false),
+        ("- a\n- b\n", false),
+        ("a = 1\n", true),
+        ("a {\n}\n", true),
+        ("a { b: 1 }\n", true),
+        ("a = \"b: c\n", true),
+        ("", true),
     ] {
-        for name in ["main.tf", "x.tfvars", "x.hcl"] {
-            assert_eq!(Language::of(name, text), expected, "{text:?}");
+        for (name, language) in [
+            ("main.tf", Language::Terraform),
+            ("main.tofu", Language::Terraform),
+            ("x.tfvars", Language::TerraformVariables),
+            ("x.tfvars.example", Language::TerraformVariables),
+            ("a/terragrunt.HCL", Language::Hcl),
+        ] {
+            assert_eq!(Language::of(name, text), is_hcl.then_some(language), "{name} {text:?}");
         }
         assert_eq!(Language::of("x.yml", text), None);
     }
@@ -258,4 +264,44 @@ fn the_second_parser_reads_the_same() {
     let found = tree.find(0, &path("resource.aws_instance.web.count")).unwrap().value;
     tree.nodes[found].span.end -= 1;
     assert_eq!(ask(&tree).unwrap_err().code, "second-opinion");
+}
+
+/// The lines and rules that lint finds.
+fn findings(text: &str) -> Vec<String> {
+    let report = lint_other(Language::Terraform, text.as_bytes(), &[]).unwrap();
+    let show = |finding: &crate::lint::Finding| format!("{} {}", finding.place.line, finding.rule);
+    report.findings.iter().map(show).collect()
+}
+
+#[test]
+fn a_mistake_in_a_long_text_is_found_too() {
+    assert_eq!(findings("a = <<EOT\n${b ?\n\"c\nd\" : e}\nEOT\n"), ["3 syntax"]);
+    assert_eq!(findings("a = <<EOT\n$${b\n%{ if b }x%{ endif }\nEOT\n"), [""; 0]);
+}
+
+#[cfg(feature = "second-opinion")]
+#[test]
+fn lint_asks_the_second_parser_too() {
+    for (text, expected) in [
+        ("a = 1\nb = 1 +\n", vec!["2 syntax"]),
+        ("a { b { c = 1 } }\n", vec!["1 syntax"]),
+        ("a = var.x y\n", vec!["1 syntax"]),
+        ("a = <<EOT\n${b\nEOT\n", vec!["2 syntax"]),
+        ("a = { b = 1, b = 2 }\n", vec!["1 duplicate-key"]),
+        ("a = <<EOT\nEOT\nb = <<EOT\nEOT\n", vec![]),
+        (MAIN, vec![]),
+    ] {
+        assert_eq!(findings(text), expected, "{text:?}");
+    }
+}
+
+#[cfg(feature = "second-opinion")]
+#[test]
+fn an_empty_long_text_does_not_end_at_a_later_mark() {
+    for text in [
+        "a = <<EOT\nEOT\n\nb = <<-EOT\n  x\n  EOT\n",
+        "a = <<-EÖT\r\n  EÖT\r\nb = <<EÖT\r\nx\r\nEÖT\r\n",
+    ] {
+        assert_eq!(ask(&parse_hcl(text)), Ok(SecondOpinion::Agrees), "{text:?}");
+    }
 }

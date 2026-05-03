@@ -16,6 +16,7 @@ use crate::parser::template::has_marks;
 use crate::parser::{Options, Templates, parse_with};
 use crate::problem::{Note, Problem, Result};
 use crate::reader::read;
+use crate::second_opinion;
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
@@ -376,6 +377,7 @@ pub fn check(tree: &Tree) -> Vec<Finding> {
     // the parts of a table can be anywhere
     linter.scalars.sort_by_key(|scalar| scalar.span.start);
     linter.check_double_keys();
+    linter.check_with_second_parser();
     linter.check_merge_keys();
     linter.check_aliases();
     linter.check_hidden();
@@ -621,6 +623,19 @@ impl<'tree> Linter<'tree, '_> {
             );
             self.add(Rule::DuplicateKey, span, message, "Remove one of them or rename it.");
         }
+    }
+
+    fn check_with_second_parser(&mut self) {
+        // it also refuses a key that is there twice, which has a better message
+        if self.traps.iter().any(|trap| trap.rule == Rule::DuplicateKey) {
+            return;
+        }
+        let Some(problem) = second_opinion::mistake(self.tree) else {
+            return;
+        };
+        let at = problem.place.map_or(0, |place| place.offset);
+        let message = format!("This is not valid HCL: {}.", problem.message);
+        self.add(Rule::Syntax, Span::new(at, at), message, sentence(&problem.hint));
     }
 
     fn check_merge_keys(&mut self) {

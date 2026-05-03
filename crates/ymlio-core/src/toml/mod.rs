@@ -52,17 +52,20 @@ pub enum Language {
     /// `.toml`
     #[default]
     Toml,
-    /// Terraform, OpenTofu and others.
+    /// `.hcl`, as in Terragrunt, Packer and Nomad.
     Hcl,
+    /// `.tf`, which has only blocks at the top.
+    Terraform,
+    /// `.tfvars`, which has only values at the top.
+    TerraformVariables,
 }
 
 impl Language {
     /// The language of a file by its name, `None` for YAML. A text that only YAML can read stays YAML, as in 1.0.
     pub fn of(name: &str, text: &str) -> Option<Language> {
         let language = match () {
-            () if is_hcl_name(name) => Language::Hcl,
             () if is_toml_name(name) => Language::Toml,
-            () => return None,
+            () => hcl::language_of(name)?,
         };
         let is_other = language.parse(text).problems().is_empty() || !is_yaml_collection(text);
         is_other.then_some(language)
@@ -77,8 +80,12 @@ impl Language {
     pub fn name(self) -> &'static str {
         match self {
             Language::Toml => "TOML",
-            Language::Hcl => "HCL",
+            _ => "HCL",
         }
+    }
+
+    pub(crate) fn is_hcl(self) -> bool {
+        self != Language::Toml
     }
 }
 
@@ -86,7 +93,7 @@ impl Language {
 pub(crate) fn value<'text>(language: Language, node: &Node, raw: &'text str) -> Cow<'text, str> {
     match language {
         Language::Toml => scalar::value(node, raw),
-        Language::Hcl => hcl::value(node, raw),
+        _ => hcl::value(node, raw),
     }
 }
 
@@ -94,7 +101,7 @@ pub(crate) fn value<'text>(language: Language, node: &Node, raw: &'text str) -> 
 fn kind_of(language: Language, raw: &str) -> &'static str {
     match language {
         Language::Toml => scalar::type_of(raw).map_or("", scalar::Type::name),
-        Language::Hcl => hcl::kind_of(raw),
+        _ => hcl::kind_of(raw),
     }
 }
 
@@ -144,10 +151,13 @@ impl Tree<'_> {
         self.toml.as_ref().map(|layout| layout.language)
     }
 
+    pub(crate) fn is_hcl(&self) -> bool {
+        self.language().is_some_and(Language::is_hcl)
+    }
+
     /// True for `name { }` in HCL.
     pub(crate) fn is_block(&self, id: NodeId) -> bool {
-        let is_hcl = self.language() == Some(Language::Hcl);
-        is_hcl && self.origin(id) == Some(Origin::Header) && self.parent(id).is_some()
+        self.is_hcl() && self.origin(id) == Some(Origin::Header) && self.parent(id).is_some()
     }
 
     pub(crate) fn statements(&self) -> &[Statement] {

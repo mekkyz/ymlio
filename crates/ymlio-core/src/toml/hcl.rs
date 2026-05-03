@@ -18,11 +18,18 @@ pub fn parse_hcl(text: &str) -> Tree<'_> {
 
 /// True for the names of Terraform, OpenTofu, Terragrunt, Packer and Nomad files.
 pub fn is_hcl_name(name: &str) -> bool {
+    language_of(name).is_some()
+}
+
+pub(super) fn language_of(name: &str) -> Option<Language> {
     let name = name.strip_suffix(".example").unwrap_or(name);
-    let end = name.rsplit_once('.').map_or("", |(_, end)| end);
-    ["tf", "tfvars", "tofu", "hcl"]
-        .iter()
-        .any(|known| end.eq_ignore_ascii_case(known))
+    let (_, end) = name.rsplit_once('.')?;
+    match end.to_ascii_lowercase().as_str() {
+        "tf" | "tofu" => Some(Language::Terraform),
+        "tfvars" => Some(Language::TerraformVariables),
+        "hcl" => Some(Language::Hcl),
+        _ => None,
+    }
 }
 
 /// The name at the start, as in `for_each`.
@@ -122,6 +129,16 @@ fn heredoc(text: &str, at: usize) -> Option<Heredoc> {
     None
 }
 
+/// Finds a mistake in the `${ }` of its lines.
+fn check_templates(text: &str, heredoc: &Heredoc, depth: usize) -> Read {
+    let body = slice(text, 0, heredoc.last_line);
+    let mut at = heredoc.body;
+    while at < body.len() {
+        at = after_letter(body, at, depth)?;
+    }
+    Ok(())
+}
+
 struct Skipped {
     /// The end of the last thing that is no blank and no comment.
     end: usize,
@@ -152,7 +169,10 @@ fn skip(text: &str, start: usize, ends: &[u8], depth: usize) -> Read<Skipped> {
             }
             b'"' => quote_end(text, at, depth)?,
             b'<' if text.get(at..).is_some_and(|rest| rest.starts_with("<<")) => match heredoc(text, at) {
-                Some(found) => found.end,
+                Some(found) => {
+                    check_templates(text, &found, depth)?;
+                    found.end
+                }
                 None => {
                     return wrong(
                         at,

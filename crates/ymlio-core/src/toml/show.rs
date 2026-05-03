@@ -2,7 +2,7 @@
 
 use super::data::Data;
 use super::hcl::shown_block;
-use super::{Language, Origin, parse_toml};
+use super::{Origin, parse_toml};
 use crate::cut::Shown;
 use crate::lines::{line_start_of_text, next_line, slice};
 use crate::path::Path;
@@ -20,7 +20,7 @@ pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
             single: (!node.is_collection()).then(|| tree.value(value).into_owned()),
         });
     }
-    if tree.language() == Some(Language::Hcl) && !path.is_empty() {
+    if tree.is_hcl() && !path.is_empty() {
         let is_block = node.kind == Kind::Map && node.style == Style::Block;
         if is_block && tree.origin(value) == Some(Origin::Header) {
             let text = shown_block(tree.raw(node.span));

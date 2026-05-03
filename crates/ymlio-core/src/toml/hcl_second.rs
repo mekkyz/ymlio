@@ -3,7 +3,7 @@
 use super::{Origin, hcl::kind_of};
 use crate::problem::{Problem, Result};
 use crate::second_opinion::SecondOpinion;
-use crate::text::Span;
+use crate::text::{Span, offset};
 use crate::tree::{Kind, NodeId, Style, Tree};
 use hcl_edit::Span as _;
 use hcl_edit::expr::{Expression, ObjectKey};
@@ -14,9 +14,44 @@ use std::collections::HashMap;
 /// Its path, its kind, where it is, and its text if it has no `${ }`.
 type Place = (Vec<String>, &'static str, Span, String);
 
+/// The text for the other parser. It reads an empty `<<END` up to the next `END` further down, so there it gets quotes
+/// of the same length.
+fn text_of(tree: &Tree) -> String {
+    let mut text = tree.text().to_string();
+    for token in tree
+        .tokens()
+        .iter()
+        .filter(|token| is_empty_heredoc(tree.raw(token.span)))
+    {
+        text.replace_range(token.span.range(), &format!("\"{}\"", stand_in(tree.raw(token.span))));
+    }
+    text
+}
+
+fn is_empty_heredoc(raw: &str) -> bool {
+    raw.starts_with("<<") && raw.lines().count() == 2
+}
+
+/// What is between these quotes.
+fn stand_in(raw: &str) -> String {
+    let bytes = raw.bytes().skip(1).take(raw.len().saturating_sub(2));
+    bytes.map(|byte| if byte == b'\n' { '\n' } else { ' ' }).collect()
+}
+
+/// A mistake that only the other parser finds.
+pub(crate) fn mistake(tree: &Tree) -> Option<Problem> {
+    let text = text_of(tree);
+    let body = text.trim_start_matches(crate::text::BYTE_ORDER_MARK);
+    let error = hcl_edit::parser::parse_body(body).err()?;
+    let place = tree.place(offset(text.len() - body.len() + error.location().offset()));
+    let message = format!("a second parser cannot read this ({})", error.message());
+    Some(Problem::new("syntax", message, "check this line and the one above it").at(place))
+}
+
 pub(crate) fn compare(tree: &Tree) -> Result<SecondOpinion> {
-    let text = tree.text().trim_start_matches(crate::text::BYTE_ORDER_MARK);
-    let moved = tree.text().len() - text.len();
+    let whole = text_of(tree);
+    let text = whole.trim_start_matches(crate::text::BYTE_ORDER_MARK);
+    let moved = whole.len() - text.len();
     let body = match hcl_edit::parser::parse_body(text) {
         Ok(body) => body,
         Err(error) => {
@@ -82,10 +117,11 @@ fn of_tree(tree: &Tree, id: NodeId, path: &[String], places: &mut Vec<Place>) {
             let kind = kind_of(tree.raw(node.span));
             let value = tree.value(id);
             let is_plain = kind == "a text" && !has_template(&value);
-            let value = if node.style == Style::Literal {
-                without_margin(&value).into()
-            } else {
-                value
+            let raw = tree.raw(node.span);
+            let value = match node.style {
+                Style::Literal if is_empty_heredoc(raw) => stand_in(raw).into(),
+                Style::Literal => without_margin(&value).into(),
+                _ => value,
             };
             let value = if is_plain {
                 value.replace("$${", "${").replace("%%{", "%{")
