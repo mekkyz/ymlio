@@ -1334,3 +1334,30 @@ fn the_call_stands_in_no_help() {
         assert!(!place.run(arguments).output.contains("--library"), "{arguments:?}");
     }
 }
+
+/// Only `get` gives a value, and every value is a text.
+#[test]
+fn an_env_file_gives_a_value_only_to_get() {
+    let ask_env = |fields: &str| {
+        let text = string("export PORT=80 # x\nSECRET='hunter2'\n");
+        let fields = format!("\"file\": \".env\", \"text\": {text}, \"document\": null, {fields}");
+        ask(&Workplace::new(&[]), &fields)
+    };
+    let change = |step: &str| {
+        ask_env(&format!(
+            "\"do\": \"change\", \"steps\": [{step}], \"create\": false, \"replace\": false, \"yaml\": false"
+        ))
+    };
+    assert_eq!(
+        ask_env("\"do\": \"get\", \"path\": \"PORT\"").0.trim(),
+        "{\"value\": \"80\"}"
+    );
+    let paths = ask_env("\"do\": \"paths\", \"path\": \"\"");
+    assert_eq!(paths.at("entries[1].path"), "SECRET");
+    assert!(!paths.0.contains("hunter2"), "{}", paths.0);
+    let expected = "export PORT=8080 # x\nSECRET='hunter2'\n";
+    assert_eq!(change(&set("PORT", "8080")).at("text"), expected);
+    assert_eq!(change(&set("PORT", "\"8080\"")).at("text"), expected);
+    assert_eq!(change(&delete("SECRET")).at("text"), "export PORT=80 # x\n");
+    change(&set("PORT", "[1]")).fails(".env: PORT: a .env file holds only single texts", "null", false);
+}
