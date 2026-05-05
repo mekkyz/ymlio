@@ -44,8 +44,15 @@ pub(crate) fn mistake(tree: &Tree) -> Option<Problem> {
     let body = text.trim_start_matches(crate::text::BYTE_ORDER_MARK);
     let error = hcl_edit::parser::parse_body(body).err()?;
     let place = tree.place(offset(text.len() - body.len() + error.location().offset()));
-    let message = format!("a second parser cannot read this ({})", error.message());
-    Some(Problem::new("syntax", message, "check this line and the one above it").at(place))
+    // such as merge({ a = 1, a = 2 }), which HashiCorp's own parser takes
+    let problem = if error.message().contains("redefined object key") {
+        let message = "the same key is twice in one map here, so one of the two values is lost";
+        Problem::new("double-key", message, "remove one of them or rename it")
+    } else {
+        let message = format!("a second parser cannot read this ({})", error.message());
+        Problem::new("syntax", message, "check this line and the one above it")
+    };
+    Some(problem.at(place))
 }
 
 pub(crate) fn compare(tree: &Tree) -> Result<SecondOpinion> {

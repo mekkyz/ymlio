@@ -634,8 +634,11 @@ impl<'tree> Linter<'tree, '_> {
             return;
         };
         let at = problem.place.map_or(0, |place| place.offset);
-        let message = format!("This is not valid HCL: {}.", problem.message);
-        self.add(Rule::Syntax, Span::new(at, at), message, sentence(&problem.hint));
+        let (rule, message) = match problem.code {
+            "double-key" => (Rule::DuplicateKey, sentence(&problem.message)),
+            _ => (Rule::Syntax, format!("This is not valid HCL: {}.", problem.message)),
+        };
+        self.add(rule, Span::new(at, at), message, sentence(&problem.hint));
     }
 
     fn check_merge_keys(&mut self) {

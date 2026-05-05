@@ -288,6 +288,7 @@ fn lint_asks_the_second_parser_too() {
         ("a = var.x y\n", vec!["1 syntax"]),
         ("a = <<EOT\n${b\nEOT\n", vec!["2 syntax"]),
         ("a = { b = 1, b = 2 }\n", vec!["1 duplicate-key"]),
+        ("a = 1\nc = f({ b = 1, b = 2 })\n", vec!["2 duplicate-key"]),
         ("a = <<EOT\nEOT\nb = <<EOT\nEOT\n", vec![]),
         (MAIN, vec![]),
     ] {
