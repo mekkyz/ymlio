@@ -78,6 +78,12 @@ fn get_shows_what_is_asked_for() {
     place
         .run(&["get", ".env", "URL"])
         .says(0, &["line 6", "different ways"]);
+    let run = place.run(&["get", "**/.env*", "PORT", "--format", "json"]);
+    let has = |value: &str| {
+        run.output
+            .contains(&format!("\"value\": \"{value}\", \"data\": \"{value}\""))
+    };
+    assert!(has("80") && has("81"), "{}", run.output);
     let run = place.run(&["get", ".env", "DEBUG", "--format", "json"]);
     assert!(run.output.contains("\"value\": \"\", \"data\": \"\""), "{}", run.output);
 }
@@ -94,6 +100,17 @@ fn many_files_change_together_but_not_the_examples() {
     assert_eq!(place.read("api/.env.example"), "PORT=\nTOKEN=hunter6\n");
     assert_eq!(place.read("api/.env/x.yml"), "PORT: 1\n");
     assert_eq!(place.read(".envrc"), "export PORT=1\n");
+    place
+        .run(&["set", "**/.env*", "NEW", "1"])
+        .says(2, &["none of the 2 files has NEW"]);
+    let arguments = ["set", "**/.env*", "NEW", "1", "--create"];
+    place
+        .run(&arguments)
+        .says(2, &["ymlio set '**/.env*' NEW <value> --create --where HOST"]);
+    place
+        .run(&[&arguments[..], &["--where", "HOST"]].concat())
+        .says(0, &[".env:11  NEW  new"]);
+    assert_eq!(place.read("api/.env.local"), "PORT=8080\nTOKEN=hunter5\n");
 }
 
 #[test]

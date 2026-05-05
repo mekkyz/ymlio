@@ -22,9 +22,13 @@ impl Entries {
     pub(super) fn new(is_outline: bool) -> Entries {
         Entries {
             is_outline,
-            is_for_names: true,
             ..Entries::default()
         }
+    }
+
+    /// For `paths`, which only shows the names in a `.env` file.
+    pub(super) fn only_names(&mut self) {
+        self.is_for_names = true;
     }
 
     /// Adds these values of a file, or none if one of them cannot be written.
@@ -114,7 +118,7 @@ pub(super) fn text_of<'tree>(tree: &'tree Tree, value: NodeId) -> Option<Cow<'tr
 pub(super) fn answer_as_json(
     question: &Question,
     is_outline: bool,
-    add: impl Fn(&mut Entries, &Answers) -> ymlio_core::Result<()>,
+    mut add: impl FnMut(&mut Entries, &Answers) -> ymlio_core::Result<()>,
 ) -> Result<Answer> {
     let mut entries = Entries::new(is_outline);
     let mut failures = Vec::new();

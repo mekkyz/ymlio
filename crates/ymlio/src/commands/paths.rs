@@ -71,9 +71,14 @@ fn run(call: &Call) -> Result<Answer> {
     let depth = depth_of(call)?;
     if let Some(question) = Question::of(call, &named, false)? {
         return if has_json {
-            answer_as_json(&question, depth.is_some(), |entries, file| {
+            let mut has_names = false;
+            let answer = answer_as_json(&question, depth.is_some(), |entries, file| {
+                entries.only_names();
+                has_names |= file.tree.is_env();
                 entries.add(file.name, file.tree, &single_values(file.tree, &file.found, depth))
-            })
+            });
+            say_hidden(has_names);
+            answer
         } else {
             print_several(&question, depth)
         };
@@ -97,6 +102,7 @@ fn run(call: &Call) -> Result<Answer> {
     };
     if has_json {
         let mut entries = Entries::new(depth.is_some());
+        entries.only_names();
         say_hidden(tree.is_env());
         let added = entries.add(source.shown_name(), &tree, &single_values(&tree, &found, depth));
         added.map_err(|problem| Failure::from(problem).in_file(source.shown_name()))?;

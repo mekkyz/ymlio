@@ -12,7 +12,7 @@ use crate::files::{Options, Planned};
 use crate::input::{STANDARD_INPUT, Source, settle, settle_folder, shown_name};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
-use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, no_yaml_in, stored_name};
+use crate::search::{FoundFile, asks_for_env, find_yaml, fixed_folder, is_pattern, no_yaml_in, stored_name};
 use crate::spelling::{as_condition, instead_of, no_language};
 use crate::writing::write_all;
 use std::path::Path as Folder;
@@ -36,7 +36,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     }
     if request.options.creates_path && !request.choice.has_conditions() && !request.steps.iter().all(Work::has_star) {
         let message = "--create needs --where or a [*] for several files, so that not every file gets the new value";
-        let around = request.steps.iter().find_map(around_in_toml(word));
+        let around = request.steps.iter().find_map(example_condition(word));
         let condition = around.unwrap_or_else(|| "kind=Deployment".into());
         let command = call.with(&format!("--where {condition}"));
         return Err(Failure::wrong_use(message).tip(example(format!("such as {command}"))));
@@ -204,10 +204,13 @@ fn prepare(call: &Call, file: &FoundFile, request: &Request, count: &mut Count) 
     changing.prepare(count)
 }
 
-/// The table that gets a new key, for a pattern such as `*.toml`. TOML has no `kind` to choose files by.
-fn around_in_toml(word: &str) -> impl Fn(&Work) -> Option<String> {
-    let is_toml = is_toml_name(word);
+/// What `--where` can ask for, for a pattern such as `*.toml` or `.env*`. These files have no `kind` to choose them by.
+fn example_condition(word: &str) -> impl Fn(&Work) -> Option<String> {
+    let (is_toml, is_env) = (is_toml_name(word), asks_for_env(word));
     move |work| {
+        if is_env {
+            return Some("HOST".into());
+        }
         let Work::Set { wanted, .. } = work else { return None };
         let path: Path = wanted.address().filter(|_| is_toml)?.to_string().parse().ok()?;
         let around = path.split_last()?.0.to_string();
@@ -248,7 +251,7 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
         let address = first.parse().ok();
         let condition = address.and_then(|address| as_condition(call, first, &address));
         let failure = failure.tip("check the path with 'ymlio paths FILE'");
-        let around = request.steps.iter().find_map(around_in_toml(word));
+        let around = request.steps.iter().find_map(example_condition(word));
         let adds_it = |around| {
             let command = call.with(&format!("--create --where {around}"));
             example(format!("{command} adds it to every file with {around}"))
