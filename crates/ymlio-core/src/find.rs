@@ -134,6 +134,11 @@ impl Tree<'_> {
                     problem("no-such-item", message, "the first one is [0] and a new one is [+]")
                 }
             },
+            (Kind::Map, None, Some(Position::End)) if self.is_block(collection) => problem(
+                "no-such-item",
+                "[+] is a new block, so it has no value yet".into(),
+                "use a number such as [0]",
+            ),
             (Kind::List, _, Some(Position::End)) => problem(
                 "no-such-item",
                 "[+] is a new item, so it has no value yet".into(),

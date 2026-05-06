@@ -75,21 +75,24 @@ impl Data {
         true
     }
 
-    /// Several blocks of the same name are a list in HCL, and a single one is none.
-    pub(super) fn one_block(&mut self, path: &Path) {
+    fn at(&mut self, path: &Path) -> Option<&mut Data> {
         let mut here = self;
         for step in path.steps() {
-            let next = match here {
+            here = match here {
                 Data::Map(entries) => step.as_key().and_then(|key| entries.get_mut(key)),
                 Data::List(items) => match step.as_position() {
                     Some(Position::At(index)) => items.get_mut(index),
                     _ => None,
                 },
                 Data::Single(..) => None,
-            };
-            let Some(next) = next else { return };
-            here = next;
+            }?;
         }
+        Some(here)
+    }
+
+    /// Several blocks of the same name are a list in HCL, and a single one is none.
+    pub(super) fn one_block(&mut self, path: &Path) {
+        let Some(here) = self.at(path) else { return };
         if let Data::List(items) = here
             && items.len() == 1
             && let Some(only) = items.pop()
@@ -98,23 +101,20 @@ impl Data {
         }
     }
 
+    /// The other way round, before a second block comes.
+    pub(super) fn several_blocks(&mut self, path: &Path) {
+        let Some(here) = self.at(path) else { return };
+        if matches!(here, Data::Map(_)) {
+            let only = std::mem::replace(here, Data::List(Vec::new()));
+            *here = Data::List(vec![only]);
+        }
+    }
+
     pub(super) fn delete(&mut self, path: &Path) -> bool {
         let Some((around, last)) = path.split_last() else {
             return false;
         };
-        let mut here = self;
-        for step in around.steps() {
-            let next = match here {
-                Data::Map(entries) => step.as_key().and_then(|key| entries.get_mut(key)),
-                Data::List(items) => match step.as_position() {
-                    Some(Position::At(index)) => items.get_mut(index),
-                    _ => None,
-                },
-                Data::Single(..) => None,
-            };
-            let Some(next) = next else { return false };
-            here = next;
-        }
+        let Some(here) = self.at(&around) else { return false };
         match (here, last.as_position()) {
             (Data::Map(entries), _) => last.as_key().is_some_and(|key| entries.remove(key).is_some()),
             (Data::List(items), Some(Position::At(index))) if index < items.len() => {

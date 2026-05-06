@@ -3,6 +3,7 @@
 mod data;
 mod edit;
 mod hcl;
+mod hcl_add;
 #[cfg(feature = "second-opinion")]
 pub(crate) mod hcl_second;
 #[cfg(test)]

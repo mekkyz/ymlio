@@ -4,6 +4,7 @@ use super::reader::{Read, Reader, wrong};
 use super::scalar::unescaped;
 use super::{Language, Origin};
 use crate::lines::{line_end, line_start_of_text, lines, next_line, slice};
+use crate::path::{Path, Step};
 use crate::text::{Span, offset};
 use crate::tree::{Kind, Node, NodeId, Style, TokenKind, Tree};
 use std::borrow::Cow;
@@ -38,6 +39,34 @@ fn name_length(text: &str) -> usize {
     let length = text.find(|letter| !is_name(letter)).unwrap_or(text.len());
     let is_number = text.starts_with(|first: char| first.is_ascii_digit() || first == '-');
     if is_number { 0 } else { length }
+}
+
+/// True for a name without quotes.
+pub(super) fn is_name(text: &str) -> bool {
+    !text.is_empty() && name_length(text) == text.len()
+}
+
+/// A key of a map. `for` would start an expression.
+pub(super) fn written_key(key: &str) -> String {
+    if is_name(key) && key != "for" {
+        key.to_string()
+    } else {
+        written(key, true)
+    }
+}
+
+/// The end of the line, also behind a comment that goes on.
+pub(super) fn comments_end(tree: &Tree, at: usize) -> usize {
+    let mut end = line_end(tree.text(), at);
+    let comments = tree.all_comments();
+    let goes_on = |end: usize| {
+        let mut comments = comments.iter().map(|comment| comment.span);
+        comments.find(|span| (span.start as usize) < end && end < span.end as usize)
+    };
+    while let Some(comment) = goes_on(end) {
+        end = line_end(tree.text(), comment.end as usize);
+    }
+    end
 }
 
 /// The end of the comment that starts here.
@@ -137,6 +166,12 @@ fn check_templates(text: &str, heredoc: &Heredoc, depth: usize) -> Read {
         at = after_letter(body, at, depth)?;
     }
     Ok(())
+}
+
+/// True if it ends with the mark of a `<<END`. Nothing can follow on this line.
+pub(super) fn ends_with_mark(value: &str) -> bool {
+    let last = value.rsplit_once('\n').map(|(_, last)| last.trim());
+    value.contains("<<") && last.is_some_and(is_name)
 }
 
 struct Skipped {
@@ -501,14 +536,7 @@ pub(super) fn kind_of(raw: &str) -> &'static str {
 /// The text of a scalar. `${ }` stays as it is written, also in a text.
 pub(super) fn value<'text>(node: &Node, raw: &'text str) -> Cow<'text, str> {
     match node.style {
-        Style::Double => {
-            let inside = raw.get(1..raw.len().saturating_sub(1)).unwrap_or_default();
-            if inside.contains('\\') {
-                Cow::Owned(without_escapes(inside))
-            } else {
-                Cow::Borrowed(inside)
-            }
-        }
+        Style::Double => text_of(raw),
         Style::Literal => heredoc(raw, 0).map_or(Cow::Borrowed(raw), |found| {
             let body = slice(raw, found.body, found.last_line);
             let margin = if found.is_indented { margin_of(body) } else { 0 };
@@ -519,6 +547,15 @@ pub(super) fn value<'text>(node: &Node, raw: &'text str) -> Cow<'text, str> {
             Cow::Owned(lines(body).map(line).collect())
         }),
         _ => Cow::Borrowed(raw),
+    }
+}
+
+/// A name or a text in quotes.
+pub(super) fn text_of(raw: &str) -> Cow<'_, str> {
+    match raw.strip_prefix('"').and_then(|raw| raw.strip_suffix('"')) {
+        Some(inside) if inside.contains('\\') => Cow::Owned(without_escapes(inside)),
+        Some(inside) => Cow::Borrowed(inside),
+        None => Cow::Borrowed(raw),
     }
 }
 
@@ -605,32 +642,81 @@ pub(super) fn in_heredoc(old: &str, text: &str, newline: &str) -> Option<String>
     ))
 }
 
-/// True for a word that Terraform reads as an expression and not as a text without its quotes.
+/// The first names of a reference such as `var.size`.
+const ROOTS: [&str; 16] = [
+    "var",
+    "local",
+    "module",
+    "each",
+    "count",
+    "path",
+    "self",
+    "terraform",
+    "data",
+    "dependency",
+    "include",
+    "values",
+    "feature",
+    "source",
+    "build",
+    "inputs",
+];
+
+/// The first name of `var.x` or `aws_instance.web.id`, also behind a `!` or a `-`.
+fn root_of(text: &str) -> Option<&str> {
+    let text = text.trim_start_matches(['!', '-']);
+    let (name, rest) = text.split_at_checked(name_length(text))?;
+    let is_path = rest.starts_with('[')
+        || rest.strip_prefix('.').is_some_and(|rest| {
+            rest.starts_with(|first: char| first.is_alphanumeric() || first == '_' || first == '*')
+        });
+    (is_path && (ROOTS.contains(&name) || name.contains('_'))).then_some(name)
+}
+
+/// The first name of something that can also be a text, such as `my_file.txt`.
+pub(super) fn unsure_root(text: &str) -> Option<&str> {
+    root_of(text).filter(|root| !["var", "local", "module", "each"].contains(root))
+}
+
+/// True if a value without quotes means an expression and not a text, such as `var.x`, `[1, 2]` or `5 * var.x`.
 pub(super) fn is_expression(text: &str) -> bool {
-    const ROOTS: [&str; 16] = [
-        "var",
-        "local",
-        "module",
-        "data",
-        "each",
-        "count",
-        "path",
-        "self",
-        "terraform",
-        "dependency",
-        "include",
-        "values",
-        "feature",
-        "source",
-        "build",
-        "inputs",
-    ];
-    let first = text.split(['.', '[']).next().unwrap_or_default();
-    let is_word = text
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || b"-_./:@".contains(&byte));
-    let is_path = first.len() < text.len() && (ROOTS.contains(&first) || first.contains('_'));
-    !is_word || matches!(kind_of(text), "a number" | "true or false" | "null") || is_path
+    let text = text.trim();
+    let is_call = || {
+        let name = text.split('(').next().unwrap_or_default();
+        name.len() < text.len() && is_name(&name.replace("::", "_"))
+    };
+    let has_reference = || {
+        let mut words =
+            text.split(|letter: char| !letter.is_alphanumeric() && !matches!(letter, '_' | '-' | '.' | '['));
+        let is_reference =
+            |word: &str| root_of(word).is_some_and(|root| ["var", "local", "module", "each"].contains(&root));
+        !text.contains("${") && words.any(is_reference)
+    };
+    text.starts_with(['[', '{', '(', '"'])
+        || text.starts_with("<<")
+        || kind_of(text) != "an expression"
+        || is_call()
+        || root_of(text).is_some()
+        || has_reference()
+}
+
+/// The same where Terraform wants something special, such as a type.
+pub(super) fn is_expression_at(language: Language, path: &Path, text: &str) -> bool {
+    let keys: Vec<&str> = path.steps().iter().filter_map(Step::as_key).collect();
+    if matches!(keys.last(), Some(&("version" | "required_version"))) && kind_of(text) == "a number" {
+        return false;
+    }
+    let wants_name = matches!(
+        keys.as_slice(),
+        ["variable", _, "type"]
+            | ["module", _, "providers", _]
+            | ["resource" | "data" | "ephemeral", _, _, "provider"]
+            | [.., "lifecycle", "ignore_changes"]
+            | ["moved" | "import" | "removed", "from" | "to" | "provider"]
+            | ["resource", _, _, "provisioner", _, "when" | "on_failure"]
+    );
+    let is_reference = |text: &str| text.split('.').all(is_name);
+    wants_name && language == Language::Terraform && is_reference(text) || is_expression(text)
 }
 
 /// The body of a block without its braces and its margin.

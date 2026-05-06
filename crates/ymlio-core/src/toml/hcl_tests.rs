@@ -48,11 +48,20 @@ fn value(text: &str, at: &str) -> String {
 }
 
 fn set_as(at: &str, value: &str, read_as: ReadAs) -> Result<(String, Vec<String>), String> {
-    let tree = parse_hcl(MAIN).valid().unwrap();
     let options = SetOptions {
         read_as,
         creates_path: false,
     };
+    set_in(Language::Terraform, MAIN, (at, value), options)
+}
+
+fn set_in(
+    language: Language,
+    text: &str,
+    (at, value): (&str, &str),
+    options: SetOptions,
+) -> Result<(String, Vec<String>), String> {
+    let tree = language.parse(text).valid().unwrap();
     let mut editor = Editor::new(&tree).unwrap();
     let done = editor.set(0, &path(at), value, options).map(drop);
     let changed = done.and_then(|()| editor.finish());
@@ -191,7 +200,6 @@ fn what_is_no_value_is_refused() {
     for (at, new, expected) in [
         ("resource.aws_instance.web.count", "1\nx = 2", "the new value"),
         ("resource.aws_instance.web.count", "[1", "not closed"),
-        ("resource.aws_instance.web.new", "1", "cannot be added to HCL yet"),
         (tags, "1", "cannot be replaced as a whole"),
     ] {
         let problem = set_as(at, new, ReadAs::Yaml).unwrap_err();
@@ -206,7 +214,7 @@ fn an_expression_with_a_mistake_is_refused() {
     for new in ["1 +", "var.", "var.a b", "local.x ? 1"] {
         let problem = set_as("resource.aws_instance.web.count", new, ReadAs::Yaml).unwrap_err();
         assert!(
-            problem.contains("a second parser cannot read the new text"),
+            problem.contains("the new value: a second parser cannot read this"),
             "{new}: {problem}"
         );
     }
@@ -304,5 +312,259 @@ fn an_empty_long_text_does_not_end_at_a_later_mark() {
         "a = <<-EÖT\r\n  EÖT\r\nb = <<EÖT\r\nx\r\nEÖT\r\n",
     ] {
         assert_eq!(ask(&parse_hcl(text)), Ok(SecondOpinion::Agrees), "{text:?}");
+    }
+}
+
+/// Adds a value and returns only the new lines. Nothing else may change.
+fn added(language: Language, text: &str, at: &str, value: &str) -> String {
+    let options = SetOptions {
+        creates_path: true,
+        ..SetOptions::default()
+    };
+    let (new, _) = set_in(language, text, (at, value), options).unwrap_or_else(|problem| panic!("{at}: {problem}"));
+    let (old, new): (Vec<_>, Vec<_>) = (text.lines().collect(), new.lines().collect());
+    let above = old.iter().zip(&new).take_while(|(old, new)| old == new).count();
+    let below = &old[above..];
+    assert!(new.ends_with(below), "{at}: {new:#?}");
+    new[above..new.len() - below.len()].join("\n")
+}
+
+const SMALL: &str = "resource \"aws_instance\" \"web\" {\n  ami  = \"a\" # b\n  tags = {\n    Name     = \"x\"\n    \"a/b\"    = 1 # c\n  }\n\n  ingress {\n    port = 80\n  }\n}\n\nvariable \"size\" {\n  type = string\n}\n";
+
+#[test]
+fn a_new_name_gets_its_own_line() {
+    let web = "resource.aws_instance.web";
+    for (at, value, expected) in [
+        ("tags.Env", "prod", "    Env      = \"prod\""),
+        ("tags.\"c d\"", "5", "    \"c d\"    = 5"),
+        ("size", "t3.large", "  size = \"t3.large\""),
+        ("version", "1.10", "  version = \"1.10\""),
+        ("count", "var.x + 1", "  count = var.x + 1"),
+        ("name", "x-${var.env}", "  name = \"x-${var.env}\""),
+        ("text", "hello (world)", "  text = \"hello (world)\""),
+        ("provider", "aws.west", "  provider = aws.west"),
+        ("labels.a.b", "c", "  labels = { a = { b = \"c\" } }"),
+        ("groups[+]", "a", "  groups = [\"a\"]"),
+        ("ingress[0].to", "81", "    to   = 81"),
+        (
+            "ingress[+]",
+            "{ port = 1, to = 2 }",
+            "\n  ingress {\n    port = 1\n    to   = 2\n  }",
+        ),
+        ("disk[+].size", "5", "\n  disk {\n    size = 5\n  }"),
+        (
+            "lifecycle.ignore_changes",
+            "all",
+            "\n  lifecycle {\n    ignore_changes = all\n  }",
+        ),
+        (
+            "provisioner.local-exec.when",
+            "destroy",
+            "\n  provisioner \"local-exec\" {\n    when = destroy\n  }",
+        ),
+    ] {
+        assert_eq!(
+            added(Language::Terraform, SMALL, &format!("{web}.{at}"), value),
+            expected,
+            "{at}"
+        );
+    }
+}
+
+#[test]
+fn a_new_block_comes_behind_the_ones_of_its_kind() {
+    for (at, value, expected) in [
+        (
+            "resource.aws_instance.db.ami",
+            "b",
+            "resource \"aws_instance\" \"db\" {\n  ami = \"b\"\n}\n",
+        ),
+        ("resource.aws_eip.\"a.b\"", "{}", "resource \"aws_eip\" \"a.b\" {}\n"),
+        (
+            "variable.x",
+            "{ type = any, default = [] }",
+            "\nvariable \"x\" {\n  type    = any\n  default = []\n}",
+        ),
+        (
+            "variable.x.type",
+            "list(string)",
+            "\nvariable \"x\" {\n  type = list(string)\n}",
+        ),
+        ("locals.a.b", "1", "\nlocals {\n  a = { b = 1 }\n}"),
+        (
+            "terraform",
+            "{ required_version = \">= 1.5\", required_providers = { aws = { version = \"~> 6.0\" } } }",
+            "\nterraform {\n  required_version = \">= 1.5\"\n\n  required_providers {\n    aws = { version = \"~> 6.0\" }\n  }\n}",
+        ),
+    ] {
+        assert_eq!(added(Language::Terraform, SMALL, at, value), expected, "{at}");
+    }
+}
+
+#[test]
+fn a_file_without_blocks_gets_values() {
+    let text = "region = \"eu\"\ntags   = { a = 1 }\nlist = [\n  1, # one\n  2  # two\n]\n";
+    for (at, value, expected) in [
+        ("owner", "me", "owner = \"me\""),
+        ("variable.x.type", "a", "variable = { x = { type = \"a\" } }"),
+        ("net[+].cidr", "10.0.0.0/8", "net = [{ cidr = \"10.0.0.0/8\" }]"),
+    ] {
+        assert_eq!(added(Language::TerraformVariables, text, at, value), expected, "{at}");
+    }
+    for (language, text, at, expected) in [
+        (
+            Language::Terraform,
+            "a {\n  b {}\n}\n",
+            "/a/b/-/c",
+            "a {\n  b {}\n\n  b {\n    c = 1\n  }\n}\n",
+        ),
+        (
+            Language::Terraform,
+            "a {\n}\n",
+            "/a/b/-/c",
+            "a {\n  b {\n    c = 1\n  }\n}\n",
+        ),
+        (
+            Language::Terraform,
+            "a {\n  bcd = <<E\nx\nE\n}\n",
+            "a.c",
+            "a {\n  bcd = <<E\nx\nE\n  c   = 1\n}\n",
+        ),
+        (
+            Language::TerraformVariables,
+            "a = [<<E\nx\nE\n]\n",
+            "a[+]",
+            "a = [<<E\nx\nE\n, 1\n]\n",
+        ),
+        (
+            Language::TerraformVariables,
+            "a = {b = <<E\nx\nE\n}\n",
+            "a.c",
+            "a = {b = <<E\nx\nE\nc = 1\n}\n",
+        ),
+        (Language::TerraformVariables, "", "a.b", "a = { b = 1 }\n"),
+        (Language::TerraformVariables, "a = {}\n", "a.b", "a = { b = 1 }\n"),
+        (
+            Language::TerraformVariables,
+            "a = { x : 2 }\n",
+            "a.b",
+            "a = { x : 2, b : 1 }\n",
+        ),
+        (Language::TerraformVariables, "a = {\n}\n", "a.b", "a = {\n  b = 1\n}\n"),
+        (
+            Language::TerraformVariables,
+            "a = {\n  \"x\": 2,\n}\n",
+            "a.b",
+            "a = {\n  \"x\": 2,\n  \"b\": 1,\n}\n",
+        ),
+        (
+            Language::TerraformVariables,
+            "a = [\n  2 # c\n]\n",
+            "a[+]",
+            "a = [\n  2, # c\n  1\n]\n",
+        ),
+        (
+            Language::TerraformVariables,
+            "a = 1 /* b\n*/\n",
+            "b",
+            "a = 1 /* b\n*/\nb = 1\n",
+        ),
+        (
+            Language::Terraform,
+            "a \"b\" {}\r\n",
+            "a.b.c",
+            "a \"b\" {\r\n  c = 1\r\n}\r\n",
+        ),
+        (
+            Language::Terraform,
+            "a { b = 1 }\n",
+            "a.c",
+            "a {\n  b = 1\n  c = 1\n}\n",
+        ),
+        (
+            Language::Terraform,
+            "a {\n\tb {\n\t}\n}\n",
+            "a.c",
+            "a {\n\tc = 1\n\n\tb {\n\t}\n}\n",
+        ),
+        (
+            Language::Terraform,
+            "a {\n  # x\n}\n",
+            "a.c",
+            "a {\n  # x\n  c = 1\n}\n",
+        ),
+        (
+            Language::Terraform,
+            "a {}\na {}\n",
+            "a[+].c",
+            "a {}\na {}\n\na {\n  c = 1\n}\n",
+        ),
+        (
+            Language::Terraform,
+            "a {\n  b {}\n  b {}\n}\n",
+            "a.b[+].c",
+            "a {\n  b {}\n  b {}\n  b {\n    c = 1\n  }\n}\n",
+        ),
+        (
+            Language::Hcl,
+            "include \"a\" {}",
+            "inputs.x",
+            "include \"a\" {}\n\ninputs = { x = 1 }",
+        ),
+        (
+            Language::Hcl,
+            "job \"a\" {\n  group \"b\" {}\n}\n",
+            "job.a.group.c.count",
+            "job \"a\" {\n  group \"b\" {}\n\n  group \"c\" {\n    count = 1\n  }\n}\n",
+        ),
+    ] {
+        let options = SetOptions {
+            creates_path: true,
+            ..SetOptions::default()
+        };
+        let new = set_in(language, text, (at, "1"), options).map(|(text, _)| text);
+        assert_eq!(new.as_deref(), Ok(expected), "{at} in {text:?}");
+    }
+}
+
+#[test]
+fn what_is_not_clear_is_not_added() {
+    let web = "resource.aws_instance.web";
+    for (at, value, expected) in [
+        (format!("{web}.disk.size"), "1", "not clear if it is a block or a map"),
+        ("foo.bar".into(), "1", "not clear if it is a block or a map"),
+        ("foo".into(), "1", "only blocks at its top"),
+        ("module".into(), "{}", "needs a name behind module"),
+        ("variable.x".into(), "1", "is a block, and the new value is a number"),
+        (format!("{web}[+].ami"), "a", "allows only one block"),
+        (format!("{web}.\"a b\""), "1", "cannot be a name in HCL"),
+        ("locals".into(), "{ a = 1 # b\n}", "is a block"),
+    ] {
+        let options = SetOptions {
+            creates_path: true,
+            ..SetOptions::default()
+        };
+        let problem = set_in(Language::Terraform, SMALL, (&at, value), options).unwrap_err();
+        assert!(problem.contains(expected), "{at}: {problem}");
+    }
+    let problem = set_as("resource.aws_eip.a.b", "1", ReadAs::LikeBefore).unwrap_err();
+    assert!(problem.contains("The rest of the path is missing too"), "{problem}");
+}
+
+#[test]
+fn a_type_has_no_quotes_and_a_guess_is_named() {
+    let set = |at: &str, value: &str| set_in(Language::Terraform, SMALL, (at, value), SetOptions::default()).unwrap();
+    let (text, notes) = set("variable.size.type", "number");
+    assert_eq!(
+        (text, notes.len()),
+        (SMALL.replace("type = string", "type = number"), 0)
+    );
+    let (_, notes) = set("variable.size.default", "my_file.txt");
+    assert_eq!(
+        notes,
+        ["variable.size.default is an expression now, --text writes a text"]
+    );
+    for value in ["aws_instance.web.id", "var.a", "a b"] {
+        assert_eq!(set("variable.size.default", value).1, [""; 0], "{value}");
     }
 }
