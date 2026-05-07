@@ -184,6 +184,9 @@ fn diff_and_log_name_what_changed() {
         "{}",
         run.output
     );
+    let run = place.run(&["log", ".env", "SECRET", "--patch"]);
+    run.says(0, &["the lines of a .env file are not shown"]);
+    assert!(run.output.contains(".env:5"), "{}", run.output);
 }
 
 #[test]

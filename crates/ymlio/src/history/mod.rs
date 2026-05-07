@@ -112,6 +112,14 @@ pub struct Report {
     pub unclear_time: Option<UnclearTime>,
 }
 
+impl Report {
+    /// True if a value is from a `.env` file.
+    pub fn has_hidden_values(&self) -> bool {
+        let mut pieces = self.changes.iter().flat_map(|change| [&change.old, &change.new]);
+        pieces.any(|piece| piece.as_ref().is_some_and(|piece| piece.is_hidden))
+    }
+}
+
 pub fn history(request: &Request) -> Result<Report> {
     let hasher = RandomState::new();
     let mut names = Names::new();

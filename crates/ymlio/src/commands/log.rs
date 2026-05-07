@@ -100,6 +100,10 @@ fn run(call: &Call) -> Result<Answer> {
     let time = explain_time(call, &report);
     let removed = explain_removed(call, &report);
     report.notes.extend(time.into_iter().chain(removed));
+    if request.has_lines && report.has_hidden_values() {
+        let message = "the lines of a .env file are not shown, because they can have passwords in them";
+        report.notes.push(message.into());
+    }
     if has_json {
         print_bytes(to_json(&report).as_bytes())?;
         return Ok(Answer::Fine);
