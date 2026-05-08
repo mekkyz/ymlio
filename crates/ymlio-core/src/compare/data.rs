@@ -43,6 +43,8 @@ pub(super) enum Shape {
     Decimal(String),
     Date(String),
     Tagged(String, String),
+    /// Such as `var.x` in HCL.
+    Expression(String),
     Map(Option<String>, Vec<(usize, usize)>),
     List(Option<String>, Vec<usize>),
 }
@@ -163,7 +165,10 @@ impl<'tree> Collector<'tree> {
                     continue;
                 }
                 Visit::Enter(id) if tree.node(id).kind == Kind::Alias => (id, self.behind_alias(id)?),
-                Visit::Enter(id) => (id, self.add_scalar(id)),
+                Visit::Enter(id) => {
+                    let is_key = |around: &Open| tree.node(around.node).kind == Kind::Map && around.key.is_none();
+                    (id, self.add_scalar(id, open.last().is_some_and(is_key)))
+                }
                 Visit::Leave(id) => match open.pop() {
                     Some(collection) => (id, self.close(collection)?),
                     None => continue,
@@ -275,13 +280,20 @@ impl<'tree> Collector<'tree> {
         Ok(self.add(value, shape))
     }
 
-    fn add_scalar(&mut self, id: NodeId) -> ValueId {
+    fn add_scalar(&mut self, id: NodeId, is_key: bool) -> ValueId {
         let tree = self.data.tree;
         let text = tree.value(id);
-        let is_plain = tree.node(id).is_plain();
+        // a key means the same with and without quotes in HCL
+        let is_plain = tree.node(id).is_plain() && !(is_key && tree.is_hcl());
         let tag = tree.explicit_tag(id).filter(|tag| tag != "!");
+        let expression = tree.meaning_of_expression(id).filter(|_| !is_key);
         let shape = match &tag {
+            _ if let Some(expression) = expression => Shape::Expression(expression),
             Some(tag) => with_tag(tag, &text),
+            // HCL has only one kind of number
+            None if is_plain && tree.is_hcl() && text.contains(|letter: char| letter.is_ascii_digit()) => {
+                Shape::Decimal(decimal(&text, 0.0))
+            }
             None if is_plain => without_quotes(&text),
             None => Shape::Text(text.to_string()),
         };

@@ -568,3 +568,44 @@ fn a_type_has_no_quotes_and_a_guess_is_named() {
         assert_eq!(set("variable.size.default", value).1, [""; 0], "{value}");
     }
 }
+
+#[test]
+fn only_the_meaning_is_compared() {
+    let differences = |old: &str, new: &str| {
+        let (old, new) = (parse_hcl(old), parse_hcl(new));
+        let data = [&old, &new].map(|tree| crate::compare::Data::read(tree).unwrap());
+        let report = crate::compare::compare(&data[0], &data[1]);
+        report.differences.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    for (old, new) in [
+        ("a = var.x+1 # b\nc = 1\n", "c = 1\na = var.x + 1\n"),
+        ("a = f({ b = 1,\n  c = 2 })\n", "a = f({\n  b = 1,\n  c = 2\n})\n"),
+        ("a = \"${var.x}\"\n", "a = var.x\n"),
+        ("a = \"b-${ var.x }\"\n", "a = \"b-${var.x}\"\n"),
+        ("a = { \"b\" = 1.0 }\n", "a = {\n  b : 1\n}\n"),
+        ("a = <<E\nb\nE\n", "a = \"b\\n\"\n"),
+        ("a \"b\" {}\n", "a b {\n}\n"),
+    ] {
+        assert_eq!(differences(old, new), [""; 0], "{old:?} {new:?}");
+    }
+    for (old, new, expected) in [
+        ("a = \"var.x\"\n", "a = var.x\n", "~ a: \"var.x\" -> var.x"),
+        ("a = b - 1\n", "a = b-1\n", "~ a: b - 1 -> b-1"),
+        (
+            "a = f(\"b  c\")\n",
+            "a = f(\"b c\")\n",
+            "~ a: f(\"b  c\") -> f(\"b c\")",
+        ),
+        (
+            "a = f({ b = 1\n c = 2 })\n",
+            "a = f({ b = 1 })\n",
+            "~ a: f({ b = 1 c = 2 }) -> f({ b = 1 })",
+        ),
+        ("a = 5\n", "a = \"5\"\n", "~ a: 5 -> \"5\""),
+        ("a { b = 1 }\n", "a { b = 1 }\na { b = c.d }\n", "+ a[1]: {b = c.d}"),
+        ("a { b = 1 }\na { b = 2 }\n", "a { b = 1 }\n", "- a[1]: {b = 2}"),
+        ("a = { b = 1 }\n", "a = [1]\n", "~ a: {b = 1} -> [1]"),
+    ] {
+        assert_eq!(differences(old, new), [expected], "{old:?} {new:?}");
+    }
+}

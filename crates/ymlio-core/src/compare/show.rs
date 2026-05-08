@@ -102,6 +102,14 @@ impl Data<'_> {
 
     fn full(&self, id: ValueId, depth: usize) -> String {
         let value = self.value(id);
+        if self.tree.is_hcl() && value.kind == Kind::Scalar {
+            // the quotes are the difference between a text and an expression there
+            return if value.is_plain {
+                value.text.lines().map(str::trim).collect::<Vec<_>>().join(" ")
+            } else {
+                quoted(&value.text)
+            };
+        }
         let tag = value.shown_tag();
         match value.kind {
             Kind::Map => tag + &self.full_map(id, depth),
@@ -122,7 +130,12 @@ impl Data<'_> {
         }
         if depth < DEEPEST && entries.len() <= LONGEST / 4 {
             let show = |(key, value): &(ValueId, ValueId)| {
-                format!("{}: {}", self.full(*key, depth + 1), self.full(*value, depth + 1))
+                let value = self.full(*value, depth + 1);
+                if self.tree.is_hcl() {
+                    format!("{} = {value}", self.show_key(*key))
+                } else {
+                    format!("{}: {value}", self.full(*key, depth + 1))
+                }
             };
             let text = entries.iter().map(show).collect::<Vec<_>>().join(", ");
             if text.chars().count() + 2 <= LONGEST {
@@ -156,7 +169,8 @@ pub(super) fn show_both(old: (&Data, ValueId), new: (&Data, ValueId)) -> (String
     let (mut old_text, mut new_text) = (full(old), full(new));
     let (old_value, new_value) = (old.0.value(old.1), new.0.value(new.1));
     let is_one_quoted = needs_quotes(&old_value.text) != needs_quotes(&new_value.text);
-    if old_value.is_text() && new_value.is_text() && old_value.text != new_value.text && is_one_quoted {
+    let is_hcl = old.0.tree.is_hcl() || new.0.tree.is_hcl();
+    if !is_hcl && old_value.is_text() && new_value.is_text() && old_value.text != new_value.text && is_one_quoted {
         (old_text, new_text) = (in_quotes(old), in_quotes(new));
     }
     let same = old_text

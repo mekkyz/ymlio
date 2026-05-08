@@ -46,7 +46,7 @@ fn a_broken_file_is_explained_and_stays() {
         .run(&["set", "broken.tf", "a", "2"])
         .says(2, &["this is not valid HCL"]);
     assert_eq!(place.read("broken.tf"), "a = 1\nb {\n");
-    let message = "this is HCL, and only get, paths, set, delete and lint can read it";
+    let message = "this is HCL, and only get, paths, set, delete, lint, diff and log can read it";
     place.run(&["split", "main.tf"]).says(2, &[message]);
 }
 
@@ -58,4 +58,133 @@ fn what_worked_before_still_works() {
     place.run(&["set", "old.hcl", "b.c", "3"]).says(0, &[]);
     assert_eq!(place.read("old.hcl"), "a: no # x\nb:\n  c: 3\n");
     place.run(&["split", "old.hcl", "-o", "parts"]).says(0, &[]);
+}
+
+#[test]
+fn names_and_blocks_are_added() {
+    let place = place();
+    let web = "resource.aws_instance.web";
+    place
+        .run(&["set", "main.tf", &format!("{web}.tags"), "{ Env = \"test\" }"])
+        .says(0, &["1 line added"]);
+    place
+        .run(&["set", "main.tf", &format!("{web}.tags.Owner"), "me"])
+        .says(0, &["1 line changed"]);
+    let bucket = ["set", "main.tf", "resource.aws_s3_bucket.logs.bucket", "my-logs"];
+    place.run(&bucket).says(2, &["--create adds all of it"]);
+    place.run(&[&bucket[..], &["--create"]].concat()).says(0, &["added"]);
+    let new = place.read("main.tf");
+    let expected = "  tags  = { Env = \"test\", Owner = \"me\" }\n";
+    assert!(
+        new.contains(expected)
+            && new.ends_with("}\n\nresource \"aws_s3_bucket\" \"logs\" {\n  bucket = \"my-logs\"\n}\n"),
+        "{new}"
+    );
+    let unclear = format!("{web}.disk.size");
+    let disk = ["set", "main.tf", &unclear, "5", "--create"];
+    place
+        .run(&disk)
+        .says(2, &["not clear if it is a block or a map", "disk[+] for a block"]);
+}
+
+#[test]
+fn a_pattern_changes_many_files() {
+    let provider =
+        "terraform {\n  required_providers {\n    aws = {\n      version = \"~> 5.0\" # all\n    }\n  }\n}\n";
+    let files = ["main.tf", "a/main.tf", ".terraform/modules/b/main.tf"];
+    let place = Workplace::new(&files.map(|name| (name, provider)));
+    let version = ["set", "**/*.tf", "terraform.required_providers.aws.version", "~> 6.0"];
+    place.run(&version).says(0, &["2 values in 2 files changed"]);
+    let new = provider.replace("5.0", "6.0");
+    assert_eq!(files.map(|name| place.read(name)), [new.as_str(), &new, provider]);
+}
+
+#[test]
+fn diff_compares_the_meaning() {
+    let new = MAIN
+        .replace("ami-1", "ami-2")
+        .replace("count = var.count", "count   =   var.count");
+    let place = Workplace::new(&[("a.tf", MAIN), ("b.tf", &new), ("c.yml", "a: 1\n")]);
+    let expected = "~ resource.aws_instance.web.ami: \"ami-1\" -> \"ami-2\"\n";
+    place.run(&["diff", "a.tf", "b.tf"]).expect(1, expected, &[]);
+    place.run_with(MAIN, &["diff", "-", "b.tf"]).expect(1, expected, &[]);
+    place
+        .run(&["diff", "a.tf", "a.tf"])
+        .says(0, &["no difference in meaning"]);
+}
+
+#[test]
+fn log_follows_a_block_that_gets_a_second_one() {
+    let place = Workplace::new(&[("main.tf", "a {\n  b {\n    c = 1\n  }\n}\n")]);
+    let git = |arguments: &[&str]| {
+        let names = [
+            "-c",
+            "user.name=Ada",
+            "-c",
+            "user.email=ada@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        let done = place.command_of("git", &names).args(arguments).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    git(&["init", "-q"]);
+    let commit = |text: &str, message: &str| {
+        place.write("main.tf", text);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", message]);
+    };
+    commit(&place.read("main.tf"), "one");
+    commit("a {\n  b {\n    c = 1\n  }\n  b {\n    c = var.x\n  }\n}\n", "two");
+    commit(
+        "a {\n  b {\n    c = 1 # x\n  }\n  b {\n    c = \"${ var.x }\"\n  }\n}\n",
+        "only the layout",
+    );
+    for (path, has, has_not) in [("a.b[0].c", "one", "two"), ("a.b[1].c", "two", "layout")] {
+        let shown = place.run(&["log", "main.tf", path]);
+        let text = &shown.output;
+        assert!(text.contains(has) && !text.contains(has_not), "{path}: {text}");
+    }
+}
+
+/// A `.tfvars` file is where the passwords are.
+#[test]
+fn no_message_shows_a_value() {
+    let secret = "hunter2";
+    let text = format!("db = \"{secret}\"\nusers = {{ a = \"{secret}\", b = [\"{secret}\"] }}\nx = f(\"{secret}\")\n");
+    let broken = [
+        format!("db = \"{secret}\n"),
+        format!("db = \"{secret}\" \"{secret}\"\n"),
+        format!("db = {secret} {secret}\n"),
+        format!("db = [\"{secret}\"\n"),
+        format!("db = \"{secret}\"\ndb = \"{secret}\"\n"),
+        format!("db = {{ a = \"{secret}\", a = \"{secret}\" }}\n"),
+        format!("db = \"\\q{secret}\"\n"),
+        format!("{secret}\n"),
+    ];
+    for text in std::iter::once(&text).chain(&broken) {
+        let place = Workplace::new(&[("x.tfvars", text), ("y.tfvars", "db = 1\n")]);
+        for command in [
+            vec!["lint", "x.tfvars"],
+            vec!["set", "x.tfvars", "db", "new"],
+            vec!["set", "x.tfvars", "users.b[0]", "new"],
+            vec!["set", "x.tfvars", "users.c.d", "new"],
+            vec!["set", "x.tfvars", "users", "1"],
+            vec!["set", "x.tfvars", "db.a", "new", "--create"],
+            vec!["set", "x.tfvars", "x", "1"],
+            vec!["set", "x.tfvars", "new", "1 +", "--yaml"],
+            vec!["set", "*.tfvars", "db", "new"],
+            vec!["get", "x.tfvars", "users.z"],
+            vec!["get", "x.tfvars", "db.z"],
+            vec!["delete", "x.tfvars", "users"],
+            vec!["split", "x.tfvars"],
+        ] {
+            let shown = place.run(&command);
+            let shown = shown.output + &shown.messages;
+            // the name of a line without a value
+            let is_name = text.starts_with(secret) && command[0] == "lint";
+            assert!(is_name || !shown.contains(secret), "{command:?} on {text:?}: {shown}");
+            place.write("x.tfvars", text);
+        }
+    }
 }

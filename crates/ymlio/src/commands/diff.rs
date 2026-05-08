@@ -117,7 +117,11 @@ fn run_for_git(call: &Call, name: &str, old: &str, new: &str) -> Result<Answer> 
 }
 
 fn compare_files(old: &Source, new: &Source) -> Result<Report> {
-    let trees = (old.tree()?, new.tree()?);
+    let name = |one: &Source, other: &Source| {
+        let is_named = one.name != STANDARD_INPUT;
+        if is_named { one.name.clone() } else { other.name.clone() }
+    };
+    let trees = (old.hcl_tree(&name(old, new))?, new.hcl_tree(&name(new, old))?);
     let data =
         |source: &Source, tree| Data::read(tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()));
     let (old, new) = (data(old, &trees.0)?, data(new, &trees.1)?);

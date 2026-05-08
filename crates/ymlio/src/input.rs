@@ -148,6 +148,14 @@ impl Source {
         valid(self.shown_name(), &self.text)
     }
 
+    /// For commands that also know HCL. Standard input has the language of the file that has this name.
+    pub(crate) fn hcl_tree(&self, name: &str) -> Result<Tree<'_>> {
+        match Language::of(name, &self.text).filter(|language| language.is_hcl()) {
+            Some(language) => valid_other(language, self.shown_name(), &self.text),
+            None => self.tree(),
+        }
+    }
+
     /// For commands that also know TOML.
     pub(crate) fn any_tree(&self) -> Result<Tree<'_>> {
         match Language::of(&self.name, &self.text) {
@@ -182,10 +190,12 @@ pub(crate) fn refuse_toml(name: &str, text: &str) -> Result<()> {
     let Some(language) = Language::of(name, text) else {
         return Ok(());
     };
-    let message = format!(
-        "this is {}, and only get, paths, set, delete and lint can read it",
-        language.name()
-    );
+    let known = if language.is_hcl() {
+        "get, paths, set, delete, lint, diff and log"
+    } else {
+        "get, paths, set, delete and lint"
+    };
+    let message = format!("this is {}, and only {known} can read it", language.name());
     Err(Failure::new(message).in_file(name))
 }
 

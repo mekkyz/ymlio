@@ -11,7 +11,7 @@ use clap::Command;
 use std::io::{Error, ErrorKind};
 use std::time::{SystemTime, UNIX_EPOCH};
 use ymlio_core::text::excerpt;
-use ymlio_core::{Problem, Tree};
+use ymlio_core::{Problem, Tree, is_hcl_name};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "log",
@@ -62,7 +62,9 @@ fn run(call: &Call) -> Result<Answer> {
     if named.file == STANDARD_INPUT {
         return Err(Failure::wrong_use("standard input has no history, name a file"));
     }
-    refuse_toml_file(&named.file)?;
+    if !is_hcl_name(&named.file) {
+        refuse_toml_file(&named.file)?;
+    }
     let has_json = wants_json(call)?;
     let choice = Choice::of(call)?;
     let path = call.value("path");
@@ -83,7 +85,7 @@ fn run(call: &Call) -> Result<Answer> {
     // looked up in the file of today, so that they mean the same as in every other command
     if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
         let source = Source::read(call, &named.file)?;
-        let tree = source.tree()?;
+        let tree = source.hcl_tree(&named.file)?;
         let (document, path) = choice.one(call, &source, &tree, wanted)?;
         if named.line.is_some() && tree.find(document, &path).is_err() {
             // the key appears twice, so only the line is exact
@@ -210,7 +212,7 @@ fn wrong(call: &Call, choice: &Choice, named: &Named, wanted: Option<&Wanted>, p
     let is_about_path = problem.code.starts_with("no-such") || problem.code == "several-documents";
     let source = Source::read(call, &named.file).ok().filter(|_| is_about_path);
     if let (Some(source), Some(wanted)) = (source, wanted)
-        && let Ok(tree) = source.tree()
+        && let Ok(tree) = source.hcl_tree(&named.file)
     {
         let found = choice.one(call, &source, &tree, wanted).and_then(|(document, path)| {
             let found = tree.find(document, &path).map(drop);

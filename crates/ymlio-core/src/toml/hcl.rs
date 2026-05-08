@@ -533,6 +533,80 @@ pub(super) fn kind_of(raw: &str) -> &'static str {
     }
 }
 
+/// An expression without its comments and its layout, to compare two of them. Blanks count only between two words, and a
+/// line break only where it can separate the entries of a map.
+fn without_layout(text: &str) -> String {
+    let is_word = |letter: char| letter.is_alphanumeric() || matches!(letter, '_' | '-' | '.' | '"');
+    let mut result = String::new();
+    let mut gap = None;
+    let mut at = 0;
+    while let Some(first) = slice(text, at, text.len()).chars().next() {
+        if let Some(end) = comment_end(text, at) {
+            gap = gap.or(Some(' '));
+            at = end;
+            continue;
+        }
+        if first.is_whitespace() {
+            gap = if first == '\n' { Some(first) } else { gap.or(Some(' ')) };
+            at += first.len_utf8();
+            continue;
+        }
+        let end = match first {
+            '"' => quote_end(text, at, 0).ok(),
+            '<' => heredoc(text, at).map(|found| found.end),
+            _ => Some(at + name_length(slice(text, at, text.len()))).filter(|end| *end > at),
+        };
+        let end = end.unwrap_or(at + first.len_utf8());
+        let last = result.chars().next_back();
+        let is_between = match gap.take() {
+            Some('\n') => {
+                !last.is_none_or(|last| ",([{?:=+*/%&|<>!".contains(last)) && !")]},?:=+*/%&|<>".contains(first)
+            }
+            Some(_) => last.is_some_and(is_word) && is_word(first),
+            None => false,
+        };
+        if is_between {
+            result.push(' ');
+        }
+        result.push_str(slice(text, at, end));
+        at = end;
+    }
+    result
+}
+
+/// The same for a value with an expression in it, `None` for any other. A mark in front tells `var.x` from the text
+/// "var.x", and `"${var.x}"` means the same as `var.x`.
+pub(super) fn meaning(raw: &str, value: &str) -> Option<String> {
+    let mark = |text: &str| format!("\0{}", without_layout(text));
+    match kind_of(raw) {
+        "an expression" => return Some(mark(raw)),
+        "a text" if value.contains("${") || value.contains("%{") => {}
+        _ => return None,
+    }
+    let inside = |piece: &str| {
+        let inside = piece
+            .get(2..piece.len().saturating_sub(1))
+            .unwrap_or_default()
+            .to_string();
+        (!inside.contains('~')).then_some(inside)
+    };
+    let pieces: Vec<_> = pieces(value)
+        .into_iter()
+        .filter(|(_, piece)| !piece.is_empty())
+        .collect();
+    if let [(true, only)] = pieces.as_slice()
+        && only.starts_with('$')
+        && let Some(inside) = inside(only)
+    {
+        return Some(mark(&inside));
+    }
+    let piece = |(is_template, piece): (bool, &str)| match inside(piece).filter(|_| is_template) {
+        Some(inside) => format!("{}{}}}", slice(piece, 0, 2), without_layout(&inside)),
+        None => piece.to_string(),
+    };
+    Some(pieces.into_iter().map(piece).collect())
+}
+
 /// The text of a scalar. `${ }` stays as it is written, also in a text.
 pub(super) fn value<'text>(node: &Node, raw: &'text str) -> Cow<'text, str> {
     match node.style {

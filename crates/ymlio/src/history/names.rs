@@ -61,6 +61,9 @@ pub(super) struct Names {
     children: HashMap<(PathId, Step), PathId>,
     /// Keys such as `environment`. An entry of their lists is known by its name, even `HOST` alone.
     variable_keys: HashSet<TextId>,
+    /// Where any version has several blocks of the same name in HCL. A single one is the first of them there.
+    repeated_blocks: HashSet<PathId>,
+    single_blocks: HashSet<PathId>,
     /// Keys whose lists were read with numbers.
     numbered_keys: HashSet<TextId>,
     /// Some versions were read with numbers where names are needed.
@@ -86,6 +89,8 @@ impl Names {
             }],
             children: HashMap::new(),
             variable_keys: HashSet::new(),
+            repeated_blocks: HashSet::new(),
+            single_blocks: HashSet::new(),
             numbered_keys: HashSet::new(),
             is_outdated: false,
             is_last_attempt: false,
@@ -97,6 +102,25 @@ impl Names {
             let is_late = self.variable_keys.insert(*key) && self.numbered_keys.contains(key);
             self.is_outdated |= is_late && !self.is_last_attempt;
         }
+    }
+
+    pub(super) fn add_repeated_block(&mut self, path: PathId) {
+        let is_late = self.repeated_blocks.insert(path) && self.single_blocks.contains(&path);
+        self.is_outdated |= is_late && !self.is_last_attempt;
+    }
+
+    /// True if it is read as the first of several.
+    pub(super) fn add_single_block(&mut self, path: PathId) -> bool {
+        self.single_blocks.insert(path);
+        self.is_repeated_block(path)
+    }
+
+    pub(super) fn is_repeated_block(&self, path: PathId) -> bool {
+        self.repeated_blocks.contains(&path)
+    }
+
+    pub(super) fn is_single_block(&self, path: PathId) -> bool {
+        self.single_blocks.contains(&path) && !self.is_repeated_block(path)
     }
 
     pub(super) fn variable_keys(&self) -> &HashSet<TextId> {

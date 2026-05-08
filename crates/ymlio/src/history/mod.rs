@@ -112,12 +112,14 @@ pub struct Report {
 
 pub fn history(request: &Request) -> Result<Report> {
     let hasher = RandomState::new();
+    let address = Address::read(&request.file)?;
+    let name = address.file.to_string_lossy();
     let reading = Reading {
+        name: &name,
         has_comments: request.has_comments,
         hasher: &hasher,
     };
     let mut names = Names::new();
-    let address = Address::read(&request.file)?;
     if address.line.is_some() && request.path.is_some() {
         return Err(Problem::new(
             "two-places",

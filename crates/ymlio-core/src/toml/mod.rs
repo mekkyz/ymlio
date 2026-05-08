@@ -85,7 +85,8 @@ impl Language {
         }
     }
 
-    pub(crate) fn is_hcl(self) -> bool {
+    /// True for Terraform and all others with the same form.
+    pub fn is_hcl(self) -> bool {
         self != Language::Toml
     }
 }
@@ -156,9 +157,23 @@ impl Tree<'_> {
         self.language().is_some_and(Language::is_hcl)
     }
 
+    /// What a value of HCL with an expression such as `var.x` in it means, without its layout. `None` for any other value.
+    pub fn meaning_of_expression(&self, id: NodeId) -> Option<String> {
+        let node = self.node(id);
+        let is_single = self.is_hcl() && node.kind == crate::Kind::Scalar;
+        is_single
+            .then(|| hcl::meaning(self.raw(node.span), &self.value(id)))
+            .flatten()
+    }
+
     /// True for `name { }` in HCL.
-    pub(crate) fn is_block(&self, id: NodeId) -> bool {
+    pub fn is_block(&self, id: NodeId) -> bool {
         self.is_hcl() && self.origin(id) == Some(Origin::Header) && self.parent(id).is_some()
+    }
+
+    /// True for several blocks of the same name in HCL.
+    pub fn is_list_of_blocks(&self, id: NodeId) -> bool {
+        self.is_hcl() && self.origin(id) == Some(Origin::Tables)
     }
 
     pub(crate) fn statements(&self) -> &[Statement] {

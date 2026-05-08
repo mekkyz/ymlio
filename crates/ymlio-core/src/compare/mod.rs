@@ -287,6 +287,18 @@ impl Comparison<'_> {
             return;
         }
         let (old, new) = (self.old.value(old_id), self.new.value(new_id));
+        // one block of HCL is a map, and several of the same name are a list
+        let blocks = |data: &Data, value: &data::Value, id| match value.kind {
+            Kind::Map if value.node.is_some_and(|node| data.tree.is_block(node)) => Some(vec![id]),
+            Kind::List if value.node.is_some_and(|node| data.tree.is_list_of_blocks(node)) => Some(value.items.clone()),
+            _ => None,
+        };
+        if old.kind != new.kind
+            && let (Some(old), Some(new)) = (blocks(self.old, old, old_id), blocks(self.new, new, new_id))
+        {
+            self.items(step, &old, &new);
+            return;
+        }
         if old.kind != new.kind || old.tag != new.tag || old.kind == Kind::Scalar {
             let (old_text, new_text) = show::show_both((self.old, old_id), (self.new, new_id));
             let (old, new) = (place(self.old, old_id), place(self.new, new_id));
@@ -303,19 +315,29 @@ impl Comparison<'_> {
             self.add(step, what);
             return;
         }
-        let before = self.tasks.len();
         if old.kind == Kind::List {
-            for pair in self.align(&old.items, &new.items) {
-                let Some(index) = pair.old.or(pair.new) else { continue };
-                let item = |items: &[ValueId], place: Option<usize>| place.and_then(|place| items.get(place).copied());
-                let moved_to = pair.new.filter(|_| pair.is_moved);
-                let (one, two) = (item(&old.items, pair.old), item(&new.items, pair.new));
-                self.add_task(step, Way::Index(index), one, two, moved_to);
-            }
-        } else {
-            self.entries(step, &old.entries, &new.entries);
+            self.items(step, &old.items, &new.items);
+            return;
         }
-        // the stack is processed from its end
+        let before = self.tasks.len();
+        self.entries(step, &old.entries, &new.entries);
+        self.turn_round(before);
+    }
+
+    fn items(&mut self, step: Option<usize>, old: &[ValueId], new: &[ValueId]) {
+        let before = self.tasks.len();
+        for pair in self.align(old, new) {
+            let Some(index) = pair.old.or(pair.new) else { continue };
+            let item = |items: &[ValueId], place: Option<usize>| place.and_then(|place| items.get(place).copied());
+            let moved_to = pair.new.filter(|_| pair.is_moved);
+            let (one, two) = (item(old, pair.old), item(new, pair.new));
+            self.add_task(step, Way::Index(index), one, two, moved_to);
+        }
+        self.turn_round(before);
+    }
+
+    /// The stack is processed from its end.
+    fn turn_round(&mut self, before: usize) {
         if let Some(added) = self.tasks.get_mut(before..) {
             added.reverse();
         }

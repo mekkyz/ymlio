@@ -231,8 +231,17 @@ fn find_step(snapshot: &Snapshot, at: PathId, wanted: &Wanted, names: &mut Names
             let text = names.add_text(key);
             let path = names.add(at, Step::Key(text));
             let number = || key.parse().ok().and_then(|number| snapshot.child_at(at, number, names));
-            there(path).or_else(|| number().map(|entry| entry.path))
+            if let Some(found) = there(path).or_else(|| number().map(|entry| entry.path)) {
+                return Some(found);
+            }
+            // the only block of today, where an older version has several
+            let children = snapshot.child_paths(at, names);
+            let only = children
+                .first()
+                .filter(|_| children.len() == 1 && names.is_repeated_block(at))?;
+            there(names.add(*only, Step::Key(text)))
         }
+        Wanted::Number(0) if names.is_single_block(at) => Some(at),
         Wanted::Number(number) => snapshot.child_at(at, *number, names).map(|entry| entry.path),
         Wanted::Again(number) => there(names.add(at, Step::Again(*number))),
         Wanted::Entry(field, name) => {
