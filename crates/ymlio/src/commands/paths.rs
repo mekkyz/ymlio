@@ -38,7 +38,8 @@ path, line and type, its text and its data. An alias has the value behind it.
 they choose entries: with the path 'services[*].image', --without
 'services[*].restart' leaves the services that have no restart.
 
-A .toml file is read as TOML, with the same paths.",
+A .toml file is read as TOML, with the same paths. Of a .env file, only the
+names are listed, because its values are often passwords.",
     usage: "FILE [PATH] [OPTIONS]",
     examples: "
   ymlio paths compose.yml | grep image
@@ -337,7 +338,9 @@ fn places(
                 .collect(),
             Kind::Scalar | Kind::Alias => Vec::new(),
         };
-        if below.is_empty() {
+        // a .env file without names has nothing to list
+        let is_nothing = tree.is_env() && node.is_collection();
+        if below.is_empty() && !is_nothing {
             found.push((steps.iter().cloned().collect(), id));
         }
         for (step, value) in below.into_iter().rev() {

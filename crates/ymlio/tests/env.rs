@@ -61,6 +61,8 @@ fn names_are_listed_without_values() {
     let entry = "\"path\": \"SECRET\", \"line\": 5, \"type\": \"str\", \"value\": null, \"data\": null}";
     assert!(run.output.contains(entry), "{}", run.output);
     assert_eq!(place.run(&["paths", "map.env"]).output, "PORT\t80\n");
+    place.write("empty.env", "# nothing yet\n");
+    assert_eq!(place.run(&["paths", "empty.env"]).output, "");
 }
 
 #[test]
