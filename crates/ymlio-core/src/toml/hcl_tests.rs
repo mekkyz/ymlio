@@ -559,13 +559,31 @@ fn a_type_has_no_quotes_and_a_guess_is_named() {
         (text, notes.len()),
         (SMALL.replace("type = string", "type = number"), 0)
     );
+    let new = "variable.size.default is a new key";
     let (_, notes) = set("variable.size.default", "my_file.txt");
-    assert_eq!(
-        notes,
-        ["variable.size.default is an expression now, --text writes a text"]
-    );
+    let guess = "variable.size.default is an expression now, --text writes a text";
+    assert_eq!(notes, [new, guess]);
     for value in ["aws_instance.web.id", "var.a", "a b"] {
-        assert_eq!(set("variable.size.default", value).1, [""; 0], "{value}");
+        assert_eq!(set("variable.size.default", value).1, [new], "{value}");
+    }
+}
+
+#[test]
+fn a_note_names_what_is_new() {
+    let web = "resource.aws_instance.web";
+    for (at, value, expected) in [
+        ("tags.Env", "a", "tags.Env is a new key"),
+        ("a[+]", "a", "a is a new key"),
+        ("ingress[+].port", "1", "ingress[1] is a new block"),
+        ("ingress[0].tags.Env", "1", "ingress.tags is a new key"),
+        ("disk[+].size", "1", "disk is a new block"),
+    ] {
+        let options = SetOptions {
+            creates_path: true,
+            ..SetOptions::default()
+        };
+        let (_, notes) = set_in(Language::Terraform, SMALL, (&format!("{web}.{at}"), value), options).unwrap();
+        assert_eq!(notes, [format!("{web}.{expected}")], "{at}");
     }
 }
 

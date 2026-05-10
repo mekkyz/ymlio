@@ -49,12 +49,9 @@ impl<'t> JsonWriter<'t> {
     /// The data on one line. The path is only for messages.
     pub fn write(&mut self, value: NodeId, path: &Path) -> Result<String> {
         let tree = self.tree;
-        if tree.is_toml() {
-            return Err(Problem::new(
-                "only-yaml",
-                "TOML cannot be shown as JSON yet",
-                "leave --format out",
-            ));
+        if let Some(language) = tree.language() {
+            let message = format!("{} cannot be shown as JSON yet", language.name());
+            return Err(Problem::new("only-yaml", message, "leave --format out"));
         }
         let value = tree.resolve(value)?;
         let mut written = String::new();

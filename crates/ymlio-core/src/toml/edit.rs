@@ -477,7 +477,10 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
     if !expected.set(path, value.data.clone()) {
         return Err(problem);
     }
-    let mut notes: Vec<Note> = note_unsure(tree, path, &value, options.read_as).into_iter().collect();
+    let new_key = missing.first().filter(|step| tree.is_hcl() && step.as_key().is_some());
+    let new_key = new_key.map(|step| Note::new(format!("{} is a new key", path_around.join(step.clone()))));
+    let unsure = note_unsure(tree, path, &value, options.read_as);
+    let mut notes: Vec<Note> = new_key.into_iter().chain(unsure).collect();
     if options.read_as == ReadAs::LikeBefore
         && matches!(value.kind, "a number with a fraction" | "a date or a time")
         && !value.is_collection

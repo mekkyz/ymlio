@@ -8,7 +8,7 @@ use super::{Language, Origin, Statement};
 use crate::change::{Action, Edit};
 use crate::lines::{first_break, is_blank_line, is_first_on_line, line_start_of_text, next_line, slice, text_start};
 use crate::path::{Path, Position, Step};
-use crate::problem::{Problem, Result};
+use crate::problem::{Note, Problem, Result};
 use crate::suggest::path_of;
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, TokenKind, Tree};
@@ -147,9 +147,16 @@ pub(super) fn add(tree: &Tree, around: NodeId, missing: &[Step], value: &Value, 
         }
         _ => adding.edits(container, &new, above),
     };
+    let around = path_of(tree, container).steps().len();
+    let (what, count) = match (&new, is_item) {
+        // the number of the new block is a step too
+        (New::Block(names, _), _) => ("block", names.len() + usize::from(is_item)),
+        (New::Pair(..), _) => ("key", 1),
+    };
+    let shown: Path = path.steps().iter().take(around + count).cloned().collect();
     Ok(Plan {
         edits,
-        notes: Vec::new(),
+        notes: vec![Note::new(format!("{shown} is a new {what}"))],
         change: change(&path, Action::Add(value.text.clone())),
         expected,
     })
@@ -440,7 +447,7 @@ fn edit(start: usize, end: usize, text: String) -> Edit {
 fn unclear(path: &Path, steps: &[Step]) -> Problem {
     let message = format!("{path} is not there, and it is not clear if it is a block or a map");
     let key = steps.last().and_then(Step::as_key).unwrap_or("key");
-    let hint = format!("write {path}[+] for a block, or set {path} to a whole map such as '{{ {key} = 1 }}'");
+    let hint = format!("write {path}[+] for a block, or set {path} to a whole map such as '{{ {key} = ... }}'");
     Problem::new("unclear-name", message, hint)
 }
 
