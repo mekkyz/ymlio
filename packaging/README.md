@@ -84,8 +84,8 @@ so nobody has to keep it up to date:
 python3 packaging/licences.py out/THIRD-PARTY-LICENSES
 ```
 
-It stops at a crate without a text and at a licence that it does not know. With `--check`, it looks into a program and names each crate that is
-not in the file. The tests do both, and [start-test.sh](start-test.sh) checks the packages of a release.
+It stops at a crate without a text and at a licence that it does not know. A crate that only says the name of its licence stands in
+`WITHOUT_TEXT` and gets the usual text. With `--check`, the script looks into a program and names each crate that is not in the file. The tests do both, and [start-test.sh](start-test.sh) checks the packages of a release.
 
 What Rust and Zig put into the program is in [compiler-licences.txt](compiler-licences.txt), made by hand. If the check names a crate that
 is not in `Cargo.lock`, the standard library of Rust has a new one, and it belongs in there.

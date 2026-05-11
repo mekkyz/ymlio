@@ -20,6 +20,24 @@ LICENCES = {
     "Apache-2.0": "Apache License Version 2.0, January 2004",
     "BSL-1.0": "Boost Software License - Version 1.0",
 }
+# These crates only say the name of their licence, so they get its usual text with their owners.
+WITHOUT_TEXT = {"pratt": "MIT"}
+MIT = """\
+MIT License
+
+Copyright (c) {owners}
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
 START = """\
 The program ymlio has the work of other people inside. This file names the crates and the parts that come from the compilers, with their
 owners and licences. Some of them are only in the program for one system.
@@ -45,7 +63,7 @@ def crates():
 
 
 def chosen(crate):
-    parts = [re.split(r" OR |/", part.strip("()")) for part in (crate["license"] or "").split(" AND ")]
+    parts = [re.split(r" OR | ?/ ?", part.strip("()")) for part in (crate["license"] or "").split(" AND ")]
     found = [next((name for name in LICENCES if name in part), None) for part in parts]
     if None in found:
         sys.exit(f'{crate["name"]}: this script does not know the licence "{crate["license"]}"')
@@ -68,8 +86,12 @@ def texts(crate, licences):
     return [] if missing else found
 
 
+def owners_of(crate):
+    return ", ".join(re.sub(r"\s*<.*?>", "", owner) for owner in crate["authors"])
+
+
 def entry(crate, licences):
-    owners = ", ".join(re.sub(r"\s*<.*?>", "", owner) for owner in crate["authors"])
+    owners = owners_of(crate)
     parts = [f"{crate['name']} {crate['version']}", " and ".join(licences), owners and f"by {owners}", crate["repository"]]
     return ", ".join(part for part in parts if part)
 
@@ -81,6 +103,8 @@ def write(output):
         # some crates of a project have no text of their own
         family = [crate, *(other for other in all_crates if crate["repository"] and other["repository"] == crate["repository"])]
         found = next(filter(None, (texts(one, licences) for one in family)), None)
+        if not found and licences == [WITHOUT_TEXT.get(crate["name"])]:
+            found = [MIT.format(owners=owners_of(crate))]
         if not found:
             sys.exit(f"{crate['name']} {crate['version']}: it brings no text of the licence {' and '.join(licences)}")
         for text in found:
