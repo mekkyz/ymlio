@@ -20,7 +20,7 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Remove keys or items, every other line stays the same",
     text: "
 All entries are removed or none. If nothing is left in a map or a list, it
-becomes {} or []. A .toml file is read and written as TOML.
+becomes {} or []. A .toml file is read and written as TOML, .env files work too.
 
 Comments above, beside and directly below an entry go with it, and a note names
 the ones below. If the next entry follows them without a blank line, the ones in

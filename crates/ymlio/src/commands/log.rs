@@ -29,7 +29,7 @@ that was removed is not in this list. With '' as PATH, every change of the whole
 file is listed.
 
 A .toml file is read as TOML. If it was a YAML file before, its older versions
-are read as YAML.
+are read as YAML. For a .env file, no value is shown, only its name.
 
 The history is read with the program git. Nothing is changed.",
     usage: "FILE [PATH] [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
@@ -46,7 +46,7 @@ The history is read with the program git. Nothing is changed.",
 
 fn define(command: Command) -> Command {
     let command = command
-        .arg(yaml_file().help("The YAML or TOML file"))
+        .arg(yaml_file().help("The YAML, TOML or .env file"))
         .arg(path_word())
         .arg(option("number", "N", "The newest N commits, or N values without PATH").short('n'))
         .arg(option(

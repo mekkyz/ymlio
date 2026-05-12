@@ -44,6 +44,12 @@ comment or a part of a text. The exit code is 1 then.
   A few texts are both, such as `[a]` alone, an empty file or one with only comments, and they are TOML now. So is a file with a single
   text such as `hello`, or with a `=` in a key at the top. Before, they were read as YAML.
 
+**Version 1.6 makes one exception**, for `.env` and `.ini`
+- A file with a name such as `.env`, `.env.local`, `web.env` or `app.ini` is read as what it is. If it is YAML with a map or a list, it is
+  read as YAML as before. An empty file, or one with only comments, is no YAML any more: `set .env PORT 80` writes `PORT=80` there. Before, it
+  was `PORT: 80`, which most programs cannot read in such a file.
+- `lint` can find something in a `.env` file. Before, a file with `A=1` in it was a single text in YAML, and always fine.
+
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
 - the meaning of the exit codes 0, 1 and 2

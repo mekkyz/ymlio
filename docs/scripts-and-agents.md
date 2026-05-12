@@ -51,6 +51,8 @@ services.db	{1 key}
 
 The same commands work in [JSON files](json.md) such as `tsconfig.json`, also with comments, and what they write there is always JSON.
 In [TOML files](toml.md) such as `Cargo.toml`, `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` work.
+In [`.env` files](env.md), all of these but `sort` work, and only `get` shows a value. So a program or an agent can list the names and change
+a value, and no password gets into its log.
 
 ## Try it first
 

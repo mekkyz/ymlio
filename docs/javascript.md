@@ -288,6 +288,7 @@ string here too, and `{ yaml: true }` reads a string as TOML. [The page about TO
 - A JSON file stays JSON, also with comments such as in a `tsconfig.json`. A comment goes only with the entry that is deleted.
 - To delete several items of a list, go backwards, because the items behind a deleted one move up:
   `for (const entry of doc.paths("env").reverse()) { ... doc.delete(entry.path); }`.
+- [`.env` files](env.md) work too. `doc.get` gives every value as a string, and in `doc.paths()` the values are `null`.
 - No message shows a value from the file, because it could be a password in a log.
 - For a bundler such as esbuild, `@ymlio/cli` has to be external, because the program comes with it.
 - The module is new and [can change with every update](stability.md), so name a fixed version in your `package.json`.
