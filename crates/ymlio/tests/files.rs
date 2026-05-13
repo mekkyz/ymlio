@@ -766,7 +766,7 @@ fn lint_says_each_cause_once() {
     ]);
     let tab = place.run(&["lint", "tab.yml"]);
     let finding = "tab.yml:2:1: This is not valid YAML: a tab is used for the indentation. Use spaces, YAML does not allow tabs here. (syntax)\n";
-    let repair = "tab.yml:2: possible repair: write spaces and no tab\n  - 2 | \tb: 1\n  - 3 | \tc: 2\n  + 2 |   b: 1\n  + 3 |   c: 2\n\n  \
+    let repair = "tab.yml:2: possible repair: write spaces and no tab\n  - 2 | \tb: ...\n  - 3 | \tc: ...\n  + 2 |   b: ...\n  + 3 |   c: ...\n\n  \
                   With this change the file can be read. Nothing was written, ymlio lint tab.yml --repair writes it.\n\n1 finding in 1 file\n";
     tab.expect(1, finding, &[]);
     assert_eq!(tab.messages, repair);
@@ -780,7 +780,7 @@ fn lint_says_each_cause_once() {
     assert!(dash.output.starts_with("dash.yml:3:"), "{}", dash.output);
     dash.says(
         1,
-        &["dash.yml:2: a space is missing after the dash of \"-name: web\"\n  possible repair: "],
+        &["dash.yml:2: a space is missing after the dash of \"-name: ...\"\n  possible repair: "],
     );
     assert!(!dash.messages.contains("Reading stopped"), "{}", dash.messages);
     for format in ["json", "sarif", "github"] {
@@ -858,8 +858,8 @@ fn lint_writes_a_repair_only_if_somebody_asks() {
     ran.says(
         1,
         &[
-            "  - 2 | to:mail\n",
-            "  + 2 | to: mail\n",
+            "  - 2 | to:...\n",
+            "  + 2 | to: ...\n",
             "A repair is a guess",
             "changed a.yml (2 lines changed",
         ],
@@ -884,7 +884,8 @@ fn lint_says_in_a_note_that_a_list_is_one_text() {
     let place = Workplace::new(&[("a.yml", "ports:\n  -\"443:443\"\n  -\"80:80\"\n"), ("b.yml", "b: 1\n")]);
     let ran = place.run(&["lint", "a.yml", "b.yml"]);
     ran.expect(0, "", &[]);
-    let note = "note: a.yml: line 2: a space is missing after the dash of \"-\"443:443\"\", so this is a text and not a list\n";
+    let note =
+        "note: a.yml: line 2: a space is missing after the dash of \"-\"...\"\", so this is a text and not a list\n";
     assert_eq!(ran.messages, format!("{note}no findings in 2 files\n"));
     place
         .run(&["lint", "a.yml", "--format", "json"])

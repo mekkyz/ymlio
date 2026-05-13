@@ -2,13 +2,12 @@
 
 use crate::command_line::shell_word;
 use crate::input::json_of;
-use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 use ymlio_core::compare::{Data, compare};
 use ymlio_core::lint::{Rule, lint_all};
 use ymlio_core::preview::{Preview, Side};
-use ymlio_core::text::visible;
+use ymlio_core::text::{is_like_key, visible, without_values};
 use ymlio_core::{
     Comment, Json, LARGEST_FOR_REPAIRS, Problem, Repair, Tree, first_ruby_action, is_yaml_name, parse_as,
     parse_only_json,
@@ -106,89 +105,6 @@ pub(crate) fn is_safe(tree: &Tree, repair: &Repair, json: Json) -> bool {
 }
 
 fn explain_as(name: &str, tree: &Tree, is_written: bool) -> Option<Broken> {
-    let mut broken = with_values(name, tree, is_written)?;
-    let repairs = tree.repairs();
-    let causes = repairs.iter().flat_map(|repair| &repair.causes);
-    let causes = tree.problems().first().into_iter().chain(causes);
-    let mut places: BTreeSet<(&str, usize)> = causes
-        .filter_map(|cause| Some((tree.text(), cause.place?.line)))
-        .collect();
-    // what is left after the best repair is named too, with its line there
-    if let Some(best) = repairs.first() {
-        let left = tree.read_again(&best.text).unknown_aliases();
-        places.extend(
-            left.iter()
-                .filter_map(|left| Some((best.text.as_str(), left.place?.line))),
-        );
-    }
-    for (text, line) in places.into_iter().filter(|(text, line)| is_secret(text, *line)) {
-        let secret = value_of(text, line);
-        broken.message = without(&broken.message, secret);
-        for row in &mut broken.rows {
-            if let Row::Text(text) | Row::Stop(text) | Row::Tip(text) = row {
-                *text = without(text, secret);
-            }
-        }
-    }
-    Some(broken)
-}
-
-/// True if this line, the one above it or a key around it is called like a password, as in `- name: DB_PASSWORD` above `value: x`.
-fn is_secret(text: &str, line: usize) -> bool {
-    const WORDS: [&str; 9] = [
-        "password",
-        "passwd",
-        "passphrase",
-        "secret",
-        "token",
-        "credential",
-        "apikey",
-        "api_key",
-        "private",
-    ];
-    let has_word = |line: &str| {
-        let line = line.to_lowercase().replace('-', "_");
-        WORDS.iter().any(|word| line.contains(word))
-    };
-    let column = |line: &str| line.len() - line.trim_start().len();
-    let mut above = text.lines().take(line).collect::<Vec<_>>().into_iter().rev();
-    let Some(own) = above.next() else { return false };
-    let mut above = above.filter(|line| !line.trim().is_empty()).peekable();
-    if has_word(own) || above.peek().is_some_and(|line| has_word(line)) {
-        return true;
-    }
-    let mut start = column(own);
-    above.any(|line| {
-        let is_around = column(line) < start;
-        start = start.min(column(line));
-        is_around && has_word(line)
-    })
-}
-
-/// What stands behind the key of a line.
-fn value_of(text: &str, line: usize) -> &str {
-    let line = text.lines().nth(line.saturating_sub(1)).unwrap_or_default();
-    let value = line.split_once([':', '=']).or_else(|| line.trim().split_once(' '));
-    value
-        .map_or(line, |(_, value)| value)
-        .trim_matches([' ', '\t', '"', '\''])
-}
-
-/// A message without a value, also if it shows only the start of it.
-fn without(message: &str, secret: &str) -> String {
-    const SHORTEST: usize = 4;
-    let ends = secret.char_indices().map(|(at, sign)| at + sign.len_utf8());
-    let starts = ends.filter_map(|end| secret.get(..end));
-    let mut long = starts.filter(|start| *start == secret || start.chars().count() >= SHORTEST);
-    // a longer start is only there if the shorter one is
-    let mut shown = long.next().filter(|start| message.contains(*start));
-    if shown.is_some() {
-        shown = long.take_while(|start| message.contains(*start)).last().or(shown);
-    }
-    shown.map_or(message.to_string(), |shown| message.replace(shown, "..."))
-}
-
-fn with_values(name: &str, tree: &Tree, is_written: bool) -> Option<Broken> {
     let problem = tree.problems().first()?;
     if let Some(words) = tree.looks_like() {
         let what = format!("this is not YAML, it looks like {words}");
@@ -360,29 +276,26 @@ fn sentence(cause: &Problem) -> String {
 
 fn show_changes(rows: &mut Vec<Row>, old: &str, repair: &Repair) {
     let preview = Preview::new(old, &repair.text, 0);
-    let width = old.lines().count().to_string().len();
+    let lines: Vec<&str> = old.lines().collect();
+    let width = lines.len().to_string().len();
     for hunk in preview.hunks.iter().take(MOST_CHANGES) {
-        let mut lines = hunk.old.start + 1..=hunk.old.end.max(hunk.old.start + 1);
-        if let Some(line) = lines.find(|line| is_secret(old, *line)) {
-            rows.push(text(format!(
-                "line {line} is not shown, because it could be a password"
-            )));
-            continue;
-        }
-        for side in [Side::Old, Side::New] {
-            for row in hunk.rows.iter().filter(|row| row.side == side).take(MOST_LINES) {
+        let shown = |side: Side| -> Vec<String> {
+            let rows = hunk.rows.iter().filter(|row| row.side == side).take(MOST_LINES);
+            rows.map(|row| {
                 let number = row.old_line.or(row.new_line).unwrap_or_default();
-                let shown = format!(
-                    "{number:width$} | {}",
-                    shown_line(row.pieces.iter().map(|piece| (piece.text, piece.is_changed)))
-                );
-                match side {
-                    Side::Old => rows.push(Row::Old(shown)),
-                    // the repair takes this line out
-                    _ if row.pieces.iter().all(|piece| piece.text.trim().is_empty()) => {}
-                    _ => rows.push(Row::New(shown)),
-                }
-            }
+                let line: String = row.pieces.iter().map(|piece| piece.text).collect();
+                format!("{number:width$} | {}", shown_line(&line, lines.get(hunk.old.clone())))
+            })
+            .collect()
+        };
+        let (before, after) = (shown(Side::Old), shown(Side::New));
+        if before == after {
+            rows.push(text(format!("line {} changes", hunk.old.start + 1)));
+        } else {
+            rows.extend(before.into_iter().map(Row::Old));
+            // the repair can take a line out
+            let after = after.into_iter().filter(|line| !line.ends_with("| "));
+            rows.extend(after.map(Row::New));
         }
         let hidden = hunk.old.len().max(hunk.new.len()).saturating_sub(MOST_LINES);
         if hidden > 0 {
@@ -395,25 +308,18 @@ fn show_changes(rows: &mut Vec<Row>, old: &str, repair: &Repair) {
     }
 }
 
-/// A line, or the part around the change if it is too long for the screen.
-fn shown_line<'text>(pieces: impl Iterator<Item = (&'text str, bool)>) -> String {
+/// A line without its values. A key that only the repair has made is shown if it looks like one.
+fn shown_line(line: &str, before: Option<&[&str]>) -> String {
     const LONGEST: usize = 100;
-    const BEFORE: usize = 40;
-    let pieces: Vec<(&str, bool)> = pieces.collect();
-    let whole: String = pieces.iter().map(|(text, _)| *text).collect();
-    let length = whole.chars().count();
-    if length <= LONGEST {
-        return visible(&whole).into_owned();
+    let is_there = |key: &str| {
+        let mut lines = before.unwrap_or_default().iter();
+        lines.any(|line| line.contains(&format!("{key}:")) || line.contains(&format!("{key}=")))
+    };
+    let shown = without_values(line, |key| is_there(key) || is_like_key(key.trim_matches(['"', '\''])));
+    match shown.char_indices().nth(LONGEST) {
+        Some((end, _)) => visible(shown.get(..end).unwrap_or_default()).into_owned() + "\u{2026}",
+        None => visible(&shown).into_owned(),
     }
-    let unchanged = pieces.iter().take_while(|(_, is_changed)| !is_changed);
-    let change = unchanged.map(|(text, _)| text.chars().count()).sum::<usize>();
-    let start = change.saturating_sub(BEFORE).min(length - LONGEST);
-    let part: String = whole.chars().skip(start).take(LONGEST).collect();
-    let (before, behind) = (
-        if start > 0 { "\u{2026}" } else { "" },
-        if start + LONGEST < length { "\u{2026}" } else { "" },
-    );
-    format!("{before}{}{behind}", visible(&part))
 }
 
 impl fmt::Display for Row {
@@ -454,8 +360,8 @@ mod tests {
             said(text),
             "web.yml:4: the quote \" that opens here is never closed\n\
              \n  possible repair: write \" at the end of the value\
-             \n  - 4 |       path: \"webpart.sppkg\
-             \n  + 4 |       path: \"webpart.sppkg\"\
+             \n  - 4 |       path: \"...\
+             \n  + 4 |       path: \"...\"\
              \n\
              \n  With this change the file can be read. Nothing was written."
         );
@@ -486,25 +392,31 @@ mod tests {
     }
 
     #[test]
-    fn a_line_that_could_be_a_password_is_not_shown() {
+    fn no_value_is_shown() {
         for text in [
-            "a: 1\npassword: \"hunter2\nb: 1\n",
-            "a: 1\npassword hunter2\nb: 1\n",
-            "a: 1\npassword: @hunter2\nb: 1\n",
-            "a: 1\npassword: x: hunter2\nb: 1\n",
-            "- name: API_KEY\n  value: %hunter2\n",
-            "a: - 1\nb: 1\npassword: *hunter2\ntoken: @hunter2\n",
-            "a_token: - x\nb: 1\nc: 1\nd: 1\npassword: *hunter2\n",
-            "tokens:\n  a: 1\n  b: @hunter2\n",
-            "stringData:\n  db-password: 'hunter2\nb: 1\n",
-            "password hunter2 hunter2 hunter2 hunter2 hunter2\nb: 1\n",
+            "a: 1\nkey: \"hunter2\nb: 1\n",
+            "a: 1\nkey hunter2\nb: 1\n",
+            "a: 1\nkey: @hunter2\nb: 1\n",
+            "a: 1\nkey: x: hunter2 # hunter2\nb: 1\n",
+            "a: 1\nhunter2 hunter2\nb: 1\n",
+            "a: - 1\nb: 1\nkey: *hunter2\n",
+            "a:\n  - \"b\" hunter2\n  - [hunter2, 'hunter2\n",
+            "a: |\n  KEY=hunter2\nKEY=hunter2\nb: 1\n",
+            "hunter2 hunter2 hunter2 hunter2 hunter2\nb: 1\n",
+            "a: \"hunter2\\d\"\n",
+            "\ta: hunter2\n",
         ] {
             let said = said(text);
             assert!(!said.contains("hunt"), "{said}");
-            assert!(said.contains("is not shown, because it could be a password"), "{said}");
         }
-        let other = said("password: x\na: 1\nb: @hunter2\n");
-        assert!(other.contains("+ 3 | b: \"@hunter2\""), "{other}");
+        let said = said("a: 1\nport 80\nlist: [80, \"443\"\n");
+        for line in [
+            "+ 2 | port: ...",
+            "- 3 | list: [..., \"...\"",
+            "+ 3 | list: [..., \"...\"]",
+        ] {
+            assert!(said.contains(line), "{said}");
+        }
     }
 
     #[test]

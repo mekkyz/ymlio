@@ -7,6 +7,8 @@ use crate::reader::{Form, Meaning, Reading, number_in_ruby};
 pub(crate) fn check(word: &str, reading: &Reading, key: &str, is_key: bool) -> Option<(Rule, String, String)> {
     let shown = shorten(word);
     let in_quotes = format!("Write \"{shown}\" in quotes");
+    // an id or a number that is a password
+    let own_in_quotes = "Write it in quotes";
     let digits = unsigned(word);
     let has_exponent = word.contains(['e', 'E']);
     let has_leading_zero = digits.starts_with('0') && digits.as_bytes().get(1).is_some_and(u8::is_ascii_digit);
@@ -33,18 +35,12 @@ pub(crate) fn check(word: &str, reading: &Reading, key: &str, is_key: bool) -> O
         }
         Form::LeadingZero | Form::LeadingZeroDecimal if is_file_mode(word, key) => None,
         Form::LeadingZero | Form::LeadingZeroDecimal => {
-            let fix = format!("{in_quotes} if it is a text, or without the zero if it is a number.");
-            Some((Rule::LeadingZero, leading_zero(&shown, reading), fix))
+            let fix = format!("{own_in_quotes} if it is a text, or without the zero if it is a number.");
+            Some((Rule::LeadingZero, leading_zero(reading).into(), fix))
         }
         Form::Fraction if has_leading_zero && !has_exponent => {
-            let short = without_last_zeros(digits.trim_start_matches('0'));
-            let short = if short.starts_with('.') || short.is_empty() {
-                format!("0{short}")
-            } else {
-                short.to_string()
-            };
-            let message = format!("This is read as a number, so {shown} becomes {short}.");
-            let fix = format!("{in_quotes} if it is a text, or without the zero if it is a number.");
+            let message = "This is read as a number, so it loses the zero at the start.".into();
+            let fix = format!("{own_in_quotes} if it is a text, or without the zero if it is a number.");
             Some((Rule::LeadingZero, message, fix))
         }
         Form::Fraction if !has_exponent && word.ends_with('0') && is_like_version(word, key, is_key) => {
@@ -58,9 +54,13 @@ pub(crate) fn check(word: &str, reading: &Reading, key: &str, is_key: bool) -> O
             ))
         }
         Form::Integer => {
-            let rounded = rounded(reading.yaml12)?;
-            let message = format!("JavaScript and other programs that round large numbers read {shown} as {rounded}.");
-            Some((Rule::RoundedNumber, message, format!("{in_quotes} if it is an id.")))
+            rounded(reading.yaml12)?;
+            let message = "JavaScript and other programs that round large numbers read another number here.";
+            Some((
+                Rule::RoundedNumber,
+                message.into(),
+                format!("{own_in_quotes} if it is an id."),
+            ))
         }
         Form::Exponent
         | Form::Underscores
@@ -73,12 +73,19 @@ pub(crate) fn check(word: &str, reading: &Reading, key: &str, is_key: bool) -> O
                 meaning => ("1.1", meaning),
             };
             let message = format!(
-                "Programs with YAML {version} read {shown} as {}, others read it as text.",
-                number(meaning)
+                "Programs with YAML {version} read this as {}, others read it as text.",
+                match meaning {
+                    Meaning::Float(number) if number.is_infinite() => "an infinite number",
+                    _ => "a number",
+                }
             );
-            let fix = match for_all_programs(word, reading.form, meaning) {
-                Some(number) => format!("{in_quotes} if it is a text, or {number} if it is a number."),
-                None => format!("{in_quotes}."),
+            let fix = match reading.form {
+                Form::Exponent if matches!(meaning, Meaning::Float(number) if number.is_finite()) => {
+                    format!(
+                        "{own_in_quotes} if it is a text, or with a point and a sign, such as 1.0e+3, if it is a number."
+                    )
+                }
+                _ => format!("{own_in_quotes} if it is a text, or with normal digits if it is a number."),
             };
             Some((Rule::NumberOrText, message, fix))
         }
@@ -107,22 +114,6 @@ pub(crate) fn show_float(number: f64) -> String {
     }
 }
 
-/// The same number in a notation that every program reads.
-fn for_all_programs(word: &str, form: Form, meaning: Meaning) -> Option<String> {
-    if form == Form::Exponent {
-        let (digits, exponent) = word.split_once(['e', 'E'])?;
-        let point = if digits.contains('.') { "" } else { ".0" };
-        let sign = if exponent.starts_with(['-', '+']) { "" } else { "+" };
-        let is_finite = matches!(meaning, Meaning::Float(number) if number.is_finite());
-        return is_finite.then(|| format!("{digits}{point}e{sign}{exponent}"));
-    }
-    match meaning {
-        Meaning::Integer(Some(number)) => Some(number.to_string()),
-        Meaning::Float(_) => Some(word.replace('_', "")),
-        _ => None,
-    }
-}
-
 /// The value after rounding to 64 bits, `None` if it stays the same.
 fn rounded(meaning: Meaning) -> Option<String> {
     let Meaning::Integer(Some(number)) = meaning else {
@@ -134,18 +125,13 @@ fn rounded(meaning: Meaning) -> Option<String> {
     (!is_same).then(|| rounded.to_string())
 }
 
-fn leading_zero(word: &str, reading: &Reading) -> String {
+fn leading_zero(reading: &Reading) -> &'static str {
     match (reading.yaml11, reading.yaml12) {
-        (Meaning::Text, Meaning::Integer(Some(number))) => {
-            format!("Some programs read {word} as the number {number}, others as text.")
+        (Meaning::Text, Meaning::Integer(_)) => "Some programs read this as a number without the zero, others as text.",
+        (Meaning::Integer(Some(one)), Meaning::Integer(Some(two))) if one != two => {
+            "Programs with YAML 1.1 read this as an octal number, others as a decimal one."
         }
-        (Meaning::Integer(Some(one)), Meaning::Integer(Some(two))) if one == two => {
-            format!("This is read as a number, so {word} becomes {one}.")
-        }
-        (Meaning::Integer(Some(octal)), Meaning::Integer(Some(number))) => {
-            format!("Programs with YAML 1.1 read {word} as the octal number {octal}, others as {number}.")
-        }
-        _ => format!("This is read as a number, so {word} loses the zero at the start."),
+        _ => "This is read as a number, so it loses the zero at the start.",
     }
 }
 

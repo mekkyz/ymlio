@@ -5,7 +5,7 @@ use crate::editor::comma_after;
 use crate::entries::{Entry, Places, is_gap};
 use crate::lines::{is_blank_line, is_first_on_line, is_line_start, lines, next_line, skip_blanks, slice, spaces};
 use crate::problem::{Problem, Result};
-use crate::text::{Span, excerpt, line_start};
+use crate::text::{Span, excerpt, is_like_key, line_start};
 use crate::tree::{Comment, NodeId};
 use std::collections::HashSet;
 use std::ops::Range;
@@ -630,6 +630,8 @@ pub(crate) fn without_value(comment: &str) -> String {
     let (from, rest) = match (line.find([':', '=']), code.strip_prefix("- ")) {
         (Some(at), _) => (at + 1, slice(line, at + 1, line.len())),
         (None, Some(item)) => (line.len() - item.len(), item),
+        // a single word can be an old value too
+        (None, None) if !code.trim().contains(' ') && !is_like_key(code.trim()) => (line.len() - code.len(), code),
         (None, None) => return line.to_string(),
     };
     if rest.trim().is_empty() {
@@ -653,7 +655,7 @@ fn has_key_in_quotes(code: &str) -> bool {
 }
 
 /// The same for a message, in quotes and not longer than a few words.
-pub(crate) fn shown_comment(comment: &str) -> String {
+pub fn shown_comment(comment: &str) -> String {
     excerpt(&without_value(comment))
 }
 

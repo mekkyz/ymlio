@@ -5,7 +5,7 @@ use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::Meaning;
 use crate::template::{check_collection, unreadable_definition};
-use crate::text::{MOST_SHOWN, excerpt, listed};
+use crate::text::{MOST_SHOWN, listed, shown_alias};
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -103,7 +103,7 @@ impl Tree<'_> {
         self.anchors().target(id).ok_or_else(|| {
             let message = format!(
                 "the alias {} has no anchor before it",
-                excerpt(self.raw(self.node(id).span))
+                shown_alias(self.raw(self.node(id).span))
             );
             Problem::new("unknown-alias", message, "check the name").at(self.place_of(id))
         })

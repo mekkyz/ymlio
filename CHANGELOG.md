@@ -59,8 +59,10 @@ names in a template, and the exit code of `lint` for most Markdown files.
 - The possible repair for a text such as `msg: Error: not found` only changes the lines that are wrong. It also put quotes around correct maps
   such as `{cpu: 1}`, and so turned them into texts, and it changed lines in a script below a `|`.
 - If the colon is missing in the first line of a file, as in `apiVersion v2`, the first possible repair writes it. Before, it removed the line.
-- If a file is broken, the message shows no line that could be a password: one with a word such as `password`, `token` or `secret` in it, in the
-  line above or in a key around it. Before, the possible repair showed the whole line.
+- No message about a broken file shows a value any more, because it could be a password. This is so in all commands, in the reports of `lint`
+  for GitHub, GitLab and other programs, and in the editor. You see the line, the key and the change, as in `password: "...`.
+- `lint` no longer repeats a number such as `0123`, a color or the name of an alias with a digit or a sign in it. A word such as `no`, a version
+  such as `3.10` and a time or a port such as `22:22` are still in the message.
 - `lint` writes a file name with a line break in it on one line in its messages. Before, such a name could start a command in GitHub Actions.
 - A name such as `{{ block_size }}` or `{{ end_date }}` is no longer taken for the start or the end of a block in a template. `paths` shows it
   as the value now, and no longer an empty one.

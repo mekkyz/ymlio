@@ -86,10 +86,10 @@ title: Note: read this
 
 ```console
 $ ymlio lint broken.yml
-broken.yml:1:12: This is not valid YAML: "Note: read this" has a colon with a space, so it looks like a second key. Put the whole value in quotes: "Note: read this". (syntax)
-broken.yml:1: possible repair: write "Note: read this"
-  - 1 | title: Note: read this
-  + 1 | title: "Note: read this"
+broken.yml:1:12: This is not valid YAML: this value has a colon with a space, so it looks like a second key. Put the whole value in double quotes. (syntax)
+broken.yml:1: possible repair: put quotes around the whole value
+  - 1 | title: ...: ...
+  + 1 | title: "...: ..."
 
   With this change the file can be read. Nothing was written, ymlio lint broken.yml --repair writes it.
   Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line
@@ -102,9 +102,9 @@ broken.yml:1: possible repair: write "Note: read this"
 ```console
 $ ymlio lint broken.yml --repair
 broken.yml:1: this value has a colon and a space in it, so it needs quotes
-  repair: write "Note: read this"
-  - 1 | title: Note: read this
-  + 1 | title: "Note: read this"
+  repair: put quotes around the whole value
+  - 1 | title: ...: ...
+  + 1 | title: "...: ..."
 
   With this change the file can be read. A repair is a guess, so look at it.
   Another possible repair, line 1, two keys cannot be on the same line: start the second key on the next line

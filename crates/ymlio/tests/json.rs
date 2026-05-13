@@ -143,15 +143,15 @@ fn a_mistake_in_json_is_explained() {
     ran.expect(
         2,
         "",
-        &["a.json:3: a comma is missing before this", "+ 2 |   \"a\": 1, // one"],
+        &["a.json:3: a comma is missing before this", "+ 2 |   \"a\": ..., // ..."],
     );
     assert!(!ran.messages.contains("secret"), "{}", ran.messages);
     place.write("b.json", "{\n  \"a\": 1\n  \"b\": \"{{ x }}\"\n}\n");
     place
         .run(&["lint", "b.json"])
-        .says(1, &["+ 2 |   \"a\": 1,", "1 finding in 1 file"]);
+        .says(1, &["+ 2 |   \"a\": ...,", "1 finding in 1 file"]);
     place.write("c.json", "{\n  \"a: 1,\n  \"b\": 2\n}\n");
-    place.run(&["lint", "c.json"]).says(1, &["+ 2 |   \"a\": 1,"]);
+    place.run(&["lint", "c.json"]).says(1, &["+ 2 |   \"a\": ...,"]);
 }
 
 /// Before, this took minutes.

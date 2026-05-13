@@ -328,7 +328,7 @@ fn lint_repairs_only_the_yaml_at_the_top() {
     ran.expect(
         0,
         "",
-        &["  + 2 | tags: [a, b]\n", "changed a.md (1 line changed, 9 stay"],
+        &["  + 2 | tags: [..., ...]\n", "changed a.md (1 line changed, 9 stay"],
     );
     assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
     assert_eq!(place.read("a.md"), wrong.replace("[a, b", "[a, b]"));
@@ -542,7 +542,10 @@ fn lint_checks_only_the_yaml_at_the_top() {
         (
             vec!["wrong.md"],
             1,
-            vec!["possible repair: write \"My page: one\"\n", "1 finding in 1 file"],
+            vec![
+                "possible repair: put quotes around the whole value\n",
+                "1 finding in 1 file",
+            ],
         ),
         (vec!["open.md"], 1, vec![no_end, "1 finding in 1 file"]),
     ] {

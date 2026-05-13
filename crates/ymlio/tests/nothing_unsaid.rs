@@ -177,3 +177,67 @@ fn a_patch_names_the_quoted_merge_keys_that_are_left() {
     patch.says(0, &[note]);
     place.run(&["set", "j.json", "c.<<", "1", "-n"]).says(0, &[note]);
 }
+
+#[test]
+fn no_message_shows_a_value_of_a_broken_file() {
+    let place = Workplace::new(&[]);
+    for wrong in [
+        "b: \"hunter2",
+        "b: 'hunter2' hunter2",
+        "b: @hunter2",
+        "b: x: hunter2",
+        "b: *hunter2",
+        "b: [hunter2, hunter2",
+        "b:hunter2",
+        "b=hunter2",
+        "b hunter2",
+        "hunter2",
+        "  k: hunter2",
+        "b: |\n    KEY=hunter2\n   KEY=hunter2",
+        "# hunter2\nb: %hunter2 # hunter2",
+        "b: \"hunter2\\d\"",
+        "<<<<<<< HEAD\nb: hunter2\n=======\nb: hunter2\n>>>>>>> x",
+    ] {
+        for (name, text) in [
+            ("a.yml", format!("a: 1\n{wrong}\nc: 1\n")),
+            ("compose.yml", format!("services:\n  w:\n    image: x\n{wrong}\n")),
+            ("a.json", format!("{{\n  \"a\": 1,\n  {wrong}\n}}\n")),
+        ] {
+            for command in [
+                &["lint", name][..],
+                &["lint", name, "--format", "json"],
+                &["lint", name, "--format", "github"],
+                &["lint", name, "--format", "gitlab"],
+                &["lint", name, "--format", "sarif"],
+                &["lint", name, "--repair"],
+                &["validate", name],
+                &["set", name, "a", "2"],
+                &["set", name, "a", "2", "--format", "json"],
+                &["delete", name, "a"],
+                &["rename", name, "a", "d"],
+                &["move", name, "a", "d"],
+                &["sort", name, "a"],
+                &["get", name, "a"],
+                &["paths", name, "--format", "json"],
+                &["why", name, "a"],
+                &["split", name],
+                &["check", name],
+            ] {
+                place.write(name, &text);
+                let ran = place.run(command);
+                // a bare word in { } is a key, and files are called like keys
+                if name == "a.json" && matches!(command[0], "split" | "check") {
+                    continue;
+                }
+                // a file that can be read is shown if somebody asks for it
+                let is_asked = command[0] == "check" || ran.code == 0 && matches!(command[0], "get" | "paths" | "why");
+                let said = if is_asked {
+                    ran.messages
+                } else {
+                    ran.output + &ran.messages
+                };
+                assert!(!said.contains("hunt"), "{command:?} {text}\n{said}");
+            }
+        }
+    }
+}

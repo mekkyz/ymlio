@@ -1900,7 +1900,7 @@ fn a_word_never_stands_before_a_tab_that_programs_refuse() {
             "a: {\n\t\"b\": \"x\"\n\t, c: 1}\n",
             "a.b",
             "7",
-            "a.b cannot be set: after \"7\" many programs refuse the tab on the next line",
+            "a.b cannot be set: after this text many programs refuse the tab on the next line",
         ),
         ("- a\t# c\n- b\n", "[0]", "x: 1", "- # c\n  x: 1\n- b\n"),
         ("? a\n: b\t# c\n", "a", "x: 1", "? a\n: # c\n  x: 1\n"),

@@ -283,19 +283,39 @@ fn messages_say_what_happens_and_what_helps() {
         ),
         (
             "a: 0123\n",
-            "Programs with YAML 1.1 read 0123 as the octal number 83, others as 123.",
-            "Write \"0123\" in quotes if it is a text, or without the zero if it is a number.",
+            "Programs with YAML 1.1 read this as an octal number, others as a decimal one.",
+            "Write it in quotes if it is a text, or without the zero if it is a number.",
         ),
-        ("a: 007\n", "This is read as a number, so 007 becomes 7.", ""),
-        ("a: 000\n", "This is read as a number, so 000 becomes 0.", ""),
         (
-            "a: 089\n",
-            "Some programs read 089 as the number 89, others as text.",
+            "a: 007\n",
+            "This is read as a number, so it loses the zero at the start.",
             "",
         ),
-        ("a: 01.10\n", "This is read as a number, so 01.10 becomes 1.1.", ""),
-        ("a: 00.50\n", "This is read as a number, so 00.50 becomes 0.5.", ""),
-        ("a: 00.0\n", "This is read as a number, so 00.0 becomes 0.", ""),
+        (
+            "a: 000\n",
+            "This is read as a number, so it loses the zero at the start.",
+            "",
+        ),
+        (
+            "a: 089\n",
+            "Some programs read this as a number without the zero, others as text.",
+            "",
+        ),
+        (
+            "a: 01.10\n",
+            "This is read as a number, so it loses the zero at the start.",
+            "",
+        ),
+        (
+            "a: 00.50\n",
+            "This is read as a number, so it loses the zero at the start.",
+            "",
+        ),
+        (
+            "a: 00.0\n",
+            "This is read as a number, so it loses the zero at the start.",
+            "",
+        ),
         (
             "a: 12:30:00\n",
             "Programs with YAML 1.1 read 12:30:00 as the number 45000.",
@@ -343,38 +363,38 @@ fn messages_say_what_happens_and_what_helps() {
         ),
         (
             "a: 1e-05\n",
-            "Programs with YAML 1.2 read 1e-05 as the number 0.00001, others read it as text.",
-            "Write \"1e-05\" in quotes if it is a text, or 1.0e-05 if it is a number.",
+            "Programs with YAML 1.2 read this as a number, others read it as text.",
+            "Write it in quotes if it is a text, or with a point and a sign, such as 1.0e+3, if it is a number.",
         ),
         (
             "a: 12e3\n",
-            "Programs with YAML 1.2 read 12e3 as the number 12000, others read it as text.",
-            "Write \"12e3\" in quotes if it is a text, or 12.0e+3 if it is a number.",
+            "Programs with YAML 1.2 read this as a number, others read it as text.",
+            "Write it in quotes if it is a text, or with a point and a sign, such as 1.0e+3, if it is a number.",
         ),
         (
             "a: 1e400\n",
-            "Programs with YAML 1.2 read 1e400 as an infinite number, others read it as text.",
-            "Write \"1e400\" in quotes.",
+            "Programs with YAML 1.2 read this as an infinite number, others read it as text.",
+            "Write it in quotes if it is a text, or with normal digits if it is a number.",
         ),
         (
             "a: 1_000\n",
-            "Programs with YAML 1.1 read 1_000 as the number 1000, others read it as text.",
-            "Write \"1_000\" in quotes if it is a text, or 1000 if it is a number.",
+            "Programs with YAML 1.1 read this as a number, others read it as text.",
+            "Write it in quotes if it is a text, or with normal digits if it is a number.",
         ),
         (
             "id: 123456789012345678\n",
-            "JavaScript and other programs that round large numbers read 123456789012345678 as 123456789012345680.",
-            "Write \"123456789012345678\" in quotes if it is an id.",
+            "JavaScript and other programs that round large numbers read another number here.",
+            "Write it in quotes if it is an id.",
         ),
         (
             "color: #fff\n",
-            "The # starts a comment, so this value is empty and #fff is lost.",
-            "Write \"#fff\" in quotes.",
+            "The # starts a comment, so this value is empty and the color is lost.",
+            "Write the color in quotes, together with its #.",
         ),
         (
             "a: b: c\n",
-            "This is not valid YAML: \"b: c\" has a colon with a space, so it looks like a second key.",
-            "Put the whole value in quotes: \"b: c\".",
+            "This is not valid YAML: this value has a colon with a space, so it looks like a second key.",
+            "Put the whole value in double quotes.",
         ),
     ] {
         let found = findings(text);
@@ -420,7 +440,7 @@ fn a_missing_space_gets_a_note_where_the_text_can_be_read() {
     let dash = |line: usize| {
         (
             line,
-            "a space is missing after the dash of \"-\"a\"\", so this is a text and not a list",
+            "a space is missing after the dash of \"-\"...\"\", so this is a text and not a list",
         )
     };
     let colon = |line: usize| {
@@ -1194,7 +1214,7 @@ fn findings_are_written_for_people_and_for_programs() {
     assert_eq!(
         Format::Json.write(&files("a: 007\n", "x.yml")),
         "[\n  {\n    \"file\": \"x.yml\",\n    \"line\": 1,\n    \"column\": 4,\n    \"rule\": \"leading-zero\",\n    \
-         \"message\": \"This is read as a number, so 007 becomes 7.\",\n    \"fix\": \"Write \\\"007\\\" in quotes if it \
+         \"message\": \"This is read as a number, so it loses the zero at the start.\",\n    \"fix\": \"Write it in quotes if it \
          is a text, or without the zero if it is a number.\"\n  }\n]\n"
     );
     let nothing = files("a: 1\n", "x.yml");

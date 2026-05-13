@@ -2,7 +2,7 @@
 
 use crate::lines::{is_first_on_line, lines, skip_blanks, slice, without_break};
 use crate::problem::Note;
-use crate::text::excerpt;
+use crate::text::shown_line;
 use crate::tree::{NodeId, Style, Tree};
 
 /// The first place of each kind.
@@ -13,7 +13,7 @@ pub(super) fn notes(tree: &Tree) -> Vec<Note> {
     let mut nodes = tree.roots().flat_map(|root| tree.below(root));
     let list = nodes.find(|id| is_list_without_spaces(tree, *id)).map(|id| {
         let first = lines(tree.raw(tree.node(id).span)).next().unwrap_or_default();
-        let shown = excerpt(without_break(first));
+        let shown = shown_line(without_break(first));
         let message = format!("a space is missing after the dash of {shown}, so this is a text and not a list");
         Note::new(message).at(tree.place_of(id))
     });

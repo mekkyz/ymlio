@@ -4,7 +4,7 @@ use super::{
     Around, Fault, Finding, Frame, Item, Next, Parsed, Parser, Properties, Restart, Slot, State, fault, is_flow_mark,
     is_space,
 };
-use crate::text::{excerpt, offset};
+use crate::text::{offset, shown_key};
 use crate::tree::{Kind, NodeId, Style, TokenKind};
 
 impl Parser<'_> {
@@ -230,7 +230,7 @@ impl Parser<'_> {
         match text.rsplit_once([' ', '\t', '\n']).filter(|_| is_plain) {
             Some((_, key)) => {
                 let place = before.map_or(at, |token| token.span.end as usize - key.len());
-                let message = format!("a comma is missing before {}", excerpt(key));
+                let message = format!("a comma is missing before {}", shown_key(key));
                 Finding::new(
                     place,
                     "missing-comma",

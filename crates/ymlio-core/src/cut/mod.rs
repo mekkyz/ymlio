@@ -19,7 +19,7 @@ use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
 use crate::put::{Put, WAYS, Way, edit};
 use crate::template;
-use crate::text::{Span, break_length, listed};
+use crate::text::{Span, break_length, listed, shown_name};
 use crate::tree::{Comment, Kind, NodeId, Style, TokenKind, Tree};
 use crate::write::parse_value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -174,6 +174,7 @@ impl<'p, 't> Cutter<'p, 't> {
             } else {
                 format!(" in {count} places")
             };
+            let name = shown_name(name);
             Note::new(format!(
                 "the alias *{name} leads to another part, its value is written out in full{in_places}"
             ))

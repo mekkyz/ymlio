@@ -2,6 +2,7 @@
 
 use crate::anchors::Unreadable;
 use crate::expected::Checked;
+use crate::layout::shown_comment;
 use crate::problem::{Note, Problem, Result};
 use crate::second_opinion::{self, SecondOpinion};
 use crate::suggest::path_of;
@@ -176,14 +177,14 @@ fn same_comments(before: &Tree, after: &Tree) -> Result<usize> {
     for old in before.comments() {
         let text = before.raw(old.span);
         if new.next().is_none_or(|new| after.raw(new.span) != text) {
-            let message = format!("the comment {} is lost or changed", excerpt(text));
+            let message = format!("the comment {} is lost or changed", shown_comment(text));
             return Err(Problem::new("other-comment", message, MISTAKE).at(before.place(old.span.start)));
         }
         count += 1;
     }
     match new.next() {
         Some(new) => {
-            let message = format!("the comment {} is new", excerpt(after.raw(new.span)));
+            let message = format!("the comment {} is new", shown_comment(after.raw(new.span)));
             Err(Problem::new("other-comment", message, MISTAKE))
         }
         None => Ok(count),

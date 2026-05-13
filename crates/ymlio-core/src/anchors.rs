@@ -3,7 +3,7 @@
 use crate::parser::MOST_REMARKS;
 use crate::path::Path;
 use crate::problem::{Problem, Result};
-use crate::text::{Span, excerpt};
+use crate::text::{Span, shown_alias};
 use crate::tree::{Kind, NodeId, Tree, Visit};
 use std::collections::HashMap;
 
@@ -344,7 +344,7 @@ impl<'text> Tree<'text> {
         }
         let problem = |id: &NodeId| {
             let alias = self.node(*id);
-            let name = excerpt(self.raw(alias.span));
+            let name = shown_alias(self.raw(alias.span));
             let (message, hint) = match later.get(self.alias(*id)) {
                 Some(anchor) if self.node(*anchor).document == alias.document => (
                     format!(

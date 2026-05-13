@@ -206,8 +206,8 @@ there twice, a number that JavaScript [rounds](lint.md#rounded-number), [a comma
 $ ymlio lint package.json
 package.json:3:3: This is not valid JSON: a comma is missing before this. Add it. (syntax)
 package.json:3: possible repair: write a comma behind the entry above
-  - 2 |   "name": "shop"
-  + 2 |   "name": "shop",
+  - 2 |   "name": "..."
+  + 2 |   "name": "...",
 
   With this change the file can be read. Nothing was written, ymlio lint package.json --repair writes it.
 
