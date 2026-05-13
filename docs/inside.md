@@ -43,6 +43,7 @@ mistake in ymlio", the proof has stopped something. Nothing was written then, bu
 | How programs read a word such as `no` or `3.10` | `reader.rs`, one table for lint, `why`, quotes and the proof |
 | Traps, and repairs for broken files | `lint`, `repair` |
 | TOML: a reader and an editor of its own, for the same tree and paths | `toml` |
+| HCL, the language of Terraform: a reader for the same tree, and what is new when a name or a block is added | `toml/hcl.rs`, `toml/hcl_add.rs` |
 | Templates of Helm and Jinja | `template.rs`, `parser/template.rs` |
 | The interactive view | `ymlio/src/view` |
 | The history of a value | `ymlio/src/history` |

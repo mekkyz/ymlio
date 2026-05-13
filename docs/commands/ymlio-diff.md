@@ -20,6 +20,8 @@ The exit code is 1 if there is a difference.
 git config diff.ymlio.command 'ymlio diff --'
 ```
 
+It also compares `.tf`, `.tfvars` and `.hcl` files, the language of Terraform.
+
 ## Examples
 
 <!-- file: compose.yml -->

@@ -15,7 +15,7 @@ pub(super) const ENTRY: Entry = Entry {
     line: "change or add values",
     summary: "Change or add values, every other line stays the same",
     text: "
-All changes are made or none. A file with a name that ends with .toml is TOML.
+All changes are made or none. A .toml, .tf, .tfvars or .hcl file works too.
 
 A text stays a text and keeps its quotes: \"3.9\" becomes \"3.10\" and not the
 number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:
@@ -60,7 +60,7 @@ fn define(command: Command) -> Command {
         .arg(switch("text", "Write every VALUE as a text, exactly as given"))
         .arg(switch(
             "yaml",
-            "Read every VALUE as YAML, with its # comment,\nor as TOML in a .toml file",
+            "Read every VALUE as YAML, with its # comment,\nor in the language of a file with another one",
         ))
         .arg(switch(
             "create",

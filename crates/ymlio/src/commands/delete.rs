@@ -36,7 +36,8 @@ they choose entries: with the path 'services[*].ports', --without
 With - as FILE, the changed text is printed. FILE:LINE is the value on this
 line.
 
-A .toml file is read and written as TOML, with the same paths.",
+A .toml file is read and written as TOML, and .tf, .tfvars and .hcl files in the
+language of Terraform, with the same paths.",
     usage: "FILE PATH... [OPTIONS]\nFILE:LINE [OPTIONS]",
     examples: "
   ymlio delete compose.yml services.db --dry-run

@@ -14,7 +14,7 @@ For a folder or a pattern in quotes, FILE:LINE and a tab come first. In a termin
 
 `--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries: with the path `services[*].image`, `--without` `services[*].restart` leaves the services that have no restart.
 
-A `.toml` file is read as TOML, with the same paths.
+A `.toml` file is read as TOML, and `.tf`, `.tfvars` and `.hcl` files in the language of Terraform, with the same paths.
 
 ## Examples
 

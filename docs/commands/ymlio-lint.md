@@ -21,7 +21,7 @@ A comment allows a value that is right as it is:
 
 Templates (Helm, Jinja) only become YAML when they run, so they are named and only checked for a merge conflict.
 
-A `.toml` file is checked as TOML if you name it or a pattern such as `*.toml`.
+A `.toml`, `.tf`, `.tfvars` or `.hcl` file is checked in its own language if you name it or a pattern such as `**/*.tf`.
 
 ## Examples
 

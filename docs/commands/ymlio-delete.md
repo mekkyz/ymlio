@@ -19,7 +19,7 @@ All paths refer to the file as it is now, so `a[0]` `a[1]` are the first two ite
 
 With `-` as `FILE`, the changed text is printed. `FILE:LINE` is the value on this line.
 
-A `.toml` file is read and written as TOML, with the same paths.
+A `.toml` file is read and written as TOML, and `.tf`, `.tfvars` and `.hcl` files in the language of Terraform, with the same paths.
 
 ## Examples
 

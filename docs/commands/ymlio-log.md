@@ -11,7 +11,7 @@ Lists the commits that changed the value at `PATH`, or the values below it, the 
 
 Without `PATH`, each value of the file is listed with its last change. A value that was removed is not in this list. With `''` as `PATH`, every change of the whole file is listed.
 
-The history is read with the program git. Nothing is changed.
+The history is read with the program git. Nothing is changed. `FILE` can also be a `.tf`, `.tfvars` or `.hcl` file, the language of Terraform.
 
 ## Examples
 

@@ -33,7 +33,8 @@ path, line and type, its text and its data. An alias has the value behind it.
 they choose entries: with the path 'services[*].image', --without
 'services[*].restart' leaves the services that have no restart.
 
-A .toml file is read as TOML, with the same paths.",
+A .toml file is read as TOML, and .tf, .tfvars and .hcl files in the language of
+Terraform, with the same paths.",
     usage: "FILE [PATH] [OPTIONS]",
     examples: "
   ymlio paths compose.yml | grep image
