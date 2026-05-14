@@ -48,6 +48,10 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
   could read as a whole is checked as in 1.0.
 - A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint` with exit code 2.
 
+**Version 1.5 makes one exception**, because the result was wrong
+- A comment such as `# ymlio: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text. So `lint`
+  can end with 0 and not 1.
+
 `lint --repair` is new in 1.3, and with 1.4 it never changes the text of a Markdown file, only the YAML at the top.
 
 Most other calls with a Markdown file ended with an error in 1.0 and work now, for example `ymlio get post.md title` and
