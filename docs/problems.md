@@ -19,8 +19,8 @@ services:
 $ ymlio lint compose.yml
 compose.yml:3:12: This is not valid YAML: the quote opened here ends only 1 line below, and what follows makes no sense. Add the missing quote at the end of this line. (syntax)
 compose.yml:3: possible repair: write " at the end of the value
-  - 3 |     image: "nginx:1.29
-  + 3 |     image: "nginx:1.29"
+  - 3 |     image: "...
+  + 3 |     image: "..."
 
   With this change the file can be read. Nothing was written, ymlio lint compose.yml --repair writes it.
 
@@ -62,10 +62,10 @@ web:
 
 ```console
 $ ymlio lint colon.yml
-colon.yml:3:14: This is not valid YAML: "Shop: the start page" has a colon with a space, so it looks like a second key. Put the whole value in quotes: "Shop: the start page". (syntax)
-colon.yml:3: possible repair: write "Shop: the start page"
-  - 3 |   title: Shop: the start page
-  + 3 |   title: "Shop: the start page"
+colon.yml:3:14: This is not valid YAML: this value has a colon with a space, so it looks like a second key. Put the whole value in double quotes. (syntax)
+colon.yml:3: possible repair: put quotes around the whole value
+  - 3 |   title: ...: ...
+  + 3 |   title: "...: ..."
 
   With this change the file can be read. Nothing was written, ymlio lint colon.yml --repair writes it.
   Another possible repair, line 3, two keys cannot be on the same line: start the second key on the next line
@@ -86,8 +86,8 @@ web:
 $ ymlio lint too-far.yml
 too-far.yml:3:4: This is not valid YAML: this line has 3 spaces, so it is read as a part of the value on line 2. Use 2 spaces, like the keys before it. (syntax)
 too-far.yml:3: possible repair: write 2 spaces before it
-  - 3 |    ports: ["80:80"]
-  + 3 |   ports: ["80:80"]
+  - 3 |    ports: ["..."]
+  + 3 |   ports: ["..."]
 
   With this change the file can be read. Nothing was written, ymlio lint too-far.yml --repair writes it.
   Another possible repair, line 3, this line has 3 spaces too many at the start: write 0 spaces before it
@@ -108,7 +108,7 @@ web:
 $ ymlio lint missing.yml
 missing.yml:2:3: This is not valid YAML: "environment" has no colon, so it and the next line are read as one key. Add a colon after it, or put the whole text in quotes. (syntax)
 missing.yml:2: possible repair: write a colon at the end of this line
-  - 2 |   environment
+  - 2 |   ...
   + 2 |   environment:
 
   With this change the file can be read. Nothing was written, ymlio lint missing.yml --repair writes it.
@@ -136,8 +136,8 @@ services:
 $ ymlio lint too-short.yml
 too-short.yml:4:4: This is not valid YAML: this line has 3 spaces, but the keys before it have 4. Use 4 spaces, like the keys before it. (syntax)
 too-short.yml:4: possible repair: write 4 spaces before it
-  - 4 |    ports: ["80:80"]
-  + 4 |     ports: ["80:80"]
+  - 4 |    ports: ["..."]
+  + 4 |     ports: ["..."]
 
   With this change the file can be read. Nothing was written, ymlio lint too-short.yml --repair writes it.
   Another possible repair, line 4, this line has 1 space too many at the start: write 2 spaces before it
@@ -166,8 +166,8 @@ web:
 $ ymlio lint open-quote.yml
 open-quote.yml:2:10: This is not valid YAML: the quote " is never closed. Add the missing quote at the end of this line. (syntax)
 open-quote.yml:2: possible repair: write " at the end of the value
-  - 2 |   image: "nginx:1.29
-  + 2 |   image: "nginx:1.29"
+  - 2 |   image: "...
+  + 2 |   image: "..."
 
   With this change the file can be read. Nothing was written, ymlio lint open-quote.yml --repair writes it.
 
@@ -190,8 +190,8 @@ steps:
 $ ymlio lint no-dash.yml
 no-dash.yml:3:3: This is not valid YAML: this line is among the items of a list, but it has no dash. Write "- " before it, or use more spaces if it belongs to the item above. (syntax)
 no-dash.yml:3: possible repair: start it below the first letter after the dash
-  - 3 |   run: make
-  + 3 |     run: make
+  - 3 |   run: ...
+  + 3 |     run: ...
 
   With this change the file can be read. Nothing was written, ymlio lint no-dash.yml --repair writes it.
   Another possible repair, line 3, this line is among the items of a list, but it has no dash: write - and a space before it
@@ -215,8 +215,8 @@ web:
 $ ymlio lint tab.yml
 tab.yml:2:1: This is not valid YAML: a tab is used for the indentation. Use spaces, YAML does not allow tabs here. (syntax)
 tab.yml:2: possible repair: write 2 spaces and no tab
-  - 2 | 	image: nginx
-  + 2 |   image: nginx
+  - 2 | 	image: ...
+  + 2 |   image: ...
 
   With this change the file can be read. Nothing was written, ymlio lint tab.yml --repair writes it.
 
@@ -243,7 +243,7 @@ web:
 $ ymlio lint no-colon.yml
 no-colon.yml:3:8: This is not valid YAML: a colon is missing after "ports". Add a colon and a space after the key, or indent the line if it belongs to the value above. (syntax)
 no-colon.yml:3: possible repair: write a colon at the end of this line
-  - 3 |   ports
+  - 3 |   ...
   + 3 |   ports:
 
   With this change the file can be read. Nothing was written, ymlio lint no-colon.yml --repair writes it.
@@ -273,8 +273,8 @@ web:
 $ ymlio lint bracket.yml
 bracket.yml:2:10: This is not valid YAML: the [ is not closed before the next line that starts with a key. Add a ], or put the text in quotes if the [ belongs to it. (syntax)
 bracket.yml:2: possible repair: write ] at the end of this line
-  - 2 |   ports: ["80:80"
-  + 2 |   ports: ["80:80"]
+  - 2 |   ports: ["..."
+  + 2 |   ports: ["..."]
 
   With this change the file can be read. Nothing was written, ymlio lint bracket.yml --repair writes it.
   Another possible repair, line 2, a value that starts with [ needs quotes if it is a text: put quotes around the whole value
@@ -295,8 +295,7 @@ volumes: ["C:\Users\anna:/data"]
 $ ymlio lint backslash.yml
 backslash.yml:1:14: This is not valid YAML: "\U" is not an escape that YAML knows. Write \\ for a backslash, or use single quotes. (syntax)
 backslash.yml:1: possible repair: write two backslashes
-  - 1 | volumes: ["C:\Users\anna:/data"]
-  + 1 | volumes: ["C:\\Users\anna:/data"]
+  line 1 changes
 
   With this change the file can be read. Nothing was written, ymlio lint backslash.yml --repair writes it.
 
@@ -322,7 +321,7 @@ hosts: [*.example.org]
 
 ```console
 $ ymlio lint star.yml
-star.yml:1:9: There is no anchor &.example.org above *.example.org in this document, so the file cannot be read. Put &.example.org in front of the value to repeat, or write '*.example.org' in quotes if it is a text. (unknown-alias)
+star.yml:1:9: There is no anchor with this name above this alias with a star in this document, so the file cannot be read. Put the anchor in front of the value to repeat, or write it in quotes if it is a text. (unknown-alias)
 1 finding in 1 file
 ```
 

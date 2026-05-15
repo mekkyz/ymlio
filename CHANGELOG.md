@@ -28,6 +28,10 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before.
 
 - `ymlio merge` leaves `package-lock.json`, `npm-shrinkwrap.json` and `packages.lock.json` to git, because npm and NuGet write them.
 - `ymlio merge --uninstall` also takes back what `--json` has set.
+- No message about a broken file shows a value any more, because it could be a password. This is so in all commands, in the reports of `lint`
+  for GitHub, GitLab and other programs, and in the editor. You see the line, the key and the change, as in `password: "...`.
+- `lint` no longer repeats a number such as `0123`, a color or the name of an alias with a digit or a sign in it. A word such as `no`, a version
+  such as `3.10` and a time or a port such as `22:22` are still in the message.
 
 ## 1.4, not released yet
 

@@ -23,7 +23,7 @@ use crate::problem::{Note, Problem, Result};
 use crate::reader::Meaning;
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
-use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
+use crate::text::{Lines, Place, Span, decode, excerpt, is_like_key, line_start};
 use crate::tree::{Kind, NodeId, Style, Syntax, Tree, Visit};
 use exceptions::Exceptions;
 use std::borrow::Cow;
@@ -804,8 +804,8 @@ impl<'tree> Linter<'tree, '_> {
             self.add(
                 Rule::LostColor,
                 Span::new(start, start + color.len()),
-                format!("The # starts a comment, so this value is empty and {color} is lost."),
-                format!("Write \"{color}\" in quotes."),
+                "The # starts a comment, so this value is empty and the color is lost.",
+                "Write the color in quotes, together with its #.",
             );
         }
     }
@@ -890,12 +890,23 @@ impl<'tree> Linter<'tree, '_> {
             if span.end as usize > self.sure_end {
                 continue;
             }
-            let name = shorten(self.tree.alias(*alias));
+            let name = self.tree.alias(*alias);
+            let [anchor, star, before, quoted] = if is_like_key(name) {
+                let name = shorten(name);
+                [
+                    format!("&{name}"),
+                    format!("*{name}"),
+                    format!("&{name}"),
+                    format!("'*{name}'"),
+                ]
+            } else {
+                ["with this name", "this alias with a star", "the anchor", "it"].map(String::from)
+            };
             self.add(
                 Rule::UnknownAlias,
                 span,
-                format!("There is no anchor &{name} above *{name} in this document, so the file cannot be read."),
-                format!("Put &{name} in front of the value to repeat, or write '*{name}' in quotes if it is a text."),
+                format!("There is no anchor {anchor} above {star} in this document, so the file cannot be read."),
+                format!("Put {before} in front of the value to repeat, or write {quoted} in quotes if it is a text."),
             );
         }
     }

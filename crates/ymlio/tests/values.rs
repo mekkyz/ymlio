@@ -707,7 +707,7 @@ fn a_star_needs_an_anchor_or_quotes() {
     ];
     let place = Workplace::new(&files);
     let before = place.all();
-    let no_anchor = "the alias \"*.example.com\" has no anchor before it\n\n  tip: ";
+    let no_anchor = "the alias \"*...\" has no anchor before it\n\n  tip: ";
     let host = "*.example.com";
     for (arguments, start) in [
         (vec!["a.yml", "host", host], "a.yml: host cannot be added: "),
@@ -840,7 +840,7 @@ fn broken_files_name_their_line() {
         &[
             "error: broken.yml:2: ",
             "\n\n  possible repair: ",
-            "\n  + 2 | b: \"c: d\"\n",
+            "\n  + 2 | b: \"...: ...\"\n",
             "Nothing was written, ymlio lint broken.yml --repair writes it.\n",
         ],
     );

@@ -3,26 +3,20 @@
 use super::{Around, Expected, Finding, Frame, Next, Parsed, Parser, Slot, State, is_break};
 use crate::find::plural;
 use crate::lines::{count_breaks, slice};
-use crate::text::{Span, excerpt, line_start, offset};
+use crate::text::{Span, line_start, offset, shown_key, shown_line, shown_value};
 use crate::tree::{Kind, NodeId, Style, TokenKind};
 
 /// char::is_whitespace accepts more characters, but those are text in YAML.
 const WHITE: [char; 4] = [' ', '\t', '\n', '\r'];
 
 pub(super) fn quote_hint(value: &str) -> String {
-    const LONGEST: usize = 50;
     let value = value.split(" #").next().unwrap_or(value).trim_end_matches(WHITE);
-    let quote = if !value.contains(['"', '\\']) {
-        '"'
-    } else if value.contains('\'') {
-        return "put the whole value in quotes".into();
-    } else {
-        '\''
+    let quotes = match (value.contains(['"', '\\']), value.contains('\'')) {
+        (false, _) => "double quotes",
+        (true, false) => "single quotes",
+        (true, true) => "quotes",
     };
-    if value.len() > LONGEST || value.chars().any(char::is_control) {
-        return "put the whole value in quotes".into();
-    }
-    format!("put the whole value in quotes: {quote}{value}{quote}")
+    format!("put the whole value in {quotes}")
 }
 
 /// The first mark of a merge conflict in the whole text.
@@ -101,14 +95,14 @@ impl Parser<'_> {
     /// Explains a line without a colon that looks like a common mistake.
     fn why_no_key(&self, start: usize) -> Option<Finding> {
         let line = self.rest_of_line(start);
-        let shown = excerpt(line);
+        let shown = shown_line(line);
         if matches!(line, "---" | "...") {
             let message = format!("the line with {line} has spaces at its start, so it is read as a text");
             return Some(Finding::new(start, "indented-mark", message, "remove the spaces"));
         }
         if let Some(colon) = colon_without_space(line) {
             let (key, value) = line.split_at_checked(colon)?;
-            let hint = format!("write {}", excerpt(&format!("{key}: {}", value.get(1..)?)));
+            let hint = format!("write {}", shown_line(&format!("{key}: {}", value.get(1..)?)));
             let message = format!("a space is missing after the colon in {shown}");
             return Some(Finding::new(start + colon + 1, "no-space-after-colon", message, hint));
         }
@@ -134,7 +128,7 @@ impl Parser<'_> {
         let is_name = |text: &str| !text.is_empty() && !text.trim_end().contains([' ', '"', '\'', '(', '$']);
         let value = value.trim_start_matches('>').trim_start();
         is_name(key).then(|| {
-            let hint = format!("write {}", excerpt(&format!("{}: {value}", key.trim_end())));
+            let hint = format!("write {}", shown_line(&format!("{}: {value}", key.trim_end())));
             let message = format!("{shown} has an equals sign and not a colon");
             Finding::new(start + key.len(), "equals-sign", message, hint)
         })
@@ -166,7 +160,7 @@ impl Parser<'_> {
             None if self.is_over_item(start) => {
                 let message = format!(
                     "a space is missing after the dash of {}",
-                    excerpt(self.slice(start, end))
+                    shown_line(self.slice(start, end))
                 );
                 Finding::new(
                     start + 1,
@@ -176,7 +170,7 @@ impl Parser<'_> {
                 )
             }
             None => {
-                let message = format!("a colon is missing after {}", excerpt(self.slice(start, end)));
+                let message = format!("a colon is missing after {}", shown_key(self.slice(start, end)));
                 let hint = "add a colon and a space after the key, or indent the line if it belongs to the value above";
                 Finding::new(end, "missing-colon", message, hint)
             }
@@ -226,7 +220,8 @@ impl Parser<'_> {
     pub(super) fn key_over_lines(&mut self, node: NodeId, slot: Slot) -> Parsed {
         let Span { start, .. } = self.nodes[node].span;
         let start = start as usize;
-        let first = excerpt(self.rest_of_line(start));
+        let line = self.rest_of_line(start);
+        let first = shown_line(line);
         let is_plain = self.nodes[node].style == Style::Plain && self.nodes[node].kind == Kind::Scalar;
         if !is_plain {
             let message = format!("the key that starts with {first} goes over several lines");
@@ -243,6 +238,7 @@ impl Parser<'_> {
         }
         let is_further_left = !slot.expected.is_key && super::column(self.spaces(self.line_start)) < slot.column;
         if slot.expected.is_fresh && !is_further_left {
+            let first = shown_key(line);
             let message = format!("{first} has no colon, so it and the next line are read as one key");
             let hint = "add a colon after it, or put the whole text in quotes";
             return self.go_on_after(node, slot, Finding::new(start, "key-over-lines", message, hint));
@@ -390,7 +386,7 @@ impl Parser<'_> {
         if self.is_over_item(at) {
             let message = format!(
                 "a space is missing after the dash of {}",
-                excerpt(self.rest_of_line(at))
+                shown_line(self.rest_of_line(at))
             );
             return Finding::new(
                 at + 1,
@@ -476,7 +472,7 @@ impl Parser<'_> {
 
     /// There is text after a complete value on the same line.
     pub(super) fn text_after_value(&self, at: usize) -> Finding {
-        let rest = excerpt(self.rest_of_line(at));
+        let rest = shown_value(self.rest_of_line(at));
         let before = self.tokens.iter().rev().find(|token| token.kind != TokenKind::Space);
         let is_close = before.is_some_and(|token| token.span.end as usize == at);
         let kind = before.map(|token| token.kind);
@@ -591,7 +587,7 @@ impl Parser<'_> {
             let start = line + self.spaces(line);
             let item = self.rest_of_line(start);
             if item.starts_with(['–', '—']) && item.contains(' ') {
-                let message = format!("the dash of {} is longer than the normal one", excerpt(item));
+                let message = format!("the dash of {} is longer than the normal one", shown_line(item));
                 *finding = Finding::new(start, "foreign-dash", message, "write - and a space after it");
                 return;
             }
@@ -601,7 +597,7 @@ impl Parser<'_> {
         if finding.code == "wrong-indentation" && self.byte(dash) == Some(b'-') && is_word(dash + 1) {
             let message = format!(
                 "a space is missing after the dash of {}",
-                excerpt(self.rest_of_line(dash))
+                shown_line(self.rest_of_line(dash))
             );
             *finding = Finding::new(
                 dash + 1,
@@ -671,10 +667,9 @@ mod tests {
     }
 
     #[test]
-    fn hints_show_the_value_in_quotes() {
-        assert_eq!(quote_hint("@me # why"), "put the whole value in quotes: \"@me\"");
-        assert_eq!(quote_hint("%\"x\""), "put the whole value in quotes: '%\"x\"'");
+    fn hints_name_the_right_quotes() {
+        assert_eq!(quote_hint("@me # why"), "put the whole value in double quotes");
+        assert_eq!(quote_hint("%\"x\""), "put the whole value in single quotes");
         assert_eq!(quote_hint("%\"it's\""), "put the whole value in quotes");
-        assert_eq!(quote_hint(&"x".repeat(51)), "put the whole value in quotes");
     }
 }

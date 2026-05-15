@@ -218,10 +218,18 @@ fn braces_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     }
     let text = replaced(tree, tree.node(value.node).span.range(), &quoted(value.text));
     has_one_less(tree, &tree.read_again(&text), finding).then(|| Offer {
-        title: format!("Write {} in quotes", excerpt(value.text)),
+        title: "Write the value in quotes".into(),
         text,
         solves: Solves::Place(finding.place),
     })
+}
+
+/// A word such as `no` or a version is what the finding is about. Any other value could be a password.
+fn named(rule: Rule, value: &str) -> String {
+    match rule {
+        Rule::BooleanWord | Rule::LostZero | Rule::Base60 => excerpt(value),
+        _ => "the value".into(),
+    }
 }
 
 fn quoted(text: &str) -> String {
@@ -236,7 +244,7 @@ fn in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     let value = value_at(tree, finding)?;
     let text = with_value(tree, &value, value.text, ReadAs::Text)?;
     let more = lines_that_change(tree.text(), &text);
-    let title = format!("Write {} in quotes{more}", excerpt(value.text));
+    let title = format!("Write {} in quotes{more}", named(finding.rule, value.text));
     Some(Offer {
         title,
         text,
@@ -254,7 +262,7 @@ fn as_switch(tree: &Tree, finding: &Finding) -> Option<Offer> {
     let more = lines_that_change(tree.text(), &text);
     let title = format!(
         "Write {is_on} instead of {} if it is a switch{more}",
-        excerpt(value.text)
+        named(finding.rule, value.text)
     );
     Some(Offer {
         title,
@@ -270,7 +278,7 @@ fn color_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     // PyYAML refuses a tab behind quotes
     let rest = tree.text().get(span.end..)?.split(['\n', '\r']).next()?;
     let span = span.start..span.end + if rest.contains('\t') { rest.len() } else { 0 };
-    let title = format!("Write \"{color}\" in quotes");
+    let title = "Write the color in quotes".to_string();
     let text = replaced(tree, span, &format!("\"{color}\""));
     let after = tree.read_again(&text);
     let report = compare(&Data::read(tree).ok()?, &Data::read(&after).ok()?);
@@ -295,7 +303,7 @@ fn star_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     if is_needed(alias) || tree.parent(alias).is_some_and(is_needed) {
         return None;
     }
-    let title = format!("Write {} in quotes", excerpt(star));
+    let title = "Write the value in quotes".to_string();
     let text = replaced(tree, span, &quoted(star));
     has_one_less(tree, &tree.read_again(&text), finding).then_some(Offer {
         title,

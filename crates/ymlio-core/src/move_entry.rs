@@ -23,7 +23,7 @@ use crate::rename::{Key, check_name, is_same_type, key_text, named_key, rename, 
 use crate::sort::check_actions;
 use crate::suggest::path_of;
 use crate::template;
-use crate::text::{Span, excerpt, line_start};
+use crate::text::{Span, excerpt, line_start, shown_name};
 use crate::tree::{Comment, Kind, NodeId, Style, Tree, Visit};
 use crate::write::{is_json, parse_plain};
 use std::collections::{HashMap, HashSet};
@@ -703,7 +703,8 @@ impl<'a, 't> Move<'a, 't> {
             let Some(target) = tree.anchors().target(alias) else {
                 continue;
             };
-            let name = tree.alias(alias);
+            let own = tree.alias(alias);
+            let name = shown_name(own);
             let place = tree.place_of(alias);
             if self.is_moved(alias) && self.around(self.map).any(|id| id == target) {
                 let message = format!(
@@ -719,7 +720,7 @@ impl<'a, 't> Move<'a, 't> {
                 let hint = "write the value in place of the alias first";
                 return Err(Problem::new("lost-anchor", message, hint).at(place));
             }
-            let same = anchors.get(name).map(Vec::as_slice).unwrap_or_default().iter();
+            let same = anchors.get(own).map(Vec::as_slice).unwrap_or_default().iter();
             let nearest = same.filter(|id| rank(**id) < rank(alias)).max_by_key(|id| rank(**id));
             if let Some(other) = nearest.filter(|id| **id != target) {
                 let (alias, anchor) = (line(alias), line(*other));
@@ -1135,7 +1136,7 @@ impl<'a, 't> Move<'a, 't> {
                     _ => "changes too".to_string(),
                 };
                 if named_aliases < MOST_NAMED {
-                    let message = format!("the alias *{} {what}", tree.alias(*alias));
+                    let message = format!("the alias *{} {what}", shown_name(tree.alias(*alias)));
                     notes.push(Note::new(message).at(tree.place_of(*alias)));
                     named_aliases += 1;
                 } else {

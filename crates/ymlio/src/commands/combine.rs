@@ -18,7 +18,6 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
-use ymlio_core::text::excerpt;
 use ymlio_core::{
     Changed, Comment, File, Kind, NodeId, PartFormat, Path as YamlPath, Problem, RAW_MARK, Step, Tree,
     combine_documents, extend, is_yaml_name, short_key,
@@ -440,7 +439,7 @@ fn lost_comments(before: &Tree, after: &Tree) -> Vec<String> {
     let texts = between.map(|comment| before.raw(comment.span));
     texts
         .filter(|text| !kept.contains(text) && !without_old_header(text).is_empty())
-        .map(|text| format!("the comment {}", excerpt(text)))
+        .map(|text| format!("the comment {}", ymlio_core::shown_comment(text)))
         .collect()
 }
 

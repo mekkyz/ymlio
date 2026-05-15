@@ -21,7 +21,7 @@ use crate::proof::{Proof, same_value};
 use crate::put::no_way;
 use crate::split::{Planned, SplitBy, SplitOptions, filled_documents, plan};
 use crate::template;
-use crate::text::{MOST_SHOWN, Place, listed};
+use crate::text::{MOST_SHOWN, Place, listed, shown_name};
 use crate::tree::{NodeId, Tree};
 use crate::write::parse_plain;
 use document::{add_document, end_of_removal, remove_document};
@@ -601,7 +601,10 @@ fn followers(before: &Places, plan: &Plan, text: &str) -> Vec<Note> {
     let pairs = old.into_iter().zip(new);
     let followers = pairs.filter_map(|(old, new)| follows(old, new).then_some(old));
     let note = |alias| {
-        let message = format!("the alias *{} gets the new value too", before.tree.alias(alias));
+        let message = format!(
+            "the alias *{} gets the new value too",
+            shown_name(before.tree.alias(alias))
+        );
         Note::new(message).at(before.tree.place_of(alias))
     };
     followers.map(note).collect()

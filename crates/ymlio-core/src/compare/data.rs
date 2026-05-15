@@ -2,7 +2,7 @@
 
 use crate::problem::{Problem, Result};
 use crate::reader::{Form, Meaning, read};
-use crate::text::excerpt;
+use crate::text::{excerpt, shown_name};
 use crate::tree::{Kind, NodeId, Tree, Visit};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -184,7 +184,7 @@ impl<'tree> Collector<'tree> {
         let tree = self.data.tree;
         let target = tree.resolve(alias)?;
         self.anchored.get(&target).copied().ok_or_else(|| {
-            let name = excerpt(tree.alias(alias));
+            let name = excerpt(shown_name(tree.alias(alias)));
             let message = format!("the anchor {name} contains itself, such values cannot be compared");
             Problem::new("endless-alias", message, "").at(tree.place(tree.node(target).outer_start))
         })

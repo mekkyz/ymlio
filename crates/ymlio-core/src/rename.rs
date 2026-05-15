@@ -13,6 +13,7 @@ use crate::problem::{Advice, Note, Problem, Result};
 use crate::reader::{Meaning, read};
 use crate::suggest::path_of;
 use crate::template;
+use crate::text::shown_name;
 use crate::tree::{Kind, NodeId, Style, Tree};
 use crate::write::{Spot, double_quoted, is_json, is_unsafe, parse_value, quoted_if_needed, single_quoted};
 use std::collections::{HashMap, HashSet};
@@ -65,7 +66,7 @@ pub(crate) fn named_key(places: &Places, value: NodeId, path: Path) -> Result<Ke
     } else if node.kind == Kind::Alias {
         format!(
             "this key is the alias *{0}, so its name is the text at &{0}",
-            tree.alias(id)
+            shown_name(tree.alias(id))
         )
     } else if matches!(node.style, Style::Literal | Style::Folded) || node.kind != Kind::Scalar {
         "this key is not written on one line".to_string()

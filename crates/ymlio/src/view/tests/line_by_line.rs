@@ -216,10 +216,7 @@ fn a_broken_and_an_empty_file_say_what_to_do() {
     assert_eq!(written, "a: \"x\"\nb: *foo\n");
     for text in ["", "a: 1\n"] {
         let (said, written) = talk(text, &["add host: *.example.com", "save", "y"]);
-        assert!(
-            said.contains("the alias \"*.example.com\" has no anchor before it"),
-            "{said}"
-        );
+        assert!(said.contains("the alias \"*...\" has no anchor before it"), "{said}");
         assert_eq!(written, text);
     }
     let (said, written) = talk("", &["add name: shop", "save", "y"]);

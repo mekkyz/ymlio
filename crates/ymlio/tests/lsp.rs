@@ -766,11 +766,17 @@ fn quotes_are_the_ones_of_set() {
         ("[1, off]\n", "off", 1, 5),
     ] {
         place.write("t.yml", text);
+        let is_named = !matches!(value, "010" | "{{ x }}");
+        let named = if is_named {
+            format!("\"{value}\"")
+        } else {
+            "the value".into()
+        };
         let there = format!("t.yml:{line}:{column}");
         assert_eq!(place.run(&["set", &there, value, "--text"]).code, 0, "{text:?}");
         assert_eq!(
             offers_with("in quotes", text, line - 1),
-            [(format!("Write \"{value}\" in quotes"), place.read("t.yml"))],
+            [(format!("Write {named} in quotes"), place.read("t.yml"))],
             "{text:?}"
         );
     }
@@ -931,7 +937,8 @@ fn colors_and_stars_get_quotes() {
         ),
         ("a: [*.b, c]\nd: *e\n", 0, "*.b", "a: [\"*.b\", c]\nd: *e\n"),
     ] {
-        let title = format!("Write \"{value}\" in quotes");
+        let what = if value.starts_with('#') { "color" } else { "value" };
+        let title = format!("Write the {what} in quotes");
         let expected = [(title, expected.to_string())];
         assert_eq!(offers_with("quotes", text, line), expected, "{text:?}");
     }
@@ -1465,9 +1472,12 @@ fn a_repair_names_its_line_and_changes_nothing_else() {
         }
     }
     let text = "a: {b: 1}\nc: Error: no\nd: {b: 1}\n";
-    assert_eq!(titles(text, 1)[0], "Possible repair, line 2: write \"Error: no\"");
+    assert_eq!(
+        titles(text, 1)[0],
+        "Possible repair, line 2: put quotes around the whole value"
+    );
     let text = "a: x: 1\nc: Error: no\nd: {b: 1}\n";
-    let expected = "Possible repair, line 1: write \"x: 1\" (2 lines change)";
+    let expected = "Possible repair, line 1: put quotes around the whole value (2 lines change)";
     assert_eq!(titles(text, 0)[0], expected);
     let expected = [
         "Possible repair, line 2: write 2 spaces and no tab",

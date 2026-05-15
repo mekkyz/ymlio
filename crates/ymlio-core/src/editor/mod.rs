@@ -35,7 +35,7 @@ use crate::proof::Proof;
 use crate::put::{Put, Value, Way, first_possible, with_value};
 use crate::put_back::document::{own_lines, remove_lines};
 use crate::template::{self, has_helm_action};
-use crate::text::{Lines, Span};
+use crate::text::{Lines, Span, shown_name};
 use crate::tree::{Comment, Kind, NodeId, Syntax, Tree};
 use crate::write::parse_value;
 use hidden::hidden_notes;
@@ -772,7 +772,7 @@ pub(crate) fn notes_at_aliases(places: &Places, changed: &[NodeId], key: Option<
         let Some(keys) = affected.0.get(&target).cloned() else {
             continue;
         };
-        let message = format!("the alias *{} {what}", tree.alias(id));
+        let message = format!("the alias *{} {what}", shown_name(tree.alias(id)));
         last = lines.place_behind(tree.text(), last, tree.node(id).span.start as usize);
         notes.push(Note::new(message).at(last));
         match merging_map(tree, id) {

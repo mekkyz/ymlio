@@ -16,30 +16,30 @@ ports
 name: web
 image nginx
 port: 80
--> 2:12 missing-colon: a colon is missing after "image nginx"
+-> 2:12 missing-colon: a colon is missing after "image"
    add a colon and a space after the key, or indent the line if it belongs to the value above
 === no space after the colon, at the top
 name:web
 port: 80
--> 1:6 no-space-after-colon: a space is missing after the colon in "name:web"
-   write "name: web"
+-> 1:6 no-space-after-colon: a space is missing after the colon in "name:..."
+   write "name: ..."
 === no space after the colon, between two keys
 name: web
 port:80
 image: nginx
--> 2:6 no-space-after-colon: a space is missing after the colon in "port:80"
-   write "port: 80"
+-> 2:6 no-space-after-colon: a space is missing after the colon in "port:..."
+   write "port: ..."
 === no space after the colon, first key of an item
 steps:
   - name:Build
     run: make
--> 2:10 no-space-after-colon: a space is missing after the colon in "name:Build"
-   write "name: Build"
+-> 2:10 no-space-after-colon: a space is missing after the colon in "name:..."
+   write "name: ..."
 === no space after the colon of the last key
 name: web
 port:80
--> 2:6 no-space-after-colon: a space is missing after the colon in "port:80"
-   write "port: 80"
+-> 2:6 no-space-after-colon: a space is missing after the colon in "port:..."
+   write "port: ..."
 === an equals sign instead of a colon
 name = web
 port = 80
@@ -48,26 +48,26 @@ port = 80
 name: web
 port=80
 image: nginx
--> 2:5 equals-sign: "port=80" has an equals sign and not a colon
-   write "port: 80"
+-> 2:5 equals-sign: "port=..." has an equals sign and not a colon
+   write "port: ..."
 === a full-width colon
 valueFrom：
   key: a
--> 1:10 foreign-colon: the colon in "valueFrom：" is not the normal one
+-> 1:10 foreign-colon: the colon in "valueFrom..." is not the normal one
    write : and a space after it
 === a colon with a space in a text
 title: Note: read this first
--> 1:12 second-colon: "Note: read this first" has a colon with a space, so it looks like a second key
-   put the whole value in quotes: "Note: read this first"
+-> 1:12 second-colon: this value has a colon with a space, so it looks like a second key
+   put the whole value in double quotes
 === two pairs on one line
 name: web, port: 80
--> 1:16 second-colon: "web, port: 80" has a colon with a space, so it looks like a second key
-   write each key on its own line, or put the whole value in quotes: "web, port: 80"
+-> 1:16 second-colon: this value has a colon with a space, so it looks like a second key
+   write each key on its own line, or put the whole value in double quotes
 === a colon at the end of a text
 run: echo done:
 next: 1
--> 1:15 second-colon: "echo done:" has a colon with a space, so it looks like a second key
-   put the whole value in quotes: "echo done:"
+-> 1:15 second-colon: this value has a colon with a space, so it looks like a second key
+   put the whole value in double quotes
 === a tab at the start of a line
 web:
 <TAB>image: nginx
@@ -157,7 +157,7 @@ ports:
 - 80
 -443
 - 8080
--> 3:2 no-space-after-dash: a space is missing after the dash of "-443"
+-> 3:2 no-space-after-dash: a space is missing after the dash of "-..."
    write a dash, a space and then the value
 === a missing dash
 ports:
@@ -199,15 +199,15 @@ name: "web
    add the missing quote at the end of the text
 === an apostrophe in single quotes
 text: 'it's here'
--> 1:11 quote-in-quotes: the single quotes end before "s here'"
+-> 1:11 quote-in-quotes: the single quotes end before "...'"
    write '' for a quote inside of single quotes, or use double quotes around the text
 === double quotes in double quotes
 text: "say "hello" to them"
--> 1:13 quote-in-quotes: the double quotes end before "hello" to them""
+-> 1:13 quote-in-quotes: the double quotes end before "..." ...""
    write \" for a quote inside of double quotes, or use single quotes around the text
 === text after a quoted value
 command: "npm" run build
--> 1:16 text-after-value: "run build" comes after the closing quote
+-> 1:16 text-after-value: this text comes after the closing quote
    put the whole value in quotes
 === a path of Windows in double quotes
 path: "C:\Users\me"
@@ -220,15 +220,15 @@ pattern: "\d+"
 === a value that starts with an at sign
 user: @admin
 -> 1:7 reserved-character: a value cannot start with @
-   put the whole value in quotes: "@admin"
+   put the whole value in double quotes
 === a value that starts with a percent sign
 format: %d.%m.%Y
 -> 1:9 reserved-character: a value cannot start with %
-   put the whole value in quotes: "%d.%m.%Y"
+   put the whole value in double quotes
 === a value that starts with a backtick
 command: `date`
 -> 1:10 reserved-character: a value cannot start with `
-   put the whole value in quotes: "`date`"
+   put the whole value in double quotes
 === a fence of Markdown around the text
 ```yaml
 name: web
@@ -243,14 +243,14 @@ hosts: *
    put the text in quotes if the * belongs to it
 === a pattern that starts with a star
 files: *.txt
--> 1:8 unknown-alias: the alias "*.txt" has no anchor before it
+-> 1:8 unknown-alias: the alias "*..." has no anchor before it
    check the name, or put the text in quotes if the * belongs to it
 -> remark 1:8 unusual-anchor-name: some programs allow only English letters, digits, - and _ in the name of an anchor
    choose a simpler name
 === a pattern in a list that starts with two stars
 files:
   - **/*.js
--> 2:5 unknown-alias: the alias "**/*.js" has no anchor before it
+-> 2:5 unknown-alias: the alias "**..." has no anchor before it
    check the name, or put the text in quotes if the * belongs to it
 -> remark 2:5 unusual-anchor-name: some programs allow only English letters, digits, - and _ in the name of an anchor
    choose a simpler name
@@ -329,7 +329,7 @@ ports: [80,, 443]
 === text after a bracket
 ports: [80, 443] # fine
 hosts: [a, b] or c
--> 2:15 text-after-value: "or c" comes after the closing bracket
+-> 2:15 text-after-value: this text comes after the closing bracket
    put the whole value in quotes, or start a new line
 === text on the line of a bar
 run: | echo one
@@ -427,7 +427,7 @@ a: !e!name 1
 === a key on two lines
 "a long
   key": 1
--> 1:1 key-over-lines: the key that starts with ""a long" goes over several lines
+-> 1:1 key-over-lines: the key that starts with ""..." goes over several lines
    write it on one line, or write "? " before it
 === a comment without a space
 name: "web"#why
@@ -442,17 +442,17 @@ port: 8080
 === a JSON text with a comma at the start
 , a: 1
 -> 1:1 reserved-character: a value cannot start with ,
-   put the whole value in quotes: ", a: 1"
+   put the whole value in double quotes
 === a command of the shell around the text
 cat <<EOF
 name: web
--> 1:1 key-over-lines: "cat <<EOF" has no colon, so it and the next line are read as one key
+-> 1:1 key-over-lines: "cat" has no colon, so it and the next line are read as one key
    add a colon after it, or put the whole text in quotes
 === a text in the shell that ends in the middle
 cat <<EOF
 name: web
 port: 80
--> 1:1 key-over-lines: "cat <<EOF" has no colon, so it and the next line are read as one key
+-> 1:1 key-over-lines: "cat" has no colon, so it and the next line are read as one key
    add a colon after it, or put the whole text in quotes
 === three dots as a placeholder
 web:
@@ -465,8 +465,8 @@ web:
 name: web
 port => 80
 image: nginx
--> 2:6 equals-sign: "port => 80" has an equals sign and not a colon
-   write "port: 80"
+-> 2:6 equals-sign: this text has an equals sign and not a colon
+   write "port: ..."
 === commas from JSON at the ends of the lines
 "name": "web",
 "port": 80
@@ -476,14 +476,14 @@ image: nginx
 ports:
   – port: 80
     name: web
--> 2:3 foreign-dash: the dash of "– port: 80" is longer than the normal one
+-> 2:3 foreign-dash: the dash of "– port: ..." is longer than the normal one
    write - and a space after it
 === no space after the colon before a path
 mounts:
   - name: data
     path:/mnt/data
--> 3:10 no-space-after-colon: a space is missing after the colon in "path:/mnt/data"
-   write "path: /mnt/data"
+-> 3:10 no-space-after-colon: a space is missing after the colon in "path:..."
+   write "path: ..."
 === three dashes that are not at the start of the line
   ---
 name: web
@@ -491,7 +491,7 @@ name: web
    remove the spaces
 === quotes in quotes in brackets
 command: ["say "hi"", now]
--> 1:17 quote-in-quotes: the double quotes end before "hi"", now]"
+-> 1:17 quote-in-quotes: the double quotes end before "..."", ...]"
    write \" for a quote inside of double quotes, or use single quotes around the text
 === two spaces too many, all lines below too
 web:
