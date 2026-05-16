@@ -158,6 +158,23 @@ fn a_choice_that_means_nothing_is_wrong_use() {
         .expect(2, "", &["this folder is in no git repository"]);
 }
 
+#[test]
+fn a_file_without_places_has_nothing_to_choose() {
+    for (theirs, told) in [
+        (
+            "x: 3\ny: \"\n",
+            "ymlio cannot name the open places of this file, so there is nothing to choose: theirs has a mistake in line 2",
+        ),
+        ("x: 1\ny: 1\n", "there is nothing to choose, because both sides"),
+    ] {
+        let place = Place::new(&[("base.yml", "x: 1\n"), ("ours.yml", "x: 2\n"), ("theirs.yml", theirs)]);
+        let ran = place
+            .0
+            .run(&["merge", "base.yml", "ours.yml", "theirs.yml", "--ours", ""]);
+        ran.expect(2, "", &[told]);
+    }
+}
+
 /// A new neighbour of an entry that both sides took out has no side.
 #[test]
 fn a_conflict_that_no_side_solves_is_told_before_somebody_chooses() {
@@ -235,5 +252,73 @@ fn a_merge_of_git_names_the_command_for_this_folder() {
         );
         place.git(&["-C", folder, "merge", "other"]).says(1, &[&told]);
         place.git(&["merge", "--abort"]).says(0, &[]);
+    }
+}
+
+/// The log of a build server is often public.
+#[test]
+fn no_message_shows_a_value() {
+    let block = "a: 1\nweb:\n  key: hunter1 # hunter1\n  # hunter1\n  port: hunter1\nlast: 1\n";
+    let list = "- key: hunter1\n  a: 1\n- key: b\n  a: 1\n";
+    let texts = "- hunter1\n- b\n";
+    let json = "{\n  \"key\": \"hunter1\", // hunter1\n  \"list\": [\n    \"hunter1\"\n  ]\n}\n";
+    let script = "run: |\n  login hunter1\n  make\n";
+    let anchors = "a: &hunter1 hunter1\nb: *hunter1\n";
+    let same = |text: &str| (text.replace("hunter1", "hunter2"), text.replace("hunter1", "hunter3"));
+    let mut cases: Vec<(&str, &str, (String, String))> = vec![
+        ("a.yml", block, same(block)),
+        ("a.yml", list, same(list)),
+        ("a.yml", texts, same(texts)),
+        ("a.json", json, same(json)),
+        ("a.yml", script, same(script)),
+        ("a.yml", anchors, same(anchors)),
+        (
+            "a.yml",
+            "x: 1\n",
+            (format!("x: 2\n{texts}"), "x: 3\nhunter2 hunter2\n".into()),
+        ),
+        ("a.yml", "x: 1\n", ("x: 2\nb: *hunter2\n".into(), "x: 3\n".into())),
+        ("a.yml", "x: 1\n", ("x: 2\nb: \"hunter2\n".into(), "x: 3\n".into())),
+        (
+            "a.json",
+            "{\"x\": \"hunter1\"}\n",
+            ("{\"x\": \"hunter2\"}\n".into(), "{\"x\": hunter3}\n".into()),
+        ),
+        ("a.txt", "hunter1\n", ("hunter2\n".into(), "hunter3\n".into())),
+        ("a.yml", "k: hunter1\n", ("- hunter2\n".into(), "hunter3\n".into())),
+        (
+            "a.yml",
+            "k: {{ hunter1 }}\n",
+            ("k: {{ hunter2 }}\n".into(), "k: {{ hunter3 }}\n".into()),
+        ),
+    ];
+    cases.push((
+        "a.yml",
+        list,
+        (list.replace("hunter1", "hunter2"), "- key: b\n  a: 1\n".into()),
+    ));
+    for (name, base, (ours, theirs)) in cases {
+        let place = Place::with_branches(name, base, &ours, &theirs);
+        place.0.run(&["merge", "--uninstall"]).says(0, &[]);
+        place.git(&["merge", "other"]).says(1, &[]);
+        let left = place.0.read(name);
+        for more in [
+            &[][..],
+            &["--format", "json"],
+            &["--ours", ""],
+            &["--theirs", "", "--format", "json"],
+        ] {
+            place.0.write(name, &left);
+            let ran = place.0.run(&[&["merge", name], more].concat());
+            let said = ran.output + &ran.messages;
+            assert!(!said.contains("hunt"), "{more:?} {ours}\n{said}");
+        }
+        // git calls it with three files, and here the result is what was asked for
+        for (file, text) in [("base", base), ("ours", &ours), ("theirs", &theirs)] {
+            place.0.write(&format!("{file}-{name}"), text);
+        }
+        let files = ["base", "ours", "theirs"].map(|file| format!("{file}-{name}"));
+        let ran = place.0.run(&["merge", &files[0], &files[1], &files[2]]);
+        assert!(!ran.messages.contains("hunt"), "{ours}\n{}", ran.messages);
     }
 }

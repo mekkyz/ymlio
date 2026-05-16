@@ -42,16 +42,28 @@ impl Choices {
         nearest.map(|(_, side)| *side)
     }
 
-    fn check(&self, places: &[OpenPlace]) -> Result<()> {
+    fn check(&self, places: &[OpenPlace], outcome: &Outcome) -> Result<()> {
+        if let (Outcome::Conflict(reason) | Outcome::Mistake(reason), [], false) = (outcome, places, self.is_empty()) {
+            return Err(Problem::new(
+                "nothing-open",
+                format!("ymlio cannot name the open places of this file, so there is nothing to choose: {reason}"),
+                "repair it by hand, or take the whole file of one side with git checkout --ours or --theirs",
+            ));
+        }
         let is_used = |address: &Address| places.iter().any(|open| open.place.is_in(address));
         match self.0.iter().find(|(address, _)| !is_used(address)) {
-            Some((address, _)) => Err(Problem::new(
-                "nothing-open",
-                format!(
-                    "there is nothing to choose at {address}, because both sides did not change it in different ways"
-                ),
-                "without --ours and --theirs, ymlio merge names the open places",
-            )),
+            Some((address, _)) => {
+                let place = if address.is_empty() {
+                    String::new()
+                } else {
+                    format!(" at {address}")
+                };
+                let message = format!(
+                    "there is nothing to choose{place}, because both sides did not change it in different ways"
+                );
+                let tip = "without --ours and --theirs, ymlio merge names the open places";
+                Err(Problem::new("nothing-open", message, tip))
+            }
             None => Ok(()),
         }
     }
@@ -71,7 +83,7 @@ pub(crate) fn merge_with_choices(
         _ => None,
     };
     let Some(([base, ours, theirs, _], json)) = texts else {
-        choices.check(&[])?;
+        choices.check(&[], &merged.outcome)?;
         return Ok(Solved {
             merged,
             open: Vec::new(),
@@ -79,7 +91,7 @@ pub(crate) fn merge_with_choices(
         });
     };
     let places = open_places(base, ours, theirs, json).unwrap_or_default();
-    choices.check(&places)?;
+    choices.check(&places, &merged.outcome)?;
     let open: Vec<_> = places
         .iter()
         .filter(|open| choices.side_of(&open.place).is_none())
