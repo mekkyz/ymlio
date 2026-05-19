@@ -1,4 +1,4 @@
-<h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/logo-dark.svg"><img alt="confq" src="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/logo.svg" width="390" height="70"></picture></h1>
+<h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/logo-dark.svg"><img alt="confq" src="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/logo.svg" width="231" height="90"></picture></h1>
 
 <p align="center"><b>Take big YAML files apart. Put them back. Nothing else changes.</b></p>
 
