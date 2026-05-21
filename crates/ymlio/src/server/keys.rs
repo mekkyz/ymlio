@@ -28,7 +28,11 @@ pub(super) fn offer(tree: &Tree, finding: &Finding<Rule>, check: &dyn Fn(&str) -
         check,
     };
     match &finding.cure {
-        Some(Cure::Keys(keys)) => with_keys(tree, finding, keys, &before()),
+        Some(Cure::Keys(keys)) => {
+            let before = before();
+            with_keys(tree, finding, keys, &before)
+                .or_else(|| with_keys(tree, finding, &without_defaults(keys)?, &before))
+        }
         Some(Cure::Around(target)) => {
             let before = before();
             let around = further_left(tree, finding, target, &before);
@@ -58,7 +62,19 @@ fn entries(tree: &Tree) -> impl Iterator<Item = Entry> {
     all_nodes(tree).flat_map(|id| tree.entries(id))
 }
 
-/// A key gets the only value that the schema allows. Any other one stays empty, so there is still a finding.
+/// The same keys with an empty place for each default.
+fn without_defaults(keys: &[MissingKey]) -> Option<Vec<MissingKey>> {
+    let open = |key: &MissingKey| MissingKey {
+        value: key.value.clone().filter(|_| !key.is_default),
+        is_default: false,
+        ..key.clone()
+    };
+    keys.iter()
+        .any(|key| key.is_default)
+        .then(|| keys.iter().map(open).collect())
+}
+
+/// A key gets the only value that the schema allows, or its default. Any other one stays empty, so there is still a finding.
 fn with_keys(tree: &Tree, finding: &Finding<Rule>, keys: &[MissingKey], before: &Before) -> Option<Offer> {
     if keys.len() > MOST_KEYS {
         return None;
@@ -92,7 +108,21 @@ fn with_keys(tree: &Tree, finding: &Finding<Rule>, keys: &[MissingKey], before: 
     if !open.all(|(_, path)| is_empty(path)) || !has_only_new_keys(tree, &after, (document, &paths), before) {
         return None;
     }
+    let mut defaults = keys.iter().zip(&paths).filter(|(key, _)| key.is_default);
+    if !defaults.all(|(_, path)| is_fine(&after, document, path, before)) {
+        return None;
+    }
     Some(Offer::at(finding.place, title_of_keys(keys), text).with_places(with_words, words))
+}
+
+/// True if no finding is about this key or its value.
+fn is_fine(after: &Tree, document: usize, path: &Path, before: &Before) -> bool {
+    let findings = (before.check)(after.text());
+    let place = after.find(document, path).ok().and_then(|found| {
+        let end = after.node(found.value).span.end as usize;
+        Some(after.node(found.key?).span.start as usize..end)
+    });
+    place.is_some_and(|place| !findings.iter().any(|finding| place.contains(&finding.place.offset)))
 }
 
 /// A word that is not in the text.
@@ -115,7 +145,10 @@ fn without_word(text: &str, word: &str) -> Option<String> {
 /// Such as `Add kind: Pod and spec, the value of spec is still missing`.
 fn title_of_keys(keys: &[MissingKey]) -> String {
     let part = |key: &MissingKey| match &key.value {
-        Some(value) => format!("{}: {}", shown_name(&key.name), shown_name(value)),
+        Some(value) => {
+            let kind = if key.is_default { " (the default)" } else { "" };
+            format!("{}: {}{kind}", shown_name(&key.name), shown_name(value))
+        }
         None => shown_name(&key.name),
     };
     let parts: Vec<String> = keys.iter().map(part).collect();

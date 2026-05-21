@@ -365,9 +365,12 @@ impl Words<'_, '_, '_> {
 
     fn missing_keys(&self, map: NodeId, names: &[String]) -> Cure {
         let key = |name: &String| {
-            let (value, is_text) = self.checker.only_value(map, name).unzip();
+            let only = self.checker.only_value(map, name);
+            let is_default = only.is_none();
+            let (value, is_text) = only.or_else(|| self.checker.default_value(map, name)).unzip();
             MissingKey {
                 name: name.clone(),
+                is_default: is_default && value.is_some(),
                 value,
                 is_text: is_text.unwrap_or(false),
             }

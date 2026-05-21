@@ -533,6 +533,22 @@ impl<'s, 't> Checker<'s, 't> {
 
     /// The only value that a key of a map can have, and whether it is a text.
     pub(super) fn only_value(&self, map: NodeId, key: &str) -> Option<(String, bool)> {
+        self.agreed(map, key, |rules| {
+            rules
+                .allowed
+                .iter()
+                .filter_map(|allowed| allowed.only.as_ref())
+                .collect()
+        })
+    }
+
+    /// The default of a key of a map, and whether it is a text.
+    pub(super) fn default_value(&self, map: NodeId, key: &str) -> Option<(String, bool)> {
+        self.agreed(map, key, |rules| rules.default.iter().collect())
+    }
+
+    /// What the schemas of a key say, if all of them say the same.
+    fn agreed(&self, map: NodeId, key: &str, said: impl Fn(&Rules) -> Vec<&(String, bool)>) -> Option<(String, bool)> {
         let schemas = self.maps.get(&map)?.iter();
         let rules = schemas.map(|at| self.book.rules(*at));
         let mut open: Vec<At> = rules.filter_map(|rules| rules.properties.get(key).copied()).collect();
@@ -544,11 +560,11 @@ impl<'s, 't> Checker<'s, 't> {
             let rules = self.book.rules(at);
             open.extend(rules.reference.iter().filter_map(|target| target.as_ref().ok()));
             open.extend(&rules.all);
-            for only in rules.allowed.iter().filter_map(|allowed| allowed.only.as_ref()) {
-                if found.as_ref().is_some_and(|known| known != only) {
+            for value in said(&rules) {
+                if found.as_ref().is_some_and(|known| known != value) {
                     return None;
                 }
-                found = Some(only.clone());
+                found = Some(value.clone());
             }
         }
         found

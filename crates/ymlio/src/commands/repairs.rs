@@ -157,8 +157,9 @@ fn repair<R: AnyRule>(
             })
         }
         Cure::Keys(keys) => {
-            // without --text, set would read such a text as a number
-            let value = |key: &MissingKey| key.value.clone().filter(|value| key.is_text == is_text(value));
+            // without --text, set would read such a text as a number, and a default is only a guess
+            let is_sure = |key: &MissingKey, value: &str| !key.is_default && key.is_text == is_text(value);
+            let value = |key: &MissingKey| key.value.clone().filter(|value| is_sure(key, value));
             let new = |key: &MissingKey| Some((place.path.join(Step::Key(key.name.clone())), value(key)?));
             let new = keys.iter().map(new).collect::<Option<Vec<_>>>()?;
             let pairs: Vec<String> = new

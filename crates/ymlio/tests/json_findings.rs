@@ -184,22 +184,24 @@ fn a_missing_key_has_its_name_and_a_command_if_there_is_one_value() {
             "schema.json",
             "{\"required\": [\"type\", \"port\"], \"properties\": {\"type\": {\"const\": \"web\"}, \"port\": {\"const\": 80},
             \"sub\": {\"required\": [\"a\", \"b\"], \"properties\": {\"a\": {\"const\": 1}}}, \"id\": {\"required\": [\"c\"],
-            \"properties\": {\"c\": {\"const\": \"3\"}}}}}",
+            \"properties\": {\"c\": {\"const\": \"3\"}}}, \"n\": {\"required\": [\"d\"], \"properties\": {\"d\": {\"default\": 1}}}}}",
         ),
-        ("own.yml", "x: 1\nsub: {}\nid: {}\n"),
+        ("own.yml", "x: 1\nsub: {}\nid: {}\nn: {}\n"),
     ]);
     let call = ["validate", "own.yml", "--schema", "schema.json"];
     let found = findings(&place, &call);
     let text = |json: &Json| json.text().to_string();
     let missing = |finding: &Json| finding.get("missing").list().iter().map(text).collect::<Vec<_>>();
     let missing: Vec<Vec<String>> = found.iter().map(missing).collect();
-    assert_eq!(missing, [vec!["type", "port"], vec!["a", "b"], vec!["c"]]);
+    assert_eq!(missing, [vec!["type", "port"], vec!["a", "b"], vec!["c"], vec!["d"]]);
     let command = "ymlio set own.yml type web port 80";
     // set would write a number in place of the text 3
     let expected = [
         format!("missing-key  - {command}"),
         "missing-key sub - -".into(),
         "missing-key id - -".into(),
+        // a default is only a guess
+        "missing-key n - -".into(),
     ];
     assert_eq!(found.iter().map(shown).collect::<Vec<_>>(), expected);
     let new = found[0].get("changes").list().iter();
@@ -211,7 +213,7 @@ fn a_missing_key_has_its_name_and_a_command_if_there_is_one_value() {
     let words = words(command);
     let words: Vec<&str> = words.iter().skip(1).map(String::as_str).collect();
     assert_eq!(place.run(&words).code, 0);
-    assert_eq!(findings(&place, &call).len(), 2);
+    assert_eq!(findings(&place, &call).len(), 3);
 }
 
 #[test]

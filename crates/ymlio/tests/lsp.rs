@@ -1746,6 +1746,58 @@ fn a_missing_key_is_added_and_its_value_only_if_there_is_one() {
 }
 
 #[test]
+fn a_missing_key_gets_the_default_of_the_schema() {
+    let place = Workplace::new(&[(
+        "schema.json",
+        "{\"required\": [\"port\"], \"properties\": {\"port\": {\"type\": \"integer\", \"default\": 80},
+        \"sub\": {\"required\": [\"kind\", \"tag\", \"x\"], \"properties\": {\"kind\": {\"const\": \"a\"},
+        \"tag\": {\"type\": \"string\", \"default\": \"3.10\"}}},
+        \"wrong\": {\"required\": [\"a\"], \"properties\": {\"a\": {\"type\": \"integer\", \"default\": \"many\"}}},
+        \"long\": {\"required\": [\"a\"], \"properties\": {\"a\": {\"default\": \"0123456789012345678901234567890\"}}},
+        \"list\": {\"required\": [\"a\", \"b\"], \"properties\": {\"a\": {\"default\": []}, \"b\": {\"default\": null}}},
+        \"two\": {\"required\": [\"a\"], \"properties\": {\"a\": {\"default\": 1, \"allOf\": [{\"default\": 2}]}}}}}",
+    )]);
+    let own = "# yaml-language-server: $schema=schema.json\n";
+    for (text, title, new) in [
+        ("a: 1\n", "Add port: 80 (the default)", "a: 1\nport: 80\n"),
+        (
+            "port: 1\nsub:\n  a: 1\n",
+            "Add kind: a, tag: 3.10 (the default) and x, the value of x is still missing",
+            "port: 1\nsub:\n  a: 1\n  kind: a\n  tag: \"3.10\"\n  x:\n",
+        ),
+        (
+            "port: 1\nwrong:\n  b: 1\n",
+            "Add a, its value is still missing",
+            "port: 1\nwrong:\n  b: 1\n  a:\n",
+        ),
+        (
+            "port: 1\nlong:\n  b: 1\n",
+            "Add a, its value is still missing",
+            "port: 1\nlong:\n  b: 1\n  a:\n",
+        ),
+        (
+            "port: 1\nlist:\n  c: 1\n",
+            "Add a and b, their values are still missing",
+            "port: 1\nlist:\n  c: 1\n  a:\n  b:\n",
+        ),
+        (
+            "port: 1\ntwo:\n  b: 1\n",
+            "Add a, its value is still missing",
+            "port: 1\ntwo:\n  b: 1\n  a:\n",
+        ),
+    ] {
+        let mut editor = start_in(&place, "", &[]);
+        let uri = address(&place, "own.yml");
+        editor.open(&uri, "yaml", &format!("{own}{text}"));
+        let line = text.lines().count().min(2);
+        let offers = editor.actions(&uri, (line, 0), (line, 0), None);
+        assert_eq!(offers[0].title, title);
+        assert_eq!(editor.applied(&offers[0]), format!("{own}{new}"), "{title}");
+        bye(editor);
+    }
+}
+
+#[test]
 fn an_editor_can_jump_to_the_empty_place() {
     let kinds = json!({"codeActionKind": {"valueSet": ["quickfix"]}});
     let literals = json!({"codeAction": {"codeActionLiteralSupport": kinds}});

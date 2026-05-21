@@ -297,10 +297,12 @@ pub struct Meant {
 pub struct MissingKey {
     /// Its name.
     pub name: String,
-    /// The only value that the schema allows.
+    /// The only value that the schema allows, or its default.
     pub value: Option<String>,
     /// True if this value is a text, and not a number or a switch.
     pub is_text: bool,
+    /// True if the value is only the default, and others are allowed too.
+    pub is_default: bool,
 }
 
 /// What repairs a finding.

@@ -268,7 +268,7 @@ belongs at the cursor, you get no offers. There are none for a file that names a
 | a colour such as `#fff`, or a star as in `*.example.com` | the same in quotes |
 | an invisible character | to delete it, or a normal space in its place |
 | a key, a value or a name with a typing mistake, such as `replcias` | the right one, if the finding asks "Did you mean ...?" |
-| a map that needs a key, such as `runs-on` | to add it. If the schema allows only one value, that is there too, otherwise the place stays empty for you |
+| a map that needs a key, such as `runs-on` | to add it. If the schema allows only one value or names a default, that is there too, otherwise the place stays empty for you |
 | a key with too many or too few spaces in front | the right number, together with the lines that belong to it |
 | a warning, or a finding of a schema | a comment such as `# ymlio: ignore boolean-word`, which allows it on this line or in this text |
 

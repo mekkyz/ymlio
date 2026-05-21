@@ -58,6 +58,8 @@ pub(super) struct Allowed {
     pub(super) only: Option<(String, bool)>,
 }
 
+const LONGEST_DEFAULT: usize = 30;
+
 #[derive(Debug, Default)]
 pub(super) struct Rules {
     /// For the schemas `true` and `false`.
@@ -67,6 +69,8 @@ pub(super) struct Rules {
     /// Empty if every type is right.
     pub(super) types: Vec<Type>,
     pub(super) allowed: Vec<Allowed>,
+    /// A short value, and whether it is a text.
+    pub(super) default: Option<(String, bool)>,
     pub(super) least: Vec<Limit>,
     pub(super) most: Vec<Limit>,
     pub(super) step: Option<Decimal>,
@@ -179,6 +183,7 @@ impl Rules {
             }
             "enum" => self.allowed.push(allowed(tree, &sources.items(value), values)),
             "const" if draft >= Draft::Six => self.allowed.push(allowed(tree, &[value], values)),
+            "default" => self.default = short_value(tree, value),
             "multipleOf" => self.step = number(tree, value),
             "minLength" => self.letters.least = count(),
             "maxLength" => self.letters.most = count(),
@@ -309,6 +314,16 @@ fn number(tree: &Tree, at: At) -> Option<Decimal> {
         Single::Number { value, .. } => value,
         _ => None,
     }
+}
+
+/// A value that a title of an offer can show as a whole.
+fn short_value(tree: &Tree, at: At) -> Option<(String, bool)> {
+    if tree.node(at.node).kind != Kind::Scalar || tree.is_tagged(at.node, "null") {
+        return None;
+    }
+    let value = tree.value(at.node).into_owned();
+    let is_short = !value.is_empty() && value.chars().count() <= LONGEST_DEFAULT && !value.contains(['\n', '\r']);
+    is_short.then(|| (value, tree.is_tagged(at.node, "str")))
 }
 
 fn allowed(tree: &Tree, items: &[At], values: &mut Values) -> Allowed {
