@@ -580,6 +580,60 @@ fn nothing_outside_is_read_or_written() {
     assert_eq!(place.read("out/a.txt"), "secret");
 }
 
+/// Others can often read the log of a build server.
+#[test]
+fn without_values_only_the_paths_are_shown() {
+    let old = "a: hunter2\nb: [hunter2, x]\ngone: hunter2\nm: {k: hunter2}\n";
+    let new = "a: hunter3\nb: [x, hunter2]\nm: {k: 'hunter3', l: hunter2}\nnew: hunter2\n";
+    let place = Workplace::new(&[
+        ("old.yml", old),
+        ("new.yml", new),
+        ("broken.yml", "a: \"hunter2\n"),
+        ("parts/a.yml", "hunter3\n"),
+        ("parts/b.yml", "[x, hunter2]\n"),
+        ("parts/gone.yml", "hunter2\n"),
+        ("parts/m.yml", "{k: hunter3}\n"),
+    ]);
+    let lines = "~ a\n> b[0] is now at [1]\n- gone\n~ m.k\n+ m.l\n+ new\n";
+    place
+        .run(&["diff", "old.yml", "new.yml", "--no-values"])
+        .expect(1, lines, &[]);
+    let lines = "parts/a.yml: ~ the whole document\nparts/b.yml: > [0] is now at [1]\nparts/m.yml: ~ k\n";
+    let ran = place.run(&["check", "old.yml", "parts", "--no-values"]);
+    ran.expect(1, lines, &["3 of 4 parts are missing or different"]);
+    let hash = "1".repeat(40);
+    for file in ["new.yml", "broken.yml"] {
+        let git = [
+            "diff",
+            "--no-values",
+            "--",
+            "x.yml",
+            "old.yml",
+            &hash,
+            "100644",
+            file,
+            &hash,
+            "100644",
+        ];
+        let ran = place.run(&git);
+        assert!(
+            !(ran.output.clone() + &ran.messages).contains("hunter"),
+            "{}",
+            ran.output
+        );
+        ran.says(0, &[]);
+    }
+    for command in [&["diff", "old.yml", "new.yml"][..], &["check", "old.yml", "parts"]] {
+        let ran = place.run(&[command, &["--no-values", "--format", "json"]].concat());
+        assert!(
+            ran.output.contains("\"old_line\": 1") && !ran.output.contains("hunter"),
+            "{}",
+            ran.output
+        );
+        assert!(place.run(command).output.contains("hunter"));
+    }
+}
+
 #[test]
 fn answers_for_programs_are_json() {
     let place = Workplace::new(&[

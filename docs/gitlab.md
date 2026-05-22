@@ -27,6 +27,9 @@ lint-yaml:
 For Kubernetes, Compose or your own schema, a second job with `ymlio validate --format gitlab k8s > gl-code-quality-report.json` finds
 [keys and values that do not fit](commands/ymlio-validate.md).
 
+If `compose.yml` and its [parts](way-back.md) are both in git, `ymlio check compose.yml services --at services --no-values` in a job finds out
+if somebody changed only one of them. With `--no-values`, the log has only the paths, because a value could be a password.
+
 GitLab shows the list in every tier, and the marks beside the changed lines only in Ultimate.
 
 ## Change an image version

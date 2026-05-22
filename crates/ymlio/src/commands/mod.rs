@@ -166,8 +166,15 @@ fn path_word() -> Arg {
         .help("Where the value is, such as services.web.ports[0]")
 }
 
+const NO_VALUES: &str = "no-values";
+
 fn switch(name: &'static str, help: &'static str) -> Arg {
     Arg::new(name).long(name).action(ArgAction::SetTrue).help(help)
+}
+
+/// For the log of a build server, which others can often read.
+fn no_values() -> Arg {
+    switch(NO_VALUES, "Show only the paths and no value")
 }
 
 fn dry_run(help: &'static str) -> Arg {

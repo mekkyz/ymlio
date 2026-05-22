@@ -1,7 +1,7 @@
 //! `ymlio check`: do a file and its parts still match?
 
 use super::parts::{PartFiles, PartOptions, about_twin, open_folder, parts_of, read_part};
-use super::{Entry, Group, json_format, wants_json, yaml_file};
+use super::{Entry, Group, NO_VALUES, json_format, no_values, wants_json, yaml_file};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, joined, without_old_header};
@@ -26,6 +26,9 @@ folder.
   ~ the value in FILE -> the value in the part
   + only in the part    - only in FILE    > at another place
 
+With --no-values, only the paths are shown, as for the public log of a build
+server.
+
 YAML and JSON are compared by meaning, so a changed comment is no difference.
 'ymlio combine' with --into and --dry-run shows it. Other texts have to be the
 same. Nothing is written.
@@ -48,7 +51,9 @@ fn define(command: Command) -> Command {
             .value_hint(ValueHint::DirPath)
             .help("The folder with the parts"),
     );
-    PartOptions::flags(command).arg(json_format("How to show the answer"))
+    PartOptions::flags(command)
+        .arg(no_values())
+        .arg(json_format("How to show the answer"))
 }
 
 enum Misfit {
@@ -78,7 +83,7 @@ enum Misfit {
 fn run(call: &Call) -> Result<Answer> {
     let word = call.needed("file", "FILE")?;
     let folder = call.value("folder").unwrap_or_else(|| ".".into());
-    let has_json = wants_json(call)?;
+    let (has_json, has_values) = (wants_json(call)?, !call.has(NO_VALUES));
     let named = Named::read(&word);
     let options = PartOptions::of(call, &word, &named)?;
     let mut source = Source::read(call, &named.file)?;
@@ -141,9 +146,9 @@ fn run(call: &Call) -> Result<Answer> {
     let json_tip = json_tip.filter(|_| is_nothing_there);
     json_tip.iter().for_each(say_tip);
     if has_json {
-        print_bytes(as_json(&misfits, plan.files().len() + plan.folders().len()).as_bytes())?;
+        print_bytes(as_json(&misfits, plan.files().len() + plan.folders().len(), has_values).as_bytes())?;
     } else {
-        let text: String = misfits.iter().map(|misfit| as_text(misfit, name)).collect();
+        let text: String = misfits.iter().map(|misfit| as_text(misfit, name, has_values)).collect();
         print_bytes(visible(&text).as_bytes())?;
     }
     Failure::all(failures)?;
@@ -210,7 +215,7 @@ fn compare_part(options: &PartOptions, tree: &Tree, folder: &str, file: &Planned
     }))
 }
 
-fn as_text(misfit: &Misfit, name: &str) -> String {
+fn as_text(misfit: &Misfit, name: &str, has_values: bool) -> String {
     match misfit {
         Misfit::Missing { place, is_folder: true } => format!("{place}: the folder is missing\n"),
         Misfit::Missing { place, .. } => format!("{place}: the file is missing\n"),
@@ -232,15 +237,13 @@ fn as_text(misfit: &Misfit, name: &str) -> String {
                     "there are more differences, only the first {MOST_DIFFERENCES} are shown"
                 ));
             }
-            differences
-                .iter()
-                .map(|difference| format!("{place}: {difference}\n"))
-                .collect()
+            let line = |difference| format!("{place}: {}\n", super::diff::one_line(difference, has_values));
+            differences.iter().map(line).collect()
         }
     }
 }
 
-fn as_json(misfits: &[Misfit], parts: usize) -> String {
+fn as_json(misfits: &[Misfit], parts: usize, has_values: bool) -> String {
     let object = |misfit: &Misfit| {
         let (place, what, more) = match misfit {
             Misfit::Missing { place, .. } => (place, "missing", String::new()),
@@ -248,7 +251,7 @@ fn as_json(misfits: &[Misfit], parts: usize) -> String {
             Misfit::New { place, .. } => (place, "new", String::new()),
             Misfit::OtherText { place, line } => (place, "different", format!(",\n      \"line\": {line}")),
             Misfit::Different { place, differences, .. } => {
-                let list = super::diff::json_list(differences, "        ");
+                let list = super::diff::json_list(differences, "        ", has_values);
                 (place, "different", format!(",\n      \"differences\": {list}"))
             }
         };

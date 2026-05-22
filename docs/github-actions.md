@@ -55,8 +55,11 @@ If `compose.yml` and its [parts](way-back.md) are both in git, somebody will cha
 
 ```yaml
       - uses: mekkyz/ymlio@v1.3.0
-      - run: ymlio check compose.yml services --at services
+      - run: ymlio check compose.yml services --at services --no-values
 ```
+
+Everybody who can read your repository can read its log. With `--no-values`, it has only the paths, because a value could be a password.
+`ymlio diff` and `ymlio log` have this flag too.
 
 It stops with a message like this one:
 
@@ -64,8 +67,8 @@ It stops with a message like this one:
 $ ymlio split compose.yml --at services -o services 2> /dev/null
 $ ymlio set services/db.yml image postgres:18
 changed services/db.yml (1 line changed)
-$ ymlio check compose.yml services --at services || echo "exit code $?"
-services/db.yml: ~ image: postgres:17 -> postgres:18
+$ ymlio check compose.yml services --at services --no-values || echo "exit code $?"
+services/db.yml: ~ image
 compose.yml: 1 of 2 parts is missing or different
   tip: ymlio combine services --into compose.yml --at services puts the parts into compose.yml
   tip: ymlio split compose.yml -o services --force --at services writes the parts again

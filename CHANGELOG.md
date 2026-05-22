@@ -56,6 +56,8 @@ names in a template, and the exit code of `lint` for most Markdown files.
 
 ### Added
 
+- `check`, `diff` and `log` have the flag `--no-values`. It shows only the paths of the differences, for the public log of a build server,
+  because a value could be a password. In JSON, only the values are missing.
 - If you ask your editor about a value, `ymlio lsp` shows what `ymlio why` says. With the cursor on a key, the editor can rename it. The page
   has the settings for six editors.
 - A pattern such as `'content/**/*.md'` finds Markdown files for all commands that take a folder, but not for `validate`. A file without YAML

@@ -51,6 +51,8 @@ pub struct Request {
     pub has_comments: bool,
     /// Keep the lines of each change.
     pub has_lines: bool,
+    /// Only name the paths, because a value could be a password.
+    pub hides_values: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -106,6 +108,8 @@ pub struct Report {
     pub notes: Vec<String>,
     /// How many values were removed since the time, only for the list of all values.
     pub removed: usize,
+    /// Only the paths are shown.
+    pub hides_values: bool,
     /// Set if the time that was asked for could be meant in another way.
     pub unclear_time: Option<UnclearTime>,
 }
@@ -297,6 +301,7 @@ impl Question<'_> {
         }
         walk.run()?;
         let mut report = Builder {
+            hides_values: request.hides_values,
             walk: &walk,
             file,
             today: today.as_deref(),
@@ -477,6 +482,7 @@ fn no_readable_version(walk: &Walk) -> Problem {
 struct Builder<'all, 'run> {
     walk: &'all Walk<'run>,
     file: FileId,
+    hides_values: bool,
     today: Option<&'all Snapshot>,
 }
 
@@ -535,9 +541,11 @@ impl Builder<'_, '_> {
         let mut merges: Vec<(&LeftOut, BTreeSet<String>)> = Vec::new();
         for one in self.walk.left_out.iter().filter(is_late) {
             let value = excerpt(&one.value);
-            let value = match one.path {
-                Some(path) => format!("{} {value}", self.walk.names.show(path).1),
-                None => value,
+            let value = match one.path.map(|path| self.walk.names.show(path).1) {
+                Some(path) if !self.hides_values => format!("{path} {value}"),
+                Some(path) => path,
+                None if !self.hides_values => value,
+                None => "another value".into(),
             };
             let is_same = |(other, _): &&mut (&LeftOut, _)| (other.merge, other.was_live) == (one.merge, one.was_live);
             match merges.iter_mut().find(is_same) {
@@ -622,6 +630,7 @@ impl Builder<'_, '_> {
             ));
         }
         Report {
+            hides_values: self.hides_values,
             place: self.place(self.file, prefix),
             is_overview,
             is_single: false,

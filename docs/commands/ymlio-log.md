@@ -84,6 +84,10 @@ Show the lines of each change.
 
 List commits that only changed a comment too.
 
+### `--no-values`
+
+Show only the paths and no value.
+
 ### `--format`
 
 `--format <text|json>`

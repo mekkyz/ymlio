@@ -1,6 +1,6 @@
 //! `ymlio diff`: what is different in meaning.
 
-use super::{Entry, Group, file_word, json_format, wants_json};
+use super::{Entry, Group, NO_VALUES, file_word, json_format, no_values, wants_json};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, decode, read};
@@ -21,7 +21,8 @@ Comments, quotes, the order of keys and other layout do not count.
 
   ~ a changed value    + only in NEW    - only in OLD    > at another place
 
-The exit code is 1 if there is a difference.
+With --no-values, only the paths are shown, as for the public log of a build
+server. The exit code is 1 if there is a difference.
 
 'git diff' can use it for YAML files. Put the line '*.yml diff=ymlio' into the
 file .gitattributes and run this once:
@@ -41,11 +42,12 @@ fn define(command: Command) -> Command {
         .arg(file_word("old", "OLD", "The old file, - is standard input"))
         .arg(file_word("new", "NEW", "The new file"))
         .arg(Arg::new("from-git").num_args(0..).allow_hyphen_values(true).hide(true))
+        .arg(no_values())
         .arg(json_format("How to show the differences"))
 }
 
 fn run(call: &Call) -> Result<Answer> {
-    let has_json = wants_json(call)?;
+    let (has_json, has_values) = (wants_json(call)?, !call.has(NO_VALUES));
     let (old, new) = (call.needed("old", "OLD")?, call.needed("new", "NEW")?);
     let more = call.values("from-git");
     if let [old_number, _, new_file, new_number, _, ..] = more.as_slice()
@@ -66,12 +68,12 @@ fn run(call: &Call) -> Result<Answer> {
             format!(
                 "{{\n  \"complete\": {},\n  \"differences\": {}\n}}\n",
                 report.is_complete,
-                json_list(&report.differences, "    ")
+                json_list(&report.differences, "    ", has_values)
             )
             .as_bytes(),
         )?;
     } else {
-        print_report(&report)?;
+        print_report(&report, has_values)?;
     }
     if report.differences.is_empty() {
         say("no difference in meaning");
@@ -87,7 +89,7 @@ fn is_object(word: &str) -> bool {
 
 /// Git calls with `NAME OLD OLD-HASH OLD-MODE NEW NEW-HASH NEW-MODE` and stops after any exit code but 0.
 fn run_for_git(call: &Call, name: &str, old: &str, new: &str) -> Result<Answer> {
-    let ink = Ink::for_data();
+    let (ink, has_values) = (Ink::for_data(), !call.has(NO_VALUES));
     let heading = format!("ymlio diff {name}");
     print_bytes(format!("{}\n", ink.paint(Colour::Heading, &visible(&heading))).as_bytes())?;
     // the names from git are often those of temporary files
@@ -108,10 +110,14 @@ fn run_for_git(call: &Call, name: &str, old: &str, new: &str) -> Result<Answer> 
     };
     match compare_files(&old, &new) {
         Ok(report) if report.differences.is_empty() => print_bytes(b"  only the layout or comments are different\n")?,
-        Ok(report) => print_report(&report)?,
+        Ok(report) => print_report(&report, has_values)?,
         Err(failure) => {
             failure.messages.iter().for_each(|message| say_note(&message.text));
-            Changes::new(&old.text, &new.text).print_lines(name)?;
+            if has_values {
+                Changes::new(&old.text, &new.text).print_lines(name)?;
+            } else {
+                print_bytes(b"  the text is different\n")?;
+            }
         }
     }
     Ok(Answer::Fine)
@@ -143,7 +149,16 @@ fn compare_files(old: &Source, new: &Source) -> Result<Report> {
     Ok(compare(&old, &new))
 }
 
-fn print_report(report: &Report) -> Result<()> {
+/// A difference in the text of an answer.
+pub(super) fn one_line(difference: &Difference, has_values: bool) -> String {
+    if has_values {
+        difference.to_string()
+    } else {
+        difference.without_values()
+    }
+}
+
+fn print_report(report: &Report, has_values: bool) -> Result<()> {
     let ink = Ink::for_data();
     let line = |difference: &Difference| {
         let colour = match difference.what {
@@ -152,7 +167,7 @@ fn print_report(report: &Report) -> Result<()> {
             What::Removed(_) => Colour::Red,
             What::Moved { .. } => Colour::Cyan,
         };
-        format!("{}\n", ink.paint(colour, &visible(&difference.to_string())))
+        format!("{}\n", ink.paint(colour, &visible(&one_line(difference, has_values))))
     };
     print_bytes(report.differences.iter().map(line).collect::<String>().as_bytes())?;
     if !report.is_complete {
@@ -164,7 +179,7 @@ fn print_report(report: &Report) -> Result<()> {
 }
 
 /// A JSON list, all its lines but the first start with `space`.
-pub(super) fn json_list(differences: &[Difference], space: &str) -> String {
+pub(super) fn json_list(differences: &[Difference], space: &str, has_values: bool) -> String {
     if differences.is_empty() {
         return "[]".into();
     }
@@ -175,7 +190,9 @@ pub(super) fn json_list(differences: &[Difference], space: &str) -> String {
         }
         fields.push(format!("\"path\": {}", json::string(&difference.path.to_string())));
         let mut add = |name: &str, shown: &Shown| {
-            fields.push(format!("\"{name}\": {}", json::string(&shown.text)));
+            if has_values {
+                fields.push(format!("\"{name}\": {}", json::string(&shown.text)));
+            }
             if let Some(place) = shown.place {
                 fields.push(format!("\"{name}_line\": {}", place.line));
             }

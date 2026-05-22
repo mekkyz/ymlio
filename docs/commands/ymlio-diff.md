@@ -12,7 +12,7 @@ Comments, quotes, the order of keys and other layout do not count.
 ~ a changed value    + only in NEW    - only in OLD    > at another place
 ```
 
-The exit code is 1 if there is a difference.
+With `--no-values`, only the paths are shown, as for the public log of a build server. The exit code is 1 if there is a difference.
 
 `git diff` can use it for YAML files. Put the line `*.yml diff=ymlio` into the file `.gitattributes` and run this once:
 
@@ -79,6 +79,10 @@ ymlio diff <(helm template old) <(helm template new)
 How to use it for every `git diff` is in the guide: [Compare two YAML files by meaning](../diff.md#in-git-diff).
 
 ## Flags
+
+### `--no-values`
+
+Show only the paths and no value.
 
 ### `--format`
 

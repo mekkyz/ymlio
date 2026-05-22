@@ -1,6 +1,6 @@
 //! `ymlio log`: the history of one value through git.
 
-use super::{Entry, Group, json_format, option, path_word, switch, wants_json, yaml_file};
+use super::{Entry, Group, NO_VALUES, json_format, no_values, option, path_word, switch, wants_json, yaml_file};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::history::{Layout, Report, Request, has_key_number, history, to_json, to_text};
@@ -52,6 +52,7 @@ fn define(command: Command) -> Command {
         ))
         .arg(switch("patch", "Show the lines of each change").short('p'))
         .arg(switch("comments", "List commits that only changed a comment too"))
+        .arg(no_values())
         .arg(json_format("How to show the history"));
     Choice::flag(command)
 }
@@ -62,7 +63,12 @@ fn run(call: &Call) -> Result<Answer> {
     if named.file == STANDARD_INPUT {
         return Err(Failure::wrong_use("standard input has no history, name a file"));
     }
-    let has_json = wants_json(call)?;
+    let (has_json, hides_values) = (wants_json(call)?, call.has(NO_VALUES));
+    if hides_values && call.has("patch") {
+        return Err(Failure::wrong_use(
+            "--patch shows the lines with the values, so it does not go with --no-values",
+        ));
+    }
     let choice = Choice::of(call)?;
     let path = call.value("path");
     let wanted = match (named.line, &path) {
@@ -78,6 +84,7 @@ fn run(call: &Call) -> Result<Answer> {
         most: call.value("number").map(|number| read_number(&number)).transpose()?,
         has_comments: call.has("comments"),
         has_lines: call.has("patch"),
+        hides_values,
     };
     // looked up in the file of today, so that they mean the same as in every other command
     if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
