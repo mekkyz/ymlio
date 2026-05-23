@@ -543,11 +543,27 @@ impl Words<'_, '_, '_> {
             Kind::Scalar if own.style == Style::Plain && wants(Type::Text) => "Write it in quotes.",
             Kind::Scalar if is_quoted && wanted.iter().any(|one| one.is(&without_quotes())) => "Remove the quotes.",
             Kind::Scalar if wants(Type::List) => "Write it as an item, with a dash in front.",
+            Kind::Map if wants(Type::List) && wants(Type::Text) && self.is_line_with_colon(node) => {
+                "If the colon belongs to the text, write the whole text in quotes."
+            }
             Kind::Map if wants(Type::List) => "Put a dash in front of each item.",
             Kind::List if wants(Type::Map) => "Write keys with a colon, without the dashes.",
             _ => "Look for a wrong indentation or a typing mistake.",
         }
         .into()
+    }
+
+    /// True for an item such as `- echo Done: 3 files`.
+    fn is_line_with_colon(&self, map: NodeId) -> bool {
+        let mut entries = self.tree.entries(map);
+        let is_single = entries
+            .next()
+            .is_some_and(|(_, value)| self.tree.node(value).kind == Kind::Scalar);
+        let is_item = self
+            .tree
+            .parent(map)
+            .is_some_and(|list| self.tree.node(list).kind == Kind::List);
+        is_single && is_item && entries.next().is_none()
     }
 
     /// The allowed value that is closest to this one.

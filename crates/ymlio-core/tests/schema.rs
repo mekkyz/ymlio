@@ -858,6 +858,16 @@ fn null_is_no_value_for_kubernetes() {
 }
 
 #[test]
+fn a_schema_can_say_that_null_is_no_value() {
+    let schema = "x-null-is-nothing: true\nproperties:\n  a: {type: list}\n  b: {type: string}\nrequired: [b]\nadditionalProperties: false\n"
+        .replace("list", "array");
+    assert_eq!(findings(&schema, "a:\nb: x\n"), [""; 0]);
+    let expected = "2:3 b is empty, but it has to be a text. Add the value, or remove the key. (wrong-type)";
+    assert_eq!(findings(&schema, "a: []\nb:\n"), [expected]);
+    assert_eq!(findings(&schema, "b: x\nc:\n").len(), 1);
+}
+
+#[test]
 fn nothing_is_missing_in_an_object_that_is_only_a_part() {
     let kinds = "kinds: {apps/v1 Deployment: D}
 definitions:

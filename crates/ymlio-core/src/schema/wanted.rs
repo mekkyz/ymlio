@@ -167,6 +167,11 @@ impl Search<'_> {
         for at in target.chain(&rules.all) {
             self.add_forms(Form { at: *at, ..form }, value, found);
         }
+        if let (Some(condition), Some(then)) = (rules.condition, rules.then)
+            && self.checker.check(condition, value).fits()
+        {
+            self.add_forms(Form { at: then, ..form }, value, found);
+        }
         for parts in [&rules.any, &rules.one] {
             let likely = self.likely(parts, value);
             let is_sure = form.is_sure && likely.len() == 1;

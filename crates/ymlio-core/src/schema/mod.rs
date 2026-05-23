@@ -45,8 +45,9 @@ const MOST_SHOWN: usize = 5;
 #[derive(Debug)]
 struct Book<'t> {
     sources: Sources<'t>,
-    /// Null counts as a key that is not there.
     is_kubernetes: bool,
+    /// Null counts as a key that is not there.
+    is_null_nothing: bool,
     /// For a `values.yaml` of Helm. More values can come from somewhere else.
     is_for_values: bool,
     /// All keys of a schema that gets new ones at any time. A key that nobody knows is no mistake there.
@@ -62,6 +63,7 @@ impl<'t> Book<'t> {
         Book {
             sources,
             is_kubernetes,
+            is_null_nothing: is_kubernetes,
             is_for_values: false,
             all_keys: None,
             new_keys: RefCell::default(),
@@ -147,6 +149,7 @@ impl<'t> Schema<'t> {
         if book.sources.get(root, "x-grows").is_some() {
             book.all_keys = Some(files.iter().flat_map(|(_, tree)| keys_in(tree)).collect());
         }
+        book.is_null_nothing = book.sources.get(root, "x-null-is-nothing").is_some();
         Ok(Schema { book, root })
     }
 

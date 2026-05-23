@@ -606,8 +606,8 @@ impl<'s, 't> Checker<'s, 't> {
         let misplaced = self.misplaced(rules, map, &entries);
         for entry in &entries {
             let mut is_known = false;
-            // the API server and Helm take null for a key that is not there
-            let is_optional = || self.book.is_kubernetes && !rules.required.iter().any(|key| *key == entry.name);
+            // many programs take null for a key that is not there
+            let is_optional = || self.book.is_null_nothing && !rules.required.iter().any(|key| *key == entry.name);
             if (self.book.is_for_values || is_optional()) && self.is_null(entry.value) {
                 let is_unknown = rules
                     .other_properties
@@ -914,9 +914,9 @@ pub(super) fn has_code(tree: &Tree, document: usize) -> bool {
     lines.any(|line| line.trim_start().starts_with("#@") || line.contains(" #@"))
 }
 
-/// Such as `${PORT:-80}` and `$PORT`, which Compose, Flux or envsubst fill in.
+/// Such as `${PORT:-80}`, `$PORT` and `$[[ inputs.port ]]`, which Compose, Flux, envsubst or GitLab fill in.
 fn has_variable(text: &str) -> bool {
-    text.contains("${") || text.strip_prefix('$').is_some_and(is_name)
+    text.contains("${") || text.contains("$[[") || text.strip_prefix('$').is_some_and(is_name)
 }
 
 /// Capital letters with `_` between them, such as `YOUR_KEY`, and words such as `<your key>`.
