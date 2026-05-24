@@ -11,7 +11,7 @@ pub(super) fn program_of(schema: BuiltIn) -> Option<Program> {
     match schema {
         BuiltIn::Workflow => Some(Program::Workflow),
         BuiltIn::Compose => Some(Program::Compose),
-        BuiltIn::Kubernetes | BuiltIn::Action => None,
+        BuiltIn::Kubernetes | BuiltIn::Action | BuiltIn::GitLab | BuiltIn::Chart | BuiltIn::Dependabot => None,
     }
 }
 

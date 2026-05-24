@@ -1,0 +1,34 @@
+
+ annotations	A list of annotations keyed by name
+ apiVersion	The apiVersion field should be v2 for Helm charts that require at least Helm 3. Charts supporting previous Helm versions have an apiVersion set to v1 and are still installable by Helm 3. v3 is experimental.
+ appVersion	Note that the appVersion field is not related to the version field. It is a way of specifying the version of the application.
+ dependencies	In Helm, one chart may depend on any number of other charts. These dependencies can be dynamically linked using the dependencies field in Chart.yaml or brought in to the charts/ directory and managed manually.
+ deprecated	When managing charts in a Chart Repository, it is sometimes necessary to deprecate a chart. The optional deprecated field in Chart.yaml can be used to mark a chart as deprecated.
+ description	A single-sentence description of this project
+-engine	
+ home	The URL of this projects home page
+ icon	A URL to an SVG or PNG image to be used as an icon
+ keywords	A list of keywords about this project
+ kubeVersion	The optional kubeVersion field can define semver constraints on supported Kubernetes versions. Helm will validate the version constraints when installing the chart and fail if the cluster runs an unsupported Kubernetes version.
+ name	The name of the chart
+ sources	A list of URLs to source code for this project
+-tillerVersion	
+ type	The type of the chart
+ version	A SemVer 2 version
+/properties/dependencies/items
+ alias	Alias to be used for the chart. Useful when you have to add the same chart multiple times
+ condition	A yaml path that resolves to a boolean, used for enabling/disabling charts
+ depends-on	A list of subcharts (by name or alias) that need to be ready before this subchart can be installed. Only available when apiVersion is v3.
+-enabled	
+ import-values	ImportValues holds the mapping of source values to parent key to be imported. Each item can be a string or pair of child/parent sublist items.
+ name	The name of the chart
+ repository	The repository URL or alias
+ tags	Tags can be used to group charts for enabling/disabling together
+ version	The version of the chart
+/properties/dependencies/items/properties/import-values/items/anyOf/1
+ child	The source key of the values to be imported
+ parent	The destination path in the parent chart's values
+/properties/maintainers/items
+ email	The maintainers email
+ name	The maintainers name
+ url	A URL for the maintainer

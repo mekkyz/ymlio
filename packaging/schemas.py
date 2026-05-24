@@ -24,6 +24,11 @@ EDITORS = "https://raw.githubusercontent.com/actions/languageservices/8e5973b4c9
 WORKFLOW = [RUNNER + "Sdk/WorkflowParser/workflow-v1.0.json", EDITORS + "workflow-v1.0.json"]
 ACTION = [RUNNER + "Runner.Worker/action_yaml.json", EDITORS + "action-v1.0.json"]
 RUNNERS = EDITORS.replace("workflow-parser/src/", "languageservice/src/value-providers/default.ts")
+# commits of December 2026
+GITLAB = (
+    "https://gitlab.com/gitlab-org/gitlab-foss/-/raw/961fc44a21062e613d70d4828894cba8bb728275/app/assets/javascripts/editor/schema/ci.json"
+)
+STORE = "https://raw.githubusercontent.com/SchemaStore/schemastore/c45ff7293dc43ced7cd03d4a5b4144c37ae312a4/src/schemas/json/"
 SWAGGER = "https://raw.githubusercontent.com/kubernetes/kubernetes/{}/api/openapi-spec/swagger.json"
 # only the code has the words that a value can be
 CODE = "https://raw.githubusercontent.com/kubernetes/kubernetes/{}/pkg/generated/openapi/zz_generated.openapi.go"
@@ -33,6 +38,8 @@ SPECIAL = {
     "io.k8s.apimachinery.pkg.util.intstr.IntOrString": {"type": ["string", "integer"]},
     "io.k8s.apimachinery.pkg.api.resource.Quantity": {"type": ["string", "number"]},
 }
+# what only ymlio reads
+OWN = ("x-grows", "x-null-is-nothing", "x-other-names", "x-words")
 KEPT = ("type", "required", "properties", "additionalProperties", "items", "$ref")
 
 
@@ -116,8 +123,8 @@ def without_words(schema):
             kept[key] = {name: without_words(entry) for name, entry in value.items()}
         elif key in ("enum", "const", "required", "$schema"):
             kept[key] = value
-        elif key not in ("$comment", "$id", "title", "description", "examples", "default", "deprecated", "tsType"):
-            if not key.startswith("x-"):
+        elif key not in ("$comment", "$id", "title", "description", "markdownDescription", "examples", "default", "deprecated", "tsType"):
+            if not key.startswith("x-") or key in OWN:
                 kept[key] = without_words(value)
     return kept
 
@@ -312,6 +319,152 @@ def references(schema):
             yield from references(value)
 
 
+# the programs are not as strict, or a variable can stand there
+LIMITS = ("dependencies", "format", "maximum", "maxItems", "maxLength", "minimum", "minItems", "minLength", "minProperties", "pattern")
+LIMITS += ("else", "if", "not", "then", "uniqueItems")
+NAMED = ("definitions", "patternProperties", "properties")
+
+
+def without_limits(schema):
+    """Only the keys, the types and the words. Several forms can fit then, so `oneOf` is `anyOf`."""
+    if isinstance(schema, list):
+        return [without_limits(entry) for entry in schema]
+    if not isinstance(schema, dict):
+        return schema
+    kept = {}
+    for key, value in schema.items():
+        if key in NAMED:
+            kept[key] = {name: without_limits(entry) for name, entry in value.items()}
+        elif key in ("enum", "const", "required"):
+            kept[key] = value
+        elif key not in LIMITS:
+            kept["anyOf" if key == "oneOf" else key] = without_limits(value)
+    if ".*" in kept.get("patternProperties", {}):
+        kept["additionalProperties"] = kept.pop("patternProperties")[".*"]
+    return kept
+
+
+def parts(schema):
+    """A schema and all that are in it."""
+    if isinstance(schema, list):
+        for entry in schema:
+            yield from parts(entry)
+    elif isinstance(schema, dict):
+        yield schema
+        for key, value in schema.items():
+            yield from parts(list(value.values()) if key in NAMED else value if key not in ("enum", "required") else [])
+
+
+def gitlab_with_words():
+    """GitLab takes a key without a value as if it was not there, and `extends` can bring what is missing in a job."""
+    schema = without_limits(download(GITLAB))
+    definitions = schema["definitions"]
+    job = definitions["job_template"]
+    del job["anyOf"]
+    # a tag, not a key
+    for part in [*parts(schema)]:
+        part.get("properties", {}).pop("!reference", None)
+    in_lists = [part["items"] for part in parts(schema) if isinstance(part.get("items"), dict)]
+    kept = [id(part) for part in parts(in_lists + [definitions["include_item"], definitions["spec_include_item"]])]
+    for part in parts(schema):
+        if id(part) not in kept:
+            part.pop("required", None)
+    words = [form["const"] for form in definitions["retry_errors"]["anyOf"]]
+    definitions["retry_errors"] = {"type": "string", "x-words": words}
+    # a list in a list is one list
+    for part in list(parts(schema)):
+        items = part.get("items", {})
+        forms = [form for form in items.get("anyOf", [dict(items)]) if form.get("type") != "array"]
+        if items and items.get("type") != "string" and "enum" not in items:
+            rest = items if "anyOf" in items else {}
+            part["items"] = rest | {"anyOf": [*forms, {"type": "array"}]}
+    # another key with a dot can have anything
+    is_job = [{"required": [key]} for key in ("extends", "script")]
+    hidden = {"if": {"type": "object", "anyOf": is_job}, "then": {"$ref": "#/definitions/job_template"}}
+    return with_needed_in(schema | {"x-grows": True, "x-null-is-nothing": True, "patternProperties": {"^[.]": hidden}})
+
+
+def target_of(definitions, address):
+    """What a `$ref` leads to. It can be a part of a definition."""
+    steps = address.removeprefix("#/definitions/").split("/")
+    return functools.reduce(lambda place, step: place[step], steps, definitions)
+
+
+def with_needed_in(schema):
+    """Without the definitions that nothing leads to, if the schema is more than a `$ref`."""
+    needed_by = lambda part: dict.fromkeys(name.split("/")[0] for name in references(part))
+    names = list(needed_by({key: value for key, value in schema.items() if key != "definitions"}))
+    for name in names:
+        names.extend(other for other in needed_by(schema["definitions"][name]) if other not in names)
+    return schema | {"definitions": {name: schema["definitions"][name] for name in sorted(names)}}
+
+
+def chart_with_words():
+    """Helm reads a number as a text, only `helm lint` refuses it for the two versions. The schema does not know three old keys."""
+    schema = without_limits(download(STORE + "chart.json"))
+    keys = schema["properties"]
+    keys["annotations"] = {"type": "object", "description": keys["annotations"].get("description", ""), "additionalProperties": TEXT}
+    # Helm takes such a chart for one of Helm 2
+    schema["required"].remove("apiVersion")
+    del keys["maintainers"]["items"]["required"]
+    dependency = keys["dependencies"]["items"]["properties"]
+    dependency["repository"].pop("anyOf")
+    dependency["enabled"] = {"type": "boolean", "deprecated": True}
+    keys |= {name: {"type": "string", "deprecated": True} for name in ("engine", "tillerVersion")}
+    for part in list(parts(schema)):
+        if part.get("type") == "string" and "enum" not in part and part not in (keys["version"], keys["appVersion"]):
+            part["type"] = ["string", "number", "boolean"]
+    return schema | {"x-grows": True, "x-null-is-nothing": True}
+
+
+def dependabot_with_words():
+    """GitHub no longer has `reviewers`, and adds package managers at any time."""
+    schema = without_limits(download(STORE + "dependabot-2.0.json"))
+    del schema["allOf"]
+    definitions = schema["definitions"]
+    update = definitions["update"]
+    ways = [[{"required": [key]} for key in keys] for keys in (("schedule", "multi-ecosystem-group"), ("directory", "directories"))]
+    update["allOf"] = [{"anyOf": way} for way in ways]
+    update["properties"]["reviewers"] = {"type": "array", "deprecated": True}
+    kinds = definitions["package-ecosystem-values"]["enum"]
+    update["properties"]["package-ecosystem"] = update["properties"]["package-ecosystem"] | {"type": "string", "x-words": kinds}
+    del update["properties"]["package-ecosystem"]["anyOf"]
+    zones = definitions["timezone"]
+    zones["x-words"] = zones.pop("enum")
+    for part in parts(schema):
+        if "allOf" in part and not any(part["allOf"]):
+            del part["allOf"]
+    return with_needed_in(schema | {"x-grows": True})
+
+
+def words_in(schema):
+    """The words that stand in the schema itself."""
+    found = {}
+
+    def look(part, place):
+        if isinstance(part, list):
+            for index, entry in enumerate(part):
+                look(entry, f"{place}/{index}")
+        elif isinstance(part, dict):
+            for key, value in part.items():
+                if key in NAMED:
+                    if key == "properties":
+                        found[place] = {name: described(entry) for name, entry in value.items()}
+                    for name, entry in value.items():
+                        look(entry, f"{place}/{key}/{name}")
+                elif key not in ("enum", "required", "x-words"):
+                    look(value, f"{place}/{key}")
+
+    def described(value):
+        target = target_of(schema["definitions"], value["$ref"]) if "$ref" in value else {}
+        texts = [entry[key] for entry in (value, target) for key in ("markdownDescription", "description") if entry.get(key)]
+        text = re.sub(r"\s*\[Learn [Mm]ore\]\([^)]*\)\.?", "", texts[0]) if texts else ""
+        return shortened(text) if text else "", [], not value.get("deprecated")
+
+    look(schema, "")
+    return found
+
+
 def kubernetes():
     versions = [download(SWAGGER.format(version))["definitions"] for version in KUBERNETES]
     found, kinds = {}, {}
@@ -471,6 +624,10 @@ def words(found):
     return "\n".join(rows) + "\n"
 
 
+def with_own_words(schema):
+    return without_words(schema), lambda _: words_in(schema)
+
+
 def main():
     is_check = sys.argv[1:] == ["--check"]
     schemas = {
@@ -478,6 +635,9 @@ def main():
         "compose": (compose(), words_of_compose),
         "github-workflow": (workflow(), functools.partial(words_of_github, WORKFLOW)),
         "github-action": (github(ACTION, "action-root"), functools.partial(words_of_github, ACTION)),
+        "gitlab-ci": with_own_words(gitlab_with_words()),
+        "helm-chart": with_own_words(chart_with_words()),
+        "github-dependabot": with_own_words(dependabot_with_words()),
     }
     files = {f"{name}.json": lines(schema) for name, (schema, _) in schemas.items()}
     files |= {f"{name}-words.txt": words(find(schema)) for name, (schema, find) in schemas.items()}

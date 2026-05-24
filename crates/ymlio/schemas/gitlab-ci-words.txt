@@ -1,0 +1,370 @@
+
+ after_script	Defining `after_script` globally is deprecated. Use `default` instead.
+ before_script	Defining `before_script` globally is deprecated. Use `default` instead.
+ cache	Defining `cache` globally is deprecated. Use `default` instead.
+ default	Sets global defaults for some keywords. Each default keyword is copied to every job that doesn't already have it defined.
+ image	Defining `image` globally is deprecated. Use `default` instead.
+ include	Can be `IncludeItem` or `IncludeItem[]`. Each `IncludeItem` will be a string, or an object with properties for the method if including external YAML file.
+ pages	A special job used to upload static sites to GitLab pages. Requires a `public/` directory with `artifacts.path` pointing to it.
+ services	Defining `services` globally is deprecated. Use `default` instead.
+ spec	Specification for pipeline configuration. Must be declared at the top of a configuration file, in a header section separated from the rest of the configuration with `---`.
+ stages	Groups jobs into stages. All jobs in one stage must complete before next stage is executed.
+ variables	Defines default variables for all jobs. Job level property overrides global variables.
+ workflow	Controls pipeline behavior.
+/properties/spec
+ component	Component context fields made available for interpolation with `$[[ component.<field-name> ]]`.
+ description	Description of the component, shown in the CI/CD Catalog on the component details page.
+ include	List of files to fetch additional input definitions from. Supports `local`, `remote`, and `project` includes only.
+ inputs	Define input parameters for reusable CI/CD configuration. Config inputs can optionally specify defaults.
+/properties/default
+ after_script	Defines commands that should run after the job scripts.
+ artifacts	Used to specify a list of files and directories that should be attached to the job if it succeeds. Artifacts are sent to GitLab where they can be downloaded.
+ before_script	Defines commands that should run before the job scripts.
+ cache	Use `cache` to specify a list of files and directories to cache between jobs. You can only use paths that are in the local working copy.
+ hooks	Specifies lists of commands to execute on the runner at certain stages of job execution.
+ id_tokens	Defines JWTs to be injected as environment variables.
+ identity	Sets a workload identity (experimental), allowing automatic authentication with the external system.
+ image	Specifies the docker image to use for the job or globally for all jobs. Job configuration takes precedence over global setting.
+ interruptible	Interruptible is used to indicate that a job should be canceled if made redundant by a newer pipeline run.
+ retry	Retry a job if it fails. Can be a simple integer or object definition.
+ services	Similar to `image` property, but will link the specified services to the `image` container.
+ tags	Used to select runners from the list of available runners. A runner must have all tags listed here to run the job.
+ timeout	Allows you to configure a timeout for a specific job (e.g. `1 minute`, `1h 30m 12s`).
+/properties/workflow
+ auto_cancel	Define the rules for when pipeline should be automatically cancelled.
+ name	Defines the pipeline name.
+ rules	Controls when to run a pipeline. When no rules evaluate to true, the pipeline does not run.
+/properties/workflow/properties/rules/items
+ auto_cancel	Define the rules for when pipeline should be automatically cancelled.
+ changes	Additional attributes will be provided to job if any of the provided paths matches a modified file.
+ exists	Additional attributes will be provided to job if any of the provided paths matches an existing file in the repository.
+ if	Expression to evaluate whether additional attributes should be provided to the job.
+ variables	Defines variables for a rule result.
+ when	Controls whether the pipeline is created when the rule matches. Can only be `always` or `never`.
+/definitions/artifacts
+ access	Configure who can access the artifacts.
+ exclude	A list of paths to files/folders that should be excluded in the artifact.
+ expire_in	How long artifacts should be kept. They are saved 30 days by default.
+ expose_as	Can be used to expose job artifacts in the merge request UI. GitLab will add a link <expose_as> to the relevant merge request that points to the artifact.
+ name	Name for the archive created on job success. Can use variables in the name, e.g. '$CI_JOB_NAME'
+ paths	A list of paths to files/folders that should be included in the artifact.
+ public	Determines whether the job artifacts are publicly available. Superseded by `artifacts:access`.
+ reports	Reports will be uploaded as artifacts, and often displayed in the GitLab UI, such as in merge requests.
+ untracked	Whether to add all untracked files (along with 'artifacts.paths') to the artifact.
+ when	Configure when artifacts are uploaded depended on job status.
+/definitions/artifacts/properties/reports
+ accessibility	Path to JSON file with accessibility report.
+ annotations	Path to JSON file with annotations report.
+ api_fuzzing	Path to file or list of files with API fuzzing report(s).
+ browser_performance	Path to a single file with browser performance metric report(s).
+ codequality	Path to file or list of files with code quality report(s) (such as Code Climate).
+ container_scanning	Path to file or list of files with Container scanning vulnerabilities report(s).
+ coverage_fuzzing	Path to file or list of files with coverage-guided fuzz testing report(s).
+ coverage_report	Used to collect coverage reports from the job.
+ cyclonedx	Path to file or list of files with cyclonedx report(s).
+ dast	Path to file or list of files with DAST vulnerabilities report(s).
+ dependency_scanning	Path to file or list of files with Dependency scanning vulnerabilities report(s).
+ dotenv	Path to file or list of files containing runtime-created variables for this job.
+ junit	Path for file(s) that should be parsed as JUnit XML result
+ license_management	Deprecated in 12.8: Path to file or list of files with license report(s).
+ license_scanning	Path to file or list of files with license report(s).
+ load_performance	Path to file or list of files with load performance testing report(s).
+ lsif	Deprecated in 19.7: Path to file or list of files containing code intelligence (Language Server Index Format).
+ metrics	Path to file or list of files with custom metrics report(s).
+ repository_xray	Path to file or list of files with Repository X-Ray report(s).
+ requirements	Path to file or list of files with requirements report(s).
+ sarif	Path to file or list of files with SARIF 2.1.0 security report(s).
+ sast	Path to file or list of files with SAST vulnerabilities report(s).
+ secret_detection	Path to file or list of files with secret detection report(s).
+ terraform	Path to file or list of files with terraform plan(s).
+/definitions/artifacts/properties/reports/properties/coverage_report
+ coverage_format	Code coverage format used by the test framework.
+ path	Path to the coverage report file that should be parsed.
+/definitions/baseInput
+ default	Default value for this input.
+ description	Human-readable explanation of the parameter.
+ options	List of allowed values for this input.
+ regex	Regular expression that string values must match.
+ type	Input type. Defaults to 'string' when not specified.
+/definitions/cache_item
+ fallback_keys	List of keys to download cache from if no cache hit occurred for key
+ key	Use the `cache:key` keyword to give each cache a unique identifying key. All jobs that use the same cache key use the same cache, including in different pipelines.
+ paths	Use the `cache:paths` keyword to choose which files or directories to cache.
+ policy	Determines the strategy for downloading and updating the cache.
+ unprotect	Use `unprotect: true` to set a cache to be shared between protected and unprotected branches.
+ untracked	Use `untracked: true` to cache all files that are untracked in your Git repository.
+ when	Defines when to save the cache, based on the status of the job.
+/definitions/cache_item/properties/key/anyOf/1
+ files	Use the `cache:key:files` keyword to generate a new cache key when specified file content changes. Cache keys remain stable across branches with identical file content.
+ files_commits	Use the `cache:key:files_commits` keyword to generate a new cache key when the latest commit changes for the specified files.
+ prefix	Use `cache:key:prefix` to combine a prefix with the SHA computed for `cache:key:files` or `cache:key:files_commits`.
+/definitions/changes/anyOf/0
+ compare_to	Ref for comparing changes.
+ paths	List of file paths.
+ regexp	Regular expression to match against changed file paths.
+/definitions/configInputs/additionalProperties/anyOf/0/allOf/1
+ rules	Conditional options and defaults for this input, evaluated in order until one matches. Cannot be combined with `options` or `default`.
+/definitions/configInputs/additionalProperties/anyOf/0/allOf/1/properties/rules/items/anyOf/0
+ default	Value used when this rule matches. Required on every rule.
+ if	Expression to evaluate. A rule with no `if` acts as the fallback.
+ options	List of allowed values when this rule matches.
+/definitions/dast_configuration
+ scanner_profile	The name of the scanner profile to use in the job.
+ site_profile	The name of the site profile to use in the job.
+/definitions/exists/anyOf/1
+ paths	List of file paths.
+ project	Path of the project to search in.
+ regexp	Regular expression to match against file paths in the repository.
+/definitions/exists/anyOf/2
+ paths	List of file paths.
+ project	Path of the project to search in.
+ ref	Ref of the project to search in.
+ regexp	Regular expression to match against file paths in the repository.
+/definitions/filter/anyOf/2
+ changes	Filter job creation based on files that were modified in a git push.
+ kubernetes	Filter job based on if Kubernetes integration is active.
+ refs	Filter job by different keywords that determine origin or state, or by supplying string/regex to check against branch/tag names.
+ variables	Filter job by checking comparing values of CI/CD variables.
+/definitions/globalVariables/additionalProperties/anyOf/1
+ description	Explains what the variable is used for, what the acceptable values are. Variables with `description` are prefilled when running a pipeline manually.
+ expand	If the variable is expandable or not.
+ options	A list of predefined values that users can select from in the **Run pipeline** page when running a pipeline manually.
+ value	Default value of the variable. If used with `options`, `value` must be included in the array.
+/definitions/hooks
+ pre_get_sources_script	Specifies a list of commands to execute on the runner before updating the Git repository and any submodules.
+/definitions/id_tokens/additionalProperties
+ target_audience	The service the ID token is exchanged for, set as the `target_audience` claim.
+/definitions/image/anyOf/1
+ docker	Options to pass to Runners Docker Executor.
+ entrypoint	Command or script that should be executed as the container's entrypoint. It will be translated to Docker's --entrypoint option while creating the container.
+ kubernetes	Options to pass to Runners Kubernetes Executor.
+ name	Full name of the image that should be used. It should contain the Registry part if needed.
+ pull_policy	Specifies how to pull the image in Runner. It can be one of `always`, `never` or `if-not-present`.
+/definitions/image/anyOf/1/properties/docker
+ platform	Image architecture to pull.
+ user	Username or UID to use for the container.
+/definitions/image/anyOf/1/properties/kubernetes
+ user	Username or UID to use for the container. It also supports the UID:GID format.
+/definitions/includeRules/items/anyOf/0
+ changes	Additional attributes will be provided to job if any of the provided paths matches a modified file.
+ exists	Additional attributes will be provided to job if any of the provided paths matches an existing file in the repository.
+ if	Expression to evaluate whether additional attributes should be provided to the job.
+ when	Use `when: never` to exclude the configuration file if the condition matches.
+/definitions/include_item/anyOf/1
+ inputs	Used to pass input values to included templates, components, downstream pipelines, or child pipelines.
+ local	Relative path from local repository root (`/`) to the `yaml`/`yml` file template. The file must be on the same branch, and does not work across git submodules.
+ rules	You can use rules to conditionally include other configuration files.
+/definitions/include_item/anyOf/2
+ inputs	Used to pass input values to included templates, components, downstream pipelines, or child pipelines.
+ project	Path to the project, e.g. `group/project`, or `group/sub-group/project`
+ ref	Branch/Tag/Commit-hash for the target project.
+ rules	You can use rules to conditionally include other configuration files.
+/definitions/include_item/anyOf/3
+ inputs	Used to pass input values to included templates, components, downstream pipelines, or child pipelines.
+ rules	You can use rules to conditionally include other configuration files.
+ template	Use a `.gitlab-ci.yml` template as a base, e.g. `Nodejs.gitlab-ci.yml`.
+/definitions/include_item/anyOf/4
+ component	Local path to component directory or full path to external component directory.
+ inputs	Used to pass input values to included templates, components, downstream pipelines, or child pipelines.
+ rules	You can use rules to conditionally include other configuration files.
+/definitions/include_item/anyOf/5
+ cache	Cache the fetched remote file content to reduce HTTP requests. Only available for `include:remote`.
+ inputs	Used to pass input values to included templates, components, downstream pipelines, or child pipelines.
+ integrity	SHA256 integrity hash of the remote file content.
+ remote	URL to a `yaml`/`yml` template file using HTTP/HTTPS.
+ rules	You can use rules to conditionally include other configuration files.
+/definitions/jobVariables/additionalProperties/anyOf/1
+ expand	Defines if the variable is expandable or not.
+/definitions/job_template
+ after_script	Defines scripts that should run *after* the job. Can be set globally or per job.
+ allow_failure	Allow job to fail. A failed job does not cause the pipeline to fail.
+ artifacts	Used to specify a list of files and directories that should be attached to the job if it succeeds. Artifacts are sent to GitLab where they can be downloaded.
+ before_script	Defines scripts that should run *before* the job. Can be set globally or per job.
+ cache	Use `cache` to specify a list of files and directories to cache between jobs. You can only use paths that are in the local working copy.
+ coverage	Must be a regular expression, optionally but recommended to be quoted, and must be surrounded with '/'. Example: '/Code coverage: \d+\.\d+/'
+ dast_configuration	Specifies the DAST site profile and scanner profile to use in the job. Requires the Ultimate tier and a job in the `dast` stage.
+ dependencies	Specify a list of job names from earlier stages from which artifacts should be loaded. By default, all previous artifacts are passed.
+ description	A short description of the purpose of the job. Maximum 128 characters.
+ environment	Used to associate environment metadata with a deploy. Environment can have a name and URL attached to it, and will be displayed under /environments under the project.
+ except	Job will run *except* for when these filtering options match.
+ extends	The name of one or more jobs to inherit configuration from.
+ hooks	Specifies lists of commands to execute on the runner at certain stages of job execution.
+ id_tokens	Defines JWTs to be injected as environment variables.
+ identity	Sets a workload identity (experimental), allowing automatic authentication with the external system.
+ image	Specifies the docker image to use for the job or globally for all jobs. Job configuration takes precedence over global setting.
+ inherit	Controls inheritance of globally-defined defaults and variables. Boolean values control inheritance of all default: or variables: keywords.
+ inputs	Define input parameters for a job. Job inputs must always include a `default` value.
+ interruptible	Interruptible is used to indicate that a job should be canceled if made redundant by a newer pipeline run.
+ manual_confirmation	Describes the Custom confirmation message for a manual job
+ needs	The list of jobs in previous stages whose sole completion is needed to start the current job.
+ only	Job will run *only* when these filtering options match.
+ parallel	Splits up a single job into multiple that run in parallel. Provides `CI_NODE_INDEX` and `CI_NODE_TOTAL` environment variables to the jobs.
+ publish	Deprecated. Use `pages.publish` instead.
+ release	Indicates that the job creates a Release.
+ resource_group	Limit job concurrency. Can be used to ensure that the Runner will not run certain jobs simultaneously.
+ retry	Retry a job if it fails. Can be a simple integer or object definition.
+ rules	Rules allows for an array of individual rule objects to be evaluated in order, until one matches and dynamically provides attributes to the job.
+ run	Specifies a list of steps to execute in the job. The `run` keyword is an alternative to `script` and allows for more advanced job configuration.
+ script	Shell scripts executed by the Runner. The only required property of jobs.
+ secrets	Defines secrets to be injected as environment variables.
+ services	Similar to `image` property, but will link the specified services to the `image` container.
+ stage	Define what stage the job will run in.
+ start_in	Used in conjunction with 'when: delayed' to set how long to delay before starting a job. e.g. '5', 5 seconds, 30 minutes, 1 week, etc.
+ tags	Used to select runners from the list of available runners. A runner must have all tags listed here to run the job.
+ timeout	Allows you to configure a timeout for a specific job (e.g. `1 minute`, `1h 30m 12s`).
+ trigger	Trigger allows you to define downstream pipeline trigger. When a job created from trigger definition is started by GitLab, a downstream pipeline gets created.
+ variables	Defines variables for a job.
+ when	Describes the conditions for when to run the job. Defaults to 'on_success'.
+/definitions/job_template/properties/needs/items/anyOf/1
+ parallel	Use the `needs:parallel:matrix` keyword to specify parallelized jobs needed to be completed for the job to run.
+/definitions/job_template/properties/needs/items/anyOf/2
+ parallel	Use the `needs:parallel:matrix` keyword to specify parallelized jobs needed to be completed for the job to run.
+/definitions/job_template/properties/needs/items/anyOf/3
+ parallel	Use the `needs:parallel:matrix` keyword to specify parallelized jobs needed to be completed for the job to run.
+/definitions/job_template/properties/environment/anyOf/1
+ action	Specifies what this job will do. 'start' (default) indicates the job will start the deployment.
+ auto_stop_in	The amount of time it should take before GitLab will automatically stop the environment. Supports a wide variety of formats, e.g. '1 week', '3 mins 4 sec', '2 hrs 20 min', '2h20min', '6 mos 1 day', '47 yrs 6 mos and 4d', '3 weeks and 2 days'.
+ deployment_tier	Explicitly specifies the tier of the deployment environment if non-standard environment name is used.
+ kubernetes	Used to configure the kubernetes deployment for this environment. This is currently not supported for kubernetes clusters that are managed by GitLab.
+ name	The name of the environment, e.g. 'qa', 'staging', 'production'.
+ on_stop	The name of a job to execute when the environment is about to be stopped.
+ url	When set, this will expose buttons in various places for the current environment in GitLab, that will take you to the defined URL.
+/definitions/job_template/properties/environment/anyOf/1/properties/kubernetes
+ agent	Specifies the GitLab Agent for Kubernetes. The format is `path/to/agent/project:agent-name`.
+ dashboard	Used to configure the dashboard for this environment.
+ flux_resource_path	Deprecated. Use `dashboard.flux_resource_path` instead.
+ managed_resources	Used to configure the managed resources for this environment.
+ namespace	Deprecated. Use `dashboard.namespace` instead.
+/definitions/job_template/properties/environment/anyOf/1/properties/kubernetes/properties/managed_resources
+ enabled	Indicates whether the managed resources are enabled for this environment.
+/definitions/job_template/properties/environment/anyOf/1/properties/kubernetes/properties/dashboard
+ flux_resource_path	The Flux resource path to associate with this environment. This must be the full resource path.
+ namespace	The kubernetes namespace where the dashboard for this environment should be deployed to.
+/definitions/job_template/properties/release
+ description	Specifies the longer description of the Release.
+ milestones	The title of each milestone the release is associated with.
+ name	The Release name. If omitted, it is populated with the value of release: tag_name.
+ ref	If the release: tag_name doesn’t exist yet, the release is created from ref. ref can be a commit SHA, another tag name, or a branch name.
+ released_at	The date and time when the release is ready. Defaults to the current date and time if not defined.
+ tag_message	Message to use if creating a new annotated tag.
+ tag_name	The tag_name must be specified. It can refer to an existing Git tag or can be specified by the user.
+/definitions/job_template/properties/release/properties/assets
+ links	Include asset links in the release.
+/definitions/job_template/properties/release/properties/assets/properties/links/items/anyOf/0
+ filepath	The redirect link to the url.
+ link_type	The content kind of what users can download via url.
+ name	The name of the link.
+ url	The URL to download a file.
+/definitions/job_template/properties/trigger/anyOf/0
+ branch	The branch name that a downstream pipeline will use
+ forward	Specify what to forward to the downstream pipeline.
+ inputs	Used to pass input values to included templates, components, downstream pipelines, or child pipelines.
+ project	Path to the project, e.g. `group/project`, or `group/sub-group/project`.
+ strategy	You can mirror or depend on the pipeline status from the triggered pipeline to the source bridge job by using strategy: `depend` or `mirror`
+/definitions/job_template/properties/trigger/anyOf/0/properties/forward
+ pipeline_variables	Variables added for manual pipeline runs and scheduled pipelines are passed to downstream pipelines.
+ yaml_variables	Variables defined in the trigger job are passed to downstream pipelines.
+/definitions/job_template/properties/trigger/anyOf/1
+ forward	Specify what to forward to the downstream pipeline.
+ strategy	You can mirror or depend on the pipeline status from the triggered pipeline to the source bridge job by using strategy: `depend` or `mirror`
+/definitions/job_template/properties/trigger/anyOf/1/properties/include/anyOf/1/items/anyOf/0
+ inputs	Used to pass input values to included templates, components, downstream pipelines, or child pipelines.
+ local	Relative path from local repository root (`/`) to the local YAML file to define the pipeline configuration.
+/definitions/job_template/properties/trigger/anyOf/1/properties/include/anyOf/1/items/anyOf/1
+ inputs	Used to pass input values to included templates, components, downstream pipelines, or child pipelines.
+ template	Name of the template YAML file to use in the pipeline configuration.
+/definitions/job_template/properties/trigger/anyOf/1/properties/include/anyOf/1/items/anyOf/2
+ artifact	Relative path to the generated YAML file which is extracted from the artifacts and used as the configuration for triggering the child pipeline.
+ inputs	Used to pass input values to included templates, components, downstream pipelines, or child pipelines.
+ job	Job name which generates the artifact
+/definitions/job_template/properties/trigger/anyOf/1/properties/include/anyOf/1/items/anyOf/3
+ file	Relative path from repository root (`/`) to the pipeline configuration YAML file.
+ inputs	Used to pass input values to included templates, components, downstream pipelines, or child pipelines.
+ project	Path to another private project under the same GitLab instance, like `group/project` or `group/sub-group/project`.
+ ref	Branch/Tag/Commit hash for the target project.
+/definitions/job_template/properties/trigger/anyOf/1/properties/include/anyOf/1/items/anyOf/4
+ component	Local path to component directory or full path to external component directory.
+ inputs	Used to pass input values to included templates, components, downstream pipelines, or child pipelines.
+/definitions/job_template/properties/trigger/anyOf/1/properties/include/anyOf/1/items/anyOf/5
+ inputs	Used to pass input values to included templates, components, downstream pipelines, or child pipelines.
+ remote	URL to a `yaml`/`yml` template file using HTTP/HTTPS.
+/definitions/job_template/properties/trigger/anyOf/1/properties/forward
+ pipeline_variables	Variables added for manual pipeline runs and scheduled pipelines are passed to downstream pipelines.
+ yaml_variables	Variables defined in the trigger job are passed to downstream pipelines.
+/definitions/job_template/properties/inherit
+ default	Whether to inherit all globally-defined defaults or not. Or subset of inherited defaults.
+ variables	Whether to inherit all globally-defined variables or not. Or subset of inherited variables.
+/definitions/job_template/properties/pages/anyOf/0
+ expire_in	How long the deployment should be active. Deployments that have expired are no longer available on the web.
+ path_prefix	The GitLab Pages URL path prefix used in this version of pages. The given value is converted to lowercase, shortened to 63 bytes, and everything except alphanumeric characters is replaced with a hyphen.
+ publish	A path to a directory that contains the files to be published with Pages.
+/definitions/parallel/anyOf/1
+ matrix	Defines different variables for jobs that are running in parallel.
+/definitions/parallel_matrix/anyOf/0
+ matrix	Defines different variables for jobs that are running in parallel.
+/definitions/retry/anyOf/1
+ exit_codes	Either a single or array of exit codes to trigger job retry on.
+ max	The number of times the job will be retried if it fails. Defaults to 0 and can max be retried 2 times (3 times total).
+ when	Either a single or array of error types to trigger job retry.
+/definitions/rules/items/anyOf/0
+ allow_failure	Allow the job to fail when this rule matches. Unlike job-level `allow_failure`, only a boolean is accepted here.
+ changes	Additional attributes will be provided to job if any of the provided paths matches a modified file.
+ exists	Additional attributes will be provided to job if any of the provided paths matches an existing file in the repository.
+ if	Expression to evaluate whether additional attributes should be provided to the job.
+ interruptible	Interruptible is used to indicate that a job should be canceled if made redundant by a newer pipeline run.
+ needs	Use needs in rules to update job needs for specific conditions. When a condition matches a rule, the job's needs configuration is completely replaced with the needs in the rule.
+ start_in	Used in conjunction with 'when: delayed' to set how long to delay before starting a job. e.g. '5', 5 seconds, 30 minutes, 1 week, etc.
+ variables	Defines variables for a rule result.
+ when	Describes the conditions for when to run the job. Defaults to 'on_success'.
+/definitions/rulesNeeds/items/anyOf/1
+ artifacts	Download artifacts of the job in needs.
+ job	Name of a job that is defined in the pipeline.
+ optional	Whether the job needs to be present in the pipeline to run ahead of the current job.
+ parallel	Use the `needs:parallel:matrix` keyword to specify parallelized jobs needed to be completed for the job to run.
+/definitions/secrets/additionalProperties
+ file	Configures the secret to be stored as either a file or variable type CI/CD variable.
+ gcp_secret_manager	Defines the secret version to be fetched from GCP Secret Manager. Name refers to the secret name in GCP secret manager.
+ token	Specifies the JWT variable that should be used to authenticate with the secret provider.
+/definitions/secrets/additionalProperties/properties/aws_secrets_manager/anyOf/1
+ field	The name of the field to retrieve from the secret. If not specified, the entire secret is retrieved.
+ region	The AWS region where the secret is stored. Use this to override the region for a specific secret.
+ role_arn	The ARN of the IAM role to assume before retrieving the secret. Use this to override the ARN.
+ role_session_name	The name of the session to use when assuming the role. Use this to override the session name.
+ secret_id	The ARN or name of the secret to retrieve. To retrieve a secret from another account, you must use an ARN.
+ version_id	The unique identifier of the version of the secret to retrieve. If you include both this parameter and VersionStage, the two parameters must refer to the same secret version.
+ version_stage	The staging label of the version of the secret to retrieve. If you include both this parameter and VersionStage, the two parameters must refer to the same secret version.
+/definitions/secrets/additionalProperties/properties/gitlab_secrets_manager
+ name	Name of the secret. Only letters, digits, and underscores are allowed.
+ source	Source of the secret. Defaults to the current project if not given.
+/definitions/services/items/anyOf/1
+ alias	Additional alias that can be used to access the service from the job's container. Read Accessing the services for more information.
+ command	Command or script that should be used as the container's command. It will be translated to arguments passed to Docker after the image's name.
+ docker	Options to pass to Runners Docker Executor.
+ entrypoint	Command or script that should be executed as the container's entrypoint. It will be translated to Docker's --entrypoint option while creating the container.
+ kubernetes	Options to pass to Runners Kubernetes Executor.
+ name	Full name of the image that should be used. It should contain the Registry part if needed.
+ pull_policy	Specifies how to pull the image in Runner. It can be one of `always`, `never` or `if-not-present`.
+ variables	Additional environment variables that are passed exclusively to the service. Service variables cannot reference themselves.
+/definitions/services/items/anyOf/1/properties/docker
+ platform	Image architecture to pull.
+ user	Username or UID to use for the container.
+/definitions/services/items/anyOf/1/properties/kubernetes
+ user	Username or UID to use for the container. It also supports the UID:GID format.
+/definitions/spec_include_item/anyOf/0
+ local	Relative path from local repository root (`/`) to the `yaml`/`yml` file template. The file must be on the same branch, and does not work across git submodules.
+/definitions/spec_include_item/anyOf/1
+ project	Path to the project, e.g. `group/project`, or `group/sub-group/project`
+ ref	Branch/Tag/Commit-hash for the target project.
+/definitions/spec_include_item/anyOf/2
+ cache	Cache the fetched remote file content to reduce HTTP requests. Only available for `include:remote`.
+ integrity	SHA256 integrity hash of the remote file content.
+ remote	URL to a `yaml`/`yml` template file using HTTP/HTTPS.
+/definitions/stepOciReference/properties/oci
+ dir	A directory inside the OCI image where the function can be found.
+ file	The name of the file that defines the function, defaults to func.yml.
+ registry	The <host>[:<port>] of the container registry server.
+ repository	A path within the registry containing related OCI images. Typically the namespace, project, and image name.
+ tag	A pointer to the image manifest hosted in the OCI repository.
+/definitions/workflowAutoCancel
+ on_job_failure	Define which jobs to stop after a job fails.
+ on_new_commit	Configure the behavior of the auto-cancel redundant pipelines feature.

@@ -473,6 +473,95 @@ action.yml:4:21: requried is no key of inputs.a. Did you mean required? (unknown
     );
 }
 
+const PIPELINE: &str = "\
+spec:
+  inputs:
+    count: {type: number, default: 2}
+---
+stages: [test]
+variables:
+  DEEP: {value: a, options: [a, b]}
+.rules: &rules
+  - {if: $CI_COMMIT_TAG, when: never}
+.data: {scripts: [a], images: 1}
+.base:
+  cache:
+  script: [a, [b, [c]]]
+test:
+  extends: .base
+  stage: test
+  needs:
+  image: $[[ inputs.image ]]
+  parallel: $[[ inputs.count ]]
+  rules: [*rules, {when: manual}]
+  environment: {action: verify}
+  script: !reference [.base, script]
+  retry: {max: 1, when: a_new_reason}
+  artifacts: {paths: [], reports: {}}
+";
+
+const DEPENDABOT: &str = "\
+version: 2
+updates:
+  - package-ecosystem: a-new-one
+    directory: /
+    schedule: {interval: weekly}
+    reviewers: [a]
+";
+
+#[test]
+fn what_gitlab_helm_and_dependabot_take_is_no_finding() {
+    let chart =
+        "name: 1\nversion: 1.0.0\nengine: gotpl\nkeywords:\nannotations: {a: true}\nmaintainers: [{email: a}]\n";
+    let place = Workplace::new(&[
+        (".gitlab-ci.yml", PIPELINE),
+        (".gitlab/ci/part.yml", "x: {variables: {A: 1}}\n"),
+        ("web/Chart.yaml", chart),
+        (".github/dependabot.yml", DEPENDABOT),
+    ]);
+    place.run(&["validate", "."]).expect(
+        0,
+        "",
+        &["no findings in 4 files, compared with the schema for GitLab CI/CD, the schema for Chart.yaml, the schema for Dependabot"],
+    );
+}
+
+#[test]
+fn what_gitlab_helm_and_dependabot_refuse_is_a_finding() {
+    let pipeline = "default: {iamge: a}\nworkflow:\n  rules: [{when: nver}]\n.base: {script: a, stgae: x}\ntest:\n  script:\n    - echo: a\n  \
+                    retry: {when: scrpt_failure}\n  image: [a]\n  brand-new: 1\n";
+    let chart = "apiVersion: v2\nname: a\nversion: 1.0\nsource: [a]\ntype: app\n";
+    let dependabot = "version: 2\nupdates:\n  - {package-ecosystem: dokcer, directory: /, schedule: {interval: hourly}}\n  - {package-ecosystem: \
+                      npm, schdule: {}}\n";
+    let place = Workplace::new(&[
+        (".gitlab-ci.yml", pipeline),
+        ("web/Chart.yaml", chart),
+        (".github/dependabot.yml", dependabot),
+    ]);
+    let expected = "\
+.github/dependabot.yml:3:25: updates[0].package-ecosystem has a value that is not allowed. Did you mean docker? (wrong-value)
+.github/dependabot.yml:3:68: updates[0].schedule.interval has a value that is not allowed. Allowed: daily, weekly, monthly, quarterly, semiannually, yearly, cron. (wrong-value)
+.github/dependabot.yml:4:5: updates[1] needs the key directory. Add it. (missing-key)
+.github/dependabot.yml:4:30: schdule is no key of updates[1]. Did you mean schedule? (unknown-key)
+.gitlab-ci.yml:1:11: iamge is no key of default. Did you mean image? (unknown-key)
+.gitlab-ci.yml:3:18: workflow.rules[0].when has a value that is not allowed. Did you mean never? (wrong-value)
+.gitlab-ci.yml:4:20: stgae is no key of \".base\". Did you mean stage? (unknown-key)
+.gitlab-ci.yml:7:7: test.script[0] is a map, but it has to be a text or a list. If the colon belongs to the text, write the whole text in quotes. (wrong-type)
+.gitlab-ci.yml:8:17: test.retry.when has a value that is not allowed. Did you mean script_failure? (wrong-value)
+.gitlab-ci.yml:9:10: test.image is a list, but it has to be a text or a map. Write keys with a colon, without the dashes. (wrong-type)
+web/Chart.yaml:3:10: version is a number, but it has to be a text. Write it in quotes. (wrong-type)
+web/Chart.yaml:4:1: source is no key of this file. Did you mean sources? (unknown-key)
+web/Chart.yaml:5:7: type has a value that is not allowed. Did you mean application? (wrong-value)
+";
+    place
+        .run(&["validate", ".gitlab-ci.yml", "web/Chart.yaml", ".github/dependabot.yml"])
+        .expect(
+            1,
+            expected,
+            &["brand-new is a key that this version of ymlio does not know, so it is not checked"],
+        );
+}
+
 #[test]
 fn compose_takes_equal_items() {
     let place = Workplace::new(&[(

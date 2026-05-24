@@ -27,6 +27,9 @@ spec:
 ";
 const WORKFLOW: &str = ".github/workflows/w.yml";
 
+const PIPELINE: &str = ".gitlab-ci.yml";
+const DEPENDABOT: &str = ".github/dependabot.yml";
+
 /// One editor for many texts.
 struct Desk {
     editor: Editor,
@@ -439,5 +442,27 @@ fn names_of_the_file_are_offered() {
         desk.labels("d.yml", &format!("{labels}{}", service.replace('¦', "app: ¦"))),
         ["web"]
     );
+    desk.bye();
+}
+
+#[test]
+fn the_keys_of_gitlab_helm_and_dependabot_are_offered() {
+    let mut desk = Desk::new();
+    let updates = "version: 2\nupdates:\n  - directory: /\n    ";
+    for (name, text, wanted) in [
+        (PIPELINE, "a:\n  ¦\n".to_string(), "before_script"),
+        (PIPELINE, ".a:\n  script: [a]\n  ¦\n".to_string(), "artifacts"),
+        (PIPELINE, "a:\n  rules:\n    - when: ¦\n".to_string(), "on_success"),
+        ("Chart.yaml", "name: a\n¦\n".to_string(), "appVersion"),
+        (DEPENDABOT, format!("{updates}¦\n"), "schedule"),
+        (DEPENDABOT, format!("{updates}package-ecosystem: ¦\n"), "github-actions"),
+    ] {
+        let labels = desk.labels(name, &text);
+        assert!(labels.iter().any(|label| label == wanted), "{text}: {labels:?}");
+    }
+    let old = desk.labels(DEPENDABOT, &format!("{updates}¦\n"));
+    assert!(!old.iter().any(|label| label == "reviewers"), "{old:?}");
+    let about = desk.hover(PIPELINE, "a:\n  inter¦ruptible: true\n");
+    assert!(about.contains("Interruptible is used to indicate"), "{about}");
     desk.bye();
 }

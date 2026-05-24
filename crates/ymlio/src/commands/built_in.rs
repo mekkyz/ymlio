@@ -9,14 +9,20 @@ pub(crate) enum BuiltIn {
     Compose,
     Workflow,
     Action,
+    GitLab,
+    Chart,
+    Dependabot,
 }
 
 impl BuiltIn {
-    pub(crate) const ALL: [BuiltIn; 4] = [
+    pub(crate) const ALL: [BuiltIn; 7] = [
         BuiltIn::Kubernetes,
         BuiltIn::Compose,
         BuiltIn::Workflow,
         BuiltIn::Action,
+        BuiltIn::GitLab,
+        BuiltIn::Chart,
+        BuiltIn::Dependabot,
     ];
 
     pub(crate) fn text(self) -> &'static str {
@@ -25,6 +31,9 @@ impl BuiltIn {
             BuiltIn::Compose => include_str!("../../schemas/compose.json"),
             BuiltIn::Workflow => include_str!("../../schemas/github-workflow.json"),
             BuiltIn::Action => include_str!("../../schemas/github-action.json"),
+            BuiltIn::GitLab => include_str!("../../schemas/gitlab-ci.json"),
+            BuiltIn::Chart => include_str!("../../schemas/helm-chart.json"),
+            BuiltIn::Dependabot => include_str!("../../schemas/github-dependabot.json"),
         }
     }
 
@@ -35,6 +44,9 @@ impl BuiltIn {
             BuiltIn::Compose => include_str!("../../schemas/compose-words.txt"),
             BuiltIn::Workflow => include_str!("../../schemas/github-workflow-words.txt"),
             BuiltIn::Action => include_str!("../../schemas/github-action-words.txt"),
+            BuiltIn::GitLab => include_str!("../../schemas/gitlab-ci-words.txt"),
+            BuiltIn::Chart => include_str!("../../schemas/helm-chart-words.txt"),
+            BuiltIn::Dependabot => include_str!("../../schemas/github-dependabot-words.txt"),
         }
     }
 
@@ -45,6 +57,9 @@ impl BuiltIn {
             BuiltIn::Compose => "the Compose Specification",
             BuiltIn::Workflow => "the schema for GitHub workflows",
             BuiltIn::Action => "the schema for GitHub actions",
+            BuiltIn::GitLab => "the schema for GitLab CI/CD",
+            BuiltIn::Chart => "the schema for Chart.yaml",
+            BuiltIn::Dependabot => "the schema for Dependabot",
         }
     }
 
@@ -57,6 +72,10 @@ impl BuiltIn {
             "compose-spec" => Some(BuiltIn::Compose),
             "github-workflow" if place.contains("schemastore") => Some(BuiltIn::Workflow),
             "github-action" if place.contains("schemastore") => Some(BuiltIn::Action),
+            "gitlab-ci" if place.contains("schemastore") => Some(BuiltIn::GitLab),
+            "ci" if place.ends_with("editor/schema/ci.json") => Some(BuiltIn::GitLab),
+            "chart" if place.contains("schemastore") => Some(BuiltIn::Chart),
+            "dependabot-2.0" if place.contains("schemastore") => Some(BuiltIn::Dependabot),
             _ => None,
         }
     }
@@ -71,11 +90,18 @@ impl BuiltIn {
         let place = std::path::absolute(file).ok()?;
         let name = place.file_name()?.to_str()?;
         let stem = name.strip_suffix(".yml").or(name.strip_suffix(".yaml"))?;
-        if place
-            .parent()
-            .is_some_and(|folder| folder.ends_with(Path::new(".github/workflows")))
-        {
+        let is_in = |wanted: &str| place.parent().is_some_and(|folder| folder.ends_with(Path::new(wanted)));
+        if is_in(".github/workflows") {
             return Some(BuiltIn::Workflow);
+        }
+        if stem.ends_with(".gitlab-ci") || is_in(".gitlab/ci") {
+            return Some(BuiltIn::GitLab);
+        }
+        if name == "Chart.yaml" {
+            return Some(BuiltIn::Chart);
+        }
+        if stem == "dependabot" && is_in(".github") {
+            return Some(BuiltIn::Dependabot);
         }
         if stem == "action" {
             return has_key("runs").then_some(BuiltIn::Action);
@@ -102,7 +128,14 @@ mod tests {
             (".github/workflows/test.yml", Some(BuiltIn::Workflow)),
             ("x/.github/workflows/compose.yaml", Some(BuiltIn::Workflow)),
             (".github/workflows/lint/action.yml", None),
-            (".github/dependabot.yml", None),
+            (".github/dependabot.yml", Some(BuiltIn::Dependabot)),
+            ("dependabot.yml", None),
+            (".gitlab-ci.yml", Some(BuiltIn::GitLab)),
+            ("ci/build.gitlab-ci.yml", Some(BuiltIn::GitLab)),
+            (".gitlab/ci/test.yaml", Some(BuiltIn::GitLab)),
+            (".gitlab/other.yml", None),
+            ("web/Chart.yaml", Some(BuiltIn::Chart)),
+            ("chart.yaml", None),
             ("workflows/test.yml", None),
             ("action.yaml", None),
             ("chart/values.yaml", None),
@@ -131,6 +164,16 @@ mod tests {
             (
                 "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/v1.29.0/deployment-apps-v1.json",
                 Some(BuiltIn::Kubernetes),
+            ),
+            (
+                "https://gitlab.com/gitlab-org/gitlab/-/raw/master/app/assets/javascripts/editor/schema/ci.json",
+                Some(BuiltIn::GitLab),
+            ),
+            ("https://json.schemastore.org/gitlab-ci.json", Some(BuiltIn::GitLab)),
+            ("https://json.schemastore.org/chart.json", Some(BuiltIn::Chart)),
+            (
+                "https://www.schemastore.org/dependabot-2.0.json",
+                Some(BuiltIn::Dependabot),
             ),
             ("https://json.schemastore.org/prettierrc.json", None),
             ("https://example.com/github-workflow.json", None),

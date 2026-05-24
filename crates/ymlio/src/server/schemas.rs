@@ -38,7 +38,7 @@ pub(super) struct Schemas {
 }
 
 fn built_in() -> &'static [(BuiltIn, Tree<'static>)] {
-    static TREES: OnceLock<[(BuiltIn, Tree<'static>); 4]> = OnceLock::new();
+    static TREES: OnceLock<[(BuiltIn, Tree<'static>); BuiltIn::ALL.len()]> = OnceLock::new();
     TREES.get_or_init(|| BuiltIn::ALL.map(|schema| (schema, parse(schema.text()))))
 }
 
