@@ -11,12 +11,17 @@ pub(super) fn program_of(schema: BuiltIn) -> Option<Program> {
     match schema {
         BuiltIn::Workflow => Some(Program::Workflow),
         BuiltIn::Compose => Some(Program::Compose),
-        BuiltIn::Kubernetes | BuiltIn::Action | BuiltIn::GitLab | BuiltIn::Chart | BuiltIn::Dependabot => None,
+        BuiltIn::GitLab => Some(Program::GitLab),
+        BuiltIn::Kubernetes | BuiltIn::Action | BuiltIn::Chart | BuiltIn::Dependabot => None,
     }
 }
 
 pub(super) fn add_unknown_names(schema: BuiltIn, file: &str, tree: &Tree, findings: &mut Vec<Finding<Rule>>) {
     let Some(program) = program_of(schema) else { return };
+    // GitLab looks for this name by itself, and other files are parts
+    if program == Program::GitLab && Path::new(file).file_name().is_none_or(|name| name != ".gitlab-ci.yml") {
+        return;
+    }
     let mut found = unknown_names(tree, program, true);
     if program == Program::Compose && !found.is_empty() {
         found = match others_around(file) {

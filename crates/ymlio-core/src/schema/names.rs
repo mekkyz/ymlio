@@ -17,7 +17,25 @@ pub enum Program {
     Workflow,
     /// Compose: `depends_on`, `networks`, `volumes`, `secrets`, `configs` and `models`.
     Compose,
+    /// GitLab CI/CD: `stage`, `needs`, `dependencies`, `extends` and `on_stop`.
+    GitLab,
 }
+
+/// The keys of a pipeline of GitLab that are no jobs.
+const NO_JOBS: [&str; 12] = [
+    "after_script",
+    "before_script",
+    "cache",
+    "default",
+    "image",
+    "include",
+    "services",
+    "spec",
+    "stages",
+    "types",
+    "variables",
+    "workflow",
+];
 
 /// The names that belong to a place.
 #[derive(Debug, Default)]
@@ -61,10 +79,11 @@ struct Use<'t> {
     is_optional: bool,
 }
 
-/// What the program refuses in a file, from top to bottom. Nothing in a template, and in a Compose file that names another one.
+/// What the program refuses in a file, from top to bottom. Nothing in a template, and in a file that names another one, except for
+/// GitHub.
 /// If the file is perhaps not the `whole` project, a name only counts next to other ones of its kind.
 pub fn unknown_names(tree: &Tree, program: Program, whole: bool) -> Vec<Finding<Rule>> {
-    if tree.is_template() || program == Program::Compose && names_other_files(tree) {
+    if tree.is_template() || names_other_files(tree, program) {
         return Vec::new();
     }
     let mut uses = uses(tree, program);
@@ -115,15 +134,20 @@ pub(super) fn unknown_in_object(tree: &Tree, object: NodeId, kind: &str) -> Vec<
     found
 }
 
-fn names_other_files(tree: &Tree) -> bool {
+fn names_other_files(tree: &Tree, program: Program) -> bool {
+    let includes = |root| entries(tree, root).iter().any(|entry| entry.name == "include");
+    match program {
+        Program::Workflow => return false,
+        Program::GitLab => return tree.roots().any(includes),
+        Program::Compose => {}
+    }
     let extends = |root: NodeId| {
         let services = get(tree, root, "services").map(|services| entries(tree, services));
         let mut services = services.into_iter().flatten().filter_map(|service| service.value);
         services.any(|service| entries(tree, service).iter().any(|entry| entry.name == "extends"))
     };
-    let is_open = |root| entries(tree, root).iter().any(|entry| entry.name == "include") || extends(root);
     // Compose reads several documents like several files
-    tree.documents().len() > 1 || tree.roots().any(is_open)
+    tree.documents().len() > 1 || tree.roots().any(|root| includes(root) || extends(root))
 }
 
 fn findings(tree: &Tree, uses: &[Use]) -> Vec<Finding<Rule>> {
@@ -183,6 +207,7 @@ fn uses<'t>(tree: &'t Tree, program: Program) -> Vec<Use<'t>> {
         match program {
             Program::Workflow => add_jobs(tree, root, &mut found),
             Program::Compose => add_services(tree, root, &mut found),
+            Program::GitLab => add_pipeline(tree, root, &mut found),
         }
     }
     found
@@ -280,6 +305,99 @@ fn add_services<'t>(tree: &'t Tree, root: NodeId, found: &mut Vec<Use<'t>>) {
                 .for_each(|(node, name, is_unfinished)| add((node, name), &volumes, None, is_unfinished));
         }
     }
+}
+
+fn add_pipeline<'t>(tree: &'t Tree, root: NodeId, found: &mut Vec<Use<'t>>) {
+    let is_job = |entry: &Entry| !NO_JOBS.contains(&&*entry.name);
+    let jobs: Vec<Entry> = entries(tree, root).into_iter().filter(is_job).collect();
+    let is_hidden = |entry: &&Entry| entry.name.starts_with('.');
+    let named = |wanted: &dyn Fn(&&Entry) -> bool| {
+        let names = jobs.iter().filter(wanted).map(|entry| entry.name.to_string());
+        Known::new("job of this file", "The file", names.collect())
+    };
+    let (every, started) = (named(&|_| true), named(&|entry| !is_hidden(entry)));
+    let own = get(tree, root, "stages").map(|stages| texts(tree, stages));
+    let is_open_list = own.iter().flatten().any(|(node, _)| is_open(tree, *node));
+    let mut stages: Vec<String> = match own {
+        Some(own) => own.into_iter().map(|(_, name)| name.into_owned()).collect(),
+        None => ["build", "test", "deploy"].map(String::from).to_vec(),
+    };
+    stages.extend([".pre", ".post"].map(String::from));
+    let stages = Known::new("stage of this file", "stages", stages);
+    let has_open_name = jobs.iter().any(|entry| is_open(tree, entry.key));
+    // a job with parallel can also be needed as `test 1/3` or `test: [a]`
+    let is_one_of_several = |name: &str| {
+        let mut ends = name.match_indices([':', ' ']);
+        ends.any(|(end, _)| name.get(..end).is_some_and(|name| started.has(name)))
+    };
+    for entry in &jobs {
+        let Some(job) = entry.value.filter(|job| tree.node(*job).kind == Kind::Map) else {
+            continue;
+        };
+        let mut add = |node: NodeId, known: &Rc<Known>, is_optional: bool| {
+            found.push(Use {
+                node,
+                name: tree.value(node),
+                known: Rc::clone(known),
+                own: (known.place != "stages").then(|| entry.name.to_string()),
+                is_optional,
+            });
+        };
+        let list = |key: &str| get(tree, job, key).map(|list| flat(tree, list)).unwrap_or_default();
+        for node in list("extends") {
+            add(node, &every, has_open_name);
+        }
+        // what it says counts only in the jobs that extend it
+        if is_hidden(&entry) {
+            continue;
+        }
+        if let Some(stage) = get(tree, job, "stage") {
+            add(stage, &stages, is_open_list);
+        }
+        let environment = get(tree, job, "environment");
+        let stop = environment.and_then(|environment| get(tree, environment, "on_stop"));
+        let needed = list("needs").into_iter().filter_map(|need| match tree.node(need).kind {
+            Kind::Map => {
+                let has = |key| get(tree, need, key).is_some();
+                let is_optional = get(tree, need, "optional").is_some_and(|value| tree.value(value) != "false");
+                Some((
+                    get(tree, need, "job")?,
+                    is_optional || has("pipeline") || has("project"),
+                ))
+            }
+            _ => Some((need, false)),
+        });
+        let others = list("dependencies").into_iter().chain(stop).map(|node| (node, false));
+        for (node, is_optional) in others.chain(needed) {
+            let can_be_missing = is_optional || has_open_name || is_one_of_several(&tree.value(node));
+            add(node, &started, can_be_missing);
+        }
+    }
+}
+
+/// The texts in a list, also in the lists in it.
+fn texts<'t>(tree: &'t Tree, list: NodeId) -> Vec<(NodeId, Cow<'t, str>)> {
+    let nodes = flat(tree, list).into_iter();
+    nodes.map(|node| (node, tree.value(node))).collect()
+}
+
+/// What is in a list and in the lists in it, from top to bottom, without what is empty. Another value is its own only item.
+fn flat(tree: &Tree, node: NodeId) -> Vec<NodeId> {
+    let (mut open, mut visited, mut found) = (vec![node], HashSet::new(), Vec::new());
+    while let Some(node) = open.pop() {
+        // `!reference [job, key]` is what stands there
+        let is_reference = || tree.node(node).kind == Kind::List && tree.has_own_tag(node);
+        if !visited.insert(node) || is_reference() {
+            continue;
+        }
+        match tree.node(node).kind {
+            Kind::List => open.extend(tree.children(node).filter_map(|item| tree.resolve(item).ok())),
+            Kind::Scalar if tree.value(node).is_empty() => {}
+            _ => found.push(node),
+        }
+    }
+    found.reverse();
+    found
 }
 
 /// The items of a list or the keys of a map. An item can also have the name as its `source`.

@@ -56,6 +56,55 @@ fn a_name_that_is_not_there_is_a_finding() {
     assert_eq!((ran.code, ran.output.as_str()), (0, ""));
 }
 
+const PIPELINE: &str = "\
+stages: [build, check]
+.base: {stage: chekc, script: [a]}
+build:
+  extends: .bsae
+  stage: buidl
+  script: [a]
+  parallel: 2
+  environment: {name: x, on_stop: stop}
+test:
+  extends: [.base]
+  stage: check
+  needs: [biuld, build 1/2, {job: other, optional: true}, {job: far, pipeline: $ID}, [build, $JOB]]
+  dependencies: !reference [.base, dependencies]
+  script: !reference [.base, script]
+late: {stage: deploy, needs: , script: [a]}
+last: {stage: .post, script: [a]}
+";
+
+#[test]
+fn a_pipeline_of_gitlab_names_its_stages_and_jobs() {
+    let place = Workplace::new(&[(".gitlab-ci.yml", PIPELINE), ("part.gitlab-ci.yml", PIPELINE)]);
+    let expected = "\
+.gitlab-ci.yml:4:12: build.extends is no job of this file. Did you mean .base? (unknown-name)
+.gitlab-ci.yml:5:10: build.stage is no stage of this file. Did you mean build? (unknown-name)
+.gitlab-ci.yml:8:35: build.environment.on_stop is no job of this file. The file has build, test, late, last. (unknown-name)
+.gitlab-ci.yml:12:11: test.needs[0] is no job of this file. Did you mean build? (unknown-name)
+.gitlab-ci.yml:15:15: late.stage is no stage of this file. stages has build, check, .pre, .post. (unknown-name)
+";
+    let answer = ["5 findings in 1 file, compared with the schema for GitLab CI/CD"];
+    place.run(&["validate", ".gitlab-ci.yml"]).expect(1, expected, &answer);
+    // another file can have the rest
+    place
+        .run(&["validate", "part.gitlab-ci.yml"])
+        .expect(0, "", &["no findings"]);
+    place.write(".gitlab-ci.yml", &format!("include: part.gitlab-ci.yml\n{PIPELINE}"));
+    place
+        .run(&["validate", ".gitlab-ci.yml"])
+        .expect(0, "", &["no findings"]);
+    place.write(
+        ".gitlab-ci.yml",
+        "a: {stage: test, script: [a]}\nb: {stage: tset, script: [a]}\n",
+    );
+    let expected = ".gitlab-ci.yml:2:12: b.stage is no stage of this file. Did you mean test? (unknown-name)\n";
+    place
+        .run(&["validate", ".gitlab-ci.yml"])
+        .expect(1, expected, &["1 finding"]);
+}
+
 /// The findings for a Compose file next to these other files.
 fn findings(file: &str, text: &str, others: &[(&str, &str)]) -> usize {
     let files: Vec<_> = [(file, text)].iter().chain(others).copied().collect();

@@ -453,6 +453,12 @@ fn the_keys_of_gitlab_helm_and_dependabot_are_offered() {
         (PIPELINE, "a:\n  ¦\n".to_string(), "before_script"),
         (PIPELINE, ".a:\n  script: [a]\n  ¦\n".to_string(), "artifacts"),
         (PIPELINE, "a:\n  rules:\n    - when: ¦\n".to_string(), "on_success"),
+        (
+            PIPELINE,
+            "stages: [one, two]\na: {script: a}\nb:\n  stage: ¦\n".to_string(),
+            "two",
+        ),
+        (PIPELINE, "a: {script: a}\nb:\n  needs: [¦\n".to_string(), "a"),
         ("Chart.yaml", "name: a\n¦\n".to_string(), "appVersion"),
         (DEPENDABOT, format!("{updates}¦\n"), "schedule"),
         (DEPENDABOT, format!("{updates}package-ecosystem: ¦\n"), "github-actions"),
