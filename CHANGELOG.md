@@ -12,6 +12,9 @@ What changed for users of ymlio, the newest version first.
   `needs`.
 - `ymlio validate` finds a name that is nowhere in the file, where the program refuses it (`unknown-name`): a job in `needs`, a service,
   network, volume or secret of Compose, a volume of a pod, and a selector that does not fit the labels.
+- `ymlio validate` and `ymlio lsp` also know the pipelines of GitLab (`.gitlab-ci.yml`, `*.gitlab-ci.yml` and the files in `.gitlab/ci`), the
+  `Chart.yaml` of Helm and the `.github/dependabot.yml` of GitHub. In a `.gitlab-ci.yml` without `include`, they also find a stage or a job
+  that is nowhere in the file.
 - If a finding of `validate` asks "Did you mean replicas?", your editor offers to write it, also for names such as the ones in `needs` and
   `depends_on`. It also offers a comment that allows the finding, as for the ones of `lint`.
 - Your editor offers to add a key that is missing, such as `runs-on`, with the default that a schema names for it. It also offers to move a

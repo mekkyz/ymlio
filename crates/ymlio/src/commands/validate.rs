@@ -21,7 +21,7 @@ use ymlio_core::{Tree, is_markdown_name, parse};
 pub(super) const ENTRY: Entry = Entry {
     name: "validate",
     group: Some(Group::Find),
-    line: "do files fit Kubernetes, Compose, GitHub or your own schema?",
+    line: "do files fit Kubernetes, Compose, GitHub, GitLab, Helm or your schema?",
     summary: "Compare files with the schemas of the programs that read them",
     text: "
 Names the line of each key or value that does not fit, and says what was probably
@@ -33,10 +33,13 @@ ymlio has these schemas inside and never goes online:
 
   Kubernetes 1.31 to 1.38   each object, by its apiVersion and kind
   Compose                   files such as compose.yml
-  GitHub                    .github/workflows and action.yml
+  GitHub                    .github/workflows, action.yml, .github/dependabot.yml
+  GitLab                    .gitlab-ci.yml, *.gitlab-ci.yml and .gitlab/ci
+  Helm                      Chart.yaml
 
-A key of Kubernetes is only unknown if none of these versions has it. GitHub adds
-keys at any time, so there a key that looks like no known one is only a note.
+A key of Kubernetes is only unknown if none of these versions has it. GitHub, GitLab
+and Helm get new keys at any time, so there a key that looks like no known one is
+only a note.
 
 For other files, --schema names a JSON Schema, in JSON or YAML and in the drafts 4
 to 2020-12. For your own kinds of Kubernetes, it names a CustomResourceDefinition
@@ -49,8 +52,9 @@ called missing there, because --set can bring it. Notes name what has no schema 
 what could not be compared.
 
 It also finds a name that is nowhere in the file, where the program refuses that: a
-job in needs, a volume of a pod, or a network of Compose. A Compose file that can
-belong to other files is left out.
+job in needs, a stage of GitLab, a volume of a pod, or a network of Compose. A
+Compose file that can belong to other files is left out, and so is a pipeline of
+GitLab with an include.
 
 An object of Kubernetes without a name is found too. Only a Pod or a Job that is alone
 in its file can have none, because many programs start one from a file. Nothing is
@@ -70,6 +74,7 @@ language CEL.",
     usage: "FILE... [--schema FILE] [OPTIONS]",
     examples: "
   ymlio validate k8s
+  ymlio validate .gitlab-ci.yml
   ymlio validate web.yml --schema schema.json
   ymlio validate web.yml --schema schema.json --ignore wrong-value --format github
   helm template . | ymlio validate -",

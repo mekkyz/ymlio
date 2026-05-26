@@ -1,7 +1,7 @@
 # See mistakes in your editor while you type
 
 With `ymlio lsp`, your editor marks a key such as `prots`, a value such as `no` and a missing quote while you type, and offers the repair. It
-also completes the keys of Kubernetes, Compose and GitHub. Your files stay on your computer, and ymlio never goes online.
+also completes the keys of Kubernetes, Compose, GitHub, GitLab and Helm. Your files stay on your computer, and ymlio never goes online.
 
 There are settings for [Neovim](#neovim), [Helix](#helix), [Zed](#zed), [Emacs](#emacs), [Sublime Text](#sublime-text) and [Kate](#kate).
 [Other editors](#other-editors) work too if you can name a language server for them. VS Code and the editors of JetBrains need an extension
@@ -227,7 +227,7 @@ is for.
 
 ## Schemas
 
-ymlio compares objects of Kubernetes, files such as `compose.yml`, and the workflows and actions of GitHub with
+ymlio compares objects of Kubernetes, the files of Compose and GitHub, pipelines of GitLab, and a `Chart.yaml` of Helm with
 [the schemas that are in it](commands/ymlio-validate.md). It finds a key such as `replcias`, a key that is missing, and a text in the
 place of a number. It never goes online for that.
 
@@ -247,13 +247,13 @@ same mistake twice, and [you can leave out](#leave-out-rules) `unknown-key` and 
 
 ## Keys and values while you type
 
-In an object of Kubernetes, a file such as `compose.yml`, and a workflow or an action of GitHub, your editor offers the keys that fit at the
+In all these files, such as an object of Kubernetes, a `compose.yml` or a `.gitlab-ci.yml`, your editor offers the keys that fit at the
 cursor. The ones that have to be there come first, and the ones that are there already are left out. Behind a key such as
 `imagePullPolicy`, `restart` or `runs-on`, it offers the values that are allowed or usual. Beside each key you see its type and what it is
 for, in the words of the project that made it.
 
 Names from the file itself are offered too: the other jobs behind `needs`, what is below `services`, `networks`, `volumes` and `secrets` in a
-Compose file, the volumes of a pod in `volumeMounts`, and its labels in a `selector`.
+Compose file, the stages and jobs of a pipeline, the volumes of a pod in `volumeMounts`, and its labels in a `selector`.
 
 This also works while a line is only half written, and with a mistake in another line. If a mistake or a template makes it unsure what
 belongs at the cursor, you get no offers. There are none for a file that names a schema of its own either.

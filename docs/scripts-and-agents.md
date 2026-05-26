@@ -24,7 +24,7 @@ services:
 | rename a key | `ymlio rename compose.yml services.db data`, a note names other places with the old name, such as in `depends_on` |
 | find out who changed a value, when and why | `ymlio log compose.yml services.web.image` |
 | find out why a file does not load | `ymlio lint compose.yml`, and `--repair` writes the possible repair that it shows |
-| find keys that Compose, Kubernetes or GitHub does not know | `ymlio validate compose.yml` |
+| find keys that Compose, Kubernetes, GitHub or GitLab does not know | `ymlio validate compose.yml` |
 
 `FILE` can also be a folder, which means its `.yml` and `.yaml` files. JSON files need a pattern such as `'packages/**/package.json'`.
 `--where kind=Deployment` chooses every object that fits, and `--document Service/web` a single one in one file:

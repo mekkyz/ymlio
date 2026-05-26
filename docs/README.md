@@ -36,7 +36,7 @@ New here? Start with [your first split](first-steps.md), or try it in the [playg
 - [Error messages and what to do](problems.md): a program refuses your file
 - [Solve a git conflict in a YAML file](merge.md): the file has lines with `<<<<<<<` in it
 - [Why no is false and 3.10 is 3.1](surprising-values.md): a value arrives as something else, and when a text needs quotes
-- [Compare files with a schema](commands/ymlio-validate.md): Kubernetes, Compose or GitHub refuses a key, or ignores it without a word
+- [Compare files with a schema](commands/ymlio-validate.md): Kubernetes, Compose, GitHub or GitLab refuses a key, or ignores it without a word
 - [ymlio, yamllint and ryl](yamllint-and-ryl.md): you want to know which program finds what
 - [Get lost comments back](lost-comments.md): a script or an editor wrote the file again
 
