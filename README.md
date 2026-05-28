@@ -15,7 +15,8 @@
 confq splits a file into small parts, changes single values and repairs mistakes. Your comments, blank lines and order stay where they are.
 [JSON files](https://confq.dev/docs/json/) such as `tsconfig.json` work too, also with comments.
 
-confq was called ymlio until version 1.3. [The command `ymlio` still works](https://confq.dev/docs/coming-from-ymlio/).
+confq was called ymlio until version 1.3. The command `ymlio` still works, but `uses: mekkyz/ymlio@` in a workflow for GitHub
+[needs a new line](https://confq.dev/docs/coming-from-ymlio/).
 
 ## Install
 
