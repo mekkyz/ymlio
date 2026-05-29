@@ -129,6 +129,24 @@ class Yaml:
             raise TypeError("yaml=True reads a str as YAML, such as '[a, 1]'")
         self._change([{"set": _checked(path), "value": value}], document, bool(create), bool(replace), bool(yaml))
 
+    def update(
+        self,
+        path: Path,
+        values: Dict[str, Value],
+        *,
+        document: Document = None,
+        create: bool = False,
+        replace: bool = False,
+    ) -> None:
+        """Gives several keys of a map their values, like `update` of a dict, all of them or none.
+
+        What is the same already stays as it is written, and other keys stay too. For `create` and `replace` see `set`.
+        """
+        if not isinstance(values, dict):
+            raise TypeError("update takes a path and a dict, such as doc.update('services.web', {'replicas': 4})")
+        _check(values)
+        self._change([{"update": _checked(path), "values": values}], document, bool(create), bool(replace))
+
     def delete(self, path: Path, *, document: Document = None) -> None:
         """Removes a key or an item, with its comments."""
         self._change([{"delete": _checked(path)}], document)
@@ -172,18 +190,21 @@ def _checked(path: Path) -> Union[str, List[Union[str, int]]]:
     raise TypeError("a path is a str, such as 'services.web.ports[0]', or a list of keys, each a str or an int")
 
 
-def _check(value: object) -> None:
+def _check(value: object, around: Tuple[int, ...] = ()) -> None:
     """Stops at what YAML cannot hold, before anything is sent."""
+    if id(value) in around:
+        raise ValueError("the new value contains itself")
+    inside = (*around, id(value))
     if isinstance(value, dict):
         for key, item in value.items():
             if not isinstance(key, str):
                 raise TypeError(f"a key of the type {type(key).__name__} is not possible, turn it into a str first")
-            _check(item)
+            _check(item, inside)
     elif isinstance(value, (list, tuple)):
         for item in value:
-            _check(item)
+            _check(item, inside)
     elif isinstance(value, float) and not math.isfinite(value):
-        raise ValueError('nan and infinity are not possible, write ".nan" or ".inf" with yaml=True')
+        raise ValueError('nan and infinity are not possible, set with yaml=True writes ".nan" or ".inf"')
     elif value is not None and not isinstance(value, (str, int, float)):
         kind = type(value)
         name = kind.__name__ if kind.__module__ == "builtins" else f"{kind.__module__}.{kind.__name__}"

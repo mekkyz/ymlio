@@ -1,10 +1,11 @@
 //! Writes a value of the file as JSON, as YAML 1.2 reads it.
 
 use super::language::Language;
+use super::request::parse_json;
 use std::collections::HashSet;
 use ymlio_core::json::string;
 use ymlio_core::reader::{Meaning, read};
-use ymlio_core::{Kind, NodeId, Problem, Result, Tree};
+use ymlio_core::{Kind, NodeId, Problem, Result, Style, Tree};
 
 /// JSON has no number for what stands behind it in a text, and `JSON.parse` would refuse or change it.
 const MARK: &str = "\\u0000";
@@ -24,6 +25,54 @@ pub(super) fn value_as_json(tree: &Tree, value: NodeId, language: Language) -> R
     };
     writer.write(value, 0)?;
     Ok(writer.json)
+}
+
+/// True for a value that `get` gives now, with its keys in the same order.
+pub(super) fn is_same(tree: &Tree, old: NodeId, new: &str, language: Language) -> bool {
+    let Ok(old) = value_as_json(tree, old, Language::Python) else {
+        return false;
+    };
+    let trees = (&parse_json(&old), &parse_json(new));
+    let roots = trees.0.documents().first().zip(trees.1.documents().first());
+    let roots = roots.and_then(|(old, new)| old.root.zip(new.root));
+    roots.is_some_and(|roots| is_same_json(trees, roots, language))
+}
+
+fn is_same_json(trees: (&Tree, &Tree), (old, new): (NodeId, NodeId), language: Language) -> bool {
+    let nodes = (trees.0.node(old), trees.1.node(new));
+    let is_text = (nodes.0.style == Style::Double, nodes.1.style == Style::Double);
+    match (nodes.0.kind, nodes.1.kind) {
+        (Kind::Scalar, Kind::Scalar) if is_text == (true, true) => trees.0.value(old) == trees.1.value(new),
+        (Kind::Scalar, Kind::Scalar) if is_text == (false, false) => {
+            let old = word_as_json(&trees.0.value(old));
+            old.zip(word_as_json(&trees.1.value(new))).is_some_and(|(old, new)| {
+                // JavaScript cannot tell 1 from 1.0
+                old == new || language == Language::JavaScript && is_same_number(&new, &old)
+            })
+        }
+        // the keys of a map are children too
+        (Kind::Map, Kind::Map) | (Kind::List, Kind::List) => {
+            let (mut old, new): (Vec<_>, Vec<_>) = (trees.0.children(old).collect(), trees.1.children(new).collect());
+            if nodes.0.kind == Kind::Map && language == Language::JavaScript {
+                old = with_numbers_first(trees.0, &old);
+            }
+            let mut pairs = old.iter().copied().zip(new.iter().copied());
+            old.len() == new.len() && pairs.all(|pair| is_same_json(trees, pair, language))
+        }
+        _ => false,
+    }
+}
+
+/// The keys and values as an object in JavaScript has them. Its keys such as `80` always come first.
+fn with_numbers_first(tree: &Tree, map: &[NodeId]) -> Vec<NodeId> {
+    let number = |entry: &&[NodeId]| {
+        let name = tree.value(*entry.first()?);
+        let number = name.parse::<u32>().ok()?;
+        (number < u32::MAX && number.to_string() == name).then_some(number)
+    };
+    let mut entries: Vec<&[NodeId]> = map.chunks(2).collect();
+    entries.sort_by_key(|entry| number(entry).map_or((true, 0), |number| (false, number)));
+    entries.concat()
 }
 
 /// A single value. A number has the form that Python would give it.

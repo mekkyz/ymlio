@@ -164,6 +164,32 @@ test("a path can be a list of keys", () => {
   assert.equal(doc.text, "a.b:\n  x y: [3]\n  c.d: e\n");
 });
 
+test("assign is like Object.assign", () => {
+  const text = "a:\n  b: 1.10 # one\n  c: {d: 'x'}  # two\n  e: [1.0]\n";
+  const doc = new ymlio.Yaml(text);
+  const whole = doc.get("a");
+  doc.assign("a", whole);
+  assert.deepEqual([doc.text, doc.notes], [text, []]);
+  Object.assign(whole, { b: 2, f: "3.10" });
+  doc.assign(["a"], whole);
+  assert.equal(doc.text, `${text.replace("1.10", "2")}  f: "3.10"\n`);
+  assert.deepEqual(doc.get("a"), whole);
+  const before = doc.text;
+  assert.equal(stops(ymlio.Problem, () => doc.assign("a", { b: 3, e: "x" })).code, "other-type");
+  stops(ymlio.Missing, () => doc.assign("x.y", { z: 1 }));
+  for (const wrong of [undefined, null, [["b", 3]], "b", new Map([["b", 3]]), { b: undefined }]) {
+    stops(TypeError, () => doc.assign("a", wrong));
+  }
+  assert.match(stops(TypeError, () => doc.assign("a", { b: "3" }, { yaml: true })).message, /takes only options/);
+  assert.equal(doc.text, before);
+  doc.assign("a", { e: "x" }, { replace: true });
+  doc.assign("x.y", { z: 1 }, { create: true });
+  assert.deepEqual([doc.get("a.e"), doc.get("x")], ["x", { y: { z: 1 } }]);
+  const stream = new ymlio.Yaml(STREAM);
+  stream.assign("", { replicas: 7 }, { document: 2 });
+  assert.equal(stream.get("replicas", { document: 2 }), 7);
+});
+
 test("the top of a Markdown page", () => {
   write("page.md", "---\ntitle: Hello\n---\n# Hello\n\na: {\n");
   const doc = ymlio.open("page.md");

@@ -23,11 +23,14 @@ export interface GetOptions extends InDocument {
   default?: unknown;
 }
 
-export interface SetOptions extends InDocument {
+export interface AssignOptions extends InDocument {
   /** Also adds the keys on the way. */
   create?: boolean;
   /** Allows a text in place of a number, and a single value in place of a whole list or object. */
   replace?: boolean;
+}
+
+export interface SetOptions extends AssignOptions {
   /** Reads the value as YAML, or as TOML in a TOML file. */
   yaml?: boolean;
 }
@@ -99,6 +102,12 @@ export class Yaml {
 
   /** Changes a value or adds a key. */
   set(path: Path, value: Value, options?: SetOptions): void;
+
+  /**
+   * Gives several keys of a map their values, like `Object.assign`, all of them or none. What is the same already stays as
+   * it is written, and other keys stay too.
+   */
+  assign(path: Path, values: { readonly [key: string]: Value }, options?: AssignOptions): void;
 
   /** Removes a key or an item, with its comments. */
   delete(path: Path, options?: InDocument): void;

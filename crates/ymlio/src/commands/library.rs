@@ -2,6 +2,7 @@
 
 mod language;
 mod request;
+mod update;
 mod value;
 mod words;
 
@@ -16,13 +17,13 @@ use crate::output::{keep_notes, plural, print_bytes, take_notes};
 use crate::places::{Choice, Wanted, document_names, with_quotes_for};
 use crate::writing::write_named;
 use language::Language;
-use request::{Request, Step, Task, Value, Way, has_half_character, parse_json};
+use request::{Request, Step, Task, Value, Way, What, has_half_character, parse_json};
 use std::io::{IsTerminal, Read};
-use value::{is_same_number, single_as_json, value_as_json, word_as_json};
+use value::{is_same, is_same_number, single_as_json, value_as_json, word_as_json};
 use words::{code, error, error_text, is_key_with_dot, note, note_text, without_values};
 use ymlio_core::reader::Meaning;
 use ymlio_core::{
-    Action, Json, Kind, NodeId, Note, Problem, ReadAs, SetOptions, Tree, is_markdown_name, is_toml_value, json,
+    Action, Json, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Tree, is_markdown_name, is_toml_value, json,
     parse_only_json,
 };
 
@@ -149,9 +150,14 @@ impl Request {
             return false;
         };
         let found = tree.find(document, &path).and_then(|found| tree.resolve(found.value));
-        let Some(old) = found.ok().filter(|old| tree.node(*old).kind == Kind::Scalar) else {
+        let Ok(old) = found else { return false };
+        // a script often reads a whole map and gives all of it back
+        if let Value::Several(json) = new {
+            return is_same(tree, old, json, self.language);
+        }
+        if tree.node(old).kind != Kind::Scalar {
             return false;
-        };
+        }
         match new {
             Value::Word(json) => word_as_json(json).is_some_and(|new| {
                 let old = single_as_json(tree, old);
@@ -180,16 +186,21 @@ impl Request {
 
     /// `None` if nothing changes.
     fn make(&self, call: &Call, source: &Source, step: &Step, way: Way) -> Result<Option<After>> {
+        let value = match &step.what {
+            What::Delete => None,
+            What::Set(value) => Some(value),
+            What::Update(values) => return self.update(call, source, &step.path, values, way),
+        };
         let tree = source.any_tree()?;
         let wanted = self.wanted(call, &step.path)?;
-        let new = step.value.as_ref().filter(|_| !way.is_yaml);
+        let new = value.filter(|_| !way.is_yaml);
         if new.is_some_and(|new| self.is_there_already(call, source, &tree, &wanted, new)) {
             return Ok(None);
         }
         if way.creates_path {
             self.check_dots(call, source, &tree, &wanted)?;
         }
-        if let Some(Value::Text(text)) = &step.value
+        if let Some(Value::Text(text)) = value
             && way.is_yaml
             && tree.is_toml()
             && !is_toml_value(text)
@@ -197,7 +208,7 @@ impl Request {
             let message = format!("{}: the new value is not valid TOML", step.path);
             return Err(because(message, "wrong-value"));
         }
-        let (work, read_as) = match &step.value {
+        let (work, read_as) = match value {
             None => (Work::Delete { wanted }, ReadAs::Text),
             Some(Value::Text(text)) => {
                 let (value, read_as) = (text.clone(), if way.is_yaml { ReadAs::Yaml } else { ReadAs::Text });
@@ -229,11 +240,18 @@ impl Request {
             has_json: false,
         };
         let mut changed = change_text(call, source, &tree, &request)?;
-        if let Some(new) = new.filter(|_| !way.replaces) {
-            check_kinds(&tree, &changed, new, self.language)?;
-        }
-        if matches!(step.value, Some(Value::Text(_))) && !way.is_yaml {
-            changed.notes.extend(note_about_tag(&tree, &changed, self.language));
+        if let Some(new) = new {
+            let mut notes = Vec::new();
+            for change in &changed.changes {
+                let place = (change.document, &change.path);
+                if !way.replaces && matches!(change.action, Action::Replace(_)) {
+                    check_kind(&tree, place, new, self.language)?;
+                }
+                if notes.is_empty() && matches!(new, Value::Text(_)) {
+                    notes.extend(note_about_tag(&tree, place, self.language));
+                }
+            }
+            changed.notes.extend(notes);
         }
         Ok(Some(changed))
     }
@@ -331,19 +349,15 @@ fn because(message: String, code: &'static str) -> Failure {
 }
 
 /// A text such as a password would get another meaning behind `!ENV`.
-fn note_about_tag(tree: &Tree, changed: &After, language: Language) -> Option<Note> {
-    let replaced = changed
-        .changes
-        .iter()
-        .filter(|change| matches!(change.action, Action::Replace(_)));
-    let mut old = replaced.filter_map(|change| tree.find(change.document, &change.path).ok());
-    let old = old.find(|old| {
-        let node = tree.node(old.value);
-        node.kind == Kind::Scalar && node.tag.is_some() && !tree.tag(old.value).starts_with("tag:yaml.org,2002:")
-    })?;
+fn note_about_tag(tree: &Tree, (document, path): (usize, &Path), language: Language) -> Option<Note> {
+    let old = tree.find(document, path).ok()?.value;
+    let node = tree.node(old);
+    if node.kind != Kind::Scalar || node.tag.is_none() || tree.tag(old).starts_with("tag:yaml.org,2002:") {
+        return None;
+    }
     let yaml = language.switch("yaml");
-    let message = format!("the tag in front of the old value stays, {yaml} writes the new value without it");
-    Some(Note::new(message).at(tree.place(tree.node(old.value).span.start)))
+    let message = format!("the tag in front of the old value stays, set with {yaml} writes the new value without it");
+    Some(Note::new(message).at(tree.place(node.span.start)))
 }
 
 /// What a value is in YAML 1.2.
@@ -369,38 +383,33 @@ fn is_date(tree: &Tree, value: NodeId) -> bool {
 }
 
 /// Stops at what nobody would see in a script: a text in place of a number, or a single value in place of many.
-fn check_kinds(tree: &Tree, changed: &After, new: &Value, language: Language) -> Result<()> {
+fn check_kind(tree: &Tree, (document, path): (usize, &Path), new: &Value, language: Language) -> Result<()> {
+    let Ok(found) = tree.find(document, path) else {
+        return Ok(());
+    };
     let replace = language.switch("replace");
     let (is_text, is_single) = (matches!(new, Value::Text(_)), !matches!(new, Value::Several(_)));
-    for change in &changed.changes {
-        let Ok(found) = tree.find(change.document, &change.path) else {
-            continue;
-        };
-        let old = tree.resolve(found.value).unwrap_or(found.value);
-        let count = tree.children(old).count();
-        let all =
-            |what: String| format!("{what} and a single value would replace all of it, only {replace} allows that");
-        let is_a_text = |what: &str, way_out: String| format!("{what} and the new value is a text, {way_out}");
-        let or_a_text = |what: &str| format!("so pass {what}, or a text with {replace}");
-        let problem = match kind(tree, old) {
-            _ if !matches!(change.action, Action::Replace(_)) => continue,
-            "map" | "list" if !is_single || count == 0 => continue,
-            "map" if tree.bare_action(old).is_some() => all("a template action".into()),
-            "map" => all(format!("a map with {}", plural(count / 2, "key"))),
-            "list" => all(format!("a list with {}", plural(count, "item"))),
-            "number" if is_text => is_a_text("a number", or_a_text("a number")),
-            "bool" if is_text => is_a_text("true or false", or_a_text(language.true_or_false())),
-            "text" if is_text && is_date(tree, old) => {
-                let yaml = language.switch("yaml");
-                is_a_text("a date", format!("{yaml} writes a date and {replace} a text"))
-            }
-            _ => continue,
-        };
-        let path = change.path.to_string();
-        let path = if path.is_empty() { "the document" } else { &path };
-        let message = format!("{path} is {problem}");
-        let place = tree.place(tree.node(found.key.unwrap_or(found.value)).outer_start);
-        return Err(Problem::new("other-type", message, "").at(place).into());
-    }
-    Ok(())
+    let old = tree.resolve(found.value).unwrap_or(found.value);
+    let count = tree.children(old).count();
+    let all = |what: String| format!("{what} and a single value would replace all of it, only {replace} allows that");
+    let is_a_text = |what: &str, way_out: String| format!("{what} and the new value is a text, {way_out}");
+    let or_a_text = |what: &str| format!("so pass {what}, or a text with {replace}");
+    let problem = match kind(tree, old) {
+        "map" | "list" if !is_single || count == 0 => return Ok(()),
+        "map" if tree.bare_action(old).is_some() => all("a template action".into()),
+        "map" => all(format!("a map with {}", plural(count / 2, "key"))),
+        "list" => all(format!("a list with {}", plural(count, "item"))),
+        "number" if is_text => is_a_text("a number", or_a_text("a number")),
+        "bool" if is_text => is_a_text("true or false", or_a_text(language.true_or_false())),
+        "text" if is_text && is_date(tree, old) => {
+            let yaml = language.switch("yaml");
+            is_a_text("a date", format!("set with {yaml} writes a date, and {replace} a text"))
+        }
+        _ => return Ok(()),
+    };
+    let path = path.to_string();
+    let path = if path.is_empty() { "the document" } else { &path };
+    let message = format!("{path} is {problem}");
+    let place = tree.place(tree.node(found.key.unwrap_or(found.value)).outer_start);
+    Err(Problem::new("other-type", message, "").at(place).into())
 }

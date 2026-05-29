@@ -3,7 +3,7 @@
 use super::language::Language;
 use crate::failure::{Failure, Result};
 use ymlio_core::reader::Meaning;
-use ymlio_core::{Kind, NodeId, Path, Step as Key, Style, TokenKind, Tree, parse_only_json};
+use ymlio_core::{Kind, NodeId, Path, Step as Key, Style, TokenKind, Tree, json, parse_only_json};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -42,8 +42,14 @@ pub(super) struct Way {
 
 pub(super) struct Step {
     pub(super) path: String,
-    /// `None` deletes.
-    pub(super) value: Option<Value>,
+    pub(super) what: What,
+}
+
+pub(super) enum What {
+    Delete,
+    Set(Value),
+    /// Keys of the map at the path with their values.
+    Update(Vec<(String, Value)>),
 }
 
 pub(super) enum Value {
@@ -52,6 +58,15 @@ pub(super) enum Value {
     Word(String),
     /// A list or a map as JSON.
     Several(String),
+}
+
+impl Value {
+    pub(super) fn json(&self) -> String {
+        match self {
+            Value::Text(text) => json::string(text),
+            Value::Word(json) | Value::Several(json) => json.clone(),
+        }
+    }
 }
 
 pub(super) fn parse_json(text: &str) -> Tree<'_> {
@@ -193,19 +208,32 @@ impl Fields<'_> {
         if self.find("delete").is_ok() {
             self.has_only(1)?;
             let path = self.path("delete")?;
-            return Ok(Step { path, value: None });
+            let what = What::Delete;
+            return Ok(Step { path, what });
         }
-        let (path, id) = (self.path("set")?, self.find("value")?);
+        if self.find("update").is_ok() {
+            let (path, map) = (self.path("update")?, self.find("values")?);
+            self.has_only(2)?;
+            if self.tree.node(map).kind != Kind::Map {
+                return Err(lacks("map for values"));
+            }
+            let entries = self.tree.entries(map);
+            let values = entries.map(|(key, value)| (self.tree.value(key).into_owned(), self.value(value)));
+            let what = What::Update(values.collect());
+            return Ok(Step { path, what });
+        }
+        let (path, value) = (self.path("set")?, self.find("value")?);
         self.has_only(2)?;
-        let value = match (self.tree.node(id).kind, self.tree.node(id).style) {
+        let what = What::Set(self.value(value));
+        Ok(Step { path, what })
+    }
+
+    fn value(&self, id: NodeId) -> Value {
+        match (self.tree.node(id).kind, self.tree.node(id).style) {
             (Kind::Map | Kind::List, _) => Value::Several(self.json(id)),
             (_, Style::Double) => Value::Text(self.tree.value(id).into_owned()),
             _ => Value::Word(self.json(id)),
-        };
-        Ok(Step {
-            path,
-            value: Some(value),
-        })
+        }
     }
 
     /// The part of the request with this value.

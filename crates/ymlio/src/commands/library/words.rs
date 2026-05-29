@@ -164,7 +164,9 @@ pub(super) fn error_text(message: &Message, language: Language) -> String {
 pub(super) fn note_text(note: &Note, language: Language) -> String {
     let yaml = language.switch("yaml");
     // a comment comes last, and so does a tip for the shell
-    let ends = [": #", ", and in bash"].iter().filter_map(|end| note.message.find(end));
+    let ends = [": #", ": //", ": /*", ", and in bash"]
+        .iter()
+        .filter_map(|end| note.message.find(end));
     let text = ends.min().and_then(|end| note.message.get(..end));
     let text = text.unwrap_or(&note.message);
     match note.advice {

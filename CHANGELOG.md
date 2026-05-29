@@ -13,6 +13,8 @@ What changed for users of ymlio, the newest version first.
 - Both also read and change [TOML files](docs/toml.md) such as `pyproject.toml`, and JSON with comments such as `tsconfig.json`, with the
   same calls.
 - In both, a path can also be a list of keys, such as `["services", name, "image"]`, for a key in a variable or with a dot.
+- `doc.update(path, {...})` in Python and `doc.assign(path, {...})` in JavaScript give several keys of a map their values at once. What is
+  the same stays as it is written.
 - In both, a Markdown file is read and changed only in the YAML at the top.
 - In both, an error has the line and a `code` such as `missing` or `other-type`, which stays also when a message changes.
 - `get`, `paths`, `set`, `delete` and `lint` also read [TOML files](docs/toml.md) such as `Cargo.toml`, with the same paths.
