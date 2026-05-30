@@ -8,6 +8,7 @@ mod keys;
 mod message;
 mod rename;
 mod schemas;
+mod waiting;
 #[cfg(any(test, fuzzing))]
 mod wild;
 
@@ -22,6 +23,7 @@ use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
+use waiting::Waiting;
 use ymlio_core::json::string;
 use ymlio_core::lint::{Finding, Report, Rule, lint_all};
 use ymlio_core::schema;
@@ -128,16 +130,17 @@ impl Server {
     }
 
     fn run(mut self, messages: &Receiver<Incoming>, mut send: impl FnMut(&str) -> bool) -> Answer {
+        let mut waiting = Waiting::new(messages);
         let mut pause = Duration::ZERO;
         loop {
             // a text is only checked when no newer one can be waiting
-            let incoming = match messages.recv_timeout(pause) {
-                Ok(incoming) => incoming,
-                Err(_) if self.unchecked.is_empty() => match messages.recv() {
-                    Ok(incoming) => incoming,
-                    Err(_) => return Answer::Different,
+            let incoming = match waiting.next(Some(pause)) {
+                Some(incoming) => incoming,
+                None if self.unchecked.is_empty() => match waiting.next(None) {
+                    Some(incoming) => incoming,
+                    None => return Answer::Different,
                 },
-                Err(_) => {
+                None => {
                     pause = Duration::ZERO;
                     let uri = self.unchecked.remove(0);
                     let findings = catch_unwind(AssertUnwindSafe(|| self.findings(&uri)));
