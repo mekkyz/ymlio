@@ -1,8 +1,11 @@
 //! `set` and `delete` with `[*]`, `[**]`, `--where` and `--without`.
 
+#[path = "../../ymlio-core/tests/held/random.rs"]
+mod random;
 #[cfg(test)]
 mod workplace;
 
+use random::{Numbers, start};
 use workplace::Workplace;
 
 const COMPOSE: &str = "services:\n  web:\n    image: nginx:1.27 # the page\n    restart: unless-stopped\n\n  \
@@ -1578,23 +1581,7 @@ fn calls_without_a_star_mean_the_same_as_before() {
     }
 }
 
-/// Numbers that look random and are the same in each run.
-struct Numbers(u64);
-
 impl Numbers {
-    fn below(&mut self, end: usize) -> usize {
-        self.0 = self
-            .0
-            .wrapping_mul(0x5851_F42D_4C95_7F2D)
-            .wrapping_add(0x1405_7B7E_F767_814F);
-        (self.0 >> 33) as usize % end
-    }
-
-    fn pick<'text>(&mut self, texts: &[&'text str]) -> &'text str {
-        let number = self.below(texts.len());
-        texts.get(number).copied().unwrap_or_default()
-    }
-
     /// Services in many forms, with gaps, comments, aliases and values that stop a change.
     fn services(&mut self) -> String {
         let mut text = self.pick(&["services:\n", "# top\nservices: # all\n\n"]).to_string();
@@ -1632,7 +1619,7 @@ impl Numbers {
 
 #[test]
 fn one_call_does_the_same_as_one_call_for_each_path() {
-    let mut numbers = Numbers(7);
+    let mut numbers = Numbers(start() + 7);
     let (mut changed, mut stopped) = (0, 0);
     for round in 0..120 {
         let text = numbers.services();
@@ -1692,7 +1679,7 @@ fn one_call_does_the_same_as_one_call_for_each_path() {
 
 #[test]
 fn conditions_and_their_opposites_change_every_entry_once() {
-    let mut numbers = Numbers(11);
+    let mut numbers = Numbers(start() + 11);
     for round in 0..40 {
         let text = numbers.services();
         let place = Workplace::new(&[("a.yml", &text)]);

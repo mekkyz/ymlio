@@ -7,8 +7,11 @@
 )]
 
 mod jsonc;
+#[path = "held/random.rs"]
+mod random;
 
 use jsonc::Value;
+use random::Numbers;
 use ymlio_core::{File, PartFormat, Path, Plan, PutBack, PutBackOptions, Result, SplitBy, SplitOptions, parse_named};
 
 const SETTINGS: &str = r#"// for everybody
@@ -552,26 +555,6 @@ fn many_parts_on_one_line_are_fast() {
     assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }
 
-struct Numbers(u64);
-
-impl Numbers {
-    fn below(&mut self, limit: usize) -> usize {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) as usize % limit
-    }
-
-    fn is_one_in(&mut self, count: usize) -> bool {
-        self.below(count) == 0
-    }
-
-    fn pick(&mut self, parts: &[&'static str]) -> &'static str {
-        parts[self.below(parts.len())]
-    }
-}
-
 /// Writes texts with comments in every place where one can stand.
 struct Maker {
     numbers: Numbers,
@@ -757,9 +740,10 @@ fn judged(
 #[test]
 fn another_reader_agrees_on_random_parts() {
     let mut tried = 0;
+    let start = random::start();
     for seed in 0..1500 {
         let mut maker = Maker {
-            numbers: Numbers(seed * 7919),
+            numbers: Numbers(start + seed * 7919),
             newline: if seed % 5 == 0 { "\r\n" } else { "\n" },
             step: if seed % 7 == 0 { "\t" } else { "  " },
             has_comments: seed % 4 > 0,

@@ -274,6 +274,21 @@ fn parse_whole<'t>(after: &'t str, before: &str) -> Tree<'t> {
     tree
 }
 
+/// The new text. `None` if a merge key would lose its map, because that is refused only at the end.
+fn finished(editor: Editor, text: &str, what: &str) -> Option<String> {
+    match editor.finish() {
+        Ok(changed) => {
+            // a file of Windows stays one
+            let has_single_break = |text: &str| text.replace("\r\n", "").contains('\n');
+            let is_kept = !text.contains("\r\n") || has_single_break(text) || !has_single_break(&changed.text);
+            assert!(is_kept, "another line break {what}, {:?}", changed.text);
+            Some(changed.text)
+        }
+        Err(problem) if problem.code == "merge-without-map" => None,
+        Err(problem) => panic!("{problem} {what}"),
+    }
+}
+
 fn set_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: &str, read_as: ReadAs) {
     let mut editor = Editor::new(tree).unwrap();
     let options = SetOptions {
@@ -284,10 +299,9 @@ fn set_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
         assert_eq!(editor.text(), text, "a refused step has changed something");
         return;
     }
-    let after = editor
-        .finish()
-        .unwrap_or_else(|problem| panic!("{problem} in {text:?} with {value:?}"))
-        .text;
+    let Some(after) = finished(editor, text, &format!("in {text:?} with {value:?}")) else {
+        return;
+    };
     check_value(judges, text, tree, target, value, read_as, &after);
     other_lines_stay(tree, target.node, &after, &describe(0, text, target, value, &after));
 }
@@ -346,7 +360,11 @@ fn check_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value
                 }
             });
             assert_eq!(seen, at.is_some(), "{what}");
-            aliases_stay(old, new, |place| Some(place.to_vec()), &what);
+            // an alias in the place of another one leads somewhere else
+            let is_replaced = |old: &Value| at.and_then(|at| old.at(at)).is_some_and(|old| old.kind == Kind::Alias);
+            if !is_replaced(old) {
+                aliases_stay(old, new, |place| Some(place.to_vec()), &what);
+            }
         }
     }
     let span = tree.node(target.node).outer();
@@ -401,10 +419,9 @@ fn add_entry(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
         assert_eq!(editor.text(), text, "a refused step has changed something");
         return;
     }
-    let after = editor
-        .finish()
-        .unwrap_or_else(|problem| panic!("{problem} in {text:?} with {value:?}"))
-        .text;
+    let Some(after) = finished(editor, text, &format!("in {text:?} with {value:?}")) else {
+        return;
+    };
     let after_tree = parse_whole(&after, text);
     let added = if is_list { 1 } else { 2 };
     for (number, (judge, old)) in fair_for(judges, text, value, read_as).into_iter().enumerate() {
@@ -491,10 +508,9 @@ fn edit_part(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
         assert_eq!(editor.text(), text, "a refused step has changed something");
         return;
     }
-    let after = editor
-        .finish()
-        .unwrap_or_else(|problem| panic!("{problem} in {text:?} with {edited:?}"))
-        .text;
+    let Some(after) = finished(editor, text, &format!("in {text:?} with {edited:?}")) else {
+        return;
+    };
     let after_tree = parse_whole(&after, text);
     let edited_tree = yaml(&edited);
     let mut roots = edited_tree.documents().iter().filter_map(|document| document.root);
@@ -546,10 +562,9 @@ pub fn delete(judges: &[Judge], input: &[u8]) {
         assert_eq!(editor.text(), text, "a refused step has changed something");
         return;
     }
-    let after = editor
-        .finish()
-        .unwrap_or_else(|problem| panic!("{problem} in {text:?}"))
-        .text;
+    let Some(after) = finished(editor, text, &format!("in {text:?}")) else {
+        return;
+    };
     let after_tree = parse_whole(&after, text);
     let around = tree.parent(target.node).unwrap();
     let is_map = tree.node(around).kind == Kind::Map;

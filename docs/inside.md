@@ -63,8 +63,10 @@ mistake in ymlio", the proof has stopped something. Nothing was written then, bu
 
 - `ymlio-core/tests/promises.rs` changes difficult texts. It works out the expected data itself and does not ask the library.
 - `ymlio-core/tests/found.rs` has every text that once broke something. A new one belongs there first, and then comes the repair.
+- Random tests change everyday YAML, JSON with comments and pages of Markdown. They compare the text around the change, and a second
+  parser reads the result. They use the same files in every run, and `YMLIO_SEED=1 cargo test` takes others.
 - `ymlio/tests/documentation.rs` runs the commands of these pages and compares the output.
-- The random tests in `ymlio-core/fuzz` make their own texts and also compare with libyaml. They need the nightly Rust and
+- The fuzz tests in `ymlio-core/fuzz` make their own texts and also compare with libyaml. They need the nightly Rust and
   [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz):
 
 <!-- not run: needs nightly Rust and runs until it is stopped -->

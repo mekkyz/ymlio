@@ -1,5 +1,7 @@
 //! The YAML at the top of Markdown files.
 
+#[path = "../../ymlio-core/tests/held/random.rs"]
+mod random;
 #[cfg(test)]
 mod workplace;
 
@@ -255,6 +257,69 @@ fn a_change_keeps_every_byte_below() {
         assert!(!(trial.output + &trial.messages).contains("hunter2"));
         assert_eq!(place.read("a.md"), post());
     }
+}
+
+/// The page below has lines that look like YAML or like its end.
+#[test]
+fn a_page_changes_like_its_yaml_alone() {
+    const LINES: &[&str] = &[
+        "# Title\n",
+        "\n",
+        "---\n",
+        "...\n",
+        "name: hunter2\n",
+        "- `x`: *y*\n",
+        "\tend: [\n",
+        "{{< figure >}}\n",
+        "Name\n---\n",
+        " \n",
+    ];
+    let mut numbers = random::Numbers(random::start() + 17);
+    let mut changed = 0;
+    for _ in 0..200 {
+        let yaml = random::Maker::new(&mut numbers).block(2);
+        let mut page = numbers.pick(&["---\n", "---\n", "...\n", "--- \n"]).to_string();
+        for _ in 0..numbers.below(6) {
+            page += numbers.pick(LINES);
+        }
+        // the file as a whole is no YAML
+        page += numbers.pick(&["{{< end >}}: [\n", "\ta: b: c"]);
+        let newline = if numbers.is_one_in(5) { "\r\n" } else { "\n" };
+        let mark = if numbers.is_one_in(5) { "\u{FEFF}" } else { "" };
+        let above = mark.to_string() + &format!("---\n{yaml}").replace('\n', newline);
+        let page = page.replace('\n', newline);
+        let place = Workplace::new(&[("a.yml", &above), ("a.md", &(above.clone() + &page))]);
+        let paths = place.run(&["paths", "a.yml"]).output;
+        let paths: Vec<&str> = paths.lines().filter_map(|line| line.split('\t').next()).collect();
+        let path = paths
+            .get(numbers.below(paths.len().max(1)))
+            .copied()
+            .unwrap_or_default();
+        let value = numbers.pick(random::NEW_VALUES);
+        let kind = numbers.below(5);
+        let around = path.rsplit_once(['.', '[']).map_or("", |(around, _)| around);
+        let new = if around.is_empty() {
+            "new".into()
+        } else {
+            format!("{around}.new")
+        };
+        let change = |name| match kind {
+            0 => place.run(&["delete", "--", name, path]),
+            1 => place.run(&["sort", name, ""]),
+            2 => place.run(&["set", "--create", "--", name, &new, value]),
+            _ => place.run(&["set", "--", name, path, value]),
+        };
+        let (alone, ran) = (change("a.yml"), change("a.md"));
+        let what = format!(
+            "kind {kind}, {path:?} {value:?} in\n{above}{page}\n{}\n{}",
+            alone.messages, ran.messages
+        );
+        assert_eq!(alone.code, ran.code, "{what}");
+        assert_eq!(place.read("a.md"), place.read("a.yml") + &page, "{what}");
+        assert!(!ran.messages.contains("hunter2"), "{what}");
+        changed += usize::from(place.read("a.yml") != above);
+    }
+    assert!(changed > 100, "{changed}");
 }
 
 /// The page below would be no YAML, and its keys are not the ones that are meant.

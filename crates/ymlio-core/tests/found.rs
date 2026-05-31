@@ -10,7 +10,7 @@ mod merging;
 use held::Judge;
 use std::path::Path;
 
-const JUDGES: &[Judge] = &[held::OURSELVES];
+const JUDGES: &[Judge] = &[held::OURSELVES, held::SECOND_PARSER];
 
 fn each(name: &str, check: impl Fn(&[u8])) {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/found").join(name);
@@ -39,6 +39,19 @@ fn the_circle_closes() {
 #[test]
 fn a_new_value_changes_nothing_else() {
     each("set", |input| held::changes::set(JUDGES, input));
+}
+
+#[test]
+fn a_change_of_an_everyday_file_changes_nothing_else() {
+    held::random_files(4000, |input| {
+        held::changes::set(JUDGES, input);
+        // the second number and the value are only for set
+        let text = input
+            .windows(held::DIVIDER.len())
+            .position(|part| part == held::DIVIDER.as_bytes());
+        let text = &input[text.unwrap() + held::DIVIDER.len()..];
+        held::changes::delete(JUDGES, &[&input[..1], text].concat());
+    });
 }
 
 #[test]
