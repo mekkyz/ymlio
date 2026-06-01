@@ -118,6 +118,7 @@ jobs:
       - name: Licences and known vulnerabilities of all crates
         run: cargo deny --locked --all-features check
       - run: shellcheck install.sh packaging/*.sh packaging/apt/*.sh playground/*.sh
+      - run: python3 packaging/test_licences.py
       - name: install.sh with good, wrong and broken downloads
         run: packaging/test-install.sh
       - name: Both container images, and a job in the one with a shell

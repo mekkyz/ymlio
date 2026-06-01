@@ -136,8 +136,14 @@ def check(program, file):
         sys.exit(f"{file}: these crates are missing: {', '.join(missing)}" if names else f"{program} shows no crates")
 
 
+def main():
+    is_check = sys.argv[1:2] == ["--check"]
+    words = sys.argv[2:] if is_check else sys.argv[1:]
+    if len(words) != (2 if is_check else 1) or any(word.startswith("-") for word in words):
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+    (check if is_check else write)(*map(pathlib.Path, words))
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "--check":
-        check(pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]))
-    else:
-        write(pathlib.Path(sys.argv[1]))
+    main()
