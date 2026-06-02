@@ -858,6 +858,16 @@ fn null_is_no_value_for_kubernetes() {
 }
 
 #[test]
+fn a_schema_can_be_for_a_program_in_go() {
+    let schema = "x-for-go: true\nx-null-is-nothing: true\nproperties:\n  newName: {type: string}\n  is: {type: boolean}\nadditionalProperties: false\n";
+    assert_eq!(findings(schema, "newname: a\nIS: true\n"), [""; 0]);
+    assert_eq!(findings(schema, "NewName:\nis: ''\n"), [""; 0]);
+    let expected = "1:10 newname is a list, but it has to be a text. Look for a wrong indentation or a typing mistake. (wrong-type)";
+    assert_eq!(findings(schema, "newname: [a]\n"), [expected]);
+    assert_eq!(findings(schema, "new_nam: a\n").len(), 1);
+}
+
+#[test]
 fn a_schema_can_say_that_null_is_no_value() {
     let schema = "x-null-is-nothing: true\nproperties:\n  a: {type: list}\n  b: {type: string}\nrequired: [b]\nadditionalProperties: false\n"
         .replace("list", "array");

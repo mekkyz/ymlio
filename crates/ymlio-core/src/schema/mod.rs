@@ -46,6 +46,8 @@ const MOST_SHOWN: usize = 5;
 struct Book<'t> {
     sources: Sources<'t>,
     is_kubernetes: bool,
+    /// The program is written in Go: capital letters do not matter in the keys that the schema knows, and an empty text is like null.
+    is_for_go: bool,
     /// Null counts as a key that is not there.
     is_null_nothing: bool,
     /// For a `values.yaml` of Helm. More values can come from somewhere else.
@@ -63,6 +65,7 @@ impl<'t> Book<'t> {
         Book {
             sources,
             is_kubernetes,
+            is_for_go: false,
             is_null_nothing: is_kubernetes,
             is_for_values: false,
             all_keys: None,
@@ -149,6 +152,7 @@ impl<'t> Schema<'t> {
         if book.sources.get(root, "x-grows").is_some() {
             book.all_keys = Some(files.iter().flat_map(|(_, tree)| keys_in(tree)).collect());
         }
+        book.is_for_go = book.sources.get(root, "x-for-go").is_some();
         book.is_null_nothing = book.sources.get(root, "x-null-is-nothing").is_some();
         Ok(Schema { book, root })
     }
