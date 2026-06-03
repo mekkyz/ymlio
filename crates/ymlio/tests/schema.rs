@@ -260,10 +260,18 @@ fn nothing_is_missing_in_a_patch_for_kustomize() {
     let ran = place.run(&["validate", "."]);
     let unknown = "labels/web.yml:4:8: anything is no key of spec in a Deployment. Look for a typing mistake or a wrong \
                    indentation. (unknown-key)\n";
+    // only an old Kustomize took a name there
+    let old = |line: usize| {
+        let patch = line - 2;
+        format!(
+            "prod/kustomization.yaml:{line}:5: patches[{patch}] is a text, but it has to be a map. Look for a wrong indentation or a \
+             typing mistake. (wrong-type)\n"
+        )
+    };
     ran.expect(
         1,
-        &format!("{missing}{unknown}{wrong}"),
-        &["3 findings in 3 of 6 files"],
+        &format!("{missing}{unknown}{}{}{wrong}", old(3), old(4)),
+        &["5 findings in 4 of 10 files"],
     );
     place
         .run(&["validate", "prod/more/replicas.yml"])
@@ -406,9 +414,11 @@ kind: RoleBinding
 ",
         ),
     ]);
-    place
-        .run(&["validate", "."])
-        .expect(0, "", &["no findings in 12 files, compared with Kubernetes"]);
+    place.run(&["validate", "."]).expect(
+        0,
+        "",
+        &["no findings in 13 files, compared with Kubernetes 1.31 to 1.38 and Kustomize 5.8"],
+    );
     // two objects are for the cluster
     place.write("pod.yml", &format!("{pod}---\n{secret}metadata: {{name: a}}\n"));
     let expected = "pod.yml:3:1: metadata needs the key name. Add it. (missing-key)\n";
@@ -560,6 +570,64 @@ web/Chart.yaml:5:7: type has a value that is not allowed. Did you mean applicati
             expected,
             &["brand-new is a key that this version of ymlio does not know, so it is not checked"],
         );
+}
+
+const KUSTOMIZATION: &str = "\
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: ''
+nameprefix: a-
+resources: [a.yaml]
+components:
+images: [{name: a, newTag: '1.10', digest: }]
+patches: [{path: a.yaml, target: {kind: Deployment}}]
+patchesJson6902: [{path: a.yaml, target: {kind: Deployment, name: a}}]
+vars: [{name: A, objref: {kind: Service, name: a, apiVersion: v1}, fieldRef: {fieldpath: metadata.name}}]
+helmCharts: [{name: a, valuesInline: {any: {thing: 1}}}]
+brand-new: 1
+---
+another: document
+";
+
+#[test]
+fn what_kustomize_takes_is_no_finding() {
+    let flux = "apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\nspec: {}\n";
+    let component = "apiVersion: kustomize.config.k8s.io/v1alpha1\nkind: Component\n";
+    let place = Workplace::new(&[
+        ("a/kustomization.yaml", KUSTOMIZATION),
+        ("b/kustomization.yml", flux),
+        ("c/kustomization.yml", component),
+        ("Kustomization", "namespace: a\n"),
+    ]);
+    place.run(&["validate", ".", "Kustomization"]).expect(
+        0,
+        "",
+        &[
+            "note: the built-in schema: brand-new is a key that this version of ymlio does not know, so it is not checked",
+            "note: 1 object without a schema, not compared: kustomize.toolkit.fluxcd.io/v1 Kustomization",
+            "no findings in 3 files, compared with Kustomize 5.8",
+        ],
+    );
+}
+
+#[test]
+fn what_kustomize_refuses_is_a_finding() {
+    let wrong = "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Component\nnmaePrefix: a-\nresources: [a.yaml, ]\npatches: [a.yaml]\n\
+                 images: [{name: a, newTag: 1.10}]\ncommonLabels: {a: true}\nsortOptions: {order: lifo}\n\
+                 configMapGenerator: [{name: a, behavior: mrege}]\nreplicas: [{name: a, count: many}]\n";
+    let place = Workplace::new(&[("kustomization.yaml", wrong)]);
+    let expected = "\
+kustomization.yaml:1:13: apiVersion has a value that is not allowed. The only allowed value is kustomize.config.k8s.io/v1alpha1. (wrong-value)
+kustomization.yaml:3:1: nmaePrefix is no key of this file. Did you mean namePrefix? (unknown-key)
+kustomization.yaml:5:11: patches[0] is a text, but it has to be a map. Look for a wrong indentation or a typing mistake. (wrong-type)
+kustomization.yaml:6:28: images[0].newTag is a number, but it has to be a text. Write it in quotes. (wrong-type)
+kustomization.yaml:7:19: commonLabels.a is true or false, but it has to be a text. Write it in quotes. (wrong-type)
+kustomization.yaml:8:22: sortOptions.order has a value that is not allowed. Did you mean fifo? (wrong-value)
+kustomization.yaml:9:42: configMapGenerator[0].behavior has a value that is not allowed. Did you mean merge? (wrong-value)
+kustomization.yaml:10:29: replicas[0].count is a text, but it has to be a whole number. Look for a wrong indentation or a typing mistake. (wrong-type)
+";
+    place
+        .run(&["validate", "."])
+        .expect(1, expected, &["compared with Kustomize 5.8"]);
 }
 
 #[test]

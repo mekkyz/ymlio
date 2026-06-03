@@ -6,6 +6,9 @@ These files have the Apache License 2.0, which is in the file LICENSE in this fo
 kubernetes.json and kubernetes-words.txt: Kubernetes, Copyright The Kubernetes Authors
 https://github.com/kubernetes/kubernetes
 
+kustomization.json and kustomization-words.txt: Kustomize, Copyright The Kubernetes Authors
+https://github.com/kubernetes-sigs/kustomize
+
 compose.json and compose-words.txt: The Compose Specification, Copyright 2020 The Compose Specification Authors
 Copyright 2013-2018 Docker, Inc.
 https://github.com/compose-spec/compose-spec

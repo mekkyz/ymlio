@@ -12,7 +12,7 @@ pub(super) fn program_of(schema: BuiltIn) -> Option<Program> {
         BuiltIn::Workflow => Some(Program::Workflow),
         BuiltIn::Compose => Some(Program::Compose),
         BuiltIn::GitLab => Some(Program::GitLab),
-        BuiltIn::Kubernetes | BuiltIn::Action | BuiltIn::Chart | BuiltIn::Dependabot => None,
+        BuiltIn::Kubernetes | BuiltIn::Kustomize | BuiltIn::Action | BuiltIn::Chart | BuiltIn::Dependabot => None,
     }
 }
 

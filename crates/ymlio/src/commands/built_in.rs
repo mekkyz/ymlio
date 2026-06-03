@@ -1,6 +1,7 @@
 //! The schemas inside of ymlio, made by `packaging/schemas.py`, and the files that they are for.
 
 use std::path::Path;
+use ymlio_core::Tree;
 
 /// A schema for files with a certain name.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -11,17 +12,19 @@ pub(crate) enum BuiltIn {
     Action,
     GitLab,
     Chart,
+    Kustomize,
     Dependabot,
 }
 
 impl BuiltIn {
-    pub(crate) const ALL: [BuiltIn; 7] = [
+    pub(crate) const ALL: [BuiltIn; 8] = [
         BuiltIn::Kubernetes,
         BuiltIn::Compose,
         BuiltIn::Workflow,
         BuiltIn::Action,
         BuiltIn::GitLab,
         BuiltIn::Chart,
+        BuiltIn::Kustomize,
         BuiltIn::Dependabot,
     ];
 
@@ -33,6 +36,7 @@ impl BuiltIn {
             BuiltIn::Action => include_str!("../../schemas/github-action.json"),
             BuiltIn::GitLab => include_str!("../../schemas/gitlab-ci.json"),
             BuiltIn::Chart => include_str!("../../schemas/helm-chart.json"),
+            BuiltIn::Kustomize => include_str!("../../schemas/kustomization.json"),
             BuiltIn::Dependabot => include_str!("../../schemas/github-dependabot.json"),
         }
     }
@@ -46,6 +50,7 @@ impl BuiltIn {
             BuiltIn::Action => include_str!("../../schemas/github-action-words.txt"),
             BuiltIn::GitLab => include_str!("../../schemas/gitlab-ci-words.txt"),
             BuiltIn::Chart => include_str!("../../schemas/helm-chart-words.txt"),
+            BuiltIn::Kustomize => include_str!("../../schemas/kustomization-words.txt"),
             BuiltIn::Dependabot => include_str!("../../schemas/github-dependabot-words.txt"),
         }
     }
@@ -59,8 +64,14 @@ impl BuiltIn {
             BuiltIn::Action => "the schema for GitHub actions",
             BuiltIn::GitLab => "the schema for GitLab CI/CD",
             BuiltIn::Chart => "the schema for Chart.yaml",
+            BuiltIn::Kustomize => "Kustomize 5.8",
             BuiltIn::Dependabot => "the schema for Dependabot",
         }
+    }
+
+    /// True if the program reads only the first document of a file.
+    pub(super) fn is_first_only(self) -> bool {
+        matches!(self, BuiltIn::Chart | BuiltIn::Kustomize)
     }
 
     /// The one behind an address on the internet, whatever version is there.
@@ -75,20 +86,36 @@ impl BuiltIn {
             "gitlab-ci" if place.contains("schemastore") => Some(BuiltIn::GitLab),
             "ci" if place.ends_with("editor/schema/ci.json") => Some(BuiltIn::GitLab),
             "chart" if place.contains("schemastore") => Some(BuiltIn::Chart),
+            "kustomization" if place.contains("schemastore") => Some(BuiltIn::Kustomize),
             "dependabot-2.0" if place.contains("schemastore") => Some(BuiltIn::Dependabot),
             _ => None,
         }
     }
 
-    /// The one that the name or the folder of a file asks for. The content is no reason, because a `values.yaml` can have
-    /// `services` too. But a name such as `compose-1.yml` is only enough together with a key of Compose, and an `action.yml` can belong
-    /// to Ansible.
-    pub(crate) fn of_file(file: &str, has_key: impl Fn(&str) -> bool) -> Option<BuiltIn> {
+    /// The one that a file asks for.
+    pub(crate) fn of(file: &str, tree: &Tree) -> Option<BuiltIn> {
+        BuiltIn::of_file(file, |wanted| {
+            let roots = tree.documents().iter().filter_map(|document| document.root);
+            let mut entries = roots.flat_map(|root| tree.entries(root));
+            let entry = entries.find(|(key, _)| tree.value(*key) == wanted);
+            entry.map(|(_, value)| tree.value(value).into_owned())
+        })
+    }
+
+    /// The name or the folder says it. The content is no reason, because a `values.yaml` can have `services` too. But a name such as
+    /// `compose-1.yml` is only enough together with a key of Compose, an `action.yml` can belong to Ansible, and a `kustomization.yaml`
+    /// to Flux. `value_of` gives the value of a key at the top.
+    fn of_file(file: &str, value_of: impl Fn(&str) -> Option<String>) -> Option<BuiltIn> {
         const KEYS: [&str; 7] = [
             "services", "include", "networks", "volumes", "configs", "secrets", "models",
         ];
         let place = std::path::absolute(file).ok()?;
         let name = place.file_name()?.to_str()?;
+        if matches!(name, "kustomization.yaml" | "kustomization.yml" | "Kustomization") {
+            let version = value_of("apiVersion").unwrap_or_default();
+            let is_own = version.is_empty() || version.starts_with("kustomize.config.k8s.io/");
+            return is_own.then_some(BuiltIn::Kustomize);
+        }
         let stem = name.strip_suffix(".yml").or(name.strip_suffix(".yaml"))?;
         let is_in = |wanted: &str| place.parent().is_some_and(|folder| folder.ends_with(Path::new(wanted)));
         if is_in(".github/workflows") {
@@ -104,10 +131,10 @@ impl BuiltIn {
             return Some(BuiltIn::Dependabot);
         }
         if stem == "action" {
-            return has_key("runs").then_some(BuiltIn::Action);
+            return value_of("runs").map(|_| BuiltIn::Action);
         }
         let rest = stem.strip_prefix("docker-").unwrap_or(stem).strip_prefix("compose")?;
-        let is_longer = rest.starts_with(['.', '-', '_']) && KEYS.into_iter().any(has_key);
+        let is_longer = rest.starts_with(['.', '-', '_']) && KEYS.into_iter().any(|key| value_of(key).is_some());
         (rest.is_empty() || is_longer).then_some(BuiltIn::Compose)
     }
 }
@@ -136,17 +163,34 @@ mod tests {
             (".gitlab/other.yml", None),
             ("web/Chart.yaml", Some(BuiltIn::Chart)),
             ("chart.yaml", None),
+            ("base/kustomization.yaml", Some(BuiltIn::Kustomize)),
+            ("base/Kustomization", Some(BuiltIn::Kustomize)),
+            ("my-kustomization.yaml", None),
             ("workflows/test.yml", None),
             ("action.yaml", None),
             ("chart/values.yaml", None),
         ] {
-            assert_eq!(BuiltIn::of_file(file, |key| key == "services"), expected, "{file}");
+            assert_eq!(
+                BuiltIn::of_file(file, |key| (key == "services").then(String::new)),
+                expected,
+                "{file}"
+            );
         }
         for file in ["action.yaml", ".github/workflows/lint/action.yml"] {
-            assert_eq!(BuiltIn::of_file(file, |key| key == "runs"), Some(BuiltIn::Action));
+            assert_eq!(
+                BuiltIn::of_file(file, |key| (key == "runs").then(String::new)),
+                Some(BuiltIn::Action)
+            );
         }
-        assert_eq!(BuiltIn::of_file("compose.yml", |_| false), Some(BuiltIn::Compose));
-        assert_eq!(BuiltIn::of_file("compose-1.yml", |_| false), None);
+        for (version, expected) in [
+            ("kustomize.config.k8s.io/v1alpha1", Some(BuiltIn::Kustomize)),
+            ("kustomize.toolkit.fluxcd.io/v1", None),
+        ] {
+            let found = BuiltIn::of_file("kustomization.yml", |key| (key == "apiVersion").then(|| version.into()));
+            assert_eq!(found, expected, "{version}");
+        }
+        assert_eq!(BuiltIn::of_file("compose.yml", |_| None), Some(BuiltIn::Compose));
+        assert_eq!(BuiltIn::of_file("compose-1.yml", |_| None), None);
     }
 
     #[test]

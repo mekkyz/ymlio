@@ -42,7 +42,7 @@ check() { # TEXT PROGRAM...
 
 licences() { # TEXT FOLDER PROGRAM
   grep -q "Apache License" "$2/schemas/LICENSE" || { echo "$1: the licence of the schemas is missing"; exit 1; }
-  for project in Kubernetes Compose GitHub GitLab "JSON Schema Store"; do
+  for project in Kubernetes Kustomize Compose GitHub GitLab "JSON Schema Store"; do
     grep -q "$project" "$2/schemas/NOTICE" || { echo "$1: $project is not in the NOTICE of the schemas"; exit 1; }
   done
   "$python" "$root/packaging/licences.py" --check "$3" "$2/THIRD-PARTY-LICENSES"
