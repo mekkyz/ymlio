@@ -14,6 +14,7 @@ use crate::put::no_way;
 use crate::sequence;
 use crate::text::{Lines, Place, Span, line_start};
 use crate::tree::{Kind, NodeId, Tree, Visit};
+use crate::write::is_json;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -62,8 +63,16 @@ struct Target {
     document: usize,
     path: Path,
     true_path: TruePath,
-    /// How far the document indents before the first change.
-    indent_step: Option<usize>,
+    /// `None` if the whole text shows it.
+    form: Option<Form>,
+}
+
+/// What the whole text shows before the first change. A piece can be too short for it.
+#[derive(Clone, Copy, Debug)]
+struct Form {
+    indent_step: usize,
+    is_json: bool,
+    newline: &'static str,
 }
 
 /// What a step did besides the text, sorted by the number of its target at the end.
@@ -163,7 +172,14 @@ impl Editor<'_> {
             document: *document,
             path: path.clone(),
             true_path: TruePath::default(),
-            indent_step: text.as_ref().map(|text| text.indent_step(*document)),
+            form: text.as_ref().map(|text| Form {
+                indent_step: text.indent_step(*document),
+                is_json: is_json(text),
+                newline: ["\r\n", "\r"]
+                    .into_iter()
+                    .find(|newline| *newline == text.newline)
+                    .unwrap_or("\n"),
+            }),
         };
         let depths = tree.as_deref().map(order).unwrap_or_default();
         let mut groups: BTreeMap<Reverse<usize>, Vec<Target>> = BTreeMap::new();
@@ -216,8 +232,10 @@ impl Editor<'_> {
         let tree = self.tree();
         let mut places = Places::new(&tree).with_moves(&self.moves);
         places.true_path = target.true_path.clone();
-        if let Some(step) = target.indent_step {
-            places.keep_indent_step(target.document, step);
+        if let Some(form) = target.form {
+            places.keep_indent_step(target.document, form.indent_step);
+            places.keep_is_like_json(form.is_json);
+            places.newline = form.newline;
         }
         let done = change(&places, target);
         let mut done = done.map_err(|problem| self.moves.true_problem(problem))?;
@@ -260,9 +278,15 @@ impl Editor<'_> {
             let done = match piece.change(&places, change, &self.moves) {
                 Ok(done) => done,
                 Err(target) => {
-                    *stopped = Some(target.clone());
-                    let whole = change(&places, &target);
-                    whole.map_err(|problem| (target.document, self.moves.true_problem(problem)))?;
+                    // the message is about the first place that cannot change
+                    let left = rest.iter().map(|(target, _): &(Target, Way)| target);
+                    let first = left.min_by_key(|left| left.number);
+                    let first = first.filter(|first| first.number < target.number).cloned();
+                    for target in first.into_iter().chain([target]) {
+                        *stopped = Some(target.clone());
+                        let whole = change(&places, &target);
+                        whole.map_err(|problem| (target.document, self.moves.true_problem(problem)))?;
+                    }
                     // this one needs the whole text
                     failed += 1;
                     if failed > FEW {
@@ -517,6 +541,7 @@ struct Piece {
     entry: Option<Entry>,
     /// The piece is only the value of the entry, as in JSON.
     is_value: bool,
+    is_in_brackets: bool,
     document: usize,
     /// What the piece needs in front of it and behind it to be read as in the whole text.
     before: String,
@@ -568,6 +593,7 @@ impl Piece {
             way: Way::new(),
             entry: None,
             is_value: false,
+            is_in_brackets: false,
             document: number,
             before,
             after,
@@ -581,15 +607,16 @@ impl Piece {
         let entry = entries.get(index)?;
         let (previous, next) = (entries.get(index.checked_sub(1)?)?, entries.get(index + 1)?);
         let aliases = aliases_in(places, entry, targets)?;
+        let is_in_brackets = places.is_flow(entry.owner);
         let (start, before) = if is_first_on_line(places.text, previous.start) {
             (line_start(places.text, previous.start), String::new())
-        } else if places.tree.is_json() {
+        } else if is_in_brackets {
             (previous.start, String::new())
         } else {
             (previous.start, spaces(places.column(previous.start)))
         };
         let end = places.end(next.value).max(next.mark.unwrap_or(0));
-        let (end, before, after) = if places.tree.is_json() {
+        let (end, before, after) = if is_in_brackets {
             let [open, close] = if entry.key.is_some() { ["{", "}"] } else { ["[", "]"] };
             let has_lines = slice(places.text, start, end).contains(['\n', '\r']);
             let newline = if has_lines { places.newline } else { "" };
@@ -613,7 +640,7 @@ impl Piece {
                 document: 0,
                 path: [step].into_iter().chain(rest.iter().cloned()).collect(),
                 true_path: target.true_path.behind(&start),
-                indent_step: target.indent_step,
+                form: target.form,
             };
             Some((target.clone(), sub))
         };
@@ -622,6 +649,7 @@ impl Piece {
             way: way.clone(),
             entry: Some(*entry),
             is_value: false,
+            is_in_brackets,
             document: places.node(entry.value).document as usize,
             before,
             after,
@@ -630,8 +658,12 @@ impl Piece {
         })
     }
 
-    /// A map or a list in JSON can be read alone. Without an entry it is the whole document.
-    fn json(places: &Places, value: NodeId, entry: Option<Entry>, way: &Way, targets: &[Target]) -> Piece {
+    /// A map or a list in brackets can be read alone. Without an entry it is the whole document.
+    fn value(places: &Places, value: NodeId, entry: Option<Entry>, way: &Way, targets: &[Target]) -> Option<Piece> {
+        let aliases = match &entry {
+            Some(entry) => aliases_in(places, entry, targets)?,
+            None => HashMap::new(),
+        };
         let start = places.start(value);
         let line = places.line_start(start);
         let inside = |target: &Target| {
@@ -648,25 +680,25 @@ impl Piece {
             };
             (target.clone(), sub)
         };
-        Piece {
+        Some(Piece {
             targets: targets.iter().map(inside).collect(),
             way: way.clone(),
             entry,
             is_value: true,
+            is_in_brackets: true,
             document: places.node(value).document as usize,
             before: slice(places.text, line, skip_blanks(places.text, line).min(start)).to_string(),
             after: String::new(),
             span: Span::new(start, places.end(value)),
-            aliases: HashMap::new(),
-        }
+            aliases,
+        })
     }
 
     /// Makes all changes of this piece. `Ok(None)` if they do not fit into it, and the target that fails as an error.
     fn change(&self, places: &Places, change: Change, moves: &Moves) -> std::result::Result<Option<Finished>, Target> {
         let inside = places.tree.raw(self.span);
         let before = format!("{}{inside}{}", self.before, self.after);
-        let is_json = places.tree.is_json();
-        let has_no_break = is_json && !before.contains(['\n', '\r']);
+        let has_no_break = self.is_in_brackets && !before.contains(['\n', '\r']);
         if !has_no_break && first_break(&before) != places.newline {
             return Ok(None);
         }
@@ -695,7 +727,9 @@ impl Piece {
         } else {
             let mut edit = changed_lines(&before, &after);
             let margin = self.before.get(edit.span.start as usize..).unwrap_or_default();
-            if is_json && let Some(rest) = edit.text.strip_prefix(margin) {
+            if self.is_in_brackets
+                && let Some(rest) = edit.text.strip_prefix(margin)
+            {
                 edit = Edit {
                     span: Span::new(edit.span.start as usize + margin.len(), edit.span.end as usize),
                     text: rest.to_string(),
@@ -790,7 +824,9 @@ impl TruePath {
 
 /// A change in a value with an anchor is also one for its aliases.
 fn can_be_divided(places: &Places, id: NodeId) -> bool {
-    places.is_block_collection(id) && (places.node(id).anchor.is_none() || places.tree.anchors().are_unused())
+    (places.is_block_collection(id) || places.is_flow(id))
+        && !places.node(id).is_bare
+        && (places.node(id).anchor.is_none() || places.tree.anchors().are_unused())
 }
 
 /// The lines from the first to the last one that is different.
@@ -835,13 +871,13 @@ impl Plan {
             let has_own_text = places.newline == first_break(places.tree.raw(places.region(document).span));
             match places.root(document) {
                 Some(root) if documents > 1 && targets.len() <= FEW && places.tree.is_json() => {
-                    let piece = Piece::json(places, root, None, &Way::new(), &targets);
-                    plan.pieces.push(piece);
+                    plan.pieces
+                        .extend(Piece::value(places, root, None, &Way::new(), &targets));
                 }
                 Some(_) if documents > 1 && targets.len() <= FEW && has_own_text => {
                     plan.pieces.push(Piece::document(places, document, targets));
                 }
-                Some(root) if can_be_divided(places, root) || places.tree.is_json() => {
+                Some(root) if can_be_divided(places, root) => {
                     collections.push((root, Way::new(), targets));
                 }
                 _ => plan.leave(targets, &Way::new()),
@@ -853,23 +889,12 @@ impl Plan {
                 let Some(entry) = entries.get(index) else { continue };
                 let way: Way = way.iter().copied().chain([(collection, index)]).collect();
                 let is_below = targets.iter().all(|target| target.path.steps().len() > way.len());
-                if places.tree.is_json() {
-                    match is_below && places.is_flow(entry.value) {
-                        true if targets.len() <= FEW => {
-                            let piece = Piece::json(places, entry.value, Some(*entry), &way, &targets);
-                            plan.pieces.push(piece);
-                        }
-                        true => collections.push((entry.value, way, targets)),
-                        false => match Piece::entry(places, &entries, index, &way, &targets) {
-                            Some(piece) => plan.pieces.push(piece),
-                            None => plan.leave(targets, &way),
-                        },
-                    }
-                    continue;
-                }
-                let is_open = can_be_divided(places, entry.value);
-                let piece = || Piece::entry(places, &entries, index, &way, &targets);
-                match (is_below && is_open, targets.len() <= FEW) {
+                let is_open = is_below && can_be_divided(places, entry.value);
+                let piece = || match is_open && places.is_flow(collection) {
+                    true => Piece::value(places, entry.value, Some(*entry), &way, &targets),
+                    false => Piece::entry(places, &entries, index, &way, &targets),
+                };
+                match (is_open, targets.len() <= FEW) {
                     (true, false) => collections.push((entry.value, way, targets)),
                     (can_go_down, _) => match piece() {
                         Some(piece) => plan.pieces.push(piece),
@@ -931,6 +956,7 @@ impl Plan {
 mod tests {
     use super::*;
     use crate::{Address, Changed, Json, parse, parse_as};
+    use std::cell::Cell;
 
     const OPTIONS: SetOptions = SetOptions {
         read_as: crate::ReadAs::LikeBefore,
@@ -985,7 +1011,7 @@ mod tests {
         editor.finish()
     }
 
-    const TEXTS: [&str; 11] = [
+    const TEXTS: [&str; 18] = [
         "# the shop\nservices:\n  # one\n  web:\n    image: a # x\n    ports: [80, 443]\n    restart: no\n\n  # two\n  db:\n    \
          image: 'b'\n    # below\n\n  log:\n    image: \"c\"\n    run: |+\n      a\n      b\n\n  # last\n  end:\n    image: d\nnetworks: {a: 1}\n",
         "- name: a\n  image: x\n- name: b\n  image: y\n  # c\n\n- name: c\n-\n  image: z\n- {name: d, image: q}\n- &e\n  image: w\n- *e\n",
@@ -1002,7 +1028,62 @@ mod tests {
         "{\n  // one\n  \"a\": 1, // two\n\n  /* three */ \"b\": {\"image\": 2},\n  // four\n\n  \"c\": [1, 2, 3, 4, 5], \"d\": [\n    1, // \
          five\n    2,\n    {\"image\": 3} // six\n    , 4,\n  ],\n  \"image\": null, // seven\n  // eight\n}\n",
         "{\"services\": {\n    \"a\" : {\"ports\": [1,2,3,4]}\n  , \"b\" : {\"ports\": [\n1\n,2\n,3\n]}\n  , \"c\" : {}\n  , \"image\" : \"x\" }}",
+        "# JSON that is read as YAML\n{\n    \"a\": {\n        \"image\": 1,\n        \"b\": {\n            \"image\": \"x\"\n        }\n    },\n    \
+         \"services\": [\n        {\n            \"image\": \"x\",\n            \"ports\": [\n                80,\n                443\n            ]\n        \
+         },\n        {\n            \"ports\": [\n                80\n            ],\n            \"image\": null\n        },\n        {}\n    ]\n}\n",
+        "# x\n{a: {image: 1, b: 2}, services: [{ports: [1, 2], image: x}, {ports: []}, {image: 'y'}], c: {}, d: [], image: {image: 1}}",
+        "x: 1\nservices: [ # one\n  {image: 1, ports: [1, 2]}, # two\n  # three\n  {image: a b, # four\n    ports: [\n 1, 2, 3]}\n  , {image: 1},\n  \
+         [image: 1, a: 2, \"b\":3],\n  image: 3, 7, ]\ny: 1\n",
+        "a: &a {image: 1}\nservices: [{<<: *a, b: 1}, {image: *a, ports: *a}, *a, &b {image: 1}, *b, {c: &c 1, image: *c, ports: [1, *c]}, {<<: *a, \
+         image: 1}]\nl: &l [{image: 1}, {image: 2}, {image: 3}]\nm: *l\n",
+        "a: &a {image: 1, ports: [1]}\nservices: [{<<: *a, b: 1}, {<<: *a, b: 1}, {b: 1, <<: *a}, {<<: *a}]\n",
+        "a: 1\r\nservices: [{image: 1}, {image: 2, ports: [1, 2]},\r\n  {image: 3}, {\r\n    image: 4}]\r\nb: [1, 2, 3]\r\n",
+        "- {image: 1, a: [1, 2]}\n- [{image: 1}, !t {image: 2}, {? image : 3}, {image}, { image: \"a\n  b\" }]\n- services: {a: {ports: [1, 2, 3]}, b: \
+         {ports: [&p 4, 5]}}\n--- [1, {image: 2}, 3]\n--- {a: 1, image: 2, b: 3}\n",
     ];
+
+    /// The others read the whole text for each place.
+    #[test]
+    fn many_places_in_brackets_change_in_pieces() {
+        let list = |item: &str| format!("[{}]", vec![item; 100].join(",\n  "));
+        let with_comment = list("{a: 1, b: 2}").replace("},", "}, # c\n  # d");
+        let in_lines = list("  {\n      \"a\": 1,\n      \"b\": 2\n    }");
+        for (text, path) in [
+            (
+                format!("# YAML\n{{\"l\": {}}}\n", list("{\"a\": 1, \"b\": {\"c\": 1}}")),
+                "l[*].b.c",
+            ),
+            (format!("{{\n  \"l\": {in_lines}\n}}\n"), "l[*].b"),
+            (format!("k: 1\nl: {}\n", list("{a: 1, b: 2}")), "l[*].b"),
+            (format!("l: {with_comment}\nk: 1\n"), "l[*].b"),
+            (format!("l:\n  - {}\n", list("{a: 1, b: 2}")), "l[0][*].new"),
+            (format!("{}\n", list("1")), "[*]"),
+            (format!("{}\n", list("\n    1")), "[*]"),
+            (format!("x: &x 1\nl: {}\n", list("{a: *x, b: 1}")), "l[*].b"),
+        ] {
+            let tree = parse(&text).valid().unwrap();
+            let places = every(&tree, path);
+            assert_eq!(places.len(), 100, "{path}");
+            for value in [Some("9"), None]
+                .into_iter()
+                .filter(|value| value.is_some() || !path.ends_with("new"))
+            {
+                let of_whole = Cell::new(0);
+                let change = |places: &Places, target: &Target| {
+                    if places.text.len() > text.len() / 2 {
+                        of_whole.set(of_whole.get() + 1);
+                    }
+                    match value {
+                        Some(value) => set(places, target.document, &target.path, &value.into(), OPTIONS),
+                        None => delete_target(places, target),
+                    }
+                };
+                let mut editor = Editor::new(&tree).unwrap();
+                editor.step_in_places(&places, &change, FEW, &|_| Vec::new()).unwrap();
+                assert!(of_whole.get() <= 2, "{value:?}: {} at {path} in {text}", of_whole.get());
+            }
+        }
+    }
 
     #[test]
     fn a_map_that_takes_in_another_one_gets_a_key_of_its_own() {
@@ -1075,7 +1156,9 @@ mod tests {
                 "[*][*][*]",
                 "[*].image",
                 "[*][*].new",
+                "[*][*].image",
                 "services[*].ports[*]",
+                "services[*].ports",
             ] {
                 let targets = every(&tree, path);
                 for value in [
@@ -1141,6 +1224,15 @@ mod tests {
             assert_eq!(problem.place.unwrap().line, 4);
             assert_eq!(editor.text(), text);
         }
+        // the first pair needs the whole text
+        let tree = parse("[a: 1, {a: 1}, a: 1, a: 1]\n").valid().unwrap();
+        let places: Vec<_> = every(&tree, "[*].b").into_iter().rev().collect();
+        let set = |text: &Places, target: &Target| set(text, target.document, &target.path, &"1".into(), OPTIONS);
+        let mut editor = Editor::new(&tree).unwrap();
+        let failed = editor.step_in_places(&places, &set, 1, &|_| Vec::new());
+        let message = failed.unwrap_err().1.message;
+        assert!(message.starts_with("[0].b cannot be added"), "{message}");
+        let tree = parse(text).valid().unwrap();
         let mut editor = Editor::new(&tree).unwrap();
         let twice = [targets("a", [0]), targets("b", [0])].concat();
         editor.set_in_documents(&twice, "2", OPTIONS).unwrap();

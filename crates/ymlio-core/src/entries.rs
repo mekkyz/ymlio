@@ -53,6 +53,7 @@ pub(crate) struct Places<'text> {
 struct Known {
     entries: HashMap<NodeId, Rc<[Entry]>>,
     indent_steps: HashMap<usize, usize>,
+    is_like_json: Option<bool>,
     anchors: HashMap<usize, Rc<HashMap<String, Vec<NodeId>>>>,
     line_starts: Rc<[usize]>,
 }
@@ -505,6 +506,21 @@ impl<'text> Places<'text> {
     /// For a piece of a document, which can be too short to see it.
     pub(crate) fn keep_indent_step(&self, document: usize, step: usize) {
         self.known.borrow_mut().indent_steps.insert(document, step);
+    }
+
+    /// The answer of `find`, which looks at the whole text only once.
+    pub(crate) fn is_like_json(&self, find: impl FnOnce() -> bool) -> bool {
+        let known = self.known.borrow().is_like_json;
+        known.unwrap_or_else(|| {
+            let answer = find();
+            self.keep_is_like_json(answer);
+            answer
+        })
+    }
+
+    /// For a piece in brackets, which can look like JSON when the whole text does not.
+    pub(crate) fn keep_is_like_json(&self, answer: bool) {
+        self.known.borrow_mut().is_like_json = Some(answer);
     }
 
     fn find_indent_step(&self, document: usize) -> usize {

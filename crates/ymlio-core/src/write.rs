@@ -426,10 +426,11 @@ pub(crate) fn independent_tag(tag: &str) -> String {
 
 /// In a JSON file new values have to be JSON too.
 pub(crate) fn is_json(places: &Places) -> bool {
+    places.tree.is_json() || places.is_like_json(|| is_json_in_yaml(places))
+}
+
+fn is_json_in_yaml(places: &Places) -> bool {
     let tree = places.tree;
-    if tree.is_json() {
-        return true;
-    }
     let Some(root) = places.root(0) else { return false };
     if !places.is_flow(root) || !places.comments.is_empty() || places.node(root).first.is_none() {
         return false;
