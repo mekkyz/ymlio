@@ -286,6 +286,23 @@ fn the_flags_of_version_1_3_work_or_say_why_not() {
 }
 
 #[test]
+fn a_package_of_python_has_its_name_in_the_path() {
+    let python = "[project]\ndependencies = [\"click>=8\", \"rich\"]\n";
+    let place = Workplace::new(&[("pyproject.toml", python)]);
+    let path = "project.dependencies[name=click]";
+    place
+        .run(&["set", "pyproject.toml", path, "click>=8.2"])
+        .says(0, &["1 line changed"]);
+    assert_eq!(place.read("pyproject.toml"), python.replace("=8", "=8.2"));
+    place
+        .run(&["get", "pyproject.toml", "project.dependencies.click"])
+        .says(
+            2,
+            &["tip: did you mean ymlio get pyproject.toml 'project.dependencies[name=click]'"],
+        );
+}
+
+#[test]
 fn changes_and_errors_can_be_json() {
     let place = place();
     let file = "one/Cargo.toml";

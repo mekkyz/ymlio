@@ -94,6 +94,14 @@ fn with_table(source: &Source, tree: &Tree, document: usize, typed: &str) -> Opt
     Some(format!("ymlio set {file} {around} {table}"))
 }
 
+/// `project.dependencies[name=click]` for `project.dependencies.click`, because Python has a list there.
+fn as_requirement(tree: &Tree, address: &Address) -> Option<Address> {
+    let path: Path = address.to_string().parse().ok().filter(|_| tree.is_toml())?;
+    let (list, package) = path.split_last()?;
+    let item: Address = format!("{list}[name={}]", package.as_key()?).parse().ok()?;
+    tree.locate(0, &item).ok().map(|_| item)
+}
+
 /// For a new item, the lists with this name.
 fn similar_paths(tree: &Tree, document: usize, path: &Path) -> Vec<Path> {
     match path.split_last() {
@@ -746,6 +754,12 @@ impl Choice {
             && self.document.is_none()
         {
             return failure.tip(as_condition(call, typed, address).unwrap_or_default());
+        }
+        if let Wanted::Path { typed, address } = wanted
+            && is_no_map
+            && let Some(item) = as_requirement(tree, address)
+        {
+            return failure.tip(self.did_you_mean(call, (typed, address), &item));
         }
         if let Wanted::Path { typed, address } = wanted
             && is_no_map

@@ -3,6 +3,7 @@
 mod data;
 mod edit;
 mod json;
+mod packages;
 mod reader;
 mod rename;
 mod scalar;
@@ -16,6 +17,7 @@ mod tests;
 pub(crate) use edit::{delete, finish, set};
 pub(crate) use json::from_json;
 pub use json::is_toml_value;
+pub(crate) use packages::{has_requirements, is_about, name_in};
 pub use reader::parse_toml;
 pub(crate) use rename::rename;
 pub(crate) use scalar::{is_bare_key, value};

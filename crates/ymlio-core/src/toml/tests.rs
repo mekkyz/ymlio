@@ -640,6 +640,45 @@ fn a_new_table_looks_like_the_ones_beside_it() {
     );
 }
 
+const PYTHON: &str = "[project]
+dependencies = [
+    \"blinker>=1.9\",
+    # the command line
+    \"click[all] >=8.1 ; python_version > '3.9'\",
+    \"Jinja2\",
+]
+
+[project.optional-dependencies]
+dev = [\"tox\", \"black\"]
+";
+
+#[test]
+fn a_package_of_python_is_found_by_its_name() {
+    let tree = parse_toml(PYTHON);
+    let locate = |address: &str| {
+        let found = tree.locate(0, &address.parse().unwrap());
+        found.map_or_else(|problem| problem.message, |path| path.to_string())
+    };
+    for (name, expected) in [
+        ("project.dependencies[name=click]", "project.dependencies[1]"),
+        ("project.dependencies[name=jinja2]", "project.dependencies[2]"),
+        (
+            "project.optional-dependencies.dev[name=black]",
+            "project.optional-dependencies.dev[1]",
+        ),
+        (
+            "project.dependencies[name=clikc]",
+            "there is nothing at project.dependencies[name=clikc]: the items have the name blinker, click, Jinja2",
+        ),
+    ] {
+        assert_eq!(locate(name), expected);
+    }
+    // another list can have secrets
+    let other = parse_toml("tokens = [\"abc\"]\n");
+    let problem = other.locate(0, &"tokens[name=x]".parse().unwrap()).unwrap_err();
+    assert!(!problem.message.contains("abc"), "{}", problem.message);
+}
+
 #[test]
 fn a_path_can_have_the_quotes_of_toml() {
     for (typed, expected) in [

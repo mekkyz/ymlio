@@ -6,7 +6,7 @@ use crate::path::{Path, Step, Typed, read_steps, split_value};
 use crate::problem::{Problem, Result};
 use crate::suggest::path_of;
 use crate::text::{BYTE_ORDER_MARK, MOST_SHOWN, break_length, excerpt, listed};
-use crate::toml::Origin;
+use crate::toml::{Origin, has_requirements, is_about, name_in};
 use crate::tree::{Kind, NodeId, Style, Token, TokenKind, Tree, Visit};
 use std::fmt;
 use std::ops::Range;
@@ -221,12 +221,20 @@ impl Tree<'_> {
             let text = self.resolve(item).ok().filter(|id| self.node(*id).kind == Kind::Scalar);
             text.is_some_and(|id| self.value(id).split('=').next() == Some(key))
         };
+        // the requirements in a pyproject.toml are texts such as "click>=8.1"
+        let is_package = |item: NodeId| {
+            let is_text = self.node(item).kind == Kind::Scalar;
+            self.is_toml() && key == "name" && is_text && is_about(&self.value(item), wanted)
+        };
         let values: Vec<_> = self.children(list).map(value_of).collect::<Result<_>>()?;
         let mut found = values
             .iter()
             .zip(self.children(list))
             .enumerate()
-            .filter(|(_, (value, item))| value.as_deref() == Some(wanted) || wanted.is_empty() && is_text_of(*item))
+            .filter(|(_, (value, item))| {
+                let is_text = || wanted.is_empty() && is_text_of(*item) || is_package(*item);
+                value.as_deref() == Some(wanted) || is_text()
+            })
             .map(|(number, _)| number);
         match (found.next(), found.count()) {
             (Some(number), 0) => Ok(number),
@@ -240,7 +248,11 @@ impl Tree<'_> {
                 Err(wrong("several-items", message))
             }
             (None, _) => {
-                let known: Vec<_> = values.iter().flatten().map(|value| excerpt(value)).collect();
+                let mut known: Vec<_> = values.iter().flatten().map(|value| excerpt(value)).collect();
+                if self.is_toml() && key == "name" && has_requirements(around) {
+                    let texts = self.children(list).map(|item| self.value(item));
+                    known.extend(texts.filter_map(|text| name_in(&text).map(String::from)));
+                }
                 let message = if !known.is_empty() && has_open_values(key) {
                     format!("the items have the {key} {}", listed(&known, MOST_SHOWN))
                 } else if !known.is_empty() {
