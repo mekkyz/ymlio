@@ -109,6 +109,17 @@ impl Data {
         }
     }
 
+    /// Adds an item in front of another one.
+    pub(super) fn insert(&mut self, list: &Path, index: usize, value: Data) -> bool {
+        match self.inside(list) {
+            Some(Data::List(items)) if index <= items.len() => {
+                items.insert(index, value);
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn delete(&mut self, path: &Path) -> bool {
         let Some((around, last)) = path.split_last() else {
             return false;

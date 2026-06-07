@@ -2,6 +2,8 @@
 
 use super::data::Data;
 use super::packages::{is_for_dependencies, is_package, note_about_features, stands_beside_version};
+use super::packages::{place_in_order, place_of_requirement};
+use super::rename::keys_of;
 use super::scalar::{NORMAL, Quotes, Type, type_of, written, written_key};
 use super::{Origin, Statement, parse_toml};
 use crate::change::{Action, Change, Changed, Edit, apply};
@@ -382,6 +384,11 @@ pub(super) fn start_with_comments(tree: &Tree, span: Span) -> usize {
     if first == text_start(text) { start } else { first }
 }
 
+enum Neighbour<'tree> {
+    Above(&'tree Statement),
+    Below(&'tree Statement),
+}
+
 struct Adding<'tree, 'text> {
     tree: &'tree Tree<'text>,
     /// What is there already.
@@ -389,6 +396,8 @@ struct Adding<'tree, 'text> {
     path_around: Path,
     missing: &'tree [Step],
     value: Value,
+    /// The item in front of which a new one belongs, if not at the end.
+    place: Option<usize>,
     newline: &'text str,
 }
 
@@ -446,7 +455,15 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
             Data::Map([("version".to_string(), Data::of(tree, around))].into()),
         );
     }
-    if !expected.set(path, value.data.clone()) {
+    let place = match (is_in_list, missing.as_slice(), &value.data) {
+        (true, [_], Data::Single(_, new)) => place_of_requirement(tree, around, &path_around, new),
+        _ => None,
+    };
+    let is_right = match place {
+        Some(place) => expected.insert(&path_around, place, value.data.clone()),
+        None => expected.set(path, value.data.clone()),
+    };
+    if !is_right {
         return Err(problem);
     }
     let mut notes = Vec::new();
@@ -460,7 +477,7 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
         let message = format!("{path} is {} now, --text writes a text", value.kind.name());
         notes.push(Note::new(message));
     }
-    let count = tree.children(around).count();
+    let count = place.unwrap_or_else(|| tree.children(around).count());
     let steps = path.steps().iter().enumerate().map(|(number, step)| match step {
         _ if number == depth && step.as_position() == Some(Position::End) => Step::Index(count),
         step => step.clone(),
@@ -472,6 +489,7 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
         path_around,
         missing: &missing,
         value,
+        place,
         newline: first_break(tree.text()),
     };
     Ok(Plan {
@@ -552,8 +570,19 @@ impl Adding<'_, '_> {
             Some(keys) => format!("{}{space}={space}{}", keys.join("."), self.value.text),
             None => self.pair(space).unwrap_or_default(),
         };
+        let indent = last.map_or("", |last| indent_of(text, last.span.start as usize));
+        match table.and_then(|table| self.neighbour(table)) {
+            Some(Neighbour::Above(line)) => {
+                let end = line_end(text, line.span.end as usize);
+                return Adding::insert(end, format!("{}{indent}{pair}", self.newline));
+            }
+            Some(Neighbour::Below(line)) => {
+                let start = start_with_comments(tree, line.span);
+                return Adding::insert(start, format!("{indent}{pair}{}", self.newline));
+            }
+            None => {}
+        }
         if let Some(end) = table.and_then(Table::last_line) {
-            let indent = last.map_or("", |last| indent_of(text, last.span.start as usize));
             return Adding::insert(end, format!("{}{indent}{pair}", self.newline));
         }
         // the first key of a file that has only tables or comments
@@ -563,6 +592,34 @@ impl Adding<'_, '_> {
         let before = if needs_break { self.newline } else { "" };
         let after = if is_last { "" } else { self.newline };
         Adding::insert(end, format!("{before}{pair}{}{after}", self.newline))
+    }
+
+    /// The line beside which a new package belongs, if all packages of the table are in order. Cargo does the same.
+    fn neighbour<'t>(&self, table: &Table<'t, '_>) -> Option<Neighbour<'t>> {
+        let tree = self.tree;
+        let name = self.missing.first().and_then(Step::as_key)?;
+        self.path_around
+            .steps()
+            .last()
+            .filter(|last| is_step_for_dependencies(last))?;
+        let name_of = |line: &Statement| {
+            let mut keys = keys_of(tree, line);
+            let (_, value) = keys.find(|(_, value)| tree.parent(*value) == Some(self.around))?;
+            key_of(tree, value).map(|key| tree.value(key).into_owned())
+        };
+        let names: Vec<String> = table.entries.iter().filter_map(name_of).collect();
+        // Poetry has the version of Python at the top
+        let first = usize::from(names.first().is_some_and(|name| name == "python"));
+        let names: Vec<&str> = names.get(first..)?.iter().map(String::as_str).collect();
+        let lines = table.entries.get(first..)?;
+        if names.len() != lines.len() {
+            return None;
+        }
+        let above = place_in_order(&names, name)?;
+        match above.checked_sub(1) {
+            Some(above) => lines.get(above).map(Neighbour::Above),
+            None => lines.first().map(Neighbour::Below),
+        }
     }
 
     /// `[a.b]` and the line below it, at the end of what is there. A dependency gets no header of its own.
@@ -681,6 +738,15 @@ impl Adding<'_, '_> {
         let (tree, text) = (self.tree, self.tree.text());
         let node = tree.node(self.around);
         let pair = self.pair(" ")?;
+        if let Some(next) = self.place.and_then(|place| tree.children(self.around).nth(place)) {
+            let span = tree.node(next).span;
+            let start = span.start as usize;
+            if !is_first_on_line(text, start) {
+                return Ok(Adding::insert(start, format!("{pair}, ")));
+            }
+            let new = format!("{}{pair},{}", indent_of(text, start), self.newline);
+            return Ok(Adding::insert(start_with_comments(tree, span), new));
+        }
         let Some(last) = tree.below(self.around).filter(|id| *id != self.around).last() else {
             let at = node.span.start as usize + 1;
             let has_comment = tree.comments().any(|comment| node.span.contains(comment.span));

@@ -79,6 +79,25 @@ pub(crate) fn is_about(requirement: &str, package: &str) -> bool {
     name_in(requirement).is_some_and(|name| letters(name) == letters(package))
 }
 
+/// Where a new name belongs if all names are in order, such as in a sorted `[dependencies]`.
+pub(super) fn place_in_order(names: &[&str], new: &str) -> Option<usize> {
+    let plain = |name: &str| name.to_string();
+    let without_case = |name: &str| name.to_lowercase().replace('_', "-");
+    let orders: [&dyn Fn(&str) -> String; 2] = [&plain, &without_case];
+    let order = orders
+        .into_iter()
+        .find(|order| names.is_sorted_by_key(|name| order(name)))?;
+    Some(names.partition_point(|name| order(name) <= order(new)))
+}
+
+/// Where a new requirement belongs if the list is in order. In any other list, a new item goes to the end.
+pub(super) fn place_of_requirement(tree: &Tree, list: NodeId, path: &Path, new: &str) -> Option<usize> {
+    let items: Vec<_> = tree.children(list).map(|item| tree.value(item)).collect();
+    let names: Vec<&str> = items.iter().map(|item| name_in(item)).collect::<Option<_>>()?;
+    let place = place_in_order(&names, name_in(new)?)?;
+    (has_requirements(path) && names.len() > 1 && place < names.len()).then_some(place)
+}
+
 /// Cargo refuses a file if `[features]` names a package that is gone.
 pub(super) fn note_about_features(tree: &Tree, path: &Path, after: &Tree) -> Option<Note> {
     let (_, last) = path.split_last().filter(|_| is_package(path))?;

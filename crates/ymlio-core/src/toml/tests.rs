@@ -715,6 +715,69 @@ fn a_feature_makes_a_table_of_a_version() {
 }
 
 #[test]
+fn a_new_package_goes_to_its_place_if_the_others_are_in_order() {
+    let first = |text: &str| text.lines().position(|line| line.contains("new")).unwrap();
+    for (packages, line) in [
+        ("log = '1'\nserde = '1'\n", 2),
+        ("log = '1'\n\n# local\nshop = { path = \"x\" }\n", 2),
+        ("a = '1'\nb.workspace = true\n# for errors\nz = [\n  1,\n]\n", 3),
+        ("# for errors\nserde = '1'\ntokio = '1'\n", 1),
+        ("Mako = '1'\nzope_interface = '1'\n", 2),
+        ("python = \"^3.9\"\nclick = '1'\ntox = '1'\n", 3),
+        // not in order, so the end is as good as any other place
+        ("serde = '1'\nlog = '1'\nz = '1'\n", 4),
+        ("", 1),
+    ] {
+        let text = format!("[dependencies]\n{packages}\n[features]\n");
+        let after = set(&text, "dependencies.new", "\"1\"");
+        assert_eq!(first(&after), line, "{after}");
+    }
+    // the order of other keys can mean something
+    let other = set("[package]\na = 1\nz = 2\n", "package.new", "1");
+    assert_eq!(first(&other), 3);
+}
+
+#[test]
+fn a_new_requirement_goes_to_its_place_if_the_others_are_in_order() {
+    let at = "project.dependencies[+]";
+    let after = set(PYTHON, at, "bottle>=1");
+    let comment = "    # the command line\n";
+    assert_eq!(
+        after,
+        PYTHON.replace(comment, &format!("    \"bottle>=1\",\n{comment}"))
+    );
+    let last = "    \"Jinja2\",\n";
+    assert_eq!(
+        set(PYTHON, at, "tox"),
+        PYTHON.replace(last, &format!("{last}    \"tox\",\n"))
+    );
+    let line = |text: &str| {
+        set(
+            &format!("[dependency-groups]\n{text}\n"),
+            "dependency-groups.dev[+]",
+            "mypy>=1",
+        )
+    };
+    for (text, expected) in [
+        ("dev = [\"black\", \"tox\"]", "dev = [\"black\", \"mypy>=1\", \"tox\"]"),
+        ("dev = [\"tox\", \"black\"]", "dev = [\"tox\", \"black\", \"mypy>=1\"]"),
+        ("dev = [\"tox\"]", "dev = [\"tox\", \"mypy>=1\"]"),
+        (
+            "dev = [\"tox\", {include-group = \"a\"}]",
+            "dev = [\"tox\", {include-group = \"a\"}, \"mypy>=1\"]",
+        ),
+    ] {
+        assert_eq!(line(text), format!("[dependency-groups]\n{expected}\n"));
+    }
+    // the order of any other list can mean something
+    let rules = "[tool.ruff.lint]\nselect = [\"A\", \"Z\"]\n";
+    assert_eq!(
+        set(rules, "tool.ruff.lint.select[+]", "E"),
+        rules.replace("\"Z\"", "\"Z\", \"E\"")
+    );
+}
+
+#[test]
 fn a_deleted_package_that_a_feature_uses_gets_a_note() {
     let text = "[features]\nx = [\"dep:a\", \"b/std\"]\nb = []\n\n[dependencies]\na = \"1\"\nb = \"1\"\nc = \"1\"\n\n\
                 [dev-dependencies]\nb = \"1\"\n";
