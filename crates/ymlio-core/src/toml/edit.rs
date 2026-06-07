@@ -1,6 +1,7 @@
 //! Changes of a TOML text. Each one is proven by reading the new text again.
 
 use super::data::Data;
+use super::packages::{is_for_dependencies, is_package, note_about_features, stands_beside_version};
 use super::scalar::{NORMAL, Quotes, Type, type_of, written, written_key};
 use super::{Origin, Statement, parse_toml};
 use crate::change::{Action, Change, Changed, Edit, apply};
@@ -38,7 +39,7 @@ pub(crate) fn delete(text: &str, path: &Path) -> Result<Done> {
     let tree = parse_toml(text).valid()?;
     let plan = remove(&tree, path)?;
     let value = tree.find(0, path)?.value;
-    prove(&tree, plan).map_err(|problem| {
+    let mut done = prove(&tree, plan).map_err(|problem| {
         let around = std::iter::successors(Some(value), |id| tree.parent(*id));
         let mut origins = around.filter_map(|id| tree.origin(id));
         // { a.b = 1, x = 2, a.c = 3 }
@@ -47,7 +48,10 @@ pub(crate) fn delete(text: &str, path: &Path) -> Result<Done> {
             return Problem::new("no-place", message, "delete it by hand").at(tree.place_of(value));
         }
         problem
-    })
+    })?;
+    let after = parse_toml(&done.text);
+    done.notes.extend(note_about_features(&tree, path, &after));
+    Ok(done)
 }
 
 /// Asks the second parser about the last text. It has to read it if it could read the first one.
@@ -210,11 +214,6 @@ fn is_version(path: &Path, kind: Type) -> bool {
         Type::Float => has_version || *last == "requires-python",
         _ => false,
     }
-}
-
-/// Such as `dev-dependencies`.
-fn is_for_dependencies(key: &str) -> bool {
-    key.ends_with("dependencies")
 }
 
 fn is_step_for_dependencies(step: &Step) -> bool {
@@ -420,7 +419,11 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
         (Kind::List, Some(step)) => step.as_position() == Some(Position::End),
         _ => false,
     };
-    if !fits {
+    let becomes_table = is_package(&path_around) && type_of(tree.raw(tree.node(around).span)) == Some(Type::Text) && {
+        let first = missing.first().and_then(Step::as_key);
+        first.is_some_and(stands_beside_version)
+    };
+    if !fits && !becomes_table {
         return Err(problem);
     }
     if missing.len() > 1 && !options.creates_path {
@@ -437,10 +440,21 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
         value = new_value(tree, None, typed, ReadAs::Text)?;
     }
     let mut expected = Data::of(tree, root(tree)?);
+    if becomes_table {
+        expected.set(
+            &path_around,
+            Data::Map([("version".to_string(), Data::of(tree, around))].into()),
+        );
+    }
     if !expected.set(path, value.data.clone()) {
         return Err(problem);
     }
     let mut notes = Vec::new();
+    if becomes_table {
+        notes.push(Note::new(format!(
+            "{path_around} was a text and is a table with this version now"
+        )));
+    }
     notes.extend(note_about_word(path, typed).filter(|_| is_typed));
     if is_typed && matches!(value.kind, Type::Float | Type::Time) && !value.is_collection {
         let message = format!("{path} is {} now, --text writes a text", value.kind.name());
@@ -470,6 +484,11 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
 
 impl Adding<'_, '_> {
     fn edits(&self) -> Result<Vec<Edit>> {
+        let old = self.tree.node(self.around);
+        if old.kind == Kind::Scalar {
+            let text = format!("{{ version = {}, {} }}", self.tree.raw(old.span), self.pair(" ")?);
+            return Ok(vec![Edit { span: old.span, text }]);
+        }
         let origin = self.tree.origin(self.around);
         let keys: Option<Vec<&str>> = self.missing.iter().map(Step::as_key).collect();
         match (origin, keys.as_deref()) {

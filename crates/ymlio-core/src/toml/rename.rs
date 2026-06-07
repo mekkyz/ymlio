@@ -111,7 +111,7 @@ fn key_like(old: &str, name: &str) -> String {
 }
 
 /// True for the name itself, and in `[features]` of a `Cargo.toml` also for `dep:name`, `name/std` and `name?/std`.
-fn means(tree: &Tree, id: NodeId, name: &str) -> bool {
+pub(super) fn means(tree: &Tree, id: NodeId, name: &str) -> bool {
     if tree.node(id).kind != Kind::Scalar {
         return false;
     }

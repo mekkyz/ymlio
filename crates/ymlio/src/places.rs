@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use ymlio_core::suggest::{closest, closest_address, from_other_tools, needs_language, paths};
 use ymlio_core::text::visible;
 use ymlio_core::{
-    Address, DocumentTitle, DoubleKey, Found, Match, NodeId, Path, Problem, Step, Style, Tree, is_toml_name,
-    is_yaml_name, with_double_quotes,
+    Address, DocumentTitle, DoubleKey, Found, Match, NodeId, Path, Problem, Step, Style, Tree, is_package_in_toml,
+    is_toml_name, is_yaml_name, with_double_quotes,
 };
 
 /// A file with a line and a column if they are given, as in `compose.yml:14:7`.
@@ -79,12 +79,11 @@ fn with_table(source: &Source, tree: &Tree, document: usize, typed: &str) -> Opt
     if tree.node(old).is_collection() {
         return None;
     }
-    let is_dependency = around.split_last().is_some_and(|(table, _)| {
-        let name = table.steps().last().and_then(Step::as_key);
-        name.is_some_and(|name| name.ends_with("dependencies"))
-    });
+    let is_dependency = is_package_in_toml(&around);
     let key = Path::from_iter([Step::Key(key.as_key()?.to_string())]);
-    let version = if is_dependency && key.to_string() != "version" {
+    // the workspace has the version then
+    let has_version = !matches!(key.to_string().as_str(), "version" | "workspace");
+    let version = if is_dependency && has_version {
         "version = \"...\", "
     } else {
         ""

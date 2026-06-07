@@ -19,7 +19,7 @@ use std::str::FromStr;
 use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
     Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, SortOptions, Step,
-    Style, Tree, delete_order, is_go_action, is_helm_action, json, parse, shown_action,
+    Style, Tree, delete_order, is_go_action, is_helm_action, is_package_in_toml, json, parse, shown_action,
 };
 
 /// The tip for the one of several entries that cannot change. An example has to leave it out.
@@ -904,16 +904,26 @@ fn check_collection(
     if tree.children(old).next().is_none() || !is_single(value) {
         return Ok(());
     }
-    let value = one_line(value, 30);
-    let message = format!("{path} is {what} with {count}, and {value} would replace all of it");
+    let shown = one_line(value, 30);
+    let message = format!("{path} is {what} with {count}, and {shown} would replace all of it");
     let tip = if wanted.address().is_some_and(|address| address.count_stars() > 0) {
         leave_out(call, tree, &Address::default(), &[], &(document, path.clone()))
+    } else if let Some(version) = version_in(tree, old, path) {
+        let words = [&source.name, &version.to_string(), value].map(shell_word).join(" ");
+        format!("ymlio set {words} changes only its version")
     } else if tree.is_toml() && tree.node(old).style == Style::Block {
         "name a key in it, or delete it first".to_string()
     } else {
         example(format!("{} replaces it", call.with("--yaml")))
     };
     Err(Failure::new(message).in_file(source.shown_name()).tip(tip))
+}
+
+/// `dependencies.serde.version` for a package that is a table in TOML.
+fn version_in(tree: &Tree, package: NodeId, path: &Path) -> Option<Path> {
+    let is_package = is_package_in_toml(path) && tree.is_toml();
+    let mut keys = tree.entries(package).map(|(key, _)| tree.value(key));
+    (is_package && keys.any(|key| key == "version")).then(|| path.join(Step::Key("version".into())))
 }
 
 fn check_new_key(

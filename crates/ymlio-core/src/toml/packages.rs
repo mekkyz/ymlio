@@ -1,10 +1,52 @@
 //! What Cargo and the tools of Python mean by the entries for other packages.
 
+use super::rename::means;
 use crate::path::{Path, Step};
+use crate::problem::Note;
+use crate::rename::note_about;
+use crate::suggest::path_of;
+use crate::tree::{NodeId, Tree};
+
+/// The keys that can stand beside a `version`, in Cargo or in Poetry. `workspace` is not one of them.
+const BESIDE_VERSION: [&str; 20] = [
+    "features",
+    "default-features",
+    "optional",
+    "package",
+    "path",
+    "git",
+    "branch",
+    "tag",
+    "rev",
+    "registry",
+    "public",
+    "artifact",
+    "target",
+    "extras",
+    "markers",
+    "python",
+    "platform",
+    "source",
+    "allow-prereleases",
+    "develop",
+];
 
 /// Such as `dev-dependencies`.
-fn is_for_dependencies(key: &str) -> bool {
+pub(super) fn is_for_dependencies(key: &str) -> bool {
     key.ends_with("dependencies")
+}
+
+/// True for the path of a package such as `dependencies.serde`.
+pub fn is_package(path: &Path) -> bool {
+    match path.steps() {
+        [.., table, last] => last.as_key().is_some() && table.as_key().is_some_and(is_for_dependencies),
+        _ => false,
+    }
+}
+
+/// True if `serde = "1.0"` can become `serde = { version = "1.0", key = ... }`.
+pub(super) fn stands_beside_version(key: &str) -> bool {
+    BESIDE_VERSION.contains(&key)
 }
 
 /// True for the list of requirements in a `pyproject.toml`, such as `project.dependencies` or `dependency-groups.dev`.
@@ -35,6 +77,30 @@ pub(crate) fn is_about(requirement: &str, package: &str) -> bool {
         parts.map(str::to_ascii_lowercase).collect()
     };
     name_in(requirement).is_some_and(|name| letters(name) == letters(package))
+}
+
+/// Cargo refuses a file if `[features]` names a package that is gone.
+pub(super) fn note_about_features(tree: &Tree, path: &Path, after: &Tree) -> Option<Note> {
+    let (_, last) = path.split_last().filter(|_| is_package(path))?;
+    let name = last.as_key()?;
+    let is_there = |id: NodeId| {
+        let is_name = after.parent(id).is_some_and(|map| {
+            after
+                .entry(map, name)
+                .is_ok_and(|entry| entry.is_some_and(|(_, value)| value == id))
+        });
+        is_name && is_package(&path_of(after, id))
+    };
+    // it can be in [dev-dependencies] too
+    let mut others = after.roots().flat_map(|root| after.below(root));
+    if others.any(is_there) {
+        return None;
+    }
+    let is_in_features = |id: NodeId| {
+        let path = path_of(tree, id);
+        path.steps().first().and_then(Step::as_key) == Some("features")
+    };
+    note_about((tree, tree), name, |id| is_in_features(id) && means(tree, id, name))
 }
 
 #[cfg(test)]

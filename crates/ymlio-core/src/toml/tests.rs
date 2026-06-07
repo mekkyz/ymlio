@@ -680,6 +680,58 @@ fn a_package_of_python_is_found_by_its_name() {
 }
 
 #[test]
+fn a_feature_makes_a_table_of_a_version() {
+    let text = "[dependencies]\na = '1.2' # why\nb = { path = \"b\" }\n\n[package]\nname = \"x\"\n";
+    let table = "a = { version = '1.2', features = [\"std\"] } # why";
+    let note = "dependencies.a was a text and is a table with this version now";
+    assert_eq!(
+        typed(text, "dependencies.a.features[+]", "std"),
+        (table.into(), vec![note.into()])
+    );
+    assert_eq!(
+        typed(text, "dependencies.a.default-features", "false").0,
+        "a = { version = '1.2', default-features = false } # why"
+    );
+    let set = |at, value, creates_path| {
+        let options = SetOptions {
+            creates_path,
+            ..SetOptions::default()
+        };
+        set_with(text, at, value, options)
+    };
+    assert!(set("dependencies.a.optional", "true", false).is_ok());
+    assert_eq!(
+        set("dependencies.a.features[+]", "std", false).unwrap_err(),
+        "missing-steps"
+    );
+    // a workspace has the version, and the last one is a typo
+    for at in [
+        "dependencies.a.workspace",
+        "package.name.features",
+        "dependencies.a.featuers",
+    ] {
+        assert_eq!(set(at, "true", true).unwrap_err(), "not-a-map", "{at}");
+    }
+}
+
+#[test]
+fn a_deleted_package_that_a_feature_uses_gets_a_note() {
+    let text = "[features]\nx = [\"dep:a\", \"b/std\"]\nb = []\n\n[dependencies]\na = \"1\"\nb = \"1\"\nc = \"1\"\n\n\
+                [dev-dependencies]\nb = \"1\"\n";
+    let notes = |path: &str| {
+        let tree = parse_toml(text);
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.delete(0, &path.parse().unwrap()).unwrap();
+        let notes = editor.finish().unwrap().notes;
+        notes.into_iter().map(|note| note.message).collect::<Vec<_>>()
+    };
+    assert_eq!(notes("dependencies.a"), ["a is also at features.x[0]"]);
+    // it is still in [dev-dependencies]
+    assert_eq!(notes("dependencies.b"), [""; 0]);
+    assert_eq!(notes("dependencies.c"), [""; 0]);
+}
+
+#[test]
 fn a_path_can_have_the_quotes_of_toml() {
     for (typed, expected) in [
         (

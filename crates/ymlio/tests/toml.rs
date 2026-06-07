@@ -182,18 +182,12 @@ fn a_path_can_be_copied_from_the_file() {
 #[test]
 fn a_new_entry_that_does_not_fit_gets_the_way_on() {
     let place = place();
-    let features = [
-        "set",
-        "one/Cargo.toml",
-        "dependencies.serde.features",
-        "[\"derive\"]",
-        "--create",
-    ];
-    place.run(&features).says(
+    let workspace = ["set", "one/Cargo.toml", "dependencies.serde.workspace", "true"];
+    place.run(&workspace).says(
         2,
         &[
-            "dependencies.serde.features: this is a single value, not a map (line 6)",
-            "tip: put a table in its place: ymlio set one/Cargo.toml dependencies.serde '{ version = \"...\", features = ... }'",
+            "dependencies.serde.workspace: this is a single value, not a map (line 6)",
+            "tip: put a table in its place: ymlio set one/Cargo.toml dependencies.serde '{ workspace = ... }'",
         ],
     );
     let list = ["set", "one/Cargo.toml", "package.name.x", "1"];
@@ -286,9 +280,10 @@ fn the_flags_of_version_1_3_work_or_say_why_not() {
 }
 
 #[test]
-fn a_package_of_python_has_its_name_in_the_path() {
+fn a_package_has_the_same_path_in_every_form() {
     let python = "[project]\ndependencies = [\"click>=8\", \"rich\"]\n";
-    let place = Workplace::new(&[("pyproject.toml", python)]);
+    let cargo = "[dependencies]\nclap = { version = \"4\", features = [\"derive\"] }\nlog = \"0.4\"\n";
+    let place = Workplace::new(&[("pyproject.toml", python), ("Cargo.toml", cargo)]);
     let path = "project.dependencies[name=click]";
     place
         .run(&["set", "pyproject.toml", path, "click>=8.2"])
@@ -300,6 +295,15 @@ fn a_package_of_python_has_its_name_in_the_path() {
             2,
             &["tip: did you mean ymlio get pyproject.toml 'project.dependencies[name=click]'"],
         );
+    place.run(&["set", "Cargo.toml", "dependencies.clap", "5"]).says(
+        2,
+        &["tip: ymlio set Cargo.toml dependencies.clap.version 5 changes only its version"],
+    );
+    place
+        .run(&["set", "Cargo.toml", "dependencies.log.features[+]", "std", "--create"])
+        .says(0, &["dependencies.log was a text and is a table with this version now"]);
+    let table = "log = { version = \"0.4\", features = [\"std\"] }";
+    assert_eq!(place.read("Cargo.toml"), cargo.replace("log = \"0.4\"", table));
 }
 
 #[test]
@@ -335,10 +339,7 @@ fn changes_and_errors_can_be_json() {
     let typo = "\"ymlio set one/Cargo.toml package.version 2 --format json\"";
     assert_eq!(command(&["set", file, "package.versoin", "2"]), typo);
     // these need a look first, so no script gets them as the corrected command
-    assert_eq!(
-        command(&["set", file, "dependencies.serde.features", "[]", "--create"]),
-        "null"
-    );
+    assert_eq!(command(&["set", file, "dependencies.serde.workspace", "true"]), "null");
     assert_eq!(command(&["set", "*/Cargo.toml", "package.license", "MIT"]), "null");
 }
 
