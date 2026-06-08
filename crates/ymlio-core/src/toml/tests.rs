@@ -795,6 +795,61 @@ fn a_deleted_package_that_a_feature_uses_gets_a_note() {
 }
 
 #[test]
+fn a_table_that_goes_too_gets_a_note_if_it_had_a_line() {
+    let text = "a.b = 1\n\n[tool.black]\nx = 1\n\n[[bin]]\nname = \"a\"\n";
+    for (path, expected) in [
+        ("tool.black", None),
+        ("bin[0]", Some("bin has nothing left")),
+        ("a.b", Some("a has nothing left")),
+    ] {
+        let tree = parse_toml(text);
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.delete(0, &path.parse().unwrap()).unwrap();
+        let notes = editor.finish().unwrap().notes;
+        let note = notes.first().map(|note| note.message.split(',').next().unwrap());
+        assert_eq!(note, expected, "{path}");
+    }
+}
+
+#[test]
+fn a_number_for_a_variable_is_a_text() {
+    let text = "[build.environment]\nA = \"1\"\n\n[env]\n\n[server]\n";
+    for (path, value, line) in [
+        ("build.environment.NODE_VERSION", "22", "NODE_VERSION = \"22\""),
+        ("env.PYTHON", "3.10", "PYTHON = \"3.10\""),
+        ("env.CI", "true", "CI = true"),
+        ("server.port", "80", "port = 80"),
+    ] {
+        assert_eq!(typed(text, path, value), (line.into(), vec![]), "{path}");
+    }
+}
+
+#[test]
+fn a_new_item_has_the_quotes_of_the_other_ones() {
+    for (list, value, expected) in [
+        ("['b']", "a", "['b', 'a']"),
+        ("['b']", "it's", "['b', \"it's\"]"),
+        ("['b']", "\"a\"", "['b', \"a\"]"),
+        ("['b']", "1", "['b', 1]"),
+        ("[\"b\"]", "a", "[\"b\", \"a\"]"),
+    ] {
+        let after = typed(&format!("x = {list}\n"), "x[+]", value).0;
+        assert_eq!(after, format!("x = {expected}"));
+    }
+}
+
+#[test]
+fn a_new_header_has_the_quotes_of_the_other_ones() {
+    let create = |text: &str| typed(text, "target.\"cfg(windows)\".dependencies.a", "1").0;
+    let single = "[target.'cfg(unix)'.dependencies]\na = \"1\"\n";
+    assert_eq!(create(single), "\n[target.'cfg(windows)'.dependencies]");
+    let double = single.replace('\'', "\"");
+    assert_eq!(create(&double), "\n[target.\"cfg(windows)\".dependencies]");
+    let inner = typed("", "target.\"cfg(os = \\\"x\\\")\".dependencies.a", "1").0;
+    assert_eq!(inner, "[target.'cfg(os = \"x\")'.dependencies]\na = \"1\"");
+}
+
+#[test]
 fn a_path_can_have_the_quotes_of_toml() {
     for (typed, expected) in [
         (

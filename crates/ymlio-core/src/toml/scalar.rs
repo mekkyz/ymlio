@@ -312,5 +312,9 @@ pub(crate) fn written_key(key: &str) -> String {
     if is_bare_key(key) {
         return key.to_string();
     }
+    let fits_as_it_is = !key.contains('\'') && !key.contains(char::is_control);
+    if key.contains(['"', '\\']) && fits_as_it_is {
+        return format!("'{key}'");
+    }
     basic(key, false, "\n")
 }

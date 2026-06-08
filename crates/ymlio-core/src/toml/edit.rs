@@ -4,7 +4,7 @@ use super::data::Data;
 use super::packages::{is_for_dependencies, is_package, note_about_features, stands_beside_version};
 use super::packages::{place_in_order, place_of_requirement};
 use super::rename::keys_of;
-use super::scalar::{NORMAL, Quotes, Type, type_of, written, written_key};
+use super::scalar::{NORMAL, Quotes, Type, is_bare_key, type_of, written, written_key};
 use super::{Origin, Statement, parse_toml};
 use crate::change::{Action, Change, Changed, Edit, apply};
 use crate::editor::{Done, ReadAs, SetOptions};
@@ -216,6 +216,12 @@ fn is_version(path: &Path, kind: Type) -> bool {
         Type::Float => has_version || *last == "requires-python",
         _ => false,
     }
+}
+
+/// A number for a variable such as `NODE_VERSION` has to be a text in Cargo, Netlify, Fly and others.
+fn is_variable(path: &Path, kind: Type) -> bool {
+    let around = path.steps().iter().rev().nth(1).and_then(Step::as_key);
+    matches!(kind, Type::Integer | Type::Float) && matches!(around, Some("env" | "environment"))
 }
 
 fn is_step_for_dependencies(step: &Step) -> bool {
@@ -445,8 +451,15 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
     }
     let (typed, is_typed) = (value, options.read_as == ReadAs::LikeBefore);
     let mut value = new_value(tree, None, typed, options.read_as)?;
-    if is_typed && !value.is_collection && is_version(path, value.kind) {
+    if is_typed && !value.is_collection && (is_version(path, value.kind) || is_variable(path, value.kind)) {
         value = new_value(tree, None, typed, ReadAs::Text)?;
+    }
+    let last = tree.children(around).last().filter(|_| is_in_list);
+    let beside = last.map(|last| tree.raw(tree.node(last).span));
+    if let Some(beside) = beside.filter(|beside| beside.starts_with('\''))
+        && value.data == Data::Single(Type::Text.name(), typed.to_string())
+    {
+        value = Value::text(typed, Quotes::of(beside), first_break(tree.text()));
     }
     let mut expected = Data::of(tree, root(tree)?);
     if becomes_table {
@@ -637,7 +650,7 @@ impl Adding<'_, '_> {
         let rest: Vec<Step> = inside.iter().chain([&last]).map(key).skip(1).collect();
         let first = inside.first().copied().unwrap_or(last);
         let pair = format!("{} = {}", written_key(first), wrapped(&rest, &self.value.text)?);
-        Ok(self.at_end(&format!("[{}]", header_name(&path)), &[pair]))
+        Ok(self.at_end(&format!("[{}]", self.header_name(&path)), &[pair]))
     }
 
     /// A line `[a]` for a table that only has tables so far.
@@ -649,12 +662,32 @@ impl Adding<'_, '_> {
         };
         let newline = self.newline;
         let pair = self.pair(" ")?;
-        let header = format!("[{}]{newline}{pair}{newline}{newline}", header_name(&self.path_around));
+        let header = format!(
+            "[{}]{newline}{pair}{newline}{newline}",
+            self.header_name(&self.path_around)
+        );
         Ok(Adding::insert(start_with_comments(tree, first.span), header))
     }
 
+    /// The keys of a header, in quotes as the file has them. It means the last item of each list on its way.
+    fn header_name(&self, path: &Path) -> String {
+        let tree = self.tree;
+        let has_single = |key: &Span| tree.raw(*key).starts_with('\'');
+        let is_single = tree.statements().iter().flat_map(|line| &line.keys).any(has_single);
+        let written = |key: &str| {
+            let fits = !key.contains('\'') && !key.contains(char::is_control);
+            if is_single && fits && !is_bare_key(key) {
+                format!("'{key}'")
+            } else {
+                written_key(key)
+            }
+        };
+        let keys: Vec<_> = path.steps().iter().filter_map(Step::as_key).map(written).collect();
+        keys.join(".")
+    }
+
     fn new_item(&self) -> Result<Vec<Edit>> {
-        let name = header_name(&self.path_around);
+        let name = self.header_name(&self.path_around);
         let lines = match self.missing.split_first() {
             Some((_, [])) => self.value.lines.clone(),
             Some((_, [key, rest @ ..])) => {
@@ -800,12 +833,6 @@ fn wrapped(steps: &[Step], value: &str) -> Result<String> {
     Ok(text)
 }
 
-/// The keys of a header. It means the last item of each list on its way.
-fn header_name(path: &Path) -> String {
-    let keys: Vec<_> = path.steps().iter().filter_map(Step::as_key).map(written_key).collect();
-    keys.join(".")
-}
-
 fn indent_of(text: &str, at: usize) -> &str {
     let start = line_start_of_text(text, at);
     let before = slice(text, start, at);
@@ -895,7 +922,10 @@ fn remove(tree: &Tree, path: &Path) -> Result<Plan> {
         return Err(Problem::new("no-such-key", format!("there is nothing at {path}"), ""));
     }
     let mut notes = Vec::new();
-    if gone != path_of(tree, asked) {
+    // the name tool in [tool.black] has no line of its own that somebody could miss
+    let around = std::iter::successors(tree.parent(asked), |id| tree.parent(*id));
+    let mut empty = around.take_while(|id| tree.is_within(*id, target));
+    if empty.any(|id| tree.origin(id) != Some(Origin::Implied)) {
         let message = format!("{gone} has nothing left, so it is gone too, because TOML writes no empty table there");
         notes.push(Note::new(message));
     }
