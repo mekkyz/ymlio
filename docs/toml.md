@@ -47,7 +47,8 @@ package.name	shop
 package.version	1.4.0
 ```
 
-A new key goes to the end of its table, and `[+]` adds an item or a new `[[bin]]`:
+A new key goes to the end of its table, and `[+]` adds an item or a new `[[bin]]`. Only a new package can have
+[another place](#packages-of-rust-and-python).
 
 ```console
 $ ymlio set Cargo.toml 'bin[+]' '{ name = "backup" }' --dry-run
@@ -83,8 +84,8 @@ $ ymlio rename Cargo.toml bin example --dry-run
 dry run, nothing was written (2 lines added, 2 removed, 11 stay exactly as they are)
 ```
 
-If the name of a dependency or a feature is also in `[features]`, such as in `"dep:serde"` or `"serde/derive"`, a note says where. It stays
-as it is.
+If the name of a dependency or a feature is also in `[features]`, such as in `"dep:serde"` or `"serde/derive"`, a note says where, for
+`delete` too. It stays as it is.
 
 `sort` puts the keys of a table in order, or with `--values` the items of a list:
 
@@ -127,6 +128,101 @@ changed api/Cargo.toml (1 line changed, 8 stay exactly as they are)
 
 A key goes with the comments directly above it, but not past a blank line. So each part is sorted on its own, and a comment above a whole
 part stays there. `[tables]` with a header stay where they are too.
+
+## Packages of Rust and Python
+
+These are the everyday changes, with the path that each one needs:
+
+| What you want | `Cargo.toml` | `pyproject.toml` |
+|---|---|---|
+| a new package | `dependencies.anyhow` | `'project.dependencies[+]'` |
+| another version | `dependencies.anyhow`, or `dependencies.serde.version` in a table | `'project.dependencies[name=httpx]'` |
+| a feature | `'dependencies.anyhow.features[+]'`, with `--create` if it is the first one | a new text for the whole item |
+| a tool or a part of it | `profile.release`, `package.metadata.docs` | `tool.black`, `tool.ruff.lint` |
+| one of several tables | `'bin[name=worker].path'` | `'tool.mypy.overrides[module=yaml]'` |
+
+A list of Python has texts such as `"httpx[http2]>=0.27"`, and `[name=httpx]` finds the one about this package:
+
+<!-- file: pyproject.toml -->
+```toml
+[project]
+name = "shop"
+dependencies = [
+    "click>=8.1",
+    "httpx[http2]>=0.27",
+    "rich",
+]
+
+[tool.black]
+line-length = 100
+```
+
+```console
+$ ymlio set pyproject.toml 'project.dependencies[name=httpx]' 'httpx[http2]>=0.28' 'project.dependencies[+]' 'pydantic>=2' --dry-run
+--- pyproject.toml
++++ pyproject.toml (changed)
+@@ -2,7 +2,8 @@
+ name = "shop"
+ dependencies = [
+     "click>=8.1",
+-    "httpx[http2]>=0.27",
++    "httpx[http2]>=0.28",
++    "pydantic>=2",
+     "rich",
+ ]
+ 
+dry run, nothing was written (2 lines added, 1 removed, 9 stay exactly as they are)
+```
+
+```console
+$ ymlio delete pyproject.toml 'project.dependencies[name=rich]' tool.black --dry-run
+--- pyproject.toml
++++ pyproject.toml (changed)
+@@ -3,8 +3,4 @@
+ dependencies = [
+     "click>=8.1",
+     "httpx[http2]>=0.27",
+-    "rich",
+ ]
+-
+-[tool.black]
+-line-length = 100
+dry run, nothing was written (4 lines removed, 6 stay exactly as they are)
+```
+
+If the packages of a table or of such a list are in order, a new one goes to its place, as with `cargo add` and `uv add`. Any other new key or
+item goes to the end. The first feature makes a table of a version:
+
+<!-- file: cli/Cargo.toml -->
+```toml
+[features]
+logs = ["dep:tracing"]
+
+[dependencies]
+clap = "4.5"
+tracing = "0.1"
+```
+
+```console
+$ ymlio set cli/Cargo.toml 'dependencies.clap.features[+]' derive --create
+note: cli/Cargo.toml: dependencies.clap was a text and is a table with this version now
+changed cli/Cargo.toml (1 line added, 1 removed, 5 stay exactly as they are)
+$ ymlio delete cli/Cargo.toml dependencies.tracing --dry-run
+note: cli/Cargo.toml: line 2: tracing is also at features.logs[0], nothing changes there
+--- cli/Cargo.toml
++++ cli/Cargo.toml (changed)
+@@ -3,4 +3,3 @@
+ 
+ [dependencies]
+ clap = { version = "4.5", features = ["derive"] }
+-tracing = "0.1"
+dry run, nothing was written (1 line removed, 5 stay exactly as they are)
+```
+
+ymlio never goes online, so it does not know the newest version or the features of a package, and it does not change `Cargo.lock` or
+`uv.lock`. `cargo add`, `uv add` and `poetry add` do that.
+
+## Many files at once
 
 A pattern in quotes changes many files, all of them or none:
 
@@ -196,14 +292,15 @@ The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a
 - A text always has quotes in TOML. `set` keeps the kind of quotes that is there. A value that is no valid TOML, such as `1.5.0` for a new
   key, is written as a text. `1.5` for a new key becomes a number, and a note says so. `--text` makes a text of it.
 - A version is a text, also without `--text`, because Cargo and the tools of Python take no number there. This counts for a new entry in a
-  table such as `[dependencies]` or `[dev-dependencies]`, and for new keys such as `edition`, `rust-version` and `python_version`.
+  table such as `[dependencies]` or `[dev-dependencies]`, and for new keys such as `edition`, `rust-version` and `python_version`. The same
+  counts for a number in `[env]` or `[build.environment]`, such as `NODE_VERSION`.
 - With `--create`, a new table looks like the ones beside it: `serde.workspace = true` below another line of this form, and otherwise
   `serde = { workspace = true }` in a table such as `[dependencies]`. Everywhere else, it gets a header such as `[profile.dev]`.
 - If you type a table or a list for a text, as in `ymlio set Cargo.toml dependencies.serde '{ version = "1.0", features = ["derive"] }'`,
   it takes the place of the text, and a note says so. In YAML, it would stay a text.
 - `--yaml` reads the value as TOML here, the language of the file.
 - TOML has no null and no empty place for a table. If the last entry goes and the table has no line `[name]` of its own, the table goes too,
-  and a note says so.
+  and a note says so if its name was not only a part of `[name.other]`.
 - `delete` takes the comments directly above an entry with it, and for a whole table also the ones directly below its last line. Comments at
   the start of the file stay.
 - ymlio reads TOML 1.1. A program that only knows 1.0 can refuse a file that ymlio accepts.
