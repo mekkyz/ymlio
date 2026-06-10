@@ -219,6 +219,36 @@ note: cli/Cargo.toml: line 2: tracing is also at features.logs[0], nothing chang
 dry run, nothing was written (1 line removed, 5 stay exactly as they are)
 ```
 
+In a workspace, one command raises the versions of all its own packages, which are the ones with a `path`. A sign such as `=` stays in front
+of a version:
+
+<!-- file: workspace/Cargo.toml -->
+```toml
+[workspace.dependencies]
+shop-core = { version = "=1.4.0", path = "crates/core" }
+shop-web = { version = "1.4.0", path = "crates/web" }
+shop-tests = { path = "crates/tests" }
+serde = { version = "1.0", features = ["derive"] }
+```
+
+```console
+$ ymlio set workspace/Cargo.toml 'workspace.dependencies[**].version' 1.5.0 --where 'workspace.dependencies[**].path' --dry-run
+note: workspace/Cargo.toml: 1 version keeps the sign in front, as at workspace.dependencies.shop-core.version
+--- workspace/Cargo.toml
++++ workspace/Cargo.toml (changed)
+@@ -1,5 +1,5 @@
+ [workspace.dependencies]
+-shop-core = { version = "=1.4.0", path = "crates/core" }
+-shop-web = { version = "1.4.0", path = "crates/web" }
++shop-core = { version = "=1.5.0", path = "crates/core" }
++shop-web = { version = "1.5.0", path = "crates/web" }
+ shop-tests = { path = "crates/tests" }
+ serde = { version = "1.0", features = ["derive"] }
+dry run, nothing was written (2 lines changed, 3 stay exactly as they are)
+```
+
+`[**]` only changes what is there, and `[*]` would also give `shop-tests` a version.
+
 ymlio never goes online, so it does not know the newest version or the features of a package, and it does not change `Cargo.lock` or
 `uv.lock`. `cargo add`, `uv add` and `poetry add` do that.
 

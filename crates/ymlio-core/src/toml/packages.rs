@@ -49,6 +49,25 @@ pub(super) fn stands_beside_version(key: &str) -> bool {
     BESIDE_VERSION.contains(&key)
 }
 
+/// True for the version of a package, alone or in its table.
+fn is_version_of_package(path: &Path) -> bool {
+    let table = path.split_last().filter(|(_, last)| last.as_key() == Some("version"));
+    is_package(path) || table.is_some_and(|(table, _)| is_package(&table))
+}
+
+/// The new version behind the sign that the old one has, such as `=1.3.0`. `None` if there is no sign, or if the new one has its own.
+pub fn with_same_sign(path: &Path, old: &str, new: &str) -> Option<String> {
+    let is_version = |text: &str| {
+        text.starts_with(|first: char| first.is_ascii_digit())
+            && text
+                .chars()
+                .all(|sign| sign.is_ascii_alphanumeric() || matches!(sign, '.' | '-' | '+'))
+    };
+    let (sign, version) = old.split_at(old.find(|sign: char| sign.is_ascii_digit())?);
+    let is_right = matches!(sign.trim(), "=" | "^" | "~" | ">=") && is_version(version) && is_version(new);
+    (is_right && is_version_of_package(path)).then(|| format!("{sign}{new}"))
+}
+
 /// True for the list of requirements in a `pyproject.toml`, such as `project.dependencies` or `dependency-groups.dev`.
 pub(crate) fn has_requirements(path: &Path) -> bool {
     let keys: Vec<&str> = path.steps().iter().filter_map(Step::as_key).collect();
@@ -125,6 +144,25 @@ pub(super) fn note_about_features(tree: &Tree, path: &Path, after: &Tree) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_version_has_the_sign_of_the_old_one() {
+        for (path, old, new, expected) in [
+            ("dependencies.a.version", "=1.2.3", "1.3.0", Some("=1.3.0")),
+            ("workspace.dependencies.a", "~ 1.2", "1.3.0-rc.1", Some("~ 1.3.0-rc.1")),
+            ("dependencies.a.version", "1.2.3", "1.3.0", None),
+            ("dependencies.a.version", "=1.2.3", "^1.3.0", None),
+            ("dependencies.a.version", ">=1, <2", "1.3.0", None),
+            ("dependencies.a.version", ">1.2", "1.3.0", None),
+            ("dependencies.a.version", "=1.2.3", "a b", None),
+            ("dependencies.a.version", "=", "1", None),
+            ("dependencies.a.path", "=1", "2", None),
+            ("package.version", "=1", "2", None),
+        ] {
+            let path: Path = path.parse().unwrap();
+            assert_eq!(with_same_sign(&path, old, new).as_deref(), expected, "{path} {old}");
+        }
+    }
 
     #[test]
     fn a_requirement_has_the_name_of_its_package() {

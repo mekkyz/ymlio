@@ -101,5 +101,6 @@ pub use text::{Place, Span};
 pub use to_json::JsonWriter;
 pub use toml::{
     is_bare_toml_key, is_package_in_toml, is_toml_name, is_toml_value, parse_toml, reads_as_toml, with_double_quotes,
+    with_same_sign,
 };
 pub use tree::{Comment, Document, Kind, Node, NodeId, Style, TagPrefix, Token, TokenKind, Tree, Visit, Walk};

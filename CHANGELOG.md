@@ -23,7 +23,7 @@ What changed for users of ymlio, the newest version first.
   file, as in `target.'cfg(unix)'.dependencies.libc`.
 - In a `pyproject.toml`, `'project.dependencies[name=click]'` is the item about this package, such as `"click>=8.1"`. The first feature of a
   package in a `Cargo.toml` makes a table of its version, and a new package goes to its place if the others are in order
-  ([more](docs/toml.md#packages-of-rust-and-python)).
+  ([more](docs/toml.md#packages-of-rust-and-python)). One command can raise the versions of a whole workspace, and a `=` stays in front.
 - In an editor, `ymlio lsp` also shows the findings of `lint` in TOML files and renames keys there.
 - In an editor, `ymlio lsp` offers the keys and values that fit at the cursor, in objects of Kubernetes, Compose files, and workflows and
   actions of GitHub, also while the file has a mistake. If you ask about a key, it says what the key is for

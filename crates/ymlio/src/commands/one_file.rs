@@ -17,7 +17,7 @@ use crate::spelling::{Spelling, Word};
 use std::collections::HashSet;
 use ymlio_core::{
     Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Position, Problem, ReadAs, SetOptions,
-    SortOptions, Step, Tree,
+    SortOptions, Step, Tree, with_same_sign,
 };
 
 pub(super) struct FileChange {
@@ -691,6 +691,35 @@ impl Changing<'_> {
         }
     }
 
+    /// The value for each place. One version for many packages leaves the sign in front of each, such as `=`.
+    fn values_with_signs(
+        &self,
+        work: &Work,
+        now: &Tree,
+        places: &[(usize, Path)],
+        value: &str,
+        options: SetOptions,
+    ) -> Vec<((usize, Path), String)> {
+        let is_for_many = now.is_toml() && work.has_star() && options.read_as == ReadAs::LikeBefore;
+        let with_sign = |(document, path): &(usize, Path)| {
+            let old = now.find(*document, path).ok()?.value;
+            with_same_sign(path, &now.value(old), value)
+        };
+        let mut signs = Vec::new();
+        let values = places.iter().map(|place| {
+            let version = is_for_many.then_some(place).and_then(with_sign);
+            signs.extend(version.as_ref().map(|_| &place.1));
+            (place.clone(), version.unwrap_or_else(|| value.to_string()))
+        });
+        let values = values.collect();
+        if let [first, ..] = signs.as_slice() {
+            let (file, count) = (self.source.shown_name(), plural(signs.len(), "version"));
+            let verb = if signs.len() == 1 { "keeps" } else { "keep" };
+            say_note(format!("{file}: {count} {verb} the sign in front, as at {first}"));
+        }
+        values
+    }
+
     /// Writes one value in all these places and lists what changed.
     fn set(
         &self,
@@ -711,7 +740,8 @@ impl Changing<'_> {
             }
         }
         say_typed_break(self.source, now, &places, value, options);
-        let result = editor.set_in_documents(&places, value, options).map(drop);
+        let values = self.values_with_signs(work, now, &places, value, options);
+        let result = editor.set_each_in_documents(values, options).map(drop);
         result.map_err(|(document, problem)| {
             let stopped = named_place(&places, document, &problem.message);
             let (is_missing, needs_steps) = (problem.is_missing(), problem.code == "missing-steps");

@@ -307,6 +307,31 @@ fn a_package_has_the_same_path_in_every_form() {
 }
 
 #[test]
+fn one_version_for_many_packages_leaves_their_signs() {
+    let cargo = "[workspace.dependencies]\na = { version = \"=1.1.0\", path = \"a\" }\nb = { version = \"1.1.0\", path = \"b\" }\n\
+                 log = { version = \"0.4\" }\n\n[workspace.dependencies.c]\nversion = '~1.1.0'\npath = \"c\"\n";
+    let place = Workplace::new(&[("Cargo.toml", cargo)]);
+    let set = |more: &[&str], version: &str| {
+        let words = ["set", "Cargo.toml", "workspace.dependencies[*].version", version];
+        place.run(&[words.as_slice(), &["--where", "workspace.dependencies[*].path"], more].concat())
+    };
+    let note = "note: Cargo.toml: 2 versions keep the sign in front, as at workspace.dependencies.a.version";
+    set(&[], "1.2.0").says(0, &[note, "3 lines changed"]);
+    assert_eq!(place.read("Cargo.toml"), cargo.replace("1.1.0", "1.2.0"));
+    // a sign of its own, and one package alone
+    set(&[], "^1.3").says(0, &["3 lines changed"]);
+    assert_eq!(place.read("Cargo.toml").matches("^1.3").count(), 3);
+    place.write("Cargo.toml", cargo);
+    set(&["--text"], "1.2.0").says(0, &["3 lines changed"]);
+    assert_eq!(place.read("Cargo.toml").matches("\"1.2.0\"").count(), 2);
+    place.write("Cargo.toml", cargo);
+    place
+        .run(&["set", "Cargo.toml", "workspace.dependencies.a.version", "1.2.0"])
+        .says(0, &["1 line changed"]);
+    assert!(place.read("Cargo.toml").contains("a = { version = \"1.2.0\""));
+}
+
+#[test]
 fn changes_and_errors_can_be_json() {
     let place = place();
     let file = "one/Cargo.toml";
