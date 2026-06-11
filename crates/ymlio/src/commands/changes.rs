@@ -392,11 +392,12 @@ impl Changing<'_> {
                     let now = again.as_ref().unwrap_or(tree);
                     let creates = step.creates(request);
                     let found = request.choice.several(call, source, (now, tree), wanted, creates)?;
+                    let options = self.options_for(&found, value);
                     for (document, path) in &found {
-                        check_value(call, source, now, (*document, path), wanted, value, request.options)?;
+                        check_value(call, source, now, (*document, path), wanted, value, options)?;
                     }
-                    say_typed_break(source, now, &found, value, request.options);
-                    let result = editor.set_in_documents(&found, value, request.options).map(drop);
+                    say_typed_break(source, now, &found, value, options);
+                    let result = editor.set_in_documents(&found, value, options).map(drop);
                     result.map_err(|place| self.cannot_set(now, step, &found, place))?;
                 }
                 // a new tag goes through `prepare`

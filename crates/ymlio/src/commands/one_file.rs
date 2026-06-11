@@ -331,6 +331,13 @@ fn only_deeper(call: &Call, request: &Request, spelling: &Spelling, condition: &
     Some(failure.tip(same().unwrap_or_else(|| TAKE_AWAY.into())).tip(deeper))
 }
 
+/// Cargo takes only texts in the `[env]` of its own settings. Other programs also take `true` in a table with this name.
+fn is_variable_of_cargo(file: &str, path: &Path) -> bool {
+    let keys: Option<Vec<&str>> = path.steps().iter().map(Step::as_key).collect();
+    let is_variable = matches!(keys.as_deref(), Some(["env", _] | ["env", _, "value"]));
+    is_variable && std::path::absolute(file).is_ok_and(|place| place.ends_with(".cargo/config.toml"))
+}
+
 impl Changing<'_> {
     /// The new text of the file, `None` if nothing in it changes.
     pub(super) fn prepare(&self, count: &mut Count) -> Result<Option<FileChange>> {
@@ -691,6 +698,17 @@ impl Changing<'_> {
         }
     }
 
+    /// How to read a value for these places. Every single one is a text where Cargo takes no other.
+    pub(super) fn options_for(&self, places: &[(usize, Path)], value: &str) -> SetOptions {
+        let mut options = self.request.options;
+        let is_open = value.starts_with(['{', '[', '"', '\'']);
+        let is_variable = |(_, path): &(usize, Path)| is_variable_of_cargo(&self.source.name, path);
+        if options.read_as == ReadAs::LikeBefore && !is_open && places.iter().all(is_variable) {
+            options.read_as = ReadAs::Text;
+        }
+        options
+    }
+
     /// The value for each place. One version for many packages leaves the sign in front of each, such as `=`.
     fn values_with_signs(
         &self,
@@ -732,7 +750,7 @@ impl Changing<'_> {
         let Work::Set { wanted, value } = work else {
             return Ok(Vec::new());
         };
-        let options = self.request.options;
+        let options = self.options_for(&places, value);
         for (document, path) in &places {
             // whether a key of an entry is a mistake was already checked for all entries together
             if !work.has_star() || now.find(*document, path).is_ok() {

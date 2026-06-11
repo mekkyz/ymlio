@@ -332,6 +332,41 @@ fn one_version_for_many_packages_leaves_their_signs() {
 }
 
 #[test]
+fn cargo_has_only_texts_for_variables() {
+    let start = "[env]\nA = \"x\"\nB = { value = \"x\", force = true }\n";
+    let place = Workplace::new(&[(".cargo/config.toml", start), ("Makefile.toml", "[env]\nA = true\n")]);
+    let set = |file: &str, words: &[&str]| {
+        place.run(&[&["set", file], words].concat()).says(0, &["changed"]);
+    };
+    set(
+        ".cargo/config.toml",
+        &[
+            "env.C",
+            "true",
+            "env.A",
+            "false",
+            "env.B.value",
+            "1",
+            "env.B.force",
+            "false",
+        ],
+    );
+    let expected = "[env]\nA = \"false\"\nB = { value = \"1\", force = false }\nC = \"true\"\n";
+    assert_eq!(place.read(".cargo/config.toml"), expected);
+    set(".cargo/config.toml", &["env.D", "{ value = \"a\", relative = true }"]);
+    assert!(
+        place
+            .read(".cargo/config.toml")
+            .ends_with("D = { value = \"a\", relative = true }\n")
+    );
+    set(".cargo/*.toml", &["env.C", "1.0"]);
+    assert!(place.read(".cargo/config.toml").contains("C = \"1.0\"\n"));
+    // cargo-make and others take it
+    set("Makefile.toml", &["env.B", "false"]);
+    assert_eq!(place.read("Makefile.toml"), "[env]\nA = true\nB = false\n");
+}
+
+#[test]
 fn changes_and_errors_can_be_json() {
     let place = place();
     let file = "one/Cargo.toml";

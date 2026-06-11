@@ -323,7 +323,8 @@ The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a
   key, is written as a text. `1.5` for a new key becomes a number, and a note says so. `--text` makes a text of it.
 - A version is a text, also without `--text`, because Cargo and the tools of Python take no number there. This counts for a new entry in a
   table such as `[dependencies]` or `[dev-dependencies]`, and for new keys such as `edition`, `rust-version` and `python_version`. The same
-  counts for a number in `[env]` or `[build.environment]`, such as `NODE_VERSION`.
+  counts for a number in `[env]` or `[build.environment]`, such as `NODE_VERSION`. In `.cargo/config.toml`, `true` is a text there too,
+  because Cargo takes nothing else. Other programs take `true` in a table with this name.
 - With `--create`, a new table looks like the ones beside it: `serde.workspace = true` below another line of this form, and otherwise
   `serde = { workspace = true }` in a table such as `[dependencies]`. Everywhere else, it gets a header such as `[profile.dev]`.
 - If you type a table or a list for a text, as in `ymlio set Cargo.toml dependencies.serde '{ version = "1.0", features = ["derive"] }'`,
