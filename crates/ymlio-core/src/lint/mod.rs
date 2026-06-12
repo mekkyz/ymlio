@@ -19,6 +19,7 @@ use crate::gitlab::line_key;
 use crate::lines::{lines, slice};
 use crate::parser::template::has_marks;
 use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, parse_json, parse_with};
+use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
 use crate::reader::{Meaning, read};
 use crate::suggest::closest;
@@ -40,6 +41,9 @@ pub trait AnyRule: Copy + PartialEq + fmt::Display + 'static {
     /// Keeps the findings on GitHub apart from the ones with other rules.
     const CATEGORY: Option<&'static str> = None;
 
+    /// The stable name.
+    fn name(self) -> &'static str;
+
     /// What the rule finds, in a few words.
     fn summary(self) -> &'static str;
 
@@ -57,6 +61,10 @@ pub trait AnyRule: Copy + PartialEq + fmt::Display + 'static {
 
 impl AnyRule for Rule {
     const RULES: &'static [Rule] = &Rule::ALL;
+
+    fn name(self) -> &'static str {
+        self.name()
+    }
 
     fn summary(self) -> &'static str {
         self.summary()
@@ -276,6 +284,43 @@ impl FromStr for Rule {
     }
 }
 
+/// What was meant by a key or a value with a typing mistake.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Meant {
+    /// The right name.
+    pub name: String,
+    /// The whole key or value with it, such as `data:/var/lib` for the volume `data`.
+    pub text: String,
+}
+
+/// A key that a map has to have.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MissingKey {
+    /// Its name.
+    pub name: String,
+    /// The only value that the schema allows, or its default.
+    pub value: Option<String>,
+    /// True if this value is a text, and not a number or a switch.
+    pub is_text: bool,
+    /// True if the value is only the default, and others are allowed too.
+    pub is_default: bool,
+}
+
+/// What repairs a finding.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Cure {
+    /// Another name, because this one is probably a typing mistake.
+    Name(Meant),
+    /// Quotes around the value.
+    Quotes,
+    /// These keys are missing in the map.
+    Keys(Vec<MissingKey>),
+    /// The key belongs to a map around this one, where it has this path.
+    Around(Path),
+    /// The entries below an empty value belong into it.
+    Inside,
+}
+
 /// One finding.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Finding<AnyRule = Rule> {
@@ -289,10 +334,22 @@ pub struct Finding<AnyRule = Rule> {
     pub message: String,
     /// One sentence on what to do.
     pub fix: String,
+    /// What repairs it, if only one thing does.
+    pub cure: Option<Cure>,
     /// The line hash of GitHub code scanning, set by [`lint`] but not by [`check`].
     pub line_hash: String,
     /// The [`line_key`] of the line, set by [`lint`] but not by [`check`].
     pub line_key: u64,
+}
+
+impl<AnyRule> Finding<AnyRule> {
+    /// The right name for a typing mistake.
+    pub fn meant(&self) -> Option<&Meant> {
+        match &self.cure {
+            Some(Cure::Name(meant)) => Some(meant),
+            _ => None,
+        }
+    }
 }
 
 /// The result for one file.
@@ -401,7 +458,7 @@ pub fn lint_all(content: &[u8], json: Json, ignored: &[Rule]) -> Report {
             let place = mark.and_then(|mark| mark.place);
             let mut findings = if place.is_some() { check(&template) } else { Vec::new() };
             findings.retain(|finding| Some(finding.place) == place && !is_ignored(finding));
-            add_line_hashes(text, &mut findings);
+            add_line_hashes(&template, &mut findings);
             if findings.is_empty() {
                 return only_notes(&template, problem.place, ignored);
             }
@@ -420,7 +477,7 @@ pub fn lint_all(content: &[u8], json: Json, ignored: &[Rule]) -> Report {
         None => (check(&tree), notes::notes(&tree)),
     };
     findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(&tree, finding));
-    add_line_hashes(text, &mut findings);
+    add_line_hashes(&tree, &mut findings);
     Report {
         findings,
         notes,
@@ -453,24 +510,21 @@ pub fn lint_toml(content: &[u8], ignored: &[Rule]) -> Result<Report> {
 /// Like [`lint_all`] for TOML.
 pub fn lint_all_toml(content: &[u8], ignored: &[Rule]) -> Report {
     let mut report = Report::default();
-    let text = match decode(content) {
-        Ok(text) => {
-            let tree = parse_toml(text);
+    let text = decode(content);
+    let tree = parse_toml(text.as_ref().copied().unwrap_or_default());
+    match text {
+        Ok(_) => {
             let exceptions = Exceptions::read(&tree);
             report.findings = check(&tree);
             report.findings.retain(|finding| !exceptions.allows(&tree, finding));
             if tree.problems().is_empty() {
                 report.wrong_comments = exceptions.wrong_names;
             }
-            text
         }
-        Err(problem) => {
-            report.findings.push(unreadable(&problem));
-            ""
-        }
-    };
+        Err(problem) => report.findings.push(unreadable(&problem)),
+    }
     report.findings.retain(|finding| !ignored.contains(&finding.rule));
-    add_line_hashes(text, &mut report.findings);
+    add_line_hashes(&tree, &mut report.findings);
     report
 }
 
@@ -502,22 +556,19 @@ fn note_about_rule(problem: Problem) -> Note {
     problem.place.map_or(note.clone(), |place| note.at(place))
 }
 
-pub(crate) fn add_line_hashes<Rule>(text: &str, findings: &mut [Finding<Rule>]) {
+pub(crate) fn add_line_hashes<Rule>(tree: &Tree, findings: &mut [Finding<Rule>]) {
     if findings.is_empty() {
         return;
     }
-    let hashes = line_hash::line_hashes(text);
-    let texts: Vec<&str> = lines(text).collect();
-    // many findings can be in one long line
-    let mut last = (0, 0);
+    let text = tree.text();
+    // each document of a file asks for them
+    let marks = tree.line_marks.get_or_init(|| {
+        let keys = lines(text).map(line_key).chain(std::iter::repeat(line_key("")));
+        line_hash::line_hashes(text).into_iter().zip(keys).collect()
+    });
     for finding in findings {
-        let line = finding.place.line;
-        let hash = hashes.get(line - 1);
-        finding.line_hash = hash.cloned().unwrap_or_default();
-        if last.0 != line {
-            last = (line, line_key(texts.get(line - 1).copied().unwrap_or_default()));
-        }
-        finding.line_key = last.1;
+        let mark = marks.get(finding.place.line - 1).cloned();
+        (finding.line_hash, finding.line_key) = mark.unwrap_or_else(|| (String::new(), line_key("")));
     }
 }
 
@@ -571,6 +622,7 @@ fn about_the_file(place: Place, message: impl Into<String>, fix: &str) -> Findin
         end: place,
         message: message.into(),
         fix: fix.into(),
+        cure: None,
         line_hash: String::new(),
         line_key: 0,
     }
@@ -606,6 +658,7 @@ struct Trap {
     span: Span,
     message: String,
     fix: String,
+    needs_quotes: bool,
 }
 
 struct Open<'tree> {
@@ -642,7 +695,15 @@ impl<'tree> Linter<'tree, '_> {
             span,
             message: message.into(),
             fix: fix.into(),
+            needs_quotes: false,
         });
+    }
+
+    /// For the last finding.
+    fn mark_quotes(&mut self, needs_quotes: bool) {
+        if let Some(trap) = self.traps.last_mut() {
+            trap.needs_quotes = needs_quotes;
+        }
     }
 
     fn check_syntax(&mut self) {
@@ -733,6 +794,7 @@ impl<'tree> Linter<'tree, '_> {
                     message,
                     format!("Write {quote}{shown}{quote} in quotes."),
                 );
+                self.mark_quotes(!is_key);
                 walk.leave_out(id);
                 continue;
             }
@@ -793,6 +855,7 @@ impl<'tree> Linter<'tree, '_> {
                 && !(rule == Rule::LostZero && list.is_some_and(|(list, key)| self.has_amounts(list, key)))
             {
                 self.add(rule, node.span, message, fix);
+                self.mark_quotes(!is_key && plain::has_only_quotes(rule, &tree.value(id), &reading));
             }
         }
     }
@@ -972,6 +1035,7 @@ impl<'tree> Linter<'tree, '_> {
                     end: self.lines.place_behind(text, place, trap.span.end as usize),
                     message: trap.message,
                     fix: trap.fix,
+                    cure: trap.needs_quotes.then_some(Cure::Quotes),
                     line_hash: String::new(),
                     line_key: 0,
                 }

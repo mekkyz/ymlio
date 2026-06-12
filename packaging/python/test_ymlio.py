@@ -38,6 +38,8 @@ def install(*arguments, python=sys.executable):
     subprocess.run([*pip, *arguments, *WHEELS.iterdir()], check=True)
 
 
+# only a release writes the right file
+registries.LICENSE_FILES["THIRD-PARTY-LICENSES"] = ROOT / "LICENSE"
 registries.wheel(VERSION, TARGET, PROGRAM, (ROOT / "target" / "debug" / PROGRAM).read_bytes(), WHEELS)
 install("--target", str(SITE))
 sys.path.insert(0, str(SITE))

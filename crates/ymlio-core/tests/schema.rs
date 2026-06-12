@@ -461,6 +461,20 @@ fn a_variable_can_be_any_value() {
 }
 
 #[test]
+fn a_text_or_a_list_is_no_schema() {
+    for (text, is_schema) in [
+        ("a text\n", false),
+        ("- type: object\n", false),
+        ("5\n", false),
+        ("true\n", true),
+        ("{}\n", true),
+    ] {
+        let tree = parse(text);
+        assert_eq!(Schema::new(&[("", &tree)], Draft::Of2020).is_ok(), is_schema, "{text}");
+    }
+}
+
+#[test]
 fn a_placeholder_can_be_any_value() {
     let schema = "additionalProperties: false
 properties: {a: {type: integer}, b: {type: string}, c: {type: array, items: {type: object}}, d: {type: boolean}}
@@ -470,11 +484,14 @@ properties: {a: {type: integer}, b: {type: string}, c: {type: array, items: {typ
         "b: [YOUR_BASE64_KEY]\n",
         "b: {$IMAGE}\nc: {SUBST_ITEMS: \"\"}\n",
         "c: [SUBST_RULE]\nSUBST_MORE: \"\"\n",
+        "a: <your number>\nd: <YOUR-SWITCH>\n",
     ] {
         assert_eq!(findings(schema, text), [""; 0], "{text}");
     }
     for text in [
         "a: NUMBER\n",
+        "a: <>\n",
+        "a: <b> c\n",
         "b: [YOUR_KEY, a]\n",
         "b: {YOUR_KEY: 1}\n",
         "NODE_ENV: x\n",
@@ -674,7 +691,7 @@ spec: {replcias: 2}
 apiVersion: v1
 kind: List
 items:
-  - {apiVersion: apps/v1, kind: Deployment, specs: {}}
+  - {apiVersion: apps/v1, kind: Deployment, specs: {}, metadata: {name: b}}
   - {apiVersion: shop.com/v1, kind: Shop}
 ---
 # nothing
@@ -696,6 +713,17 @@ name: no object
         .map(|(kind, place)| (kind.as_str(), place.line))
         .collect();
     assert_eq!(without, [("shop.com/v1 Shop", 10)]);
+}
+
+#[test]
+fn a_typing_mistake_comes_with_the_right_name() {
+    let text = "apiVersion: apps/v1\nkind: Deployment\nspec: {replcias: 2, zebra: 1}\n";
+    let found = compared(&[KINDS], text);
+    let meant = found
+        .findings
+        .iter()
+        .map(|finding| finding.meant().map(|meant| meant.name.as_str()));
+    assert_eq!(meant.collect::<Vec<_>>(), [Some("replicas"), None]);
 }
 
 #[test]
@@ -733,6 +761,49 @@ spec: {group: example.com, names: {kind: Shop}, versions: [{name: v1, schema: {o
 }
 
 #[test]
+fn the_api_server_adds_values_of_a_definition_before_it_compares() {
+    let definition = "kind: CustomResourceDefinition
+spec:
+  group: a.com
+  names: {kind: Shop}
+  versions:
+    - name: v1
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            metadata: {type: object, properties: {name: {type: string, maxLength: 5}}}
+            spec:
+              type: object
+              required: [size, port]
+              properties:
+                size: {type: integer, default: 1}
+                port: {type: integer}
+                type: {type: string, default: ip}
+              oneOf:
+                - properties: {type: {enum: [ip]}}
+                - properties: {type: {enum: [name]}}
+              not: {properties: {type: {enum: [host]}}}
+";
+    let lines = |rest: &str| -> Vec<String> {
+        let found = compared(
+            &[KINDS, definition],
+            &format!("apiVersion: a.com/v1\nkind: Shop\n{rest}\n"),
+        );
+        found.findings.iter().map(line).collect()
+    };
+    assert_eq!(lines("spec: {port: 1}"), [""; 0]);
+    assert_eq!(lines("spec: {port: 1, type: name}"), [""; 0]);
+    assert_eq!(lines("spec: {port: 1, type: host}").len(), 2);
+    assert_eq!(
+        lines("spec: {}"),
+        ["3:1 spec needs the key port. Add it. (missing-key)"]
+    );
+    assert_eq!(lines("metadata: {name: a, labels: {}}"), [""; 0]);
+    assert_eq!(lines("metadata: {name: abcdef, lables: {}}").len(), 2);
+}
+
+#[test]
 fn a_list_of_objects_that_contains_itself_comes_to_an_end() {
     let wrong = "{apiVersion: apps/v1, kind: Deployment, spec: {}, specs: {}}";
     let list = |items: &str| format!("{{apiVersion: v1, kind: List, items: [{items}]}}");
@@ -744,6 +815,17 @@ fn a_list_of_objects_that_contains_itself_comes_to_an_end() {
     assert_eq!((found.findings.len(), found.objects), (1, 1));
     let deep = (0..20_000).fold(wrong.to_string(), |inner, _| list(&inner));
     assert_eq!(compared(&[KINDS], &deep).findings.len(), 1);
+}
+
+#[test]
+fn a_mistake_in_each_of_many_objects_is_found_quickly() {
+    let start = std::time::Instant::now();
+    let documents = "apiVersion: apps/v1\nkind: Deployment\nspec: {replcias: 1}\n---\n".repeat(3_000);
+    assert_eq!(compared(&[KINDS], &documents).findings.len(), 3_000);
+    let items = "- {apiVersion: apps/v1, kind: Deployment, spec: {replcias: 1}}\n".repeat(20_000);
+    let list = format!("apiVersion: v1\nkind: List\nitems:\n{items}");
+    assert_eq!(compared(&[KINDS], &list).findings.len(), 20_000);
+    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
 }
 
 #[test]
@@ -764,14 +846,25 @@ fn null_is_no_value_for_kubernetes() {
         let found = compared(&[KINDS], &format!("{start}{rest}"));
         found.findings.iter().map(line).collect()
     };
-    assert_eq!(lines("spec: {replicas: null}\nmetadata:\n"), [""; 0]);
-    let expected = "3:6 spec is empty, but it has to be a map. Add the value, or remove the key. (wrong-type)";
-    assert_eq!(lines("spec:\n"), [expected]);
-    assert_eq!(lines("spec: {replica: null}\n").len(), 1);
-    let encrypted = "spec: {replicas: ENC[x]}\nsops: {version: 3}\nmetadata: {sops: 1}\n";
+    let name = "metadata: {name: a, labels: null}\n";
+    assert_eq!(lines(&format!("spec: {{replicas: null}}\n{name}")), [""; 0]);
+    let expected = "4:6 spec is empty, but it has to be a map. Add the value, or remove the key. (wrong-type)";
+    assert_eq!(lines(&format!("{name}spec:\n")), [expected]);
+    assert_eq!(lines(&format!("spec: {{replica: null}}\n{name}")).len(), 1);
+    let encrypted = "spec: {replicas: ENC[x]}\nsops: {version: 3}\nmetadata: {name: a, sops: 1}\n";
     assert_eq!(lines(encrypted).len(), 2, "{:?}", lines(encrypted));
     // a patch for Kustomize names only what changes
     assert_eq!(lines("$patch: delete\n"), [""; 0]);
+}
+
+#[test]
+fn a_schema_can_say_that_null_is_no_value() {
+    let schema = "x-null-is-nothing: true\nproperties:\n  a: {type: list}\n  b: {type: string}\nrequired: [b]\nadditionalProperties: false\n"
+        .replace("list", "array");
+    assert_eq!(findings(&schema, "a:\nb: x\n"), [""; 0]);
+    let expected = "2:3 b is empty, but it has to be a text. Add the value, or remove the key. (wrong-type)";
+    assert_eq!(findings(&schema, "a: []\nb:\n"), [expected]);
+    assert_eq!(findings(&schema, "b: x\nc:\n").len(), 1);
 }
 
 #[test]
@@ -845,7 +938,10 @@ fn a_template_that_writes_the_kind_leaves_the_object_out() {
         let found = compared(&[KINDS], &format!("{start}specs: 1\n"));
         assert_eq!((found.findings.len(), found.objects, found.open), (0, 0, 1), "{start}");
     }
-    let found = compared(&[KINDS], "apiVersion: {{ .v }}\nkind: Deployment\nspecs: 1\n");
+    let found = compared(
+        &[KINDS],
+        "apiVersion: {{ .v }}\nkind: Deployment\nmetadata: {name: a}\nspecs: 1\n",
+    );
     assert_eq!((found.findings.len(), found.objects, found.open), (1, 1, 0));
 }
 

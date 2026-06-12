@@ -27,16 +27,18 @@ pub(super) struct Fit {
 #[derive(Default)]
 pub(super) struct Schemas {
     pub ignored: Vec<Rule>,
-    /// The folders that the editor has open, as they are without links.
+    /// The folders that the editor has open, as it names them.
+    open: Vec<PathBuf>,
+    /// The same ones without links.
     folders: Vec<PathBuf>,
-    /// The same ones and the names that the editor has for them, in small letters.
+    /// All these names in small letters.
     names: Vec<PathBuf>,
     /// For questions about one place. A check needs new ones, because they remember what they have seen.
     known: OnceCell<Option<Judges<'static>>>,
 }
 
 fn built_in() -> &'static [(BuiltIn, Tree<'static>)] {
-    static TREES: OnceLock<[(BuiltIn, Tree<'static>); 4]> = OnceLock::new();
+    static TREES: OnceLock<[(BuiltIn, Tree<'static>); BuiltIn::ALL.len()]> = OnceLock::new();
     TREES.get_or_init(|| BuiltIn::ALL.map(|schema| (schema, parse(schema.text()))))
 }
 
@@ -44,21 +46,32 @@ impl Schemas {
     /// Reads `initialize`.
     pub(super) fn open_folders(&mut self, message: Field) {
         let get = |name: &str| message.get(name).and_then(Field::text);
-        let folders = message.get("params.workspaceFolders").map(Field::items);
-        let folders = folders.unwrap_or_default().into_iter();
-        let mut folders: Vec<PathBuf> = folders
-            .filter_map(|folder| place_of(&folder.get("uri")?.text()?, cfg!(windows)))
-            .map(PathBuf::from)
-            .collect();
-        if folders.is_empty() {
+        self.open = folders_in(message.get("params.workspaceFolders"));
+        if self.open.is_empty() {
             let root = get("params.rootUri").and_then(|uri| place_of(&uri, cfg!(windows)));
-            folders.extend(root.or_else(|| get("params.rootPath")).map(PathBuf::from));
+            let root = root
+                .or_else(|| get("params.rootPath"))
+                .map(|root| plain(Path::new(&root)));
+            self.open.extend(root);
         }
+        self.look_at_folders();
+    }
+
+    /// Reads `workspace/didChangeWorkspaceFolders`.
+    pub(super) fn change_folders(&mut self, message: Field) {
+        let gone = folders_in(message.get("params.event.removed"));
+        self.open.retain(|folder| !gone.contains(folder));
+        self.open.extend(folders_in(message.get("params.event.added")));
+        self.look_at_folders();
+    }
+
+    fn look_at_folders(&mut self) {
         // every path is in an empty one
-        folders.retain(|folder| folder.is_absolute());
-        self.folders = folders.iter().filter_map(|folder| folder.canonicalize().ok()).collect();
-        let names = folders.iter().map(|folder| plain(folder)).chain(self.folders.clone());
-        self.names = names.map(|name| in_small_letters(&name)).collect();
+        self.open.retain(|folder| folder.is_absolute());
+        let real = self.open.iter().filter_map(|folder| folder.canonicalize().ok());
+        self.folders = real.collect();
+        let names = self.open.iter().chain(&self.folders);
+        self.names = names.map(|name| in_small_letters(name)).collect();
     }
 
     pub(super) fn check(&self, uri: &str, text: &str, json: Json) -> Fit {
@@ -153,9 +166,16 @@ impl Schemas {
     }
 }
 
+/// A list of `WorkspaceFolder`s.
+fn folders_in(list: Option<Field>) -> Vec<PathBuf> {
+    let folders = list.map(Field::items).unwrap_or_default().into_iter();
+    let places = folders.filter_map(|folder| place_of(&folder.get("uri")?.text()?, cfg!(windows)));
+    places.map(|place| plain(Path::new(&place))).collect()
+}
+
 /// The path behind an address such as `file:///home/a%20b/web.yml` or `file:///c%3A/web.yml`. `None` for a text without a file. A
 /// file on another computer gets a path such as `//server/share/web.yml`, which only Windows can open.
-fn place_of(uri: &str, is_windows: bool) -> Option<String> {
+pub(crate) fn place_of(uri: &str, is_windows: bool) -> Option<String> {
     let place = without_escapes(uri.strip_prefix("file://")?)?;
     let has_drive = |place: &str| matches!(place.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic());
     let (host, path) = place.split_at(place.find(['/', '\\']).unwrap_or(place.len()));

@@ -276,7 +276,7 @@ fn the_flags_of_version_1_3_work_or_say_why_not() {
     place
         .run(&["get", file, "package.name", "--document", "1"])
         .expect(0, "one\n", &[]);
-    place.run(&["delete", file, "--document", "1"]).says(
+    place.run(&["delete", file, "--document", "1", "--whole"]).says(
         2,
         &["one/Cargo.toml: a TOML file has only one document, and that is the whole file"],
     );

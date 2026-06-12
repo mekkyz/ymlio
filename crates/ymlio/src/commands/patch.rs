@@ -99,7 +99,8 @@ fn patched(call: &Call, source: &Source, patch: &Source, choice: &Choice, has_js
 
 /// Names the removed keys that `<<` still brings, unless a path can lead to another place now.
 fn still_there_after(before: &Tree, changed: &Changed) -> Option<Note> {
-    if !changed.text.contains("<<") {
+    let has_deleted = changed.changes.iter().any(|change| change.action == Action::Delete);
+    if !has_deleted || !changed.text.contains("<<") {
         return None;
     }
     let after = before.read_again(&changed.text);
@@ -134,7 +135,7 @@ fn still_there_after(before: &Tree, changed: &Changed) -> Option<Note> {
             deleted.push(place);
         }
     }
-    still_there(before, &changed.text, deleted.iter())
+    still_there(&after, deleted.iter())
 }
 
 /// For the operations themselves in place of a file.

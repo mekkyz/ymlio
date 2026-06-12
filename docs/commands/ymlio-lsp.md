@@ -10,7 +10,7 @@ An editor starts this command and talks to it over standard input and output, in
 
 The findings are the ones of `ymlio lint` and `ymlio validate`, and a comment such as `# ymlio: ignore boolean-word` counts here too. ymlio never goes online, and a schema that a file names is only read from the folder that is open.
 
-At a mistake the editor offers the possible repairs, and at a word such as no the quotes, true or false, or a comment that allows it. Nothing changes before you choose one, and only the editor writes the file. If you ask your editor about a value, it shows what `ymlio why` says. It can also rename a key, as `ymlio rename` does.
+At a mistake the editor offers the possible repairs, and at a word such as no the quotes, true or false, or a comment that allows it. At a key such as replcias, it offers the right one. Nothing changes before you choose one, and only the editor writes the file. If you ask your editor about a value, it shows what `ymlio why` says. It can also rename a key, as `ymlio rename` does.
 
 In a file that `ymlio validate` knows by itself, the editor also offers the keys and values that fit at the cursor, and says what a key is for.
 

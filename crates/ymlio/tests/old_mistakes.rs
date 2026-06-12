@@ -384,6 +384,8 @@ fn the_schemas_bring_their_licence() {
         "Copyright 2013-2018 Docker, Inc.",
         "Copyright (c) 2019 GitHub",
         "Copyright GitHub",
+        "Copyright (c) 2011-present GitLab Inc.",
+        "Copyright 2015-Current Mads Kristensen and Contributors",
         "Permission is hereby granted, free of charge",
     ] {
         assert!(notice.contains(owner), "{owner} is not in NOTICE");

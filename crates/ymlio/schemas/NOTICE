@@ -10,14 +10,21 @@ compose.json and compose-words.txt: The Compose Specification, Copyright 2020 Th
 Copyright 2013-2018 Docker, Inc.
 https://github.com/compose-spec/compose-spec
 
-github-workflow.json, github-workflow-words.txt, github-action.json and github-action-words.txt have the MIT License. They come from
-two projects:
+helm-chart.json, helm-chart-words.txt, github-dependabot.json and github-dependabot-words.txt: JSON Schema Store
+Copyright 2015-Current Mads Kristensen and Contributors
+https://github.com/SchemaStore/schemastore
+
+github-workflow.json, github-workflow-words.txt, github-action.json, github-action-words.txt, gitlab-ci.json and gitlab-ci-words.txt
+have the MIT License. The ones for GitHub come from the first two of these projects, the ones for GitLab from the third:
 
 GitHub Actions Runner, Copyright (c) 2019 GitHub
 https://github.com/actions/runner
 
 GitHub Actions Language Services, Copyright GitHub
 https://github.com/actions/languageservices
+
+GitLab FOSS, Copyright (c) 2011-present GitLab Inc.
+https://gitlab.com/gitlab-org/gitlab-foss
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

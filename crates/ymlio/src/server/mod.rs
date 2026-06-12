@@ -4,6 +4,7 @@ mod actions;
 mod completion;
 mod findings;
 mod hover;
+mod keys;
 mod message;
 mod rename;
 mod schemas;
@@ -11,9 +12,10 @@ mod schemas;
 mod wild;
 
 use crate::failure::Answer;
-use actions::{Kept, closest};
+use actions::{Found, Kept, closest};
 use findings::{Abilities, Shown};
 use message::{Field, Incoming, Places, parse, read, repaired};
+pub(crate) use schemas::place_of;
 use schemas::{Fit, Schemas};
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -92,6 +94,7 @@ struct OpenText {
     text: String,
     /// What an editor asks for again at every move of the cursor.
     report: Option<Report>,
+    fit: Option<Fit>,
     offers: Kept,
 }
 
@@ -218,9 +221,14 @@ impl Server {
                     Abilities { asks_first: true, .. } => r#","renameProvider":{"prepareProvider":true}"#,
                     _ => r#","renameProvider":true"#,
                 };
+                let folders = if self.abilities.has_folders {
+                    r#","workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}}"#
+                } else {
+                    ""
+                };
                 let completion = r#""completionProvider":{"triggerCharacters":[" "]}"#;
                 let sync = r#""textDocumentSync":{"openClose":true,"change":1}"#;
-                let abilities = format!(r#"{{{sync},"hoverProvider":true,{completion}{actions}{rename}}}"#);
+                let abilities = format!(r#"{{{sync},"hoverProvider":true,{completion}{actions}{rename}{folders}}}"#);
                 let server = format!(r#"{{"name":"ymlio","version":{version}}}"#);
                 success(id, &format!(r#"{{"capabilities":{abilities},"serverInfo":{server}}}"#))
             }
@@ -305,6 +313,11 @@ impl Server {
             self.unchecked.clear();
             return Vec::new();
         }
+        if method == "workspace/didChangeWorkspaceFolders" && self.state == State::Running {
+            self.schemas.change_folders(message);
+            self.check_again();
+            return Vec::new();
+        }
         let document = message.get("params.textDocument");
         let get = |name| document.and_then(|document| document.get(name));
         let Some(uri) = get("uri").and_then(Field::text) else {
@@ -332,6 +345,7 @@ impl Server {
                 version,
                 text,
                 report: None,
+                fit: None,
                 offers: Kept::default(),
             };
             self.texts.insert(uri.clone(), Some(open));
@@ -349,6 +363,18 @@ impl Server {
         vec![findings]
     }
 
+    /// Compares all open texts again, because other schemas can be read now.
+    fn check_again(&mut self) {
+        for (uri, open) in &mut self.texts {
+            let Some(open) = open else { continue };
+            open.fit = None;
+            open.offers = Kept::default();
+            if !self.unchecked.contains(uri) {
+                self.unchecked.push(uri.clone());
+            }
+        }
+    }
+
     fn findings(&mut self, uri: &str) -> Option<String> {
         let language = self.language_of(uri);
         let open = self.texts.get_mut(uri)?.as_mut()?;
@@ -361,13 +387,15 @@ impl Server {
                 (self.check)(text, language.json, &self.ignored)
             }
         });
-        let fit = if language.is_toml {
-            Fit::default()
-        } else {
-            self.schemas.check(uri, &open.text, language.json)
-        };
+        let fit = open.fit.get_or_insert_with(|| {
+            if language.is_toml {
+                Fit::default()
+            } else {
+                self.schemas.check(uri, &open.text, language.json)
+            }
+        });
         let shown = Shown::new(uri, (&open.text, language), &places, self.abilities);
-        Some(published(uri, Some(open.version), &shown.all(report, &fit)))
+        Some(published(uri, Some(open.version), &shown.all(report, fit)))
     }
 
     fn hover(&self, message: Field) -> Option<String> {
@@ -423,16 +451,23 @@ impl Server {
         let report = open
             .report
             .get_or_insert_with(|| (self.check)(text.as_bytes(), language.json, &self.ignored));
-        let here: Vec<&Finding> = report
-            .findings
-            .iter()
-            .filter(|finding| finding.place.line - 1 == line)
-            .collect();
+        let fit = open.fit.get_or_insert_with(|| {
+            if language.is_toml {
+                Fit::default()
+            } else {
+                self.schemas.check(&uri, text, language.json)
+            }
+        });
+        let of_lint = report.findings.iter().filter(|finding| finding.place.line - 1 == line);
+        let of_lint: Vec<&Finding> = of_lint.collect();
+        let of_validate = fit.findings.iter().filter(|finding| finding.place.line - 1 == line);
+        let here = of_lint.iter().copied().map(Found::Lint);
+        let here: Vec<Found> = here.chain(of_validate.map(Found::Schema)).collect();
         let places = Places::new(text);
         let closest = closest(text, &here, places.offset(line, character).unwrap_or_default());
-        let shown = Shown::new(&uri, (text, language), &places, self.abilities).with_first_keys(&here);
+        let shown = Shown::new(&uri, (text, language), &places, self.abilities).with_first_keys(&of_lint);
         let place = (line, open.version);
-        Some(open.offers.offers(place, &here, &closest, &shown))
+        Some(open.offers.offers(place, &here, &closest, (&shown, &self.schemas)))
     }
 }
 

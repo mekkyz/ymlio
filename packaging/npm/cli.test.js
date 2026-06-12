@@ -27,6 +27,8 @@ root, version, program, output = sys.argv[1:]
 sys.dont_write_bytecode = True
 sys.path.insert(0, root + "/packaging")
 import registries
+# only a release writes the right file
+registries.LICENSE_FILES["THIRD-PARTY-LICENSES"] = registries.ROOT / "LICENSE"
 data = pathlib.Path(root, "target/debug", program).read_bytes()
 target = next(name for name, (system, chip, _) in registries.TARGETS.items() if f"{system}-{chip}" == "${SYSTEM}")
 registries.npm(version, {target: (program, data)}, pathlib.Path(output))

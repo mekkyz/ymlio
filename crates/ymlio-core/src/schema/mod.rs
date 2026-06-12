@@ -24,8 +24,8 @@ use crate::lint::{Finding, add_line_hashes};
 use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::text::listed;
-use crate::tree::{NodeId, Style, Tree};
-use checker::{Checker, Outcome};
+use crate::tree::{Kind, NodeId, Style, Tree};
+use checker::{Checker, Outcome, has_code};
 use rules::Rules;
 use sources::{At, Sources};
 use std::cell::RefCell;
@@ -45,8 +45,9 @@ const MOST_SHOWN: usize = 5;
 #[derive(Debug)]
 struct Book<'t> {
     sources: Sources<'t>,
-    /// Null counts as a key that is not there.
     is_kubernetes: bool,
+    /// Null counts as a key that is not there.
+    is_null_nothing: bool,
     /// For a `values.yaml` of Helm. More values can come from somewhere else.
     is_for_values: bool,
     /// All keys of a schema that gets new ones at any time. A key that nobody knows is no mistake there.
@@ -62,6 +63,7 @@ impl<'t> Book<'t> {
         Book {
             sources,
             is_kubernetes,
+            is_null_nothing: is_kubernetes,
             is_for_values: false,
             all_keys: None,
             new_keys: RefCell::default(),
@@ -136,13 +138,18 @@ impl<'t> Schema<'t> {
         for (address, tree) in files {
             tree.check()?;
             let start = sources.add(address, tree, draft);
-            root = root.or(start);
+            root = root.or(start.map(|start| (start, *tree)));
         }
-        let root = root.ok_or_else(|| Problem::new("no-schema", "there is no schema", "name its file"))?;
+        let (root, tree) = root.ok_or_else(|| Problem::new("no-schema", "there is no schema", "name its file"))?;
+        if tree.node(root.node).kind != Kind::Map && !tree.is_tagged(root.node, "bool") {
+            let hint = "a JSON Schema is a map with keys such as properties";
+            return Err(Problem::new("no-schema", "this is no schema", hint));
+        }
         let mut book = Book::new(sources, false);
         if book.sources.get(root, "x-grows").is_some() {
             book.all_keys = Some(files.iter().flat_map(|(_, tree)| keys_in(tree)).collect());
         }
+        book.is_null_nothing = book.sources.get(root, "x-null-is-nothing").is_some();
         Ok(Schema { book, root })
     }
 
@@ -180,12 +187,13 @@ impl<'t> Schema<'t> {
     pub fn check(&self, tree: &Tree, document: usize) -> Vec<Finding<Rule>> {
         let (checker, outcome) = self.compare(tree, document);
         let mut findings = report::findings(&checker, outcome.found);
-        add_line_hashes(tree.text(), &mut findings);
+        add_line_hashes(tree, &mut findings);
         findings
     }
 
     fn compare<'c>(&'c self, tree: &'c Tree<'c>, document: usize) -> (Checker<'c, 'c>, Outcome) {
         let mut checker = self.book.checker(tree);
+        checker.is_open |= has_code(tree, document);
         let root = tree.documents().get(document).and_then(|document| document.root);
         // nothing between two --- is no mistake
         let root = root.filter(|root| tree.node(*root).style != Style::Empty);

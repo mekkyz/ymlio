@@ -1,17 +1,21 @@
 //! What an editor can offer at a finding: possible repairs, and another form of a value.
 
 use super::findings::Shown;
+use super::keys;
+use super::schemas::Schemas;
 use crate::broken::{as_lint_reads, is_safe};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use ymlio_core::compare::{Data, compare};
 use ymlio_core::json::string;
-use ymlio_core::lint::{Finding, Rule, check, lint_all};
+use ymlio_core::lint::{AnyRule, Finding, Rule, check, lint_all};
 use ymlio_core::preview::Preview;
 use ymlio_core::reader::Meaning;
+use ymlio_core::schema;
 use ymlio_core::text::{excerpt, line_start};
 use ymlio_core::{
-    Document, Editor, Json, Kind, NodeId, Path, Place, ReadAs, Repair, SetOptions, Style, Tree, parse_as, same_value,
+    Document, Editor, Json, Kind, NodeId, Note, Path, Place, ReadAs, Repair, SetOptions, Style, Tree, parse_as,
+    same_value,
 };
 
 /// A whole file can be on one line.
@@ -29,32 +33,78 @@ pub(super) struct Offer {
     title: String,
     text: String,
     solves: Solves,
+    /// The same text with words that a person replaces, for an editor that can jump to them.
+    places: Option<(String, Vec<String>)>,
 }
 
 /// Which findings of the line are gone with an offer.
 #[derive(Clone, Copy)]
 enum Solves {
-    Rule(Rule),
+    Rule(&'static str),
     Place(Place),
+    /// Only the finding of this rule at the place.
+    One(Place, &'static str),
+}
+
+/// A finding of lint or of validate.
+#[derive(Clone, Copy)]
+pub(super) enum Found<'f> {
+    Lint(&'f Finding),
+    Schema(&'f Finding<schema::Rule>),
+}
+
+impl Found<'_> {
+    fn place(self) -> Place {
+        match self {
+            Found::Lint(finding) => finding.place,
+            Found::Schema(finding) => finding.place,
+        }
+    }
+
+    fn end(self) -> Place {
+        match self {
+            Found::Lint(finding) => finding.end,
+            Found::Schema(finding) => finding.end,
+        }
+    }
+
+    /// No rule of lint has the name of one of validate.
+    fn rule(self) -> &'static str {
+        match self {
+            Found::Lint(finding) => finding.rule.name(),
+            Found::Schema(finding) => finding.rule.name(),
+        }
+    }
+
+    fn is(self, rule: Rule) -> bool {
+        matches!(self, Found::Lint(finding) if finding.rule == rule)
+    }
+
+    fn shown(self, shown: &Shown) -> String {
+        match self {
+            Found::Lint(finding) => shown.one(finding),
+            Found::Schema(finding) => shown.one(finding),
+        }
+    }
 }
 
 /// The findings of a line that get offers of their own, the closest one to the cursor first.
-pub(super) fn closest<'f>(text: &str, findings: &[&'f Finding], cursor: usize) -> Vec<&'f Finding> {
+pub(super) fn closest<'f>(text: &str, findings: &[Found<'f>], cursor: usize) -> Vec<Found<'f>> {
     // a line break for some programs, so they read all of it differently
     if text.contains(['\u{85}', '\u{2028}', '\u{2029}']) || text.len() > MOST_BYTES {
         return Vec::new();
     }
-    let distance = |finding: &&Finding| {
-        let (start, end) = (finding.place.offset, finding.end.offset);
+    let distance = |finding: &Found| {
+        let (start, end) = (finding.place().offset, finding.end().offset);
         start.saturating_sub(cursor).max(cursor.saturating_sub(end))
     };
-    let values = findings.iter().filter(|finding| finding.rule != Rule::Syntax);
-    let mut values: Vec<&Finding> = values.copied().collect();
+    let values = findings.iter().filter(|finding| !finding.is(Rule::Syntax));
+    let mut values: Vec<Found> = values.copied().collect();
     values.sort_by_key(distance);
     values.truncate(MOST_VALUES);
     let mut work = MOST_WORK;
     values.retain(|finding| {
-        let is_character = finding.rule == Rule::InvisibleCharacter;
+        let is_character = finding.is(Rule::InvisibleCharacter);
         let needed = if is_character { most_characters(text) } else { 4 } * text.len();
         let fits = needed <= work;
         work -= needed.min(work);
@@ -74,7 +124,7 @@ pub(super) struct Kept {
     repairs: Option<Vec<Offer>>,
     line: usize,
     /// For each finding of the line, by its offset and its rule.
-    values: BTreeMap<(usize, Rule), Vec<String>>,
+    values: BTreeMap<(usize, &'static str), Vec<String>>,
     comments: Option<Vec<String>>,
 }
 
@@ -83,9 +133,9 @@ impl Kept {
     pub(super) fn offers(
         &mut self,
         (line, version): (usize, i64),
-        findings: &[&Finding],
-        closest: &[&Finding],
-        shown: &Shown,
+        findings: &[Found],
+        closest: &[Found],
+        (shown, schemas): (&Shown, &Schemas),
     ) -> Vec<String> {
         let (text, json) = (shown.text, shown.language.json);
         let action = |offer: &Offer| offer.action(version, findings, shown);
@@ -95,7 +145,7 @@ impl Kept {
             self.comments = None;
         }
         let mut offers: Vec<String> = Vec::new();
-        if findings.iter().any(|finding| finding.rule == Rule::Syntax) {
+        if findings.iter().any(|finding| finding.is(Rule::Syntax)) {
             let repairs = self.repairs.get_or_insert_with(|| possible_repairs(text, json));
             offers.extend(repairs.iter().map(action));
         }
@@ -106,12 +156,21 @@ impl Kept {
         for finding in closest {
             let known = self
                 .values
-                .entry((finding.place.offset, finding.rule))
+                .entry((finding.place().offset, finding.rule()))
                 .or_insert_with(|| {
                     let tree = tree.get_or_insert_with(|| parse_as(text, json));
-                    let mut found = for_value(tree, finding);
+                    let mut found = match finding {
+                        Found::Lint(finding) => for_value(tree, finding),
+                        Found::Schema(finding) => {
+                            let compare = |text: &str| schemas.check(shown.uri, text, json).findings;
+                            let offer = with_name(tree, finding, &compare);
+                            let offer = offer.or_else(|| keys::offer(tree, finding, &compare));
+                            let solves = Solves::One(finding.place, finding.rule.name());
+                            offer.map(|offer| Offer { solves, ..offer }).into_iter().collect()
+                        }
+                    };
                     if findings.len() > 1 {
-                        let column = format!(" (column {})", finding.place.column);
+                        let column = format!(" (column {})", finding.place().column);
                         found.iter_mut().for_each(|offer| offer.title += &column);
                     }
                     found.iter().map(action).collect()
@@ -120,8 +179,8 @@ impl Kept {
         }
         let comments = self.comments.get_or_insert_with(|| {
             let tree = tree.get_or_insert_with(|| parse_as(text, json));
-            let found = if json == Json::Never {
-                comments(tree, findings)
+            let found = if takes_comments(tree) {
+                comments(tree, findings, (shown.uri, schemas))
             } else {
                 Vec::new()
             };
@@ -133,17 +192,85 @@ impl Kept {
 }
 
 /// A comment for each rule that has a finding on the line.
-fn comments(tree: &Tree, findings: &[&Finding]) -> Vec<Offer> {
+fn comments(tree: &Tree, findings: &[Found], (uri, schemas): (&str, &Schemas)) -> Vec<Offer> {
+    let most = MOST_WORK.checked_div(2 * tree.text().len()).unwrap_or(0);
+    let (mut of_lint, mut of_validate) = (Vec::new(), Vec::new());
+    for finding in findings {
+        match finding {
+            Found::Lint(finding) => of_lint.push(*finding),
+            Found::Schema(finding) => of_validate.push(*finding),
+        }
+    }
+    of_lint.retain(|finding| !finding.rule.is_error());
+    let lint = |text: &str| lint_all(text.as_bytes(), tree.json(), &[]).findings;
+    let compare = |text: &str| schemas.check(uri, text, tree.json()).findings;
+    let mut offers = allowed_rules(tree, of_lint, &lint, most);
+    let rest = most.saturating_sub(offers.len());
+    offers.extend(allowed_rules(tree, of_validate, &compare, rest));
+    offers
+}
+
+/// `check` gives the findings of another text.
+fn allowed_rules<Rule: AnyRule + Ord>(
+    tree: &Tree,
+    findings: Vec<&Finding<Rule>>,
+    check: &dyn Fn(&str) -> Vec<Finding<Rule>>,
+    most: usize,
+) -> Vec<Offer> {
     let mut rules: Vec<Rule> = findings.iter().map(|finding| finding.rule).collect();
     rules.sort_unstable();
     rules.dedup();
-    let old = lint_all(tree.text().as_bytes(), tree.json(), &[]).findings;
-    let most = MOST_WORK.checked_div(2 * tree.text().len()).unwrap_or(0);
-    let offers = rules
-        .into_iter()
-        .take(most)
-        .filter_map(|rule| allowed(tree, &old, findings, rule));
-    offers.collect()
+    if rules.is_empty() {
+        return Vec::new();
+    }
+    let old = check(tree.text());
+    let rules = rules.into_iter().take(most);
+    rules
+        .filter_map(|rule| allowed(tree, &old, &findings, rule, check))
+        .collect()
+}
+
+/// The name that was probably meant, in place of the one with a mistake.
+fn with_name(
+    tree: &Tree,
+    finding: &Finding<schema::Rule>,
+    compare: &dyn Fn(&str) -> Vec<Finding<schema::Rule>>,
+) -> Option<Offer> {
+    let meant = finding.meant()?;
+    let place = finding.place;
+    let is_there = |finding: &Finding<schema::Rule>, place: Place| {
+        (finding.place.line, finding.place.column) == (place.line, place.column)
+    };
+    let is_right = |text: &String| {
+        let is_same = |other: &Finding<schema::Rule>| other.rule == finding.rule && is_there(other, place);
+        tree.read_again(text).problems().is_empty() && !compare(text).iter().any(is_same)
+    };
+    let mut keys = all_nodes(tree).flat_map(|id| tree.entries(id)).map(|(key, _)| key);
+    let (title, texts) = match keys.find(|key| tree.node(*key).span.start as usize == place.offset) {
+        Some(key) => {
+            let mut editor = Editor::new(tree).ok()?;
+            editor
+                .rename_on_line(place.line, Some(place.column), &meant.text)
+                .ok()?;
+            let old = shown_name(&tree.value(key));
+            let title = format!("Write {} instead of {old}", shown_name(&meant.name));
+            (title, vec![editor.finish().ok()?.text])
+        }
+        None => {
+            let value = value_at(tree, finding)?;
+            let forms = [ReadAs::Text, ReadAs::Yaml].into_iter();
+            let texts = forms.filter_map(|form| with_value(tree, &value, &meant.text, form));
+            (format!("Write {} here", shown_name(&meant.name)), texts.collect())
+        }
+    };
+    let text = texts.into_iter().find(is_right)?;
+    let more = lines_that_change(tree.text(), &text);
+    Some(Offer::at(place, title + &more, text))
+}
+
+pub(super) fn shown_name(name: &str) -> String {
+    let is_word = !name.is_empty() && !name.contains(|letter: char| letter.is_whitespace() || letter == '"');
+    if is_word { name.to_string() } else { excerpt(name) }
 }
 
 fn possible_repairs(text: &str, json: Json) -> Vec<Offer> {
@@ -156,8 +283,13 @@ fn possible_repairs(text: &str, json: Json) -> Vec<Offer> {
         let title = title(&repair, text);
         if offers.iter().all(|known| known.title != title) {
             let text = repair.text;
-            let solves = Solves::Rule(Rule::Syntax);
-            offers.push(Offer { title, text, solves });
+            let solves = Solves::Rule(Rule::Syntax.name());
+            offers.push(Offer {
+                title,
+                text,
+                solves,
+                places: None,
+            });
         }
     }
     offers
@@ -175,7 +307,7 @@ fn title(repair: &Repair, text: &str) -> String {
 }
 
 /// An editor shows only the title, and nobody would expect the other lines.
-fn lines_that_change(old: &str, new: &str) -> String {
+pub(super) fn lines_that_change(old: &str, new: &str) -> String {
     let hunks = Preview::new(old, new, 0).hunks;
     let mut count = hunks
         .iter()
@@ -217,11 +349,8 @@ fn braces_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
         return None;
     }
     let text = replaced(tree, tree.node(value.node).span.range(), &quoted(value.text));
-    has_one_less(tree, &tree.read_again(&text), finding).then(|| Offer {
-        title: format!("Write {} in quotes", excerpt(value.text)),
-        text,
-        solves: Solves::Place(finding.place),
-    })
+    has_one_less(tree, &tree.read_again(&text), finding)
+        .then(|| Offer::at(finding.place, format!("Write {} in quotes", excerpt(value.text)), text))
 }
 
 fn quoted(text: &str) -> String {
@@ -237,11 +366,7 @@ fn in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     let text = with_value(tree, &value, value.text, ReadAs::Text)?;
     let more = lines_that_change(tree.text(), &text);
     let title = format!("Write {} in quotes{more}", excerpt(value.text));
-    Some(Offer {
-        title,
-        text,
-        solves: Solves::Place(finding.place),
-    })
+    Some(Offer::at(finding.place, title, text))
 }
 
 /// `no` as `false`, which all programs read alike.
@@ -256,11 +381,7 @@ fn as_switch(tree: &Tree, finding: &Finding) -> Option<Offer> {
         "Write {is_on} instead of {} if it is a switch{more}",
         excerpt(value.text)
     );
-    Some(Offer {
-        title,
-        text,
-        solves: Solves::Place(finding.place),
-    })
+    Some(Offer::at(finding.place, title, text))
 }
 
 /// `None` if more than the value with the lost color would change.
@@ -275,11 +396,7 @@ fn color_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     let after = tree.read_again(&text);
     let report = compare(&Data::read(tree).ok()?, &Data::read(&after).ok()?);
     let is_one = report.is_complete && report.differences.len() == 1;
-    is_one.then_some(Offer {
-        title,
-        text,
-        solves: Solves::Place(finding.place),
-    })
+    is_one.then_some(Offer::at(finding.place, title, text))
 }
 
 /// `*.example.com` as a text. `None` for a key, and behind `<<`, where only a map can be.
@@ -297,24 +414,17 @@ fn star_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     }
     let title = format!("Write {} in quotes", excerpt(star));
     let text = replaced(tree, span, &quoted(star));
-    has_one_less(tree, &tree.read_again(&text), finding).then_some(Offer {
-        title,
-        text,
-        solves: Solves::Place(finding.place),
-    })
+    has_one_less(tree, &tree.read_again(&text), finding).then_some(Offer::at(finding.place, title, text))
 }
 
 fn without_comma(tree: &Tree, finding: &Finding) -> Option<Offer> {
     let text = replaced(tree, finding.place.offset..finding.end.offset, "");
     let after = tree.read_again(&text);
-    (has_one_less(tree, &after, finding) && has_same_data(tree, &after)).then_some(Offer {
-        title: "Delete the comma behind the last entry".into(),
-        text,
-        solves: Solves::Place(finding.place),
-    })
+    (has_one_less(tree, &after, finding) && has_same_data(tree, &after))
+        .then(|| Offer::at(finding.place, "Delete the comma behind the last entry", text))
 }
 
-fn all_nodes(tree: &Tree) -> impl Iterator<Item = NodeId> {
+pub(super) fn all_nodes(tree: &Tree) -> impl Iterator<Item = NodeId> {
     let roots = tree.documents().iter().filter_map(|document| document.root);
     roots.flat_map(|root| tree.below(root))
 }
@@ -479,56 +589,116 @@ fn with_other_character(tree: &Tree, finding: &Finding, letter: char, new: &str)
         "{what} the invisible character U+{:04X}{times}{more}",
         u32::from(letter)
     );
-    is_better.then_some(Offer {
-        title,
-        text,
-        solves: Solves::Place(finding.place),
-    })
+    is_better.then_some(Offer::at(finding.place, title, text))
 }
 
-/// The line with a comment that allows all findings of a rule there. `None` if no comment can be at its end.
-fn allowed(tree: &Tree, old: &[Finding], findings: &[&Finding], rule: Rule) -> Option<Offer> {
-    let same = findings.iter().filter(|finding| finding.rule == rule);
-    let count = same.clone().count();
-    let Place {
-        offset: at,
-        line: line_number,
-        ..
-    } = same.clone().next().filter(|_| !rule.is_error())?.place;
-    let start = line_start(tree.text(), at);
-    let line = tree.text().get(start..)?.split(['\n', '\r']).next()?;
-    let line = line.trim_end_matches([' ', '\t']);
-    let (span, comment) = match line.rfind('#').and_then(|mark| Some((mark, line.get(mark..)?))) {
-        Some((mark, last)) if is_for_a_line(last) => (start + mark..start + line.len(), format!("{last}, {rule}")),
-        _ => (
-            start + line.len()..start + line.len(),
-            format!("# ymlio: ignore {rule}"),
-        ),
+/// The text with a comment that allows all findings of a rule on a line, or in a value over several lines. `None` if no comment
+/// can be there.
+fn allowed<Rule: AnyRule>(
+    tree: &Tree,
+    old: &[Finding<Rule>],
+    findings: &[&Finding<Rule>],
+    rule: Rule,
+    check: &dyn Fn(&str) -> Vec<Finding<Rule>>,
+) -> Option<Offer> {
+    let first = findings.iter().find(|finding| finding.rule == rule)?.place;
+    let value = value_over_lines(tree, first.offset);
+    let lines = value.map_or(first.line..=first.line, |value| {
+        let span = tree.node(value).span;
+        tree.line(span.start)..=tree.line(span.end - 1)
+    });
+    let is_block = |value| matches!(tree.node(value).style, Style::Literal | Style::Folded);
+    // the first line of any other value would end with the comment
+    let is_above = value.is_some_and(|value| !is_block(value));
+    let at = value.map_or(first.offset, |value| tree.node(value).span.start as usize);
+    let (text, comment) = if is_above {
+        with_comment_above(tree, at, rule)?
+    } else {
+        with_comment_behind(tree, at, rule)?
     };
-    let space = if span.is_empty() { " " } else { "" };
-    let text = replaced(tree, span, &format!("{space}{comment}"));
     let after = tree.read_again(&text);
-    // the comment moves all offsets behind it
-    let place = |finding: &Finding| (finding.rule, finding.place.line, finding.place.column);
-    let others = old.iter().map(place);
-    let others = others.filter(|(other, line, _)| (*other, *line) != (rule, line_number));
-    let new = lint_all(text.as_bytes(), tree.json(), &[]).findings;
-    let is_allowed = after.problems().is_empty() && new.iter().map(place).eq(others);
-    let what = if count > 1 { format!("all {count}") } else { "it".into() };
-    let title = format!("Allow {what} on this line with {comment}");
+    // the comment moves all offsets behind it, and a new one all lines
+    let place = |finding: &Finding<Rule>, more: usize| (finding.rule, finding.place.line + more, finding.place.column);
+    let is_meant = |finding: &&Finding<Rule>| finding.rule == rule && lines.contains(&finding.place.line);
+    let more = |finding: &Finding<Rule>| usize::from(is_above && finding.place.line >= *lines.start());
+    let others = old.iter().filter(|finding| !is_meant(finding));
+    let others = others.map(|finding| place(finding, more(finding)));
+    let is_allowed = after.problems().is_empty() && check(&text).iter().map(|finding| place(finding, 0)).eq(others);
+    let what = match old.iter().filter(is_meant).count() {
+        0 | 1 => "it".into(),
+        count => format!("all {count}"),
+    };
+    let title = match value {
+        None => format!("Allow {what} on this line with {comment}"),
+        Some(_) if is_above => format!("Allow {what} in this text with {comment} above it"),
+        Some(_) => format!("Allow {what} in this text with {comment}"),
+    };
     (is_allowed && has_same_data(tree, &after)).then_some(Offer {
         title,
         text,
-        solves: Solves::Rule(rule),
+        solves: Solves::Rule(rule.name()),
+        places: None,
     })
+}
+
+/// The value at this place if it goes over several lines.
+fn value_over_lines(tree: &Tree, at: usize) -> Option<NodeId> {
+    let is_there = |id: &NodeId| !tree.node(*id).is_collection() && tree.node(*id).span.range().contains(&at);
+    let value = all_nodes(tree).find(is_there)?;
+    let text = tree.raw(tree.node(value).span);
+    text.trim_end_matches(['\n', '\r']).contains('\n').then_some(value)
+}
+
+fn mark_of_comments(tree: &Tree) -> &'static str {
+    if tree.is_json() { "//" } else { "#" }
+}
+
+/// At the end of the line, or behind the rules in a comment that is there already.
+fn with_comment_behind<Rule: AnyRule>(tree: &Tree, at: usize, rule: Rule) -> Option<(String, String)> {
+    let start = line_start(tree.text(), at);
+    let line = tree.text().get(start..)?.split(['\n', '\r']).next()?;
+    let line = line.trim_end_matches([' ', '\t']);
+    let mark = mark_of_comments(tree);
+    let (span, comment) = match line.rfind(mark).and_then(|at| Some((at, line.get(at..)?))) {
+        Some((at, last)) if is_for_a_line(last) => (start + at..start + line.len(), format!("{last}, {rule}")),
+        _ => (
+            start + line.len()..start + line.len(),
+            format!("{mark} ymlio: ignore {rule}"),
+        ),
+    };
+    let space = if span.is_empty() { " " } else { "" };
+    Some((replaced(tree, span, &format!("{space}{comment}")), comment))
+}
+
+/// On a line of its own, with the same spaces in front.
+fn with_comment_above<Rule: AnyRule>(tree: &Tree, at: usize, rule: Rule) -> Option<(String, String)> {
+    let start = line_start(tree.text(), at);
+    let line = tree.text().get(start..)?;
+    let spaces = line.get(..line.len() - line.trim_start_matches(' ').len())?;
+    let end = if tree.text().contains("\r\n") { "\r\n" } else { "\n" };
+    let comment = format!("{} ymlio: ignore {rule}", mark_of_comments(tree));
+    let text = replaced(tree, start..start, &format!("{spaces}{comment}{end}"));
+    Some((text, comment))
 }
 
 /// `# ymlio: ignore RULE`, where a comma and another rule can follow.
 fn is_for_a_line(comment: &str) -> bool {
-    let words = comment.trim_start_matches('#').trim_start().strip_prefix("ymlio:");
+    let words = comment
+        .trim_start_matches(['#', '/'])
+        .trim_start()
+        .strip_prefix("ymlio:");
     let names = words.and_then(|words| words.trim_start().strip_prefix("ignore "));
     let first = names.and_then(|names| names.split([' ', ',']).find(|name| !name.is_empty()));
-    first.is_some_and(|first| first.parse::<Rule>().is_ok())
+    first.is_some_and(|first| first.parse::<Rule>().is_ok() || first.parse::<schema::Rule>().is_ok())
+}
+
+/// No comment belongs in plain JSON. A `.json` file with a comment is read by a program that takes them.
+fn takes_comments(tree: &Tree) -> bool {
+    match tree.json() {
+        Json::Never | Json::WithComments | Json::Json5 => true,
+        Json::Expected => tree.comments().next().is_some(),
+        Json::IfClear | Json::Plain | Json::Lines => false,
+    }
 }
 
 fn has_same_data(before: &Tree, after: &Tree) -> bool {
@@ -548,7 +718,7 @@ struct Value<'t> {
 }
 
 /// `None` for a key and for a value over several lines, which would become block text and not get quotes.
-fn value_at<'t>(tree: &Tree<'t>, finding: &Finding) -> Option<Value<'t>> {
+fn value_at<'t, Rule>(tree: &Tree<'t>, finding: &Finding<Rule>) -> Option<Value<'t>> {
     let place = finding.place;
     let (document, path) = tree.locate_line(place.line, Some(place.column)).ok()?;
     let node = tree.find(document, &path).ok()?.value;
@@ -571,21 +741,47 @@ fn with_value(tree: &Tree, value: &Value, new: &str, read_as: ReadAs) -> Option<
     let mut editor = Editor::new(tree).ok()?;
     editor.set(value.document, &value.path, new, options).ok()?;
     let changed = editor.finish().ok()?;
+    // in a template, only one of the two parsers can check the change, and a note says so
+    let about_proof = changed.proof.note().filter(|_| tree.is_template());
     // such as the aliases that get the new value too
-    let has_more = changed.notes.iter().any(|note| note.advice.is_none());
+    let has_more = |note: &Note| note.advice.is_none() && Some(note) != about_proof.as_ref();
+    let has_more = changed.notes.iter().any(has_more);
     (!has_more && changed.text != tree.text()).then_some(changed.text)
 }
 
 impl Offer {
+    /// Solves the finding at a place.
+    pub(super) fn at(place: Place, title: impl Into<String>, text: String) -> Offer {
+        Offer {
+            title: title.into(),
+            text,
+            solves: Solves::Place(place),
+            places: None,
+        }
+    }
+
+    /// `text` has a word at each place that is still empty.
+    pub(super) fn with_places(self, text: String, words: Vec<String>) -> Offer {
+        Offer {
+            places: (!words.is_empty()).then_some((text, words)),
+            ..self
+        }
+    }
+
     /// A `CodeAction`.
-    pub(super) fn action(&self, version: i64, findings: &[&Finding], shown: &Shown) -> String {
-        let edit = workspace_edit(shown, version, &self.text);
-        let is_solved = |finding: &&&Finding| match self.solves {
-            Solves::Rule(rule) => finding.rule == rule,
-            Solves::Place(place) => finding.place == place,
+    pub(super) fn action(&self, version: i64, findings: &[Found], shown: &Shown) -> String {
+        let places = self.places.as_ref().filter(|_| shown.abilities.fills_in);
+        let edit = match places {
+            Some((text, words)) => edit_with_places(shown, version, text, words),
+            None => workspace_edit(shown, version, &self.text),
+        };
+        let is_solved = |finding: &&Found| match self.solves {
+            Solves::Rule(rule) => finding.rule() == rule,
+            Solves::Place(place) => finding.place() == place,
+            Solves::One(place, rule) => finding.place() == place && finding.rule() == rule,
         };
         let solved = findings.iter().filter(is_solved).take(MOST_VALUES);
-        let solved: Vec<_> = solved.map(|finding| shown.one(finding)).collect();
+        let solved: Vec<_> = solved.map(|finding| finding.shown(shown)).collect();
         let (title, solved) = (string(&self.title), solved.join(","));
         format!(r#"{{"title":{title},"kind":"quickfix","diagnostics":[{solved}],"edit":{edit}}}"#)
     }
@@ -595,6 +791,22 @@ impl Offer {
 pub(super) fn workspace_edit(shown: &Shown, version: i64, new: &str) -> String {
     let (span, new) = difference(shown.text, new);
     let edit = format!(r#"{{"range":{},"newText":{}}}"#, shown.places.range(span), string(new));
+    document_change(shown, version, &edit)
+}
+
+/// The same with a `SnippetTextEdit`, where `$1` is the first place to fill in.
+fn edit_with_places(shown: &Shown, version: i64, new: &str, words: &[String]) -> String {
+    let (span, new) = difference(shown.text, new);
+    let mut snippet = new.replace('\\', r"\\").replace('$', r"\$").replace('}', r"\}");
+    for (number, word) in (1..).zip(words) {
+        snippet = snippet.replace(word.as_str(), &format!("${number}"));
+    }
+    let snippet = format!(r#"{{"kind":"snippet","value":{}}}"#, string(&snippet));
+    let edit = format!(r#"{{"range":{},"snippet":{snippet}}}"#, shown.places.range(span));
+    document_change(shown, version, &edit)
+}
+
+fn document_change(shown: &Shown, version: i64, edit: &str) -> String {
     let document = format!(r#"{{"uri":{},"version":{version}}}"#, string(shown.uri));
     format!(r#"{{"documentChanges":[{{"textDocument":{document},"edits":[{edit}]}}]}}"#)
 }

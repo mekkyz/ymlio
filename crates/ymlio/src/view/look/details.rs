@@ -65,7 +65,12 @@ impl Page<'_, '_> {
         }
         if let Some(path) = outline.path(here).filter(|path| !path.is_empty() && !entry.is_double) {
             let (file, path) = (shell_word(&session.name), shell_word(&path.to_string()));
-            facts.push(("command", format!("ymlio get {file} {path}"), theme.faint));
+            let document = if outline.has_several_documents() {
+                format!(" --document {}", entry.document + 1)
+            } else {
+                String::new()
+            };
+            facts.push(("command", format!("ymlio get {file} {path}{document}"), theme.faint));
         }
         let mut y = rows.start + 1;
         for (name, text, style) in facts {

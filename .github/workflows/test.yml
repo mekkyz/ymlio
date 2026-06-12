@@ -153,6 +153,8 @@ jobs:
           mkdir -p target/image/linux/amd64/schemas
           cp target/x86_64-unknown-linux-musl/debug/ymlio LICENSE target/image/linux/amd64
           cp crates/ymlio/schemas/LICENSE crates/ymlio/schemas/NOTICE target/image/linux/amd64/schemas
+          python3 packaging/licences.py target/image/linux/amd64/THIRD-PARTY-LICENSES
+          python3 packaging/licences.py --check target/image/linux/amd64/ymlio target/image/linux/amd64/THIRD-PARTY-LICENSES
           packaging/test-image.sh target/image
       - name: The counting of the comparison with other tools
         run: python3 comparison/test_compare.py

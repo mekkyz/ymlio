@@ -24,8 +24,8 @@ pub(super) struct Paper {
     pub(super) copied: Vec<String>,
     pub(super) rest: (u16, u16),
     pub(super) forgotten: usize,
-    /// What an editor was given, and what it makes of it.
-    pub(super) edited: Vec<(String, usize)>,
+    /// The name, the text and the line that an editor was given, and what it makes of it.
+    pub(super) edited: Vec<(String, String, usize)>,
     pub(super) editor: fn(&str) -> Edited,
 }
 
@@ -46,8 +46,8 @@ impl Surface for Paper {
     fn draw(&mut self, draw: &mut dyn FnMut(&mut Frame)) -> io::Result<()> {
         self.terminal.draw(draw).map(|_| ()).map_err(io::Error::other)
     }
-    fn edit(&mut self, text: &str, line: usize) -> Edited {
-        self.edited.push((text.into(), line));
+    fn edit(&mut self, name: &str, text: &str, line: usize) -> Edited {
+        self.edited.push((name.into(), text.into(), line));
         (self.editor)(text)
     }
     fn copy(&mut self, text: &str) -> io::Result<()> {

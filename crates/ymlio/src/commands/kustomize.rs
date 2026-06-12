@@ -1,4 +1,4 @@
-//! Files that Kustomize completes, such as patches. Nothing is missing in them.
+//! Files that are only a part, such as patches for Kustomize. Nothing is missing in them.
 
 use crate::input::joined;
 use std::collections::HashMap;
@@ -10,20 +10,65 @@ const NAMES: [&str; 3] = ["kustomization.yaml", "kustomization.yml", "Kustomizat
 
 /// What the file of Kustomize in each folder says about other files.
 #[derive(Default)]
-pub(crate) struct Patches(HashMap<PathBuf, HashMap<PathBuf, Role>>);
+pub(crate) struct Patches {
+    folders: HashMap<PathBuf, HashMap<PathBuf, Role>>,
+    /// The same for all folders in a folder together.
+    below: HashMap<PathBuf, HashMap<PathBuf, Role>>,
+}
 
 impl Patches {
-    /// Looks for a file of Kustomize in the folder of this file, and in the two folders around it.
+    /// Looks for a file of Kustomize in the folder of this file, in the two folders around it, and in the folders next to it.
     pub(crate) fn role(&mut self, file: &str) -> Role {
         let file = Path::new(file);
+        if is_expectation(file) {
+            return Role::Patch;
+        }
         let folders = file.ancestors().skip(1).take(3);
         let folders: Vec<PathBuf> = folders.map(Path::to_path_buf).collect();
         let roles = folders.into_iter().filter_map(|folder| {
-            let roles = self.0.entry(folder).or_insert_with_key(|folder| roles_in(folder));
+            let roles = self.folders.entry(folder).or_insert_with_key(|folder| roles_in(folder));
             roles.get(&plain(file)).copied()
         });
-        roles.max().unwrap_or_default()
+        let own = roles.max().unwrap_or_default();
+        own.max(self.role_of_folder(file).unwrap_or_default())
     }
+
+    /// What a folder next to the one of this file, or the folder around both, says about the whole folder.
+    fn role_of_folder(&mut self, file: &Path) -> Option<Role> {
+        let folder = file.parent().filter(|folder| has_file_of_kustomize(folder))?;
+        let around = folder.parent()?;
+        let roles = self.below.entry(around.to_path_buf()).or_insert_with_key(|around| {
+            // the folder of a file such as a/b.yml is relative
+            let place = if around.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                around
+            };
+            let entries = std::fs::read_dir(place).into_iter().flatten().flatten();
+            let folders = entries.map(|entry| around.join(entry.file_name()));
+            let folders = folders.filter(|folder| has_file_of_kustomize(folder));
+            let all = folders.chain([around.to_path_buf()]);
+            all.flat_map(|folder| roles_in(&folder)).collect()
+        });
+        roles.get(&plain(folder)).copied()
+    }
+}
+
+fn has_file_of_kustomize(folder: &Path) -> bool {
+    NAMES.iter().any(|name| folder.join(name).is_file())
+}
+
+/// The test tools kuttl and Chainsaw compare such files with the cluster, and a file has only the keys that count for the test.
+fn is_expectation(file: &Path) -> bool {
+    let Some(name) = file.file_stem().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let mut words = name.split(|sign: char| !sign.is_ascii_alphabetic());
+    let is_step = |name: &str| name.trim_start_matches(|sign: char| sign.is_ascii_digit() || sign == '-') == "errors";
+    let is_file = |name: &&str| file.with_file_name(name).is_file();
+    words.any(|word| word.starts_with("assert"))
+        || is_step(name)
+        || ["chainsaw-test.yaml", "chainsaw-test.yml"].iter().any(is_file)
 }
 
 fn roles_in(folder: &Path) -> HashMap<PathBuf, Role> {
@@ -37,10 +82,11 @@ fn roles_in(folder: &Path) -> HashMap<PathBuf, Role> {
         || values(&tree, "labels[*].includeSelectors")
             .iter()
             .any(|word| word == "true");
-    let resources = has_labels.then_some(("resources[*]", Role::Completed));
+    let resources = ["resources[*]", "bases[*]"].map(|path| (path, Role::Completed));
+    let resources = resources.into_iter().filter(|_| has_labels);
     let patches = ["patches[*].path", "patches[*]", "patchesStrategicMerge[*]"].map(|path| (path, Role::Patch));
     let folder = folder.to_string_lossy();
-    let names = resources.into_iter().chain(patches).flat_map(|(path, role)| {
+    let names = resources.chain(patches).flat_map(|(path, role)| {
         let names = values(&tree, path).into_iter();
         names.map(move |name| (name, role))
     });

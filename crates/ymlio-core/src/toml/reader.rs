@@ -52,6 +52,7 @@ pub fn parse_toml(text: &str) -> Tree<'_> {
         lines: OnceLock::new(),
         anchors: OnceLock::new(),
         comments: OnceLock::new(),
+        line_marks: OnceLock::new(),
         large_maps: OnceLock::new(),
         large_lists: OnceLock::new(),
     }

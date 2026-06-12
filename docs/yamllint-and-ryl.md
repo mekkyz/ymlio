@@ -65,7 +65,7 @@ repos:
         name: ymlio lint
         entry: ymlio lint --
         language: python
-        additional_dependencies: [ymlio==1.1.2]
+        additional_dependencies: [ymlio==1.3.0]
         types: [yaml]
 ```
 

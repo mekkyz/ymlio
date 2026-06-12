@@ -585,16 +585,8 @@ fn own_value_tip(
 }
 
 /// Names the deleted keys that still have a value, because `<<` brings it from another map.
-pub(super) fn still_there<'path>(
-    before: &Tree,
-    after: &str,
-    deleted: impl ExactSizeIterator<Item = &'path (usize, Path)>,
-) -> Option<Note> {
+pub(super) fn still_there<'path>(tree: &Tree, deleted: impl Iterator<Item = &'path (usize, Path)>) -> Option<Note> {
     const MOST_SHOWN: usize = 3;
-    if deleted.len() == 0 || !after.contains("<<") {
-        return None;
-    }
-    let tree = before.read_again(after);
     let has_documents = tree.documents().len() > 1;
     let still = |(document, path): &(usize, Path)| {
         let alias = tree.find(*document, path).ok()?.alias?;
@@ -655,10 +647,10 @@ impl Deleted {
     }
 
     pub(super) fn still_there(&self, before: &Tree, after: &str) -> Option<Note> {
-        if self.has_items {
+        if self.has_items || self.places.is_empty() || !after.contains("<<") {
             return None;
         }
-        still_there(before, after, self.places.values().rev())
+        still_there(&before.read_again(after), self.places.values().rev())
     }
 
     /// The order can decide which comments stay, so calls that 1.0 knows try its order first.

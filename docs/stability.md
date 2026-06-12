@@ -13,12 +13,18 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
   them. In 1.0, it wrote the value without quotes there. `--yaml` still does. Nothing is different for a value of Helm, such as
   `{{ .Values.image }}`, and in a file that has one.
 
+**Version 1.2 makes three small ones more**
+- `why` does not say "every program" any more for a value that comes through a merge key `<<`, because js-yaml 5 and the npm package `yaml`
+  only know it with an option.
+- `paths` with a folder lists both values of a key that is there twice in one map. In 1.1, it was only the first one.
+- With a pattern such as `f/**/*.yml`, `get`, `paths`, `set -n` and `delete -n` list a file in a folder with a name such as `x.yml` once. In
+  1.1, it was there twice.
+
 **Version 1.3 makes these exceptions**, all but the first three for JSON files, because the result was wrong or was not JSON any more
 - If one `set` gives an anchor (`&name`) and its alias (`*name`) the same new value, the alias stays, because it has this value then. In
   1.0, the value was written there too, and in a template with lines such as `{{- if }}` it still is.
 - `paths` shows an entry with an alias as its key, such as `*x : 1`, with the name behind it. In 1.0, it was the name of the alias.
-- `delete FILE --document 2` without a path deletes the whole document, and a note says so. In 1.0, this was an error. So put a path that
-  comes from a variable in quotes, as in `"$KEY"`: an empty one is an error then, also with `--document`.
+- After an error, `get` and `paths` with `--format json` print an object with `errors`. In 1.2, they printed nothing.
 - `//` and `/* */` are comments and no part of a key or a value, also in a file such as `.babelrc`, in standard input and in a patch. JSON with
   comments that has a mistake, and JSON5 that ymlio cannot read for certain, are refused. In `.yml` files and in templates such as
   `a.json.j2`, they are still a part of a text, but a change that would damage them stops.
@@ -27,28 +33,33 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
 - What `set` and `patch` write is JSON: `{"a": 1}` for the first entry of an empty file or `{}`, and 31 for `0x1F`. In 1.0, it was `a: 1` and
   `0x1F`. A template of JSON gets a new entry as JSON too. A value that JSON does not have is refused, such as `&x 1`, `.inf` or
   `{{ .Values.x }}`.
+- `edit` refuses entries without their brackets, such as `"a": 1,` and `"b": 2` on two lines. In 1.0, the first one got the text `"1,"`.
 - `delete` and `patch` leave `{}` or `[]` if they take the last entry. In 1.0, a line with only spaces could stay between the brackets.
 - In a `.jsonl` or `.ndjson` file, each line is a document. In 1.0, `1` and `2` on two lines were the text `1 2`.
 - `lint` no longer reports `1e5`. YAML that JSON does not know, such as `a: 1` without quotes, is a finding of the rule `syntax` in a
   `.json` file.
 
-**Version 1.4 makes two exceptions**, because the result was wrong
+**Version 1.4 makes three exceptions**, because the result was wrong
 - In a template with lines such as `{% if %}` or `{{- if }}`, `paths` shows a value such as `{{ block_size }}` or `{{ end_date }}` as it is.
-  Before, it was empty and of the type `null`, because the name starts like the word for a block.
+  Before, it was empty and of the type `null`, because the name starts like the word for a block. `lint`, `get` and all other commands read
+  such a line in the same way now, so `lint` can end with 1 if a mistake is next to it.
 - If `lint` finds a mistake in a file with the name `.md`, `.markdown` or `.mdx`, because the text of the page is no YAML, it checks only the
   YAML at the top instead. So the exit code can be 0 and not 1. A page without YAML at the top is left out with a note. A page that 1.0
   could read as a whole is checked as in 1.0.
+- A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint` with exit code 2.
+
+**Version 1.5 makes two exceptions**
+- A comment such as `# ymlio: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text. So `lint`
+  can end with 0 and not 1. Before, the result was wrong.
+- A file with a name that ends with `.toml` is read as TOML. If it is no TOML, but YAML with a map or a list, it is read as YAML as before.
+  A few texts are both, such as `[a]` alone, an empty file or one with only comments, and they are TOML now. So is a file with a single
+  text such as `hello`, or with a `=` in a key at the top. Before, they were read as YAML.
 
 `lint --repair` is new in 1.3, and with 1.4 it never changes the text of a Markdown file, only the YAML at the top.
 
 Most other calls with a Markdown file ended with an error in 1.0 and work now, for example `ymlio get post.md title` and
 `ymlio get 'docs/*.md' title`. A call that worked gives the same output and writes the same file.
 [Markdown files](markdown.md) has the details.
-
-**Version 1.5 makes one exception**, for TOML
-- A file with a name that ends with `.toml` is read as TOML. If it is no TOML, but YAML with a map or a list, it is read as YAML as before.
-  A few texts are both, such as `[a]` alone, an empty file or one with only comments, and they are TOML now. So is a file with a single
-  text such as `hello`, or with a `=` in a key at the top. Before, they were read as YAML.
 
 **Only a major version (2.0) may change or remove**
 - commands, their flags and the order of their arguments
@@ -72,7 +83,8 @@ It may also write a changed value in another form, such as `|`, `>` or quotes. W
 **This may change at any time**
 - the wording of messages and of the help, and the order of notes
 - the interactive view, its keys and colours
-- which repair is shown for a broken file, and what `ymlio lsp` offers at a finding or while you type, and what it says about a value
+- which repair is shown for a broken file, and which findings have a `command` in JSON
+- what `ymlio lsp` offers at a finding or while you type, and what it says about a value
 - the library `ymlio-core`
 - the modules for [Python](python.md) and [JavaScript](javascript.md), because they are new. Only the codes of their errors stay
 - the oldest Rust version that can compile it

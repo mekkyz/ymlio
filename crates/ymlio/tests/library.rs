@@ -1508,7 +1508,8 @@ fn json_with_comments_keeps_them() {
         };
         let expected = text.replace("1,", "2,").replace("[]", "[\"x\"]");
         assert_eq!(change(set("a", "2")), expected);
-        assert_eq!(change(delete("a")), "{\n  \"b\": [\"x\"],\n}\n");
+        // the comment at the top can be about the whole file
+        assert_eq!(change(delete("a")), "{\n  // one\n  \"b\": [\"x\"],\n}\n");
     }
     // in a .yml file, the comment is a part of the key below it
     let message =

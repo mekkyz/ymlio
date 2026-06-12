@@ -10,8 +10,8 @@ same files and the programs have started on Linux, macOS and Windows.
    `pyproject.toml`, from which pre-commit takes it. A test fails without it.
 2. Write the date into `CHANGELOG.md`. The part of this version becomes the text of the release.
 3. When the tests of this commit on `main` are green, press "Run workflow" at
-   [release a version](https://github.com/mekkyz/ymlio/actions/workflows/new-version.yml). It sets the tag and starts the release. Pushing a
-   tag such as `v1.2.3` yourself does the same.
+   [release a version](https://github.com/mekkyz/ymlio/actions/workflows/new-version.yml). It takes the version from `Cargo.toml`, sets
+   the tag and starts the release. Pushing a tag such as `v1.2.3` yourself does the same.
 4. When the release is public, measure the [comparison](../docs/comparison.md) again. Write the new ymlio into
    [tools.json](../comparison/tools.json): the version, the address, the checksum and the path in `program`. Start the workflow
    [comparison](../.github/workflows/comparison.yml), and then put the numbers of its `results.json` into the page:
@@ -71,8 +71,8 @@ Python and Node that the pages name and with newer ones. If the pages name other
 
 ## Make the built-in schemas again
 
-`ymlio validate` has the schemas of Kubernetes, Compose and GitHub inside. The versions stand at the top of the script. For a new version
-of Kubernetes, change them there and in the name in `built_in.rs`:
+`ymlio validate` has the schemas of Kubernetes, Compose, GitHub, GitLab and Helm inside. The versions stand at the top of the script. For a
+new version of Kubernetes, change them there and in the name in `built_in.rs`:
 
 <!-- not run: needs the internet -->
 ```sh
@@ -81,8 +81,26 @@ python3 packaging/schemas.py
 
 It also writes what an editor says about the keys, into the files with `-words.txt` at the end.
 
-The files of Kubernetes and Compose have the Apache License 2.0, those of GitHub the MIT License. Both texts and the names of the projects
-are in `LICENSE` and `NOTICE` in [crates/ymlio/schemas](../crates/ymlio/schemas), and every package with the program brings both files.
+The files of Kubernetes, Compose and the JSON Schema Store (Helm and Dependabot) have the Apache License 2.0, those of GitHub Actions and
+GitLab the MIT License. Both texts and the names of the projects are in `LICENSE` and `NOTICE` in
+[crates/ymlio/schemas](../crates/ymlio/schemas), and every package with the program brings both files.
+
+## The licences of the crates
+
+The program has other people's crates inside, and parts of Rust and Zig. Most of their licences ask that the text goes along, so every package
+has the file `THIRD-PARTY-LICENSES`. [licences.py](licences.py) writes it for each release from `Cargo.lock` and the sources of the crates,
+so nobody has to keep it up to date:
+
+<!-- not run: needs the crates for all systems -->
+```sh
+python3 packaging/licences.py out/THIRD-PARTY-LICENSES
+```
+
+It stops at a crate without a text and at a licence that it does not know. With `--check`, it looks into a program and names each crate that is
+not in the file. The tests do both, and [start-test.sh](start-test.sh) checks the packages of a release.
+
+What Rust and Zig put into the program is in [compiler-licences.txt](compiler-licences.txt), made by hand. If the check names a crate that
+is not in `Cargo.lock`, the standard library of Rust has a new one, and it belongs in there.
 
 ## Container images
 

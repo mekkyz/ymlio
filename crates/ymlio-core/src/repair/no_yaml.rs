@@ -224,6 +224,17 @@ fn is_almost_key(line: &Line) -> bool {
     })
 }
 
+/// `rules` above lines that are further to the right, or `apiVersion v2` above another key.
+fn lacks_colon(line: &Line, next: &Line) -> bool {
+    match line.content().split_once(' ') {
+        None => is_word(line.content()) && (next.column > line.column || next.is_item()),
+        Some((key, value)) => {
+            let is_key = is_word(key) && key.starts_with(char::is_alphabetic) && !key.contains(['/', '(', '.']);
+            is_key && !value.contains(' ') && next.column == line.column && next.is_like_key() && !next.is_item()
+        }
+    }
+}
+
 /// Commands, file names and output above and below the YAML, as in `cat <<EOF`.
 fn text_around(attempts: &mut Attempts, number: usize) {
     const MOST_LINES: usize = 12;
@@ -250,7 +261,9 @@ fn text_around(attempts: &mut Attempts, number: usize) {
                 format!("remove the lines {LINE} to {LINE}")
             };
             let is_file_name = first.content().ends_with([':', 'l']) && first.content().contains(".y");
-            let cost = match (is_file_name, is_almost_key(&first)) {
+            let next = page.line(start);
+            let is_key = is_almost_key(&first) || next.is_some_and(|next| lacks_colon(&first, &next));
+            let cost = match (is_file_name, is_key) {
                 (true, _) => 55,
                 (_, true) => 140,
                 _ => 85,

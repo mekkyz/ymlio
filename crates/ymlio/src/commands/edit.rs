@@ -95,7 +95,7 @@ fn run(call: &Call) -> Result<Answer> {
             "no editor was found, set one, for example: export EDITOR=nano",
         ));
     };
-    let file = PrivateFile::new(&file_name(&path), &text)
+    let file = PrivateFile::new(&editor::file_name(&path, tree.is_json()), &text)
         .map_err(|error| Failure::new(format!("no temporary file for the editor: {error}")))?;
     let part = Part {
         call,
@@ -296,16 +296,6 @@ fn keep_text(part: &Part, edited: &[u8], mut reason: Failure) -> Failure {
     reason
 }
 
-/// Editors show this name, so it says which part is open.
-fn file_name(path: &Path) -> String {
-    const LONGEST: usize = 60;
-    let path = path.to_string();
-    let words = path.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_');
-    let name = words.filter(|word| !word.is_empty()).collect::<Vec<_>>().join("-");
-    let name: String = name.chars().take(LONGEST).collect();
-    format!("{}.yml", if name.is_empty() { "document" } else { &name })
-}
-
 enum Reply {
     Yes,
     No,
@@ -374,22 +364,4 @@ fn unbuffered_input() -> std::io::Result<fs::File> {
 fn unbuffered_input() -> std::io::Result<fs::File> {
     use std::os::windows::io::AsHandle;
     Ok(fs::File::from(std::io::stdin().as_handle().try_clone_to_owned()?))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_file_shows_the_path() {
-        for (path, expected) in [
-            ("services.web", "services-web.yml"),
-            ("a[0].b", "a-0-b.yml"),
-            ("", "document.yml"),
-            ("\"../x y\"", "x-y.yml"),
-        ] {
-            assert_eq!(file_name(&path.parse().unwrap()), expected);
-        }
-        assert_eq!(file_name(&"x".repeat(99).parse().unwrap()).len(), 64);
-    }
 }

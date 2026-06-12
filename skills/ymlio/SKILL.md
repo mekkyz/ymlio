@@ -20,13 +20,14 @@ ymlio rename compose.yml services.db data            # a note names other places
 ymlio log compose.yml services.web.image             # who changed it, when and why, from git
 ymlio lint compose.yml                               # why a file does not load, --repair writes the repair it shows
 ymlio validate compose.yml                           # keys and values that Compose, Kubernetes or GitHub does not know
+ymlio validate compose.yml --format json             # the same as data, "command" repairs the finding, also for lint
 
 # all .yml and .yaml files in a folder, for others a pattern such as 'packages/**/package.json', '**/Cargo.toml' or 'docs/**/*.md'
 ymlio set k8s spec.replicas 3 --where kind=Deployment
 ymlio set k8s '[**].containers[*].tty' true --without '[**].containers[*].tty' --create   # only where it is missing
 ymlio set k8s '[**].image' ghcr.io/shop/web:2.0 --where '[**].image=ghcr.io/shop/web:1.9' # only this old value
 ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.1' --tag                                     # a new tag for many images
-ymlio delete k8s/shop.yml --document Service/web                                          # one of several objects
+ymlio delete k8s/shop.yml --document Service/web --whole                                  # one of several objects
 ```
 
 - `[*]` is every entry, `[**]` any depth, `containers[name=web]` the item with this name. Such paths need single quotes in a shell. A key

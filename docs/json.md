@@ -1,7 +1,7 @@
 # Change JSON files and keep their comments
 
 `ymlio get`, `set`, `delete`, `rename`, `move`, `sort`, `edit`, `patch` and `lint` work in JSON files too, also with `//`, `/* */` and a comma
-behind the last entry.
+behind the last entry. [The comparison](comparison.md#json-with-comments) shows what other tools do with such files.
 
 <!-- file: tsconfig.json -->
 ```json
@@ -38,6 +38,7 @@ $ cat tsconfig.json
 ```
 
 A comment above an entry or behind it goes with this entry, as [in YAML](changing-values.md#delete). In `1, /* two */ 2` it belongs to the 2.
+The comment at the top of the file stays, and a note says so.
 If the last entry of a map or a list goes, `{}` or `[]` is left. `set` always writes a new value as JSON, so `[a, 0x1F]` becomes
 `["a", 31]`, also in an empty file. It takes no value with comments, but `ymlio edit` does.
 
@@ -105,7 +106,7 @@ $ cat events.jsonl
 {"text": "end"}
 ```
 
-`ymlio delete events.jsonl --document 2` removes a whole line. A new value always stays on its line. Such lines are also read in a `.json`
+`ymlio delete events.jsonl --document 2 --whole` removes a whole line. A new value always stays on its line. Such lines are also read in a `.json`
 file, in standard input and in a file with a name that ymlio does not know, such as `app.log`, if each line is a whole map or list. Comments are refused.
 
 ## One file for each key

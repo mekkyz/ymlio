@@ -160,7 +160,7 @@ struct Entry<'t> {
 pub(super) struct Checker<'s, 't> {
     pub(super) book: &'s Book<'s>,
     pub(super) tree: &'t Tree<'t>,
-    pub(super) places: Places<'t>,
+    pub(super) places: Rc<Places<'t>>,
     /// The object of Kubernetes that is compared, and its kind.
     pub(super) object: Option<(NodeId, String)>,
     /// For each map the schemas that it was compared with.
@@ -170,6 +170,8 @@ pub(super) struct Checker<'s, 't> {
     /// Values that a `$ref` or an alias leads to are looked at only once. `None` while this is going on.
     done: HashMap<(At, NodeId, Option<Reading>), Option<Outcome>>,
     reading: Option<Reading>,
+    /// Another program writes more into the file, so nobody knows what is missing.
+    pub(super) is_open: bool,
     /// What a template writes in another place.
     definitions: Vec<Span>,
     branches: Vec<(usize, Option<Span>)>,
@@ -186,12 +188,13 @@ impl<'s, 't> Checker<'s, 't> {
         Checker {
             book,
             tree,
-            places: Places::new(tree),
+            places: Rc::new(Places::new(tree)),
             object: None,
             maps: HashMap::new(),
             known_names: RefCell::default(),
             done: HashMap::new(),
             reading: None,
+            is_open: tree.is_template(),
             definitions: definitions(template),
             branches: branches(template),
             version_checks: version_checks(template),
@@ -336,9 +339,14 @@ impl<'s, 't> Checker<'s, 't> {
         outcome
     }
 
-    /// True for a tag such as `!include`, a template action and a variable, because only another program knows the value.
+    /// True for a tag such as `!include`, a template action, a variable and the code of ytt. Only another program knows the value.
     fn stands_for_something(&self, node: NodeId) -> bool {
         let own = self.tree.node(node);
+        let is_replaced = || {
+            let rest = self.tree.text().get(own.span.end as usize..).unwrap_or_default();
+            let line = rest.lines().next().unwrap_or_default();
+            self.is_open && own.kind == Kind::Scalar && line.contains(" #@")
+        };
         let has_marks = || own.kind == Kind::Scalar && self.tree.raw(own.span).contains("{{");
         let has_variable = || own.kind == Kind::Scalar && has_variable(&self.tree.value(node));
         self.tree.has_own_tag(node)
@@ -346,6 +354,7 @@ impl<'s, 't> Checker<'s, 't> {
             || self.tree.bare_action(node).is_some()
             || has_marks()
             || has_variable()
+            || is_replaced()
     }
 
     /// True for `YOUR_KEY`, `[YOUR_KEY]` and `{YOUR_KEY: ""}`, which a script or a person replaces.
@@ -483,11 +492,12 @@ impl<'s, 't> Checker<'s, 't> {
         }
     }
 
-    /// True for `$patch` and the like in a patch for Kustomize, and for what SOPS adds to an encrypted object.
+    /// True for `$patch` and the like in a patch for Kustomize, for what SOPS adds to an encrypted object, and for an expression of
+    /// Chainsaw such as `(length(spec.containers))`.
     fn is_for_tools(&self, map: NodeId, entry: &Entry, rules: &Rules) -> bool {
         let is_object = || self.object.as_ref().is_some_and(|(object, _)| *object == map);
         let is_other = self.book.is_kubernetes && !rules.properties.contains_key(&*entry.name);
-        is_other && (entry.name.starts_with('$') || entry.name == "sops" && is_object())
+        is_other && (entry.name.starts_with(['$', '(', '~']) || entry.name == "sops" && is_object())
     }
 
     /// In a map that takes every key, a key is only wrong if it is a typing mistake or belongs one level further out.
@@ -521,6 +531,45 @@ impl<'s, 't> Checker<'s, 't> {
             .filter(|around| self.all_names(*around).contains(name))
     }
 
+    /// The only value that a key of a map can have, and whether it is a text.
+    pub(super) fn only_value(&self, map: NodeId, key: &str) -> Option<(String, bool)> {
+        self.agreed(map, key, |rules| {
+            rules
+                .allowed
+                .iter()
+                .filter_map(|allowed| allowed.only.as_ref())
+                .collect()
+        })
+    }
+
+    /// The default of a key of a map, and whether it is a text.
+    pub(super) fn default_value(&self, map: NodeId, key: &str) -> Option<(String, bool)> {
+        self.agreed(map, key, |rules| rules.default.iter().collect())
+    }
+
+    /// What the schemas of a key say, if all of them say the same.
+    fn agreed(&self, map: NodeId, key: &str, said: impl Fn(&Rules) -> Vec<&(String, bool)>) -> Option<(String, bool)> {
+        let schemas = self.maps.get(&map)?.iter();
+        let rules = schemas.map(|at| self.book.rules(*at));
+        let mut open: Vec<At> = rules.filter_map(|rules| rules.properties.get(key).copied()).collect();
+        let (mut seen, mut found) = (HashSet::new(), None);
+        while let Some(at) = open.pop().filter(|_| seen.len() < super::DEEPEST) {
+            if !seen.insert(at) {
+                continue;
+            }
+            let rules = self.book.rules(at);
+            open.extend(rules.reference.iter().filter_map(|target| target.as_ref().ok()));
+            open.extend(&rules.all);
+            for value in said(&rules) {
+                if found.as_ref().is_some_and(|known| known != value) {
+                    return None;
+                }
+                found = Some(value.clone());
+            }
+        }
+        found
+    }
+
     /// All keys that the schemas of a map know, whatever form is meant.
     pub(super) fn all_names(&self, map: NodeId) -> Rc<BTreeSet<String>> {
         self.names(self.maps.get(&map).into_iter().flatten())
@@ -548,7 +597,7 @@ impl<'s, 't> Checker<'s, 't> {
         let all = entries.len();
         entries.retain(|entry| !self.is_open_key(entry) && !self.is_for_tools(map, entry, rules));
         // --set or another file can bring more values
-        let is_complete = !self.tree.is_template() && !self.book.is_for_values && entries.len() == all;
+        let is_complete = !self.is_open && !self.book.is_for_values && entries.len() == all;
         let found = |mistake| Found { node: map, mistake };
         if !rules.keys.allows(entries.len()) {
             let mistake = Mistake::WrongCount(Counted::Keys, rules.keys);
@@ -557,8 +606,8 @@ impl<'s, 't> Checker<'s, 't> {
         let misplaced = self.misplaced(rules, map, &entries);
         for entry in &entries {
             let mut is_known = false;
-            // the API server and Helm take null for a key that is not there
-            let is_optional = || self.book.is_kubernetes && !rules.required.iter().any(|key| *key == entry.name);
+            // many programs take null for a key that is not there
+            let is_optional = || self.book.is_null_nothing && !rules.required.iter().any(|key| *key == entry.name);
             if (self.book.is_for_values || is_optional()) && self.is_null(entry.value) {
                 let is_unknown = rules
                     .other_properties
@@ -619,6 +668,10 @@ impl<'s, 't> Checker<'s, 't> {
                 }
             }
         }
+        // null takes a key out of the values of Helm
+        if self.book.is_for_values {
+            entries.retain(|entry| !self.is_null(entry.value));
+        }
         let has = |name: &String| entries.iter().any(|entry| entry.name == *name);
         let missing = |names: &[String]| names.iter().filter(|name| !has(name)).cloned().collect::<Vec<_>>();
         let lacking = missing(&rules.required);
@@ -652,7 +705,7 @@ impl<'s, 't> Checker<'s, 't> {
 
     fn compare_list(&mut self, rules: &Rules, list: NodeId, outcome: &mut Outcome) {
         let items = self.items(list);
-        let is_complete = !self.tree.is_template();
+        let is_complete = !self.is_open;
         let found = |mistake| Found { node: list, mistake };
         if !rules.items.allows(items.len()) {
             let mistake = Mistake::WrongCount(Counted::Items, rules.items);
@@ -709,9 +762,22 @@ impl<'s, 't> Checker<'s, 't> {
                 least: Some(least),
                 most,
             });
-            outcome.add_if_complete(!self.tree.is_template(), Found { node: list, mistake });
+            outcome.add_if_complete(!self.is_open, Found { node: list, mistake });
         } else {
             outcome.is_guess |= sure < least || most.is_some_and(|most| possible > most);
+        }
+    }
+
+    /// True if these schemas ask for a key that is not there and that the API server adds.
+    fn depends_on_added(&self, rules: &Rules, map: NodeId, schemas: &[At]) -> bool {
+        let is_asked = |name: &String| {
+            let mut schemas = schemas.iter().map(|at| self.book.rules(*at));
+            schemas.any(|rules| rules.properties.contains_key(name) || rules.required.contains(name))
+        };
+        let mut added = rules.added.iter().filter(|name| is_asked(name)).peekable();
+        added.peek().is_some() && {
+            let entries = self.entries(map);
+            added.any(|name| entries.iter().all(|entry| entry.name != *name))
         }
     }
 
@@ -724,6 +790,10 @@ impl<'s, 't> Checker<'s, 't> {
         }
         for (schemas, is_only_one) in [(&rules.any, false), (&rules.one, true)] {
             if schemas.is_empty() {
+                continue;
+            }
+            if self.depends_on_added(rules, node, schemas) {
+                outcome.is_guess = true;
                 continue;
             }
             let parts: Vec<_> = schemas.iter().map(|schema| self.check(*schema, node)).collect();
@@ -744,7 +814,9 @@ impl<'s, 't> Checker<'s, 't> {
         }
         if let Some(schema) = rules.not {
             let part = self.check(schema, node);
-            if part.surely_fits() {
+            if self.depends_on_added(rules, node, &[schema]) {
+                outcome.is_guess = true;
+            } else if part.surely_fits() {
                 outcome.found.push(found(Mistake::Forbidden));
             } else {
                 outcome.is_guess |= part.fits();
@@ -767,6 +839,32 @@ impl<'s, 't> Checker<'s, 't> {
                 outcome.add(part);
             }
         }
+    }
+
+    /// An object that is stored needs a name, or the start of one in `generateName`. The schemas of Kubernetes do not say so.
+    pub(super) fn lacks_name(&self, object: NodeId) -> Option<Found> {
+        // $patch makes a patch out of it
+        let is_open_entry = |entry: &Entry| self.is_open_key(entry) || entry.name.starts_with('$');
+        let is_open = |entries: &[Entry]| entries.iter().any(is_open_entry);
+        let lacks = |node, key: &str| Found {
+            node,
+            mistake: Mistake::MissingKeys(vec![key.into()]),
+        };
+        let entries = self.entries(object);
+        if self.role != Role::Whole || self.is_open || is_open(&entries) {
+            return None;
+        }
+        let Some(metadata) = entries.iter().find(|entry| entry.name == "metadata") else {
+            return Some(lacks(object, "metadata"));
+        };
+        let metadata = self.tree.resolve(metadata.value).ok()?;
+        let is_known = self.tree.node(metadata).kind == Kind::Map || self.is_null(metadata);
+        if !is_known || self.stands_for_something(metadata) || self.is_placeholder(metadata) {
+            return None;
+        }
+        let entries = self.entries(metadata);
+        let is_name = |entry: &Entry| matches!(&*entry.name, "name" | "generateName") && !self.is_nothing(entry.value);
+        (!is_open(&entries) && !entries.iter().any(is_name)).then(|| lacks(metadata, "name"))
     }
 
     fn items(&self, list: NodeId) -> Vec<NodeId> {
@@ -804,13 +902,28 @@ impl<'s, 't> Checker<'s, 't> {
     }
 }
 
-/// Such as `${PORT:-80}` and `$PORT`, which Compose, Flux or envsubst fill in.
-fn has_variable(text: &str) -> bool {
-    text.contains("${") || text.strip_prefix('$').is_some_and(is_name)
+/// True if ytt completes a document. It has its code in comments in it and above it, such as `name: #@ data.values.name`.
+pub(super) fn has_code(tree: &Tree, document: usize) -> bool {
+    let documents = tree.documents();
+    let text = tree.text();
+    let before = document.checked_sub(1).and_then(|before| documents.get(before));
+    let start = before.map_or(0, |before| before.span.end as usize);
+    let next = documents.get(document + 1);
+    let end = next.map_or(text.len(), |next| next.span.start as usize);
+    let mut lines = text.get(start..end).unwrap_or_default().lines();
+    lines.any(|line| line.trim_start().starts_with("#@") || line.contains(" #@"))
 }
 
-/// Capital letters with `_` between them, such as `YOUR_KEY`.
+/// Such as `${PORT:-80}`, `$PORT` and `$[[ inputs.port ]]`, which Compose, Flux, envsubst or GitLab fill in.
+fn has_variable(text: &str) -> bool {
+    text.contains("${") || text.contains("$[[") || text.strip_prefix('$').is_some_and(is_name)
+}
+
+/// Capital letters with `_` between them, such as `YOUR_KEY`, and words such as `<your key>`.
 fn is_placeholder(text: &str) -> bool {
+    if text.len() > 2 && text.starts_with('<') && text.ends_with('>') {
+        return true;
+    }
     let is_right = |sign: char| sign.is_ascii_uppercase() || sign.is_ascii_digit() || sign == '_';
     text.contains('_') && text.starts_with(|first: char| first.is_ascii_uppercase()) && text.chars().all(is_right)
 }

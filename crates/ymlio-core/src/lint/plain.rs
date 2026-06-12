@@ -68,10 +68,7 @@ pub(crate) fn check(word: &str, reading: &Reading, key: &str, is_key: bool) -> O
         | Form::OldHexadecimal
         | Form::Binary
         | Form::FractionUnderscores => {
-            let (version, meaning) = match reading.yaml11 {
-                Meaning::Text => ("1.2", reading.yaml12),
-                meaning => ("1.1", meaning),
-            };
+            let (version, meaning) = as_number(reading);
             let message = format!(
                 "Programs with YAML {version} read {shown} as {}, others read it as text.",
                 number(meaning)
@@ -83,6 +80,23 @@ pub(crate) fn check(word: &str, reading: &Reading, key: &str, is_key: bool) -> O
             Some((Rule::NumberOrText, message, fix))
         }
         _ => None,
+    }
+}
+
+/// False if the value could also be a number or a switch that all programs read alike.
+pub(super) fn has_only_quotes(rule: Rule, word: &str, reading: &Reading) -> bool {
+    match rule {
+        Rule::LostZero | Rule::Base60 | Rule::RoundedNumber => true,
+        Rule::NumberOrText => for_all_programs(word, reading.form, as_number(reading).1).is_none(),
+        _ => false,
+    }
+}
+
+/// The version of YAML that reads a number, and which one.
+fn as_number(reading: &Reading) -> (&'static str, Meaning) {
+    match reading.yaml11 {
+        Meaning::Text => ("1.2", reading.yaml12),
+        meaning => ("1.1", meaning),
     }
 }
 

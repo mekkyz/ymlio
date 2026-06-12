@@ -418,6 +418,490 @@
       }
     },
     {
+      "kind": "tsconfig",
+      "repository": "sindresorhus/type-fest",
+      "commit": "3e079170b4a928a045d02d10af7a1c5c8c044f2c",
+      "licence": "MIT",
+      "files": {
+        "tsconfig.json": "f6ab034b94d1fb00955aac6f7e9fd8186f2cfccd",
+        "tsconfig.minimum-lib.json": "a714f804e1cc941b54ab803e266dd7e09d5a76e4"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "typescript-eslint/typescript-eslint",
+      "commit": "5b4f20efc7cfcfe421b6468d5a81723f81464652",
+      "licence": "MIT",
+      "files": {
+        "packages/eslint-plugin/tsconfig.build.json": "82b59e76ba4d8ce488324769ae233230f258482b",
+        "packages/website-eslint/tsconfig.build.json": "4431cc57fb4348168d694bee594c888b43118e71"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "micromark/micromark",
+      "commit": "84cf0ee41a4ca5763dd0784c209962dbb63b18f7",
+      "licence": "MIT",
+      "files": {
+        "tsconfig.json": "ee800e672fd7213b6f9e7302118b7f379ceab7f6"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "RemyRylan/json-schema-typed",
+      "commit": "72ec53dac8a88b63b08cb63a5b90e24ec9e10fe6",
+      "licence": "BSD-3-Clause",
+      "files": {
+        "tsconfig.check.json": "51e35aeed027b180bac386e33ac8186ffaa40592",
+        "tsconfig.floor.json": "21aa50728a09cbea0f6938edc9f473b5b74238ad"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "SBoudrias/Inquirer.js",
+      "commit": "f385449fc72b94773c980e7de97a10b30cadc04f",
+      "licence": "MIT",
+      "files": {
+        "packages/testing/tsconfig.json": "de14a51562396a300d1c4853fe3afba9e7cc366f"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "privatenumber/tsx",
+      "commit": "1cf040bd70669f726953ca2029d376b1756e8906",
+      "licence": "MIT",
+      "files": {
+        "tsconfig.json": "e99e0f778691c27c7474d05941659990a0fc3eff"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "babel/babel",
+      "commit": "f4fdeb394192d487b1485ff0f06f075b46390f5f",
+      "licence": "MIT",
+      "files": {
+        "packages/babel-helper-replace-supers/tsconfig.json": "9c1a61886bd6c82a2df0dced6fcbcc4bcf118d47",
+        "packages/babel-helper-remap-async-to-generator/tsconfig.json": "bb1cd359e0f142ad76a02fb5445e7c9bd28aa490"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "jestjs/jest",
+      "commit": "5df842d1f1809d0ad7fdd00b47c659c4b328dff3",
+      "licence": "MIT",
+      "files": {
+        "tsconfig.json": "491d85a860ed39f0b33fb3d05b67cd454f60a790",
+        "tsconfig.typetest.json": "21ef5d28e2cc33f794fe40ed34761012b35a5429"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "drizzle-team/drizzle-orm",
+      "commit": "3bcb6a27ec1f4f1602aeeb0af2f5aec61010d72d",
+      "licence": "Apache-2.0",
+      "files": {
+        "drizzle-seed/tsconfig.json": "f32902e1084fa61f5460fee0e2f6c4109c6e511c",
+        "tsconfig.json": "0b23000856c6a5b201f189c66deb391abe964066"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "standard-webhooks/standard-webhooks",
+      "commit": "0b7180a233eee5cc91dfaed6bef7d87379fe5ddc",
+      "licence": "MIT",
+      "files": {
+        "libraries/javascript/tsconfig.json": "376ea19fc752191bf6b3854f6505f1cd49e0e5d4"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "alangpierce/sucrase",
+      "commit": "280ee202e73b18e396069782bd41e1eaaccbf620",
+      "licence": "MIT",
+      "files": {
+        "tsconfig.json": "78d83e787db2e51b842e6e0aa9813017d140f58c"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "supabase/supabase-js",
+      "commit": "1da566e46d0b8ce442c17ae16b88c1afbb805cfb",
+      "licence": "MIT",
+      "files": {
+        "packages/core/auth-js/example/react/tsconfig.e2e.json": "4a6851df802de540a2ababee6925f0704f8a76b6",
+        "packages/core/auth-js/example/react/tsconfig.app.json": "a9b5a59ca647ca0102d2501b56cedd83ad7b6818"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "TypeStrong/ts-node",
+      "commit": "ddb05ef23be92a90c3ecac5a0220435c65ebbd2a",
+      "licence": "MIT",
+      "files": {
+        "tests/tsconfig-transpile-only.json": "1a80ab281983dab52b860fac5b8217630ae0bc11",
+        "tsconfig.build-dist.json": "8889d3d9122886f583bb0c42409347d0b83cc6fe"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "Azure/azure-sdk-for-js",
+      "commit": "5edd3a31f7ab8fb31da85213b00d3db54599e1fa",
+      "licence": "MIT",
+      "files": {
+        "sdk/cosmosdb/cosmos/tsconfig.strict.json": "1d763be3e0f60809687ad7d265b4adbdd6733fe5",
+        "sdk/search/search-documents/config/tsconfig.src.react-native.json": "d33f82c3598c7fef244b693fc353569a731cf29d"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "import-js/eslint-import-resolver-typescript",
+      "commit": "05602c5ca909d5cb02dd83c1f736918d0bd616af",
+      "licence": "ISC",
+      "files": {
+        "tsconfig.lib.json": "ea759cbf51db6884ded7a8a818513fc94fc88844"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "swc-project/swc",
+      "commit": "65fc676f591025c3cdd388a7fb2f152235473344",
+      "licence": "Apache-2.0",
+      "files": {
+        "packages/minifier/tsconfig.json": "48e67eaed7c3d3a4facd86eab6fb48f985454667",
+        "packages/html/tsconfig.json": "2b7ad90e16b59c4bb958c65d1bbace3b1ce404dc"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "RebeccaStevens/deepmerge-ts",
+      "commit": "5447c2a86c67b11d2cb60fef3f30977d0d28c5d9",
+      "licence": "BSD-3-Clause",
+      "files": {
+        "tsconfig.json": "bc96209d47c1f2b67ce6859a37f581b6095724b9",
+        "src/tsconfig.json": "f97d0340ff0bb5fd1fd5e23b4c0a8705f4a8dc14"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "cloudflare/workers-sdk",
+      "commit": "f6b0459f8873115869248c14c3f6e3ddee627322",
+      "licence": "MIT",
+      "files": {
+        "packages/wrangler/tsconfig.emit.json": "7f38bef301cb7d8e01ae79d3b71451b35dc4c4ea",
+        "fixtures/vitest-plugin-examples/context-exports/src/tsconfig.json": "754ab3be5469a0535cdf029d86cabe27408c4c9f"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "TanStack/store",
+      "commit": "efb69bc5658ea9d5fb0d3d42c0a8a4d72eb3c1d3",
+      "licence": "MIT",
+      "files": {
+        "examples/react/simple/tsconfig.json": "22b43163bf96986aa71afd6aa3c9a9b8141fbf70",
+        "examples/lit/simple/tsconfig.json": "79af5f2334fa8a000b4de6d6bb1a8ebcbd2ca5c6"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "kulshekhar/ts-jest",
+      "commit": "d39b33ff156d5236c92e70a8870ec2046cd7d1b6",
+      "licence": "MIT",
+      "files": {
+        "examples/react-app/tsconfig.json": "ca41405249528a3bf6aa88fd1a81ee14025347d2"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "Effect-TS/effect",
+      "commit": "ea61d0c6791dfde3b3e5865884aa5b768b757e66",
+      "licence": "MIT",
+      "files": {
+        "tsconfig.tests.json": "0c2d22ca0cfe760e4d75ae9fd7473f365be99366",
+        "tsconfig.tests-ui.json": "82867c15c77f5879767dd7b335a15600154c80bb"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "tamino-martinius/node-ts-dedent",
+      "commit": "cca0d660af089bb845b58466bb96d1c5f8842f9a",
+      "licence": "MIT",
+      "files": {
+        "tsconfig.json": "933adcc5457c60680e04cfbeff3d40c3d1575195"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "TanStack/router",
+      "commit": "1778843d4996a38dabaf19aea9e9f66be0029af7",
+      "licence": "MIT",
+      "files": {
+        "examples/solid/start-i18n-paraglide/tsconfig.json": "8d23f745d03bf31136d66f9aebbc6b58c2f34852",
+        "examples/solid/start-convex-better-auth/convex/tsconfig.json": "ce1ac8b50a799797a31198e11039cae847169b6e"
+      }
+    },
+    {
+      "kind": "tsconfig",
+      "repository": "bufbuild/protobuf-es",
+      "commit": "725af4e27fcd113a6171a6e88783ea6924b90d55",
+      "licence": "Apache-2.0",
+      "files": {
+        "packages/protoc-gen-es/tsconfig.json": "66f4aa512819735ad5f627192ef6fb4509c9bc8b",
+        "packages/typescript-compat/v5.1.x/tsconfig.json": "6affe190436e0688ee5352dc44a5a264acf6d4c9"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "typescript-eslint/typescript-eslint",
+      "commit": "5b4f20efc7cfcfe421b6468d5a81723f81464652",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "0c0ed75e62ee3d6c48bfda233b5f67bf2a8767fd"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "oxc-project/oxc",
+      "commit": "95981c6a325a9c4b8b5d376a3bccc616c7761692",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "085b6c32fb571101fdcc131544dc4497409ac090"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "swc-project/swc",
+      "commit": "65fc676f591025c3cdd388a7fb2f152235473344",
+      "licence": "Apache-2.0",
+      "files": {
+        ".vscode/settings.json": "d32f492d1f1ad0e335e0107425e9aab15b6f8cbb"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "RebeccaStevens/deepmerge-ts",
+      "commit": "5447c2a86c67b11d2cb60fef3f30977d0d28c5d9",
+      "licence": "BSD-3-Clause",
+      "files": {
+        ".vscode/settings.json": "6640f32b522496442616262d4272371186ddb49d"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "ajafff/tsutils",
+      "commit": "03b4df15d14702f9c7a128ac3fae77171778d613",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "e4e6d2710211f2e4f65197c11085b1ccbdf5c412"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "remeda/remeda",
+      "commit": "800d4e823054b7ee999bc8b7c061f65b6be5805a",
+      "licence": "MIT",
+      "files": {
+        "packages/remeda/.vscode/settings.json": "5fb3ad2848df449c3356606844bd8b3419e01ce0"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "ardatan/graphql-tools",
+      "commit": "2c9be45abdcae54d85516720c2e41febad43b4cf",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "b5fe9cbcc76e355dee051ab4863634577bfd7564"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "graphql-hive/graphql-yoga",
+      "commit": "af07f8e69b74f163b0fa85c9990dff41db72ef5b",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "5951a4cb0a72f94e1d62b876ce10cfb20e580c79"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "MasterKale/SimpleWebAuthn",
+      "commit": "f01eb2cc226ca148cdfd1df6dbcee10cea5ec37a",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "1d56943ba397a5f7cf6856199a506eee86e7812d"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "microsoft/rushstack",
+      "commit": "cf8e0fc283d9094599b942352fdd00eb20ec45d3",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "0fc07ff37ead6d7e21a54c007f7d4070a41e578b"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "oven-sh/bun",
+      "commit": "f4d77acea0cafb126149762d7b155707ac7d99ec",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "4298099c2f4955001021630abc8755e3a279780c"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "TypeStrong/TypeDoc",
+      "commit": "6d8c856bbb46b089371952981f113c3e318818fd",
+      "licence": "Apache-2.0",
+      "files": {
+        ".vscode/settings.json": "5ded294fd7aac458a18320cf76b1f1896331dfc6"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "apollographql/apollo-server",
+      "commit": "a1803e74b8039cfb0b470a112e48d326ddb73e93",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "d4b6432ea542f361275e5acd14c61a843f1316de"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "arktypeio/arktype",
+      "commit": "80b9b8401b7579a3ab610f580a91f23ba10e6dd1",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "c6e9b94570d6d9a5f37cb49a77c046fdbd4e2126"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "e2b-dev/e2b",
+      "commit": "3b5bddd7d9c47439c782a8e32d32eaf6b977c5d4",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "e151f437abb786c328e43e8a5780f0eef460b125"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "openai/codex",
+      "commit": "e5704dc1557174665ce8721e68004e06707ae34c",
+      "licence": "Apache-2.0",
+      "files": {
+        ".vscode/settings.json": "d19746aec400fc50a41090f87673ac196da87050"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "jackocnr/intl-tel-input",
+      "commit": "c6d4494f9e4ad6e64bb4b0a28482032b6206af5d",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "2b9127eb4ae4d5381ec79848e8fe11c558297eff"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "vega/ts-json-schema-generator",
+      "commit": "d0d834a5ae09050dbd9fa53c60179d9120947e1c",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "c74669d7f41b3bf384907472e4fc3008b01c5835"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "sveltejs/language-tools",
+      "commit": "2bbd2c077ad1ee5fb59a2bd57b3d0fe23f037d44",
+      "licence": "MIT",
+      "files": {
+        "e2e/fixtures/basic/.vscode/settings.json": "1bd23c02c773cdf08c0b50ccb51aca3644cb867c"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "payloadcms/payload",
+      "commit": "c3bb921197a77055b2870b1f63206c935adb3893",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "b11eeb1863bcffd43c2b2abc8ec61db85bf88b6c"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "RebeccaStevens/is-immutable-type",
+      "commit": "90abb902ae0aa70556075bb4b93458dc6c661d9a",
+      "licence": "BSD-3-Clause",
+      "files": {
+        ".vscode/settings.json": "a68a6044074351eeb44274b5340fc70d6db967ae"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "jdiaz5513/capnp-ts",
+      "commit": "ffe276fe179fce60fc8790e1034ee605f4312294",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "f138095d5452380434ddcc73232b60c67f963724"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "zeh/simplesignal",
+      "commit": "8742a616e66e99e212b8706f66e699301e735fb1",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "17e932835698382ee12ca57115180227b1054587"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "jbetancur/react-data-table-component",
+      "commit": "abe47742a29c715ba2c275d70231253ff27c7978",
+      "licence": "Apache-2.0",
+      "files": {
+        ".vscode/settings.json": "16a58f7d8b93d760771bd0999eaea84485f97abf"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "OfficeDev/microsoft-365-agents-toolkit",
+      "commit": "28933a9d3309a322bac989df5a0e171e2a7e714f",
+      "licence": "MIT",
+      "files": {
+        "packages/vscode-extension/.vscode/settings.json": "7635b1945b699aa327ffed4a1a0731acf7feb109"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "anish2690/vue-draggable-next",
+      "commit": "60ee7c6c3557d0b772068bf776b7ce80bf9f8017",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "9bde2c766cf3113f6f9a32fbb02e00f8d751cdb4"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "foxglove/crc",
+      "commit": "d2fc4c46f5e422efebf6e262d476c76fc46b0e8b",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "ed9c57e1c9fc9c70e2d43f60ec37513df6945857"
+      }
+    },
+    {
+      "kind": "settings",
+      "repository": "natesilva/snowflake-promise",
+      "commit": "70f196b42b40dd25e985bb97612cc1c6ce33cf85",
+      "licence": "MIT",
+      "files": {
+        ".vscode/settings.json": "49d7877914ae8c77552d11fc19d7c11429cf0505"
+      }
+    },
+    {
       "kind": "large",
       "repository": "prometheus-operator/prometheus-operator",
       "commit": "f05daa8f600daef615cdd5aae600d8b520e715ae",

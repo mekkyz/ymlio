@@ -6,7 +6,7 @@ use crate::view::engine::{Action, Answer, Change, Question, Reading, different};
 use crate::view::outline::{EntryId, Holds, first_line};
 use crate::view::plural_is;
 use ymlio_core::suggest::closest;
-use ymlio_core::{Kind, Note, Path, Problem, ReadAs, Result, Step, parse};
+use ymlio_core::{Json, Kind, Note, Path, Problem, ReadAs, Result, Step, parse, parse_as};
 
 impl Session {
     /// The place for a change, or why there can be none.
@@ -151,6 +151,7 @@ impl Session {
         let (document, path) = self.check_can_change(entry)?;
         let old = self.written_value(entry);
         let name = self.outline.path_for_people(entry);
+        let identity = self.outline.entry(entry).identity;
         let action = Action::Set {
             value: value.into(),
             read_as,
@@ -160,7 +161,8 @@ impl Session {
             self.say(Tone::Information, "nothing changed");
             return Ok(());
         }
-        let new = self.here.map(|here| self.written_value(here)).unwrap_or_default();
+        let new = self.outline.with_identity(identity).or(self.here);
+        let new = new.map(|new| self.written_value(new)).unwrap_or_default();
         self.say_done(format!("{name}: {old} is now {new}"));
         Ok(())
     }
@@ -180,7 +182,7 @@ impl Session {
             self.say(Tone::Information, "only a single value can become a text");
             return Ok(());
         }
-        if found.is_quoted || found.is_block_text || found.holds == Holds::Text && self.trap(entry).is_none() {
+        if found.is_quoted || found.is_block_text || found.holds == Holds::Text && !self.needs_quotes(entry) {
             self.say(Tone::Information, "this is a text already");
             return Ok(());
         }
@@ -215,6 +217,11 @@ impl Session {
             (0, Path::default())
         } else {
             self.check_can_change(around)?
+        };
+        let typed = if self.outline.is_json || self.outline.json == Json::Expected {
+            without_comma(typed)
+        } else {
+            typed
         };
         let pair = key_and_value(typed);
         let (step, value) = match (place.holds, pair) {
@@ -511,6 +518,9 @@ fn in_file(problem: Problem, first: usize) -> Problem {
 }
 
 fn is_worth_saying(note: &Note) -> bool {
+    if note.message.contains(" is written as the number ") {
+        return true;
+    }
     // the screen shows this in its own way
     note.advice.is_none() && !note.message.starts_with("the second parser") && !note.names_new_key()
 }
@@ -519,6 +529,20 @@ pub(super) fn name_of(step: &Done) -> String {
     match &step.change {
         Some(change) if !change.path.is_empty() => change.path.to_string(),
         _ => "the text".into(),
+    }
+}
+
+/// In JSON, many people type the comma behind an entry too.
+fn without_comma(typed: &str) -> &str {
+    let Some(entry) = typed.trim_end().strip_suffix(',') else {
+        return typed;
+    };
+    let value = key_and_value(entry).map_or(entry.trim().to_string(), |(_, value)| value);
+    let tree = parse_as(&value, Json::Expected);
+    if tree.is_json() && tree.problems().is_empty() {
+        entry
+    } else {
+        typed
     }
 }
 
