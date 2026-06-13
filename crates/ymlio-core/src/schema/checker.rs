@@ -135,6 +135,14 @@ impl Outcome {
         }
     }
 
+    fn add_unknown_key(&mut self, entry: &Entry, schemas: Vec<At>) {
+        let mistake = Mistake::UnknownKey(entry.name.to_string(), schemas);
+        self.found.push(Found {
+            node: entry.key,
+            mistake,
+        });
+    }
+
     /// Of a value in it.
     fn add_inner(&mut self, inner: Outcome) {
         self.is_guess |= inner.is_guess;
@@ -229,13 +237,21 @@ impl<'s, 't> Checker<'s, 't> {
 
     fn once(&mut self, at: At, node: NodeId) -> Outcome {
         let key = (at, node, self.reading);
-        match self.done.get(&key) {
-            Some(Some(outcome)) => return outcome.clone(),
-            Some(None) => return Outcome::unknown(),
-            None => {}
+        if self.done.contains_key(&key) {
+            return self.known(&key);
         }
         self.done.insert(key, None);
-        let mut outcome = self.at_depth(at, node);
+        let outcome = self.at_depth(at, node);
+        self.keep(key, outcome)
+    }
+
+    /// While a value is compared, nobody can say more about it.
+    fn known(&self, key: &(At, NodeId, Option<Reading>)) -> Outcome {
+        let known = self.done.get(key).cloned().flatten();
+        known.unwrap_or_else(Outcome::unknown)
+    }
+
+    fn keep(&mut self, key: (At, NodeId, Option<Reading>), mut outcome: Outcome) -> Outcome {
         // ten aliases of a value with a mistake find it ten times
         let mut known = HashSet::new();
         outcome.found.retain(|found| known.insert(found.clone()));
@@ -245,10 +261,14 @@ impl<'s, 't> Checker<'s, 't> {
 
     /// Older programs read words such as `yes` in another way, so it is enough if one of the two readings fits.
     fn with_reading(&mut self, at: At, node: NodeId) -> Outcome {
-        let is_open = self.reading.is_none() && self.tree.node(node).kind == Kind::Scalar;
-        if !is_open {
-            return self.compare(at, node);
+        if self.reading.is_none() && self.tree.node(node).kind == Kind::Scalar {
+            self.with_both_readings(at, node)
+        } else {
+            self.compare(at, node)
         }
+    }
+
+    fn with_both_readings(&mut self, at: At, node: NodeId) -> Outcome {
         self.reading = Some(Reading::Yaml12);
         let mut outcome = self.compare(at, node);
         let is_more_than_text = !matches!(self.tree.reading(node).yaml11, Meaning::Text);
@@ -276,40 +296,12 @@ impl<'s, 't> Checker<'s, 't> {
     fn compare(&mut self, at: At, node: NodeId) -> Outcome {
         let rules = self.book.rules(at);
         let mut outcome = Outcome::default();
-        let found = |mistake| Found { node, mistake };
-        match rules.always {
-            Some(true) => return outcome,
-            Some(false) => {
-                outcome.found.push(found(Mistake::Forbidden));
-                return outcome;
-            }
-            None => {}
+        if let Some(Ok(target)) = rules.reference.as_ref().filter(|_| rules.always.is_none()) {
+            let target = self.once(*target, node);
+            outcome.add(target);
         }
-        match &rules.reference {
-            Some(Ok(target)) => {
-                let target = self.once(*target, node);
-                outcome.add(target);
-            }
-            Some(Err(_)) => outcome.add(Outcome::unknown()),
-            None => {}
-        }
-        if self.stands_for_something(node) {
-            outcome.add(Outcome::unknown());
-            outcome.is_open_word |= !rules.allowed.is_empty();
+        if self.compare_itself(&rules, node, &mut outcome) {
             return outcome;
-        }
-        if !rules.types.is_empty() && !rules.types.iter().any(|one| self.is_a(node, *one)) {
-            if self.is_behind_action(node) || self.is_placeholder(node) {
-                outcome.add(Outcome::unknown());
-                return outcome;
-            }
-            outcome.found.push(found(Mistake::WrongType(rules.types.clone())));
-            return outcome;
-        }
-        for allowed in &rules.allowed {
-            if !self.is_allowed(node, allowed) {
-                outcome.found.push(found(Mistake::WrongValue(allowed.shown.clone())));
-            }
         }
         match self.tree.node(node).kind {
             Kind::Map => self.compare_map(&rules, at, node, &mut outcome),
@@ -319,24 +311,73 @@ impl<'s, 't> Checker<'s, 't> {
             }
         }
         self.compare_parts(&rules, node, &mut outcome);
+        self.compare_unseen(&rules, node, &mut outcome);
+        outcome
+    }
+
+    /// Without the values in it. True if there is nothing more to compare. What comes back before the next level starts
+    /// is in functions of its own, because the stack has to hold all levels.
+    fn compare_itself(&self, rules: &Rules, node: NodeId, outcome: &mut Outcome) -> bool {
+        let found = |mistake| Found { node, mistake };
+        if let Some(is_fine) = rules.always {
+            if !is_fine {
+                outcome.found.push(found(Mistake::Forbidden));
+            }
+            return true;
+        }
+        if matches!(rules.reference, Some(Err(_))) {
+            outcome.add(Outcome::unknown());
+        }
+        if self.stands_for_something(node) {
+            outcome.add(Outcome::unknown());
+            outcome.is_open_word |= !rules.allowed.is_empty();
+            return true;
+        }
+        if !rules.types.is_empty() && !rules.types.iter().any(|one| self.is_a(node, *one)) {
+            if self.is_behind_action(node) || self.is_placeholder(node) {
+                outcome.add(Outcome::unknown());
+            } else {
+                outcome.found.push(found(Mistake::WrongType(rules.types.clone())));
+            }
+            return true;
+        }
+        for allowed in &rules.allowed {
+            if !self.is_allowed(node, allowed) {
+                outcome.found.push(found(Mistake::WrongValue(allowed.shown.clone())));
+            }
+        }
+        false
+    }
+
+    /// What no other keyword has looked at.
+    fn compare_unseen(&mut self, rules: &Rules, node: NodeId, outcome: &mut Outcome) {
         if let Some(schema) = rules.unseen_properties {
             for entry in self.entries(node) {
                 if !outcome.seen.all && outcome.seen.keys.insert(entry.key) {
                     let schemas = outcome.seen.schemas.iter().copied().collect();
-                    self.other_entry(schema, &entry, schemas, &mut outcome);
+                    self.other_entry(schema, &entry, schemas, outcome);
                 }
             }
         }
         if let Some(schema) = rules.unseen_items {
-            let items: Vec<_> = self.items(node);
-            for item in items {
+            for item in self.items(node) {
                 if !outcome.seen.all && outcome.seen.items.insert(item) {
-                    let item = self.check(schema, item);
-                    outcome.add_inner(item);
+                    self.check_inner(schema, item, outcome);
                 }
             }
         }
-        outcome
+    }
+
+    /// Another schema for the same value.
+    fn check_too(&mut self, at: At, node: NodeId, outcome: &mut Outcome) {
+        let part = self.check(at, node);
+        outcome.add(part);
+    }
+
+    /// A value in the one that is compared.
+    fn check_inner(&mut self, at: At, value: NodeId, outcome: &mut Outcome) {
+        let inner = self.check(at, value);
+        outcome.add_inner(inner);
     }
 
     /// True for a tag such as `!include`, a template action, a variable and the code of ytt. Only another program knows the value.
@@ -593,85 +634,109 @@ impl<'s, 't> Checker<'s, 't> {
             self.maps.entry(map).or_default().insert(at);
             outcome.seen.schemas.insert(at);
         }
-        let mut entries = self.entries(map);
-        let all = entries.len();
-        entries.retain(|entry| !self.is_open_key(entry) && !self.is_for_tools(map, entry, rules));
-        // --set or another file can bring more values
-        let is_complete = !self.is_open && !self.book.is_for_values && entries.len() == all;
-        let found = |mistake| Found { node: map, mistake };
-        if !rules.keys.allows(entries.len()) {
-            let mistake = Mistake::WrongCount(Counted::Keys, rules.keys);
-            outcome.add_if_complete(is_complete, found(mistake));
-        }
+        let (mut entries, is_complete) = self.known_entries(rules, map, outcome);
         let misplaced = self.misplaced(rules, map, &entries);
         for entry in &entries {
-            let mut is_known = false;
-            // many programs take null for a key that is not there
-            let is_optional = || self.book.is_null_nothing && !rules.required.iter().any(|key| *key == entry.name);
-            if (self.book.is_for_values || is_optional()) && self.is_null(entry.value) {
-                let is_unknown = rules
-                    .other_properties
-                    .is_some_and(|at| self.book.rules(at).always == Some(false));
-                if !is_unknown || rules.properties.contains_key(&*entry.name) {
-                    outcome.seen.keys.insert(entry.key);
-                    continue;
-                }
-            }
-            if let Some(schema) = rules.properties.get(&*entry.name) {
-                is_known = true;
-                let value = self.check(*schema, entry.value);
-                outcome.has_open_word |= value.is_open_word;
-                outcome.add_inner(value);
-            }
-            for (pattern, schema) in &rules.patterns {
-                let fits = pattern.fits(&entry.name);
-                is_known |= fits != Some(false);
-                outcome.is_guess |= fits.is_none();
-                if fits == Some(true) {
-                    let value = self.check(*schema, entry.value);
-                    outcome.add_inner(value);
-                }
-            }
-            if !is_known && misplaced.contains(&entry.key) {
-                is_known = true;
-                outcome.found.push(Found {
-                    node: entry.key,
-                    mistake: Mistake::UnknownKey(entry.name.to_string(), vec![at]),
-                });
-            }
-            if let Some(schema) = rules.other_properties.filter(|_| !is_known) {
-                is_known = true;
-                self.other_entry(schema, entry, vec![at], outcome);
-            }
-            if let Some(names) = rules.closed.as_ref().filter(|_| !is_known) {
-                is_known = true;
-                if !names.iter().any(|name| *name == entry.name) {
-                    outcome.found.push(Found {
-                        node: entry.key,
-                        mistake: Mistake::UnknownKey(entry.name.to_string(), vec![at]),
-                    });
-                }
-            }
-            if is_known {
+            if self.is_as_if_missing(rules, entry) {
                 outcome.seen.keys.insert(entry.key);
+                continue;
             }
+            self.compare_entry(rules, at, entry, misplaced.contains(&entry.key), outcome);
             if let Some(schema) = rules.names {
-                let around = self.reading.replace(Reading::Text);
-                let name = self.check(schema, entry.key);
-                self.reading = around;
-                outcome.is_guess |= name.is_guess;
-                if !name.fits() {
-                    outcome.found.push(Found {
-                        node: entry.key,
-                        mistake: Mistake::WrongName(entry.name.to_string()),
-                    });
-                }
+                self.compare_name(schema, entry, outcome);
             }
         }
         // null takes a key out of the values of Helm
         if self.book.is_for_values {
             entries.retain(|entry| !self.is_null(entry.value));
         }
+        self.look_for_keys(rules, map, &entries, is_complete, outcome);
+        for (key, schema) in &rules.schemas_with {
+            if entries.iter().any(|entry| entry.name == *key) {
+                self.check_too(*schema, map, outcome);
+            }
+        }
+    }
+
+    /// The entries that can be compared, and if there cannot be more.
+    fn known_entries(&self, rules: &Rules, map: NodeId, outcome: &mut Outcome) -> (Vec<Entry<'t>>, bool) {
+        let mut entries = self.entries(map);
+        let all = entries.len();
+        entries.retain(|entry| !self.is_open_key(entry) && !self.is_for_tools(map, entry, rules));
+        // --set or another file can bring more values
+        let is_complete = !self.is_open && !self.book.is_for_values && entries.len() == all;
+        if !rules.keys.allows(entries.len()) {
+            let mistake = Mistake::WrongCount(Counted::Keys, rules.keys);
+            outcome.add_if_complete(is_complete, Found { node: map, mistake });
+        }
+        (entries, is_complete)
+    }
+
+    /// Many programs take null for a key that is not there.
+    fn is_as_if_missing(&self, rules: &Rules, entry: &Entry) -> bool {
+        let is_optional = || self.book.is_null_nothing && !rules.required.iter().any(|key| *key == entry.name);
+        if !(self.book.is_for_values || is_optional()) || !self.is_null(entry.value) {
+            return false;
+        }
+        let others = rules.other_properties;
+        let is_unknown = others.is_some_and(|at| self.book.rules(at).always == Some(false));
+        !is_unknown || rules.properties.contains_key(&*entry.name)
+    }
+
+    fn compare_entry(&mut self, rules: &Rules, at: At, entry: &Entry, is_misplaced: bool, outcome: &mut Outcome) {
+        let mut is_known = false;
+        if let Some(schema) = rules.properties.get(&*entry.name) {
+            is_known = true;
+            self.check_property(*schema, entry.value, outcome);
+        }
+        for (pattern, schema) in &rules.patterns {
+            let fits = pattern.fits(&entry.name);
+            is_known |= fits != Some(false);
+            outcome.is_guess |= fits.is_none();
+            if fits == Some(true) {
+                self.check_inner(*schema, entry.value, outcome);
+            }
+        }
+        if !is_known && is_misplaced {
+            is_known = true;
+            outcome.add_unknown_key(entry, vec![at]);
+        }
+        if let Some(schema) = rules.other_properties.filter(|_| !is_known) {
+            is_known = true;
+            self.other_entry(schema, entry, vec![at], outcome);
+        }
+        if let Some(names) = rules.closed.as_ref().filter(|_| !is_known) {
+            is_known = true;
+            if !names.iter().any(|name| *name == entry.name) {
+                outcome.add_unknown_key(entry, vec![at]);
+            }
+        }
+        if is_known {
+            outcome.seen.keys.insert(entry.key);
+        }
+    }
+
+    fn check_property(&mut self, at: At, value: NodeId, outcome: &mut Outcome) {
+        let value = self.check(at, value);
+        outcome.has_open_word |= value.is_open_word;
+        outcome.add_inner(value);
+    }
+
+    fn compare_name(&mut self, schema: At, entry: &Entry, outcome: &mut Outcome) {
+        let around = self.reading.replace(Reading::Text);
+        let name = self.check(schema, entry.key);
+        self.reading = around;
+        outcome.is_guess |= name.is_guess;
+        if !name.fits() {
+            outcome.found.push(Found {
+                node: entry.key,
+                mistake: Mistake::WrongName(entry.name.to_string()),
+            });
+        }
+    }
+
+    fn look_for_keys(&self, rules: &Rules, map: NodeId, entries: &[Entry], is_complete: bool, outcome: &mut Outcome) {
+        let found = |mistake| Found { node: map, mistake };
         let has = |name: &String| entries.iter().any(|entry| entry.name == *name);
         let missing = |names: &[String]| names.iter().filter(|name| !has(name)).cloned().collect::<Vec<_>>();
         let lacking = missing(&rules.required);
@@ -684,22 +749,14 @@ impl<'s, 't> Checker<'s, 't> {
                 outcome.add_if_complete(is_complete, found(Mistake::MissingWith(key.clone(), lacking)));
             }
         }
-        for (_, schema) in rules.schemas_with.iter().filter(|(key, _)| has(key)) {
-            let part = self.check(*schema, map);
-            outcome.add(part);
-        }
     }
 
     /// An entry that no other keyword knows.
     fn other_entry(&mut self, schema: At, entry: &Entry, around: Vec<At>, outcome: &mut Outcome) {
         if self.book.rules(schema).always == Some(false) {
-            outcome.found.push(Found {
-                node: entry.key,
-                mistake: Mistake::UnknownKey(entry.name.to_string(), around),
-            });
+            outcome.add_unknown_key(entry, around);
         } else {
-            let value = self.check(schema, entry.value);
-            outcome.add_inner(value);
+            self.check_inner(schema, entry.value, outcome);
         }
     }
 
@@ -728,20 +785,23 @@ impl<'s, 't> Checker<'s, 't> {
                 });
                 continue;
             }
-            let item = self.check(schema, *item);
-            outcome.add_inner(item);
+            self.check_inner(schema, *item, outcome);
         }
         if let Some(schema) = rules.contained {
             self.look_for(schema, rules, list, outcome);
         }
         if rules.is_unique {
-            let mut known: HashMap<usize, usize> = HashMap::new();
-            for (index, item) in items.iter().enumerate() {
-                let number = self.book.values.borrow_mut().number(self.tree, INSTANCE, *item);
-                if let Some(first) = known.insert(number, index) {
-                    let mistake = Mistake::SameItem(first);
-                    outcome.add_if_complete(is_complete, Found { node: *item, mistake });
-                }
+            self.look_for_twins(&items, is_complete, outcome);
+        }
+    }
+
+    fn look_for_twins(&self, items: &[NodeId], is_complete: bool, outcome: &mut Outcome) {
+        let mut known: HashMap<usize, usize> = HashMap::new();
+        for (index, item) in items.iter().enumerate() {
+            let number = self.book.values.borrow_mut().number(self.tree, INSTANCE, *item);
+            if let Some(first) = known.insert(number, index) {
+                let mistake = Mistake::SameItem(first);
+                outcome.add_if_complete(is_complete, Found { node: *item, mistake });
             }
         }
     }
@@ -783,61 +843,73 @@ impl<'s, 't> Checker<'s, 't> {
 
     /// The keywords that put other schemas together.
     fn compare_parts(&mut self, rules: &Rules, node: NodeId, outcome: &mut Outcome) {
-        let found = |mistake| Found { node, mistake };
         for schema in &rules.all {
-            let part = self.check(*schema, node);
-            outcome.add(part);
+            self.check_too(*schema, node, outcome);
         }
         for (schemas, is_only_one) in [(&rules.any, false), (&rules.one, true)] {
-            if schemas.is_empty() {
-                continue;
-            }
             if self.depends_on_added(rules, node, schemas) {
                 outcome.is_guess = true;
-                continue;
-            }
-            let parts: Vec<_> = schemas.iter().map(|schema| self.check(*schema, node)).collect();
-            let (fitting, others): (Vec<_>, Vec<_>) = parts.into_iter().partition(Outcome::fits);
-            if fitting.is_empty() {
-                outcome.add(nearest(self, node, others));
-                continue;
-            }
-            let sure = fitting.iter().filter(|part| part.surely_fits()).count();
-            if is_only_one && sure > 1 {
-                outcome.found.push(found(Mistake::Several));
-            }
-            for mut part in fitting {
-                // one form of anyOf is enough, whatever the other ones are
-                part.is_guess &= is_only_one || sure == 0;
-                outcome.add(part);
+            } else if !schemas.is_empty() {
+                let mut parts = Vec::with_capacity(schemas.len());
+                for schema in schemas {
+                    parts.push(self.check(*schema, node));
+                }
+                self.choose(parts, is_only_one, node, outcome);
             }
         }
         if let Some(schema) = rules.not {
-            let part = self.check(schema, node);
-            if self.depends_on_added(rules, node, &[schema]) {
-                outcome.is_guess = true;
-            } else if part.surely_fits() {
-                outcome.found.push(found(Mistake::Forbidden));
-            } else {
-                outcome.is_guess |= part.fits();
-            }
+            self.check_not(schema, rules, node, outcome);
         }
         if let Some(schema) = rules.condition {
-            let condition = self.check(schema, node);
-            let next = if condition.surely_fits() {
-                rules.then
-            } else if condition.fits() {
-                None
-            } else {
-                rules.otherwise
-            };
-            if condition.fits() {
-                outcome.add(condition);
-            }
-            if let Some(schema) = next {
-                let part = self.check(schema, node);
-                outcome.add(part);
-            }
+            self.compare_condition(schema, rules, node, outcome);
+        }
+    }
+
+    /// What the schemas of an `anyOf` or a `oneOf` say together.
+    fn choose(&self, parts: Vec<Outcome>, is_only_one: bool, node: NodeId, outcome: &mut Outcome) {
+        let (fitting, others): (Vec<_>, Vec<_>) = parts.into_iter().partition(Outcome::fits);
+        if fitting.is_empty() {
+            outcome.add(nearest(self, node, others));
+            return;
+        }
+        let sure = fitting.iter().filter(|part| part.surely_fits()).count();
+        if is_only_one && sure > 1 {
+            let mistake = Mistake::Several;
+            outcome.found.push(Found { node, mistake });
+        }
+        for mut part in fitting {
+            // one form of anyOf is enough, whatever the other ones are
+            part.is_guess &= is_only_one || sure == 0;
+            outcome.add(part);
+        }
+    }
+
+    fn check_not(&mut self, schema: At, rules: &Rules, node: NodeId, outcome: &mut Outcome) {
+        let part = self.check(schema, node);
+        if self.depends_on_added(rules, node, &[schema]) {
+            outcome.is_guess = true;
+        } else if part.surely_fits() {
+            let mistake = Mistake::Forbidden;
+            outcome.found.push(Found { node, mistake });
+        } else {
+            outcome.is_guess |= part.fits();
+        }
+    }
+
+    fn compare_condition(&mut self, schema: At, rules: &Rules, node: NodeId, outcome: &mut Outcome) {
+        let condition = self.check(schema, node);
+        let next = if condition.surely_fits() {
+            rules.then
+        } else if condition.fits() {
+            None
+        } else {
+            rules.otherwise
+        };
+        if condition.fits() {
+            outcome.add(condition);
+        }
+        if let Some(schema) = next {
+            self.check_too(schema, node, outcome);
         }
     }
 

@@ -53,6 +53,7 @@ What changed for users of ymlio, the newest version first.
 - `ymlio validate` no longer calls a value empty that ytt fills in, as in `name: #@ data.values.name`, and nothing missing in such a file.
 - In the tests of kuttl and Chainsaw, such as `01-assert.yaml`, `ymlio validate` calls nothing missing, and an expression such as
   `(length(spec.containers))` is no unknown key.
+- `merge` leaves a file with more than 100 levels to git at once. On Windows, a file with some thousand levels stopped the program.
 
 ## 1.4, not released yet
 
