@@ -101,4 +101,4 @@ new text, in a template only one. If anything else changed, nothing is written. 
 [Comparison with yq and other tools](https://ymlio.com/docs/comparison/), [changelog](https://ymlio.com/docs/changelog/),
 [contributing](https://github.com/mekkyz/ymlio/blob/main/CONTRIBUTING.md), [report a vulnerability](https://github.com/mekkyz/ymlio/blob/main/SECURITY.md),
 licence: [MIT](https://github.com/mekkyz/ymlio/blob/main/LICENSE), the schemas inside it
-[Apache 2.0](https://github.com/mekkyz/ymlio/tree/main/crates/ymlio/schemas)
+[Apache 2.0 and MIT](https://github.com/mekkyz/ymlio/tree/main/crates/ymlio/schemas)

@@ -189,6 +189,7 @@ fn double_keys(template: &Tree, around: &mut Around) -> Vec<Finding> {
             end: around.lines.place_behind(text, place, span.end as usize),
             message: format!("The same key is already on line {} in this map", around.lines.line(one)),
             fix: Rule::DuplicateKey.explanation().into(),
+            cure: None,
             line_hash: String::new(),
             line_key: 0,
         });

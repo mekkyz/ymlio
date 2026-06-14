@@ -691,7 +691,7 @@ spec: {replcias: 2}
 apiVersion: v1
 kind: List
 items:
-  - {apiVersion: apps/v1, kind: Deployment, specs: {}}
+  - {apiVersion: apps/v1, kind: Deployment, specs: {}, metadata: {name: b}}
   - {apiVersion: shop.com/v1, kind: Shop}
 ---
 # nothing
@@ -713,6 +713,17 @@ name: no object
         .map(|(kind, place)| (kind.as_str(), place.line))
         .collect();
     assert_eq!(without, [("shop.com/v1 Shop", 10)]);
+}
+
+#[test]
+fn a_typing_mistake_comes_with_the_right_name() {
+    let text = "apiVersion: apps/v1\nkind: Deployment\nspec: {replcias: 2, zebra: 1}\n";
+    let found = compared(&[KINDS], text);
+    let meant = found
+        .findings
+        .iter()
+        .map(|finding| finding.meant().map(|meant| meant.name.as_str()));
+    assert_eq!(meant.collect::<Vec<_>>(), [Some("replicas"), None]);
 }
 
 #[test]
@@ -835,14 +846,35 @@ fn null_is_no_value_for_kubernetes() {
         let found = compared(&[KINDS], &format!("{start}{rest}"));
         found.findings.iter().map(line).collect()
     };
-    assert_eq!(lines("spec: {replicas: null}\nmetadata:\n"), [""; 0]);
-    let expected = "3:6 spec is empty, but it has to be a map. Add the value, or remove the key. (wrong-type)";
-    assert_eq!(lines("spec:\n"), [expected]);
-    assert_eq!(lines("spec: {replica: null}\n").len(), 1);
-    let encrypted = "spec: {replicas: ENC[x]}\nsops: {version: 3}\nmetadata: {sops: 1}\n";
+    let name = "metadata: {name: a, labels: null}\n";
+    assert_eq!(lines(&format!("spec: {{replicas: null}}\n{name}")), [""; 0]);
+    let expected = "4:6 spec is empty, but it has to be a map. Add the value, or remove the key. (wrong-type)";
+    assert_eq!(lines(&format!("{name}spec:\n")), [expected]);
+    assert_eq!(lines(&format!("spec: {{replica: null}}\n{name}")).len(), 1);
+    let encrypted = "spec: {replicas: ENC[x]}\nsops: {version: 3}\nmetadata: {name: a, sops: 1}\n";
     assert_eq!(lines(encrypted).len(), 2, "{:?}", lines(encrypted));
     // a patch for Kustomize names only what changes
     assert_eq!(lines("$patch: delete\n"), [""; 0]);
+}
+
+#[test]
+fn a_schema_can_be_for_a_program_in_go() {
+    let schema = "x-for-go: true\nx-null-is-nothing: true\nproperties:\n  newName: {type: string}\n  is: {type: boolean}\nadditionalProperties: false\n";
+    assert_eq!(findings(schema, "newname: a\nIS: true\n"), [""; 0]);
+    assert_eq!(findings(schema, "NewName:\nis: ''\n"), [""; 0]);
+    let expected = "1:10 newname is a list, but it has to be a text. Look for a wrong indentation or a typing mistake. (wrong-type)";
+    assert_eq!(findings(schema, "newname: [a]\n"), [expected]);
+    assert_eq!(findings(schema, "new_nam: a\n").len(), 1);
+}
+
+#[test]
+fn a_schema_can_say_that_null_is_no_value() {
+    let schema = "x-null-is-nothing: true\nproperties:\n  a: {type: list}\n  b: {type: string}\nrequired: [b]\nadditionalProperties: false\n"
+        .replace("list", "array");
+    assert_eq!(findings(&schema, "a:\nb: x\n"), [""; 0]);
+    let expected = "2:3 b is empty, but it has to be a text. Add the value, or remove the key. (wrong-type)";
+    assert_eq!(findings(&schema, "a: []\nb:\n"), [expected]);
+    assert_eq!(findings(&schema, "b: x\nc:\n").len(), 1);
 }
 
 #[test]
@@ -916,7 +948,10 @@ fn a_template_that_writes_the_kind_leaves_the_object_out() {
         let found = compared(&[KINDS], &format!("{start}specs: 1\n"));
         assert_eq!((found.findings.len(), found.objects, found.open), (0, 0, 1), "{start}");
     }
-    let found = compared(&[KINDS], "apiVersion: {{ .v }}\nkind: Deployment\nspecs: 1\n");
+    let found = compared(
+        &[KINDS],
+        "apiVersion: {{ .v }}\nkind: Deployment\nmetadata: {name: a}\nspecs: 1\n",
+    );
     assert_eq!((found.findings.len(), found.objects, found.open), (1, 1, 0));
 }
 

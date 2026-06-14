@@ -19,7 +19,8 @@ impl<Rule: AnyRule> Exceptions<Rule> {
     pub(super) fn allows(&self, tree: &Tree, finding: &Finding<Rule>) -> bool {
         let is_allowed_there = |rules: &Vec<Rule>| rules.contains(&finding.rule);
         let is_allowed_on = |line| self.lines.get(&line).is_some_and(is_allowed_there);
-        is_allowed_there(&self.file) || (first_line(tree, finding)..=finding.place.line).any(is_allowed_on)
+        let is_allowed_on_line = || (first_line(tree, finding)..=finding.place.line).any(is_allowed_on);
+        is_allowed_there(&self.file) || !self.lines.is_empty() && is_allowed_on_line()
     }
 
     /// The rules in a comment with a wrong name only count if the text has no mistake that they could hide.
@@ -101,17 +102,19 @@ fn entries_behind(tree: &Tree) -> Vec<bool> {
     found
 }
 
-/// No comment can be in the text of an item, so for this rule it counts from the dash of the item on.
+/// No comment can be in a text over several lines, so there it counts from the first line on, and for an item from its dash on.
 fn first_line<Rule: AnyRule>(tree: &Tree, finding: &Finding<Rule>) -> usize {
     let line = finding.place.line;
-    if !finding.rule.is_in_a_text() {
-        return line;
-    }
     let tokens = tree.tokens();
     let behind = tokens.partition_point(|token| token.span.start as usize <= finding.place.offset);
     let mut before = tokens.get(..behind).unwrap_or_default().iter().rev();
-    let dash = before.find(|token| token.kind == TokenKind::Dash);
-    dash.map_or(line, |dash| tree.line(dash.span.start))
+    let first = match before.clone().next().map(|token| token.kind) {
+        _ if finding.rule.is_in_a_text() => before.find(|token| token.kind == TokenKind::Dash),
+        Some(TokenKind::Plain | TokenKind::Single | TokenKind::Double) => before.next(),
+        Some(TokenKind::BlockText) => before.find(|token| token.kind == TokenKind::BlockHeader),
+        _ => None,
+    };
+    first.map_or(line, |first| tree.line(first.span.start))
 }
 
 /// `None` for any other comment.

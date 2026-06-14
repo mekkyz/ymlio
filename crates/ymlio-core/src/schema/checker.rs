@@ -531,6 +531,45 @@ impl<'s, 't> Checker<'s, 't> {
             .filter(|around| self.all_names(*around).contains(name))
     }
 
+    /// The only value that a key of a map can have, and whether it is a text.
+    pub(super) fn only_value(&self, map: NodeId, key: &str) -> Option<(String, bool)> {
+        self.agreed(map, key, |rules| {
+            rules
+                .allowed
+                .iter()
+                .filter_map(|allowed| allowed.only.as_ref())
+                .collect()
+        })
+    }
+
+    /// The default of a key of a map, and whether it is a text.
+    pub(super) fn default_value(&self, map: NodeId, key: &str) -> Option<(String, bool)> {
+        self.agreed(map, key, |rules| rules.default.iter().collect())
+    }
+
+    /// What the schemas of a key say, if all of them say the same.
+    fn agreed(&self, map: NodeId, key: &str, said: impl Fn(&Rules) -> Vec<&(String, bool)>) -> Option<(String, bool)> {
+        let schemas = self.maps.get(&map)?.iter();
+        let rules = schemas.map(|at| self.book.rules(*at));
+        let mut open: Vec<At> = rules.filter_map(|rules| rules.properties.get(key).copied()).collect();
+        let (mut seen, mut found) = (HashSet::new(), None);
+        while let Some(at) = open.pop().filter(|_| seen.len() < super::DEEPEST) {
+            if !seen.insert(at) {
+                continue;
+            }
+            let rules = self.book.rules(at);
+            open.extend(rules.reference.iter().filter_map(|target| target.as_ref().ok()));
+            open.extend(&rules.all);
+            for value in said(&rules) {
+                if found.as_ref().is_some_and(|known| known != value) {
+                    return None;
+                }
+                found = Some(value.clone());
+            }
+        }
+        found
+    }
+
     /// All keys that the schemas of a map know, whatever form is meant.
     pub(super) fn all_names(&self, map: NodeId) -> Rc<BTreeSet<String>> {
         self.names(self.maps.get(&map).into_iter().flatten())
@@ -557,6 +596,14 @@ impl<'s, 't> Checker<'s, 't> {
         let mut entries = self.entries(map);
         let all = entries.len();
         entries.retain(|entry| !self.is_open_key(entry) && !self.is_for_tools(map, entry, rules));
+        for entry in entries.iter_mut().filter(|_| self.book.is_for_go) {
+            let is_same = |known: &&String| known.eq_ignore_ascii_case(&entry.name);
+            if !rules.properties.contains_key(&*entry.name)
+                && let Some(known) = rules.properties.keys().find(is_same)
+            {
+                entry.name = known.clone().into();
+            }
+        }
         // --set or another file can bring more values
         let is_complete = !self.is_open && !self.book.is_for_values && entries.len() == all;
         let found = |mistake| Found { node: map, mistake };
@@ -567,9 +614,10 @@ impl<'s, 't> Checker<'s, 't> {
         let misplaced = self.misplaced(rules, map, &entries);
         for entry in &entries {
             let mut is_known = false;
-            // the API server and Helm take null for a key that is not there
-            let is_optional = || self.book.is_kubernetes && !rules.required.iter().any(|key| *key == entry.name);
-            if (self.book.is_for_values || is_optional()) && self.is_null(entry.value) {
+            // many programs take null for a key that is not there
+            let is_optional = || self.book.is_null_nothing && !rules.required.iter().any(|key| *key == entry.name);
+            let is_empty = || self.is_null(entry.value) || self.book.is_for_go && self.is_nothing(entry.value);
+            if (self.book.is_for_values || is_optional()) && is_empty() {
                 let is_unknown = rules
                     .other_properties
                     .is_some_and(|at| self.book.rules(at).always == Some(false));
@@ -802,6 +850,32 @@ impl<'s, 't> Checker<'s, 't> {
         }
     }
 
+    /// An object that is stored needs a name, or the start of one in `generateName`. The schemas of Kubernetes do not say so.
+    pub(super) fn lacks_name(&self, object: NodeId) -> Option<Found> {
+        // $patch makes a patch out of it
+        let is_open_entry = |entry: &Entry| self.is_open_key(entry) || entry.name.starts_with('$');
+        let is_open = |entries: &[Entry]| entries.iter().any(is_open_entry);
+        let lacks = |node, key: &str| Found {
+            node,
+            mistake: Mistake::MissingKeys(vec![key.into()]),
+        };
+        let entries = self.entries(object);
+        if self.role != Role::Whole || self.is_open || is_open(&entries) {
+            return None;
+        }
+        let Some(metadata) = entries.iter().find(|entry| entry.name == "metadata") else {
+            return Some(lacks(object, "metadata"));
+        };
+        let metadata = self.tree.resolve(metadata.value).ok()?;
+        let is_known = self.tree.node(metadata).kind == Kind::Map || self.is_null(metadata);
+        if !is_known || self.stands_for_something(metadata) || self.is_placeholder(metadata) {
+            return None;
+        }
+        let entries = self.entries(metadata);
+        let is_name = |entry: &Entry| matches!(&*entry.name, "name" | "generateName") && !self.is_nothing(entry.value);
+        (!is_open(&entries) && !entries.iter().any(is_name)).then(|| lacks(metadata, "name"))
+    }
+
     fn items(&self, list: NodeId) -> Vec<NodeId> {
         let is_list = self.tree.node(list).kind == Kind::List;
         let items = self.tree.children(list).filter(|_| is_list);
@@ -849,9 +923,9 @@ pub(super) fn has_code(tree: &Tree, document: usize) -> bool {
     lines.any(|line| line.trim_start().starts_with("#@") || line.contains(" #@"))
 }
 
-/// Such as `${PORT:-80}` and `$PORT`, which Compose, Flux or envsubst fill in.
+/// Such as `${PORT:-80}`, `$PORT` and `$[[ inputs.port ]]`, which Compose, Flux, envsubst or GitLab fill in.
 fn has_variable(text: &str) -> bool {
-    text.contains("${") || text.strip_prefix('$').is_some_and(is_name)
+    text.contains("${") || text.contains("$[[") || text.strip_prefix('$').is_some_and(is_name)
 }
 
 /// Capital letters with `_` between them, such as `YOUR_KEY`, and words such as `<your key>`.

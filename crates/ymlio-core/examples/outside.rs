@@ -279,6 +279,7 @@ fn run_lint(options: &[&str]) -> Result<bool> {
             findings: report.findings,
             likely: None,
             values: Vec::new(),
+            details: Vec::new(),
         });
     }
     print!("{}", format.write(&files));

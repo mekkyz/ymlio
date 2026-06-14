@@ -13,10 +13,13 @@ ymlio has these schemas inside and never goes online:
 ```text
 Kubernetes 1.31 to 1.38   each object, by its apiVersion and kind
 Compose                   files such as compose.yml
-GitHub                    .github/workflows and action.yml
+GitHub                    .github/workflows, action.yml, .github/dependabot.yml
+GitLab                    .gitlab-ci.yml, *.gitlab-ci.yml and .gitlab/ci
+Helm                      Chart.yaml
+Kustomize 5.8             kustomization.yaml
 ```
 
-A key of Kubernetes is only unknown if none of these versions has it. GitHub adds keys at any time, so there a key that looks like no known one is only a note.
+A key of Kubernetes is only unknown if none of these versions has it. GitHub, GitLab, Helm and Kustomize get new keys at any time, so there a key that looks like no known one is only a note.
 
 For other files, `--schema` names a JSON Schema, in JSON or YAML and in the drafts 4 to 2020-12. For your own kinds of Kubernetes, it names a CustomResourceDefinition or a folder with some. A file can also name its schema in a comment at its top:
 
@@ -25,6 +28,10 @@ For other files, `--schema` names a JSON Schema, in JSON or YAML and in the draf
 ```
 
 Next to a `values.yaml`, `values.schema.json` is the schema, as in Helm. Nothing is called missing there, because `--set` can bring it. Notes name what has no schema and what could not be compared.
+
+It also finds a name that is nowhere in the file, where the program refuses that: a job in needs, a stage of GitLab, a volume of a pod, or a network of Compose. A Compose file that can belong to other files is left out, and so is a pipeline of GitLab with an include.
+
+An object of Kubernetes without a name is found too. Only a Pod or a Job that is alone in its file can have none, because many programs start one from a file. Nothing is missing in patches of Kustomize, in tests of kuttl and Chainsaw, and where ytt adds something.
 
 A comment such as `# ymlio: ignore unknown-key` allows a finding, as for lint.
 
@@ -76,6 +83,31 @@ cluster:
 kubectl get crds -o yaml > crds.yaml
 ymlio validate k8s --schema crds.yaml
 helm template . | ymlio validate -
+```
+
+The files of Compose, GitHub, GitLab, Helm and Kustomize are known by their names. In a pipeline of GitLab, the stages and jobs have to be there too:
+
+<!-- file: .gitlab-ci.yml -->
+```yaml
+stages: [build, test]
+
+build:
+  stage: biuld
+  script:
+    - make
+    - echo Done: make
+unit:
+  stage: test
+  needs: [build]
+  scirpt: make test
+```
+
+```console
+$ ymlio validate .gitlab-ci.yml
+.gitlab-ci.yml:4:10: build.stage is no stage of this file. Did you mean build? (unknown-name)
+.gitlab-ci.yml:7:7: build.script[1] is a map, but it has to be a text or a list. If the colon belongs to the text, write the whole text in quotes. (wrong-type)
+.gitlab-ci.yml:11:3: scirpt is no key of unit. Did you mean script? (unknown-key)
+3 findings in 1 file, compared with the schema for GitLab CI/CD
 ```
 
 For your own files, you can write a JSON Schema. This one knows three keys:

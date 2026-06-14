@@ -317,12 +317,30 @@ $ ymlio lint compose.yml --format json 2> /dev/null
     "column": 26,
     "rule": "boolean-word",
     "message": "Programs with YAML 1.1 read no as false, others read it as text.",
-    "fix": "Write \"no\" in quotes if it is a text, or false if it is a switch."
+    "fix": "Write \"no\" in quotes if it is a text, or false if it is a switch.",
+    "document": null,
+    "path": "services.web.environment.DEBUG",
+    "meant": null,
+    "missing": [],
+    "changes": [],
+    "command": null
   }
 ]
 ```
 
-`validate` has the same fields. If a file cannot be opened, the list has the findings of the others, and the exit code is 2. GitHub code
+`validate` has the same fields. The first six are there since 1.0, the others since 1.5:
+
+| Field | What it is |
+|---|---|
+| `document`, `path` | the key or the value, as for `get`. `path` is null if the finding is about the text of the file, such as a missing quote |
+| `meant` | the name that was probably meant, or null |
+| `missing` | the keys that the map at `path` needs, otherwise `[]` |
+| `command` | the command that repairs it, for you to check. Null if ymlio knows none, if two are possible as in the example, or if it would show a value that the message does not show |
+| `changes` | what `command` changes, as for `set`, but without `old`. `new` is there if the text becomes another one, and `type` if only the type does. Without `new_line`, the command decides where the entry goes. For a file that cannot be read, these are its lines, and `path` is null |
+
+If more than 10 files cannot be read, only the first 10 have a `command`.
+
+If a file cannot be opened, the list has the findings of the others, and the exit code is 2. GitHub code
 scanning wants `--format sarif`, and GitLab `--format gitlab`.
 
 <!-- run

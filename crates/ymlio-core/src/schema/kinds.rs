@@ -2,6 +2,7 @@
 
 use super::Book;
 use super::checker::{Checker, Found, Mistake, Outcome, has_code};
+use super::names::unknown_in_object;
 use super::places::Places;
 use super::report::{Rule, findings, misspelled, wrong_kind};
 use super::sources::{At, Draft, Sources};
@@ -16,7 +17,7 @@ use std::rc::Rc;
 /// The schemas of many kinds.
 #[derive(Debug)]
 pub struct Kinds<'t> {
-    book: Book<'t>,
+    pub(super) book: Book<'t>,
     /// By words such as `apps/v1 Deployment`.
     known: HashMap<String, At>,
     /// Stable versions of Kubernetes itself, such as `apps/v1`. Nobody else can add a kind there.
@@ -109,6 +110,39 @@ impl<'t> Kinds<'t> {
             closed,
             metadata,
         })
+    }
+
+    /// The schema of an object if its kind is known for certain.
+    pub(super) fn schema_of(&self, tree: &Tree, object: NodeId) -> Option<At> {
+        let Word::Is(kind) = word(tree, object, "kind") else {
+            return None;
+        };
+        let version = match word(tree, object, "apiVersion") {
+            Word::Is(version) => version,
+            Word::Open => version_of(&kind)?.to_string(),
+            Word::Missing => return None,
+        };
+        self.known.get(&format!("{version} {kind}")).copied()
+    }
+
+    /// The kinds that go with the `apiVersion` of an object, or the other way round.
+    pub(super) fn words_for(&self, tree: &Tree, object: NodeId, key: &str) -> Vec<String> {
+        let other = match key {
+            "kind" => word(tree, object, "apiVersion"),
+            "apiVersion" => word(tree, object, "kind"),
+            _ => return Vec::new(),
+        };
+        let Word::Is(other) = other else {
+            return Vec::new();
+        };
+        let known = self.known.keys().filter_map(|name| name.split_once(' '));
+        let fitting = known.filter_map(|(version, kind)| match key {
+            // nobody writes a DeploymentList
+            "kind" => (version == other && !kind.ends_with("List")).then_some(kind),
+            _ => (kind == other).then_some(version),
+        });
+        let fitting: BTreeSet<&str> = fitting.collect();
+        fitting.into_iter().map(String::from).collect()
     }
 
     /// The kind that was surely meant by one that cannot exist. A kind that is only unknown, such as one of a newer version, has no
@@ -213,19 +247,28 @@ impl<'t> Kinds<'t> {
         let mut checker = self.book.checker(tree);
         checker.is_open |= around.is_open;
         checker.places = Rc::clone(&around.places);
-        checker.object = Some((object, kind));
+        checker.object = Some((object, kind.clone()));
         let likely = role_of(tree, object, &name);
         checker.role = around.role.max(likely);
         let mut outcome = checker.check(*schema, object);
         if self.book.sources.is_structural(*schema) {
             self.add_metadata(&mut checker, object, &mut outcome);
         }
+        if self.needs_name(tree, object, &kind, *schema) {
+            outcome.found.extend(checker.lacks_name(object));
+        }
         compared.objects += 1;
         let lacks_key = |found: &Found| matches!(found.mistake, Mistake::MissingKeys(_));
         if around.role < likely && outcome.found.iter().any(lacks_key) {
             compared.parts.push(name);
         }
-        compared.findings.extend(findings(&checker, outcome.found));
+        let mut found = findings(&checker, outcome.found);
+        // a patch uses names that another file has
+        if let Some((_, kind)) = checker.object.as_ref().filter(|_| checker.role == Role::Whole) {
+            found.extend(unknown_in_object(tree, object, kind));
+            found.sort_by_key(|finding| finding.place.offset);
+        }
+        compared.findings.extend(found);
     }
 
     /// Such as `apiVesion`. Without the right key, nobody would compare the object. True if there is one.
@@ -238,6 +281,23 @@ impl<'t> Kinds<'t> {
         compared.objects += 1;
         compared.findings.push(misspelled(tree, key, wanted));
         true
+    }
+
+    /// True for an object that the API server stores under a name. A list and a question such as `SubjectAccessReview` have none.
+    /// Other programs often start a Pod or a Job from a file and give it a name themselves. Tools use kinds of their own for their
+    /// settings, without a name.
+    fn needs_name(&self, tree: &Tree, object: NodeId, kind: &str, schema: At) -> bool {
+        let target = |at| self.book.rules(at).reference.as_ref()?.as_ref().ok().copied();
+        let metadata = self.book.rules(schema).properties.get("metadata").copied();
+        let is_stored = metadata
+            .and_then(target)
+            .is_some_and(|target| Some(target) == self.metadata);
+        let is_alone = || {
+            let roots = tree.roots().filter(|root| tree.node(*root).style != Style::Empty);
+            roots.eq([object])
+        };
+        let is_for_others = matches!(kind, "Pod" | "Job") && is_alone();
+        is_stored && !kind.ends_with("Review") && kind != "TokenRequest" && !is_for_others
     }
 
     /// A CustomResourceDefinition says nothing about it.

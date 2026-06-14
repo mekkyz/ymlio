@@ -62,15 +62,18 @@ After the first release that used it, the permission stays.
 
 ## Make the built-in schemas again
 
-`ymlio validate` has the schemas of Kubernetes, Compose and GitHub inside. The versions stand at the top of the script. For a new version
-of Kubernetes, change them there and in the name in `built_in.rs`:
+`ymlio validate` has the schemas of Kubernetes, Kustomize, Compose, GitHub, GitLab and Helm inside. The versions stand at the top of the script. For a
+new version of Kubernetes, or of Kustomize, change them there and in the name in `built_in.rs`:
 
 <!-- not run: needs the internet -->
 ```sh
 python3 packaging/schemas.py
 ```
 
-The schemas have the Apache License 2.0. Its text and the names of the projects are in
+It also writes what an editor says about the keys, into the files with `-words.txt` at the end.
+
+The files of Kubernetes, Kustomize, Compose and the JSON Schema Store (Helm and Dependabot) have the Apache License 2.0, those of GitHub Actions and
+GitLab the MIT License. Both texts and the names of the projects are in `LICENSE` and `NOTICE` in
 [crates/ymlio/schemas](../crates/ymlio/schemas), and every package with the program brings both files.
 
 ## The licences of the crates

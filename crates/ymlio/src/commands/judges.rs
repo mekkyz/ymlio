@@ -2,6 +2,7 @@
 
 use super::built_in::BuiltIn;
 use super::kustomize::Patches;
+use super::names::add_unknown_names;
 use super::schema_files::{Reader, Unread, named_in, schema_of, with_neighbours, without_scheme};
 use crate::command_line::shell_word;
 use crate::failure::Result;
@@ -102,15 +103,16 @@ impl<'t> Judges<'t> {
         if let Some(found) = schema.and_then(compare) {
             return Some(found);
         }
-        let has_key = |wanted: &str| {
-            let roots = tree.documents().iter().filter_map(|document| document.root);
-            let mut keys = roots.flat_map(|root| tree.entries(root));
-            keys.any(|(key, _)| tree.value(key) == wanted)
-        };
-        let wanted = wanted.or_else(|| BuiltIn::of_file(file.place, has_key));
+        let wanted = wanted.or_else(|| BuiltIn::of(file.place, tree));
         if let Some((wanted, schema)) = others.iter().find(|(schema, _)| Some(*schema) == wanted) {
             remarks.add_built_in(*wanted);
-            return Some(all_documents(schema, tree));
+            let mut found = if wanted.is_first_only() {
+                schema.check(tree, 0)
+            } else {
+                all_documents(schema, tree)
+            };
+            add_unknown_names(*wanted, file.place, tree, &mut found);
+            return Some(found);
         }
         let documents = 0..tree.documents().len();
         let role = patches.role(file.place);

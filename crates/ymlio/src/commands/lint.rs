@@ -2,8 +2,8 @@
 
 use super::findings::{findings_arguments, format, ignored, names, say_summary, with_excerpts, wrong_comment};
 use super::many::{is_several, say_without_yaml};
-use super::{Entry, Group, dry_run, switch};
-use crate::broken::{Broken, Row, as_lint_reads, explain, explain_written, is_conflict, is_safe};
+use super::{Entry, Group, dry_run, repairs, switch};
+use crate::broken::{Broken, Row, as_lint_reads, explain, explain_written, is_conflict, safe_repair};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, json_of, read, settle, shown_name};
@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use ymlio_core::lint::{Checked, Format, Report, Rule, github_notices, likely_text, lint_as, notes_about, value_text};
 use ymlio_core::markdown::{Top, top};
 use ymlio_core::text::{self, on_one_line};
-use ymlio_core::{Json, Note, is_markdown_name, parse_named, parse_only_json};
+use ymlio_core::{Json, Note, is_markdown_name, parse_as, parse_named, parse_only_json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -132,6 +132,7 @@ fn run(call: &Call) -> Result<Answer> {
                 }
             }
         }
+        let place = name;
         let name = shown_name(name);
         let shown = on_one_line(name);
         let report = match lint_as(yaml, json, &ignored) {
@@ -153,6 +154,7 @@ fn run(call: &Call) -> Result<Answer> {
                 findings: Vec::new(),
                 likely: report.likely.filter(|_| !is_page),
                 values: if is_page { Vec::new() } else { report.values },
+                details: Vec::new(),
             });
             continue;
         }
@@ -175,11 +177,23 @@ fn run(call: &Call) -> Result<Answer> {
                 &String::from_utf8_lossy(&content),
             ));
         }
+        let details = match text::decode(yaml) {
+            Ok(text) if format == Format::Json && !report.findings.is_empty() => {
+                let is_looked_for = !lines.is_empty() && broken.len() <= MOST_EXPLAINED;
+                if is_looked_for {
+                    repairs::details_of_lint(place, &as_lint_reads(text, json), json, &report.findings)
+                } else {
+                    repairs::details(place, &parse_as(text, json), &report.findings)
+                }
+            }
+            _ => Vec::new(),
+        };
         checked.push(Checked {
             name: name.replace('\\', "/"),
             findings: report.findings,
             likely: None,
             values: Vec::new(),
+            details,
         });
     }
     say_templates(&templates);
@@ -225,13 +239,10 @@ fn repair(call: &Call, name: &str) -> Result<()> {
         say_note(format!("{name} can be read, so there is nothing to repair"));
         return Ok(());
     }
-    let best = tree.repairs().into_iter().next();
-    let is_known = best.is_some();
-    let best = best.filter(|best| !is_conflict(&tree) && is_safe(&tree, best, json));
-    let (Some(best), Some(written)) = (best, explain_written(name, &tree)) else {
+    let (Some(best), Some(written)) = (safe_repair(&tree, json), explain_written(name, &tree)) else {
         let reason = if is_conflict(&tree) {
             "one side of a merge conflict would be lost, so choose one yourself"
-        } else if is_known {
+        } else if !tree.repairs().is_empty() {
             "the possible repair could change a comment or leave a mistake"
         } else {
             "no repair is known"

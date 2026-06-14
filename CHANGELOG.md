@@ -4,13 +4,18 @@ What changed for users of ymlio, the newest version first.
 
 ## 1.5, not released yet
 
-The most important change:
+The most important changes:
 
 - `ymlio merge` solves git conflicts in JSON files such as `package.json`, `tsconfig.json` and the settings of VS Code. It joins the entries,
   puts the commas where they belong and keeps the comments. `ymlio merge --install --json` lets git do it in every merge
   ([more](docs/merge.md#json-files)).
+- In an editor, `ymlio lsp` offers the keys and values that fit at the cursor, in objects of Kubernetes, Compose files, and workflows and
+  actions of GitHub, also while the file has a mistake. If you ask about a key, it says what the key is for
+  ([more](docs/editors.md#keys-and-values-while-you-type)). Names from the file itself are offered too, such as the other jobs behind
+  `needs`.
 
-A script for 1.0 works with 1.5 too, with the exceptions of the versions before.
+A script for 1.0 works with 1.5 too, with the exceptions of the versions before and [one more](docs/stability.md): the exit code of `lint` if
+a comment allows a finding in a text over several lines.
 
 ### Added
 
@@ -23,6 +28,25 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before.
 - If a YAML or JSON file still has the marks of a conflict, the message names this command.
 - The interactive view opens the YAML at the top of a Markdown file. In other files, `d` deletes a whole document too, and `p` takes a JSON
   file apart into `.json` files, with its comments.
+- `check`, `diff` and `log` have the flag `--no-values`. It shows only the paths of the differences, for the public log of a build server,
+  because a value could be a password. In JSON, only the values are missing.
+- `ymlio validate` finds a name that is nowhere in the file, where the program refuses it (`unknown-name`): a job in `needs`, a service,
+  network, volume or secret of Compose, a volume of a pod, and a selector that does not fit the labels.
+- `ymlio validate` and `ymlio lsp` also know the pipelines of GitLab (`.gitlab-ci.yml`, `*.gitlab-ci.yml` and the files in `.gitlab/ci`), the
+  `Chart.yaml` of Helm, the `kustomization.yaml` of Kustomize and the `.github/dependabot.yml` of GitHub. In a `.gitlab-ci.yml` without
+  `include`, they also find a stage or a job that is nowhere in the file.
+- If a finding of `validate` asks "Did you mean replicas?", your editor offers to write it, also for names such as the ones in `needs` and
+  `depends_on`. It also offers a comment that allows the finding, as for the ones of `lint`.
+- Your editor offers to add a key that is missing, such as `runs-on`, with the default that a schema names for it. It also offers to move a
+  key with too many or too few spaces to the map that it belongs to.
+- With `--format json`, each finding of `lint` and `validate` has its path, the name that was probably meant, the keys that are missing, and
+  the command that repairs it with what it changes: `document`, `path`, `meant`, `missing`, `changes` and `command`
+  ([more](docs/programs.md#json)).
+- A comment such as `# ymlio: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text. Your editor
+  offers it there, and `// ymlio: ignore lost-zero` in JSON with comments.
+- If you add a folder to a window of your editor, a schema in it is read at once, and no longer after the next start.
+- `ymlio validate` finds an object of Kubernetes without a name, which the schemas of Kubernetes do not say. A Pod or a Job that is alone in
+  its file can have none, because programs such as Jenkins start one from a file.
 
 ### Changed
 
@@ -34,6 +58,14 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before.
   for GitHub, GitLab and other programs, and in the editor. You see the line, the key and the change, as in `password: "...`.
 - `lint` no longer repeats a number such as `0123`, a color or the name of an alias with a digit or a sign in it. A word such as `no`, a version
   such as `3.10` and a time or a port such as `22:22` are still in the message.
+
+### Fixed
+
+- After many changes at once in a large file, such as a macro, your editor gets the findings sooner, because `ymlio lsp` only reads the
+  newest text then. With 100 changes in a file of 5 MB, it takes 0.7 seconds in place of 2.6.
+- `ymlio validate` no longer calls a value empty that ytt fills in, as in `name: #@ data.values.name`, and nothing missing in such a file.
+- In the tests of kuttl and Chainsaw, such as `01-assert.yaml`, `ymlio validate` calls nothing missing, and an expression such as
+  `(length(spec.containers))` is no unknown key.
 
 ## 1.4, not released yet
 
@@ -58,8 +90,6 @@ names in a template, and the exit code of `lint` for most Markdown files.
 
 ### Added
 
-- `check`, `diff` and `log` have the flag `--no-values`. It shows only the paths of the differences, for the public log of a build server,
-  because a value could be a password. In JSON, only the values are missing.
 - If you ask your editor about a value, `ymlio lsp` shows what `ymlio why` says. With the cursor on a key, the editor can rename it. The page
   has the settings for six editors.
 - A pattern such as `'content/**/*.md'` finds Markdown files for all commands that take a folder, but not for `validate`. A file without YAML
