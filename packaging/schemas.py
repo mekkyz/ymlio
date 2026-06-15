@@ -29,6 +29,10 @@ GITLAB = (
     "https://gitlab.com/gitlab-org/gitlab-foss/-/raw/961fc44a21062e613d70d4828894cba8bb728275/app/assets/javascripts/editor/schema/ci.json"
 )
 STORE = "https://raw.githubusercontent.com/SchemaStore/schemastore/c45ff7293dc43ced7cd03d4a5b4144c37ae312a4/src/schemas/json/"
+# the types of its own code, because its documentation leaves keys out
+KUSTOMIZE = "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/api/v0.21.3/"
+KUSTOMIZE_FILES = """configmapargs fieldspec generatorargs generatoroptions helmchartargs image kustomization kvpairsources labels
+objectmeta patch patchargs patchstrategicmerge replacement replacementfield replica secretargs selector sortoptions typemeta var"""
 SWAGGER = "https://raw.githubusercontent.com/kubernetes/kubernetes/{}/api/openapi-spec/swagger.json"
 # only the code has the words that a value can be
 CODE = "https://raw.githubusercontent.com/kubernetes/kubernetes/{}/pkg/generated/openapi/zz_generated.openapi.go"
@@ -39,7 +43,7 @@ SPECIAL = {
     "io.k8s.apimachinery.pkg.api.resource.Quantity": {"type": ["string", "number"]},
 }
 # what only ymlio reads
-OWN = ("x-grows", "x-null-is-nothing", "x-other-names", "x-words")
+OWN = ("x-for-go", "x-grows", "x-null-is-nothing", "x-other-names", "x-words")
 KEPT = ("type", "required", "properties", "additionalProperties", "items", "$ref")
 
 
@@ -437,6 +441,70 @@ def dependabot_with_words():
     return with_needed_in(schema | {"x-grows": True})
 
 
+def types_of_go(addresses):
+    """The structs of Go files, each with its keys and the schemas for them, and the structs that are a part of it."""
+    structs, name, comment = {}, None, []
+    for line in "\n".join(read(address) for address in addresses).splitlines():
+        if start := re.match(r"type (\w+) (\w+)", line):
+            name, comment = start[1], []
+            structs[name] = {"parts": [], "keys": {}, "kind": start[2]}
+        elif note := re.match(r"\t// ?(.*)", line):
+            comment.append(note[1])
+        elif part := re.match(r'\t(?:\w+\.)?(\w+)\s+`json:",inline', line):
+            structs[name]["parts"].append(part[1])
+        elif field := re.match(r'\t\w+\s+(\S+)\s+`json:"([^",]+)', line):
+            text = "\n".join(comment)
+            about = {"deprecated": True} if "Deprecated" in text or text.startswith("Older") else {}
+            if not text.startswith(("MetaData is a pointer", "TODO")):
+                about["description"] = text
+            structs[name]["keys"][field[2]] = schema_of_go(field[1]) | about
+            comment = []
+        else:
+            comment = []
+    return structs
+
+
+def schema_of_go(kind):
+    kind = kind.removeprefix("*")
+    if kind.startswith("[]"):
+        return {"type": "array", "items": schema_of_go(kind[2:])}
+    if kind.startswith("map["):
+        values = kind.split("]", 1)[1]
+        return {"type": "object"} if values == "interface{}" else {"type": "object", "additionalProperties": schema_of_go(values)}
+    simple = {"string": "string", "bool": "boolean", "int": "integer", "int64": "integer"}
+    return {"type": simple[kind]} if kind in simple else {"$ref": "#/definitions/" + kind}
+
+
+def kustomize_with_words():
+    """Kustomize reads JSON as Go does: capital letters do not matter in a key, and null and an empty text are nothing. But a number is no text."""
+    places = [f"api/types/{name}.go" for name in KUSTOMIZE_FILES.split()] + ["kyaml/resid/gvk.go", "kyaml/resid/resid.go"]
+    structs = types_of_go([KUSTOMIZE + place for place in places])
+
+    def keys(name):
+        inner = {key: value for part in structs[name]["parts"] for key, value in keys(part).items()}
+        return inner | structs[name]["keys"]
+
+    definitions = {
+        name: {"type": "object", "properties": keys(name), "additionalProperties": False}
+        if struct["kind"] == "struct"
+        else {"type": struct["kind"]}
+        for name, struct in structs.items()
+    }
+    root = definitions["Kustomization"]["properties"]
+    root["kind"]["enum"] = ["Kustomization", "Component"]
+    version = lambda name: {"properties": {"apiVersion": {"enum": ["kustomize.config.k8s.io/" + name]}}}
+    is_component = {"properties": {"kind": {"enum": ["Component"]}}, "required": ["kind"]}
+    definitions["Kustomization"] |= {"if": is_component, "then": version("v1alpha1"), "else": version("v1beta1")}
+    root["buildMetadata"]["items"]["x-words"] = ["originAnnotations", "transformerAnnotations", "managedByLabel"]
+    definitions["SortOrder"]["enum"] = ["legacy", "fifo"]
+    for name in ("HelmChart", "HelmChartArgs"):
+        definitions[name]["properties"]["valuesMerge"]["enum"] = ["merge", "override", "replace"]
+    for name in ("ConfigMapArgs", "SecretArgs"):
+        definitions[name]["properties"]["behavior"] |= {"x-words": ["create", "replace", "merge"]}
+    schema = {"$ref": "#/definitions/Kustomization", "definitions": definitions}
+    return with_needed_in(schema | {"x-for-go": True, "x-grows": True, "x-null-is-nothing": True})
+
+
 def words_in(schema):
     """The words that stand in the schema itself."""
     found = {}
@@ -637,6 +705,7 @@ def main():
         "github-action": (github(ACTION, "action-root"), functools.partial(words_of_github, ACTION)),
         "gitlab-ci": with_own_words(gitlab_with_words()),
         "helm-chart": with_own_words(chart_with_words()),
+        "kustomization": with_own_words(kustomize_with_words()),
         "github-dependabot": with_own_words(dependabot_with_words()),
     }
     files = {f"{name}.json": lines(schema) for name, (schema, _) in schemas.items()}

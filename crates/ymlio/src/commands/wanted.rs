@@ -40,14 +40,9 @@ impl Judges<'_> {
 
 /// The schema for a file, Kubernetes if nothing else is said. `None` if the file names one that is not in ymlio.
 fn schema_for(file: &str, tree: &Tree) -> Option<BuiltIn> {
-    let has_key = |wanted: &str| {
-        let roots = tree.documents().iter().filter_map(|document| document.root);
-        let mut keys = roots.flat_map(|root| tree.entries(root));
-        keys.any(|(key, _)| tree.value(key) == wanted)
-    };
     match named_in(tree) {
         Some((_, named)) => BuiltIn::of_address(&named),
-        None => Some(BuiltIn::of_file(file, has_key).unwrap_or(BuiltIn::Kubernetes)),
+        None => Some(BuiltIn::of(file, tree).unwrap_or(BuiltIn::Kubernetes)),
     }
 }
 

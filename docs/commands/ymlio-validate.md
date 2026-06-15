@@ -16,9 +16,10 @@ Compose                   files such as compose.yml
 GitHub                    .github/workflows, action.yml, .github/dependabot.yml
 GitLab                    .gitlab-ci.yml, *.gitlab-ci.yml and .gitlab/ci
 Helm                      Chart.yaml
+Kustomize 5.8             kustomization.yaml
 ```
 
-A key of Kubernetes is only unknown if none of these versions has it. GitHub, GitLab and Helm get new keys at any time, so there a key that looks like no known one is only a note.
+A key of Kubernetes is only unknown if none of these versions has it. GitHub, GitLab, Helm and Kustomize get new keys at any time, so there a key that looks like no known one is only a note.
 
 For other files, `--schema` names a JSON Schema, in JSON or YAML and in the drafts 4 to 2020-12. For your own kinds of Kubernetes, it names a CustomResourceDefinition or a folder with some. A file can also name its schema in a comment at its top:
 
@@ -84,7 +85,7 @@ ymlio validate k8s --schema crds.yaml
 helm template . | ymlio validate -
 ```
 
-The files of Compose, GitHub, GitLab and Helm are known by their names. In a pipeline of GitLab, the stages and jobs have to be there too:
+The files of Compose, GitHub, GitLab, Helm and Kustomize are known by their names. In a pipeline of GitLab, the stages and jobs have to be there too:
 
 <!-- file: .gitlab-ci.yml -->
 ```yaml

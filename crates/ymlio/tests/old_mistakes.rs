@@ -379,7 +379,8 @@ fn the_schemas_bring_their_licence() {
         );
     }
     for owner in [
-        "Copyright The Kubernetes Authors",
+        "Kubernetes, Copyright The Kubernetes Authors",
+        "Kustomize, Copyright The Kubernetes Authors",
         "Copyright 2020 The Compose Specification Authors",
         "Copyright 2013-2018 Docker, Inc.",
         "Copyright (c) 2019 GitHub",

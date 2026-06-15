@@ -1,7 +1,7 @@
 # See mistakes in your editor while you type
 
 With `ymlio lsp`, your editor marks a key such as `prots`, a value such as `no` and a missing quote while you type, and offers the repair. It
-also completes the keys of Kubernetes, Compose, GitHub, GitLab and Helm. Your files stay on your computer, and ymlio never goes online.
+also completes the keys of Kubernetes, Kustomize, Compose, GitHub, GitLab and Helm. Your files stay on your computer, and ymlio never goes online.
 
 There are settings for [Neovim](#neovim), [Helix](#helix), [Zed](#zed), [Emacs](#emacs), [Sublime Text](#sublime-text) and [Kate](#kate).
 [Other editors](#other-editors) work too if you can name a language server for them. VS Code and the editors of JetBrains need an extension
@@ -230,8 +230,8 @@ is for.
 
 ## Schemas
 
-ymlio compares objects of Kubernetes, the files of Compose and GitHub, pipelines of GitLab, and a `Chart.yaml` of Helm with
-[the schemas that are in it](commands/ymlio-validate.md). It finds a key such as `replcias`, a key that is missing, and a text in the
+ymlio compares objects of Kubernetes, the files of Compose and GitHub, pipelines of GitLab, a `Chart.yaml` of Helm and a
+`kustomization.yaml` with [the schemas that are in it](commands/ymlio-validate.md). It finds a key such as `replcias`, a key that is missing, and a text in the
 place of a number. It never goes online for that.
 
 A file can name another schema in a comment at its top:

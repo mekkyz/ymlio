@@ -460,6 +460,12 @@ fn the_keys_of_gitlab_helm_and_dependabot_are_offered() {
         ),
         (PIPELINE, "a: {script: a}\nb:\n  needs: [¦\n".to_string(), "a"),
         ("Chart.yaml", "name: a\n¦\n".to_string(), "appVersion"),
+        (
+            "kustomization.yaml",
+            "images:\n  - name: a\n    ¦\n".to_string(),
+            "newTag",
+        ),
+        ("kustomization.yaml", "sortOptions:\n  order: ¦\n".to_string(), "legacy"),
         (DEPENDABOT, format!("{updates}¦\n"), "schedule"),
         (DEPENDABOT, format!("{updates}package-ecosystem: ¦\n"), "github-actions"),
     ] {

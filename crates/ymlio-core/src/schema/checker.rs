@@ -663,6 +663,14 @@ impl<'s, 't> Checker<'s, 't> {
         let mut entries = self.entries(map);
         let all = entries.len();
         entries.retain(|entry| !self.is_open_key(entry) && !self.is_for_tools(map, entry, rules));
+        for entry in entries.iter_mut().filter(|_| self.book.is_for_go) {
+            let is_same = |known: &&String| known.eq_ignore_ascii_case(&entry.name);
+            if !rules.properties.contains_key(&*entry.name)
+                && let Some(known) = rules.properties.keys().find(is_same)
+            {
+                entry.name = known.clone().into();
+            }
+        }
         // --set or another file can bring more values
         let is_complete = !self.is_open && !self.book.is_for_values && entries.len() == all;
         if !rules.keys.allows(entries.len()) {
@@ -675,7 +683,8 @@ impl<'s, 't> Checker<'s, 't> {
     /// Many programs take null for a key that is not there.
     fn is_as_if_missing(&self, rules: &Rules, entry: &Entry) -> bool {
         let is_optional = || self.book.is_null_nothing && !rules.required.iter().any(|key| *key == entry.name);
-        if !(self.book.is_for_values || is_optional()) || !self.is_null(entry.value) {
+        let is_empty = || self.is_null(entry.value) || self.book.is_for_go && self.is_nothing(entry.value);
+        if !(self.book.is_for_values || is_optional()) || !is_empty() {
             return false;
         }
         let others = rules.other_properties;

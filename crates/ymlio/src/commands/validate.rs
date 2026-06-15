@@ -36,10 +36,11 @@ ymlio has these schemas inside and never goes online:
   GitHub                    .github/workflows, action.yml, .github/dependabot.yml
   GitLab                    .gitlab-ci.yml, *.gitlab-ci.yml and .gitlab/ci
   Helm                      Chart.yaml
+  Kustomize 5.8             kustomization.yaml
 
-A key of Kubernetes is only unknown if none of these versions has it. GitHub, GitLab
-and Helm get new keys at any time, so there a key that looks like no known one is
-only a note.
+A key of Kubernetes is only unknown if none of these versions has it. GitHub, GitLab,
+Helm and Kustomize get new keys at any time, so there a key that looks like no known
+one is only a note.
 
 For other files, --schema names a JSON Schema, in JSON or YAML and in the drafts 4
 to 2020-12. For your own kinds of Kubernetes, it names a CustomResourceDefinition
