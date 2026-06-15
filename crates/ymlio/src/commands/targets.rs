@@ -5,7 +5,7 @@ use super::one_file::Count;
 use super::questions::{entries, none_has, none_has_document};
 use crate::command_line::{Call, example};
 use crate::conditions::EmptyKeys;
-use crate::failure::{Failure, Result};
+use crate::failure::{Cause, Failure, Result};
 use crate::input::shown_name;
 use crate::places::Wanted;
 use crate::spelling::Spelling;
@@ -264,9 +264,12 @@ impl Seen {
         if self.has_target || self.left_out > 0 {
             return None;
         }
-        let new = |message: String| match files {
-            None => Failure::new(message).in_file(shown_name(word)),
-            Some(_) => Failure::new(message),
+        let new = |message: String| {
+            let failure = Failure::new(message).because(Cause::MISSING);
+            match files {
+                None => failure.in_file(shown_name(word)),
+                Some(_) => failure,
+            }
         };
         let nothing_has = |what: &Address| match files {
             None => new(format!("nothing here has {what}")),

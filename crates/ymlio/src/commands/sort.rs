@@ -31,7 +31,7 @@ values is only sorted with --values, because its order can have a meaning, as in
 Some lines stay where they are, and a note says so: a comment that stands alone,
 a comment above several entries, which is their heading, the comment at the top
 or at the end, and a merge key (<<). Nothing goes past them. An entry with an
-anchor stays above the ones that use it.
+anchor stays above the ones that use it. In TOML, a blank line is a border too.
 
 --where and --without choose documents. If they start with the same [*] as PATH,
 they choose entries. FILE:LINE is the map or the list that starts on this line.",
@@ -41,7 +41,8 @@ they choose entries. FILE:LINE is the map or the list that starts on this line."
   ymlio sort compose.yml ''   # the keys of the whole file
   ymlio sort compose.yml 'services[*]'   # the keys of every service
   ymlio sort compose.yml services.web.ports --values
-  ymlio sort k8s '[**].containers' --by name   # in all files of k8s",
+  ymlio sort k8s '[**].containers' --by name   # in all files of k8s
+  ymlio sort Cargo.toml dependencies",
     define,
     run,
 };

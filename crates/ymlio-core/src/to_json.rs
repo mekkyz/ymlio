@@ -174,6 +174,14 @@ fn single_value(tree: &Tree, id: NodeId) -> String {
         return string(action);
     }
     let text = tree.value(id);
+    if let Some(meaning) = tree.meaning_in_toml(id) {
+        return match meaning {
+            Meaning::Boolean(value) => value.to_string(),
+            Meaning::Integer(Some(number)) => number.to_string(),
+            Meaning::Float(_) => number(&text.replace('_', "")).unwrap_or_else(|| string(&text)),
+            _ => string(&text),
+        };
+    }
     let meaning = match tree.explicit_tag(id).filter(|tag| tag != "!") {
         Some(tag) => {
             let reading = read(&text);

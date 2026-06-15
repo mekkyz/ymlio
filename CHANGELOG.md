@@ -13,12 +13,32 @@ The most important changes:
   actions of GitHub, also while the file has a mistake. If you ask about a key, it says what the key is for
   ([more](docs/editors.md#keys-and-values-while-you-type)). Names from the file itself are offered too, such as the other jobs behind
   `needs`.
+- `import ymlio` changes a YAML file [from a Python script](docs/python.md) and keeps everything else, also the comments. The module comes
+  with `pip install ymlio` and needs Python 3.8 or newer. It is new, so [it can still change with every update](docs/stability.md).
+- `require("@ymlio/cli")` or `import` does the same [from JavaScript](docs/javascript.md). The module comes with `npm install @ymlio/cli`,
+  has types for TypeScript and needs Node 18 or newer. It is new too.
+- Both also read and change [TOML files](docs/toml.md) such as `pyproject.toml`, and JSON with comments such as `tsconfig.json`, with the
+  same calls.
+- `get`, `paths`, `set`, `delete` and `lint` also read [TOML files](docs/toml.md) such as `Cargo.toml`, with the same paths.
 
-A script for 1.0 works with 1.5 too, with the exceptions of the versions before and [one more](docs/stability.md): the exit code of `lint` if
-a comment allows a finding in a text over several lines.
+A script for 1.0 works with 1.5 too, with the exceptions of the versions before and [two more](docs/stability.md): a file with the name
+`.toml` is read as TOML, and the exit code of `lint` if a comment allows a finding in a text over several lines.
 
 ### Added
 
+- In the modules for Python and JavaScript, an error has the line and a `code` such as `missing` or `other-type`, which stays also when a
+  message changes.
+- `diff` compares [TOML files](docs/toml.md#compare-two-versions) by meaning, also in `git diff`, and `log` shows
+  [who changed a value](docs/toml.md#who-changed-a-version) in one, also if the file was YAML before.
+- `sort` puts the keys of a table in a TOML file in order, as in `ymlio sort Cargo.toml dependencies`, with their comments. A blank line ends
+  a part, and each part is sorted on its own.
+- `rename` changes a key in TOML files, and a table in all its headers. `set --tag`, `paths --depth` and `--format json` work there too.
+- For TOML, `get` and `paths` print JSON too, `set` writes a version for Cargo or Python as a text, and a path can have the quotes of the
+  file, as in `target.'cfg(unix)'.dependencies.libc`.
+- In a `pyproject.toml`, `'project.dependencies[name=click]'` is the item about this package, such as `"click>=8.1"`. The first feature of a
+  package in a `Cargo.toml` makes a table of its version, and a new package goes to its place if the others are in order
+  ([more](docs/toml.md#packages-of-rust-and-python)). One command can raise the versions of a whole workspace, and a `=` stays in front.
+- In an editor, `ymlio lsp` also shows the findings of `lint` in TOML files and renames keys there.
 - `ymlio merge` also takes both changes if one side only [sorted or moved the keys of a map](docs/merge.md#if-one-side-sorted-the-keys), in
   YAML and JSON. The result has the order of this side, and the line says so.
 - The same goes for a side that changed all line breaks, the last one or the byte order mark.

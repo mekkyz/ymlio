@@ -14,6 +14,8 @@ Comments, quotes, the order of keys and other layout do not count.
 
 With `--no-values`, only the paths are shown, as for the public log of a build server. The exit code is 1 if there is a difference.
 
+A `.toml` file is read as TOML, and a pipe is read like the other file.
+
 `git diff` can use it for YAML files. Put the line `*.yml diff=ymlio` into the file `.gitattributes` and run this once:
 
 ```text
@@ -67,6 +69,18 @@ $ ymlio set compose.yml services.db.image postgres:18
 changed compose.yml (1 line changed, 6 stay exactly as they are)
 $ git show main:compose.yml | ymlio diff - compose.yml
 ~ services.db.image: postgres:17 -> postgres:18
+```
+
+Two TOML files are compared in the same way:
+
+<!-- run
+mkdir old
+printf '[package]\nversion = "1.4.0"\nname = "shop"\n' > old/Cargo.toml
+printf '[package]\nname = "shop"\nversion = "1.5.0" # new\n' > Cargo.toml
+-->
+```console
+$ ymlio diff old/Cargo.toml Cargo.toml
+~ package.version: "1.4.0" -> "1.5.0"
 ```
 
 In bash and zsh, two outputs can be compared without writing them to files first:

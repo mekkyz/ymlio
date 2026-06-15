@@ -26,8 +26,9 @@ services:
 | find out why a file does not load | `ymlio lint compose.yml`, and `--repair` writes the possible repair that it shows |
 | find keys that Compose, Kubernetes, GitHub or GitLab does not know | `ymlio validate compose.yml` |
 
-`FILE` can also be a folder, which means its `.yml` and `.yaml` files. JSON files need a pattern such as `'packages/**/package.json'`.
-`--where kind=Deployment` chooses every object that fits, and `--document Service/web` a single one in one file:
+`FILE` can also be a folder, which means its `.yml` and `.yaml` files. JSON and TOML files need a pattern such as
+`'packages/**/package.json'`. `--where kind=Deployment` chooses every object that fits, and `--document Service/web` a single one in one
+file:
 
 | To | Command |
 |---|---|
@@ -49,6 +50,7 @@ services.db	{1 key}
 ```
 
 The same commands work in [JSON files](json.md) such as `tsconfig.json`, also with comments, and what they write there is always JSON.
+In [TOML files](toml.md) such as `Cargo.toml`, `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` work.
 
 ## Try it first
 

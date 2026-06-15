@@ -218,6 +218,9 @@ With a wrong name in it, `ymlio lint` stops, but your editor still shows all oth
 If your editor also sends JSON files to `ymlio lsp`, it reads them as [the page about JSON](json.md) says. Comments and a comma behind the
 last entry are right in files such as `tsconfig.json`, and a finding in `package.json`.
 
+If you add `toml` to the languages in your settings, [TOML files](toml.md) such as `Cargo.toml` get the findings of `ymlio lint`, and you can
+rename a key or a table there. ymlio offers no repairs, keys or values in them.
+
 In a file with more than 1,000 findings, you get the errors of lint and the first of the others, and a note on line 1 says how many there
 are. `ymlio lint` and `ymlio validate` list all of them.
 

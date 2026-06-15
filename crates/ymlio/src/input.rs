@@ -2,10 +2,9 @@
 
 use crate::broken;
 use crate::command_line::{Call, shell_word};
-use crate::failure::{Failure, Result};
+use crate::failure::{Cause, Failure, Result};
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
 use crate::output::{say_messages, say_note};
-use crate::search::json_left_out;
 use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
@@ -15,12 +14,13 @@ use ymlio_core::markdown::{Top, top};
 use ymlio_core::suggest::closest;
 use ymlio_core::text::on_one_line;
 use ymlio_core::{
-    Json, Kind, PartFormat, Problem, Tree, is_markdown_name, is_yaml_name, parse_named, parse_only_json, text,
+    Json, Kind, PartFormat, Problem, Tree, is_markdown_name, is_toml_name, is_yaml_name, parse_named, parse_only_json,
+    parse_toml, reads_as_toml, text,
 };
 
 pub(crate) const STANDARD_INPUT: &str = "-";
 pub(crate) const ONLY_BY_PATTERN: &str =
-    "JSON and Markdown files are only found with a pattern, such as '**/*.json' or '**/*.md'";
+    "JSON, TOML and Markdown files are only found with a pattern, such as '**/*.json' or '**/*.md'";
 /// About a Markdown file.
 pub(crate) const NO_END: &str = "the YAML at the top has no end, a second line with --- is missing";
 
@@ -95,11 +95,6 @@ pub(crate) fn json_of(name: &str) -> Json {
 /// True for the names of YAML and of JSON files.
 pub(crate) fn is_known_name(name: &str) -> bool {
     is_yaml_name(name) || Json::of_name(name).is_named()
-}
-
-pub(crate) fn no_yaml_in(call: &Call, place: &str) -> Failure {
-    let tip = json_left_out(call, place, &[]).unwrap_or_else(|| ONLY_BY_PATTERN.into());
-    Failure::new(format!("there are no .yml or .yaml files in {place}")).tip(tip)
 }
 
 pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
@@ -303,23 +298,47 @@ impl Source {
     }
 
     pub(crate) fn tree(&self) -> Result<Tree<'_>> {
+        refuse_toml(&self.name, &self.text)?;
         valid(self.shown_name(), self.yaml())
     }
 
     /// For what cannot work with only the YAML at the top of a Markdown file.
     pub(crate) fn whole_tree(&self, what: &str) -> Result<Tree<'_>> {
-        self.tree().map_err(|failure| {
-            if is_markdown_name(&self.name) {
-                self.needs_whole(what)
-            } else {
-                failure
-            }
-        })
+        self.tree().map_err(|failure| self.or_needs_whole(failure, what))
+    }
+
+    /// The failure, or for a Markdown file that the command needs all of it.
+    pub(crate) fn or_needs_whole(&self, failure: Failure, what: &str) -> Failure {
+        if is_markdown_name(&self.name) {
+            self.needs_whole(what)
+        } else {
+            failure
+        }
     }
 
     /// See [`needs_whole`].
     pub(crate) fn needs_whole(&self, what: &str) -> Failure {
         needs_whole(what, &self.name).in_file(self.shown_name())
+    }
+
+    /// For commands that also know TOML.
+    pub(crate) fn any_tree(&self) -> Result<Tree<'_>> {
+        self.tree_named(&self.name)
+    }
+
+    /// In the language of a file with this name.
+    fn tree_named(&self, name: &str) -> Result<Tree<'_>> {
+        if reads_as_toml(name, &self.text) {
+            valid_toml(self.shown_name(), &self.text)
+        } else {
+            valid(self.shown_name(), self.yaml())
+        }
+    }
+
+    /// For one of two files. A pipe has no ending, so it is read like the other one.
+    pub(crate) fn tree_beside(&self, other: &Source) -> Result<Tree<'_>> {
+        let has_ending = Path::new(&self.name).extension().is_some();
+        self.tree_named(if has_ending { &self.name } else { &other.name })
     }
 
     /// To take the file apart. YAML files cannot hold comments with `//`.
@@ -350,12 +369,13 @@ impl Source {
 
     /// True for a template that can only be read after it has run.
     pub(crate) fn is_for_later(&self) -> bool {
-        lint_as(self.yaml().as_bytes(), json_of(&self.name), &[]).is_ok_and(|report| report.template.is_some())
+        !reads_as_toml(&self.name, &self.text)
+            && lint_as(self.yaml().as_bytes(), json_of(&self.name), &[]).is_ok_and(|report| report.template.is_some())
     }
 
     /// For one of many files. `None` for a template, also if it can only be read after it has run.
     pub(crate) fn tree_unless_template(&self) -> Result<Option<Tree<'_>>> {
-        match self.tree() {
+        match self.any_tree() {
             Ok(tree) => Ok(Some(tree).filter(|tree| !tree.is_template())),
             Err(_) if self.is_for_later() => Ok(None),
             Err(failure) => Err(failure),
@@ -370,6 +390,36 @@ pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'
             None => "this text is UTF-16, only UTF-8 is read".to_string(),
         };
         Failure::new(format!("{}: {what}", shown_name(name))).tip("save the file as UTF-8")
+    })
+}
+
+/// For commands that only know YAML.
+pub(crate) fn refuse_toml(name: &str, text: &str) -> Result<()> {
+    if !reads_as_toml(name, text) {
+        return Ok(());
+    }
+    let message = "this is TOML, and only get, paths, set, delete, rename, sort, lint, diff and log can read it";
+    Err(Failure::new(message).in_file(name))
+}
+
+/// The same before a file is opened by other parts. They explain a file that cannot be read.
+pub(crate) fn refuse_toml_file(name: &str) -> Result<()> {
+    let content = is_toml_name(name).then(|| read_content(Path::new(name)).ok()).flatten();
+    match content.as_deref().map(text::decode) {
+        Some(Ok(text)) => refuse_toml(name, text),
+        _ => Ok(()),
+    }
+}
+
+/// Reads a text as TOML, and explains a broken one.
+fn valid_toml<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
+    parse_toml(text).valid().map_err(|problem| {
+        let cause = Cause {
+            code: "broken-toml",
+            ..Cause::from(&problem)
+        };
+        let failure = Failure::new(format!("this is not valid TOML: {problem}")).in_file(name);
+        failure.because(cause).tip(problem.hint)
     })
 }
 

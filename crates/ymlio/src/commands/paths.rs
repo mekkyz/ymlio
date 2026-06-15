@@ -8,6 +8,7 @@ use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
 use crate::output::{Colour, Ink, is_person_reading, one_line, plural, print_bytes};
 use crate::places::{Choice, Named, Wanted, document_names};
+use crate::spelling::Spelling;
 use clap::Command;
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -35,7 +36,9 @@ path, line and type, its text and its data. An alias has the value behind it.
 
 --where and --without choose documents. If they start with the same [*] as PATH,
 they choose entries: with the path 'services[*].image', --without
-'services[*].restart' leaves the services that have no restart.",
+'services[*].restart' leaves the services that have no restart.
+
+A .toml file is read as TOML, with the same paths.",
     usage: "FILE [PATH] [OPTIONS]",
     examples: "
   ymlio paths compose.yml | grep image
@@ -87,15 +90,10 @@ fn run(call: &Call) -> Result<Answer> {
         Some(Wanted::of(call, &word, &named)?)
     };
     let (_, text) = Source::work_on(call, &named.file, |source| {
-        let tree = source.tree()?;
+        let tree = source.any_tree()?;
         let found = match &wanted {
             None => whole_documents(&tree),
-            Some(wanted) => {
-                let (document, path) = choice.one(call, source, &tree, wanted)?;
-                let found = tree.find(document, &path);
-                let found = found.map_err(|problem| choice.explain(call, source, &tree, wanted, problem))?;
-                vec![Answered { document, path, found }]
-            }
+            Some(wanted) => vec![one(call, &choice, source, &tree, wanted)?],
         };
         if has_json {
             let mut entries = Entries::new(depth.is_some());
@@ -107,6 +105,50 @@ fn run(call: &Call) -> Result<Answer> {
     })?;
     print_bytes(text.as_bytes())?;
     Ok(Answer::Fine)
+}
+
+fn one(call: &Call, choice: &Choice, source: &Source, tree: &Tree, wanted: &Wanted) -> Result<Answered> {
+    let (document, path) = choice.one(call, source, tree, wanted)?;
+    let found = tree.find(document, &path);
+    let found = found.map_err(|problem| choice.explain(call, source, tree, wanted, problem))?;
+    Ok(Answered { document, path, found })
+}
+
+/// The single values of a text for another program.
+pub(super) fn listed(
+    call: &Call,
+    choice: &Choice,
+    source: &Source,
+    tree: &Tree,
+    wanted: &Wanted,
+) -> Result<Vec<Answered>> {
+    let Wanted::Path { typed, address } = wanted else {
+        return Ok(Vec::new());
+    };
+    if address.is_empty() && !choice.has_document() {
+        return Ok(single_values(tree, &whole_documents(tree), None));
+    }
+    if address.count_stars() == 0 {
+        return Ok(single_values(tree, &[one(call, choice, source, tree, wanted)?], None));
+    }
+    let explain = |problem| choice.explain_missing(call, source, tree, wanted, problem);
+    let places = choice.places(tree, None, address).map_err(explain)?;
+    if let Some(problem) = places.problem {
+        return Err(explain(problem));
+    }
+    let mut spelling = Spelling::of_path(typed, address);
+    spelling.look(tree);
+    if let Some(mistake) = spelling.mistake(call, &[spelling.word()], &[address]) {
+        return Err(mistake.in_file(source.shown_name()));
+    }
+    let found = places.found.into_iter().filter_map(|(document, place)| {
+        Some(Answered {
+            document,
+            path: place.path,
+            found: place.found?,
+        })
+    });
+    Ok(single_values(tree, &found.collect::<Vec<_>>(), None))
 }
 
 fn depth_of(call: &Call) -> Result<Option<usize>> {
@@ -165,7 +207,7 @@ fn parts_of(file: &Answers, is_folder: bool, depth: Option<usize>) -> Vec<Part> 
 /// The values of all documents, as `ymlio paths FILE` shows them.
 pub(super) fn print_all(call: &Call, name: &str) -> Result<()> {
     let (_, text) = Source::work_on(call, name, |source| {
-        let tree = source.tree()?;
+        let tree = source.any_tree()?;
         Ok(as_text(&tree, &whole_documents(&tree), None))
     })?;
     print_bytes(text.as_bytes())

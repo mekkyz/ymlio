@@ -1,11 +1,11 @@
 ---
 name: ymlio
-description: Reads and changes YAML and JSON files with the command line program ymlio, so that comments and all other lines stay as they are. Use it to look up, set, add, delete or rename values in compose.yml, Kubernetes files, Helm values, workflows, package.json, tsconfig.json or the YAML at the top of Markdown files, in one file or in a whole folder, to find out who changed a value, and to repair a file that does not load.
+description: Reads and changes YAML, JSON and TOML files with the command line program ymlio, so that comments and all other lines stay as they are. Use it to look up, set, add, delete or rename values in compose.yml, Kubernetes files, Helm values, workflows, package.json, tsconfig.json, Cargo.toml, pyproject.toml or the YAML at the top of Markdown files, in one file or in a whole folder, to find out who changed a value, and to repair a file that does not load.
 ---
 
 # ymlio
 
-Change YAML and JSON files with `ymlio`, not with sed, with a script or by writing the file again. You do not have to read a file before or
+Change YAML, JSON and TOML files with `ymlio`, not with sed, with a script or by writing the file again. You do not have to read a file before or
 after a change: `paths` shows where a value is, and each command says what it changed. If `ymlio version` finds no program, ask before you
 install it from <https://github.com/mekkyz/ymlio>.
 
@@ -22,7 +22,7 @@ ymlio lint compose.yml                               # why a file does not load,
 ymlio validate compose.yml                           # keys and values that Compose, Kubernetes or GitHub does not know
 ymlio validate compose.yml --format json             # the same as data, "command" repairs the finding, also for lint
 
-# all .yml and .yaml files in a folder, for others a pattern such as 'packages/**/package.json' or 'docs/**/*.md'
+# all .yml and .yaml files in a folder, for others a pattern such as 'packages/**/package.json', '**/Cargo.toml' or 'docs/**/*.md'
 ymlio set k8s spec.replicas 3 --where kind=Deployment
 ymlio set k8s '[**].containers[*].tty' true --without '[**].containers[*].tty' --create   # only where it is missing
 ymlio set k8s '[**].image' ghcr.io/shop/web:2.0 --where '[**].image=ghcr.io/shop/web:1.9' # only this old value
@@ -32,6 +32,7 @@ ymlio delete k8s/shop.yml --document Service/web --whole                        
 
 - `[*]` is every entry, `[**]` any depth, `containers[name=web]` the item with this name. Such paths need single quotes in a shell. A key
   with a dot, a star or a slash is in double quotes: `'paths."@app/*"'`. The value of a new key can be `'[a, b]'` or `'{a: 1}'`.
+- In a `.toml` file, only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` work.
 - `--dry-run` shows the change and writes nothing.
 - Exit code 0: done, or right already. 1: a finding or a difference. 2: an error, nothing was written. The tip in the message often has the
   corrected command.

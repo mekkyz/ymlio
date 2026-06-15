@@ -1,0 +1,1253 @@
+use super::parse_toml;
+use super::{is_toml_value, with_double_quotes};
+use crate::compare::{Data, compare};
+use crate::lint::{Rule, lint_toml};
+use crate::reader::Meaning;
+use crate::{Editor, Path, Problem, ReadAs, SetOptions, SortOptions, Tree, parse};
+
+const CARGO: &str = "\
+# The license of this file
+[package]
+name = \"demo\"   # its name
+version = '1.2.0'
+authors = [
+    \"Ada\",
+    \"Bob\" # both
+]
+
+# what it needs
+[dependencies]
+serde = { version = \"1.0\", features = [\"derive\"] }
+clap=\"4\"
+
+[dependencies.tokio]
+version = \"1\"
+
+[target.'cfg(unix)'.dependencies]
+rustix = \"1\"
+
+# the first
+[[bin]]
+name = \"one\"
+
+[[bin]]
+name = \"two\"
+tool.x = 1
+tool.y = 2
+# end
+";
+
+fn path(text: &str) -> Path {
+    text.parse().unwrap()
+}
+
+fn set_with(text: &str, at: &str, value: &str, options: SetOptions) -> Result<String, String> {
+    let tree = parse_toml(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    editor
+        .set(0, &path(at), value, options)
+        .map_err(|problem| problem.code.to_string())?;
+    Ok(editor.finish().unwrap().text)
+}
+
+fn set(text: &str, at: &str, value: &str) -> String {
+    let options = SetOptions {
+        creates_path: true,
+        ..SetOptions::default()
+    };
+    set_with(text, at, value, options).unwrap()
+}
+
+fn delete(text: &str, at: &str) -> String {
+    let tree = parse_toml(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    editor.delete(0, &path(at)).unwrap();
+    editor.finish().unwrap().text
+}
+
+fn get(text: &str, at: &str) -> String {
+    let shown = parse_toml(text).valid().unwrap().get(0, &path(at)).unwrap();
+    shown.single.unwrap_or(shown.text)
+}
+
+#[test]
+fn a_changed_value_keeps_its_quotes_and_everything_around_it() {
+    for (at, value, old, new) in [
+        ("package.name", "x", "\"demo\"   #", "\"x\"   #"),
+        ("package.version", "1.10", "'1.2.0'", "'1.10'"),
+        ("package.version", "it's", "'1.2.0'", "\"it's\""),
+        ("package.name", "a\"b\\", "\"demo\"", "\"a\\\"b\\\\\""),
+        ("dependencies.serde.version", "2", "\"1.0\"", "\"2\""),
+        ("dependencies.serde.features[0]", "rc", "\"derive\"", "\"rc\""),
+        (
+            "dependencies.tokio.version",
+            "2",
+            "\"1\"\n\n[target",
+            "\"2\"\n\n[target",
+        ),
+        (
+            "target.\"cfg(unix)\".dependencies.rustix",
+            "2",
+            "rustix = \"1\"",
+            "rustix = \"2\"",
+        ),
+        ("bin[1].tool.y", "3", "tool.y = 2", "tool.y = 3"),
+    ] {
+        assert_eq!(CARGO.matches(old).count(), 1, "{old}");
+        assert_eq!(set(CARGO, at, value), CARGO.replace(old, new), "{at}");
+    }
+    assert_eq!(set(CARGO, "package.name", "demo"), CARGO);
+}
+
+#[test]
+fn a_new_key_goes_to_the_end_of_its_table() {
+    for (at, value, old, new) in [
+        (
+            "package.edition",
+            "\"2024\"",
+            "both\n]\n",
+            "both\n]\nedition = \"2024\"\n",
+        ),
+        ("package.license", "MIT", "both\n]\n", "both\n]\nlicense = \"MIT\"\n"),
+        ("package.publish", "false", "both\n]\n", "both\n]\npublish = false\n"),
+        (
+            "package.authors[+]",
+            "Eve",
+            "\"Bob\" # both\n",
+            "\"Bob\", # both\n    \"Eve\"\n",
+        ),
+        ("dependencies.log", "'0.4'", "clap=\"4\"\n", "clap=\"4\"\nlog='0.4'\n"),
+        (
+            "dependencies.serde.optional",
+            "true",
+            "\"derive\"] }",
+            "\"derive\"], optional = true }",
+        ),
+        (
+            "dependencies.serde.features[+]",
+            "rc",
+            "[\"derive\"]",
+            "[\"derive\", \"rc\"]",
+        ),
+        ("bin[1].tool.z", "3", "tool.y = 2\n", "tool.y = 2\ntool.z = 3\n"),
+        ("target.x", "1", "[target.'", "[target]\nx = 1\n\n[target.'"),
+        ("bin[0].tool.x", "1", "\"one\"\n", "\"one\"\n\n[bin.tool]\nx = 1\n"),
+        ("top", "1", "file\n", "file\ntop = 1\n\n"),
+        (
+            "bin[+]",
+            "{name = 'x', test = true}",
+            "# end\n",
+            "# end\n\n[[bin]]\nname = 'x'\ntest = true\n",
+        ),
+        (
+            "profile.release.lto",
+            "true",
+            "# end\n",
+            "# end\n\n[profile.release]\nlto = true\n",
+        ),
+    ] {
+        assert_eq!(CARGO.matches(old).count(), 1, "{old}");
+        assert_eq!(set(CARGO, at, value), CARGO.replace(old, new), "{at}");
+    }
+}
+
+#[test]
+fn small_and_odd_files_get_new_keys_too() {
+    for (text, at, value, expected) in [
+        ("", "a", "1", "a = 1\n"),
+        ("", "a.b", "1", "[a]\nb = 1\n"),
+        ("# x", "a", "1", "# x\na = 1\n"),
+        ("a = 1", "b", "2", "a = 1\nb = 2"),
+        ("a = 1\r\n[t]\r\n", "t.b", "2", "a = 1\r\n[t]\r\nb = 2\r\n"),
+        ("[t]\n  a = 1\n", "t.b", "2", "[t]\n  a = 1\n  b = 2\n"),
+        ("a = {}\n", "a.b", "1", "a = { b = 1 }\n"),
+        ("a = []\n", "a[+]", "1", "a = [1]\n"),
+        ("a = [\n  1,\n]\n", "a[+]", "2", "a = [\n  1,\n  2,\n]\n"),
+        ("a = [\n  1,\n  2]\n", "a[+]", "3", "a = [\n  1,\n  2, 3]\n"),
+        ("a = { b.c = 1 }\n", "a.b.d", "2", "a = { b.c = 1, b.d = 2 }\n"),
+        (
+            "a.\"b c\".d = 1\n[t]\n",
+            "a.\"b c\".e",
+            "2",
+            "a.\"b c\".d = 1\na.\"b c\".e = 2\n[t]\n",
+        ),
+        (
+            "[t]\na.b = 1\n[t.a.c]\nd = 1\n",
+            "t.a.x",
+            "2",
+            "[t]\na.b = 1\na.x = 2\n[t.a.c]\nd = 1\n",
+        ),
+        (
+            "p.a.b = 1\np.c.d = 1\n",
+            "p.c.x",
+            "2",
+            "p.a.b = 1\np.c.d = 1\np.c.x = 2\n",
+        ),
+        ("a = 1\n", "\"x.y\"", "2", "a = 1\n\"x.y\" = 2\n"),
+        ("a = [1]\n", "/a/-", "2", "a = [1, 2]\n"),
+        ("[[a]]\nb = 1\n", "/a/-/b", "2", "[[a]]\nb = 1\n\n[[a]]\nb = 2\n"),
+        ("a = 1\n", "/b/-", "2", "a = 1\n\n[b]\n- = 2\n"),
+        ("a = 1\n", "b[+].c", "2", "a = 1\nb = [{ c = 2 }]\n"),
+        ("a = \"\"\"\nx\"\"\"\n", "a", "y\nz", "a = \"\"\"\ny\nz\"\"\"\n"),
+        ("a = 1\n", "b", "y\nz\"", "a = 1\nb = \"\"\"\ny\nz\\\"\"\"\"\n"),
+    ] {
+        assert_eq!(set(text, at, value), expected, "{text:?} {at}");
+    }
+}
+
+#[test]
+fn a_deleted_entry_takes_its_lines_and_its_comments() {
+    for (at, gone) in [
+        ("package.version", "version = '1.2.0'\n"),
+        ("package.authors[0]", "    \"Ada\",\n"),
+        ("package.authors[1]", "    \"Bob\" # both\n"),
+        ("dependencies.clap", "clap=\"4\"\n"),
+        ("dependencies.serde.version", "version = \"1.0\", "),
+        ("dependencies.serde.features", ", features = [\"derive\"]"),
+        ("dependencies.tokio", "[dependencies.tokio]\nversion = \"1\"\n\n"),
+        ("target", "[target.'cfg(unix)'.dependencies]\nrustix = \"1\"\n\n"),
+        (
+            "target.\"cfg(unix)\".dependencies",
+            "[target.'cfg(unix)'.dependencies]\nrustix = \"1\"\n\n",
+        ),
+        ("bin[0]", "# the first\n[[bin]]\nname = \"one\"\n\n"),
+        ("bin[1]", "\n[[bin]]\nname = \"two\"\ntool.x = 1\ntool.y = 2\n# end\n"),
+        ("bin[1].tool", "tool.x = 1\ntool.y = 2\n"),
+        ("bin[1].tool.x", "tool.x = 1\n"),
+    ] {
+        assert_eq!(CARGO.matches(gone).count(), 1, "{gone}");
+        assert_eq!(delete(CARGO, at), CARGO.replace(gone, ""), "{at}");
+    }
+}
+
+#[test]
+fn longer_keys_in_brackets_are_deleted_alone() {
+    let text = "a = { b.c = 1, b.d = 2, e = 3 }\n";
+    assert_eq!(delete(text, "a.b.d"), "a = { b.c = 1, e = 3 }\n");
+    assert_eq!(delete(text, "a.b.c"), "a = { b.d = 2, e = 3 }\n");
+    assert_eq!(delete(text, "a.e"), "a = { b.c = 1, b.d = 2 }\n");
+    let tree = parse_toml("a = { b.c = 1, x = 2, b.d = 3 }\n").valid().unwrap();
+    let problem = Editor::new(&tree).unwrap().delete(0, &path("a.b.d")).unwrap_err();
+    assert_eq!(problem.code, "no-place");
+}
+
+#[test]
+fn a_file_can_become_empty() {
+    assert_eq!(delete("a = 1\n", "a"), "");
+    assert_eq!(delete("\n[a]\nb = 1\n", "a"), "");
+    assert_eq!(delete("# mine\n\n[a]\nb = 1\n", "a"), "# mine\n");
+}
+
+#[test]
+fn a_table_in_several_places_is_shown_and_deleted_as_one() {
+    let text = "[a.b]\nx = 1\n\n[c]\ny = 2\n\n[a]\nz = 3\n\n[a.d]\n";
+    assert_eq!(get(text, "a"), "z = 3\n\n[b]\nx = 1\n\n[d]\n");
+    assert_eq!(delete(text, "a"), "[c]\ny = 2\n");
+}
+
+#[test]
+fn paths_are_the_same_as_in_yaml() {
+    for (at, expected) in [
+        ("package.name", "demo"),
+        ("dependencies.serde.features[0]", "derive"),
+        ("bin[1].tool", "x = 1\ny = 2\n"),
+        ("bin[0]", "name = \"one\"\n"),
+        ("dependencies.serde", "{ version = \"1.0\", features = [\"derive\"] }"),
+        (
+            "dependencies",
+            "serde = { version = \"1.0\", features = [\"derive\"] }\nclap=\"4\"\n\n[tokio]\nversion = \"1\"\n",
+        ),
+    ] {
+        assert_eq!(get(CARGO, at), expected, "{at}");
+    }
+    let tree = parse_toml(CARGO);
+    let (_, found) = tree.locate_line(12, Some(1)).unwrap();
+    assert_eq!(found.to_string(), "dependencies.serde");
+    let (_, found) = tree.locate_line(27, None).unwrap();
+    assert_eq!(found.to_string(), "bin[1].tool.x");
+}
+
+#[test]
+fn a_header_means_its_own_table_with_every_column() {
+    let text = "[a.b]\nx = 1\n[[c]]\ny = 1\n[[c]]\n[a]\n[[d.e]]\n";
+    let tree = parse_toml(text);
+    for (line, expected) in [(1, "a.b"), (3, "c[0]"), (5, "c[1]"), (6, "a"), (7, "d.e[0]")] {
+        for column in [None, Some(1), Some(2), Some(3), Some(4)] {
+            let (_, found) = tree.locate_line(line, column).unwrap();
+            assert_eq!(found.to_string(), expected, "{line}:{column:?}");
+        }
+        let found = tree.find(0, &path(expected)).unwrap();
+        assert_eq!((tree.line_of(&found), tree.line_number(&found)), ((line, None), line));
+    }
+}
+
+#[test]
+fn comments_that_go_with_a_table_are_named() {
+    let text = "[a]\nx = 1\n# y = 2\n# z = 3 \n\n[b]\nx = [ # one\n]\n# w\n";
+    let notes = |at: &str| {
+        let tree = parse_toml(text).valid().unwrap();
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.delete(0, &path(at)).unwrap();
+        let notes = editor.finish().unwrap().notes;
+        notes.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let expected = "line 3, column 1: the comment below a goes with it: # y = 2 and 1 more line";
+    assert_eq!(notes("a"), [expected]);
+    assert_eq!(notes("b"), ["line 9, column 1: the comment below b goes with it: # w"]);
+    assert_eq!(notes("a.x"), [""; 0]);
+    let tree = parse_toml(text).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    editor.set(0, &path("b.x"), "[2]", SetOptions::default()).unwrap();
+    let notes = editor.finish().unwrap().notes;
+    assert_eq!(
+        notes.iter().map(|note| &note.message).collect::<Vec<_>>(),
+        ["1 comment in the old value is gone"]
+    );
+}
+
+#[test]
+fn a_line_break_of_windows_in_a_new_text_stays_what_it_is() {
+    let expected = "a = \"x\\r\\ny\"\r\n";
+    for text in [
+        "a = \"b\"\r\n",
+        "a = 'b'\r\n",
+        "a = \"\"\"b\"\"\"\r\n",
+        "a = '''\r\nb\r\n'''\r\n",
+    ] {
+        assert_eq!(set(text, "a", "x\r\ny"), expected, "{text:?}");
+    }
+}
+
+#[test]
+fn a_table_and_what_is_in_it_can_be_deleted_in_one_call() {
+    let tree = parse_toml(CARGO).valid().unwrap();
+    let mut editor = Editor::new(&tree).unwrap();
+    let places = [
+        "bin[1].tool.x",
+        "bin[1]",
+        "target.\"cfg(unix)\".dependencies.rustix",
+        "target",
+    ];
+    let places: Vec<_> = places.iter().map(|at| (0, path(at))).collect();
+    editor.delete_in_documents(&places).unwrap();
+    let text = editor.finish().unwrap().text;
+    assert_eq!(text, delete(&delete(CARGO, "bin[1]"), "target"));
+}
+
+#[test]
+fn only_a_text_that_is_no_toml_can_be_yaml() {
+    for (text, expected) in [
+        ("a: 1\n", false),
+        ("- a\n- b\n", false),
+        ("a: 1\n---\nb: 2\n", false),
+        ("a = 1\n", true),
+        ("a = 1\na = 2\n", true),
+        ("a = \"b: c\na = \"d: e\n", true),
+        ("[a]\n", true),
+        ("", true),
+        ("hello\n", true),
+        ("a: [1\n", true),
+    ] {
+        assert_eq!(super::reads_as_toml("x.toml", text), expected, "{text:?}");
+        assert!(!super::reads_as_toml("x.yml", text));
+    }
+}
+
+#[test]
+fn what_is_not_clear_is_refused() {
+    let options = SetOptions::default();
+    for (at, value, code) in [
+        ("package", "1", "whole-table"),
+        ("bin", "[]", "whole-table"),
+        ("x.y", "1", "missing-steps"),
+        ("package.name.x", "1", "not-a-map"),
+        ("bin[+]", "1", "not-a-table"),
+        ("package.x", "[1", "unclosed-bracket"),
+        ("package.x", "1\ny = 2", "several-values"),
+    ] {
+        let read_as = if value.contains('\n') {
+            ReadAs::Yaml
+        } else {
+            options.read_as
+        };
+        let result = set_with(CARGO, at, value, SetOptions { read_as, ..options });
+        assert_eq!(result, Err(code.to_string()), "{at} {value}");
+    }
+}
+
+#[test]
+fn a_mistake_has_its_place_and_no_value_is_shown() {
+    for (text, code, line) in [
+        ("a = 1\na = 2\n", "double-key", 2),
+        ("a = 1\n[a]\n", "double-key", 2),
+        ("[a]\n[a]\n", "double-key", 2),
+        ("a = {b = 1}\n[a.c]\n", "double-key", 2),
+        ("a = secret\n", "wrong-value", 1),
+        ("a = 010\n", "wrong-value", 1),
+        ("a = 2023-02-29\n", "wrong-value", 1),
+        ("a = \"secret\n", "unclosed-quote", 1),
+        ("a = \"\\q secret\"\n", "wrong-escape", 1),
+        ("a = [1\n", "unclosed-bracket", 1),
+        ("[a\n", "unclosed-header", 1),
+        ("a = 1 b = 2\n", "text-after-value", 1),
+        ("a\n", "missing-equals", 1),
+    ] {
+        let tree = parse_toml(text);
+        assert!(tree.is_covered(), "{text}");
+        let problem = tree.valid().unwrap_err();
+        assert_eq!((problem.code, problem.place.unwrap().line), (code, line), "{text}");
+        assert!(!problem.message.contains("secret"), "{problem}");
+    }
+}
+
+#[cfg(feature = "second-opinion")]
+#[test]
+fn a_second_parser_finds_each_value_at_the_same_place() {
+    use crate::second_opinion::{SecondOpinion, ask};
+    let odd = "a.'b.c'.\"d\\u00e9\" = [1, [2.5, {x.y = 0x1F, z = []}], {}]\r\n[t]\r\nd = 2026-12-24 10:00:00Z\r\ns = '''\r\none\r\ntwo'''\r\n\
+               [[t.l]]\r\n[[t.l]]\r\n[t.l.m]\r\n[t.l.m.n.o]\r\nb = true\r\n[u.v]\r\n[u]\r\n";
+    for text in [
+        "",
+        CARGO,
+        odd,
+        "a = \"x\\r\\ny\"\r\nb = \"\"\"\r\nx\\r\\n\r\n\"\"\"\r\n",
+    ] {
+        let tree = parse_toml(text).valid().unwrap();
+        assert_eq!(ask(&tree), Ok(SecondOpinion::Agrees), "{text}");
+    }
+    // the mistakes that a reader of our own could make: a value at the wrong key, and a key in the wrong table
+    let read = || parse_toml("[a]\nb = 1\nc = 2\n[d]\ne = 3\n").valid().unwrap();
+    let at = |tree: &crate::Tree, text: &str| tree.find(0, &path(text)).unwrap().value;
+    let mut wrong = read();
+    let (one, two) = (at(&wrong, "a.b"), at(&wrong, "a.c"));
+    let (first, second) = (wrong.nodes[one].span, wrong.nodes[two].span);
+    (wrong.nodes[one].span, wrong.nodes[two].span) = (second, first);
+    assert_eq!(ask(&wrong).unwrap_err().code, "second-opinion");
+    let mut wrong = read();
+    let (one, two) = (at(&wrong, "a"), at(&wrong, "d"));
+    let (first, second) = (wrong.nodes[one].first, wrong.nodes[two].first);
+    (wrong.nodes[one].first, wrong.nodes[two].first) = (second, first);
+    assert_eq!(ask(&wrong).unwrap_err().code, "second-opinion");
+}
+
+#[test]
+fn many_tables_in_each_other_are_refused_and_do_not_stop_the_program() {
+    for text in [
+        format!("a = {}", "[".repeat(100_000)),
+        format!("a = {}", "{a=".repeat(100_000)),
+        format!("[{}a]", "a.".repeat(100_000)),
+        format!("{}a = 1", "a.".repeat(100_000)),
+    ] {
+        assert_eq!(parse_toml(&text).valid().unwrap_err().code, "too-deep");
+    }
+}
+
+#[test]
+fn lint_knows_the_traps_that_are_left() {
+    let rules = |text: &str| {
+        let report = lint_toml(text.as_bytes(), &[]).unwrap();
+        report.findings.iter().map(|finding| finding.rule).collect::<Vec<_>>()
+    };
+    assert_eq!(rules(CARGO), []);
+    assert_eq!(rules("rust-version = 1.80\n"), [Rule::LostZero]);
+    assert_eq!(rules("rust-version = 1.80 # ymlio: ignore lost-zero\n"), []);
+    assert_eq!(rules("id = 12345678901234567\n"), [Rule::RoundedNumber]);
+    assert_eq!(rules("a = 1_000\nb = 0o17\nc = 1e3\nd = 12:30:00\n"), []);
+    assert_eq!(rules("a = 1\na = 2\n"), [Rule::DuplicateKey]);
+    assert_eq!(rules("a = no\n"), [Rule::Syntax]);
+    assert_eq!(rules("a = \"x\u{200B}y\"\n"), [Rule::InvisibleCharacter]);
+}
+
+#[test]
+fn each_word_has_its_meaning() {
+    for (word, meaning) in [
+        ("+1_000", Meaning::Integer(Some(1000))),
+        ("-0", Meaning::Integer(Some(0))),
+        ("0xFF_ff", Meaning::Integer(Some(65535))),
+        ("0o17", Meaning::Integer(Some(15))),
+        ("0b11", Meaning::Integer(Some(3))),
+        ("1_0.5e-1", Meaning::Float(1.05)),
+        ("-inf", Meaning::Float(f64::NEG_INFINITY)),
+        ("false", Meaning::Boolean(false)),
+        ("10:20:30", Meaning::Date),
+        ("'1'", Meaning::Text),
+    ] {
+        let text = format!("a = {word}\n");
+        let tree = parse_toml(&text);
+        let value = tree.find(0, &"a".parse().unwrap()).unwrap().value;
+        assert_eq!(tree.meaning_in_toml(value), Some(meaning), "{word}");
+    }
+    let yaml = parse("a: 1\n");
+    assert_eq!(yaml.meaning_in_toml(yaml.first_root().unwrap()), None);
+}
+
+#[test]
+fn a_json_value_is_written_as_toml() {
+    let tree = parse_toml("");
+    for (json, expected) in [
+        (
+            "{\"a b\": [1, -1.5, true, []], \"c\": {}}",
+            Some("{ \"a b\" = [1, -1.5, true, []], c = {} }"),
+        ),
+        ("\"a\\\"b\\u0001\"", Some("\"a\\\"b\\u0001\"")),
+        ("[\"a\\nb\"]", Some("[\"\"\"\na\nb\"\"\"]")),
+        ("[1, {\"a\": null}]", None),
+    ] {
+        let written = tree.write_json(&parse(json));
+        assert_eq!(written.as_deref().ok(), expected, "{json}");
+        assert!(written.is_err() || is_toml_value(&written.unwrap()), "{json}");
+    }
+    let deep = format!("{}1{}", "[".repeat(201), "]".repeat(201));
+    assert_eq!(tree.write_json(&parse(&deep)).unwrap_err().code, "too-deep");
+    for wrong in ["", "1 # a", "1\nb = 2", "a"] {
+        assert!(!is_toml_value(wrong), "{wrong}");
+    }
+}
+
+/// The new line and the notes of a value that is typed without a flag.
+fn typed(text: &str, path: &str, value: &str) -> (String, Vec<String>) {
+    let tree = parse_toml(text);
+    let options = SetOptions {
+        read_as: ReadAs::LikeBefore,
+        creates_path: true,
+    };
+    let mut editor = Editor::new(&tree).unwrap();
+    editor.set(0, &path.parse().unwrap(), value, options).unwrap();
+    let changed = editor.finish().unwrap();
+    let old: Vec<&str> = text.lines().collect();
+    let new = changed.text.lines().filter(|line| !old.contains(line));
+    (
+        new.collect::<Vec<_>>().join("\n"),
+        changed.notes.into_iter().map(|note| note.message).collect(),
+    )
+}
+
+#[test]
+fn a_version_for_cargo_and_python_is_a_text() {
+    let text = "[package]\nname = \"a\"\n\n[dependencies]\nb = \"1\"\n\n[server]\nport = 80\n";
+    for (path, value, line) in [
+        ("dependencies.regex", "1.10", "regex = \"1.10\""),
+        ("dependencies.regex", "1", "regex = \"1\""),
+        (
+            "dependencies.regex",
+            "{ version = \"1\" }",
+            "regex = { version = \"1\" }",
+        ),
+        ("build-dependencies.cc", "1", "[build-dependencies]\ncc = \"1\""),
+        (
+            "workspace.dependencies.cc",
+            "1.2",
+            "[workspace.dependencies]\ncc = \"1.2\"",
+        ),
+        ("package.rust-version", "1.85", "rust-version = \"1.85\""),
+        ("package.edition", "2024", "edition = \"2024\""),
+        (
+            "tool.mypy.python_version",
+            "3.10",
+            "[tool.mypy]\npython_version = \"3.10\"",
+        ),
+    ] {
+        assert_eq!(typed(text, path, value), (line.into(), vec![]), "{path} {value}");
+    }
+    // a number can be right there
+    for (path, value, line) in [
+        ("server.version", "1", "version = 1"),
+        ("server.timeout", "1.5", "timeout = 1.5"),
+        ("dependencies.regex", "true", "regex = true"),
+    ] {
+        assert_eq!(typed(text, path, value).0, line, "{path} {value}");
+    }
+}
+
+#[test]
+fn a_table_or_a_list_can_take_the_place_of_a_text() {
+    let text = "a = \"1.0\" # one\nb = 'x'\n";
+    assert_eq!(
+        typed(text, "a", "{ version = \"1.0\", features = [\"b\"] }"),
+        (
+            "a = { version = \"1.0\", features = [\"b\"] } # one".into(),
+            vec!["a was a text and is a table now, --text writes a text".into()]
+        )
+    );
+    assert_eq!(
+        typed(text, "b", "[1, 2]"),
+        (
+            "b = [1, 2]".into(),
+            vec!["b was a text and is a list now, --text writes a text".into()]
+        )
+    );
+    // these are no TOML, so they are texts as before
+    for value in ["{ version", "[draft] title", "{a: 1}", "1.5", "true"] {
+        let (line, notes) = typed(text, "b", value);
+        assert_eq!((line, notes), (format!("b = '{value}'"), vec![]), "{value}");
+    }
+}
+
+#[test]
+fn words_that_toml_does_not_know_get_a_note() {
+    let text = "a = 1\nb = true\nc = \"x\"\n";
+    let switch = "is the text True now, because TOML only knows true and false";
+    assert_eq!(
+        typed(text, "d", "True"),
+        ("d = \"True\"".into(), vec![format!("d {switch}")])
+    );
+    assert_eq!(
+        typed(text, "b", "True"),
+        ("b = \"True\"".into(), vec![format!("b {switch}")])
+    );
+    for word in ["null", "None", "~"] {
+        let note = format!("d is the text {word} now, because TOML has no null");
+        assert_eq!(typed(text, "d", word), (format!("d = \"{word}\""), vec![note]));
+    }
+    assert_eq!(typed(text, "c", "None"), ("c = \"None\"".into(), vec![]));
+    assert_eq!(typed(text, "d", "none"), ("d = \"none\"".into(), vec![]));
+}
+
+#[test]
+fn a_new_table_looks_like_the_ones_beside_it() {
+    let create = |text: &str, path: &str, value: &str| typed(text, path, value).0;
+    let mixed = "[dependencies]\na = { version = \"1\" }\nb.workspace = true\n\n[dependencies.c]\nversion = \"1\"\n";
+    assert_eq!(create(mixed, "dependencies.d.workspace", "true"), "d.workspace = true");
+    let inline = mixed.replace("b.workspace = true", "b = { workspace = true }");
+    assert_eq!(
+        create(&inline, "dependencies.d.version", "1.10"),
+        "d = { version = \"1.10\" }"
+    );
+    // a header would be far away from the other dependencies
+    let texts = "[package]\nname = \"a\"\n\n[dependencies]\na = \"1\"\n\n[features]\nb = []\n";
+    assert_eq!(
+        create(texts, "dependencies.d.workspace", "true"),
+        "d = { workspace = true }"
+    );
+    assert_eq!(
+        create(texts, "build-dependencies.cc.version", "1"),
+        "[build-dependencies]\ncc = { version = \"1\" }"
+    );
+    let ruff = "[tool.ruff]\nline-length = 100\n";
+    assert_eq!(
+        create(ruff, "tool.ruff.format.quote-style", "single"),
+        "\n[tool.ruff.format]\nquote-style = \"single\""
+    );
+    let dotted = "[tool.ruff]\nlint.select = [\"E\"]\nexclude = [\"a\"]\n";
+    assert_eq!(
+        create(dotted, "tool.ruff.format.quote-style", "single"),
+        "format.quote-style = \"single\""
+    );
+    let profile = "[profile.release]\nlto = true\n";
+    assert_eq!(
+        create(profile, "profile.dev.debug", "false"),
+        "\n[profile.dev]\ndebug = false"
+    );
+}
+
+const PYTHON: &str = "[project]
+dependencies = [
+    \"blinker>=1.9\",
+    # the command line
+    \"click[all] >=8.1 ; python_version > '3.9'\",
+    \"Jinja2\",
+]
+
+[project.optional-dependencies]
+dev = [\"tox\", \"black\"]
+";
+
+#[test]
+fn a_package_of_python_is_found_by_its_name() {
+    let tree = parse_toml(PYTHON);
+    let locate = |address: &str| {
+        let found = tree.locate(0, &address.parse().unwrap());
+        found.map_or_else(|problem| problem.message, |path| path.to_string())
+    };
+    for (name, expected) in [
+        ("project.dependencies[name=click]", "project.dependencies[1]"),
+        ("project.dependencies[name=jinja2]", "project.dependencies[2]"),
+        (
+            "project.optional-dependencies.dev[name=black]",
+            "project.optional-dependencies.dev[1]",
+        ),
+        (
+            "project.dependencies[name=clikc]",
+            "there is nothing at project.dependencies[name=clikc]: the items have the name blinker, click, Jinja2",
+        ),
+    ] {
+        assert_eq!(locate(name), expected);
+    }
+    // another list can have secrets
+    let other = parse_toml("tokens = [\"abc\"]\n");
+    let problem = other.locate(0, &"tokens[name=x]".parse().unwrap()).unwrap_err();
+    assert!(!problem.message.contains("abc"), "{}", problem.message);
+}
+
+#[test]
+fn a_feature_makes_a_table_of_a_version() {
+    let text = "[dependencies]\na = '1.2' # why\nb = { path = \"b\" }\n\n[package]\nname = \"x\"\n";
+    let table = "a = { version = '1.2', features = [\"std\"] } # why";
+    let note = "dependencies.a was a text and is a table with this version now";
+    assert_eq!(
+        typed(text, "dependencies.a.features[+]", "std"),
+        (table.into(), vec![note.into()])
+    );
+    assert_eq!(
+        typed(text, "dependencies.a.default-features", "false").0,
+        "a = { version = '1.2', default-features = false } # why"
+    );
+    let set = |at, value, creates_path| {
+        let options = SetOptions {
+            creates_path,
+            ..SetOptions::default()
+        };
+        set_with(text, at, value, options)
+    };
+    assert!(set("dependencies.a.optional", "true", false).is_ok());
+    assert_eq!(
+        set("dependencies.a.features[+]", "std", false).unwrap_err(),
+        "missing-steps"
+    );
+    // a workspace has the version, and the last one is a typo
+    for at in [
+        "dependencies.a.workspace",
+        "package.name.features",
+        "dependencies.a.featuers",
+    ] {
+        assert_eq!(set(at, "true", true).unwrap_err(), "not-a-map", "{at}");
+    }
+}
+
+#[test]
+fn a_new_package_goes_to_its_place_if_the_others_are_in_order() {
+    let first = |text: &str| text.lines().position(|line| line.contains("new")).unwrap();
+    for (packages, line) in [
+        ("log = '1'\nserde = '1'\n", 2),
+        ("log = '1'\n\n# local\nshop = { path = \"x\" }\n", 2),
+        ("a = '1'\nb.workspace = true\n# for errors\nz = [\n  1,\n]\n", 3),
+        ("# for errors\nserde = '1'\ntokio = '1'\n", 1),
+        ("Mako = '1'\nzope_interface = '1'\n", 2),
+        ("python = \"^3.9\"\nclick = '1'\ntox = '1'\n", 3),
+        // not in order, so the end is as good as any other place
+        ("serde = '1'\nlog = '1'\nz = '1'\n", 4),
+        ("", 1),
+    ] {
+        let text = format!("[dependencies]\n{packages}\n[features]\n");
+        let after = set(&text, "dependencies.new", "\"1\"");
+        assert_eq!(first(&after), line, "{after}");
+    }
+    // the order of other keys can mean something
+    let other = set("[package]\na = 1\nz = 2\n", "package.new", "1");
+    assert_eq!(first(&other), 3);
+}
+
+#[test]
+fn a_new_requirement_goes_to_its_place_if_the_others_are_in_order() {
+    let at = "project.dependencies[+]";
+    let after = set(PYTHON, at, "bottle>=1");
+    let comment = "    # the command line\n";
+    assert_eq!(
+        after,
+        PYTHON.replace(comment, &format!("    \"bottle>=1\",\n{comment}"))
+    );
+    let last = "    \"Jinja2\",\n";
+    assert_eq!(
+        set(PYTHON, at, "tox"),
+        PYTHON.replace(last, &format!("{last}    \"tox\",\n"))
+    );
+    let line = |text: &str| {
+        set(
+            &format!("[dependency-groups]\n{text}\n"),
+            "dependency-groups.dev[+]",
+            "mypy>=1",
+        )
+    };
+    for (text, expected) in [
+        ("dev = [\"black\", \"tox\"]", "dev = [\"black\", \"mypy>=1\", \"tox\"]"),
+        ("dev = [\"tox\", \"black\"]", "dev = [\"tox\", \"black\", \"mypy>=1\"]"),
+        ("dev = [\"tox\"]", "dev = [\"tox\", \"mypy>=1\"]"),
+        (
+            "dev = [\"tox\", {include-group = \"a\"}]",
+            "dev = [\"tox\", {include-group = \"a\"}, \"mypy>=1\"]",
+        ),
+    ] {
+        assert_eq!(line(text), format!("[dependency-groups]\n{expected}\n"));
+    }
+    // the order of any other list can mean something
+    let rules = "[tool.ruff.lint]\nselect = [\"A\", \"Z\"]\n";
+    assert_eq!(
+        set(rules, "tool.ruff.lint.select[+]", "E"),
+        rules.replace("\"Z\"", "\"Z\", \"E\"")
+    );
+}
+
+#[test]
+fn a_deleted_package_that_a_feature_uses_gets_a_note() {
+    let text = "[features]\nx = [\"dep:a\", \"b/std\"]\nb = []\n\n[dependencies]\na = \"1\"\nb = \"1\"\nc = \"1\"\n\n\
+                [dev-dependencies]\nb = \"1\"\n";
+    let notes = |path: &str| {
+        let tree = parse_toml(text);
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.delete(0, &path.parse().unwrap()).unwrap();
+        let notes = editor.finish().unwrap().notes;
+        notes.into_iter().map(|note| note.message).collect::<Vec<_>>()
+    };
+    assert_eq!(notes("dependencies.a"), ["a is also at features.x[0]"]);
+    // it is still in [dev-dependencies]
+    assert_eq!(notes("dependencies.b"), [""; 0]);
+    assert_eq!(notes("dependencies.c"), [""; 0]);
+}
+
+#[test]
+fn a_table_that_goes_too_gets_a_note_if_it_had_a_line() {
+    let text = "a.b = 1\n\n[tool.black]\nx = 1\n\n[[bin]]\nname = \"a\"\n";
+    for (path, expected) in [
+        ("tool.black", None),
+        ("bin[0]", Some("bin has nothing left")),
+        ("a.b", Some("a has nothing left")),
+    ] {
+        let tree = parse_toml(text);
+        let mut editor = Editor::new(&tree).unwrap();
+        editor.delete(0, &path.parse().unwrap()).unwrap();
+        let notes = editor.finish().unwrap().notes;
+        let note = notes.first().map(|note| note.message.split(',').next().unwrap());
+        assert_eq!(note, expected, "{path}");
+    }
+}
+
+#[test]
+fn a_number_for_a_variable_is_a_text() {
+    let text = "[build.environment]\nA = \"1\"\n\n[env]\n\n[server]\n";
+    for (path, value, line) in [
+        ("build.environment.NODE_VERSION", "22", "NODE_VERSION = \"22\""),
+        ("env.PYTHON", "3.10", "PYTHON = \"3.10\""),
+        ("env.CI", "true", "CI = true"),
+        ("server.port", "80", "port = 80"),
+    ] {
+        assert_eq!(typed(text, path, value), (line.into(), vec![]), "{path}");
+    }
+}
+
+#[test]
+fn a_new_item_has_the_quotes_of_the_other_ones() {
+    for (list, value, expected) in [
+        ("['b']", "a", "['b', 'a']"),
+        ("['b']", "it's", "['b', \"it's\"]"),
+        ("['b']", "\"a\"", "['b', \"a\"]"),
+        ("['b']", "1", "['b', 1]"),
+        ("[\"b\"]", "a", "[\"b\", \"a\"]"),
+    ] {
+        let after = typed(&format!("x = {list}\n"), "x[+]", value).0;
+        assert_eq!(after, format!("x = {expected}"));
+    }
+}
+
+#[test]
+fn a_new_header_has_the_quotes_of_the_other_ones() {
+    let create = |text: &str| typed(text, "target.\"cfg(windows)\".dependencies.a", "1").0;
+    let single = "[target.'cfg(unix)'.dependencies]\na = \"1\"\n";
+    assert_eq!(create(single), "\n[target.'cfg(windows)'.dependencies]");
+    let double = single.replace('\'', "\"");
+    assert_eq!(create(&double), "\n[target.\"cfg(windows)\".dependencies]");
+    let inner = typed("", "target.\"cfg(os = \\\"x\\\")\".dependencies.a", "1").0;
+    assert_eq!(inner, "[target.'cfg(os = \"x\")'.dependencies]\na = \"1\"");
+}
+
+#[test]
+fn a_path_can_have_the_quotes_of_toml() {
+    for (typed, expected) in [
+        (
+            "target.'cfg(unix)'.dependencies.a",
+            "target.\"cfg(unix)\".dependencies.a",
+        ),
+        ("'a.b'.c=x.'d'", "\"a.b\".c=x.'d'"),
+        ("t.'cfg(os = \"x\")'.c", "t.\"cfg(os = \\\"x\\\")\".c"),
+        ("\"it's\".'b'[0]", "\"it's\".\"b\"[0]"),
+        ("it's.a", "it's.a"),
+        ("a.'b", "a.'b"),
+        ("a.b[name='c']", "a.b[name='c']"),
+        ("", ""),
+    ] {
+        assert_eq!(with_double_quotes(typed), expected, "{typed}");
+    }
+}
+
+/// The differences between two texts, one on each line.
+fn compared(old: &Tree, new: &Tree) -> Vec<String> {
+    let report = compare(&Data::read(old).unwrap(), &Data::read(new).unwrap());
+    report.differences.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn another_spelling_is_no_difference() {
+    for (one, two) in [
+        ("2026-01-02T10:20:30Z", "2026-01-02 10:20:30z"),
+        ("2026-01-02T10:20:30Z", "2026-01-02t10:20:30.000+00:00"),
+        ("2026-01-02T10:20:30.5-02:00", "2026-01-02 10:20:30.500-02:00"),
+        ("2026-01-02T10:20", "2026-01-02 10:20:00"),
+        ("10:20", "10:20:00.0"),
+        ("0xFF", "255"),
+        ("+1_000", "1000"),
+        ("0b11", "0o3"),
+        ("1e3", "1_000.0"),
+        ("+inf", "inf"),
+        ("nan", "-nan"),
+        ("'a'", "\"\"\"a\"\"\""),
+        ("{ b = 1, \"c\" = 2 }", "{ c = 2, b = 1 }"),
+    ] {
+        let [one, two] = [one, two].map(|value| format!("a = {value}\n"));
+        assert_eq!(compared(&parse_toml(&one), &parse_toml(&two)), [""; 0], "{one}{two}");
+    }
+    let (one, two) = (
+        "[a]\nb.c = 1\n[[d]]\ne = 1\n",
+        "d = [{ e = 1 }]\na = { b = { c = 1 } }\n",
+    );
+    assert_eq!(compared(&parse_toml(one), &parse_toml(two)), [""; 0]);
+}
+
+#[test]
+fn a_difference_is_shown_as_toml() {
+    for (one, two, expected) in [
+        ("a = 1", "a = 1.0", "~ a: 1 -> 1.0"),
+        ("a = 1", "a = \"1\"", "~ a: 1 -> \"1\""),
+        ("a = inf", "a = 'inf'", "~ a: inf -> \"inf\""),
+        ("a = 10:20:30", "a = '10:20:30'", "~ a: 10:20:30 -> \"10:20:30\""),
+        (
+            "a = 2026-01-02T10:00:00Z",
+            "a = 2026-01-02T10:00:00+02:00",
+            "~ a: 2026-01-02T10:00:00Z -> 2026-01-02T10:00:00+02:00",
+        ),
+        ("a = 'web'", "a = 'a: b'", "~ a: \"web\" -> \"a: b\""),
+        ("", "[a.'x y']\nb = ['c', 1]", "+ a: { \"x y\" = { b = [\"c\", 1] } }"),
+        ("[a.'x y']\nb = 1", "[a.'x y']\nb = 2", "~ a.\"x y\".b: 1 -> 2"),
+        ("1 = 1", "'1' = 2", "~ 1: 1 -> 2"),
+        (
+            "[[b]]\nname = 'x'\n[[b]]\nname = 'y'",
+            "[[b]]\nname = 'y'",
+            "- b[0]: { name = \"x\" }",
+        ),
+    ] {
+        assert_eq!(compared(&parse_toml(one), &parse_toml(two)), [expected], "{one}");
+    }
+}
+
+#[test]
+fn the_same_data_in_yaml_and_toml_is_no_difference() {
+    let yaml = "a: 1\nb: [web, 1.50, true, \"1.10\"]\n1: x\nd: 2026-01-02\n";
+    let toml = "a = 0x1\nb = [\"web\", 1.5, true, \"1.10\"]\nd = 2026-01-02\n";
+    assert_eq!(compared(&parse(yaml), &parse_toml(toml)), ["- 1: x"]);
+}
+
+#[test]
+fn no_change_for_yaml_gets_a_toml_text() {
+    let tree = parse_toml(CARGO);
+    let path = |path: &str| path.parse::<Path>().unwrap();
+    let (name, new) = (path("package.name"), path("dependencies.name"));
+    let refused = |problem: Option<Problem>| assert_eq!(problem.map(|problem| problem.code), Some("only-yaml"));
+    let editor = || Editor::new(&tree).unwrap();
+    let in_document = |(_, problem): (usize, Problem)| problem;
+    refused(editor().move_entry(0, &name, &new).err());
+    let moves = [
+        (0, name.clone(), new.clone()),
+        (0, path("package.version"), path("dependencies.version")),
+    ];
+    refused(editor().move_in_documents(&moves).err().map(in_document));
+    refused(editor().delete_document(0).err());
+    refused(editor().delete_on_line(3, None).err());
+    refused(editor().replace(0, &name, "x").err());
+    refused(editor().patch(0, "[{op: remove, path: /package}]").err());
+}
+
+/// The new text and the notes, or the message.
+fn renamed(text: &str, paths: &[&str], name: &str) -> Result<(String, Vec<String>), String> {
+    let tree = parse_toml(text);
+    let places: Vec<_> = paths.iter().map(|path| (0, path.parse::<Path>().unwrap())).collect();
+    let mut editor = Editor::new(&tree).unwrap();
+    let done = editor.rename(&places, name).map(drop);
+    done.map_err(|(_, problem)| problem.to_string())?;
+    let changed = editor.finish().unwrap();
+    let notes = changed.notes.into_iter().map(|note| note.message).collect();
+    Ok((changed.text, notes))
+}
+
+#[test]
+fn a_renamed_key_changes_everywhere_it_is_written() {
+    let text =
+        "[a] # one\nx = 1\n\n[ a . b ]\ny = 1\n\n[['a'.c]]\nz = 1\n[a.c.d]\n[\"a\".c.e]\n\n[z]\na.q = 1 # a\n[a.b.a]\n";
+    let new =
+        "[k] # one\nx = 1\n\n[ k . b ]\ny = 1\n\n[['k'.c]]\nz = 1\n[k.c.d]\n[\"k\".c.e]\n\n[z]\na.q = 1 # a\n[k.b.a]\n";
+    assert_eq!(renamed(text, &["a"], "k").unwrap().0, new);
+    for (text, path, name, expected) in [
+        ("v = '1' # v\n", "v", "w", "w = '1' # v\n"),
+        ("s.v = 1\nx = 2\ns.f = []\n", "s", "t", "t.v = 1\nx = 2\nt.f = []\n"),
+        ("[a]\ns.v = 1\n[a.s.x]\n", "a.s", "t", "[a]\nt.v = 1\n[a.t.x]\n"),
+        ("[[b]]\n[b.x]\n[[b]]\nn = 1\n", "b", "c", "[[c]]\n[c.x]\n[[c]]\nn = 1\n"),
+        (
+            "[[b]]\nn = 1\n[[b]]\nn = 1\n",
+            "b[1].n",
+            "m",
+            "[[b]]\nn = 1\n[[b]]\nm = 1\n",
+        ),
+        (
+            "a = { v = 1, f.x = 2, f.y = 3 }\n",
+            "a.f",
+            "g",
+            "a = { v = 1, g.x = 2, g.y = 3 }\n",
+        ),
+        (
+            "a = [{ v = 1 }, { v = 2 }]\n",
+            "a[1].v",
+            "w",
+            "a = [{ v = 1 }, { w = 2 }]\n",
+        ),
+        // the quotes stay if the new name fits in them
+        (
+            "[t.'x(a)'.d]\n[t.'x(a)'.e]\n",
+            "t[\"x(a)\"]",
+            "x(b)",
+            "[t.'x(b)'.d]\n[t.'x(b)'.e]\n",
+        ),
+        ("'a' = 1\n", "a", "it's", "\"it's\" = 1\n"),
+        ("a = 1\n", "a", "b.c", "\"b.c\" = 1\n"),
+        ("\"a\" = 1\r\n", "a", "b\n", "\"b\\n\" = 1\r\n"),
+        ("a = 1\n", "a", "a", "a = 1\n"),
+    ] {
+        let path = path.replace("[\"", ".\"").replace("\"]", "\"");
+        assert_eq!(
+            renamed(text, &[&path], name).map(|(text, _)| text),
+            Ok(expected.to_string()),
+            "{text}"
+        );
+    }
+    // also one inside of another one
+    let both = renamed("[a.a]\na = 1\n[a.b]\n", &["a", "a.a", "a.a.a"], "k").unwrap().0;
+    assert_eq!(both, "[k.k]\nk = 1\n[k.b]\n");
+}
+
+#[test]
+fn a_key_that_cannot_be_renamed_stays() {
+    for (text, paths, name, expected) in [
+        (
+            "a = 1\n[b]\n",
+            &["a"][..],
+            "b",
+            "a cannot be renamed: the key b is there already, on line 2",
+        ),
+        (
+            "[a.x]\n[b]\n[a.y]\n",
+            &["a.y"],
+            "x",
+            "a.y cannot be renamed: the key x is there already, on line 1",
+        ),
+        (
+            "a = 1\nb = 2\n",
+            &["a", "b"],
+            "c",
+            "another key of the same map would get this name too",
+        ),
+        ("a = [1]\n", &["a[0]"], "c", "a[0] has no key, so it cannot be renamed"),
+        ("a = 1\n", &["x"], "c", "there is no key x"),
+    ] {
+        let message = renamed(text, paths, name).unwrap_err();
+        assert!(
+            message.contains(expected) || expected.starts_with("there is no key"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn a_note_names_the_features_that_use_the_old_name() {
+    let text = "[features]\ntls = [\"dep:rustls\", \"serde?/std\"]\nall = [\"rustls/ring\", \"tls\"]\n\n[dependencies]\nrustls = \"0.23\"\nserde = \"1\"\n";
+    for (path, name, expected) in [
+        (
+            "dependencies.rustls",
+            "tls-impl",
+            "rustls is also at features.tls[0], features.all[0]",
+        ),
+        ("dependencies.serde", "data", "serde is also at features.tls[1]"),
+        ("features.tls", "secure", "tls is also at features.all[1]"),
+    ] {
+        assert_eq!(renamed(text, &[path], name).unwrap().1, [expected]);
+    }
+    let elsewhere = "[tool]\nsrc = 1\n[a]\nb = \"src/app\"\n";
+    assert_eq!(renamed(elsewhere, &["tool.src"], "source").unwrap().1, [""; 0]);
+}
+
+#[test]
+fn a_line_names_the_key_that_gets_another_name() {
+    let text = "[a.b]\nx.y = 1\nx.z = 2\n\n[[c]]\nk = { l = 1 }\n";
+    let tree = parse_toml(text);
+    let on_line = |line, column| {
+        let mut editor = Editor::new(&tree).unwrap();
+        let done = editor.rename_on_line(line, column, "new").map(drop);
+        done.map(|()| editor.finish().unwrap().text)
+            .map_err(|problem| problem.to_string())
+    };
+    for (line, column, old, new) in [
+        (1, None, "a.b", "a.new"),
+        (1, Some(2), "a.b", "new.b"),
+        (3, None, "x.z", "x.new"),
+        (3, Some(3), "x.z", "x.new"),
+        (5, None, "[c]", "[new]"),
+        (6, Some(7), "l = 1", "new = 1"),
+    ] {
+        assert_eq!(on_line(line, column), Ok(text.replace(old, new)), "{line} {column:?}");
+    }
+    assert_eq!(on_line(3, Some(1)), Ok(text.replace("x.", "new.")));
+    assert_eq!(
+        on_line(2, None).unwrap_err(),
+        "line 2, column 1: line 2 has 2 keys: a.b.x (column 1), a.b.x.y (column 3)"
+    );
+}
+
+/// The new text with the notes below it, or the message. A second run has to leave it as it is.
+fn sorted(text: &str, path: &str, options: &SortOptions) -> String {
+    let run = |text: &str| {
+        let tree = parse_toml(text);
+        let mut editor = Editor::new(&tree).unwrap();
+        let done = editor.sort(&[(0, path.parse().unwrap())], options).map(drop);
+        done.map(|()| editor.finish().unwrap())
+            .map_err(|(_, problem)| problem.to_string())
+    };
+    let changed = match run(text) {
+        Ok(changed) => changed,
+        Err(message) => return message,
+    };
+    let again = run(&changed.text).unwrap();
+    assert!(again.text == changed.text && again.changes.is_empty(), "{}", again.text);
+    let notes = changed.notes.iter().map(|note| format!("# {}\n", note.message));
+    changed.text + &notes.collect::<String>()
+}
+
+fn sorted_keys(text: &str) -> String {
+    sorted(text, "d", &SortOptions::default())
+}
+
+fn sorted_values(text: &str) -> String {
+    let values = true;
+    sorted(text, "d", &SortOptions { by: None, values })
+}
+
+#[test]
+fn the_keys_of_a_table_are_sorted_with_their_lines() {
+    for (text, expected) in [
+        (
+            "[d] # x\nb = 1 # b\n# a\n# aa\na = [\n  2, # two\n  1\n]\nB = 0\n[c]\nz = 1\na = 1\n",
+            "[d] # x\nB = 0\n# a\n# aa\na = [\n  2, # two\n  1\n]\nb = 1 # b\n[c]\nz = 1\na = 1\n",
+        ),
+        ("[d]\r\nb = 1\r\na = 2", "[d]\r\na = 2\r\nb = 1"),
+        // the lines of one key stay together, and whole tables stay where they are
+        (
+            "[d.x]\nv = 1\n[d]\nc.v = 1\nb = 1\nc.f = []\n'a b' = 1\n[d.a]\nv = 1\n",
+            "[d.x]\nv = 1\n[d]\n'a b' = 1\nb = 1\nc.v = 1\nc.f = []\n[d.a]\nv = 1\n",
+        ),
+        (
+            "d.b = 1\nd.a = 2\nc = 1\nd.0 = 1\n",
+            "d.a = 2\nd.b = 1\nc = 1\nd.0 = 1\n# d has 2 parts with a blank line or other lines between them, and each part is sorted on its own\n",
+        ),
+        (
+            "d = { b = 1, a.y = 2, a.x = 3 } # d\n",
+            "d = { a.y = 2, a.x = 3, b = 1 } # d\n",
+        ),
+        ("d = {\n  b = 1, # b\n  a = 2\n}\n", "d = {\n  a = 2,\n  b = 1 # b\n}\n"),
+        ("[d]\n", "[d]\n"),
+    ] {
+        assert_eq!(sorted_keys(text), expected);
+    }
+    let root = sorted("# top\nb = 1\na = 1\n[t]\n", "", &SortOptions::default());
+    let top = "# the comment at the top stays, because it can be about the whole file\n";
+    assert_eq!(root, format!("# top\na = 1\nb = 1\n[t]\n{top}"));
+    let tables = sorted("[b]\n[a]\n", "", &SortOptions::default());
+    assert_eq!(tables, "[b]\n[a]\n# whole tables such as [b] stay where they are\n");
+}
+
+#[test]
+fn a_blank_line_or_a_comment_alone_is_a_border() {
+    for (text, expected) in [
+        (
+            "[d]\nd = 1\nc = 1\n\nb = 1\na = 1\n",
+            "[d]\nc = 1\nd = 1\n\na = 1\nb = 1\n# d has 2 parts with a blank line or other lines between them, and each part is sorted on its own\n",
+        ),
+        (
+            "[d]\nb = 1\na = 1\n\n# alone\n\nd = 1\nc = 1\n",
+            "[d]\na = 1\nb = 1\n\n# alone\n\nc = 1\nd = 1\n",
+        ),
+        // one comment above a part is its heading, but not if another entry has one too
+        ("[d]\n# c\nc = 1\na = 1\n", "[d]\na = 1\n# c\nc = 1\n"),
+        (
+            "[d]\na = 1\n\n# web\nd = 1\nc = 1\n",
+            "[d]\na = 1\n\n# web\nc = 1\nd = 1\n# \"# web\" stays as a heading, it was above \"d\" and is now above \"c\"\n",
+        ),
+        (
+            "[d]\n# one\nb = 1\na = 1\n\n# two\nd = 1\ne = 1\n",
+            "[d]\n# one\na = 1\nb = 1\n\n# two\nd = 1\ne = 1\n# \"# one\" stays as a heading, it was above \"b\" and is now above \"a\"\n",
+        ),
+        (
+            "[d]\na = 1\n\n# d\nd = 1\n# c\nc = 1\n",
+            "[d]\na = 1\n\n# c\nc = 1\n# d\nd = 1\n",
+        ),
+        (
+            "[d]\nb = 1\na = 1\n# z = 1\n",
+            "[d]\na = 1\nb = 1\n# z = 1\n# \"# z = ...\" stays at the end, it was below \"a\" and is now below \"b\"\n",
+        ),
+        ("[d]\nb = 1\na = 1\n# next\n[e]\n", "[d]\na = 1\nb = 1\n# next\n[e]\n"),
+    ] {
+        assert_eq!(sorted_keys(text), expected);
+    }
+    let message = sorted("# top\nb = 1\n# a\na = 1\n", "", &SortOptions::default());
+    assert!(
+        message.contains("the comment above \"a\" would touch the one at the top of the file"),
+        "{message}"
+    );
+}
+
+#[test]
+fn the_items_of_a_list_are_sorted_with_values() {
+    for (text, expected) in [
+        ("d = [\"b\", 'a', \"c\"] # d\n", "d = ['a', \"b\", \"c\"] # d\n"),
+        ("d = [1_0, 9, \"0\", 0x8]\n", "d = [0x8, 9, 1_0, \"0\"]\n"),
+        (
+            "d = [\n  \"b\", # b\n  # c\n  \"c\"  , # cc\n  \"a\" # last\n]\n",
+            "d = [\n  \"a\", # last\n  \"b\", # b\n  # c\n  \"c\" # cc\n]\n",
+        ),
+        (
+            "d = [\n  \"b\", \"a\",\n  \"c\", \"0\",\n]\n",
+            "d = [\n  \"0\", \"a\",\n  \"b\", \"c\",\n]\n",
+        ),
+        (
+            "d = [\n  \"c\",\n  \"b\",\n\n  \"a\",\n  \"0\",\n]\n",
+            "d = [\n  \"b\",\n  \"c\",\n\n  \"0\",\n  \"a\",\n]\n# d has 2 parts with a blank line or other lines between them, and each part is sorted on its own\n",
+        ),
+        ("d = []\n", "d = []\n"),
+    ] {
+        assert_eq!(sorted_values(text), expected);
+    }
+    let by = Some("n".parse().unwrap());
+    let maps = "d = [{ n = \"b\", x = 1 }, { n = \"a\" }]\n";
+    let expected = "d = [{ n = \"a\" }, { n = \"b\", x = 1 }]\n";
+    assert_eq!(sorted(maps, "d", &SortOptions { by, values: false }), expected);
+}
+
+#[test]
+fn what_cannot_be_sorted_stays() {
+    for (text, expected) in [
+        (
+            "d = [2, 1]\n",
+            "d is a list of single values, and their order can have a meaning",
+        ),
+        (
+            "d = [{ n = 2 }, { n = 1 }]\n",
+            "d is a list of maps, and a key has to decide: all of them have n",
+        ),
+        (
+            "[[d]]\nn = 2\n[[d]]\nn = 1\n",
+            "d is a list of tables with a header, and whole tables stay where they are",
+        ),
+        ("d = 1\n", "d is a single value, and only a map or a list can be sorted"),
+    ] {
+        let message = sorted_keys(text);
+        assert!(message.contains(expected), "{message}");
+    }
+    let message = sorted_values("d = [\n  2, 1, # one\n]\n");
+    assert!(
+        message.contains("d cannot be sorted: it has a comment, and some items share a line"),
+        "{message}"
+    );
+}

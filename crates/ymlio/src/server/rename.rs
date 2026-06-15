@@ -4,11 +4,11 @@ use super::actions::workspace_edit;
 use super::findings::Shown;
 use std::ops::Range;
 use ymlio_core::json::string;
-use ymlio_core::{Editor, Kind, NodeId, Problem, Tree, parse_as};
+use ymlio_core::{Editor, Kind, NodeId, Problem, Tree};
 
 /// The range of the key, and its name without quotes. `None` beside of a key.
 pub(super) fn prepare(shown: &Shown, at: usize) -> Option<String> {
-    let tree = parse_as(shown.text, shown.json);
+    let tree = shown.tree();
     let (key, span) = key_at(&tree, at)?;
     let (range, name) = (shown.places.range(span), string(&tree.value(key)));
     Some(format!(r#"{{"range":{range},"placeholder":{name}}}"#))
@@ -20,7 +20,7 @@ pub(super) fn rename(shown: &Shown, version: i64, at: usize, name: &str) -> Resu
         let words = [problem.message, problem.hint];
         words.join(", ").trim_end_matches(", ").to_string()
     };
-    let tree = parse_as(shown.text, shown.json);
+    let tree = shown.tree();
     let (_, span) = key_at(&tree, at).ok_or("there is no key at the cursor that can get another name")?;
     if name.is_empty() {
         return Err("the new name is empty".into());
@@ -46,6 +46,9 @@ fn key_at(tree: &Tree, at: usize) -> Option<(NodeId, Range<usize>)> {
     let is_broken_json = tree.json().is_named() && !tree.is_json();
     if !tree.problems().is_empty() || is_broken_json {
         return None;
+    }
+    if tree.is_toml() {
+        return tree.toml_key_at(at);
     }
     let roots = tree.documents().iter().filter_map(|document| document.root);
     let entries = roots.flat_map(|root| tree.below(root)).flat_map(|id| tree.entries(id));

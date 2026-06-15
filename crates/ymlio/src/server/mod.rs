@@ -25,9 +25,9 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 use waiting::Waiting;
 use ymlio_core::json::string;
-use ymlio_core::lint::{Finding, Report, Rule, lint_all};
+use ymlio_core::lint::{Finding, Report, Rule, lint_all, lint_all_toml};
 use ymlio_core::schema;
-use ymlio_core::{Json, Tree, is_markdown_name};
+use ymlio_core::{Json, Tree, is_markdown_name, is_toml_name, reads_as_toml};
 
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
@@ -78,6 +78,17 @@ enum State {
     Closing,
 }
 
+/// How an open text is read.
+#[derive(Clone, Copy, Default)]
+struct Language {
+    json: Json,
+    /// Only findings and new names are for TOML, because everything else would write YAML.
+    is_toml: bool,
+}
+
+/// A name for texts of TOML.
+const TOML: &str = "open.toml";
+
 type Check = fn(&[u8], Json, &[Rule]) -> Report;
 
 struct OpenText {
@@ -103,8 +114,7 @@ struct Server {
     abilities: Abilities,
     /// `None` if the newest text is not known.
     texts: BTreeMap<String, Option<OpenText>>,
-    /// How the open files are read.
-    json: BTreeMap<String, Json>,
+    languages: BTreeMap<String, Language>,
     /// The open texts that were not checked yet, in the order of their changes.
     unchecked: Vec<String>,
     /// What a person should know after an answer.
@@ -122,7 +132,7 @@ impl Server {
             state: State::New,
             abilities: Abilities::default(),
             texts: BTreeMap::new(),
-            json: BTreeMap::new(),
+            languages: BTreeMap::new(),
             unchecked: Vec::new(),
             notes: Vec::new(),
             pause: PAUSE,
@@ -268,11 +278,13 @@ impl Server {
 
     fn remember_language(&mut self, uri: &str, language: Option<Field>) {
         let language = language.and_then(Field::text).unwrap_or_default();
-        self.json.insert(uri.to_string(), json_of(uri, &language));
+        let json = json_of(uri, &language);
+        let is_toml = is_toml_name(uri) || language == "toml" && !json.is_named();
+        self.languages.insert(uri.to_string(), Language { json, is_toml });
     }
 
-    fn json_of(&self, uri: &str) -> Json {
-        self.json.get(uri).copied().unwrap_or_default()
+    fn language_of(&self, uri: &str) -> Language {
+        self.languages.get(uri).copied().unwrap_or_default()
     }
 
     /// Forgets a text if this was a change of it, because the old findings would be at wrong places.
@@ -347,7 +359,7 @@ impl Server {
         let findings = published(&uri, None, &[]);
         if method == "textDocument/didClose" {
             self.texts.remove(&uri);
-            self.json.remove(&uri);
+            self.languages.remove(&uri);
         } else {
             self.texts.insert(uri, None);
         }
@@ -367,23 +379,41 @@ impl Server {
     }
 
     fn findings(&mut self, uri: &str) -> Option<String> {
-        let json = self.json_of(uri);
+        let language = self.language_of(uri);
         let open = self.texts.get_mut(uri)?.as_mut()?;
         let places = Places::new(&open.text);
-        let report = open
-            .report
-            .get_or_insert_with(|| (self.check)(open.text.as_bytes(), json, &self.ignored));
-        let fit = open
-            .fit
-            .get_or_insert_with(|| self.schemas.check(uri, &open.text, json));
-        let shown = Shown::new(uri, (&open.text, json), &places, self.abilities);
+        let text = open.text.as_bytes();
+        let report = open.report.get_or_insert_with(|| {
+            if language.is_toml && reads_as_toml(TOML, &open.text) {
+                lint_all_toml(text, &self.ignored)
+            } else {
+                (self.check)(text, language.json, &self.ignored)
+            }
+        });
+        let fit = open.fit.get_or_insert_with(|| {
+            if language.is_toml {
+                Fit::default()
+            } else {
+                self.schemas.check(uri, &open.text, language.json)
+            }
+        });
+        let shown = Shown::new(uri, (&open.text, language), &places, self.abilities);
         Some(published(uri, Some(open.version), &shown.all(report, fit)))
     }
 
     fn hover(&self, message: Field) -> Option<String> {
         self.with_place(message, |shown, _, at| {
+            if shown.language.is_toml {
+                return None;
+            }
             let about = |tree: &Tree, value| self.schemas.about(shown.uri, tree, value);
-            hover::hover((shown.text, shown.json), shown.places, at, self.abilities.hover, about)
+            hover::hover(
+                (shown.text, shown.language.json),
+                shown.places,
+                at,
+                self.abilities.hover,
+                about,
+            )
         })?
     }
 
@@ -398,7 +428,7 @@ impl Server {
             .filter(|open| !has_lone_return(&open.text))?;
         let places = Places::new(&open.text);
         let at = places.offset(get("params.position.line")?, get("params.position.character")?)?;
-        let shown = Shown::new(&uri, (&open.text, self.json_of(&uri)), &places, self.abilities);
+        let shown = Shown::new(&uri, (&open.text, self.language_of(&uri)), &places, self.abilities);
         Some(find(&shown, open.version, at))
     }
 
@@ -414,17 +444,19 @@ impl Server {
         let get = |name| usize::try_from(message.get(name)?.number()?).ok();
         let line = get("params.range.start.line")?;
         let character = get("params.range.start.character").unwrap_or_default();
-        let json = self.json_of(&uri);
+        let language = self.language_of(&uri);
         let open = self.texts.get_mut(&uri)?.as_mut()?;
         // some editors do not count a \r alone as the end of a line, so the edit would land somewhere else
-        if has_lone_return(&open.text) {
+        if language.is_toml || has_lone_return(&open.text) {
             return None;
         }
         let text = &open.text;
         let report = open
             .report
-            .get_or_insert_with(|| (self.check)(text.as_bytes(), json, &self.ignored));
-        let fit = open.fit.get_or_insert_with(|| self.schemas.check(&uri, text, json));
+            .get_or_insert_with(|| (self.check)(text.as_bytes(), language.json, &self.ignored));
+        let fit = open
+            .fit
+            .get_or_insert_with(|| self.schemas.check(&uri, text, language.json));
         let of_lint = report.findings.iter().filter(|finding| finding.place.line - 1 == line);
         let of_lint: Vec<&Finding> = of_lint.collect();
         let of_validate = fit.findings.iter().filter(|finding| finding.place.line - 1 == line);
@@ -432,7 +464,7 @@ impl Server {
         let here: Vec<Found> = here.chain(of_validate.map(Found::Schema)).collect();
         let places = Places::new(text);
         let closest = closest(text, &here, places.offset(line, character).unwrap_or_default());
-        let shown = Shown::new(&uri, (text, json), &places, self.abilities).with_first_keys(&of_lint);
+        let shown = Shown::new(&uri, (text, language), &places, self.abilities).with_first_keys(&of_lint);
         let place = (line, open.version);
         Some(open.offers.offers(place, &here, &closest, (&shown, &self.schemas)))
     }

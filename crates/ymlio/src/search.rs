@@ -3,14 +3,14 @@
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::files::is_own;
-use crate::input::{explain, explain_folder};
+use crate::input::{ONLY_BY_PATTERN, explain, explain_folder};
 use crate::output::{say_note, some_of};
 use std::collections::HashSet;
 use std::fs::{self, DirEntry, FileType};
 use std::io::{Error, ErrorKind};
 use std::path::{Component, Path};
 use ymlio_core::text::on_one_line;
-use ymlio_core::{Json, is_markdown_name, is_yaml_name};
+use ymlio_core::{Json, is_markdown_name, is_toml_name, is_yaml_name};
 
 /// A file to read, and the name it gets in a combined file.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -151,6 +151,8 @@ struct Search<'call> {
     has_only_yaml: bool,
     /// The word ends with `.md` or a similar name.
     has_markdown: bool,
+    /// A pattern such as `*.toml` asks for TOML, a folder does not.
+    has_toml: bool,
     /// The pattern ends with `.json` or another ending of JSON.
     is_for_json: bool,
     /// The pattern does not name the folder of installed packages, so `**` leaves it out.
@@ -172,6 +174,7 @@ impl<'call> Search<'call> {
             has_excluded: false,
             has_only_yaml: false,
             has_markdown: false,
+            has_toml: false,
             is_for_json: false,
             skips_installed: false,
             has_installed: false,
@@ -233,17 +236,19 @@ impl<'call> Search<'call> {
             return;
         }
         self.is_for_json = self.has_only_yaml && is_json_name(word);
-        self.skips_installed =
-            (self.is_for_json || self.has_markdown) && !word.split(BETWEEN_FOLDERS).any(|part| part == INSTALLED);
+        self.skips_installed = (self.is_for_json || self.has_markdown || is_toml_name(word))
+            && !word.split(BETWEEN_FOLDERS).any(|part| part == INSTALLED);
         let failures = self.failures.len();
         let places = self.matches(word);
         if places.is_empty() && self.failures.len() == failures && !self.has_excluded {
             let failure = Failure::new(format!("no file matches the pattern {}", on_one_line(word)));
             self.failures.push(failure.tip(other_pattern(word)));
         }
+        self.has_toml = is_toml_name(word);
         for place in places {
             self.add_place(&place, false);
         }
+        self.has_toml = false;
         if self.has_only_yaml {
             // a folder such as x.yml can fit, and what is in it too
             let mut known = HashSet::new();
@@ -273,7 +278,10 @@ impl<'call> Search<'call> {
     }
 
     fn is_wanted(&self, name: &str) -> bool {
-        !self.has_only_yaml || is_yaml_name(name) || self.is_for_json && is_json_name(name)
+        !self.has_only_yaml
+            || is_yaml_name(name)
+            || self.is_for_json && is_json_name(name)
+            || self.has_toml && is_toml_name(name)
     }
 
     /// A folder means only its YAML files, but a pattern can name Markdown files too.
@@ -493,6 +501,40 @@ fn parts_of(path: &str) -> Vec<&str> {
 /// Files of the system, and what a killed run left behind.
 fn is_rubbish(name: &str) -> bool {
     matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini") || is_own(name)
+}
+
+/// The failure for a folder without YAML. It names the JSON and the TOML in it.
+pub(crate) fn no_yaml_in(call: &Call, word: &str) -> Failure {
+    const DEEPEST: usize = 3;
+    let json = json_left_out(call, word, &[]).unwrap_or_else(|| ONLY_BY_PATTERN.into());
+    let toml = name_of_toml(Path::new(word), DEEPEST).map(|name| {
+        let pattern = shell_word(&everywhere_below(word, &name));
+        format!("a folder means its YAML files, so name TOML with a pattern: {pattern}")
+    });
+    Failure::new(format!("there are no .yml or .yaml files in {}", on_one_line(word)))
+        .tip(json)
+        .tip(toml.unwrap_or_default())
+}
+
+/// The name of the first TOML file, the ones closest to the folder first.
+fn name_of_toml(folder: &Path, deepest: usize) -> Option<String> {
+    let entries = fs::read_dir(folder).ok()?.filter_map(|entry| {
+        let entry = entry.ok()?;
+        let name = entry.file_name().to_str()?.to_string();
+        let is_shown = !name.starts_with('.') && !name.contains(char::is_control);
+        is_shown.then(|| (name, entry.path(), entry.file_type().is_ok_and(|kind| kind.is_dir())))
+    });
+    let mut entries: Vec<_> = entries.collect();
+    entries.sort();
+    let mut files = entries
+        .iter()
+        .filter(|(name, _, is_folder)| !is_folder && is_toml_name(name));
+    if let Some((name, _, _)) = files.next() {
+        return Some(name.clone());
+    }
+    let below = deepest.checked_sub(1)?;
+    let mut folders = entries.iter().filter(|(_, _, is_folder)| *is_folder);
+    folders.find_map(|(_, path, _)| name_of_toml(path, below))
 }
 
 /// The key in a combined file. It never leads out of the folder, because a split would refuse that.

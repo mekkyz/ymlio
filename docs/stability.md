@@ -48,9 +48,12 @@ A script that works with ymlio 1.0 works with every 1.x, because ymlio follows [
   could read as a whole is checked as in 1.0.
 - A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint` with exit code 2.
 
-**Version 1.5 makes one exception**, because the result was wrong
-- A comment such as `# ymlio: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text. So `lint`
-  can end with 0 and not 1.
+**Version 1.5 makes two exceptions**
+- A file with a name that ends with `.toml` is read as TOML. If it is no TOML, but YAML with a map or a list, it is read as YAML as before.
+  A few texts are both, such as `[a]` alone, an empty file or one with only comments, and they are TOML now. So is a file with a single
+  text such as `hello`, or with a `=` in a key at the top. Before, they were read as YAML.
+- A comment such as `# ymlio: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text, because
+  before, no comment did. So `lint` can end with 0 and not 1.
 
 `lint --repair` is new in 1.3, and with 1.4 it never changes the text of a Markdown file, only the YAML at the top.
 
@@ -83,6 +86,7 @@ It may also write a changed value in another form, such as `|`, `>` or quotes. W
 - which repair is shown for a broken file, and which findings have a `command` in JSON
 - what `ymlio lsp` offers at a finding or while you type, and what it says about a value
 - the library `ymlio-core`
+- the modules for [Python](python.md) and [JavaScript](javascript.md), because they are new. Only the codes of their errors stay
 - the oldest Rust version that can compile it
 
 A bug that damages or loses data is fixed right away, even if somebody relies on it.

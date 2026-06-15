@@ -125,7 +125,7 @@ impl Walk<'_> {
                 continue;
             };
             let number = self.repository.add_file(&file.name);
-            let old = match self.repository.version_of(id, self.names, self.reading)? {
+            let old = match self.repository.version_of((&file.name, id), self.names, self.reading)? {
                 Version::Readable(old) => old,
                 Version::Missing | Version::Absent => {
                     missing.push((number, parent));
@@ -222,7 +222,7 @@ impl Walk<'_> {
             let (None, Some(id), true) = (&file.old, &file.new, may_be_yaml(&file.name, &name)) else {
                 continue;
             };
-            let Version::Readable(new) = self.repository.version_of(id, self.names, self.reading)? else {
+            let Version::Readable(new) = self.repository.version_of((&file.name, id), self.names, self.reading)? else {
                 continue;
             };
             let Some(matching) = compare_files(&new, old, self.reading.hasher, self.names) else {

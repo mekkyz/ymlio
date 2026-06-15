@@ -13,7 +13,7 @@ use folders::ChangedFile;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::rc::{Rc, Weak};
-use ymlio_core::{Problem, Result};
+use ymlio_core::{Problem, Result, is_toml_name};
 
 const MOST_RECENT: usize = 64;
 
@@ -123,7 +123,8 @@ pub(super) struct Repository {
     commit_list: Vec<Rc<str>>,
     files: HashMap<Rc<str>, FileId>,
     file_list: Vec<(Rc<str>, FileHistory)>,
-    snapshots: HashMap<String, Weak<Snapshot>>,
+    /// By the id of the content, and whether the name is one of TOML.
+    snapshots: HashMap<(String, bool), Weak<Snapshot>>,
     /// The last ones stay, because the next commit often asks for them again.
     recent: VecDeque<Rc<Snapshot>>,
     disk: Option<Disk>,
@@ -303,7 +304,7 @@ impl Repository {
         reading: Reading,
     ) -> Result<()> {
         let parents = self.newest(file, self.head)?.into_iter().collect();
-        let version = read_content(content.clone(), names, reading);
+        let version = read_content(content.clone(), self.name(file), names, reading);
         self.disk = Some(Disk {
             content,
             version,
@@ -464,17 +465,25 @@ impl Repository {
             return Ok(Version::Absent);
         }
         self.content_ids.insert((file, commit), Some(object.id.clone()));
-        Ok(self.read_version(object.id, object.content, names, reading))
+        let name = self.name(file).to_string();
+        Ok(self.read_version((&name, object.id), object.content, names, reading))
     }
 
-    fn read_version(&mut self, id: String, content: Option<Vec<u8>>, names: &mut Names, reading: Reading) -> Version {
+    fn read_version(
+        &mut self,
+        (name, id): (&str, String),
+        content: Option<Vec<u8>>,
+        names: &mut Names,
+        reading: Reading,
+    ) -> Version {
+        let id = (id, is_toml_name(name));
         if let Some(known) = self.snapshots.get(&id).and_then(Weak::upgrade) {
             return Version::Readable(known);
         }
         let Some(content) = content else {
             return Version::Unreadable("the file is larger than 64 MB".into());
         };
-        let version = read_content(content, names, reading);
+        let version = read_content(content, name, names, reading);
         if let Version::Readable(snapshot) = &version {
             self.snapshots.insert(id, Rc::downgrade(snapshot));
             self.recent.push_back(Rc::clone(snapshot));
@@ -488,26 +497,32 @@ impl Repository {
     /// Only if it has one of these texts, because searching the bytes is far quicker than reading the YAML.
     pub(super) fn version_with(
         &mut self,
-        id: &str,
+        (name, id): (&str, &str),
         texts: &Texts,
         names: &mut Names,
         reading: Reading,
     ) -> Result<Version> {
-        if let Some(known) = self.snapshots.get(id).and_then(Weak::upgrade) {
+        let known = self.snapshots.get(&(id.to_string(), is_toml_name(name)));
+        if let Some(known) = known.and_then(Weak::upgrade) {
             return Ok(Version::Readable(known));
         }
         match self.objects.read(id)? {
             Some(object) if object.content.as_ref().is_some_and(|content| !texts.is_any_in(content)) => {
                 Ok(Version::Unreadable("it has none of the values".into()))
             }
-            Some(object) => Ok(self.read_version(object.id, object.content, names, reading)),
+            Some(object) => Ok(self.read_version((name, object.id), object.content, names, reading)),
             None => Ok(Version::Missing),
         }
     }
 
-    pub(super) fn version_of(&mut self, id: &str, names: &mut Names, reading: Reading) -> Result<Version> {
+    pub(super) fn version_of(
+        &mut self,
+        (name, id): (&str, &str),
+        names: &mut Names,
+        reading: Reading,
+    ) -> Result<Version> {
         match self.objects.read(id)? {
-            Some(object) => Ok(self.read_version(object.id, object.content, names, reading)),
+            Some(object) => Ok(self.read_version((name, object.id), object.content, names, reading)),
             None => Ok(Version::Missing),
         }
     }
@@ -548,8 +563,8 @@ impl Texts {
     }
 }
 
-fn read_content(content: Vec<u8>, names: &mut Names, reading: Reading) -> Version {
-    match Snapshot::read(content, names, reading) {
+fn read_content(content: Vec<u8>, name: &str, names: &mut Names, reading: Reading) -> Version {
+    match Snapshot::read(content, name, names, reading) {
         Ok(snapshot) => Version::Readable(Rc::new(snapshot)),
         Err(problem) => Version::Unreadable(problem.to_string()),
     }

@@ -20,6 +20,7 @@ pub(super) const ENTRY: Entry = Entry {
 A single value is printed without its quotes, a map or a list as it is in the
 file, but with the values of its aliases. '' is the whole file without the
 comments around it. Values from aliases and merge keys (<<) are found too.
+A .toml file is read as TOML.
 
 Keys are separated by dots, and items of a list are counted from [0]: ports[0]
 or ports.0, or containers[name=web] for the item with this name. Keys with dots
@@ -30,8 +31,7 @@ folder or a pattern in quotes as FILE, each value is one line, from all
 documents. Maps and lists between them are left out, and a note says so. If a
 star finds nothing, a note says that, and the exit code is 0. It is 2 if the
 keys in front of it are missing or a key is most likely a typo. A text over
-several lines is an error there. 'ymlio paths' and '--format json' show it in one
-line, with the file, the line and the path of each value.
+several lines is an error there, 'ymlio paths' and '--format json' can show it.
 
 --where and --without choose documents. If they start with the same [*] as PATH,
 they choose entries: with the path 'services[*].image', --without
@@ -85,7 +85,7 @@ fn run(call: &Call) -> Result<Answer> {
     let choice = Choice::of(call)?;
     let wanted = Wanted::of(call, &word, &named)?;
     let (_, answer) = Source::work_on(call, &named.file, |source| {
-        let tree = source.tree()?;
+        let tree = source.any_tree()?;
         let (document, path) = choice.one(call, source, &tree, &wanted)?;
         let wrong = |problem| choice.explain(call, source, &tree, &wanted, problem);
         if has_json {

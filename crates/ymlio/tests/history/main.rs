@@ -13,6 +13,7 @@ mod merges;
 mod moves;
 mod repositories;
 mod repository;
+mod toml;
 mod values;
 
 use json::{Json, read_json};

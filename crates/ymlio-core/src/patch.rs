@@ -21,6 +21,7 @@ use crate::problem::{Note, Problem, Result};
 use crate::put::{Site, edit, no_way, with_value};
 use crate::reader::Meaning;
 use crate::template;
+use crate::toml;
 use crate::tree::{Kind, NodeId, Tree};
 use crate::write::{Braces, in_braces, in_lines, parse_plain, parse_value};
 
@@ -79,6 +80,18 @@ impl Editor<'_> {
             self.name_quoted_keys(keys);
         }
         Ok(self)
+    }
+}
+
+impl Tree<'_> {
+    /// Writes a JSON value as [`Editor::patch`] writes it into this text, or as TOML for a TOML text.
+    pub fn write_json(&self, json: &Tree) -> Result<String> {
+        let nothing = || Problem::new("no-value", "there is no value", "");
+        let value = json.first_root().ok_or_else(nothing)?;
+        if self.is_toml() {
+            return toml::from_json(json, value);
+        }
+        written(&Places::new(self), json, value).ok_or_else(nothing)
     }
 }
 
@@ -773,6 +786,47 @@ mod tests {
             let found = patch(text, &format!("[{operation}]"));
             assert_eq!(found.matches('\n').count(), found.matches("\r\n").count(), "{found:?}");
             assert!(found.lines().count() > 2, "{found}");
+        }
+    }
+
+    #[test]
+    fn a_written_json_value_gives_the_same_text_as_a_patch() {
+        let deep = format!("{}1{}", "[".repeat(500), "]".repeat(500));
+        let values = [
+            r#"{"x": "no", "y": [1, "3.10", null], "z": {}, "{{ a }}": "{{ b }}"}"#,
+            r#"[[1, [2]], {"a": "b: c", "d": "one\ntwo\n"}]"#,
+            "[]",
+            "7",
+            &deep,
+        ];
+        for text in [
+            "a: 1 # one\nb:\n  - x\n",
+            "a: {c: 1}\r\nb: 2\r\n",
+            "l: {a: 1, b: [2]}\n",
+            "{\"a\": {\"b\": 1}}",
+        ] {
+            for path in ["/a", "/b", "/new", "/l/a", "/l/new"] {
+                for value in values {
+                    let expected = patch(
+                        text,
+                        &format!(r#"[{{"op": "add", "path": "{path}", "value": {value}}}]"#),
+                    );
+                    let tree = parse(text).valid().unwrap();
+                    let written = tree.write_json(&parse_plain(value)).unwrap();
+                    let options = SetOptions {
+                        read_as: crate::ReadAs::Yaml,
+                        creates_path: false,
+                    };
+                    let mut editor = Editor::new(&tree).unwrap();
+                    match editor.set(0, &path.parse().unwrap(), &written, options) {
+                        Ok(_) => assert_eq!(editor.finish().unwrap().text, expected, "{path} {value}"),
+                        Err(_) => assert!(
+                            expected.contains("there is nothing at /l"),
+                            "{path} {value}: {expected}"
+                        ),
+                    }
+                }
+            }
         }
     }
 

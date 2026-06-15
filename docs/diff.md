@@ -53,6 +53,8 @@ $ ymlio diff old.yml new.yml
 
 If something differs, the exit code is 1, as with `diff`. Both names have to be files, not folders.
 
+[TOML files](toml.md#compare-two-versions) such as `Cargo.toml` work too.
+
 ## Two versions of a chart
 
 A template cannot be compared by meaning, but its result can. In bash and zsh, `<( )` passes the output of a command as if it was a file:
@@ -92,7 +94,7 @@ ymlio diff compose.yml
 ```
 
 Commit `.gitattributes`. The setting of `git config` is only on your computer, so everybody else sees the usual diff until they set it too.
-For `.yaml` files add a second line.
+For `.yaml` files add a second line, and for TOML the line `*.toml diff=ymlio`.
 
 `git diff --no-ext-diff` shows the lines again. `git log -p` always shows lines, unless you add `--ext-diff`. `git diff` itself never passes
 on the exit code of `ymlio diff`, so in a script call `ymlio diff` directly.

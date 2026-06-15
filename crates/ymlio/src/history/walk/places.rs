@@ -181,7 +181,9 @@ impl<'run> Walk<'run> {
             let mut near = self.repository.files_near(parent, scene.file, MOST_FILES)?;
             near.retain(|(name, _)| may_be_yaml(name, &own_name) && !names_changed.contains(name));
             for (name, id) in near.into_iter().take(MOST_FILES) {
-                let before = self.repository.version_with(&id, texts, self.names, self.reading)?;
+                let before = self
+                    .repository
+                    .version_with((&name, &id), texts, self.names, self.reading)?;
                 if let Some(before) = before.readable() {
                     sources.push(Source {
                         file: self.repository.add_file(&name),
@@ -305,12 +307,18 @@ impl<'run> Walk<'run> {
         let Some(before) = before else {
             return Ok(None);
         };
-        let before = self.repository.version_with(before, texts, self.names, self.reading)?;
+        let before = self
+            .repository
+            .version_with((name, before), texts, self.names, self.reading)?;
         let Some(before) = before.readable() else {
             return Ok(None);
         };
         let after = match after {
-            Some(id) => match self.repository.version_of(id, self.names, self.reading)?.readable() {
+            Some(id) => match self
+                .repository
+                .version_of((name, id), self.names, self.reading)?
+                .readable()
+            {
                 // what is left of a damaged file is not known, so nothing can be said to have gone away
                 None => return Ok(None),
                 after => after,

@@ -21,10 +21,11 @@ use crate::parser::template::has_marks;
 use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, parse_json, parse_with};
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
-use crate::reader::Meaning;
+use crate::reader::{Meaning, read};
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, is_like_key, line_start};
+use crate::toml::parse_toml;
 use crate::tree::{Kind, NodeId, Style, Syntax, Tree, Visit};
 use exceptions::Exceptions;
 use std::borrow::Cow;
@@ -377,7 +378,10 @@ pub fn lint(content: &[u8], ignored: &[Rule]) -> Result<Report> {
 
 /// Like [`lint`], for a file that can be JSON.
 pub fn lint_as(content: &[u8], json: Json, ignored: &[Rule]) -> Result<Report> {
-    let mut report = lint_all(content, json, ignored);
+    without_wrong_comments(lint_all(content, json, ignored))
+}
+
+fn without_wrong_comments(mut report: Report) -> Result<Report> {
     if report.wrong_comments.is_empty() {
         return Ok(report);
     }
@@ -485,6 +489,43 @@ pub fn lint_all(content: &[u8], json: Json, ignored: &[Rule]) -> Report {
             .collect(),
         ..Report::default()
     }
+}
+
+/// The language in a message.
+fn language(tree: &Tree) -> &'static str {
+    if tree.is_toml() {
+        "TOML"
+    } else if tree.is_json() {
+        "JSON"
+    } else {
+        "YAML"
+    }
+}
+
+/// Like [`lint`] for TOML. Only a few traps of YAML are left there.
+pub fn lint_toml(content: &[u8], ignored: &[Rule]) -> Result<Report> {
+    without_wrong_comments(lint_all_toml(content, ignored))
+}
+
+/// Like [`lint_all`] for TOML.
+pub fn lint_all_toml(content: &[u8], ignored: &[Rule]) -> Report {
+    let mut report = Report::default();
+    let text = decode(content);
+    let tree = parse_toml(text.as_deref().unwrap_or_default());
+    match &text {
+        Ok(_) => {
+            let exceptions = Exceptions::read(&tree);
+            report.findings = check(&tree);
+            report.findings.retain(|finding| !exceptions.allows(&tree, finding));
+            if tree.problems().is_empty() {
+                report.wrong_comments = exceptions.wrong_names;
+            }
+        }
+        Err(problem) => report.findings.push(unreadable(problem)),
+    }
+    report.findings.retain(|finding| !ignored.contains(&finding.rule));
+    add_line_hashes(&tree, &mut report.findings);
+    report
 }
 
 /// For a template. A wrong rule name in a comment only gets a note, because in version 1.0 nobody read it.
@@ -601,6 +642,8 @@ pub fn check(tree: &Tree) -> Vec<Finding> {
     for root in tree.roots() {
         linter.check_document(root);
     }
+    // the parts of a table can be anywhere
+    linter.scalars.sort_by_key(|scalar| scalar.span.start);
     linter.check_double_keys();
     linter.check_merge_keys();
     linter.check_aliases();
@@ -688,7 +731,7 @@ impl<'tree> Linter<'tree, '_> {
                     format!(
                         "The control character U+{:04X} is not allowed in {}, so the file cannot be read.",
                         u32::from(character),
-                        if tree.is_json() { "JSON" } else { "YAML" }
+                        language(tree)
                     ),
                     "Delete it.",
                 ),
@@ -698,13 +741,14 @@ impl<'tree> Linter<'tree, '_> {
                     } else {
                         &problem.hint
                     };
+                    let is_double = tree.is_toml() && problem.code == "double-key";
+                    let rule = if is_double { Rule::DuplicateKey } else { Rule::Syntax };
                     let what = match tree.json() {
-                        Json::Json5 if tree.is_json() => "This JSON5 cannot be read",
-                        _ if tree.is_json() => "This is not valid JSON",
-                        _ => "This is not valid YAML",
+                        Json::Json5 if tree.is_json() => "This JSON5 cannot be read".to_string(),
+                        _ => format!("This is not valid {}", language(tree)),
                     };
                     let message = format!("{what}: {}.", problem.message);
-                    self.add(Rule::Syntax, span, message, sentence(hint));
+                    self.add(rule, span, message, sentence(hint));
                 }
             }
         }
@@ -791,15 +835,21 @@ impl<'tree> Linter<'tree, '_> {
         if node.style == Style::Empty && node.tag.is_none() && !is_key {
             self.check_color(node.span.end as usize);
         } else if node.is_plain() {
-            let reading = tree.reading(id);
+            let reading = if tree.is_toml() {
+                read(&tree.value(id))
+            } else {
+                tree.reading(id)
+            };
             // only programs with YAML read these words in two ways
             let is_infinite = matches!(reading.yaml12, Meaning::Float(number) if number.is_infinite());
             let is_only_for_yaml = |rule: Rule| match rule {
-                Rule::BooleanWord | Rule::Base60 => tree.is_json(),
-                Rule::NumberOrText => tree.is_json() && !is_infinite,
-                _ => false,
+                Rule::LostZero | Rule::RoundedNumber => false,
+                Rule::BooleanWord | Rule::Base60 => tree.is_json() || tree.is_toml(),
+                Rule::NumberOrText => tree.is_json() && !is_infinite || tree.is_toml(),
+                _ => tree.is_toml(),
             };
             if reading.needs_quotes()
+                && (!is_key || !tree.is_toml())
                 && let Some((rule, message, fix)) = plain::check(&tree.value(id), &reading, above, is_key)
                 && !is_only_for_yaml(rule)
                 && !(rule == Rule::LostZero && list.is_some_and(|(list, key)| self.has_amounts(list, key)))

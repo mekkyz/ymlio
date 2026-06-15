@@ -17,6 +17,7 @@ mod json_changes;
 mod json_values;
 pub(crate) mod judges;
 pub(crate) mod kustomize;
+pub(crate) mod library;
 mod lint;
 mod log;
 pub(crate) mod look;

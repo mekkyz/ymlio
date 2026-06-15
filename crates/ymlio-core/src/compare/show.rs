@@ -5,6 +5,7 @@ use crate::find::plural;
 use crate::invisible::is_unseen;
 use crate::reader::read;
 use crate::text::push_escape;
+use crate::toml::is_bare_key;
 use crate::tree::Kind;
 
 const LONGEST: usize = 60;
@@ -87,6 +88,13 @@ impl Data<'_> {
     /// Text that looks like a number or a switch is quoted.
     pub(super) fn show_key(&self, id: ValueId) -> String {
         let key = self.value(id);
+        if self.tree.is_toml() {
+            return if is_bare_key(&key.text) {
+                key.text.to_string()
+            } else {
+                quoted(&key.text)
+            };
+        }
         if key.kind != Kind::Scalar {
             return quoted(&self.show(id));
         }
@@ -106,6 +114,8 @@ impl Data<'_> {
         match value.kind {
             Kind::Map => tag + &self.full_map(id, depth),
             Kind::List => tag + &self.full_list(id, depth),
+            _ if self.tree.is_toml() && value.is_plain => value.text.to_string(),
+            _ if self.tree.is_toml() => quoted(&value.text),
             _ if value.is_null() => "null".into(),
             // old line breaks make unquoted text ambiguous, but it still has to fit on one line
             _ if value.is_text() && needs_quotes(&value.text) || !tag.is_empty() || value.text.contains(is_unseen) => {
@@ -121,12 +131,22 @@ impl Data<'_> {
             return "{}".into();
         }
         if depth < DEEPEST && entries.len() <= LONGEST / 4 {
+            let is_toml = self.tree.is_toml();
             let show = |(key, value): &(ValueId, ValueId)| {
-                format!("{}: {}", self.full(*key, depth + 1), self.full(*value, depth + 1))
+                let value = self.full(*value, depth + 1);
+                if is_toml {
+                    return format!("{} = {value}", self.show_key(*key));
+                }
+                format!("{}: {value}", self.full(*key, depth + 1))
             };
             let text = entries.iter().map(show).collect::<Vec<_>>().join(", ");
-            if text.chars().count() + 2 <= LONGEST {
-                return format!("{{{text}}}");
+            let text = if is_toml {
+                format!("{{ {text} }}")
+            } else {
+                format!("{{{text}}}")
+            };
+            if text.chars().count() <= LONGEST {
+                return text;
             }
         }
         let name = self.identity(id).map(|name| format!(" ({})", name.show()));
@@ -156,7 +176,8 @@ pub(super) fn show_both(old: (&Data, ValueId), new: (&Data, ValueId)) -> (String
     let (mut old_text, mut new_text) = (full(old), full(new));
     let (old_value, new_value) = (old.0.value(old.1), new.0.value(new.1));
     let is_one_quoted = needs_quotes(&old_value.text) != needs_quotes(&new_value.text);
-    if old_value.is_text() && new_value.is_text() && old_value.text != new_value.text && is_one_quoted {
+    let is_yaml = !old.0.tree.is_toml() && !new.0.tree.is_toml();
+    if is_yaml && old_value.is_text() && new_value.is_text() && old_value.text != new_value.text && is_one_quoted {
         (old_text, new_text) = (in_quotes(old), in_quotes(new));
     }
     let same = old_text

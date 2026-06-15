@@ -831,6 +831,11 @@ fn every_example_of_the_help_works() {
             "app.yml:\n  port: 80\ndatabase.yml:\n  port: 5432\nnotes.txt:\n  __RAW: |\n    x\n",
         ),
         ("patch.yml", "- {op: remove, path: /services/db}\n"),
+        ("Cargo.toml", "package.name = \"shop\"\ndependencies.log = \"1\"\n"),
+        (
+            "old/Cargo.toml",
+            "dependencies = { log = '1' }\n[package]\nname = 'shop'\n",
+        ),
         ("home/.config/fish/completions/x", ""),
         ("functions/x", ""),
     ];

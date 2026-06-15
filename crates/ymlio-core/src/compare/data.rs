@@ -163,7 +163,12 @@ impl<'tree> Collector<'tree> {
                     continue;
                 }
                 Visit::Enter(id) if tree.node(id).kind == Kind::Alias => (id, self.behind_alias(id)?),
-                Visit::Enter(id) => (id, self.add_scalar(id)),
+                Visit::Enter(id) => {
+                    let is_key = open
+                        .last()
+                        .is_some_and(|around| tree.node(around.node).kind == Kind::Map && around.key.is_none());
+                    (id, self.add_scalar(id, is_key))
+                }
                 Visit::Leave(id) => match open.pop() {
                     Some(collection) => (id, self.close(collection)?),
                     None => continue,
@@ -275,12 +280,15 @@ impl<'tree> Collector<'tree> {
         Ok(self.add(value, shape))
     }
 
-    fn add_scalar(&mut self, id: NodeId) -> ValueId {
+    fn add_scalar(&mut self, id: NodeId, is_key: bool) -> ValueId {
         let tree = self.data.tree;
         let text = tree.value(id);
         let is_plain = tree.node(id).is_plain();
         let tag = tree.explicit_tag(id).filter(|tag| tag != "!");
         let shape = match &tag {
+            // a key is always a text in TOML
+            _ if tree.is_toml() && is_key => Shape::Text(text.to_string()),
+            _ if tree.is_toml() => in_toml(tree, id),
             Some(tag) => with_tag(tag, &text),
             None if is_plain => without_quotes(&text),
             None => Shape::Text(text.to_string()),
@@ -296,6 +304,17 @@ impl<'tree> Collector<'tree> {
             meaning: 0,
         };
         self.add(value, shape)
+    }
+}
+
+fn in_toml(tree: &Tree, id: NodeId) -> Shape {
+    let text = tree.one_spelling_in_toml(id).unwrap_or_default();
+    match tree.meaning_in_toml(id) {
+        Some(Meaning::Boolean(value)) => Shape::Boolean(value),
+        Some(Meaning::Integer(_)) => Shape::Integer(text),
+        Some(Meaning::Float(_)) => Shape::Decimal(text),
+        Some(Meaning::Date) => Shape::Date(text),
+        _ => Shape::Text(text),
     }
 }
 
@@ -343,7 +362,7 @@ fn large_integer(text: &str) -> String {
 }
 
 /// Normalized digits and exponent, so that large numbers are not rounded.
-fn decimal(text: &str, number: f64) -> String {
+pub(crate) fn decimal(text: &str, number: f64) -> String {
     let plain = text.replace('_', "");
     if !plain.contains(|letter: char| letter.is_ascii_digit()) || plain.contains(':') {
         return number.to_string();

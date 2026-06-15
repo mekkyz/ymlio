@@ -6,19 +6,19 @@ use super::json_changes::Report;
 use super::one_file::{Count, FileChange, Lacking};
 use super::questions::{none_has, none_has_document};
 use super::targets::needs_create;
-use crate::command_line::{Call, example};
+use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
-use crate::input::{STANDARD_INPUT, Source, no_yaml_in, settle, settle_folder, shown_name, yaml_of};
+use crate::input::{STANDARD_INPUT, Source, settle, settle_folder, shown_name, yaml_of};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
-use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, stored_name};
+use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, no_yaml_in, stored_name};
 use crate::spelling::{as_condition, instead_of, no_language};
 use crate::writing::write_all;
 use std::path::Path as Folder;
 use ymlio_core::suggest::{from_other_tools, needs_language};
 use ymlio_core::text::{on_one_line, visible};
-use ymlio_core::{Advice, Note, Path, Step, Tree, json, parse_named};
+use ymlio_core::{Advice, Note, Path, Step, Tree, is_toml_name, json, parse_named};
 
 /// How many notes of the same kind there are at most.
 const MOST_SHOWN: usize = 5;
@@ -36,7 +36,9 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     }
     if request.options.creates_path && !request.choice.has_conditions() && !request.steps.iter().all(Work::has_star) {
         let message = "--create needs --where or a [*] for several files, so that not every file gets the new value";
-        let command = call.with("--where kind=Deployment");
+        let around = request.steps.iter().find_map(around_in_toml(word));
+        let condition = around.unwrap_or_else(|| "kind=Deployment".into());
+        let command = call.with(&format!("--where {condition}"));
         return Err(Failure::wrong_use(message).tip(example(format!("such as {command}"))));
     }
     if request
@@ -206,6 +208,7 @@ fn prepare(call: &Call, file: &FoundFile, request: &Request, count: &mut Count) 
         count.without_yaml.push(file.place.clone());
         return Ok(None);
     };
+    request.check_language(&source)?;
     let Some(tree) = source.tree_unless_template()? else {
         count.templates.push(file.place.clone());
         return Ok(None);
@@ -218,6 +221,17 @@ fn prepare(call: &Call, file: &FoundFile, request: &Request, count: &mut Count) 
         is_one_of_several: true,
     };
     changing.prepare(count)
+}
+
+/// The table that gets a new key, for a pattern such as `*.toml`. TOML has no `kind` to choose files by.
+fn around_in_toml(word: &str) -> impl Fn(&Work) -> Option<String> {
+    let is_toml = is_toml_name(word);
+    move |work| {
+        let Work::Set { wanted, .. } = work else { return None };
+        let path: Path = wanted.address().filter(|_| is_toml)?.to_string().parse().ok()?;
+        let around = path.split_last()?.0.to_string();
+        (!around.is_empty()).then(|| shell_word(&around))
+    }
 }
 
 /// The failure if none of the files has one of the paths without a star.
@@ -253,6 +267,12 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
         let address = first.parse().ok();
         let condition = address.and_then(|address| as_condition(call, first, &address));
         let failure = failure.tip("check the path with 'ymlio paths FILE'");
+        let around = request.steps.iter().find_map(around_in_toml(word));
+        let adds_it = |around| {
+            let command = call.with(&format!("--create --where {around}"));
+            example(format!("{command} adds it to every file with {around}"))
+        };
+        let failure = failure.tip(around.map(adds_it).unwrap_or_default());
         return Some(failure.tip(condition.unwrap_or_default()));
     }
     let Some(lacking) = count.lacking.iter().find(|lacking| lacking.entry.is_none()) else {

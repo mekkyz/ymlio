@@ -20,6 +20,7 @@ use crate::problem::{Note, Problem, Result};
 use crate::put::{Put, WAYS, Way, edit};
 use crate::template;
 use crate::text::{Span, break_length, listed, shown_name};
+use crate::toml;
 use crate::tree::{Comment, Kind, NodeId, Style, TokenKind, Tree};
 use crate::write::parse_value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -307,11 +308,11 @@ impl<'p, 't> Cutter<'p, 't> {
     fn prepare(&mut self, open: Vec<NodeId>) -> Result<()> {
         let tree = self.places.tree;
         let mut wanted: Vec<_> = self.needed_anchors(open)?.into_iter().collect();
+        // an anchor always ends before its aliases start
+        wanted.sort_by_key(|target| tree.node(*target).span.end);
         for target in &wanted {
             self.spend(*target, *target)?;
         }
-        // an anchor always ends before its aliases start
-        wanted.sort_by_key(|target| tree.node(*target).span.end);
         for target in wanted {
             let text = self.copy(target)?;
             self.values.insert(target, text);
@@ -519,6 +520,9 @@ pub struct Shown {
 impl Tree<'_> {
     /// The value at a path, with aliases and merge keys resolved.
     pub fn get(&self, document: usize, path: &Path) -> Result<Shown> {
+        if self.is_toml() {
+            return toml::get(self, path);
+        }
         let places = Places::new(self);
         let found = places.tree.find(document, path)?;
         template::check(&places, found.value, path)?;

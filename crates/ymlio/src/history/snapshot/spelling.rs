@@ -16,6 +16,19 @@ pub(super) fn one_spelling(word: &str) -> (Form, Option<String>) {
     }
 }
 
+/// The form that the same value has in YAML.
+pub(super) fn form_in_toml(meaning: Meaning) -> Form {
+    match meaning {
+        Meaning::Boolean(_) => Form::Boolean,
+        Meaning::Integer(_) => Form::Integer,
+        Meaning::Float(number) if number.is_nan() => Form::NotANumber,
+        Meaning::Float(number) if number.is_infinite() => Form::Infinity,
+        Meaning::Float(_) => Form::Fraction,
+        Meaning::Date => Form::Date,
+        _ => Form::Text,
+    }
+}
+
 /// Digits and a power of ten. A `f64` would round them.
 fn shortest_number(word: &str) -> Option<String> {
     let (sign, word) = match word.strip_prefix('-') {

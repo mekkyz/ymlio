@@ -3,7 +3,7 @@
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::input::STANDARD_INPUT;
-use crate::places::Named;
+use crate::places::{Named, with_quotes_for};
 use crate::spelling::read_path;
 use clap::{Arg, ArgAction, Command};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -127,7 +127,9 @@ impl Conditions {
     pub(crate) fn of(call: &Call) -> Result<Conditions> {
         let with = call.values("where").into_iter().map(|typed| (typed, false));
         let without = call.values("without").into_iter().map(|typed| (typed, true));
+        let file = call.file().unwrap_or_default();
         let read = |(typed, is_without): (String, bool)| {
+            let typed = with_quotes_for(&file, &typed);
             Condition::read(&typed, is_without, |path, end| read_path(call, path, end))
         };
         with.chain(without).map(read).collect::<Result<_>>().map(Conditions)

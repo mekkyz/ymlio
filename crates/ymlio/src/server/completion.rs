@@ -41,7 +41,8 @@ pub(super) fn offers(shown: &Shown, at: usize, is_after_blank: bool, schemas: &S
         let before = text.get(line_start(text, at)..at);
         is_after_blank && before.is_some_and(|before| before.trim().is_empty())
     };
-    let Some(spot) = spot(text, at).filter(|_| !shown.json.is_named() && !is_indenting()) else {
+    let is_yaml = !shown.language.is_toml && !shown.language.json.is_named();
+    let Some(spot) = spot(text, at).filter(|_| is_yaml && !is_indenting()) else {
         return Vec::new();
     };
     let range = shown.places.range(spot.word.clone());

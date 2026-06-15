@@ -36,6 +36,7 @@ use crate::put::{Put, Value, Way, first_possible, with_value};
 use crate::put_back::document::{own_lines, remove_lines};
 use crate::template::{self, has_helm_action};
 use crate::text::{Lines, Span, shown_name};
+use crate::toml;
 use crate::tree::{Comment, Kind, NodeId, Syntax, Tree};
 use crate::write::parse_value;
 use hidden::hidden_notes;
@@ -159,6 +160,10 @@ impl<'t> Editor<'t> {
 
     /// Deletes an entry with its adjacent comments. An emptied collection becomes `{}` or `[]`.
     pub fn delete(&mut self, document: usize, path: &Path) -> Result<&mut Self> {
+        if self.is_toml() {
+            let done = self.delete_in_documents(&[(document, path.clone())]);
+            return done.map_err(|(_, problem)| problem);
+        }
         self.step(|places| delete::delete(places, document, path))
     }
 
@@ -177,11 +182,26 @@ impl<'t> Editor<'t> {
             .map_err(|(_, problem)| problem)
     }
 
+    pub(crate) fn is_toml(&self) -> bool {
+        self.original.is_toml()
+    }
+
+    /// For all changes that only know YAML and JSON.
+    pub(super) fn refuse_toml(&self) -> Result<()> {
+        let message = "this change is only possible in YAML and JSON, and this is TOML";
+        if self.is_toml() {
+            Err(Problem::new("only-yaml", message, ""))
+        } else {
+            Ok(())
+        }
+    }
+
     /// The same if a problem comes with the number of its document.
     pub(crate) fn step_in_documents(
         &mut self,
         change: impl FnOnce(&Places) -> InDocument<Done>,
     ) -> InDocument<&mut Self> {
+        self.refuse_toml().map_err(|problem| (0, problem))?;
         let tree = self.tree();
         let done = change(&Places::new(&tree).with_moves(&self.moves));
         let mut done = done.map_err(|(document, problem)| (document, self.moves.true_problem(problem)))?;
@@ -220,6 +240,30 @@ impl<'t> Editor<'t> {
         self.notes.extend(notes);
     }
 
+    /// One place after the other. After a problem, nothing is changed.
+    pub(crate) fn step_in_toml(
+        &mut self,
+        places: &[(usize, Path)],
+        change: impl Fn(&str, usize, &Path) -> Result<Done>,
+    ) -> InDocument<&mut Self> {
+        let before = self.clone();
+        for (number, (document, path)) in places.iter().enumerate() {
+            match change(&self.text, number, path) {
+                Ok(mut done) => {
+                    self.write(&mut done);
+                    self.changes.extend(done.changes);
+                    self.notes.extend(done.notes);
+                }
+                Err(problem) => {
+                    let problem = self.moves.true_problem(problem);
+                    *self = before;
+                    return Err((*document, problem));
+                }
+            }
+        }
+        Ok(self)
+    }
+
     /// Deletes a whole document with the comments in it. One at the top can be about the whole text and stays.
     pub fn delete_document(&mut self, document: usize) -> Result<&mut Self> {
         self.step(|places| {
@@ -252,6 +296,9 @@ impl<'t> Editor<'t> {
 
     /// Checks the result with the second parser.
     pub fn finish(self) -> Result<Changed> {
+        if self.is_toml() {
+            return toml::finish(self.original.text(), self.text, self.checked, self.changes, self.notes);
+        }
         let (before, after) = (self.original, read_if_new(&self.text, self.original));
         self.check_lines(&after)?;
         json_comments::check(before, &self.text, &self.changes)?;
@@ -342,6 +389,7 @@ pub(crate) fn read_again(text: &str, syntax: Syntax) -> Tree<'_> {
     };
     match syntax {
         Syntax::Yaml | Syntax::Template => parse_with(text, options),
+        Syntax::Toml => toml::parse_toml(text),
         Syntax::Json | Syntax::Json5 | Syntax::JsonLines => parse_json(text, syntax, options),
     }
 }

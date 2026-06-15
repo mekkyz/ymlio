@@ -9,7 +9,7 @@ use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
 use ymlio_core::suggest::from_other_tools;
-use ymlio_core::{Address, SetOptions};
+use ymlio_core::{Address, SetOptions, is_toml_name};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "rename",
@@ -18,7 +18,8 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Rename keys, every other character stays the same",
     text: "
 Only the characters of the key change. Its value, its comments, its anchor and
-its place in the map stay. All keys are renamed or none.
+its place in the map stay. All keys are renamed or none. In a .toml file, a table
+changes its name in all its headers, such as [old], [old.part] and [[old]].
 
 NEW-KEY is only the new name and not a path. A dot in it is part of the name. It
 gets quotes if other programs would read a number or something else, and a key
@@ -88,7 +89,14 @@ fn run(call: &Call) -> Result<Answer> {
             return Err(Failure::wrong_use(message));
         }
     };
-    let bare = name.strip_prefix('"').and_then(|name| name.strip_suffix('"'));
+    let quotes: &[char] = if is_toml_name(&named.file) {
+        &['"', '\'']
+    } else {
+        &['"']
+    };
+    let bare = quotes
+        .iter()
+        .find_map(|quote| name.strip_prefix(*quote)?.strip_suffix(*quote));
     if bare.unwrap_or(name).is_empty() {
         return Err(Failure::wrong_use("NEW-KEY is empty"));
     }

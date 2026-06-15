@@ -13,6 +13,7 @@ use crate::problem::Problem;
 use crate::put::no_way;
 use crate::sequence;
 use crate::text::{Lines, Place, Span, line_start};
+use crate::toml;
 use crate::tree::{Kind, NodeId, Tree, Visit};
 use crate::write::is_json;
 use std::cmp::Reverse;
@@ -108,6 +109,12 @@ impl Editor<'_> {
     }
 
     pub(super) fn set_step(&mut self, step: SetStep) -> Result<&mut Self> {
+        if self.is_toml() {
+            return self.step_in_toml(&step.places, |text, number, path| {
+                let value = step.values.get(number).or(step.values.first());
+                toml::set(text, path, value.ok_or_else(empty_value)?, step.options)
+            });
+        }
         let values: Vec<_> = step.values.iter().map(|value| self.given(value)).collect();
         let change = |text: &Places, target: &Target| {
             let value = values.get(target.number).or(values.first()).ok_or_else(empty_value)?;
@@ -124,6 +131,13 @@ impl Editor<'_> {
 
     /// Like [`Editor::delete`] in several places, in all of them or in none. Items of a list need the order of [`crate::delete_order`].
     pub fn delete_in_documents(&mut self, places: &[(usize, Path)]) -> Result<&mut Self> {
+        if self.is_toml() {
+            // what is in a table goes with it
+            let is_in = |inner: &Path, outer: &Path| inner != outer && inner.steps().starts_with(outer.steps());
+            let is_outer = |place: &&(usize, Path)| !places.iter().any(|(_, other)| is_in(&place.1, other));
+            let places: Vec<_> = places.iter().filter(is_outer).cloned().collect();
+            return self.step_in_toml(&places, |text, _, path| toml::delete(text, path));
+        }
         self.step_in_places(places, &delete_target, FEW, &|_| Vec::new())?;
         self.sets = self.sets.take().filter(|_| places.is_empty());
         Ok(self)
@@ -165,6 +179,7 @@ impl Editor<'_> {
         few: usize,
         order: &dyn Fn(&Tree) -> Vec<usize>,
     ) -> Result<&mut Self> {
+        self.refuse_toml().map_err(|problem| (0, problem))?;
         let tree = (places.len() > 1).then(|| self.tree());
         let text = tree.as_deref().map(Places::new);
         let target = |(number, (document, path)): (usize, &(usize, Path))| Target {

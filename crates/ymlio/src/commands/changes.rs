@@ -6,8 +6,8 @@ use super::json_changes::Report;
 use super::many::{self, is_several};
 use super::one_file::Count;
 use crate::command_line::{Call, example, shell_word};
-use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, json_of, settle};
+use crate::failure::{Answer, Cause, Failure, Result};
+use crate::input::{STANDARD_INPUT, Source, json_of, refuse_toml, settle};
 use crate::output::{one_line, plural, print_text, say_note, say_notes, some_of};
 use crate::places::{Choice, Wanted, adds_keys, in_document, misses_star};
 use crate::preview::Changes;
@@ -19,7 +19,7 @@ use std::str::FromStr;
 use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
     Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, SortOptions, Step,
-    Style, Tree, delete_order, is_go_action, is_helm_action, json, parse, shown_action,
+    Style, Tree, delete_order, is_go_action, is_helm_action, is_package_in_toml, json, parse, shown_action,
 };
 
 /// The tip for the one of several entries that cannot change. An example has to leave it out.
@@ -161,6 +161,15 @@ impl Request {
         }
     }
 
+    /// Stops at TOML if a step only knows YAML and JSON.
+    pub(super) fn check_language(&self, source: &Source) -> Result<()> {
+        let is_for_yaml = |work: &Work| matches!(work, Work::Move { .. });
+        if self.steps.iter().any(is_for_yaml) {
+            refuse_toml(&source.name, &source.text)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn check_conditions(&self) -> Result<()> {
         let addresses: Vec<_> = self.steps.iter().filter_map(|work| work.wanted().address()).collect();
         self.choice.conditions().check(&addresses)
@@ -217,7 +226,8 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
         settle(name)?;
     }
     let (source, after) = Source::work_on(call, name, |source| {
-        let tree = source.tree()?;
+        request.check_language(source)?;
+        let tree = source.any_tree()?;
         let changing = Changing {
             call,
             source,
@@ -235,9 +245,22 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     finish(&source, &after, request.is_trial)
 }
 
+/// The new text of one file for the modules. The request is a trial, so nothing is written or listed.
+pub(super) fn change_text(call: &Call, source: &Source, tree: &Tree, request: &Request) -> Result<After> {
+    let changing = Changing {
+        call,
+        source,
+        tree,
+        request,
+        is_one_of_several: false,
+    };
+    changing.change()
+}
+
 /// The whole new text of a file, before it is saved.
 pub(super) struct After {
     pub(super) text: String,
+    pub(super) changes: Vec<Change>,
     pub(super) notes: Vec<Note>,
     /// For `--format json`.
     pub(super) report: Option<Report>,
@@ -247,6 +270,7 @@ impl After {
     pub(super) fn new(source: &Source, tree: &Tree, changed: Changed) -> Result<After> {
         Ok(After {
             text: source.with_yaml(&changed.text)?,
+            changes: changed.changes,
             notes: plain_notes(tree, changed.notes),
             report: None,
         })
@@ -355,11 +379,12 @@ impl Changing<'_> {
                     let now = again.as_ref().unwrap_or(tree);
                     let creates = step.creates(request);
                     let found = request.choice.several(call, source, (now, tree), wanted, creates)?;
+                    let options = self.options_for(&found, value);
                     for (document, path) in &found {
-                        check_value(call, source, now, (*document, path), wanted, value, request.options)?;
+                        check_value(call, source, now, (*document, path), wanted, value, options)?;
                     }
-                    say_typed_break(source, now, &found, value, request.options);
-                    let result = editor.set_in_documents(&found, value, request.options).map(drop);
+                    say_typed_break(source, now, &found, value, options);
+                    let result = editor.set_in_documents(&found, value, options).map(drop);
                     result.map_err(|place| self.cannot_set(now, step, &found, place))?;
                 }
                 // a new tag goes through `prepare`
@@ -713,7 +738,8 @@ pub(super) fn broken_value(
     let is_json = json_of(&source.name) == ymlio_core::Json::Expected;
     let reason = if is_json { "" } else { "this is not valid YAML: " };
     let message = format!("the new value: {reason}{first}");
-    let failure = Failure::new(message).in_file(source.shown_name());
+    let cause = Cause::of("broken-value");
+    let failure = Failure::new(message).in_file(source.shown_name()).because(cause);
     if value.contains(['\n', '\r']) {
         return Some(failure.tip(&first.hint));
     }
@@ -773,7 +799,10 @@ pub(super) fn check_value(
             Ok(())
         }
         Err(_) if options.creates_path => Ok(()),
-        Err(_) => check_new_key(call, source, tree, (document, path), wanted),
+        Err(problem) => {
+            let checked = check_new_key(call, source, tree, (document, path), wanted);
+            checked.map_err(|failure| failure.because(&problem))
+        }
     }
 }
 
@@ -817,7 +846,12 @@ fn check_action(
         shown_action(action)
     );
     let name = source.shown_name();
-    let failure = Failure::new(message).in_file(name);
+    let cause = Cause {
+        code: "template-action",
+        line: Some(line),
+        is_missing: false,
+    };
+    let failure = Failure::new(message).in_file(name).because(cause);
     if is_go {
         return Err(failure.tip("change the template itself"));
     }
@@ -852,14 +886,26 @@ fn check_collection(
     if tree.children(old).next().is_none() || !is_single(value) {
         return Ok(());
     }
-    let value = one_line(value, 30);
-    let message = format!("{path} is {what} with {count}, and {value} would replace all of it");
+    let shown = one_line(value, 30);
+    let message = format!("{path} is {what} with {count}, and {shown} would replace all of it");
     let tip = if wanted.address().is_some_and(|address| address.count_stars() > 0) {
         leave_out(call, tree, &Address::default(), &[], &(document, path.clone()))
+    } else if let Some(version) = version_in(tree, old, path) {
+        let words = [&source.name, &version.to_string(), value].map(shell_word).join(" ");
+        format!("ymlio set {words} changes only its version")
+    } else if tree.is_toml() && tree.node(old).style == Style::Block {
+        "name a key in it, or delete it first".to_string()
     } else {
         example(format!("{} replaces it", call.with("--yaml")))
     };
     Err(Failure::new(message).in_file(source.shown_name()).tip(tip))
+}
+
+/// `dependencies.serde.version` for a package that is a table in TOML.
+fn version_in(tree: &Tree, package: NodeId, path: &Path) -> Option<Path> {
+    let is_package = is_package_in_toml(path) && tree.is_toml();
+    let mut keys = tree.entries(package).map(|(key, _)| tree.value(key));
+    (is_package && keys.any(|key| key == "version")).then(|| path.join(Step::Key("version".into())))
 }
 
 fn check_new_key(

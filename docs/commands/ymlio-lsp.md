@@ -14,6 +14,8 @@ At a mistake the editor offers the possible repairs, and at a word such as no th
 
 In a file that `ymlio validate` knows by itself, the editor also offers the keys and values that fit at the cursor, and says what a key is for.
 
+In a TOML file, it only shows the findings of `ymlio lint` and renames keys.
+
 The exit code is 0 after the editor has said goodbye, and 1 if it just stops.
 
 ## Examples

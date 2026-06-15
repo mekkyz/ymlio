@@ -43,6 +43,7 @@ mistake in ymlio", the proof has stopped something. Nothing was written then, bu
 | Which comments and blank lines belong to an entry | `entries.rs` |
 | How programs read a word such as `no` or `3.10` | `reader.rs`, one table for lint, `why`, quotes and the proof |
 | Traps, and repairs for broken files | `lint`, `repair` |
+| TOML: a reader and an editor of its own, for the same tree and paths | `toml` |
 | JSON with comments: they become blanks for both parsers, and which files are JSON | `parser/json.rs` |
 | Templates of Helm and Jinja | `template.rs`, `parser/template.rs`, `parser/ways.rs`, and `likely.rs` and `values.rs` in `lint` |
 | Where the YAML at the top of a Markdown file ends | `markdown.rs`. `work_on` in `ymlio/src/input.rs` says when only this part is read |
@@ -50,6 +51,7 @@ mistake in ymlio", the proof has stopped something. Nothing was written then, bu
 | The server for editors | `ymlio/src/server` |
 | The history of a value | `ymlio/src/history` |
 | Merge two versions of a file, and prove it with other code | `three_way`, `witness`, `ymlio/src/merging` |
+| The modules for Python and JavaScript | `packaging/python` and `packaging/npm`, and `ymlio/src/commands/library.rs` for their questions to the program |
 
 ## Where to add something
 

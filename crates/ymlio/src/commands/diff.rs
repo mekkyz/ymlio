@@ -24,6 +24,8 @@ Comments, quotes, the order of keys and other layout do not count.
 With --no-values, only the paths are shown, as for the public log of a build
 server. The exit code is 1 if there is a difference.
 
+A .toml file is read as TOML, and a pipe is read like the other file.
+
 'git diff' can use it for YAML files. Put the line '*.yml diff=ymlio' into the
 file .gitattributes and run this once:
 
@@ -32,6 +34,7 @@ file .gitattributes and run this once:
     examples: "
   ymlio diff compose.yml compose.new.yml
   git show main:compose.yml | ymlio diff - compose.yml
+  ymlio diff old/Cargo.toml Cargo.toml
   ymlio diff <(helm template old) <(helm template new)",
     define,
     run,
@@ -54,7 +57,9 @@ fn run(call: &Call) -> Result<Answer> {
         && is_object(old_number)
         && is_object(new_number)
     {
-        return run_for_git(call, &old, &new, new_file);
+        // git adds the new name of a renamed file
+        let new_name = more.get(5).unwrap_or(&old);
+        return run_for_git(call, (&old, &new), (new_name, new_file));
     }
     if let Some(word) = more.first() {
         return Err(Failure::wrong_use(format!("\"{word}\" is one argument too many")));
@@ -88,19 +93,19 @@ fn is_object(word: &str) -> bool {
 }
 
 /// Git calls with `NAME OLD OLD-HASH OLD-MODE NEW NEW-HASH NEW-MODE` and stops after any exit code but 0.
-fn run_for_git(call: &Call, name: &str, old: &str, new: &str) -> Result<Answer> {
+fn run_for_git(call: &Call, (name, old): (&str, &str), (new_name, new): (&str, &str)) -> Result<Answer> {
     let (ink, has_values) = (Ink::for_data(), !call.has(NO_VALUES));
     let heading = format!("ymlio diff {name}");
     print_bytes(format!("{}\n", ink.paint(Colour::Heading, &visible(&heading))).as_bytes())?;
     // the names from git are often those of temporary files
-    let read = |place: &str| -> Result<Source> {
+    let read = |name: &str, place: &str| -> Result<Source> {
         Ok(Source {
             name: name.to_string(),
             text: decode(name, &read(call, place)?)?.to_string(),
             ..Source::default()
         })
     };
-    let (old, new) = match read(old).and_then(|old| Ok((old, read(new)?))) {
+    let (old, new) = match read(name, old).and_then(|old| Ok((old, read(new_name, new)?))) {
         Ok(sources) => sources,
         // git has to go on with the next file
         Err(failure) => {
@@ -142,7 +147,7 @@ fn compare_any(old: Source, new: Source) -> Result<Report> {
 }
 
 fn compare_files(old: &Source, new: &Source) -> Result<Report> {
-    let trees = (old.tree()?, new.tree()?);
+    let trees = (old.tree_beside(new)?, new.tree_beside(old)?);
     let data =
         |source: &Source, tree| Data::read(tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()));
     let (old, new) = (data(old, &trees.0)?, data(new, &trees.1)?);

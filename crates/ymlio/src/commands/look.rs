@@ -4,7 +4,7 @@ use super::ALL;
 use super::paths::print_all;
 use crate::command_line::{Call, corrected, help, run_entry, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, check_input, explain};
+use crate::input::{STANDARD_INPUT, Source, check_input, explain, refuse_toml_file};
 use crate::output::{is_person_reading, say};
 use crate::places::Named;
 use crate::view::{Colours, Options, choose, open};
@@ -69,6 +69,7 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
     let named = Named::read(name);
     let call = Call::new("", arguments.clone(), ArgMatches::default());
     if is_person_reading() {
+        refuse_toml_file(&named.file)?;
         if named.file == STANDARD_INPUT {
             check_input(&call)?;
         } else if let Err(error) = std::fs::metadata(&named.file) {

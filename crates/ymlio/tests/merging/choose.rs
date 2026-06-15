@@ -151,6 +151,13 @@ fn a_choice_that_means_nothing_is_wrong_use() {
         run(more).expect(2, "", &[told]);
     }
     place.0.run(&["merge", "-"]).expect(2, "", &["OURS is missing"]);
+    place
+        .0
+        .write("a.toml", "<<<<<<< ours\na = 1\n=======\na = 2\n>>>>>>> theirs\n");
+    place
+        .0
+        .run(&["merge", "a.toml"])
+        .expect(2, "", &["this is TOML, and only get,"]);
     let place = Place::new(&[("a.yml", BASE)]);
     place
         .0

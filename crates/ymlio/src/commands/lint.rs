@@ -12,10 +12,14 @@ use crate::search::is_markdown_pattern;
 use crate::writing::save;
 use clap::Command;
 use std::collections::HashSet;
-use ymlio_core::lint::{Checked, Format, Report, Rule, github_notices, likely_text, lint_as, notes_about, value_text};
+use ymlio_core::lint::{
+    Checked, Format, Report, Rule, github_notices, likely_text, lint_as, lint_toml, notes_about, value_text,
+};
 use ymlio_core::markdown::{Top, top};
 use ymlio_core::text::{self, on_one_line};
-use ymlio_core::{Json, Note, is_markdown_name, parse_as, parse_named, parse_only_json};
+use ymlio_core::{
+    Json, Note, is_markdown_name, is_toml_name, parse_as, parse_named, parse_only_json, parse_toml, reads_as_toml,
+};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -34,7 +38,7 @@ twice, aliases without an anchor and invisible characters. Each finding says
 what happens and how to fix it.
 
 If you name a folder, all .yml and .yaml files in it and below it are checked.
-A pattern such as '**/*.json' finds JSON files.
+A pattern such as '**/*.json' finds JSON files, and '**/*.toml' TOML files.
 The exit code is 1 if something is found, so a build server can stop there.
 In a Markdown file, the YAML at the top is checked.
 
@@ -135,7 +139,14 @@ fn run(call: &Call) -> Result<Answer> {
         let place = name;
         let name = shown_name(name);
         let shown = on_one_line(name);
-        let report = match lint_as(yaml, json, &ignored) {
+        let text = text::decode(yaml).ok();
+        let is_toml = text.map_or_else(|| is_toml_name(name), |text| reads_as_toml(name, text));
+        let linted = if is_toml {
+            lint_toml(yaml, &ignored)
+        } else {
+            lint_as(yaml, json, &ignored)
+        };
+        let report = match linted {
             Ok(report) => report,
             Err(problem) => {
                 failures.push(wrong_comment(&shown, problem));
@@ -161,10 +172,9 @@ fn run(call: &Call) -> Result<Answer> {
         notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
         let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
-        if !lines.is_empty() {
+        if !lines.is_empty() && !is_toml {
             let is_wanted = broken.len() < MOST_EXPLAINED;
-            let text = text::decode(yaml).ok().filter(|_| is_wanted);
-            let explained = text.and_then(|text| {
+            let explained = text.filter(|_| is_wanted).and_then(|text| {
                 let as_json = || (json != Json::Lines).then(|| explain(&shown, &parse_only_json(text)))?;
                 explain(&shown, &parse_named(name, text)).or_else(as_json)
             });
@@ -177,10 +187,12 @@ fn run(call: &Call) -> Result<Answer> {
                 &String::from_utf8_lossy(&content),
             ));
         }
-        let details = match text::decode(yaml) {
-            Ok(text) if format == Format::Json && !report.findings.is_empty() => {
+        let details = match text {
+            Some(text) if format == Format::Json && !report.findings.is_empty() => {
                 let is_looked_for = !lines.is_empty() && broken.len() <= MOST_EXPLAINED;
-                if is_looked_for {
+                if is_toml {
+                    repairs::details(place, &parse_toml(text), &report.findings)
+                } else if is_looked_for {
                     repairs::details_of_lint(place, &as_lint_reads(text, json), json, &report.findings)
                 } else {
                     repairs::details(place, &parse_as(text, json), &report.findings)
@@ -234,7 +246,11 @@ fn repair(call: &Call, name: &str) -> Result<()> {
         };
         source = only_top;
     }
-    let tree = as_lint_reads(source.yaml(), json);
+    let tree = if reads_as_toml(name, &source.text) {
+        parse_toml(&source.text)
+    } else {
+        as_lint_reads(source.yaml(), json)
+    };
     if tree.problems().is_empty() {
         say_note(format!("{name} can be read, so there is nothing to repair"));
         return Ok(());

@@ -2,7 +2,7 @@
 
 use crate::command_line::{Call, completion, example, shell_word};
 use crate::conditions::{Condition, Conditions, Fit};
-use crate::failure::{Failure, Result};
+use crate::failure::{Cause, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, is_same_file, shown_name};
 use crate::spelling::{
     Word, as_condition, corrected_everywhere, has_entries, instead_of, no_language, read_path, with_other_start,
@@ -11,7 +11,10 @@ use clap::{Arg, ArgAction, Command};
 use std::collections::HashMap;
 use ymlio_core::suggest::{closest, closest_address, from_other_tools, needs_language, paths};
 use ymlio_core::text::visible;
-use ymlio_core::{Address, DocumentTitle, DoubleKey, Found, Match, NodeId, Path, Problem, Style, Tree, is_yaml_name};
+use ymlio_core::{
+    Address, DocumentTitle, DoubleKey, Found, Match, NodeId, Path, Problem, Step, Style, Tree, is_package_in_toml,
+    is_toml_name, is_yaml_name, with_double_quotes,
+};
 
 /// A file with a line and a column if they are given, as in `compose.yml:14:7`.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -68,6 +71,56 @@ pub(crate) enum Wanted {
     },
 }
 
+/// The command that writes a table in place of a text in TOML, such as `serde = "1.0"`.
+fn with_table(source: &Source, tree: &Tree, document: usize, typed: &str) -> Option<String> {
+    let path: Path = typed.parse().ok().filter(|_| tree.is_toml())?;
+    let (around, key) = path.split_last()?;
+    let old = tree.find(document, &around).ok()?.value;
+    if tree.node(old).is_collection() {
+        return None;
+    }
+    let is_dependency = is_package_in_toml(&around);
+    let key = Path::from_iter([Step::Key(key.as_key()?.to_string())]);
+    // the workspace has the version then
+    let has_version = !matches!(key.to_string().as_str(), "version" | "workspace");
+    let version = if is_dependency && has_version {
+        "version = \"...\", "
+    } else {
+        ""
+    };
+    let table = shell_word(&format!("{{ {version}{key} = ... }}"));
+    let (file, around) = (shell_word(&source.name), shell_word(&around.to_string()));
+    Some(format!("ymlio set {file} {around} {table}"))
+}
+
+/// `project.dependencies[name=click]` for `project.dependencies.click`, because Python has a list there.
+fn as_requirement(tree: &Tree, address: &Address) -> Option<Address> {
+    let path: Path = address.to_string().parse().ok().filter(|_| tree.is_toml())?;
+    let (list, package) = path.split_last()?;
+    let item: Address = format!("{list}[name={}]", package.as_key()?).parse().ok()?;
+    tree.locate(0, &item).ok().map(|_| item)
+}
+
+/// For a new item, the lists with this name.
+fn similar_paths(tree: &Tree, document: usize, path: &Path) -> Vec<Path> {
+    match path.split_last() {
+        Some((list, Step::NewItem)) => {
+            let lists = paths(tree, document, &list).into_iter();
+            lists.map(|list| list.join(Step::NewItem)).collect()
+        }
+        _ => paths(tree, document, path),
+    }
+}
+
+/// The path as it is typed. For a TOML file or a pattern such as `*.toml`, a key can stand in `'`, as in the file.
+pub(crate) fn with_quotes_for(file: &str, typed: &str) -> String {
+    if is_toml_name(file) {
+        with_double_quotes(typed)
+    } else {
+        typed.to_string()
+    }
+}
+
 impl Wanted {
     /// `None` for a line.
     pub(crate) fn address(&self) -> Option<&Address> {
@@ -78,9 +131,10 @@ impl Wanted {
     }
 
     pub(crate) fn path(call: &Call, typed: &str) -> Result<Wanted> {
+        let typed = with_quotes_for(&call.file().unwrap_or_default(), typed);
         Ok(Wanted::Path {
-            typed: typed.to_string(),
-            address: read_path(call, typed, "")?,
+            address: read_path(call, &typed, "")?,
+            typed,
         })
     }
 
@@ -325,10 +379,15 @@ impl Choice {
                 )));
             }
         }
-        Ok(Choice {
+        Ok(Choice::of_document(document))
+    }
+
+    /// Without a look at the name. Whoever searches for this document says what is wrong with it.
+    pub(crate) fn of_document(document: Option<String>) -> Choice {
+        Choice {
             document,
             ..Choice::default()
-        })
+        }
     }
 
     pub(crate) fn of_changes(call: &Call) -> Result<Choice> {
@@ -588,6 +647,17 @@ impl Choice {
         wanted: &Wanted,
         problem: Problem,
     ) -> Failure {
+        let cause = Cause::from(&problem);
+        let mut failure = self.in_words(call, source, tree, wanted, problem);
+        for message in &mut failure.messages {
+            if message.cause == Cause::default() {
+                message.cause = cause;
+            }
+        }
+        failure
+    }
+
+    fn in_words(&self, call: &Call, source: &Source, tree: &Tree, wanted: &Wanted, problem: Problem) -> Failure {
         let name = source.shown_name();
         if let Wanted::Path { typed, .. } = wanted
             && problem.is_missing()
@@ -629,7 +699,10 @@ impl Choice {
         {
             let names = titles_of_documents(tree);
             let similar = closest(wrong, names.iter().map(String::as_str));
-            let failure = Failure::new(problem.message).in_file(name);
+            // the path can be right in another document
+            let failure = Failure::new(problem.message)
+                .because(Cause::of(problem.code))
+                .in_file(name);
             return failure.tip(
                 similar
                     .map(|similar| call.did_you_mean(wrong, similar))
@@ -668,8 +741,8 @@ impl Choice {
                 const MOST_DOCUMENTS: usize = 100;
                 let similar_in = |document: usize| {
                     let exact = tree.locate(document, address).ok().or_else(|| typed.parse().ok());
-                    let similar = exact.map(|path| paths(tree, document, &path)).unwrap_or_default();
-                    Some(similar).filter(|similar| !similar.is_empty())
+                    let similar = exact.map(|path| similar_paths(tree, document, &path));
+                    similar.filter(|similar| !similar.is_empty())
                 };
                 let others = 0..tree.documents().len().min(MOST_DOCUMENTS);
                 let others = others.filter(|_| self.document.is_none());
@@ -680,6 +753,7 @@ impl Choice {
             }
             _ => Vec::new(),
         };
+        let is_no_map = problem.code == "not-a-map";
         let is_no_list = problem.code == "not-a-list";
         let is_new_key = similar.is_empty() && problem.code == "no-such-key";
         let failure = Failure::from(problem).in_file(name);
@@ -698,6 +772,19 @@ impl Choice {
             && self.document.is_none()
         {
             return failure.tip(as_condition(call, typed, address).unwrap_or_default());
+        }
+        if let Wanted::Path { typed, address } = wanted
+            && is_no_map
+            && let Some(item) = as_requirement(tree, address)
+        {
+            return failure.tip(self.did_you_mean(call, (typed, address), &item));
+        }
+        if let Wanted::Path { typed, address } = wanted
+            && is_no_map
+            && call.command() == "ymlio set"
+            && let Some(command) = with_table(source, tree, self.document_of(tree, address), typed)
+        {
+            return failure.tip(format!("put a table in its place: {command}"));
         }
         match similar.split_first() {
             Some((first, more)) => more

@@ -6,6 +6,7 @@ use crate::lines::{first_break, line_end, slice};
 use crate::parser::{Json, parse_as, parse_part};
 use crate::problem::Problem;
 use crate::text::{Lines, Place, Span};
+use crate::toml::{Layout, parse_toml};
 use std::num::NonZeroU32;
 use std::ops::{Index, IndexMut};
 use std::sync::OnceLock;
@@ -35,6 +36,10 @@ pub enum TokenKind {
     Question,
     /// `:` after a key.
     Colon,
+    /// `=` after a key in TOML.
+    Equals,
+    /// `.` between two keys in TOML.
+    Dot,
     /// `,`
     Comma,
     /// `[`
@@ -207,6 +212,7 @@ pub(crate) enum Syntax {
     Json5,
     /// A value on each line, without comments.
     JsonLines,
+    Toml,
 }
 
 impl Syntax {
@@ -283,6 +289,8 @@ pub struct Tree<'text> {
     pub(crate) remarks: Vec<Problem>,
     pub(crate) syntax: Syntax,
     pub(crate) json: Json,
+    /// Only for TOML.
+    pub(crate) toml: Option<Layout>,
     pub(crate) lines: OnceLock<Lines>,
     pub(crate) anchors: OnceLock<Anchors>,
     pub(crate) comments: OnceLock<Vec<Comment>>,
@@ -336,6 +344,9 @@ impl<'text> Tree<'text> {
 
     /// Reads another version of the same file.
     pub fn read_again<'other>(&self, text: &'other str) -> Tree<'other> {
+        if self.is_toml() {
+            return parse_toml(text);
+        }
         parse_as(text, self.json)
     }
 

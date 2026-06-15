@@ -1,6 +1,6 @@
 //! Turns the tree of a file into a flat list of places.
 
-use super::spelling::one_spelling;
+use super::spelling::{form_in_toml, one_spelling};
 use super::{Content, Entry, Reading, Shape};
 use crate::history::names::{DocumentName, Field, Names, PathId, Step, TextId, WHOLE_FILE};
 use std::borrow::Cow;
@@ -36,6 +36,8 @@ pub(super) struct Flat<'run, 'text> {
     pub(super) objects: Vec<(PathId, TextId)>,
     /// Where the nodes with an anchor are written.
     anchors: HashMap<NodeId, PathId>,
+    /// A table of TOML is not one part of the text, so its lines are looked up here.
+    tables: HashMap<NodeId, Span>,
     /// A hash of everything at a node.
     meanings: HashMap<NodeId, u64>,
     pub(super) follows_aliases: bool,
@@ -57,6 +59,7 @@ impl<'run, 'text> Flat<'run, 'text> {
             aliases: HashMap::new(),
             objects: Vec::new(),
             anchors: HashMap::new(),
+            tables: tree.table_spans(),
             meanings: HashMap::new(),
             follows_aliases: true,
             budget: 0,
@@ -250,16 +253,18 @@ impl<'run, 'text> Flat<'run, 'text> {
     fn entry(&self, from: Open, (content, written): (Content, TextId), is_value: bool, target: u64) -> Entry {
         let node = self.tree.node(from.node);
         let key = from.key.map(|key| self.tree.node(key).outer());
+        let span = Span {
+            start: key.map_or(node.outer_start, |key| key.start),
+            end: key.map_or(node.span.end, |key| key.end.max(node.span.end)),
+        };
+        let table = self.tables.get(&from.node);
         Entry {
             path: from.path,
             content,
             written,
             is_value,
-            span: Span {
-                start: key.map_or(node.outer_start, |key| key.start),
-                end: key.map_or(node.span.end, |key| key.end.max(node.span.end)),
-            },
-            value_start: node.outer_start,
+            span: table.copied().unwrap_or(span),
+            value_start: table.map_or(node.outer_start, |table| table.start),
             position: from.position,
             origin: from.origin,
             is_merged: from.is_merged,
@@ -297,7 +302,9 @@ impl<'run, 'text> Flat<'run, 'text> {
         let (form, text, written) = match shape {
             Shape::Single => {
                 let value = self.tree.value(node);
-                let (form, other) = if self.tree.node(node).is_plain() {
+                let (form, other) = if let Some(meaning) = self.tree.meaning_in_toml(node) {
+                    (form_in_toml(meaning), self.tree.one_spelling_in_toml(node))
+                } else if self.tree.node(node).is_plain() {
                     one_spelling(&value)
                 } else {
                     (Form::Text, None)
@@ -490,8 +497,11 @@ impl<'run, 'text> Flat<'run, 'text> {
         let tree = self.tree;
         let mut known = HashSet::new();
         let key = self.names.key_above(list.path).unwrap_or(self.no_text);
-        let has_variables = self.variable_keys.contains(&key) || self.names.variable_keys().contains(&key);
-        if !has_variables && tree.children(list.node).any(|item| self.lonely_name(item).is_some()) {
+        let may_have_variables = !tree.is_toml();
+        let has_variables =
+            may_have_variables && (self.variable_keys.contains(&key) || self.names.variable_keys().contains(&key));
+        if may_have_variables && !has_variables && tree.children(list.node).any(|item| self.lonely_name(item).is_some())
+        {
             self.names.add_numbered_key(key);
         }
         for (number, item) in tree.children(list.node).enumerate() {
