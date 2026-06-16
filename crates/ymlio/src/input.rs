@@ -9,13 +9,13 @@ use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
 use std::path::{Component, Path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use ymlio_core::lint::lint_as;
+use ymlio_core::lint::lint_in;
 use ymlio_core::markdown::{Top, top};
 use ymlio_core::suggest::closest;
 use ymlio_core::text::on_one_line;
 use ymlio_core::{
-    Json, Kind, PartFormat, Problem, Tree, is_markdown_name, is_toml_name, is_yaml_name, parse_named, parse_only_json,
-    parse_toml, reads_as_toml, text,
+    Json, Kind, Language, PartFormat, Problem, Tree, is_markdown_name, is_toml_name, is_yaml_name, parse_named,
+    parse_only_json, text,
 };
 
 pub(crate) const STANDARD_INPUT: &str = "-";
@@ -87,9 +87,9 @@ pub(crate) fn check_input(call: &Call) -> Result<()> {
 }
 
 /// How a file is read. The folder counts too, as in `.vscode/settings.json`, also from inside of it.
-pub(crate) fn json_of(name: &str) -> Json {
+pub(crate) fn language_of(name: &str) -> Language {
     let path = std::path::absolute(name).ok().filter(|_| name != STANDARD_INPUT);
-    Json::of_name(&path.map_or(name.into(), |path| path.to_string_lossy().into_owned()))
+    Language::of_name(&path.map_or(name.into(), |path| path.to_string_lossy().into_owned()))
 }
 
 /// True for the names of YAML and of JSON files.
@@ -328,10 +328,18 @@ impl Source {
 
     /// In the language of a file with this name.
     fn tree_named(&self, name: &str) -> Result<Tree<'_>> {
-        if reads_as_toml(name, &self.text) {
-            valid_toml(self.shown_name(), &self.text)
+        let shown = self.shown_name();
+        let is_toml = Language::of_name(name) == Language::Toml;
+        let language = if is_toml {
+            Language::Toml
         } else {
-            valid(self.shown_name(), self.yaml())
+            Language::of_name(shown)
+        };
+        let tree = language.parse(self.yaml());
+        if tree.is_toml() {
+            valid_toml(shown, tree)
+        } else {
+            explained(shown, tree)
         }
     }
 
@@ -369,8 +377,7 @@ impl Source {
 
     /// True for a template that can only be read after it has run.
     pub(crate) fn is_for_later(&self) -> bool {
-        !reads_as_toml(&self.name, &self.text)
-            && lint_as(self.yaml().as_bytes(), json_of(&self.name), &[]).is_ok_and(|report| report.template.is_some())
+        lint_in(self.yaml().as_bytes(), language_of(&self.name), &[]).is_ok_and(|report| report.template.is_some())
     }
 
     /// For one of many files. `None` for a template, also if it can only be read after it has run.
@@ -395,7 +402,8 @@ pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'
 
 /// For commands that only know YAML.
 pub(crate) fn refuse_toml(name: &str, text: &str) -> Result<()> {
-    if !reads_as_toml(name, text) {
+    let language = Language::of_name(name);
+    if language != Language::Toml || !language.parse(text).is_toml() {
         return Ok(());
     }
     let message = "this is TOML, and only get, paths, set, delete, rename, sort, lint, diff and log can read it";
@@ -411,9 +419,9 @@ pub(crate) fn refuse_toml_file(name: &str) -> Result<()> {
     }
 }
 
-/// Reads a text as TOML, and explains a broken one.
-fn valid_toml<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
-    parse_toml(text).valid().map_err(|problem| {
+/// The tree of a TOML file, or the explanation of its mistake.
+fn valid_toml<'text>(name: &str, tree: Tree<'text>) -> Result<Tree<'text>> {
+    tree.valid().map_err(|problem| {
         let cause = Cause {
             code: "broken-toml",
             ..Cause::from(&problem)

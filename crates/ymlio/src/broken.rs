@@ -1,7 +1,7 @@
 //! Explains a broken file: the cause in plain words and a possible repair, which only `ymlio lint --repair` writes.
 
 use crate::command_line::shell_word;
-use crate::input::{is_known_name, json_of};
+use crate::input::{is_known_name, language_of};
 use crate::merging::is_written_again;
 use std::fmt;
 use std::path::Path;
@@ -123,7 +123,7 @@ fn explain_as(name: &str, tree: &Tree, is_written: bool) -> Option<Broken> {
     let Some((best, others)) = repairs.split_first() else {
         return Some(without_repair(name, tree, problem));
     };
-    let named = json_of(name);
+    let named = language_of(name).json();
     let json = if named.is_named() { named } else { tree.json() };
     let first = best.causes.first().unwrap_or(problem);
     let mut rows = Vec::new();

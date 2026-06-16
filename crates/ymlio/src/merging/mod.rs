@@ -11,7 +11,7 @@ pub(crate) use setup::{Report, Scope, file_with_lines, install, is_installed, un
 pub(crate) use unmerged::{State, state_of, unmerged_versions};
 
 use crate::editor::PrivateFile;
-use crate::input::json_of;
+use crate::input::language_of;
 use crate::output::one_line;
 use git::Git;
 use old_git::{Joined, Marks};
@@ -85,7 +85,7 @@ impl Reading {
         if is_written_again(name) {
             Reading::NotAtAll
         } else {
-            Reading::As(json_of(name))
+            Reading::As(language_of(name).json())
         }
     }
 }

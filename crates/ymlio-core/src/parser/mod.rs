@@ -12,9 +12,9 @@ mod scalar;
 pub(crate) mod template;
 pub(crate) mod ways;
 
+use crate::language::Language;
 use crate::problem::Problem;
 use crate::text::{Lines, Span, break_length, offset};
-use crate::toml::{parse_toml, reads_as_toml};
 use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, TagPrefix, Token, TokenKind, Tree};
 pub use json::Json;
 #[cfg(feature = "second-opinion")]
@@ -70,10 +70,7 @@ pub fn parse(text: &str) -> Tree<'_> {
 
 /// Parses the text of a file, whose name tells if it is JSON or TOML.
 pub fn parse_named<'text>(name: &str, text: &'text str) -> Tree<'text> {
-    if reads_as_toml(name, text) {
-        return parse_toml(text);
-    }
-    parse_as(text, Json::of_name(name))
+    Language::of_name(name).parse(text)
 }
 
 /// Parses a text that can be JSON with comments.

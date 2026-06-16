@@ -6,20 +6,18 @@ use super::{Entry, Group, dry_run, repairs, switch};
 use crate::broken::{Broken, Row, as_lint_reads, explain, explain_written, is_conflict, safe_repair};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, json_of, read, settle, shown_name};
+use crate::input::{NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, language_of, read, settle, shown_name};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::is_markdown_pattern;
 use crate::writing::save;
 use clap::Command;
 use std::collections::HashSet;
 use ymlio_core::lint::{
-    Checked, Format, Report, Rule, github_notices, likely_text, lint_as, lint_toml, notes_about, value_text,
+    Checked, Format, Report, Rule, github_notices, likely_text, lint_as, lint_in, notes_about, value_text,
 };
 use ymlio_core::markdown::{Top, top};
 use ymlio_core::text::{self, on_one_line};
-use ymlio_core::{
-    Json, Note, is_markdown_name, is_toml_name, parse_as, parse_named, parse_only_json, parse_toml, reads_as_toml,
-};
+use ymlio_core::{Json, Language, Note, is_markdown_name, parse_as, parse_named, parse_only_json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -120,7 +118,8 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
-        let json = json_of(name);
+        let language = language_of(name);
+        let json = language.json();
         let mut yaml = content.as_slice();
         // a named file that 1.0 could read is checked as a whole, as in 1.0
         if is_markdown_name(name)
@@ -140,13 +139,8 @@ fn run(call: &Call) -> Result<Answer> {
         let name = shown_name(name);
         let shown = on_one_line(name);
         let text = text::decode(yaml).ok();
-        let is_toml = text.map_or_else(|| is_toml_name(name), |text| reads_as_toml(name, text));
-        let linted = if is_toml {
-            lint_toml(yaml, &ignored)
-        } else {
-            lint_as(yaml, json, &ignored)
-        };
-        let report = match linted {
+        let is_toml = language == Language::Toml && text.is_none_or(|text| language.parse(text).is_toml());
+        let report = match lint_in(yaml, language, &ignored) {
             Ok(report) => report,
             Err(problem) => {
                 failures.push(wrong_comment(&shown, problem));
@@ -191,7 +185,7 @@ fn run(call: &Call) -> Result<Answer> {
             Some(text) if format == Format::Json && !report.findings.is_empty() => {
                 let is_looked_for = !lines.is_empty() && broken.len() <= MOST_EXPLAINED;
                 if is_toml {
-                    repairs::details(place, &parse_toml(text), &report.findings)
+                    repairs::details(place, &language.parse(text), &report.findings)
                 } else if is_looked_for {
                     repairs::details_of_lint(place, &as_lint_reads(text, json), json, &report.findings)
                 } else {
@@ -236,7 +230,8 @@ fn is_yaml(content: &[u8], json: Json, ignored: &[Rule]) -> bool {
 fn repair(call: &Call, name: &str) -> Result<()> {
     settle(name)?;
     let mut source = Source::read(call, name)?;
-    let json = json_of(name);
+    let language = language_of(name);
+    let json = language.json();
     if is_markdown_name(name) && !is_yaml(source.text.as_bytes(), json, &[]) {
         let Ok(only_top) = source.only_top() else {
             say_note(format!(
@@ -246,10 +241,9 @@ fn repair(call: &Call, name: &str) -> Result<()> {
         };
         source = only_top;
     }
-    let tree = if reads_as_toml(name, &source.text) {
-        parse_toml(&source.text)
-    } else {
-        as_lint_reads(source.yaml(), json)
+    let tree = match language {
+        Language::Toml => language.parse(&source.text),
+        Language::Yaml(json) => as_lint_reads(source.yaml(), json),
     };
     if tree.problems().is_empty() {
         say_note(format!("{name} can be read, so there is nothing to repair"));

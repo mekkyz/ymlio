@@ -5,7 +5,7 @@ use super::wants_json;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
-use crate::input::{STANDARD_INPUT, json_of, read, refuse_toml_file};
+use crate::input::{STANDARD_INPUT, language_of, read, refuse_toml_file};
 use crate::merging::{
     Choices, Outcome, Reading, Solved, State, Version, merge_with_choices, shown_place, state_of, unmerged_versions,
 };
@@ -82,7 +82,7 @@ pub(super) fn run_unmerged(call: &Call, file: &str) -> Result<Answer> {
             ready();
         }
     }
-    let listing = Listing::new(file, &versions, json_of(file), &solved);
+    let listing = Listing::new(file, &versions, language_of(file).json(), &solved);
     if has_json {
         print_text(&listing.as_json(is_written, is_trial))?;
     } else if is_done && is_trial {

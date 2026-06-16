@@ -13,7 +13,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use ymlio_core::reader::{Form, read};
 use ymlio_core::text::{Lines, decode, line_start};
-use ymlio_core::{Json, Problem, Result, Span, parse_as, parse_toml, reads_as_toml};
+use ymlio_core::{Json, Language, Problem, Result, Span};
 
 /// What is at a place. Two of them are equal if every program reads the same.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -130,13 +130,12 @@ impl Snapshot {
             Ok(text) => text,
             Err(error) => return Err(decode(error.as_bytes()).err().unwrap_or_else(unreadable)),
         };
-        let is_toml = reads_as_toml(name, &text);
-        let tree = if is_toml {
-            parse_toml(&text)
-        } else {
-            parse_as(&text, reading.json)
+        let language = match Language::of_name(name) {
+            Language::Toml => Language::Toml,
+            Language::Yaml(_) => Language::Yaml(reading.json),
         };
-        let tree = tree.valid()?;
+        let tree = language.parse(&text).valid()?;
+        let is_toml = tree.is_toml();
         names.has_toml |= is_toml;
         let mut flat = Flat::new(&tree, names, reading);
         if !is_toml {

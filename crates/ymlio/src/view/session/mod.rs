@@ -9,7 +9,7 @@ use super::engine::{Answer, Change, Draft, Engine, Question, Reading};
 use super::outline::{EntryId, Outline};
 use super::search;
 use crate::files;
-use crate::input::{json_of, parts_of};
+use crate::input::{language_of, parts_of};
 use saving::stamp_of;
 use std::collections::HashSet;
 use std::path::{Path as FilePath, PathBuf};
@@ -154,7 +154,7 @@ pub(super) struct Session {
 
 impl Session {
     pub(super) fn new(file: Option<PathBuf>, name: String, text: String) -> Result<Session> {
-        let json = json_of(&name);
+        let json = language_of(&name).json();
         // a file that is YAML as a whole was opened before too
         let is_top_of_page = is_markdown_name(&name) && !parse(&text).problems().is_empty();
         let (text, page) = if is_top_of_page {

@@ -3,11 +3,10 @@
 use super::hover::Form;
 use super::message::{Field, Places};
 use super::schemas::Fit;
-use super::{Language, TOML};
 use std::collections::{HashMap, HashSet};
 use ymlio_core::json::string;
 use ymlio_core::lint::{AnyRule, Finding, Report, Rule, likely_text};
-use ymlio_core::{DoubleKey, Place, Problem, Span, Tree, lint, parse_as, parse_named};
+use ymlio_core::{DoubleKey, Language, Place, Problem, Span, Tree, lint};
 
 /// An editor gets all of them again after each change, and 100,000 are 28 MB.
 const MOST_FINDINGS: usize = 1000;
@@ -102,11 +101,7 @@ impl<'t> Shown<'t> {
     }
 
     pub(super) fn tree(&self) -> Tree<'t> {
-        if self.language.is_toml {
-            parse_named(TOML, self.text)
-        } else {
-            parse_as(self.text, self.language.json)
-        }
+        self.language.parse(self.text)
     }
 
     pub(super) fn with_first_keys(mut self, findings: &[&Finding]) -> Shown<'t> {

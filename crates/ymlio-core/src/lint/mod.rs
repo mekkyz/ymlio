@@ -16,6 +16,7 @@ pub(crate) use plain::{check as trap_in_word, show_float};
 use crate::anchors::MergeKey;
 use crate::double_keys::DoubleKey;
 use crate::gitlab::line_key;
+use crate::language::Language;
 use crate::lines::{lines, slice};
 use crate::parser::template::has_marks;
 use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, parse_json, parse_with};
@@ -25,7 +26,6 @@ use crate::reader::{Meaning, read};
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, is_like_key, line_start};
-use crate::toml::parse_toml;
 use crate::tree::{Kind, NodeId, Style, Syntax, Tree, Visit};
 use exceptions::Exceptions;
 use std::borrow::Cow;
@@ -502,16 +502,19 @@ fn language(tree: &Tree) -> &'static str {
     }
 }
 
-/// Like [`lint`] for TOML. Only a few traps of YAML are left there.
-pub fn lint_toml(content: &[u8], ignored: &[Rule]) -> Result<Report> {
-    without_wrong_comments(lint_all_toml(content, ignored))
+/// Like [`lint`] for a file of this language. Only a few traps of YAML are left in TOML.
+pub fn lint_in(content: &[u8], language: Language, ignored: &[Rule]) -> Result<Report> {
+    without_wrong_comments(lint_all_in(content, language, ignored))
 }
 
-/// Like [`lint_all`] for TOML.
-pub fn lint_all_toml(content: &[u8], ignored: &[Rule]) -> Report {
-    let mut report = Report::default();
+/// Like [`lint_all`] for a file of this language.
+pub fn lint_all_in(content: &[u8], language: Language, ignored: &[Rule]) -> Report {
     let text = decode(content);
-    let tree = parse_toml(text.as_deref().unwrap_or_default());
+    let toml = (language == Language::Toml).then(|| language.parse(text.as_deref().unwrap_or_default()));
+    let Some(tree) = toml.filter(Tree::is_toml) else {
+        return lint_all(content, language.json(), ignored);
+    };
+    let mut report = Report::default();
     match &text {
         Ok(_) => {
             let exceptions = Exceptions::read(&tree);

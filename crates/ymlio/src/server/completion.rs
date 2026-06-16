@@ -9,7 +9,7 @@ use ymlio_core::json::string;
 use ymlio_core::reader::read;
 use ymlio_core::schema::{WantedKey, can_have_more};
 use ymlio_core::text::line_start;
-use ymlio_core::{Kind, NodeId, Tree, parse};
+use ymlio_core::{Kind, Language, NodeId, Tree, parse};
 
 /// Stands at the cursor while the text is read. Nothing is said about such a word, because only another program knows its value.
 const MARK: &str = "${the-cursor}";
@@ -41,7 +41,7 @@ pub(super) fn offers(shown: &Shown, at: usize, is_after_blank: bool, schemas: &S
         let before = text.get(line_start(text, at)..at);
         is_after_blank && before.is_some_and(|before| before.trim().is_empty())
     };
-    let is_yaml = !shown.language.is_toml && !shown.language.json.is_named();
+    let is_yaml = matches!(shown.language, Language::Yaml(json) if !json.is_named());
     let Some(spot) = spot(text, at).filter(|_| is_yaml && !is_indenting()) else {
         return Vec::new();
     };

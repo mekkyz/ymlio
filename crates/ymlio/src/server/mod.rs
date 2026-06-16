@@ -25,9 +25,9 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 use waiting::Waiting;
 use ymlio_core::json::string;
-use ymlio_core::lint::{Finding, Report, Rule, lint_all, lint_all_toml};
+use ymlio_core::lint::{Finding, Report, Rule, lint_all_in};
 use ymlio_core::schema;
-use ymlio_core::{Json, Tree, is_markdown_name, is_toml_name, reads_as_toml};
+use ymlio_core::{Json, Language, Tree, is_markdown_name};
 
 const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
@@ -78,18 +78,7 @@ enum State {
     Closing,
 }
 
-/// How an open text is read.
-#[derive(Clone, Copy, Default)]
-struct Language {
-    json: Json,
-    /// Only findings and new names are for TOML, because everything else would write YAML.
-    is_toml: bool,
-}
-
-/// A name for texts of TOML.
-const TOML: &str = "open.toml";
-
-type Check = fn(&[u8], Json, &[Rule]) -> Report;
+type Check = fn(&[u8], Language, &[Rule]) -> Report;
 
 struct OpenText {
     version: i64,
@@ -127,7 +116,7 @@ impl Server {
     fn new(ignored: Vec<Rule>) -> Server {
         Server {
             ignored,
-            check: lint_all,
+            check: lint_all_in,
             schemas: Schemas::default(),
             state: State::New,
             abilities: Abilities::default(),
@@ -278,9 +267,12 @@ impl Server {
 
     fn remember_language(&mut self, uri: &str, language: Option<Field>) {
         let language = language.and_then(Field::text).unwrap_or_default();
-        let json = json_of(uri, &language);
-        let is_toml = is_toml_name(uri) || language == "toml" && !json.is_named();
-        self.languages.insert(uri.to_string(), Language { json, is_toml });
+        let language = match (Language::of_name(uri), json_of(uri, &language)) {
+            (Language::Toml, _) => Language::Toml,
+            (_, json) if language == "toml" && !json.is_named() => Language::Toml,
+            (_, json) => Language::Yaml(json),
+        };
+        self.languages.insert(uri.to_string(), language);
     }
 
     fn language_of(&self, uri: &str) -> Language {
@@ -383,19 +375,12 @@ impl Server {
         let open = self.texts.get_mut(uri)?.as_mut()?;
         let places = Places::new(&open.text);
         let text = open.text.as_bytes();
-        let report = open.report.get_or_insert_with(|| {
-            if language.is_toml && reads_as_toml(TOML, &open.text) {
-                lint_all_toml(text, &self.ignored)
-            } else {
-                (self.check)(text, language.json, &self.ignored)
-            }
-        });
-        let fit = open.fit.get_or_insert_with(|| {
-            if language.is_toml {
-                Fit::default()
-            } else {
-                self.schemas.check(uri, &open.text, language.json)
-            }
+        let report = open
+            .report
+            .get_or_insert_with(|| (self.check)(text, language, &self.ignored));
+        let fit = open.fit.get_or_insert_with(|| match language {
+            Language::Toml => Fit::default(),
+            Language::Yaml(json) => self.schemas.check(uri, &open.text, json),
         });
         let shown = Shown::new(uri, (&open.text, language), &places, self.abilities);
         Some(published(uri, Some(open.version), &shown.all(report, fit)))
@@ -403,12 +388,12 @@ impl Server {
 
     fn hover(&self, message: Field) -> Option<String> {
         self.with_place(message, |shown, _, at| {
-            if shown.language.is_toml {
+            if shown.language == Language::Toml {
                 return None;
             }
             let about = |tree: &Tree, value| self.schemas.about(shown.uri, tree, value);
             hover::hover(
-                (shown.text, shown.language.json),
+                (shown.text, shown.language.json()),
                 shown.places,
                 at,
                 self.abilities.hover,
@@ -447,16 +432,16 @@ impl Server {
         let language = self.language_of(&uri);
         let open = self.texts.get_mut(&uri)?.as_mut()?;
         // some editors do not count a \r alone as the end of a line, so the edit would land somewhere else
-        if language.is_toml || has_lone_return(&open.text) {
+        if language == Language::Toml || has_lone_return(&open.text) {
             return None;
         }
         let text = &open.text;
         let report = open
             .report
-            .get_or_insert_with(|| (self.check)(text.as_bytes(), language.json, &self.ignored));
+            .get_or_insert_with(|| (self.check)(text.as_bytes(), language, &self.ignored));
         let fit = open
             .fit
-            .get_or_insert_with(|| self.schemas.check(&uri, text, language.json));
+            .get_or_insert_with(|| self.schemas.check(&uri, text, language.json()));
         let of_lint = report.findings.iter().filter(|finding| finding.place.line - 1 == line);
         let of_lint: Vec<&Finding> = of_lint.collect();
         let of_validate = fit.findings.iter().filter(|finding| finding.place.line - 1 == line);
@@ -530,7 +515,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn broken(text: &[u8], _: Json, _: &[Rule]) -> Report {
+    fn broken(text: &[u8], _: Language, _: &[Rule]) -> Report {
         panic!("{}", String::from_utf8_lossy(text))
     }
 
@@ -582,9 +567,9 @@ mod tests {
     #[test]
     fn a_text_is_checked_once() {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
-        let check: Check = |text, json, ignored| {
+        let check: Check = |text, language, ignored| {
             COUNT.fetch_add(1, Ordering::Relaxed);
-            lint_all(text, json, ignored)
+            lint_all_in(text, language, ignored)
         };
         let question = r#"{"id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"a"},"range":{"start":{"line":0}}}}"#;
         let (_, sent) = answers(check, &[question, question]);
@@ -627,9 +612,9 @@ mod tests {
     fn nothing_comes_after_the_goodbye() {
         let open =
             r#"{"method":"textDocument/didOpen","params":{"textDocument":{"uri":"b","version":1,"text":"a: no"}}}"#;
-        let (_, sent) = answers(lint_all, &[r#"{"id":2,"method":"shutdown"}"#, open]);
+        let (_, sent) = answers(lint_all_in, &[r#"{"id":2,"method":"shutdown"}"#, open]);
         assert_eq!(sent.len(), 2, "{sent:?}");
-        let (_, sent) = answers(lint_all, &[r#"{"method":"shutdown"}"#, open]);
+        let (_, sent) = answers(lint_all_in, &[r#"{"method":"shutdown"}"#, open]);
         assert_eq!(sent.len(), 1, "{sent:?}");
     }
 
@@ -650,6 +635,6 @@ mod tests {
     #[ignore = "started by the test above"]
     fn a_panic_in_a_program_of_its_own() {
         hide_the_words_of_panics();
-        assert!(catch_unwind(|| broken(b"secret", Json::Never, &[])).is_err());
+        assert!(catch_unwind(|| broken(b"secret", Language::default(), &[])).is_err());
     }
 }

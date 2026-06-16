@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 pub(super) const DEEPEST: u32 = 200;
 
 /// Reads a text as TOML. Always returns a tree, a mistake is in [`Tree::problems`].
-pub fn parse_toml(text: &str) -> Tree<'_> {
+pub(crate) fn parse_toml(text: &str) -> Tree<'_> {
     let mut reader = Reader {
         text,
         at: 0,

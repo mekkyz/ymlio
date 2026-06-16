@@ -19,7 +19,7 @@ pub(crate) use json::from_json;
 pub use json::is_toml_value;
 pub(crate) use packages::{has_requirements, is_about, name_in};
 pub use packages::{is_package as is_package_in_toml, with_same_sign};
-pub use reader::parse_toml;
+pub(crate) use reader::parse_toml;
 pub(crate) use rename::rename;
 pub(crate) use scalar::{is_bare_key, value};
 pub(crate) use show::get;
@@ -75,21 +75,6 @@ pub fn with_double_quotes(path: &str) -> String {
         is_key_start = letter == '.';
     }
     written + rest
-}
-
-/// True for a file that is read as TOML. A text named `.toml` that only YAML can read stays YAML, as in 1.0.
-pub fn reads_as_toml(name: &str, text: &str) -> bool {
-    is_toml_name(name) && (parse_toml(text).problems().is_empty() || !is_yaml_collection(text))
-}
-
-fn is_yaml_collection(text: &str) -> bool {
-    let tree = crate::parse(text);
-    // each line of a broken TOML file can look like a key, as in: a = "b: c"
-    let is_line = |(key, _): (NodeId, NodeId)| tree.raw(tree.node(key).span).contains('=');
-    tree.problems().is_empty()
-        && tree
-            .first_root()
-            .is_some_and(|root| tree.node(root).is_collection() && !tree.entries(root).any(is_line))
 }
 
 /// How a map or a list came into the file.

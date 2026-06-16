@@ -1,9 +1,9 @@
 use super::parse_toml;
 use super::{is_toml_value, with_double_quotes};
 use crate::compare::{Data, compare};
-use crate::lint::{Rule, lint_toml};
+use crate::lint::{Rule, lint_in};
 use crate::reader::Meaning;
-use crate::{Editor, Path, Problem, ReadAs, SetOptions, SortOptions, Tree, parse};
+use crate::{Editor, Language, Path, Problem, ReadAs, SetOptions, SortOptions, Tree, parse};
 
 const CARGO: &str = "\
 # The license of this file
@@ -348,8 +348,8 @@ fn only_a_text_that_is_no_toml_can_be_yaml() {
         ("hello\n", true),
         ("a: [1\n", true),
     ] {
-        assert_eq!(super::reads_as_toml("x.toml", text), expected, "{text:?}");
-        assert!(!super::reads_as_toml("x.yml", text));
+        assert_eq!(Language::of_name("x.toml").parse(text).is_toml(), expected, "{text:?}");
+        assert!(!Language::of_name("x.yml").parse(text).is_toml());
     }
 }
 
@@ -445,7 +445,7 @@ fn many_tables_in_each_other_are_refused_and_do_not_stop_the_program() {
 #[test]
 fn lint_knows_the_traps_that_are_left() {
     let rules = |text: &str| {
-        let report = lint_toml(text.as_bytes(), &[]).unwrap();
+        let report = lint_in(text.as_bytes(), Language::Toml, &[]).unwrap();
         report.findings.iter().map(|finding| finding.rule).collect::<Vec<_>>()
     };
     assert_eq!(rules(CARGO), []);
