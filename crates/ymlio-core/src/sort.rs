@@ -626,8 +626,7 @@ pub(crate) fn check_kind(places: &Places, id: NodeId, path: &Path, options: &Sor
         Kind::Map | Kind::List => return Ok(()),
         _ => {
             let what = places.tree.describe(id);
-            let message = format!("{name} is {what}, and only a map or a list can be sorted");
-            (message, "")
+            (format!("{name} is {what}, and only a map or a list can be sorted"), "")
         }
     };
     Err(Problem::new("wrong-sort", message, hint).at(place_of_key(places, id)))

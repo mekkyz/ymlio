@@ -248,10 +248,19 @@ impl Source {
                 return Ok(self);
             }
             Top::NoEnd => Failure::new(NO_END),
+            Top::Nothing if self.has_toml_at_top() => {
+                Failure::new("this page has TOML at the top, between two lines of +++, and ymlio only reads YAML there")
+            }
             Top::Nothing => Failure::new("this Markdown file has no YAML at the top")
                 .tip("it has to start with a line ---, and a second one ends the YAML"),
         };
         Err(failure.in_file(self.shown_name()))
+    }
+
+    /// As Hugo reads it.
+    fn has_toml_at_top(&self) -> bool {
+        let first = self.text.trim_start_matches('\u{feff}').lines().next();
+        first.is_some_and(|line| line.trim_end() == "+++")
     }
 
     /// The whole file with this YAML. An error if the YAML would end at another line then.
@@ -422,11 +431,15 @@ pub(crate) fn refuse_toml_file(name: &str) -> Result<()> {
 /// The tree of a TOML file, or the explanation of its mistake.
 fn valid_toml<'text>(name: &str, tree: Tree<'text>) -> Result<Tree<'text>> {
     tree.valid().map_err(|problem| {
+        let (code, message) = match problem.code {
+            "too-deep" => ("deep-toml", problem.to_string()),
+            _ => ("broken-toml", format!("this is not valid TOML: {problem}")),
+        };
         let cause = Cause {
-            code: "broken-toml",
+            code,
             ..Cause::from(&problem)
         };
-        let failure = Failure::new(format!("this is not valid TOML: {problem}")).in_file(name);
+        let failure = Failure::new(message).in_file(name);
         failure.because(cause).tip(problem.hint)
     })
 }

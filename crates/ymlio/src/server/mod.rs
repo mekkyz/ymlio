@@ -439,9 +439,10 @@ impl Server {
         let report = open
             .report
             .get_or_insert_with(|| (self.check)(text.as_bytes(), language, &self.ignored));
-        let fit = open
-            .fit
-            .get_or_insert_with(|| self.schemas.check(&uri, text, language.json()));
+        let fit = open.fit.get_or_insert_with(|| match language {
+            Language::Toml => Fit::default(),
+            Language::Yaml(json) => self.schemas.check(&uri, text, json),
+        });
         let of_lint = report.findings.iter().filter(|finding| finding.place.line - 1 == line);
         let of_lint: Vec<&Finding> = of_lint.collect();
         let of_validate = fit.findings.iter().filter(|finding| finding.place.line - 1 == line);

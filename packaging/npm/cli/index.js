@@ -13,6 +13,7 @@ const OPTIONS = {
   source: ["document"],
   paths: ["document"],
   set: ["create", "document", "replace", "yaml"],
+  assign: ["create", "document", "replace"],
   delete: ["document"],
 };
 
@@ -98,6 +99,14 @@ class Yaml {
     this.#change([`{"set": ${JSON.stringify(checkPath(path))}, "value": ${json(value)}}`], chosen);
   }
 
+  assign(path, values, options) {
+    if (!isPlain(values) || Array.isArray(values)) {
+      throw new TypeError('assign takes a path and an object, such as doc.assign("services.web", { replicas: 4 })');
+    }
+    const chosen = checkOptions("assign", options);
+    this.#change([`{"update": ${JSON.stringify(checkPath(path))}, "values": ${json(values)}}`], chosen);
+  }
+
   delete(path, options) {
     this.#change([`{"delete": ${JSON.stringify(checkPath(path))}}`], checkOptions("delete", options));
   }
@@ -177,8 +186,12 @@ function decode(bytes, name) {
 }
 
 function checkPath(path) {
-  if (typeof path === "string") return path;
-  throw new TypeError('a path is a string, such as "services.web.ports[0]"');
+  const isKey = (key) => typeof key === "string" || Number.isSafeInteger(key);
+  // every would jump over a hole in the array
+  if (typeof path === "string" || (Array.isArray(path) && Array.from(path).every(isKey))) return path;
+  throw new TypeError(
+    'a path is a string, such as "services.web.ports[0]", or an array of keys, each a string or a whole number',
+  );
 }
 
 /** JavaScript would say nothing about a typo in an option. */
@@ -205,7 +218,7 @@ function json(value, name = "the new value", parents = []) {
       return String(value);
     case "number":
       if (!Number.isFinite(value)) {
-        throw new RangeError(`${name} is NaN or Infinity, write ".nan" or ".inf" with { yaml: true }`);
+        throw new RangeError(`${name} is NaN or Infinity, set with { yaml: true } writes ".nan" or ".inf"`);
       }
       if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
         throw new RangeError(`${name} is a whole number above 2^53, which JavaScript rounds, write it as a BigInt such as 2n`);

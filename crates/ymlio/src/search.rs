@@ -149,10 +149,10 @@ struct Search<'call> {
     excluded: &'call [String],
     has_excluded: bool,
     has_only_yaml: bool,
+    /// The word ends with `.toml`.
+    has_toml: bool,
     /// The word ends with `.md` or a similar name.
     has_markdown: bool,
-    /// A pattern such as `*.toml` asks for TOML, a folder does not.
-    has_toml: bool,
     /// The pattern ends with `.json` or another ending of JSON.
     is_for_json: bool,
     /// The pattern does not name the folder of installed packages, so `**` leaves it out.
@@ -173,8 +173,8 @@ impl<'call> Search<'call> {
             excluded,
             has_excluded: false,
             has_only_yaml: false,
-            has_markdown: false,
             has_toml: false,
+            has_markdown: false,
             is_for_json: false,
             skips_installed: false,
             has_installed: false,
@@ -248,7 +248,6 @@ impl<'call> Search<'call> {
         for place in places {
             self.add_place(&place, false);
         }
-        self.has_toml = false;
         if self.has_only_yaml {
             // a folder such as x.yml can fit, and what is in it too
             let mut known = HashSet::new();
@@ -278,15 +277,12 @@ impl<'call> Search<'call> {
     }
 
     fn is_wanted(&self, name: &str) -> bool {
-        !self.has_only_yaml
-            || is_yaml_name(name)
-            || self.is_for_json && is_json_name(name)
-            || self.has_toml && is_toml_name(name)
+        !self.has_only_yaml || is_yaml_name(name) || self.is_for_json && is_json_name(name)
     }
 
-    /// A folder means only its YAML files, but a pattern can name Markdown files too.
+    /// A folder means only its YAML files, but a pattern can name TOML and Markdown files too.
     fn is_wanted_by_pattern(&self, name: &str) -> bool {
-        self.is_wanted(name) || self.has_markdown && is_markdown_name(name)
+        self.is_wanted(name) || self.has_toml && is_toml_name(name) || self.has_markdown && is_markdown_name(name)
     }
 
     /// Adds everything below a folder in the order of the names, but nothing below a link.

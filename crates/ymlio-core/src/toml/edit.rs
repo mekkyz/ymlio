@@ -3,6 +3,7 @@
 use super::data::Data;
 use super::packages::{is_for_dependencies, is_package, note_about_features, stands_beside_version};
 use super::packages::{place_in_order, place_of_requirement};
+use super::reader::DEEPEST;
 use super::rename::keys_of;
 use super::scalar::{NORMAL, Quotes, Type, is_bare_key, type_of, written, written_key};
 use super::{Origin, Statement, parse_toml};
@@ -96,6 +97,9 @@ fn compare(tree: &Tree, plan: &Plan, text: &str) -> Result<Checked> {
     let failed = |message: &str| Problem::new("other-data", message, MISTAKE);
     let after = parse_toml(text);
     if let Some(problem) = after.problems().first() {
+        if problem.code == "too-deep" {
+            return Err(Problem::new("too-deep", problem.message.clone(), ""));
+        }
         return Err(failed(&format!("the new text cannot be read: {}", problem.message)));
     }
     let data = Data::of(&after, root(&after)?);
@@ -460,6 +464,11 @@ fn add(tree: &Tree, path: &Path, value: &str, options: SetOptions, problem: Prob
         && value.data == Data::Single(Type::Text.name(), typed.to_string())
     {
         value = Value::text(typed, Quotes::of(beside), first_break(tree.text()));
+    }
+    // the last step is the value
+    if path.steps().len() > DEEPEST as usize + 1 {
+        let message = format!("more than {DEEPEST} tables are in each other");
+        return Err(Problem::new("too-deep", message, "use a shorter path"));
     }
     let mut expected = Data::of(tree, root(tree)?);
     if becomes_table {

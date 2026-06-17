@@ -52,10 +52,13 @@ impl Json {
     }
 }
 
-fn send(place: &Workplace, language: &str, fields: &str) -> Ran {
+fn request(language: &str, fields: &str) -> String {
     let version = env!("CARGO_PKG_VERSION");
-    let request = format!("{{\"version\": \"{version}\", \"language\": \"{language}\", {fields}}}");
-    place.run_with(&request, &["--library"])
+    format!("{{\"version\": \"{version}\", \"language\": \"{language}\", {fields}}}")
+}
+
+fn send(place: &Workplace, language: &str, fields: &str) -> Ran {
+    place.run_with(&request(language, fields), &["--library"])
 }
 
 /// The answer is one line of JSON and all that the program says.
@@ -272,13 +275,75 @@ fn the_type_of_a_value_decides_how_it_is_written() {
 }
 
 #[test]
+fn a_path_can_be_a_list_of_keys() {
+    let text = "a.b:\n  \"x\\\"y\": [1, {80: p, '*': s, \"\": e, \"it's\": q}]\n";
+    for (path, expected) in [
+        (r#"["a.b", "x\"y", 0]"#, "1"),
+        (r#"["a.b", "x\"y", 1, 80]"#, "p"),
+        (r#"["a.b", "x\"y", "1", "80"]"#, "p"),
+        (r#"["a.b", "x\"y", 1, "*"]"#, "s"),
+        (r#"["a.b", "x\"y", 1, ""]"#, "e"),
+        (r#"["a.b", "x\"y", 1, "it's"]"#, "q"),
+    ] {
+        let answer = question("get", text, "null", &format!("\"path\": {path}"));
+        assert_eq!(answer.at("value"), expected, "{path}");
+    }
+    let whole = question("paths", text, "null", "\"path\": []");
+    assert_eq!(whole.at("entries[1].path"), "\"a.b\".\"x\\\"y\"[1].80");
+    let steps = [
+        r#"{"set": ["a.b", "new.key"], "value": "[*]"}"#.to_string(),
+        r#"{"delete": ["a.b", "x\"y"]}"#.to_string(),
+    ];
+    assert_eq!(change(text, &steps, "").at("text"), "a.b:\n  new.key: \"[*]\"\n");
+    let toml = "[target.'cfg(unix)']\nlibc = \"1\"\n";
+    let answer = in_toml("get", toml, r#""path": ["target", "cfg(unix)", "libc"]"#);
+    assert_eq!(answer.at("value"), "1");
+    let missing = question("get", text, "null", r#""path": ["a.b", 7]"#);
+    assert!(missing.at("error.message").contains("there is nothing at \"a.b\".7"));
+}
+
+#[test]
+fn a_note_says_that_a_tag_stays() {
+    let text = "pass: !ENV PASS # why\nn: !!str 5\nl: !own [1]\n";
+    let answer = change(text, &[set_text("pass", "hunter2"), set_text("n", "6")], "");
+    assert_eq!(answer.at("text"), "pass: !ENV hunter2 # why\nn: !!str 6\nl: !own [1]\n");
+    let note = "a.yml: the tag in front of the old value stays, set with yaml=True writes the new value without it";
+    assert_eq!(answer.messages(), [note]);
+    assert_eq!(answer.at("notes[0].line"), "1");
+    let answer = change(text, &[set_text("pass", "x")], "yaml=True");
+    assert_eq!(answer.at("text"), text.replace("!ENV PASS", "x"));
+    assert!(!answer.messages().contains(&note.to_string()));
+}
+
+#[test]
+fn a_markdown_page_has_its_yaml_at_the_top() {
+    let page = "---\ntitle: Hello # one\ntags: [a]\n---\n# Hello\n\nport: {\n";
+    let on_page = |task: &str, text: &str, more: &str| {
+        let text = string(text);
+        ask(
+            &Workplace::new(&[]),
+            &format!("\"do\": \"{task}\", \"file\": \"page.md\", \"text\": {text}, \"document\": null, {more}"),
+        )
+    };
+    let title = on_page("get", page, r#""path": "title""#);
+    assert_eq!(title.at("value"), "Hello");
+    let steps = [set_text("title", "New"), set_text("tags[+]", "b"), set("draft", "true")].join(", ");
+    let steps = format!("\"steps\": [{steps}], \"create\": false, \"yaml\": false, \"replace\": false");
+    let changed = on_page("change", page, &steps);
+    let expected = "---\ntitle: New # one\ntags: [a, b]\ndraft: true\n---\n# Hello\n\nport: {\n";
+    assert_eq!(changed.at("text"), expected);
+    let without = on_page("get", "# Hello\n", r#""path": "title""#);
+    without.fails("page.md: this Markdown file has no YAML at the top", "null", false);
+}
+
+#[test]
 fn a_change_of_the_type_or_of_a_whole_map_needs_replace() {
     let text = "n: 3\nd: 2026-01-02\nw: true\nr: no\ne:\nm: {a: 1, b: 2}\nl:\n  - 1\nf: {}\nx: &x 4\ny: *x\nt: '5'\n";
     let is_a_text = |what: &str| {
         let way_out = match what.rsplit(' ').next() {
             Some("number") => "so pass a number, or a text with replace=True",
             Some("false") => "so pass True or False, or a text with replace=True",
-            _ => "yaml=True writes a date and replace=True a text",
+            _ => "set with yaml=True writes a date, and replace=True a text",
         };
         format!("{what} and the new value is a text, {way_out}")
     };
@@ -468,6 +533,38 @@ fn a_map_has_the_keys_from_its_merge_keys() {
 }
 
 #[test]
+fn a_very_deep_value_is_refused_also_with_a_small_stack() {
+    let place = Workplace::new(&[]);
+    let list = |levels: usize| format!("{}1{}", "[".repeat(levels), "]".repeat(levels));
+    assert_eq!(get(&list(100), "").at("value"), list(100));
+    assert!(get(&list(101), "").at("error.message").contains("too deep to read"));
+    let toml = in_toml("get", &format!("a = {}\n", list(51)), "\"path\": \"a\"");
+    toml.fails("a.toml: more than 50 tables are in each other (line 1)", "1", false);
+    for levels in [1000, 10_000] {
+        let around = |start: &str, end: &str| format!("a: {}1{}\n", start.repeat(levels), end.repeat(levels));
+        let chain = |link: &str| {
+            let lines =
+                (1..=300).map(|line| format!("x{line}: &x{line} {}\n", link.replace('0', &(line - 1).to_string())));
+            format!("x0: &x0 {{b: 1}}\n{}a: *x300\n", lines.collect::<String>())
+        };
+        for text in [
+            around("[", "]"),
+            around("{a: ", "}"),
+            chain("[*x0]"),
+            chain("{<<: *x0}"),
+        ] {
+            let fields = format!(
+                "\"do\": \"get\", \"file\": null, \"document\": null, \"path\": \"a\", \"text\": {}",
+                string(&text)
+            );
+            let ran = place.run_with_small_stack(&request("python", &fields), &["--library"]);
+            ran.says(0, &[]);
+            assert!(ran.output.contains("too deep to read"), "{}", ran.output);
+        }
+    }
+}
+
+#[test]
 fn a_value_that_is_there_already_changes_nothing() {
     let text = "a: 1.10\nb: 0x1F\nc: 2026-01-02\nd: True\ne:\nf: &f 1.10\ng: *f\nh: yes\n";
     for path in ["a", "b", "c", "d", "e", "f", "g"] {
@@ -494,6 +591,345 @@ fn a_value_that_is_there_already_changes_nothing() {
         let changed = change(text, &[set(path, value)], "").at("text");
         assert!(changed.lines().any(|found| found == line), "{changed}");
     }
+}
+
+const WEB: &str = "web:\n  image: a:1 # one\n  size: 1.10\n  restart: no\n  env: {A: x, B: y}  # two\n  ports:\n    - 80 # http\n  \
+                   pass: !ENV PASS\ne:\nl: [1]\n";
+
+#[track_caller]
+fn update(text: &str, path: &str, values: &str, arguments: &str) -> Json {
+    change(
+        text,
+        &[format!("{{\"update\": {path}, \"values\": {values}}}")],
+        arguments,
+    )
+}
+
+#[test]
+fn an_update_gives_several_keys_their_values() {
+    // what is the same stays as it is written, and new keys go to the end
+    let all = r#"{"image": "a:2", "size": 1.1, "restart": "no", "env": {"A": "x", "B": "y"}, "ports": [80], "pass": "PASS",
+                  "a.b": {"k": [1, "2"]}, "version": "3.10"}"#;
+    let answer = update(WEB, r#""web""#, all, "");
+    let new = "PASS\n  a.b:\n    k:\n      - 1\n      - \"2\"\n  version: \"3.10\"\n";
+    assert_eq!(answer.at("text"), WEB.replace("a:1", "a:2").replace("PASS\n", new));
+    let notes = ["a.yml: web.\"a.b\" is a new key", "a.yml: web.version is a new key"];
+    assert_eq!(answer.messages(), notes);
+    // a map in it is replaced and not joined
+    let answer = update(WEB, r#"["web"]"#, r#"{"env": {"A": "z"}, "pass": "geheim"}"#, "");
+    let expected = WEB
+        .replace(" {A: x, B: y}  # two", "  # two\n    A: z")
+        .replace("PASS", "geheim");
+    assert_eq!(answer.at("text"), expected);
+    assert!(
+        answer
+            .at("notes[0].message")
+            .contains("the tag in front of the old value stays")
+    );
+    assert_eq!(
+        update(WEB, r#""e""#, r#"{"a": 1}"#, "").at("text"),
+        WEB.replace("e:\n", "e:\n  a: 1\n")
+    );
+    assert_eq!(
+        update(WEB, "[]", r#"{"e": 5}"#, "").at("text"),
+        WEB.replace("e:\n", "e: 5\n")
+    );
+    assert_eq!(update(WEB, r#""web""#, "{}", "").at("text"), WEB);
+    let answer = update(WEB, r#""new.map""#, r#"{"a": 1, "b": 2}"#, "create=True");
+    assert_eq!(answer.at("text"), format!("{WEB}new:\n  map:\n    a: 1\n    b: 2\n"));
+    let two = "s:\n  a: {n: 1}\n  b: {n: 2, m: 3}\n";
+    let answer = update(two, r#""s[*]""#, r#"{"n": 5, "m": 6}"#, "");
+    assert_eq!(answer.at("text"), "s:\n  a: {n: 5, m: 6}\n  b: {n: 5, m: 6}\n");
+}
+
+#[test]
+fn an_update_does_everything_or_nothing() {
+    for (path, values, message, code) in [
+        (
+            r#""web""#,
+            r#"{"image": "x", "size": "5"}"#,
+            "web.size is a number and the new value is a text",
+            "other-type",
+        ),
+        (
+            r#""web""#,
+            r#"{"image": "x", "ports": 5}"#,
+            "web.ports is a list with 1 item",
+            "other-type",
+        ),
+        (r#""web""#, r#"{"size": 2, "iamge": "x"}"#, "iamge", "missing"),
+        (
+            r#""l""#,
+            r#"{"0": 5}"#,
+            "a.yml: l is a list, and only a map has keys",
+            "other-type",
+        ),
+        (
+            r#""web.image""#,
+            "{}",
+            "a.yml: web.image is a single value, and only a map has keys",
+            "other-type",
+        ),
+        (r#""cache""#, "{}", "there is nothing at cache", "missing"),
+        (r#""cache.a""#, r#"{"b": 1}"#, "create=True adds all of it", "missing"),
+    ] {
+        let answer = update(WEB, path, values, "");
+        assert_eq!(answer.at("error.code"), code, "{}", answer.0);
+        assert!(answer.at("error.message").contains(message), "{}", answer.0);
+    }
+    // the words about create and replace are only there if they help
+    for (text, path) in [
+        ("a: 1\n", "a.b"),
+        ("l: [{n: a}]\n", "l[n=x]"),
+        ("l: [1]\n", "l[5]"),
+        ("l: [1]\n", "l.x"),
+    ] {
+        let answer = update(text, &string(path), r#"{"v": 1}"#, "");
+        assert!(
+            answer.at("error.code") == "missing" && !answer.0.contains("create"),
+            "{}",
+            answer.0
+        );
+    }
+    let merged = "b: &b {n: 5}\nw:\n  <<: *b\n";
+    assert_eq!(update(merged, r#""w""#, r#"{"n": "x"}"#, "").at("error.code"), "alias");
+    for text in ["", "# only\n"] {
+        assert_eq!(
+            update(text, "[]", r#"{"e": 1}"#, "").at("text"),
+            format!("{text}e: 1\n")
+        );
+    }
+    let answer = update(WEB, r#""web""#, r#"{"size": "5", "ports": 5}"#, "replace=True");
+    assert!(answer.at("text").contains("  size: \"5\"\n") && answer.at("text").contains("  ports: 5"));
+}
+
+#[test]
+fn an_update_changes_one_map_of_one_document() {
+    let values = r#"{"k": 5, "m": 6}"#;
+    let two = "a: {k: 1}\n---\na: {m: 2}\n";
+    for path in [r#""a""#, r#""""#] {
+        let answer = update(two, path, values, "");
+        assert_eq!(answer.at("error.code"), "several-places", "{}", answer.0);
+    }
+    let step = format!("{{\"update\": \"a\", \"values\": {values}}}");
+    let answer = change_in("\"2\"", two, &[step], "");
+    assert_eq!(answer.at("text"), "a: {k: 1}\n---\na: {m: 6, k: 5}\n");
+    // only one of them has the map, and a key of the other one is no reason to change it
+    let answer = update("b: 1\n---\na: {m: 2}\n", r#""a""#, values, "");
+    assert_eq!(answer.at("text"), "b: 1\n---\na: {m: 6, k: 5}\n");
+    let answer = update("- k: 1\n", r#""[+]""#, values, "create=True");
+    let message = "a.yml: [+] is in a new item, and set adds it with all its keys at once";
+    assert_eq!(
+        (answer.at("error.message"), answer.at("error.code")),
+        (message.into(), "wrong-path".into())
+    );
+}
+
+#[test]
+fn an_update_finds_its_map_only_once() {
+    // the name chooses the item, and changes too
+    let text = "c:\n  - name: web # main\n    image: a:1\n  - name: log\n";
+    let answer = update(text, r#""c[name=web]""#, r#"{"name": "api", "image": "a:2"}"#, "");
+    assert_eq!(answer.at("text"), text.replace("web", "api").replace("a:1", "a:2"));
+    let chosen = STREAM.replace("web}", "web, a: 1}");
+    let step = r#"{"update": "[**].metadata", "values": {"name": "api", "a": 2}}"#.to_string();
+    let answer = change_in("\"Service/web\"", &chosen, &[step], "");
+    let expected = chosen.replace(
+        "Service\nmetadata: {name: web, a: 1}",
+        "Service\nmetadata: {name: api, a: 2}",
+    );
+    assert_eq!(answer.at("text"), expected);
+    // a line in an error is one of the text that the script has
+    let answer = update(
+        "a:\n  l: [1]\n  b: 1\n  b: 2\n",
+        r#""a""#,
+        r#"{"l": [1, 2, 3], "b": 3}"#,
+        "",
+    );
+    assert!(
+        answer.at("error.message").contains("on line 3 and on line 4"),
+        "{}",
+        answer.0
+    );
+    // two new keys are no typo of each other, and the key of a map can have no wrong dot
+    let env = r#"{"http_proxy": "x", "https_proxy": "x"}"#;
+    assert_eq!(
+        update("a: 1\n", "[]", env, "").at("text"),
+        "a: 1\nhttp_proxy: x\nhttps_proxy: x\n"
+    );
+    let labels = "app.kubernetes.io/name: x\n";
+    for arguments in ["", "create=True"] {
+        assert_eq!(
+            update(labels, "[]", r#"{"app": "z"}"#, arguments).at("text"),
+            format!("{labels}app: z\n")
+        );
+    }
+    for path in [r#""l[+].e""#, r#""/l/-""#] {
+        let answer = update("l: [{x: 1}]\n", path, r#"{"x": 2, "z": 1}"#, "create=True");
+        assert_eq!(answer.at("error.code"), "wrong-path", "{}", answer.0);
+    }
+    let many = (0..30)
+        .map(|number| format!("\"k{number}\": {number}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let answer = update("a: 1\n", r#""new.map""#, &format!("{{{many}}}"), "create=True");
+    let lines: String = (0..30).map(|number| format!("    k{number}: {number}\n")).collect();
+    assert_eq!(answer.at("text"), format!("a: 1\nnew:\n  map:\n{lines}"));
+}
+
+#[test]
+fn an_update_gives_an_alias_its_own_value() {
+    let text = "x: &b 1 # one\ny: *b\n";
+    assert_eq!(
+        update(text, "[]", r#"{"x": 2, "y": 1}"#, "").at("text"),
+        "x: &b 2 # one\ny: 1\n"
+    );
+    assert_eq!(
+        update(text, "[]", r#"{"x": 2, "y": 2}"#, "").at("text"),
+        "x: &b 2 # one\ny: *b\n"
+    );
+    let text = "base: &a\n  restart: always\nweb:\n  <<: *a\n  image: x\n";
+    let values = r#"{"base": {"restart": "never"}, "web": {"restart": "always", "image": "x"}}"#;
+    let answer = update(text, "[]", values, "").at("text");
+    assert_eq!(get(&answer, "").at("value"), values);
+    // the last one is a key that only << has brought
+    for (text, values) in [
+        (
+            "a:\n  env: &env {A: 1}\nb:\n  env: *env\n",
+            r#"{"a": {"env": {"A": 2}}, "b": {"env": {"A": 2}}}"#,
+        ),
+        (
+            "a:\n  env: &env {A: 1}\n  tag: 1\nb:\n  env: *env\n",
+            r#"{"a": {"env": {"A": 1}, "tag": 2}, "b": {"env": {"A": 1}}}"#,
+        ),
+        (
+            "a: &x 1\nb: {p: *x, q: &y 5}\nc: *y\n",
+            r#"{"a": 2, "b": {"p": 1, "q": 5}, "c": 5}"#,
+        ),
+        ("c:\n  a: &b {f: 1}\n  <<: *b\n", r#"{"a": {"z": 1}, "f": 1}"#),
+    ] {
+        let path = if text.starts_with("c:") { r#""c""# } else { "[]" };
+        let new = update(text, path, values, "").at("text");
+        for key in ["a", "b", "c", "f"] {
+            let wanted = question("get", values, "null", &format!("\"path\": \"{key}\""));
+            let path = if text.starts_with("c:") {
+                format!("c.{key}")
+            } else {
+                key.into()
+            };
+            if wanted.has("value") {
+                assert_eq!(get(&new, &path).at("value"), wanted.at("value"), "{new}");
+            }
+        }
+        assert_eq!(update(&new, path, values, "").at("text"), new);
+    }
+}
+
+#[test]
+fn an_update_of_all_entries_leaves_equal_values() {
+    let text = "s:\n  a:\n    v: 1.10 # c\n    e: {x: 'q'}\n    d: 2026-01-02\n  b:\n    v: 2\n";
+    let answer = update(
+        text,
+        r#""s[*]""#,
+        r#"{"v": 1.1, "e": {"x": "q"}, "d": "2026-01-02"}"#,
+        "",
+    );
+    let new = "    v: 1.1\n    e:\n      x: q\n    d: \"2026-01-02\"\n";
+    assert_eq!(answer.at("text"), text.replace("    v: 2\n", new));
+    let two = "s: {a: 1}\n---\ns: {a: {r: 1}, b: {}}\n";
+    let step = r#"{"update": "s[*]", "values": {"r": 5}}"#.to_string();
+    let answer = change_in("\"2\"", two, &[step], "");
+    assert_eq!(answer.at("text"), "s: {a: 1}\n---\ns: {a: {r: 5}, b: {r: 5}}\n");
+    // where the map is missing, and where << brings it
+    let text = "a:\n  r: {c: 1}\nb:\n  x: 1\n";
+    let answer = update(text, r#""[*].r""#, r#"{"c": 2}"#, "");
+    assert_eq!(answer.at("error.code"), "missing");
+    assert!(answer.at("error.message").contains("b.r"), "{}", answer.0);
+    let answer = update(text, r#""[*].r""#, r#"{"c": 2, "m": 3}"#, "create=True");
+    let expected = "a:\n  r: {c: 2, m: 3}\nb:\n  x: 1\n  r:\n    c: 2\n    m: 3\n";
+    assert_eq!(answer.at("text"), expected);
+    let text = "s:\n  base: &b\n    restart: always\n  web:\n    <<: *b\n    image: x\n";
+    let answer = update(text, r#""s[*]""#, r#"{"restart": "never"}"#, "");
+    assert_eq!(answer.at("text"), text.replace("always", "never"));
+    // a key that one of them has is no typo in another one
+    let text = "a: {http_proxy: x, https_proxy: x}\nb: {http_proxy: x}\n";
+    let answer = update(text, r#""[*]""#, r#"{"https_proxy": "z"}"#, "");
+    let expected = "a: {http_proxy: x, https_proxy: z}\nb: {http_proxy: x, https_proxy: z}\n";
+    assert_eq!(answer.at("text"), expected);
+    let nested = "spec:\n  n: 1\n  t:\n    spec: {n: 1}\n";
+    let answer = update(nested, r#""[**].spec""#, r#"{"t": {"spec": {"n": 2}}}"#, "");
+    let message = "a.yml: spec.t.spec is inside of spec, so both cannot get new values";
+    assert_eq!(answer.messages(), [message]);
+    let answer = update(nested, r#""[**].spec""#, r#"{"n": 2}"#, "");
+    assert_eq!(answer.at("text"), nested.replace("n: 1", "n: 2"));
+    let deep = "a:\n  r: {c: 1}\nb:\n  r: {m: 1}\n";
+    let answer = update(deep, r#""[**].r""#, r#"{"c": 1, "m": 2}"#, "");
+    assert_eq!(answer.at("text"), "a:\n  r: {c: 1, m: 2}\nb:\n  r: {m: 2, c: 1}\n");
+}
+
+#[test]
+fn a_map_of_javascript_has_its_numbers_first() {
+    let text = "r:\n  default: 1.10 # why\n  404: x\n  200: y\n";
+    let step = r#"{"set": "r", "value": {"200": "y", "404": "x", "default": 1.1}}"#;
+    let fields = format!(
+        "\"do\": \"change\", \"file\": null, \"text\": {}, \"document\": null, \"steps\": [{step}], \"create\": false, \
+         \"yaml\": false, \"replace\": false",
+        string(text)
+    );
+    let place = Workplace::new(&[]);
+    assert_eq!(ask_in("javascript", &place, &fields).at("text"), text);
+    assert!(ask_in("python", &place, &fields).at("text") != text);
+}
+
+#[test]
+fn a_note_shows_no_comment() {
+    for (file, text) in [
+        ("a.json", "{\"a\": {\n  // geheim\n  \"b\": 1 /* geheim */\n}}\n"),
+        ("a.yml", "a:\n  # geheim\n\n  b: 1 # geheim\n  c: 2 # geheim\n"),
+        ("a.toml", "a = [\n  1, # geheim\n]\n"),
+    ] {
+        let fields = format!(
+            "\"do\": \"change\", \"file\": \"{file}\", \"text\": {}, \"document\": null, \"steps\": [{}], \"create\": false, \
+             \"yaml\": false, \"replace\": false",
+            string(text),
+            set("a", "[2]")
+        );
+        let answer = ask(&Workplace::new(&[]), &fields);
+        assert!(answer.has("notes[0]"), "{}", answer.0);
+        assert!(!answer.messages().concat().contains("geheim"), "{}", answer.0);
+    }
+}
+
+#[test]
+fn an_update_works_in_toml() {
+    let text = "[project]\nname = \"shop\" # one\nversion = \"1.0\"\n\n[project.urls]\nhome = \"x\"\n";
+    let values = r#"{"version": "2.0", "urls": {"home": "x"}, "keywords": ["a"]}"#;
+    let step = format!("{{\"update\": \"project\", \"values\": {values}}}");
+    let expected = text.replace("\"1.0\"\n", "\"2.0\"\nkeywords = [\"a\"]\n");
+    assert_eq!(change_toml(text, &step, "").at("text"), expected);
+}
+
+#[test]
+fn a_map_that_is_there_already_stays_as_it_is() {
+    let text = "a:\n  # one\n  b: 1.10\n  c: [no, 'x', 0x1F]  # two\n  d: &d {e: 2026-01-02}\nf: *d\n";
+    for path in ["", "a", "a.c", "a.d"] {
+        let value = get(text, path).0;
+        let value = value
+            .trim_end()
+            .strip_prefix("{\"value\": ")
+            .unwrap()
+            .strip_suffix('}')
+            .unwrap();
+        let changed = change(text, &[set(path, value)], "");
+        assert_eq!(
+            (changed.at("text"), changed.at("notes")),
+            (text.into(), "[]".into()),
+            "{path}"
+        );
+    }
+    // another order is another text
+    let changed = change("a: {b: 1, c: 2}\n", &[set("a", r#"{"c": 2, "b": 1}"#)], "");
+    assert_eq!(changed.at("text"), "a:\n  c: 2\n  b: 1\n");
 }
 
 #[test]
@@ -1072,7 +1508,7 @@ fn json_with_comments_keeps_them() {
         };
         let expected = text.replace("1,", "2,").replace("[]", "[\"x\"]");
         assert_eq!(change(set("a", "2")), expected);
-        // a comment at the top can be about the whole file
+        // the comment at the top can be about the whole file
         assert_eq!(change(delete("a")), "{\n  // one\n  \"b\": [\"x\"],\n}\n");
     }
     // in a .yml file, the comment is a part of the key below it

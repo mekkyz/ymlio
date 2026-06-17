@@ -38,6 +38,8 @@ def install(*arguments, python=sys.executable):
     subprocess.run([*pip, *arguments, *WHEELS.iterdir()], check=True)
 
 
+# only a release writes the right file
+registries.LICENSE_FILES["THIRD-PARTY-LICENSES"] = ROOT / "LICENSE"
 registries.wheel(VERSION, TARGET, PROGRAM, (ROOT / "target" / "debug" / PROGRAM).read_bytes(), WHEELS)
 install("--target", str(SITE))
 sys.path.insert(0, str(SITE))
@@ -165,10 +167,51 @@ class Document(Case):
         other.save()
         self.assertEqual(self.read("a.yml"), "a: 1\nb: 2\n")
 
-    def test_a_path_is_a_text(self):
-        doc = ymlio.Yaml("a: 1\n")
+    def test_a_path_is_a_text_or_a_list_of_keys(self):
+        doc = ymlio.Yaml("a.b:\n  x y: [1, 2]\n")
+        self.assertEqual((doc.get(["a.b", "x y", 1]), doc.source(("a.b", "x y"))), (2, "[1, 2]"))
+        self.assertEqual((doc.get([]), len(doc.paths(["a.b"]))), ({"a.b": {"x y": [1, 2]}}, 2))
+        self.assertEqual(doc.get(["a.b", "[*]"], "none"), "none")
+        doc.set(["a.b", "x y", 0], 3)
+        doc.set(["a.b", "c.d"], "e")
+        doc.delete(["a.b", "x y", 1])
+        self.assertEqual(doc.text, "a.b:\n  x y: [3]\n  c.d: e\n")
         for action in [doc.get, doc.source, doc.paths, doc.delete, lambda path: doc.set(path, 1)]:
-            self.assertIn("a path is a str", str(self.stops(TypeError, action, 5)))
+            for wrong in [5, None, ["a.b", True], ["a.b", ["x y"]], {"a.b"}, pathlib.Path("a.b")]:
+                self.assertIn("a path is a str", str(self.stops(TypeError, action, wrong)))
+
+    def test_update_is_like_the_one_of_a_dict(self):
+        text = "a:\n  b: 1.10 # one\n  c: {d: 'x'}  # two\n  e: [1]\n"
+        doc = ymlio.Yaml(text)
+        whole = doc.get("a")
+        doc.update("a", whole)
+        self.assertEqual((doc.text, doc.notes), (text, []))
+        whole.update(b=2, f="3.10")
+        doc.update(["a"], whole)
+        self.assertEqual(doc.text, text.replace("1.10", "2") + '  f: "3.10"\n')
+        self.assertEqual(doc.get("a"), whole)
+        before = doc.text
+        self.assertEqual(self.stops(ymlio.Problem, doc.update, "a", {"b": 3, "e": "x"}).code, "other-type")
+        self.stops(ymlio.Missing, doc.update, "x.y", {"z": 1})
+        for wrong in [None, [("b", 3)], "b", {3: "b"}, {"b": 3, "g": {1, 2}}]:
+            self.stops(TypeError, doc.update, "a", wrong)
+        endless = {"b": 3}
+        endless["g"] = [endless]
+        self.assertIn("contains itself", str(self.stops(ValueError, doc.update, "a", endless)))
+        self.assertEqual(doc.text, before)
+        doc.update("a", {"e": "x"}, replace=True)
+        doc.update("x.y", {"z": 1}, create=True)
+        self.assertEqual((doc.get("a.e"), doc.get("x")), ("x", {"y": {"z": 1}}))
+        doc = ymlio.Yaml(STREAM)
+        doc.update("", {"replicas": 7}, document=2)
+        self.assertEqual(doc.get("replicas", document=2), 7)
+
+    def test_the_top_of_a_markdown_page(self):
+        self.write("page.md", "---\ntitle: Hello\n---\n# Hello\n\na: {\n")
+        doc = ymlio.open("page.md")
+        doc.set("title", doc.get("title") + " you")
+        doc.save()
+        self.assertEqual(self.read("page.md"), "---\ntitle: Hello you\n---\n# Hello\n\na: {\n")
 
     def test_one_of_several_documents(self):
         for document, value in [(1, 1), ("Deployment/web", 1), (2, 2)]:

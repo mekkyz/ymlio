@@ -262,6 +262,7 @@ pub(super) struct After {
     pub(super) text: String,
     pub(super) changes: Vec<Change>,
     pub(super) notes: Vec<Note>,
+    /// For the modules.
     /// For `--format json`.
     pub(super) report: Option<Report>,
 }

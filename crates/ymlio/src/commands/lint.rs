@@ -36,7 +36,7 @@ twice, aliases without an anchor and invisible characters. Each finding says
 what happens and how to fix it.
 
 If you name a folder, all .yml and .yaml files in it and below it are checked.
-A pattern such as '**/*.json' finds JSON files, and '**/*.toml' TOML files.
+A pattern such as '**/*.json' or '**/*.toml' finds JSON or TOML files.
 The exit code is 1 if something is found, so a build server can stop there.
 In a Markdown file, the YAML at the top is checked.
 

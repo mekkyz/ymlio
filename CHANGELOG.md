@@ -18,7 +18,7 @@ The most important changes:
 - `require("@ymlio/cli")` or `import` does the same [from JavaScript](docs/javascript.md). The module comes with `npm install @ymlio/cli`,
   has types for TypeScript and needs Node 18 or newer. It is new too.
 - Both also read and change [TOML files](docs/toml.md) such as `pyproject.toml`, and JSON with comments such as `tsconfig.json`, with the
-  same calls.
+  same calls. In a Markdown file, only the YAML at the top is read and changed.
 - `get`, `paths`, `set`, `delete` and `lint` also read [TOML files](docs/toml.md) such as `Cargo.toml`, with the same paths.
 
 A script for 1.0 works with 1.5 too, with the exceptions of the versions before and [two more](docs/stability.md): a file with the name
@@ -28,6 +28,9 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 
 - In the modules for Python and JavaScript, an error has the line and a `code` such as `missing` or `other-type`, which stays also when a
   message changes.
+- There, a path can also be a list of keys, such as `["services", name, "image"]`, for a key in a variable or with a dot.
+- `doc.update(path, {...})` in Python and `doc.assign(path, {...})` in JavaScript give several keys of a map their values at once. What is
+  the same stays as it is written.
 - `diff` compares [TOML files](docs/toml.md#compare-two-versions) by meaning, also in `git diff`, and `log` shows
   [who changed a value](docs/toml.md#who-changed-a-version) in one, also if the file was YAML before.
 - `sort` puts the keys of a table in a TOML file in order, as in `ymlio sort Cargo.toml dependencies`, with their comments. A blank line ends
@@ -86,6 +89,7 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 - `ymlio validate` no longer calls a value empty that ytt fills in, as in `name: #@ data.values.name`, and nothing missing in such a file.
 - In the tests of kuttl and Chainsaw, such as `01-assert.yaml`, `ymlio validate` calls nothing missing, and an expression such as
   `(length(spec.containers))` is no unknown key.
+- `merge` leaves a file with more than 100 levels to git at once. On Windows, a file with some thousand levels stopped the program.
 
 ## 1.4, not released yet
 

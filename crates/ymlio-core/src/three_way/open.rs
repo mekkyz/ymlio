@@ -3,7 +3,7 @@
 //! If somebody chooses ours at a place, theirs gets the lines of the base there, as if it had changed nothing. Then the merge and
 //! its proof are the usual ones.
 
-use super::edits::{Entry, Version, starts_below};
+use super::edits::{DEEPEST, Entry, Version, starts_below};
 use crate::address::Address;
 use crate::path::{Step, Typed};
 use crate::tree::{Kind, NodeId};
@@ -88,8 +88,11 @@ fn zip<One, Two>([a, b, c]: [One; 3], [x, y, z]: [Two; 3]) -> [(One, Two); 3] {
 }
 
 impl Finder<'_, '_> {
-    /// Compares the entries of three blocks, which start behind the lines `tops`. False if one of them is no block.
+    /// Compares the entries of three blocks, which start behind the lines `tops`. False if one of them is no block or too deep.
     fn compare(&mut self, values: [NodeId; 3], tops: [usize; 3], place: &[Typed]) -> bool {
+        if place.len() > DEEPEST {
+            return false;
+        }
         let values = zip(self.versions, values);
         let kinds = values.map(|(version, value)| version.tree.node(value).kind);
         let [Some(base), Some(ours), Some(theirs)] = values.map(|(version, value)| version.entries(value)) else {

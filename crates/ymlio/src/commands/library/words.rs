@@ -76,6 +76,10 @@ pub(super) fn without_values(mut failure: Failure, path: &str) -> Failure {
             "" => continue,
             "broken" => format!("this is not valid YAML (line {})", line.unwrap_or(1)),
             "broken-toml" => format!("this is not valid TOML (line {})", line.unwrap_or(1)),
+            "deep-toml" => {
+                let limit = message.text.rsplit(": ").next().unwrap_or_default();
+                format!("{limit} (line {})", line.unwrap_or(1))
+            }
             "broken-value" => format!("{start}the new value is not valid YAML"),
             "other-comment" => format!("{start}a comment would be lost"),
             "unknown-alias" => format!("{start}an alias has no anchor before it"),
@@ -160,7 +164,9 @@ pub(super) fn error_text(message: &Message, language: Language) -> String {
 pub(super) fn note_text(note: &Note, language: Language) -> String {
     let yaml = language.switch("yaml");
     // a comment comes last, and so does a tip for the shell
-    let ends = [": #", ", and in bash"].iter().filter_map(|end| note.message.find(end));
+    let ends = [": #", ": //", ": /*", ", and in bash"]
+        .iter()
+        .filter_map(|end| note.message.find(end));
     let text = ends.min().and_then(|end| note.message.get(..end));
     let text = text.unwrap_or(&note.message);
     match note.advice {

@@ -472,3 +472,32 @@ fn a_table_gets_another_name_in_all_its_headers() {
     let message = "b/Cargo.toml: project.name cannot be renamed: the key version is there already, on line 3";
     place.run(&there).says(2, &[message]);
 }
+
+#[test]
+fn very_many_levels_are_refused_also_with_a_small_stack() {
+    let deep = format!("a = {}1{}\n", "{a = ".repeat(190), "}".repeat(190));
+    let place = Workplace::new(&[("a.toml", "x = 1\n"), ("deep.toml", &deep)]);
+    let path = vec!["b"; 3000].join(".");
+    for arguments in [
+        &["set", "a.toml", &path, "1", "--create"][..],
+        &["set", "deep.toml", "b", "1"],
+    ] {
+        let ran = place.run_with_small_stack("", arguments);
+        ran.says(2, &["more than 50 tables are in each other"]);
+    }
+    assert_eq!(
+        (place.read("a.toml"), place.read("deep.toml")),
+        ("x = 1\n".into(), deep)
+    );
+    // the path and the new value together, and a file that is valid for others
+    let path = vec!["b"; 51].join(".");
+    let ran = place.run(&["set", "a.toml", &path, "[1]", "--create"]);
+    ran.says(2, &["error: a.toml: more than 50 tables are in each other\n"]);
+    assert!(!ran.messages.contains("mistake"), "{}", ran.messages);
+    let ran = place.run(&["get", "deep.toml", "a"]);
+    ran.says(
+        2,
+        &["error: deep.toml: line 1, column 256: more than 50 tables are in each other\n"],
+    );
+    place.run(&["set", "a.toml", &path, "1", "--create"]).says(0, &[]);
+}

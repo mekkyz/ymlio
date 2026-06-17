@@ -93,8 +93,8 @@ fn run(call: &Call) -> Result<Answer> {
     // looked up in the file of today, so that they mean the same as in every other command
     if let Some(wanted) = wanted.as_ref().filter(|wanted| is_resolved_today(wanted)) {
         let source = Source::read(call, &named.file)?;
-        let whole = |failure| source.or_needs_whole(failure, &call.command());
-        let tree = source.any_tree().map_err(whole)?;
+        let tree = source.any_tree();
+        let tree = tree.map_err(|failure| source.or_needs_whole(failure, &call.command()))?;
         let (document, path) = choice.one(call, &source, &tree, wanted)?;
         if named.line.is_some() && tree.find(document, &path).is_err() {
             // the key appears twice, so only the line is exact

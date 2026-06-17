@@ -947,3 +947,22 @@ mod editing {
         assert_eq!(place.read("post.md"), post() + "more\n");
     }
 }
+
+#[test]
+fn toml_at_the_top_is_named() {
+    let page = "+++\r\ntitle = \"Hello\"\r\n+++\r\n\r\n# Hello\r\n";
+    let place = Workplace::new(&[("page.md", page)]);
+    let message =
+        "error: page.md: this page has TOML at the top, between two lines of +++, and ymlio only reads YAML there";
+    for command in [
+        vec!["get", "page.md", "title"],
+        vec!["set", "page.md", "title", "Hi"],
+        vec!["delete", "page.md", "title"],
+        vec!["rename", "page.md", "title", "name"],
+    ] {
+        place.run(&command).says(2, &[message]);
+    }
+    let note = "note: page.md has no YAML at the top and is left out";
+    place.run(&["get", "*.md", "title"]).says(0, &[note]);
+    assert_eq!(place.read("page.md"), page);
+}

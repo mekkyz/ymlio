@@ -27,6 +27,8 @@ root, version, program, output = sys.argv[1:]
 sys.dont_write_bytecode = True
 sys.path.insert(0, root + "/packaging")
 import registries
+# only a release writes the right file
+registries.LICENSE_FILES["THIRD-PARTY-LICENSES"] = registries.ROOT / "LICENSE"
 data = pathlib.Path(root, "target/debug", program).read_bytes()
 target = next(name for name, (system, chip, _) in registries.TARGETS.items() if f"{system}-{chip}" == "${SYSTEM}")
 registries.npm(version, {target: (program, data)}, pathlib.Path(output))
@@ -153,6 +155,51 @@ test("values of JavaScript and their text", () => {
   }
 });
 
+test("a path can be a list of keys", () => {
+  const doc = new ymlio.Yaml("a.b:\n  x y: [1, 2]\n");
+  assert.deepEqual([doc.get(["a.b", "x y", 1]), doc.source(["a.b", "x y"])], [2, "[1, 2]"]);
+  assert.deepEqual([doc.get([]), doc.paths(["a.b"]).length], [{ "a.b": { "x y": [1, 2] } }, 2]);
+  assert.equal(doc.get(["a.b", "[*]"], { default: "none" }), "none");
+  doc.set(["a.b", "x y", 0], 3);
+  doc.set(["a.b", "c.d"], "e");
+  doc.delete(["a.b", "x y", 1]);
+  assert.equal(doc.text, "a.b:\n  x y: [3]\n  c.d: e\n");
+});
+
+test("assign is like Object.assign", () => {
+  const text = "a:\n  b: 1.10 # one\n  c: {d: 'x'}  # two\n  e: [1.0]\n";
+  const doc = new ymlio.Yaml(text);
+  const whole = doc.get("a");
+  doc.assign("a", whole);
+  assert.deepEqual([doc.text, doc.notes], [text, []]);
+  Object.assign(whole, { b: 2, f: "3.10" });
+  doc.assign(["a"], whole);
+  assert.equal(doc.text, `${text.replace("1.10", "2")}  f: "3.10"\n`);
+  assert.deepEqual(doc.get("a"), whole);
+  const before = doc.text;
+  assert.equal(stops(ymlio.Problem, () => doc.assign("a", { b: 3, e: "x" })).code, "other-type");
+  stops(ymlio.Missing, () => doc.assign("x.y", { z: 1 }));
+  for (const wrong of [undefined, null, [["b", 3]], "b", new Map([["b", 3]]), { b: undefined }]) {
+    stops(TypeError, () => doc.assign("a", wrong));
+  }
+  assert.match(stops(TypeError, () => doc.assign("a", { b: "3" }, { yaml: true })).message, /takes only options/);
+  assert.equal(doc.text, before);
+  doc.assign("a", { e: "x" }, { replace: true });
+  doc.assign("x.y", { z: 1 }, { create: true });
+  assert.deepEqual([doc.get("a.e"), doc.get("x")], ["x", { y: { z: 1 } }]);
+  const stream = new ymlio.Yaml(STREAM);
+  stream.assign("", { replicas: 7 }, { document: 2 });
+  assert.equal(stream.get("replicas", { document: 2 }), 7);
+});
+
+test("the top of a Markdown page", () => {
+  write("page.md", "---\ntitle: Hello\n---\n# Hello\n\na: {\n");
+  const doc = ymlio.open("page.md");
+  doc.set("title", `${doc.get("title")} you`);
+  doc.save();
+  assert.equal(read("page.md"), "---\ntitle: Hello you\n---\n# Hello\n\na: {\n");
+});
+
 test("a key with the name of something in JavaScript", () => {
   const doc = new ymlio.Yaml('__proto__: {x: .nan}\nconstructor: 1\n"\\0": 2\n');
   const value = doc.get("");
@@ -199,8 +246,10 @@ test("wrong arguments, which JavaScript would ignore", () => {
     () => doc.get(5),
     () => doc.source(),
     () => doc.paths(null),
-    () => doc.delete(["a"]),
+    () => doc.delete(["a", 1.5]),
+    () => doc.delete(["a", ["b"]]),
     () => doc.set(undefined, 1),
+    () => doc.set(["a", undefined], 1),
   ]) {
     assert.match(stops(TypeError, wrong).message, /a path is a string/);
   }

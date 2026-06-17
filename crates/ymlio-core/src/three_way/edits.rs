@@ -9,6 +9,9 @@ use crate::tree::{Kind, NodeId, Style, Tree};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+/// The proof reads no more levels either.
+pub(super) const DEEPEST: usize = 100;
+
 pub(super) fn refuse(reason: impl Into<String>) -> Problem {
     Problem::new("not-merged", reason, "")
 }
@@ -462,6 +465,9 @@ impl Edits<'_, '_> {
     }
 
     fn compare(&mut self, old: &[Entry], new: &[Entry], depth: usize) -> Result<()> {
+        if depth > DEEPEST {
+            return Err(refuse(format!("the files have more than {DEEPEST} levels")));
+        }
         let names =
             |entries: &[Entry]| -> HashSet<String> { entries.iter().map(|entry| entry.name.to_string()).collect() };
         let (old_names, new_names) = (names(old), names(new));

@@ -9,8 +9,8 @@ use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, Token, Tok
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// Tables in tables. Real files need fewer than ten.
-pub(super) const DEEPEST: u32 = 200;
+/// Tables in tables. Real files need fewer than ten, and each one takes a part of the stack.
+pub(super) const DEEPEST: u32 = 50;
 
 /// Reads a text as TOML. Always returns a tree, a mistake is in [`Tree::problems`].
 pub(crate) fn parse_toml(text: &str) -> Tree<'_> {
@@ -52,9 +52,9 @@ pub(crate) fn parse_toml(text: &str) -> Tree<'_> {
         lines: OnceLock::new(),
         anchors: OnceLock::new(),
         comments: OnceLock::new(),
+        line_marks: OnceLock::new(),
         large_maps: OnceLock::new(),
         large_lists: OnceLock::new(),
-        line_marks: OnceLock::new(),
         first_line_end: OnceLock::new(),
     }
 }

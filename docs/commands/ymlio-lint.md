@@ -10,7 +10,7 @@ If a file cannot be read, the line, the reason and a possible repair are shown. 
 
 In all other files it finds values that programs read differently than people: words such as no and on without quotes, versions such as `1.10` that become `1.1`, numbers with a zero at the start, times that become numbers, keys that appear twice, aliases without an anchor and invisible characters. Each finding says what happens and how to fix it.
 
-If you name a folder, all `.yml` and `.yaml` files in it and below it are checked. A pattern such as `**/*.json` finds JSON files, and `**/*.toml` TOML files. The exit code is 1 if something is found, so a build server can stop there. In a Markdown file, the YAML at the top is checked.
+If you name a folder, all `.yml` and `.yaml` files in it and below it are checked. A pattern such as `**/*.json` or `**/*.toml` finds JSON or TOML files. The exit code is 1 if something is found, so a build server can stop there. In a Markdown file, the YAML at the top is checked.
 
 A comment allows a value that is right as it is:
 

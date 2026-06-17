@@ -26,14 +26,38 @@ services:
 const ymlio = require("@ymlio/cli"); // or: import * as ymlio from "@ymlio/cli"
 
 const doc = ymlio.open("compose.yml");
-doc.set("services.web.image", "nginx:1.29");
+const image = doc.get("services.web.image");
+doc.set("services.web.image", image.replace("1.27", "1.29"));
+doc.save();
+```
+
+Only `save` writes the file, and only this line has changed:
+
+<!-- now: compose.yml -->
+```yaml
+services:
+  web:
+    image: nginx:1.29 # the page
+    replicas: 3
+    ports:
+      - 8080:80
+  db:
+    image: postgres:17
+```
+
+## More changes
+
+`paths` finds values, and each entry has the `path` to change:
+
+```js
+for (const { path, value } of doc.paths("services[*].image")) {
+  if (value.startsWith("postgres:")) doc.set(path, "postgres:18");
+}
 doc.set("services.web.replicas", 4);
 doc.set("services.web.ports[+]", "8443:443"); // a new item at the end of the list
 doc.set("services[*].restart", "no"); // at every service, also where it is missing
 doc.save();
 ```
-
-Only `save` writes the file. Now it is:
 
 <!-- now: compose.yml -->
 ```yaml
@@ -46,12 +70,23 @@ services:
       - 8443:443
     restart: "no"
   db:
-    image: postgres:17
+    image: postgres:18
     restart: "no"
 ```
 
-`doc.delete("services.db")` would remove a service, with everything below it. No call returns a promise, so you need no `await`. To write
-another file, use `fs.writeFileSync(other, doc.text)`.
+If a key is in a variable or has a dot, write the path as an array of keys. Nothing in it has a special meaning, and a number is the place
+in a list:
+
+```js
+const name = "web";
+console.log(doc.get(["services", name, "ports", 0]));
+```
+
+```text
+8080:80
+```
+
+`doc.delete("services.db")` would remove a service, with everything below it. No call returns a promise, so you need no `await`.
 
 ## If you know the package yaml
 
@@ -60,12 +95,19 @@ writes the text `no` without quotes, which programs with YAML 1.1 read as false.
 
 | yaml | ymlio |
 |---|---|
-| `const doc = YAML.parseDocument(text)` | `const doc = ymlio.open("compose.yml")` |
-| `doc.getIn(["services", "web", "image"])` | `doc.get("services.web.image")` |
+| `const doc = YAML.parseDocument(text)` | `const doc = new ymlio.Yaml(text)`, or `ymlio.open("compose.yml")` |
+| `doc.toJS()` | `doc.get("")` |
+| `doc.getIn(["services", name, "image"])` | `doc.get(["services", name, "image"])` |
+| `doc.hasIn(["services", "db"])` | `"db" in doc.get("services")` |
 | `doc.setIn(["services", "web", "image"], "nginx:1.29")` | `doc.set("services.web.image", "nginx:1.29")` |
 | `doc.addIn(["services", "web", "ports"], "8443:443")` | `doc.set("services.web.ports[+]", "8443:443")` |
 | `doc.deleteIn(["services", "db"])` | `doc.delete("services.db")` |
 | `fs.writeFileSync("compose.yml", doc.toString())` | `doc.save()` |
+| `fs.writeFileSync("other.yml", doc.toString())` | `fs.writeFileSync("other.yml", doc.text)` |
+| `YAML.parseAllDocuments(text)` | `ymlio.open("k8s.yml")`, and [`document` names one](#several-documents) |
+
+What `get` gives is a copy. A change in it only counts after `set` or `assign`. A new key comes at the end of its map.
+[`ymlio sort`](commands/ymlio-sort.md) puts the keys of a map in order.
 
 ## What a value becomes
 
@@ -81,7 +123,7 @@ console.log(doc.source("services.db"));
 ```
 
 ```text
-image: postgres:17
+image: postgres:18
 restart: "no"
 version: "3.10"
 size: 1.5
@@ -92,17 +134,40 @@ environment:
   PORT: "5432"
 ```
 
-A list or an object replaces everything that was at the path. A comment inside can go with the old entries, and `doc.notes` names its line.
-So do not read a whole map, change it and write it back. Name the one entry: `services.db.environment.PORT`.
+With `set`, a list or an object replaces everything that was at the path. A comment inside can go with the old entries, and then
+`doc.notes` says so. To change only some keys of a map, use `assign`, which works like `Object.assign`:
+
+```js
+const env = doc.get("services.db.environment");
+env.PORT = "5433";
+env.TZ = "UTC";
+doc.assign("services.db.environment", env);
+console.log(doc.source("services.db.environment"));
+```
+
+```text
+LANG: C
+PORT: "5433"
+TZ: UTC
+```
+
+What is the same stays as it is written, with its comments, and new keys go to the end. A key that is not in the object stays too. If one
+of the values cannot be written, none is.
+
+A list or an object inside that is different, or has its keys in another order, is replaced as a whole: its comments go, `1.10` becomes
+`1.1`, and a date becomes a text. To keep them, name the inner map in the path, as above.
+
+A tag of your own programs, such as `!ENV` in `password: !ENV PASSWORD`, stays in front of the new value, and a note says so. With
+`{ yaml: true }` in `set`, the new value comes without it.
 
 `undefined`, a `Date`, a `Map` or a function is an error and never left out in silence. So is a whole number above
 `Number.MAX_SAFE_INTEGER`, because JavaScript has rounded it already. Write it as a `BigInt`, such as `12345678901234567890n`.
 
 ## Read values
 
-`get` gives a string, a number, `true`, `null`, a list or an object. It is a copy, so only `set` changes the document. If the path is not
-there, you get `default`, or without it an error. A key with nothing behind it is there, and gives `null`. `paths` lists the single values
-at a path and below it:
+`get` gives a string, a number, `true`, `null`, a list or an object. It is a copy, so a change in it does not change the document. If the
+path is not there, you get `default`, or without it an error. A key with nothing behind it is there, and gives `null`. `paths` lists the
+single values at a path and below it:
 
 ```js
 console.log(doc.get("services.web.replicas") + 1);
@@ -118,7 +183,7 @@ for (const { line, path, value } of doc.paths("services[*].image")) {
 [ '8080:80', '8443:443' ]
 []
 3 services.web.image nginx:1.29
-10 services.db.image postgres:17
+10 services.db.image postgres:18
 ```
 
 A number loses its form: `1.10` in a file is the number `1.1`. `doc.source(path)` gives the value as it is written there, and
@@ -155,7 +220,8 @@ nginx:1.30
 Here, `5` without quotes was meant. The line counts in `doc.text`, with the changes so far. If you do not catch the error, the script ends
 before `save`, and the file stays as it was. If you catch it, open the file again to drop the changes.
 
-`set` stops in these cases, because nobody watches a script. The words on the right are its third argument:
+`set` and `assign` stop in these cases, because nobody watches a script. The words on the right are their third argument, and only `set` has
+`yaml`:
 
 | It stops at | If it is right |
 |---|---|
@@ -202,9 +268,9 @@ Each problem has a `code`, one word that stays also when a message changes:
 | `no-program` | the program `ymlio` is missing, does not start or has another version |
 | `not-possible` | the change would damage something else in the file, or ymlio cannot do it yet |
 
-## Several documents, and a key with a dot
+## Several documents
 
-If only one document has a path, it is the one. If several have it, `get`, `set` and `delete` stop and list them. Choose one with
+If only one document has a path, it is the one. If several have it, each call but `paths` stops and lists them. Choose one with
 `document`. It is a number, counted from 1, or `kind` and `metadata.name`:
 
 <!-- file: k8s.yml -->
@@ -231,8 +297,7 @@ k8s.set("spec.replicas", 3, { document: 2 });
 for (const entry of k8s.paths("[**].replicas")) {
   console.log(entry.document, entry.value);
 }
-const label = "app.kubernetes.io/version";
-console.log(k8s.get(`metadata.labels."${label}"`)); // a key with dots needs quotes
+console.log(k8s.get(["metadata", "labels", "app.kubernetes.io/version"])); // a key with dots
 ```
 
 ```text
@@ -241,7 +306,8 @@ Deployment/worker 3
 1.9
 ```
 
-[How to write a path](path-syntax.md) has more, such as `containers[name=web]`.
+[How to write a path](path-syntax.md) has more, such as `containers[name=web]`. In a path that is one string, a key with dots needs quotes:
+`metadata.labels."app.kubernetes.io/version"`.
 
 ## A TOML file
 
@@ -285,7 +351,8 @@ string here too, and `{ yaml: true }` reads a string as TOML. [The page about TO
 - JavaScript puts keys such as `80` in front of all other keys of an object, so a whole map can get another order if you read and write it.
 - Each call starts the program `ymlio` and waits for it. That takes a few milliseconds, and in a large file longer. `[*]` changes many values
   in one call. A browser cannot do this.
-- A JSON file stays JSON, also with comments such as in a `tsconfig.json`. A comment goes only with the entry that is deleted.
+- In a Markdown file with the ending `.md`, only [the YAML at the top](markdown.md) is read and changed. `doc.text` is the whole page.
+- A JSON file stays JSON, also with comments such as in a `tsconfig.json`. A comment goes only with an entry that is deleted or replaced.
 - To delete several items of a list, go backwards, because the items behind a deleted one move up:
   `for (const entry of doc.paths("env").reverse()) { ... doc.delete(entry.path); }`.
 - No message shows a value from the file, because it could be a password in a log.
