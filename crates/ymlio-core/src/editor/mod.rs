@@ -167,6 +167,11 @@ impl<'t> Editor<'t> {
         self.step(|places| delete::delete_on_line(places, line, column))
     }
 
+    /// True if a comment had to go, because the text above would take it in. Another order of the steps can keep it.
+    pub fn has_lost_comment(&self) -> bool {
+        self.notes.iter().any(|note| note.message.contains(delete::TAKEN_IN))
+    }
+
     /// Replaces a value by the edited text from [`Tree::edit_text`]. Lines that were not edited stay the same.
     pub fn replace(&mut self, document: usize, path: &Path, edited: &str) -> Result<&mut Self> {
         self.step(|places| edit_text::replace(places, document, path, edited))

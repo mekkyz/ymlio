@@ -404,7 +404,8 @@ dry run, nothing was written (5 lines removed, 5 stay exactly as they are)
 Comments above, beside and directly below an entry go with it. If the next entry follows them without a blank line, the ones in its column
 belong to it and stay. So a service that is commented out right below the deleted one can go too, and a note names it. Put a blank line
 above it if you want to keep it, because everything after a blank line stays. Only below a text behind `|+` or `>+` this does not help,
-because the blank lines there are a part of the text.
+because the blank lines there are a part of the text. And if a text behind `|` or `>` stands above the deleted entry, a comment that is
+further to the right than the entry goes too, because this text would take it in. A note names it.
 
 If another place still uses the entry with an alias (`*name`), it is not deleted. If a merge key such as `<<: *defaults` brings the same key
 from another map, that value counts afterwards, and a note says so.

@@ -23,7 +23,7 @@ becomes {} or [].
 
 Comments above, beside and directly below an entry go with it, and a note names
 the ones below. If the next entry follows them without a blank line, the ones in
-its column belong to it and stay. Comments after a blank line always stay, but a
+its column belong to it and stay. Comments after a blank line stay, but a
 blank line at the end of a text behind |+ or >+ is a part of the text.
 
 If a merge key (<<) brings the same key from another map, that value counts
