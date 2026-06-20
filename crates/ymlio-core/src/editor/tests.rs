@@ -208,6 +208,12 @@ fn values_are_changed_and_nothing_else() {
     for (text, path, value, expected) in [
         ("a:\n  x: &x 1\nb: *x\n", "a", "2", "line 3 uses the anchor &x"),
         (
+            "a:\n  x: &x1 1\nb: *x1\n",
+            "a",
+            "2",
+            "line 3 uses the anchor &..., keep it in the new value",
+        ),
+        (
             "a: &x\n  b: &x 1\nc: *x\n",
             "a",
             "2",

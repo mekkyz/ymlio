@@ -719,9 +719,8 @@ fn keep_text(
 pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> Problem {
     let span = places.node(old).outer();
     let is_about = |id: NodeId| {
-        problem
-            .message
-            .contains(&format!("*{} would get another value", places.tree.alias(id)))
+        let name = shown_name(places.tree.alias(id));
+        problem.message.contains(&format!("*{name} would get another value"))
     };
     let users = places.tree.roots().flat_map(|root| places.tree.below(root));
     let is_alias = |id: &NodeId| places.node(*id).kind == Kind::Alias && is_about(*id);
@@ -732,7 +731,7 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
     });
     let Some(alias) = used else { return problem };
     let line = places.true_line(places.tree.node(alias).span.start);
-    let name = places.tree.alias(alias);
+    let name = shown_name(places.tree.alias(alias));
     Problem {
         code: "lost-anchor",
         message: format!(
