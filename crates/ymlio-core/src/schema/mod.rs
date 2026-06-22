@@ -16,7 +16,7 @@ pub use kinds::{Compared, Kinds, Role, defines_kinds};
 pub use report::Rule;
 pub use sources::Draft;
 
-use crate::lint::{Finding, add_line_hashes};
+use crate::lint::Finding;
 use crate::path::{Path, Step};
 use crate::problem::{Note, Problem, Result};
 use crate::text::listed;
@@ -179,9 +179,7 @@ impl<'t> Schema<'t> {
     /// What does not fit in a document, from top to bottom. No message shows a value of the file.
     pub fn check(&self, tree: &Tree, document: usize) -> Vec<Finding<Rule>> {
         let (checker, outcome) = self.compare(tree, document);
-        let mut findings = report::findings(&checker, outcome.found);
-        add_line_hashes(tree, &mut findings);
-        findings
+        report::findings(&checker, outcome.found)
     }
 
     fn compare<'c>(&'c self, tree: &'c Tree<'c>, document: usize) -> (Checker<'c, 'c>, Outcome) {

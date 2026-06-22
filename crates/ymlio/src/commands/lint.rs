@@ -175,9 +175,13 @@ fn run(call: &Call) -> Result<Answer> {
                 &String::from_utf8_lossy(&content),
             ));
         }
+        let mut findings = report.findings;
+        if let Ok(text) = text::decode(yaml) {
+            format.mark_lines(text, &mut findings);
+        }
         checked.push(Checked {
             name: name.replace('\\', "/"),
-            findings: report.findings,
+            findings,
             likely: None,
             values: Vec::new(),
         });

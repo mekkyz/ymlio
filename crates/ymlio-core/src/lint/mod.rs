@@ -15,7 +15,6 @@ pub(crate) use plain::{check as trap_in_word, show_float};
 
 use crate::anchors::MergeKey;
 use crate::double_keys::DoubleKey;
-use crate::gitlab::line_key;
 use crate::lines::{lines, slice};
 use crate::parser::template::has_marks;
 use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, parse_json, parse_with};
@@ -288,9 +287,9 @@ pub struct Finding<AnyRule = Rule> {
     pub message: String,
     /// One sentence on what to do.
     pub fix: String,
-    /// The line hash of GitHub code scanning, set by [`lint`] but not by [`check`].
+    /// The line hash of GitHub code scanning, set by [`Format::mark_lines`].
     pub line_hash: String,
-    /// The [`line_key`] of the line, set by [`lint`] but not by [`check`].
+    /// The [`line_key`](crate::gitlab::line_key) of the line, set by [`Format::mark_lines`].
     pub line_key: u64,
 }
 
@@ -397,7 +396,6 @@ pub fn lint_all(content: &[u8], json: Json, ignored: &[Rule]) -> Report {
             let place = mark.and_then(|mark| mark.place);
             let mut findings = if place.is_some() { check(&template) } else { Vec::new() };
             findings.retain(|finding| Some(finding.place) == place && !is_ignored(finding));
-            add_line_hashes(&template, &mut findings);
             if findings.is_empty() {
                 return only_notes(&template, problem.place, ignored);
             }
@@ -416,7 +414,6 @@ pub fn lint_all(content: &[u8], json: Json, ignored: &[Rule]) -> Report {
         None => (check(&tree), notes::notes(&tree)),
     };
     findings.retain(|finding| !is_ignored(finding) && !exceptions.allows(&tree, finding));
-    add_line_hashes(&tree, &mut findings);
     Report {
         findings,
         notes,
@@ -456,22 +453,6 @@ fn note_about_rule(problem: Problem) -> Note {
     };
     let note = Note::new(format!("{}{hint}", problem.message));
     problem.place.map_or(note.clone(), |place| note.at(place))
-}
-
-pub(crate) fn add_line_hashes<Rule>(tree: &Tree, findings: &mut [Finding<Rule>]) {
-    if findings.is_empty() {
-        return;
-    }
-    let text = tree.text();
-    // each document of a file asks for them
-    let marks = tree.line_marks.get_or_init(|| {
-        let keys = lines(text).map(line_key).chain(std::iter::repeat(line_key("")));
-        line_hash::line_hashes(text).into_iter().zip(keys).collect()
-    });
-    for finding in findings {
-        let mark = marks.get(finding.place.line - 1).cloned();
-        (finding.line_hash, finding.line_key) = mark.unwrap_or_else(|| (String::new(), line_key("")));
-    }
 }
 
 /// True if the line is wrong in both readings, no action is in it, and none above joins it to its line with `-}}`.

@@ -1,8 +1,10 @@
 //! Output formats for findings.
 
+use super::line_hash::line_hashes;
 use super::{AnyRule, Finding, Rule};
-use crate::gitlab::{self, Violation};
+use crate::gitlab::{self, Violation, line_key};
 use crate::json;
+use crate::lines::lines;
 use crate::problem::{Problem, Result};
 use crate::text::{excerpt, on_one_line, visible};
 use std::fmt::Write as _;
@@ -55,6 +57,28 @@ impl Format {
             Format::GitHub => "github",
             Format::GitLab => "gitlab",
             Format::Sarif => "sarif",
+        }
+    }
+
+    /// Adds what the format prints so that a finding is known again after lines were added above it. `text` is the one of the file.
+    pub fn mark_lines<Rule>(self, text: &str, findings: &mut [Finding<Rule>]) {
+        match self {
+            _ if findings.is_empty() => {}
+            Format::Text | Format::Json | Format::GitHub => {}
+            Format::GitLab => {
+                let lines: Vec<&str> = lines(text).collect();
+                for finding in findings {
+                    let line = lines.get(finding.place.line - 1);
+                    finding.line_key = line_key(line.copied().unwrap_or_default());
+                }
+            }
+            Format::Sarif => {
+                let hashes = line_hashes(text);
+                for finding in findings {
+                    let hash = hashes.get(finding.place.line - 1);
+                    finding.line_hash = hash.cloned().unwrap_or_default();
+                }
+            }
         }
     }
 

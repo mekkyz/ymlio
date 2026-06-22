@@ -153,6 +153,7 @@ fn run(call: &Call) -> Result<Answer> {
         if format == Format::Text && is_person_reading() {
             excerpts.push(with_excerpts(name, &findings, &source.text));
         }
+        format.mark_lines(tree.text(), &mut findings);
         checked.push(Checked {
             name: source.shown_name().replace('\\', "/"),
             findings,

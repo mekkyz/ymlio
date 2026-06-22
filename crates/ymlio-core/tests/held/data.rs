@@ -162,13 +162,14 @@ fn reading(judges: &[Judge], text: &str) {
             assert!(last <= finding.place.offset && finding.place <= finding.end, "{text:?}");
             last = finding.place.offset;
         }
-        let files = [Checked {
+        let mut files = [Checked {
             name: "a.yml".into(),
             findings: report.findings,
             likely: report.likely,
             values: report.values,
         }];
-        for format in [Format::Text, Format::Json, Format::GitHub, Format::Sarif] {
+        for format in Format::ALL {
+            format.mark_lines(text, &mut files[0].findings);
             let written = format.write(&files);
             assert!(
                 !written.contains(|letter: char| letter.is_control() && letter != '\n'),
