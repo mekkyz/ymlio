@@ -221,6 +221,18 @@ fn a_deleted_entry_takes_its_lines_and_its_comments() {
 }
 
 #[test]
+fn the_next_header_stays_with_the_comments_above_and_beside_it() {
+    for next in [
+        "# c\n[b] # d\ny = 1\n",
+        "# c\n[b] # d\n",
+        "# c\n[b] # d\n\n[b.x]\ny = 1\n",
+        "[b] # d\n[b.x]\n",
+    ] {
+        assert_eq!(delete(&format!("[a]\nx = 1\n{next}"), "a"), next);
+    }
+}
+
+#[test]
 fn longer_keys_in_brackets_are_deleted_alone() {
     let text = "a = { b.c = 1, b.d = 2, e = 3 }\n";
     assert_eq!(delete(text, "a.b.d"), "a = { b.c = 1, e = 3 }\n");
