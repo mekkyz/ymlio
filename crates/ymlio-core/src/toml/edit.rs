@@ -992,7 +992,7 @@ fn end_with_comments(tree: &Tree, line_end: usize) -> usize {
     let comments = tree.all_comments();
     let first = comments.partition_point(|comment| (comment.span.start as usize) < end);
     for comment in comments.iter().skip(first) {
-        if line_start_of_text(text, comment.span.start as usize) != end {
+        if !comment.has_own_line || line_start_of_text(text, comment.span.start as usize) != end {
             break;
         }
         end = next_line(text, comment.span.end as usize);
