@@ -2,7 +2,7 @@
 
 use super::kinds::Kinds;
 use super::report::{Rule, finding_at, name_cure};
-use crate::lint::{Cure, Finding, Meant, add_line_hashes};
+use crate::lint::{Cure, Finding, Meant};
 use crate::suggest::{closest, path_of};
 use crate::text::listed;
 use crate::tree::{Kind, NodeId, Tree};
@@ -89,9 +89,7 @@ pub fn unknown_names(tree: &Tree, program: Program, whole: bool) -> Vec<Finding<
     let mut uses = uses(tree, program);
     let has_others = |used: &Use| used.known.names.iter().any(|name| Some(name) != used.own.as_ref());
     uses.retain(|used| whole || has_others(used));
-    let mut found = findings(tree, &uses);
-    add_line_hashes(tree, &mut found);
-    found
+    findings(tree, &uses)
 }
 
 /// The names of the file that fit at a key or a value.

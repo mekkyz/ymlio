@@ -276,7 +276,20 @@ pub(super) struct Page<'text> {
 
 impl<'text> Page<'text> {
     pub(super) fn new(tree: &Tree<'text>) -> Page<'text> {
+        Page::of(tree, tree.text())
+    }
+
+    /// Only the first lines, as if the text ended there.
+    pub(super) fn start(tree: &Tree<'text>, most: usize) -> Page<'text> {
         let text = tree.text();
+        let mut end = text_start(text);
+        for _ in 0..most {
+            end = next_line(text, end);
+        }
+        Page::of(tree, text.get(..end).unwrap_or(text))
+    }
+
+    fn of(tree: &Tree<'text>, text: &'text str) -> Page<'text> {
         let mut lines = Vec::new();
         let mut at = text_start(text);
         while at < text.len() {
@@ -296,12 +309,12 @@ impl<'text> Page<'text> {
             solid: Vec::new(),
             step: 2,
         };
-        for token in tree.tokens().iter().filter(|token| token.kind == TokenKind::BlockText) {
-            let (first, last) = (
-                page.line_of(token.span.start as usize),
-                page.line_of(token.span.end as usize),
-            );
-            let is_last_inside = line_start(text, token.span.end as usize) < token.span.end as usize;
+        let tokens = tree.tokens().iter();
+        let here = tokens.take_while(|token| (token.span.start as usize) < text.len());
+        for token in here.filter(|token| token.kind == TokenKind::BlockText) {
+            let (start, end) = (token.span.start as usize, token.span.end as usize);
+            let (first, last) = (page.line_of(start), page.line_of(end));
+            let is_last_inside = end > text.len() || line_start(text, end) < end;
             let end = last + usize::from(is_last_inside);
             for line in page.lines.get_mut(first..end).unwrap_or_default() {
                 line.is_block_text = true;

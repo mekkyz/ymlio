@@ -649,6 +649,25 @@ fn a_likely_mistake_in_a_template_changes_no_answer() {
     ran.says(1, &["2 findings in 1 file"]);
 }
 
+/// GitHub and GitLab take a finding with another mark for a new one.
+#[test]
+fn a_finding_has_the_same_mark_in_every_version() {
+    let place = Workplace::new(&[
+        ("a.yml", "a: 1\nb: 1.10\n"),
+        ("schema.json", r#"{"properties": {"a": {"type": "string"}}}"#),
+    ]);
+    for (call, format, mark) in [
+        ("lint a.yml", "sarif", "d53ff68ea52020d5:1"),
+        ("lint a.yml", "gitlab", "4ad7d0d7cb6af4fd"),
+        ("validate a.yml --schema schema.json", "sarif", "b25140fc95f41b2b:1"),
+        ("validate a.yml --schema schema.json", "gitlab", "61092519f097fa86"),
+    ] {
+        let words: Vec<&str> = call.split(' ').chain(["--format", format]).collect();
+        let output = place.run(&words).output;
+        assert!(output.contains(&format!("\"{mark}\"")), "{output}");
+    }
+}
+
 #[test]
 fn a_note_says_where_a_template_cannot_be_read() {
     let text = "a: {{ .Values.x }}-y\nb: no\n{{ .Values.k }} c\nd: 1\n";

@@ -6,7 +6,7 @@ use super::names::unknown_in_object;
 use super::places::Places;
 use super::report::{Rule, findings, misspelled, wrong_kind};
 use super::sources::{At, Draft, Sources};
-use crate::lint::{Finding, add_line_hashes};
+use crate::lint::Finding;
 use crate::problem::{Note, Problem, Result};
 use crate::suggest::{slip, typing_mistake};
 use crate::text::Place;
@@ -189,7 +189,6 @@ impl<'t> Kinds<'t> {
                 self.add(tree, object, &around, &mut open, &mut compared);
             }
         }
-        add_line_hashes(tree, &mut compared.findings);
         compared
     }
 

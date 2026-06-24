@@ -194,9 +194,13 @@ fn run(call: &Call) -> Result<Answer> {
             }
             _ => Vec::new(),
         };
+        let mut findings = report.findings;
+        if let Some(text) = text {
+            format.mark_lines(text, &mut findings);
+        }
         checked.push(Checked {
             name: name.replace('\\', "/"),
-            findings: report.findings,
+            findings,
             likely: None,
             values: Vec::new(),
             details,

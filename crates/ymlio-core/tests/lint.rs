@@ -646,7 +646,7 @@ fn templates_are_not_checked_but_broken_workflows_are() {
             "{text:?}"
         );
         let mark = findings(text).remove(0);
-        assert!(mark.message.contains("a mark of a merge conflict in git") && !mark.line_hash.is_empty());
+        assert!(mark.message.contains("a mark of a merge conflict in git"));
     }
     assert_eq!(
         template("{{- /*\n=======\nweb\n======= */}}\n{{ if x }}\na: |\n  =======\n{{ end }}\n"),
@@ -1190,9 +1190,13 @@ fn one_very_long_line_takes_no_longer_than_many_short_ones() {
 }
 
 fn files(text: &str, name: &str) -> Vec<Checked> {
+    let mut findings = findings(text);
+    for format in Format::ALL {
+        format.mark_lines(text, &mut findings);
+    }
     vec![Checked {
         name: name.into(),
-        findings: findings(text),
+        findings,
         likely: None,
         values: Vec::new(),
         details: Vec::new(),
@@ -1290,10 +1294,7 @@ fn sarif_has_places_levels_and_addresses() {
 /// A different hash makes code scanning report old findings as new.
 #[test]
 fn a_finding_is_known_again_after_lines_were_added_above_it() {
-    let hash = |text: &str| {
-        let report = lint(text.as_bytes(), &[]).unwrap();
-        report.findings.last().unwrap().line_hash.clone()
-    };
+    let hash = |text: &str| files(text, "a.yml")[0].findings.last().unwrap().line_hash.clone();
     let lines = "b: 1.10\nc: some text that fills the lines below it\nd: so that the number covers all of them and not the end\n";
     let before = hash(lines);
     assert!(before.ends_with(":1") && before.len() > 10, "{before}");
@@ -1304,6 +1305,18 @@ fn a_finding_is_known_again_after_lines_were_added_above_it() {
     assert!(sarif.contains(&format!(
         "\"partialFingerprints\": {{\"primaryLocationLineHash\": \"{before}\"}}"
     )));
+}
+
+/// They take longer than the rest, and an editor asks after each key.
+#[test]
+fn only_the_formats_that_print_line_marks_make_them() {
+    for format in Format::ALL {
+        let mut findings = findings("a: 1\nb: 1.10\n");
+        format.mark_lines("a: 1\nb: 1.10\n", &mut findings);
+        let (has_hash, has_key) = (!findings[0].line_hash.is_empty(), findings[0].line_key != 0);
+        let expected = (format == Format::Sarif, format == Format::GitLab);
+        assert_eq!((has_hash, has_key), expected, "{format:?}");
+    }
 }
 
 #[test]

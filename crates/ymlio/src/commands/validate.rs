@@ -173,6 +173,7 @@ fn run(call: &Call) -> Result<Answer> {
         } else {
             Vec::new()
         };
+        format.mark_lines(tree.text(), &mut findings);
         checked.push(Checked {
             name: source.shown_name().replace('\\', "/"),
             findings,

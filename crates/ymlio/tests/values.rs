@@ -457,6 +457,12 @@ fn several_paths_are_deleted_in_the_order_of_version_1_0() {
             "jobs[*].cmd jobs[*].args",
             "jobs:\n  a: {}\n\n      # old\n",
         ),
+        // no order keeps this comment
+        (
+            "cmd: |\n  run\nargs: 1\nenv: 2\n\n  # old\n",
+            "args env",
+            "cmd: |\n  run\n",
+        ),
     ] {
         place
             .run_with(

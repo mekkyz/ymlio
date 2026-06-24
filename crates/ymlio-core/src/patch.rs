@@ -18,6 +18,7 @@ use crate::lines::{
 use crate::parser::{Json, parse_as};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Note, Problem, Result};
+use crate::proof::MISTAKE;
 use crate::put::{Site, edit, no_way, with_value};
 use crate::reader::Meaning;
 use crate::template;
@@ -197,8 +198,16 @@ impl Operation<'_> {
             ("copy", Some(from), _) => {
                 let found = places.tree.find(document, from)?;
                 let target = places.tree.resolve(found.value)?;
-                let text = small(Cutter::new(places).copy(target)?)?;
-                add(places, document, &self.path, &adapted_breaks(&text, places.newline))
+                let copy = Cutter::new(places).copy(target);
+                let text = small(copy.map_err(|problem| because_of_action(places, target, from, problem))?)?;
+                let added = add(places, document, &self.path, &adapted_breaks(&text, places.newline));
+                added.map_err(|problem| {
+                    if problem.hint == MISTAKE {
+                        because_of_action(places, target, from, problem)
+                    } else {
+                        problem
+                    }
+                })
             }
             ("move", Some(from), _) => self.relocate(places, document, from),
             _ => Err(Problem::new("wrong-patch", "this operation is not complete", "")),
@@ -257,7 +266,8 @@ impl Operation<'_> {
             return self.relocate_in_json(places, document, from, &found);
         }
         // the comments move too, and aliases stay if they still resolve to the same anchors
-        let cut = Cutter::new(places).found(document, &found)?;
+        let cut = Cutter::new(places).found(document, &found);
+        let cut = cut.map_err(|problem| because_of_action(places, found.value, from, problem))?;
         let [with_aliases, text] =
             [&cut.with_aliases, &cut.text].map(|text| with_own_comments(places, &found, &cut.pieces, text));
         let [with_aliases, text] = [with_aliases, text].map(|text| adapted_breaks(&text, places.newline));
@@ -324,6 +334,14 @@ impl Done {
         self.changes.splice(0..0, earlier.changes);
         self.notes.splice(0..0, earlier.notes);
     }
+}
+
+/// A value with an action only means something at its place, so its copy is another value, or none.
+fn because_of_action(places: &Places, value: NodeId, path: &Path, problem: Problem) -> Problem {
+    let tree = places.tree;
+    let has_action = tree.is_template() && tree.below(value).any(|id| tree.node(id).has_action);
+    let reason = || template::check(places, value, path).err();
+    has_action.then(reason).flatten().unwrap_or(problem)
 }
 
 fn written(places: &Places, tree: &Tree, value: NodeId) -> Option<String> {
@@ -678,6 +696,28 @@ mod tests {
             Ok(_) => editor
                 .finish()
                 .map_or_else(|problem| problem.to_string(), |changed| changed.text),
+        }
+    }
+
+    #[test]
+    fn a_value_with_an_action_has_no_copy() {
+        let text = "{{- if x }}\na: over.{{ x }}\n{{- end }}\nb: 1\nc: {q: {{ x }}Net}\nd: \"{{ x }}\"\n";
+        for (operation, name, action) in [
+            ("- {op: copy, from: /a, path: /b}", "a", "{{ x }} on line 2"),
+            ("- {op: copy, from: /d, path: /b}", "d", "{{ x }} on line 6"),
+            ("- {op: copy, from: /c, path: /b}", "c", "{{ x }} on line 5"),
+            ("- {op: move, from: /a, path: /b}", "a", "{{ x }} on line 2"),
+            ("- {op: move, from: /c, path: /b}", "c", "{{ x }} on line 5"),
+        ] {
+            let expected = format!(
+                "operation 1 of the patch: /{name}: the template action {action} belongs to this value, so only the \
+                 template decides what it is"
+            );
+            assert!(
+                patch(text, operation).ends_with(&expected),
+                "{}",
+                patch(text, operation)
+            );
         }
     }
 

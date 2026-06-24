@@ -15,6 +15,7 @@ mod window;
 use crate::parser::{Options, parse_with};
 use crate::problem::Problem;
 use crate::template::{first_ruby_action, has_lines_with_actions};
+use crate::text::BYTE_ORDER_MARK;
 use crate::tree::{Document, NodeId, Style, Token, TokenKind, Tree};
 use attempt::{Attempt, Attempts};
 use page::Page;
@@ -39,6 +40,15 @@ impl Tree<'_> {
         // the code between <% and %> says nothing about the rest
         if self.problems().is_empty() || self.is_json() || first_ruby_action(self.text()).is_some() {
             return None;
+        }
+        // a comment anywhere tells that a text in brackets is JSON
+        let is_in_brackets = self
+            .text()
+            .trim_start_matches(BYTE_ORDER_MARK)
+            .trim_start()
+            .starts_with(['{', '[']);
+        if !is_in_brackets {
+            foreign::looks_like(&Page::start(self, foreign::ENOUGH_LINES))?;
         }
         foreign::looks_like(&Page::new(self))
     }

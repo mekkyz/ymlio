@@ -660,11 +660,12 @@ impl Deleted {
             // no number of a list item changes, because this is an entry of a map
             editor.delete_on_line(line, column)?;
         }
-        let before = editor.clone();
-        let mut delete = |rounds: Vec<Vec<(usize, Path)>>| {
-            *editor = before.clone();
-            let mut rounds = rounds.iter();
-            rounds.try_for_each(|places| editor.delete_in_documents(places).map(drop))
+        let delete = |rounds: &[Vec<(usize, Path)>]| {
+            let mut editor = editor.clone();
+            for places in rounds {
+                editor.delete_in_documents(places).map_err(|(_, problem)| problem)?;
+            }
+            Ok(editor)
         };
         let (from_end, rounds) = (vec![self.in_one_round()], self.in_rounds());
         let (first, second) = if has_star {
@@ -673,9 +674,15 @@ impl Deleted {
         } else {
             (rounds, from_end)
         };
-        delete(first)
-            .or_else(|problem| delete(second).map_err(|_| problem))
-            .map_err(|(_, problem)| problem)
+        *editor = match delete(&first) {
+            Ok(done) if done.has_lost_comment() => {
+                let other = delete(&second).ok().filter(|other| !other.has_lost_comment());
+                other.unwrap_or(done)
+            }
+            Ok(done) => done,
+            Err(problem) => delete(&second).map_err(|_| problem)?,
+        };
+        Ok(())
     }
 
     /// The numbers of the other list items stay right, and no entry becomes the first one too early.

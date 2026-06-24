@@ -90,6 +90,8 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 - In the tests of kuttl and Chainsaw, such as `01-assert.yaml`, `ymlio validate` calls nothing missing, and an expression such as
   `(length(spec.containers))` is no unknown key.
 - `merge` leaves a file with more than 100 levels to git at once. On Windows, a file with some thousand levels stopped the program.
+- In a large file with an unfinished line, your editor gets the findings sooner. `lint` ends sooner too: at 5 MB after 0.2 seconds in place
+  of 0.6.
 
 ## 1.4, not released yet
 

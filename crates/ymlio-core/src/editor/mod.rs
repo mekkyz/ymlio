@@ -172,6 +172,11 @@ impl<'t> Editor<'t> {
         self.step(|places| delete::delete_on_line(places, line, column))
     }
 
+    /// True if a comment had to go, because the text above would take it in. Another order of the steps can keep it.
+    pub fn has_lost_comment(&self) -> bool {
+        self.notes.iter().any(|note| note.message.contains(delete::TAKEN_IN))
+    }
+
     /// Replaces a value by the edited text from [`Tree::edit_text`]. Lines that were not edited stay the same.
     pub fn replace(&mut self, document: usize, path: &Path, edited: &str) -> Result<&mut Self> {
         self.step(|places| edit_text::replace(places, document, path, edited))
@@ -762,9 +767,8 @@ fn keep_text(
 pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> Problem {
     let span = places.node(old).outer();
     let is_about = |id: NodeId| {
-        problem
-            .message
-            .contains(&format!("*{} would get another value", places.tree.alias(id)))
+        let name = shown_name(places.tree.alias(id));
+        problem.message.contains(&format!("*{name} would get another value"))
     };
     let users = places.tree.roots().flat_map(|root| places.tree.below(root));
     let is_alias = |id: &NodeId| places.node(*id).kind == Kind::Alias && is_about(*id);
@@ -775,7 +779,7 @@ pub(crate) fn explain_anchor(places: &Places, old: NodeId, problem: Problem) -> 
     });
     let Some(alias) = used else { return problem };
     let line = places.true_line(places.tree.node(alias).span.start);
-    let name = places.tree.alias(alias);
+    let name = shown_name(places.tree.alias(alias));
     Problem {
         code: "lost-anchor",
         message: format!(
