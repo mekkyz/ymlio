@@ -318,7 +318,7 @@ pub(crate) fn shown_key(line: &str) -> String {
     }
 }
 
-/// The start of a text in quotes and on one line. For a name or a word that somebody typed, see [`shown_line`] for others.
+/// The start of a text in quotes and on one line. For a name or a word that somebody typed, see `shown_line` for others.
 pub fn excerpt(text: &str) -> String {
     const LONGEST: usize = 30;
     let mut shown = String::from("\"");
