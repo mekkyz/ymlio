@@ -1,5 +1,5 @@
 /**
- * Changes values in YAML files and leaves every other byte as it is.
+ * Changes values in YAML, TOML and JSON files and leaves every other byte as it is.
  *
  *     import * as ymlio from "@ymlio/cli";
  *     const doc = ymlio.open("compose.yml");
@@ -77,10 +77,10 @@ export class Problem extends Error {
 export class Missing extends Problem {}
 
 /** Reads a YAML file, or a TOML file such as Cargo.toml, by its name or a `file:` URL. It stays as it is until `save`. */
-export function open(file: string | { readonly href: string }): Yaml;
+export function open(file: string | { readonly href: string }): Config;
 
-/** A YAML text, with or without a file. */
-export class Yaml {
+/** The text of a YAML, TOML or JSON file. A text without a file is read as YAML or JSON. */
+export class Config {
   constructor(text: string | Uint8Array);
 
   /** The whole text with all changes. */

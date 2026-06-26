@@ -97,7 +97,7 @@ ruamel.yaml keeps the comments too, but it writes the whole file again. In the f
 | ruamel.yaml | ymlio |
 |---|---|
 | `data = yaml.load(file)` | `doc = ymlio.open("compose.yml")` |
-| `data = yaml.load(text)` | `doc = ymlio.Yaml(text)` |
+| `data = yaml.load(text)` | `doc = ymlio.Config(text)` |
 | `data["services"]["web"]["image"]` | `doc.get("services.web.image")` |
 | `data["services"][name]` | `doc.get(["services", name])` |
 | `data.get("volumes", {})` | `doc.get("volumes", {})` |
@@ -341,7 +341,7 @@ here too, and `yaml=True` reads a `str` as TOML. [The page about TOML](toml.md) 
 
 ## Good to know
 
-- `ymlio.Yaml(text)` is a YAML document without a file. `doc.text` is the whole text with all changes.
+- `ymlio.Config(text)` reads YAML or JSON without a file. `doc.text` is the whole text with all changes.
 - `yaml=True` reads a `str` as YAML. This is the way to write a date without quotes, or a value with a comment:
   `doc.set("since", "2026-01-02 # new", yaml=True)`.
 - Each call starts the program `ymlio`. That takes a few milliseconds, and in a large file longer. `[*]` changes many values in one call.

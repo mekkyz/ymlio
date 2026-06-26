@@ -95,7 +95,7 @@ writes the text `no` without quotes, which programs with YAML 1.1 read as false.
 
 | yaml | ymlio |
 |---|---|
-| `const doc = YAML.parseDocument(text)` | `const doc = new ymlio.Yaml(text)`, or `ymlio.open("compose.yml")` |
+| `const doc = YAML.parseDocument(text)` | `const doc = new ymlio.Config(text)`, or `ymlio.open("compose.yml")` |
 | `doc.toJS()` | `doc.get("")` |
 | `doc.getIn(["services", name, "image"])` | `doc.get(["services", name, "image"])` |
 | `doc.hasIn(["services", "db"])` | `"db" in doc.get("services")` |
@@ -345,7 +345,7 @@ string here too, and `{ yaml: true }` reads a string as TOML. [The page about TO
 
 ## Good to know
 
-- `new ymlio.Yaml(text)` is a YAML document without a file. `doc.text` is the whole text with all changes.
+- `new ymlio.Config(text)` reads YAML or JSON without a file. `doc.text` is the whole text with all changes.
 - `{ yaml: true }` reads a string as YAML. This is the way to write a date without quotes, `1.0`, or a value with a comment:
   `doc.set("since", "2026-01-02 # new", { yaml: true })`.
 - JavaScript puts keys such as `80` in front of all other keys of an object, so a whole map can get another order if you read and write it.

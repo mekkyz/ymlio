@@ -1,4 +1,4 @@
-// Changes values in YAML files and leaves every other byte as it is.
+// Changes values in YAML, TOML and JSON files and leaves every other byte as it is.
 "use strict";
 
 const { spawnSync } = require("node:child_process");
@@ -36,13 +36,13 @@ function open(file) {
     content = readFileSync(name);
   } catch (error) {
     // the error would show the whole text
-    if (name.includes("\n")) throw new TypeError("open takes the name of a file, and new ymlio.Yaml(text) takes a text");
+    if (name.includes("\n")) throw new TypeError("open takes the name of a file, and new ymlio.Config(text) takes a text");
     throw error;
   }
-  return new Yaml(content, name);
+  return new Config(content, name);
 }
 
-class Yaml {
+class Config {
   #name;
   #place;
   #text;
@@ -255,4 +255,4 @@ function withNumbers(value) {
   return value;
 }
 
-module.exports = { Missing, Problem, Yaml, open };
+module.exports = { Config, Missing, Problem, open };

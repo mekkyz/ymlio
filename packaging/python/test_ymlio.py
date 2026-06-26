@@ -108,21 +108,21 @@ class Document(Case):
         self.assertEqual(ymlio.open(path).text, COMPOSE)
         self.stops(FileNotFoundError, ymlio.open, "nothing.yml")
         for text in ["a: hunter2\n", b"a: hunter2\n" * 1000]:
-            self.assertIn("ymlio.Yaml(text)", str(self.stops(TypeError, ymlio.open, text)))
+            self.assertIn("ymlio.Config(text)", str(self.stops(TypeError, ymlio.open, text)))
 
     def test_a_text_and_bytes_stay_as_they_are(self):
         for text in ["a: 1\r\nä: '\u2028 \U0001f600'\r\n", "\ufeffa: 1", ""]:
-            self.assertEqual((ymlio.Yaml(text).text, ymlio.Yaml(text.encode()).text), (text, text))
+            self.assertEqual((ymlio.Config(text).text, ymlio.Config(text.encode()).text), (text, text))
 
     def test_get_and_paths(self):
-        doc = ymlio.Yaml(COMPOSE)
+        doc = ymlio.Config(COMPOSE)
         self.assertEqual((doc.get("services.web.replicas"), doc.get("services.db")), (3, {"image": "postgres"}))
         self.assertEqual(doc.paths("services.web")[1], ("services.web.replicas", 3, 5, "1"))
         self.assertEqual([entry.path for entry in doc.paths("[**].image")], ["services.web.image", "services.db.image"])
         self.assertEqual(len(doc.paths()), 3)
 
     def test_values_of_python_and_their_text(self):
-        doc = ymlio.Yaml("a: 1.10\nb: no\nc: False\nd:\ne: [.inf, 0x1F, 2026-01-02]\nf: |\n  x\n  \\ty\ng: '1'\n")
+        doc = ymlio.Config("a: 1.10\nb: no\nc: False\nd:\ne: [.inf, 0x1F, 2026-01-02]\nf: |\n  x\n  \\ty\ng: '1'\n")
         for path, value, source in [
             ("a", 1.1, "1.10"),
             ("b", "no", "no"),
@@ -143,7 +143,7 @@ class Document(Case):
             self.assertEqual((doc.get("copy"), doc.source("copy")), (doc.get(path), doc.source(path)))
 
     def test_a_default_for_what_is_not_there(self):
-        doc = ymlio.Yaml("a: {b: null}\nc: {{ x }}\n")
+        doc = ymlio.Config("a: {b: null}\nc: {{ x }}\n")
         self.assertEqual([doc.get("a.x", "y"), doc.get("a.x", None), doc.get("a.b", "y")], ["y", None, None])
         self.stops(ymlio.Missing, doc.get, "a.x")
         self.stops(ymlio.Problem, doc.get, "a[", "y")
@@ -152,8 +152,8 @@ class Document(Case):
 
     def test_wrong_types_of_a_text_and_of_options(self):
         for text in [None, 5, pathlib.Path("a.yml")]:
-            self.assertIn("ymlio.open", str(self.stops(TypeError, ymlio.Yaml, text)))
-        doc = ymlio.Yaml("a: 1\n")
+            self.assertIn("ymlio.open", str(self.stops(TypeError, ymlio.Config, text)))
+        doc = ymlio.Config("a: 1\n")
         self.assertIn("a str as YAML", str(self.stops(TypeError, doc.set, "a", 2, yaml=True)))
         doc.set("b.c", 1, create=1)
         self.assertEqual(doc.text, "a: 1\nb:\n  c: 1\n")
@@ -168,7 +168,7 @@ class Document(Case):
         self.assertEqual(self.read("a.yml"), "a: 1\nb: 2\n")
 
     def test_a_path_is_a_text_or_a_list_of_keys(self):
-        doc = ymlio.Yaml("a.b:\n  x y: [1, 2]\n")
+        doc = ymlio.Config("a.b:\n  x y: [1, 2]\n")
         self.assertEqual((doc.get(["a.b", "x y", 1]), doc.source(("a.b", "x y"))), (2, "[1, 2]"))
         self.assertEqual((doc.get([]), len(doc.paths(["a.b"]))), ({"a.b": {"x y": [1, 2]}}, 2))
         self.assertEqual(doc.get(["a.b", "[*]"], "none"), "none")
@@ -182,7 +182,7 @@ class Document(Case):
 
     def test_update_is_like_the_one_of_a_dict(self):
         text = "a:\n  b: 1.10 # one\n  c: {d: 'x'}  # two\n  e: [1]\n"
-        doc = ymlio.Yaml(text)
+        doc = ymlio.Config(text)
         whole = doc.get("a")
         doc.update("a", whole)
         self.assertEqual((doc.text, doc.notes), (text, []))
@@ -202,7 +202,7 @@ class Document(Case):
         doc.update("a", {"e": "x"}, replace=True)
         doc.update("x.y", {"z": 1}, create=True)
         self.assertEqual((doc.get("a.e"), doc.get("x")), ("x", {"y": {"z": 1}}))
-        doc = ymlio.Yaml(STREAM)
+        doc = ymlio.Config(STREAM)
         doc.update("", {"replicas": 7}, document=2)
         self.assertEqual(doc.get("replicas", document=2), 7)
 
@@ -215,7 +215,7 @@ class Document(Case):
 
     def test_one_of_several_documents(self):
         for document, value in [(1, 1), ("Deployment/web", 1), (2, 2)]:
-            doc = ymlio.Yaml(STREAM)
+            doc = ymlio.Config(STREAM)
             self.assertEqual(doc.get("replicas", document=document), value)
             self.assertEqual([entry.value for entry in doc.paths("replicas", document=document)], [value])
             doc.set("replicas", 7, document=document)
@@ -225,7 +225,7 @@ class Document(Case):
         self.assertIn("document=1", str(self.stops(ymlio.Problem, doc.get, "kind")))
 
     def test_create_replace_and_yaml(self):
-        doc = ymlio.Yaml(COMPOSE)
+        doc = ymlio.Config(COMPOSE)
         self.assertIn("create=True", str(self.stops(ymlio.Missing, doc.set, "services.cache.image", "redis")))
         doc.set("services.cache.image", "redis", create=True)
         self.assertIn("replace=True", str(self.stops(ymlio.Problem, doc.set, "services.web.replicas", "4")))
@@ -237,12 +237,12 @@ class Document(Case):
 
     def test_a_broken_text_is_a_problem_at_once(self):
         for content in ['a: 1\nb: "hunter2\n', b"a: 1\nb: hunter2 \xe4\n"]:
-            self.assertEqual(self.stops(ymlio.Problem, ymlio.Yaml, content).line, 2)
+            self.assertEqual(self.stops(ymlio.Problem, ymlio.Config, content).line, 2)
         self.write("a.yml", "a: 1\nb: [hunter2\n")
         self.assertEqual(str(self.stops(ymlio.Problem, ymlio.open, "a.yml")), "a.yml: this is not valid YAML (line 2)")
 
     def test_a_change_that_stops_leaves_the_ones_before_it(self):
-        doc = ymlio.Yaml(COMPOSE)
+        doc = ymlio.Config(COMPOSE)
         doc.set("services.web.replicas", 4)
         problem = self.stops(ymlio.Missing, doc.delete, "services.web.hunter")
         self.assertEqual((problem.line, doc.text), (4, COMPOSE.replace("3", "4")))
@@ -260,11 +260,11 @@ class Document(Case):
 
     def test_no_value_is_in_the_name_of_a_document(self):
         self.write("a.yml", "a: hunter2\n")
-        self.assertEqual(f"{ymlio.open('a.yml')} {ymlio.open('a.yml')!r}", "<ymlio.Yaml a.yml> <ymlio.Yaml a.yml>")
-        self.assertEqual(str(ymlio.Yaml("a: hunter2")), "<ymlio.Yaml without a file>")
+        self.assertEqual(f"{ymlio.open('a.yml')} {ymlio.open('a.yml')!r}", "<ymlio.Config a.yml> <ymlio.Config a.yml>")
+        self.assertEqual(str(ymlio.Config("a: hunter2")), "<ymlio.Config without a file>")
 
     def test_threads_lose_no_change(self):
-        doc = ymlio.Yaml("a: 1\n")
+        doc = ymlio.Config("a: 1\n")
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             list(pool.map(lambda number: doc.set(f"key{number}", number), range(40)))
         self.assertEqual({entry.path for entry in doc.paths()}, {"a", *(f"key{number}" for number in range(40))})
@@ -337,7 +337,7 @@ class Save(Case):
         self.assertEqual((self.read("a.yml"), self.read("far/a.yml")), ("a: 1\n", "a: 2\n"))
 
     def test_a_document_without_a_file(self):
-        self.assertIn("write doc.text", str(self.stops(ymlio.Problem, ymlio.Yaml("a: 1\n").save)))
+        self.assertIn("write doc.text", str(self.stops(ymlio.Problem, ymlio.Config("a: 1\n").save)))
 
 
 class Values(Case):
@@ -352,12 +352,12 @@ class Values(Case):
             (("x", ["no"]), '\n  - x\n  - - "no"'),
             ({"b": {"c": 1.5}, "d": []}, "\n  b:\n    c: 1.5\n  d: []"),
         ]:
-            doc = ymlio.Yaml("a: 1\n")
+            doc = ymlio.Config("a: 1\n")
             doc.set("new", value)
             self.assertEqual(doc.text, f"a: 1\nnew: {expected}\n".replace(": \n", ":\n"))
 
     def test_what_yaml_cannot_hold_is_never_sent(self):
-        doc = ymlio.Yaml("a: 1\n")
+        doc = ymlio.Config("a: 1\n")
         with mock.patch.object(subprocess, "run") as run:
             for kind, value in [
                 (ValueError, float("nan")),
@@ -376,7 +376,7 @@ class Values(Case):
 
 class Problems(Case):
     def test_they_come_out_of_a_pool_of_processes(self):
-        doc = ymlio.Yaml(COMPOSE)
+        doc = ymlio.Config(COMPOSE)
         problem = self.stops(ymlio.Problem, doc.set, "services.web", "x")
         self.assertEqual(problem.line, 3)
         for error in [problem, self.stops(ymlio.Missing, doc.get, "services.web.x")]:
@@ -385,9 +385,9 @@ class Problems(Case):
         self.assertTrue(issubclass(ymlio.Missing, ymlio.Problem))
 
     def test_the_page_has_every_code(self):
-        self.assertEqual(self.stops(ymlio.Missing, ymlio.Yaml(COMPOSE).get, "x").code, "missing")
-        self.assertEqual(self.stops(ymlio.Problem, ymlio.Yaml, b"a: \xff").code, "not-valid")
-        self.assertEqual(self.stops(ymlio.Problem, ymlio.Yaml("a: 1").save).code, "no-file")
+        self.assertEqual(self.stops(ymlio.Missing, ymlio.Config(COMPOSE).get, "x").code, "missing")
+        self.assertEqual(self.stops(ymlio.Problem, ymlio.Config, b"a: \xff").code, "not-valid")
+        self.assertEqual(self.stops(ymlio.Problem, ymlio.Config("a: 1").save).code, "no-file")
         page = (ROOT / "docs" / "python.md").read_text(encoding="utf-8")
         table = page.partition("| `code` |")[2].partition("\n\n")[0]
         self.assertEqual(sorted(re.findall(r"^\| `([a-z-]+)`", table, re.MULTILINE)), sorted(_program.Code.__args__))
@@ -466,7 +466,7 @@ class Program(Case):
         self.assertEqual(self.find(self.folder / "lib"), str(self.folder / "far" / "scripts" / PROGRAM))
 
     def test_every_way_to_install(self):
-        script = self.write("script.py", "import ymlio; print(ymlio.Yaml('a: 1').get('a')); print(ymlio._program.find())")
+        script = self.write("script.py", "import ymlio; print(ymlio.Config('a: 1').get('a')); print(ymlio._program.find())")
         subprocess.run([sys.executable, "-m", "venv", "environment"], check=True)
         scripts = self.folder / "environment" / SCRIPTS
         install(python=str(scripts / "python"))
@@ -484,16 +484,16 @@ class Program(Case):
 
     def test_a_program_that_does_not_answer(self):
         with mock.patch.object(_program, "VERSION", "0.9.0"):
-            problem = self.stops(ymlio.Problem, ymlio.Yaml, "a: 1")
+            problem = self.stops(ymlio.Problem, ymlio.Config, "a: 1")
         self.assertIn(f"the module has the version 0.9.0, and the program has {VERSION}", str(problem))
         for said in [b"hello\n", b"", b"1\n", b"[1]\n"]:
             with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, said, b"")):
-                self.assertIn("another program", str(self.stops(ymlio.Problem, ymlio.Yaml, "a: 1")))
+                self.assertIn("another program", str(self.stops(ymlio.Problem, ymlio.Config, "a: 1")))
         for code, said, expected in [(2, b"error: unknown flag: --library\n", "it is too old"), (-9, b"", "exit code -9")]:
             with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], code, b"", said)):
-                self.assertIn(expected, str(self.stops(ymlio.Problem, ymlio.Yaml, "a: 1")))
+                self.assertIn(expected, str(self.stops(ymlio.Problem, ymlio.Config, "a: 1")))
         with mock.patch.object(_program, "find", return_value=str(self.write("broken.exe", "\0"))):
-            self.assertIn("does not start", str(self.stops(ymlio.Problem, ymlio.Yaml, "a: 1")))
+            self.assertIn("does not start", str(self.stops(ymlio.Problem, ymlio.Config, "a: 1")))
 
     @mock.patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True)
     def test_no_window_flashes_up(self):
@@ -526,7 +526,7 @@ except ymlio.Missing:
     @unittest.skipIf(os.name == "nt", "the slow program is a shell script")
     def test_ctrl_c_ends_the_script(self):
         slow = self.write("slow", "#!/bin/sh\ntouch started\nexec sleep 60\n")
-        script = f"import ymlio; ymlio._program.find = lambda: {str(slow)!r}; ymlio.Yaml('a: 1')"
+        script = f"import ymlio; ymlio._program.find = lambda: {str(slow)!r}; ymlio.Config('a: 1')"
         environment = {**os.environ, "PYTHONPATH": str(SITE)}
         with subprocess.Popen([sys.executable, "-c", script], env=environment, stderr=subprocess.PIPE) as process:
             while process.poll() is None and not (self.folder / "started").exists():

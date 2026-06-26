@@ -1,4 +1,4 @@
-"""Changes values in YAML files and leaves every other byte as it is.
+"""Changes values in YAML, TOML and JSON files and leaves every other byte as it is.
 
     import ymlio
     doc = ymlio.open("compose.yml")
@@ -14,7 +14,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from ._program import Missing, Problem, ask
 
-__all__ = ["Entry", "Missing", "Note", "Problem", "Yaml", "open"]
+__all__ = ["Config", "Entry", "Missing", "Note", "Problem", "open"]
 
 Value = Union[str, bool, int, float, None, List[Any], Tuple[Any, ...], Dict[str, Any]]
 Document = Union[int, str, None]
@@ -37,7 +37,7 @@ class Note(NamedTuple):
     line: Optional[int]
 
 
-def open(file: Union[str, "os.PathLike[str]"]) -> "Yaml":
+def open(file: Union[str, "os.PathLike[str]"]) -> "Config":
     """Reads a YAML file, or a TOML file such as Cargo.toml. It stays as it is until save."""
     name = os.fspath(file)
     try:
@@ -46,13 +46,13 @@ def open(file: Union[str, "os.PathLike[str]"]) -> "Yaml":
     except OSError:
         # the error would show the whole text
         if "\n" in os.fsdecode(name):
-            raise TypeError("open takes the name of a file, and ymlio.Yaml(text) takes a text") from None
+            raise TypeError("open takes the name of a file, and ymlio.Config(text) takes a text") from None
         raise
-    return Yaml(content, name)
+    return Config(content, name)
 
 
-class Yaml:
-    """A YAML text, with or without a file.
+class Config:
+    """The text of a YAML, TOML or JSON file. A text without a file is read as YAML or JSON.
 
     A path is a text such as `services.web.ports[0]`, or a list of keys such as `["services", name, "ports", 0]`.
     """
@@ -85,7 +85,7 @@ class Yaml:
         self.__dict__.update(state, _lock=threading.RLock())
 
     def __repr__(self) -> str:
-        return f"<ymlio.Yaml {self._name or 'without a file'}>"
+        return f"<ymlio.Config {self._name or 'without a file'}>"
 
     @property
     def text(self) -> str:
