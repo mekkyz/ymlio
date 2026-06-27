@@ -12,7 +12,7 @@ const OPTIONS = {
   get: ["default", "document"],
   source: ["document"],
   paths: ["document"],
-  set: ["create", "document", "replace", "yaml"],
+  set: ["create", "document", "parse", "replace"],
   assign: ["create", "document", "replace"],
   delete: ["document"],
 };
@@ -93,8 +93,8 @@ class Config {
 
   set(path, value, options) {
     const chosen = checkOptions("set", options);
-    if (chosen.yaml && typeof value !== "string") {
-      throw new TypeError('{ yaml: true } reads a string as YAML, such as "[a, 1]"');
+    if (chosen.parse && typeof value !== "string") {
+      throw new TypeError('{ parse: true } reads a string as YAML, such as "[a, 1]"');
     }
     this.#change([`{"set": ${JSON.stringify(checkPath(path))}, "value": ${json(value)}}`], chosen);
   }
@@ -128,8 +128,8 @@ class Config {
     return ask({ do: task, file: this.#name, text: this.#text, document: chosen, ...fields });
   }
 
-  #change(steps, { document, create, replace, yaml }) {
-    const ways = { create: Boolean(create), replace: Boolean(replace), yaml: Boolean(yaml) };
+  #change(steps, { document, create, parse, replace }) {
+    const ways = { create: Boolean(create), parse: Boolean(parse), replace: Boolean(replace) };
     const answer = this.#ask("change", document, { steps, ...ways });
     this.#text = answer.text;
     this.notes.push(...answer.notes);
@@ -218,7 +218,7 @@ function json(value, name = "the new value", parents = []) {
       return String(value);
     case "number":
       if (!Number.isFinite(value)) {
-        throw new RangeError(`${name} is NaN or Infinity, set with { yaml: true } writes ".nan" or ".inf"`);
+        throw new RangeError(`${name} is NaN or Infinity, set with { parse: true } writes ".nan" or ".inf"`);
       }
       if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
         throw new RangeError(`${name} is a whole number above 2^53, which JavaScript rounds, write it as a BigInt such as 2n`);

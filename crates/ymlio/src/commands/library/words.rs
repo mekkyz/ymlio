@@ -162,7 +162,7 @@ pub(super) fn error_text(message: &Message, language: Language) -> String {
 }
 
 pub(super) fn note_text(note: &Note, language: Language) -> String {
-    let yaml = language.switch("yaml");
+    let parse = language.switch("parse");
     // a comment comes last, and so does a tip for the shell
     let ends = [": #", ": //", ": /*", ", and in bash"]
         .iter()
@@ -173,12 +173,12 @@ pub(super) fn note_text(note: &Note, language: Language) -> String {
         // a password such as !a1 is a type for YAML
         _ if text.contains(" of the type ") => "the value has another type now".into(),
         None => text.into(),
-        Some(Advice::ChangeComment) => format!("{text}, 'VALUE # COMMENT' with {yaml} changes both"),
+        Some(Advice::ChangeComment) => format!("{text}, 'VALUE # COMMENT' with {parse} changes both"),
         Some(Advice::KeepAsText) if text.starts_with("the value was ") => text.into(),
         Some(Advice::KeepAsText) if text.ends_with(" is read as a comment") => {
             "the end of the new value is read as a comment".into()
         }
-        Some(_) => format!("not every program reads the new value as it looks, without {yaml} it is a text"),
+        Some(_) => format!("not every program reads the new value as it looks, without {parse} it is a text"),
     }
 }
 

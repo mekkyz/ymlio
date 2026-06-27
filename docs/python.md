@@ -163,7 +163,7 @@ A list or a dict inside that is different, or has its keys in another order, is 
 and a date becomes a text. To keep them, name the inner map in the path, as above.
 
 A tag of your own programs, such as `!ENV` in `password: !ENV PASSWORD`, stays in front of the new value, and a note says so. With
-`yaml=True` in `set`, the new value comes without it.
+`parse=True` in `set`, the new value comes without it.
 
 ## Read values
 
@@ -188,7 +188,7 @@ for entry in doc.paths("services[*].image"):
 ```
 
 A number loses its form: `1.10` in a file is the number `1.1`. `doc.source(path)` gives the value as it is written there, and
-`doc.set(other, doc.source(path), yaml=True)` copies it like that.
+`doc.set(other, doc.source(path), parse=True)` copies it like that.
 
 A date is a `str`, and so are the words `yes` and `no`, [which some programs read as true and false](surprising-values.md). So a `no` counts
 as true in an `if`.
@@ -220,12 +220,12 @@ Here, `5` without quotes was meant. The line counts in `doc.text`, with the chan
 before `save`, and the file stays as it was. If you catch it, open the file again to drop the changes.
 
 `set` and `update` stop in these cases, because nobody watches a script. The words on the right are their arguments, and only `set` has
-`yaml`:
+`parse`:
 
 | It stops at | If it is right |
 |---|---|
 | a text in place of a number, true or false | pass a number, such as `int(text)`, or a text with `replace=True` |
-| a text in place of a date | `yaml=True` writes a date, and `replace=True` a text |
+| a text in place of a date | `parse=True` writes a date, and `replace=True` a text |
 | a single value in place of a whole list or map | `replace=True` |
 | a new key that is most likely a typo, such as `iamge` | `create=True` |
 | a new key below one that is missing too, such as `cache.image` | `create=True` adds all of them |
@@ -337,13 +337,13 @@ strict = true
 ```
 
 TOML has no null, so `None` is an error there. A whole table such as `[project]` cannot be replaced, only the values in it. A date is a `str`
-here too, and `yaml=True` reads a `str` as TOML. [The page about TOML](toml.md) has more.
+here too, and `parse=True` reads a `str` as TOML. [The page about TOML](toml.md) has more.
 
 ## Good to know
 
 - `ymlio.Config(text)` reads YAML or JSON without a file. `doc.text` is the whole text with all changes.
-- `yaml=True` reads a `str` as YAML. This is the way to write a date without quotes, or a value with a comment:
-  `doc.set("since", "2026-01-02 # new", yaml=True)`.
+- `parse=True` reads a `str` as YAML. This is the way to write a date without quotes, or a value with a comment:
+  `doc.set("since", "2026-01-02 # new", parse=True)`.
 - Each call starts the program `ymlio`. That takes a few milliseconds, and in a large file longer. `[*]` changes many values in one call.
 - In a Markdown file with the ending `.md`, only [the YAML at the top](markdown.md) is read and changed. `doc.text` is the whole page.
 - A JSON file stays JSON, also with comments such as in a `tsconfig.json`. A comment goes only with an entry that is deleted or replaced.

@@ -117,17 +117,17 @@ class Config:
         document: Document = None,
         create: bool = False,
         replace: bool = False,
-        yaml: bool = False,
+        parse: bool = False,
     ) -> None:
         """Changes a value or adds a key.
 
         `create` also adds the keys on the way. `replace` allows a text in place of a number, and a single value in
-        place of a whole list or dict. `yaml` reads the value as YAML, or as TOML in a TOML file.
+        place of a whole list or dict. `parse` reads the value as YAML, or as TOML in a TOML file.
         """
         _check(value)
-        if yaml and not isinstance(value, str):
-            raise TypeError("yaml=True reads a str as YAML, such as '[a, 1]'")
-        self._change([{"set": _checked(path), "value": value}], document, bool(create), bool(replace), bool(yaml))
+        if parse and not isinstance(value, str):
+            raise TypeError("parse=True reads a str as YAML, such as '[a, 1]'")
+        self._change([{"set": _checked(path), "value": value}], document, bool(create), bool(replace), bool(parse))
 
     def update(
         self,
@@ -170,11 +170,11 @@ class Config:
         document: Document = None,
         create: bool = False,
         replace: bool = False,
-        yaml: bool = False,
+        parse: bool = False,
     ) -> None:
         # one after the other, or a thread loses the change of another one
         with self._lock:
-            answer = self._ask("change", document, steps=steps, create=create, replace=replace, yaml=yaml)
+            answer = self._ask("change", document, steps=steps, create=create, replace=replace, parse=parse)
             self._text = answer["text"]
             self._keep_notes(answer)
 
@@ -204,7 +204,7 @@ def _check(value: object, around: Tuple[int, ...] = ()) -> None:
         for item in value:
             _check(item, inside)
     elif isinstance(value, float) and not math.isfinite(value):
-        raise ValueError('nan and infinity are not possible, set with yaml=True writes ".nan" or ".inf"')
+        raise ValueError('nan and infinity are not possible, set with parse=True writes ".nan" or ".inf"')
     elif value is not None and not isinstance(value, (str, int, float)):
         kind = type(value)
         name = kind.__name__ if kind.__module__ == "builtins" else f"{kind.__module__}.{kind.__name__}"

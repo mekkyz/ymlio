@@ -139,7 +139,7 @@ class Document(Case):
             doc.set(path, doc.get(path))
         self.assertEqual((doc.text, doc.notes), (before, []))
         for path in ["a", "e", "f", "g"]:
-            doc.set("copy", doc.source(path), yaml=True)
+            doc.set("copy", doc.source(path), parse=True)
             self.assertEqual((doc.get("copy"), doc.source("copy")), (doc.get(path), doc.source(path)))
 
     def test_a_default_for_what_is_not_there(self):
@@ -154,7 +154,7 @@ class Document(Case):
         for text in [None, 5, pathlib.Path("a.yml")]:
             self.assertIn("ymlio.open", str(self.stops(TypeError, ymlio.Config, text)))
         doc = ymlio.Config("a: 1\n")
-        self.assertIn("a str as YAML", str(self.stops(TypeError, doc.set, "a", 2, yaml=True)))
+        self.assertIn("a str as YAML", str(self.stops(TypeError, doc.set, "a", 2, parse=True)))
         doc.set("b.c", 1, create=1)
         self.assertEqual(doc.text, "a: 1\nb:\n  c: 1\n")
 
@@ -224,12 +224,12 @@ class Document(Case):
             self.assertEqual(doc.text, STREAM.replace(f"replicas: {value}\n", ""))
         self.assertIn("document=1", str(self.stops(ymlio.Problem, doc.get, "kind")))
 
-    def test_create_replace_and_yaml(self):
+    def test_create_replace_and_parse(self):
         doc = ymlio.Config(COMPOSE)
         self.assertIn("create=True", str(self.stops(ymlio.Missing, doc.set, "services.cache.image", "redis")))
         doc.set("services.cache.image", "redis", create=True)
         self.assertIn("replace=True", str(self.stops(ymlio.Problem, doc.set, "services.web.replicas", "4")))
-        doc.set("services.web.replicas", "4", yaml=True)
+        doc.set("services.web.replicas", "4", parse=True)
         self.assertEqual(doc.text, COMPOSE.replace("3", "4") + "  cache:\n    image: redis\n")
         doc.set("services.web.replicas", "4", replace=True)
         doc.set("services.cache", None, replace=True)
@@ -369,7 +369,7 @@ class Values(Case):
                 (TypeError, {"a": ({"hunter2"},)}),
                 (TypeError, {1: "hunter2"}),
             ]:
-                self.assertRegex(str(self.stops(kind, doc.set, "a", value)), "first|with yaml=True")
+                self.assertRegex(str(self.stops(kind, doc.set, "a", value)), "first|with parse=True")
             self.assertIn("datetime.date", str(self.stops(TypeError, doc.set, "a", datetime.date(2026, 1, 2))))
         run.assert_not_called()
 

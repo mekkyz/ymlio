@@ -32,7 +32,7 @@ export interface AssignOptions extends InDocument {
 
 export interface SetOptions extends AssignOptions {
   /** Reads the value as YAML, or as TOML in a TOML file. */
-  yaml?: boolean;
+  parse?: boolean;
 }
 
 /** A value and where it is. */

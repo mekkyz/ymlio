@@ -215,7 +215,7 @@ impl Request {
                 (Work::Set { wanted, value }, read_as)
             }
             Some(_) if way.is_yaml => {
-                let argument = self.language.switch("yaml");
+                let argument = self.language.switch("parse");
                 let message = format!("{argument} reads a text as YAML, and the new value is no text");
                 return Err(because(message, "wrong-value"));
             }
@@ -355,8 +355,8 @@ fn note_about_tag(tree: &Tree, (document, path): (usize, &Path), language: Langu
     if node.kind != Kind::Scalar || node.tag.is_none() || tree.tag(old).starts_with("tag:yaml.org,2002:") {
         return None;
     }
-    let yaml = language.switch("yaml");
-    let message = format!("the tag in front of the old value stays, set with {yaml} writes the new value without it");
+    let parse = language.switch("parse");
+    let message = format!("the tag in front of the old value stays, set with {parse} writes the new value without it");
     Some(Note::new(message).at(tree.place(node.span.start)))
 }
 
@@ -402,8 +402,11 @@ fn check_kind(tree: &Tree, (document, path): (usize, &Path), new: &Value, langua
         "number" if is_text => is_a_text("a number", or_a_text("a number")),
         "bool" if is_text => is_a_text("true or false", or_a_text(language.true_or_false())),
         "text" if is_text && is_date(tree, old) => {
-            let yaml = language.switch("yaml");
-            is_a_text("a date", format!("set with {yaml} writes a date, and {replace} a text"))
+            let parse = language.switch("parse");
+            is_a_text(
+                "a date",
+                format!("set with {parse} writes a date, and {replace} a text"),
+            )
         }
         _ => return Ok(()),
     };

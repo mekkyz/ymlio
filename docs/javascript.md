@@ -158,7 +158,7 @@ A list or an object inside that is different, or has its keys in another order, 
 `1.1`, and a date becomes a text. To keep them, name the inner map in the path, as above.
 
 A tag of your own programs, such as `!ENV` in `password: !ENV PASSWORD`, stays in front of the new value, and a note says so. With
-`{ yaml: true }` in `set`, the new value comes without it.
+`{ parse: true }` in `set`, the new value comes without it.
 
 `undefined`, a `Date`, a `Map` or a function is an error and never left out in silence. So is a whole number above
 `Number.MAX_SAFE_INTEGER`, because JavaScript has rounded it already. Write it as a `BigInt`, such as `12345678901234567890n`.
@@ -187,7 +187,7 @@ for (const { line, path, value } of doc.paths("services[*].image")) {
 ```
 
 A number loses its form: `1.10` in a file is the number `1.1`. `doc.source(path)` gives the value as it is written there, and
-`doc.set(other, doc.source(path), { yaml: true })` copies it like that. A whole number above `Number.MAX_SAFE_INTEGER` comes as a `BigInt`.
+`doc.set(other, doc.source(path), { parse: true })` copies it like that. A whole number above `Number.MAX_SAFE_INTEGER` comes as a `BigInt`.
 
 A date is a string, and so are the words `yes` and `no`, [which some programs read as true and false](surprising-values.md). So a `no`
 counts as true in an `if`.
@@ -221,12 +221,12 @@ Here, `5` without quotes was meant. The line counts in `doc.text`, with the chan
 before `save`, and the file stays as it was. If you catch it, open the file again to drop the changes.
 
 `set` and `assign` stop in these cases, because nobody watches a script. The words on the right are their third argument, and only `set` has
-`yaml`:
+`parse`:
 
 | It stops at | If it is right |
 |---|---|
 | a text in place of a number, true or false | pass a number, such as `Number(text)`, or a text with `{ replace: true }` |
-| a text in place of a date | `{ yaml: true }` writes a date, and `{ replace: true }` a text |
+| a text in place of a date | `{ parse: true }` writes a date, and `{ replace: true }` a text |
 | a single value in place of a whole list or map | `{ replace: true }` |
 | a new key that is most likely a typo, such as `iamge` | `{ create: true }` |
 | a new key below one that is missing too, such as `cache.image` | `{ create: true }` adds all of them |
@@ -341,13 +341,13 @@ strict = true
 ```
 
 TOML has no null, so `null` is an error there. A whole table such as `[project]` cannot be replaced, only the values in it. A date is a
-string here too, and `{ yaml: true }` reads a string as TOML. [The page about TOML](toml.md) has more.
+string here too, and `{ parse: true }` reads a string as TOML. [The page about TOML](toml.md) has more.
 
 ## Good to know
 
 - `new ymlio.Config(text)` reads YAML or JSON without a file. `doc.text` is the whole text with all changes.
-- `{ yaml: true }` reads a string as YAML. This is the way to write a date without quotes, `1.0`, or a value with a comment:
-  `doc.set("since", "2026-01-02 # new", { yaml: true })`.
+- `{ parse: true }` reads a string as YAML. This is the way to write a date without quotes, `1.0`, or a value with a comment:
+  `doc.set("since", "2026-01-02 # new", { parse: true })`.
 - JavaScript puts keys such as `80` in front of all other keys of an object, so a whole map can get another order if you read and write it.
 - Each call starts the program `ymlio` and waits for it. That takes a few milliseconds, and in a large file longer. `[*]` changes many values
   in one call. A browser cannot do this.

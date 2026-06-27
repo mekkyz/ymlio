@@ -102,7 +102,7 @@ impl Request {
                 steps: fields.steps()?,
                 way: Way {
                     creates_path: fields.switch("create")?,
-                    is_yaml: fields.switch("yaml")?,
+                    is_yaml: fields.switch("parse")?,
                     replaces: fields.switch("replace")?,
                 },
             },

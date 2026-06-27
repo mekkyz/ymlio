@@ -150,7 +150,7 @@ test("values of JavaScript and their text", () => {
   for (const name of ["a", "c", "d", "e[3]", "e[4]", "e[5]", "f", "g", "h"]) doc.set(name, doc.get(name));
   assert.deepEqual([doc.text, doc.notes], [before, []]);
   for (const name of ["a", "e", "f", "g", "h"]) {
-    doc.set("copy", doc.source(name), { yaml: true });
+    doc.set("copy", doc.source(name), { parse: true });
     assert.deepEqual([doc.get("copy"), doc.source("copy")], [doc.get(name), doc.source(name)]);
   }
 });
@@ -182,7 +182,7 @@ test("assign is like Object.assign", () => {
   for (const wrong of [undefined, null, [["b", 3]], "b", new Map([["b", 3]]), { b: undefined }]) {
     stops(TypeError, () => doc.assign("a", wrong));
   }
-  assert.match(stops(TypeError, () => doc.assign("a", { b: "3" }, { yaml: true })).message, /takes only options/);
+  assert.match(stops(TypeError, () => doc.assign("a", { b: "3" }, { parse: true })).message, /takes only options/);
   assert.equal(doc.text, before);
   doc.assign("a", { e: "x" }, { replace: true });
   doc.assign("x.y", { z: 1 }, { create: true });
@@ -240,7 +240,7 @@ test("wrong arguments, which JavaScript would ignore", () => {
   ]) {
     assert.match(stops(TypeError, wrong).message, /takes only options/);
   }
-  assert.match(stops(TypeError, () => doc.set("a", 2, { yaml: true })).message, /a string as YAML/);
+  assert.match(stops(TypeError, () => doc.set("a", 2, { parse: true })).message, /a string as YAML/);
   assert.match(stops(TypeError, () => doc.save("b.yml")).message, /doc\.text/);
   for (const wrong of [
     () => doc.get(5),
@@ -281,14 +281,14 @@ test("one of several documents", () => {
   assert.match(problem.message, /\{ document: 1 \}/);
 });
 
-test("create, replace and yaml", () => {
+test("create, replace and parse", () => {
   const doc = new ymlio.Config(COMPOSE);
   const missing = stops(ymlio.Missing, () => doc.set("services.cache.image", "redis"));
   assert.match(missing.message, /\{ create: true \}/);
   doc.set("services.cache.image", "redis", { create: true });
   const other = stops(ymlio.Problem, () => doc.set("services.web.replicas", "4"));
   assert.match(other.message, /\{ replace: true \}/);
-  doc.set("services.web.replicas", "4", { yaml: true });
+  doc.set("services.web.replicas", "4", { parse: true });
   assert.equal(doc.text, `${COMPOSE.replace("3", "4")}  cache:\n    image: redis\n`);
   doc.set("services.web.replicas", "4", { replace: true });
   doc.set("services.cache", null, { replace: true });
@@ -420,7 +420,7 @@ test("what YAML cannot hold, or JavaScript has changed already", () => {
     [TypeError, undefined, /^the new value is undefined, leave it out or use null$/],
     [TypeError, { PORT: undefined }, /^the value of PORT is undefined/],
     [TypeError, [1, , 2], /^an item of the new value is undefined/],
-    [RangeError, NaN, /yaml: true/],
+    [RangeError, NaN, /parse: true/],
     [RangeError, { a: [-Infinity] }, /^an item of the value of a is NaN or Infinity/],
     [RangeError, 9007199254740993, /BigInt/],
     [RangeError, -1e21, /BigInt/],
