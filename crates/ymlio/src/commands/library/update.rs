@@ -61,7 +61,7 @@ impl Request {
             write(&mut editor, &now, &new, &same, way).map_err(explain)?;
             for part in new.iter().filter(|_| is_first) {
                 let place = (part.place.0, &part.place.1);
-                if !way.replaces {
+                if !way.changes_type {
                     check_kind(&tree, place, part.value, self.language)?;
                 }
                 if matches!(part.value, Value::Text(_)) {

@@ -24,10 +24,10 @@ export interface GetOptions extends InDocument {
 }
 
 export interface AssignOptions extends InDocument {
+  /** Allows a text in place of a number, and a single value in place of a whole list or object. */
+  changeType?: boolean;
   /** Also adds the keys on the way. */
   create?: boolean;
-  /** Allows a text in place of a number, and a single value in place of a whole list or object. */
-  replace?: boolean;
 }
 
 export interface SetOptions extends AssignOptions {

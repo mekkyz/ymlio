@@ -12,8 +12,8 @@ const OPTIONS = {
   get: ["default", "document"],
   source: ["document"],
   paths: ["document"],
-  set: ["create", "document", "parse", "replace"],
-  assign: ["create", "document", "replace"],
+  set: ["changeType", "create", "document", "parse"],
+  assign: ["changeType", "create", "document"],
   delete: ["document"],
 };
 
@@ -128,8 +128,8 @@ class Config {
     return ask({ do: task, file: this.#name, text: this.#text, document: chosen, ...fields });
   }
 
-  #change(steps, { document, create, parse, replace }) {
-    const ways = { create: Boolean(create), parse: Boolean(parse), replace: Boolean(replace) };
+  #change(steps, { document, changeType, create, parse }) {
+    const ways = { change_type: Boolean(changeType), create: Boolean(create), parse: Boolean(parse) };
     const answer = this.#ask("change", document, { steps, ...ways });
     this.#text = answer.text;
     this.notes.push(...answer.notes);

@@ -37,7 +37,7 @@ pub(super) struct Way {
     /// A text is read as YAML.
     pub(super) is_yaml: bool,
     /// Another type, or a single value in place of a whole map.
-    pub(super) replaces: bool,
+    pub(super) changes_type: bool,
 }
 
 pub(super) struct Step {
@@ -103,7 +103,7 @@ impl Request {
                 way: Way {
                     creates_path: fields.switch("create")?,
                     is_yaml: fields.switch("parse")?,
-                    replaces: fields.switch("replace")?,
+                    changes_type: fields.switch("change_type")?,
                 },
             },
             word @ ("get" | "source") => Task::Get {

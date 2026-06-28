@@ -116,18 +116,18 @@ class Config:
         *,
         document: Document = None,
         create: bool = False,
-        replace: bool = False,
+        change_type: bool = False,
         parse: bool = False,
     ) -> None:
         """Changes a value or adds a key.
 
-        `create` also adds the keys on the way. `replace` allows a text in place of a number, and a single value in
-        place of a whole list or dict. `parse` reads the value as YAML, or as TOML in a TOML file.
+        `create` also adds the keys on the way. `change_type` allows a text in place of a number, and a single value
+        in place of a whole list or dict. `parse` reads the value as YAML, or as TOML in a TOML file.
         """
         _check(value)
         if parse and not isinstance(value, str):
             raise TypeError("parse=True reads a str as YAML, such as '[a, 1]'")
-        self._change([{"set": _checked(path), "value": value}], document, bool(create), bool(replace), bool(parse))
+        self._change([{"set": _checked(path), "value": value}], document, bool(create), bool(change_type), bool(parse))
 
     def update(
         self,
@@ -136,16 +136,16 @@ class Config:
         *,
         document: Document = None,
         create: bool = False,
-        replace: bool = False,
+        change_type: bool = False,
     ) -> None:
         """Gives several keys of a map their values, like `update` of a dict, all of them or none.
 
-        What is the same already stays as it is written, and other keys stay too. For `create` and `replace` see `set`.
+        What is the same already stays as it is written, and other keys stay too. For `create` and `change_type` see `set`.
         """
         if not isinstance(values, dict):
             raise TypeError("update takes a path and a dict, such as doc.update('services.web', {'replicas': 4})")
         _check(values)
-        self._change([{"update": _checked(path), "values": values}], document, bool(create), bool(replace))
+        self._change([{"update": _checked(path), "values": values}], document, bool(create), bool(change_type))
 
     def delete(self, path: Path, *, document: Document = None) -> None:
         """Removes a key or an item, with its comments."""
@@ -169,12 +169,12 @@ class Config:
         steps: List[Dict[str, Value]],
         document: Document = None,
         create: bool = False,
-        replace: bool = False,
+        change_type: bool = False,
         parse: bool = False,
     ) -> None:
         # one after the other, or a thread loses the change of another one
         with self._lock:
-            answer = self._ask("change", document, steps=steps, create=create, replace=replace, parse=parse)
+            answer = self._ask("change", document, steps=steps, create=create, change_type=change_type, parse=parse)
             self._text = answer["text"]
             self._keep_notes(answer)
 

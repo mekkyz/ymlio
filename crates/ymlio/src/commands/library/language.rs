@@ -30,6 +30,14 @@ impl Language {
         }
     }
 
+    /// Allows a value of another type.
+    pub(super) fn change_type(self) -> String {
+        self.switch(match self {
+            Language::Python => "change_type",
+            Language::JavaScript => "changeType",
+        })
+    }
+
     pub(super) fn switch(self, name: &str) -> String {
         let on = match self {
             Language::Python => "True",

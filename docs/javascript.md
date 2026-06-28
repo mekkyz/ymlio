@@ -212,7 +212,7 @@ console.log(doc.get("services.web.image"));
 ```
 
 ```text
-compose.yml: services.web.replicas is a number and the new value is a text, so pass a number, or a text with { replace: true } (line 4)
+compose.yml: services.web.replicas is a number and the new value is a text, so pass a number, or a text with { changeType: true } (line 4)
 look at line 4 for other-type
 nginx:1.30
 ```
@@ -225,9 +225,9 @@ before `save`, and the file stays as it was. If you catch it, open the file agai
 
 | It stops at | If it is right |
 |---|---|
-| a text in place of a number, true or false | pass a number, such as `Number(text)`, or a text with `{ replace: true }` |
-| a text in place of a date | `{ parse: true }` writes a date, and `{ replace: true }` a text |
-| a single value in place of a whole list or map | `{ replace: true }` |
+| a text in place of a number, true or false | pass a number, such as `Number(text)`, or a text with `{ changeType: true }` |
+| a text in place of a date | `{ parse: true }` writes a date, and `{ changeType: true }` a text |
+| a single value in place of a whole list or map | `{ changeType: true }` |
 | a new key that is most likely a typo, such as `iamge` | `{ create: true }` |
 | a new key below one that is missing too, such as `cache.image` | `{ create: true }` adds all of them |
 

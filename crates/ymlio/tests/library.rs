@@ -77,8 +77,9 @@ fn ask(place: &Workplace, fields: &str) -> Json {
     let answer = ask_in("python", place, fields);
     if !fields.contains("\"do\": \"save\"") {
         let in_javascript = |message: String| {
-            let words = ["create", "parse", "replace"].iter().fold(message, |message, name| {
-                message.replace(&format!("{name}=True"), &format!("{{ {name}: true }}"))
+            let names = [("create", "create"), ("parse", "parse"), ("change_type", "changeType")];
+            let words = names.iter().fold(message, |message, (python, javascript)| {
+                message.replace(&format!("{python}=True"), &format!("{{ {javascript}: true }}"))
             });
             words
                 .replace("such as document=1:", "such as { document: 1 }:")
@@ -112,10 +113,11 @@ fn paths(text: &str, path: &str) -> Json {
 /// `arguments` are the ones of Python, such as `parse=True`.
 #[track_caller]
 fn change_in(document: &str, text: &str, steps: &[String], arguments: &str) -> Json {
-    let [creates, parses, replaces] =
-        ["create", "parse", "replace"].map(|word| arguments.contains(&format!("{word}=True")));
+    let [creates, parses, changes_type] =
+        ["create", "parse", "change_type"].map(|word| arguments.contains(&format!("{word}=True")));
     let steps = steps.join(", ");
-    let more = format!("\"steps\": [{steps}], \"create\": {creates}, \"parse\": {parses}, \"replace\": {replaces}");
+    let more =
+        format!("\"steps\": [{steps}], \"create\": {creates}, \"parse\": {parses}, \"change_type\": {changes_type}");
     question("change", text, document, &more)
 }
 
@@ -213,13 +215,13 @@ fn the_program_makes_the_same_changes() {
         for path in paths {
             check(&change(text, &[delete(path)], ""), &["delete", "-", "--", path]);
             for value in ["no", "3.10", "nginx:1.29", "one\ntwo\n", "{{ x }}", "[1, 2] # c"] {
-                for (argument, flag) in [("replace=True", "--text"), ("parse=True", "--yaml")] {
+                for (argument, flag) in [("change_type=True", "--text"), ("parse=True", "--yaml")] {
                     let answer = change(text, &[set_text(path, value)], argument);
                     check(&answer, &["set", "-", flag, "--", path, value]);
                 }
             }
             for value in ["7", "null"] {
-                let answer = change(text, &[set(path, value)], "create=True, replace=True");
+                let answer = change(text, &[set(path, value)], "create=True, change_type=True");
                 check(&answer, &["set", "-", "--yaml", "--create", "--", path, value]);
             }
             let exact: Path = path.parse().unwrap_or_default();
@@ -328,7 +330,7 @@ fn a_markdown_page_has_its_yaml_at_the_top() {
     let title = on_page("get", page, r#""path": "title""#);
     assert_eq!(title.at("value"), "Hello");
     let steps = [set_text("title", "New"), set_text("tags[+]", "b"), set("draft", "true")].join(", ");
-    let steps = format!("\"steps\": [{steps}], \"create\": false, \"parse\": false, \"replace\": false");
+    let steps = format!("\"steps\": [{steps}], \"create\": false, \"parse\": false, \"change_type\": false");
     let changed = on_page("change", page, &steps);
     let expected = "---\ntitle: New # one\ntags: [a, b]\ndraft: true\n---\n# Hello\n\nport: {\n";
     assert_eq!(changed.at("text"), expected);
@@ -337,18 +339,18 @@ fn a_markdown_page_has_its_yaml_at_the_top() {
 }
 
 #[test]
-fn a_change_of_the_type_or_of_a_whole_map_needs_replace() {
+fn a_change_of_the_type_or_of_a_whole_map_needs_change_type() {
     let text = "n: 3\nd: 2026-01-02\nw: true\nr: no\ne:\nm: {a: 1, b: 2}\nl:\n  - 1\nf: {}\nx: &x 4\ny: *x\nt: '5'\n";
     let is_a_text = |what: &str| {
         let way_out = match what.rsplit(' ').next() {
-            Some("number") => "so pass a number, or a text with replace=True",
-            Some("false") => "so pass True or False, or a text with replace=True",
-            _ => "set with parse=True writes a date, and replace=True a text",
+            Some("number") => "so pass a number, or a text with change_type=True",
+            Some("false") => "so pass True or False, or a text with change_type=True",
+            _ => "set with parse=True writes a date, and change_type=True a text",
         };
         format!("{what} and the new value is a text, {way_out}")
     };
     let is_single =
-        |what: &str| format!("{what} and a single value would replace all of it, only replace=True allows that");
+        |what: &str| format!("{what} and a single value would replace all of it, only change_type=True allows that");
     for (path, value, expected) in [
         ("n", "\"3\"", is_a_text("n is a number")),
         ("d", "\"2026-01-03\"", is_a_text("d is a date") + " (line 2)"),
@@ -362,7 +364,7 @@ fn a_change_of_the_type_or_of_a_whole_map_needs_replace() {
         let answer = change(text, &[set(path, value)], "");
         assert_eq!(answer.messages(), [format!("a.yml: {expected}")], "{path}");
         assert_ne!(answer.at("error.code"), "missing");
-        let replaced = change(text, &[set(path, value)], "replace=True");
+        let replaced = change(text, &[set(path, value)], "change_type=True");
         assert_eq!(get(&replaced.at("text"), path).0, format!("{{\"value\": {value}}}\n"));
         if value.starts_with('"') {
             let allowed = change(text, &[set(path, value)], "parse=True");
@@ -699,7 +701,7 @@ fn an_update_does_everything_or_nothing() {
             format!("{text}e: 1\n")
         );
     }
-    let answer = update(WEB, r#""web""#, r#"{"size": "5", "ports": 5}"#, "replace=True");
+    let answer = update(WEB, r#""web""#, r#"{"size": "5", "ports": 5}"#, "change_type=True");
     assert!(answer.at("text").contains("  size: \"5\"\n") && answer.at("text").contains("  ports: 5"));
 }
 
@@ -873,7 +875,7 @@ fn a_map_of_javascript_has_its_numbers_first() {
     let step = r#"{"set": "r", "value": {"200": "y", "404": "x", "default": 1.1}}"#;
     let fields = format!(
         "\"do\": \"change\", \"file\": null, \"text\": {}, \"document\": null, \"steps\": [{step}], \"create\": false, \
-         \"parse\": false, \"replace\": false",
+         \"parse\": false, \"change_type\": false",
         string(text)
     );
     let place = Workplace::new(&[]);
@@ -890,7 +892,7 @@ fn a_note_shows_no_comment() {
     ] {
         let fields = format!(
             "\"do\": \"change\", \"file\": \"{file}\", \"text\": {}, \"document\": null, \"steps\": [{}], \"create\": false, \
-             \"parse\": false, \"replace\": false",
+             \"parse\": false, \"change_type\": false",
             string(text),
             set("a", "[2]")
         );
@@ -1066,7 +1068,7 @@ fn a_number_from_javascript_can_have_lost_its_point() {
         for (language, expected) in [("python", python), ("javascript", javascript)] {
             let fields = format!(
                 "\"do\": \"change\", \"file\": null, \"text\": \"a: {old}\\n\", \"document\": null, \"steps\": [{}], \
-                 \"create\": false, \"parse\": false, \"replace\": false",
+                 \"create\": false, \"parse\": false, \"change_type\": false",
                 set("a", new)
             );
             let changed = ask_in(language, &place, &fields).at("text");
@@ -1254,7 +1256,7 @@ fn each_problem_has_a_code_that_stays() {
         (change(text, &[set("m", "1")], ""), "other-type"),
         (change(text, &[set_text("a", "[1")], "parse=True"), "wrong-value"),
         (change(text, &[set("a", "\"\\ud800\"")], ""), "wrong-value"),
-        (change(text, &[set_text("n.k", "2")], "replace=True"), "alias"),
+        (change(text, &[set_text("n.k", "2")], "change_type=True"), "alias"),
         (change(text, &[set_text("o.p", "2")], "create=True"), "template"),
         (
             change("{\n  // one\n  \"a\": 1\n}\n", &[set("a", "2")], ""),
@@ -1292,9 +1294,9 @@ fn in_toml(task: &str, text: &str, more: &str) -> Json {
 fn change_toml(text: &str, step: &str, arguments: &str) -> Json {
     let switch = |name: &str| arguments.contains(&format!("{name}=True"));
     let more = format!(
-        "\"steps\": [{step}], \"create\": {}, \"replace\": {}, \"parse\": {}",
+        "\"steps\": [{step}], \"create\": {}, \"change_type\": {}, \"parse\": {}",
         switch("create"),
-        switch("replace"),
+        switch("change_type"),
         switch("parse")
     );
     in_toml("change", text, &more)
@@ -1381,7 +1383,7 @@ fn what_toml_cannot_hold_is_an_error_with_a_code() {
     let broken = "[a]\nb = 1\nb = hunter2\n";
     in_toml("get", broken, "\"path\": \"a\"").fails("a.toml: this is not valid TOML (line 3)", "3", false);
     let number =
-        "package.edition is a number and the new value is a text, so pass a number, or a text with replace=True";
+        "package.edition is a number and the new value is a text, so pass a number, or a text with change_type=True";
     let table = "package is a table, and a table cannot be replaced as a whole (line 2), so name a key in it";
     for (step, arguments, message, code) in [
         (set_text("package.edition", "2027"), "", number, "other-type"),
@@ -1409,7 +1411,7 @@ fn what_toml_cannot_hold_is_an_error_with_a_code() {
             "bin is a list of tables, so a new item has to be one",
             "wrong-value",
         ),
-        (set("package", "{\"a\": 1}"), "replace=True", table, "not-possible"),
+        (set("package", "{\"a\": 1}"), "change_type=True", table, "not-possible"),
         (
             delete("package.x"),
             "",
@@ -1466,17 +1468,17 @@ fn no_message_about_toml_has_a_value() {
                 "1 # hunter2",
                 "1",
             ] {
-                answers.push(change_toml(text, &set_text(path, value), "replace=True"));
+                answers.push(change_toml(text, &set_text(path, value), "change_type=True"));
                 answers.push(change_toml(
                     text,
                     &set_text(path, value),
-                    "parse=True, create=True, replace=True",
+                    "parse=True, create=True, change_type=True",
                 ));
             }
             answers.push(change_toml(
                 text,
                 &set(path, "{\"c\": [\"hunter2\", null]}"),
-                "replace=True",
+                "change_type=True",
             ));
             for message in answers.iter().flat_map(Json::messages) {
                 assert!(!message.contains("hunter2"), "{message}\n{text}");
@@ -1503,7 +1505,7 @@ fn json_with_comments_keeps_them() {
         assert_eq!(in_json("paths", "\"path\": \"\"").at("entries[1].path"), "b");
         let change = |step: String| {
             let steps = format!("\"steps\": [{step}, {}]", set_text("b[+]", "x"));
-            let more = format!("{steps}, \"create\": false, \"parse\": false, \"replace\": false");
+            let more = format!("{steps}, \"create\": false, \"parse\": false, \"change_type\": false");
             in_json("change", &more).at("text")
         };
         let expected = text.replace("1,", "2,").replace("[]", "[\"x\"]");
@@ -1679,7 +1681,7 @@ fn a_request_that_nobody_understands_is_refused() {
         env!("CARGO_PKG_VERSION")
     );
     other.expect(2, "", &[&version, "tip: install ymlio again"]);
-    let usual = "\"file\": \"a.yml\", \"text\": \"a: 1\", \"document\": null, \"create\": false, \"parse\": false, \"replace\": false";
+    let usual = "\"file\": \"a.yml\", \"text\": \"a: 1\", \"document\": null, \"create\": false, \"parse\": false, \"change_type\": false";
     for (fields, message) in [
         (
             "\"do\": \"fly\"".to_string(),

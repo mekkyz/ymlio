@@ -184,7 +184,7 @@ test("assign is like Object.assign", () => {
   }
   assert.match(stops(TypeError, () => doc.assign("a", { b: "3" }, { parse: true })).message, /takes only options/);
   assert.equal(doc.text, before);
-  doc.assign("a", { e: "x" }, { replace: true });
+  doc.assign("a", { e: "x" }, { changeType: true });
   doc.assign("x.y", { z: 1 }, { create: true });
   assert.deepEqual([doc.get("a.e"), doc.get("x")], ["x", { y: { z: 1 } }]);
   const stream = new ymlio.Config(STREAM);
@@ -281,17 +281,17 @@ test("one of several documents", () => {
   assert.match(problem.message, /\{ document: 1 \}/);
 });
 
-test("create, replace and parse", () => {
+test("create, changeType and parse", () => {
   const doc = new ymlio.Config(COMPOSE);
   const missing = stops(ymlio.Missing, () => doc.set("services.cache.image", "redis"));
   assert.match(missing.message, /\{ create: true \}/);
   doc.set("services.cache.image", "redis", { create: true });
   const other = stops(ymlio.Problem, () => doc.set("services.web.replicas", "4"));
-  assert.match(other.message, /\{ replace: true \}/);
+  assert.match(other.message, /\{ changeType: true \}/);
   doc.set("services.web.replicas", "4", { parse: true });
   assert.equal(doc.text, `${COMPOSE.replace("3", "4")}  cache:\n    image: redis\n`);
-  doc.set("services.web.replicas", "4", { replace: true });
-  doc.set("services.cache", null, { replace: true });
+  doc.set("services.web.replicas", "4", { changeType: true });
+  doc.set("services.cache", null, { changeType: true });
   assert.equal(doc.text, `${COMPOSE.replace("3", '"4"')}  cache: null\n`);
 });
 

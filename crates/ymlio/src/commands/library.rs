@@ -244,7 +244,7 @@ impl Request {
             let mut notes = Vec::new();
             for change in &changed.changes {
                 let place = (change.document, &change.path);
-                if !way.replaces && matches!(change.action, Action::Replace(_)) {
+                if !way.changes_type && matches!(change.action, Action::Replace(_)) {
                     check_kind(&tree, place, new, self.language)?;
                 }
                 if notes.is_empty() && matches!(new, Value::Text(_)) {
@@ -387,13 +387,14 @@ fn check_kind(tree: &Tree, (document, path): (usize, &Path), new: &Value, langua
     let Ok(found) = tree.find(document, path) else {
         return Ok(());
     };
-    let replace = language.switch("replace");
+    let change_type = language.change_type();
     let (is_text, is_single) = (matches!(new, Value::Text(_)), !matches!(new, Value::Several(_)));
     let old = tree.resolve(found.value).unwrap_or(found.value);
     let count = tree.children(old).count();
-    let all = |what: String| format!("{what} and a single value would replace all of it, only {replace} allows that");
+    let all =
+        |what: String| format!("{what} and a single value would replace all of it, only {change_type} allows that");
     let is_a_text = |what: &str, way_out: String| format!("{what} and the new value is a text, {way_out}");
-    let or_a_text = |what: &str| format!("so pass {what}, or a text with {replace}");
+    let or_a_text = |what: &str| format!("so pass {what}, or a text with {change_type}");
     let problem = match kind(tree, old) {
         "map" | "list" if !is_single || count == 0 => return Ok(()),
         "map" if tree.bare_action(old).is_some() => all("a template action".into()),
@@ -405,7 +406,7 @@ fn check_kind(tree: &Tree, (document, path): (usize, &Path), new: &Value, langua
             let parse = language.switch("parse");
             is_a_text(
                 "a date",
-                format!("set with {parse} writes a date, and {replace} a text"),
+                format!("set with {parse} writes a date, and {change_type} a text"),
             )
         }
         _ => return Ok(()),

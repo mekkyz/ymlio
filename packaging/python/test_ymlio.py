@@ -199,7 +199,7 @@ class Document(Case):
         endless["g"] = [endless]
         self.assertIn("contains itself", str(self.stops(ValueError, doc.update, "a", endless)))
         self.assertEqual(doc.text, before)
-        doc.update("a", {"e": "x"}, replace=True)
+        doc.update("a", {"e": "x"}, change_type=True)
         doc.update("x.y", {"z": 1}, create=True)
         self.assertEqual((doc.get("a.e"), doc.get("x")), ("x", {"y": {"z": 1}}))
         doc = ymlio.Config(STREAM)
@@ -224,15 +224,15 @@ class Document(Case):
             self.assertEqual(doc.text, STREAM.replace(f"replicas: {value}\n", ""))
         self.assertIn("document=1", str(self.stops(ymlio.Problem, doc.get, "kind")))
 
-    def test_create_replace_and_parse(self):
+    def test_create_change_type_and_parse(self):
         doc = ymlio.Config(COMPOSE)
         self.assertIn("create=True", str(self.stops(ymlio.Missing, doc.set, "services.cache.image", "redis")))
         doc.set("services.cache.image", "redis", create=True)
-        self.assertIn("replace=True", str(self.stops(ymlio.Problem, doc.set, "services.web.replicas", "4")))
+        self.assertIn("change_type=True", str(self.stops(ymlio.Problem, doc.set, "services.web.replicas", "4")))
         doc.set("services.web.replicas", "4", parse=True)
         self.assertEqual(doc.text, COMPOSE.replace("3", "4") + "  cache:\n    image: redis\n")
-        doc.set("services.web.replicas", "4", replace=True)
-        doc.set("services.cache", None, replace=True)
+        doc.set("services.web.replicas", "4", change_type=True)
+        doc.set("services.cache", None, change_type=True)
         self.assertEqual(doc.text, COMPOSE.replace("3", '"4"') + "  cache: null\n")
 
     def test_a_broken_text_is_a_problem_at_once(self):

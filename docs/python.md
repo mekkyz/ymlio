@@ -211,7 +211,7 @@ print(doc.get("services.web.image"))
 ```
 
 ```text
-compose.yml: services.web.replicas is a number and the new value is a text, so pass a number, or a text with replace=True (line 4)
+compose.yml: services.web.replicas is a number and the new value is a text, so pass a number, or a text with change_type=True (line 4)
 look at line 4 for other-type
 nginx:1.30
 ```
@@ -224,9 +224,9 @@ before `save`, and the file stays as it was. If you catch it, open the file agai
 
 | It stops at | If it is right |
 |---|---|
-| a text in place of a number, true or false | pass a number, such as `int(text)`, or a text with `replace=True` |
-| a text in place of a date | `parse=True` writes a date, and `replace=True` a text |
-| a single value in place of a whole list or map | `replace=True` |
+| a text in place of a number, true or false | pass a number, such as `int(text)`, or a text with `change_type=True` |
+| a text in place of a date | `parse=True` writes a date, and `change_type=True` a text |
+| a single value in place of a whole list or map | `change_type=True` |
 | a new key that is most likely a typo, such as `iamge` | `create=True` |
 | a new key below one that is missing too, such as `cache.image` | `create=True` adds all of them |
 
