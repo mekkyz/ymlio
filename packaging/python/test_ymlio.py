@@ -145,10 +145,10 @@ class Document(Case):
     def test_a_default_for_what_is_not_there(self):
         doc = ymlio.Config("a: {b: null}\nc: {{ x }}\n")
         self.assertEqual([doc.get("a.x", "y"), doc.get("a.x", None), doc.get("a.b", "y")], ["y", None, None])
-        self.stops(ymlio.Missing, doc.get, "a.x")
-        self.stops(ymlio.Problem, doc.get, "a[", "y")
+        self.stops(ymlio.MissingError, doc.get, "a.x")
+        self.stops(ymlio.YmlioError, doc.get, "a[", "y")
         # only the template knows if it is there
-        self.stops(ymlio.Problem, doc.get, "c.x", "y")
+        self.stops(ymlio.YmlioError, doc.get, "c.x", "y")
 
     def test_wrong_types_of_a_text_and_of_options(self):
         for text in [None, 5, pathlib.Path("a.yml")]:
@@ -191,8 +191,8 @@ class Document(Case):
         self.assertEqual(doc.text, text.replace("1.10", "2") + '  f: "3.10"\n')
         self.assertEqual(doc.get("a"), whole)
         before = doc.text
-        self.assertEqual(self.stops(ymlio.Problem, doc.update, "a", {"b": 3, "e": "x"}).code, "other-type")
-        self.stops(ymlio.Missing, doc.update, "x.y", {"z": 1})
+        self.assertEqual(self.stops(ymlio.YmlioError, doc.update, "a", {"b": 3, "e": "x"}).code, "other-type")
+        self.stops(ymlio.MissingError, doc.update, "x.y", {"z": 1})
         for wrong in [None, [("b", 3)], "b", {3: "b"}, {"b": 3, "g": {1, 2}}]:
             self.stops(TypeError, doc.update, "a", wrong)
         endless = {"b": 3}
@@ -222,13 +222,13 @@ class Document(Case):
             self.assertEqual(doc.text, STREAM.replace(f"replicas: {value}", "replicas: 7"))
             doc.delete("replicas", document=document)
             self.assertEqual(doc.text, STREAM.replace(f"replicas: {value}\n", ""))
-        self.assertIn("document=1", str(self.stops(ymlio.Problem, doc.get, "kind")))
+        self.assertIn("document=1", str(self.stops(ymlio.YmlioError, doc.get, "kind")))
 
     def test_create_change_type_and_parse(self):
         doc = ymlio.Config(COMPOSE)
-        self.assertIn("create=True", str(self.stops(ymlio.Missing, doc.set, "services.cache.image", "redis")))
+        self.assertIn("create=True", str(self.stops(ymlio.MissingError, doc.set, "services.cache.image", "redis")))
         doc.set("services.cache.image", "redis", create=True)
-        self.assertIn("change_type=True", str(self.stops(ymlio.Problem, doc.set, "services.web.replicas", "4")))
+        self.assertIn("change_type=True", str(self.stops(ymlio.YmlioError, doc.set, "services.web.replicas", "4")))
         doc.set("services.web.replicas", "4", parse=True)
         self.assertEqual(doc.text, COMPOSE.replace("3", "4") + "  cache:\n    image: redis\n")
         doc.set("services.web.replicas", "4", change_type=True)
@@ -237,14 +237,14 @@ class Document(Case):
 
     def test_a_broken_text_is_a_problem_at_once(self):
         for content in ['a: 1\nb: "hunter2\n', b"a: 1\nb: hunter2 \xe4\n"]:
-            self.assertEqual(self.stops(ymlio.Problem, ymlio.Config, content).line, 2)
+            self.assertEqual(self.stops(ymlio.YmlioError, ymlio.Config, content).line, 2)
         self.write("a.yml", "a: 1\nb: [hunter2\n")
-        self.assertEqual(str(self.stops(ymlio.Problem, ymlio.open, "a.yml")), "a.yml: this is not valid YAML (line 2)")
+        self.assertEqual(str(self.stops(ymlio.YmlioError, ymlio.open, "a.yml")), "a.yml: this is not valid YAML (line 2)")
 
     def test_a_change_that_stops_leaves_the_ones_before_it(self):
         doc = ymlio.Config(COMPOSE)
         doc.set("services.web.replicas", 4)
-        problem = self.stops(ymlio.Missing, doc.delete, "services.web.hunter")
+        problem = self.stops(ymlio.MissingError, doc.delete, "services.web.hunter")
         self.assertEqual((problem.line, doc.text), (4, COMPOSE.replace("3", "4")))
 
     def test_notes_since_open(self):
@@ -314,7 +314,7 @@ class Save(Case):
         doc = ymlio.open("a.yml")
         doc.set("a", 2)
         self.write("a.yml", "a: 5\n")
-        self.assertIn("changed in the meantime", str(self.stops(ymlio.Problem, doc.save)))
+        self.assertIn("changed in the meantime", str(self.stops(ymlio.YmlioError, doc.save)))
         self.assertEqual(self.read("a.yml"), "a: 5\n")
 
     def test_it_finds_the_file_from_another_folder(self):
@@ -337,7 +337,7 @@ class Save(Case):
         self.assertEqual((self.read("a.yml"), self.read("far/a.yml")), ("a: 1\n", "a: 2\n"))
 
     def test_a_document_without_a_file(self):
-        self.assertIn("write doc.text", str(self.stops(ymlio.Problem, ymlio.Config("a: 1\n").save)))
+        self.assertIn("write doc.text", str(self.stops(ymlio.YmlioError, ymlio.Config("a: 1\n").save)))
 
 
 class Values(Case):
@@ -377,17 +377,17 @@ class Values(Case):
 class Problems(Case):
     def test_they_come_out_of_a_pool_of_processes(self):
         doc = ymlio.Config(COMPOSE)
-        problem = self.stops(ymlio.Problem, doc.set, "services.web", "x")
+        problem = self.stops(ymlio.YmlioError, doc.set, "services.web", "x")
         self.assertEqual(problem.line, 3)
-        for error in [problem, self.stops(ymlio.Missing, doc.get, "services.web.x")]:
+        for error in [problem, self.stops(ymlio.MissingError, doc.get, "services.web.x")]:
             for other in [pickle.loads(pickle.dumps(error)), copy.copy(error), copy.deepcopy(error)]:
                 self.assertEqual((type(other), str(other), vars(other)), (type(error), str(error), vars(error)))
-        self.assertTrue(issubclass(ymlio.Missing, ymlio.Problem))
+        self.assertTrue(issubclass(ymlio.MissingError, ymlio.YmlioError))
 
     def test_the_page_has_every_code(self):
-        self.assertEqual(self.stops(ymlio.Missing, ymlio.Config(COMPOSE).get, "x").code, "missing")
-        self.assertEqual(self.stops(ymlio.Problem, ymlio.Config, b"a: \xff").code, "not-valid")
-        self.assertEqual(self.stops(ymlio.Problem, ymlio.Config("a: 1").save).code, "no-file")
+        self.assertEqual(self.stops(ymlio.MissingError, ymlio.Config(COMPOSE).get, "x").code, "missing")
+        self.assertEqual(self.stops(ymlio.YmlioError, ymlio.Config, b"a: \xff").code, "not-valid")
+        self.assertEqual(self.stops(ymlio.YmlioError, ymlio.Config("a: 1").save).code, "no-file")
         page = (ROOT / "docs" / "python.md").read_text(encoding="utf-8")
         table = page.partition("| `code` |")[2].partition("\n\n")[0]
         self.assertEqual(sorted(re.findall(r"^\| `([a-z-]+)`", table, re.MULTILINE)), sorted(_program.Code.__args__))
@@ -442,7 +442,7 @@ class Program(Case):
             written_down.write_bytes(b"the program of somebody else has another size")
             self.assertEqual(self.find(packages), str(path))
             path.unlink()
-            self.assertIn("missing", str(self.stops(ymlio.Problem, self.find, packages)))
+            self.assertIn("missing", str(self.stops(ymlio.YmlioError, self.find, packages)))
 
     def test_a_module_without_a_record(self):
         path = self.write(f"path/{PROGRAM}", "x")
@@ -484,16 +484,16 @@ class Program(Case):
 
     def test_a_program_that_does_not_answer(self):
         with mock.patch.object(_program, "VERSION", "0.9.0"):
-            problem = self.stops(ymlio.Problem, ymlio.Config, "a: 1")
+            problem = self.stops(ymlio.YmlioError, ymlio.Config, "a: 1")
         self.assertIn(f"the module has the version 0.9.0, and the program has {VERSION}", str(problem))
         for said in [b"hello\n", b"", b"1\n", b"[1]\n"]:
             with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, said, b"")):
-                self.assertIn("another program", str(self.stops(ymlio.Problem, ymlio.Config, "a: 1")))
+                self.assertIn("another program", str(self.stops(ymlio.YmlioError, ymlio.Config, "a: 1")))
         for code, said, expected in [(2, b"error: unknown flag: --library\n", "it is too old"), (-9, b"", "exit code -9")]:
             with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], code, b"", said)):
-                self.assertIn(expected, str(self.stops(ymlio.Problem, ymlio.Config, "a: 1")))
+                self.assertIn(expected, str(self.stops(ymlio.YmlioError, ymlio.Config, "a: 1")))
         with mock.patch.object(_program, "find", return_value=str(self.write("broken.exe", "\0"))):
-            self.assertIn("does not start", str(self.stops(ymlio.Problem, ymlio.Config, "a: 1")))
+            self.assertIn("does not start", str(self.stops(ymlio.YmlioError, ymlio.Config, "a: 1")))
 
     @mock.patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True)
     def test_no_window_flashes_up(self):
@@ -515,7 +515,7 @@ doc.save()
 assert doc.notes
 try:
     doc.get("a")
-except ymlio.Missing:
+except ymlio.MissingError:
     pass
 """
         ran = subprocess.run(

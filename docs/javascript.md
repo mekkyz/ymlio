@@ -194,7 +194,7 @@ counts as true in an `if`.
 
 ## If something is wrong
 
-A mistake in the file or in a path is a `ymlio.Problem`. A file that is no valid YAML gives one in `open`. If there is no file, it is the
+A mistake in the file or in a path is a `ymlio.YmlioError`. A file that is no valid YAML gives one in `open`. If there is no file, it is the
 usual error of Node, and a wrong argument is a `TypeError` or `RangeError`.
 
 A call that stops changes nothing. The changes before it stay in `doc`, and `save` would write them:
@@ -204,7 +204,7 @@ try {
   doc.set("services.web.image", "nginx:1.30");
   doc.set("services.web.replicas", "5");
 } catch (error) {
-  if (!(error instanceof ymlio.Problem)) throw error;
+  if (!(error instanceof ymlio.YmlioError)) throw error;
   console.log(error.message);
   console.log("look at line", error.line, "for", error.code);
 }
@@ -234,13 +234,13 @@ before `save`, and the file stays as it was. If you catch it, open the file agai
 Any other new key is added without a question. `doc.notes` is a list of what you may want to know about the changes, such as a new key, each
 with a `message` and a `line`. Nothing is printed.
 
-If a path leads to nothing, the error is a `ymlio.Missing`, which is a `Problem` too:
+If a path leads to nothing, the error is a `ymlio.MissingError`, which is a `YmlioError` too:
 
 ```js
 try {
   doc.delete("services.cache");
 } catch (error) {
-  console.log(error instanceof ymlio.Missing, error.message);
+  console.log(error instanceof ymlio.MissingError, error.message);
 }
 ```
 
@@ -248,13 +248,13 @@ try {
 true compose.yml: there is nothing at services.cache: the keys are web, db (line 2)
 ```
 
-If somebody else has changed the file since `open`, `save` gives a `Problem` too and writes nothing.
+If somebody else has changed the file since `open`, `save` gives a `YmlioError` too and writes nothing.
 
 Each problem has a `code`, one word that stays also when a message changes:
 
 | `code` | What is wrong |
 |---|---|
-| `missing` | the path leads to nothing. The error is always a `ymlio.Missing` |
+| `missing` | the path leads to nothing. The error is always a `ymlio.MissingError` |
 | `not-valid` | the file is no valid YAML or TOML, or no UTF-8 text |
 | `wrong-path` | the path is not written correctly, such as `services[web`, or there is no such `document` |
 | `several-places` | the path is there more than once, in several documents or because a key is there twice |

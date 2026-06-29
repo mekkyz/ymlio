@@ -12,9 +12,9 @@ import os
 import threading
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
-from ._program import Missing, Problem, ask
+from ._program import MissingError, YmlioError, ask
 
-__all__ = ["Config", "Entry", "Missing", "Note", "Problem", "open"]
+__all__ = ["Config", "Entry", "MissingError", "Note", "YmlioError", "open"]
 
 Value = Union[str, bool, int, float, None, List[Any], Tuple[Any, ...], Dict[str, Any]]
 Document = Union[int, str, None]
@@ -66,7 +66,7 @@ class Config:
             except UnicodeDecodeError as error:
                 line = error.object.count(b"\n", 0, error.start) + 1
                 message = f"{_file or 'this'} is not UTF-8 text, save it as UTF-8 (line {line})"
-                raise Problem(message, line, "not-valid") from None
+                raise YmlioError(message, line, "not-valid") from None
         self._name = _file
         # the script can change its folder before it saves
         self._place = _file if _file is None or os.path.isabs(_file) else os.path.join(os.getcwd(), _file)
@@ -96,7 +96,7 @@ class Config:
         """The value at the path, a list and a dict as a copy. With `default`, a path that is not there is no error."""
         try:
             return self._ask("get", document, path=_checked(path))["value"]
-        except Missing:
+        except MissingError:
             if default is ...:
                 raise
             return default
@@ -152,9 +152,9 @@ class Config:
         self._change([{"delete": _checked(path)}], document)
 
     def save(self) -> None:
-        """Writes the file. It is a Problem if somebody else has written another text there since open."""
+        """Writes the file. It is a YmlioError if somebody else has written another text there since open."""
         if self._place is None:
-            raise Problem("this document has no file, so write doc.text where you want it", code="no-file")
+            raise YmlioError("this document has no file, so write doc.text where you want it", code="no-file")
         with self._lock:
             answer = ask(do="save", file=self._place, text=self._text, document=None, before=self._saved)
             self._saved = self._text

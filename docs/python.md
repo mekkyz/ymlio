@@ -195,7 +195,7 @@ as true in an `if`.
 
 ## If something is wrong
 
-A mistake in the file or in a path is a `ymlio.Problem`. A file that is no valid YAML gives one in `open`. If there is no file, it is the
+A mistake in the file or in a path is a `ymlio.YmlioError`. A file that is no valid YAML gives one in `open`. If there is no file, it is the
 usual `FileNotFoundError`, and a wrong argument is a `TypeError` or `ValueError`.
 
 A call that stops changes nothing. The changes before it stay in `doc`, and `save` would write them:
@@ -204,9 +204,9 @@ A call that stops changes nothing. The changes before it stay in `doc`, and `sav
 try:
     doc.set("services.web.image", "nginx:1.30")
     doc.set("services.web.replicas", "5")
-except ymlio.Problem as problem:
-    print(problem)
-    print("look at line", problem.line, "for", problem.code)
+except ymlio.YmlioError as error:
+    print(error)
+    print("look at line", error.line, "for", error.code)
 print(doc.get("services.web.image"))
 ```
 
@@ -233,26 +233,26 @@ before `save`, and the file stays as it was. If you catch it, open the file agai
 Any other new key is added without a question. `doc.notes` is a list of what you may want to know about the changes, such as a new key, each
 with a `message` and a `line`. Nothing is printed.
 
-If a path leads to nothing, the error is a `ymlio.Missing`, which is a `Problem` too:
+If a path leads to nothing, the error is a `ymlio.MissingError`, which is a `YmlioError` too:
 
 ```python
 try:
     doc.delete("services.cache")
-except ymlio.Missing as missing:
-    print(missing)
+except ymlio.MissingError as error:
+    print(error)
 ```
 
 ```text
 compose.yml: there is nothing at services.cache: the keys are web, db (line 2)
 ```
 
-If somebody else has changed the file since `open`, `save` gives a `Problem` too and writes nothing.
+If somebody else has changed the file since `open`, `save` gives a `YmlioError` too and writes nothing.
 
 Each problem has a `code`, one word that stays also when a message changes:
 
 | `code` | What is wrong |
 |---|---|
-| `missing` | the path leads to nothing. The error is always a `ymlio.Missing` |
+| `missing` | the path leads to nothing. The error is always a `ymlio.MissingError` |
 | `not-valid` | the file is no valid YAML or TOML, or no UTF-8 text |
 | `wrong-path` | the path is not written correctly, such as `services[web`, or there is no such `document` |
 | `several-places` | the path is there more than once, in several documents or because a key is there twice |

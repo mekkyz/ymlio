@@ -26,7 +26,7 @@ Code = Literal[
 ]
 
 
-class Problem(Exception):
+class YmlioError(Exception):
     """Something is wrong, and nothing was changed.
 
     `line` is the place in the text, or None. `code` is one word such as "missing", and stays when a message changes.
@@ -40,7 +40,7 @@ class Problem(Exception):
         self.code = code
 
 
-class Missing(Problem):
+class MissingError(YmlioError):
     """The path leads to nothing."""
 
     __module__ = "ymlio"
@@ -79,7 +79,7 @@ def find() -> str:
     for path in places():
         if os.path.isfile(path):
             return path
-    raise Problem("the program ymlio is missing, so remove the package ymlio and install it again", code="no-program")
+    raise YmlioError("the program ymlio is missing, so remove the package ymlio and install it again", code="no-program")
 
 
 def ask(**request: object) -> Dict[str, Any]:
@@ -99,17 +99,17 @@ def ask(**request: object) -> Dict[str, Any]:
     try:
         ran = subprocess.run([program, "--library"], input=question, capture_output=True, creationflags=flags)
     except OSError as error:
-        raise Problem(f"the program {program} does not start: {error.strerror}", code="no-program") from error
+        raise YmlioError(f"the program {program} does not start: {error.strerror}", code="no-program") from error
     if ran.returncode != 0:
         said = ran.stderr.decode(errors="replace").replace("error: ", "", 1).partition("\n")[0]
         why = "it is too old" if "--library" in said else said or f"exit code {ran.returncode}"
         advice = "every Python that uses it needs the same version of ymlio"
-        raise Problem(f"the program {program} did not answer: {why}, {advice}", code="no-program")
+        raise YmlioError(f"the program {program} did not answer: {why}, {advice}", code="no-program")
     try:
         answer: Dict[str, Any] = dict(json.loads(ran.stdout))
     except (TypeError, ValueError):
-        raise Problem(f"{program} is another program with the name ymlio", code="no-program") from None
+        raise YmlioError(f"{program} is another program with the name ymlio", code="no-program") from None
     if "error" in answer:
         wrong = answer["error"]
-        raise (Missing if wrong["code"] == "missing" else Problem)(wrong["message"], wrong["line"], wrong["code"])
+        raise (MissingError if wrong["code"] == "missing" else YmlioError)(wrong["message"], wrong["line"], wrong["code"])
     return answer

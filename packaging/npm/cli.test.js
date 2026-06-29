@@ -177,8 +177,8 @@ test("assign is like Object.assign", () => {
   assert.equal(doc.text, `${text.replace("1.10", "2")}  f: "3.10"\n`);
   assert.deepEqual(doc.get("a"), whole);
   const before = doc.text;
-  assert.equal(stops(ymlio.Problem, () => doc.assign("a", { b: 3, e: "x" })).code, "other-type");
-  stops(ymlio.Missing, () => doc.assign("x.y", { z: 1 }));
+  assert.equal(stops(ymlio.YmlioError, () => doc.assign("a", { b: 3, e: "x" })).code, "other-type");
+  stops(ymlio.MissingError, () => doc.assign("x.y", { z: 1 }));
   for (const wrong of [undefined, null, [["b", 3]], "b", new Map([["b", 3]]), { b: undefined }]) {
     stops(TypeError, () => doc.assign("a", wrong));
   }
@@ -215,10 +215,10 @@ test("a default for what is not there", () => {
   assert.equal(doc.get("a.x", { default: "y" }), "y");
   assert.equal(doc.get("a.x", { default: undefined }), undefined);
   assert.equal(doc.get("a.b", { default: "y" }), null);
-  stops(ymlio.Missing, () => doc.get("a.x"));
-  stops(ymlio.Problem, () => doc.get("a[", { default: "y" }));
+  stops(ymlio.MissingError, () => doc.get("a.x"));
+  stops(ymlio.YmlioError, () => doc.get("a[", { default: "y" }));
   // only the template knows if it is there
-  stops(ymlio.Problem, () => doc.get("c.x", { default: "y" }));
+  stops(ymlio.YmlioError, () => doc.get("c.x", { default: "y" }));
 });
 
 test("wrong arguments, which JavaScript would ignore", () => {
@@ -277,16 +277,16 @@ test("one of several documents", () => {
     doc.delete("replicas", { document });
     assert.equal(doc.text, STREAM.replace(`replicas: ${value}\n`, ""));
   }
-  const problem = stops(ymlio.Problem, () => new ymlio.Config(STREAM).get("kind"));
+  const problem = stops(ymlio.YmlioError, () => new ymlio.Config(STREAM).get("kind"));
   assert.match(problem.message, /\{ document: 1 \}/);
 });
 
 test("create, changeType and parse", () => {
   const doc = new ymlio.Config(COMPOSE);
-  const missing = stops(ymlio.Missing, () => doc.set("services.cache.image", "redis"));
+  const missing = stops(ymlio.MissingError, () => doc.set("services.cache.image", "redis"));
   assert.match(missing.message, /\{ create: true \}/);
   doc.set("services.cache.image", "redis", { create: true });
-  const other = stops(ymlio.Problem, () => doc.set("services.web.replicas", "4"));
+  const other = stops(ymlio.YmlioError, () => doc.set("services.web.replicas", "4"));
   assert.match(other.message, /\{ changeType: true \}/);
   doc.set("services.web.replicas", "4", { parse: true });
   assert.equal(doc.text, `${COMPOSE.replace("3", "4")}  cache:\n    image: redis\n`);
@@ -301,19 +301,19 @@ test("a broken text is a problem at once", () => {
     [Buffer.from("a: 1\nb: hunter2 \xe4\n", "latin1"), 2],
     [Buffer.from("a: 1\n\n# \xef", "latin1"), 3],
   ]) {
-    assert.equal(stops(ymlio.Problem, () => new ymlio.Config(content)).line, line);
+    assert.equal(stops(ymlio.YmlioError, () => new ymlio.Config(content)).line, line);
   }
   write("a.yml", "a: 1\nb: [hunter2\n");
-  assert.equal(stops(ymlio.Problem, () => ymlio.open("a.yml")).message, "a.yml: this is not valid YAML (line 2)");
+  assert.equal(stops(ymlio.YmlioError, () => ymlio.open("a.yml")).message, "a.yml: this is not valid YAML (line 2)");
 });
 
 test("a change that stops leaves the ones before it", () => {
   const doc = new ymlio.Config(COMPOSE);
   doc.set("services.web.replicas", 4);
-  const problem = stops(ymlio.Missing, () => doc.delete("services.web.hunter"));
+  const problem = stops(ymlio.MissingError, () => doc.delete("services.web.hunter"));
   assert.deepEqual([problem.line, doc.text], [4, COMPOSE.replace("3", "4")]);
-  assert.ok(problem instanceof ymlio.Problem && problem instanceof Error);
-  assert.match(String(problem), /^Missing: /);
+  assert.ok(problem instanceof ymlio.YmlioError && problem instanceof Error);
+  assert.match(String(problem), /^MissingError: /);
 });
 
 test("notes since open", () => {
@@ -350,7 +350,7 @@ test("save never writes over the work of somebody else", () => {
   const doc = ymlio.open("a.yml");
   doc.set("a", 2);
   write("a.yml", "a: 5\n");
-  assert.match(stops(ymlio.Problem, () => doc.save()).message, /changed in the meantime/);
+  assert.match(stops(ymlio.YmlioError, () => doc.save()).message, /changed in the meantime/);
   assert.equal(read("a.yml"), "a: 5\n");
 });
 
@@ -373,7 +373,7 @@ test("dots behind a link", { skip: IS_WINDOWS && "not everybody can make a link 
 });
 
 test("a document without a file", () => {
-  assert.match(stops(ymlio.Problem, () => new ymlio.Config("a: 1\n").save()).message, /write doc\.text/);
+  assert.match(stops(ymlio.YmlioError, () => new ymlio.Config("a: 1\n").save()).message, /write doc\.text/);
 });
 
 test("a large file and a name with an emoji", () => {
@@ -433,8 +433,8 @@ test("what YAML cannot hold, or JavaScript has changed already", () => {
     [TypeError, () => "hunter2", /is a function/],
     [TypeError, Symbol("hunter2"), /is a symbol/],
     [TypeError, circle, /contains itself/],
-    [ymlio.Problem, "hunter2 \ud800", /half of a character/],
-    [ymlio.Problem, { "\udcff": 1 }, /half of a character/],
+    [ymlio.YmlioError, "hunter2 \ud800", /half of a character/],
+    [ymlio.YmlioError, { "\udcff": 1 }, /half of a character/],
   ]) {
     assert.match(stops(kind, () => doc.set("a", value)).message, expected);
   }
@@ -479,15 +479,15 @@ test("import and require give the same, and nothing is printed", () => {
     "script.mjs",
     `import assert from "node:assert";
 import { createRequire } from "node:module";
-import whole, { Config, Missing, Problem, open } from "@ymlio/cli";
+import whole, { Config, MissingError, YmlioError, open } from "@ymlio/cli";
 import * as ymlio from "@ymlio/cli";
-assert.deepEqual({ Config, Missing, Problem, open }, whole);
+assert.deepEqual({ Config, MissingError, YmlioError, open }, whole);
 assert.equal(createRequire(import.meta.url)("@ymlio/cli"), whole);
 const doc = ymlio.open(new URL("a.yml", import.meta.url));
 doc.delete("a");
 doc.save();
 assert(doc.notes.length > 0);
-assert.throws(() => doc.get("a"), Missing);
+assert.throws(() => doc.get("a"), MissingError);
 `,
   );
   const ran = spawnSync(process.execPath, ["script.mjs"], { encoding: "utf8" });
@@ -497,7 +497,7 @@ assert.throws(() => doc.get("a"), Missing);
 
 test("a package without a program", () => {
   const cli = installed();
-  assert.match(stops(ymlio.Problem, () => new (require(cli).Config)("a: 1")).message, /is missing/);
+  assert.match(stops(ymlio.YmlioError, () => new (require(cli).Config)("a: 1")).message, /is missing/);
   const ran = spawnSync(process.execPath, [path.join(cli, "bin/ymlio.js"), "--version"], { encoding: "utf8" });
   assert.equal(ran.status, 2);
   assert.match(ran.stderr, new RegExp(`^ymlio: the package @ymlio/${SYSTEM} is missing\\.\n`));
@@ -520,7 +520,7 @@ test("a program that does not answer", { skip: IS_WINDOWS && "the other programs
     for (const text of ["a: 1", long]) {
       let caught;
       assert.throws(() => new other.Config(text), (error) => ((caught = error), true));
-      assert.equal(caught.constructor.name, "Problem");
+      assert.equal(caught.constructor.name, "YmlioError");
       assert.match(caught.message, expected);
       assert.doesNotMatch(inspect(caught), /hunter2/);
     }
@@ -538,7 +538,7 @@ test("another version of the program", () => {
   const cli = installed(fs.readFileSync(path.join(MODULES, "@ymlio", SYSTEM, PROGRAM)));
   const data = path.join(cli, "package.json");
   fs.writeFileSync(data, fs.readFileSync(data, "utf8").replace(`"version": "${VERSION}"`, '"version": "0.9.0"'));
-  const { message } = stops(ymlio.Problem, () => new (require(cli).Config)("a: 1"));
+  const { message } = stops(ymlio.YmlioError, () => new (require(cli).Config)("a: 1"));
   assert.match(message, new RegExp(`the module has the version 0.9.0, and the program has ${VERSION}`));
 });
 
@@ -559,9 +559,9 @@ test("the types name everything that is there", () => {
 });
 
 test("the page and the types have every code", () => {
-  assert.equal(stops(ymlio.Missing, () => new ymlio.Config(COMPOSE).get("x")).code, "missing");
-  assert.equal(stops(ymlio.Problem, () => new ymlio.Config(Buffer.from([0xff]))).code, "not-valid");
-  assert.equal(stops(ymlio.Problem, () => new ymlio.Config("a: 1").save()).code, "no-file");
+  assert.equal(stops(ymlio.MissingError, () => new ymlio.Config(COMPOSE).get("x")).code, "missing");
+  assert.equal(stops(ymlio.YmlioError, () => new ymlio.Config(Buffer.from([0xff]))).code, "not-valid");
+  assert.equal(stops(ymlio.YmlioError, () => new ymlio.Config("a: 1").save()).code, "no-file");
   const types = fs.readFileSync(path.join(MODULES, "@ymlio/cli/index.d.ts"), "utf8");
   const codes = [...types.matchAll(/^  \| "([a-z-]+)"/gm)].map(([, name]) => name);
   const [, table] = fs.readFileSync(path.join(ROOT, "docs/javascript.md"), "utf8").split("| `code` |");
