@@ -117,7 +117,10 @@ class Document(Case):
     def test_get_and_paths(self):
         doc = ymlio.Config(COMPOSE)
         self.assertEqual((doc.get("services.web.replicas"), doc.get("services.db")), (3, {"image": "postgres"}))
-        self.assertEqual(doc.paths("services.web")[1], ("services.web.replicas", 3, 5, "1"))
+        entry = doc.paths("services.web")[1]
+        self.assertEqual(entry, ymlio.Entry(path="services.web.replicas", value=3, line=5, document="1"))
+        # so a later version can add a field
+        self.stops(TypeError, tuple, entry)
         self.assertEqual([entry.path for entry in doc.paths("[**].image")], ["services.web.image", "services.db.image"])
         self.assertEqual(len(doc.paths()), 3)
 
@@ -256,7 +259,8 @@ class Document(Case):
         with mock.patch.object(ymlio, "ask", return_value={"notes": [{"message": "from save", "line": None}]}):
             doc.save()
         first = ("a.yml: the comment below a goes with it", 2)
-        self.assertEqual(doc.notes, [first, ("a.yml: c is a new key", None), ("from save", None)])
+        notes = [(note.message, note.line) for note in doc.notes]
+        self.assertEqual(notes, [first, ("a.yml: c is a new key", None), ("from save", None)])
 
     def test_no_value_is_in_the_name_of_a_document(self):
         self.write("a.yml", "a: hunter2\n")

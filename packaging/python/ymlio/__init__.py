@@ -10,7 +10,8 @@ import io
 import math
 import os
 import threading
-from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
+from types import SimpleNamespace
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from ._program import MissingError, YmlioError, ask
 
@@ -21,7 +22,8 @@ Document = Union[int, str, None]
 Path = Union[str, Sequence[Union[str, int]]]
 
 
-class Entry(NamedTuple):
+# no tuples, or a new field breaks each script that takes one apart
+class Entry(SimpleNamespace):
     """A value and where it is. `document` works as `document=` too."""
 
     path: str
@@ -30,7 +32,7 @@ class Entry(NamedTuple):
     document: str
 
 
-class Note(NamedTuple):
+class Note(SimpleNamespace):
     """Something to know about a change that was made."""
 
     message: str
