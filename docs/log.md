@@ -1,9 +1,9 @@
 # Find out who changed a YAML value in git
 
-`ymlio log` shows who changed one value of a YAML file, when and why, even after somebody formatted, renamed or split the file.
+`confq log` shows who changed one value of a YAML file, when and why, even after somebody formatted, renamed or split the file.
 
 `git blame` cannot always tell you that, because it follows lines. After somebody sorted or formatted a file, it shows that commit for
-every line. Here it only knows the last two commits, and `ymlio log` goes back to the first one:
+every line. Here it only knows the last two commits, and `confq log` goes back to the first one:
 
 <!-- run
 commit() { GIT_AUTHOR_NAME=$1 GIT_COMMITTER_NAME=$1 GIT_AUTHOR_EMAIL=$1@example.org GIT_COMMITTER_EMAIL=$1@example.org GIT_AUTHOR_DATE="$2 10:00:00 +0000" GIT_COMMITTER_DATE="$2 10:00:00 +0000" git commit -q -m "$3"; }
@@ -26,7 +26,7 @@ $ git blame -s services/site.yml
 65b77132 1) image: "nginx:1.29" # the page
 5856b53d 2) ports:
 5856b53d 3)   - 80
-$ ymlio log services/site.yml image
+$ confq log services/site.yml image
 2026-05-06  65b77132  Ada  changed  "nginx:1.27" -> "nginx:1.29"    new nginx
 2026-04-01  5856b53d  Ada  moved    from compose.yml services.site  split it
             guess: 2 of 2 values match
@@ -36,7 +36,7 @@ $ ymlio log services/site.yml image
 2026-01-12  39d94d75  Ada  added    nginx:1.25                      the shop
 ```
 
-The service was in `compose.yml` before, and had another name there. ymlio finds such steps by comparing the files before and after a
+The service was in `compose.yml` before, and had another name there. confq finds such steps by comparing the files before and after a
 commit. They are guesses, and the line below says how many values match.
 
 ## Ask by line, by time, or for the whole file
@@ -44,7 +44,7 @@ commit. They are guesses, and the line below says how many values match.
 You do not need to know the path. A line number works too, here with only the newest change:
 
 ```console
-$ ymlio log services/site.yml:1 --number 1
+$ confq log services/site.yml:1 --number 1
 services/site.yml image
 2026-05-06  65b77132  Ada  changed  "nginx:1.27" -> "nginx:1.29"  new nginx
 ```
@@ -52,7 +52,7 @@ services/site.yml image
 Without a path you get every value with its last change:
 
 ```console
-$ ymlio log services/site.yml
+$ confq log services/site.yml
 2026-05-06  65b77132  Ada  image     "nginx:1.29"  new nginx
 2026-01-12  39d94d75  Ada  ports[0]  80  the shop
 ```
@@ -62,23 +62,23 @@ $ ymlio log services/site.yml
 A value that was removed is not in that list. For those, and to see all changes since a certain day, give `''` as the path:
 
 ```console
-$ ymlio log services/site.yml '' --since 2026-04-15
+$ confq log services/site.yml '' --since 2026-04-15
 2026-05-06  65b77132  Ada  new nginx
   changed  image  "nginx:1.27" -> "nginx:1.29"
 ```
 
 `--since` also takes words, such as `'2 weeks ago'`. If the text is no clear time, a note shows which time git understood, and for a tag or a
 commit also the command with its date. `--patch` shows the changed lines below each commit, and `--comments` adds the commits
-that only changed a comment. For scripts there is [JSON](programs.md#json). If you have the file open with `ymlio FILE`, `h` shows the older
+that only changed a comment. For scripts there is [JSON](programs.md#json). If you have the file open with `confq FILE`, `h` shows the older
 values.
 
-## When ymlio follows a list
+## When confq follows a list
 
-An item in a list has no name of its own, so ymlio looks for the same `name` or `id` in the older version, then for the same content. If
+An item in a list has no name of its own, so confq looks for the same `name` or `id` in the older version, then for the same content. If
 neither helps, it takes the item at the same position. That can be another item, so look at the lines with `--patch` then.
 
 In a list such as `[PORT=80, DEBUG=1]`, the path `env[PORT=]` finds the item by the text in front of the `=`. `log` does not show a commit
-that only changed the order of a list. If the order matters, as in `command`, compare two versions with [`ymlio diff`](diff.md).
+that only changed the order of a list. If the order matters, as in `command`, compare two versions with [`confq diff`](diff.md).
 
 ## Merges, rebases and shallow clones
 

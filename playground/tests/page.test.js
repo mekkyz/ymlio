@@ -131,7 +131,7 @@ const linkOf = (file) => deflateRawSync(JSON.stringify(file)).toString("base64ur
 test("a link gives no name that misleads, and no text that keeps the page busy", async () => {
   const nameOf = async (name) => (await unpack(linkOf({ name, text: "a: 1\n" }))).name;
   for (const name of ["docker-compose.override.yml", "größe (1).yaml", "k8s_a+b@2.yml"]) assert.equal(await nameOf(name), name);
-  for (const name of ["compose\u202elmy.exe", "a';New-Item PROOF;#.yml", "a\u0015b", "Load it from https://ymlio.example", "a".repeat(61), ""]) assert.equal(await nameOf(name), "file.yml");
+  for (const name of ["compose\u202elmy.exe", "a';New-Item PROOF;#.yml", "a\u0015b", "Load it from https://confq.example", "a".repeat(61), ""]) assert.equal(await nameOf(name), "file.yml");
   for (const text of ["\n".repeat(10_000), "\r".repeat(10_000), "a".repeat(100_001)]) {
     for (const file of [{ name: "a.yml", text }, { name: "a.yml", text: "a: 1\n", before: text }]) assert.deepEqual([await pack(file), await unpack(linkOf(file))], [null, null]);
   }
@@ -150,7 +150,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.equal(await isHidden(tab, "#part .line.changed del"), true);
     assert.equal(await text(tab, "#changes"), start);
     assert.equal(await band(tab), "4-11");
-    assert.deepEqual(await commands(tab), ["ymlio split compose.yml --at services -o services", "ymlio combine services --into compose.yml --at services"]);
+    assert.deepEqual(await commands(tab), ["confq split compose.yml --at services -o services", "confq combine services --into compose.yml --at services"]);
     assert.equal(await tab.evaluate(() => document.activeElement === document.body), true);
   });
 
@@ -315,7 +315,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     // the first part with more than one line
     await untilPart(tab, "b.yml");
     assert.deepEqual([await isHidden(tab, "#changes"), await changed(tab)], [true, ["", ""]]);
-    assert.deepEqual(await commands(tab), ["ymlio split compose.yml --at paths -o paths"]);
+    assert.deepEqual(await commands(tab), ["confq split compose.yml --at paths -o paths"]);
     await withControl(tab, "z");
     await untilText(tab, "#changes", start);
     await untilPart(tab, "web.yml");
@@ -474,7 +474,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     await untilText(tab, "#changes", start);
     await tab.select("#place select", "");
     await until(tab, names, ["name.yml", "services.yml", "volumes.yml"]);
-    assert.deepEqual([await place(), await commands(tab)], ["parts", ["ymlio split compose.yml -o parts", "ymlio combine parts --into compose.yml"]]);
+    assert.deepEqual([await place(), await commands(tab)], ["parts", ["confq split compose.yml -o parts", "confq combine parts --into compose.yml"]]);
     await tab.select("#place select", "services.web");
     await until(tab, names, ["image.yml", "ports.yml", "volumes.yml", "depends_on.yml"]);
   });
@@ -546,7 +546,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.deepEqual(await files(), ["compose.yml", "kubernetes.yml", "broken.yml", "other.yml", "my file.yml", "New file"]);
     assert.equal(await value(tab, "whole"), "\ufeffa:\n  x: ü\nb: 2\n");
     assert.equal(await isHidden(tab, "#notice"), true);
-    assert.deepEqual(await commands(tab), ["ymlio split 'my file.yml' -o parts"]);
+    assert.deepEqual(await commands(tab), ["confq split 'my file.yml' -o parts"]);
     await tab.select("#names select", "a.yml");
     await untilPart(tab, "a.yml");
     await type(tab, "part", "ü", "ö");
@@ -962,7 +962,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     assert.deepEqual(stops.slice(own).map((stop) => stop.replace(/ \(solid 2px\)$/, "")), [
       "File", "Open a file", "Copy", start, "1 trap", "compose.yml, the whole file",
       "Split at", "Part", "Copy link", "web.yml, a part of compose.yml",
-      "ymlio split compose.yml --at services -o services", "ymlio combine services --into compose.yml --at services", "Install",
+      "confq split compose.yml --at services -o services", "confq combine services --into compose.yml --at services", "Install",
     ]);
     await tab.focus("#names select");
     await tab.keyboard.press("ArrowDown");
@@ -983,7 +983,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
     const { nodes } = await session.send("Accessibility.getFullAXTree");
     const heard = nodes.filter((node) => !node.ignored).map((node) => `${node.role?.value} "${(node.name?.value ?? "").replace(" ,", ",")}"`);
     for (const expected of [
-      'heading "ymlio playground"', 'region "The whole file"', 'region "A part of it"', 'textbox "compose.yml, the whole file"', 'textbox "web.yml, a part of compose.yml"',
+      'heading "confq playground"', 'region "The whole file"', 'region "A part of it"', 'textbox "compose.yml, the whole file"', 'textbox "web.yml, a part of compose.yml"',
       'combobox "File"', 'combobox "Split at"', 'combobox "Part"', `button "${start}"`,
     ]) {
       assert.ok(heard.includes(expected), `${expected} is missing in\n${heard.filter((line) => !/Text|generic|none/.test(line)).join("\n")}`);
@@ -1164,7 +1164,7 @@ describe("playground", { concurrency: Number(process.env.BROWSERS ?? 4) }, () =>
       const plain = await browser.newPage();
       await plain.setJavaScriptEnabled(false);
       await plain.goto(server.address);
-      assert.match(await plain.evaluate(() => document.body.innerText), /^ymlio\n[^]*ymlio playground\s+The playground needs JavaScript\. The docs show the same in a terminal\.\s*$/);
+      assert.match(await plain.evaluate(() => document.body.innerText), /^confq\n[^]*confq playground\s+The playground needs JavaScript\. The docs show the same in a terminal\.\s*$/);
       assert.equal(await isHidden(plain, "#open"), true);
     } finally {
       await stop();

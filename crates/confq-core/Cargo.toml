@@ -1,0 +1,30 @@
+[package]
+name = "confq-core"
+description = "Splits, combines and edits YAML without changing anything else in the text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+include = ["/src", "/README.md", "/LICENSE"]
+keywords = ["yaml", "parser", "lossless"]
+categories = ["parser-implementations", "text-processing"]
+
+[lints]
+workspace = true
+
+[features]
+default = ["patterns", "second-opinion"]
+# Checks the patterns of a schema.
+patterns = ["dep:regex-lite"]
+# Checks every result with an independent parser.
+second-opinion = ["dep:granit-parser", "dep:toml_parser"]
+
+[dependencies]
+# looks for the patterns of a schema; the small sister of regex, without tables for all languages
+regex-lite = { version = "0.1.9", optional = true, default-features = false, features = ["std", "string"] }
+granit-parser = { version = "=3.1.1", optional = true, default-features = false, features = ["comments", "error_messages", "std"] }
+# reads TOML a second time, and brings only winnow along
+toml_parser = { version = "=1.1.7", optional = true, default-features = false, features = ["std"] }

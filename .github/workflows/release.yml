@@ -35,7 +35,7 @@ jobs:
       - name: The tag and Cargo.toml must name the same version
         run: |
           grep -qx "version = \"${VERSION_TAG#v}\"" Cargo.toml
-          grep -qx "ymlio-core = { path = \"crates/ymlio-core\", version = \"${VERSION_TAG#v}\" }" Cargo.toml
+          grep -qx "confq-core = { path = \"crates/confq-core\", version = \"${VERSION_TAG#v}\" }" Cargo.toml
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with: { version: 0.17.1, use-cache: false }
@@ -111,8 +111,8 @@ jobs:
         id: login
       - run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
-          for crate in ymlio-core ymlio; do
-            known=$(curl -fsS "https://index.crates.io/ym/li/$crate" || true)
+          for crate in confq-core confq; do
+            known=$(curl -fsS "https://index.crates.io/co/nf/$crate" || true)
             case $known in *"\"vers\":\"${VERSION_TAG#v}\""*) echo "$crate is already there"; continue ;; esac
             cargo publish --locked --package "$crate"
           done
@@ -178,7 +178,7 @@ jobs:
       - run: |
           for pair in amd64:x86_64 arm64:aarch64; do
             mkdir -p "image/linux/${pair%:*}"
-            tar -xzf files/ymlio-*-linux-"${pair#*:}".tar.gz -C "image/linux/${pair%:*}" --strip-components=1
+            tar -xzf files/confq-*-linux-"${pair#*:}".tar.gz -C "image/linux/${pair%:*}" --strip-components=1
           done
           echo "VERSION=${VERSION_TAG#v}" >> "$GITHUB_ENV"
       - run: packaging/test-image.sh image
@@ -188,7 +188,7 @@ jobs:
           file: Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: "ghcr.io/mekkyz/ymlio:${{ env.VERSION }}\nghcr.io/mekkyz/ymlio:latest"
+          tags: "ghcr.io/mekkyz/confq:${{ env.VERSION }}\nghcr.io/mekkyz/confq:latest"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: image
@@ -196,7 +196,7 @@ jobs:
           target: alpine
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: "ghcr.io/mekkyz/ymlio:${{ env.VERSION }}-alpine\nghcr.io/mekkyz/ymlio:alpine"
+          tags: "ghcr.io/mekkyz/confq:${{ env.VERSION }}-alpine\nghcr.io/mekkyz/confq:alpine"
 
   github:
     needs: [sign, crates, pypi, npm, image]

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Compares ymlio with other tools on real YAML files and on JSON files with comments. Needs Python 3.12 on Linux (x86_64), bash, patch and /usr/bin/time.
+"""Compares confq with other tools on real YAML files and on JSON files with comments. Needs Python 3.12 on Linux (x86_64), bash, patch and /usr/bin/time.
 
 compare.py                      a part of the files, a few minutes
 compare.py --complete           all files, a quarter of an hour or more
 compare.py --write-page FILE    puts the numbers of a results.json into docs/comparison.md
 compare.py --choose             picks the files of the repositories in files.json again by the rule
-compare.py --with ymlio=PATH    measures another program under this name, such as one before its release, never for the page
+compare.py --with confq=PATH    measures another program under this name, such as one before its release, never for the page
 """
 
 import argparse
@@ -737,7 +737,7 @@ def change_commands(case, value):
     """The command of each tool. With several, the best result of each file counts. None: the tool cannot choose the document."""
     place, alone = dots(case.path), case.documents == 1
     literal = json.dumps(value, ensure_ascii=False) if case.is_text else value
-    in_ymlio = [] if alone else ["--document", str(case.number + 1)]
+    in_confq = [] if alone else ["--document", str(case.number + 1)]
     rt_document = [] if alone else ["--doc", str(case.number)]
     with_yq = f"({in_yq(case)}) = " + (f"strenv({CHOSEN})" if case.is_text else value)
     in_quotes = case.quote + case.rewritten(value) + case.quote
@@ -751,7 +751,7 @@ def change_commands(case, value):
     in_jq = [f"{place} = {literal}"] if alone else ["-s", f"(.[{case.number}]{place[1:]} = {literal}) | .[]"]
     ruamel = ["ruamel_set.py", FILE, str(case.number), json.dumps(case.path), json.dumps(value if case.is_text else int(value))]
     return {
-        "ymlio": [["ymlio", "set", *in_ymlio, *(["--text"] if case.is_text else []), "--", FILE, pointer(case.path), value]],
+        "confq": [["confq", "set", *in_confq, *(["--text"] if case.is_text else []), "--", FILE, pointer(case.path), value]],
         "yq": [["yq", "-i", with_yq, FILE]],
         "yq, best layout": [["yq", "-i", *flags, with_yq, FILE] for flags in YQ_LAYOUTS],
         "yq for the place, then sed": [with_sed(case, value)],
@@ -782,7 +782,7 @@ def change_commands(case, value):
 def read_commands(case):
     place, alone = dots(case.path), case.documents == 1
     return {
-        "ymlio": ["ymlio", "get", *([] if alone else ["--document", str(case.number + 1)]), "--", FILE, pointer(case.path)],
+        "confq": ["confq", "get", *([] if alone else ["--document", str(case.number + 1)]), "--", FILE, pointer(case.path)],
         "yq": ["yq", in_yq(case), FILE],
         "yqr": ["yqr", "-r", place, FILE] if alone else None,
         "edikt": ["edikt", "-r", ("" if alone else f"^d{case.number}") + place, FILE],
@@ -802,7 +802,7 @@ def json_commands(case, value):
     place, literal = dots(case.path), json.dumps(value, ensure_ascii=False) if case.is_text else value
     is_text = ["--string"] if case.is_text else []
     return {
-        "ymlio": [["ymlio", "set", *(["--text"] if case.is_text else []), "--", case.file, pointer(case.path), value]],
+        "confq": [["confq", "set", *(["--text"] if case.is_text else []), "--", case.file, pointer(case.path), value]],
         "edikt": [["edikt", "-i", f"{place} = {literal}", case.file]],
         "fig": [["fig", "set", "--lang", kind, *is_text, "--", case.file, in_fig(case.path), value] for kind in ("jsonc", "json5")],
         "stury": [["stury", "edit", "-i", "--from", "jsonc", f"{place} = {literal}", case.file]],
@@ -813,26 +813,26 @@ def json_commands(case, value):
 
 
 SERVICES_TO_PARTS = {
-    "ymlio": [f"ymlio split {FILE} --at services -o parts && ymlio combine parts --into {FILE} --at services"],
+    "confq": [f"confq split {FILE} --at services -o parts && confq combine parts --into {FILE} --at services"],
     "yq": with_layouts(
         f"""yq -s '"parts/" + (.services | keys | .[0]) + ".yml"' 'explode(.) | .services[] | {{"services": {{key: .}}}}' {FILE} """
         f"""&& yq ea -i LAYOUT '. as $part ireduce ({{}}; . * $part)' {FILE} parts/*.yml"""
     ),
 }
 DOCUMENTS_TO_PARTS = {
-    "ymlio": [f"ymlio split {FILE} -o parts && ymlio combine parts --into {FILE}"],
+    "confq": [f"confq split {FILE} -o parts && confq combine parts --into {FILE}"],
     "yq": with_layouts(
         f"""yq LAYOUT -s '"parts/" + ($index + 1000 | tostring) + ".yml"' {FILE} && yq LAYOUT '.' parts/*.yml > {FILE}"""
     ),
     "csplit and cat": [f"csplit -s -z -n 4 -f part- {FILE} '/^---/' '{{*}}' && cat part-* > {FILE}"],
 }
 OBJECTS_TO_FILES = {
-    "ymlio": [f"ymlio split {FILE} -o parts"],
+    "confq": [f"confq split {FILE} -o parts"],
     "yq": with_layouts(f"""yq LAYOUT --no-doc -s '"parts/" + .kind + "-" + .metadata.name' {FILE}"""),
     "kubectl-slice": [f"kubectl-slice -f {FILE} -o parts"],
 }
 WITHOUT_RESTART = {
-    "ymlio": [f"ymlio get --path {FILE} 'services[*]' --without 'services[*].restart' | sed 's/^services\\.//'"],
+    "confq": [f"confq get --path {FILE} 'services[*]' --without 'services[*].restart' | sed 's/^services\\.//'"],
     "yq": [f"yq '.services[] | select(has(\"restart\") | not) | key' {FILE}"],
     "yq (Python)": [f"python-yq -r '.services | to_entries | .[] | select(.value.restart == null) | .key' {FILE}"],
     "stury": [f"""stury -r '.services | to_entries | .[] | select(.value | has("restart") | not) | .key' {FILE}"""],
@@ -851,7 +851,7 @@ WITHOUT_RESTART = {
     ],
 }
 ALL_RESTART = {
-    "ymlio": [f"ymlio set {FILE} 'services[*].restart' unless-stopped"],
+    "confq": [f"confq set {FILE} 'services[*].restart' unless-stopped"],
     "yq": with_layouts(f"yq -i LAYOUT '.services[].restart = \"unless-stopped\"' {FILE}"),
     "yq writes for sed": [
         """yq '.services[] | ((select(has("restart")) | .restart | (line | tostring) + "s/: .*/: unless-stopped/"), """

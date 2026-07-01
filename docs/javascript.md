@@ -1,14 +1,14 @@
 # Change a YAML file from JavaScript
 
-`@ymlio/cli` changes values in a YAML file from a script for Node. Every other byte of the file stays as it is, also comments, quotes and
+`@confq/cli` changes values in a YAML file from a script for Node. Every other byte of the file stays as it is, also comments, quotes and
 line ends.
 
 <!-- not run: loads from the internet -->
 ```sh
-npm install @ymlio/cli
+npm install @confq/cli
 ```
 
-You need Node 18 or newer. The program `ymlio` and the types for TypeScript come with it.
+You need Node 18 or newer. The program `confq` and the types for TypeScript come with it.
 
 <!-- file: compose.yml -->
 ```yaml
@@ -23,9 +23,9 @@ services:
 ```
 
 ```js
-const ymlio = require("@ymlio/cli"); // or: import * as ymlio from "@ymlio/cli"
+const confq = require("@confq/cli"); // or: import * as confq from "@confq/cli"
 
-const doc = ymlio.open("compose.yml");
+const doc = confq.open("compose.yml");
 const image = doc.get("services.web.image");
 doc.set("services.web.image", image.replace("1.27", "1.29"));
 doc.save();
@@ -93,9 +93,9 @@ console.log(doc.get(["services", name, "ports", 0]));
 The npm package `yaml` keeps the comments too, but it writes the whole file again, so spaces and line breaks can change in other places. It
 writes the text `no` without quotes, which programs with YAML 1.1 read as false. The same steps with both:
 
-| yaml | ymlio |
+| yaml | confq |
 |---|---|
-| `const doc = YAML.parseDocument(text)` | `const doc = new ymlio.Config(text)`, or `ymlio.open("compose.yml")` |
+| `const doc = YAML.parseDocument(text)` | `const doc = new confq.Config(text)`, or `confq.open("compose.yml")` |
 | `doc.toJS()` | `doc.get("")` |
 | `doc.getIn(["services", name, "image"])` | `doc.get(["services", name, "image"])` |
 | `doc.hasIn(["services", "db"])` | `"db" in doc.get("services")` |
@@ -104,10 +104,10 @@ writes the text `no` without quotes, which programs with YAML 1.1 read as false.
 | `doc.deleteIn(["services", "db"])` | `doc.delete("services.db")` |
 | `fs.writeFileSync("compose.yml", doc.toString())` | `doc.save()` |
 | `fs.writeFileSync("other.yml", doc.toString())` | `fs.writeFileSync("other.yml", doc.text)` |
-| `YAML.parseAllDocuments(text)` | `ymlio.open("k8s.yml")`, and [`document` names one](#several-documents) |
+| `YAML.parseAllDocuments(text)` | `confq.open("k8s.yml")`, and [`document` names one](#several-documents) |
 
 What `get` gives is a copy. A change in it only counts after `set` or `assign`. A new key comes at the end of its map.
-[`ymlio sort`](commands/ymlio-sort.md) puts the keys of a map in order.
+[`confq sort`](commands/confq-sort.md) puts the keys of a map in order.
 
 ## What a value becomes
 
@@ -194,7 +194,7 @@ counts as true in an `if`.
 
 ## If something is wrong
 
-A mistake in the file or in a path is a `ymlio.YmlioError`. A file that is no valid YAML gives one in `open`. If there is no file, it is the
+A mistake in the file or in a path is a `confq.ConfqError`. A file that is no valid YAML gives one in `open`. If there is no file, it is the
 usual error of Node, and a wrong argument is a `TypeError` or `RangeError`.
 
 A call that stops changes nothing. The changes before it stay in `doc`, and `save` would write them:
@@ -204,7 +204,7 @@ try {
   doc.set("services.web.image", "nginx:1.30");
   doc.set("services.web.replicas", "5");
 } catch (error) {
-  if (!(error instanceof ymlio.YmlioError)) throw error;
+  if (!(error instanceof confq.ConfqError)) throw error;
   console.log(error.message);
   console.log("look at line", error.line, "for", error.code);
 }
@@ -234,13 +234,13 @@ before `save`, and the file stays as it was. If you catch it, open the file agai
 Any other new key is added without a question. `doc.notes` is a list of what you may want to know about the changes, such as a new key, each
 with a `message` and a `line`. Nothing is printed.
 
-If a path leads to nothing, the error is a `ymlio.MissingError`, which is a `YmlioError` too:
+If a path leads to nothing, the error is a `confq.MissingError`, which is a `ConfqError` too:
 
 ```js
 try {
   doc.delete("services.cache");
 } catch (error) {
-  console.log(error instanceof ymlio.MissingError, error.message);
+  console.log(error instanceof confq.MissingError, error.message);
 }
 ```
 
@@ -248,13 +248,13 @@ try {
 true compose.yml: there is nothing at services.cache: the keys are web, db (line 2)
 ```
 
-If somebody else has changed the file since `open`, `save` gives a `YmlioError` too and writes nothing.
+If somebody else has changed the file since `open`, `save` gives a `ConfqError` too and writes nothing.
 
 Each problem has a `code`, one word that stays also when a message changes:
 
 | `code` | What is wrong |
 |---|---|
-| `missing` | the path leads to nothing. The error is always a `ymlio.MissingError` |
+| `missing` | the path leads to nothing. The error is always a `confq.MissingError` |
 | `not-valid` | the file is no valid YAML or TOML, or no UTF-8 text |
 | `wrong-path` | the path is not written correctly, such as `services[web`, or there is no such `document` |
 | `several-places` | the path is there more than once, in several documents or because a key is there twice |
@@ -265,8 +265,8 @@ Each problem has a `code`, one word that stays also when a message changes:
 | `file-changed` | somebody else has changed or removed the file since `open` |
 | `not-written` | the file cannot be written, for example because it is read-only |
 | `no-file` | `save` without a file |
-| `no-program` | the program `ymlio` is missing, does not start or has another version |
-| `not-possible` | the change would damage something else in the file, or ymlio cannot do it yet |
+| `no-program` | the program `confq` is missing, does not start or has another version |
+| `not-possible` | the change would damage something else in the file, or confq cannot do it yet |
 
 ## Several documents
 
@@ -290,7 +290,7 @@ spec:
 ```
 
 ```js
-const k8s = ymlio.open("k8s.yml");
+const k8s = confq.open("k8s.yml");
 k8s.set("spec.replicas", 2, { document: "Deployment/web" });
 k8s.set("spec.replicas", 3, { document: 2 });
 // however deep, in all documents
@@ -322,7 +322,7 @@ dependencies = ["requests"]
 ```
 
 ```js
-const project = ymlio.open("pyproject.toml");
+const project = confq.open("pyproject.toml");
 project.set("project.version", "1.5.0");
 project.set("project.dependencies[+]", "rich");
 project.set("tool.mypy.strict", true, { create: true });
@@ -345,18 +345,18 @@ string here too, and `{ parse: true }` reads a string as TOML. [The page about T
 
 ## Good to know
 
-- `new ymlio.Config(text)` reads YAML or JSON without a file. `doc.text` is the whole text with all changes.
+- `new confq.Config(text)` reads YAML or JSON without a file. `doc.text` is the whole text with all changes.
 - `{ parse: true }` reads a string as YAML. This is the way to write a date without quotes, `1.0`, or a value with a comment:
   `doc.set("since", "2026-01-02 # new", { parse: true })`.
 - JavaScript puts keys such as `80` in front of all other keys of an object, so a whole map can get another order if you read and write it.
-- Each call starts the program `ymlio` and waits for it. That takes a few milliseconds, and in a large file longer. `[*]` changes many values
+- Each call starts the program `confq` and waits for it. That takes a few milliseconds, and in a large file longer. `[*]` changes many values
   in one call. A browser cannot do this.
 - In a Markdown file with the ending `.md`, only [the YAML at the top](markdown.md) is read and changed. `doc.text` is the whole page.
 - A JSON file stays JSON, also with comments such as in a `tsconfig.json`. A comment goes only with an entry that is deleted or replaced.
 - To delete several items of a list, go backwards, because the items behind a deleted one move up:
   `for (const entry of doc.paths("env").reverse()) { ... doc.delete(entry.path); }`.
 - No message shows a value from the file, because it could be a password in a log.
-- For a bundler such as esbuild, `@ymlio/cli` has to be external, because the program comes with it.
+- For a bundler such as esbuild, `@confq/cli` has to be external, because the program comes with it.
 - The module is new and [can change with every update](stability.md), so name a fixed version in your `package.json`.
 
 The same is there [for Python](python.md).

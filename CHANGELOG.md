@@ -1,21 +1,21 @@
 # Changelog
 
-What changed for users of ymlio, the newest version first.
+What changed for users of confq, the newest version first.
 
 ## 1.5, not released yet
 
 The most important changes:
 
-- `ymlio merge` solves git conflicts in JSON files such as `package.json`, `tsconfig.json` and the settings of VS Code. It joins the entries,
-  puts the commas where they belong and keeps the comments. `ymlio merge --install --json` lets git do it in every merge
+- `confq merge` solves git conflicts in JSON files such as `package.json`, `tsconfig.json` and the settings of VS Code. It joins the entries,
+  puts the commas where they belong and keeps the comments. `confq merge --install --json` lets git do it in every merge
   ([more](docs/merge.md#json-files)).
-- In an editor, `ymlio lsp` offers the keys and values that fit at the cursor, in objects of Kubernetes, Compose files, and workflows and
+- In an editor, `confq lsp` offers the keys and values that fit at the cursor, in objects of Kubernetes, Compose files, and workflows and
   actions of GitHub, also while the file has a mistake. If you ask about a key, it says what the key is for
   ([more](docs/editors.md#keys-and-values-while-you-type)). Names from the file itself are offered too, such as the other jobs behind
   `needs`.
-- `import ymlio` changes a YAML file [from a Python script](docs/python.md) and keeps everything else, also the comments. The module comes
-  with `pip install ymlio` and needs Python 3.8 or newer. It is new, so [it can still change with every update](docs/stability.md).
-- `require("@ymlio/cli")` or `import` does the same [from JavaScript](docs/javascript.md). The module comes with `npm install @ymlio/cli`,
+- `import confq` changes a YAML file [from a Python script](docs/python.md) and keeps everything else, also the comments. The module comes
+  with `pip install confq-cli` and needs Python 3.8 or newer. It is new, so [it can still change with every update](docs/stability.md).
+- `require("@confq/cli")` or `import` does the same [from JavaScript](docs/javascript.md). The module comes with `npm install @confq/cli`,
   has types for TypeScript and needs Node 18 or newer. It is new too.
 - Both also read and change [TOML files](docs/toml.md) such as `pyproject.toml`, and JSON with comments such as `tsconfig.json`, with the
   same calls. In a Markdown file, only the YAML at the top is read and changed.
@@ -33,7 +33,7 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
   the same stays as it is written.
 - `diff` compares [TOML files](docs/toml.md#compare-two-versions) by meaning, also in `git diff`, and `log` shows
   [who changed a value](docs/toml.md#who-changed-a-version) in one, also if the file was YAML before.
-- `sort` puts the keys of a table in a TOML file in order, as in `ymlio sort Cargo.toml dependencies`, with their comments. A blank line ends
+- `sort` puts the keys of a table in a TOML file in order, as in `confq sort Cargo.toml dependencies`, with their comments. A blank line ends
   a part, and each part is sorted on its own.
 - `rename` changes a key in TOML files, and a table in all its headers. `set --tag`, `paths --depth` and `--format json` work there too.
 - For TOML, `get` and `paths` print JSON too, `set` writes a version for Cargo or Python as a text, and a path can have the quotes of the
@@ -41,11 +41,11 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 - In a `pyproject.toml`, `'project.dependencies[name=click]'` is the item about this package, such as `"click>=8.1"`. The first feature of a
   package in a `Cargo.toml` makes a table of its version, and a new package goes to its place if the others are in order
   ([more](docs/toml.md#packages-of-rust-and-python)). One command can raise the versions of a whole workspace, and a `=` stays in front.
-- In an editor, `ymlio lsp` also shows the findings of `lint` in TOML files and renames keys there.
-- `ymlio merge` also takes both changes if one side only [sorted or moved the keys of a map](docs/merge.md#if-one-side-sorted-the-keys), in
+- In an editor, `confq lsp` also shows the findings of `lint` in TOML files and renames keys there.
+- `confq merge` also takes both changes if one side only [sorted or moved the keys of a map](docs/merge.md#if-one-side-sorted-the-keys), in
   YAML and JSON. The result has the order of this side, and the line says so.
 - The same goes for a side that changed all line breaks, the last one or the byte order mark.
-- In the middle of a git conflict, `ymlio merge FILE` takes both changes, or names the places that both sides changed in different ways.
+- In the middle of a git conflict, `confq merge FILE` takes both changes, or names the places that both sides changed in different ways.
   `--ours PATH` and `--theirs PATH` choose a side for each of them [in one call](docs/merge.md#in-the-middle-of-a-conflict), and all other
   changes stay. `--format json` gives the places [to a script or an AI agent](docs/programs.md#open-places-of-a-merge).
 - If a YAML or JSON file still has the marks of a conflict, the message names this command.
@@ -53,9 +53,9 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
   file apart into `.json` files, with its comments.
 - `check`, `diff` and `log` have the flag `--no-values`. It shows only the paths of the differences, for the public log of a build server,
   because a value could be a password. In JSON, only the values are missing.
-- `ymlio validate` finds a name that is nowhere in the file, where the program refuses it (`unknown-name`): a job in `needs`, a service,
+- `confq validate` finds a name that is nowhere in the file, where the program refuses it (`unknown-name`): a job in `needs`, a service,
   network, volume or secret of Compose, a volume of a pod, and a selector that does not fit the labels.
-- `ymlio validate` and `ymlio lsp` also know the pipelines of GitLab (`.gitlab-ci.yml`, `*.gitlab-ci.yml` and the files in `.gitlab/ci`), the
+- `confq validate` and `confq lsp` also know the pipelines of GitLab (`.gitlab-ci.yml`, `*.gitlab-ci.yml` and the files in `.gitlab/ci`), the
   `Chart.yaml` of Helm, the `kustomization.yaml` of Kustomize and the `.github/dependabot.yml` of GitHub. In a `.gitlab-ci.yml` without
   `include`, they also find a stage or a job that is nowhere in the file.
 - If a finding of `validate` asks "Did you mean replicas?", your editor offers to write it, also for names such as the ones in `needs` and
@@ -65,16 +65,16 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 - With `--format json`, each finding of `lint` and `validate` has its path, the name that was probably meant, the keys that are missing, and
   the command that repairs it with what it changes: `document`, `path`, `meant`, `missing`, `changes` and `command`
   ([more](docs/programs.md#json)).
-- A comment such as `# ymlio: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text. Your editor
-  offers it there, and `// ymlio: ignore lost-zero` in JSON with comments.
+- A comment such as `# confq: ignore invisible-character` beside `|` or above a text over several lines counts for the whole text. Your editor
+  offers it there, and `// confq: ignore lost-zero` in JSON with comments.
 - If you add a folder to a window of your editor, a schema in it is read at once, and no longer after the next start.
-- `ymlio validate` finds an object of Kubernetes without a name, which the schemas of Kubernetes do not say. A Pod or a Job that is alone in
+- `confq validate` finds an object of Kubernetes without a name, which the schemas of Kubernetes do not say. A Pod or a Job that is alone in
   its file can have none, because programs such as Jenkins start one from a file.
 
 ### Changed
 
-- `ymlio merge` leaves `package-lock.json`, `npm-shrinkwrap.json` and `packages.lock.json` to git, because npm and NuGet write them.
-- `ymlio merge --uninstall` also takes back what `--json` has set.
+- `confq merge` leaves `package-lock.json`, `npm-shrinkwrap.json` and `packages.lock.json` to git, because npm and NuGet write them.
+- `confq merge --uninstall` also takes back what `--json` has set.
 - `set` and `delete` change many entries of a list in brackets quickly, such as in JSON through a pipe. With 4,000 entries, a path with `[*]`
   takes less than a second, and it took more than a minute.
 - No message about a broken file shows a value any more, because it could be a password. This is so in all commands, in the reports of `lint`
@@ -84,10 +84,10 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 
 ### Fixed
 
-- After many changes at once in a large file, such as a macro, your editor gets the findings sooner, because `ymlio lsp` only reads the
+- After many changes at once in a large file, such as a macro, your editor gets the findings sooner, because `confq lsp` only reads the
   newest text then. With 100 changes in a file of 5 MB, it takes 0.7 seconds in place of 2.6.
-- `ymlio validate` no longer calls a value empty that ytt fills in, as in `name: #@ data.values.name`, and nothing missing in such a file.
-- In the tests of kuttl and Chainsaw, such as `01-assert.yaml`, `ymlio validate` calls nothing missing, and an expression such as
+- `confq validate` no longer calls a value empty that ytt fills in, as in `name: #@ data.values.name`, and nothing missing in such a file.
+- In the tests of kuttl and Chainsaw, such as `01-assert.yaml`, `confq validate` calls nothing missing, and an expression such as
   `(length(spec.containers))` is no unknown key.
 - `merge` leaves a file with more than 100 levels to git at once. On Windows, a file with some thousand levels stopped the program.
 - In a large file with an unfinished line, your editor gets the findings sooner. `lint` ends sooner too: at 5 MB after 0.2 seconds in place
@@ -97,10 +97,10 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 
 The most important changes:
 
-- `ymlio validate` finds keys and values that a program does not know, such as `replcias` in a Deployment. It has the schemas of Kubernetes,
+- `confq validate` finds keys and values that a program does not know, such as `replcias` in a Deployment. It has the schemas of Kubernetes,
   Compose and GitHub inside and never goes online. `--schema` takes a JSON Schema or a CustomResourceDefinition for other files
-  ([more](docs/commands/ymlio-validate.md)).
-- `ymlio lsp` shows the findings of `lint` and `validate` [in your editor](docs/editors.md) while you type, and offers the possible repairs
+  ([more](docs/commands/confq-validate.md)).
+- `confq lsp` shows the findings of `lint` and `validate` [in your editor](docs/editors.md) while you type, and offers the possible repairs
   there.
 - `get`, `paths`, `why`, `set`, `delete`, `rename`, `move`, `sort`, `patch`, `edit`, `lint` and `diff` work with
   [the YAML at the top of a Markdown file](docs/markdown.md), such as a page of Hugo or a `SKILL.md`. A change there leaves every byte below
@@ -116,15 +116,15 @@ names in a template, and the exit code of `lint` for most Markdown files.
 
 ### Added
 
-- If you ask your editor about a value, `ymlio lsp` shows what `ymlio why` says. With the cursor on a key, the editor can rename it. The page
+- If you ask your editor about a value, `confq lsp` shows what `confq why` says. With the cursor on a key, the editor can rename it. The page
   has the settings for six editors.
 - A pattern such as `'content/**/*.md'` finds Markdown files for all commands that take a folder, but not for `validate`. A file without YAML
   at the top is left out, and a note names it. With `--format json` it is in `skipped`, with `no-yaml` as the reason.
 - If all of a Markdown file can be read as YAML, a call that worked before does the same as before. A note says if it changes the text of the
   page.
 - With `--format github`, the notes about templates are shown at the lines of a pull request. JSON and SARIF have the same output as before.
-- A second container image, `ghcr.io/mekkyz/ymlio:alpine`, has a shell, because a job of GitLab runs inside of its image.
-- For [pre-commit](docs/github-actions.md#before-a-commit), there is the hook `ymlio-check` too.
+- A second container image, `ghcr.io/mekkyz/confq:alpine`, has a shell, because a job of GitLab runs inside of its image.
+- For [pre-commit](docs/github-actions.md#before-a-commit), there is the hook `confq-check` too.
 - Every package and both container images have the file `THIRD-PARTY-LICENSES`, with the owners and licences of the crates inside the program.
 
 ### Changed
@@ -133,9 +133,9 @@ names in a template, and the exit code of `lint` for most Markdown files.
   pages, because their text is no YAML. A page that can be read as a whole is checked as before.
 - For a Markdown file, `split`, `check`, `combine --into`, `log` and the interactive view say that they cannot read only the YAML at the
   top. Before, they showed a mistake in the text of the page.
-- A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
-- The hook `ymlio-lint` for pre-commit installs ymlio itself. Before, it took the one on the computer, and `language: system` still does that.
-- A note of `ymlio get` says if the printed text is not quite the one in the file: `get FILE ''` leaves out the comments at the top and at the
+- A comment such as `# confq: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
+- The hook `confq-lint` for pre-commit installs confq itself. Before, it took the one on the computer, and `language: system` still does that.
+- A note of `confq get` says if the printed text is not quite the one in the file: `get FILE ''` leaves out the comments at the top and at the
   end, and the value of an alias is written out.
 - If a folder also has JSON files, a note of `get` and `paths` counts them and shows the pattern that finds them. It says nothing about
   `package.json`, `package-lock.json` and files in folders such as `node_modules` and `.vscode`.
@@ -175,7 +175,7 @@ A script for 1.0 works with 1.3 too, with the exceptions of 1.1 and 1.2 and [som
 
 ### Added
 
-- [SKILL.md](skills/ymlio/SKILL.md) has the usual commands for AI agents, in the open form that many of them read.
+- [SKILL.md](skills/confq/SKILL.md) has the usual commands for AI agents, in the open form that many of them read.
   [How to use it](docs/scripts-and-agents.md#tell-an-agent-about-it)
 - `delete` with `--document` and `--whole` removes [a whole document](docs/documents.md#delete-an-object) and the comments in it, as in
   `ymlio delete k8s.yml --document Service/web --whole`.
@@ -454,8 +454,8 @@ A script for 1.0 works with 1.1 too, with [five small exceptions](docs/stability
 
 - ymlio is also on npm, PyPI and crates.io, and there are packages for Homebrew and Scoop, see
   [how to install it](docs/installation.md).
-- The documentation is a [website](https://ymlio.com/docs/) with a search, and the install script is at `https://ymlio.com/install.sh`.
-- The [page to try ymlio in the browser](https://ymlio.com/playground/) shows a file and one of its parts side by side. A copied link can
+- The documentation is a [website](https://confq.dev/docs/) with a search, and the install script is at `https://ymlio.com/install.sh`.
+- The [page to try ymlio in the browser](https://confq.dev/playground/) shows a file and one of its parts side by side. A copied link can
   carry the file.
 
 ### Changed
@@ -509,7 +509,7 @@ ymlio is rewritten in Rust. The calls of version 0.1 still work, see [coming fro
 - Tab completion for commands, flags, files and the keys of a file.
 - Programs for Linux, macOS and Windows on x86_64 and aarch64, an install script, and `.deb`, `.rpm` and `.apk` packages.
 - `lint` as a GitHub Action and as a hook for pre-commit, which uses the installed ymlio.
-- A [page to try ymlio in the browser](https://ymlio.com/playground/).
+- A [page to try ymlio in the browser](https://confq.dev/playground/).
 
 ### Removed
 

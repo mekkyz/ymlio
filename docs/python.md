@@ -1,14 +1,14 @@
 # Change a YAML file from Python
 
-`import ymlio` changes values in a YAML file from a Python script. Every other byte of the file stays as it is, also comments, quotes and
+`import confq` changes values in a YAML file from a Python script. Every other byte of the file stays as it is, also comments, quotes and
 line ends.
 
 <!-- not run: loads from the internet -->
 ```sh
-pip install ymlio
+pip install confq-cli
 ```
 
-You need Python 3.8 or newer. The program `ymlio` comes with it.
+You need Python 3.8 or newer. The program `confq` comes with it.
 
 <!-- file: compose.yml -->
 ```yaml
@@ -23,9 +23,9 @@ services:
 ```
 
 ```python
-import ymlio
+import confq
 
-doc = ymlio.open("compose.yml")
+doc = confq.open("compose.yml")
 image = doc.get("services.web.image")
 doc.set("services.web.image", image.replace("1.27", "1.29"))
 doc.save()
@@ -94,10 +94,10 @@ print(doc.get(["services", name, "ports", 0]))
 ruamel.yaml keeps the comments too, but it writes the whole file again. In the file above, it moves the items of `ports` and writes the text
 `no` without quotes, which programs with YAML 1.1 read as false. The same steps with both:
 
-| ruamel.yaml | ymlio |
+| ruamel.yaml | confq |
 |---|---|
-| `data = yaml.load(file)` | `doc = ymlio.open("compose.yml")` |
-| `data = yaml.load(text)` | `doc = ymlio.Config(text)` |
+| `data = yaml.load(file)` | `doc = confq.open("compose.yml")` |
+| `data = yaml.load(text)` | `doc = confq.Config(text)` |
 | `data["services"]["web"]["image"]` | `doc.get("services.web.image")` |
 | `data["services"][name]` | `doc.get(["services", name])` |
 | `data.get("volumes", {})` | `doc.get("volumes", {})` |
@@ -109,10 +109,10 @@ ruamel.yaml keeps the comments too, but it writes the whole file again. In the f
 | `del data["services"]["db"]` | `doc.delete("services.db")` |
 | `yaml.dump(data, file)` | `doc.save()` |
 | `yaml.dump(data, other_file)` | `pathlib.Path("other.yml").write_bytes(doc.text.encode())` |
-| `yaml.load_all(file)` | `doc = ymlio.open("k8s.yml")`, and [`document=` names one](#several-documents) |
+| `yaml.load_all(file)` | `doc = confq.open("k8s.yml")`, and [`document=` names one](#several-documents) |
 
 What `get` gives is a copy. `doc.get("")` is the whole file as a dict, but a change in it only counts after `set` or `update`. A new
-key comes at the end of its map. [`ymlio sort`](commands/ymlio-sort.md) puts the keys of a map in order.
+key comes at the end of its map. [`confq sort`](commands/confq-sort.md) puts the keys of a map in order.
 
 ## What a value becomes
 
@@ -195,7 +195,7 @@ as true in an `if`.
 
 ## If something is wrong
 
-A mistake in the file or in a path is a `ymlio.YmlioError`. A file that is no valid YAML gives one in `open`. If there is no file, it is the
+A mistake in the file or in a path is a `confq.ConfqError`. A file that is no valid YAML gives one in `open`. If there is no file, it is the
 usual `FileNotFoundError`, and a wrong argument is a `TypeError` or `ValueError`.
 
 A call that stops changes nothing. The changes before it stay in `doc`, and `save` would write them:
@@ -204,7 +204,7 @@ A call that stops changes nothing. The changes before it stay in `doc`, and `sav
 try:
     doc.set("services.web.image", "nginx:1.30")
     doc.set("services.web.replicas", "5")
-except ymlio.YmlioError as error:
+except confq.ConfqError as error:
     print(error)
     print("look at line", error.line, "for", error.code)
 print(doc.get("services.web.image"))
@@ -233,12 +233,12 @@ before `save`, and the file stays as it was. If you catch it, open the file agai
 Any other new key is added without a question. `doc.notes` is a list of what you may want to know about the changes, such as a new key, each
 with a `message` and a `line`. Nothing is printed.
 
-If a path leads to nothing, the error is a `ymlio.MissingError`, which is a `YmlioError` too:
+If a path leads to nothing, the error is a `confq.MissingError`, which is a `ConfqError` too:
 
 ```python
 try:
     doc.delete("services.cache")
-except ymlio.MissingError as error:
+except confq.MissingError as error:
     print(error)
 ```
 
@@ -246,13 +246,13 @@ except ymlio.MissingError as error:
 compose.yml: there is nothing at services.cache: the keys are web, db (line 2)
 ```
 
-If somebody else has changed the file since `open`, `save` gives a `YmlioError` too and writes nothing.
+If somebody else has changed the file since `open`, `save` gives a `ConfqError` too and writes nothing.
 
 Each problem has a `code`, one word that stays also when a message changes:
 
 | `code` | What is wrong |
 |---|---|
-| `missing` | the path leads to nothing. The error is always a `ymlio.MissingError` |
+| `missing` | the path leads to nothing. The error is always a `confq.MissingError` |
 | `not-valid` | the file is no valid YAML or TOML, or no UTF-8 text |
 | `wrong-path` | the path is not written correctly, such as `services[web`, or there is no such `document` |
 | `several-places` | the path is there more than once, in several documents or because a key is there twice |
@@ -263,8 +263,8 @@ Each problem has a `code`, one word that stays also when a message changes:
 | `file-changed` | somebody else has changed or removed the file since `open` |
 | `not-written` | the file cannot be written, for example because it is read-only |
 | `no-file` | `save` without a file |
-| `no-program` | the program `ymlio` is missing, does not start or has another version |
-| `not-possible` | the change would damage something else in the file, or ymlio cannot do it yet |
+| `no-program` | the program `confq` is missing, does not start or has another version |
+| `not-possible` | the change would damage something else in the file, or confq cannot do it yet |
 
 ## Several documents
 
@@ -288,7 +288,7 @@ spec:
 ```
 
 ```python
-doc = ymlio.open("k8s.yml")
+doc = confq.open("k8s.yml")
 doc.set("spec.replicas", 2, document="Deployment/web")
 doc.set("spec.replicas", 3, document=2)
 for entry in doc.paths("[**].replicas"):  # however deep, in all documents
@@ -318,7 +318,7 @@ dependencies = ["requests"]
 ```
 
 ```python
-doc = ymlio.open("pyproject.toml")
+doc = confq.open("pyproject.toml")
 doc.set("project.version", "1.5.0")
 doc.set("project.dependencies[+]", "rich")
 doc.set("tool.mypy.strict", True, create=True)
@@ -341,10 +341,10 @@ here too, and `parse=True` reads a `str` as TOML. [The page about TOML](toml.md)
 
 ## Good to know
 
-- `ymlio.Config(text)` reads YAML or JSON without a file. `doc.text` is the whole text with all changes.
+- `confq.Config(text)` reads YAML or JSON without a file. `doc.text` is the whole text with all changes.
 - `parse=True` reads a `str` as YAML. This is the way to write a date without quotes, or a value with a comment:
   `doc.set("since", "2026-01-02 # new", parse=True)`.
-- Each call starts the program `ymlio`. That takes a few milliseconds, and in a large file longer. `[*]` changes many values in one call.
+- Each call starts the program `confq`. That takes a few milliseconds, and in a large file longer. `[*]` changes many values in one call.
 - In a Markdown file with the ending `.md`, only [the YAML at the top](markdown.md) is read and changed. `doc.text` is the whole page.
 - A JSON file stays JSON, also with comments such as in a `tsconfig.json`. A comment goes only with an entry that is deleted or replaced.
 - To delete several items of a list, go backwards, because the items behind a deleted one move up:

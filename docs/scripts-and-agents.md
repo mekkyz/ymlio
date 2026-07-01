@@ -1,4 +1,4 @@
-# ymlio for scripts and AI agents
+# confq for scripts and AI agents
 
 Each command changes only the lines that it has to, so comments stay, and nobody has to read the whole file first or check it again
 afterwards. The examples below use this file:
@@ -15,16 +15,16 @@ services:
 
 | To | Command |
 |---|---|
-| list every value with its path | `ymlio paths compose.yml` |
-| read a value | `ymlio get compose.yml services.web.image` |
-| change or add values | `ymlio set compose.yml services.web.image nginx:1.29 services.web.tty true` |
-| add an item at the end of a list | `ymlio set compose.yml 'services.web.ports[+]' 8443:443` |
-| put an item in front of another one | `echo '[{op: add, path: /services/web/ports/0, value: "81:81"}]' \| ymlio patch compose.yml -` |
-| remove an entry with its comments | `ymlio delete compose.yml services.db` |
-| rename a key | `ymlio rename compose.yml services.db data`, a note names other places with the old name, such as in `depends_on` |
-| find out who changed a value, when and why | `ymlio log compose.yml services.web.image` |
-| find out why a file does not load | `ymlio lint compose.yml`, and `--repair` writes the possible repair that it shows |
-| find keys that Compose, Kubernetes, GitHub or GitLab does not know | `ymlio validate compose.yml` |
+| list every value with its path | `confq paths compose.yml` |
+| read a value | `confq get compose.yml services.web.image` |
+| change or add values | `confq set compose.yml services.web.image nginx:1.29 services.web.tty true` |
+| add an item at the end of a list | `confq set compose.yml 'services.web.ports[+]' 8443:443` |
+| put an item in front of another one | `echo '[{op: add, path: /services/web/ports/0, value: "81:81"}]' \| confq patch compose.yml -` |
+| remove an entry with its comments | `confq delete compose.yml services.db` |
+| rename a key | `confq rename compose.yml services.db data`, a note names other places with the old name, such as in `depends_on` |
+| find out who changed a value, when and why | `confq log compose.yml services.web.image` |
+| find out why a file does not load | `confq lint compose.yml`, and `--repair` writes the possible repair that it shows |
+| find keys that Compose, Kubernetes, GitHub or GitLab does not know | `confq validate compose.yml` |
 
 `FILE` can also be a folder, which means its `.yml` and `.yaml` files. JSON and TOML files need a pattern such as
 `'packages/**/package.json'`. `--where kind=Deployment` chooses every object that fits, and `--document Service/web` a single one in one
@@ -32,11 +32,11 @@ file:
 
 | To | Command |
 |---|---|
-| change one kind of object | `ymlio set k8s spec.replicas 3 --where kind=Deployment` |
-| remove one object of a file | `ymlio delete k8s/shop.yml --document Service/web --whole` |
-| change a value only where it is still the old one | `ymlio set ci.yml '[**].uses' actions/checkout@v5 --where '[**].uses=actions/checkout@v4'` |
-| add a key where it is missing | `ymlio set k8s '[**].containers[*].tty' true --without '[**].containers[*].tty' --create` |
-| give images a new tag | `ymlio set k8s '[**].image' 'ghcr.io/shop/*:2.0' --tag` |
+| change one kind of object | `confq set k8s spec.replicas 3 --where kind=Deployment` |
+| remove one object of a file | `confq delete k8s/shop.yml --document Service/web --whole` |
+| change a value only where it is still the old one | `confq set ci.yml '[**].uses' actions/checkout@v5 --where '[**].uses=actions/checkout@v4'` |
+| add a key where it is missing | `confq set k8s '[**].containers[*].tty' true --without '[**].containers[*].tty' --create` |
+| give images a new tag | `confq set k8s '[**].image' 'ghcr.io/shop/*:2.0' --tag` |
 
 In a path, `[*]` is every entry and `[**]` any depth, `containers[name=web]` is the item with this name, and a key with a dot or a star is in
 double quotes: `'paths."@app/*"'`. [All about paths](path-syntax.md)
@@ -44,7 +44,7 @@ double quotes: `'paths."@app/*"'`. [All about paths](path-syntax.md)
 For a large file, start with an outline. `--depth 2` opens two steps, and shows how much is below:
 
 ```console
-$ ymlio paths compose.yml --depth 2
+$ confq paths compose.yml --depth 2
 services.web	{2 keys}
 services.db	{1 key}
 ```
@@ -57,7 +57,7 @@ In [TOML files](toml.md) such as `Cargo.toml`, `get`, `paths`, `set`, `delete`, 
 With `--dry-run`, nothing is written. `--format json` prints the change with its path and line:
 
 ```console
-$ ymlio set compose.yml services.web.image ghcr.io/shop/web:2.0 --dry-run --format json
+$ confq set compose.yml services.web.image ghcr.io/shop/web:2.0 --dry-run --format json
 {
   "written": false,
   "changes": [
@@ -74,10 +74,10 @@ If nothing would change, `changes` is `[]`, and without JSON the standard output
 To change a value only if it is still the old one, name that with `--where`:
 
 ```console
-$ ymlio set compose.yml services.db.image postgres:18 --where services.db.image=postgres:16 --format json 2> /dev/null
+$ confq set compose.yml services.db.image postgres:18 --where services.db.image=postgres:16 --format json 2> /dev/null
 {
   "errors": [
-    {"message": "compose.yml: services.db.image has another value than postgres:16", "code": "other-value", "tips": ["ymlio get compose.yml services.db.image shows the values"], "command": null}
+    {"message": "compose.yml: services.db.image has another value than postgres:16", "code": "other-value", "tips": ["confq get compose.yml services.db.image shows the values"], "command": null}
   ]
 }
 ```
@@ -98,13 +98,13 @@ A script can run `set`, `rename`, `move` and `sort` again: the second time, noth
 item each time. `delete` gives 2 if the entry is gone already, but not for a path with a star, and `set` gives 2 if it looks for the old
 value, such as with `--where`.
 
-If ymlio knows the right key, the field `command` has your command corrected:
+If confq knows the right key, the field `command` has your command corrected:
 
 ```console
-$ ymlio set compose.yml services.wbe.image nginx:1.29 --format json 2> /dev/null
+$ confq set compose.yml services.wbe.image nginx:1.29 --format json 2> /dev/null
 {
   "errors": [
-    {"message": "compose.yml: there is nothing at services.wbe: the keys are web, db. The rest of the path is missing too, --create adds all of it", "code": null, "tips": ["did you mean ymlio set compose.yml services.web.image nginx:1.29 --format json"], "command": "ymlio set compose.yml services.web.image nginx:1.29 --format json"}
+    {"message": "compose.yml: there is nothing at services.wbe: the keys are web, db. The rest of the path is missing too, --create adds all of it", "code": null, "tips": ["did you mean confq set compose.yml services.web.image nginx:1.29 --format json"], "command": "confq set compose.yml services.web.image nginx:1.29 --format json"}
   ]
 }
 ```
@@ -119,7 +119,7 @@ services:
 ```
 
 ```console
-$ ymlio validate new/compose.yml --format json 2> /dev/null
+$ confq validate new/compose.yml --format json 2> /dev/null
 [
   {
     "file": "new/compose.yml",
@@ -136,37 +136,37 @@ $ ymlio validate new/compose.yml --format json 2> /dev/null
       {"path": "services.web.imgae", "change": "removed", "old_line": 3},
       {"path": "services.web.image", "change": "added", "new_line": 3}
     ],
-    "command": "ymlio rename new/compose.yml services.web.imgae image"
+    "command": "confq rename new/compose.yml services.web.imgae image"
   }
 ]
 ```
 
-Values are on standard output and messages on standard error. Without a terminal, only `ymlio edit` can ask something. The fields and the
+Values are on standard output and messages on standard error. Without a terminal, only `confq edit` can ask something. The fields and the
 exit codes [stay the same](stability.md) in every version 1.x. [Every field](programs.md#json)
 
 ## Undo
 
-ymlio makes no backup file. In a git repository, `git diff` shows the change and `git restore` takes it back. It also takes back everything
+confq makes no backup file. In a git repository, `git diff` shows the change and `git restore` takes it back. It also takes back everything
 else in the file that is not committed, so commit your own changes first:
 
 <!-- run
 git init -q . && git add . && git -c user.name=a -c user.email=a@example.com commit -qm start
 -->
 ```console
-$ ymlio set compose.yml services.db.image postgres:18
+$ confq set compose.yml services.db.image postgres:18
 changed compose.yml (1 line changed, 5 stay exactly as they are)
 $ git restore compose.yml
-$ ymlio get compose.yml services.db.image
+$ confq get compose.yml services.db.image
 postgres:17
 ```
 
 ## Tell an agent about it
 
-[SKILL.md](../skills/ymlio/SKILL.md) has the usual commands in the open form that many AI agents find by themselves. To use it, copy the
-folder `skills/ymlio` to the place where your agent looks for skills. Without it, two lines in AGENTS.md are enough, because the first page
+[SKILL.md](../skills/confq/SKILL.md) has the usual commands in the open form that many AI agents find by themselves. To use it, copy the
+folder `skills/confq` to the place where your agent looks for skills. Without it, two lines in AGENTS.md are enough, because the first page
 of the help has the rest:
 
 ```text
-Change YAML and JSON files with ymlio, not with sed or by writing the file again. Comments and all other lines stay.
-`ymlio --help` shows the usual commands. It says what it changed, so there is no need to read the file again.
+Change YAML and JSON files with confq, not with sed or by writing the file again. Comments and all other lines stay.
+`confq --help` shows the usual commands. It says what it changed, so there is no need to read the file again.
 ```

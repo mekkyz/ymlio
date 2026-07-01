@@ -8,14 +8,14 @@ import { pathToFileURL } from "node:url";
 import { idOf, menu, pages } from "../src/docs.js";
 import { deadLinks } from "../src/finish.js";
 
-const site = "https://example.org/ymlio/";
+const site = "https://example.org/confq/";
 const good = {
   "CHANGELOG.md": "# Changelog\n\nWhat changed.\n",
-  "docs/README.md": "# Documentation\n\nAll pages.\n\n## Start\n\n- [Install](installation.md): one line\n\n## Guides\n\n- [Guide](guide.md)\n\n## Commands\n\n- [All commands](commands/ymlio.md)\n\n## Reference\n\n- [Changelog](../CHANGELOG.md)\n",
+  "docs/README.md": "# Documentation\n\nAll pages.\n\n## Start\n\n- [Install](installation.md): one line\n\n## Guides\n\n- [Guide](guide.md)\n\n## Commands\n\n- [All commands](commands/confq.md)\n\n## Reference\n\n- [Changelog](../CHANGELOG.md)\n",
   "docs/installation.md": "# Install\n\nOne line.\n",
   "docs/guide.md": "# A `good` guide\n\nThe [first](installation.md#top) sentence.\n",
-  "docs/commands/ymlio.md": "# ymlio\n\nWhat it is.\n\n```text\nymlio FILE\n```\n\nMore.\n\n## Commands\n\n### Take apart\n\n- [split](ymlio-split.md): take apart\n",
-  "docs/commands/ymlio-split.md": "# ymlio split\n\nTake apart.\n\n```text\nymlio split FILE\n```\n\nWith `--at` in detail.\n\nMore.\n\n## Examples\n\nOne.\n\n## Flags\n\nAll.\n",
+  "docs/commands/confq.md": "# confq\n\nWhat it is.\n\n```text\nconfq FILE\n```\n\nMore.\n\n## Commands\n\n### Take apart\n\n- [split](confq-split.md): take apart\n",
+  "docs/commands/confq-split.md": "# confq split\n\nTake apart.\n\n```text\nconfq split FILE\n```\n\nWith `--at` in detail.\n\nMore.\n\n## Examples\n\nOne.\n\n## Flags\n\nAll.\n",
 };
 
 const inFolder = async (files, work) => {
@@ -34,7 +34,7 @@ const guide = (text) => inFolder({ ...good, "docs/guide.md": text }, (root) => p
 
 test("the address follows from the name of the file", () => {
   assert.deepEqual(
-    ["docs/README.md", "docs/way-back.md", "docs/commands/ymlio.md", "docs/commands/ymlio-split.md", "CHANGELOG.md"].map(idOf),
+    ["docs/README.md", "docs/way-back.md", "docs/commands/confq.md", "docs/commands/confq-split.md", "CHANGELOG.md"].map(idOf),
     ["docs", "docs/way-back", "docs/commands", "docs/commands/split", "docs/changelog"],
   );
 });
@@ -63,16 +63,16 @@ test("comments are left out, and the name of a file becomes a title", async () =
 });
 
 test("links lead to pages, and to GitHub for everything else", async () => {
-  const text = "# A\n\n[a](installation.md#top) [b](commands/ymlio-split.md) [c](#here) [d](../install.sh) [e](https://other.example/a.md) ![f](g.png)\n\n```text\n[a](nothing.md)\n```\n";
+  const text = "# A\n\n[a](installation.md#top) [b](commands/confq-split.md) [c](#here) [d](../install.sh) [e](https://other.example/a.md) ![f](g.png)\n\n```text\n[a](nothing.md)\n```\n";
   await inFolder({ ...good, "docs/guide.md": text, "install.sh": "", "docs/g.png": "" }, (root) => {
     const { body, plain } = pages(root, site).find(({ id }) => id === "docs/guide");
-    const github = "https://github.com/mekkyz/ymlio/blob/main";
+    const github = "https://github.com/mekkyz/confq/blob/main";
     assert.equal(
       body.split("\n")[0],
-      `[a](/ymlio/docs/installation/#top) [b](/ymlio/docs/commands/split/) [c](/ymlio/docs/guide/#here) [d](${github}/install.sh) [e](https://other.example/a.md) ![f](g.png)`,
+      `[a](/confq/docs/installation/#top) [b](/confq/docs/commands/split/) [c](/confq/docs/guide/#here) [d](${github}/install.sh) [e](https://other.example/a.md) ![f](g.png)`,
     );
     assert.match(body, /\(nothing\.md\)/);
-    assert.match(plain, /^# A\n\n\[a\]\(https:\/\/example\.org\/ymlio\/docs\/installation\.md#top\)/);
+    assert.match(plain, /^# A\n\n\[a\]\(https:\/\/example\.org\/confq\/docs\/installation\.md#top\)/);
   });
 });
 
@@ -97,13 +97,13 @@ test("the menu is the list in docs/README.md", () =>
 test("links to missing pages and places are found in the built site", () =>
   inFolder(
     {
-      "index.html": '<a href="/ymlio/a/#here">1</a> <a href="a/#gone">2</a> <a href="/ymlio/b/">3</a> <a href="/other/">4</a> <img src="c.png"> <a href="https://other.example/x">5</a>',
+      "index.html": '<a href="/confq/a/#here">1</a> <a href="a/#gone">2</a> <a href="/confq/b/">3</a> <a href="/other/">4</a> <img src="c.png"> <a href="https://other.example/x">5</a>',
       "a/index.html": '<h2 id="here"></h2><a href="../">1</a>',
     },
     (root) =>
       assert.deepEqual(deadLinks(new URL(root).pathname, new URL(site)), [
         "index.html: a/#gone",
-        "index.html: /ymlio/b/",
+        "index.html: /confq/b/",
         "index.html: /other/",
         "index.html: c.png",
       ]),

@@ -87,6 +87,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "confq"
+version = "1.3.0"
+dependencies = [
+ "clap",
+ "clap_complete",
+ "confq-core",
+ "crossterm",
+ "ratatui-core",
+ "rustix",
+ "signal-hook 0.4.6",
+ "unicode-normalization",
+ "unicode-width",
+]
+
+[[package]]
+name = "confq-core"
+version = "1.3.0"
+dependencies = [
+ "granit-parser",
+ "regex-lite",
+ "toml_parser",
+]
+
+[[package]]
+name = "confq-wasm"
+version = "1.3.0"
+dependencies = [
+ "confq-core",
+]
+
+[[package]]
 name = "crossterm"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -592,34 +623,3 @@ name = "winnow"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
-
-[[package]]
-name = "ymlio"
-version = "1.3.0"
-dependencies = [
- "clap",
- "clap_complete",
- "crossterm",
- "ratatui-core",
- "rustix",
- "signal-hook 0.4.6",
- "unicode-normalization",
- "unicode-width",
- "ymlio-core",
-]
-
-[[package]]
-name = "ymlio-core"
-version = "1.3.0"
-dependencies = [
- "granit-parser",
- "regex-lite",
- "toml_parser",
-]
-
-[[package]]
-name = "ymlio-wasm"
-version = "1.3.0"
-dependencies = [
- "ymlio-core",
-]

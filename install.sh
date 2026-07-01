@@ -1,8 +1,8 @@
 #!/bin/sh
-# Installs ymlio into ~/.local/bin. YMLIO_VERSION=1.2.3 and YMLIO_FOLDER=/some/folder choose another version and folder.
+# Installs confq into ~/.local/bin. CONFQ_VERSION=1.2.3 and CONFQ_FOLDER=/some/folder choose another version and folder.
 set -eu
 
-releases=${YMLIO_RELEASES:-https://github.com/mekkyz/ymlio/releases}
+releases=${CONFQ_RELEASES:-https://github.com/mekkyz/confq/releases}
 
 fail() {
   echo "install.sh: $*" >&2
@@ -37,33 +37,33 @@ checksum() { # FILE
 
 # Called in the last line, so that a half downloaded script does nothing.
 main() {
-  folder=${YMLIO_FOLDER:-${HOME:?}/.local/bin}
+  folder=${CONFQ_FOLDER:-${HOME:?}/.local/bin}
 
-  ending=tar.gz program=ymlio
+  ending=tar.gz program=confq
   case $(uname -s) in
     Linux) system=linux ;;
     Darwin) system=darwin ;;
-    MINGW* | MSYS*) system=windows ending=zip program=ymlio.exe ;;
-    *) fail "there is no program for $(uname -s), see https://github.com/mekkyz/ymlio#install" ;;
+    MINGW* | MSYS*) system=windows ending=zip program=confq.exe ;;
+    *) fail "there is no program for $(uname -s), see https://github.com/mekkyz/confq#install" ;;
   esac
   case $(uname -m) in
     x86_64 | amd64) processor=x86_64 ;;
     aarch64 | arm64) processor=aarch64 ;;
-    *) fail "there is no program for $(uname -m), see https://github.com/mekkyz/ymlio#install" ;;
+    *) fail "there is no program for $(uname -m), see https://github.com/mekkyz/confq#install" ;;
   esac
   # Under Rosetta, uname says x86_64 on a Mac with an Apple processor.
   if [ "$system" = darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
     processor=aarch64
   fi
 
-  [ ! -d "$folder/$program" ] || fail "$folder/$program is a folder, remove it or choose another place with YMLIO_FOLDER"
+  [ ! -d "$folder/$program" ] || fail "$folder/$program is a folder, remove it or choose another place with CONFQ_FOLDER"
 
   temporary=$(mktemp -d)
   trap 'rm -rf "$temporary"' EXIT
   trap 'exit 1' HUP INT TERM
 
-  if [ -n "${YMLIO_VERSION:-}" ]; then
-    address=$releases/download/v${YMLIO_VERSION#v}
+  if [ -n "${CONFQ_VERSION:-}" ]; then
+    address=$releases/download/v${CONFQ_VERSION#v}
   else
     address=$releases/latest/download
   fi
@@ -71,7 +71,7 @@ main() {
   line=$(grep -- "-$system-$processor\.$ending\$" "$temporary/checksums.txt") || fail "the release has no program for $system-$processor"
   expected=${line%% *}
   archive=${line##* }
-  version=${archive#ymlio-}
+  version=${archive#confq-}
   version=${version%%-*}
 
   echo "Loading $archive"
@@ -85,10 +85,10 @@ main() {
   esac
   mkdir -p "$folder"
   # Copied next to the old program first, then swapped in one step.
-  cp "$temporary/${archive%".$ending"}/$program" "$folder/.ymlio.new"
-  chmod 755 "$folder/.ymlio.new"
-  mv -f "$folder/.ymlio.new" "$folder/$program"
-  echo "ymlio $version is now in $folder/$program"
+  cp "$temporary/${archive%".$ending"}/$program" "$folder/.confq.new"
+  chmod 755 "$folder/.confq.new"
+  mv -f "$folder/.confq.new" "$folder/$program"
+  echo "confq $version is now in $folder/$program"
 
   case :$PATH: in
     *":$folder:"*) ;;

@@ -20,7 +20,7 @@ const theme = (name, type, palette) => {
   };
 };
 
-export const light = theme("ymlio-light", "light", {
+export const light = theme("confq-light", "light", {
   back: "#f7f7f7",
   letters: "#24292e",
   faint: "#5e6062",
@@ -32,7 +32,7 @@ export const light = theme("ymlio-light", "light", {
   comment: "#5a6169",
 });
 
-export const dark = theme("ymlio-dark", "dark", {
+export const dark = theme("confq-dark", "dark", {
   back: "#242628",
   letters: "#d8dad8",
   faint: "#9d9e9e",

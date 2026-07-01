@@ -1,6 +1,6 @@
 # Compare two YAML files by meaning, also in git diff
 
-`ymlio diff` shows which values are different in two YAML files. Lines that only moved, comments and quotes do not count.
+`confq diff` shows which values are different in two YAML files. Lines that only moved, comments and quotes do not count.
 
 <!-- file: compose.yml -->
 ```yaml
@@ -26,12 +26,12 @@ services:
     image: nginx:1.29
 ```
 
-A plain `diff` shows 10 lines here, and `ymlio diff` the two things that count:
+A plain `diff` shows 10 lines here, and `confq diff` the two things that count:
 
 ```console
 $ diff compose.yml compose.new.yml | grep -c '^[<>]'
 10
-$ ymlio diff compose.yml compose.new.yml
+$ confq diff compose.yml compose.new.yml
 ~ services.web.image: nginx:1.27 -> nginx:1.29
 + services.web.ports[1]: 443:443
 ```
@@ -47,7 +47,7 @@ printf 'command: [serve, migrate]\n' > new.yml
 $ cat old.yml new.yml
 command: [migrate, serve]
 command: [serve, migrate]
-$ ymlio diff old.yml new.yml
+$ confq diff old.yml new.yml
 > command[0]: migrate is now at [1]
 ```
 
@@ -61,21 +61,21 @@ A template cannot be compared by meaning, but its result can. In bash and zsh, `
 
 <!-- not run: needs Helm and two versions of a chart -->
 ```sh
-ymlio diff <(helm template old) <(helm template new)
+confq diff <(helm template old) <(helm template new)
 ```
 
 Objects are compared by kind and name, even if the new chart writes them in another order. For one of the two files you can also give `-`
 and send it through a pipe:
 
 ```console
-$ cat compose.new.yml | ymlio diff compose.yml -
+$ cat compose.new.yml | confq diff compose.yml -
 ~ services.web.image: nginx:1.27 -> nginx:1.29
 + services.web.ports[1]: 443:443
 ```
 
 ## In git diff
 
-Git can call `ymlio diff` for YAML files. In your repository, `.gitattributes` says for which files, and `git config` says what to call:
+Git can call `confq diff` for YAML files. In your repository, `.gitattributes` says for which files, and `git config` says what to call:
 
 <!-- run
 git init -q
@@ -83,21 +83,21 @@ git config user.name Ada
 git config user.email ada@example.org
 -->
 ```console
-$ echo '*.yml diff=ymlio' >> .gitattributes
-$ git config diff.ymlio.command 'ymlio diff --'
+$ echo '*.yml diff=confq' >> .gitattributes
+$ git config diff.confq.command 'confq diff --'
 $ git add . && git commit --quiet --message 'the shop'
-$ ymlio set compose.yml services.db.image postgres:18
+$ confq set compose.yml services.db.image postgres:18
 changed compose.yml (1 line changed, 5 stay exactly as they are)
 $ git diff
-ymlio diff compose.yml
+confq diff compose.yml
 ~ services.db.image: postgres:17 -> postgres:18
 ```
 
 Commit `.gitattributes`. The setting of `git config` is only on your computer, so everybody else sees the usual diff until they set it too.
-For `.yaml` files add a second line, and for TOML the line `*.toml diff=ymlio`.
+For `.yaml` files add a second line, and for TOML the line `*.toml diff=confq`.
 
 `git diff --no-ext-diff` shows the lines again. `git log -p` always shows lines, unless you add `--ext-diff`. `git diff` itself never passes
-on the exit code of `ymlio diff`, so in a script call `ymlio diff` directly.
+on the exit code of `confq diff`, so in a script call `confq diff` directly.
 
 ## If another tool fits better
 

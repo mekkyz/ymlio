@@ -17,16 +17,16 @@ const OPTIONS = {
   delete: ["document"],
 };
 
-class YmlioError extends Error {
+class ConfqError extends Error {
   constructor(message, line = null, code = "not-possible") {
     super(message);
     this.line = line;
     this.code = code;
   }
 }
-YmlioError.prototype.name = "YmlioError";
+ConfqError.prototype.name = "ConfqError";
 
-class MissingError extends YmlioError {}
+class MissingError extends ConfqError {}
 MissingError.prototype.name = "MissingError";
 
 function open(file) {
@@ -36,7 +36,7 @@ function open(file) {
     content = readFileSync(name);
   } catch (error) {
     // the error would show the whole text
-    if (name.includes("\n")) throw new TypeError("open takes the name of a file, and new ymlio.Config(text) takes a text");
+    if (name.includes("\n")) throw new TypeError("open takes the name of a file, and new confq.Config(text) takes a text");
     throw error;
   }
   return new Config(content, name);
@@ -52,7 +52,7 @@ class Config {
   constructor(text, name = null) {
     // Jest can have another Uint8Array, so instanceof does not help
     if (typeof text !== "string" && !ArrayBuffer.isView(text)) {
-      throw new TypeError("a text is a string or a Buffer, and ymlio.open reads a file");
+      throw new TypeError("a text is a string or a Buffer, and confq.open reads a file");
     }
     this.#name = name;
     this.#place = name && fullPath(name);
@@ -116,7 +116,7 @@ class Config {
       throw new TypeError("save writes only the file that was opened, so write doc.text yourself to another one");
     }
     if (!this.#place) {
-      throw new YmlioError("this document has no file, so write doc.text where you want it", null, "no-file");
+      throw new ConfqError("this document has no file, so write doc.text where you want it", null, "no-file");
     }
     const answer = ask({ do: "save", file: this.#place, text: this.#text, document: null, before: this.#saved });
     this.#saved = this.#text;
@@ -139,7 +139,7 @@ class Config {
 /** The answer to one request. An error in it is thrown. */
 function ask(request) {
   const program = find();
-  if (!program) throw new YmlioError(missing, null, "no-program");
+  if (!program) throw new ConfqError(missing, null, "no-program");
   // each step is JSON already
   const fields = Object.entries({ version, language: "javascript", ...request }).map(
     ([name, value]) => `"${name}": ${name === "steps" ? `[${value}]` : JSON.stringify(value)}`,
@@ -152,18 +152,18 @@ function ask(request) {
   if (ran.status !== 0) {
     const said = String(ran.stderr ?? "").replace("error: ", "").split("\n")[0];
     const why = said || ran.signal || ran.error?.code || `exit code ${ran.status}`;
-    throw new YmlioError(`the program ${program} did not answer: ${why}`, null, "no-program");
+    throw new ConfqError(`the program ${program} did not answer: ${why}`, null, "no-program");
   }
   let answer;
   try {
     answer = JSON.parse(ran.stdout);
   } catch {
     // the error of JSON.parse would show a part of the file
-    throw new YmlioError(`the program ${program} did not answer with JSON`, null, "no-program");
+    throw new ConfqError(`the program ${program} did not answer with JSON`, null, "no-program");
   }
   if (answer.error) {
     const { message, line, code } = answer.error;
-    throw new (code === "missing" ? MissingError : YmlioError)(message, line, code);
+    throw new (code === "missing" ? MissingError : ConfqError)(message, line, code);
   }
   return answer;
 }
@@ -182,7 +182,7 @@ function decode(bytes, name) {
   if (again.equals(buffer)) return text;
   const before = buffer.subarray(0, buffer.findIndex((byte, index) => byte !== again[index]));
   const line = before.filter((byte) => byte === 10).length + 1;
-  throw new YmlioError(`${name ?? "this"} is not UTF-8 text, save it as UTF-8 (line ${line})`, line, "not-valid");
+  throw new ConfqError(`${name ?? "this"} is not UTF-8 text, save it as UTF-8 (line ${line})`, line, "not-valid");
 }
 
 function checkPath(path) {
@@ -255,4 +255,4 @@ function withNumbers(value) {
   return value;
 }
 
-module.exports = { Config, MissingError, YmlioError, open };
+module.exports = { Config, MissingError, ConfqError, open };
