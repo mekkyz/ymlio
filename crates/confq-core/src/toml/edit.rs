@@ -14,7 +14,7 @@ use crate::find::{Found, plural};
 use crate::lines::{first_break, is_first_on_line, line_end, line_start_of_text, next_line, slice, text_start};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Note, Problem, Result};
-use crate::proof::{MISTAKE, Proof};
+use crate::proof::{Proof, mistake};
 use crate::second_opinion::{self, SecondOpinion};
 use crate::suggest::path_of;
 use crate::text::Span;
@@ -69,7 +69,7 @@ pub(crate) fn finish(
     let after = second_opinion::ask(&parse_toml(&text).valid()?)?;
     if let (SecondOpinion::Agrees, SecondOpinion::Refused(reason)) = (&before, &after) {
         let message = format!("a second parser cannot read the new text ({reason})");
-        return Err(Problem::new("second-opinion", message, MISTAKE));
+        return Err(Problem::new("second-opinion", message, mistake()));
     }
     let proof = Proof::known(checked, before.and(after));
     notes.extend(proof.note());
@@ -94,7 +94,7 @@ pub(super) fn prove(tree: &Tree, plan: Plan) -> Result<Done> {
 }
 
 fn compare(tree: &Tree, plan: &Plan, text: &str) -> Result<Checked> {
-    let failed = |message: &str| Problem::new("other-data", message, MISTAKE);
+    let failed = |message: &str| Problem::new("other-data", message, mistake());
     let after = parse_toml(text);
     if let Some(problem) = after.problems().first() {
         if problem.code == "too-deep" {
@@ -117,7 +117,7 @@ fn compare(tree: &Tree, plan: &Plan, text: &str) -> Result<Checked> {
         return Err(Problem::new(
             "other-comment",
             "a comment would be lost or changed",
-            MISTAKE,
+            mistake(),
         ));
     }
     Ok(Checked {

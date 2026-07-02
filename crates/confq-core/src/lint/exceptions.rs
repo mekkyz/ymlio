@@ -7,6 +7,9 @@ use crate::{lint, schema};
 use std::collections::HashMap;
 use std::str::FromStr;
 
+/// The second one is the name before version 1.4.
+const MARKS: [&str; 2] = ["confq:", "ymlio:"];
+
 #[derive(Debug)]
 pub(super) struct Exceptions<Rule> {
     file: Vec<Rule>,
@@ -30,7 +33,7 @@ impl<Rule: AnyRule> Exceptions<Rule> {
             lines: HashMap::new(),
             wrong_names: Vec::new(),
         };
-        if !tree.text().contains("confq:") {
+        if !MARKS.iter().any(|mark| tree.text().contains(mark)) {
             return exceptions;
         }
         let marks: &[char] = if tree.is_json() {
@@ -117,9 +120,15 @@ fn first_line<Rule: AnyRule>(tree: &Tree, finding: &Finding<Rule>) -> usize {
     first.map_or(line, |first| tree.line(first.span.start))
 }
 
+/// What follows the name in a comment such as `# confq: ignore`. `None` for any other comment.
+pub fn behind_mark(comment: &str) -> Option<&str> {
+    let comment = comment.trim_start();
+    MARKS.iter().find_map(|mark| comment.strip_prefix(mark))
+}
+
 /// `None` for any other comment.
 fn names_after_mark(comment: &str) -> Option<Vec<&str>> {
-    let rest = comment.trim_start().strip_prefix("confq:")?;
+    let rest = behind_mark(comment)?;
     let rest = rest.trim_start().strip_prefix("ignore")?;
     let is_between = |letter: char| letter.is_whitespace() || letter == ',';
     (rest.is_empty() || rest.starts_with(is_between))

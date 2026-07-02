@@ -19,7 +19,9 @@ use std::process::ExitCode;
 
 /// Runs the command line. Exit codes: 0 fine, 1 a difference, a finding or a conflict, 2 wrong use or an error.
 pub fn run() -> ExitCode {
-    let given: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut given = std::env::args_os();
+    PROGRAM.set(&given.next().unwrap_or_default());
+    let given: Vec<_> = given.collect();
     let arguments: Vec<String> = given.iter().map(|word| word.to_string_lossy().into_owned()).collect();
     let has_json_errors = commands::prints_errors_as_json(&arguments);
     // git gives the names of a file and of its branches, and they are only shown

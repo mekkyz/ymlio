@@ -494,6 +494,8 @@ kubectl-slice -f f.yml -o parts
 
 ## How it was measured
 
+Measured is version 1.3.0 of confq, which was called ymlio then.
+
 This comparison is made by the project of confq. If a tool is not used well here, please
 [tell us](https://github.com/mekkyz/confq/issues), above all if you know a better way with yq.
 

@@ -1,6 +1,6 @@
 # What stays stable
 
-A script that works with confq 1.0 works with every 1.x, because confq follows [semantic versioning](https://semver.org) from 1.0.0 on.
+A script that works with version 1.0, which was called ymlio, works with every 1.x, because confq follows [semantic versioning](https://semver.org) from 1.0.0 on.
 
 **Version 1.1 makes five exceptions**
 - `FILE:LINE:COLUMN` with exactly the column of a dash means the whole list item, also in `set` and `delete`. In 1.0, it meant the first
@@ -27,7 +27,8 @@ A script that works with confq 1.0 works with every 1.x, because confq follows [
 - After an error, `get` and `paths` with `--format json` print an object with `errors`. In 1.2, they printed nothing.
 - `//` and `/* */` are comments and no part of a key or a value, also in a file such as `.babelrc`, in standard input and in a patch. JSON with
   comments that has a mistake, and JSON5 that confq cannot read for certain, are refused. In `.yml` files and in templates such as
-  `a.json.j2`, they are still a part of a text, but a change that would damage them stops.
+  `a.json.j2`, they are still a part of a text, but a change that would damage them stops. So `log` counts fewer values in a file such as
+  `tsconfig.json`, because an entry that is switched off with `//` is no value.
 - `split`, `check` and `combine --into` stop at JSON with comments, unless they get `--json`. `combine --into` also stops if a part has YAML
   that JSON does not know, such as `x: hello`.
 - What `set` and `patch` write is JSON: `{"a": 1}` for the first entry of an empty file or `{}`, and 31 for `0x1F`. In 1.0, it was `a: 1` and
@@ -46,7 +47,10 @@ A script that works with confq 1.0 works with every 1.x, because confq follows [
 - If `lint` finds a mistake in a file with the name `.md`, `.markdown` or `.mdx`, because the text of the page is no YAML, it checks only the
   YAML at the top instead. So the exit code can be 0 and not 1. A page without YAML at the top is left out with a note. A page that 1.0
   could read as a whole is checked as in 1.0.
-- A comment such as `# confq: ignore unknown-key`, with a rule of `validate`, no longer stops `lint` with exit code 2.
+- A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint` with exit code 2.
+
+**The new name in 1.4 breaks one thing**: a workflow for GitHub with `uses: mekkyz/ymlio@v1.3.0`, also with an older version, does not find
+the action any more, because GitHub does not lead an action to a new name. [Write `mekkyz/confq@`](coming-from-ymlio.md).
 
 **Version 1.5 makes two exceptions**
 - A file with a name that ends with `.toml` is read as TOML. If it is no TOML, but YAML with a map or a list, it is read as YAML as before.
@@ -66,7 +70,8 @@ Most other calls with a Markdown file ended with an error in 1.0 and work now, f
 - the meaning of the exit codes 0, 1 and 2
 - the form of paths, such as `services.web.ports[0]`, `containers[name=web]`, `services[*].image`, `[**].image` and `compose.yml:14`
 - what `split` calls the files, and how `combine` finds the keys again
-- `__RAW` and `__IMPORT`, and the comment `# confq: ignore`
+- `__RAW` and `__IMPORT`, and the comments `# confq: ignore` and `# ymlio: ignore`
+- the command `ymlio`, which was the name of confq until version 1.3 ([what else stays](coming-from-ymlio.md#what-stays))
 - the names of the rules of `lint` and `validate`, also as the codes that `confq lsp` sends to an editor
 - the fields in the output of `--format json`: new ones can come, but none is removed or gets another meaning
 - what a command writes to standard output, and that messages go to standard error

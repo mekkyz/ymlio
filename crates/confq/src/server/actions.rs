@@ -6,8 +6,9 @@ use super::schemas::Schemas;
 use crate::broken::{as_lint_reads, is_safe};
 use confq_core::compare::{Data, compare};
 use confq_core::json::string;
-use confq_core::lint::{AnyRule, Finding, Rule, check, lint_all};
+use confq_core::lint::{AnyRule, Finding, Rule, behind_mark, check, lint_all};
 use confq_core::preview::Preview;
+use confq_core::program::PROGRAM;
 use confq_core::reader::Meaning;
 use confq_core::schema;
 use confq_core::text::{excerpt, line_start};
@@ -671,7 +672,7 @@ fn with_comment_behind<Rule: AnyRule>(tree: &Tree, at: usize, rule: Rule) -> Opt
         Some((at, last)) if is_for_a_line(last) => (start + at..start + line.len(), format!("{last}, {rule}")),
         _ => (
             start + line.len()..start + line.len(),
-            format!("{mark} confq: ignore {rule}"),
+            format!("{mark} {PROGRAM}: ignore {rule}"),
         ),
     };
     let space = if span.is_empty() { " " } else { "" };
@@ -684,17 +685,14 @@ fn with_comment_above<Rule: AnyRule>(tree: &Tree, at: usize, rule: Rule) -> Opti
     let line = tree.text().get(start..)?;
     let spaces = line.get(..line.len() - line.trim_start_matches(' ').len())?;
     let end = if tree.text().contains("\r\n") { "\r\n" } else { "\n" };
-    let comment = format!("{} confq: ignore {rule}", mark_of_comments(tree));
+    let comment = format!("{} {PROGRAM}: ignore {rule}", mark_of_comments(tree));
     let text = replaced(tree, start..start, &format!("{spaces}{comment}{end}"));
     Some((text, comment))
 }
 
 /// `# confq: ignore RULE`, where a comma and another rule can follow.
 fn is_for_a_line(comment: &str) -> bool {
-    let words = comment
-        .trim_start_matches(['#', '/'])
-        .trim_start()
-        .strip_prefix("confq:");
+    let words = behind_mark(comment.trim_start_matches(['#', '/']));
     let names = words.and_then(|words| words.trim_start().strip_prefix("ignore "));
     let first = names.and_then(|names| names.split([' ', ',']).find(|name| !name.is_empty()));
     first.is_some_and(|first| first.parse::<Rule>().is_ok() || first.parse::<schema::Rule>().is_ok())

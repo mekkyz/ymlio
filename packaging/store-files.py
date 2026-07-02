@@ -40,15 +40,18 @@ class Confq < Formula
 
   def install
     bin.install "confq"
+    bin.install_symlink "confq" => "ymlio"
     man1.install Dir["man/*.gz"]
     bash_completion.install "completion/confq.bash" => "confq"
-    zsh_completion.install "completion/_confq"
-    fish_completion.install "completion/confq.fish"
+    bash_completion.install "completion/ymlio.bash" => "ymlio"
+    zsh_completion.install "completion/_confq", "completion/_ymlio"
+    fish_completion.install "completion/confq.fish", "completion/ymlio.fish"
     doc.install "schemas", "THIRD-PARTY-LICENSES"
   end
 
   test do
     assert_match version.to_s, shell_output("#{{bin}}/confq --version")
+    assert_match "ymlio version", shell_output("#{{bin}}/ymlio --version")
   end
 end
 """
@@ -72,6 +75,7 @@ InstallerType: zip
 NestedInstallerType: portable
 Commands:
 - confq
+- ymlio
 Installers:
 - Architecture: x64
   InstallerUrl: {base}-windows-x86_64.zip
@@ -79,12 +83,16 @@ Installers:
   NestedInstallerFiles:
   - RelativeFilePath: confq-{version}-windows-x86_64\\confq.exe
     PortableCommandAlias: confq
+  - RelativeFilePath: confq-{version}-windows-x86_64\\ymlio.exe
+    PortableCommandAlias: ymlio
 - Architecture: arm64
   InstallerUrl: {base}-windows-aarch64.zip
   InstallerSha256: {windows-aarch64}
   NestedInstallerFiles:
   - RelativeFilePath: confq-{version}-windows-aarch64\\confq.exe
     PortableCommandAlias: confq
+  - RelativeFilePath: confq-{version}-windows-aarch64\\ymlio.exe
+    PortableCommandAlias: ymlio
 ManifestType: installer
 ManifestVersion: 1.28.0
 """,
@@ -134,7 +142,7 @@ def scoop(values):
         "architecture": {
             key: entry(name, values["version"], {"hash": values[f"windows-{name}"]}) for key, name in names.items()
         },
-        "bin": "confq.exe",
+        "bin": ["confq.exe", "ymlio.exe"],
         "checkver": {"github": REPOSITORY},
         "autoupdate": {
             "architecture": {key: entry(name, "$version", {}) for key, name in names.items()},
@@ -158,10 +166,16 @@ def main():
             values[match[1]] = digest
     files = {
         "Formula/confq.rb": FORMULA.format_map(values),
-        "bucket/confq.json": json.dumps(scoop(values), indent=4) + "\n",
+        # Homebrew moves an installed ymlio to the new name with this
+        "formula_renames.json": json.dumps({"ymlio": "confq"}, indent=2) + "\n",
     }
-    for part, text in WINGET.items():
-        files[f"winget/mekkyz.confq{part}.yaml"] = text.format_map(values)
+    # Scoop and winget know no new names, so the old one stays and brings the same files
+    for name in ("confq", "ymlio"):
+        files[f"bucket/{name}.json"] = json.dumps(scoop(values), indent=4) + "\n"
+        for part, text in WINGET.items():
+            manifest = text.format_map(values)
+            manifest = manifest.replace("PackageIdentifier: mekkyz.confq", f"PackageIdentifier: mekkyz.{name}")
+            files[f"winget/{name}/mekkyz.{name}{part}.yaml"] = manifest
     for name, text in files.items():
         (output / name).parent.mkdir(parents=True, exist_ok=True)
         (output / name).write_text(text)

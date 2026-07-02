@@ -1220,10 +1220,10 @@ fn a_comment_can_allow_a_value() {
             "a: [no, on, 3.10] # why # confq: ignore boolean-word  \n",
         ),
         (
-            "a: [no, 3.10] # confq: ignore lost-zero",
+            "a: [no, 3.10] # ymlio: ignore lost-zero",
             0,
-            "it on this line with # confq: ignore lost-zero, boolean-word",
-            "a: [no, 3.10] # confq: ignore lost-zero, boolean-word",
+            "it on this line with # ymlio: ignore lost-zero, boolean-word",
+            "a: [no, 3.10] # ymlio: ignore lost-zero, boolean-word",
         ),
         (
             "a: 1\na: 2\n",
@@ -1322,7 +1322,7 @@ fn a_finding_leads_to_its_rule() {
     editor.open("file:///compose.yml", "yaml", "servics: {}\n");
     let found = editor.findings("file:///compose.yml").remove(0).raw;
     bye(editor);
-    let page = "https://confq.dev/docs/commands/confq-validate";
+    let page = "https://confq.dev/docs/commands/validate";
     assert_eq!(found.get("codeDescription.href").text(), page);
 }
 

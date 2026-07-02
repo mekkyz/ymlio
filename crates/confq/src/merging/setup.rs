@@ -2,6 +2,7 @@
 
 use super::git::Git;
 use crate::files::{Options, Problems, read_file, write_file};
+use confq_core::program::PROGRAM;
 use confq_core::{Problem, Result};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -21,26 +22,28 @@ const DRIVER: &str = "if command -v confq >/dev/null 2>&1; then confq merge -o %
 /// without it, its lines do nothing in a repository.
 struct Kind {
     driver: &'static str,
+    /// The name before version 1.4. Settings and attributes of both can be there.
+    old_driver: Option<&'static str>,
     description: &'static str,
     patterns: [&'static str; 2],
-    lines: &'static [&'static str],
+    /// The files that a program writes stay with git, also for options such as `-X theirs`.
+    others: &'static [&'static str],
 }
 
 const YAML: Kind = Kind {
     driver: "confq",
+    old_driver: Some("ymlio"),
     description: "merge YAML files entry by entry",
     patterns: ["*.yml", "*.yaml"],
-    lines: &["*.yml merge=confq", "*.yaml merge=confq"],
+    others: &[],
 };
 
-/// The files that a program writes stay with git, also for options such as `-X theirs`.
 const JSON: Kind = Kind {
     driver: "confq-json",
+    old_driver: None,
     description: "merge JSON files entry by entry",
     patterns: ["*.json", "*.jsonc"],
-    lines: &[
-        "*.json merge=confq-json",
-        "*.jsonc merge=confq-json",
+    others: &[
         "package-lock.json !merge",
         "npm-shrinkwrap.json !merge",
         "packages.lock.json !merge",
@@ -48,15 +51,36 @@ const JSON: Kind = Kind {
 };
 
 impl Kind {
+    fn names(&self) -> impl Iterator<Item = &'static str> + use<> {
+        std::iter::once(self.driver).chain(self.old_driver)
+    }
+
+    /// The one that the typed command sets up.
+    fn name(&self) -> &'static str {
+        self.old_driver.filter(|_| PROGRAM.is_old()).unwrap_or(self.driver)
+    }
+
+    /// Without a driver they do nothing.
+    fn lines(&self, name: &str) -> Vec<String> {
+        let own = self.patterns.iter().map(|pattern| format!("{pattern} merge={name}"));
+        own.chain(self.others.iter().map(ToString::to_string)).collect()
+    }
+
     /// A section without a driver stops every merge, so the driver comes first.
-    fn settings(&self) -> [(String, String); 3] {
+    fn settings(&self, name: &str) -> [(String, String); 3] {
         [("driver", DRIVER), ("name", self.description), ("recursive", "text")]
-            .map(|(name, value)| (format!("merge.{}.{name}", self.driver), value.to_string()))
+            .map(|(key, value)| (format!("merge.{name}.{key}"), PROGRAM.typed_in(value)))
     }
 }
 
-fn lines_of(kinds: &[Kind]) -> Vec<&'static str> {
-    kinds.iter().flat_map(|kind| kind.lines).copied().collect()
+fn all_names() -> Vec<&'static str> {
+    [YAML, JSON].iter().flat_map(Kind::names).collect()
+}
+
+/// The lines of confq with every name.
+fn all_lines() -> Vec<String> {
+    let lines = |kind: &Kind| -> Vec<_> { kind.names().flat_map(|name| kind.lines(name)).collect() };
+    [YAML, JSON].iter().flat_map(lines).collect()
 }
 
 const BYTE_ORDER_MARK: &[u8] = "\u{FEFF}".as_bytes();
@@ -100,7 +124,7 @@ pub(crate) fn install(scope: Scope, with_json: bool, is_trial: bool) -> Result<I
     } else {
         (&[YAML][..], "")
     };
-    let lines = lines_of(kinds);
+    let lines: Vec<_> = kinds.iter().flat_map(|kind| kind.lines(kind.name())).collect();
     let patterns: Vec<_> = kinds.iter().flat_map(|kind| kind.patterns).collect();
     let git = Git::new()?;
     if scope == Scope::Repository {
@@ -109,16 +133,18 @@ pub(crate) fn install(scope: Scope, with_json: bool, is_trial: bool) -> Result<I
     check_program(&git)?;
     let default = git.ask_list(&["config", "-z", "--show-scope", "--get", "merge.default"])?;
     if let [place, name] = default.as_slice() {
-        let message = format!("the setting merge.default is {name}, and confq would take its place for YAML files");
+        let message = format!("the setting merge.default is {name}, and {PROGRAM} would take its place for YAML files");
         let hint = format!("take the setting out first: git config --{place} --unset merge.default");
         return Err(unchanged(message, hint));
     }
     let personal = git.attributes_file(false)?;
     if scope == Scope::Repository && git.attributes_file(true)? != personal {
-        let message = "this repository has its own setting core.attributesFile, so git does not read the file where \
-                       confq adds its lines";
+        let message = format!(
+            "this repository has its own setting core.attributesFile, so git does not read the file where {PROGRAM} \
+             adds its lines"
+        );
         let hint = format!(
-            "add '{}' to that file, then: confq merge --install --global{flag}",
+            "add '{}' to that file, then: {PROGRAM} merge --install --global{flag}",
             lines.join("' and '")
         );
         return Err(unchanged(message, hint));
@@ -149,8 +175,17 @@ pub(crate) fn install(scope: Scope, with_json: bool, is_trial: bool) -> Result<I
         let mut same_name = settings.iter().filter(|(name, _)| *name == wanted.0);
         same_name.next() == Some(wanted) && same_name.next().is_none()
     };
-    let wanted = kinds.iter().map(Kind::settings);
-    let wanted: Vec<_> = wanted.filter(|wanted| !wanted.iter().all(is_set)).flatten().collect();
+    let mut wanted = Vec::new();
+    for kind in kinds {
+        for name in kind.names() {
+            // lines with the other name win over the new ones, and other repositories can need them
+            let is_needed = name == kind.name() || is_used(&git, &old, kind, name)? && !has_working_driver(&git, name)?;
+            let own = kind.settings(name);
+            if is_needed && !own.iter().all(is_set) {
+                wanted.extend(own);
+            }
+        }
+    }
     if !wanted.is_empty() {
         let is_ours = |setting: &&(String, String)| wanted.iter().any(|(name, _)| *name == setting.0);
         let replaced: Vec<_> = settings.iter().filter(is_ours).cloned().collect();
@@ -223,7 +258,7 @@ pub(crate) fn uninstall(scope: Scope, is_trial: bool) -> Result<Vec<Report>, Pro
     if new != old {
         reports.push(Report {
             file: attributes.clone(),
-            removed: lines_where(&lines_of(&[YAML, JSON]), |line| has_line(&old, line)),
+            removed: lines_where(&all_lines(), |line| has_line(&old, line)),
             added: Vec::new(),
         });
     }
@@ -258,8 +293,33 @@ fn change_setting(git: &Git, arguments: &[&str]) -> Result<()> {
 pub(crate) fn is_installed() -> Result<bool> {
     let git = Git::new()?;
     Ok(!git
-        .ask_list(&["config", "-z", "--get-regexp", r"^merge\.confq(-json)?\.driver$"])?
+        .ask_list(&["config", "-z", "--get-regexp", &format!("{}driver$", sections())])?
         .is_empty())
+}
+
+/// Finds the keys in the sections of all names.
+fn sections() -> String {
+    format!(r"^merge\.({})\.", all_names().join("|"))
+}
+
+fn driver(git: &Git, name: &str) -> Result<Option<String>> {
+    let driver = git.ask_list(&["config", "-z", "--get", &format!("merge.{name}.driver")])?;
+    Ok(driver.into_iter().next())
+}
+
+/// False if the driver only waits for a command that is no longer there. One that somebody changed is left alone.
+fn has_working_driver(git: &Git, name: &str) -> Result<bool> {
+    let Some(driver) = driver(git, name)? else {
+        return Ok(false);
+    };
+    Ok(!driver.starts_with(&format!("if command -v {name} ")) || version_of(git, name)?.status.success())
+}
+
+/// True if the lines of this person or the rules of this repository give files of this kind to this name.
+fn is_used(git: &Git, attributes: &[u8], kind: &Kind, name: &str) -> Result<bool> {
+    let own = kind.patterns.map(|pattern| format!("{pattern} merge={name}"));
+    let has_lines = own.iter().any(|line| has_line(attributes, line));
+    Ok(has_lines || rules_here(git, kind)?.iter().any(|(_, value)| value == name))
 }
 
 fn unchanged(message: impl Into<String>, hint: impl Into<String>) -> Problems {
@@ -267,50 +327,68 @@ fn unchanged(message: impl Into<String>, hint: impl Into<String>) -> Problems {
     Problem::new("not-possible", message, hint).into()
 }
 
-/// Lets git start confq, as it does for a merge.
-fn check_program(git: &Git) -> Result<(), Problems> {
+/// Lets git start a command, as it does for a merge.
+fn version_of(git: &Git, name: &str) -> Result<std::process::Output> {
     let mut command = git.command();
-    command.args(["-c", "alias.confq-version=!confq --version", "confq-version"]);
-    let output = super::git::output_of(command)?;
+    let alias = format!("alias.{name}-version=!{name} --version");
+    command.args(["-c", &alias, &format!("{name}-version")]);
+    super::git::output_of(command)
+}
+
+/// The same version has to answer.
+fn check_program(git: &Git) -> Result<(), Problems> {
+    let output = version_of(git, PROGRAM.name())?;
     // git itself has a problem, such as a mistake in its settings
     if output.status.code() == Some(128) {
         return Err(super::git::explain(&output).into());
     }
     let version = env!("CARGO_PKG_VERSION");
-    if output.stdout.trim_ascii_end() == format!("confq version {version}").as_bytes() {
+    if output.stdout.trim_ascii_end() == format!("{PROGRAM} version {version}").as_bytes() {
         return Ok(());
     }
     let own = std::env::current_exe().ok();
     let folder = own.as_deref().and_then(Path::parent).unwrap_or(Path::new("its folder"));
     if output.stdout.is_empty() {
         let hint = format!("put {} into PATH and run this again", folder.display());
-        return Err(unchanged("git cannot start confq, because it is not in PATH", hint));
+        return Err(unchanged(
+            format!("git cannot start {PROGRAM}, because it is not in PATH"),
+            hint,
+        ));
     }
     let hint = format!(
         "put {} in front of the other folders in PATH and run this again",
         folder.display()
     );
-    let message = format!("git starts another confq than this one, which is version {version}");
+    let message = format!("git starts another {PROGRAM} than this one, which is version {version}");
     Err(unchanged(message, hint))
 }
 
-/// Asks git which files it merges with confq now. Outside of a repository nobody can say.
+/// The patterns that git gives to somebody else. Outside of a repository nobody can say.
 fn not_used(git: &Git, kinds: &[Kind]) -> Result<Vec<&'static str>> {
-    let top = git.ask_path(&["rev-parse", "--show-toplevel"]).ok().flatten();
-    let Some(top) = top.as_deref().and_then(Path::to_str) else {
-        return Ok(Vec::new());
-    };
     let mut patterns = Vec::new();
     for kind in kinds {
-        for pattern in kind.patterns {
-            let name = pattern.replace('*', "confq-new-file");
-            let answer = git.ask_list(&["-C", top, "check-attr", "-z", "merge", "--", &name])?;
-            if answer.last().is_none_or(|value| value != kind.driver) {
+        for (pattern, value) in rules_here(git, kind)? {
+            if kind.names().all(|name| name != value) || driver(git, &value)?.is_none() {
                 patterns.push(pattern);
             }
         }
     }
     Ok(patterns)
+}
+
+/// Asks git how it merges a new file of each pattern at the top of this repository.
+fn rules_here(git: &Git, kind: &Kind) -> Result<Vec<(&'static str, String)>> {
+    let top = git.ask_path(&["rev-parse", "--show-toplevel"]).ok().flatten();
+    let Some(top) = top.as_deref().and_then(Path::to_str) else {
+        return Ok(Vec::new());
+    };
+    let mut rules = Vec::new();
+    for pattern in kind.patterns {
+        let name = pattern.replace('*', "confq-new-file");
+        let answer = git.ask_list(&["-C", top, "check-attr", "-z", "merge", "--", &name])?;
+        rules.push((pattern, answer.last().cloned().unwrap_or_default()));
+    }
+    Ok(rules)
 }
 
 fn settings_file(git: &Git, scope: Scope) -> Result<PathBuf> {
@@ -324,7 +402,7 @@ fn settings_file(git: &Git, scope: Scope) -> Result<PathBuf> {
 
 /// Everything in the sections of confq, with the names in small letters as git gives them.
 fn own_settings(git: &Git, scope: Scope) -> Result<Vec<(String, String)>> {
-    let found = git.ask_list(&["config", scope.flag(), "-z", "--get-regexp", r"^merge\.confq(-json)?\."])?;
+    let found = git.ask_list(&["config", scope.flag(), "-z", "--get-regexp", &sections()])?;
     let settings = found.iter().map(|setting| {
         let (key, value) = setting.split_once('\n').unwrap_or((setting, ""));
         (key.to_string(), value.to_string())
@@ -334,7 +412,7 @@ fn own_settings(git: &Git, scope: Scope) -> Result<Vec<(String, String)>> {
 
 fn shown_settings(settings: &[(String, String)]) -> Vec<String> {
     let mut lines = Vec::new();
-    for driver in [YAML.driver, JSON.driver] {
+    for driver in all_names() {
         let in_section = |(key, value): &(String, String)| {
             let name = key.strip_prefix(&format!("merge.{driver}."))?;
             Some(format!("    {name} = {}", quoted(value)))
@@ -364,9 +442,9 @@ fn read_attributes(file: &Path) -> Result<Vec<u8>> {
     if file.exists() { read_file(file) } else { Ok(Vec::new()) }
 }
 
-fn lines_where(lines: &[&str], is_wanted: impl Fn(&str) -> bool) -> Vec<String> {
+fn lines_where(lines: &[String], is_wanted: impl Fn(&str) -> bool) -> Vec<String> {
     let lines = lines.iter().filter(|line| is_wanted(line));
-    lines.map(ToString::to_string).collect()
+    lines.cloned().collect()
 }
 
 fn is_line(found: &[u8], line: &str) -> bool {
@@ -379,7 +457,7 @@ fn has_line(text: &[u8], line: &str) -> bool {
 }
 
 /// The lines come first, so that every other rule wins.
-fn with_lines(old: &[u8], lines: &[&str]) -> Vec<u8> {
+fn with_lines(old: &[u8], lines: &[String]) -> Vec<u8> {
     let (mark, rest) = match old.strip_prefix(BYTE_ORDER_MARK) {
         Some(rest) => (BYTE_ORDER_MARK, rest),
         None => (&[][..], old),
@@ -398,7 +476,7 @@ fn without_lines(old: &[u8]) -> Vec<u8> {
         Some(rest) => (BYTE_ORDER_MARK, rest),
         None => (&[][..], old),
     };
-    let own = lines_of(&[YAML, JSON]);
+    let own = all_lines();
     let lines = rest.split_inclusive(|byte| *byte == b'\n');
     let kept = lines.filter(|found| !own.iter().any(|line| is_line(found, line)));
     [mark, &kept.collect::<Vec<_>>().concat()].concat()
@@ -451,17 +529,17 @@ mod tests {
             ("*.md diff", format!("{own}*.md diff")),
             ("\u{FEFF}*.yml -merge\r\n", format!("\u{FEFF}{own}*.yml -merge\r\n")),
         ] {
-            let found = with_lines(old.as_bytes(), YAML.lines);
+            let found = with_lines(old.as_bytes(), &YAML.lines("confq"));
             assert_eq!(String::from_utf8_lossy(&found), new);
-            assert_eq!(with_lines(&found, YAML.lines), found);
-            for lines in [YAML.lines, JSON.lines] {
+            assert_eq!(with_lines(&found, &YAML.lines("confq")), found);
+            for lines in [&YAML.lines("confq"), &JSON.lines("confq-json")] {
                 let found = with_lines(&found, lines);
                 assert_eq!(String::from_utf8_lossy(&without_lines(&found)), old);
             }
         }
         let moved = "*.yml -merge\n  *.yml merge=confq\r\n";
         assert_eq!(
-            with_lines(moved.as_bytes(), YAML.lines),
+            with_lines(moved.as_bytes(), &YAML.lines("confq")),
             format!("*.yaml merge=confq\n{moved}").into_bytes()
         );
         assert_eq!(without_lines(moved.as_bytes()), b"*.yml -merge\n");

@@ -52,7 +52,7 @@ pub(crate) fn judge(base: &str, ours: &str, theirs: &str, joined: &str) -> Resul
         2 => " (and one more place)".into(),
         count => format!(" (and {} more places)", count - 1),
     };
-    let doubt = left_out.map(|reason| format!(", and confq could not check all lines: {reason}"));
+    let doubt = left_out.map(|reason| format!(", and not all lines could be checked: {reason}"));
     Ok(Some(Finding::Look(format!(
         "{first}{more}{}",
         doubt.unwrap_or_default()

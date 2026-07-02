@@ -93,7 +93,13 @@ A script for 1.0 works with 1.5 too, with the exceptions of the versions before 
 - In a large file with an unfinished line, your editor gets the findings sooner. `lint` ends sooner too: at 5 MB after 0.2 seconds in place
   of 0.6.
 
-## 1.4, not released yet
+## 1.4.0, 2026-12-25
+
+**ymlio is now called confq.** The command `ymlio` stays in every 1.x and gives the same answers, and each package brings both commands.
+[Coming from ymlio](docs/coming-from-ymlio.md) says what stays, what is new and how to update.
+
+**Change one line in a workflow for GitHub**: `uses: mekkyz/ymlio@v1.3.0` does not work any more, because GitHub does not lead an action to a
+new name. Write `mekkyz/confq` in place of `mekkyz/ymlio`, and the older versions work there too.
 
 The most important changes:
 
@@ -111,8 +117,8 @@ The most important changes:
 - `lint` and `validate` write the Code Quality report of GitLab with `--format gitlab`, so a merge request shows what is new.
   [A new page](docs/gitlab.md) has jobs that check, change an image version and merge.
 
-A script for 1.0 works with 1.4 too, with the exceptions of 1.1, 1.2 and 1.3 and [two more](docs/stability.md): what `paths` shows for some
-names in a template, and the exit code of `lint` for most Markdown files.
+A script for 1.0 works with 1.4 too, with the exceptions of 1.1, 1.2 and 1.3 and [three more](docs/stability.md): what `paths` shows for some
+names in a template, the exit code of `lint` for most Markdown files, and the comment `# ymlio: ignore unknown-key`.
 
 ### Added
 
@@ -133,7 +139,7 @@ names in a template, and the exit code of `lint` for most Markdown files.
   pages, because their text is no YAML. A page that can be read as a whole is checked as before.
 - For a Markdown file, `split`, `check`, `combine --into`, `log` and the interactive view say that they cannot read only the YAML at the
   top. Before, they showed a mistake in the text of the page.
-- A comment such as `# confq: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
+- A comment such as `# ymlio: ignore unknown-key`, with a rule of `validate`, no longer stops `lint`.
 - The hook `confq-lint` for pre-commit installs confq itself. Before, it took the one on the computer, and `language: system` still does that.
 - A note of `confq get` says if the printed text is not quite the one in the file: `get FILE ''` leaves out the comments at the top and at the
   end, and the value of an alias is written out.
@@ -156,6 +162,8 @@ names in a template, and the exit code of `lint` for most Markdown files.
 - A name such as `{{ block_size }}` or `{{ end_date }}` is no longer taken for the start or the end of a block in a template. `paths` shows it
   as the value now, and no longer an empty one.
 - In a template, the message about too many spaces names the right line of the value above if it is in an `else`.
+- `sort` and `set` say their notes with `--format json` too if nothing changes, such as that a comment parts a map and each part is sorted on
+  its own.
 
 ## 1.3.0, 2026-12-25
 

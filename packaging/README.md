@@ -23,29 +23,36 @@ python3.12 comparison/compare.py --write-page results.json
 
 If a job of the release fails, press "Re-run failed jobs". It skips what is already public.
 
+## The old name of the repository
+
+Nobody may ever make a new repository with the name `mekkyz/ymlio`. It would switch off all redirects: links, clones, downloads, pre-commit and
+the install script of older versions.
+
 ## Places
 
 A release always appears on GitHub. The repository variable `PUBLISH_TO` names the other places, such as `crates npm pypi homebrew`:
 
 | Word | Place | What it needs |
 |---|---|---|
-| `crates` | crates.io | "trusted publishing" for both crates, done |
+| `crates` | crates.io | "trusted publishing" for `confq-core`, `confq` and `ymlio` |
 | `npm` | npm | the permission [below](#npm) |
-| `pypi` | PyPI | a "pending publisher" with `mekkyz/confq`, `release.yml` and the environment `release`, done |
+| `pypi` | PyPI | a publisher with `mekkyz/confq`, `release.yml` and the environment `release`, for `confq-cli` and `ymlio` |
 | `homebrew` | Homebrew and Scoop, both in [homebrew-tap](https://github.com/mekkyz/homebrew-tap) | the secret `TAP_DEPLOY_KEY` in the environment `release`, done |
 | `apt` | `mekkyz/apt` with the files of [apt](apt), needs `homebrew` too | the secret `APT_DEPLOY_KEY`, and a signing key |
-| `image` | the [container images](#container-images) on GitHub | make it public once, under "Packages". This cannot be undone |
+| `image` | the [container images](#container-images) on GitHub | the word has to be there before the first tag, because no release has built images so far. After it, make both `confq` and `ymlio` public once, under "Packages". This cannot be undone |
 
 Make the signing key for apt on your own computer and keep a copy offline. If it is lost, every user has to download the source again. It is
 the secret `APT_SIGNING_KEY` in the environment `github-pages` of `mekkyz/apt`. Set the pages of that repository to "GitHub Actions".
 
 For winget, open a pull request for [winget-pkgs](https://github.com/microsoft/winget-pkgs) with the files of `winget/` from the run, in
-`manifests/m/mekkyz/confq/VERSION`, for each version.
+`manifests/m/mekkyz/confq/VERSION`, for each version. `winget/ymlio` belongs into `manifests/m/mekkyz/ymlio/VERSION`.
 
 ## npm
 
-The organisation `confq` on npm has seven packages: `@confq/cli` and one for each system. The main package is not called `confq`, because
-npm refuses a name that is too similar to another one.
+The organisation `confq` on npm has seven packages: `@confq/cli` and one for each system. `@ymlio/cli` only needs `@confq/cli`, for people
+who installed it before version 1.4.
+
+The permission needs a package that exists, so a new one gets a small first version by hand.
 
 npm drops the permission for `release.yml` if nothing is published within two days. So give it right before a release. This needs
 npm 11.15 or newer and asks for the second factor:
@@ -53,8 +60,8 @@ npm 11.15 or newer and asks for the second factor:
 <!-- not run: changes the packages on npm -->
 ```sh
 npm login
-for name in linux-x64 linux-arm64 darwin-x64 darwin-arm64 win32-x64 win32-arm64 cli; do
-  npm trust github "@confq/$name" --repo mekkyz/confq --file release.yml --env release --allow-publish --yes
+for name in @confq/{linux-x64,linux-arm64,darwin-x64,darwin-arm64,win32-x64,win32-arm64,cli} @ymlio/cli; do
+  npm trust github "$name" --repo mekkyz/confq --file release.yml --env release --allow-publish --yes
 done
 ```
 
@@ -67,7 +74,19 @@ other name and no other permission. [registries.py](registries.py) puts them int
 [start-test.sh](start-test.sh) changes a file with both on every system before anything is public.
 
 The job `modules` of [test.yml](../.github/workflows/test.yml) runs all their tests on Linux, macOS and Windows, with the oldest versions of
-Python and Node that the pages name and with newer ones. If the pages name other versions one day, change them there too.
+Python and Node that the pages name and with newer ones. If the pages name other versions one day, change them there too. `ymlio` on PyPI has
+no module, because it never had one.
+
+## The packages with the name from before version 1.4
+
+An update of `ymlio` has to bring confq, so these come out with each 1.x:
+
+- crates.io: `ymlio` starts the crate `confq`. [crate.py](old-names/crate.py) writes it.
+- PyPI: the package is `confq-cli`, because PyPI does not allow `confq`. `ymlio` has the same programs and does not need it. pip removes the
+  old files after it has installed what a package needs, and pipx and uv only show the commands of the package itself.
+- npm: `@ymlio/cli` needs `@confq/cli`.
+- Homebrew: `formula_renames.json` moves an installed ymlio. Scoop and winget have the same files under both names.
+- `ghcr.io/mekkyz/ymlio` has an image of its own, because people copy `/ymlio` out of it.
 
 ## Make the built-in schemas again
 

@@ -18,7 +18,7 @@ use crate::lines::{
 use crate::parser::{Json, parse_as};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Note, Problem, Result};
-use crate::proof::MISTAKE;
+use crate::proof::mistake;
 use crate::put::{Site, edit, no_way, with_value};
 use crate::reader::Meaning;
 use crate::template;
@@ -202,7 +202,7 @@ impl Operation<'_> {
                 let text = small(copy.map_err(|problem| because_of_action(places, target, from, problem))?)?;
                 let added = add(places, document, &self.path, &adapted_breaks(&text, places.newline));
                 added.map_err(|problem| {
-                    if problem.hint == MISTAKE {
+                    if problem.hint == mistake() {
                         because_of_action(places, target, from, problem)
                     } else {
                         problem

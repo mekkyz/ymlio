@@ -6,7 +6,7 @@ use crate::cut::Shown;
 use crate::lines::{line_start_of_text, next_line, slice};
 use crate::path::Path;
 use crate::problem::{Problem, Result};
-use crate::proof::MISTAKE;
+use crate::proof::mistake;
 use crate::tree::{Kind, NodeId, Tree};
 use std::collections::BTreeMap;
 
@@ -36,7 +36,7 @@ pub(crate) fn get(tree: &Tree, path: &Path) -> Result<Shown> {
     let after = parse_toml(&text);
     if after.first_root().map(|root| Data::of(&after, root)) != Some(expected) || after.check().is_err() {
         let message = format!("{path} cannot be shown as a text of its own");
-        return Err(Problem::new("other-data", message, MISTAKE));
+        return Err(Problem::new("other-data", message, mistake()));
     }
     Ok(Shown {
         text,
