@@ -14,7 +14,7 @@ import zipfile
 NAME = "confq"
 OLD_NAME = "ymlio"  # before version 1.4
 PYPI_NAME = "confq-cli"  # PyPI does not allow confq
-DESCRIPTION = "Takes big YAML files apart and puts them together again without changing anything you did not touch"
+DESCRIPTION = "Change YAML, JSON and TOML files without touching anything else in them"
 HOMEPAGE = "https://confq.dev"
 REPOSITORY = "https://github.com/mekkyz/confq"
 ROOT = pathlib.Path(__file__).resolve().parent.parent

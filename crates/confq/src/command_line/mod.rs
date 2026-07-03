@@ -100,7 +100,7 @@ pub(crate) fn command() -> Command {
         .disable_help_subcommand(true)
         .subcommand_required(true)
         .args_override_self(true)
-        .about("Take big YAML files apart and put them together again");
+        .about("Change YAML, JSON and TOML files without touching anything else in them");
     ALL.iter().fold(root, |root, entry| root.subcommand(definition(entry)))
 }
 

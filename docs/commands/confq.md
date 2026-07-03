@@ -1,6 +1,6 @@
 # confq
 
-Takes YAML files apart and puts them together again. What you do not touch stays as it is.
+Changes YAML, JSON and TOML files without touching anything else in them.
 
 ```text
 confq FILE [--plain] [--theme dark|light|terminal] [--no-mouse]

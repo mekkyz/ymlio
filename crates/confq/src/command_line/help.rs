@@ -19,8 +19,7 @@ const TRY: &[&str] = &[
 ];
 
 pub(crate) fn front_page(ink: Ink) -> String {
-    let mut page =
-        String::from("Takes YAML files apart and puts them together again.\nWhat you do not touch stays as it is.\n\n");
+    let mut page = String::from("Changes YAML, JSON and TOML files without touching anything else in them.\n\n");
     let ways = [
         (
             "confq FILE",

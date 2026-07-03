@@ -1,7 +1,7 @@
 # Documentation
 
-confq takes big YAML files apart and puts them back together, changes values and repairs mistakes.
-Everything you did not touch stays as it is.
+confq changes YAML, JSON and TOML files without touching anything else in them. It also finds mistakes,
+takes big YAML files apart and merges in git.
 
 New here? Start with [your first split](first-steps.md), or try it in the [playground](https://confq.dev/playground/).
 

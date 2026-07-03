@@ -1,4 +1,4 @@
-//! Splits, combines and edits YAML without changing any other byte of the text.
+//! Reads and changes YAML, JSON and TOML and keeps every other byte of the text.
 //!
 //! ```
 //! use confq_core::{Editor, File, PutBackOptions, SetOptions, SplitOptions, parse};

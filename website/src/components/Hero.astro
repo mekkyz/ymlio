@@ -48,15 +48,15 @@ const parts = file.split("\n\n").map((text, number) => ({ name: names[number], l
 <div class="top">
   <div class="inner">
     <div class="words">
-      <h1 id="_top" data-page-title>Take big YAML files apart. Put them back. Nothing else changes.</h1>
-      <p>confq splits a file into small parts, changes single values and repairs mistakes. Your comments, blank lines and order stay where they are.</p>
+      <h1 id="_top" data-page-title>Change YAML, JSON and TOML files without touching anything else in them.</h1>
+      <p>confq changes a value in one file or in a whole folder. Your comments, blank lines and order stay where they are.</p>
       <div class="install not-content">
         <Tabs>
           {ways.map(([label, command]) => <TabItem label={label}><Code code={command} lang="sh" /></TabItem>)}
         </Tabs>
       </div>
       <p class="links">
-        <a href={`${base}docs/first-steps/`}>Your first split in ten minutes</a>
+        <a href={`${base}docs/first-steps/`}>First steps</a>
         <a href={`${base}docs/installation/`}>Other ways to install</a>
       </p>
     </div>

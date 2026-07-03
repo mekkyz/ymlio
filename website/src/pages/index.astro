@@ -20,8 +20,8 @@ const Change = await part("Change a value");
 const Mistakes = await part("Find and repair mistakes");
 const Safety = await part("Is it safe?");
 
-const sentence = "Take big YAML files apart. Put them back. Nothing else changes.";
-const description = "Take a big YAML file apart and put it back, change a value, repair mistakes. The rest stays as it is. For people, scripts and AI agents.";
+const sentence = "Change YAML, JSON and TOML files without touching anything else in them.";
+const description = "Change values in YAML, JSON and TOML files, find mistakes, and take big files apart. Comments and layout stay. For people, scripts and AI agents.";
 const facts = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
@@ -51,7 +51,7 @@ const facts = {
     editUrl: false,
     pagefind: false,
     head: [
-      { tag: "title", content: "confq: split, change and repair big YAML files" },
+      { tag: "title", content: "confq: change YAML, JSON and TOML files and keep the rest" },
       { tag: "meta", attrs: { property: "og:type", content: "website" } },
       { tag: "script", attrs: { type: "application/ld+json" }, content: JSON.stringify(facts) },
     ],
@@ -66,9 +66,9 @@ const facts = {
     <div class="frame not-content"><iframe data-address={`${base}playground/`} title="confq in your browser"></iframe></div>
   </section>
 
-  <section class="job"><h2 id="apart">Take a file apart and put it back</h2><Apart /></section>
   <section class="job"><h2 id="change">Change a value</h2><Change /></section>
   <section class="job"><h2 id="mistakes">Find and repair mistakes</h2><Mistakes /></section>
+  <section class="job"><h2 id="apart">Take a file apart and put it back</h2><Apart /></section>
 
   <section class="proof">
     <p class="number"><b>25,675</b> YAML files from public projects. One value changed in each. Every other line stayed as it was.</p>
