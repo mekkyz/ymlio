@@ -121,6 +121,8 @@ pub(super) struct Request {
     pub(super) options: SetOptions,
     pub(super) is_trial: bool,
     pub(super) has_json: bool,
+    /// The new value is from `--stdin`, so it can be a password.
+    pub(super) is_secret: bool,
 }
 
 impl Request {
@@ -158,6 +160,7 @@ impl Request {
             },
             is_trial: self.is_trial,
             has_json: self.has_json,
+            is_secret: self.is_secret,
         }
     }
 
@@ -276,22 +279,31 @@ pub(super) fn change_text(call: &Call, source: &Source, tree: &Tree, request: &R
 
 /// Saves the new text, prints it for standard input, or only shows what would change.
 pub(super) fn finish(source: &Source, tree: &Tree, changed: Changed, is_trial: bool) -> Result<Answer> {
+    finish_unseen(source, tree, changed, (is_trial, tree.is_env()))
+}
+
+/// The same, without the changed lines if they can have passwords in them.
+fn finish_unseen(
+    source: &Source,
+    tree: &Tree,
+    changed: Changed,
+    (is_trial, hides_values): (bool, bool),
+) -> Result<Answer> {
     say_notes(source.shown_name(), &plain_notes(tree, changed.notes));
-    if is_trial && !tree.is_env() {
+    if is_trial && !hides_values {
         Changes::new(&source.text, &changed.text).print(source.shown_name())?;
     } else if is_trial {
         say("dry run, nothing was written");
     } else if source.name == STANDARD_INPUT {
         print_text(&changed.text)?;
     } else {
-        save_as(tree, source, &changed.text)?;
+        save_as(hides_values, source, &changed.text)?;
     }
     Ok(Answer::Fine)
 }
 
-/// The lines of a `.env` file are not shown.
-fn save_as(tree: &Tree, source: &Source, text: &str) -> Result<()> {
-    let save = if tree.is_env() { save_unseen } else { save };
+fn save_as(hides_values: bool, source: &Source, text: &str) -> Result<()> {
+    let save = if hides_values { save_unseen } else { save };
     save(&source.name, &source.text, text)
 }
 
@@ -301,11 +313,11 @@ pub(super) fn finish_with(
     tree: &Tree,
     changed: Changed,
     report: &Report,
-    is_trial: bool,
+    (is_trial, hides_values): (bool, bool),
 ) -> Result<Answer> {
     say_notes(source.shown_name(), &plain_notes(tree, changed.notes));
     if !is_trial {
-        save_as(tree, source, &changed.text)?;
+        save_as(hides_values, source, &changed.text)?;
     }
     report.print(!is_trial && changed.text != source.text)
 }
@@ -322,27 +334,32 @@ pub(super) fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
 }
 
 impl Changing<'_> {
+    pub(super) fn hides_values(&self) -> bool {
+        self.tree.is_env() || self.request.is_secret
+    }
+
     /// Changes the only file of this call.
     fn change(&self) -> Result<Answer> {
         let Changing {
             source, tree, request, ..
         } = *self;
+        let showing = (request.is_trial, self.hides_values());
         let change = match self.look()? {
-            Looked::Text(changed) => return finish(source, tree, changed, request.is_trial),
+            Looked::Text(changed) => return finish_unseen(source, tree, changed, showing),
             Looked::Nothing => return self.leave(),
             Looked::List(change) => *change,
         };
         if request.has_json {
             let mut report = Report::default();
             report.add(&change, request.is_trial);
-            return finish_with(source, tree, change.after, &report, request.is_trial);
+            return finish_with(source, tree, change.after, &report, showing);
         }
         if !request.is_trial {
             many::say_changes(std::slice::from_ref(&change));
-        } else if tree.is_env() {
+        } else if change.hides_values {
             many::print_names(std::slice::from_ref(&change))?;
         }
-        finish(source, tree, change.after, request.is_trial)
+        finish_unseen(source, tree, change.after, showing)
     }
 
     /// The new text, and the list of its changes if one is shown.
@@ -360,7 +377,7 @@ impl Changing<'_> {
             || tree.documents().len() > 1 && (choice.has_conditions() || choice.has_all());
         // nobody has typed the path that belongs to a line
         let is_line = request.steps.iter().any(|work| work.wanted().address().is_none());
-        let has_list = request.has_json || tree.is_env();
+        let has_list = request.has_json || self.hides_values();
         if !request.has_star() && !is_for_several && !is_line && !has_list && !request.has_tag() {
             self.look_at_conditions(&mut count)?;
             let changed = self.apply()?;
@@ -384,6 +401,27 @@ impl Changing<'_> {
             return Report::default().print(false);
         }
         finish(self.source, self.tree, self.same()?, self.request.is_trial)
+    }
+
+    /// A password in place of a whole map is a mistake.
+    pub(super) fn check_secret(&self, tree: &Tree, document: usize, path: &Path) -> Result<()> {
+        let Ok(found) = tree.find(document, path) else {
+            return Ok(());
+        };
+        if !self.request.is_secret || tree.children(found.value).next().is_none() {
+            return Ok(());
+        }
+        let what = if tree.node(found.value).kind == Kind::Map {
+            "a map"
+        } else {
+            "a list"
+        };
+        let message = format!(
+            "{} is {what}, and the new value would replace all of it",
+            path_or_file(path)
+        );
+        let failure = Failure::new(message).in_file(self.source.shown_name());
+        Err(failure.tip("name a value in it, or delete it first"))
     }
 
     fn same(&self) -> Result<Changed> {
@@ -413,6 +451,7 @@ impl Changing<'_> {
                     let found = request.choice.several(call, source, (now, tree), wanted, creates)?;
                     for (document, path) in &found {
                         check_value(call, source, now, (*document, path), wanted, value, request.options)?;
+                        self.check_secret(now, *document, path)?;
                     }
                     say_typed_break(source, now, &found, value, request.options);
                     let result = editor.set_in_documents(&found, value, request.options).map(drop);
@@ -587,6 +626,14 @@ impl Changing<'_> {
             .flatten();
         let failure = request.choice.explain(call, source, now, wanted, problem);
         failure.tip(tip.unwrap_or_default())
+    }
+}
+
+fn path_or_file(path: &Path) -> String {
+    if path.is_empty() {
+        "the whole file".into()
+    } else {
+        path.to_string()
     }
 }
 

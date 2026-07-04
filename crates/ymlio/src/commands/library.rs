@@ -237,6 +237,7 @@ impl Request {
             // the program shows a list of changes otherwise
             is_trial: true,
             has_json: false,
+            is_secret: false,
         };
         let mut changed = change_text(call, source, &tree, &request)?;
         if let Some(new) = new.filter(|_| !way.replaces) {

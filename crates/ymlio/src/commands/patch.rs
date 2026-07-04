@@ -85,7 +85,7 @@ fn run(call: &Call) -> Result<Answer> {
     if has_json {
         let mut report = Report::default();
         report.add_patch(source.shown_name(), &tree, &changed, document);
-        return finish_with(&source, &tree, changed, &report, call.has("dry-run"));
+        return finish_with(&source, &tree, changed, &report, (call.has("dry-run"), false));
     }
     finish(&source, &tree, changed, call.has("dry-run"))
 }

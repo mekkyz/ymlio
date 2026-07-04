@@ -93,6 +93,7 @@ fn run(call: &Call) -> Result<Answer> {
         options: SetOptions::default(),
         is_trial: call.has("dry-run"),
         has_json: wants_json_of_changes(call, &named.file)?,
+        is_secret: false,
     };
     change(call, &named.file, &request)
 }
@@ -148,7 +149,7 @@ fn delete_document(call: &Call, name: &str) -> Result<Answer> {
         place: source.shown_name().to_string(),
         before: source.text.clone(),
         after,
-        is_env: false,
+        hides_values: false,
         values: vec![ChangedValue {
             document: number,
             line: String::new(),
@@ -163,5 +164,5 @@ fn delete_document(call: &Call, name: &str) -> Result<Answer> {
     };
     let mut report = Report::default();
     report.add(&change, is_trial);
-    finish_with(&source, &tree, change.after, &report, is_trial)
+    finish_with(&source, &tree, change.after, &report, (is_trial, false))
 }

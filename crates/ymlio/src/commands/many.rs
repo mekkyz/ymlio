@@ -327,7 +327,7 @@ fn as_list(
             (
                 format!("{place}:{}", line(value)),
                 value.path.to_string(),
-                if change.is_env {
+                if change.hides_values {
                     without_values(value)
                 } else {
                     what_changed(value)

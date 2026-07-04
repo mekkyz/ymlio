@@ -249,7 +249,11 @@ impl Settings {
 
     /// True if all usual programs read the same value.
     fn fits(self, value: &str, quote: Option<char>) -> bool {
-        let is_quiet = !value.chars().any(char::is_control);
+        // a key file has several lines, and the packages for .env read them in quotes
+        let has_lines = self == Settings::Env && quote.is_some();
+        let is_quiet = !value
+            .chars()
+            .any(|letter| letter.is_control() && !(has_lines && letter == '\n'));
         is_quiet
             && match (self, quote) {
                 (Settings::Env, None) => value
@@ -666,6 +670,7 @@ mod tests {
     fn a_value_keeps_its_quotes_and_its_comment() {
         for (before, value, after) in [
             ("A=1", "2", "A=2"),
+            ("A=1 # c\nC=3", "1\nB=2", "A='1\nB=2' # c\nC=3"),
             ("A = 1 # c\r\n", "2", "A = 2 # c\r\n"),
             ("A='1' # c", "b c", "A='b c' # c"),
             ("A='1'", "it's", "A=\"it's\""),
@@ -703,7 +708,8 @@ mod tests {
             (Settings::Env, "A=\"b\\\"c\"", "A", "2", "unsure-value"),
             (Settings::Env, "A=b\\\nc", "A", "2", "unsure-value"),
             (Settings::Env, "A=1", "A", "'\"", "no-form"),
-            (Settings::Env, "A=1", "A", "1\nB=2", "no-form"),
+            (Settings::Env, "A=1", "A", "1\rB=2", "no-form"),
+            (Settings::Ini, "[s]\na = 1", "s.a", "1\nb = 2", "no-form"),
             (Settings::Env, "A='1\nB=2", "B", "2", "broken-line"),
             (Settings::Ini, "[s]\na = 1", "s.a", "b ; c", "no-form"),
             (Settings::Ini, "[s]\na = 1", "s.a", "b \"c\"", "no-form"),

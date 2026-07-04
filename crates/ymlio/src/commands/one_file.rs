@@ -25,8 +25,8 @@ pub(super) struct FileChange {
     pub(super) before: String,
     pub(super) after: Changed,
     pub(super) values: Vec<ChangedValue>,
-    /// The values of a `.env` file are never shown.
-    pub(super) is_env: bool,
+    /// For a `.env` file, and for a value from `--stdin`.
+    pub(super) hides_values: bool,
 }
 
 /// A document or an entry that is meant and does not have the value.
@@ -451,7 +451,7 @@ impl Changing<'_> {
             before: self.source.text.clone(),
             after,
             values,
-            is_env: self.tree.is_env(),
+            hides_values: self.hides_values(),
         }))
     }
 
@@ -712,6 +712,7 @@ impl Changing<'_> {
             if !work.has_star() || now.find(*document, path).is_ok() {
                 check_value(self.call, self.source, now, (*document, path), wanted, value, options)?;
             }
+            self.check_secret(now, *document, path)?;
         }
         say_typed_break(self.source, now, &places, value, options);
         let result = editor.set_in_documents(&places, value, options).map(drop);

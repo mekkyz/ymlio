@@ -5,10 +5,10 @@ use super::wants_json;
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, settle};
-use crate::output::{print_text, say_notes};
+use crate::output::{print_text, say, say_notes};
 use crate::places::Wanted;
 use crate::preview::Changes;
-use crate::writing::save;
+use crate::writing::{save, save_unseen};
 use ymlio_core::{Path, SetOptions, Settings};
 
 /// The file if its name and its text belong to one of these files.
@@ -56,7 +56,11 @@ pub(super) fn set(call: &Call, name: &str, request: &Request) -> Result<Option<A
         text = after;
     }
     say_notes(name, &notes);
-    if request.is_trial {
+    if request.is_secret && request.is_trial {
+        say("dry run, nothing was written");
+    } else if request.is_secret {
+        save_unseen(name, &source.text, &text)?;
+    } else if request.is_trial {
         Changes::new(&source.text, &text).print(name)?;
     } else {
         save(name, &source.text, &text)?;
