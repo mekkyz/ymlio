@@ -51,7 +51,35 @@ $ ymlio set .env DB_PASSWORD 'other pass' --dry-run
 dry run, nothing was written
 ```
 
-The new value itself is a part of your command, so your shell can keep it in its history.
+## A password that is not in your command
+
+A value that you type is in the history of your shell, and other users of the machine can see it in the list of programs. With `--stdin`, the
+value comes from a pipe or a file:
+
+<!-- file: password.txt -->
+```text
+other pass
+```
+
+```console
+$ ymlio set .env DB_PASSWORD --stdin < password.txt
+.env:6  DB_PASSWORD  changed
+changed .env (1 line changed, 6 stay exactly as they are)
+```
+
+<!-- not run: needs the program pass with a password in it -->
+```sh
+pass show shop/db | ymlio set .env DB_PASSWORD --stdin
+```
+
+- This works in every file that `set` knows, also in YAML, JSON and TOML, and there too no message and no `--dry-run` shows the old or the new
+  value.
+- The value is always a text, exactly as it comes in. So `0123`, `"x"` and `a # b` stay what they are.
+- One line break at the end is not a part of it, because `echo` and most editors add one. All other line breaks and blanks stay. For a key
+  file that needs its last line break, add an empty line: `(cat key.pem; echo) | ymlio set k8s/secret.yml 'stringData."tls.key"' --stdin`.
+- If nothing comes in, nothing is written, because then mostly the command in front of the pipe has failed.
+- `--stdin` is for one path in one call, and for `FILE:LINE`. A pattern gives all its files the same value.
+- `-` as VALUE is the text `-` and no standard input.
 
 ## Many files
 

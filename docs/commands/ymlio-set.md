@@ -142,11 +142,15 @@ Write every `VALUE` as a text, exactly as given.
 
 ### `--yaml`
 
-Read every `VALUE` as YAML, with its # comment, or as TOML in a `.toml` file.
+Read every `VALUE` as YAML, or as TOML in `.toml`.
 
 ### `--tag`
 
 A new tag for images, `VALUE` is such as `shop/*:2.1`.
+
+### `--stdin`
+
+Take the `VALUE` from standard input, as a text.
 
 ### `--create`
 

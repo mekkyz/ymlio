@@ -69,7 +69,8 @@ $ ymlio set compose.yml services.web.image ghcr.io/shop/web:2.0 --dry-run --form
 }
 ```
 
-Without `--dry-run`, `old` and `new` are missing, because a value could be a password in a public log.
+Without `--dry-run`, `old` and `new` are missing, because a value could be a password in a public log. A new password is better not in the
+command at all: `ymlio set k8s/secret.yml stringData.password --stdin` takes it [from a pipe or a file](env.md#a-password-that-is-not-in-your-command).
 
 If nothing would change, `changes` is `[]`, and without JSON the standard output is empty.
 

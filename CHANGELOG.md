@@ -13,6 +13,8 @@ What changed for users of ymlio, the newest version first.
 - `get` and `set` work in `.ini` files, with paths such as `server.port`. `set` stops where programs would read the new line in different
   ways.
 - The modules for Python and JavaScript read and change `.env` files too.
+- `set FILE PATH --stdin` takes the new value from a pipe or a file, so that a password is
+  [not in your command](docs/env.md#a-password-that-is-not-in-your-command). It works in all kinds of files, and no message shows the value.
 
 ### Changed
 
