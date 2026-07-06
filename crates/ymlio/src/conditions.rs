@@ -425,7 +425,7 @@ impl Condition {
         let ids = (0..tree.documents().len()).filter_map(|number| self.values_in(tree, number).ok());
         let values: BTreeSet<_> = ids.flatten().filter_map(|id| text_of(tree, id)).collect();
         if self.address.has_open_values() {
-            let value = similar_value(wanted, &values).filter(|_| !tree.is_env())?;
+            let value = similar_value(wanted, &values).filter(|_| !tree.hides_values())?;
             return Some(OtherValue::Meant(format!(
                 "{}{value}",
                 self.typed.strip_suffix(wanted)?

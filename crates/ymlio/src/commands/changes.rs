@@ -18,8 +18,8 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 use ymlio_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use ymlio_core::{
-    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, SortOptions, Step,
-    Style, Tree, delete_order, is_go_action, is_helm_action, json, parse, reads_as_env, shown_action,
+    Action, Address, Change, Changed, Editor, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Settings,
+    SortOptions, Step, Style, Tree, delete_order, is_go_action, is_helm_action, json, parse, shown_action,
 };
 
 /// The tip for the one of several entries that cannot change. An example has to leave it out.
@@ -166,16 +166,19 @@ impl Request {
 
     /// Stops at TOML if a step only knows YAML and JSON.
     pub(super) fn check_language(&self, source: &Source) -> Result<()> {
-        let is_env = reads_as_env(&source.name, &source.text);
+        let settings = Settings::of(&source.name, &source.text);
         let is_for_yaml =
-            |work: &Work| matches!(work, Work::Move { .. }) || is_env && matches!(work, Work::Sort { .. });
+            |work: &Work| matches!(work, Work::Move { .. }) || settings.is_some() && matches!(work, Work::Sort { .. });
         if self.steps.iter().any(is_for_yaml) {
             refuse_other_languages(&source.name, &source.text)?;
         }
         let has_yaml = self.options.read_as == ReadAs::Yaml;
-        if is_env && (has_yaml || self.has_tag()) {
+        if let Some(settings) = settings.filter(|_| has_yaml || self.has_tag()) {
             let flag = if has_yaml { "--yaml" } else { "--tag" };
-            let message = format!("{flag} does not work here, because every value of a .env file is a text");
+            let message = format!(
+                "{flag} does not work here, because every value of {} is a text",
+                settings.language()
+            );
             return Err(Failure::wrong_use(message).in_file(source.shown_name()));
         }
         Ok(())
@@ -279,7 +282,7 @@ pub(super) fn change_text(call: &Call, source: &Source, tree: &Tree, request: &R
 
 /// Saves the new text, prints it for standard input, or only shows what would change.
 pub(super) fn finish(source: &Source, tree: &Tree, changed: Changed, is_trial: bool) -> Result<Answer> {
-    finish_unseen(source, tree, changed, (is_trial, tree.is_env()))
+    finish_unseen(source, tree, changed, (is_trial, tree.hides_values()))
 }
 
 /// The same, without the changed lines if they can have passwords in them.
@@ -335,7 +338,7 @@ pub(super) fn plain_notes(tree: &Tree, mut notes: Vec<Note>) -> Vec<Note> {
 
 impl Changing<'_> {
     pub(super) fn hides_values(&self) -> bool {
-        self.tree.is_env() || self.request.is_secret
+        self.tree.hides_values() || self.request.is_secret
     }
 
     /// Changes the only file of this call.
@@ -970,11 +973,14 @@ fn check_collection(
     if tree.children(old).next().is_none() || !is_single(value) {
         return Ok(());
     }
-    let value = one_line(value, 30);
+    let value = match tree.hides_values() {
+        true => "the new value".to_string(),
+        false => one_line(value, 30),
+    };
     let message = format!("{path} is {what} with {count}, and {value} would replace all of it");
     let tip = if wanted.address().is_some_and(|address| address.count_stars() > 0) {
         leave_out(call, tree, &Address::default(), &[], &(document, path.clone()))
-    } else if tree.is_toml() && tree.node(old).style == Style::Block {
+    } else if (tree.is_toml() || tree.is_settings()) && tree.node(old).style == Style::Block {
         "name a key in it, or delete it first".to_string()
     } else {
         example(format!("{} replaces it", call.with("--yaml")))

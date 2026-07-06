@@ -2,7 +2,7 @@
 
 use super::json_values::{Entries, answer_as_json};
 use super::questions::{Answered, Answers, Question};
-use super::{Entry, Group, json_format, path_word, settings, switch, wants_json, yaml_files};
+use super::{Entry, Group, json_format, path_word, switch, wants_json, yaml_files};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
@@ -19,7 +19,7 @@ pub(super) const ENTRY: Entry = Entry {
     text: "
 A single value is printed without its quotes, a map or a list as it is in the
 file. Values from aliases and merge keys (<<) are found too. If an alias in a
-map leads out of it, its value is written out. TOML and .env files work too.
+map leads out of it, its value is written out. TOML, .env and INI work too.
 
 Keys are separated by dots, and items of a list are counted from [0]: ports[0]
 or ports.0, or containers[name=web] for the item with this name. Keys with dots
@@ -82,9 +82,6 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let choice = Choice::of(call)?;
     let wanted = Wanted::of(call, &word, &named)?;
-    if let Some((source, settings)) = settings::read(call, &named.file)? {
-        return settings::get(call, (&source, settings), &wanted);
-    }
     let source = Source::read(call, &named.file)?;
     let tree = source.any_tree()?;
     let (document, path) = choice.one(call, &source, &tree, &wanted)?;
@@ -123,13 +120,13 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(Answer::Fine)
 }
 
-/// Values of `.env` files that programs read in different ways. One note is enough for all of them.
+/// Values of `.env` and INI files that programs read in different ways. One note is enough for all of them.
 #[derive(Default)]
 struct Doubts(Vec<(String, Note)>);
 
 impl Doubts {
     fn add(&mut self, file: &str, tree: &Tree, found: &[Answered]) {
-        let notes = found.iter().filter_map(|one| tree.doubt_in_env(one.found.value));
+        let notes = found.iter().filter_map(|one| tree.doubt(one.found.value));
         self.0.extend(notes.map(|note| (file.to_string(), note)));
     }
 

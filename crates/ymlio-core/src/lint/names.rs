@@ -1,6 +1,7 @@
-//! Findings in a `.env` file. A message names the key and never shows a line.
+//! Findings in `.env` and INI files. A message names the key and never shows a line.
 
 use super::{Finding, Rule};
+use crate::settings::Settings;
 use crate::text::{Lines, Span};
 use crate::tree::Tree;
 
@@ -20,13 +21,16 @@ pub(super) fn check(tree: &Tree) -> Vec<Finding> {
     };
     if let Some(problem) = tree.problems().first() {
         let at = problem.place.map_or(0, |place| place.offset);
-        let message = "The quote at the start of this value is never closed, so no program reads what is meant.";
-        add(
-            Rule::Syntax,
-            Span::new(at, at + 1),
-            message.into(),
-            "Add the missing quote.",
-        );
+        let (message, fix) = if tree.settings().is_some_and(Settings::is_env) {
+            let message = "The quote at the start of this value is never closed, so no program reads what is meant.";
+            (message.to_string(), "Add the missing quote.")
+        } else {
+            (
+                format!("The file cannot be read as INI: {}.", problem.message),
+                "Repair this line.",
+            )
+        };
+        add(Rule::Syntax, Span::new(at, at + 1), message, fix);
     }
     for span in tree.useless_lines() {
         let line = tree.raw(span);
@@ -46,12 +50,8 @@ pub(super) fn check(tree: &Tree) -> Vec<Finding> {
         };
         add(Rule::Syntax, span, message.into(), fix);
     }
-    for double in tree.double_keys() {
-        let (first, second) = (tree.node(double.first).span, tree.node(double.second).span);
-        let line = lines.place(tree.text(), first.start as usize).line;
-        let name = tree.value(double.second);
-        let message = format!("{name} is there already on line {line}, and programs take the last one.");
-        add(Rule::DuplicateKey, second, message, "Delete the one that is wrong.");
+    for (span, message) in tree.repeated_names() {
+        add(Rule::DuplicateKey, span, message, "Delete the one that is wrong.");
     }
     findings.sort_by_key(|finding| finding.place.offset);
     findings
@@ -59,10 +59,13 @@ pub(super) fn check(tree: &Tree) -> Vec<Finding> {
 
 /// The text with the same lines, but only with the names in them.
 pub(super) fn only_names(tree: &Tree) -> String {
-    let keys = tree
-        .roots()
-        .flat_map(|root| tree.entries(root))
-        .map(|(key, _)| tree.node(key).span);
+    let below = tree.roots().flat_map(|root| tree.below(root));
+    let maps = below.filter(|id| tree.node(*id).is_collection());
+    let mut keys: Vec<Span> = maps
+        .flat_map(|map| tree.entries(map))
+        .map(|(key, _)| tree.node(key).span)
+        .collect();
+    keys.sort_by_key(|key| key.start);
     let mut names = String::new();
     let mut at = 0;
     let breaks = |start: usize, end: usize| {

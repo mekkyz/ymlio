@@ -108,10 +108,11 @@ impl Editor<'_> {
                 toml::set(text, path, value.ok_or_else(empty_value)?, step.options)
             });
         }
-        if self.is_env() {
+        if let Some(settings) = self.settings() {
             return self.step_in_lines(&step.places, |text, number, path| {
                 let value = step.values.get(number).or(step.values.first());
-                settings::set(text, path, value.ok_or_else(empty_value)?)
+                let value = value.ok_or_else(empty_value)?;
+                settings::set(settings, text, path, value, step.options.creates_path)
             });
         }
         let values: Vec<_> = step.values.iter().map(|value| self.given(value)).collect();
@@ -137,8 +138,8 @@ impl Editor<'_> {
             let places: Vec<_> = places.iter().filter(is_outer).cloned().collect();
             return self.step_in_lines(&places, |text, _, path| toml::delete(text, path));
         }
-        if self.is_env() {
-            return self.step_in_lines(places, |text, _, path| settings::delete(text, path));
+        if let Some(settings) = self.settings() {
+            return self.step_in_lines(places, |text, _, path| settings::delete(settings, text, path));
         }
         self.step_in_places(places, &delete_target, FEW, &|_| Vec::new())?;
         self.sets = self.sets.take().filter(|_| places.is_empty());

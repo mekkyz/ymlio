@@ -13,7 +13,7 @@ use folders::ChangedFile;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::rc::{Rc, Weak};
-use ymlio_core::{Problem, Result, is_env_name, is_toml_name};
+use ymlio_core::{Problem, Result, Settings, is_toml_name};
 
 const MOST_RECENT: usize = 64;
 
@@ -124,7 +124,7 @@ pub(super) struct Repository {
     files: HashMap<Rc<str>, FileId>,
     file_list: Vec<(Rc<str>, FileHistory)>,
     /// By the id of the content, and whether the name is one of TOML.
-    snapshots: HashMap<(String, &'static str), Weak<Snapshot>>,
+    snapshots: HashMap<(String, Reader), Weak<Snapshot>>,
     /// The last ones stay, because the next commit often asks for them again.
     recent: VecDeque<Rc<Snapshot>>,
     disk: Option<Disk>,
@@ -138,15 +138,24 @@ pub(super) struct Repository {
     main_line: Option<HashSet<CommitId>>,
 }
 
-/// The same content can be read in another way with another name.
+/// For a message.
 pub(super) fn language_of(name: &str) -> &'static str {
     if is_toml_name(name) {
         "TOML"
-    } else if is_env_name(name) {
-        ".env"
     } else {
-        "YAML"
+        match Settings::of_name(name) {
+            Some(settings) if settings.is_env() => ".env",
+            Some(_) => "INI",
+            None => "YAML",
+        }
     }
+}
+
+/// True for TOML, and how the lines of `.env` or INI are read.
+type Reader = (bool, Option<Settings>);
+
+fn reader_of(name: &str) -> Reader {
+    (is_toml_name(name), Settings::of_name(name))
 }
 
 impl Repository {
@@ -487,7 +496,7 @@ impl Repository {
         names: &mut Names,
         reading: Reading,
     ) -> Version {
-        let id = (id, language_of(name));
+        let id = (id, reader_of(name));
         if let Some(known) = self.snapshots.get(&id).and_then(Weak::upgrade) {
             return Version::Readable(known);
         }
@@ -513,7 +522,7 @@ impl Repository {
         names: &mut Names,
         reading: Reading,
     ) -> Result<Version> {
-        let known = self.snapshots.get(&(id.to_string(), language_of(name)));
+        let known = self.snapshots.get(&(id.to_string(), reader_of(name)));
         if let Some(known) = known.and_then(Weak::upgrade) {
             return Ok(Version::Readable(known));
         }

@@ -20,7 +20,7 @@ changed .env (1 line changed, 6 stay exactly as they are)
 $ ymlio get .env PORT
 9090
 $ ymlio paths .env
-note: only the names of a .env file are listed, 'ymlio get FILE NAME' shows a value
+note: only names are listed, because the values can be passwords, 'ymlio get FILE NAME' shows one
 PORT
 DB_USER
 DB_PASSWORD

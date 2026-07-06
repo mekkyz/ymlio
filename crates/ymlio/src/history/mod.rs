@@ -24,7 +24,7 @@ use std::hash::RandomState;
 use std::rc::Rc;
 use walk::{Aim, Before, End, Event, LeftOut, Walk};
 use ymlio_core::text::excerpt;
-use ymlio_core::{Json, Problem, Result, is_env_name};
+use ymlio_core::{Json, Problem, Result, Settings};
 
 pub(crate) use git::{find_program, git_stopped};
 pub(crate) use names::has_key_number;
@@ -113,7 +113,7 @@ pub struct Report {
 }
 
 impl Report {
-    /// True if a value is from a `.env` file.
+    /// True if a value is from a file with passwords, such as `.env`.
     pub fn has_hidden_values(&self) -> bool {
         let mut pieces = self.changes.iter().flat_map(|change| [&change.old, &change.new]);
         pieces.any(|piece| piece.as_ref().is_some_and(|piece| piece.is_hidden))
@@ -492,6 +492,7 @@ fn skipped_language(walk: &Walk) -> &'static str {
         (Some(language), 1) => language,
         (None, _) => "YAML",
         _ if languages.contains(".env") => "YAML or .env",
+        _ if languages.contains("INI") => "YAML or INI",
         _ => "YAML or TOML",
     }
 }
@@ -556,11 +557,12 @@ impl Builder<'_, '_> {
         };
         let mut merges: Vec<(&LeftOut, BTreeSet<String>)> = Vec::new();
         for one in self.walk.left_out.iter().filter(is_late) {
-            let is_env = is_env_name(self.walk.repository.name(one.file));
+            let settings = Settings::of_name(self.walk.repository.name(one.file));
+            let is_hidden = settings.is_some_and(Settings::has_passwords);
             let value = excerpt(&one.value);
             let value = match one.path {
-                Some(path) if is_env => format!("another value of {}", self.walk.names.show(path).1),
-                None if is_env => "another value".into(),
+                Some(path) if is_hidden => format!("another value of {}", self.walk.names.show(path).1),
+                None if is_hidden => "another value".into(),
                 Some(path) => format!("{} {value}", self.walk.names.show(path).1),
                 None => value,
             };

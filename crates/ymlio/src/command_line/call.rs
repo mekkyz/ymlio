@@ -2,7 +2,7 @@
 
 use crate::failure::{Failure, Result};
 use crate::places::Named;
-use crate::search::asks_for_env;
+use crate::search::hides_values;
 use clap::ArgMatches;
 use clap::parser::ValueSource;
 use std::cell::RefCell;
@@ -14,7 +14,7 @@ pub(crate) struct Call {
     /// Everything after `ymlio`, as it was typed.
     arguments: Vec<String>,
     matches: ArgMatches,
-    /// The file is a `.env` file, so no message repeats a value.
+    /// The file is one such as `.env`, so no message repeats a value.
     hides_values: bool,
 }
 
@@ -247,7 +247,7 @@ impl Call {
     }
 }
 
-/// The words without the values of `set` and of conditions, `None` if the file is no `.env` file.
+/// The words without the values of `set` and of conditions, `None` for a file that shows its values.
 pub(super) fn without_values(command: &str, arguments: &[String]) -> Option<Vec<String>> {
     const FLAGS_WITH_WORD: [&str; 4] = ["--where", "--without", "--document", "--format"];
     let is_condition = |flag: &str| matches!(flag, "--where" | "--without");
@@ -290,7 +290,7 @@ pub(super) fn without_values(command: &str, arguments: &[String]) -> Option<Vec<
             _ => word.clone(),
         });
     }
-    file.filter(|file| asks_for_env(file)).map(|_| hidden)
+    file.filter(|file| hides_values(file)).map(|_| hidden)
 }
 
 /// What stands in front of a word: nothing, or a flag such as `--without=`.

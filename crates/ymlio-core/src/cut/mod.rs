@@ -521,7 +521,7 @@ impl Tree<'_> {
         if self.is_toml() {
             return toml::get(self, path);
         }
-        if self.is_env() {
+        if self.is_settings() {
             return settings::show(self, path);
         }
         let places = Places::new(self);

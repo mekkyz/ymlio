@@ -13,7 +13,7 @@ pub(crate) mod template;
 pub(crate) mod ways;
 
 use crate::problem::Problem;
-use crate::settings::{parse_env, reads_as_env};
+use crate::settings::{Settings, parse_settings};
 use crate::text::{Lines, Span, break_length, offset};
 use crate::toml::{parse_toml, reads_as_toml};
 use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, TagPrefix, Token, TokenKind, Tree};
@@ -67,13 +67,13 @@ pub fn parse(text: &str) -> Tree<'_> {
     parse_with(text, Options::default())
 }
 
-/// Parses the text of a file, whose name tells if it is JSON, TOML or `.env`.
+/// Parses the text of a file, whose name tells if it is JSON, TOML, `.env` or INI.
 pub fn parse_named<'text>(name: &str, text: &'text str) -> Tree<'text> {
     if reads_as_toml(name, text) {
         return parse_toml(text);
     }
-    if reads_as_env(name, text) {
-        return parse_env(text);
+    if let Some(settings) = Settings::of(name, text) {
+        return parse_settings(text, settings);
     }
     parse_as(text, Json::of_name(name))
 }

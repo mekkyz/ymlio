@@ -45,7 +45,7 @@ impl Entries {
                 Kind::List if self.is_outline => tree.children(value).count(),
                 _ => 0,
             };
-            let is_hidden = self.is_for_names && tree.is_env();
+            let is_hidden = self.is_for_names && tree.hides_values();
             let last = match count {
                 _ if is_hidden => "\"data\": null".into(),
                 0 => format!("\"data\": {}", writer.write(value, path)?),

@@ -13,7 +13,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use ymlio_core::reader::{Form, read};
 use ymlio_core::text::{Lines, decode, line_start};
-use ymlio_core::{Json, Problem, Result, Span, parse_as, parse_env, parse_toml, reads_as_env, reads_as_toml};
+use ymlio_core::{Json, Problem, Result, Settings, Span, parse_as, parse_settings, parse_toml, reads_as_toml};
 
 /// What is at a place. Two of them are equal if every program reads the same.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -100,7 +100,7 @@ impl Entry {
 pub(super) struct Snapshot {
     text: Rc<str>,
     is_toml: bool,
-    is_env: bool,
+    settings: Option<Settings>,
     lines: OnceCell<Lines>,
     entries: Vec<Entry>,
     /// The numbers of the entries directly below a place, in the order of the file.
@@ -132,18 +132,18 @@ impl Snapshot {
             Err(error) => return Err(decode(error.as_bytes()).err().unwrap_or_else(unreadable)),
         };
         let is_toml = reads_as_toml(name, &text);
-        let is_env = reads_as_env(name, &text);
+        let settings = Settings::of(name, &text);
         let tree = if is_toml {
             parse_toml(&text)
-        } else if is_env {
-            parse_env(&text)
+        } else if let Some(settings) = settings {
+            parse_settings(&text, settings)
         } else {
             parse_as(&text, reading.json)
         };
         let tree = tree.valid()?;
         names.has_toml |= is_toml;
         let mut flat = Flat::new(&tree, names, reading);
-        if !is_toml && !is_env {
+        if !is_toml && settings.is_none() {
             flat.find_variable_keys();
         }
         flat.read_documents(Care::Usual);
@@ -166,7 +166,7 @@ impl Snapshot {
         Ok(Snapshot {
             text: text.into(),
             is_toml,
-            is_env,
+            settings,
             lines: OnceCell::new(),
             entries,
             inner: OnceCell::new(),
@@ -178,8 +178,8 @@ impl Snapshot {
         })
     }
 
-    pub(super) fn is_env(&self) -> bool {
-        self.is_env
+    pub(super) fn hides_values(&self) -> bool {
+        self.settings.is_some_and(Settings::has_passwords)
     }
 
     /// With the numbers that its list entries have in the newer version.
@@ -195,7 +195,7 @@ impl Snapshot {
         Snapshot {
             text: Rc::clone(&self.text),
             is_toml: self.is_toml,
-            is_env: self.is_env,
+            settings: self.settings,
             lines: self.lines.clone(),
             entries,
             inner: OnceCell::new(),
@@ -355,7 +355,7 @@ pub(super) fn type_name<'names>(snapshot: &Snapshot, entry: &Entry, names: &'nam
         (Shape::List, _) => "seq",
         (Shape::Alias, _) => "alias",
         (Shape::Comment, _) => "comment",
-        (Shape::Single, _) if content.form == Form::Text || snapshot.is_env => "str",
+        (Shape::Single, _) if content.form == Form::Text || snapshot.settings.is_some() => "str",
         (Shape::Single, _) if snapshot.is_toml => match content.form {
             Form::Boolean => "bool",
             Form::Integer => "int",

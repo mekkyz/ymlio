@@ -152,6 +152,14 @@ impl Address {
 impl Tree<'_> {
     /// Turns an address into an exact path. Documents count from 0.
     pub fn locate(&self, document: usize, address: &Address) -> Result<Path> {
+        let steps = address.0.iter().map(|typed| match typed {
+            Typed::Step(step) => Some(step),
+            _ => None,
+        });
+        let steps = steps.collect::<Option<Vec<_>>>().filter(|_| self.is_settings());
+        if let Some(path) = steps.and_then(|steps| self.path_in_settings(&steps)) {
+            return Ok(path);
+        }
         let mut here = self.documents().get(document).and_then(|document| document.root);
         let mut steps: Vec<Step> = Vec::new();
         for typed in &address.0 {
@@ -495,7 +503,8 @@ impl Tree<'_> {
                 }
                 let span = node.outer().range();
                 // a table of TOML can be in several places
-                let is_elsewhere = !self.is_toml() && (span.start >= range.end || span.end < range.start);
+                let is_elsewhere =
+                    !self.is_toml() && !self.is_settings() && (span.start >= range.end || span.end < range.start);
                 // {{ name }} is one value, although YAML reads a map in a map
                 if is_elsewhere || self.bare_action(id).is_some() {
                     walk.leave_out(id);

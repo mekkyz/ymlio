@@ -4,7 +4,7 @@ use crate::anchors::Anchors;
 use crate::find::{LargeLists, LargeMaps};
 use crate::parser::{Json, parse_as, parse_part};
 use crate::problem::Problem;
-use crate::settings::parse_env;
+use crate::settings::{Settings, parse_settings};
 use crate::text::{Lines, Place, Span};
 use crate::toml::{Layout, parse_toml};
 use std::num::NonZeroU32;
@@ -214,7 +214,7 @@ pub(crate) enum Syntax {
     JsonLines,
     Toml,
     /// `NAME=value` on each line.
-    Env,
+    Settings(Settings),
 }
 
 impl Syntax {
@@ -345,7 +345,7 @@ impl<'text> Tree<'text> {
     pub fn read_again<'other>(&self, text: &'other str) -> Tree<'other> {
         match self.syntax {
             Syntax::Toml => parse_toml(text),
-            Syntax::Env => parse_env(text),
+            Syntax::Settings(settings) => parse_settings(text, settings),
             _ => parse_as(text, self.json),
         }
     }

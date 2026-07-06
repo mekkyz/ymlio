@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use ymlio_core::suggest::{closest, closest_address, from_other_tools, needs_language, paths};
 use ymlio_core::text::visible;
 use ymlio_core::{
-    Address, DocumentTitle, DoubleKey, Found, Match, NodeId, Path, Problem, Step, Style, Tree, is_toml_name,
+    Address, DocumentTitle, DoubleKey, Found, Match, NodeId, Path, Problem, Settings, Step, Style, Tree, is_toml_name,
     is_yaml_name, with_double_quotes,
 };
 
@@ -633,6 +633,15 @@ impl Choice {
 
     fn in_words(&self, call: &Call, source: &Source, tree: &Tree, wanted: &Wanted, problem: Problem) -> Failure {
         let name = source.shown_name();
+        // nginx.conf is one long text in YAML
+        let root = tree.documents().first().and_then(|document| document.root);
+        let is_one_text = root.is_some_and(|root| !tree.node(root).is_collection());
+        if problem.is_missing()
+            && is_one_text
+            && let Some(reason) = Settings::why_not(&source.name, &source.text)
+        {
+            return Failure::new(reason).in_file(name);
+        }
         if let Wanted::Path { typed, .. } = wanted
             && problem.is_missing()
             && matches!(call.command().as_str(), "ymlio get" | "ymlio paths")
@@ -667,6 +676,13 @@ impl Choice {
             && let Some(tip) = removes_twin(source, tree, &problem)
         {
             return Failure::from(Problem { hint: tip, ..problem }).in_file(name);
+        }
+        if let ("ymlio delete", "double-key", Some(place)) = (call.command().as_str(), problem.code, problem.place)
+            && tree.is_settings()
+        {
+            let (file, line) = (shell_word(&source.name), place.line);
+            let failure = Failure::new(problem.message).in_file(name);
+            return failure.tip(format!("ymlio delete {file}:{line} takes the one on line {line}"));
         }
         if problem.code == "no-such-document"
             && let Some(wrong) = &self.document
@@ -837,6 +853,9 @@ fn removes_twin(source: &Source, tree: &Tree, problem: &Problem) -> Option<Strin
     }
     let is_meant = |double: &DoubleKey| Some(tree.place(tree.node(double.second).span.start)) == problem.place;
     let first = tree.double_keys().into_iter().find(is_meant)?.first;
+    if tree.is_settings() && tree.value(first).ends_with("[]") {
+        return None;
+    }
     let first = tree.place(tree.node(first).span.start);
     let leads_to = |column| tree.locate_line(first.line, column).ok();
     let place = if leads_to(None).is_some_and(|found| leads_to(Some(first.column)) == Some(found)) {

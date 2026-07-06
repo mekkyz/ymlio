@@ -14,7 +14,7 @@ Comments, quotes, the order of keys and other layout do not count.
 
 The exit code is 1 if there is a difference.
 
-A `.toml` file is read as TOML, and a pipe is read like the other file. For `.env` files, only the names are shown, because the values are often passwords.
+TOML, `.env` and INI work too, and a pipe is read like the other file. For `.env` files, only the names are shown, because the values are often passwords.
 
 `git diff` can use it for YAML files. Put the line `*.yml diff=ymlio` into the file `.gitattributes` and run this once:
 

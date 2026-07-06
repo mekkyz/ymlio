@@ -3,7 +3,7 @@
 use super::changes::{Request, Work, change};
 use super::image_tag::NewTag;
 use super::json_changes::wants_json_of_changes;
-use super::{Entry, Group, dry_run, json_format, settings, switch, yaml_file};
+use super::{Entry, Group, dry_run, json_format, switch, yaml_file};
 use crate::command_line::{Call, HIDDEN_VALUE, completion, example};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, read};
@@ -20,7 +20,7 @@ pub(super) const ENTRY: Entry = Entry {
     line: "change or add values",
     summary: "Change or add values, every other line stays the same",
     text: "
-All changes are made or none. A .toml file is TOML, and in .env all is text.
+All changes are made or none. A .toml file is TOML, and in .env and .ini all is text.
 
 A text stays a text and keeps its quotes: \"3.9\" becomes \"3.10\" and not the
 number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:
@@ -134,10 +134,7 @@ fn run(call: &Call) -> Result<Answer> {
         has_json: wants_json_of_changes(call, &named.file)?,
         is_secret,
     };
-    match settings::set(call, &named.file, &request)? {
-        Some(answer) => Ok(answer),
-        None => change(call, &named.file, &request),
-    }
+    change(call, &named.file, &request)
 }
 
 /// The text from a pipe or a file, without its last line break. A message never repeats it.

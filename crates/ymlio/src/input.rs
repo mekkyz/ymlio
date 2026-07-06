@@ -13,8 +13,8 @@ use ymlio_core::lint::lint_as;
 use ymlio_core::suggest::closest;
 use ymlio_core::text::on_one_line;
 use ymlio_core::{
-    Json, PartFormat, Problem, Tree, is_env_name, is_toml_name, is_yaml_name, parse_env, parse_named, parse_only_json,
-    parse_toml, reads_as_env, reads_as_toml, text,
+    Json, PartFormat, Problem, Settings, Tree, is_toml_name, is_yaml_name, parse_named, parse_only_json,
+    parse_settings, parse_toml, reads_as_toml, text,
 };
 
 pub(crate) const STANDARD_INPUT: &str = "-";
@@ -175,8 +175,8 @@ impl Source {
     fn tree_named(&self, name: &str) -> Result<Tree<'_>> {
         if reads_as_toml(name, &self.text) {
             valid_toml(self.shown_name(), &self.text)
-        } else if reads_as_env(name, &self.text) {
-            valid_env(self.shown_name(), &self.text)
+        } else if let Some(settings) = Settings::of(name, &self.text) {
+            valid_settings(self.shown_name(), &self.text, settings)
         } else {
             valid(self.shown_name(), &self.text)
         }
@@ -217,7 +217,7 @@ impl Source {
     /// True for a template that can only be read after it has run.
     pub(crate) fn is_for_later(&self) -> bool {
         !reads_as_toml(&self.name, &self.text)
-            && !reads_as_env(&self.name, &self.text)
+            && Settings::of(&self.name, &self.text).is_none()
             && lint_as(self.text.as_bytes(), json_of(&self.name), &[]).is_ok_and(|report| report.template.is_some())
     }
 
@@ -243,19 +243,19 @@ pub(crate) fn decode<'content>(name: &str, content: &'content [u8]) -> Result<&'
 
 /// For commands that only know YAML.
 pub(crate) fn refuse_other_languages(name: &str, text: &str) -> Result<()> {
-    let message = if reads_as_toml(name, text) {
-        "this is TOML, and only get, paths, set, delete, rename, sort, lint, diff and log can read it"
-    } else if reads_as_env(name, text) {
-        "this is a .env file, and only get, paths, set, delete, rename, lint, diff and log can read it"
-    } else {
-        return Ok(());
+    let (language, sort) = match Settings::of(name, text) {
+        _ if reads_as_toml(name, text) => ("TOML", " sort,"),
+        Some(settings) => (settings.language(), ""),
+        None => return Ok(()),
     };
+    let message =
+        format!("this is {language}, and only get, paths, set, delete, rename,{sort} lint, diff and log can read it");
     Err(Failure::new(message).in_file(name))
 }
 
 /// The same before a file is opened by other parts. They explain a file that cannot be read.
 pub(crate) fn refuse_other_file(name: &str) -> Result<()> {
-    let is_other = is_toml_name(name) || is_env_name(name);
+    let is_other = is_toml_name(name) || Settings::of_name(name).is_some();
     let content = is_other.then(|| read_content(Path::new(name)).ok()).flatten();
     match content.as_deref().map(text::decode) {
         Some(Ok(text)) => refuse_other_languages(name, text),
@@ -263,11 +263,12 @@ pub(crate) fn refuse_other_file(name: &str) -> Result<()> {
     }
 }
 
-/// True for a file that is there and is read as `.env`.
-pub(crate) fn is_env_file(name: &str) -> bool {
-    let content = is_env_name(name).then(|| read_content(Path::new(name)).ok()).flatten();
+/// True for a file that is there and is read as `.env` or INI.
+pub(crate) fn is_settings_file(name: &str) -> bool {
+    let has_name = Settings::of_name(name).is_some();
+    let content = has_name.then(|| read_content(Path::new(name)).ok()).flatten();
     let text = content.as_deref().and_then(|content| text::decode(content).ok());
-    text.is_some_and(|text| reads_as_env(name, text))
+    text.is_some_and(|text| Settings::of(name, text).is_some())
 }
 
 /// Reads a text as TOML, and explains a broken one.
@@ -282,11 +283,11 @@ fn valid_toml<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
     })
 }
 
-/// Reads a text as `.env`. The message never shows a line of it.
-fn valid_env<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
-    parse_env(text).valid().map_err(|problem| {
+/// Reads a text as `.env` or INI. The message never shows a line of it.
+fn valid_settings<'text>(name: &str, text: &'text str, settings: Settings) -> Result<Tree<'text>> {
+    parse_settings(text, settings).valid().map_err(|problem| {
         let cause = Cause {
-            code: "broken-env",
+            code: if settings.is_env() { "broken-env" } else { "broken-ini" },
             ..Cause::from(&problem)
         };
         Failure::new(problem.to_string())
@@ -298,7 +299,10 @@ fn valid_env<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
 
 /// Reads a text as YAML or as a template, and explains a broken one.
 pub(crate) fn valid<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> {
-    explained(name, parse_named(name, text))
+    explained(name, parse_named(name, text)).map_err(|failure| match Settings::why_not(name, text) {
+        Some(reason) => Failure::new(reason).in_file(name),
+        None => failure,
+    })
 }
 
 /// The tree, or the explanation of its first mistake.

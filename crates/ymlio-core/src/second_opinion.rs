@@ -33,7 +33,7 @@ pub fn ask(tree: &Tree) -> Result<SecondOpinion> {
     if tree.is_toml() {
         return crate::toml::second_opinion::compare(tree);
     }
-    if tree.is_env() {
+    if tree.is_settings() {
         return Ok(SecondOpinion::NotAsked);
     }
     granit::compare(tree)

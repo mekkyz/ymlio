@@ -191,7 +191,7 @@ impl Request {
             let message = format!("{}: the new value is not valid TOML", step.path);
             return Err(because(message, "wrong-value"));
         }
-        if tree.is_env() {
+        if let Some(settings) = tree.settings() {
             // PORT=8080 is a text in every program
             let is_text = match &step.value {
                 Some(Value::Several(_)) => false,
@@ -199,12 +199,12 @@ impl Request {
                 _ => !way.is_yaml,
             };
             if !is_text {
-                let message = format!("{}: a .env file holds only single texts", step.path);
+                let message = format!("{}: {} holds only single texts", step.path, settings.language());
                 return Err(because(message, "wrong-value"));
             }
         }
         let (work, read_as) = match &step.value {
-            Some(Value::Word(json)) if tree.is_env() => {
+            Some(Value::Word(json)) if tree.is_settings() => {
                 let value = json.clone();
                 (Work::Set { wanted, value }, ReadAs::Text)
             }
@@ -286,7 +286,7 @@ impl Request {
                 && tree.get(document, &path).is_err_and(|problem| is_template(&problem));
             let value = match value_as_json(&tree, found.value, self.language) {
                 // only get shows a value of a .env file
-                Ok(_) if tree.is_env() => "null".into(),
+                Ok(_) if tree.hides_values() => "null".into(),
                 Ok(value) if !is_open => value,
                 Err(problem) if !is_template(&problem) => return Err(problem.into()),
                 // as for an action in a template

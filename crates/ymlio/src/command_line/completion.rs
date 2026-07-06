@@ -289,7 +289,7 @@ fn short_value(tree: &Tree, value: NodeId) -> String {
         Kind::Map => format!("map with {}", plural(tree.entries(value).count(), "key")),
         Kind::List => format!("list with {}", plural(tree.children(value).count(), "item")),
         Kind::Alias => format!("*{}", tree.alias(value)),
-        Kind::Scalar if tree.is_env() => String::new(),
+        Kind::Scalar if tree.hides_values() => String::new(),
         Kind::Scalar => one_line(&tree.value(value), LONGEST),
     }
 }

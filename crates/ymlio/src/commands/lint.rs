@@ -12,12 +12,10 @@ use crate::writing::save;
 use clap::Command;
 use std::collections::HashSet;
 use ymlio_core::lint::{
-    Checked, Format, Rule, github_notices, likely_text, lint_as, lint_env, lint_toml, notes_about, value_text,
+    Checked, Format, Rule, github_notices, likely_text, lint_as, lint_settings, lint_toml, notes_about, value_text,
 };
 use ymlio_core::text::{self, on_one_line};
-use ymlio_core::{
-    Json, Note, is_env_name, is_toml_name, parse_named, parse_only_json, parse_toml, reads_as_env, reads_as_toml,
-};
+use ymlio_core::{Json, Note, Settings, is_toml_name, parse_named, parse_only_json, parse_toml, reads_as_toml};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "lint",
@@ -50,7 +48,7 @@ no without quotes, and keys that appear twice. They do not change the exit code.
 What is wrong without the template too, such as a merge conflict, is a finding.
 
 A .toml file is checked as TOML if you name it or a pattern such as *.toml. In a
-.env file, a name that is there twice and a line that no program can use is found.",
+.env or .ini file, a name that is there twice is found, and a line without a name.",
     usage: "FILE... [OPTIONS]",
     examples: "
   ymlio lint compose.yml
@@ -115,11 +113,11 @@ fn run(call: &Call) -> Result<Answer> {
         let shown = on_one_line(name);
         let text = text::decode(&content).ok();
         let is_toml = text.map_or_else(|| is_toml_name(name), |text| reads_as_toml(name, text));
-        let is_env = text.map_or_else(|| is_env_name(name), |text| reads_as_env(name, text));
+        let settings = text.map_or_else(|| Settings::of_name(name), |text| Settings::of(name, text));
         let linted = if is_toml {
             lint_toml(&content, &ignored)
-        } else if is_env {
-            lint_env(&content, &ignored)
+        } else if let Some(settings) = settings {
+            lint_settings(&content, settings, &ignored)
         } else {
             lint_as(&content, json, &ignored)
         };
@@ -145,7 +143,7 @@ fn run(call: &Call) -> Result<Answer> {
         notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
         let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
-        if !lines.is_empty() && !is_toml && !is_env {
+        if !lines.is_empty() && !is_toml && settings.is_none() {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let explained = text.filter(|_| is_wanted).and_then(|text| {
                 let as_json = || (json != Json::Lines).then(|| explain(&shown, &parse_only_json(text)))?;
@@ -153,8 +151,9 @@ fn run(call: &Call) -> Result<Answer> {
             });
             broken.push(explained.and_then(|broken| beside_findings(broken, &lines)));
         }
-        // a line of a .env file can have a password in it
-        if format == Format::Text && is_person_reading() && !is_env {
+        // a line of a file such as .env can have a password in it
+        let has_passwords = settings.is_some_and(Settings::has_passwords);
+        if format == Format::Text && is_person_reading() && !has_passwords {
             excerpts.push(with_excerpts(
                 &shown,
                 &report.findings,
@@ -190,9 +189,10 @@ fn repair(call: &Call, name: &str) -> Result<()> {
     settle(name)?;
     let source = Source::read(call, name)?;
     let json = json_of(name);
-    if reads_as_env(name, &source.text) {
+    if let Some(settings) = Settings::of(name, &source.text) {
+        let language = settings.language();
         say_note(format!(
-            "{name}: no repair is known for a .env file, nothing was written"
+            "{name}: no repair is known for {language}, nothing was written"
         ));
         return Ok(());
     }

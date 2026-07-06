@@ -9,7 +9,7 @@ use crate::preview::Changes;
 use clap::{Arg, Command};
 use ymlio_core::compare::{Data, Difference, MOST_DIFFERENCES, Report, Shown, What, compare};
 use ymlio_core::text::visible;
-use ymlio_core::{is_env_name, json};
+use ymlio_core::{Settings, json};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "diff",
@@ -23,7 +23,7 @@ Comments, quotes, the order of keys and other layout do not count.
 
 The exit code is 1 if there is a difference.
 
-A .toml file is read as TOML, and a pipe is read like the other file. For .env
+TOML, .env and INI work too, and a pipe is read like the other file. For .env
 files, only the names are shown, because the values are often passwords.
 
 'git diff' can use it for YAML files. Put the line '*.yml diff=ymlio' into the
@@ -116,7 +116,8 @@ fn run_for_git(call: &Call, (name, old): (&str, &str), (new_name, new): (&str, &
         Ok(report) => print_report(&report)?,
         Err(failure) => {
             failure.messages.iter().for_each(|message| say_note(&message.text));
-            if !is_env_name(name) && !is_env_name(new_name) {
+            let has_passwords = |name| Settings::of_name(name).is_some_and(Settings::has_passwords);
+            if !has_passwords(name) && !has_passwords(new_name) {
                 Changes::new(&old.text, &new.text).print_lines(name)?;
             }
         }
@@ -128,7 +129,7 @@ fn compare_files(old: &Source, new: &Source) -> Result<Report> {
     let trees = (old.tree_beside(new)?, new.tree_beside(old)?);
     let data =
         |source: &Source, tree| Data::read(tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()));
-    let has_passwords = trees.0.is_env() || trees.1.is_env();
+    let has_passwords = trees.0.hides_values() || trees.1.hides_values();
     let (old, new) = (data(old, &trees.0)?, data(new, &trees.1)?);
     let mut report = compare(&old, &new);
     if has_passwords {

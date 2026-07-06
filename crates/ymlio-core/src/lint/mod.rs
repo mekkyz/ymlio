@@ -1,12 +1,12 @@
 //! Finds values that programs read differently than people, and other traps.
 
-mod env;
 mod exceptions;
 mod format;
 mod hidden;
 mod layout;
 mod likely;
 mod line_hash;
+mod names;
 mod notes;
 mod plain;
 mod values;
@@ -21,7 +21,7 @@ use crate::parser::template::has_marks;
 use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, parse_json, parse_with};
 use crate::problem::{Note, Problem, Result};
 use crate::reader::{Meaning, read};
-use crate::settings::parse_env;
+use crate::settings::{Settings, parse_settings};
 use crate::suggest::closest;
 use crate::template::{first_ruby_action, is_go_action, shown_action};
 use crate::text::{Lines, Place, Span, decode, excerpt, line_start};
@@ -473,22 +473,22 @@ pub fn lint_all_toml(content: &[u8], ignored: &[Rule]) -> Report {
     report
 }
 
-/// Like [`lint`] for `.env`. Only lines that no program can use and names that are there twice are findings.
-pub fn lint_env(content: &[u8], ignored: &[Rule]) -> Result<Report> {
-    without_wrong_comments(lint_all_env(content, ignored))
+/// Like [`lint`] for `.env` and INI. Only lines that no program can use and names that are there twice are findings.
+pub fn lint_settings(content: &[u8], settings: Settings, ignored: &[Rule]) -> Result<Report> {
+    without_wrong_comments(lint_all_settings(content, settings, ignored))
 }
 
-/// Like [`lint_all`] for `.env`. The hash of a line has only the name in it, because a password could be guessed from it.
-pub fn lint_all_env(content: &[u8], ignored: &[Rule]) -> Report {
+/// Like [`lint_all`] for `.env` and INI. The hash of a line has only the name in it, because a password could be guessed from it.
+pub fn lint_all_settings(content: &[u8], settings: Settings, ignored: &[Rule]) -> Report {
     let mut report = Report::default();
     match decode(content) {
         Ok(text) => {
-            let tree = parse_env(text);
+            let tree = parse_settings(text, settings);
             let exceptions = Exceptions::read(&tree);
-            report.findings = env::check(&tree);
+            report.findings = names::check(&tree);
             report.findings.retain(|finding| !exceptions.allows(&tree, finding));
             report.findings.retain(|finding| !ignored.contains(&finding.rule));
-            add_line_hashes(&env::only_names(&tree), &mut report.findings);
+            add_line_hashes(&names::only_names(&tree), &mut report.findings);
             if tree.problems().is_empty() {
                 report.wrong_comments = exceptions.wrong_names;
             }

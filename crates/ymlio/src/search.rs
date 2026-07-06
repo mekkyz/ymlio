@@ -10,7 +10,7 @@ use std::fs::{self, DirEntry, FileType};
 use std::io::{Error, ErrorKind};
 use std::path::{Component, Path};
 use ymlio_core::text::on_one_line;
-use ymlio_core::{Json, is_env_example, is_env_name, is_toml_name, is_yaml_name};
+use ymlio_core::{Json, Settings, is_env_example, is_toml_name, is_yaml_name};
 
 /// A file to read, and the name it gets in a combined file.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -26,15 +26,23 @@ const INSTALLED: &str = "node_modules";
 
 const BETWEEN_FOLDERS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
 
-/// True for the name of a `.env` file, also with a line behind it, and for a pattern such as `**/.env*`.
-pub(crate) fn asks_for_env(word: &str) -> bool {
-    let last = word.rsplit(BETWEEN_FOLDERS).next().unwrap_or(word);
+/// How the files are read that a name, a name with a line, or a pattern such as `**/.env*` or `*.ini` asks for.
+pub(crate) fn settings_for(word: &str) -> Option<Settings> {
     let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    let mut name = last;
+    let mut name = word;
     while let Some((before, _)) = name.rsplit_once(':').filter(|(_, number)| is_number(number)) {
         name = before;
     }
-    is_env_name(name) || is_pattern(name) && name.to_ascii_lowercase().contains(".env")
+    let last = name.rsplit(BETWEEN_FOLDERS).next().unwrap_or(name);
+    if is_pattern(last) && last.to_ascii_lowercase().contains(".env") {
+        return Settings::of_name(".env");
+    }
+    Settings::of_name(name)
+}
+
+/// True if no message repeats a value of these files.
+pub(crate) fn hides_values(word: &str) -> bool {
+    settings_for(word).is_some_and(Settings::has_passwords)
 }
 
 fn is_json_name(name: &str) -> bool {
@@ -95,10 +103,12 @@ struct Search<'call> {
     has_only_yaml: bool,
     /// A pattern such as `*.toml` asks for TOML, a folder does not.
     has_toml: bool,
-    /// A pattern such as `**/.env*` asks for these files too.
-    has_env: bool,
+    /// A pattern such as `**/.env*` or `*.ini` asks for these files too.
+    settings: Option<Settings>,
     /// Files such as `.env.example`, which are only found if the pattern names them.
     examples: Vec<String>,
+    /// Files such as `php.ini`, each with the reason.
+    foreign: Vec<String>,
     /// The pattern ends with `.json` or another ending of JSON.
     is_for_json: bool,
     /// The pattern does not name the folder of installed packages, so `**` leaves it out.
@@ -120,8 +130,9 @@ impl<'call> Search<'call> {
             has_excluded: false,
             has_only_yaml: false,
             has_toml: false,
-            has_env: false,
+            settings: None,
             examples: Vec::new(),
+            foreign: Vec::new(),
             is_for_json: false,
             skips_installed: false,
             has_installed: false,
@@ -159,6 +170,7 @@ impl<'call> Search<'call> {
                 on_one_line(&some_of(&links, 3))
             )),
         }
+        self.foreign.iter().for_each(say_note);
         if !self.examples.is_empty() {
             let (verb, what) = if self.examples.len() == 1 {
                 ("is", "an example")
@@ -202,17 +214,20 @@ impl<'call> Search<'call> {
             self.failures.push(failure);
         }
         self.has_toml = is_toml_name(word);
-        self.has_env = asks_for_env(word);
-        let has_examples = self.has_env && is_env_example(&word.replace('*', ""));
+        self.settings = settings_for(word);
+        let has_examples = is_env_example(&word.replace('*', ""));
         for place in places {
-            if self.has_env && !has_examples && is_env_example(&place) {
+            if self.settings.is_some() && !has_examples && is_env_example(&place) {
                 self.examples.push(place);
-            } else if !self.has_env || !Path::new(&place).is_dir() {
+            } else if let Some(reason) = Settings::why_not(&place, "").filter(|_| Settings::of_name(&place).is_none()) {
+                self.foreign
+                    .push(format!("{}: {reason}, so it is left out", on_one_line(&place)));
+            } else if self.settings.is_none() || !Path::new(&place).is_dir() {
                 // a folder .env holds the packages of Python
                 self.add_place(&place, false);
             }
         }
-        (self.has_toml, self.has_env) = (false, false);
+        (self.has_toml, self.settings) = (false, None);
         if self.has_only_yaml {
             // a folder such as x.yml can fit, and what is in it too
             let mut known = HashSet::new();
@@ -246,7 +261,12 @@ impl<'call> Search<'call> {
             || is_yaml_name(name)
             || self.is_for_json && is_json_name(name)
             || self.has_toml && is_toml_name(name)
-            || self.has_env && is_env_name(name)
+            || self.is_like_asked(name)
+    }
+
+    fn is_like_asked(&self, name: &str) -> bool {
+        let settings = self.settings.zip(Settings::of_name(name));
+        settings.is_some_and(|(asked, found)| asked.is_env() == found.is_env())
     }
 
     /// Adds everything below a folder in the order of the names, but nothing below a link.
@@ -465,8 +485,9 @@ fn is_rubbish(name: &str) -> bool {
 /// The failure for a folder without YAML, with a pattern if there is TOML in it.
 pub(crate) fn no_yaml_in(word: &str) -> Failure {
     const DEEPEST: usize = 3;
-    if asks_for_env(word) {
-        return Failure::new(format!("there are no .env files for {}", on_one_line(word)));
+    if let Some(settings) = settings_for(word) {
+        let kind = if settings.is_env() { ".env" } else { "INI" };
+        return Failure::new(format!("there are no {kind} files for {}", on_one_line(word)));
     }
     let failure = Failure::new(format!("there are no .yml or .yaml files in {}", on_one_line(word)));
     let failure = failure.tip("JSON files are only found with a pattern that ends with .json, such as '**/*.json'");

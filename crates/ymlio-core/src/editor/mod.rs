@@ -35,7 +35,7 @@ use crate::proof::Proof;
 use crate::put::{Put, Value, Way, first_possible, with_value};
 use crate::put_back::document::{own_lines, remove_lines};
 use crate::second_opinion::SecondOpinion;
-use crate::settings;
+use crate::settings::{self, Settings};
 use crate::template::{self, has_helm_action};
 use crate::text::{Lines, Span};
 use crate::toml;
@@ -156,7 +156,7 @@ impl<'t> Editor<'t> {
 
     /// Deletes an entry with its adjacent comments. An emptied collection becomes `{}` or `[]`.
     pub fn delete(&mut self, document: usize, path: &Path) -> Result<&mut Self> {
-        if self.is_toml() || self.is_env() {
+        if self.is_toml() || self.settings().is_some() {
             let done = self.delete_in_documents(&[(document, path.clone())]);
             return done.map_err(|(_, problem)| problem);
         }
@@ -165,10 +165,9 @@ impl<'t> Editor<'t> {
 
     /// Deletes the entry on a line, also if its map has the same key twice. Lines and columns count from 1.
     pub fn delete_on_line(&mut self, line: usize, column: Option<usize>) -> Result<&mut Self> {
-        if self.is_env() {
-            let done = self.step_in_lines(&[(0, Path::default())], |text, _, _| {
-                settings::delete_on_line(text, line)
-            });
+        if let Some(settings) = self.settings() {
+            let delete = |text: &str, _, _: &Path| settings::delete_on_line(settings, text, line);
+            let done = self.step_in_lines(&[(0, Path::default())], delete);
             return done.map_err(|(_, problem)| problem);
         }
         self.step(|places| delete::delete_on_line(places, line, column))
@@ -188,15 +187,18 @@ impl<'t> Editor<'t> {
         self.syntax == Syntax::Toml
     }
 
-    pub(crate) fn is_env(&self) -> bool {
-        self.syntax == Syntax::Env
+    pub(crate) fn settings(&self) -> Option<Settings> {
+        match self.syntax {
+            Syntax::Settings(settings) => Some(settings),
+            _ => None,
+        }
     }
 
     /// For all changes that only know YAML and JSON.
     pub(super) fn refuse_other_languages(&self) -> Result<()> {
-        let language = if self.is_env() { "a .env file" } else { "TOML" };
+        let language = self.settings().map_or("TOML", Settings::language);
         let message = format!("this change is only possible in YAML and JSON, and this is {language}");
-        if self.is_toml() || self.is_env() {
+        if self.is_toml() || self.settings().is_some() {
             Err(Problem::new("only-yaml", message, ""))
         } else {
             Ok(())
@@ -307,7 +309,7 @@ impl<'t> Editor<'t> {
         if self.is_toml() {
             return toml::finish(self.original, self.text, self.checked, self.changes, self.notes);
         }
-        if self.is_env() {
+        if self.settings().is_some() {
             return Ok(Changed {
                 proof: Proof::known(self.checked, SecondOpinion::NotAsked),
                 text: self.text,
@@ -399,7 +401,7 @@ pub(crate) fn read_again(text: &str, syntax: Syntax) -> Tree<'_> {
     match syntax {
         Syntax::Yaml | Syntax::Template => parse_with(text, options),
         Syntax::Toml => toml::parse_toml(text),
-        Syntax::Env => settings::parse_env(text),
+        Syntax::Settings(settings) => settings::parse_settings(text, settings),
         Syntax::Json | Syntax::Json5 | Syntax::JsonLines => parse_json(text, syntax, options),
     }
 }

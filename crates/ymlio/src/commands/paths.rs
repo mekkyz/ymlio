@@ -38,8 +38,8 @@ path, line and type, its text and its data. An alias has the value behind it.
 they choose entries: with the path 'services[*].image', --without
 'services[*].restart' leaves the services that have no restart.
 
-A .toml file is read as TOML, with the same paths. Of a .env file, only the
-names are listed, because its values are often passwords.",
+TOML and INI files work too, with the same paths. Of files that often have
+passwords, such as .env and .npmrc, only the names are listed.",
     usage: "FILE [PATH] [OPTIONS]",
     examples: "
   ymlio paths compose.yml | grep image
@@ -75,7 +75,7 @@ fn run(call: &Call) -> Result<Answer> {
             let mut has_names = false;
             let answer = answer_as_json(&question, depth.is_some(), |entries, file| {
                 entries.only_names();
-                has_names |= file.tree.is_env();
+                has_names |= file.tree.hides_values();
                 entries.add(file.name, file.tree, &single_values(file.tree, &file.found, depth))
             });
             say_hidden(has_names);
@@ -104,12 +104,12 @@ fn run(call: &Call) -> Result<Answer> {
     if has_json {
         let mut entries = Entries::new(depth.is_some());
         entries.only_names();
-        say_hidden(tree.is_env());
+        say_hidden(tree.hides_values());
         let added = entries.add(source.shown_name(), &tree, &single_values(&tree, &found, depth));
         added.map_err(|problem| Failure::from(problem).in_file(source.shown_name()))?;
         return entries.print();
     }
-    say_hidden(tree.is_env());
+    say_hidden(tree.hides_values());
     print(&tree, &found, depth)?;
     Ok(Answer::Fine)
 }
@@ -117,7 +117,7 @@ fn run(call: &Call) -> Result<Answer> {
 /// Says why there are only names.
 fn say_hidden(is_hidden: bool) {
     if is_hidden {
-        say_note("only the names of a .env file are listed, 'ymlio get FILE NAME' shows a value");
+        say_note("only names are listed, because the values can be passwords, 'ymlio get FILE NAME' shows one");
     }
 }
 
@@ -291,8 +291,8 @@ fn lines(tree: &Tree, start: NodeId, path: &Path, depth: Option<usize>) -> Vec<L
         node: value,
         number: tree.line_number(&found_at(value)),
         path: visible(&path.to_string()).into_owned(),
-        // the values of a .env file are often passwords
-        value: (!tree.is_env() || tree.node(value).is_collection()).then(|| shown_value(tree, value)),
+        // the values of files such as .env are often passwords
+        value: (!tree.hides_values() || tree.node(value).is_collection()).then(|| shown_value(tree, value)),
     };
     places(tree, start, path, depth, |_| false)
         .into_iter()
@@ -338,8 +338,8 @@ fn places(
                 .collect(),
             Kind::Scalar | Kind::Alias => Vec::new(),
         };
-        // a .env file without names has nothing to list
-        let is_nothing = tree.is_env() && node.is_collection();
+        // an empty file or section has nothing to list
+        let is_nothing = tree.is_settings() && node.is_collection() && tree.children(id).next().is_none();
         if below.is_empty() && !is_nothing {
             found.push((steps.iter().cloned().collect(), id));
         }

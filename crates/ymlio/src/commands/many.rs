@@ -12,13 +12,13 @@ use crate::files::{Options, Planned};
 use crate::input::{STANDARD_INPUT, Source, settle, settle_folder, shown_name};
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
-use crate::search::{FoundFile, asks_for_env, find_yaml, fixed_folder, is_pattern, no_yaml_in, stored_name};
+use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, no_yaml_in, settings_for, stored_name};
 use crate::spelling::{as_condition, instead_of, no_language};
 use crate::writing::write_all;
 use std::path::Path as Folder;
 use ymlio_core::suggest::{from_other_tools, needs_language};
 use ymlio_core::text::visible;
-use ymlio_core::{Advice, Note, Path, Step, Tree, is_toml_name, json, parse_named};
+use ymlio_core::{Advice, Note, Path, Settings, Step, Tree, is_toml_name, json, parse_named};
 
 /// How many notes of the same kind there are at most.
 const MOST_SHOWN: usize = 5;
@@ -206,13 +206,15 @@ fn prepare(call: &Call, file: &FoundFile, request: &Request, count: &mut Count) 
 
 /// What `--where` can ask for, for a pattern such as `*.toml` or `.env*`. These files have no `kind` to choose them by.
 fn example_condition(word: &str) -> impl Fn(&Work) -> Option<String> {
-    let (is_toml, is_env) = (is_toml_name(word), asks_for_env(word));
+    let settings = settings_for(word);
+    let is_env = settings.is_some_and(Settings::is_env);
+    let has_tables = is_toml_name(word) || settings.is_some();
     move |work| {
         if is_env {
             return Some("HOST".into());
         }
         let Work::Set { wanted, .. } = work else { return None };
-        let path: Path = wanted.address().filter(|_| is_toml)?.to_string().parse().ok()?;
+        let path: Path = wanted.address().filter(|_| has_tables)?.to_string().parse().ok()?;
         let around = path.split_last()?.0.to_string();
         (!around.is_empty()).then(|| shell_word(&around))
     }

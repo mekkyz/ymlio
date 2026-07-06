@@ -11,7 +11,7 @@ use crate::input::{Source, settle};
 use crate::output::say_note;
 use crate::places::{Choice, Named, Wanted, document_name, kind_and_name, refuse_files_as_paths};
 use clap::{Arg, ArgAction, Command};
-use ymlio_core::{Editor, Problem, SetOptions};
+use ymlio_core::{Editor, Problem, SetOptions, Settings};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "delete",
@@ -20,7 +20,7 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Remove keys or items, every other line stays the same",
     text: "
 All entries are removed or none. If nothing is left in a map or a list, it
-becomes {} or []. A .toml file is read and written as TOML, .env files work too.
+becomes {} or []. A .toml file is read and written as TOML, .env and .ini work too.
 
 Comments above, beside and directly below an entry go with it, and a note names
 the ones below. If the next entry follows them without a blank line, the ones in
@@ -119,9 +119,9 @@ fn delete_document(call: &Call, name: &str) -> Result<Answer> {
     }
     let source = Source::read(call, name)?;
     let tree = source.any_tree()?;
-    if tree.is_toml() || tree.is_env() {
-        let language = if tree.is_env() { ".env" } else { "TOML" };
-        let message = format!("a {language} file has only one document, and that is the whole file");
+    if tree.is_toml() || tree.is_settings() {
+        let language = tree.settings().map_or("a TOML file", Settings::language);
+        let message = format!("{language} has only one document, and that is the whole file");
         return Err(Failure::new(message).in_file(source.shown_name()));
     }
     let (number, path) = Choice::of_changes(call)?.one(call, &source, &tree, &Wanted::path(call, "")?)?;

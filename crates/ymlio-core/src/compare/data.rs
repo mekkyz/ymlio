@@ -213,8 +213,12 @@ impl<'tree> Collector<'tree> {
             return Ok(());
         }
         if !around.keys.insert(self.data.meaning(key)) {
-            let message = format!("the key {} appears twice", self.data.show(key));
             let place = tree.place_of(key_node);
+            if tree.is_settings() {
+                let message = format!("the name {} appears twice", self.data.show(key));
+                return Err(Problem::new("double-key", message, "").at(place));
+            }
+            let message = format!("the key {} appears twice", self.data.show(key));
             return Err(Problem::new("double-key", message, "remove one of them").at(place));
         }
         around.entries.push((key, value));
@@ -290,8 +294,8 @@ impl<'tree> Collector<'tree> {
             // a key is always a text in TOML
             _ if tree.is_toml() && is_key => Shape::Text(text.to_string()),
             _ if tree.is_toml() => in_toml(tree, id),
-            _ if tree.is_env() && is_key => Shape::Text(text.to_string()),
-            _ if tree.is_env() => Shape::Text(settings::meaning(tree, id)),
+            _ if tree.is_settings() && is_key => Shape::Text(text.to_string()),
+            _ if tree.is_settings() => Shape::Text(settings::meaning(tree, id)),
             Some(tag) => with_tag(tag, &text),
             None if is_plain => without_quotes(&text),
             None => Shape::Text(text.to_string()),

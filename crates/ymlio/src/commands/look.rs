@@ -4,7 +4,7 @@ use super::ALL;
 use super::paths::print_all;
 use crate::command_line::{Call, corrected, help, run_entry, shell_word};
 use crate::failure::{Answer, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, check_input, explain, is_env_file, refuse_other_file};
+use crate::input::{STANDARD_INPUT, Source, check_input, explain, is_settings_file, refuse_other_file};
 use crate::output::{is_person_reading, say};
 use crate::places::Named;
 use crate::view::{Colours, Options, choose, open};
@@ -68,7 +68,7 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
     let named = Named::read(name);
     let call = Call::new("", arguments.clone(), ArgMatches::default());
     // the view would show the values
-    if is_person_reading() && !is_env_file(&named.file) {
+    if is_person_reading() && !is_settings_file(&named.file) {
         refuse_other_file(&named.file)?;
         if named.file == STANDARD_INPUT {
             check_input(&call)?;
