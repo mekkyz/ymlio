@@ -182,12 +182,11 @@ it is, `get` returns every value as a text, and `paths` has no values.
 
 - Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know `.env`. All other commands say so and change nothing.
   `ymlio .env` lists the names and does not open the view, because it would show the values.
-- In a `.ini` file, only `get` and `set` work, with paths such as `server.port`. There, programs agree on even less, so `set` stops more often.
-  `.properties`, `.editorconfig`, `php.ini`, `.gitconfig` and the files of systemd have rules of their own, and ymlio does not know them.
+- `.ini`, `.npmrc` and similar files are [INI files](ini.md), with a page of their own.
 - Standard input (`-`) is read as YAML, because it has no name. Only `diff` reads it like the other file.
 - A file such as `web.env` that has `PORT: 80` in it, and nothing else, is YAML and is read as YAML.
 - A name with a dot needs quotes in a path, as in `'"spring.port"'`.
 
 ---
 
-Next: [change values in TOML](toml.md)
+Next: [change a value in an INI file](ini.md)

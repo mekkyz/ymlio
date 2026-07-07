@@ -57,7 +57,7 @@ $ ymlio log services/site.yml
 2026-01-12  39d94d75  Ada  ports[0]  80  the shop
 ```
 
-[TOML files](toml.md#who-changed-a-version) such as `Cargo.toml` work in the same way. For [`.env` files](env.md), the list says only which
+[TOML files](toml.md#who-changed-a-version) such as `Cargo.toml` and [INI files](ini.md) work in the same way. For [`.env` files](env.md), the list says only which
 names changed.
 
 A value that was removed is not in that list. For those, and to see all changes since a certain day, give `''` as the path:

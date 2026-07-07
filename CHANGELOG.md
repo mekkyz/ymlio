@@ -10,9 +10,10 @@ What changed for users of ymlio, the newest version first.
   value that you name changes. As such a file is full of passwords, only `get` shows a value: `paths` lists the names, and no message, no
   `--dry-run` and no JSON of a change has a value in it.
 - A pattern such as `'**/.env*'` changes many `.env` files together. It leaves out files such as `.env.example`, and a note says so.
-- `get` and `set` work in `.ini` files, with paths such as `server.port`. `set` stops where programs would read the new line in different
-  ways.
-- The modules for Python and JavaScript read and change `.env` files too.
+- The same commands work in [INI files](docs/ini.md) such as `app.ini`, `setup.cfg` and `.npmrc`, with paths such as `server.port`, and in
+  `.conf`, `.cfg` and `.cnf` files that are INI. `set` stops where programs would read the new line in different ways. Of `.npmrc`, `.pypirc`
+  and others that often have a token in them, only `get` shows a value.
+- The modules for Python and JavaScript read and change `.env` and INI files too.
 - `set FILE PATH --stdin` takes the new value from a pipe or a file, so that a password is
   [not in your command](docs/env.md#a-password-that-is-not-in-your-command). It works in all kinds of files, and no message shows the value.
 
