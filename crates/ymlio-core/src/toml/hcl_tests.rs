@@ -627,3 +627,12 @@ fn only_the_meaning_is_compared() {
         assert_eq!(differences(old, new), [expected], "{old:?} {new:?}");
     }
 }
+
+#[test]
+fn an_expression_in_a_long_text_has_no_margin() {
+    let text = "a = <<-E\n    one\n    ${f({\n  b = 1\n})} two\n      three\n\n  E\n";
+    assert_eq!(value(text, "a"), "one\n${f({\n  b = 1\n})} two\n  three\n\n");
+    let options = SetOptions::default();
+    let (new, _) = set_in(Language::Hcl, text, ("a", "x\n${g(\n1)}\n"), options).unwrap();
+    assert_eq!(new, "a = <<-E\n    x\n    ${g(\n1)}\n  E\n");
+}

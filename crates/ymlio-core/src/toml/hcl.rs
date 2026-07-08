@@ -618,7 +618,7 @@ pub(super) fn value<'text>(node: &Node, raw: &'text str) -> Cow<'text, str> {
                 let start = if line.trim().is_empty() { 0 } else { margin };
                 slice(line, start, line.len()).replace("\r\n", "\n")
             };
-            Cow::Owned(lines(body).map(line).collect())
+            Cow::Owned(text_lines(body).into_iter().map(line).collect())
         }),
         _ => Cow::Borrowed(raw),
     }
@@ -633,8 +633,23 @@ pub(super) fn text_of(raw: &str) -> Cow<'_, str> {
     }
 }
 
+/// The lines of a long text. A line break in `${ }` is a part of the expression.
+fn text_lines(body: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let (mut start, mut at) = (0, 0);
+    while at < body.len() {
+        let is_end = body.as_bytes().get(at) == Some(&b'\n');
+        at = after_letter(body, at, 0).unwrap_or(at + 1);
+        if is_end || at >= body.len() {
+            found.push(slice(body, start, at));
+            start = at;
+        }
+    }
+    found
+}
+
 fn margin_of(body: &str) -> usize {
-    let filled = lines(body).filter(|line| !line.trim().is_empty());
+    let filled = text_lines(body).into_iter().filter(|line| !line.trim().is_empty());
     let blanks = filled.map(|line| line.len() - line.trim_start_matches([' ', '\t']).len());
     blanks.min().unwrap_or(0)
 }
@@ -694,7 +709,8 @@ pub(super) fn in_heredoc(old: &str, text: &str, newline: &str) -> Option<String>
     let found = heredoc(old, 0).filter(|_| text.ends_with('\n') && !text.contains('\r'))?;
     let body = slice(old, found.body, found.last_line);
     let margin = if found.is_indented {
-        lines(body)
+        text_lines(body)
+            .into_iter()
             .find(|line| !line.trim().is_empty())
             .map_or("", |line| slice(line, 0, margin_of(body)))
     } else {
@@ -705,10 +721,10 @@ pub(super) fn in_heredoc(old: &str, text: &str, newline: &str) -> Option<String>
         if line.is_empty() {
             newline.to_string()
         } else {
-            format!("{margin}{line}{newline}")
+            format!("{margin}{}{newline}", line.replace('\n', newline))
         }
     };
-    let new: String = lines(text).map(line).collect();
+    let new: String = text_lines(text).into_iter().map(line).collect();
     Some(format!(
         "{}{new}{}",
         slice(old, 0, found.body),
