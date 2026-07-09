@@ -176,6 +176,27 @@ impl Tree<'_> {
         self.is_hcl() && self.origin(id) == Some(Origin::Tables)
     }
 
+    /// True for a key such as `(var.name)` or `format("%s", var.name)` in a map of HCL.
+    pub(crate) fn is_expression_key(&self, key: NodeId) -> bool {
+        let node = self.node(key);
+        let raw = self.raw(node.span);
+        self.is_hcl() && node.is_plain() && !hcl::is_reference(raw) && hcl::kind_of(raw) == "an expression"
+    }
+
+    /// The type of a scalar of HCL, with the names of YAML and `expression` for something such as `var.x`.
+    pub(crate) fn type_in_hcl(&self, id: NodeId) -> Option<&'static str> {
+        let node = self.node(id);
+        let raw = self.raw(node.span);
+        (self.is_hcl() && node.kind == crate::Kind::Scalar).then(|| match hcl::kind_of(raw) {
+            "a text" => "tag:yaml.org,2002:str",
+            "true or false" => "tag:yaml.org,2002:bool",
+            "null" => "tag:yaml.org,2002:null",
+            "a number" if raw.contains(['.', 'e', 'E']) => "tag:yaml.org,2002:float",
+            "a number" => "tag:yaml.org,2002:int",
+            _ => "expression",
+        })
+    }
+
     pub(crate) fn statements(&self) -> &[Statement] {
         self.toml.as_ref().map_or(&[], |layout| &layout.statements)
     }

@@ -49,8 +49,8 @@ impl<'t> JsonWriter<'t> {
     /// The data on one line. The path is only for messages.
     pub fn write(&mut self, value: NodeId, path: &Path) -> Result<String> {
         let tree = self.tree;
-        if let Some(language) = tree.language() {
-            let message = format!("{} cannot be shown as JSON yet", language.name());
+        if tree.is_toml() && !tree.is_hcl() {
+            let message = "TOML cannot be shown as JSON yet";
             return Err(Problem::new("only-yaml", message, "leave --format out"));
         }
         let value = tree.resolve(value)?;
@@ -168,12 +168,28 @@ impl<'t> JsonWriter<'t> {
 fn key_name(tree: &Tree, key: NodeId) -> String {
     let key = tree.resolve(key).unwrap_or(key);
     match tree.node(key).kind {
+        Kind::Scalar if tree.is_expression_key(key) => in_braces(&tree.value(key)),
         Kind::Scalar => tree.value(key).into_owned(),
         _ => tree.raw(tree.node(key).span).to_string(),
     }
 }
 
+/// An expression of HCL as Terraform writes it in JSON.
+fn in_braces(expression: &str) -> String {
+    format!("${{{expression}}}")
+}
+
 fn single_value(tree: &Tree, id: NodeId) -> String {
+    match tree.type_in_hcl(id) {
+        Some("expression") => return string(&in_braces(&tree.value(id))),
+        Some("tag:yaml.org,2002:str") => return string(&tree.value(id)),
+        Some("tag:yaml.org,2002:int" | "tag:yaml.org,2002:float") => {
+            return number(&tree.value(id)).unwrap_or_else(|| string(&tree.value(id)));
+        }
+        // true, false and null
+        Some(_) => return tree.value(id).into_owned(),
+        None => {}
+    }
     if let Some(action) = tree.bare_action(id) {
         return string(action);
     }
@@ -279,6 +295,20 @@ mod tests {
             };
             assert!(is_right, "{word} becomes {written}");
         }
+    }
+
+    #[test]
+    fn an_expression_of_hcl_is_written_as_terraform_does() {
+        let text = "a \"b\" {\n  x = var.y # z\n  t = \"p-${var.z}\"\n  l = \"$${c} \\\"d\\\"\"\n  n = [1.50, 01, -2, 1e3]\n  \
+                    m = { (var.k) = f({ g = 1 }), \"a-b\" = null, c : true, f(\"d\") = 1, 2 = 3, a.b = 4, a[\"b\"].c = 5, a/b = 6 }\n  h = <<-E\n    one\n      two\n  E\n  \
+                    i { p = 1 }\n  j { p = 1 }\n  j {}\n}\n";
+        let tree = crate::parse_hcl(text).valid().unwrap();
+        let path = "a".parse().unwrap();
+        let written = JsonWriter::new(&tree).write(tree.find(0, &path).unwrap().value, &path);
+        let expected = "{\"b\": {\"x\": \"${var.y}\", \"t\": \"p-${var.z}\", \"l\": \"$${c} \\\"d\\\"\", \"n\": [1.50, 1, -2, 1e3], \
+                        \"m\": {\"${(var.k)}\": \"${f({ g = 1 })}\", \"a-b\": null, \"c\": true, \"${f(\\\"d\\\")}\": 1, \"2\": 3, \"a.b\": 4, \"a[\\\"b\\\"].c\": 5, \"${a/b}\": 6}, \"h\": \"one\\n  two\\n\", \
+                        \"i\": {\"p\": 1}, \"j\": [{\"p\": 1}, {}]}}";
+        assert_eq!(written.as_deref(), Ok(expected));
     }
 
     #[test]

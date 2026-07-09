@@ -67,6 +67,9 @@ impl Tree<'_> {
         if let Some(tag) = self.explicit_tag(id).filter(|tag| tag != "!") {
             return Cow::Owned(tag);
         }
+        if let Some(tag) = self.type_in_hcl(id) {
+            return Cow::Borrowed(tag);
+        }
         Cow::Borrowed(match node.kind {
             Kind::Map => "tag:yaml.org,2002:map",
             Kind::List => "tag:yaml.org,2002:seq",

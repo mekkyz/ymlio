@@ -46,6 +46,27 @@ pub(super) fn is_name(text: &str) -> bool {
     !text.is_empty() && name_length(text) == text.len()
 }
 
+/// True for `aws.west` or `a["b"]`, which is a name as a key and is not calculated there.
+pub(super) fn is_reference(text: &str) -> bool {
+    let mut at = name_length(text);
+    let mut is_right = at > 0;
+    while is_right && at < text.len() {
+        let rest = slice(text, at, text.len());
+        let end = match rest.as_bytes() {
+            [b'.', ..] => {
+                let is_part = |letter: char| letter.is_alphanumeric() || matches!(letter, '_' | '-');
+                let part = rest.get(1..).unwrap_or_default();
+                at + 1 + part.find(|letter| !is_part(letter)).unwrap_or(part.len())
+            }
+            [b'[', ..] => skip(text, at + 1, b"]", 0).map_or(at, |found| found.at + 1),
+            _ => at,
+        };
+        is_right = end > at + 1;
+        at = end;
+    }
+    is_right
+}
+
 /// A key of a map. `for` would start an expression.
 pub(super) fn written_key(key: &str) -> String {
     if is_name(key) && key != "for" {
